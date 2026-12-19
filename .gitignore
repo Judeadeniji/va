@@ -1,0 +1,10 @@
+_build/
+*.exe
+*.o
+*.cmx
+*.cmi
+*.cmxa
+*.a
+*.so
+*.eventlog
+*.md

@@ -1,0 +1,23 @@
+opam-version: "2.0"
+
+name: nyx
+
+version: "0.1.0"
+
+authors: "Your Name <your.email@example.com>"
+
+homepage: "https://github.com/yourusername/nyx"
+
+dev-repo: "https://github.com/yourusername/nyx"
+
+description: "A simple OCaml project"
+
+license: "MIT"
+
+authors: "Your Name <your.email@example.com>"
+
+dev-dependencies: [
+  "dune"
+]
+
+executable "main" [@name "nyx"]
