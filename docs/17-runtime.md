@@ -104,16 +104,16 @@ use and `exec`-style programs harder.
 
 ## Open questions
 
-- **Q-RUN-1** Is there a `no_std`/freestanding mode with no startup object at
+- **Q-RUN-1** (Closed 2026-12-20 by D-RUN-1) Is there a `no_std`/freestanding mode with no startup object at
   all, and what does `main` become?
 - **Q-RUN-2** (Closed 2026-12-20 by D-VIS-6, D-SYS-3) The runtime does
   not depend on libc by default; libc is linked only when the program uses C
   interop.
-- **Q-RUN-3** Are module-level initializers allowed to fail, and what happens
+- **Q-RUN-3** (Closed 2026-12-20 by D-VIS-6, D-SAF-3) Are module-level initializers allowed to fail, and what happens
   if one does?
-- **Q-RUN-4** Is there a way to get a panic hook (a user function called before
+- **Q-RUN-4** (Closed 2026-12-20 by D-CTL-8) Is there a way to get a panic hook (a user function called before
   the message is printed)?
-- **Q-RUN-5** How large is the smallest hello-world binary, and is that a
+- **Q-RUN-5** (Closed 2026-12-20 by D-VIS-6, D-CMP-5) How large is the smallest hello-world binary, and is that a
   tracked number?
 
 ## Cross-references

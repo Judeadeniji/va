@@ -179,17 +179,11 @@ is allowed and ignored.
 
 ## Open questions
 
-- **Q-MOD-1** Is there a registry, and who runs it? A registry is an
-  operational commitment, not a language feature; the design should work
-  without one (git dependencies) and treat the registry as an optimization.
-- **Q-MOD-2** Can two packages export the same module name, and how is the
-  collision reported?
-- **Q-MOD-3** Are dependencies allowed to be conditional on the target
-  platform?
-- **Q-MOD-4** Is there a build script hook (`build.nyx`), or is the build
-  declarative only? A script is more powerful and much harder to make
-  reproducible.
-- **Q-MOD-5** How are circular imports handled — error, or lazily resolved?
+- **Q-MOD-1** (Closed 2026-12-20 by D-MOD-9) Is there a registry, and who runs it? Git URLs + content-addressed tarballs in v0.1, adding an official central index (`pkg.nyx-lang.org`) for 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local `vendor/` mirrors (D-ECO-3).
+- **Q-MOD-2** (Closed 2026-12-20 by D-MOD-10) Can two packages export the same module name, and how is the collision reported? Allowed — each package has an isolated root namespace. Imports always qualify through the consumer's local dependency alias in `nyx.toml` (`dep_a.net.Socket` vs. `dep_b.net.Socket`). Duplicate dependency aliases in the same manifest fail with a compile-time manifest error (E00xx).
+- **Q-MOD-3** (Closed 2026-12-20 by D-MOD-11) Are dependencies allowed to be conditional on the target platform? Supported in `nyx.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
+- **Q-MOD-4** (Closed 2026-12-20 by D-MOD-12) Is there a build script hook (`build.nyx`), or is the build declarative only? No arbitrary `build.nyx` script execution during builds. Keep `nyx.toml` declarative: code generation and asset embedding use sandboxed comptime (Q-MET-3), and native linking uses declarative manifest fields (`[native]` / system library specs) or checked-in bindings.
+- **Q-MOD-5** (Closed 2026-12-20 by D-MOD-13) How are circular imports handled — error, or lazily resolved? Package cycles are a hard error (strict package DAG per D-MOD-1). Within a single package, mutually recursive types and functions across modules are allowed (D-FUN-4), while circular comptime constant dependencies fail with a cycle trace (D-DIA-1).
 
 ## Cross-references
 
