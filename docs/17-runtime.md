@@ -1,0 +1,124 @@
+# 17 — Runtime
+
+**Status:** Working draft. Nothing here is ratified.
+
+## Scope
+
+What happens between the operating system loading a Nyx binary and `main`
+returning: entry point, startup, exit codes, panic behavior, arguments, and
+environment. The design goal is that there is almost nothing here.
+
+## Entry point
+
+### D-RUN-1 — `main`
+
+**Accepted (2026-12-20).**
+
+```
+fn main(): void { ... }
+fn main(): void | error { ... }  // errors from main print and exit 1
+fn main(): i32 { ... }       // explicit exit code
+```
+
+`main` takes no arguments; arguments come from `std.os.args()`. The compiler
+accepts exactly these three signatures and rejects anything else with a clear
+message. `main` is public.
+
+**Why.** Arguments as a global function call keeps `main`'s signature free to
+encode the exit-code and error behavior, which is what callers actually care
+about.
+
+**Alternatives.** `fn main(argc: i32, argv: [*][*]u8): i32` (C). Rejected: it
+exposes the ABI to every program and forces manual argument decoding.
+
+### D-RUN-2 — Startup
+
+**Proposed.** The binary links a small startup object that:
+
+1. Sets up the stack guard (if the platform requires it).
+2. Initializes thread-local storage.
+3. Runs module-level initializers in dependency order.
+4. Calls `main`.
+5. Flushes and exits.
+
+There is no runtime initialization of a GC, no scheduler, and no thread pool.
+`@no_rt` on `main` (or a `no_rt` build mode) skips steps 1–3 for freestanding
+targets.
+
+**Why.** Startup cost should be measurable in microseconds and describable in
+one paragraph.
+
+### D-RUN-3 — Exit codes
+
+**Accepted (2026-12-20).**
+
+| Code | Meaning |
+| --- | --- |
+| 0 | success |
+| 1 | error returned from `main` or test failure |
+| 2 | usage error (bad CLI arguments) |
+| 101 | panic (Rust-compatible value, so tooling expectations match) |
+| 134 | abort (SIGABRT), when `panic=abort` |
+
+**Open sub-questions.** Should panic exit with 101 or with the signal that
+caused it? (Proposal: 101 for unwinding panics, 134 for aborts, documented.)
+
+### D-RUN-4 — Panics
+
+**Accepted (2026-12-20).** A panic prints:
+
+```
+thread 0 panicked at src/main.nyx:12:5
+index out of bounds: the len is 3 but the index is 5
+
+stack backtrace:
+   0: main.foo
+   1: main
+```
+
+Backtrace detail is controlled by `NYX_BACKTRACE=0|1|full`, defaulting to
+`1`. Unwinding runs `defer`s; `panic=abort` does not.
+
+**Why.** A panic message without a location is a support ticket. The
+environment variable follows the convention users already know.
+
+### D-RUN-5 — Arguments and environment
+
+**Accepted (2026-12-20).** `std.os.args()` returns `[]str` including the program name at
+index 0. `std.os.env(name)` returns `?str`; `std.os.env_all()` iterates.
+Invalid UTF-8 in arguments is replaced lossily and a warning is printed once,
+unless `std.os.args_raw()` is used.
+
+**Open sub-questions.** Is there an `OsString` type for exact bytes? (Proposal:
+deferred unless Windows support lands.)
+
+### D-RUN-6 — Signals and cleanup
+
+**Accepted (2026-12-20).** No `atexit` hooks and no signal handlers registered by the
+runtime by default. `std.os.signal` installs a handler explicitly. `defer` at
+the top of `main` is the cleanup mechanism for normal exit; a `SIGKILL` or
+`panic=abort` skips it, and the documentation says so.
+
+**Why.** A runtime that installs handlers you did not ask for makes embedded
+use and `exec`-style programs harder.
+
+## Open questions
+
+- **Q-RUN-1** Is there a `no_std`/freestanding mode with no startup object at
+  all, and what does `main` become?
+- **Q-RUN-2** (Closed 2026-12-20 by D-VIS-6, D-SYS-3) The runtime does
+  not depend on libc by default; libc is linked only when the program uses C
+  interop.
+- **Q-RUN-3** Are module-level initializers allowed to fail, and what happens
+  if one does?
+- **Q-RUN-4** Is there a way to get a panic hook (a user function called before
+  the message is printed)?
+- **Q-RUN-5** How large is the smallest hello-world binary, and is that a
+  tracked number?
+
+## Cross-references
+
+- Panics and error returns: [06 Errors](06-errors.md).
+- Startup and libc: [11 Systems access](11-systems-access.md).
+- Debug info for backtraces: [14 Tooling](14-tooling.md).
+- Exit codes for the CLI: [14 Tooling](14-tooling.md).

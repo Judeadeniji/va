@@ -1,0 +1,193 @@
+# 14 — Tooling
+
+**Status:** Working draft. Nothing here is ratified.
+
+## Scope
+
+The command-line interface, the built-in test framework, debugger support, the
+language server, documentation generation, and the linter. The principle
+throughout: one binary, no required plugins.
+
+## CLI
+
+### D-TOO-1 — Commands
+
+**Accepted (2026-12-20).** Commands are executable statements that invoke the compiler, test runner, formatter, or other tools. Each command has a distinct name and may accept arguments.
+
+**Amendments.**
+1. `nyx build` compiles the current module to a bytecode file.
+2. `nyx test` runs all tests in the project.
+3. `nyx fmt` formats the current module using the standard formatter.
+3. `nyx run` executes a module as a script.
+
+**Why.** Clear, consistent command names make the toolchain predictable and scriptable.
+
+**Alternatives.** Different command names for each operation, or a single command with subcommands. The current approach is simpler and more discoverable.
+
+```
+nyx new <name>              create a package
+nyx build [--target T]      compile
+nyx run [-- args...]        compile and run
+nyx test [filter]           build and run tests
+nyx check                   typecheck only, no codegen
+nyx fmt [--check]           format or verify formatting
+nyx doc                     generate documentation
+nyx lint                    run the linter
+nyx add <pkg>               add a dependency
+nyx remove <pkg>            remove a dependency
+nyx update                  update the lockfile
+nyx explain <code>          explain a diagnostic code
+nyx lsp                     start the language server on stdio
+```
+
+Global flags: `--verbose`, `--quiet`, `--color=auto|always|never`,
+`--message-format=human|json`.
+
+**Why.** `check` separate from `build` is what editors and CI need. `explain`
+is what makes error codes useful rather than decorative.
+
+**Open sub-questions.** Is `nyx fmt` part of the compiler binary or a separate
+tool? (Proposal: same binary, because it shares the parser and must not drift.)
+
+### D-TOO-2 — Exit codes
+
+**Accepted (2026-12-20).** Exit codes are:
+- `0` success
+- `1` compilation or test failure
+- `2` usage error
+- `3` internal compiler error (ICE)
+
+**Why.** Consistent exit codes allow CI systems to distinguish between build failures, test failures, and usage errors. Treating all test failures as `1` simplifies CI configuration.
+
+**Alternatives.** Different codes for different failure types (e.g., 2 for test failures) would increase complexity without clear benefit. The current scheme is simple and matches common practice.
+
+## Testing
+
+### D-TOO-3 — Built-in test framework
+
+**Proposed.**
+
+```
+test "addition works" {
+    assert(1 + 1 == 2, "math is broken")
+}
+
+test "parse rejects empty input" {
+    expect_error(parse(""), .UnexpectedEof)
+}
+```
+
+`test` is not a keyword (D-SYN-5): a `test "name" { ... }` block is recognized
+contextually at item position, so `test` remains usable as an ordinary
+identifier. Test blocks are collected per module and run by `nyx test`. No
+imports are needed, no external framework, no `#[test]` attribute. A filter
+argument runs a subset by name substring. Tests run in parallel by default with
+`--test-threads=1` to serialize.
+
+**Why.** A language that ships without a test story ships with a thousand
+incompatible ones. Built-in tests also give the compiler a natural place to
+run examples in documentation.
+
+**Open sub-questions.** Do tests get their own allocator and their own
+`main`? (Proposal: yes, a generated runner with a per-test arena, so a leaking
+test does not poison the next one.)
+
+### D-TOO-3 — Built-in test framework
+
+**Proposed.**
+
+`test "addition works" {
+    assert(1 + 1 == 2, "math is broken")
+}
+
+test "parse rejects empty input" {
+    expect_error(parse(""), .UnexpectedEof)
+}
+
+**Proposed.** Human-readable by default with pass/fail per test and a summary;
+`--message-format=json` emits one object per test event with name, status,
+duration, and failure message.
+
+### D-TOO-4 — Test output
+
+**Proposed.** Human-readable by default with pass/fail per test and a summary;
+`--message-format=json` emits one object per test event with name, status,
+duration, and failure message.
+
+## Debugging
+
+### D-TOO-5 — Debug info and debuggers
+
+**Accepted (2026-12-20).** DWARF debug info in debug and release-safe builds, consumed by `gdb` and `lldb`. `nyx run --debug` starts the program under the debugger if one is found. Nyx does not ship its own debugger.
+
+**Amendments.** Are Nyx types mapped to DWARF well enough to print a `Bytes` in the debugger? (Accepted: yes for structs and slices, with a pretty-printer script for collections.)
+
+**Why.** Writing a debugger is a multi-year project; DWARF support is a multi-month one and gets every existing tool for free.
+
+## Language server
+
+### D-TOO-6 — LSP scope
+
+**Accepted (2026-12-20).** `nyx lsp` over stdio, supporting in v0: diagnostics,
+formatting, hover (type and doc comment), go-to-definition, find references,
+and rename. Completion is later.
+
+**Why.** Diagnostics and formatting are 80% of the value and reuse the compiler
+directly. Completion requires a partially-invalid-AST story that the compiler does
+not have yet.
+
+### D-TOO-7 — Editor support
+
+**Accepted (2026-12-20).** A tree-sitter grammar for syntax highlighting in editors that
+use it, plus the LSP for everything semantic. A VS Code extension is the reference client.
+
+## Documentation
+
+### D-TOO-8 — Doc generation
+
+**Accepted (2026-12-20).** `///` comments attach to declarations and are extracted by `nyx doc` into HTML and JSON. Cross-references in doc comments use a backtick-and-name form (`[Vec]`, `[std.fmt.println]`) that the generator resolves and warns about when broken.
+
+**Amendments.** Are code blocks in doc comments compiled and run as tests? (Accepted: yes, opt-in per block, because doc examples that do not compile are worse than no examples.)
+
+## Linter
+
+### D-TOO-9 — Lint rules
+
+**Accepted (2026-12-20).** `nyx lint` runs a fixed set of rules, each with an ID
+(`L0001 unused variable`), a default level (allow/warn/deny), and a
+configuration override in `nyx.toml`:
+
+```toml
+[lint]
+L0001 = "deny"
+L0014 = "allow"
+```
+
+No custom rules and no plugin API in v0. Autofix (`--fix`) is planned for
+rules marked machine-applicable.
+
+**Why.** A linter that can be extended by plugins becomes a second compiler
+with a second type checker. A fixed set stays coherent.
+
+**Amendments.** `--check` mode is added for CI; it fails the build if any
+rule is violated. `--check` is equivalent to `--dry-run` but fails instead
+of reporting.
+
+## Open questions
+
+- **Q-TOO-1** Does `nyx fmt` need a `--check` mode that fails CI, or is that
+  what `--dry-run` is for? (Proposal: `--check`, explicit.)
+- **Q-TOO-2** Is there a `nyx bench` command and a benchmarking harness?
+- **Q-TOO-3** Does the test runner support fixtures, setup/teardown, and
+  per-test configuration, or is a test just a block of code?
+- **Q-TOO-4** Is there a coverage mode (`--coverage`) and how is it
+  instrumented?
+- **Q-TOO-5** Are there shell completions and a man page, or is `--help`
+  enough?
+
+## Cross-references
+
+- Diagnostics format: [15 Diagnostics](15-diagnostics.md).
+- Build modes and incremental builds: [12 Compilation](12-compilation.md).
+- Package commands and manifest: [08 Modules](08-modules-and-packages.md).
+- Doc comment syntax: [01 Syntax](01-syntax-and-grammar.md).

@@ -1,0 +1,27 @@
+# nyx
+
+A programming language, currently at the design stage.
+
+The compiler is an OCaml project. The language itself does not exist yet; the
+design lives in [`docs/`](docs/README.md), one working document per area, with
+numbered decisions and open questions. Start at
+[`docs/00-vision.md`](docs/00-vision.md).
+
+## Build & Run
+
+To build and run the project:
+
+```sh
+dune build
+./_build/default/main.exe
+```
+
+Or run directly:
+
+```sh
+dune exec main
+```
+
+## License
+
+MIT License

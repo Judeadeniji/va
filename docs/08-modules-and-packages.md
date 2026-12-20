@@ -1,0 +1,198 @@
+# 08 — Modules and packages
+
+**Status:** Working draft. Nothing here is ratified.
+
+## Scope
+
+How code is split across files, how names are imported and exported, and how
+third-party code is fetched and versioned. The manifest schema is sketched here
+but not specified.
+
+## Modules
+
+### D-MOD-1 — File is module, directory is package
+
+**Accepted (2026-12-20).** Every `.nyx` file is a module named after the file
+(`src/parser.nyx` → `parser`). A directory with a manifest is a package. The
+package's entry module is `src/main.nyx` for executables and `src/lib.nyx` for
+libraries.
+
+**Why.** One rule that maps directly onto the filesystem means there is nothing
+to configure and nothing to forget. Large projects get structure from
+directories, not from a module declaration syntax.
+
+**Alternatives.** Explicit `module foo` declarations at the top of each file
+(Java, Rust's older style). Rejected: a second source of truth that can
+disagree with the path.
+
+### D-MOD-2 — Imports are a compiler intrinsic
+
+**Accepted (2026-12-20).** `import` is not a keyword (D-SYN-5); it is a
+compiler intrinsic that takes a string literal (not a runtime string) and
+returns a module type — essentially a glorified struct of the module's
+exported names:
+
+```
+const io = import("std/io")
+const fmt = import("std/fmt")
+const geometry = import("vendor/geometry")
+
+io.println("hi")
+fmt.println("{x}")
+geometry.area(shape)
+```
+
+The binding name is chosen at the call site. The path is relative to the
+package root for dependencies and to the current directory for siblings. There
+are no wildcard imports and no implicit prelude beyond the language builtins.
+`import` resolves at compile time, so its binding may be `const` (D-VAL-2):
+a module namespace is a compile-time constant.
+
+**Why.** Explicit imports make the dependency graph readable in the file
+header, and a reader can tell where `area` comes from. Making `import` a
+built-in function instead of a statement keeps the item grammar smaller and
+allows the binding to use the same `const name = ...` form as every other
+compile-time constant. A prelude that injects names is convenient until two
+preludes disagree.
+
+**Open sub-questions.** Is there a `use` form to import individual names?
+(Proposal: no in v0; qualification is short enough and unambiguous.) Must
+`import(...)` appear at module scope only, or may it also appear in a function
+body? (Proposal: module scope only in v0, so the dependency graph is visible at
+the top of the file.)
+
+### D-MOD-3 — Visibility
+
+**Accepted (2026-12-20).** Everything is private to its module unless marked `pub`. There is
+also `pub(package)`, visible within the package but not to dependents.
+
+```
+pub fn parse(...): Ast | error { ... }
+pub(package) fn parse_inner(...): Ast { ... }
+fn helper(...): void { ... }
+```
+
+**Why.** Private by default means the public surface is a deliberate list.
+`pub(package)` covers the common case of sharing between modules of one
+package without publishing to the world.
+
+**Alternatives.** Public by default (Go, Python). Rejected: it makes every
+internal name part of the API by accident.
+
+### D-MOD-4 — Namespacing
+
+**Accepted (2026-12-20).** `@import` is a compiler intrinsic that takes a
+compile-time string literal and yields a module value. All references outside
+the current module are qualified by the binding name given at the import site:
+
+```
+const mem = @import("memory")
+mem.allocate(...)
+```
+
+There is no glob, no "everything in scope", and no shadowing of an import
+binding by a local declaration. Bindings are file-local; re-exporting must be
+an explicit declaration. Primitive types and built-in intrinsics are exempt
+from qualification (they are always available unqualified). Imports are
+allowed at file scope only.
+
+**Why.** Qualification is the cheapest form of documentation. The cost is
+typing; the formatter and the language server can help without changing the
+semantics.
+
+## Packages
+
+### D-MOD-5 — Manifest and manager
+
+**Accepted (2026-12-20).** A package is described by `nyx.toml` with name, version, edition, dependencies. Commands: `nyx new`, `nyx add`, `nyx remove`, `nyx update`, `nyx build`. Lockfile `nyx.lock` records resolution (with content hashes) and is committed. Vendoring supported by copying into `vendor/` and pointing path at it. Build is offline; network only in explicit add/update/fetch commands. `@import` names resolve against dependencies declared in nyx.toml or relative file paths. Resolution deterministic. Open: whether multiple versions of one package may coexist.
+
+**Why.** A manifest plus a lockfile is the minimum for reproducible builds. The
+format is TOML because it is boring and already has parsers everywhere.
+
+**Open sub-questions.** Version resolution strategy: minimal version selection
+(Go) or highest-compatible (Cargo)? This changes what `nyx update` means and is
+worth its own decision record.
+
+### D-MOD-6 — Versioning
+
+**Accepted (2026-12-20).** Full Semantic Versioning 2.0.0: packages are versioned
+using full SemVer (X.Y.Z[-prerelease][+build]).
+
+**Pre-1.0 compatibility rules.** For 0.x.y where x > 0, minor bumps
+(0.2.0 → 0.3.0) are treated as breaking and patch bumps (0.2.1 → 0.2.2) as
+compatible. For 0.0.z, every patch bump is breaking.
+
+**Opt-in pre-releases.** Standard version constraints (such as ^1.2.0 or ^0.3.0)
+never resolve to a pre-release version (1.3.0-alpha.1, 2.0.0-rc.1) unless the
+consumer explicitly opts into a pre-release constraint on that exact X.Y.Z tuple.
+Pre-release ordering follows strict SemVer 2.0.0 numeric and ASCII precedence rules.
+
+**Build metadata immutability.** Build metadata carries zero precedence weight
+per SemVer 2.0.0. Each X.Y.Z[-prerelease] tuple identifies a single immutable
+release—republishing the same version tuple with different +build metadata is
+rejected, and lockfiles verify integrity via cryptographic content hashes rather
+than +build tags.
+
+**Separate language editions.** The language versions separately from packages
+(see 18-specification-and-ecosystem.md). A package declares its minimum language
+edition in its manifest, is compiled under its own declared edition during from-
+source target builds (D-CMP-5), and has its edition requirement checked upfront
+by the resolver before building.
+
+**Yanked versions.** Yanked versions are excluded from fresh dependency
+resolution and lockfile updates, but remain resolvable when already pinned in an
+existing lockfile (with a warning).
+
+**Why.** Full SemVer 2.0.0 gives consumers unambiguous compatibility, pre-release
+isolation, and artifact-immutability guarantees, while separating language editions
+prevents package versions from being coupled to compiler releases.
+
+### D-MOD-7 — Module structure
+
+**Accepted (2026-12-20).** A module is a directory containing `index.nyx`. Only
+`index.nyx` is importable from other modules; other files in the directory are
+private. The compiler follows imports from the entry file; files that nothing
+imports are not compiled. `./x` resolves to `x.nyx` or `x/index.nyx`; both
+existing is an error. Relative imports may use `../` but cannot leave the
+package root. A directory with `index.nyx` is a module and may contain
+submodules. This replaces the "package or folder, never both" rule in D-STD-1.
+`*_test.nyx` files are white-box, found by name, and compiled only by `nyx
+test`. Import cycles are a compile error, including through test files.
+
+Examples: `examples/` are compiled by `nyx build --examples` and `nyx test`,
+so they don't rot, and they aren't part of a normal build. `vendor/` is
+committed and contains vendored dependencies. The build output folder
+(`build/`) is not committed. `docs/` has no meaning in v0 and is dropped
+from the layout.
+
+D-MOD-8 (single-file programs) is a good idea. It can only import standard
+packages, since there's no manifest to declare dependencies.
+
+**Accepted (2026-12-20).** A single `.nyx` file with a `main` function runs
+with `nyx run file.nyx` and builds with `nyx build file.nyx`, with no manifest.
+Same language rules as a package: there is no relaxed script mode. Only
+standard packages can be imported — no dependencies, lockfile, or network
+access. Only the named file is compiled; sibling `.nyx` files in the directory
+are ignored. Build output goes to a cache directory, never beside the source.
+Target defaults to the host, and `--target` overrides it. A leading `#!` line
+is allowed and ignored.
+
+## Open questions
+
+- **Q-MOD-1** Is there a registry, and who runs it? A registry is an
+  operational commitment, not a language feature; the design should work
+  without one (git dependencies) and treat the registry as an optimization.
+- **Q-MOD-2** Can two packages export the same module name, and how is the
+  collision reported?
+- **Q-MOD-3** Are dependencies allowed to be conditional on the target
+  platform?
+- **Q-MOD-4** Is there a build script hook (`build.nyx`), or is the build
+  declarative only? A script is more powerful and much harder to make
+  reproducible.
+- **Q-MOD-5** How are circular imports handled — error, or lazily resolved?
+
+## Cross-references
+
+- Test discovery: [14 Tooling](14-tooling.md).
+- Versioning policy for the language: [18 Specification](18-specification-and-ecosystem.md).
+- Visibility of `extern` declarations: [11 Systems access](11-systems-access.md).
