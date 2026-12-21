@@ -75,22 +75,6 @@ error type (`error` or a declared `enum(error)` type) or to its success type
 **Why.** A closed set is specifiable and testable. Intrinsics that can be
 reassigned are a security and optimization hazard.
 
-## Intrinsics
-
-### D-MET-3 — Intrinsic namespace
-
-**Proposed (2026-12-20).** Compiler intrinsics are prefixed with `@` and form a closed,
-documented set: `@size_of`, `@align_of`, `@offset_of`, `@int_cast`, `@truncate`,
-`@bit_cast`, `@ptr_cast`, `@byte_swap`, `@clz`, `@ctz`, `@pop_count`,
-`@volatile_load`, `@volatile_store`, `@type_info`, and `@is_error`. They are
-not functions; they cannot be shadowed, passed, or stored. `@is_error(x)` is a
-boolean check on an error union, and in an `if` branch it narrows `x` to its
-error type (`error` or a declared `enum(error)` type) or to its success type
-(D-ERR-3).
-
-**Why.** A closed set is specifiable and testable. Intrinsics that can be
-reassigned are a security and optimization hazard.
-
 ### D-MET-4 — Conditional compilation
 
 **Proposed.** No preprocessor. Conditions are compile-time `if` over builtin

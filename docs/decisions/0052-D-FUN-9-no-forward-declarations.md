@@ -1,4 +1,4 @@
-# D-FUN-4 — Order-Independent Top-Level Declarations
+# D-FUN-9 — Order-Independent Top-Level Declarations
 
 **Status:** Proposed
 **Date:** 2026-12-20

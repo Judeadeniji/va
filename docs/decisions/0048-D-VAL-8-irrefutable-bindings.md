@@ -1,4 +1,4 @@
-# D-VAL-2 — Irrefutable-Only Patterns in Bare Bindings
+# D-VAL-8 — Irrefutable-Only Patterns in Bare Bindings
 
 **Status:** Proposed
 **Date:** 2026-12-20

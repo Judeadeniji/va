@@ -122,7 +122,7 @@ report is cheap and catches the leaks that manual memory management produces.
 
 ## Open questions
 
-- **Q-SAF-1** (Closed 2026-12-20 by D-SAF-7) Is the safe-code guarantee a hard promise (soundness) or an
+- **Q-SAF-1** (Closed 2026-12-20 by D-SAF-12) Is the safe-code guarantee a hard promise (soundness) or an
   practical guarantee? If hard, the backend must not introduce UB that the front end
   allows.
 - **Q-SAF-2** (Closed 2026-12-20 by D-SAF-8) Are integer conversions checked by default

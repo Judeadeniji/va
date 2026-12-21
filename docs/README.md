@@ -89,7 +89,7 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-MEM-12 | no_std / No-Allocator Mode | Proposed | [decisions/0029-D-MEM-12-no-std-mode.md](decisions/0029-D-MEM-12-no-std-mode.md) |
 | D-MEM-13 | Debug Poisoning of Freed Memory | Proposed | [decisions/0030-D-MEM-13-debug-poison-freed-memory.md](decisions/0030-D-MEM-13-debug-poison-freed-memory.md) |
 | D-MEM-14 | Explicit Lexical Regions via defer | Proposed | [decisions/0031-D-MEM-14-explicit-lexical-regions.md](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
-| D-SAF-7 | Hard Soundness Guarantee for Safe Code | Proposed | [decisions/0032-D-SAF-7-hard-soundness-guarantee.md](decisions/0032-D-SAF-7-hard-soundness-guarantee.md) |
+| D-SAF-12 | Hard Soundness Guarantee for Safe Code | Proposed | [decisions/0032-D-SAF-12-hard-soundness-guarantee.md](decisions/0032-D-SAF-12-hard-soundness-guarantee.md) |
 | D-SAF-8 | Explicit Integer Conversion with @intCast | Proposed | [decisions/0033-D-SAF-8-explicit-int-cast.md](decisions/0033-D-SAF-8-explicit-int-cast.md) |
 | D-SAF-9 | Stack Overflow Checks via LLVM Stack Probes | Proposed | [decisions/0034-D-SAF-9-stack-overflow-checks.md](decisions/0034-D-SAF-9-stack-overflow-checks.md) |
 | D-SAF-10 | release-fast Retains Soundness-Critical Checks | Proposed | [decisions/0035-D-SAF-10-release-fast-soundness-checks.md](decisions/0035-D-SAF-10-release-fast-soundness-checks.md) |
@@ -103,14 +103,14 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-CON-10 | Cancellation via CancelToken | Proposed | [decisions/0043-D-CON-10-cancellation-token.md](decisions/0043-D-CON-10-cancellation-token.md) |
 | D-CON-11 | Lock-Free Atomics Guarantee | Proposed | [decisions/0044-D-CON-11-lock-free-atomics.md](decisions/0044-D-CON-11-lock-free-atomics.md) |
 | D-CON-12 | Thread Pool in std | Proposed | [decisions/0045-D-CON-12-thread-pool-in-std.md](decisions/0045-D-CON-12-thread-pool-in-std.md) |
-| D-SYN-5 | Require Explicit Main Entry Point | Proposed | [decisions/0046-D-SYN-5-main-less-form.md](decisions/0046-D-SYN-5-main-less-form.md) |
-| D-SYN-6 | Canonical Line Width: 100 Characters | Proposed | [decisions/0047-D-SYN-6-line-width-100.md](decisions/0047-D-SYN-6-line-width-100.md) |
-| D-VAL-2 | Irrefutable-Only Patterns in Bare Bindings | Proposed | [decisions/0048-D-VAL-2-irrefutable-bindings.md](decisions/0048-D-VAL-2-irrefutable-bindings.md) |
-| D-VAL-4 | No Function-Local Mutable Static Storage | Proposed | [decisions/0049-D-VAL-4-no-local-static.md](decisions/0049-D-VAL-4-no-local-static.md) |
-| D-FUN-2 | No Inline Keyword; @inline Attribute as Hint | Proposed | [decisions/0050-D-FUN-2-inline-attribute.md](decisions/0050-D-FUN-2-inline-attribute.md) |
-| D-FUN-3 | extern "C" Plus Parameterized #[callconv] | Proposed | [decisions/0051-D-FUN-3-callconv-attribute.md](decisions/0051-D-FUN-3-callconv-attribute.md) |
-| D-FUN-4 | Order-Independent Top-Level Declarations | Proposed | [decisions/0052-D-FUN-4-no-forward-declarations.md](decisions/0052-D-FUN-4-no-forward-declarations.md) |
-| D-FUN-5 | self by Value Allowed with Lint | Proposed | [decisions/0053-D-FUN-5-self-by-value.md](decisions/0053-D-FUN-5-self-by-value.md) |
+| D-SYN-10 | Require Explicit Main Entry Point | Proposed | [decisions/0046-D-SYN-10-main-less-form.md](decisions/0046-D-SYN-10-main-less-form.md) |
+| D-SYN-11 | Canonical Line Width: 100 Characters | Proposed | [decisions/0047-D-SYN-11-line-width-100.md](decisions/0047-D-SYN-11-line-width-100.md) |
+| D-VAL-8 | Irrefutable-Only Patterns in Bare Bindings | Proposed | [decisions/0048-D-VAL-8-irrefutable-bindings.md](decisions/0048-D-VAL-8-irrefutable-bindings.md) |
+| D-VAL-9 | No Function-Local Mutable Static Storage | Proposed | [decisions/0049-D-VAL-9-no-local-static.md](decisions/0049-D-VAL-9-no-local-static.md) |
+| D-FUN-7 | No Inline Keyword; @inline Attribute as Hint | Proposed | [decisions/0050-D-FUN-7-inline-attribute.md](decisions/0050-D-FUN-7-inline-attribute.md) |
+| D-FUN-8 | extern "C" Plus Parameterized #[callconv] | Proposed | [decisions/0051-D-FUN-8-callconv-attribute.md](decisions/0051-D-FUN-8-callconv-attribute.md) |
+| D-FUN-9 | Order-Independent Top-Level Declarations | Proposed | [decisions/0052-D-FUN-9-no-forward-declarations.md](decisions/0052-D-FUN-9-no-forward-declarations.md) |
+| D-FUN-10 | self by Value Allowed with Lint | Proposed | [decisions/0053-D-FUN-10-self-by-value.md](decisions/0053-D-FUN-10-self-by-value.md) |
 | D-FUN-6 | Receiver Rules: Single-Step Auto-ref / Auto-deref | Proposed | [decisions/0054-D-FUN-6-receiver-rules.md](decisions/0054-D-FUN-6-receiver-rules.md) |
 | D-CTL-8 | Runtime semantics of `unreachable` | Proposed | [decisions/0055-D-CTL-8-unreachable-runtime-semantics.md](decisions/0055-D-CTL-8-unreachable-runtime-semantics.md) |
 | D-MOD-9 | Package Registry & Operator | Proposed | [decisions/0056-D-MOD-9-package-registry.md](decisions/0056-D-MOD-9-package-registry.md) |

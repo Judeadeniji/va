@@ -1,4 +1,4 @@
-# D-SYN-6 — Canonical Line Width: 100 Characters
+# D-SYN-11 — Canonical Line Width: 100 Characters
 
 **Status:** Proposed
 **Date:** 2026-12-20

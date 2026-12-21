@@ -1,4 +1,4 @@
-# D-SYN-5 — Require Explicit Main Entry Point
+# D-SYN-10 — Require Explicit Main Entry Point
 
 **Status:** Proposed
 **Date:** 2026-12-20

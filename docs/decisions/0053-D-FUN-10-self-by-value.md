@@ -1,4 +1,4 @@
-# D-FUN-5 — self by Value Allowed with Lint
+# D-FUN-10 — self by Value Allowed with Lint
 
 **Status:** Proposed
 **Date:** 2026-12-20

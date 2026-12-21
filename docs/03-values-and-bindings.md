@@ -188,7 +188,7 @@ one function, if the compiler can tell.)
   f = fs.open(path)?
   defer f.close()
   ```
-- **Q-VAL-2** (Closed 2026-12-20 by D-VAL-2) Are bindings allowed to be pattern-matched in bare bindings and
+- **Q-VAL-2** (Closed 2026-12-20 by D-VAL-8) Are bindings allowed to be pattern-matched in bare bindings and
   `var`, or is that `switch` only? (Proposal: products bare/`var`, sums in
   `switch`.)
 - **Q-VAL-3** (Closed 2026-12-19 by D-VAL-5) There is no uninitialized storage.

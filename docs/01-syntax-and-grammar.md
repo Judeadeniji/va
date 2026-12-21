@@ -395,9 +395,9 @@ the continuation rule as a line-joining pre-pass in the lexer.
   generics in v0, so `<` is only comparison. If generics return, this question
   reopens.
 - **Q-SYN-4** (Closed 2026-12-19) Attributes use the `#[ … ]` bracket syntax, e.g. `#[align(16)] field: i32`. This keeps attributes visually distinct from intrinsics (which keep `@` prefix) and from ordinary code.
-- **Q-SYN-5** (Closed 2026-12-20 by D-SYN-5) Is there a module-level `main`-less form, or must every program
+- **Q-SYN-5** (Closed 2026-12-20 by D-SYN-10) Is there a module-level `main`-less form, or must every program
 require an explicit main entry point for executable builds; disallow top-level executable statements.
-- **Q-SYN-6** (Closed 2026-12-20 by D-SYN-6) Line width: 100 or 80? (Proposal is 100; 80 is a real
+- **Q-SYN-6** (Closed 2026-12-20 by D-SYN-11) Line width: 100 or 80? (Proposal is 100; 80 is a real
 column width target; 100 characters as the canonical `nyx fmt` target width.
 - **Q-SYN-7** (Closed 2026-12-19) Are binding keywords required? Yes:
   `const` marks runtime immutable bindings, `comptime const` marks true

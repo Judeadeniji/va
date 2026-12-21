@@ -12,10 +12,10 @@ Anonymous products (tuples) need to share the array bracket syntax `[N]T` /
 literals when no explicit target type is given, and the design must cover
 1-tuples, out-of-bounds access, copyability, and liveness of destructured
 values. This decision completes the tuple story that was accepted together with
-D-FUN-3 (multiple return values).
+D-FUN-1 (multiple return values).
 
 The tuple syntax (`[i32, str]`, `[7, "a"]`, `[a, b] = pair`) was already
-accepted on 2026-12-20 with D-FUN-3; this decision records the remaining
+accepted on 2026-12-20 with D-FUN-1; this decision records the remaining
 semantic rules.
 
 ## Options considered
@@ -73,11 +73,11 @@ remain the right choice for anything with meaning.
 ## Open questions
 
 None. All tuple-specific questions are settled by this decision and by
-D-FUN-3.
+D-FUN-1.
 
 ## References
 
-- D-FUN-3 — Multiple return values (accepted 2026-12-20)
+- D-FUN-1 — Multiple return values (accepted 2026-12-20)
 - D-TYP-4 — Structs are record declarations (accepted 2026-12-20)
 - D-TYP-6 — Arrays, slices, many-pointers (accepted 2026-12-20)
 - D-TYP-14 — Anonymous record types and literals (accepted 2026-12-20)

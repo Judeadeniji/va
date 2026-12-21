@@ -1,4 +1,4 @@
-# D-VAL-4 — No Function-Local Mutable Static Storage
+# D-VAL-9 — No Function-Local Mutable Static Storage
 
 **Status:** Proposed
 **Date:** 2026-12-20

@@ -1,4 +1,4 @@
-# D-FUN-2 — No Inline Keyword; @inline Attribute as Hint
+# D-FUN-7 — No Inline Keyword; @inline Attribute as Hint
 
 **Status:** Proposed
 **Date:** 2026-12-20

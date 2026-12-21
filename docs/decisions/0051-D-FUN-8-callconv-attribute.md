@@ -1,4 +1,4 @@
-# D-FUN-3 — extern "C" Plus Parameterized #[callconv]
+# D-FUN-8 — extern "C" Plus Parameterized #[callconv]
 
 **Status:** Proposed
 **Date:** 2026-12-20

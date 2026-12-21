@@ -1,4 +1,4 @@
-# D-SAF-7 — Hard Soundness Guarantee for Safe Code
+# D-SAF-12 — Hard Soundness Guarantee for Safe Code
 
 **Status:** Proposed
 **Date:** 2026-12-20

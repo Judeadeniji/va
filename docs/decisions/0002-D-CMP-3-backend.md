@@ -60,6 +60,8 @@ non-RAII liveness/bounds contracts — resolved before LLVM emission. MIR is
 structured for the language's semantics and testability, not as an abstract
 cross-backend shim.
 
+**Roadmap and platform caveat.** LLVM for v0.1; native backend is a stated 1.x goal; the toolchain is not C-free until then. On macOS and Windows, even "libc-free" programs call system libraries, because raw syscalls aren't stable there.
+
 **Toolchain & Pinning Rules.**
 - Pinned major/minor release: CI, developer docs, and compiler tests must pin a
   single LLVM major version (and tested minor/toolchain release) for v0.1; upgrades

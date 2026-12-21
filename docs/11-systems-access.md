@@ -127,21 +127,6 @@ means unaligned access is never accidental.
 
 ## Raw access
 
-### D-SYS-4 — Volatile
-
-**Proposed (2026-12-20).** Volatile is expressed with intrinsics, not a type
-qualifier: `@volatile_load(ptr)`, `@volatile_store(ptr, value)`. There is no
-`volatile` keyword.
-
-**Why.** A qualifier infects every type it touches and interacts badly with
-generics and with struct layout. Intrinsics keep the property local to the
-access, which is where it actually matters.
-
-**Alternatives.** `volatile *T` (C). Rejected for the reasons above; worth
-revisiting if the intrinsic form proves noisy in drivers.
-
-## Raw access
-
 ### D-SYS-5 — Raw memory
 
 **Proposed.** `std.mem.copy`, `std.mem.set`, `std.mem.zero`,
