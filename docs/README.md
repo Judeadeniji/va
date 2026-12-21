@@ -99,7 +99,7 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-ERR-11 | Explicit Error/Optional Conversion Only | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0039-D-ERR-11-error-optional-conversion.md](decisions/0039-D-ERR-11-error-optional-conversion.md) |
 | D-ERR-12 | Error Tags Are Opaque and ABI-Unstable | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0040-D-ERR-12-error-tag-numeric-values.md](decisions/0040-D-ERR-12-error-tag-numeric-values.md) |
 | D-CON-8 | Structured Concurrency via `std.thread.scope` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0041-D-CON-8-structured-concurrency.md](decisions/0041-D-CON-8-structured-concurrency.md) |
-| D-CON-9 | Panics on join | Superseded | [decisions/0042-D-CON-9-panic-on-join.md](decisions/0042-D-CON-9-panic-on-join.md) |
+| D-CON-9 | Panics on join | Superseded by D-CON-14 (2026-12-20); panic behavior re-adopted, revised, in D-ERR-13 (2026-12-21) | [decisions/0042-D-CON-9-panic-on-join.md](decisions/0042-D-CON-9-panic-on-join.md) |
 | D-CON-10 | Cancellation via CancelToken | Superseded (2026-12-21) by D-CON-15 | [decisions/0043-D-CON-10-cancellation-token.md](decisions/0043-D-CON-10-cancellation-token.md) |
 | D-CON-11 | Lock-Free Atomics Guarantee | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0044-D-CON-11-lock-free-atomics.md](decisions/0044-D-CON-11-lock-free-atomics.md) |
 | D-CON-12 | Thread Pool in std | Accepted (user-ratified 2026-12-21, amended; amended 2026-12-21 by D-CON-15) | [decisions/0045-D-CON-12-thread-pool-in-std.md](decisions/0045-D-CON-12-thread-pool-in-std.md) |
@@ -118,7 +118,7 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-MOD-11 | Target-Conditional Dependencies | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0058-D-MOD-11-target-deps.md](decisions/0058-D-MOD-11-target-deps.md) |
 | D-MOD-12 | No Build Script Hook | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0059-D-MOD-12-build-hook.md](decisions/0059-D-MOD-12-build-hook.md) |
 | D-MOD-13 | Circular Imports | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0060-D-MOD-13-circular-imports.md](decisions/0060-D-MOD-13-circular-imports.md) |
-| D-CON-14 | Panics on join (revised) | Superseded | [decisions/0061-D-CON-14-panic-terminates-process.md](decisions/0061-D-CON-14-panic-terminates-process.md) |
+| D-CON-14 | Panics on join (revised) | Superseded by D-ERR-13 (2026-12-21) | [decisions/0061-D-CON-14-panic-terminates-process.md](decisions/0061-D-CON-14-panic-terminates-process.md) |
 | D-ERR-13 | Panics unwind to the task boundary | Accepted (user-ratified 2026-12-21) for the direction only | [decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) |
 | D-CTL-9 | Flow analysis | Accepted (user-ratified 2026-12-21), direction only | [decisions/0063-D-CTL-9-flow-analysis.md](decisions/0063-D-CTL-9-flow-analysis.md) |
 | D-CON-15 | Backdrop | Proposed (2026-12-21); three scope rulings Accepted (user-ratified 2026-12-21) | [decisions/0064-D-CON-15-backdrop.md](decisions/0064-D-CON-15-backdrop.md) |
@@ -226,7 +226,7 @@ Decisions defined inline in the numbered documents:
 | D-CON-3 | Synchronization primitives | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
 | D-CON-4 | Atomics | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
 | D-CON-5 | Message passing | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
-| D-CON-6 | Data races are undefined behavior | Accepted (user-ratified 2026-12-21) for the rule, Option A, and read-only borrowing in `thread.scope`. The mechanism section is Proposed. | [10-concurrency.md](10-concurrency.md) |
+| D-CON-6 | Data races are undefined behavior | Accepted (user-ratified 2026-12-21) for the rule and Option A. The mechanism section is Proposed. | [10-concurrency.md](10-concurrency.md) |
 | D-CON-7 | Thread-local storage | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
 | D-SYS-1 | C interop | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [11-systems-access.md](11-systems-access.md) |
 | D-SYS-2 | Inline assembly | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [11-systems-access.md](11-systems-access.md) |
@@ -302,7 +302,7 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | Governance: `0.x` Project Lead (BDFL), unified `docs/decisions/` lifecycle, normative change gate (amended) | [D-ECO-9](decisions/0024-D-ECO-9-governance.md) |
 | 2026-12-21 | Memory: compiler-managed lexical/call-frame regions (stack + escape-checked frame bump-arenas) with compile-time escape analysis; rewritten from manual `Region.init` draft | [D-MEM-14](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
 | 2026-12-21 | Safety: zero UB in safe code, UB confined to `unsafe`/FFI; `release-fast` retains soundness checks (D-SAF-1 amended); data races require `unsafe` until enforced | [D-SAF-12](decisions/0032-D-SAF-12-hard-soundness-guarantee.md) |
-| 2026-12-21 | Data-race freedom in safe code; unsynchronized shared mutable state across threads requires `unsafe`; read-only `thread.scope` borrowing allowed | [D-CON-6](10-concurrency.md) |
+| 2026-12-21 | Data-race freedom in safe code; unsynchronized shared mutable state across threads requires `unsafe`; `thread.scope` scope borrowing limited to immutable-by-construction `const` bindings and static `str` | [D-CON-6](10-concurrency.md) |
 | 2026-12-21 | Errors cross threads by value; link-time resolved process-unique opaque tags; payloads obey escape/race rules | [D-ERR-10](decisions/0038-D-ERR-10-errors-across-threads.md) |
 | 2026-12-21 | No general-purpose thread pool in `std`; no implicit background pools; pools live in external packages | [D-CON-12](decisions/0045-D-CON-12-thread-pool-in-std.md) |
 | 2026-12-21 | `unreachable` is a checked trap in all modes that raises an ordinary D-ERR-13 panic and unwinds to the task boundary | [D-CTL-8](decisions/0055-D-CTL-8-unreachable-runtime-semantics.md) |

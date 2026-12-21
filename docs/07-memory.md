@@ -171,10 +171,13 @@ not be reachable from safe code.
 - **Q-MEM-2** (Closed 2026-12-20 by D-MEM-10) Are allocators allowed to fail, and is failure `T | AllocError` or `?T`?
   (Proposal: `?`, because out-of-memory is not an error tag the caller can
   usually do anything about.)
-- **Q-MEM-3** Does `defer` run before or after the return value is evaluated?
-  (Proposal: after, so the deferred code can read the result.)
-- **Q-MEM-4** Is there a `no_std` mode with no allocator at all, for
-  freestanding targets?
+- **Q-MEM-3** (Closed 2026-12-20 by D-MEM-11) Does `defer` run before or after
+  the return value is evaluated? After — the return expression is evaluated
+  into the return slot first, then `defer` runs, then control returns to the
+  caller.
+- **Q-MEM-4** (Closed 2026-12-20 by D-MEM-12) Is there a `no_std` mode with no
+  allocator at all, for freestanding targets? Yes — freestanding core is split
+  from `std`, with explicit allocator passing and zero heap dependency.
 - **Q-MEM-5** (Closed 2026-12-20 by D-MEM-13) How do slices of a freed buffer behave in debug builds — poison,
   or trap? (Proposal: the debug allocator poisons on free.)
 - **Q-MEM-6** (Closed 2026-12-20 by D-MEM-14; final 2026-12-21) Are regions tied to a lexical scope (compiler-managed, freed

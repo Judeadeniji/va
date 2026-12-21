@@ -1,6 +1,6 @@
 # D-CON-14 — Panics on join (revised)
 
-**Status:** Superseded  
+**Status:** Superseded by D-ERR-13 (2026-12-21).  
 **Date:** 2026-12-20  
 **Supersedes:** D-CON-9 (panic clause only)  
 **Superseded by:** D-ERR-13  

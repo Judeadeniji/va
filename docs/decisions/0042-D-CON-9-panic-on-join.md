@@ -1,6 +1,6 @@
 # D-CON-9 — Panics on join
 
-**Status:** Superseded
+**Status:** Superseded by D-CON-14 (2026-12-20); panic behavior re-adopted, revised, in D-ERR-13 (2026-12-21).
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** D-ERR-13

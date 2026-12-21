@@ -117,7 +117,8 @@ the first place.
 - **Q-MET-1** (Closed 2026-12-19) When generics arrive, they reuse
   `comptime` type parameters (D-MET-1 mechanism), not dedicated syntax.
 - **Q-MET-2** (Closed 2026-12-20) Errors are reported with spans into the
-  `comptime` block, and a note about which call triggered it.- **Q-MET-3** Can `comptime` code read files (e.g. embed an asset at build
+  `comptime` block, and a note about which call triggered it.
+- **Q-MET-3** Can `comptime` code read files (e.g. embed an asset at build
   time)? (Proposal: yes, through an explicit build-time API that records the
   file as a dependency, so incremental builds stay correct.)
 - **Q-MET-4** Is there a way to iterate over struct fields at compile time

@@ -194,8 +194,10 @@ one function, if the compiler can tell.)
 - **Q-VAL-3** (Closed 2026-12-19 by D-VAL-5) There is no uninitialized storage.
   Every binding is zero-initialized or starts as an optional `null`; types with
   no valid all-zero value require an explicit initializer.
-- **Q-VAL-4** Does Nyx have `static`-style persistent storage inside functions?
-  (Proposal: no; use module-level `var`.)
+- **Q-VAL-4** (Closed 2026-12-20 by D-VAL-9) Does Nyx have `static`-style
+  persistent storage inside functions? No — only compile-time `const`
+  declarations are allowed inside functions; persistent mutable state is
+  explicit at module scope.
 - **Q-VAL-5** (Closed 2026-12-19 by D-VAL-1) No `val` keyword: immutable runtime
   bindings are bare (`name = expr`), mutable bindings use `var`, and `const` is
   compile-time only.

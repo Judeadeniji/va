@@ -117,27 +117,26 @@ ownership of a pointer".
 
 ### D-CON-6 — Data-race freedom in safe code; UB only inside `unsafe`
 
-**Status:** Accepted (user-ratified 2026-12-21) for the rule, Option A, and read-only borrowing in `thread.scope`. The mechanism section is **Proposed**.
+**Status:** Accepted (user-ratified 2026-12-21) for the rule, Option A. The mechanism section is **Proposed**.
 
 **Depends on:** D-SAF-12 (Accepted (user-ratified 2026-12-21)).
 
 **What it decides:** Safe Nyx code cannot construct a data race. Unsynchronized concurrent access with at least one write is undefined behavior, but only inside `unsafe`. Any operation, mutable global, or pointer transfer that permits unsynchronized shared mutable state across threads requires `unsafe`. UB is defined at the language level. LLVM's memory model is the current backend's realization (D-CMP-3), not the definition.
 
-**Ruled (Accepted, user-ratified 2026-12-21):** `thread.scope` children may borrow parent data read-only in safe code. Mutable sharing goes through a synchronization primitive.
+**Ruled (Accepted, user-ratified 2026-12-21):** In safe code, `thread.scope` children may borrow only: (a) `const` bindings whose type contains no pointer, slice or many-pointer, and (b) `str` values that refer to static data (string literals and module-level `const`). Everything else is passed by copy, through a sync primitive (D-CON-3/4/5), or requires `unsafe`. Type-level read‑only pointers and slices (`*const T`, `[]const T`) are not added in v0.1; a read‑only view does not stop a mutable alias elsewhere from writing, and D-MEM‑5 has no aliasing rules. Record this as an open sub‑question (Proposed).
 
 **Mechanism (Proposed):**
 - Values are copied across threads (D-MEM-9), not moved. A type containing a mutable pointer, slice or many-pointer cannot be passed to `thread.spawn` or `thread.spawn_alloc` in safe code. This is a structural type check, not borrow checking.
 - Built-in sync types (`Mutex`, `RwLock`, `Condvar`, atomics, `Channel`) are exempt.
 - Module-level `var` reachable from a spawned function must be `#[thread_local]`, atomic, or behind a `Mutex`. Otherwise access requires `unsafe`.
-- How "read-only borrow" is expressed depends on the section 0 report. If Nyx has no read-only pointer or slice, say so and propose the smallest addition. Don't invent one.
-- A stack-linked `Backdrop` (D-CON-15) crossing into `thread.scope` children is the one named exception to "no cross-thread frame references". It is read-only for children and unlinked by the parent's `defer`.
-- Cost: passing a slice of data to a worker needs a sync wrapper or `unsafe`.
+- A stack‑linked `Backdrop` (D-CON-15) crossing into `thread.scope` children is the one named exception to "no cross-thread frame references". It is read‑only for children and unlinked by the parent's `defer`.
+- Cost: borrowing a mutable buffer or slice in a scope needs a sync wrapper or `unsafe`.
 
 **Supplemental diagnostics:** lints, `heap.debug` (D-MEM-7, D-MEM-13) and optional race instrumentation. They are not the guarantee.
 
 **Options:** A (selected) gate shared mutable state behind `unsafe`. B (rejected) races are UB in safe code, violates D-SAF-12. C (rejected) borrow checker and Send/Sync, conflicts with D-VIS-3. D (rejected) races as runtime traps, per-access cost (Pillar 1).
 
-**Open sub-questions (Proposed):** (1) read-only pointers or slices, per the section 0 report; (2) is the structural check precise enough for nested types and unions; (3) is this a Send/Sync system under another name? Compare and report.
+**Open sub-questions (Proposed):** (1) read‑only pointers or slices, and whether a type‑level `*const`/`[]const` story can be added later; (2) is the structural check precise enough for nested types and unions; (3) is this a Send/Sync system under another name? Compare and report.
 
 **Previous wording (Proposed (2026-12-20)):**
 ```

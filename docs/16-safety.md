@@ -108,8 +108,11 @@ report is cheap and catches the leaks that manual memory management produces.
   (`@int_cast(x)` panics) or is truncation the default?
 - **Q-SAF-3** (Closed 2026-12-20 by D-SAF-9) Is there a stack-overflow check (guard page vs explicit depth
   counter)?
-- **Q-SAF-4** Does `release-fast` remove all checks, or is there a
-  `--no-checks` flag separate from the optimization level?
+- **Q-SAF-4** (Closed 2026-12-20 by D-SAF-10) Does `release-fast` remove all
+  checks, or is there a `--no-checks` flag separate from the optimization level?
+  `release-fast` strips `debug_assert` and debug instrumentation but retains
+  soundness-critical checks; unchecked operations require explicit per-call-site
+  `unsafe`, never a global flag.
 - **Q-SAF-5** (Closed 2026-12-20 by D-SAF-11) Are there runtime assertions in the standard library that cannot
   be disabled (e.g. invariant checks in Bytes)?
 

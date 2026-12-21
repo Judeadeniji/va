@@ -47,8 +47,10 @@
 - **Q-FUN-3** (Closed 2026-12-20 by D-FUN-8) Are there function attributes for calling convention, e.g. `#[naked]`, `#[interrupt]`, `#[cold]`? Which ones are in v0?
 - **Q-FUN-4** (Closed 2026-12-20 by D-FUN-9) Can a function be declared before its body is defined, for mutual recursion across modules? (Proposal: no forward declarations; module-level order independence covers it.)
 - **Q-FUN-5** (Closed 2026-12-20 by D-FUN-10) Is `self` by value ever allowed, and what does it mean for a struct that is not `Copy`?
-- **Q-FUN-6** Receiver rules for the `recv.method(args)` sugar (D-FUN-6):
-  - When the first parameter is `*T` and the receiver already has type `*T`, no multi-hop deref chains and no implicit dynamic dispatch.
+- **Q-FUN-6** (Closed 2026-12-20 by D-FUN-6) Receiver rules for the
+  `recv.method(args)` sugar:
+  - Single-step auto-ref / auto-deref between `T` and `*T`; no multi-hop deref
+    chains and no implicit dynamic dispatch.
 
 ## Cross-references
 
