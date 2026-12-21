@@ -50,6 +50,7 @@ them are ratified. Treat them as a design notebook with stable addresses.
 | 16 | [Safety](16-safety.md) | Bounds checks, overflow, undefined behavior, uninitialized memory |
 | 17 | [Runtime](17-runtime.md) | Entry point, startup, exit codes, panics, arguments, environment |
 | 18 | [Specification and ecosystem](18-specification-and-ecosystem.md) | Spec, grammar, examples, editor support, compatibility policy |
+| roadmap | [Roadmap](roadmap.md) | Seven-phase end-to-end compiler build pipeline |
 
 
 ## Standalone decision records
