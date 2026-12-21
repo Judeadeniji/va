@@ -7,7 +7,7 @@
 
 ## Context
 
-D-CTL-4 defines `unreachable` as a diverging statement of type `never`, and D-CTL-6 establishes `defer` cleanup behavior during panic unwinding. D-SAF-3 establishes that reaching `unreachable` at runtime is not undefined behavior. To make lowering deterministic across `debug`, `release-safe`, and `release-fast` builds—and consistent with `defer` (`D-CTL-6`) and structured concurrency (`D-CON-8`, `D-CON-9`)—the exact runtime termination and cleanup semantics must be specified.
+D-CTL-4 defines `unreachable` as a diverging statement of type `never`, and D-CTL-6 establishes that `defer` does not run on a panic. D-SAF-3 establishes that reaching `unreachable` at runtime is not undefined behavior. To make lowering deterministic across `debug`, `release-safe`, and `release-fast` builds—and consistent with `defer` (`D-CTL-6`) and structured concurrency (`D-CON-8`, `D-CON-14`)—the exact runtime termination and cleanup semantics must be specified.
 
 ## Decision
 
@@ -30,4 +30,4 @@ Without unwinding, a panicking thread terminates the process immediately; there 
 
 - **Soundness preserved in `release-fast`:** Exhaustiveness guards and post-check `unreachable` markers cannot silently fall through into UB under optimization.
 - **No hidden cleanup cost:** `defer` only runs on normal exit paths, matching Pillar 1 and Pillar 2.
-- **Conflict with D-CON-9:** D-CON-9 currently specifies that joining a panicking thread returns `T | E` instead of re-panicking. That mechanism requires panic propagation between threads, which is incompatible with "panic terminates the process." D-CON-9 should be revised (panic terminates the process immediately; `join` cannot observe a panicking thread) or D-CTL-8 should be scoped so that "panic terminates the process" applies only when the panic reaches the main thread or an unjoined thread.
+- **Conflict with D-CON-9 resolved:** D-CON-9 previously specified that joining a panicking thread returns `T | E` instead of re-panicking. That mechanism required panic propagation between threads, which is incompatible with "panic terminates the process." D-CON-14 resolves the conflict by superseding D-CON-9's panic clause: panic terminates the process immediately, and `join` cannot observe a panicking thread.

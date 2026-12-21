@@ -50,7 +50,7 @@ crash with a line number.
 
 - Data races (concurrent writes to same memory location without synchronization)
 - Calling a function through a pointer with incompatible type
-- Violating the `extern "c"` contract (e.g., unwinding across extern calls)
+- Violating the `extern "c"` contract (e.g., foreign unwinding across an extern call)
 
 `unreachable` being reached is **not** UB; it is a checked runtime trap per D-CTL-8 (panic terminates process, defer does not run).
 

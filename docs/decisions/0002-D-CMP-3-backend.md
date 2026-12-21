@@ -1,6 +1,7 @@
 # D-CMP-3 — Backend
 
 **Status:** Proposed
+**Note:** Previously marked Accepted (2026-12-20, user override); reset to Proposed pending re-ratification.
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —

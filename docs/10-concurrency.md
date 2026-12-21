@@ -25,8 +25,12 @@ wrong allocator.
 ### D-CON-2 — Spawning
 
 **Proposed (2026-12-20).** `spawn` takes a function and an argument tuple,
-returns a `JoinHandle`. `join()` returns the task's result or propagates a
-panic. `detach()` exists for fire-and-forget tasks and is a lint trigger.
+returns a `JoinHandle`. `join()` returns the task's result or a returned error;
+a panic in any task terminates the process (D-CON-14). `detach()` exists for
+fire-and-forget tasks and is a lint trigger.
+
+**Amended 2026-12-21 to match D-CON-14.** `join()` no longer propagates a
+panic; panic terminates the process immediately.
 
 **Why.** A handle that must be joined or explicitly detached makes task
 lifetime visible in the source, the same way `defer` makes memory lifetime
@@ -91,7 +95,6 @@ explicit registry if needed.
 - **Q-CON-1** (Closed 2026-12-20 by D-CON-8) Is there structured concurrency (a `scope` block that joins all
   children), or is every spawn manually joined?
 - **Q-CON-2** (Closed 2026-12-20 by D-CON-9) How do panics interact with `join`? (Proposal: re-panic by default, with `join_catch` for the
-  other case.)
   other case.)
 - **Q-CON-3** (Closed 2026-12-20 by D-CON-10) Is there cancellation, and how does a blocked thread observe it?
 - **Q-CON-4** (Closed 2026-12-20 by D-CON-11) Are atomics lock-free on every supported target, and what happens

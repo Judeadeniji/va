@@ -1,9 +1,9 @@
 # D-CON-9 — Panics on join
 
-**Status:** Proposed
+**Status:** Superseded
 **Date:** 2026-12-20
 **Supersedes:** —
-**Superseded by:** —
+**Superseded by:** D-CON-14
 
 ## Context
 

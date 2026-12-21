@@ -1,7 +1,7 @@
 # 00 — Vision and overview
 
-**Status:** Foundations locked 2026-12-19. The purpose sentence is still open
-(B1 was deferred).
+**Status:** Foundations locked 2026-12-19. The purpose sentence is proposed
+(2026-12-21).
 
 ## Foundations (D-VIS-1, accepted 2026-12-19)
 
@@ -27,14 +27,16 @@ types, and shows the conversion is the product.
 
 ## Purpose
 
-**Draft — not locked (Q-VIS-7, B1 circled back).**
+**Proposed (2026-12-21).** Nyx is a self-sufficient systems language: from bare
+metal to large, well-structured programs, in one language, with no C underneath
+it and nothing hidden above it.
+
+Earlier drafts, kept for comparison:
 
 > Nyx is a compiled, cross-platform systems language built to remove footguns
 > and ambiguity — for people and for the AI agents that write code in it —
 > with a compiler whose feedback tells you exactly what went wrong and how to
 > fix it.
-
-The old draft, kept for comparison:
 
 > Nyx is a compiled systems language for people who want C's control and
 > predictability without C's silence about mistakes.
@@ -176,11 +178,41 @@ Stated so that the borrowings are deliberate rather than accidental:
 - **C:** prior art for what not to copy — semicolons, implicit conversions,
   NULL, libc as a required runtime. Interop with C remains a supported boundary.
 
+## Why not Zig, Odin, C3, or Hare?
+
+**Proposed (2026-12-21).** Nyx shares a great deal with all four: explicit
+memory without a GC or borrow checker, systems-level control, and a rejection
+of C's silent failure modes. The difference is that Nyx does not treat C as the
+floor and aims to scale up to large, structured programs as well as down to
+bare metal.
+
+- **Zig:** shares explicit allocators, error unions, `defer`, and no hidden
+  control flow. Zig keeps C interop and the C/C++ toolchain close to its core;
+  Nyx puts C at the boundary and makes the language itself the foundation.
+- **Odin:** shares manual memory, `defer`, and a pragmatic systems focus. Odin
+  remains C-compatible and data-oriented at its center; Nyx is designed to
+  grow into large programs without C as its substrate.
+- **C3:** shares manual memory, compile-time features, and systems control. C3
+  is an evolution of C with C compatibility as a central promise; Nyx is not a
+  C successor and does not inherit C's syntax or runtime as the floor.
+- **Hare:** shares manual memory, no GC, and a deliberately small runtime. Hare
+  stays intentionally small and C-compatible; Nyx wants the same low-level
+  clarity while scaling up as well as down.
+
+**The honest caveat.** For the compiler itself, "no C underneath" is not
+literal today: the compiler is OCaml, whose runtime is C code, and the v0.1
+backend is LLVM, which is C++ code. Building and running the compiler therefore
+depends on OCaml, LLVM, a C/C++ toolchain, a system linker, and the host libc.
+Cross-linking per D-CMP-5 can also require a target sysroot/CRT, including libc
+on `*-linux-gnu`. Read as a claim about the compiler's own toolchain, that
+contradicts the purpose sentence. The sentence describes the language and its
+intended program runtime (no C runtime by default), not the bootstrap compiler's
+build environment.
+
 ## Open questions
 
-- **Q-VIS-7** (Explicitly deferred 2026-12-19) The purpose sentence: lock the
-  new draft above, edit it, or return to the old one. Revisit once the rest of
-  the design is settled.
+- **Q-VIS-7** (Answered as proposed 2026-12-21) The purpose sentence is the
+  proposed sentence under Purpose above; earlier drafts are kept for comparison.
 - **Q-VIS-8** (Closed 2026-12-20 by D-CMP-8) Self-hosting is deferred
   past 1.0; OCaml stays as the implementation language through 1.0.
   Self-hosting is not a Turing-completeness check.

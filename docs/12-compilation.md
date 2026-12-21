@@ -37,7 +37,7 @@ decision below.
 
 ### D-CMP-3 — Backend
 
-**Proposed (2026-12-20, user override).** LLVM as the v0.1 code-generation backend,
+**Proposed (2026-12-20, user override).** Previously marked Accepted (2026-12-20, user override); reset to Proposed pending re-ratification. LLVM as the v0.1 code-generation backend,
 fed by a clean internal IR pipeline (HIR/MIR) for typechecking, narrowing,
 diagnostics, and safety lowering. The internal IR (HIR/MIR) preserves
 language-level invariants—exhaustiveness, union/optional narrowing, error-union
