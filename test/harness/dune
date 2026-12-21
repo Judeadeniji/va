@@ -1,0 +1,3 @@
+(library
+ (name test_harness)
+ (libraries va.base va.syntax va.hir va.mir va.codegen))

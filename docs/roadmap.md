@@ -8,14 +8,14 @@ v0.1 self-hosted standard library and testing/bench execution.
 
 | Phase | Compiler Layer | Core Ratified Invariants Enforced | Exit Gate |
 |---|---|---|---|
-| 0 | Driver & Walking Skeleton | D-CMP-3 (libc-free `.ll` → `opt -passes=verify` → `lld`), Q-STD-3 (`--freestanding`) | `nyx build` compiles a stub `main` to a native ELF/Mach-O/PE binary that exits 42. |
+| 0 | Driver & Walking Skeleton | D-CMP-3 (libc-free `.ll` → `opt -passes=verify` → `lld`), Q-STD-3 (`--freestanding`) | `va build` compiles a stub `main` to a native ELF/Mach-O/PE binary that exits 42. |
 | 1 | Lexer, Parser & AST | `#[]` attributes vs. `@` intrinsics, D-FUN-5 rest params, D-TYP-21 (no v0 generics) | Round-trip AST snapshot tests pass across all v0.1 syntax forms and error recovery cases. |
 | 2 | Name Resolution & Typed HIR | D-STD-10 Level-2 `builtin` branch pruning, D-SAF-12 `unsafe` gating, D-CON-2 `JoinHandle(T)` | Dead platform branches referencing missing syscalls compile cleanly; invalid `fmt` specs fail at HIR. |
-| 3 | Nyx SSA MIR & Static Passes | D-CMP-2 UB-free MIR, D-CTL-9 flow analysis, D-MEM-9 must-consume handles, D-MEM-14 escape check | `nyx dump --ir` emits canonical SSA; unconsumed `JoinHandle`/`CancelSource` and frame escapes are rejected. |
+| 3 | VA SSA MIR & Static Passes | D-CMP-2 UB-free MIR, D-CTL-9 flow analysis, D-MEM-9 must-consume handles, D-MEM-14 escape check | `va dump --ir` emits canonical SSA; unconsumed `JoinHandle`/`CancelSource` and frame escapes are rejected. |
 | 4 | LLVM 23.1.x Lowering & Runtime | D-CMP-3 (no `poison`/`undef`/`nsw`/`nuw`/`fast-math`), D-ERR-13 / D-RUN-4 task panic unwind | Every generated `.ll` passes `opt -passes=verify`; traps and `defer` LIFO unwinds exit 101 with backtraces. |
-| 5 | Freestanding Stdlib Core | D-STD-2 (collections), D-MEM-7/13, D-STD-10 (`io` vtables, pure-Nyx `fmt`, pure `time`) | Freestanding test suite passes with zero OS calls and zero `libc`/`libm` symbols. |
+| 5 | Freestanding Stdlib Core | D-STD-2 (collections), D-MEM-7/13, D-STD-10 (`io` vtables, pure-VA `fmt`, pure `time`) | Freestanding test suite passes with zero OS calls and zero `libc`/`libm` symbols. |
 | 6 | Hosted OS, `thread` & `backdrop` | D-CON-1 1:1 OS threads, D-CON-8 `thread.scope`, D-CON-15 backdrop, D-CON-6 race-free safe APIs | Multi-threaded `thread.scope` + backdrop cancellation/deadline tests pass on Linux, macOS, and Windows. |
-| 7 | `testing` & `bench` Runner | D-STD-10 (`check_oom`, `expect_panic`, seeded `Rng`, bench alloc counters) | `nyx test` and `nyx bench` run the entire v0.1 stdlib and compiler conformance suite. |
+| 7 | `testing` & `bench` Runner | D-STD-10 (`check_oom`, `expect_panic`, seeded `Rng`, bench alloc counters) | `va test` and `va bench` run the entire v0.1 stdlib and compiler conformance suite. |
 
 ---
 
@@ -23,8 +23,8 @@ v0.1 self-hosted standard library and testing/bench execution.
 
 Build the CLI shell and backend harness first so every subsequent compiler pass emits real machine code from day one.
 
-- **CLI & Build Graph (`src/driver/`):** Implement `nyx build`, `nyx run`, `nyx test`, and `nyx dump --ir`, accepting `--target <arch>-<os>`, `--freestanding`, and `--mode debug|release_safe|release_fast`.
-- **Package & File Discovery (D-STD-1, D-MOD-9, D-STD-10):** Resolve short-path stdlib packages from the toolchain root and filter source files by target suffix (`<stem>_<os>.nyx`, `<stem>_<arch>.nyx`, `<stem>_<os>_<arch>.nyx`, `<stem>_unix.nyx`, `<stem>_unix_<arch>.nyx`) before lexing.
+- **CLI & Build Graph (`src/driver/`):** Implement `va build`, `va run`, `va test`, and `va dump --ir`, accepting `--target <arch>-<os>`, `--freestanding`, and `--mode debug|release_safe|release_fast`.
+- **Package & File Discovery (D-STD-1, D-MOD-9, D-STD-10):** Resolve short-path stdlib packages from the toolchain root and filter source files by target suffix (`<stem>_<os>.va`, `<stem>_<arch>.va`, `<stem>_<os>_<arch>.va`, `<stem>_unix.va`, `<stem>_unix_<arch>.va`) before lexing.
 - **LLVM 23.1.x & `lld` Harness (D-CMP-3):** Wire textual `.ll` emission → `opt -passes=verify` → `llc` / LLVM codegen → `lld`, plus a minimal C-free `_start` entry stub (exit syscall on Linux/macOS, `ExitProcess` on Windows).
 - **Exit Gate:** Compile a hardcoded AST/MIR stub into a native executable with zero libc linkage and verify exit status 42.
 
@@ -54,13 +54,13 @@ Lower AST into a strongly typed High-level IR (`src/hir/`) while enforcing VA's 
   - Gate raw pointer dereferences, `extern` calls, mutable module globals, and unchecked `bytes <-> str` intrinsics behind `unsafe` blocks (D-SAF-12, D-CON-6).
 - **Exit Gate:** Typechecker negative-test suite verifying `unsafe` isolation, `fmt` format mismatches, `T | E` error propagation, and cross-OS dead-branch pruning.
 
-## Phase 3: Nyx SSA MIR Lowering & Static Verification (D-CMP-2)
+## Phase 3: VA SSA MIR Lowering & Static Verification (D-CMP-2)
 
 Lower Typed HIR into VA's custom SSA Mid-level IR (`src/mir/`), where all control-flow, lifetime, and trap invariants are verified before LLVM ever sees the program.
 
 - **SSA MIR Construction & Printer:**
   - Lower expressions and structured control flow into explicit basic blocks with block parameters (or explicit phi nodes), typed SSA temporaries, and explicit load/store instructions.
-  - Implement `nyx dump --ir` for deterministic textual MIR inspection and golden tests.
+  - Implement `va dump --ir` for deterministic textual MIR inspection and golden tests.
 - **Static Verification Passes on MIR:**
   - **Flow Analysis (D-CTL-9):** Check definite variable initialization on all paths, flag unreachable code (D-CTL-7), and enforce compile-time must-consume linearity on `thread.JoinHandle(T)` (`.join()` or `.detach()` per D-CON-2) and `backdrop.CancelSource` (`defer src.close()` per D-CON-15).
   - **Frame Escape & Scope Analysis (D-MEM-14, D-CON-8, D-CON-15):** Track lexical/call-frame provenance across pointers, slices (`collections` `.view()` / `.as_str()`), and stack-linked Backdrop nodes (`with_deadline`, `with_timeout`, `child`). Reject any return, heap store, or unscoped `thread.spawn` capture that outlives its frame.
@@ -78,7 +78,7 @@ Translate verified SSA MIR into textual LLVM 23.1.x IR (`src/codegen/llvm/`) wit
   - Lower slices (`ptr + len`), vtable fat pointers (`data_ptr + vtable_ptr` for `mem.Allocator`, `io.Reader`, `io.Writer`), compact error-tag unions (`T | E` per D-ERR-12), and word-sized vs. out-slot `JoinHandle(T)` returns (D-CON-2).
   - Emit `extern "C"` wrapper thunks with panic-to-abort barriers (exit 101) so panics never unwind across FFI boundaries (D-ERR-4).
 - **Task-Bounded Panic Unwinding (D-ERR-13, D-RUN-4):**
-  - Implement lightweight unwind tables / landing pads that execute LIFO `defer` blocks up to the enclosing thread/task boundary, capture a `T | PanicError` tag for `join()`, or print a `NYX_BACKTRACE`-formatted stack trace and exit 101 at `main` or detached threads.
+  - Implement lightweight unwind tables / landing pads that execute LIFO `defer` blocks up to the enclosing thread/task boundary, capture a `T | PanicError` tag for `join()`, or print a `VA_BACKTRACE`-formatted stack trace and exit 101 at `main` or detached threads.
 - **Exit Gate:** Every emitted `.ll` module passes `opt -passes=verify` cleanly; panic tests confirm LIFO `defer` execution, `join()` panic observation, and exit code 101 on unjoined panics.
 
 ## Phase 5: Freestanding Core Standard Library
@@ -94,7 +94,7 @@ Implement the OS-independent stdlib packages in pure C/`libc`-free VA (`stdlib/`
 
 ## Phase 6: Hosted OS Layer, Concurrency & `backdrop`
 
-Build the platform-specific `sys` backends (`_linux.nyx`, `_macos.nyx`, `_windows.nyx`, `_unix.nyx`) and hosted stdlib modules (D-STD-10, D-CON-1/2/6/8/15).
+Build the platform-specific `sys` backends (`_linux.va`, `_macos.va`, `_windows.va`, `_unix.va`) and hosted stdlib modules (D-STD-10, D-CON-1/2/6/8/15).
 
 - **`sys` & `heap.page`:** Raw syscalls on Linux (`mmap`, `munmap`, `futex`, `clock_gettime`, `openat`, `read`, `write`, `clone`), `libSystem` bindings on macOS, and `ntdll`/`kernel32` bindings on Windows (`VirtualAlloc`, `WaitOnAddress`, `CreateThread`).
 - **`os`, `fs` & `time` (hosted):** `os.args()`, `os.env()`, `os.exit()`, `fs.File` implementing `io.Reader`/`io.Writer`, `io.stdin`/`stdout`/`stderr`, `time.Clock`, and IANA `tzdata` parsing (D-STD-8).
@@ -110,7 +110,7 @@ Wire the compiler's test and bench entrypoints (`src/driver/test_runner.ml` + `s
 
 - **Discovery & Execution:** Collect all `test "name"` and `bench "name"` symbols across target-filtered modules, apply `--filter` and `#[tag("...")]` predicates, and run each test in an isolated OS thread/task with its own `heap.debug` `testing.allocator`.
 - **Fault Injection & Assertions:** Implement `expect_*` diff formatters, `expect_panic` (via isolated child task `join()`), `testing.FailingAllocator` + `testing.check_oom` exhaustive OOM loops, deterministic seeded `testing.Rng` (`--seed`), `tmp_dir()`, and bench timing + allocation counters.
-- **Exit Gate:** `nyx test` and `nyx bench` execute the full v0.1 compiler and standard library test suites with human, JSON, and TAP output modes.
+- **Exit Gate:** `va test` and `va bench` execute the full v0.1 compiler and standard library test suites with human, JSON, and TAP output modes.
 
 ---
 

@@ -1,0 +1,6 @@
+(include_subdirs unqualified)
+
+(library
+ (name va_driver)
+ (public_name va.driver)
+ (libraries va.codegen))

@@ -1,0 +1,9 @@
+open Va_mir
+(** Facade for the [va.codegen] library: LLVM textual emission and the
+    in-memory UB-containment check. Pure; no I/O. *)
+
+module Llvm_emit = Llvm_emit
+module Verify_ub_free = Verify_ub_free
+
+val emit_module : Mir.module_ -> string
+val check_llvm_ir : string -> (unit, string) result

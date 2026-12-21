@@ -1,5 +1,3 @@
-(*
- va - A simple OCaml project
-*)
+(* Thin CLI wrapper; all compiler logic lives in the [va.*] libraries. *)
 
-let () = print_endline "Hello from va!"
+let () = Va_driver.run ()

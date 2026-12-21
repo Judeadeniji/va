@@ -1,0 +1,6 @@
+(include_subdirs unqualified)
+
+(library
+ (name va_syntax)
+ (public_name va.syntax)
+ (libraries va.base))

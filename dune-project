@@ -1,1 +1,1 @@
-(set-require-version "2.0")
+(lang dune 3.25)

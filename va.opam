@@ -1,23 +1,28 @@
 opam-version: "2.0"
 
-name: va
+synopsis: "VA systems programming language compiler"
+description: """
+OCaml implementation of the VA compiler pipeline: a modular, library-first
+frontend/backend organized as va.base, va.syntax, va.hir, va.mir,
+va.codegen, and va.driver.
+"""
 
-version: "0.1.0"
-
+maintainer: "Your Name <your.email@example.com>"
 authors: "Your Name <your.email@example.com>"
-
+license: "MIT"
 homepage: "https://github.com/yourusername/va"
-
+bug-reports: "https://github.com/yourusername/va/issues"
 dev-repo: "https://github.com/yourusername/va"
 
-description: "A simple OCaml project"
-
-license: "MIT"
-
-authors: "Your Name <your.email@example.com>"
-
-dev-dependencies: [
-  "dune"
+depends: [
+  "ocaml" {>= "5.0"}
+  "dune" {>= "3.25"}
+  "ppx_expect" {with-test}
+  "alcotest" {with-test}
+  "qcheck" {with-test}
 ]
 
-executable "main" [@name "va"]
+build: [
+  ["dune" "build" "-p" name "-j" jobs]
+  ["dune" "runtest" "-p" name "-j" jobs] {with-test}
+]
