@@ -8,7 +8,7 @@ This document defines the rules, architectural invariants, coding standards, tes
 
 VA is a C/`libc`-free systems programming language with explicit memory management, lexical frame regions, structured concurrency, and a zero-UB safe subset, implemented in **OCaml** (`D-CMP-8`) and targeting **LLVM 23.1.x** (`D-CMP-3`).
 
-**Naming note:** the language, its CLI (`va build`, `va run`, `va dump --ir`), its source extension (`.va`), and its manifest (`va.toml`) are all **VA**. All docs (including `docs/roadmap.md`) now spell the CLI `va`. Keep new work on `va` and do not rewrite the roadmap unless asked.
+**Naming note:** the language is **VA**, stylized **V∆** in display text (headings, prose branding, logo). Code, identifiers, CLI (`va build`, `va run`, `va dump --ir`), source extension (`.va`), and manifest (`va.toml`) stay ASCII `VA` / `va`. All docs spell the CLI `va`; keep new work on `va` and do not rewrite the roadmap unless asked.
 
 ### Primary Sources of Truth
 Before designing or modifying any compiler pass, standard library module, or language behavior, consult the ratified specification:

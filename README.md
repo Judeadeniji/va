@@ -1,6 +1,6 @@
-# va
+# V∆
 
-A programming language, currently at the design stage.
+**VA** — a programming language, currently at the design stage. The name is stylized **V∆** in display text; the CLI and identifiers use `va`.
 
 The compiler is an OCaml project. The language itself does not exist yet; the
 design lives in [`docs/`](docs/README.md), one working document per area, with
