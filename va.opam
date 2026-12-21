@@ -1,14 +1,14 @@
 opam-version: "2.0"
 
-name: nyx
+name: va
 
 version: "0.1.0"
 
 authors: "Your Name <your.email@example.com>"
 
-homepage: "https://github.com/yourusername/nyx"
+homepage: "https://github.com/yourusername/va"
 
-dev-repo: "https://github.com/yourusername/nyx"
+dev-repo: "https://github.com/yourusername/va"
 
 description: "A simple OCaml project"
 
@@ -20,4 +20,4 @@ dev-dependencies: [
   "dune"
 ]
 
-executable "main" [@name "nyx"]
+executable "main" [@name "va"]

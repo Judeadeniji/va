@@ -1,5 +1,5 @@
 (*
- nyx - A simple OCaml project
+ va - A simple OCaml project
 *)
 
-let () = print_endline "Hello from nyx!"
+let () = print_endline "Hello from va!"
