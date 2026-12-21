@@ -10,7 +10,7 @@ language cannot do without.
 
 ### Adopted from TypeScript
 
-| Feature | Form in Nyx |
+| Feature | Form in VA |
 | --- | --- |
 | Right-hand type annotations | `count: u32`, `fn f(x: i32): i32` |
 | Type aliases | `type Id = u64` |
@@ -31,7 +31,7 @@ language cannot do without.
 | Separate nominal interfaces / traits (Go, Rust) | Interfaces are unified with structs and records (D-VIS-7), not a parallel hierarchy; interfaces are nominal vtable structs, satisfaction is explicit (D-TYP-19). |
 | Declaration merging | Two declarations of one name is a bug, not a feature. |
 | Classes | Structs plus free functions. Methods are a calling convention, not a type. |
-| Numeric enums | Nyx enums are real sum types and do not convert to integers implicitly. |
+| Numeric enums | VA enums are real sum types and do not convert to integers implicitly. |
 
 ### Added from Zig, C, and Go
 
@@ -155,7 +155,7 @@ layout? (Proposal: yes; see [11 Systems access](11-systems-access.md).)
 
 **Status: Accepted (2026-12-19).** Interfaces are ordinary nominal structs whose fields are function pointers. A type satisfies an interface by explicitly constructing an interface value with matching function pointers:
 
-```nyx
+```va
 struct Writer {
     write: fn(self: *Writer, bytes: []u8): usize | error
 }
@@ -370,7 +370,7 @@ FFI story is separate.
    check; divergent narrowing rules are a compile error when both appear
    in the same function.
 
-**Alternatives.** TypeScript's discriminated unions over object literals. Nyx
+**Alternatives.** TypeScript's discriminated unions over object literals. VA
 could express `Shape` that way, but the representation would not be guaranteed;
 a declared enum fixes the layout. C-style untagged unions remain an FFI
 question.
@@ -409,7 +409,7 @@ Mutability is governed by binding rules (`var`/`const`), not by a `const` type p
 
 **Why.** Four distinct types with four distinct capabilities make the unsafe ones opt-in. Pointer arithmetic on `*T` is the most common source of buffer bugs and is simply not available.
 
-**Note on syntax (amended 2026-12-20).** Nyx uses brackets throughout: `[]T` for slices, `[N]T` for arrays, and `[A, B]` for tuples (D-TYP-10); there is no separate tuple syntax. Literals use the same bracket form (`[1, 2, 3]` for an array of known size, `[7, 3]` for a tuple), resolved by the expected type.
+**Note on syntax (amended 2026-12-20).** VA uses brackets throughout: `[]T` for slices, `[N]T` for arrays, and `[A, B]` for tuples (D-TYP-10); there is no separate tuple syntax. Literals use the same bracket form (`[1, 2, 3]` for an array of known size, `[7, 3]` for a tuple), resolved by the expected type.
 
 ### D-TYP-7 — Strings
 

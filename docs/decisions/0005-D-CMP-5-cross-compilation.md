@@ -7,7 +7,7 @@
 
 ## Context
 
-Nyx's compilation target is not pinned to a single machine. Users need to build
+VA's compilation target is not pinned to a single machine. Users need to build
 for other platforms using standard target triples, and the compiler must not
 assume target-specific behavior in the type checker or HIR/MIR. This decision
 locks the target model: triple-named targets, std compiled from source per
@@ -28,7 +28,7 @@ a target description layer.
 ## Decision
 
 **Targets are named by triple** (`x86_64-linux-gnu`, `aarch64-linux-gnu`,
-`x86_64-windows-msvc`). `nyx build --target` selects one. The standard library is
+`x86_64-windows-msvc`). `va build --target` selects one. The standard library is
 compiled per target from source; there are no prebuilt target libraries in v0.
 
 **Cross-platform from day 1 (D-VIS-8).** The front end, type checker, and IR
@@ -37,7 +37,7 @@ endianness, calling convention, platform layer — live in a target description
 that codegen and `std` read. Linux/x86-64 is the first target brought up, not a
 special case in the compiler.
 
-**Linker sub-question resolved.** `nyx build` invokes a target-matched linker
+**Linker sub-question resolved.** `va build` invokes a target-matched linker
 (such as `lld` or a configured `--linker`) for native host builds or when a
 cross-linker is provided; otherwise it cleanly emits object files
 (`--emit=obj`) with a clear diagnostic naming the missing target linker.
@@ -75,4 +75,4 @@ libraries. Separates target-specific concerns into a target description layer.
 
 - Q-CMP-6: Incremental builds — per-module hashing vs. Salsa-style query-based (proposal: per-module hashing) — open.
 - Q-CMP-7: Implementation language and bootstrap — OCaml stays for 1.0, self-hosted later (proposal: yes) — open.
-- Q-CMP-8: Separate `nyx check` mode? (proposal: open) — open.
+- Q-CMP-8: Separate `va check` mode? (proposal: open) — open.

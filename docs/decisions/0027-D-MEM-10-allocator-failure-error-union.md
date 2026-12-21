@@ -7,7 +7,7 @@
 
 ## Context
 
-Allocators can fail (out of memory, invalid alignment). Nyx needs a consistent mechanism for allocator failure that integrates with the existing error handling model (errors as values, postfix `?` propagation).
+Allocators can fail (out of memory, invalid alignment). VA needs a consistent mechanism for allocator failure that integrates with the existing error handling model (errors as values, postfix `?` propagation).
 
 ## Options considered
 

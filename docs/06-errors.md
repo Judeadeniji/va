@@ -121,7 +121,7 @@ Q-ERR-1.)
 
 ### D-ERR-4 — Panics
 
-**Accepted (user-ratified 2026-12-21, amended).** `panic("message")` represents an unrecoverable bug or broken invariant. A panic unwinds only to the enclosing task boundary, running active `defer` blocks in LIFO order (D-ERR-13), and is observed across `join()` as a `T | E` value carrying a panic tag (D-ERR-10). Nyx provides no `recover()`. Unwinding across `extern` FFI boundaries is strictly forbidden.
+**Accepted (user-ratified 2026-12-21, amended).** `panic("message")` represents an unrecoverable bug or broken invariant. A panic unwinds only to the enclosing task boundary, running active `defer` blocks in LIFO order (D-ERR-13), and is observed across `join()` as a `T | E` value carrying a panic tag (D-ERR-10). VA provides no `recover()`. Unwinding across `extern` FFI boundaries is strictly forbidden.
 
 **Rules:**
 - **Task-bounded unwinding (D-ERR-13):** `panic("message")` unwinds to the enclosing task boundary and runs active `defer` blocks in LIFO order.
@@ -129,7 +129,7 @@ Q-ERR-1.)
 - **Top-level and unjoined termination:** A panic reaching the boundary of `main`, or occurring in an unjoined task, prints a diagnostic with a backtrace and exits the process with code `101`.
 - **No `recover()`:** Panics cannot be caught or recovered as control flow; recoverable failures must use `T | E` error unions.
 - **Freestanding targets:** Freestanding builds have no task boundary, so any panic terminates execution immediately.
-- **FFI (`extern`) boundary barrier:** Unwinding across `extern` boundaries is strictly forbidden. Foreign `extern "C"` functions must not unwind into Nyx frames, and Nyx-exported `extern "C"` functions/callbacks install a hard panic-to-abort barrier (printing a diagnostic and exiting with code `101` rather than unwinding into foreign caller frames).
+- **FFI (`extern`) boundary barrier:** Unwinding across `extern` boundaries is strictly forbidden. Foreign `extern "C"` functions must not unwind into VA frames, and VA-exported `extern "C"` functions/callbacks install a hard panic-to-abort barrier (printing a diagnostic and exiting with code `101` rather than unwinding into foreign caller frames).
 - **Unified trap semantics (D-CTL-8 / D-SAF-12):** Reaching `unreachable` (D-CTL-8) and failing runtime safety checks (bounds, integer overflow, division/modulo by zero, non-finite float traps per D-SAF-12) raise ordinary panics across all build modes.
 
 **Why.** Two failure modes — recoverable errors and bugs — is the right number.
@@ -139,7 +139,7 @@ A catchable panic becomes an exception by another name. Task-bounded unwinding g
 
 ### D-ERR-5 — Asserts
 
-**Accepted (user-ratified 2026-12-21, amended — reconciled with D-SAF-11).** Nyx provides two assertion primitives — `assert` and `debug_assert` — aligned with D-SAF-11. `assert` remains active in all build modes (including `release-fast`), while `debug_assert` is stripped in `release-fast`. `assert_always` is removed.
+**Accepted (user-ratified 2026-12-21, amended — reconciled with D-SAF-11).** VA provides two assertion primitives — `assert` and `debug_assert` — aligned with D-SAF-11. `assert` remains active in all build modes (including `release-fast`), while `debug_assert` is stripped in `release-fast`. `assert_always` is removed.
 
 | Form | Behavior |
 | --- | --- |
@@ -159,7 +159,7 @@ backtrace, because error values must be cheap to pass through error-union return
 Richer context is opt-in:
 
 ```
-return error.Context(FileError.FileNotFound, "config.nyx: no such file")
+return error.Context(FileError.FileNotFound, "config.va: no such file")
 ```
 
 **Why.** Making every error carry a message allocates on the error path and

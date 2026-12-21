@@ -23,7 +23,7 @@ Thread cancellation needs a mechanism that allows blocked threads to wake immedi
 
 ## Why
 
-- Preemptive thread termination skips `defer` blocks and leaves shared locks corrupted (violating Nyx's safety guarantees).
+- Preemptive thread termination skips `defer` blocks and leaves shared locks corrupted (violating VA's safety guarantees).
 - Passing an atomic CancelToken explicitly lets blocked threads wake cleanly via OS primitives.
 - Consistent with "errors as values" — cancellation is an error (error.Cancelled).
 

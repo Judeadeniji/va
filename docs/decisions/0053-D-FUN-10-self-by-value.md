@@ -24,7 +24,7 @@ The language must decide whether `self` by value is ever allowed as a receiver t
 ## Why
 
 - Makes methods on small value types fast and alias-free without pointer indirection
-- Consistent with Nyx's copy-by-value semantics (no affine moves)
+- Consistent with VA's copy-by-value semantics (no affine moves)
 - Lint catches accidental large copies early without blocking valid patterns
 
 ## Consequences

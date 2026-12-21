@@ -18,7 +18,7 @@ a product surface with a budget, not as debug output.
 
 ```
 error[E0308]: mismatched types
-  --> src/main.nyx:12:18
+  --> src/main.va:12:18
    |
 12 |     count: u32 = total
    |                  ^^^^^ expected `u32`, found `i64`
@@ -50,7 +50,7 @@ The canonical JSON schema is defined in **[D-DIA-4 — Machine-readable output](
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Every diagnostic has a stable code: `E` for errors,
 `W` for warnings, `L` for lints. Codes are never reused and never renumbered.
-`nyx explain E0308` prints the full explanation with examples, which is also
+`va explain E0308` prints the full explanation with examples, which is also
 what the website shows.
 
 **Code ranges.** Codes are grouped by area using 4-digit codes (0000–9999):
@@ -67,7 +67,7 @@ what the website shows.
 
 No area runs out of numbers: when an area's block fills, new codes are drawn
 from the matching `E90xx+` overflow block. The range table lives in the
-specification and is pinned to a compiler version — `nyx explain E0308` always
+specification and is pinned to a compiler version — `va explain E0308` always
 reports against the compiler binary's own registry.
 
 **W vs L boundary.** `W` = probable bug or hazardous construct in valid code
@@ -78,7 +78,7 @@ config (`--deny W0104`), the diagnostic header keeps its original W/L code so
 users still know which rule fired.
 
 **Retired codes.** Codes are never deleted or recycled. Obsolete diagnostics are
-marked `Retired` in the registry; `nyx explain` reports when the rule was
+marked `Retired` in the registry; `va explain` reports when the rule was
 retired and points to any replacement code.
 
 **Registry completeness.** CI validates that every emitted E/W/L code in the
@@ -91,30 +91,30 @@ existing one.
 
 ### D-DIA-3 — Suggestions and fixes
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Suggestions carry machine-applicable replacement
-spans, marked in the human output. `nyx fix` applies all machine-applicable
-suggestions; `nyx fix --dry-run` shows the diff. Suggestions that would change
+spans, marked in the human output. `va fix` applies all machine-applicable
+suggestions; `va fix --dry-run` shows the diff. Suggestions that would change
 semantics (e.g. adding an @int_cast(x) that can panic) are marked "maybe
 incorrect" and are not applied by default.
 **Applicability gating.** Only semantics-preserving, guaranteed-valid patches
-auto-apply under `nyx fix`. Suggestions that alter runtime behavior or can panic
+auto-apply under `va fix`. Suggestions that alter runtime behavior or can panic
 are tagged "maybe-incorrect" and are skipped by default. Suggestions carrying
 "has-placeholders" (template tokens that do not compile as-is) are never
-applied by `nyx fix`, even with an opt-in flag.
+applied by `va fix`, even with an opt-in flag.
 **Atomic multi-span edits.** A single suggestion is an atomic list of
 non-overlapping replacement spans — either all spans in a suggestion apply
 together or none do. When two separate diagnostics emit overlapping spans,
-`nyx fix` skips the conflicting edits and reports them rather than splicing
+`va fix` skips the conflicting edits and reports them rather than splicing
 corrupted code.
-**Convergence, boundaries, and dirty-tree safety.** `nyx fix` runs in a bounded
+**Convergence, boundaries, and dirty-tree safety.** `va fix` runs in a bounded
 fixpoint loop (up to 4-5 passes) until no new machine-applicable fixes apply,
 because fixing one diagnostic can unlock others. Edits are restricted to
 workspace-owned source files; dependencies and `std` are never modified.
-`nyx fix` refuses to modify files with uncommitted VCS changes unless
+`va fix` refuses to modify files with uncommitted VCS changes unless
 --allow-dirty is passed.
 **Opting into maybe-incorrect fixes.** Pass --allow-maybe-incorrect to apply
 semantics-changing suggestions such as @int_cast(x) and inspect the diff; "has-placeholders"
 suggestions remain excluded even with this flag.
-**Why.** `nyx fix` must never silently inject a runtime trap like @int_cast(x)
+**Why.** `va fix` must never silently inject a runtime trap like @int_cast(x)
 without explicit developer opt-in; separating semantics-preserving patches from
 advisory suggestions is the exact right boundary for a low-footgun compiler.
 
@@ -172,7 +172,7 @@ format.
 
 **Propagation.** Span information is preserved through HIR and MIR lowering (D-CMP-3 alignment); HIR and MIR nodes preserve source spans and expansion chains across passes, enabling exhaustiveness checks, union/optional narrowing, `?` error propagation, and bounds/overflow checks to emit diagnostics after AST parsing.
 
-**Guard nyx fix (D-DIA-3).** `nyx fix` auto-applicable edits ("machine-applicable") must target user-written source spans; diagnostics originating inside comptime-expanded code may attach suggestions only when mapped cleanly to an unambiguous source span (otherwise downgrade to "maybe-incorrect" or advisory text).
+**Guard va fix (D-DIA-3).** `va fix` auto-applicable edits ("machine-applicable") must target user-written source spans; diagnostics originating inside comptime-expanded code may attach suggestions only when mapped cleanly to an unambiguous source span (otherwise downgrade to "maybe-incorrect" or advisory text).
 
 **Why.** Precise, consistent spans are the foundation for everything D-DIA-1 through D-DIA-4 build on: caret rendering, exact NDJSON coordinates, and structured edits all depend on knowing exactly where each token lives in the source. The half-open interval definition and `Span.dummy` sentinel prevent common footguns in lowering and code generation.
 
@@ -188,7 +188,7 @@ format.
 (`--error-limit`), because the 21st error is usually a cascade.
 
 **`--error-limit=0` means unlimited.** Editors, LSP servers, `--message-format=json`
-agents (D-DIA-4), and `nyx fix` (D-DIA-3) can collect full diagnostics in one
+agents (D-DIA-4), and `va fix` (D-DIA-3) can collect full diagnostics in one
 pass without truncation. Warnings and lints (W/L) do not count toward
 `--error-limit` unless promoted to errors via `-Werror` or `--deny`. When
 truncated, the compiler emits a clear closing line (e.g.
@@ -214,7 +214,7 @@ predictable enough that editors and CI pipelines can rely on it.
 - **Q-DIA-1** (Closed 2026-12-20 by D-DIA-3, D-DIA-4) Does the compiler suggest fixes for type errors only, or
   also for borrow-like problems (use-after-free patterns it can see)?
 - **Q-DIA-2** (Closed 2026-12-20 by D-DIA-2) Emit the stable code and
-  offline `nyx explain` documentation, not an embedded URL.
+  offline `va explain` documentation, not an embedded URL.
 - **Q-DIA-3** (Closed 2026-12-20 by D-DIA-6, D-ECO-7) Suppress
   deprecation/warning noise from third-party dependencies by default;
   surface only workspace code.

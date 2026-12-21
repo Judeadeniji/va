@@ -1,6 +1,6 @@
 # Governance
 
-Nyx is in its `0.x` design cycle and operates under a **Project Lead (BDFL)** model. The Project Lead holds final ratification authority over `docs/decisions/` and normative language changes.
+VA is in its `0.x` design cycle and operates under a **Project Lead (BDFL)** model. The Project Lead holds final ratification authority over `docs/decisions/` and normative language changes.
 
 ## Decision process
 
@@ -14,7 +14,7 @@ Nyx is in its `0.x` design cycle and operates under a **Project Lead (BDFL)** mo
 
 ## Scale-up
 
-Once Nyx reaches `1.0` or sustains at least three active core maintainers, governance may be amended through a `D-ECO` record to establish a maintainer council and formal voting rules.
+Once VA reaches `1.0` or sustains at least three active core maintainers, governance may be amended through a `D-ECO` record to establish a maintainer council and formal voting rules.
 
 ## Related documents
 

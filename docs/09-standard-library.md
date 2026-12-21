@@ -12,7 +12,7 @@ this document is as much about what is *not* included.
 
 ### D-STD-1 — Namespaces and naming
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Standard packages use short lowercase names imported by plain path (@import("mem")). Nested paths are allowed, slash-separated (@import("encoding/json")). Nesting is organizational only, with no implicit access between parent and child. Only leaf paths are importable. A path is either a package or a folder, never both. Standard root names are reserved and cannot be declared as dependencies in nyx.toml. Relative file imports must start with ./ or ../. Anything else is a package path.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Standard packages use short lowercase names imported by plain path (@import("mem")). Nested paths are allowed, slash-separated (@import("encoding/json")). Nesting is organizational only, with no implicit access between parent and child. Only leaf paths are importable. A path is either a package or a folder, never both. Standard root names are reserved and cannot be declared as dependencies in va.toml. Relative file imports must start with ./ or ../. Anything else is a package path.
 
 **Amended 2026-12-21: see D-CON-15.**
 
@@ -24,22 +24,22 @@ this document is as much about what is *not* included.
 | `fmt` | full formatting engine, compile-time checked format strings |
 | `io` | unified `Reader`/`Writer` interfaces, adapters, buffered wrappers, combinators, sinks, stdio |
 | `fs` | files, directories, paths, `io.Reader`/`io.Writer`-backed file operations |
-| `math` | checked/wrapping/saturating integer operations, pure-Nyx floating-point functions, constants |
+| `math` | checked/wrapping/saturating integer operations, pure-VA floating-point functions, constants |
 | `time` | instants, durations, clocks, full civil date/time, proleptic Gregorian calendar, IANA timezones |
 | `os` | arguments, environment, exit (processes and signals deferred post-v0.1) |
 | `collections` | `Bytes`, `String`, `IntList`, `IdList`, `StrMap` |
 | `string` | UTF-8 validation, iteration, case, search |
-| `thread` | OS threads, lexically bounded `scope`, `Channel`, `CancelToken` |
+| `thread` | OS threads, lexically bounded `scope`, `Channel` |
 | `sync` | mutexes, rwlocks, condvars, atomics |
 | `backdrop` | cancellation and deadlines via `Backdrop` and `BackdropError` (D-CON-15) |
 | `testing` | test/benchmark framework, assertions, isolation, property helpers |
 | `debug` | stack traces, panic diagnostics |
 
-There is no `std` root namespace. Standard package names are reserved and cannot be declared as dependencies in `nyx.toml`. Naming: types are `PascalCase`, functions and variables `snake_case`, error tags `PascalCase`, constants `SCREAMING_CASE`.
+There is no `std` root namespace. Standard package names are reserved and cannot be declared as dependencies in `va.toml`. Naming: types are `PascalCase`, functions and variables `snake_case`, error tags `PascalCase`, constants `SCREAMING_CASE`.
 
 ### D-STD-2 — Concrete collections
 
-**Accepted (user-ratified 2026-12-21, amended).** With no generics in v0 (D-TYP-21), Nyx ships a small set of concrete, type-safe containers in the `collections` module (D-STD-1, no `std.` root prefix): `Bytes`, `String`, `IntList`, `IdList`, and `StrMap`. Rather than forcing heap allocation for every dynamic container, each container unifies Nyx's three memory disciplines (D-MEM-14 and D-MEM-7) through explicit constructors — `in_frame()`, `on_buf(buf)`, and `init(alloc)` — with compile-time non-escaping views (D-MEM-14, D-SAF-12), `AllocError` error unions (D-MEM-10), and explicit `bytes <-> str` conversions.
+**Accepted (user-ratified 2026-12-21, amended).** With no generics in v0 (D-TYP-21), VA ships a small set of concrete, type-safe containers in the `collections` module (D-STD-1, no `std.` root prefix): `Bytes`, `String`, `IntList`, `IdList`, and `StrMap`. Rather than forcing heap allocation for every dynamic container, each container unifies VA's three memory disciplines (D-MEM-14 and D-MEM-7) through explicit constructors — `in_frame()`, `on_buf(buf)`, and `init(alloc)` — with compile-time non-escaping views (D-MEM-14, D-SAF-12), `AllocError` error unions (D-MEM-10), and explicit `bytes <-> str` conversions.
 
 | Type | Contents and guarantees |
 | --- | --- |
@@ -69,13 +69,13 @@ There is no `std` root namespace. Standard package names are reserved and cannot
   - `String.from_bytes_lossy_*` variants: allocate an owned `String` replacing invalid UTF-8 sequences with U+FFFD (`\u{FFFD}`).
 - **Unchecked `unsafe` fast path (D-SAF-12):** `unsafe str.from_bytes_unchecked(slice: []const u8) -> str` and `unsafe b.into_string_unchecked() -> String` bypass UTF-8 validation when callers have externally verified UTF-8 invariants, confined strictly to `unsafe` blocks.
 
-**No `*anyopaque` in safe `collections` (D-SAF-12).** `PtrList` with `*anyopaque` and unchecked casts is rejected from `collections` so safe code cannot forge pointers or violate type soundness. Any raw untyped pointer buffer belongs in `mem` using Nyx's raw pointer type (D-TYP-8 / D-SYS-5) with `unsafe` element access.
+**No `*anyopaque` in safe `collections` (D-SAF-12).** `PtrList` with `*anyopaque` and unchecked casts is rejected from `collections` so safe code cannot forge pointers or violate type soundness. Any raw untyped pointer buffer belongs in `mem` using VA's raw pointer type (D-TYP-8 / D-SYS-5) with `unsafe` element access.
 
 **View and slice lifetime safety (D-MEM-14 and D-SAF-12).** `String` owns its underlying `Bytes` buffer. Borrowed slice views (`.view()`, `.as_str()`, `.as_bytes()`) carry lexical/borrow provenance under D-MEM-14 escape analysis and are statically prevented from outliving `deinit()`, `into_string()`, or capacity-mutating calls — eliminating dangling-slice UB in safe code with zero runtime overhead.
 
 **Post-v0 generic evolution.** When generics arrive post-v0, `Vec(T)`, `HashMap(K, V)`, and `Deque(T)` generalize this same three-mode (`in_frame` / `on_buf` / `init(alloc)`) architecture, and `Bytes`, `IntList`, `IdList`, and `StrMap` become standard type aliases or thin wrappers.
 
-**Why.** This integrates `collections` natively with Nyx's lexical frame regions and caller-owned buffers (D-MEM-14), keeps container ergonomics clean without `Unmanaged` splits, guarantees UTF-8 soundness on `str`/`String` without hidden copies, and preserves D-SAF-12 zero-UB soundness in safe code.
+**Why.** This integrates `collections` natively with VA's lexical frame regions and caller-owned buffers (D-MEM-14), keeps container ergonomics clean without `Unmanaged` splits, guarantees UTF-8 soundness on `str`/`String` without hidden copies, and preserves D-SAF-12 zero-UB soundness in safe code.
 
 **Costs.** Without v0 generics, element types outside `u8`, `i64`, `u32`, and `str -> usize` require either handle-indexed tables (`IdList`) or domain-specific structs until generics land.
 
@@ -112,7 +112,7 @@ Named placeholders bind to locals in scope; positional ones take an argument
 tuple. A non-literal format string is a runtime-parsed, dynamically checked
 form. D-STD-10 specifies the full v0.1 formatting engine: `io.Writer` streaming,
 zero-alloc/buffer/frame/allocator targets, the complete format specifier
-mini-language, pure-Nyx float/int formatting, `Formattable`, and structural
+mini-language, pure-VA float/int formatting, `Formattable`, and structural
 `{:?}`/`{:#?}` debug formatting.
 
 **Why.** Compile-time checking of the common case removes the entire class of
@@ -158,11 +158,11 @@ APIs (D-CMP-3). Errors are variants of the error-set enum (`FsError.FileNotFound
 `pow` for integers), checked/wrapping/saturating integer operations, float functions (`sqrt`, `sin`, `cos`, `exp`, `log`,
 `floor`, `ceil`, `round`, `fma`), and constants (`pi`, `e`, `inf`, `nan`).
 Functions are generic over integer and float types where it makes sense.
-Floating-point functions are implemented in pure Nyx / LLVM intrinsics with
+Floating-point functions are implemented in pure VA / LLVM intrinsics with
 no `libm` dependency (D-CMP-3).
 
 **Open sub-questions.** Does `math` link libm, or does it require compiler
-builtins? (Closed: Nyx writes its own libm port natively in Nyx.)
+builtins? (Closed: VA writes its own libm port natively in VA.)
 
 ### D-STD-8 — Time
 
@@ -192,18 +192,18 @@ and runs defer normally. Document that buffered output must be flushed before
 
 | Package | v0.1 scope and guarantees |
 | --- | --- |
-| `builtin` | Importable compile-time target/build constants (`builtin.os`, `builtin.arch`, `builtin.endian`, `builtin.ptr_bits`, `builtin.mode`, `builtin.os.is_unix()`) backed by Level-2 HIR dead-branch pruning and `<stem>_<os>_<arch>.nyx` / `<stem>_unix.nyx` file filtering; works identically in hosted and freestanding builds. |
+| `builtin` | Importable compile-time target/build constants (`builtin.os`, `builtin.arch`, `builtin.endian`, `builtin.ptr_bits`, `builtin.mode`, `builtin.os.is_unix()`) backed by Level-2 HIR dead-branch pruning and `<stem>_<os>_<arch>.va` / `<stem>_unix.va` file filtering; works identically in hosted and freestanding builds. |
 | `mem` | Unified three-method `Allocator` vtable (`alloc`, `resize`, `free`) returning `T \| AllocError` (D-MEM-2, D-MEM-10), `copy`, `set`, `zeroed`, alignment, and slice helpers. |
 | `heap` | `page`, `arena`, `fixed`, and `debug` allocators (D-MEM-7, D-MEM-13). General-purpose allocator (`heap.gpa`) deferred post-v0.1. |
 | `collections` | Concrete `Bytes`, `String`, `IntList`, `IdList`, and `StrMap` with `in_frame()`, `on_buf()`, and `init(alloc)` storage modes, non-escaping views, and UTF-8-checked `bytes <-> str` conversions (D-STD-2, D-TYP-21). |
 | `string` | UTF-8 validation, code-point iteration, ASCII case mapping, and substring search (D-STD-3). |
-| `fmt` | Full formatting engine from day 1: `io.Writer` streaming (`write`/`writeln`), zero-alloc `buf_print`, frame-scoped `frame_print`, allocator-backed `alloc_print`, hosted stdio (`print`/`println`/`eprint`/`eprintln`), complete format specifier mini-language with compile-time validation, pure-Nyx float/int formatting, `Formattable`, and structural `{:?}`/`{:#?}` debug formatting. |
+| `fmt` | Full formatting engine from day 1: `io.Writer` streaming (`write`/`writeln`), zero-alloc `buf_print`, frame-scoped `frame_print`, allocator-backed `alloc_print`, hosted stdio (`print`/`println`/`eprint`/`eprintln`), complete format specifier mini-language with compile-time validation, pure-VA float/int formatting, `Formattable`, and structural `{:?}`/`{:#?}` debug formatting. |
 | `io` | Unified `io.Reader` and `io.Writer` vtable interfaces used across the entire stdlib and user ecosystem from day 1; in-memory adapters (`SliceReader`, `FixedWriter`, `Bytes`/`String` readers and writers), buffered wrappers (`BufReader`, `BufWriter`), runtime-retargetable `SwitchReader`/`SwitchWriter`, combinators (`MultiWriter`, `TeeReader`, `LimitReader`, `CountingReader`/`CountingWriter`), sinks and canonical sources (`io.sink()`, `io.empty()`, `io.zero()`), streaming copy helpers, and hosted stdio (`stdin`, `stdout`, `stderr`). |
 | `fs` | Basic hosted file operations (`open`, `close`, `read_file`, `write_file`, read/write/seek) exposing `io.Reader`/`io.Writer` and backed directly by OS kernel APIs (D-CMP-3). |
-| `math` | Checked/wrapping/saturating integer operations and core floating-point functions implemented in pure Nyx / LLVM intrinsics (no `libm`, per D-CMP-3). |
+| `math` | Checked/wrapping/saturating integer operations and core floating-point functions implemented in pure VA / LLVM intrinsics (no `libm`, per D-CMP-3). |
 | `os` | Hosted `args()`, `env()`, and `exit()` (D-STD-9). Process spawning and signal handling deferred post-v0.1. |
 | `time` | `Instant`, `Duration`, hosted `Clock` (D-STD-8), plus full civil date/time (`Date`, `Time`, `DateTime`, `ZonedDateTime`), proleptic Gregorian calendar arithmetic, ISO-8601/RFC-3339 parsing and formatting, and IANA timezone support (`Tzdb` / `Zone`, `UTC`, fixed offsets, and OS/buffer-backed `tzdata` resolution). |
-| `thread` | OS threads (`spawn`, `join`), lexically bounded `thread.scope` (D-CON-8), `Channel`, and `CancelToken`. No thread pool (D-CON-12). |
+| `thread` | OS threads (`spawn`, `join`), lexically bounded `thread.scope` (D-CON-8), `Channel`. No thread pool (D-CON-12). |
 | `sync` | `Mutex`, `RwLock`, `Condvar`, and atomic primitives (D-CON-3, D-CON-4, D-CON-5, D-STD-1). |
 | `backdrop` | Cancellation and deadlines via `Backdrop` and `BackdropError`; replaces `CancelToken` (D-CON-15). |
 | `testing` | Full built-in test and micro-benchmark framework (`test`/`bench` blocks, task and leak isolation, rich diff assertions, `expect_panic`, OOM fault injection, seeded PRNG/property helpers, lifecycle hooks, and `tmp_dir`). |
@@ -213,7 +213,7 @@ and runs defer normally. Document that buffered output must be flushed before
 
 - **Importable `builtin` target enums and constants:** `import "builtin"` exposes `builtin.os` (`enum Os { linux, macos, windows, freebsd, freestanding }`, plus `builtin.os.is_unix()`), `builtin.arch` (`enum Arch { x86_64, aarch64, riscv64, x86, arm, wasm32 }`), `builtin.endian` (`enum Endian { little, big }`), `builtin.ptr_bits` (`u8`: `32` or `64`), and `builtin.mode` (`enum BuildMode { debug, release_safe, release_fast }`). Because `builtin` has no OS runtime dependencies, it is available in both hosted and `--freestanding` builds.
 - **Level-2 HIR constant folding and untaken-branch pruning:** Any `if` or `switch` whose condition evaluates to a compile-time `builtin` target/build constant is resolved in **HIR** prior to name resolution and typechecking of branch bodies. All branches are syntax-parsed (preventing dead-branch syntax rot), while **only the taken branch is name-resolved, typechecked, and lowered to MIR/LLVM**. Untaken branches may reference OS- or ISA-specific symbols without causing unresolved-symbol errors on other targets, and zero branch instructions ever reach MIR or LLVM in any build mode.
-- **File-level target filtering:** Package file discovery filters source files matching `<stem>_<os>.nyx`, `<stem>_<arch>.nyx`, `<stem>_<os>_<arch>.nyx` (canonical `os`-then-`arch` suffix order), and `<stem>_unix.nyx` / `<stem>_unix_<arch>.nyx` (where `_unix` matches `.linux`, `.macos`, and `.freebsd`). Files whose platform/architecture suffix does not match the active target are excluded before compilation.
+- **File-level target filtering:** Package file discovery filters source files matching `<stem>_<os>.va`, `<stem>_<arch>.va`, `<stem>_<os>_<arch>.va` (canonical `os`-then-`arch` suffix order), and `<stem>_unix.va` / `<stem>_unix_<arch>.va` (where `_unix` matches `.linux`, `.macos`, and `.freebsd`). Files whose platform/architecture suffix does not match the active target are excluded before compilation.
 
 **Unified `io.Reader` / `io.Writer` and sink architecture (`io`, integrating D-TYP-21, D-MEM-14, D-MEM-10, and Q-STD-3):**
 
@@ -231,7 +231,7 @@ and runs defer normally. Document that buffered output must be flushed before
   - `fmt.alloc_print(alloc, template, ...) -> collections.String | AllocError`: format into an explicit `mem.Allocator`-backed `collections.String` (D-MEM-7, D-MEM-10).
   - `fmt.print(...)`, `fmt.println(...)`, `fmt.eprint(...)`, and `fmt.eprintln(...)`: hosted convenience wrappers writing to `io.stdout` / `io.stderr`.
 - **Complete format specifier mini-language (compile-time checked):** Supports positional placeholders (`{}`, `{0}`, `{1}`), named placeholders (`{name}`), literal brace escaping (`{{`, `}}`), fill and alignment (`<`, `>`, `^`, sign-aware numeric zero-padding `=`), explicit signs (`+`, `-`, space), alternate forms (`#` for `0x`/`0b`/`0o` prefixes and multi-line `{:#?}` pretty-printing), static and dynamic width/precision (`{:*>` / `{:.*}`), and representation types (`d`, `x`/`X`, `o`, `b`, `p`, `c`, `s`, `q` escaped strings/bytes, `e`/`E`, `f`/`F`, shortest round-trip `g`, and `?` structural debug). Compile-time format strings are validated in HIR/MIR for placeholder arity, index bounds, and type compatibility with format specifiers.
-- **Pure-Nyx numeric and float formatting (D-CMP-3):** All integer formatting and IEEE-754 floating-point formatting (`f16`/`f32`/`f64`, including shortest round-trip Ryū/Dragonbox-class formatting plus fixed and scientific notation) are implemented in pure Nyx with zero `libc`/`snprintf` dependency.
+- **Pure-VA numeric and float formatting (D-CMP-3):** All integer formatting and IEEE-754 floating-point formatting (`f16`/`f32`/`f64`, including shortest round-trip Ryū/Dragonbox-class formatting plus fixed and scientific notation) are implemented in pure VA with zero `libc`/`snprintf` dependency.
 - **Custom and structural formatting without v0 generics (D-TYP-21):** User types implement custom formatting via the `fmt.Formattable` convention (`fn format(self, w: io.Writer, spec: fmt.Spec) void | IoError`), while structs, enums, tagged unions, error unions (`T | E`), optionals (`?T`), and slices receive compiler-derived `{:?}` / `{:#?}` structural formatting lowered through type-erased `fmt.Arg` descriptors.
 
 **Time, date, calendar, and timezone architecture (`time`, reconciling D-STD-8):**
@@ -241,7 +241,7 @@ and runs defer normally. Document that buffered output must be flushed before
 
 **First-class `testing` framework (`testing`, integrating D-ERR-13, D-MEM-7, and D-MEM-10):**
 
-- **Discovery, tags, and runner:** `test "name" { ... }` declarations discovered via Nyx's standard package mechanism (Q-STD-2), supporting CLI substring filtering (`--filter`), `@tag("...")` selection/exclusion, `testing.skip("reason")`, and human, JSON, and TAP output formats.
+- **Discovery, tags, and runner:** `test "name" { ... }` declarations discovered via VA's standard package mechanism (Q-STD-2), supporting CLI substring filtering (`--filter`), `#[tag("...")]` selection/exclusion, `testing.skip("reason")`, and human, JSON, and TAP output formats.
 - **Per-test task and memory isolation:** Each test executes in its own isolated task and lexical frame region (D-MEM-14) with a leak- and poison-checked `testing.allocator` (`heap.debug` + D-MEM-13). A panicking test unwinds only to its test task boundary (D-ERR-13) and records a failure with a backtrace without aborting remaining tests; any unfreed `testing.allocator` block at test exit fails the test with allocation traces.
 - **Rich assertions and diffs:** `expect`, `expect_eq`, `expect_ne`, ordering matchers (`expect_lt`, `expect_le`, `expect_gt`, `expect_ge`), floating-point `expect_approx_eq`, and `expect_str_eq` / `expect_bytes_eq` with byte/line diff formatting on mismatch (polymorphic across primitive, slice, and structural types without user-space v0 generics).
 - **Error-union and panic matchers:** `expect_ok(expr)` (unwraps `T | E` or fails with formatted error), `expect_err(expr, ErrorTag)`, and `expect_panic(fn() ...)` / `expect_panic_msg(fn() ..., "sub")` (spawns an isolated child task and asserts that `join()` observes the D-ERR-13 panic tag).
@@ -250,17 +250,17 @@ and runs defer normally. Document that buffered output must be flushed before
 - **Suite lifecycle and temp fixtures:** `before_all`, `after_all`, `before_each`, and `after_each` hooks, plus `testing.tmp_dir()` for isolated per-test scratch directories automatically deleted at teardown.
 - **Micro-benchmarking (`bench`):** `bench "name" { ... }` blocks (and `testing.Bench`) measuring warmup, iteration counts, `ns/op`, and heap allocation count/bytes via `time.Instant` and `testing.allocator` counters.
 
-**Standard package mechanism (closes Q-STD-2):** Standard library packages use Nyx's ordinary package/module resolution system (D-STD-1, D-MOD-*) loaded from a built-in toolchain package root, rather than compiler magic. Only compiler-provided `builtin` target constants, low-level compiler intrinsics, and raw syscall primitives use compiler-intrinsic backing.
+**Standard package mechanism (closes Q-STD-2):** Standard library packages use VA's ordinary package/module resolution system (D-STD-1, D-MOD-*) loaded from a built-in toolchain package root, rather than compiler magic. Only compiler-provided `builtin` target constants, low-level compiler intrinsics, and raw syscall primitives use compiler-intrinsic backing.
 
-**Freestanding / `no_std` builds (closes Q-STD-3):** Because Nyx has no monolithic `std` root (D-STD-1) and no hidden global runtime/allocator, freestanding targets simply import OS-independent packages (`builtin`, `mem`, `heap.fixed`, `heap.arena`, `collections`, `string`, `math`, `io` interfaces/adapters/sinks, `fmt` writer/buffer/frame/allocator formatting, and pure `time` calendar/UTC/buffer-TZ APIs) and omit hosted packages. Compiling with a freestanding target disables hosted `_start` `args`/`env` initialization, switches panics to immediate termination (D-ERR-4), and rejects imports of hosted-only packages/symbols (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) at compile time.
+**Freestanding / `no_std` builds (closes Q-STD-3):** Because VA has no monolithic `std` root (D-STD-1) and no hidden global runtime/allocator, freestanding targets simply import OS-independent packages (`builtin`, `mem`, `heap.fixed`, `heap.arena`, `collections`, `string`, `math`, `io` interfaces/adapters/sinks, `fmt` writer/buffer/frame/allocator formatting, and pure `time` calendar/UTC/buffer-TZ APIs) and omit hosted packages. Compiling with a freestanding target disables hosted `_start` `args`/`env` initialization, switches panics to immediate termination (D-ERR-4), and rejects imports of hosted-only packages/symbols (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) at compile time. Cancellation is supported via `backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)`; `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
 
-**Portable interfaces vs. raw syscalls (closes Q-STD-5):** Public packages (`fs`, `os`, `io`, `time`, `thread`, `sync`, `heap.page`) expose portable, safe Nyx interfaces. Platform-specific raw syscalls and kernel bindings (D-CMP-3: Linux syscalls, macOS `libSystem`, Windows `ntdll`/`kernel32`) reside in a platform-gated low-level `sys` package behind `unsafe` boundaries (D-SAF-12), organized via `builtin` HIR pruning and `_<os>_<arch>.nyx` / `_unix.nyx` files.
+**Portable interfaces vs. raw syscalls (closes Q-STD-5):** Public packages (`fs`, `os`, `io`, `time`, `thread`, `sync`, `heap.page`) expose portable, safe VA interfaces. Platform-specific raw syscalls and kernel bindings (D-CMP-3: Linux syscalls, macOS `libSystem`, Windows `ntdll`/`kernel32`) reside in a platform-gated low-level `sys` package behind `unsafe` boundaries (D-SAF-12), organized via `builtin` HIR pruning and `_<os>_<arch>.va` / `_unix.va` files.
 
 **Explicitly deferred post-v0.1:** General-purpose allocator (`heap.gpa`), generics (`Vec(T)`, `HashMap(K, V)`, `Deque(T)`), thread pools (D-CON-12), process spawning and OS signals (D-STD-9), networking (`net`), and full Unicode normalization/grapheme segmentation.
 
-**Why.** Reconciles D-STD-10 with all accepted stdlib, memory, concurrency, and `libc`-free backend decisions; provides `#ifdef`-free cross-platform compilation (`builtin` + Level-2 HIR pruning + `_<os>_<arch>.nyx` / `_unix.nyx` file filtering), universal `io.Reader`/`io.Writer`/sinks, full `fmt`, full date/calendar/timezone support (`time`), and a battery-included `testing`/`bench` suite from day 1 without generics or hidden global state; and cleanly settles package resolution, freestanding builds, and the `sys` syscall boundary.
+**Why.** Reconciles D-STD-10 with all accepted stdlib, memory, concurrency, and `libc`-free backend decisions; provides `#ifdef`-free cross-platform compilation (`builtin` + Level-2 HIR pruning + `_<os>_<arch>.va` / `_unix.va` file filtering), universal `io.Reader`/`io.Writer`/sinks, full `fmt`, full date/calendar/timezone support (`time`), and a battery-included `testing`/`bench` suite from day 1 without generics or hidden global state; and cleanly settles package resolution, freestanding builds, and the `sys` syscall boundary.
 
-**Costs.** Implementing HIR constant-folded branch pruning, suffix-filtered file discovery, the unified `io` combinator/adapter suite, full pure-Nyx float/format specifier engine, proleptic Gregorian calendar math, `tzdata` parsing, and built-in test/benchmark runner in C/`libc`-free Nyx adds upfront stdlib and compiler implementation work for `v0.1`.
+**Costs.** Implementing HIR constant-folded branch pruning, suffix-filtered file discovery, the unified `io` combinator/adapter suite, full pure-VA float/format specifier engine, proleptic Gregorian calendar math, `tzdata` parsing, and built-in test/benchmark runner in C/`libc`-free VA adds upfront stdlib and compiler implementation work for `v0.1`.
 
 **Closures and reconciliations.** Closes Q-STD-2, Q-STD-3, and Q-STD-5. Reconciles D-STD-1 (adding `builtin` and short package paths), D-STD-2, D-STD-3, D-STD-8 (expanded to full date/calendar/timezone support), D-STD-9, D-MEM-2, D-MEM-7, D-MEM-10, D-MEM-13, D-MEM-14, D-CON-3/4/5/8/12, D-ERR-4, D-ERR-5, D-ERR-13, D-SAF-11, D-SAF-12, and D-CMP-3.
 
@@ -273,7 +273,7 @@ and runs defer normally. Document that buffered output must be flushed before
 - **Q-STD-3** (Closed 2026-12-21 by D-STD-10) Are there `no_std` builds where `std` is absent entirely? Yes — freestanding builds import only OS-independent packages and omit hosted packages; hosted-only imports (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) are rejected at compile time.
 - **Q-STD-4** (Closed 2026-12-20 by D-ECO-7) Deprecated items remain for at least one minor release (or until the next edition post-1.0) with a warning naming the replacement or rationale.
   deprecate for one minor release, remove in the next major.)
-- **Q-STD-5** (Closed 2026-12-21 by D-STD-10) Does the library expose raw syscalls, or only portable interfaces? Public packages expose portable, safe Nyx interfaces; platform-specific raw syscalls and kernel bindings live in a platform-gated low-level `sys` package behind `unsafe` boundaries.
+- **Q-STD-5** (Closed 2026-12-21 by D-STD-10) Does the library expose raw syscalls, or only portable interfaces? Public packages expose portable, safe VA interfaces; platform-specific raw syscalls and kernel bindings live in a platform-gated low-level `sys` package behind `unsafe` boundaries.
 
 ## Cross-references
 

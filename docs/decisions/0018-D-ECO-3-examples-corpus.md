@@ -25,7 +25,7 @@ The examples corpus is a critical part of the ecosystem, providing runnable prog
 
 ## Decision
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** `examples/` is located at the package root (same level as `src/`, `vendor/`, `docs/`). The directory supports both single-file examples (e.g., `examples/hello.nyx`) and subdirectory examples (e.g., `examples/web_server/main.nyx` with helper modules). The examples must compile and execute in both debug and release-safe modes, with zero warnings (D-DIA-6), deterministic output, and external consumer visibility (pub only). CI verifies compilation and execution on native targets; on foreign targets (D-CMP-5), only compilation is verified. Exhaustive edge cases and error code expectations are handled in spec/tests/ (D-ECO-1).
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** `examples/` is located at the package root (same level as `src/`, `vendor/`, `docs/`). The directory supports both single-file examples (e.g., `examples/hello.va`) and subdirectory examples (e.g., `examples/web_server/main.va` with helper modules). The examples must compile and execute in both debug and release-safe modes, with zero warnings (D-DIA-6), deterministic output, and external consumer visibility (pub only). CI verifies compilation and execution on native targets; on foreign targets (D-CMP-5), only compilation is verified. Exhaustive edge cases and error code expectations are handled in spec/tests/ (D-ECO-1).
 
 ## Why
 
@@ -42,7 +42,7 @@ A dedicated, well-structured examples corpus ensures that language features and 
 
 - **Q-ECO-1:** Is there a formal RFC process, and where do proposals live — `docs/decisions/` or a separate repository?
 - **Q-ECO-2:** What is the first release that promises source compatibility — 0.1, 0.5, or 1.0?
-- **Q-ECO-3:** Is there a second implementation goal (a compiler in Nyx itself, or an interpreter), and does the spec need to be written for it?
+- **Q-ECO-3:** Is there a second implementation goal (a compiler in VA itself, or an interpreter), and does the spec need to be written for it?
 - **Q-ECO-4:** How are security issues in the compiler and standard library handled?
 
 ## Open sub-questions (resolved)

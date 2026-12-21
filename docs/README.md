@@ -1,6 +1,6 @@
-# Nyx design documents
+# VA design documents
 
-Working documents for the design of Nyx. Nothing in this directory is a
+Working documents for the design of VA. Nothing in this directory is a
 finished specification. Every document records **proposals**, the reasoning
 behind them, and the questions that are still open.
 
@@ -121,7 +121,7 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-CON-14 | Panics on join (revised) | Superseded by D-ERR-13 (2026-12-21) | [decisions/0061-D-CON-14-panic-terminates-process.md](decisions/0061-D-CON-14-panic-terminates-process.md) |
 | D-ERR-13 | Panics unwind to the task boundary | Accepted (user-ratified 2026-12-21) for the direction only | [decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) |
 | D-CTL-9 | Flow analysis | Accepted (user-ratified 2026-12-21), direction only | [decisions/0063-D-CTL-9-flow-analysis.md](decisions/0063-D-CTL-9-flow-analysis.md) |
-| D-CON-15 | Backdrop | Proposed (2026-12-21); three scope rulings Accepted (user-ratified 2026-12-21) | [decisions/0064-D-CON-15-backdrop.md](decisions/0064-D-CON-15-backdrop.md) |
+| D-CON-15 | Backdrop | Accepted (user-ratified 2026-12-21) | [decisions/0064-D-CON-15-backdrop.md](decisions/0064-D-CON-15-backdrop.md) |
 
 ## Inline decisions
 
@@ -237,7 +237,7 @@ Decisions defined inline in the numbered documents:
 | D-SYS-7 | Bit operations | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [11-systems-access.md](11-systems-access.md) |
 | D-SYS-8 | `unsafe` is a block | Accepted (2026-12-19) | [11-systems-access.md](11-systems-access.md) |
 | D-CMP-1 | Stages | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
-| D-CMP-2 | Intermediate representation | Proposed (2026-12-20) | [12-compilation.md](12-compilation.md) |
+| D-CMP-2 | Intermediate representation | Accepted (Amended) | [12-compilation.md](12-compilation.md) |
 | D-CMP-3 | Backend | Accepted (user-ratified 2026-12-21, amended — standalone / C- and `libc`-free) | [12-compilation.md](12-compilation.md) |
 | D-CMP-4 | Optimization levels | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
 | D-CMP-5 | Cross-compilation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
@@ -274,7 +274,7 @@ Decisions defined inline in the numbered documents:
 | D-RUN-1 | `main` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [17-runtime.md](17-runtime.md) |
 | D-RUN-2 | Startup | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [17-runtime.md](17-runtime.md) |
 | D-RUN-3 | Exit codes | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [17-runtime.md](17-runtime.md) |
-| D-RUN-4 | Panics | Proposed (2026-12-20) | [17-runtime.md](17-runtime.md) |
+| D-RUN-4 | Panics | Accepted (user-ratified 2026-12-21) | [17-runtime.md](17-runtime.md) |
 | D-RUN-5 | Arguments and environment | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [17-runtime.md](17-runtime.md) |
 | D-RUN-6 | Signals and cleanup | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [17-runtime.md](17-runtime.md) |
 | D-ECO-1 | Shape of the spec | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [18-specification-and-ecosystem.md](18-specification-and-ecosystem.md) |
@@ -298,6 +298,8 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | Purpose sentence (user-ratified) | [00](00-vision.md) Purpose (Q-VIS-7) |
 | 2026-12-21 | Generics direction: `comptime` type parameters; v0 has built-in containers only, evaluator is pre-1.0 | [02](02-types.md) D-TYP-22 |
 | 2026-12-21 | Panic unwinds only to the task boundary, is observed at `join`, and has no `recover()` (direction only) | [D-ERR-13](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) |
+| 2026-12-21 | Panics unwind only to the enclosing task boundary, defer LIFO, `join()` returns T or E panic tag, exit 101 at main/unjoined boundary, no `recover()` | [D-RUN-4](17-runtime.md) |
+| 2026-12-21 | Custom SSA-based MIR between typed HIR and LLVM 23.1.x textual `.ll`, deterministic `va dump --ir`; QBE rejected, direct HIR→LLVM rejected | [D-CMP-2](12-compilation.md) |
 | 2026-12-21 | Backend: standalone C/`libc`-free LLVM 23.1.x, textual `.ll` + `lld`, native backend a 1.x goal (amended) | [D-CMP-3](decisions/0002-D-CMP-3-backend.md) |
 | 2026-12-21 | Governance: `0.x` Project Lead (BDFL), unified `docs/decisions/` lifecycle, normative change gate (amended) | [D-ECO-9](decisions/0024-D-ECO-9-governance.md) |
 | 2026-12-21 | Memory: compiler-managed lexical/call-frame regions (stack + escape-checked frame bump-arenas) with compile-time escape analysis; rewritten from manual `Region.init` draft | [D-MEM-14](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
@@ -306,7 +308,7 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | Errors cross threads by value; link-time resolved process-unique opaque tags; payloads obey escape/race rules | [D-ERR-10](decisions/0038-D-ERR-10-errors-across-threads.md) |
 | 2026-12-21 | No general-purpose thread pool in `std`; no implicit background pools; pools live in external packages | [D-CON-12](decisions/0045-D-CON-12-thread-pool-in-std.md) |
 | 2026-12-21 | `unreachable` is a checked trap in all modes that raises an ordinary D-ERR-13 panic and unwinds to the task boundary | [D-CTL-8](decisions/0055-D-CTL-8-unreachable-runtime-semantics.md) |
-| 2026-12-21 | Package registry: Git URLs + SHA-256 tarballs in `0.x`; official Nyx-operated `pkg.nyx-lang.org` metadata index at `1.0` | [D-MOD-9](decisions/0056-D-MOD-9-package-registry.md) |
+| 2026-12-21 | Package registry: Git URLs + SHA-256 tarballs in `0.x`; official VA-operated `pkg.va-lang.org` metadata index at `1.0` | [D-MOD-9](decisions/0056-D-MOD-9-package-registry.md) |
 | 2026-12-21 | Rest parameters: homogeneous `...args: T` as a caller-stack read-only slice with escape safety; C varargs remain `extern`-only | [D-FUN-5](05-functions.md) |
 | 2026-12-21 | Panics unwind to task boundary, observed at `join()`, no `recover()`, hard abort barrier at `extern`; `unreachable`/safety traps are panics | [D-ERR-4](06-errors.md) |
 | 2026-12-21 | Asserts: `assert` active in all modes, `debug_assert` stripped in `release-fast`, `assert_always` removed (amended) | [D-ERR-5](06-errors.md) |
@@ -315,7 +317,7 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | v0.1 stdlib: `builtin` target pruning/file filtering, `mem`/`heap`/`collections`/`string`/`fmt`/`io`/`fs`/`math`/`os`/`time`/`thread`/`sync`/`backdrop`/`testing`/`debug`; freestanding and `sys` boundary settled | [D-STD-10](09-standard-library.md) |
 | 2026-12-21 | v0.1 uses 1:1 OS threads only; M:N lightweight tasks, netpoller, and `#[blocking]` FFI deferred post-v0.1 inside an explicit `Allocator`-backed `Executor` | [D-CON-1](10-concurrency.md) |
 | 2026-12-21 | Spawning: unconsumed `JoinHandle(T)` during unwinding is implicitly joined (blocking, child panic discarded); Backdrop cancellation proposed | [D-CON-2](10-concurrency.md) |
-| 2026-12-21 | Backdrop is part of v0.1; type `Backdrop` in package `backdrop`, error type `BackdropError`; replaces `CancelToken` entirely (details Proposed) | [D-CON-15](decisions/0064-D-CON-15-backdrop.md) |
+| 2026-12-21 | Backdrop is part of v0.1; type `Backdrop` in package `backdrop`, error type `BackdropError`; replaces `CancelToken` entirely; stack-linked backdrop chain, intrusive waiter nodes, deadline timed waits, `check()`/`is_done()`, `defer src.close()` enforcement, concrete example channels | [D-CON-15](decisions/0064-D-CON-15-backdrop.md) |
 | 2026-12-21 | Flow analysis (HIR/MIR): must-consume checking for non-copyable values (`JoinHandle(T)` first), unreachable-code detection, definite initialization; compiler-defined non-copyable types only in v0.1 | [D-CTL-9](decisions/0063-D-CTL-9-flow-analysis.md) |
 | 2026-12-21 | Digest decisions other than the holdouts still marked Proposed (user-ratified 2026-12-21; originally accepted 2026-12-20) | all numbered docs and `decisions/` |
 
@@ -345,10 +347,10 @@ own section rather than a footnote:
   (Q-SYN-4).
 - **ABI and stability policy.** What is stable across compiler versions, and
   what C interop guarantees we make.
-- **Embedding and scripting.** Whether Nyx can be called from C or OCaml as a
+- **Embedding and scripting.** Whether VA can be called from C or OCaml as a
   library, and whether there is an interpreter mode.
 - **Documentation comments.** Their syntax and extraction rules.
-- **Build configuration.** `nyx.toml` is assumed in
+- **Build configuration.** `va.toml` is assumed in
   [08](08-modules-and-packages.md), but its schema is unwritten.
 
 ## Working process

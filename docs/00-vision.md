@@ -7,16 +7,16 @@
 
 | # | Foundation | Notes |
 | --- | --- | --- |
-| A1 | The project is a programming language named Nyx. | |
+| A1 | The project is a programming language named VA. | |
 | A2 | It is a systems language: native code, explicit memory, C interop available. | The aim is **not** "a better C"; see below. |
 | A3 | There is no garbage collector and no borrow checker. | Memory is achieved by structure and checks, not by proof. |
 | A4 | The compiler is written in OCaml. | Self-hosting comes later, as the proof that the language is Turing complete (Q-VIS-8). It is not a mandate for building the compiler now. |
 | A5 | Cross-platform from day 1. | The language, compiler, and runtime must not bake in Linux or x86-64. Development and the first working target are Linux/x86-64 (D-VIS-8). |
 | A6 | v0.1 is a working compiler for a small subset, not a standard library. | See "What v0.1 looks like". |
 
-### What Nyx is for (D-VIS-1)
+### What VA is for (D-VIS-1)
 
-Nyx is not trying to be a better C. The aim is **as few footguns as possible
+VA is not trying to be a better C. The aim is **as few footguns as possible
 and as little ambiguity as possible** — for the person reading the code and for
 the automated tools and AI agents that write, inspect, or repair it — backed by
 a compiler whose feedback is powerful, precise, and actionable.
@@ -27,18 +27,18 @@ types, and shows the conversion is the product.
 
 ## Purpose
 
-**Accepted (user-ratified 2026-12-21).** Nyx is a self-sufficient systems language: from bare metal to large, well-structured programs, in one language.
+**Accepted (user-ratified 2026-12-21).** VA is a self-sufficient systems language: from bare metal to large, well-structured programs, in one language.
 
 The wording was chosen by the user.
 
 Earlier drafts, kept for comparison:
 
-> Nyx is a compiled, cross-platform systems language built to remove footguns
+> VA is a compiled, cross-platform systems language built to remove footguns
 > and ambiguity — for people and for the AI agents that write code in it —
 > with a compiler whose feedback tells you exactly what went wrong and how to
 > fix it.
 
-> Nyx is a compiled systems language for people who want C's control and
+> VA is a compiled systems language for people who want C's control and
 > predictability without C's silence about mistakes.
 
 ## Pillars (D-VIS-2, accepted 2026-12-19)
@@ -106,7 +106,7 @@ Stating these prevents scope drift:
 - Systems programmers leaving C or C++ for something with better defaults and
   fewer ways to hurt themselves.
 - People writing tools, emulators, servers, and small runtimes.
-- Automated tools and AI agents that generate, read, or repair Nyx code:
+- Automated tools and AI agents that generate, read, or repair VA code:
   diagnostics and errors are written to be machine-readable as well as
   human-readable.
 - Not: beginners learning to program, application developers who want a
@@ -135,7 +135,7 @@ Stating these prevents scope drift:
 
 ## Delivery model (D-VIS-9, accepted 2026-12-19)
 
-Compile-only for now. `nyx run` compiles and then runs the binary; it does not
+Compile-only for now. `va run` compiles and then runs the binary; it does not
 interpret. An interpreter mode is planned as a later, separate tool.
 
 ## Stability (D-VIS-10, accepted 2026-12-19)
@@ -167,7 +167,7 @@ v0.1 is done when:
 
 - [ ] It compiles the program above to a native binary on Linux/x86-64.
 - [ ] Type errors point at the right span and say what was expected.
-- [ ] `nyx fmt` is idempotent on the standard library of examples.
+- [ ] `va fmt` is idempotent on the standard library of examples.
 - [ ] The test suite runs in CI on one target.
 - [ ] No part of the compiler or that binary assumes Linux/x86-64 outside the
       target description.
@@ -197,23 +197,23 @@ Stated so that the borrowings are deliberate rather than accidental:
 
 ## Why not Zig, Odin, C3, or Hare?
 
-**Proposed (2026-12-21).** Nyx shares a great deal with all four: explicit
+**Proposed (2026-12-21).** VA shares a great deal with all four: explicit
 memory without a GC or borrow checker, systems-level control, and a rejection
-of C's silent failure modes. The difference is that Nyx does not treat C as the
+of C's silent failure modes. The difference is that VA does not treat C as the
 floor and aims to scale up to large, structured programs as well as down to
 bare metal.
 
 - **Zig:** shares explicit allocators, error unions, `defer`, and no hidden
   control flow. Zig keeps C interop and the C/C++ toolchain close to its core;
-  Nyx puts C at the boundary and makes the language itself the foundation.
+  VA puts C at the boundary and makes the language itself the foundation.
 - **Odin:** shares manual memory, `defer`, and a pragmatic systems focus. Odin
-  remains C-compatible and data-oriented at its center; Nyx is designed to
+  remains C-compatible and data-oriented at its center; VA is designed to
   grow into large programs without C as its substrate.
 - **C3:** shares manual memory, compile-time features, and systems control. C3
-  is an evolution of C with C compatibility as a central promise; Nyx is not a
+  is an evolution of C with C compatibility as a central promise; VA is not a
   C successor and does not inherit C's syntax or runtime as the floor.
 - **Hare:** shares manual memory, no GC, and a deliberately small runtime. Hare
-  stays intentionally small and C-compatible; Nyx wants the same low-level
+  stays intentionally small and C-compatible; VA wants the same low-level
   clarity while scaling up as well as down.
 
 **The honest caveat.** For the compiler itself, "no C underneath" is not

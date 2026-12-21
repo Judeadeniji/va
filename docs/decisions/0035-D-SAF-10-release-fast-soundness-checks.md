@@ -7,7 +7,7 @@
 
 ## Context
 
-`release-fast` is Nyx's most aggressive optimization mode. The question is whether soundness-critical checks (bounds, tag/null, `@int_cast(x)`) can be stripped globally.
+`release-fast` is VA's most aggressive optimization mode. The question is whether soundness-critical checks (bounds, tag/null, `@int_cast(x)`) can be stripped globally.
 
 ## Options considered
 

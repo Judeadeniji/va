@@ -27,14 +27,14 @@ Deprecation is a transition mechanism that allows a feature to be phased out whi
 ## Amendments
 - **Pre‑1.0 (0.x) removal timeline:** A deprecated item remains available for at least one 0.x minor release (e.g., deprecated in 0.2.0, removable no earlier than 0.3.0).  
 - **Post‑1.0 (1.0+) edition model:** Because breaking changes after 1.0 are shipped via coexisting opt‑in editions (D-ECO-5), deprecation may become a hard error in a later edition rather than a simple major‑version bump; the deprecation warning remains in earlier editions.  
-- **Actionable diagnostics:** The deprecation warning must specify either a concrete replacement spelling or a clear migration rationale, and when the replacement is a mechanical 1‑to‑1 rewrite, attach a machine‑applicable `nyx fix` suggestion (D-DIA-3).  
+- **Actionable diagnostics:** The deprecation warning must specify either a concrete replacement spelling or a clear migration rationale, and when the replacement is a mechanical 1‑to‑1 rewrite, attach a machine‑applicable `va fix` suggestion (D-DIA-3).  
 - **#[deprecated(msg)] annotation & warning code:** Package authors use `#[deprecated(msg)]` with a stable warning code (e.g., `W0xxx`), and the same annotation is exposed to third‑party packages so ecosystem authors follow the same workflow as the standard library (D-DIA-2, D-DIA-6).  
 - **Scoped suppression:** By default suppress deprecation warnings from third‑party dependencies, surfacing only those in the active workspace; provide a scoped suppression attribute for callers intentionally maintaining backward compatibility.
 
 ## Why
 - Provides a predictable migration window, reducing surprise breakage.  
 - Aligns deprecation semantics with the edition model (D-ECO-5) so that post‑1.0 breaking changes are handled via edition boundaries rather than arbitrary major‑version deletions.  
-- Encourages tooling‑driven migration (nyx fix) and reduces manual effort.  
+- Encourages tooling‑driven migration (va fix) and reduces manual effort.  
 - Keeps the standard library and ecosystem consistent by exposing a common deprecation annotation and warning code.
 
 ## Consequences
@@ -45,12 +45,12 @@ Deprecation is a transition mechanism that allows a feature to be phased out whi
 ## Open questions
 - **Q-ECO-1:** Is there a formal RFC process, and where do proposals live — `docs/decisions/` or a separate repository?  
 - **Q-ECO-2:** What is the first release that promises source compatibility — 0.1, 0.5, or 1.0?  
-- **Q-ECO-3:** Is there a second implementation goal (a compiler in Nyx itself, or an interpreter), and does the spec need to be written for it?  
+- **Q-ECO-3:** Is there a second implementation goal (a compiler in VA itself, or an interpreter), and does the spec need to be written for it?  
 - **Q-ECO-4:** How are security issues in the compiler and standard library handled?
 
 ## Open sub-questions (resolved)
 - **Deprecation warning window:** Resolved (at least one minor release).  
-- **Actionable diagnostics:** Resolved (warning must name replacement or migration path; attach nyx fix when mechanical).  
+- **Actionable diagnostics:** Resolved (warning must name replacement or migration path; attach va fix when mechanical).  
 - **#[deprecated(msg)] annotation & warning code:** Resolved (expose annotation, stable warning code, scoped suppression).  
 
 **Note:** All open sub-questions are now resolved.

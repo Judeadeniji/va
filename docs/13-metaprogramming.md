@@ -45,7 +45,7 @@ compile-time arena that is discarded afterwards.)
 ### D-MET-2 — No generics in v0
 
 **Status: Accepted (2026-12-19).** See D-TYP-21 in
-[02 Types](02-types.md). Nyx has no type parameters and no generic types in
+[02 Types](02-types.md). VA has no type parameters and no generic types in
 v0. `comptime` exists for constants, conditional compilation, and
 compile-time-checked formatting — it is not a generics mechanism in this
 version.

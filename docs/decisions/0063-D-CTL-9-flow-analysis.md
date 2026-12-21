@@ -33,8 +33,8 @@ capability, not an optional lint pass.
 ### Non-copyable types
 
 Compiler-defined only in v0.1. Users cannot define their own. Accepted
-(user-ratified 2026-12-21). `JoinHandle(T)` is the one non-copyable,
-must-consume type in v0.1 (D-MEM-9 amendment).
+(user-ratified 2026-12-21). `JoinHandle(T)` and `CancelSource` (D-CON-15)
+are the non-copyable, must-consume types in v0.1 (D-MEM-9 amendment).
 
 ### Not included
 

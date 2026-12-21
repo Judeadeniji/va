@@ -23,7 +23,7 @@ Cascade errors bury the real one. A limit is a feature, but the limit must be ov
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** At most 20 errors by default before the compiler stops (`--error-limit`), because the 21st error is usually a cascade.
 
-**`--error-limit=0` means unlimited.** Editors, LSP servers, `--message-format=json` agents (D-DIA-4), and `nyx fix` (D-DIA-3) can collect full diagnostics in one pass without truncation. Warnings and lints (W/L) do not count toward `--error-limit` unless promoted to errors via `-Werror` or `--deny`. When truncated, the compiler emits a clear closing line (e.g. `aborting due to 20 errors; pass --error-limit=0 to show all`).
+**`--error-limit=0` means unlimited.** Editors, LSP servers, `--message-format=json` agents (D-DIA-4), and `va fix` (D-DIA-3) can collect full diagnostics in one pass without truncation. Warnings and lints (W/L) do not count toward `--error-limit` unless promoted to errors via `-Werror` or `--deny`. When truncated, the compiler emits a clear closing line (e.g. `aborting due to 20 errors; pass --error-limit=0 to show all`).
 
 **Color mode.** `--color=auto|always|never` — all three modes are supported. Precedence is locked: explicit CLI `--color` flag > non-empty `NO_COLOR` environment variable > `CLICOLOR_FORCE` > TTY detection. `--message-format=json` never embeds ANSI escape codes inside JSON payloads even if `--color=always` is passed.
 

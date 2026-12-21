@@ -7,7 +7,7 @@
 
 ## Context
 
-Error values need to cross thread boundaries via channels, mutex-protected state, and join results. Nyx needs to define how error tags and payloads behave across threads.
+Error values need to cross thread boundaries via channels, mutex-protected state, and join results. VA needs to define how error tags and payloads behave across threads.
 
 ## Options considered
 
@@ -19,7 +19,7 @@ Error values need to cross thread boundaries via channels, mutex-protected state
 
 ## Decision
 
-**Accepted (user-ratified 2026-12-21, amended).** Error values (`T | E`) cross thread boundaries **by value** with no special marshaling, runtime registration, or destructors. Error tags are unique, process-wide integer IDs resolved at link time, and error payloads are plain copied data subject to Nyx's standard escape and thread-safety rules. A panicked task is observed at `join()` as a `T | E` value carrying a panic error tag (D-ERR-13); panics are not recoverable error values. Closes Q-ERR-3.
+**Accepted (user-ratified 2026-12-21, amended).** Error values (`T | E`) cross thread boundaries **by value** with no special marshaling, runtime registration, or destructors. Error tags are unique, process-wide integer IDs resolved at link time, and error payloads are plain copied data subject to VA's standard escape and thread-safety rules. A panicked task is observed at `join()` as a `T | E` value carrying a panic error tag (D-ERR-13); panics are not recoverable error values. Closes Q-ERR-3.
 
 ### Rules
 
@@ -31,14 +31,14 @@ Error values need to cross thread boundaries via channels, mutex-protected state
   - During separate/per-module compilation, the compiler emits canonical symbolic error identities rather than hardcoding global integers, preserving content-addressed incremental build caches across unrelated modules.
   - Final process-wide unique integer tag IDs are assigned at **link time** (via link-time tag table consolidation / linker symbol resolution).
 - **Cross-thread payload safety (D-MEM-14, D-SAF-12, and D-CON-6 reconciliation):**
-  - Error payloads sent across threads are copied by value and remain governed by Nyx's compile-time escape and concurrency rules.
+  - Error payloads sent across threads are copied by value and remain governed by VA's compile-time escape and concurrency rules.
   - **No frame-local references (D-MEM-14):** Error payloads cannot contain pointers or slices referencing lexical/call-frame memory, as the receiving thread executes outside the sender's frame lifetime.
   - **No safe data races (D-SAF-12 / D-CON-6):** Error payloads cannot transfer unsynchronized shared mutable references across threads in safe code.
 - **Task panics (D-ERR-13):** Task panics do not unwind as catchable error values; `join()` surfaces a panicked task through a dedicated panic error tag in `T | E`.
 
 ## Why
 
-- Consistent with Nyx's "errors as values" and "no hidden control flow" principles.
+- Consistent with VA's "errors as values" and "no hidden control flow" principles.
 - Preserves errors-as-values uniformity across single-threaded and multi-threaded code.
 - Guarantees `err == Error.Timeout` identity across threads without runtime locks.
 - Keeps per-module incremental compilation fast.

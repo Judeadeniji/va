@@ -6,7 +6,7 @@
 
 The parts of the language that talk to the machine and to foreign code: FFI,
 inline assembly, syscalls, volatile access, raw memory, endianness, and bit
-operations. This document decides how much of C's power Nyx exposes and how
+operations. This document decides how much of C's power VA exposes and how
 loudly it marks the danger.
 
 ## FFI
@@ -74,7 +74,7 @@ without a stable syscall interface bind to the OS's own system library,
 which is part of the platform layer.
 
 memcpy, memset, memmove, memcmp, and any compiler-required helpers are
-always provided by the runtime, written in nyx or assembly, never C, and
+always provided by the runtime, written in va or assembly, never C, and
 exported as weak symbols. Linux time uses the vDSO, falling back to a
 syscall. Linux binaries are static by default. Dynamic linking occurs only
 when C is linked.
@@ -95,7 +95,7 @@ with one implementation per target, not a Linux special case.
 
 **Open sub-question.** Who provides `memcpy`, `memset`, and friends in a
 libc-free build? (Resolved: compiler-builtins, always provided by the
-runtime, written in nyx or assembly, never C, exported as weak symbols.)
+runtime, written in va or assembly, never C, exported as weak symbols.)
 
 ## Raw access
 
@@ -182,9 +182,9 @@ extern declarations themselves are safe to write.)
 - **Q-SYS-1** (Closed 2026-12-19) `unsafe` is a block (D-SYS-8).
 - **Q-SYS-2** (Closed 2026-12-20 by D-ECO-6) Yes, there is a stable exported ABI and header generator.
   and a header generator?
-- **Q-SYS-3** Are C variadic functions callable from Nyx (`printf`-style), or
+- **Q-SYS-3** Are C variadic functions callable from VA (`printf`-style), or
   only declarable?
-- **Q-SYS-4** (Closed 2026-12-20 by D-ECO-6) There is a stable ABI between Nyx compilation units.
+- **Q-SYS-4** (Closed 2026-12-20 by D-ECO-6) There is a stable ABI between VA compilation units.
   everything linked as one translation unit set with whole-program knowledge?
 - **Q-SYS-5** Does `#[c]` layout apply to enums as well as structs?
 - **Q-SYS-6** Are SIMD types and intrinsics in scope for 1.0, or left to

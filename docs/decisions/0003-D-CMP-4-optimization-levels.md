@@ -32,6 +32,6 @@ The proposal is to adopt the standard set of optimization levels already familia
 
 ## Open questions
 
-- Q-CMP-6: Is there a separate `nyx check` mode that only typechecks, for editors and CI? (open)
+- Q-CMP-6: Is there a separate `va check` mode that only typechecks, for editors and CI? (open)
 - Q-CMP-7: Incremental builds — per-module hashing vs. Salsa-style query-based (proposal: per-module hashing) — open.
 - Q-CMP-8: Implementation language and bootstrap — OCaml stays for 1.0, self-hosted later (proposal: yes) — open.

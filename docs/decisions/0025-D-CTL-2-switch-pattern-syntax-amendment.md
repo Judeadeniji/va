@@ -35,7 +35,7 @@ All existing syntax remains valid. The following additions are accepted:
 
 ### 1. Optional `=>` when no payload is bound
 
-```nyx
+```va
 case Color.Red => { return "red" }   // arrow used (still valid)
 case Color.Red { return "red" }      // arrow omitted (new)
 case _ => { return "unknown" }       // wildcard with arrow
@@ -44,7 +44,7 @@ case _ { return "unknown" }          // wildcard without arrow (new)
 
 ### 2. Comma-separated payload bindings
 
-```nyx
+```va
 case Shape.Circle => |r| { ... }                 // single payload (unchanged)
 case Shape.Rect => |w, h| { ... }               // two payloads, comma-separated (new)
 case Shape.Colored => |inner, r, g, b| { ... }   // nested + three payloads (new)
@@ -52,7 +52,7 @@ case Shape.Colored => |inner, r, g, b| { ... }   // nested + three payloads (new
 
 ### 3. Guard clauses (optionally supported)
 
-```nyx
+```va
 case n if n > 0 => { ... }        // guard + arrow + no payload
 case n if n > 0 { ... }           // guard + no arrow + no payload
 case n => { ... }                 // no guard, arrow + payload

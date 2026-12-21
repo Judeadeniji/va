@@ -4,7 +4,7 @@
 
 ## Scope
 
-What happens between the operating system loading a Nyx binary and `main`
+What happens between the operating system loading a VA binary and `main`
 returning: entry point, startup, exit codes, panic behavior, arguments, and
 environment. The design goal is that there is almost nothing here.
 
@@ -65,13 +65,13 @@ task-boundary unwinding, per D-ERR-13.)
 
 ### D-RUN-4 — Panics
 
-**Proposed (2026-12-20).** A panic unwinds only to the enclosing task boundary,
+**Accepted (user-ratified 2026-12-21).**
 running `defer` blocks in LIFO order; `join()` returns `T | E` with a panic tag
 (D-ERR-13). Exit code 101 applies only to an unrecovered panic—in the main task
 or in a task nobody joins—which prints the backtrace and exits:
 
 ```
-thread 0 panicked at src/main.nyx:12:5
+thread 0 panicked at src/main.va:12:5
 index out of bounds: the len is 3 but the index is 5
 
 stack backtrace:
@@ -79,7 +79,7 @@ stack backtrace:
    1: main
 ```
 
-Backtrace detail is controlled by `NYX_BACKTRACE=0|1|full`, defaulting to
+Backtrace detail is controlled by `VA_BACKTRACE=0|1|full`, defaulting to
 `1`.
 
 **Why.** A panic message without a location is a support ticket. The

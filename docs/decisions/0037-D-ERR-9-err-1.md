@@ -7,7 +7,7 @@
 
 ## Context
 
-Error propagation in Nyx uses postfix `?` and `return` for explicit error handling. `defer` blocks execute on every exit path, including when an earlier error is already being returned. Allowing `?` inside `defer` blocks would create ambiguity in error handling semantics.
+Error propagation in VA uses postfix `?` and `return` for explicit error handling. `defer` blocks execute on every exit path, including when an earlier error is already being returned. Allowing `?` inside `defer` blocks would create ambiguity in error handling semantics.
 
 ## Options considered
 

@@ -7,7 +7,7 @@
 
 ## Context
 
-Error tags in Nyx are internal integers used for error identification. External FFI and wire protocols must not depend on compiler-assigned tag numbers directly.
+Error tags in VA are internal integers used for error identification. External FFI and wire protocols must not depend on compiler-assigned tag numbers directly.
 
 ## Options considered
 

@@ -1,6 +1,6 @@
 # D-CON-15 — Backdrop
 
-**Status:** Proposed (2026-12-21); three scope rulings Accepted (user-ratified 2026-12-21)
+**Status:** Accepted (user-ratified 2026-12-21)
 **Date:** 2026-12-21
 **Supersedes:** D-CON-10
 **Superseded by:** —
@@ -13,7 +13,7 @@ parameter to blocking APIs later would break every caller. The earlier
 deadline model and no explicit rule for how cancellation propagates through
 structured concurrency. A single value type that carries both cancellation and
 deadlines, without hidden allocation or a timer thread, keeps blocking APIs
-stable and consistent with Nyx's explicit-allocation and no-hidden-runtime
+stable and consistent with VA's explicit-allocation and no-hidden-runtime
 rules.
 
 ## Options considered
@@ -43,34 +43,36 @@ rules.
    `BackdropError`.
 3. `Backdrop` replaces `CancelToken` entirely. There is one cancellation type.
 
-**Proposed details (2026-12-21; not yet ratified):**
+**Ratified details (user-ratified 2026-12-21):**
 
-- `backdrop.Backdrop` is a value. `backdrop.root()` is a static root.
+- `backdrop.Backdrop` is a value type; `backdrop.root()` is a static root.
 - `with_deadline(instant)`, `with_timeout(duration)`, and `child()` produce
-  stack values linked to their parent by pointer. No allocation and no timer
-  thread.
-- A linked backdrop may cross into `thread.scope` children only. Passing it to
-  unscoped `thread.spawn` is a compile error. Unscoped spawn takes a root-owned
-  backdrop from `with_cancel(alloc) -> (Backdrop, CancelSource) | AllocError`.
-- A frame-local cancel form takes its node from the caller's own stack. No
-  ambient "active frame".
-- Blocking primitives register an intrusive waiter node on the backdrop, so
-  cancel wakes them with no allocation. Deadlines use timed waits. Feasibility
-  per target is listed below.
-- `bd.check() -> void | BackdropError` with tags `.canceled` and
-  `.deadline_exceeded`, and `bd.is_done() -> bool`.
-- `defer src.close()` unlinks and cancels. Missing it is a compile error, using
-  flow analysis (D-CTL-9).
-- Documented costs: `check()` walks the chain and reads a monotonic clock.
-  Cancellation is cooperative, so code that never blocks must call `check()`.
-- No value bag and no trace IDs. Pass an explicit struct.
-- `thread.scope` owns a backdrop and cancels it when a child panics, so
-  siblings can stop early.
-- The implicit join on unwind (D-CON-2) cancels the child's backdrop before
-  joining.
-- Blocking `std` functions take the backdrop as their first parameter. No
-  `_ctx` twins.
-- Examples use concrete channel types (D-CON-5), not `Channel(Job)`.
+  stack values linked to their parent by pointer—zero heap allocation, zero
+  background timer threads.
+- Stack-linked `Backdrop` values may cross into `thread.scope` children only;
+  passing a stack-linked `Backdrop` to unscoped `thread.spawn` is a compile
+  error (unscoped `thread.spawn` requires `with_cancel(alloc) ->
+  (Backdrop, CancelSource) | AllocError`).
+- A frame-local `with_cancel()` takes its node from the caller's own stack—no
+  ambient "active frame" lookup.
+- Blocking primitives register an intrusive waiter node on the `Backdrop`;
+  cancellation wakes waiters without allocation; deadlines use timed waits.
+- `bd.check() -> void | BackdropError` (tags `.canceled` and
+  `.deadline_exceeded`) and `bd.is_done() -> bool`.
+- `defer src.close()` unlinks and cancels; missing `close()` on a
+  `CancelSource` is a compile-time error enforced via `D-CTL-9` flow analysis.
+- `check()` walks the parent chain and reads the monotonic clock;
+  cancellation is cooperative—CPU-bound loops that never block must call
+  `check()`.
+- No untyped value bag and no trace/request IDs on `Backdrop`; pass explicit
+  typed structs as parameters.
+- `thread.scope` owns its own `Backdrop` and cancels it automatically when
+  any child panics so sibling tasks stop early.
+- The implicit join on unwind (`D-CON-2`) cancels the child's `Backdrop`
+  before joining.
+- Blocking stdlib functions take `backdrop.Backdrop` as their first parameter
+  (no `std.` prefix per `D-STD-1`; no `_ctx` twin functions).
+- Examples use concrete channel types (`D-CON-5`), not generic `Channel(Job)`.
 
 ## Target feasibility
 
@@ -84,7 +86,7 @@ timed waits; each target's bring-up must verify the exact primitive.
 | `x86_64-windows-msvc` | Feasible. Windows provides `WaitOnAddress`/`WakeByAddressSingle` for wait/wake plus timed condition-variable or waitable-object waits, with a monotonic clock, without heap allocation or a timer thread. |
 | macOS (`libSystem` path, D-CMP-3; not a D-CMP-5 triple) | Feasible. `libSystem` timed waits and a monotonic clock support intrusive wakeups without allocation or a timer thread. |
 | FreeBSD (`builtin.os.freebsd`; not a D-CMP-5 triple) | Feasible in principle via `_umtx_op` or pthread timed waits; requires target bring-up. |
-| Freestanding | **Not feasible for deadlines/blocking waits**: no guaranteed OS clock source, wait primitive, or thread package (`thread` is hosted-only per D-STD-10). Proposal: freestanding gets no deadlines (open sub-question 1). |
+| Freestanding | **Cancellation supported, deadlines not**: `backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)` are supported for cooperative cancellation. `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds. |
 | `wasm32` (`builtin.arch`; not a D-CMP-5 triple) | **Not feasible natively**: no OS blocking wait or timer without host imports; not a supported v0.1 hosted target. |
 
 Any other hosted target with an OS timed wait and monotonic clock is feasible in
@@ -98,14 +100,12 @@ principle; targets lacking both are not.
 - **Pillar 3:** No ambient allocation.
 - **Pillar 4:** Error tags name the cause.
 
-## Open sub-questions
+## Open sub-questions (resolved)
 
-**Proposed:**
+Both sub-questions are resolved per the ratified ruling:
 
-1. Does `time.Instant` need a monotonic clock on every target, including
-   freestanding? (Proposal: freestanding gets no deadlines.)
-2. If v0.1 slips, is the fallback shipping cancellation first and deadlines
-   after? (Proposal: keep both, revisit only if needed.)
+1. `--freestanding` targets support cancellation (`backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)`), while `with_deadline` / `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
+2. Cancellation and deadlines ship together in `v0.1`; no fallback splitting is needed.
 
 ## Consequences
 
@@ -115,12 +115,16 @@ principle; targets lacking both are not.
 - **Harder:** Blocking APIs take an explicit first parameter; cooperative code
   that never blocks must call `check()`; deadlines require a target timed wait
   and monotonic clock.
-- **Supersession:** D-CON-10 is superseded. If the proposed details are
-  ratified, D-CTL-9's must-consume checking extends to `CancelSource`
-  (`defer src.close()`), and D-MEM-9's "one non-copyable type" note would need
-  a matching amendment.
-- **Open target limit:** Freestanding targets do not get deadline-backed
-  blocking waits; `wasm32` would require host-provided wait/clock imports.
+- **Supersession:** D-CON-10 is superseded. D-CTL-9's must-consume checking
+  extends to `CancelSource` (`defer src.close()`), and D-MEM-9's "one
+  non-copyable type" note has been amended to include `CancelSource`
+  (`JoinHandle(T)` and `CancelSource` are the non-copyable, must-consume
+  types in v0.1).
+- **Open target limit:** Freestanding targets support cooperative cancellation
+  via `backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)`,
+  but `with_deadline` and `with_timeout` require a hosted monotonic clock
+  (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding
+  builds. `wasm32` remains unsupported for deadline-backed blocking waits.
 
 ## References
 

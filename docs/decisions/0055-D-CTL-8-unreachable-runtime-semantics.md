@@ -18,10 +18,10 @@ D-CTL-4 defines `unreachable` as a diverging statement of type `never`, and D-CT
 
 - **No UB in any build mode (D-SAF-12 / D-CMP-3):**
   - `unreachable` remains a deterministic checked trap in `debug`, `release-safe`, and `release-fast`.
-  - During MIR-to-LLVM lowering (D-CMP-3), `unreachable` lowers to a `cold noreturn` call to the Nyx panic runtime — never to LLVM's `unreachable` instruction (which allows backwards UB propagation and check elimination).
+  - During MIR-to-LLVM lowering (D-CMP-3), `unreachable` lowers to a `cold noreturn` call to the VA panic runtime — never to LLVM's `unreachable` instruction (which allows backwards UB propagation and check elimination).
   - The optimizer may elide the trap *only* when static control-flow or value-range analysis proves the path dead.
 - **Ordinary panic and unwinding (D-ERR-13 / D-ERR-10 / D-SAF-3):**
-  - Reaching `unreachable` triggers an ordinary Nyx panic, unwinding to the enclosing task boundary and executing active `defer` blocks in LIFO order.
+  - Reaching `unreachable` triggers an ordinary VA panic, unwinding to the enclosing task boundary and executing active `defer` blocks in LIFO order.
   - Panics are non-recoverable (no `recover()`). Across task boundaries, a panicked task is observed at `join()` as a `T | E` error value carrying the panic tag (D-ERR-10, D-ERR-13).
   - If a panic reaches the top of `main` or an unjoined task boundary, the runtime prints a diagnostic and backtrace and terminates the process with exit code `101`.
 - **Divergence and control-flow scope:**

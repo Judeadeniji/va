@@ -1,4 +1,4 @@
-# nyx
+# va
 
 A programming language, currently at the design stage.
 
@@ -24,7 +24,7 @@ dune exec main
 
 ## Governance & Security
 
-- [`GOVERNANCE.md`](GOVERNANCE.md) — how Nyx decisions are proposed, ratified, and recorded during `0.x`.
+- [`GOVERNANCE.md`](GOVERNANCE.md) — how VA decisions are proposed, ratified, and recorded during `0.x`.
 - [`SECURITY.md`](SECURITY.md) — how to report vulnerabilities privately.
 
 ## License

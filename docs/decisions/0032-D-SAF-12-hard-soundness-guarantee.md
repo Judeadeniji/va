@@ -7,13 +7,13 @@
 
 ## Context
 
-Nyx must define what "safe code" guarantees. Undefined behavior in safe code would violate the language's safety contract.
+VA must define what "safe code" guarantees. Undefined behavior in safe code would violate the language's safety contract.
 
 ## Options considered
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Hard soundness guarantee** (selected, amended) | Zero UB in safe code; UB is strictly confined to explicit `unsafe` / FFI boundaries. Any safe-code UB bug is a mandatory soundness fix. Deterministic runtime traps remain valid in safe code. | Safe Nyx code can never exhibit UB; predictable security model; matches D-ECO-1 UB appendix and D-CMP-3 UB containment. | Compiler and std must be rigorous; any safe-code UB is a release-blocking bug. |
+| **A — Hard soundness guarantee** (selected, amended) | Zero UB in safe code; UB is strictly confined to explicit `unsafe` / FFI boundaries. Any safe-code UB bug is a mandatory soundness fix. Deterministic runtime traps remain valid in safe code. | Safe VA code can never exhibit UB; predictable security model; matches D-ECO-1 UB appendix and D-CMP-3 UB containment. | Compiler and std must be rigorous; any safe-code UB is a release-blocking bug. |
 | **B — Practical/best-effort safety** | Safe code is "mostly safe" with rare UB edge cases tolerated. | Lower implementation burden. | Unpredictable; security-sensitive code cannot rely on safe-code guarantees. |
 
 ## Decision

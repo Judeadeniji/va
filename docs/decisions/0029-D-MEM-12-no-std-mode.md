@@ -7,14 +7,14 @@
 
 ## Context
 
-Nyx avoids hidden global allocators. Embedded and freestanding targets need a compilation mode with zero OS/allocator dependency.
+VA avoids hidden global allocators. Embedded and freestanding targets need a compilation mode with zero OS/allocator dependency.
 
 ## Options considered
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Explicit allocator passing + no_std mode** (proposed) | Split freestanding core from `std`; freestanding compiles against primitives, slices, atomics, fixed-capacity containers with zero heap dependency. | Matches Nyx's explicit allocator design; supports bare-metal triples (D-CMP-5). | Users must pass allocators explicitly; std-dependent code doesn't compile in no_std. |
-| **B — Hidden global allocator** | Provide a default global allocator even in no_std. | Easier for users migrating from other languages. | Contradicts Nyx's "explicit allocators" and "no hidden control flow" principles. |
+| **A — Explicit allocator passing + no_std mode** (proposed) | Split freestanding core from `std`; freestanding compiles against primitives, slices, atomics, fixed-capacity containers with zero heap dependency. | Matches VA's explicit allocator design; supports bare-metal triples (D-CMP-5). | Users must pass allocators explicitly; std-dependent code doesn't compile in no_std. |
+| **B — Hidden global allocator** | Provide a default global allocator even in no_std. | Easier for users migrating from other languages. | Contradicts VA's "explicit allocators" and "no hidden control flow" principles. |
 
 ## Decision
 
@@ -22,7 +22,7 @@ Nyx avoids hidden global allocators. Embedded and freestanding targets need a co
 
 ## Why
 
-- Directly follows from Nyx's explicit allocator design (D-CMP-5).
+- Directly follows from VA's explicit allocator design (D-CMP-5).
 - No hidden global allocators means freestanding targets are naturally supported.
 
 ## Consequences

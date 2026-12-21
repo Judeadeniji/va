@@ -7,7 +7,7 @@
 
 ## Context
 
-Nyx needs to guarantee that hardware lock-free atomic operations are available for supported types, without hidden lock table fallbacks that can cause deadlocks in no_std interrupt handlers.
+VA needs to guarantee that hardware lock-free atomic operations are available for supported types, without hidden lock table fallbacks that can cause deadlocks in no_std interrupt handlers.
 
 ## Options considered
 
@@ -25,7 +25,7 @@ Nyx needs to guarantee that hardware lock-free atomic operations are available f
 
 - Hidden lock tables (like libatomic) cause subtle deadlocks in no_std interrupt handlers and shared memory (Q-MEM-4).
 - Exposing compile-time lock-free guarantees lets libraries make explicit decisions rather than silently falling back.
-- Consistent with Nyx's "zero hidden control flow" principle.
+- Consistent with VA's "zero hidden control flow" principle.
 
 ## Consequences
 

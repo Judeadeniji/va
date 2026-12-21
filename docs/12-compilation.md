@@ -15,7 +15,7 @@ the document that most directly constrains the OCaml implementation.
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The compiler is split into separate stages:
 source → lex → parse → resolve → typecheck → lower → optimize → codegen → link.
 Each stage is a separate OCaml module with a stable input/output type, so that
-`nyx check` can stop after typecheck and `nyx dump --ir` can stop after lower.
+`va check` can stop after typecheck and `va dump --ir` can stop after lower.
 
 **Why.** Staged compilation enables incremental checks, IR dumping, and
 modular optimization without forcing the full pipeline on every invocation.
@@ -25,35 +25,48 @@ better tooling and separate compilation guarantees.
 
 ### D-CMP-2 — Intermediate representation
 
-**Proposed (2026-12-20).** The compiler uses a custom SSA-based IR with explicit basic blocks, typed values, and no implicit memory model beyond loads and stores. Textual dump format is available for tests and for `nyx dump --ir`.
+**Accepted (Amended)**  
 
-**Why.** A custom IR is a liability in the long run (optimization passes are expensive to write), but it is the only way to keep the compiler small enough to understand in v0. The alternative is to borrow an existing IR.
+**Decisions:**  
+- VA lowers typed HIR into a custom, UB-free **SSA-based Mid-level IR (MIR)** with explicit basic blocks, typed values, explicit `defer`/unwind control-flow edges, and no implicit memory model beyond explicit loads and stores—before lowering MIR to LLVM 23.1.x textual `.ll` (`D-CMP-3`).  
+- A deterministic textual dump is exposed for compiler tests and `va dump --ir`.  
 
-**Amendments.** Use QBE as the intermediate IR for v0.1, with the IR designed so the backend can be swapped later. Emitting C is tempting but teaches the wrong lessons about UB and diagnostics.
+**The rules it pins:**  
+- **Custom SSA MIR between HIR and LLVM (`D-CMP-3`):**  
+  - Frontend passes lower AST → typed HIR (performing name resolution, typechecking, and Level-2 `builtin` constant-folded branch pruning) → **VA SSA MIR** → LLVM 23.1.x textual `.ll` (`D-CMP-3`).  
+  - MIR is strictly SSA with explicit basic blocks, explicit block parameters or phi nodes, typed values, and explicit load/store memory operations.  
+- **High-level semantic & safety passes hosted on MIR (`D-CTL-9` / `D-MEM-14` / `D-ERR-13` / `D-SAF-12`):**  
+  - `D-CTL-9` flow analysis, `D-MEM-14` lexical/call-frame escape verification, `D-ERR-13` `defer` LIFO unwinding edge insertion, and runtime safety-check lowering (`D-SAF-12`) run on VA MIR before target code generation.  
+  - MIR represents `unreachable` (`D-CTL-8`) and checked arithmetic/bounds operations as explicit trap-capable operations rather than LLVM UB flags, ensuring MIR→LLVM lowering never emits LLVM `unreachable`, `poison`, `undef`, `nsw`, `nuw`, or `fast-math` (`D-CMP-3`).  
+- **Deterministic textual dump (`va dump --ir`):**  
+  - MIR has a canonical, human-readable textual format emitted by `va dump --ir` and used for golden compiler/optimizer snapshot tests independent of LLVM IR formatting changes.  
 
-**Alternatives.** Use LLVM IR directly (skip the custom IR); use QBE as the
-backend (small, textual, C-like). Both are on the table for the backend
-decision below.
+**Options considered:**  
+- **Option A (Selected — Amended):** Custom VA SSA MIR feeding LLVM 23.1.x textual `.ll` (`D-CMP-3`) with `va dump --ir`.  
+- **Option B:** Use QBE as the intermediate representation for `v0.1` *(Rejected — we use LLVM 23.1.x, not QBE, per `D-CMP-3`)*.  
+- **Option C:** Lower HIR directly to LLVM IR with no custom MIR *(Rejected — entangles `D-CTL-9` flow analysis, `D-MEM-14` escape checking, `defer` unwind edge construction, and `D-CMP-3` UB-free lowering with LLVM IR generation)*.  
+
+**Reconciliations:** Aligns `docs/12-compilation.md` (`D-CMP-2`) with `D-CMP-3` (LLVM 23.1.x backend and forbidden LLVM UB attributes), `D-CTL-8` (`unreachable` lowering), `D-CTL-9` (flow analysis), `D-MEM-14` (frame escape checking), `D-ERR-13` (`defer` unwind edge construction), and `D-SAF-12` (zero UB in safe code).  
 
 ### D-CMP-3 — Backend
 
-**Accepted (user-ratified 2026-12-21, amended — standalone / C- and `libc`-free).** Nyx v0.1 is a standalone, **C/`libc`-free** compiler that emits code through **LLVM** (pinned to **LLVM 23.1.x**) until the native backend (targeted for **1.x**) reaches stability. Codegen is fed by Nyx's custom HIR/MIR pipeline (D-CMP-2), which enforces language-level invariants — exhaustiveness, flow-sensitive narrowing, error-union flow, explicit conversions, and bounds/liveness — and is not a backend-neutral pass-through shim.
+**Accepted (user-ratified 2026-12-21, amended — standalone / C- and `libc`-free).** VA v0.1 is a standalone, **C/`libc`-free** compiler that emits code through **LLVM** (pinned to **LLVM 23.1.x**) until the native backend (targeted for **1.x**) reaches stability. Codegen is fed by VA's custom HIR/MIR pipeline (D-CMP-2), which enforces language-level invariants — exhaustiveness, flow-sensitive narrowing, error-union flow, explicit conversions, and bounds/liveness — and is not a backend-neutral pass-through shim.
 
 **Toolchain & pinning rules.**
 - **LLVM pinning:** v0.1 pins a single LLVM major/minor series (**LLVM 23.1.x**). Upgrades require explicit migration commits accompanied by full IR and ABI test-suite verification.
 - **Emission boundary (textual `.ll`):** The OCaml compiler emits textual LLVM IR (`.ll`) directly rather than linking against `libLLVM` C bindings. Emitted `.ll` modules are verified in CI via `opt -passes=verify` (or `llvm-as`), and supported target triples are gated on passing ABI and `datalayout` golden fixtures.
-- **ABI ownership:** MIR-to-LLVM lowering explicitly owns target `datalayout` strings, aggregate calling conventions (register passing, coercion, and `sret` across SysV AMD64, AAPCS64, and Win64), and Nyx-to-OS/C-FFI pointer conversions.
+- **ABI ownership:** MIR-to-LLVM lowering explicitly owns target `datalayout` strings, aggregate calling conventions (register passing, coercion, and `sret` across SysV AMD64, AAPCS64, and Win64), and VA-to-OS/C-FFI pointer conversions.
 
 **Standalone toolchain & C/`libc`-free runtime.**
-- **Zero C toolchain dependency:** Nyx compiles `.ll` to object files via `llc` and links executables directly with `lld` (`ld.lld`, `ld64.lld`, `lld-link`) — never invoking `clang`, `gcc`, or MSVC as a linker driver.
-- **Zero `libc` dependency:** Nyx owns its program entry point (`_start` / `WinMainCRTStartup`), stack/TLS setup, allocator, and runtime primitives. Nyx never links `crt1.o`, `libc`, `msvcrt`, or `ucrt` by default.
-- **OS kernel boundary:** On Linux, Nyx emits standalone static executables using direct kernel syscalls with zero dynamic library dependencies. On macOS (`libSystem` kernel interface) and Windows (`ntdll.dll`/`kernel32.dll` via minimal `.def` import stubs, requiring no Windows SDK), Nyx binds directly to the OS kernel entry points without any C runtime. C ABI/FFI linkage is strictly opt-in per project.
+- **Zero C toolchain dependency:** VA compiles `.ll` to object files via `llc` and links executables directly with `lld` (`ld.lld`, `ld64.lld`, `lld-link`) — never invoking `clang`, `gcc`, or MSVC as a linker driver.
+- **Zero `libc` dependency:** VA owns its program entry point (`_start` / `WinMainCRTStartup`), stack/TLS setup, allocator, and runtime primitives. VA never links `crt1.o`, `libc`, `msvcrt`, or `ucrt` by default.
+- **OS kernel boundary:** On Linux, VA emits standalone static executables using direct kernel syscalls with zero dynamic library dependencies. On macOS (`libSystem` kernel interface) and Windows (`ntdll.dll`/`kernel32.dll` via minimal `.def` import stubs, requiring no Windows SDK), VA binds directly to the OS kernel entry points without any C runtime. C ABI/FFI linkage is strictly opt-in per project.
 
 **UB containment.**
 - Explicit runtime checks and deterministic traps for bounds, integer overflow, division/modulo by zero, and non-finite floats.
 - Speculative UB flags (`nsw`, `nuw`, `exact`, `fast-math`) are forbidden; LLVM `poison` and `undef` are forbidden; uninitialized values are rejected before lowering.
 
-**Why.** Establishes Nyx as a true standalone language from day one with zero C runtime coupling, while leveraging LLVM + `lld` for mature optimization, DWARF/PDB debug info, and cross-target linking until the 1.x native backend and native linker mature. Textual `.ll` avoids brittle OCaml-to-`libLLVM` FFI coupling. Separating semantic/safety checks into a clean HIR/MIR layer pays the LLVM lowering, ABI, and pinning cost once.
+**Why.** Establishes VA as a true standalone language from day one with zero C runtime coupling, while leveraging LLVM + `lld` for mature optimization, DWARF/PDB debug info, and cross-target linking until the 1.x native backend and native linker mature. Textual `.ll` avoids brittle OCaml-to-`libLLVM` FFI coupling. Separating semantic/safety checks into a clean HIR/MIR layer pays the LLVM lowering, ABI, and pinning cost once.
 
 ### D-CMP-4 — Optimization levels
 
@@ -67,7 +80,7 @@ or not they exist.
 ### D-CMP-5 — Cross-compilation
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Targets are named by triple (`x86_64-linux-gnu`,
-`aarch64-linux-gnu`, `x86_64-windows-msvc`). `nyx build --target` selects one.
+`aarch64-linux-gnu`, `x86_64-windows-msvc`). `va build --target` selects one.
 The standard library is compiled per target from source; there are no prebuilt
 target libraries in v0.
 
@@ -77,7 +90,7 @@ endianness, calling convention, platform layer — live in a target description
 that codegen and `std` read. Linux/x86-64 is the first target brought up, not a
 special case in the compiler.
 
-**Linker sub-question resolved.** `nyx build` invokes a target-matched linker
+**Linker sub-question resolved.** `va build` invokes a target-matched linker
 (such as `lld` or a configured `--linker`) for native host builds or when a
 cross-linker is provided; otherwise it cleanly emits object files
 (`--emit=obj`) with a clear diagnostic naming the missing target linker.
@@ -120,7 +133,7 @@ between correctness checks and performance, which is the wrong trade to force.
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Per-module content hashing: a module is recompiled when its
 source or any of its dependencies' public interfaces change. The cache lives in
-`.nyx-cache/` and is keyed by compiler version, target, and flags. A full
+`.va-cache/` and is keyed by compiler version, target, and flags. A full
 rebuild is always available with `--force`.
 
 **Why.** Module-level granularity is simple and gets most of the benefit.
@@ -143,14 +156,14 @@ constrains the language design to what the compiler needs, which is the tail
 wagging the dog.
 
 **Amendments.**
-1. Host-OS portability is required in the OCaml codebase: because nyx targets
+1. Host-OS portability is required in the OCaml codebase: because va targets
    `x86_64-windows-msvc` alongside Linux (D-CMP-5), the OCaml compiler avoids
    Unix-only module assumptions, hardcoded `/` paths, or POSIX-only shell
    invocations when spawning LLVM tools and linkers.
 2. The OCaml compiler adheres to D-CMP-3's pinned LLVM interface (textual
    `.ll`, no `libLLVM` bindings). While
    the compiler stays in OCaml through 1.0, `std`, test suites, and small CLI
-   utilities are written in nyx to dogfood ergonomics.
+   utilities are written in va to dogfood ergonomics.
 
 ## Open questions
 
@@ -165,7 +178,7 @@ wagging the dog.
   compile-time evaluation covers the use cases.)
 - **Q-CMP-5** What is the minimum OCaml version and dependency set? (Proposal:
   OCaml 5.x, `dune`, and as few opam packages as possible.)
-- **Q-CMP-6** Is there a separate `nyx check` mode that only typechecks, for
+- **Q-CMP-6** Is there a separate `va check` mode that only typechecks, for
   editors and CI?
 
 ## Cross-references

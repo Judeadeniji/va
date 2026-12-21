@@ -47,12 +47,12 @@ to make self-hosting easier.
 **Amendments.**
 1. **Host-OS portability.** The OCaml compiler avoids Unix-only module assumptions,
    hardcoded `/` paths, or POSIX-only shell invocations when spawning LLVM tools
-   and linkers. Because nyx targets `x86_64-windows-msvc` alongside Linux
+   and linkers. Because va targets `x86_64-windows-msvc` alongside Linux
    (D-CMP-5), the codebase must be portable across both host OSes.
 2. **LLVM boundary and dogfooding.** The OCaml compiler adheres to D-CMP-3's
    pinned LLVM interface (textual `.ll`, no `libLLVM` bindings). While the
    compiler stays in OCaml through 1.0,
-   `std`, test suites, and small CLI utilities are written in nyx to dogfood
+   `std`, test suites, and small CLI utilities are written in va to dogfood
    ergonomics.
 
 **Why.** Self-hosting is a milestone, not a feature. Committing to it early
@@ -74,4 +74,4 @@ transformations without premature constraints.
 
 ## Open questions
 
-- Q-CMP-8: Separate `nyx check` mode? (proposal: open) — open.
+- Q-CMP-8: Separate `va check` mode? (proposal: open) — open.

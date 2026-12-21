@@ -15,29 +15,29 @@ throughout: one binary, no required plugins.
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Commands are executable statements that invoke the compiler, test runner, formatter, or other tools. Each command has a distinct name and may accept arguments.
 
 **Amendments.**
-1. `nyx build` compiles the current module to a bytecode file.
-2. `nyx test` runs all tests in the project.
-3. `nyx fmt` formats the current module using the standard formatter.
-3. `nyx run` executes a module as a script.
+1. `va build` compiles the current module to a bytecode file.
+2. `va test` runs all tests in the project.
+3. `va fmt` formats the current module using the standard formatter.
+3. `va run` executes a module as a script.
 
 **Why.** Clear, consistent command names make the toolchain predictable and scriptable.
 
 **Alternatives.** Different command names for each operation, or a single command with subcommands. The current approach is simpler and more discoverable.
 
 ```
-nyx new <name>              create a package
-nyx build [--target T]      compile
-nyx run [-- args...]        compile and run
-nyx test [filter]           build and run tests
-nyx check                   typecheck only, no codegen
-nyx fmt [--check]           format or verify formatting
-nyx doc                     generate documentation
-nyx lint                    run the linter
-nyx add <pkg>               add a dependency
-nyx remove <pkg>            remove a dependency
-nyx update                  update the lockfile
-nyx explain <code>          explain a diagnostic code
-nyx lsp                     start the language server on stdio
+va new <name>              create a package
+va build [--target T]      compile
+va run [-- args...]        compile and run
+va test [filter]           build and run tests
+va check                   typecheck only, no codegen
+va fmt [--check]           format or verify formatting
+va doc                     generate documentation
+va lint                    run the linter
+va add <pkg>               add a dependency
+va remove <pkg>            remove a dependency
+va update                  update the lockfile
+va explain <code>          explain a diagnostic code
+va lsp                     start the language server on stdio
 ```
 
 Global flags: `--verbose`, `--quiet`, `--color=auto|always|never`,
@@ -46,7 +46,7 @@ Global flags: `--verbose`, `--quiet`, `--color=auto|always|never`,
 **Why.** `check` separate from `build` is what editors and CI need. `explain`
 is what makes error codes useful rather than decorative.
 
-**Open sub-questions.** Is `nyx fmt` part of the compiler binary or a separate
+**Open sub-questions.** Is `va fmt` part of the compiler binary or a separate
 tool? (Proposal: same binary, because it shares the parser and must not drift.)
 
 ### D-TOO-2 — Exit codes
@@ -79,7 +79,7 @@ test "parse rejects empty input" {
 
 `test` is not a keyword (D-SYN-5): a `test "name" { ... }` block is recognized
 contextually at item position, so `test` remains usable as an ordinary
-identifier. Test blocks are collected per module and run by `nyx test`. No
+identifier. Test blocks are collected per module and run by `va test`. No
 imports are needed, no external framework, no `#[test]` attribute. A filter
 argument runs a subset by name substring. Tests run in parallel by default with
 `--test-threads=1` to serialize.
@@ -102,9 +102,9 @@ duration, and failure message.
 
 ### D-TOO-5 — Debug info and debuggers
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** DWARF debug info in debug and release-safe builds, consumed by `gdb` and `lldb`. `nyx run --debug` starts the program under the debugger if one is found. Nyx does not ship its own debugger.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** DWARF debug info in debug and release-safe builds, consumed by `gdb` and `lldb`. `va run --debug` starts the program under the debugger if one is found. VA does not ship its own debugger.
 
-**Amendments.** Are Nyx types mapped to DWARF well enough to print a `Bytes` in the debugger? (Accepted: yes for structs and slices, with a pretty-printer script for collections.)
+**Amendments.** Are VA types mapped to DWARF well enough to print a `Bytes` in the debugger? (Accepted: yes for structs and slices, with a pretty-printer script for collections.)
 
 **Why.** Writing a debugger is a multi-year project; DWARF support is a multi-month one and gets every existing tool for free.
 
@@ -112,7 +112,7 @@ duration, and failure message.
 
 ### D-TOO-6 — LSP scope
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `nyx lsp` over stdio, supporting in v0: diagnostics,
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `va lsp` over stdio, supporting in v0: diagnostics,
 formatting, hover (type and doc comment), go-to-definition, find references,
 and rename. Completion is later.
 
@@ -129,7 +129,7 @@ use it, plus the LSP for everything semantic. A VS Code extension is the referen
 
 ### D-TOO-8 — Doc generation
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `///` comments attach to declarations and are extracted by `nyx doc` into HTML and JSON. Cross-references in doc comments use a backtick-and-name form (`[Vec]`, `[std.fmt.println]`) that the generator resolves and warns about when broken.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `///` comments attach to declarations and are extracted by `va doc` into HTML and JSON. Cross-references in doc comments use a backtick-and-name form (`[Vec]`, `[std.fmt.println]`) that the generator resolves and warns about when broken.
 
 **Amendments.** Are code blocks in doc comments compiled and run as tests? (Accepted: yes, opt-in per block, because doc examples that do not compile are worse than no examples.)
 
@@ -137,9 +137,9 @@ use it, plus the LSP for everything semantic. A VS Code extension is the referen
 
 ### D-TOO-9 — Lint rules
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `nyx lint` runs a fixed set of rules, each with an ID
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `va lint` runs a fixed set of rules, each with an ID
 (`L0001 unused variable`), a default level (allow/warn/deny), and a
-configuration override in `nyx.toml`:
+configuration override in `va.toml`:
 
 ```toml
 [lint]
@@ -159,9 +159,9 @@ of reporting.
 
 ## Open questions
 
-- **Q-TOO-1** Does `nyx fmt` need a `--check` mode that fails CI, or is that
+- **Q-TOO-1** Does `va fmt` need a `--check` mode that fails CI, or is that
   what `--dry-run` is for? (Proposal: `--check`, explicit.)
-- **Q-TOO-2** Is there a `nyx bench` command and a benchmarking harness?
+- **Q-TOO-2** Is there a `va bench` command and a benchmarking harness?
 - **Q-TOO-3** Does the test runner support fixtures, setup/teardown, and
   per-test configuration, or is a test just a block of code?
 - **Q-TOO-4** Is there a coverage mode (`--coverage`) and how is it

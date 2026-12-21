@@ -6,7 +6,7 @@
 
 How the language is specified, how the specification is kept honest, and the
 promises made to users about compatibility. This is the document that decides
-what "Nyx 1.0" means.
+what "VA 1.0" means.
 
 ## Specification
 
@@ -36,7 +36,7 @@ implementation exist without arguing about intent.
 
 ### D-ECO-2 — Grammar as a single source of truth
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `grammar/nyx.ebnf` is the only grammar. The documentation
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `grammar/va.ebnf` is the only grammar. The documentation
 generates its syntax sections from it, the parser tests are generated from it,
 and the tree-sitter grammar is checked against it in CI.
 
@@ -64,8 +64,8 @@ test suite that also happens to teach.
 
 - **Close the directory-layout sub-question:** `examples/` is at the package
   root (alongside src/, vendor/, docs/). Support both single-file examples
-  (e.g., examples/hello.nyx) and subdirectory examples (e.g.,
-  examples/web_server/main.nyx) when an example needs helper modules.
+  (e.g., examples/hello.va) and subdirectory examples (e.g.,
+  examples/web_server/main.va) when an example needs helper modules.
 - **External consumer visibility:** Code inside examples/ must compile
   against the package as an external consumer — able to import pub items
   from the package, never pub(pkg) / internal symbols.
@@ -133,10 +133,10 @@ users.
   memory/type representations, no-NaN/no-undefined invariants, or
   cross-package type identity — so packages compiled under different
   editions interoperate seamlessly in the same binary (D-CMP-5).
-- **Automated migration via nyx fix --edition:** Any breaking change in a
+- **Automated migration via va fix --edition:** Any breaking change in a
   new edition must ship with machine-applicable migration diagnostics
   (D-DIA-3) so upgrading a package’s declared edition is a mechanical
-  `nyx fix --edition` step.
+  `va fix --edition` step.
 - **Std versioning and soundness-bugfix exceptions:** std ships with the
   toolchain and follows the same 1.x additive / edition-gated breaking
   policy, with explicit carve-outs for soundness and security bugfixes
@@ -168,7 +168,7 @@ warning must name the replacement or migration path. Removal occurs only in a
 later major version or a later edition (post‑1.0) where the feature is hidden
 or removed via edition boundaries. The warning must specify either a concrete
 replacement spelling or a clear migration rationale, and when the replacement
-is a mechanical 1‑to‑1 rewrite, attach a machine-applicable `nyx fix`
+is a mechanical 1‑to‑1 rewrite, attach a machine-applicable `va fix`
 suggestion (D-DIA-3). Packages use `#[deprecated(msg)]` with a stable warning
 code (e.g., `W0xxx`), and the same annotation is exposed to third‑party
 packages so ecosystem authors follow the same workflow as the standard library
@@ -182,8 +182,8 @@ compatibility.
 ### D-ECO-8 — Editor support
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** Option B (full reference stack) is
-adopted as the official editor support model: an official tree-sitter-nyx
-grammar, an official LSP server (`nyx lsp`) built on the compiler frontend,
+adopted as the official editor support model: an official tree-sitter-va
+grammar, an official LSP server (`va lsp`) built on the compiler frontend,
 and a reference VS Code extension that ships with the toolchain.
 
 **Amendments:**
@@ -191,9 +191,9 @@ and a reference VS Code extension that ships with the toolchain.
 - **Decouple LSP server from tree-sitter:** Tree-sitter is a GLR parser suited
   for fast, incremental client-side syntax highlighting, folding, and
   structural selection — not a compiler frontend. The reference LSP server
-  (`nyx lsp`) must reuse the compiler's own lexer, parser, name resolver, and
+  (`va lsp`) must reuse the compiler's own lexer, parser, name resolver, and
   type checker (per D-CMP-8 and D-ECO-1 alignment) so diagnostics, hover types,
-  and go-to-definition match `nyxc` 100%. The official tree-sitter-nyx grammar
+  and go-to-definition match `vac` 100%. The official tree-sitter-va grammar
   is maintained from the normative EBNF (D-ECO-1) and verified in CI against
   `spec/tests/` so client-side highlighting never drifts from the compiler.
 
@@ -202,31 +202,31 @@ and a reference VS Code extension that ships with the toolchain.
   server capabilities: `textDocument/selectionRange`, `publishDiagnostics`
   (backed by D-DIA-1–D-DIA-5), hover, definition, type definition, rename,
   completion, signature help, semantic tokens, and codeAction surfacing
-  machine-applicable `nyx fix` patches (D-DIA-3 / D-DIA-4 alignment).
+  machine-applicable `va fix` patches (D-DIA-3 / D-DIA-4 alignment).
 
 - **Align versioning with the toolchain and language editions:** The LSP server
   speaks standard Language Server Protocol (LSP 3.17+) and ships version-locked
-  with the nyx toolchain (`nyx lsp`), avoiding cross-version server/compiler
-  skew. `tree-sitter-nyx` is versioned independently under SemVer (D-ECO-6):
+  with the va toolchain (`va lsp`), avoiding cross-version server/compiler
+  skew. `tree-sitter-va` is versioned independently under SemVer (D-ECO-6):
   minor bumps for additive 1.x syntax and major bumps only when edition-level
   syntax changes (D-ECO-5) alter the grammar, with standard deprecation rules
   (D-ECO-7).
 
 - **Fix community-editor consequence:** Community editors do not implement an
-  LSP server — they wire their existing LSP client to `nyx lsp` and load
-  tree-sitter-nyx.
+  LSP server — they wire their existing LSP client to `va lsp` and load
+  tree-sitter-va.
 
 ### D-ECO-9 — Governance
 
-**Accepted (user-ratified 2026-12-21, amended).** During the `0.x` cycle, Nyx operates under a **Project Lead (BDFL)** governance model with sole ratification authority over `docs/decisions/` and normative language changes. Proposals and ratified decisions use a single unified file lifecycle in `docs/decisions/`, eliminating separate `RFC-<n>` documents.
+**Accepted (user-ratified 2026-12-21, amended).** During the `0.x` cycle, VA operates under a **Project Lead (BDFL)** governance model with sole ratification authority over `docs/decisions/` and normative language changes. Proposals and ratified decisions use a single unified file lifecycle in `docs/decisions/`, eliminating separate `RFC-<n>` documents.
 
 **Rules:**
 - **Unified decision lifecycle (`D-<AREA>-<n>`):** Every proposal is a pull request adding `docs/decisions/000N-D-<AREA>-<n>-<title>.md` marked `Status: Proposed`. Upon ratification, the same file is updated in place to `Status: Accepted` (or `Rejected` / `Superseded`).
 - **Ratification authority (`0.x`):** The Project Lead holds final ratification authority. Supermajority thresholds, fixed review SLAs, and automatic time-based rejections are omitted; proposals remain open until explicitly accepted, amended, deferred, or rejected.
-- **Council scale-up trigger (`1.0+`):** Once Nyx reaches `1.0` or sustains at least three active core maintainers, governance may be amended via a `D-ECO` record to establish a maintainer council and formal voting rules.
+- **Council scale-up trigger (`1.0+`):** Once VA reaches `1.0` or sustains at least three active core maintainers, governance may be amended via a `D-ECO` record to establish a maintainer council and formal voting rules.
 - **Normative change gate:** No normative change to the language, compiler, or standard library may merge without (1) an accepted `D-<AREA>-<n>` record, (2) updated specification text, and (3) executable conformance test cases.
 - **Security disclosure:** A root `SECURITY.md` defines a private vulnerability reporting channel; confirmed vulnerabilities ship as patch releases with published security advisories.
-- **Brand and fork policy:** The "Nyx" name and official logo are reserved for the official language distribution and core tooling; forks must retain upstream attribution and distinguish themselves from official releases. Formal trademark registration is deferred until `~1.0`.
+- **Brand and fork policy:** The "VA" name and official logo are reserved for the official language distribution and core tooling; forks must retain upstream attribution and distinguish themselves from official releases. Formal trademark registration is deferred until `~1.0`.
 - **Root governance file:** `GOVERNANCE.md` at the repository root (linked from `README.md`) summarizes the `0.x` workflow and points to `docs/decisions/`.
 
 ## Open questions
@@ -243,9 +243,9 @@ and a reference VS Code extension that ships with the toolchain.
 - **Q-ECO-4** (Closed 2026-12-20 by D-ECO-9) Publish a root SECURITY.md
   pointing to a private reporting channel; security and soundness fixes
   ship as patch releases with machine-readable advisories.
-- **Q-ECO-5** (Closed 2026-12-20 by D-ECO-9) The "Nyx" name and official
+- **Q-ECO-5** (Closed 2026-12-20 by D-ECO-9) The "VA" name and official
   logo are reserved for unmodified official toolchain releases; forks,
-  packages, and educational content may reference Nyx with attribution.
+  packages, and educational content may reference VA with attribution.
   Formal registration deferred until approaching 1.0.
 
 ## Cross-references

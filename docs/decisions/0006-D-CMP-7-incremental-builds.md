@@ -7,11 +7,11 @@
 
 ## Context
 
-Nyx needs an incremental build system that tracks when modules need recompilation. The design must balance simplicity (for v0) with correctness, avoiding the complexity of query-based systems like Salsa that would be the right long-term answer but the wrong v0 answer. Content hashing at the module level provides most of the benefit with minimal complexity.
+VA needs an incremental build system that tracks when modules need recompilation. The design must balance simplicity (for v0) with correctness, avoiding the complexity of query-based systems like Salsa that would be the right long-term answer but the wrong v0 answer. Content hashing at the module level provides most of the benefit with minimal complexity.
 
 ## Options considered
 
-1. **Per-module content hashing (proposed).** A module is recompiled when its source or any of its dependencies' public interfaces change. The cache lives in `.nyx-cache/` and is keyed by compiler version, target, and flags. A full rebuild is always available with `--force`.
+1. **Per-module content hashing (proposed).** A module is recompiled when its source or any of its dependencies' public interfaces change. The cache lives in `.va-cache/` and is keyed by compiler version, target, and flags. A full rebuild is always available with `--force`.
    - *Pros:* Simple to implement; sufficient for most workflows; deterministic rebuilds; no cross-machine cache issues since hashes are content-based only.
    - *Cons:* Not incremental within a module's own compilation (but this is acceptable for v0).
 
@@ -23,7 +23,7 @@ Nyx needs an incremental build system that tracks when modules need recompilatio
 
 ## Decision
 
-**Per-module content hashing.** A module is recompiled when its source or any of its dependencies' public interfaces change. The cache lives in `.nyx-cache/` and is keyed by compiler version, target, and flags. A full rebuild is always available with `--force`.
+**Per-module content hashing.** A module is recompiled when its source or any of its dependencies' public interfaces change. The cache lives in `.va-cache/` and is keyed by compiler version, target, and flags. A full rebuild is always available with `--force`.
 
 **Why.** Module-level granularity is simple and gets most of the benefit. Query-based incremental compilation (Salsa-style) is the right long-term answer and the wrong v0 answer.
 
@@ -37,4 +37,4 @@ Nyx needs an incremental build system that tracks when modules need recompilatio
 ## Open questions
 
 - Q-CMP-7: Implementation language and bootstrap — OCaml stays for 1.0, self-hosted later (proposal: yes) — open.
-- Q-CMP-8: Separate `nyx check` mode? (proposal: open) — open.
+- Q-CMP-8: Separate `va check` mode? (proposal: open) — open.

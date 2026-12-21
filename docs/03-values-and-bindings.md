@@ -184,7 +184,7 @@ one function, if the compiler can tell.)
   are deferred and may be added later for user types. A binding that owns a
   resource must register cleanup explicitly:
 
-  ```nyx
+  ```va
   f = fs.open(path)?
   defer f.close()
   ```
@@ -194,7 +194,7 @@ one function, if the compiler can tell.)
 - **Q-VAL-3** (Closed 2026-12-19 by D-VAL-5) There is no uninitialized storage.
   Every binding is zero-initialized or starts as an optional `null`; types with
   no valid all-zero value require an explicit initializer.
-- **Q-VAL-4** (Closed 2026-12-20 by D-VAL-9) Does Nyx have `static`-style
+- **Q-VAL-4** (Closed 2026-12-20 by D-VAL-9) Does VA have `static`-style
   persistent storage inside functions? No — only compile-time `const`
   declarations are allowed inside functions; persistent mutable state is
   explicit at module scope.

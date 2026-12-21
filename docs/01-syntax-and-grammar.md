@@ -5,8 +5,8 @@
 ## Scope
 
 Source encoding, lexical structure, the grammar, surface style, and the
-formatter contract. This document owns the question "what does a Nyx file look
-like", not "what does a Nyx program mean".
+formatter contract. This document owns the question "what does a VA file look
+like", not "what does a VA program mean".
 
 ## Lexical structure
 
@@ -77,7 +77,7 @@ blocks.**
  * @type {u64}         (on bindings, fields, and type declarations)
  * @deprecated          use load_config instead
  * @example
- *     c = load_config("nyx.toml")?
+ *     c = load_config("va.toml")?
  */
 ```
 
@@ -90,7 +90,7 @@ the doc generator and attached to the following declaration:
 
 **JSDoc tags recognised in v0:** `@param {T} name`, `@returns {T}`,
 `@type {T}` (bindings, fields, type declarations), `@deprecated`,
-`@example`, `@see`. Types are written as Nyx types inside braces.
+`@example`, `@see`. Types are written as VA types inside braces.
 
 **Types in tags are checked, not decorative.** Where a tag carries a type
 (`{str}`, `{Config | error}`), the compiler compares it with the declared type and
@@ -245,7 +245,7 @@ arithmetic and comparison, and mixing them without parentheses is a warning.
 
 ### D-SYN-7 — Formatter contract
 
-**Status: Accepted (2026-12-19).** `nyx fmt` is canonical and non-configurable, in the gofmt model:
+**Status: Accepted (2026-12-19).** `va fmt` is canonical and non-configurable, in the gofmt model:
 4-space indentation, 100-column soft limit, one statement per line, no
 alignment of consecutive declarations.
 
@@ -254,7 +254,7 @@ formatter and a human disagree, the formatter wins and the human edits the
 document.
 
 **Why.** Configurable formatters produce diffs that are about style instead of
-substance. A single canonical style makes every Nyx repository readable without
+substance. A single canonical style makes every VA repository readable without
 onboarding.
 
 **Alternatives.** Configurable (rustfmt, clang-format). Rejected for v0; may be
@@ -302,7 +302,7 @@ constants (D-VAL-1, D-VAL-2), and `var` is the one runtime keyword, marking
 mutability rather than duplicating the default.
 
 **Alternatives.** TypeScript's `const x: number = 1` is a runtime immutable
-binding, not a compile-time constant; Nyx separates those meanings (D-VAL-2).
+binding, not a compile-time constant; VA separates those meanings (D-VAL-2).
 TypeScript's `let` was removed by D-SYN-5. A `val` keyword was rejected as a
 second keyword for the immutable default (D-VAL-1). C's `int x` and Go's
 `var x int` are rejected: both put the type before the name, which does not
@@ -356,7 +356,7 @@ or after `defer` runs stays with Q-MEM-3 in [07 Memory](07-memory.md).
 
 ## Grammar
 
-The grammar will live in a single machine-readable file, `grammar/nyx.ebnf`,
+The grammar will live in a single machine-readable file, `grammar/va.ebnf`,
 which is the source of truth. The parser is tested against it, and this document
 does not duplicate it — duplicated grammars drift.
 
@@ -398,7 +398,7 @@ the continuation rule as a line-joining pre-pass in the lexer.
 - **Q-SYN-5** (Closed 2026-12-20 by D-SYN-10) Is there a module-level `main`-less form, or must every program
 require an explicit main entry point for executable builds; disallow top-level executable statements.
 - **Q-SYN-6** (Closed 2026-12-20 by D-SYN-11) Line width: 100 or 80? (Proposal is 100; 80 is a real
-column width target; 100 characters as the canonical `nyx fmt` target width.
+column width target; 100 characters as the canonical `va fmt` target width.
 - **Q-SYN-7** (Closed 2026-12-19) Are binding keywords required? Yes:
   `const` marks runtime immutable bindings, `comptime const` marks true
   compile-time constants, and `var` marks mutable runtime bindings. Immutable

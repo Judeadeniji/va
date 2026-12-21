@@ -7,7 +7,7 @@
 
 ## Context
 
-Use-after-free bugs are silent in release builds but should fail loudly in debug builds. Nyx needs a deterministic mechanism to catch dangling slice/pointer access after free.
+Use-after-free bugs are silent in release builds but should fail loudly in debug builds. VA needs a deterministic mechanism to catch dangling slice/pointer access after free.
 
 ## Options considered
 
@@ -23,7 +23,7 @@ Use-after-free bugs are silent in release builds but should fail loudly in debug
 ## Why
 
 - Makes use-after-free deterministic and loud in debug builds.
-- Consistent with Nyx's bias toward catching errors early and loudly.
+- Consistent with VA's bias toward catching errors early and loudly.
 
 ## Consequences
 

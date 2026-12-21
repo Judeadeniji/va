@@ -12,4 +12,4 @@ Confirmed vulnerabilities are fixed and shipped as patch releases accompanied by
 
 ## Scope
 
-This policy covers the Nyx language, compiler, toolchain, standard library, and official tooling. See D-ECO-9 in [`docs/decisions/0024-D-ECO-9-governance.md`](docs/decisions/0024-D-ECO-9-governance.md).
+This policy covers the VA language, compiler, toolchain, standard library, and official tooling. See D-ECO-9 in [`docs/decisions/0024-D-ECO-9-governance.md`](docs/decisions/0024-D-ECO-9-governance.md).

@@ -53,4 +53,4 @@ yanked-version policy.
 
 - Q-MOD-2: Can two packages export the same module name, and how is the collision reported? (open)
 - Q-MOD-3: Are dependencies allowed to be conditional on the target platform? (open)
-- Q-MOD-4: Is there a build script hook (`build.nyx`), or is the build config standalone? (open)
+- Q-MOD-4: Is there a build script hook (`build.va`), or is the build config standalone? (open)

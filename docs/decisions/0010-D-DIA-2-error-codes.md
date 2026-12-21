@@ -8,7 +8,7 @@
 ## Context
 
 Diagnostics need stable, searchable, linkable identifiers so that CI
-suppression configs, historical search results, `nyx explain`, and website
+suppression configs, historical search results, `va explain`, and website
 documentation all refer to the exact same rule. Codes must never be reused or
 renumbered to avoid breaking external references. The system needs to cover
 errors, warnings, and lints with clear boundaries between them and a plan for
@@ -28,14 +28,14 @@ retiring obsolete codes without breaking consumers.
    - *Cons:* Slightly more complex resolver logic; range table must be pinned.
 3. **Recyclable codes.** Codes can be reassigned when diagnostics change.
    - *Pros:* Flexible.
-   - *Cons:* Breaks CI suppression configs, historical search, `nyx explain`
+   - *Cons:* Breaks CI suppression configs, historical search, `va explain`
      links, and website documentation — explicitly rejected.
 
 ## Decision
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Every diagnostic has a stable code: `E` for errors,
 `W` for warnings, `L` for lints. Codes are never reused and never renumbered.
-`nyx explain E0308` prints the full explanation with examples, which is also
+`va explain E0308` prints the full explanation with examples, which is also
 what the website shows.
 
 **Code ranges.** Codes are grouped by area using 4-digit codes (0000–9999):
@@ -52,7 +52,7 @@ what the website shows.
 
 No area runs out of numbers: when an area's block fills, new codes are drawn
 from the matching `E90xx+` overflow block. The range table lives in the
-specification and is pinned to a compiler version — `nyx explain E0308` always
+specification and is pinned to a compiler version — `va explain E0308` always
 reports against the compiler binary's own registry.
 
 **W vs L boundary.** `W` = probable bug or hazardous construct in valid code
@@ -63,7 +63,7 @@ config (`--deny W0104`), the diagnostic header keeps its original W/L code so
 users still know which rule fired.
 
 **Retired codes.** Codes are never deleted or recycled. Obsolete diagnostics are
-marked `Retired` in the registry; `nyx explain` reports when the rule was
+marked `Retired` in the registry; `va explain` reports when the rule was
 retired and points to any replacement code.
 
 **Registry completeness.** CI validates that every emitted E/W/L code in the
@@ -76,7 +76,7 @@ existing one.
 
 ## Consequences
 
-- **Easier:** CI suppression configs, historical search results, and `nyx
+- **Easier:** CI suppression configs, historical search results, and `va
   explain` all remain valid across compiler versions; area grouping makes
   code space manageable; W/L boundary is crisp.
 - **Harder:** Range table must be maintained and pinned per compiler version;

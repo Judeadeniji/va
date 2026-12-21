@@ -5,7 +5,7 @@
 ## Scope
 
 Where memory comes from, who owns it, and what the compiler guarantees about
-it. This is the document that decides whether Nyx is a systems language or
+it. This is the document that decides whether VA is a systems language or
 merely a compiled one.
 
 ## Model
@@ -116,7 +116,7 @@ accessors? (Proposal: it requires explicit unaligned accessors, because unaligne
 
 ### D-MEM-7 — Allocators shipped in v0
 
-**Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing Nyx's unified three-method `Allocator` interface (`alloc`, `resize`, `free`) returning `T | AllocError` (D-MEM-2, D-MEM-10). A general-purpose allocator (free lists, size classes) is planned post-`v0.1` and does not block the `v0.1` compiler.
+**Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing VA's unified three-method `Allocator` interface (`alloc`, `resize`, `free`) returning `T | AllocError` (D-MEM-2, D-MEM-10). A general-purpose allocator (free lists, size classes) is planned post-`v0.1` and does not block the `v0.1` compiler.
 
 | Allocator | Purpose |
 | --- | --- |

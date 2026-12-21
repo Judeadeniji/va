@@ -7,7 +7,7 @@
 
 ## Context
 
-Nyx needs explicit conversion forms between error unions (`T | E`) and optional types (`?T`). Implicit coercion would silently discard failure causes or invent errors for null values, making control flow opaque.
+VA needs explicit conversion forms between error unions (`T | E`) and optional types (`?T`). Implicit coercion would silently discard failure causes or invent errors for null values, making control flow opaque.
 
 ## Options considered
 
@@ -29,7 +29,7 @@ Implicitly converting `T | E` to `?T` silently discards failure causes, while im
 
 - Error loss should never be silent; explicit forms make it grep-able.
 - Error synthesis should never be hidden; callers must explicitly choose error tags.
-- Consistent with Nyx's "explicit" design principles.
+- Consistent with VA's "explicit" design principles.
 
 ## Consequences
 

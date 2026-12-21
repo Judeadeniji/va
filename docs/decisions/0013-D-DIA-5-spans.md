@@ -15,7 +15,7 @@ Spans are the foundational data structure for diagnostics; they must be precise,
    - *Cons:* No precise location, impossible to implement D-DIA-1/4.  
 2. **Full per-token line/column spans.**  
    - *Cons:* Heavy, complicates HIR/MIR lowering, may introduce footguns.  
-3. **Proposed: per-token byte-offset spans + file_id, half-open intervals, Span.dummy sentinel, HIR/MIR propagation, nyx fix guard.**  
+3. **Proposed: per-token byte-offset spans + file_id, half-open intervals, Span.dummy sentinel, HIR/MIR propagation, va fix guard.**  
    - *Pros:* Precise, low-overhead, supports all D-DIA-1/4 requirements, aligns with D-CMP-3, prevents footguns.  
    - *Cons:* Slightly more complex span handling, requires compiler modifications.
 
@@ -31,13 +31,13 @@ Spans are the foundational data structure for diagnostics; they must be precise,
 
 **Propagation.** Span information is preserved through HIR and MIR lowering (D-CMP-3 alignment); HIR and MIR nodes preserve source spans and expansion chains across passes, enabling exhaustiveness checks, union/optional narrowing, `?` error propagation, and bounds/overflow checks to emit diagnostics after AST parsing.
 
-**Guard nyx fix (D-DIA-3).** `nyx fix` auto-applicable edits ("machine-applicable") must target user-written source spans; diagnostics originating inside comptime-expanded code may attach suggestions only when mapped cleanly to an unambiguous source span (otherwise downgrade to "maybe-incorrect" or advisory text).
+**Guard va fix (D-DIA-3).** `va fix` auto-applicable edits ("machine-applicable") must target user-written source spans; diagnostics originating inside comptime-expanded code may attach suggestions only when mapped cleanly to an unambiguous source span (otherwise downgrade to "maybe-incorrect" or advisory text).
 
 ## Consequences
 
-- **Easier:** Precise, low-overhead spans enable deterministic diagnostics, accurate `nyx fix` edits, and reliable JSON output; HIR/MIR span preservation enables compiler checks without extra passes.
+- **Easier:** Precise, low-overhead spans enable deterministic diagnostics, accurate `va fix` edits, and reliable JSON output; HIR/MIR span preservation enables compiler checks without extra passes.
 - **Harder:** Span handling must be carefully engineered to avoid overhead; half-open interval definition and sentinel span require compiler changes.
-- **Foreclosed:** No text-only flattening in JSON; no unstructured spans; no unguarded `nyx fix` on comptime code; no broken span propagation in lowering.
+- **Foreclosed:** No text-only flattening in JSON; no unstructured spans; no unguarded `va fix` on comptime code; no broken span propagation in lowering.
 - **Updates needed:** `15-diagnostics.md` D-DIA-5 section updated (completed); `0013-D-DIA-5-spans.md` created; `README.md` row added.
 
 ## Open questions
@@ -53,7 +53,7 @@ Now update README to include D-DIA-5 row.
 <tool_call>
 <function=shell>
 <parameter=command>
-cd /root/Workspace/nyx/docs && python3 <<'PYEOF'
+cd /root/Workspace/va/docs && python3 <<'PYEOF'
 with open('README.md', 'r') as f:
     lines = f.readlines()
 
@@ -61,7 +61,7 @@ with open('README.md', 'r') as f:
 for i, line in enumerate(lines):
     if 'Diagnostic suggestion and fix modes:' in line and 'D-DIA-4' in line:
         # Insert D-DIA-5 row after this line
-        diia5_row = "\n| 2026-12-20 | Spans: byte-offset per-token spans with file_id, half-open [start,end) intervals, Span.dummy sentinel, HIR/MIR propagation, nyx fix guard; exact spans for JSON, note: lines for secondary spans in human output | [15](../15-diagnostics.md) D-DIA-5 |"
+        diia5_row = "\n| 2026-12-20 | Spans: byte-offset per-token spans with file_id, half-open [start,end) intervals, Span.dummy sentinel, HIR/MIR propagation, va fix guard; exact spans for JSON, note: lines for secondary spans in human output | [15](../15-diagnostics.md) D-DIA-5 |"
         lines.insert(i+1, diia5_row)
         print("Inserted D-DIA-5 row")
         break
@@ -70,7 +70,7 @@ for i, line in enumerate(lines):
 for i, line in enumerate(lines):
     if '15-diagnostics.md' in line and 'D-DIA' in line and 'D-DIA-4' in line:
         # Insert D-DIA-5 accepted summary after D-DIA-4
-        diia5_accepted = "\nD-DIA-5 accepted (spans: byte-offset per-token spans with file_id, half-open [start,end) intervals, Span.dummy sentinel, HIR/MIR propagation, nyx fix guard; exact spans for JSON; note: lines for secondary spans in human output) |"
+        diia5_accepted = "\nD-DIA-5 accepted (spans: byte-offset per-token spans with file_id, half-open [start,end) intervals, Span.dummy sentinel, HIR/MIR propagation, va fix guard; exact spans for JSON; note: lines for secondary spans in human output) |"
         lines.insert(i+1, diia5_accepted)
         print("Updated cursor section with D-DIA-5")
         break

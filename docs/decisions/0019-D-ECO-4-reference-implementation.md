@@ -46,7 +46,7 @@ A single, authoritative reference implementation ensures that all tools, tests, 
 
 - **Q-ECO-1:** Is there a formal RFC process, and where do proposals live — `docs/decisions/` or a separate repository?
 - **Q-ECO-2:** What is the first release that promises source compatibility — 0.1, 0.5, or 1.0?
-- **Q-ECO-3:** Is there a second implementation goal (a compiler in Nyx itself, or an interpreter), and does the spec need to be written for it?
+- **Q-ECO-3:** Is there a second implementation goal (a compiler in VA itself, or an interpreter), and does the spec need to be written for it?
 - **Q-ECO-4:** How are security issues in the compiler and standard library handled?
 
 ## Open sub-questions (resolved)

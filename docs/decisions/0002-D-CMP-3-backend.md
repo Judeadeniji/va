@@ -8,7 +8,7 @@
 
 ## Context
 
-The choice of code-generation backend for Nyx v0.1 is a foundational decision that
+The choice of code-generation backend for VA v0.1 is a foundational decision that
 affects compilation time, optimization quality, debug info, target support, and
 long-term maintenance burden. After the QBE proposal was the default under
 D-CMP-2 (custom SSA IR with QBE as the intermediate IR), a user override was
@@ -52,10 +52,10 @@ already accepted — but which back-end to emit from it for v0.1.
 
 ## Decision
 
-**Accepted (user-ratified 2026-12-21, amended).** Nyx v0.1 is a standalone,
+**Accepted (user-ratified 2026-12-21, amended).** VA v0.1 is a standalone,
 **C/`libc`-free** compiler that emits code through **LLVM** (pinned to
 **LLVM 23.1.x**) until the native backend (targeted for **1.x**) reaches
-stability. Codegen is fed by Nyx's custom HIR/MIR pipeline (D-CMP-2), which
+stability. Codegen is fed by VA's custom HIR/MIR pipeline (D-CMP-2), which
 enforces language-level invariants — exhaustiveness, flow-sensitive narrowing,
 error-union flow, explicit conversions, and bounds/liveness — resolved before
 LLVM emission. MIR is structured for the language's semantics and testability,
@@ -77,19 +77,19 @@ kernel interfaces (system libraries), because raw syscalls are not stable there.
 - **FFI & layout ownership:** MIR-to-LLVM lowering explicitly owns target
   `datalayout` strings, aggregate calling conventions (register passing,
   coercion, and `sret` across SysV AMD64, AAPCS64, and Win64), and
-  Nyx-to-OS/C-FFI pointer conversions.
+  VA-to-OS/C-FFI pointer conversions.
 
 **Standalone toolchain & C/`libc`-free runtime.**
-- **Zero C toolchain dependency:** Nyx compiles `.ll` to object files via `llc`
+- **Zero C toolchain dependency:** VA compiles `.ll` to object files via `llc`
   and links executables directly with `lld` (`ld.lld`, `ld64.lld`, `lld-link`) —
   never invoking `clang`, `gcc`, or MSVC as a linker driver.
-- **Zero `libc` dependency:** Nyx owns its program entry point (`_start` /
-  `WinMainCRTStartup`), stack/TLS setup, allocator, and runtime primitives. Nyx
+- **Zero `libc` dependency:** VA owns its program entry point (`_start` /
+  `WinMainCRTStartup`), stack/TLS setup, allocator, and runtime primitives. VA
   never links `crt1.o`, `libc`, `msvcrt`, or `ucrt` by default.
-- **OS kernel boundary:** On Linux, Nyx emits standalone static executables
+- **OS kernel boundary:** On Linux, VA emits standalone static executables
   using direct kernel syscalls with zero dynamic library dependencies. On macOS
   (`libSystem` kernel interface) and Windows (`ntdll.dll`/`kernel32.dll` via
-  minimal `.def` import stubs, requiring no Windows SDK), Nyx binds directly to
+  minimal `.def` import stubs, requiring no Windows SDK), VA binds directly to
   the OS kernel entry points without any C runtime. C ABI/FFI linkage is strictly
   opt-in per project.
 
@@ -104,7 +104,7 @@ kernel interfaces (system libraries), because raw syscalls are not stable there.
 - **No silent poison propagation:** Treat LLVM `poison` and `undef` as forbidden
   in generated code; uninitialized values are rejected before lowering.
 
-**Why.** Establishes Nyx as a true standalone language from day one with zero C
+**Why.** Establishes VA as a true standalone language from day one with zero C
 runtime coupling, while leveraging LLVM + `lld` for mature optimization,
 DWARF/PDB debug info, and cross-target linking until the 1.x native backend and
 native linker mature. Textual `.ll` avoids brittle OCaml-to-`libLLVM` FFI
@@ -117,7 +117,7 @@ LLVM lowering, ABI, and pinning cost once.
   Windows, macOS, Android, embedded), and professional debug info (DWARF/PDB)
   are available immediately; the compiler benefits from decades of LLVM
   investment; no `libc` or C toolchain coupling in the default toolchain.
-- **Harder:** Nyx must maintain its own startup runtime, allocator, and per-OS
+- **Harder:** VA must maintain its own startup runtime, allocator, and per-OS
   syscall/kernel bindings in v0.1, alongside a pinned `llvm` + `lld` toolchain
   footprint. The pinned version rule adds an upgrade path obligation; OCaml
   binding concerns are avoided by textual `.ll`, but IR verification and ABI
@@ -140,7 +140,7 @@ LLVM lowering, ABI, and pinning cost once.
   evaluation covers the use cases) — open.
 - Q-CMP-5: Minimum OCaml version and dependency set (proposal: OCaml 5.x,
   `dune`, as few opam packages as possible) — open.
-- Q-CMP-6: Separate `nyx check` mode for editors and CI — open.
+- Q-CMP-6: Separate `va check` mode for editors and CI — open.
 
 ## References
 

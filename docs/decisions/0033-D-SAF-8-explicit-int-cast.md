@@ -7,7 +7,7 @@
 
 ## Context
 
-Lossy, narrowing, or sign-changing integer conversions can silently corrupt data. Nyx needs a consistent mechanism for integer conversions that preserves safety.
+Lossy, narrowing, or sign-changing integer conversions can silently corrupt data. VA needs a consistent mechanism for integer conversions that preserves safety.
 
 ## Options considered
 
@@ -23,7 +23,7 @@ Lossy, narrowing, or sign-changing integer conversions can silently corrupt data
 ## Why
 
 - Prevents silent data corruption from lossy conversions.
-- Consistent with Nyx's "errors as values" and "explicit" design principles.
+- Consistent with VA's "errors as values" and "explicit" design principles.
 - Aligns with D-DIA-1 and D-ECO-1.
 
 ## Consequences

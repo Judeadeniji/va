@@ -24,7 +24,7 @@ The language must decide whether functions require forward declarations (C-style
 
 - Forward prototypes duplicate signatures and invite drift
 - HIR collects top-level signatures before typechecking bodies (D-CMP-8), making mutual recursion work out of the box
-- Consistent with modern language practice and Nyx's explicit-design principles
+- Consistent with modern language practice and VA's explicit-design principles
 
 ## Consequences
 

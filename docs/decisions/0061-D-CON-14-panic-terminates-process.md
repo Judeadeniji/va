@@ -9,7 +9,7 @@
 
 D-CON-9 previously stated that when a thread joins another thread that is panicking, the joining thread should observe the panic as a recoverable T | E error rather than re-panicking, since the panic represents a broken soundness invariant.
 
-However, the core principle of Nyx's concurrency model (D-CON-8) is that panic is a fatal signal that terminates the process immediately, not a recoverable error. The prior decision created an inconsistency between the panic termination model and the structured concurrency model where threads join and errors are returned as values.
+However, the core principle of VA's concurrency model (D-CON-8) is that panic is a fatal signal that terminates the process immediately, not a recoverable error. The prior decision created an inconsistency between the panic termination model and the structured concurrency model where threads join and errors are returned as values.
 
 ## Decision
 

@@ -24,7 +24,7 @@ The language must decide whether functions can declare local mutable `static`-st
 
 - Function-local mutable statics hide global state and introduce data-race hazards across `std.thread`
 - Initialization order complications are avoided by keeping persistent state at module scope
-- Consistent with Nyx's "explicit, predictable" design principles
+- Consistent with VA's "explicit, predictable" design principles
 
 ## Consequences
 

@@ -22,7 +22,7 @@ For each option: what it is, what it costs, and what it buys.
 
 ## Decision
 
-One paragraph, in the present tense, stating what we will do. "Nyx will…"
+One paragraph, in the present tense, stating what we will do. "VA will…"
 
 ## Consequences
 

@@ -13,12 +13,12 @@ The formatter must choose a canonical line width. The two main candidates are 80
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — 100 characters** (proposed) | Canonical `nyx fmt` target width is 100 columns. | Explicit types, error unions (`T \| Error`), and package-qualified imports wrap less awkwardly; fits cleanly in side-by-side diffs; modern monitor-friendly. | Wider lines may not fit on narrow terminals or small diff windows. |
-| **B — 80 characters** | Canonical `nyx fmt` target width is 80 columns. | Traditional terminal width; works on narrow screens; classic convention. | Explicit types, error unions, and qualified imports wrap awkwardly; more vertical space consumed. |
+| **A — 100 characters** (proposed) | Canonical `va fmt` target width is 100 columns. | Explicit types, error unions (`T \| Error`), and package-qualified imports wrap less awkwardly; fits cleanly in side-by-side diffs; modern monitor-friendly. | Wider lines may not fit on narrow terminals or small diff windows. |
+| **B — 80 characters** | Canonical `va fmt` target width is 80 columns. | Traditional terminal width; works on narrow screens; classic convention. | Explicit types, error unions, and qualified imports wrap awkwardly; more vertical space consumed. |
 
 ## Decision
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** 100 characters as the canonical `nyx fmt` target width.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** 100 characters as the canonical `va fmt` target width.
 
 ## Why
 
@@ -28,7 +28,7 @@ The formatter must choose a canonical line width. The two main candidates are 80
 
 ## Consequences
 
-- **Easier:** Less wrapping for common Nyx constructs; cleaner diffs
+- **Easier:** Less wrapping for common VA constructs; cleaner diffs
 - **Harder:** May not fit narrow terminals or small diff windows
 
 ## Open questions

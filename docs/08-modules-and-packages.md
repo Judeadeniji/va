@@ -12,9 +12,9 @@ but not specified.
 
 ### D-MOD-1 — File is module, directory is package
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Every `.nyx` file is a module named after the file
-(`src/parser.nyx` → `parser`). A directory with a manifest is a package. The
-package's entry module is `src/main.nyx` for executables and `src/lib.nyx` for
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Every `.va` file is a module named after the file
+(`src/parser.va` → `parser`). A directory with a manifest is a package. The
+package's entry module is `src/main.va` for executables and `src/lib.va` for
 libraries.
 
 **Why.** One rule that maps directly onto the filesystem means there is nothing
@@ -104,13 +104,13 @@ semantics.
 
 ### D-MOD-5 — Manifest and manager
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A package is described by `nyx.toml` with name, version, edition, dependencies. Commands: `nyx new`, `nyx add`, `nyx remove`, `nyx update`, `nyx build`. Lockfile `nyx.lock` records resolution (with content hashes) and is committed. Vendoring supported by copying into `vendor/` and pointing path at it. Build is offline; network only in explicit add/update/fetch commands. `@import(...)` names resolve against dependencies declared in nyx.toml or relative file paths. Resolution deterministic. Open: whether multiple versions of one package may coexist.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A package is described by `va.toml` with name, version, edition, dependencies. Commands: `va new`, `va add`, `va remove`, `va update`, `va build`. Lockfile `va.lock` records resolution (with content hashes) and is committed. Vendoring supported by copying into `vendor/` and pointing path at it. Build is offline; network only in explicit add/update/fetch commands. `@import(...)` names resolve against dependencies declared in va.toml or relative file paths. Resolution deterministic. Open: whether multiple versions of one package may coexist.
 
 **Why.** A manifest plus a lockfile is the minimum for reproducible builds. The
 format is TOML because it is boring and already has parsers everywhere.
 
 **Open sub-questions.** Version resolution strategy: minimal version selection
-(Go) or highest-compatible (Cargo)? This changes what `nyx update` means and is
+(Go) or highest-compatible (Cargo)? This changes what `va update` means and is
 worth its own decision record.
 
 ### D-MOD-6 — Versioning
@@ -149,17 +149,17 @@ prevents package versions from being coupled to compiler releases.
 
 ### D-MOD-7 — Module structure
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A module is a directory containing `index.nyx`. Only
-`index.nyx` is importable from other modules; other files in the directory are
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A module is a directory containing `index.va`. Only
+`index.va` is importable from other modules; other files in the directory are
 private. The compiler follows imports from the entry file; files that nothing
-imports are not compiled. `./x` resolves to `x.nyx` or `x/index.nyx`; both
+imports are not compiled. `./x` resolves to `x.va` or `x/index.va`; both
 existing is an error. Relative imports may use `../` but cannot leave the
-package root. A directory with `index.nyx` is a module and may contain
+package root. A directory with `index.va` is a module and may contain
 submodules. This replaces the "package or folder, never both" rule in D-STD-1.
-`*_test.nyx` files are white-box, found by name, and compiled only by `nyx
+`*_test.va` files are white-box, found by name, and compiled only by `va
 test`. Import cycles are a compile error, including through test files.
 
-Examples: `examples/` are compiled by `nyx build --examples` and `nyx test`,
+Examples: `examples/` are compiled by `va build --examples` and `va test`,
 so they don't rot, and they aren't part of a normal build. `vendor/` is
 committed and contains vendored dependencies. The build output folder
 (`build/`) is not committed. `docs/` has no meaning in v0 and is dropped
@@ -167,21 +167,21 @@ from the layout.
 
 ### D-MOD-8 — Single-file programs
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A single `.nyx` file with a `main` function runs
-with `nyx run file.nyx` and builds with `nyx build file.nyx`, with no manifest.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A single `.va` file with a `main` function runs
+with `va run file.va` and builds with `va build file.va`, with no manifest.
 Same language rules as a package: there is no relaxed script mode. Only
 standard packages can be imported — no dependencies, lockfile, or network
-access. Only the named file is compiled; sibling `.nyx` files in the directory
+access. Only the named file is compiled; sibling `.va` files in the directory
 are ignored. Build output goes to a cache directory, never beside the source.
 Target defaults to the host, and `--target` overrides it. A leading `#!` line
 is allowed and ignored.
 
 ## Open questions
 
-- **Q-MOD-1** (Closed 2026-12-20 by D-MOD-9; final 2026-12-21) Is there a registry, and who runs it? Git URLs + content-addressed tarballs in v0.1; an official Nyx-operated central metadata index (`pkg.nyx-lang.org`) at 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local `vendor/` mirrors (D-MOD-5).
-- **Q-MOD-2** (Closed 2026-12-20 by D-MOD-10) Can two packages export the same module name, and how is the collision reported? Allowed — each package has an isolated root namespace. Imports always qualify through the consumer's local dependency alias in `nyx.toml` (`dep_a.net.Socket` vs. `dep_b.net.Socket`). Duplicate dependency aliases in the same manifest fail with a compile-time manifest error (E00xx).
-- **Q-MOD-3** (Closed 2026-12-20 by D-MOD-11) Are dependencies allowed to be conditional on the target platform? Supported in `nyx.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
-- **Q-MOD-4** (Closed 2026-12-20 by D-MOD-12) Is there a build script hook (`build.nyx`), or is the build declarative only? No arbitrary `build.nyx` script execution during builds. Keep `nyx.toml` declarative: code generation and asset embedding use sandboxed comptime (Q-MET-3), and native linking uses declarative manifest fields (`[native]` / system library specs) or checked-in bindings.
+- **Q-MOD-1** (Closed 2026-12-20 by D-MOD-9; final 2026-12-21) Is there a registry, and who runs it? Git URLs + content-addressed tarballs in v0.1; an official VA-operated central metadata index (`pkg.va-lang.org`) at 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local `vendor/` mirrors (D-MOD-5).
+- **Q-MOD-2** (Closed 2026-12-20 by D-MOD-10) Can two packages export the same module name, and how is the collision reported? Allowed — each package has an isolated root namespace. Imports always qualify through the consumer's local dependency alias in `va.toml` (`dep_a.net.Socket` vs. `dep_b.net.Socket`). Duplicate dependency aliases in the same manifest fail with a compile-time manifest error (E00xx).
+- **Q-MOD-3** (Closed 2026-12-20 by D-MOD-11) Are dependencies allowed to be conditional on the target platform? Supported in `va.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
+- **Q-MOD-4** (Closed 2026-12-20 by D-MOD-12) Is there a build script hook (`build.va`), or is the build declarative only? No arbitrary `build.va` script execution during builds. Keep `va.toml` declarative: code generation and asset embedding use sandboxed comptime (Q-MET-3), and native linking uses declarative manifest fields (`[native]` / system library specs) or checked-in bindings.
 - **Q-MOD-5** (Closed 2026-12-20 by D-MOD-13) How are circular imports handled — error, or lazily resolved? Package cycles are a hard error (strict package DAG per D-MOD-1). Within a single package, mutually recursive types and functions across modules are allowed (D-FUN-9), while circular comptime constant dependencies fail with a cycle trace (D-DIA-1).
 
 ## Cross-references

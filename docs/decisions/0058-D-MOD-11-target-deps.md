@@ -7,19 +7,19 @@
 
 ## Context
 
-Nyx needs a way to express dependencies that are only resolved for certain target triples (e.g., OS-specific bindings).
+VA needs a way to express dependencies that are only resolved for certain target triples (e.g., OS-specific bindings).
 
 ## Options considered
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Target predicates in `nyx.toml`** (proposed) | Dependencies are expressed via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile. | Lets cross-platform libraries pull OS-specific bindings cleanly; prevents lockfile churn when developers build on different host OSes; single lockfile unifies all target variants. | Lockfile format complexity; requires target-triple awareness in the package manager. |
+| **A — Target predicates in `va.toml`** (proposed) | Dependencies are expressed via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile. | Lets cross-platform libraries pull OS-specific bindings cleanly; prevents lockfile churn when developers build on different host OSes; single lockfile unifies all target variants. | Lockfile format complexity; requires target-triple awareness in the package manager. |
 | **B — Separate lockfiles per target** | Each target gets its own lockfile; dependencies are resolved independently per target. | Simple per-target resolution; no cross-target lockfile interactions. | Duplicate dependencies across lockfiles; lockfile churn when switching targets; inconsistent dependency sets. |
 | **C — No target-conditional dependencies** | All dependencies are available on all targets; platform-specific code uses `#[cfg]` guards in source. | Simplest approach; no lockfile complexity. | Bloats binaries with unused code on targets that don't need certain bindings; violates explicit-dependency principle. |
 
 ## Decision
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Supported in `nyx.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Supported in `va.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
 
 ## Why
 

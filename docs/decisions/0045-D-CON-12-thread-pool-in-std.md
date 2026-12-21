@@ -7,19 +7,19 @@
 
 ## Context
 
-Thread pools embed workload-specific policy choices (work-stealing, FIFO, queue bounds, backpressure) and require allocation strategies that conflict with Nyx's zero-hidden-allocator and zero-background-runtime design.
+Thread pools embed workload-specific policy choices (work-stealing, FIFO, queue bounds, backpressure) and require allocation strategies that conflict with VA's zero-hidden-allocator and zero-background-runtime design.
 
 ## Options considered
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
 | **A — No thread pool in std** (selected, amended) | Exclude general-purpose thread pools from `std`, forbid implicit background worker pools, and delegate pool policies to external packages built on `std` primitives. | Keeps std minimal; avoids conflicting with zero-hidden-allocator and zero-hidden-runtime design; preserves explicit control over thread lifetimes. | Applications requiring pools must pull in an external package; multiple competing community pool APIs (mitigated by standardized primitives and `Allocator`). |
-| **B — Include thread pool in std** | Include `thread.pool` with configurable work-stealing, FIFO, and backpressure options. | Provides ready-to-use thread pools; standardizes common pattern. | Embeds workload-specific scheduling policies and internal allocation strategies that conflict with Nyx's explicit allocator model and zero-hidden-runtime principle. |
+| **B — Include thread pool in std** | Include `thread.pool` with configurable work-stealing, FIFO, and backpressure options. | Provides ready-to-use thread pools; standardizes common pattern. | Embeds workload-specific scheduling policies and internal allocation strategies that conflict with VA's explicit allocator model and zero-hidden-runtime principle. |
 | **C — Deprecated thread pool** | Include a minimal or legacy/deprecated pool in std. | Allows existing code to migrate gradually. | Adds unnecessary standard-library surface area and maintenance overhead without meeting real workload tuning needs. |
 
 ## Decision
 
-**Accepted (user-ratified 2026-12-21, amended).** Nyx provides **no general-purpose thread pool in `std`** and never spawns hidden background worker threads. `thread` remains focused on OS threads, `scope`, `Mutex`/`Condvar`/`RwLock`, `Channel`, and `CancelToken`, while general-purpose thread pools live in external packages. Closes Q-CON-5.
+**Accepted (user-ratified 2026-12-21, amended).** VA provides **no general-purpose thread pool in `std`** and never spawns hidden background worker threads. `thread` remains focused on OS threads, `scope`, `Mutex`/`Condvar`/`RwLock`, `Channel`, and `CancelToken`, while general-purpose thread pools live in external packages. Closes Q-CON-5.
 
 **Amended 2026-12-21: see D-CON-15.**
 
@@ -33,7 +33,7 @@ Thread pools embed workload-specific policy choices (work-stealing, FIFO, queue 
 
 ## Why
 
-- Thread pools embed workload-specific policy choices that conflict with Nyx's explicit allocator design (Q-MEM-2) and zero-background-runtime principle.
+- Thread pools embed workload-specific policy choices that conflict with VA's explicit allocator design (Q-MEM-2) and zero-background-runtime principle.
 - Keeps `std` lean, deterministic, and consistent with other std components (no async/await, no hidden runtime).
 - Allows applications to select or implement pool topologies tailored to their exact CPU, I/O, or latency requirements.
 
