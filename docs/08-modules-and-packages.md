@@ -178,7 +178,7 @@ is allowed and ignored.
 
 ## Open questions
 
-- **Q-MOD-1** (Closed 2026-12-20 by D-MOD-9) Is there a registry, and who runs it? Git URLs + content-addressed tarballs in v0.1, adding an official central index (`pkg.nyx-lang.org`) for 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local `vendor/` mirrors (D-ECO-3).
+- **Q-MOD-1** (Closed 2026-12-20 by D-MOD-9; final 2026-12-21) Is there a registry, and who runs it? Git URLs + content-addressed tarballs in v0.1; an official Nyx-operated central metadata index (`pkg.nyx-lang.org`) at 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local `vendor/` mirrors (D-MOD-5).
 - **Q-MOD-2** (Closed 2026-12-20 by D-MOD-10) Can two packages export the same module name, and how is the collision reported? Allowed — each package has an isolated root namespace. Imports always qualify through the consumer's local dependency alias in `nyx.toml` (`dep_a.net.Socket` vs. `dep_b.net.Socket`). Duplicate dependency aliases in the same manifest fail with a compile-time manifest error (E00xx).
 - **Q-MOD-3** (Closed 2026-12-20 by D-MOD-11) Are dependencies allowed to be conditional on the target platform? Supported in `nyx.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
 - **Q-MOD-4** (Closed 2026-12-20 by D-MOD-12) Is there a build script hook (`build.nyx`), or is the build declarative only? No arbitrary `build.nyx` script execution during builds. Keep `nyx.toml` declarative: code generation and asset embedding use sandboxed comptime (Q-MET-3), and native linking uses declarative manifest fields (`[native]` / system library specs) or checked-in bindings.

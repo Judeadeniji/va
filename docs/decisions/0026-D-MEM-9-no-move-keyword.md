@@ -1,6 +1,6 @@
 # D-MEM-9 — No Move Keyword / Affine Move Semantics
 
-**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-CTL-9)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,6 +19,8 @@ Nyx avoids hidden control flow and RAII-style destructor semantics. Without dest
 ## Decision
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No `move` keyword and no Rust-style affine move semantics. Values are plain data copied by value; closures capture explicitly without move inference. Single-owner transfer is handled at API boundaries (or debug-poisoned handles) rather than a language-level affine type system.
+
+**Amended 2026-12-21: see D-CTL-9. `JoinHandle(T)` is the one non-copyable, must-consume type in v0.1.**
 
 ## Why
 

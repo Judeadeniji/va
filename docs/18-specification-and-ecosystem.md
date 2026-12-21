@@ -218,28 +218,16 @@ and a reference VS Code extension that ships with the toolchain.
 
 ### D-ECO-9 — Governance
 
-**Proposed (2026-12-20) with amendment.** A small rotating team (2–3
-maintainers) manages the public decision log in `docs/decisions/` and ratifies
-proposals. Proposals are submitted as RFC-style documents
-(`RFC-1-<title>.md`) with a summary, rationale, impact analysis, and a status
-field (Proposed, Accepted, Rejected, Superseded). The team reviews proposals
-within 5 business days, provides feedback, and votes; a two-thirds supermajority
-is required for acceptance, a simple majority for rejection. Accepted proposals
-are assigned a decision ID and recorded in the README "Settled so far" table.
+**Accepted (user-ratified 2026-12-21, amended).** During the `0.x` cycle, Nyx operates under a **Project Lead (BDFL)** governance model with sole ratification authority over `docs/decisions/` and normative language changes. Proposals and ratified decisions use a single unified file lifecycle in `docs/decisions/`, eliminating separate `RFC-<n>` documents.
 
-**Amendments:**
-
-- **Governance model:** small rotating team (2–3 maintainers) with a public
-  decision log in `docs/decisions/`; proposals are RFC-style documents
-  (`RFC-<n>-<title>`) with a status field (Proposed, Accepted, Rejected,
-  Superseded).
-- **Submission & review:** proposals are reviewed within 5 business days; the
-  team provides feedback and votes (two-thirds supermajority for acceptance;
-  simple majority for rejection). If no response after 10 days, the proposal is
-  auto-rejected.
-- **Versioning & transparency:** all proposals, feedback, and voting records are
-  published in `docs/decisions/`; a summary page `governance.md` is maintained
-  and linked from the README.
+**Rules:**
+- **Unified decision lifecycle (`D-<AREA>-<n>`):** Every proposal is a pull request adding `docs/decisions/000N-D-<AREA>-<n>-<title>.md` marked `Status: Proposed`. Upon ratification, the same file is updated in place to `Status: Accepted` (or `Rejected` / `Superseded`).
+- **Ratification authority (`0.x`):** The Project Lead holds final ratification authority. Supermajority thresholds, fixed review SLAs, and automatic time-based rejections are omitted; proposals remain open until explicitly accepted, amended, deferred, or rejected.
+- **Council scale-up trigger (`1.0+`):** Once Nyx reaches `1.0` or sustains at least three active core maintainers, governance may be amended via a `D-ECO` record to establish a maintainer council and formal voting rules.
+- **Normative change gate:** No normative change to the language, compiler, or standard library may merge without (1) an accepted `D-<AREA>-<n>` record, (2) updated specification text, and (3) executable conformance test cases.
+- **Security disclosure:** A root `SECURITY.md` defines a private vulnerability reporting channel; confirmed vulnerabilities ship as patch releases with published security advisories.
+- **Brand and fork policy:** The "Nyx" name and official logo are reserved for the official language distribution and core tooling; forks must retain upstream attribution and distinguish themselves from official releases. Formal trademark registration is deferred until `~1.0`.
+- **Root governance file:** `GOVERNANCE.md` at the repository root (linked from `README.md`) summarizes the `0.x` workflow and points to `docs/decisions/`.
 
 ## Open questions
 

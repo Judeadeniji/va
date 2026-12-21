@@ -50,8 +50,8 @@ to make self-hosting easier.
    and linkers. Because nyx targets `x86_64-windows-msvc` alongside Linux
    (D-CMP-5), the codebase must be portable across both host OSes.
 2. **LLVM boundary and dogfooding.** The OCaml compiler adheres to D-CMP-3's
-   pinned LLVM interface (preferring textual `.ll` or pinned bindings that don't
-   complicate opam/CI builds). While the compiler stays in OCaml through 1.0,
+   pinned LLVM interface (textual `.ll`, no `libLLVM` bindings). While the
+   compiler stays in OCaml through 1.0,
    `std`, test suites, and small CLI utilities are written in nyx to dogfood
    ergonomics.
 

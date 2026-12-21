@@ -22,7 +22,18 @@
 
 ### D-FUN-5 — Rest parameters
 
-**Proposed.** TypeScript-style rest-parameter syntax (`...args`).
+**Accepted (user-ratified 2026-12-21, amended).** Nyx functions support homogeneous, TypeScript-style rest parameters (`...args: T`) in v0. Rest arguments are materialized on the **caller's hardware stack** and passed to the callee as a standard read-only slice (`(ptr, len)`), requiring zero heap allocation, zero allocator arguments, and enforcing compile-time frame escape safety (D-MEM-14). C-style untyped variadics remain strictly restricted to `extern` declarations.
+
+**Rules:**
+- **Declaration syntax and type (D-TYP-21):** Declared as the final parameter using `...name: T` (at most one rest parameter per function). Homogeneous element type `T` in v0 (consistent with D-TYP-21, no generics in v0). Inside the callee, `name` has read-only slice type (`[]const T`, or immutable `[]T` per Nyx's slice syntax) with standard D-SAF-12 runtime bounds checks and no artificial upper bound on argument count.
+- **Call forms and single-slice spread:** Callable with zero or more positional arguments (`f()`, `f(a)`, `f(a, b, c)`). Forwarding an existing slice via single-argument spread (`f(...xs)`) passes `xs` directly as `(ptr, len)` with zero copy. Mixing positional arguments and spread (`f(a, ...xs)`) or passing multiple spreads (`f(...xs, ...ys)`) is disallowed in v0 so calls never require dynamic concatenation buffers.
+- **Allocation and lifetime (D-MEM-14):** At positional call sites `f(e1, ..., eN)`, the caller allocates a temporary `[N]T` array in its own hardware stack frame and passes a slice to it (or passes a zero-length empty slice when `N == 0`). Under D-MEM-14 escape analysis, the rest slice carries the caller's call-frame region depth; the callee cannot return it or store references into it in longer-lived memory.
+- **ABI and lowering (D-CMP-3):** Lowers in MIR-to-LLVM identically to a normal slice parameter `(ptr, len)`.
+- **`extern` C-variadic separation (`11-systems-access.md`):** Untyped C-style variadic parameters remain allowed *only* on `extern` declarations, require `unsafe` at call sites, and use the target platform's C `va_list` ABI. Nyx rest parameters never use C varargs.
+
+**Why.** Delivers ergonomic variadic function calls in safe Nyx with zero heap allocation, zero hidden runtime machinery, trivial `(ptr, len)` ABI lowering, and full static dangling-pointer protection via D-MEM-14.
+
+**Costs.** Disallows heterogeneous rest arguments and mixed positional+spread calls (`f(a, ...xs)`) in v0 to avoid implicit buffer allocation.
 
 ### D-FUN-6 — receiver auto-ref/deref
 

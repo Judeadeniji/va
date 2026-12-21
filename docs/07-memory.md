@@ -31,11 +31,11 @@ scope for 1.0.
 
 ### D-MEM-2 — Allocators are explicit
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** An allocator is a value with a vtable:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 to align with D-MEM-10).** An allocator is a value with a vtable:
 
 ```
 struct Allocator {
-    alloc: fn(self: *Allocator, len: usize, align: usize): ?[*]u8
+    alloc: fn(self: *Allocator, len: usize, align: usize): ([*]u8 | AllocError)
     resize: fn(self: *Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool
     free: fn(self: *Allocator, buf: [*]u8, len: usize, align: usize): void
 }
@@ -56,7 +56,7 @@ Rejected as the default because it hides the dependency; it may be offered as
 an opt-in convenience in the standard library.
 
 **Open sub-questions.** Are there default allocator parameters
-(`alloc: Allocator = std.heap.page`)? (Proposal: no defaults, because the
+(`alloc: Allocator = heap.page`)? (Proposal: no defaults, because the
 signature is the documentation.)
 
 ### D-MEM-3 — Stack and heap
@@ -116,28 +116,33 @@ accessors? (Proposal: it requires explicit unaligned accessors, because unaligne
 
 ### D-MEM-7 — Allocators shipped in v0
 
+**Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing Nyx's unified three-method `Allocator` interface (`alloc`, `resize`, `free`) returning `T | AllocError` (D-MEM-2, D-MEM-10). A general-purpose allocator (free lists, size classes) is planned post-`v0.1` and does not block the `v0.1` compiler.
+
 | Allocator | Purpose |
 | --- | --- |
-| `std.heap.page` | OS-backed, one allocation per request, for bootstrap and tests |
-| `std.heap.region` | bump allocator over a region; everything allocated from it is freed at once. **First-class** strategy for phase- and program-lifetime ("immortal") allocations, keeping the footprint lean (D-VIS-5) |
-| `std.heap.fixed` | fixed buffer, no system calls, for embedded and tests |
-| `std.heap.debug` | wraps another allocator, tracks leaks and double frees, slow |
+| `heap.page` | Direct OS virtual-memory page allocator (one OS request per allocation) for bootstrap, large buffers, and tests |
+| `heap.arena` | Explicit bump-allocator wrapper over a backing `Allocator` for dynamic allocations that must outlive a lexical frame (D-MEM-14), including phase-scoped and program-lifetime ("immortal") allocations (D-VIS-5). Individual `free()` calls are no-ops; all memory is reclaimed in bulk via `arena.deinit()` or `arena.reset()` |
+| `heap.fixed` | Bump/slice allocator backed by a caller-supplied buffer with zero OS syscalls, for freestanding/embedded targets, scratch buffers, and deterministic tests |
+| `heap.debug` | Wrapping allocator for development/testing that detects memory leaks, double-frees, and invalid frees, and applies D-MEM-13 memory poisoning on freed regions |
 
-**Note:** All allocators share a unified `Allocator` interface with a single `alloc` method; `std.heap.region` is the first-class strategy for immortal allocations. A general-purpose allocator is planned but not required for v0.1.
+**Unified `Allocator` vtable (D-MEM-2 / D-MEM-10 / D-MEM-4).** Every `heap` allocator exposes the standard three-operation vtable (`alloc`, `resize`, `free`). Fallible allocation operations return `T | AllocError` (never optional `?T`, per D-MEM-10).
 
-A general-purpose allocator (free lists, size classes) is planned but not
-required for v0.1.
+**Separation from lexical frame regions (D-MEM-14).** Compiler-managed regions (D-MEM-14) are lexical/call frames (hardware stack + escape-checked frame bump-arenas) reclaimed in $O(1)$ on scope exit. `heap` allocators (`page`, `arena`, `fixed`, `debug`) are explicit runtime values used when data must outlive a frame and cannot simply be written into caller-owned memory.
 
-**Regions are a first-class strategy, not an afterthought.** The vision
+**General-purpose allocator deferred.** A multi-size-class general-purpose allocator (`heap.gpa`) is planned after `v0.1` and is not required to ship `v0.1`.
+
+**Arenas are a first-class strategy, not an afterthought.** The vision
 commits to region-based memory for allocations that live until the end of a
-phase or of the program (D-VIS-5). Any `Allocator` can be backed by a region:
-a region hands out bump-allocated memory, and releasing the region releases
+phase or of the program (D-VIS-5). Any `Allocator` can be backed by an arena:
+an arena hands out bump-allocated memory, and releasing it releases
 everything allocated through it in one operation. Containers and queues built
-per-request use `region.allocator()` and need no individual `free`.
+per-request use `arena.allocator()` and need no individual `free`.
 
 **Why.** The four above cover the cases that appear in the first thousand lines
-of any program. A general allocator is a project of its own and should not block
-the compiler.
+of any program. A general-purpose allocator is a project of its own and should
+not block the compiler. Renaming `heap.region` to `heap.arena` keeps a
+strict naming boundary between explicit `heap.arena` allocators and
+language-level lexical frame regions (D-MEM-14).
 
 ### D-MEM-8 — Allocations are initialized
 
@@ -172,10 +177,13 @@ not be reachable from safe code.
   freestanding targets?
 - **Q-MEM-5** (Closed 2026-12-20 by D-MEM-13) How do slices of a freed buffer behave in debug builds — poison,
   or trap? (Proposal: the debug allocator poisons on free.)
-- **Q-MEM-6** (Closed 2026-12-20 by D-MEM-14) Are regions tied to a lexical scope (compiler-managed, freed
+- **Q-MEM-6** (Closed 2026-12-20 by D-MEM-14; final 2026-12-21) Are regions tied to a lexical scope (compiler-managed, freed
   automatically at scope exit) or explicit objects freed with
-  `defer region.deinit()`? (Proposal: explicit object in v0, because it keeps
-  ownership visible; lexical sugar can come later.)
+  `defer region.deinit()`? Compiler-managed lexical/call-frame regions:
+  fixed locals on the hardware stack, dynamically sized frame-local allocations
+  in escape-checked frame bump-arenas, reclaimed in $O(1)$ on scope/call exit
+  with no destructors. Escaping data uses caller-provided memory or an explicit
+  allocator (D-MEM-7).
 
 ## Cross-references
 

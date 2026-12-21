@@ -9,3 +9,6 @@ _build/
 *.eventlog
 *.md
 !docs/**/*.md
+!README.md
+!GOVERNANCE.md
+!SECURITY.md

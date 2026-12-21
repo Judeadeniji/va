@@ -121,40 +121,34 @@ Q-ERR-1.)
 
 ### D-ERR-4 — Panics
 
-**Proposed (2026-12-20).** `panic("message")` unwinds only to the enclosing
-task boundary, running `defer` blocks in LIFO order (D-ERR-13). A panicked
-task's `join()` returns `T | E` with a panic tag. A panic in the main task, or
-in a task nobody joins, prints a backtrace and exits with code 101. There is
-no `recover()`. Freestanding targets have no task boundary, so a panic
-terminates. Unwinding across `extern` calls is not allowed. `unreachable` and
-failed safety checks are ordinary panics.
+**Accepted (user-ratified 2026-12-21, amended).** `panic("message")` represents an unrecoverable bug or broken invariant. A panic unwinds only to the enclosing task boundary, running active `defer` blocks in LIFO order (D-ERR-13), and is observed across `join()` as a `T | E` value carrying a panic tag (D-ERR-10). Nyx provides no `recover()`. Unwinding across `extern` FFI boundaries is strictly forbidden.
+
+**Rules:**
+- **Task-bounded unwinding (D-ERR-13):** `panic("message")` unwinds to the enclosing task boundary and runs active `defer` blocks in LIFO order.
+- **Observation at `join()` (D-ERR-10 / D-ERR-13):** A panicked task's `join()` returns `T | E` populated with a dedicated panic error tag.
+- **Top-level and unjoined termination:** A panic reaching the boundary of `main`, or occurring in an unjoined task, prints a diagnostic with a backtrace and exits the process with code `101`.
+- **No `recover()`:** Panics cannot be caught or recovered as control flow; recoverable failures must use `T | E` error unions.
+- **Freestanding targets:** Freestanding builds have no task boundary, so any panic terminates execution immediately.
+- **FFI (`extern`) boundary barrier:** Unwinding across `extern` boundaries is strictly forbidden. Foreign `extern "C"` functions must not unwind into Nyx frames, and Nyx-exported `extern "C"` functions/callbacks install a hard panic-to-abort barrier (printing a diagnostic and exiting with code `101` rather than unwinding into foreign caller frames).
+- **Unified trap semantics (D-CTL-8 / D-SAF-12):** Reaching `unreachable` (D-CTL-8) and failing runtime safety checks (bounds, integer overflow, division/modulo by zero, non-finite float traps per D-SAF-12) raise ordinary panics across all build modes.
 
 **Why.** Two failure modes — recoverable errors and bugs — is the right number.
-A catchable panic becomes an exception by another name.
+A catchable panic becomes an exception by another name. Task-bounded unwinding gives deterministic `defer` cleanup and prevents cross-ABI unwinding undefined behavior.
 
-**Amended 2026-12-20 to match D-CTL-8.**
-**Amended 2026-12-21: see D-ERR-13.**
-
-**Open sub-questions.** Are panics allowed in `extern "c"` functions?
-(Proposal: no; unwinding across `extern` calls is not allowed, per D-ERR-13.)
+**Open sub-questions.** None; the `extern "c"` panic question is resolved by the FFI boundary barrier rule above.
 
 ### D-ERR-5 — Asserts
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `assert(cond, "msg")` panics when false, compiled out in `--release-fast`; `assert_always(cond, "msg")` panics when false, never compiled out; `debug_assert(cond, "msg")` is an alias for `assert`.
+**Accepted (user-ratified 2026-12-21, amended — reconciled with D-SAF-11).** Nyx provides two assertion primitives — `assert` and `debug_assert` — aligned with D-SAF-11. `assert` remains active in all build modes (including `release-fast`), while `debug_assert` is stripped in `release-fast`. `assert_always` is removed.
 
 | Form | Behavior |
 | --- | --- |
-| `assert(cond, "msg")` | Panics when false. Compiled out in `--release-fast`. |
-| `assert_always(cond, "msg")` | Panics when false. Never compiled out. |
-| `debug_assert(cond, "msg")` | Alias for `assert`. |
+| `assert(cond, "msg")` | Active in all build modes (`debug`, `release-safe`, `release-fast`). Raises an ordinary D-ERR-4 panic when `cond` is false. |
+| `debug_assert(cond, "msg")` | Active in `debug` and `release-safe`; completely compiled out in `release-fast` (neither the check nor `cond` is evaluated). Raises an ordinary D-ERR-4 panic when active and `cond` is false. |
 
-**Why.** The distinction between "this should never happen, but if it does I
-want to know in production" and "this is a development check" is real, and one
-keyword cannot express both.
+**Why.** Upholds D-SAF-12's zero-UB guarantee in safe code across all optimization levels without forcing developers to remember a third `assert_always` variant for production invariants, while still giving `debug_assert` for expensive development-only checks.
 
-**Open sub-questions.** Resolved (2026-12-20): yes, `unreachable` is a
-statement. It resolves to the `never` type and is not undefined behavior if
-reached; it marks code that cannot be executed. This amends Q-CTL-4 and D-SAF-3.
+**Open sub-questions.** None.
 
 ## Diagnostics for errors
 
@@ -253,8 +247,7 @@ that made error sets worth having.
   enums are closed. A caller cannot add a tag to a callee's closed set; it can
   only union the callee's error enum into its own return type or widen it to
   universal `error`.
-- **Q-ERR-3** (Closed 2026-12-20 by D-ERR-10) How do errors cross threads? (Proposal: error tags are plain
-  integers and cross freely; context must be explicitly sent.)
+- **Q-ERR-3** (Closed 2026-12-20 by D-ERR-10; final 2026-12-21) How do errors cross threads? Error values cross by value with link-time resolved, process-unique opaque tag IDs and value-copied payloads under standard escape and race rules.
 - **Q-ERR-4** (Closed 2026-12-20 by D-ERR-11) Is there a way to convert between an error union (`T | error`) and `?T`?
 - **Q-ERR-5** (Closed 2026-12-20 by D-ERR-12) Do error tags have numeric values, for FFI and for stable wire
   formats? (Proposal: explicit integer-backed error enums.)

@@ -1,9 +1,9 @@
 # D-CON-10 — Cancellation via CancelToken
 
-**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
+**Status:** Superseded (2026-12-21) by D-CON-15
 **Date:** 2026-12-20
 **Supersedes:** —
-**Superseded by:** —
+**Superseded by:** D-CON-15
 
 ## Context
 

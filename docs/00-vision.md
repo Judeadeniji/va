@@ -68,11 +68,21 @@ Ordered. When two pillars conflict, the higher one wins.
    libc. Calling C is possible and honest; it is not the foundation (D-VIS-6).
 
 **Proposed Pillar 2 amendment (2026-12-21, not yet Accepted; see
-[D-ERR-13](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md)):**
+[D-ERR-13](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) and
+[D-CTL-9](decisions/0063-D-CTL-9-flow-analysis.md)):**
 Do not change D-VIS-2 until this amendment is ratified.
 
-> Panic is the one non-local exit. It unwinds only to the task boundary and is
-> observed only at join. There is no other exception mechanism.
+> Panic is the one non-local exit. There are exactly two exceptions to "no
+> hidden control flow":
+>
+> (a) A panic unwinds only to the task boundary and is observed only at `join`
+> and at `thread.scope` exit.
+>
+> (b) When a task unwinds while holding an unconsumed `JoinHandle(T)`, the
+> runtime implicitly joins that child before continuing to unwind. This join
+> blocks the unwind.
+>
+> Nothing else is an exception.
 
 ## Non-goals for 1.0 (D-VIS-3, accepted 2026-12-19)
 

@@ -59,7 +59,7 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | ID | title | status | file |
 | --- | --- | --- | --- |
 | D-TYP-10 | Tuples | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0001-D-TYP-10-tuples.md](decisions/0001-D-TYP-10-tuples.md) |
-| D-CMP-3 | Backend | Proposed | [decisions/0002-D-CMP-3-backend.md](decisions/0002-D-CMP-3-backend.md) |
+| D-CMP-3 | Backend | Accepted (user-ratified 2026-12-21, amended — standalone / C- and `libc`-free) | [decisions/0002-D-CMP-3-backend.md](decisions/0002-D-CMP-3-backend.md) |
 | D-CMP-4 | Optimization levels | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0003-D-CMP-4-optimization-levels.md](decisions/0003-D-CMP-4-optimization-levels.md) |
 | D-CMP-6 | Build modes | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0004-D-CMP-6-build-modes.md](decisions/0004-D-CMP-6-build-modes.md) |
 | D-CMP-5 | Cross-compilation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0005-D-CMP-5-cross-compilation.md](decisions/0005-D-CMP-5-cross-compilation.md) |
@@ -81,28 +81,28 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-ECO-6 | Compatibility matrix | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0021-D-ECO-6-compatibility-matrix.md](decisions/0021-D-ECO-6-compatibility-matrix.md) |
 | D-ECO-7 | Deprecation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0022-D-ECO-7-deprecation.md](decisions/0022-D-ECO-7-deprecation.md) |
 | D-ECO-8 | Editor support | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0023-D-ECO-8-editor-support.md](decisions/0023-D-ECO-8-editor-support.md) |
-| D-ECO-9 | Governance | Proposed | [decisions/0024-D-ECO-9-governance.md](decisions/0024-D-ECO-9-governance.md) |
+| D-ECO-9 | Governance | Accepted (user-ratified 2026-12-21, amended) | [decisions/0024-D-ECO-9-governance.md](decisions/0024-D-ECO-9-governance.md) |
 | D-CTL-2 | `switch` with patterns: Syntax amendment (optional `=>`, comma-separated payloads) | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0025-D-CTL-2-switch-pattern-syntax-amendment.md](decisions/0025-D-CTL-2-switch-pattern-syntax-amendment.md) |
-| D-MEM-9 | No Move Keyword / Affine Move Semantics | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0026-D-MEM-9-no-move-keyword.md](decisions/0026-D-MEM-9-no-move-keyword.md) |
+| D-MEM-9 | No Move Keyword / Affine Move Semantics | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-CTL-9) | [decisions/0026-D-MEM-9-no-move-keyword.md](decisions/0026-D-MEM-9-no-move-keyword.md) |
 | D-MEM-10 | Allocator Failure Returns Error Union | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0027-D-MEM-10-allocator-failure-error-union.md](decisions/0027-D-MEM-10-allocator-failure-error-union.md) |
 | D-MEM-11 | defer Runs After Return Expression Evaluation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0028-D-MEM-11-defer-after-return.md](decisions/0028-D-MEM-11-defer-after-return.md) |
 | D-MEM-12 | no_std / No-Allocator Mode | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0029-D-MEM-12-no-std-mode.md](decisions/0029-D-MEM-12-no-std-mode.md) |
 | D-MEM-13 | Debug Poisoning of Freed Memory | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0030-D-MEM-13-debug-poison-freed-memory.md](decisions/0030-D-MEM-13-debug-poison-freed-memory.md) |
-| D-MEM-14 | Explicit Lexical Regions via defer | Proposed | [decisions/0031-D-MEM-14-explicit-lexical-regions.md](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
-| D-SAF-12 | Hard Soundness Guarantee for Safe Code | Proposed | [decisions/0032-D-SAF-12-hard-soundness-guarantee.md](decisions/0032-D-SAF-12-hard-soundness-guarantee.md) |
+| D-MEM-14 | Lexical Frame Regions and Compile-Time Escape Analysis | Accepted (user-ratified 2026-12-21, rewritten — replaces manual `Region.init` draft) | [decisions/0031-D-MEM-14-explicit-lexical-regions.md](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
+| D-SAF-12 | Hard Soundness Guarantee for Safe Code | Accepted (user-ratified 2026-12-21) | [decisions/0032-D-SAF-12-hard-soundness-guarantee.md](decisions/0032-D-SAF-12-hard-soundness-guarantee.md) |
 | D-SAF-8 | Explicit Integer Conversion with @int_cast(x) | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0033-D-SAF-8-explicit-int-cast.md](decisions/0033-D-SAF-8-explicit-int-cast.md) |
 | D-SAF-9 | Stack Overflow Checks via LLVM Stack Probes | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0034-D-SAF-9-stack-overflow-checks.md](decisions/0034-D-SAF-9-stack-overflow-checks.md) |
 | D-SAF-10 | release-fast Retains Soundness-Critical Checks | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0035-D-SAF-10-release-fast-soundness-checks.md](decisions/0035-D-SAF-10-release-fast-soundness-checks.md) |
 | D-SAF-11 | Undisableable std assert vs debug_assert | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0036-D-SAF-11-undisableable-std-assert.md](decisions/0036-D-SAF-11-undisableable-std-assert.md) |
 | D-ERR-9 | Disallow `?` Inside `defer` Blocks | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0037-D-ERR-9-err-1.md](decisions/0037-D-ERR-9-err-1.md) |
-| D-ERR-10 | Errors Cross Threads by Value | Proposed | [decisions/0038-D-ERR-10-errors-across-threads.md](decisions/0038-D-ERR-10-errors-across-threads.md) |
+| D-ERR-10 | Errors Cross Threads by Value | Accepted (user-ratified 2026-12-21, amended) | [decisions/0038-D-ERR-10-errors-across-threads.md](decisions/0038-D-ERR-10-errors-across-threads.md) |
 | D-ERR-11 | Explicit Error/Optional Conversion Only | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0039-D-ERR-11-error-optional-conversion.md](decisions/0039-D-ERR-11-error-optional-conversion.md) |
 | D-ERR-12 | Error Tags Are Opaque and ABI-Unstable | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0040-D-ERR-12-error-tag-numeric-values.md](decisions/0040-D-ERR-12-error-tag-numeric-values.md) |
 | D-CON-8 | Structured Concurrency via `std.thread.scope` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0041-D-CON-8-structured-concurrency.md](decisions/0041-D-CON-8-structured-concurrency.md) |
 | D-CON-9 | Panics on join | Superseded | [decisions/0042-D-CON-9-panic-on-join.md](decisions/0042-D-CON-9-panic-on-join.md) |
-| D-CON-10 | Cancellation via CancelToken | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0043-D-CON-10-cancellation-token.md](decisions/0043-D-CON-10-cancellation-token.md) |
+| D-CON-10 | Cancellation via CancelToken | Superseded (2026-12-21) by D-CON-15 | [decisions/0043-D-CON-10-cancellation-token.md](decisions/0043-D-CON-10-cancellation-token.md) |
 | D-CON-11 | Lock-Free Atomics Guarantee | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0044-D-CON-11-lock-free-atomics.md](decisions/0044-D-CON-11-lock-free-atomics.md) |
-| D-CON-12 | Thread Pool in std | Proposed | [decisions/0045-D-CON-12-thread-pool-in-std.md](decisions/0045-D-CON-12-thread-pool-in-std.md) |
+| D-CON-12 | Thread Pool in std | Accepted (user-ratified 2026-12-21, amended; amended 2026-12-21 by D-CON-15) | [decisions/0045-D-CON-12-thread-pool-in-std.md](decisions/0045-D-CON-12-thread-pool-in-std.md) |
 | D-SYN-10 | Require Explicit Main Entry Point | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0046-D-SYN-10-main-less-form.md](decisions/0046-D-SYN-10-main-less-form.md) |
 | D-SYN-11 | Canonical Line Width: 100 Characters | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0047-D-SYN-11-line-width-100.md](decisions/0047-D-SYN-11-line-width-100.md) |
 | D-VAL-8 | Irrefutable-Only Patterns in Bare Bindings | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0048-D-VAL-8-irrefutable-bindings.md](decisions/0048-D-VAL-8-irrefutable-bindings.md) |
@@ -112,14 +112,16 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-FUN-9 | Order-Independent Top-Level Declarations | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0052-D-FUN-9-no-forward-declarations.md](decisions/0052-D-FUN-9-no-forward-declarations.md) |
 | D-FUN-10 | self by Value Allowed with Lint | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0053-D-FUN-10-self-by-value.md](decisions/0053-D-FUN-10-self-by-value.md) |
 | D-FUN-6 | Receiver Rules: Single-Step Auto-ref / Auto-deref | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0054-D-FUN-6-receiver-rules.md](decisions/0054-D-FUN-6-receiver-rules.md) |
-| D-CTL-8 | Runtime semantics of `unreachable` | Proposed | [decisions/0055-D-CTL-8-unreachable-runtime-semantics.md](decisions/0055-D-CTL-8-unreachable-runtime-semantics.md) |
-| D-MOD-9 | Package Registry & Operator | Proposed | [decisions/0056-D-MOD-9-package-registry.md](decisions/0056-D-MOD-9-package-registry.md) |
+| D-CTL-8 | Runtime semantics of `unreachable` | Accepted (user-ratified 2026-12-21, amended — reconciled with D-ERR-13) | [decisions/0055-D-CTL-8-unreachable-runtime-semantics.md](decisions/0055-D-CTL-8-unreachable-runtime-semantics.md) |
+| D-MOD-9 | Package Registry & Operator | Accepted (user-ratified 2026-12-21, amended) | [decisions/0056-D-MOD-9-package-registry.md](decisions/0056-D-MOD-9-package-registry.md) |
 | D-MOD-10 | Duplicate Module Names Across Packages | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0057-D-MOD-10-duplicate-modules.md](decisions/0057-D-MOD-10-duplicate-modules.md) |
 | D-MOD-11 | Target-Conditional Dependencies | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0058-D-MOD-11-target-deps.md](decisions/0058-D-MOD-11-target-deps.md) |
 | D-MOD-12 | No Build Script Hook | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0059-D-MOD-12-build-hook.md](decisions/0059-D-MOD-12-build-hook.md) |
 | D-MOD-13 | Circular Imports | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [decisions/0060-D-MOD-13-circular-imports.md](decisions/0060-D-MOD-13-circular-imports.md) |
 | D-CON-14 | Panics on join (revised) | Superseded | [decisions/0061-D-CON-14-panic-terminates-process.md](decisions/0061-D-CON-14-panic-terminates-process.md) |
 | D-ERR-13 | Panics unwind to the task boundary | Accepted (user-ratified 2026-12-21) for the direction only | [decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) |
+| D-CTL-9 | Flow analysis | Accepted (user-ratified 2026-12-21), direction only | [decisions/0063-D-CTL-9-flow-analysis.md](decisions/0063-D-CTL-9-flow-analysis.md) |
+| D-CON-15 | Backdrop | Proposed (2026-12-21); three scope rulings Accepted (user-ratified 2026-12-21) | [decisions/0064-D-CON-15-backdrop.md](decisions/0064-D-CON-15-backdrop.md) |
 
 ## Inline decisions
 
@@ -178,28 +180,28 @@ Decisions defined inline in the numbered documents:
 | D-CTL-4 | `break` and `continue` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [04-control-flow.md](04-control-flow.md) |
 | D-CTL-5 | `return` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [04-control-flow.md](04-control-flow.md) |
 | D-CTL-6 | `defer` and `errdefer` | Accepted (2026-12-19) | [04-control-flow.md](04-control-flow.md) |
-| D-CTL-7 | Unreachable code | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [04-control-flow.md](04-control-flow.md) |
+| D-CTL-7 | Unreachable code | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-CTL-9) | [04-control-flow.md](04-control-flow.md) |
 | D-FUN-1 | Tuple returns | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [05-functions.md](05-functions.md) |
 | D-FUN-2 | Value capture only | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [05-functions.md](05-functions.md) |
 | D-FUN-3 | Recursion and TCO | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [05-functions.md](05-functions.md) |
 | D-FUN-4 | Methods | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [05-functions.md](05-functions.md) |
-| D-FUN-5 | Rest parameters | Proposed | [05-functions.md](05-functions.md) |
+| D-FUN-5 | Rest parameters | Accepted (user-ratified 2026-12-21, amended) | [05-functions.md](05-functions.md) |
 | D-FUN-6 | receiver auto-ref/deref | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [05-functions.md](05-functions.md) |
 | D-ERR-1 | Errors are values | Superseded (2026-12-20) by D-ERR-7 | [06-errors.md](06-errors.md) |
 | D-ERR-2 | Closed error sets | Superseded (2026-12-20) by D-ERR-8 | [06-errors.md](06-errors.md) |
 | D-ERR-3 | Propagation and handling | Accepted (2026-12-19) | [06-errors.md](06-errors.md) |
-| D-ERR-4 | Panics | Proposed (2026-12-20) | [06-errors.md](06-errors.md) |
-| D-ERR-5 | Asserts | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [06-errors.md](06-errors.md) |
+| D-ERR-4 | Panics | Accepted (user-ratified 2026-12-21, amended) | [06-errors.md](06-errors.md) |
+| D-ERR-5 | Asserts | Accepted (user-ratified 2026-12-21, amended — reconciled with D-SAF-11) | [06-errors.md](06-errors.md) |
 | D-ERR-6 | Error context | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [06-errors.md](06-errors.md) |
 | D-ERR-7 | Error unions and the `error` type | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [06-errors.md](06-errors.md) |
 | D-ERR-8 | Error enums | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [06-errors.md](06-errors.md) |
 | D-MEM-1 | Manual memory, no GC, no borrow checker | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [07-memory.md](07-memory.md) |
-| D-MEM-2 | Allocators are explicit | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [07-memory.md](07-memory.md) |
+| D-MEM-2 | Allocators are explicit | Accepted (amended 2026-12-21; user-ratified 2026-12-21; originally accepted 2026-12-20) | [07-memory.md](07-memory.md) |
 | D-MEM-3 | Stack and heap | Rejected | [07-memory.md](07-memory.md) |
 | D-MEM-4 | Deallocation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [07-memory.md](07-memory.md) |
 | D-MEM-5 | Pointer rules | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [07-memory.md](07-memory.md) |
 | D-MEM-6 | Layout control | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [07-memory.md](07-memory.md) |
-| D-MEM-7 | Allocators shipped in v0 | Proposed | [07-memory.md](07-memory.md) |
+| D-MEM-7 | Allocators shipped in v0 | Accepted (user-ratified 2026-12-21, amended) | [07-memory.md](07-memory.md) |
 | D-MEM-8 | Allocations are initialized | Accepted (2026-12-19) | [07-memory.md](07-memory.md) |
 | D-MOD-1 | File is module, directory is package | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
 | D-MOD-2 | Imports are a compiler intrinsic | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
@@ -209,22 +211,22 @@ Decisions defined inline in the numbered documents:
 | D-MOD-6 | Versioning | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
 | D-MOD-7 | Module structure | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
 | D-MOD-8 | Single-file programs | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
-| D-STD-1 | Namespaces and naming | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-STD-2 | Concrete collections | Proposed (2026-12-20) | [09-standard-library.md](09-standard-library.md) |
+| D-STD-1 | Namespaces and naming | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-CON-15) | [09-standard-library.md](09-standard-library.md) |
+| D-STD-2 | Concrete collections | Accepted (user-ratified 2026-12-21, amended) | [09-standard-library.md](09-standard-library.md) |
 | D-STD-3 | String library | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-STD-4 | Formatting | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-STD-5 | I/O | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-STD-6 | Files and paths | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
+| D-STD-4 | Formatting | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; expanded by D-STD-10) | [09-standard-library.md](09-standard-library.md) |
+| D-STD-5 | I/O | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-STD-10) | [09-standard-library.md](09-standard-library.md) |
+| D-STD-6 | Files and paths | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-STD-10) | [09-standard-library.md](09-standard-library.md) |
 | D-STD-7 | Math | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-STD-8 | Time | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
+| D-STD-8 | Time | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-STD-10) | [09-standard-library.md](09-standard-library.md) |
 | D-STD-9 | OS interface | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-STD-10 | Scope of v0.1 | Proposed (2026-12-20) | [09-standard-library.md](09-standard-library.md) |
-| D-CON-1 | Lightweight tasks | Proposed (2026-12-20) | [10-concurrency.md](10-concurrency.md) |
-| D-CON-2 | Spawning | Proposed (2026-12-20) | [10-concurrency.md](10-concurrency.md) |
+| D-STD-10 | Scope of v0.1 | Accepted (user-ratified 2026-12-21, amended; amended 2026-12-21 by D-CON-15) | [09-standard-library.md](09-standard-library.md) |
+| D-CON-1 | Concurrency Execution Model & Lightweight Tasks | Accepted (user-ratified 2026-12-21, amended; amended 2026-12-21 by D-CON-15) | [10-concurrency.md](10-concurrency.md) |
+| D-CON-2 | Spawning | Accepted (user-ratified 2026-12-21; amended 2026-12-21 by D-CON-15) | [10-concurrency.md](10-concurrency.md) |
 | D-CON-3 | Synchronization primitives | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
 | D-CON-4 | Atomics | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
 | D-CON-5 | Message passing | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
-| D-CON-6 | Data races are undefined behavior | Proposed (2026-12-20) | [10-concurrency.md](10-concurrency.md) |
+| D-CON-6 | Data races are undefined behavior | Accepted (user-ratified 2026-12-21) for the rule, Option A, and read-only borrowing in `thread.scope`. The mechanism section is Proposed. | [10-concurrency.md](10-concurrency.md) |
 | D-CON-7 | Thread-local storage | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [10-concurrency.md](10-concurrency.md) |
 | D-SYS-1 | C interop | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [11-systems-access.md](11-systems-access.md) |
 | D-SYS-2 | Inline assembly | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [11-systems-access.md](11-systems-access.md) |
@@ -236,7 +238,7 @@ Decisions defined inline in the numbered documents:
 | D-SYS-8 | `unsafe` is a block | Accepted (2026-12-19) | [11-systems-access.md](11-systems-access.md) |
 | D-CMP-1 | Stages | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
 | D-CMP-2 | Intermediate representation | Proposed (2026-12-20) | [12-compilation.md](12-compilation.md) |
-| D-CMP-3 | Backend | Proposed (2026-12-20, user override) | [12-compilation.md](12-compilation.md) |
+| D-CMP-3 | Backend | Accepted (user-ratified 2026-12-21, amended — standalone / C- and `libc`-free) | [12-compilation.md](12-compilation.md) |
 | D-CMP-4 | Optimization levels | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
 | D-CMP-5 | Cross-compilation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
 | D-CMP-6 | Build modes | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [12-compilation.md](12-compilation.md) |
@@ -262,7 +264,7 @@ Decisions defined inline in the numbered documents:
 | D-DIA-5 | Spans | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [15-diagnostics.md](15-diagnostics.md) |
 | D-DIA-6 | Warning policy | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [15-diagnostics.md](15-diagnostics.md) |
 | D-DIA-7 | Limits and behavior | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [15-diagnostics.md](15-diagnostics.md) |
-| D-SAF-1 | Bounds checks | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [16-safety.md](16-safety.md) |
+| D-SAF-1 | Bounds checks | Accepted (amended 2026-12-21; user-ratified 2026-12-21; originally accepted 2026-12-20) | [16-safety.md](16-safety.md) |
 | D-SAF-2 | Integer overflow | Accepted (2026-12-19) | [16-safety.md](16-safety.md) |
 | D-SAF-3 | Undefined behavior policy | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [16-safety.md](16-safety.md) |
 | D-SAF-4 | Uninitialized memory | Rejected (2026-12-19) | [16-safety.md](16-safety.md) |
@@ -283,7 +285,7 @@ Decisions defined inline in the numbered documents:
 | D-ECO-6 | Compatibility matrix | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [18-specification-and-ecosystem.md](18-specification-and-ecosystem.md) |
 | D-ECO-7 | Deprecation | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [18-specification-and-ecosystem.md](18-specification-and-ecosystem.md) |
 | D-ECO-8 | Editor support | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [18-specification-and-ecosystem.md](18-specification-and-ecosystem.md) |
-| D-ECO-9 | Governance | Proposed (2026-12-20) | [18-specification-and-ecosystem.md](18-specification-and-ecosystem.md) |
+| D-ECO-9 | Governance | Accepted (user-ratified 2026-12-21, amended) | [18-specification-and-ecosystem.md](18-specification-and-ecosystem.md) |
 
 ## Settled so far
 
@@ -296,6 +298,25 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | Purpose sentence (user-ratified) | [00](00-vision.md) Purpose (Q-VIS-7) |
 | 2026-12-21 | Generics direction: `comptime` type parameters; v0 has built-in containers only, evaluator is pre-1.0 | [02](02-types.md) D-TYP-22 |
 | 2026-12-21 | Panic unwinds only to the task boundary, is observed at `join`, and has no `recover()` (direction only) | [D-ERR-13](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) |
+| 2026-12-21 | Backend: standalone C/`libc`-free LLVM 23.1.x, textual `.ll` + `lld`, native backend a 1.x goal (amended) | [D-CMP-3](decisions/0002-D-CMP-3-backend.md) |
+| 2026-12-21 | Governance: `0.x` Project Lead (BDFL), unified `docs/decisions/` lifecycle, normative change gate (amended) | [D-ECO-9](decisions/0024-D-ECO-9-governance.md) |
+| 2026-12-21 | Memory: compiler-managed lexical/call-frame regions (stack + escape-checked frame bump-arenas) with compile-time escape analysis; rewritten from manual `Region.init` draft | [D-MEM-14](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
+| 2026-12-21 | Safety: zero UB in safe code, UB confined to `unsafe`/FFI; `release-fast` retains soundness checks (D-SAF-1 amended); data races require `unsafe` until enforced | [D-SAF-12](decisions/0032-D-SAF-12-hard-soundness-guarantee.md) |
+| 2026-12-21 | Data-race freedom in safe code; unsynchronized shared mutable state across threads requires `unsafe`; read-only `thread.scope` borrowing allowed | [D-CON-6](10-concurrency.md) |
+| 2026-12-21 | Errors cross threads by value; link-time resolved process-unique opaque tags; payloads obey escape/race rules | [D-ERR-10](decisions/0038-D-ERR-10-errors-across-threads.md) |
+| 2026-12-21 | No general-purpose thread pool in `std`; no implicit background pools; pools live in external packages | [D-CON-12](decisions/0045-D-CON-12-thread-pool-in-std.md) |
+| 2026-12-21 | `unreachable` is a checked trap in all modes that raises an ordinary D-ERR-13 panic and unwinds to the task boundary | [D-CTL-8](decisions/0055-D-CTL-8-unreachable-runtime-semantics.md) |
+| 2026-12-21 | Package registry: Git URLs + SHA-256 tarballs in `0.x`; official Nyx-operated `pkg.nyx-lang.org` metadata index at `1.0` | [D-MOD-9](decisions/0056-D-MOD-9-package-registry.md) |
+| 2026-12-21 | Rest parameters: homogeneous `...args: T` as a caller-stack read-only slice with escape safety; C varargs remain `extern`-only | [D-FUN-5](05-functions.md) |
+| 2026-12-21 | Panics unwind to task boundary, observed at `join()`, no `recover()`, hard abort barrier at `extern`; `unreachable`/safety traps are panics | [D-ERR-4](06-errors.md) |
+| 2026-12-21 | Asserts: `assert` active in all modes, `debug_assert` stripped in `release-fast`, `assert_always` removed (amended) | [D-ERR-5](06-errors.md) |
+| 2026-12-21 | `heap` ships `page`, `arena`, `fixed`, `debug` on the three-method `Allocator` vtable; `heap.region` renamed `heap.arena`; GPA deferred post-v0.1 | [D-MEM-7](07-memory.md) |
+| 2026-12-21 | `collections`: concrete `Bytes`/`String`/`IntList`/`IdList`/`StrMap` with `in_frame`/`on_buf`/`init(alloc)` modes, UTF-8-checked conversions, non-escaping views | [D-STD-2](09-standard-library.md) |
+| 2026-12-21 | v0.1 stdlib: `builtin` target pruning/file filtering, `mem`/`heap`/`collections`/`string`/`fmt`/`io`/`fs`/`math`/`os`/`time`/`thread`/`sync`/`backdrop`/`testing`/`debug`; freestanding and `sys` boundary settled | [D-STD-10](09-standard-library.md) |
+| 2026-12-21 | v0.1 uses 1:1 OS threads only; M:N lightweight tasks, netpoller, and `#[blocking]` FFI deferred post-v0.1 inside an explicit `Allocator`-backed `Executor` | [D-CON-1](10-concurrency.md) |
+| 2026-12-21 | Spawning: unconsumed `JoinHandle(T)` during unwinding is implicitly joined (blocking, child panic discarded); Backdrop cancellation proposed | [D-CON-2](10-concurrency.md) |
+| 2026-12-21 | Backdrop is part of v0.1; type `Backdrop` in package `backdrop`, error type `BackdropError`; replaces `CancelToken` entirely (details Proposed) | [D-CON-15](decisions/0064-D-CON-15-backdrop.md) |
+| 2026-12-21 | Flow analysis (HIR/MIR): must-consume checking for non-copyable values (`JoinHandle(T)` first), unreachable-code detection, definite initialization; compiler-defined non-copyable types only in v0.1 | [D-CTL-9](decisions/0063-D-CTL-9-flow-analysis.md) |
 | 2026-12-21 | Digest decisions other than the holdouts still marked Proposed (user-ratified 2026-12-21; originally accepted 2026-12-20) | all numbered docs and `decisions/` |
 
 ## Known gaps in the outline

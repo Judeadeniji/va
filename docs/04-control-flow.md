@@ -221,10 +221,11 @@ reference, and if so, does it see the value at registration or at execution?
 
 ### D-CTL-7 — Unreachable code
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Code after a `return`, `break`, `continue`, `panic`, or a
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-CTL-9).** Code after a `return`, `break`, `continue`, `panic`, or a
 `switch` arm that returns in every branch is flagged as unreachable. It is a
-warning in debug builds and an error when it can be proven without flow
-analysis.
+warning in debug builds and an error when flow analysis proves it unreachable.
+
+**Amended 2026-12-21: see D-CTL-9.**
 
 **Why.** Unreachable code is nearly always a leftover or a mistake, and a
 warning that fires reliably trains people to trust the compiler.
@@ -244,3 +245,5 @@ warning that fires reliably trains people to trust the compiler.
   [06 Errors](06-errors.md).
 - `defer` and destructors interact with [07 Memory](07-memory.md).
 - Panic behavior during `defer` is in [17 Runtime](17-runtime.md).
+- HIR/MIR flow analysis (must-consume, unreachable-code, definite
+  initialization): [D-CTL-9](decisions/0063-D-CTL-9-flow-analysis.md).

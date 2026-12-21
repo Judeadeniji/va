@@ -38,8 +38,17 @@ remain open sub-questions below.
 **Proposed (2026-12-21), not Accepted.** Do not change D-VIS-2 until this
 amendment is ratified:
 
-> Panic is the one non-local exit. It unwinds only to the task boundary and is
-> observed only at join. There is no other exception mechanism.
+> Panic is the one non-local exit. There are exactly two exceptions to "no
+> hidden control flow":
+>
+> (a) A panic unwinds only to the task boundary and is observed only at `join`
+> and at `thread.scope` exit.
+>
+> (b) When a task unwinds while holding an unconsumed `JoinHandle(T)`, the
+> runtime implicitly joins that child before continuing to unwind. This join
+> blocks the unwind.
+>
+> Nothing else is an exception.
 
 ## Consequences
 
@@ -76,6 +85,7 @@ amendment is ratified:
 - D-CTL-8 — Runtime semantics of `unreachable`
 - D-ERR-4 — Panics
 - D-CON-2 — Spawning
+- D-CTL-9 — Flow analysis
 - D-ERR-10 — Errors Cross Threads by Value
 - D-RUN-4 — Panics
 - D-SAF-3 — Undefined behavior policy

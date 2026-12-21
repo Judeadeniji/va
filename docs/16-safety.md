@@ -13,21 +13,11 @@ it stops being safe.
 
 ### D-SAF-1 — Bounds checks
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Slice and array indexing is bounds-checked in `debug`,
-`release-safe`, and `release-small` modes. Checks are removed only in
-`release-fast`, and only for indexing, not for slicing (`s[a..b]` keeps its
-checks even in `release-fast` because a bad range corrupts the slice).
+**Accepted (amended 2026-12-21; user-ratified 2026-12-21; originally accepted 2026-12-20).** Slice and array indexing is bounds-checked in `debug`, `release-safe`, and `release-small` modes, and retained in `release-fast` as a soundness-critical check (D-SAF-10, D-SAF-12). Checks may be removed only when statically proven redundant by the compiler, or explicitly bypassed via a per-call `unsafe` operation such as `@unchecked_index(s, i)`, which is greppable and documented as undefined behavior when out of range. Slicing (`s[a..b]`) always keeps its checks unless statically proven redundant or explicitly bypassed.
 
-Escape hatch: `@unchecked_index(s, i)` for the rare hot loop, which is greppable
-and documented as undefined behavior when out of range.
+**Why.** Bounds checks are the single highest-value runtime check per instruction spent. Removing them should be a deliberate, per-call `unsafe` decision, not a global build flag, so safe code remains sound in every mode.
 
-**Why.** Bounds checks are the single highest-value runtime check per
-instruction spent. Removing them should be a deliberate, per-build or per-call
-decision.
-
-**Open sub-questions.** Does the optimizer elide checks it can prove
-unnecessary? (Proposal: yes, and the debug mode reports how many were elided,
-so the cost is visible.)
+**Open sub-questions.** Does the optimizer elide checks it can prove unnecessary? (Proposal: yes, and the debug mode reports how many were elided, so the cost is visible.)
 
 ### D-SAF-2 — Integer overflow
 
@@ -56,11 +46,11 @@ crash with a line number.
 
 **Amended 2026-12-21: see D-ERR-13.**
 
-Null pointer dereference is prevented by the type system (`*T` is never null; `?*T` must be checked). Dangling pointers can be prevented via escape analysis/deadly detection (deferred to post-v0). Out-of-bounds access is a runtime error through bounds checks, not UB.
+Null pointer dereference is prevented by the type system (`*T` is never null; `?*T` must be checked). References to lexical/call-frame memory cannot escape their frame (compile-time escape analysis, D-MEM-14); dangling pointers to explicitly freed heap allocations are not prevented in v0. Out-of-bounds access is a runtime error through bounds checks, not UB.
 
 **Why.** Minimize UB to the absolute minimum. A precise list is testable. "The compiler may do anything" is a license for optimizer bugs that users cannot diagnose.
 
-**Open sub-questions.** Is that guarantee actually provable for safe code, or does it depend on the backend (LLVM has its own UB model)? This needs an answer before 1.0.
+**Open sub-questions.** Resolved in direction by D-SAF-12 and D-CMP-3: the guarantee is hard, and LLVM lowering must not introduce UB (explicit checks/traps, no speculative UB flags, no `poison`/`undef`).
 
 ### D-SAF-4 — Uninitialized memory
 

@@ -22,6 +22,11 @@ Or run directly:
 dune exec main
 ```
 
+## Governance & Security
+
+- [`GOVERNANCE.md`](GOVERNANCE.md) — how Nyx decisions are proposed, ratified, and recorded during `0.x`.
+- [`SECURITY.md`](SECURITY.md) — how to report vulnerabilities privately.
+
 ## License
 
 MIT License

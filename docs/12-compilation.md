@@ -37,40 +37,23 @@ decision below.
 
 ### D-CMP-3 — Backend
 
-**Proposed (2026-12-20, user override).** Previously marked Accepted (2026-12-20, user override); reset to Proposed pending re-ratification. LLVM as the v0.1 code-generation backend,
-fed by a clean internal IR pipeline (HIR/MIR) for typechecking, narrowing,
-diagnostics, and safety lowering. The internal IR (HIR/MIR) preserves
-language-level invariants—exhaustiveness, union/optional narrowing, error-union
-control flow, explicit conversions, and non-RAII liveness/bounds contracts—
-resolved before LLVM emission. MIR is structured for the language's semantics
-and testability, not as an abstract cross-backend shim.
+**Accepted (user-ratified 2026-12-21, amended — standalone / C- and `libc`-free).** Nyx v0.1 is a standalone, **C/`libc`-free** compiler that emits code through **LLVM** (pinned to **LLVM 23.1.x**) until the native backend (targeted for **1.x**) reaches stability. Codegen is fed by Nyx's custom HIR/MIR pipeline (D-CMP-2), which enforces language-level invariants — exhaustiveness, flow-sensitive narrowing, error-union flow, explicit conversions, and bounds/liveness — and is not a backend-neutral pass-through shim.
 
-Proposal (option A, not yet chosen by the user): **Roadmap and platform caveat.** LLVM for v0.1; native backend is a stated 1.x goal; the toolchain is not C-free until then. On macOS and Windows, even "libc-free" programs call system libraries, because raw syscalls aren't stable there.
+**Toolchain & pinning rules.**
+- **LLVM pinning:** v0.1 pins a single LLVM major/minor series (**LLVM 23.1.x**). Upgrades require explicit migration commits accompanied by full IR and ABI test-suite verification.
+- **Emission boundary (textual `.ll`):** The OCaml compiler emits textual LLVM IR (`.ll`) directly rather than linking against `libLLVM` C bindings. Emitted `.ll` modules are verified in CI via `opt -passes=verify` (or `llvm-as`), and supported target triples are gated on passing ABI and `datalayout` golden fixtures.
+- **ABI ownership:** MIR-to-LLVM lowering explicitly owns target `datalayout` strings, aggregate calling conventions (register passing, coercion, and `sret` across SysV AMD64, AAPCS64, and Win64), and Nyx-to-OS/C-FFI pointer conversions.
 
-**Toolchain & Pinning Rules.**
-- Pinned major/minor release: CI, developer docs, and compiler tests must pin a
-  single LLVM major version (and tested minor/toolchain release) for v0.1;
-  upgrades are explicit migration commits, not silent environment drift.
-- Emission format & verification: One emission boundary (textual IR .ll or
-  bindings) for v0.1, with IR verification in CI, and target triples gated on
-  tested ABI/datalayout fixtures.
-- FFI & layout ownership: MIR-to-LLVM lowering owns target data layout, struct/
-  aggregate calling conventions, and cstr/pointer boundary conversions rather than
-  deferring to implicit target defaults.
+**Standalone toolchain & C/`libc`-free runtime.**
+- **Zero C toolchain dependency:** Nyx compiles `.ll` to object files via `llc` and links executables directly with `lld` (`ld.lld`, `ld64.lld`, `lld-link`) — never invoking `clang`, `gcc`, or MSVC as a linker driver.
+- **Zero `libc` dependency:** Nyx owns its program entry point (`_start` / `WinMainCRTStartup`), stack/TLS setup, allocator, and runtime primitives. Nyx never links `crt1.o`, `libc`, `msvcrt`, or `ucrt` by default.
+- **OS kernel boundary:** On Linux, Nyx emits standalone static executables using direct kernel syscalls with zero dynamic library dependencies. On macOS (`libSystem` kernel interface) and Windows (`ntdll.dll`/`kernel32.dll` via minimal `.def` import stubs, requiring no Windows SDK), Nyx binds directly to the OS kernel entry points without any C runtime. C ABI/FFI linkage is strictly opt-in per project.
 
-**Explicit UB & Invariant Containment.**
-- No undefined / no NaN: Lowering must emit explicit runtime checks or traps for
-  bounds, integer overflow/division-by-zero (per safety rules), and non-finite
-  float operations rather than relying on unguarded IEEE/LLVM defaults.
-- Strict IR attributes: Emit explicit value/non-null/no-alias contracts where
-  verified by the frontend, and avoid speculative nsw/nuw/fast-math flags unless
-  proven sound for the source construct.
-- No silent poison propagation: Treat LLVM poison/undef as forbidden in
-  generated code; uninitialized values are rejected before lowering.
+**UB containment.**
+- Explicit runtime checks and deterministic traps for bounds, integer overflow, division/modulo by zero, and non-finite floats.
+- Speculative UB flags (`nsw`, `nuw`, `exact`, `fast-math`) are forbidden; LLVM `poison` and `undef` are forbidden; uninitialized values are rejected before lowering.
 
-**Why.** Separates semantic/safety checks into a clean HIR/MIR layer while paying
-the LLVM lowering, ABI, and pinning cost once for mature optimization passes,
-broader target support, and debug info.
+**Why.** Establishes Nyx as a true standalone language from day one with zero C runtime coupling, while leveraging LLVM + `lld` for mature optimization, DWARF/PDB debug info, and cross-target linking until the 1.x native backend and native linker mature. Textual `.ll` avoids brittle OCaml-to-`libLLVM` FFI coupling. Separating semantic/safety checks into a clean HIR/MIR layer pays the LLVM lowering, ABI, and pinning cost once.
 
 ### D-CMP-4 — Optimization levels
 
@@ -164,8 +147,8 @@ wagging the dog.
    `x86_64-windows-msvc` alongside Linux (D-CMP-5), the OCaml compiler avoids
    Unix-only module assumptions, hardcoded `/` paths, or POSIX-only shell
    invocations when spawning LLVM tools and linkers.
-2. The OCaml compiler adheres to D-CMP-3's pinned LLVM interface (preferring
-   textual `.ll` or pinned bindings that don't complicate opam/CI builds). While
+2. The OCaml compiler adheres to D-CMP-3's pinned LLVM interface (textual
+   `.ll`, no `libLLVM` bindings). While
    the compiler stays in OCaml through 1.0, `std`, test suites, and small CLI
    utilities are written in nyx to dogfood ergonomics.
 
