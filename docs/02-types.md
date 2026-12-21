@@ -554,10 +554,10 @@ type followed by the value in parentheses, `T(x)`. There is no `as` keyword
 | Form | Meaning |
 | --- | --- |
 | `u8(x)`, `f64(n)` | numeric conversion, checked at runtime in safe modes |
-| `@intCast(x)` | integer to integer, panics on out-of-range |
+| `@int_cast(x)` | integer to integer, panics on out-of-range |
 | `@truncate(x)` | integer to narrower integer, wraps |
-| `@bitCast(x)` | reinterpret bits, same size only |
-| `@ptrCast(x)` | pointer to pointer, requires `unsafe` |
+| `@bit_cast(x)` | reinterpret bits, same size only |
+| `@ptr_cast(x)` | pointer to pointer, requires `unsafe` |
 
 **Why.** Implicit widening looks harmless but makes inference ambiguous later
 and makes `u8` arithmetic surprising. Go's `T(x)` conversion is familiar and
@@ -566,7 +566,7 @@ one call-like form and make the loss visible.
 
 **Open sub-questions.** Does `T(x)` cover pointer casts too, or is every pointer
 conversion an intrinsic? (Proposal: `T(x)` for numbers only; pointers always
-through `@ptrCast`, so a grep finds them.) Does conversion syntax need
+through `@ptr_cast`, so a grep finds them.) Does conversion syntax need
 disambiguating from calls when a type and function share a name? (Closed 2026-12-19, Q-TYP-13: separate type/value namespaces.)
 
 ## Generics

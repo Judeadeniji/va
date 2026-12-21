@@ -40,7 +40,7 @@ The specification is the contract between implementations. It must be precise, s
 
 - **Broaden and sharpen the UB Appendix (16 Safety alignment):** In a low-footgun language with no undefined values, calling an appendix simply "undefined behavior" risks conflating C-style UB with deterministic traps. Structure the appendix into three explicit categories:
   * Undefined Behavior: Strictly confined to explicit unsafe/FFI boundaries (e.g., invalid raw *T dereference or violated extern ABI contracts)—never reachable in safe code.
-  * Checked Runtime Traps: Deterministic aborts (such as bounds checks or failing @intCast) that are guaranteed to trap rather than exhibit UB.
+  * Checked Runtime Traps: Deterministic aborts (such as bounds checks or failing @int_cast) that are guaranteed to trap rather than exhibit UB.
   * Implementation-Defined Behavior: Target-dependent details governed by the target description (D-CMP-5), such as usize width or default record field layout.
 
 - **Tag normative changelog entries by Language Edition (D-MOD-6 alignment):** Require each normative changelog item to state whether it applies universally or is gated behind a specific language edition so alternative implementations can support multi-edition dependency graphs cleanly.

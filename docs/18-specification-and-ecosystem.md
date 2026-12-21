@@ -28,7 +28,7 @@ change freely.
 
 - **EBNF + explicit precedence/associativity table:** Standard EBNF + separate operator table locked (no custom grammar DSL). The table covers prefix, infix, and postfix binding powers including ? error propagation and maps 1-to-1 onto recursive descent + Pratt parser.
 - **Rule IDs + CI test metadata:** Stable `[area.topic.rule]` identifiers on every normative rule; conformance tests declare structured headers (`@rule`, expected outcome: pass / diagnostic code from D-DIA-2 / runtime trap) for CI traceability.
-- **UB Appendix (16 Safety alignment):** Structured into three categories — Undefined Behavior (confined to unsafe/FFI boundaries, never reachable in safe code), Checked Runtime Traps (deterministic aborts like bounds checks or failing @intCast), Implementation-Defined Behavior (target-dependent details governed by D-CMP-5 target description).
+- **UB Appendix (16 Safety alignment):** Structured into three categories — Undefined Behavior (confined to unsafe/FFI boundaries, never reachable in safe code), Checked Runtime Traps (deterministic aborts like bounds checks or failing @int_cast), Implementation-Defined Behavior (target-dependent details governed by D-CMP-5 target description).
 - **Changelog edition tagging (D-MOD-6 alignment):** Each normative changelog item states whether it applies universally or is gated behind a specific language edition.
 
 **Why.** Separating normative from informative is what lets a second

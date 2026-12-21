@@ -149,6 +149,8 @@ wrappers for the rest.)
 
 **Status: Accepted (2026-12-19).**
 
+Amended 2026-12-21: intrinsic names normalized to snake_case.
+
 ```
 unsafe {
     ...
@@ -166,7 +168,7 @@ boundary a block (rather than a modifier on declarations) keeps it local to the
 statements that need it.
 
 **Alternatives.** No `unsafe` block, relying only on the individual names
-(`@ptrCast`, `asm`, `extern` calls). Rejected: a reviewer can find dangerous
+(`@ptr_cast`, `asm`, `extern` calls). Rejected: a reviewer can find dangerous
 code in one grep. A declaration modifier was not adopted because it would
 spread the boundary beyond the lines that need it.
 

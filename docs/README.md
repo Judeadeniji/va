@@ -90,7 +90,7 @@ Standalone decision records in [`decisions/`](decisions/), excluding the templat
 | D-MEM-13 | Debug Poisoning of Freed Memory | Proposed | [decisions/0030-D-MEM-13-debug-poison-freed-memory.md](decisions/0030-D-MEM-13-debug-poison-freed-memory.md) |
 | D-MEM-14 | Explicit Lexical Regions via defer | Proposed | [decisions/0031-D-MEM-14-explicit-lexical-regions.md](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |
 | D-SAF-12 | Hard Soundness Guarantee for Safe Code | Proposed | [decisions/0032-D-SAF-12-hard-soundness-guarantee.md](decisions/0032-D-SAF-12-hard-soundness-guarantee.md) |
-| D-SAF-8 | Explicit Integer Conversion with @intCast | Proposed | [decisions/0033-D-SAF-8-explicit-int-cast.md](decisions/0033-D-SAF-8-explicit-int-cast.md) |
+| D-SAF-8 | Explicit Integer Conversion with @int_cast | Proposed | [decisions/0033-D-SAF-8-explicit-int-cast.md](decisions/0033-D-SAF-8-explicit-int-cast.md) |
 | D-SAF-9 | Stack Overflow Checks via LLVM Stack Probes | Proposed | [decisions/0034-D-SAF-9-stack-overflow-checks.md](decisions/0034-D-SAF-9-stack-overflow-checks.md) |
 | D-SAF-10 | release-fast Retains Soundness-Critical Checks | Proposed | [decisions/0035-D-SAF-10-release-fast-soundness-checks.md](decisions/0035-D-SAF-10-release-fast-soundness-checks.md) |
 | D-SAF-11 | Undisableable std assert vs debug_assert | Proposed | [decisions/0036-D-SAF-11-undisableable-std-assert.md](decisions/0036-D-SAF-11-undisableable-std-assert.md) |
