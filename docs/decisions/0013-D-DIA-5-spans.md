@@ -1,6 +1,6 @@
 # D-DIA-5 — Spans
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -21,7 +21,7 @@ Spans are the foundational data structure for diagnostics; they must be precise,
 
 ## Decision
 
-**Accepted (2026-12-20).** Every token and AST node carries a span of byte offsets into its source file, plus a file id. Spans from compile-time expansion carry a chain: the span in the expanded code and the span of the `comptime` call that produced it. Secondary spans point at related definitions (e.g. "first defined here").
+**Proposed (2026-12-20).** Every token and AST node carries a span of byte offsets into its source file, plus a file id. Spans from compile-time expansion carry a chain: the span in the expanded code and the span of the `comptime` call that produced it. Secondary spans point at related definitions (e.g. "first defined here").
 
 **Span definition.** Half-open UTF-8 byte intervals `[start, end)` aligned to UTF-8 scalar boundaries; each span includes a `file_id` and an explicit `Span.dummy` sentinel for compiler-synthesized nodes and zero-span diagnostics (D-DIA-1/D-DIA-4), preventing bogus 0..0 offsets on real files.
 

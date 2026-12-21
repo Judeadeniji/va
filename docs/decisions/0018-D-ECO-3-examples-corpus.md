@@ -1,6 +1,6 @@
 # D-ECO-3 — Examples corpus
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -25,7 +25,7 @@ The examples corpus is a critical part of the ecosystem, providing runnable prog
 
 ## Decision
 
-**Accepted (2026-12-20) with amendment.** `examples/` is located at the package root (same level as `src/`, `vendor/`, `docs/`). The directory supports both single-file examples (e.g., `examples/hello.nyx`) and subdirectory examples (e.g., `examples/web_server/main.nyx` with helper modules). The examples must compile and execute in both debug and release-safe modes, with zero warnings (D-DIA-6), deterministic output, and external consumer visibility (pub only). CI verifies compilation and execution on native targets; on foreign targets (D-CMP-5), only compilation is verified. Exhaustive edge cases and error code expectations are handled in spec/tests/ (D-ECO-1).
+**Proposed (2026-12-20) with amendment.** `examples/` is located at the package root (same level as `src/`, `vendor/`, `docs/`). The directory supports both single-file examples (e.g., `examples/hello.nyx`) and subdirectory examples (e.g., `examples/web_server/main.nyx` with helper modules). The examples must compile and execute in both debug and release-safe modes, with zero warnings (D-DIA-6), deterministic output, and external consumer visibility (pub only). CI verifies compilation and execution on native targets; on foreign targets (D-CMP-5), only compilation is verified. Exhaustive edge cases and error code expectations are handled in spec/tests/ (D-ECO-1).
 
 ## Why
 

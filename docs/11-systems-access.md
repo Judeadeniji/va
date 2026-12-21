@@ -13,7 +13,7 @@ loudly it marks the danger.
 
 ### D-SYS-1 — C interop
 
-**Accepted (2026-12-20).** Attribute syntax is `@`-prefixed (`@c`, `@link`),
+**Proposed (2026-12-20).** Attribute syntax is `@`-prefixed (`@c`, `@link`),
 consistent with other intrinsics. C-named types (c_int, c_long, ...) live in
 a standard package; usize maps to size_t. Null-terminated C strings have a
 distinct pointer type ([*:0]u8). Each extern declaration carries a stack
@@ -46,7 +46,7 @@ say what crosses it.
 
 ### D-SYS-2 — Inline assembly
 
-**Accepted (2026-12-20).** Inline assembly is a statement with a template
+**Proposed (2026-12-20).** Inline assembly is a statement with a template
 compile-time string literal and an operand list. Named operands declare
 direction (input, output, or both), and clobbers are listed explicitly.
 
@@ -68,7 +68,7 @@ asm("add {0}, {1}", [x, y] : outputs, "memory" : clobbers)
 ```
 ### D-SYS-3 — No libc by default; the OS layer is a target layer
 
-**Accepted (2026-12-20).** The rule is "no C standard library or C runtime
+**Proposed (2026-12-20).** The rule is "no C standard library or C runtime
 by default." Linux uses direct syscalls. macOS, Windows, and other targets
 without a stable syscall interface bind to the OS's own system library,
 which is part of the platform layer.
@@ -101,7 +101,7 @@ runtime, written in nyx or assembly, never C, exported as weak symbols.)
 
 ### D-SYS-4 — Volatile
 
-**Accepted (2026-12-20).** Volatile is expressed with intrinsics, not a type
+**Proposed (2026-12-20).** Volatile is expressed with intrinsics, not a type
 qualifier: `@volatile_load(ptr)`, `@volatile_store(ptr, value)`. There is no
 `volatile` keyword.
 
@@ -116,7 +116,7 @@ revisiting if the intrinsic form proves noisy in drivers.
 
 ### D-SYS-5 — Raw memory
 
-**Accepted (2026-12-20).** std.mem.copy, std.mem.set, std.mem.zero, 
+**Proposed (2026-12-20).** std.mem.copy, std.mem.set, std.mem.zero,
 @ptr_cast, @align_cast, @bit_cast, @size_of, @align_of. 
 Unaligned access requires explicit @unaligned_load/@unaligned_store pair or #[packed] field.
 
@@ -129,7 +129,7 @@ means unaligned access is never accidental.
 
 ### D-SYS-4 — Volatile
 
-**Accepted (2026-12-20).** Volatile is expressed with intrinsics, not a type
+**Proposed (2026-12-20).** Volatile is expressed with intrinsics, not a type
 qualifier: `@volatile_load(ptr)`, `@volatile_store(ptr, value)`. There is no
 `volatile` keyword.
 
@@ -155,7 +155,7 @@ means unaligned access is never accidental.
 
 ### D-SYS-6 — Endianness
 
-**Accepted (2026-12-20).** `std.mem.read_int(T, bytes, endian)` and
+**Proposed (2026-12-20).** `std.mem.read_int(T, bytes, endian)` and
 `std.mem.write_int(T, bytes, endian)`, plus `@byte_swap(x)`. There is no
 implicit endian conversion; a target's endianness is available as a
 compile-time constant (`builtin.endian`).
@@ -165,7 +165,7 @@ Making the direction an argument at every call site is the fix.
 
 ### D-SYS-7 — Bit operations
 
-**Accepted (2026-12-20).** `@clz`, `@ctz`, `@pop_count`, `@rotate_left`, `@rotate_right`,
+**Proposed (2026-12-20).** `@clz`, `@ctz`, `@pop_count`, `@rotate_left`, `@rotate_right`,
 `@byte_swap`, and the wrapping/saturating arithmetic operators. These are
 intrinsics so the backend can map them to single instructions.
 

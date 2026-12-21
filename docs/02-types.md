@@ -47,7 +47,7 @@ language cannot do without.
 
 ### D-TYP-1 — Sized integers only
 
-**Accepted (2026-12-20).** `i8 i16 i32 i64`, `u8 u16 u32 u64`, plus `usize`/`isize` for
+**Proposed (2026-12-20).** `i8 i16 i32 i64`, `u8 u16 u32 u64`, plus `usize`/`isize` for
 pointer-sized values. There is no `int` and no `number`. Integer literals have
 type `i32` unless inferred otherwise.
 
@@ -65,7 +65,7 @@ literals, formatting, and codegen for a small audience.
 
 ### D-TYP-2 — Floats
 
-**Accepted (2026-12-20).** `f32` and `f64`. No `f16`/`f128` in v0. Float
+**Proposed (2026-12-20).** `f32` and `f64`. No `f16`/`f128` in v0. Float
 literals default to `f64`, but contextual inference may make an untyped float
 literal infer `f32` when the expected type is already known and the literal
 fits without loss; if the expected type is not known, the literal defaults to
@@ -94,7 +94,7 @@ truncates. Both should require an explicit cast.
 
 ### D-TYP-3 — Bool only
 
-**Accepted (2026-12-20).** `bool` with exactly `true` and `false`, one byte in
+**Proposed (2026-12-20).** `bool` with exactly `true` and `false`, one byte in
 memory, no implicit conversion to or from integers.
 
 **Why.** Having a distinct boolean type avoids the confusion of integer-to-bool
@@ -106,7 +106,7 @@ addressed in [11 Systems access](11-systems-access.md) (D-SYS-*).
 
 ### D-TYP-4 — Structs are record declarations
 
-**Accepted (2026-12-20).**
+**Proposed (2026-12-20).**
 
 ```
 struct Point {
@@ -218,7 +218,7 @@ without creating a new type.
 
 ### D-TYP-14 — Anonymous record types and literals
 
-**Accepted (2026-12-20).** A record type can be written inline anywhere a type is expected:
+**Proposed (2026-12-20).** A record type can be written inline anywhere a type is expected:
 
 ```
 fn area(r: { w: f64, h: f64 }): f64 {
@@ -247,7 +247,7 @@ The block/record disambiguation is contextual (expression vs statement).
 
 ### D-TYP-15 — Optional fields
 
-**Accepted (2026-12-20).** `name?: T` is sugar for `name: ?T`, defaulting to `null`:
+**Proposed (2026-12-20).** `name?: T` is sugar for `name: ?T`, defaulting to `null`:
 
 ```
 struct Config {
@@ -268,7 +268,7 @@ optional encoding is a later optimization.)
 
 ### D-TYP-16 — Unions
 
-**Accepted (2026-12-20).** A union type is written with `|`, following TypeScript. There is no `union` keyword (D-SYN-5):
+**Proposed (2026-12-20).** A union type is written with `|`, following TypeScript. There is no `union` keyword (D-SYN-5):
 
 ```
 type Color = "red" | "green" | "blue"
@@ -295,7 +295,7 @@ type MaybeCount = u32 | null
 
 ### D-TYP-17 — Literal types
 
-**Accepted (2026-12-20).** Integer, string, and boolean literals are types. A literal type
+**Proposed (2026-12-20).** Integer, string, and boolean literals are types. A literal type
 is a subtype of its base type:
 
 ```
@@ -325,7 +325,7 @@ configuration, not dependent typing.)
 
 ### D-TYP-5 — Enums and untagged-union status
 
-**Accepted (2026-12-20).** Enums are the declared sum type:
+**Proposed (2026-12-20).** Enums are the declared sum type:
 
 - `enum` — tag-only by default, with an explicit backing integer if requested:
   `enum Color : u8 { Red, Green }`. Not implicitly convertible to integers.
@@ -377,7 +377,7 @@ question.
 
 ### D-TYP-18 — No `any`, no `unknown`
 
-**Accepted (2026-12-20).** There is no top type that disables checking. The escape hatches
+**Proposed (2026-12-20).** There is no top type that disables checking. The escape hatches
 are `*anyopaque` (a pointer with no type information, requiring a cast to use)
 and explicit unions. `@type_info` exists at compile time for reflection, not as
 a runtime type.
@@ -390,7 +390,7 @@ pointer, and the cast is visible.
 
 ### D-TYP-6 — Arrays, slices, many-pointers
 
-**Accepted (2026-12-20).**
+**Proposed (2026-12-20).**
 
 | Type | Meaning | Typical size |
 | --- | --- | --- |
@@ -413,7 +413,7 @@ Mutability is governed by binding rules (`var`/`const`), not by a `const` type p
 
 ### D-TYP-7 — Strings
 
-**Accepted (2026-12-20).** `str` is an immutable UTF-8 slice: pointer plus
+**Proposed (2026-12-20).** `str` is an immutable UTF-8 slice: pointer plus
 byte length, no terminator, not NUL-terminated. `cstr` is a separate type for
 NUL-terminated C strings. A growable `String` lives in the standard library,
 not in the language.
@@ -443,7 +443,7 @@ better as the default; C strings become an FFI concern.
 
 ### D-TYP-8 — Pointers and nullability
 
-**Accepted (2026-12-20).** Pointers are non-nullable. Nullability is expressed
+**Proposed (2026-12-20).** Pointers are non-nullable. Nullability is expressed
 with optionals: `?*T`, `?[*]T`. There is no implicit null pointer, no `NULL`,
 and no `nil`.
 
@@ -467,7 +467,7 @@ system work prevents a large class of crashes.
 
 ### D-TYP-9 — Optionals
 
-**Accepted (2026-12-20).** `?T` is a value that is either absent or a `T`. For pointer-like
+**Proposed (2026-12-20).** `?T` is a value that is either absent or a `T`. For pointer-like
 `T` the absent case is the null bit (no size cost); for other types it is a
 tag.
 
@@ -492,7 +492,7 @@ compiler treats them identically.)
 
 ### D-TYP-10 — Tuples
 
-**Status: Accepted (2026-12-20).** Anonymous products share the array bracket
+**Status: Proposed (2026-12-20).** Anonymous products share the array bracket
 syntax:
 - Type syntax: `[i32, str]`, literal `[7, "a"]`, destructuring `[a, b] = pair`.
 - The expected type decides whether a bracket literal is an array (`[N]T`) or
@@ -537,7 +537,7 @@ separate keyword.
 
 ### D-TYP-12 — Casting rules
 
-**Accepted (2026-12-20).** No implicit numeric conversions, including widening. The only
+**Proposed (2026-12-20).** No implicit numeric conversions, including widening. The only
 implicit conversions are:
 
 - `[N]T` → `[]T`

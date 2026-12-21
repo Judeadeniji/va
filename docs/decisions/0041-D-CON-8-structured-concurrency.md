@@ -1,6 +1,6 @@
 # D-CON-8 — Structured Concurrency via `std.thread.scope`
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ In a non-RAII language where buffers and Region allocators are freed via `defer`
 
 ## Decision
 
-**Accepted (2026-12-20).** Provide `std.thread.scope` as the primary concurrency primitive, alongside unscoped `spawn` restricted strictly to owned, non-borrowing values. `scope` guarantees all child tasks join before the block exits and before outer `defer` cleanups run.
+**Proposed (2026-12-20).** Provide `std.thread.scope` as the primary concurrency primitive, alongside unscoped `spawn` restricted strictly to owned, non-borrowing values. `scope` guarantees all child tasks join before the block exits and before outer `defer` cleanups run.
 
 ## Why
 

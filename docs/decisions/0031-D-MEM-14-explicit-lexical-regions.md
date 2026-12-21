@@ -1,6 +1,6 @@
 # D-MEM-14 — Explicit Lexical Regions via defer
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Region-based memory management could simplify arena-style allocation, but Nyx's 
 
 ## Decision
 
-**Accepted (2026-12-20).** Regions are explicit values cleaned up via `defer` (e.g., `var r = Region.init(backing); defer r.deinit()`), paired with compile-time escape checks. Keeping deallocation explicit via `defer` preserves Nyx's strict non-RAII rule (zero hidden destructor calls on scope exit), while static escape checks prevent region-allocated slices/pointers from escaping the region's lexical scope.
+**Proposed (2026-12-20).** Regions are explicit values cleaned up via `defer` (e.g., `var r = Region.init(backing); defer r.deinit()`), paired with compile-time escape checks. Keeping deallocation explicit via `defer` preserves Nyx's strict non-RAII rule (zero hidden destructor calls on scope exit), while static escape checks prevent region-allocated slices/pointers from escaping the region's lexical scope.
 
 ## Why
 

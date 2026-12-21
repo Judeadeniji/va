@@ -1,6 +1,6 @@
 # D-DIA-6 — Warning policy
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -26,7 +26,7 @@ Warnings are a key part of the diagnostic surface. They provide feedback on code
 
 ## Decision
 
-**Accepted (2026-12-20).** Warnings are on by default for things that are almost always bugs (unused variable, unreachable code, unused `import` binding). `-Werror` promotes all warnings to errors; `-Wno-<name>` disables one. `@allow(unused)` on a declaration suppresses a specific warning locally. A new warning ships in a "preview" set for one release before becoming default-on, so existing code does not break overnight.
+**Proposed (2026-12-20).** Warnings are on by default for things that are almost always bugs (unused variable, unreachable code, unused `import` binding). `-Werror` promotes all warnings to errors; `-Wno-<name>` disables one. `@allow(unused)` on a declaration suppresses a specific warning locally. A new warning ships in a "preview" set for one release before becoming default-on, so existing code does not break overnight.
 
 ## Why.
 

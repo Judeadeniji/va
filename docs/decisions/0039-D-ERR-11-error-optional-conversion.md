@@ -1,6 +1,6 @@
 # D-ERR-11 — Explicit Error/Optional Conversion Only
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Nyx needs explicit conversion forms between error unions (`T | E`) and optional 
 
 ## Decision
 
-**Accepted (2026-12-20).** Forbid implicit coercion between error unions and optional types. Provide explicit conversion forms only:
+**Proposed (2026-12-20).** Forbid implicit coercion between error unions and optional types. Provide explicit conversion forms only:
 
 * `T | E` → `?T`: `switch expr { case ok => ok else => null }` (explicitly drops the error).
 * `?T` → `T | E`: `switch opt { case val => val else => return MyError }` (explicitly invents an error).

@@ -12,7 +12,7 @@ the document that most directly constrains the OCaml implementation.
 
 ### D-CMP-1 — Stages
 
-**Accepted (2026-12-20).** The compiler is split into separate stages:
+**Proposed (2026-12-20).** The compiler is split into separate stages:
 source → lex → parse → resolve → typecheck → lower → optimize → codegen → link.
 Each stage is a separate OCaml module with a stable input/output type, so that
 `nyx check` can stop after typecheck and `nyx dump --ir` can stop after lower.
@@ -25,7 +25,7 @@ better tooling and separate compilation guarantees.
 
 ### D-CMP-2 — Intermediate representation
 
-**Accepted (2026-12-20).** The compiler uses a custom SSA-based IR with explicit basic blocks, typed values, and no implicit memory model beyond loads and stores. Textual dump format is available for tests and for `nyx dump --ir`.
+**Proposed (2026-12-20).** The compiler uses a custom SSA-based IR with explicit basic blocks, typed values, and no implicit memory model beyond loads and stores. Textual dump format is available for tests and for `nyx dump --ir`.
 
 **Why.** A custom IR is a liability in the long run (optimization passes are expensive to write), but it is the only way to keep the compiler small enough to understand in v0. The alternative is to borrow an existing IR.
 
@@ -37,7 +37,7 @@ decision below.
 
 ### D-CMP-3 — Backend
 
-**Accepted (2026-12-20, user override).** LLVM as the v0.1 code-generation backend,
+**Proposed (2026-12-20, user override).** LLVM as the v0.1 code-generation backend,
 fed by a clean internal IR pipeline (HIR/MIR) for typechecking, narrowing,
 diagnostics, and safety lowering. The internal IR (HIR/MIR) preserves
 language-level invariants—exhaustiveness, union/optional narrowing, error-union
@@ -72,7 +72,7 @@ broader target support, and debug info.
 
 ### D-CMP-4 — Optimization levels
 
-**Accepted (2026-12-20).** `-O0` (no optimization, debug info on), `-O1`, `-O2`
+**Proposed (2026-12-20).** `-O0` (no optimization, debug info on), `-O1`, `-O2`
 (default for release), `-O3` (aggressive), `-Os` (size). The level selects a pass
 pipeline; it does not change program semantics.
 
@@ -81,7 +81,7 @@ or not they exist.
 
 ### D-CMP-5 — Cross-compilation
 
-**Accepted (2026-12-20).** Targets are named by triple (`x86_64-linux-gnu`,
+**Proposed (2026-12-20).** Targets are named by triple (`x86_64-linux-gnu`,
 `aarch64-linux-gnu`, `x86_64-windows-msvc`). `nyx build --target` selects one.
 The standard library is compiled per target from source; there are no prebuilt
 target libraries in v0.
@@ -118,7 +118,7 @@ libraries. Separates target-specific concerns into a target description layer.
 
 ### D-CMP-6 — Build modes
 
-**Accepted (2026-12-20).** Three modes selected by distinct flags:
+**Proposed (2026-12-20).** Three modes selected by distinct flags:
 
 | Mode | Flags | Safety checks | Debug info |
 | --- | --- | --- | --- |
@@ -133,7 +133,7 @@ between correctness checks and performance, which is the wrong trade to force.
 
 ### D-CMP-7 — Incremental builds
 
-**Accepted (2026-12-20).** Per-module content hashing: a module is recompiled when its
+**Proposed (2026-12-20).** Per-module content hashing: a module is recompiled when its
 source or any of its dependencies' public interfaces change. The cache lives in
 `.nyx-cache/` and is keyed by compiler version, target, and flags. A full
 rebuild is always available with `--force`.
@@ -147,7 +147,7 @@ hashes only, no timestamps)? (Proposal: yes.)
 
 ### D-CMP-8 — Implementation language and bootstrap
 
-**Accepted (2026-12-20).** The compiler is written in OCaml and stays that way for 1.0. A
+**Proposed (2026-12-20).** The compiler is written in OCaml and stays that way for 1.0. A
 self-hosted compiler comes later, framed as a real-world scale, diagnostics,
 and stdlib ergonomics benchmark rather than a Turing-completeness check (D-VIS-1,
 Q-VIS-8) — not as a mandate. No language feature is added solely to make

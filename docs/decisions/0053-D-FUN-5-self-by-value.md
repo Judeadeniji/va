@@ -1,6 +1,6 @@
 # D-FUN-5 — self by Value Allowed with Lint
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ The language must decide whether `self` by value is ever allowed as a receiver t
 
 ## Decision
 
-**Accepted (2026-12-20).** Allowed; `self` by value receives a copy of the receiver (consistent with Q-MEM-1 / D-MEM-9: values are plain copied data, no affine moves). Add an optional lint (L0xxx) when a by-value receiver exceeds 4 machine words.
+**Proposed (2026-12-20).** Allowed; `self` by value receives a copy of the receiver (consistent with Q-MEM-1 / D-MEM-9: values are plain copied data, no affine moves). Add an optional lint (L0xxx) when a by-value receiver exceeds 4 machine words.
 
 ## Why
 

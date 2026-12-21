@@ -1,6 +1,6 @@
 # D-CMP-3 — Backend
 
-**Status:** Accepted (2026-12-20, user override)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —

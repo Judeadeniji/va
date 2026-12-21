@@ -121,22 +121,22 @@ Q-ERR-1.)
 
 ### D-ERR-4 — Panics
 
-**Accepted (2026-12-20).** `panic("message")` aborts the current task. A panic is not
-recoverable and cannot be caught. By default the runtime unwinds, running
-`defer`s and printing a stack trace.
+**Proposed (2026-12-20).** `panic("message")` terminates the process. A panic is
+not recoverable and cannot be caught. A panic prints a stack trace and exits
+with code 101; it does not unwind the stack, so `defer` blocks do not run
+(D-CTL-8).
 
 **Why.** Two failure modes — recoverable errors and bugs — is the right number.
 A catchable panic becomes an exception by another name.
 
-**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
+**Amended 2026-12-20 to match D-CTL-8.**
 
-**Open sub-questions.** Are panics allowed in `extern "c"` functions, where
-unwinding across the FFI boundary is undefined? (Proposal: no; a panic in
-`extern` code aborts.)
+**Open sub-questions.** Are panics allowed in `extern "c"` functions?
+(Proposal: no; a panic in `extern` code terminates the process.)
 
 ### D-ERR-5 — Asserts
 
-**Accepted (2026-12-20).** `assert(cond, "msg")` panics when false, compiled out in `--release-fast`; `assert_always(cond, "msg")` panics when false, never compiled out; `debug_assert(cond, "msg")` is an alias for `assert`.
+**Proposed (2026-12-20).** `assert(cond, "msg")` panics when false, compiled out in `--release-fast`; `assert_always(cond, "msg")` panics when false, never compiled out; `debug_assert(cond, "msg")` is an alias for `assert`.
 
 | Form | Behavior |
 | --- | --- |
@@ -156,7 +156,7 @@ reached; it marks code that cannot be executed. This amends Q-CTL-4 and D-SAF-3.
 
 ### D-ERR-6 — Error context
 
-**Accepted (2026-12-20).** Errors carry only a tag by default, with no payload and no
+**Proposed (2026-12-20).** Errors carry only a tag by default, with no payload and no
 backtrace, because error values must be cheap to pass through error-union returns.
 Richer context is opt-in:
 
@@ -174,7 +174,7 @@ call site.)
 
 ### D-ERR-7 — Error unions and the `error` type
 
-**Accepted (2026-12-20).**
+**Proposed (2026-12-20).**
 
 A function that can fail returns an error union, written `T | error`, or
 `T | E` where `E` is a declared error enum (D-ERR-8) for a narrower failure
@@ -212,7 +212,7 @@ rejected: it loses closed-set exhaustiveness (D-ERR-8).
 
 ### D-ERR-8 — Error enums
 
-**Accepted (2026-12-20).** Error enums are declared with `enum(error)` and
+**Proposed (2026-12-20).** Error enums are declared with `enum(error)` and
 remain closed:
 
 ```

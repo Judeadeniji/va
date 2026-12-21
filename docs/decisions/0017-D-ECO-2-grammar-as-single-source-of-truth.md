@@ -1,6 +1,6 @@
 # D-ECO-2 — Grammar as a single source of truth
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -25,7 +25,7 @@ The grammar must be the single source of truth to prevent divergence between doc
 
 ## Decision
 
-**Accepted (2026-12-20) with amendment.** `grammar/nyx.ebnf` is the only grammar. The documentation generates its syntax sections from it, the parser tests are generated from it, and the tree-sitter grammar is checked against it in CI.
+**Proposed (2026-12-20) with amendment.** `grammar/nyx.ebnf` is the only grammar. The documentation generates its syntax sections from it, the parser tests are generated from it, and the tree-sitter grammar is checked against it in CI.
 
 **Amendment:** Close the open sub-question with **standard EBNF + explicit precedence/associativity table** rather than inventing a custom grammar DSL. Standard EBNF requires zero custom tooling to read, and an explicit precedence/associativity table (covering prefix, infix, and postfix binding powers, including `?` error propagation) maps 1-to-1 onto recursive descent + Pratt parser.
 

@@ -1,6 +1,6 @@
 # D-ECO-9 — Governance
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** — 
@@ -19,7 +19,7 @@ The governance model determines who decides on proposals, how they are reviewed,
 
 ## Decision
 
-**Accepted (2026‑12‑20) with amendment.** A small, rotating team (2–3 maintainers) will manage the public decision log in `docs/decisions/` and ratify proposals. Proposals must be submitted as RFC‑style documents (e.g., `RFC-1‑<title>.md`) that include a summary, rationale, impact analysis, and a “status” field (Proposed, Accepted, Rejected, Superseded). The team reviews proposals within 5 business days, provides feedback, and votes. A two‑thirds supermajority is required for acceptance; a simple majority is sufficient for rejection. Accepted proposals are assigned a decision ID (e.g., `D‑ECO‑9‑<n>`) and recorded in the “Settled so far” table.
+**Proposed (2026-12-20) with amendment.** A small, rotating team (2–3 maintainers) will manage the public decision log in `docs/decisions/` and ratify proposals. Proposals must be submitted as RFC‑style documents (e.g., `RFC-1‑<title>.md`) that include a summary, rationale, impact analysis, and a “status” field (Proposed, Accepted, Rejected, Superseded). The team reviews proposals within 5 business days, provides feedback, and votes. A two‑thirds supermajority is required for acceptance; a simple majority is sufficient for rejection. Accepted proposals are assigned a decision ID (e.g., `D‑ECO‑9‑<n>`) and recorded in the “Settled so far” table.
 
 ## Amendments
 

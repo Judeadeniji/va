@@ -1,6 +1,6 @@
 # D-SAF-7 — Hard Soundness Guarantee for Safe Code
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Nyx must define what "safe code" guarantees. Undefined behavior in safe code wou
 
 ## Decision
 
-**Accepted (2026-12-20).** Hard soundness guarantee: zero UB in safe code. Undefined behavior is strictly confined to explicit `unsafe` / FFI boundaries (per the D-ECO-1 UB appendix). Safe Nyx code can never exhibit UB; any compiler or std bug allowing UB without `unsafe` is treated as a mandatory soundness fix (per D-ECO-5). Safe code guarantees memory/type soundness while permitting deterministic runtime traps.
+**Proposed (2026-12-20).** Hard soundness guarantee: zero UB in safe code. Undefined behavior is strictly confined to explicit `unsafe` / FFI boundaries (per the D-ECO-1 UB appendix). Safe Nyx code can never exhibit UB; any compiler or std bug allowing UB without `unsafe` is treated as a mandatory soundness fix (per D-ECO-5). Safe code guarantees memory/type soundness while permitting deterministic runtime traps.
 
 ## Why
 

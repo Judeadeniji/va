@@ -1,6 +1,6 @@
 # D-MOD-13 — Circular Imports
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Nyx must decide how to handle circular import dependencies between packages, and
 
 ## Decision
 
-**Accepted (2026-12-20).** Package cycles are a hard error (strict package DAG per D-MOD-1). Within a single package, mutually recursive types and functions across modules are allowed (D-FUN-4), while circular comptime constant dependencies fail with a cycle trace (D-DIA-1).
+**Proposed (2026-12-20).** Package cycles are a hard error (strict package DAG per D-MOD-1). Within a single package, mutually recursive types and functions across modules are allowed (D-FUN-4), while circular comptime constant dependencies fail with a cycle trace (D-DIA-1).
 
 ## Why
 

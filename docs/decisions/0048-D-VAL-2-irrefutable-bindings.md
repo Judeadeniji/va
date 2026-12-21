@@ -1,6 +1,6 @@
 # D-VAL-2 — Irrefutable-Only Patterns in Bare Bindings
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ The language must decide whether bare `var` bindings and `let` bindings can use 
 
 ## Decision
 
-**Accepted (2026-12-20).** Allow only irrefutable patterns in bare and `var` bindings (identifiers, `_`, tuple destructuring `[a, b]`, and single-variant struct destructuring). Restrict refutable patterns to `switch`, `if`, and `while`.
+**Proposed (2026-12-20).** Allow only irrefutable patterns in bare and `var` bindings (identifiers, `_`, tuple destructuring `[a, b]`, and single-variant struct destructuring). Restrict refutable patterns to `switch`, `if`, and `while`.
 
 ## Why
 

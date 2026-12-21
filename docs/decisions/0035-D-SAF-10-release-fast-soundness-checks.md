@@ -1,6 +1,6 @@
 # D-SAF-10 — release-fast Retains Soundness-Critical Checks
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@
 
 ## Decision
 
-**Accepted (2026-12-20).** `release-fast` strips `debug_assert` and debug instrumentation, but retains all soundness-critical checks (bounds, tag/null, `@intCast`) unless statically proven redundant. Stripping bounds checks globally would turn safe code into C-style UB and break Q-SAF-1. Unchecked indexing/casts must be explicit per-call-site `unsafe` operations, never toggled globally by a compiler flag.
+**Proposed (2026-12-20).** `release-fast` strips `debug_assert` and debug instrumentation, but retains all soundness-critical checks (bounds, tag/null, `@intCast`) unless statically proven redundant. Stripping bounds checks globally would turn safe code into C-style UB and break Q-SAF-1. Unchecked indexing/casts must be explicit per-call-site `unsafe` operations, never toggled globally by a compiler flag.
 
 ## Why
 

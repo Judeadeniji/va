@@ -1,6 +1,6 @@
 # D-SYN-5 — Require Explicit Main Entry Point
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ The language must decide whether executable programs require an explicit `main` 
 
 ## Decision
 
-**Accepted (2026-12-20).** Require an explicit `main` entry point for executable builds; disallow top-level executable statements. Purely declarative module scope keeps library reuse and `nyx test` predictable.
+**Proposed (2026-12-20).** Require an explicit `main` entry point for executable builds; disallow top-level executable statements. Purely declarative module scope keeps library reuse and `nyx test` predictable.
 
 ## Why
 

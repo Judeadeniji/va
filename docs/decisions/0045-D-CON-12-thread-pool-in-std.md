@@ -1,6 +1,6 @@
 # D-CON-12 — Thread Pool in std
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Thread pools embed workload-specific policy choices (work-stealing, FIFO, queue 
 
 ## Decision
 
-**Accepted (2026-12-20).** Leave `std.thread` focused on OS threads, scope, Mutex/Condvar/RwLock, Channel, and CancelToken. Thread pools are external packages. `std.thread` remains minimal and aligned with zero-hidden-allocator and zero-background-runtime design principles.
+**Proposed (2026-12-20).** Leave `std.thread` focused on OS threads, scope, Mutex/Condvar/RwLock, Channel, and CancelToken. Thread pools are external packages. `std.thread` remains minimal and aligned with zero-hidden-allocator and zero-background-runtime design principles.
 
 ## Why
 

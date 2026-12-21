@@ -1,6 +1,6 @@
 # D-CON-9 — Panics on join
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ When a thread joins another thread that is panicking, the joining thread should 
 
 ## Decision
 
-**Accepted (2026-12-20).** When a thread joins another thread that is panicking, the parent thread returns `T | E` with a `panic` error tag instead of re-panicking. The panic represents a broken soundness invariant, not a recoverable control flow mechanism.
+**Proposed (2026-12-20).** When a thread joins another thread that is panicking, the parent thread returns `T | E` with a `panic` error tag instead of re-panicking. The panic represents a broken soundness invariant, not a recoverable control flow mechanism.
 
 ## Why
 

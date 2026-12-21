@@ -12,7 +12,7 @@ this document is as much about what is *not* included.
 
 ### D-STD-1 — Namespaces and naming
 
-**Accepted (2026-12-20).** Standard packages use short lowercase names imported by plain path (@import("mem")). Nested paths are allowed, slash-separated (@import("encoding/json")). Nesting is organizational only, with no implicit access between parent and child. Only leaf paths are importable. A path is either a package or a folder, never both. Standard root names are reserved and cannot be declared as dependencies in nyx.toml. Relative file imports must start with ./ or ../. Anything else is a package path.
+**Proposed (2026-12-20).** Standard packages use short lowercase names imported by plain path (@import("mem")). Nested paths are allowed, slash-separated (@import("encoding/json")). Nesting is organizational only, with no implicit access between parent and child. Only leaf paths are importable. A path is either a package or a folder, never both. Standard root names are reserved and cannot be declared as dependencies in nyx.toml. Relative file imports must start with ./ or ../. Anything else is a package path.
 
 | Package | Contents |
 | --- | --- |
@@ -33,7 +33,7 @@ There is no `std` root namespace. Standard package names are reserved and cannot
 
 ### D-STD-2 — Concrete collections
 
-**Accepted (2026-12-20).** With no generics (D-TYP-21), the standard library ships a small
+**Proposed (2026-12-20).** With no generics (D-TYP-21), the standard library ships a small
 set of concrete container types rather than `Vec(T)` and friends:
 
 | Type | Contents |
@@ -64,7 +64,7 @@ library.) Is a hash function a parameter, or fixed? (Proposal: fixed in v0.)
 
 ### D-STD-3 — String library
 
-**Accepted (2026-12-20).** `str` is the immutable UTF-8 slice from the language. `String` is
+**Proposed (2026-12-20).** `str` is the immutable UTF-8 slice from the language. `String` is
 the growable form. The `string` package provides iteration by code point, validation,
 case mapping for ASCII, and search. Grapheme cluster segmentation and full
 Unicode case mapping are out of scope for v0.
@@ -79,7 +79,7 @@ deliberate byte-level case.)
 
 ### D-STD-4 — Formatting
 
-**Accepted (2026-12-20).** `std.fmt` uses brace placeholders, checked at compile time when
+**Proposed (2026-12-20).** `std.fmt` uses brace placeholders, checked at compile time when
 the format string is a literal:
 
 ```
@@ -100,7 +100,7 @@ documented default.)
 
 ### D-STD-5 — I/O
 
-**Accepted (2026-12-20).** `Reader` and `Writer` are interfaces expressed as nominal structs
+**Proposed (2026-12-20).** `Reader` and `Writer` are interfaces expressed as nominal structs
 of function pointers, mirroring `Allocator`:
 
 ```
@@ -121,7 +121,7 @@ every signature.)
 
 ### D-STD-6 — Files and paths
 
-**Accepted (2026-12-20).** Paths are `str`. `std.fs` provides open/read/write/stat/remove/
+**Proposed (2026-12-20).** Paths are `str`. `std.fs` provides open/read/write/stat/remove/
 rename, directory iteration, and `read_file`/`write_file` convenience
 functions. Errors are variants of the error-set enum (`FsError.FileNotFound`,
 `FsError.PermissionDenied`, ...). Paths are not normalized implicitly.
@@ -130,7 +130,7 @@ functions. Errors are variants of the error-set enum (`FsError.FileNotFound`,
 
 ### D-STD-7 — Math
 
-**Accepted (2026-12-20).** `std.math` covers integer helpers (`abs`, `min`, `max`, `gcd`,
+**Proposed (2026-12-20).** `std.math` covers integer helpers (`abs`, `min`, `max`, `gcd`,
 `pow` for integers), float functions (`sqrt`, `sin`, `cos`, `exp`, `log`,
 `floor`, `ceil`, `round`, `fma`), and constants (`pi`, `e`, `inf`, `nan`).
 Functions are generic over integer and float types where it makes sense.
@@ -141,7 +141,7 @@ builtins? (Closed: Nyx writes its own libm port natively in Nyx.)
 
 ### D-STD-8 — Time
 
-**Accepted (2026-12-20).** The `time` package provides `Instant` (monotonic),
+**Proposed (2026-12-20).** The `time` package provides `Instant` (monotonic),
 `Duration`, `Clock` for wall time, and `DateTime` for UTC plus an explicit
 offset. No timezone database in v0. Instant and Duration are core and work
 freestanding; Clock is hosted-only or takes its time source as a passed-in
@@ -152,7 +152,7 @@ offset covers most programs and does not lie about DST.
 
 ### D-STD-9 — OS interface
 
-**Accepted (2026-12-20).** `std.os` provides `args()`, `env(name)`, `exit(code)`,
+**Proposed (2026-12-20).** `std.os` provides `args()`, `env(name)`, `exit(code)`,
 `getenv(name)`, process spawn, and signal handling as a later addition.
 `std.os` is the only place that assumes a platform; everything above it is
 portable. Arguments and environment values are raw platform strings (OsString).
@@ -166,7 +166,7 @@ and runs defer normally. Document that buffered output must be flushed before
 
 ### D-STD-10 — Scope of v0.1
 
-**Accepted (2026-12-20).** The first release ships only:
+**Proposed (2026-12-20).** The first release ships only:
 
 - `fmt` (print, println, basic placeholders)
 - `io` (stdio only)

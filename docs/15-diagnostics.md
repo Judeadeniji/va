@@ -12,7 +12,7 @@ a product surface with a budget, not as debug output.
 
 ### D-DIA-1 — Diagnostic Output Formats (Human & JSON)
 
-**Accepted (2026-12-20).** Diagnostic output has two modes, selected by `--message-format`:
+**Proposed (2026-12-20).** Diagnostic output has two modes, selected by `--message-format`:
 
 **Human format (default).**
 
@@ -48,7 +48,7 @@ The canonical JSON schema is defined in **[D-DIA-4 — Machine-readable output](
 
 ### D-DIA-2 — Error codes
 
-**Accepted (2026-12-20).** Every diagnostic has a stable code: `E` for errors,
+**Proposed (2026-12-20).** Every diagnostic has a stable code: `E` for errors,
 `W` for warnings, `L` for lints. Codes are never reused and never renumbered.
 `nyx explain E0308` prints the full explanation with examples, which is also
 what the website shows.
@@ -90,7 +90,7 @@ compiler team to decide whether a new error is genuinely new or a variant of an
 existing one.
 
 ### D-DIA-3 — Suggestions and fixes
-**Accepted (2026-12-20).** Suggestions carry machine-applicable replacement
+**Proposed (2026-12-20).** Suggestions carry machine-applicable replacement
 spans, marked in the human output. `nyx fix` applies all machine-applicable
 suggestions; `nyx fix --dry-run` shows the diff. Suggestions that would change
 semantics (e.g. adding an @int_cast that can panic) are marked "maybe
@@ -120,7 +120,7 @@ advisory suggestions is the exact right boundary for a low-footgun compiler.
 
 ### D-DIA-4 — Machine-readable output
 
-**Accepted (2026-12-20).** `--message-format=json` emits one JSON object per
+**Proposed (2026-12-20).** `--message-format=json` emits one JSON object per
 diagnostic on stdout, with a versioned schema `"schema": 1`.
 
 **Streaming NDJSON.** One self-contained JSON object per line, newline-delimited,
@@ -162,7 +162,7 @@ format.
 
 ### D-DIA-5 — Spans
 
-**Accepted (2026-12-20).** Every token and AST node carries a span of byte offsets into its source file, plus a file id. Spans from compile-time expansion carry a chain: the span in the expanded code and the span of the `comptime` call that produced it. Secondary spans point at related definitions (e.g. "first defined here").
+**Proposed (2026-12-20).** Every token and AST node carries a span of byte offsets into its source file, plus a file id. Spans from compile-time expansion carry a chain: the span in the expanded code and the span of the `comptime` call that produced it. Secondary spans point at related definitions (e.g. "first defined here").
 
 **Span definition.** Half-open UTF-8 byte intervals `[start, end)` aligned to UTF-8 scalar boundaries; each span includes a `file_id` and an explicit `Span.dummy` sentinel for compiler-synthesized nodes and zero-span diagnostics (D-DIA-1/D-DIA-4), preventing bogus 0..0 offsets on real files.
 
@@ -178,13 +178,13 @@ format.
 
 ### D-DIA-6 — Warning policy
 
-**Accepted (2026-12-20).** Warnings are on by default for things that are almost always bugs (unused variable, unreachable code, unused `import` binding). `-Werror` promotes all warnings to errors; `-Wno-<name>` disables one. `@allow(unused)` on a declaration suppresses a specific warning locally. A new warning ships in a "preview" set for one release before becoming default-on, so existing code does not break overnight.
+**Proposed (2026-12-20).** Warnings are on by default for things that are almost always bugs (unused variable, unreachable code, unused `import` binding). `-Werror` promotes all warnings to errors; `-Wno-<name>` disables one. `@allow(unused)` on a declaration suppresses a specific warning locally. A new warning ships in a "preview" set for one release before becoming default-on, so existing code does not break overnight.
 
 **Why.** A warning that fires on correct code trains users to ignore warnings. The preview period is how the compiler earns the right to be noisy.
 
 ### D-DIA-7 — Limits and behavior
 
-**Accepted (2026-12-20).** At most 20 errors by default before the compiler stops
+**Proposed (2026-12-20).** At most 20 errors by default before the compiler stops
 (`--error-limit`), because the 21st error is usually a cascade.
 
 **`--error-limit=0` means unlimited.** Editors, LSP servers, `--message-format=json`

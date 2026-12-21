@@ -85,7 +85,7 @@ yes, evaluated in order.
 
 ### D-CTL-3 — Two loop forms
 
-**Accepted (2026-12-20).** Two loop forms:
+**Proposed (2026-12-20).** Two loop forms:
 
 ```
 for i in 0..n { ... }          // range, exclusive end
@@ -133,7 +133,7 @@ matter for debug info? (Proposal: yes, with source mapping preserved.)
 
 ### D-CTL-4 — `break` and `continue`
 
-**Accepted (2026-12-20).** Both take an optional label: `break :outer`, `continue :outer`.
+**Proposed (2026-12-20).** Both take an optional label: `break :outer`, `continue :outer`.
 `break` inside a `while` may carry a value: `break result`. Labels are written
 with a leading colon at both the loop and the use site. A `while true` loop with
 `break value` replaces the removed `loop` form.
@@ -146,7 +146,7 @@ which is one of the most common readability complaints in C-family code.
 
 ### D-CTL-5 — `return`
 
-**Accepted (2026-12-20).** `return` for functions returning nothing, `return expr`
+**Proposed (2026-12-20).** `return` for functions returning nothing, `return expr`
 otherwise. The return type annotation may be omitted — the compiler infers it
 (including `void` for functions that produce nothing, `never` for functions
 that never return); explicit annotations are recommended style (linter
@@ -175,12 +175,12 @@ errdefer alloc.free(buf)
 
 Semantics of `defer`:
 
-- Deferred statements run when the enclosing block exits, in reverse order of
+- Deferred statements run on normal block exit, in reverse order of
   registration (LIFO).
-- They run on normal exit, on `return`, on `break`/`continue`, and on error
-  propagation via `?`.
-- They run during a panic (see [06 Errors](06-errors.md)) if the runtime
-  unwinds.
+- They run on `return`, on `break`/`continue`, and on error propagation via
+  `?`.
+- They do not run on panic: a panic terminates the process without unwinding
+  (see [06 Errors](06-errors.md) and D-CTL-8).
 - A `defer` may not contain `return`, `break`, or `continue`.
 - Deferring inside a loop body runs once per iteration, at the end of that
   iteration's block.
@@ -216,11 +216,11 @@ condition expression to evaluate at exit.
 reference, and if so, does it see the value at registration or at execution?
 (Proposal: value at registration; a `&` capture is an error inside
 `defer`/`errdefer`.)
-**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
+**Amended 2026-12-20 to match D-CTL-8.**
 
 ### D-CTL-7 — Unreachable code
 
-**Accepted (2026-12-20).** Code after a `return`, `break`, `continue`, `panic`, or a
+**Proposed (2026-12-20).** Code after a `return`, `break`, `continue`, `panic`, or a
 `switch` arm that returns in every branch is flagged as unreachable. It is a
 warning in debug builds and an error when it can be proven without flow
 analysis.

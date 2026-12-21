@@ -13,7 +13,7 @@ it stops being safe.
 
 ### D-SAF-1 — Bounds checks
 
-**Accepted (2026-12-20).** Slice and array indexing is bounds-checked in `debug`,
+**Proposed (2026-12-20).** Slice and array indexing is bounds-checked in `debug`,
 `release-safe`, and `release-small` modes. Checks are removed only in
 `release-fast`, and only for indexing, not for slicing (`s[a..b]` keeps its
 checks even in `release-fast` because a bad range corrupts the slice).
@@ -46,7 +46,7 @@ crash with a line number.
 
 ### D-SAF-3 — Undefined behavior policy
 
-**Accepted (2026-12-20).** The list of UB is short, explicit, and in the specification:
+**Proposed (2026-12-20).** The list of UB is short, explicit, and in the specification:
 
 - Data races (concurrent writes to same memory location without synchronization)
 - Calling a function through a pointer with incompatible type
@@ -73,7 +73,7 @@ longer part of the safety model. "Not initialized yet" is represented by a
 
 ### D-SAF-5 — Null
 
-**Accepted (2026-12-20).** There are no null pointers in safe code. `?*T` is the only way to
+**Proposed (2026-12-20).** There are no null pointers in safe code. `?*T` is the only way to
 express absence, and unwrapping it (`x.?`) panics when absent. Passing a
 non-optional pointer to a function guarantees it is non-null.
 
@@ -95,7 +95,7 @@ its own name and checkable rule. A codebase can be audited by grepping for
 
 ### D-SAF-7 — Debug-mode instrumentation
 
-**Accepted (2026-12-20).** Debug builds can enable, per flag:
+**Proposed (2026-12-20).** Debug builds can enable, per flag:
 `--sanitize=address` — address checking via the debug allocator (no ASan dependency).
 `--sanitize=undefined` — extra checks for casts and shifts.
 `--sanitize=leak` — leak report at exit.

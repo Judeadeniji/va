@@ -310,7 +310,7 @@ scale to long or nested types.
 
 ### D-SYN-9 — Evaluation order
 
-**Accepted (2026-12-20).** Expressions are evaluated left to right, and every subexpression
+**Proposed (2026-12-20).** Expressions are evaluated left to right, and every subexpression
 is evaluated exactly once. There is no unspecified or unsequenced evaluation
 order.
 

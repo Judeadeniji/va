@@ -12,7 +12,7 @@ but not specified.
 
 ### D-MOD-1 — File is module, directory is package
 
-**Accepted (2026-12-20).** Every `.nyx` file is a module named after the file
+**Proposed (2026-12-20).** Every `.nyx` file is a module named after the file
 (`src/parser.nyx` → `parser`). A directory with a manifest is a package. The
 package's entry module is `src/main.nyx` for executables and `src/lib.nyx` for
 libraries.
@@ -27,7 +27,7 @@ disagree with the path.
 
 ### D-MOD-2 — Imports are a compiler intrinsic
 
-**Accepted (2026-12-20).** `import` is not a keyword (D-SYN-5); it is a
+**Proposed (2026-12-20).** `import` is not a keyword (D-SYN-5); it is a
 compiler intrinsic that takes a string literal (not a runtime string) and
 returns a module type — essentially a glorified struct of the module's
 exported names:
@@ -63,7 +63,7 @@ the top of the file.)
 
 ### D-MOD-3 — Visibility
 
-**Accepted (2026-12-20).** Everything is private to its module unless marked `pub`. There is
+**Proposed (2026-12-20).** Everything is private to its module unless marked `pub`. There is
 also `pub(package)`, visible within the package but not to dependents.
 
 ```
@@ -81,7 +81,7 @@ internal name part of the API by accident.
 
 ### D-MOD-4 — Namespacing
 
-**Accepted (2026-12-20).** `@import` is a compiler intrinsic that takes a
+**Proposed (2026-12-20).** `@import` is a compiler intrinsic that takes a
 compile-time string literal and yields a module value. All references outside
 the current module are qualified by the binding name given at the import site:
 
@@ -104,7 +104,7 @@ semantics.
 
 ### D-MOD-5 — Manifest and manager
 
-**Accepted (2026-12-20).** A package is described by `nyx.toml` with name, version, edition, dependencies. Commands: `nyx new`, `nyx add`, `nyx remove`, `nyx update`, `nyx build`. Lockfile `nyx.lock` records resolution (with content hashes) and is committed. Vendoring supported by copying into `vendor/` and pointing path at it. Build is offline; network only in explicit add/update/fetch commands. `@import` names resolve against dependencies declared in nyx.toml or relative file paths. Resolution deterministic. Open: whether multiple versions of one package may coexist.
+**Proposed (2026-12-20).** A package is described by `nyx.toml` with name, version, edition, dependencies. Commands: `nyx new`, `nyx add`, `nyx remove`, `nyx update`, `nyx build`. Lockfile `nyx.lock` records resolution (with content hashes) and is committed. Vendoring supported by copying into `vendor/` and pointing path at it. Build is offline; network only in explicit add/update/fetch commands. `@import` names resolve against dependencies declared in nyx.toml or relative file paths. Resolution deterministic. Open: whether multiple versions of one package may coexist.
 
 **Why.** A manifest plus a lockfile is the minimum for reproducible builds. The
 format is TOML because it is boring and already has parsers everywhere.
@@ -115,7 +115,7 @@ worth its own decision record.
 
 ### D-MOD-6 — Versioning
 
-**Accepted (2026-12-20).** Full Semantic Versioning 2.0.0: packages are versioned
+**Proposed (2026-12-20).** Full Semantic Versioning 2.0.0: packages are versioned
 using full SemVer (X.Y.Z[-prerelease][+build]).
 
 **Pre-1.0 compatibility rules.** For 0.x.y where x > 0, minor bumps
@@ -149,7 +149,7 @@ prevents package versions from being coupled to compiler releases.
 
 ### D-MOD-7 — Module structure
 
-**Accepted (2026-12-20).** A module is a directory containing `index.nyx`. Only
+**Proposed (2026-12-20).** A module is a directory containing `index.nyx`. Only
 `index.nyx` is importable from other modules; other files in the directory are
 private. The compiler follows imports from the entry file; files that nothing
 imports are not compiled. `./x` resolves to `x.nyx` or `x/index.nyx`; both
@@ -168,7 +168,7 @@ from the layout.
 D-MOD-8 (single-file programs) is a good idea. It can only import standard
 packages, since there's no manifest to declare dependencies.
 
-**Accepted (2026-12-20).** A single `.nyx` file with a `main` function runs
+**Proposed (2026-12-20).** A single `.nyx` file with a `main` function runs
 with `nyx run file.nyx` and builds with `nyx build file.nyx`, with no manifest.
 Same language rules as a package: there is no relaxed script mode. Only
 standard packages can be imported — no dependencies, lockfile, or network

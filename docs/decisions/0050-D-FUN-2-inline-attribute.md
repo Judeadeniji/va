@@ -1,6 +1,6 @@
 # D-FUN-2 — No Inline Keyword; @inline Attribute as Hint
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ The language must decide whether to provide an `inline` keyword in surface synta
 
 ## Decision
 
-**Accepted (2026-12-20).** No `inline` keyword in surface syntax; provide `@inline(.always)` / `@inline(.never)` attributes purely as backend optimization hints with zero linkage side effects.
+**Proposed (2026-12-20).** No `inline` keyword in surface syntax; provide `@inline(.always)` / `@inline(.never)` attributes purely as backend optimization hints with zero linkage side effects.
 
 ## Why
 

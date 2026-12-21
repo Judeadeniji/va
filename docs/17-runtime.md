@@ -12,7 +12,7 @@ environment. The design goal is that there is almost nothing here.
 
 ### D-RUN-1 — `main`
 
-**Accepted (2026-12-20).**
+**Proposed (2026-12-20).**
 
 ```
 fn main(): void { ... }
@@ -50,7 +50,7 @@ one paragraph.
 
 ### D-RUN-3 — Exit codes
 
-**Accepted (2026-12-20).**
+**Proposed (2026-12-20).**
 
 | Code | Meaning |
 | --- | --- |
@@ -58,14 +58,14 @@ one paragraph.
 | 1 | error returned from `main` or test failure |
 | 2 | usage error (bad CLI arguments) |
 | 101 | panic (Rust-compatible value, so tooling expectations match) |
-| 134 | abort (SIGABRT) |
 
 **Open sub-questions.** Should panic exit with 101 or with the signal that
-caused it? (Proposal: 101 for unwinding panics, 134 for aborts, documented.)
+caused it? (Proposal: 101; panics terminate the process without unwinding, per
+D-CTL-8.)
 
 ### D-RUN-4 — Panics
 
-**Accepted (2026-12-20).** A panic prints:
+**Proposed (2026-12-20).** A panic prints the backtrace and exits with code 101:
 
 ```
 thread 0 panicked at src/main.nyx:12:5
@@ -77,16 +77,17 @@ stack backtrace:
 ```
 
 Backtrace detail is controlled by `NYX_BACKTRACE=0|1|full`, defaulting to
-`1`. Unwinding runs `defer`s.
+`1`. A panic terminates the process without unwinding the stack, so `defer`
+blocks do not run (D-CTL-8).
 
 **Why.** A panic message without a location is a support ticket. The
 environment variable follows the convention users already know.
 
-**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
+**Amended 2026-12-20 to match D-CTL-8.**
 
 ### D-RUN-5 — Arguments and environment
 
-**Accepted (2026-12-20).** `std.os.args()` returns `[]str` including the program name at
+**Proposed (2026-12-20).** `std.os.args()` returns `[]str` including the program name at
 index 0. `std.os.env(name)` returns `?str`; `std.os.env_all()` iterates.
 Invalid UTF-8 in arguments is replaced lossily and a warning is printed once,
 unless `std.os.args_raw()` is used.
@@ -96,7 +97,7 @@ deferred unless Windows support lands.)
 
 ### D-RUN-6 — Signals and cleanup
 
-**Accepted (2026-12-20).** No `atexit` hooks and no signal handlers registered by the
+**Proposed (2026-12-20).** No `atexit` hooks and no signal handlers registered by the
 runtime by default. `std.os.signal` installs a handler explicitly. `defer` at
 the top of `main` is the cleanup mechanism for normal exit; a `SIGKILL`
 skips it, and the documentation says so.
@@ -104,11 +105,11 @@ skips it, and the documentation says so.
 **Why.** A runtime that installs handlers you did not ask for makes embedded
 use and `exec`-style programs harder.
 
-**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
+**Amended 2026-12-20 to match D-CTL-8.**
 
 ## Open questions
 
-- **Q-RUN-1** (Closed 2026-12-20 by D-RUN-1) Is there a `no_std`/freestanding mode with no startup object at
+- **Q-RUN-1** (Closed 2026-12-20 by D-MEM-12) Is there a `no_std`/freestanding mode with no startup object at
   all, and what does `main` become?
 - **Q-RUN-2** (Closed 2026-12-20 by D-VIS-6, D-SYS-3) The runtime does
   not depend on libc by default; libc is linked only when the program uses C

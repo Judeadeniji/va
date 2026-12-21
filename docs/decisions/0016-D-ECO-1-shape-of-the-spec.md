@@ -1,6 +1,6 @@
 # D-ECO-1 — Shape of the spec
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -25,7 +25,7 @@ The specification is the contract between implementations. It must be precise, s
 
 ## Decision
 
-**Accepted (2026-12-20) with amendments.** A normative specification in `spec/`, organized by area, with:
+**Proposed (2026-12-20) with amendments.** A normative specification in `spec/`, organized by area, with:
 
 - Normative text for every rule, using MUST/SHOULD/MAY deliberately.
 - A conformance test suite in `spec/tests/`, where each test names the rule it exercises.

@@ -1,6 +1,6 @@
 # D-ERR-9 — Disallow `?` Inside `defer` Blocks
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Error propagation in Nyx uses postfix `?` and `return` for explicit error handli
 
 ## Decision
 
-**Accepted (2026-12-20).** Disallow `?` and `return` inside `defer` blocks with a compile-time error. Errors during cleanup must be handled explicitly inline via `_ = expr`, `unreachable`, or `if @is_error` / `switch` constructs. This ensures all `defer` cleanups run with the current error context and prevents ambiguity in error handling on exit paths.
+**Proposed (2026-12-20).** Disallow `?` and `return` inside `defer` blocks with a compile-time error. Errors during cleanup must be handled explicitly inline via `_ = expr`, `unreachable`, or `if @is_error` / `switch` constructs. This ensures all `defer` cleanups run with the current error context and prevents ambiguity in error handling on exit paths.
 
 ## Why
 

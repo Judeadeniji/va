@@ -1,6 +1,6 @@
 # D-ERR-10 — Errors Cross Threads by Value
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Error values need to cross thread boundaries via channels, mutex-protected state
 
 ## Decision
 
-**Accepted (2026-12-20).** Error values cross threads by value with no special marshaling. Error tags are assigned deterministic, program-wide unique integer IDs at compile/link time rather than per-thread counters. Because error tags are plain integers and any error payload is plain copied data with no thread-local state or destructors, `T | E` moves across channels, mutex-protected state, and `join()` results identically to any other value type.
+**Proposed (2026-12-20).** Error values cross threads by value with no special marshaling. Error tags are assigned deterministic, program-wide unique integer IDs at compile/link time rather than per-thread counters. Because error tags are plain integers and any error payload is plain copied data with no thread-local state or destructors, `T | E` moves across channels, mutex-protected state, and `join()` results identically to any other value type.
 
 ## Why
 

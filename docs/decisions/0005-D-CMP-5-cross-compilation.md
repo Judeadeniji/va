@@ -1,6 +1,6 @@
 # D-CMP-5 — Cross-compilation
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —

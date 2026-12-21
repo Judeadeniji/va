@@ -1,6 +1,6 @@
 # D-MEM-12 — no_std / No-Allocator Mode
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Nyx avoids hidden global allocators. Embedded and freestanding targets need a co
 
 ## Decision
 
-**Accepted (2026-12-20).** Yes — split freestanding core from `std`, enabled by explicit allocator passing. Freestanding/embedded targets (--no-std or bare-metal triples in D-CMP-5) compile against core (primitives, slices, atomics, fixed-capacity containers) with zero heap dependency.
+**Proposed (2026-12-20).** Yes — split freestanding core from `std`, enabled by explicit allocator passing. Freestanding/embedded targets (--no-std or bare-metal triples in D-CMP-5) compile against core (primitives, slices, atomics, fixed-capacity containers) with zero heap dependency.
 
 ## Why
 

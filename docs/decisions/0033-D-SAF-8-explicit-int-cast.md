@@ -1,6 +1,6 @@
 # D-SAF-8 — Explicit Integer Conversion with @intCast
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Lossy, narrowing, or sign-changing integer conversions can silently corrupt data
 
 ## Decision
 
-**Accepted (2026-12-20).** Lossy/narrowing/sign-changing conversions require explicit `@intCast` and trap on overflow/underflow by default. Lossless widening conversions coerce cleanly; silent truncation or wrapping requires explicit `@truncate` / wrapping arithmetic builtins.
+**Proposed (2026-12-20).** Lossy/narrowing/sign-changing conversions require explicit `@intCast` and trap on overflow/underflow by default. Lossless widening conversions coerce cleanly; silent truncation or wrapping requires explicit `@truncate` / wrapping arithmetic builtins.
 
 ## Why
 

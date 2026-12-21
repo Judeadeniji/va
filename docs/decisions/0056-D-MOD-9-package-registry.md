@@ -1,6 +1,6 @@
 # D-MOD-9 — Package Registry & Operator
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Nyx needs a mechanism for discovering and loading packages. In v0.1, packages ar
 
 ## Decision
 
-**Accepted (2026-12-20).** Git URLs + content-addressed tarballs in v0.1, adding an official central index (`pkg.nyx-lang.org`) for 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local vendor mirrors (D-ECO-3).
+**Proposed (2026-12-20).** Git URLs + content-addressed tarballs in v0.1, adding an official central index (`pkg.nyx-lang.org`) for 1.0, backed by SHA-256 lockfile hashes (D-MOD-6) and local vendor mirrors (D-ECO-3).
 
 ## Why
 

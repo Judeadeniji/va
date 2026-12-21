@@ -12,7 +12,7 @@ what "Nyx 1.0" means.
 
 ### D-ECO-1 — Shape of the spec
 
-**Accepted (2026-12-20).** A normative specification in `spec/`, organized by area, with:
+**Proposed (2026-12-20).** A normative specification in `spec/`, organized by area, with:
 
 - Normative text for every rule, using MUST/SHOULD/MAY deliberately.
 - A conformance test suite in `spec/tests/`, where each test names the rule it
@@ -36,7 +36,7 @@ implementation exist without arguing about intent.
 
 ### D-ECO-2 — Grammar as a single source of truth
 
-**Accepted (2026-12-20).** `grammar/nyx.ebnf` is the only grammar. The documentation
+**Proposed (2026-12-20).** `grammar/nyx.ebnf` is the only grammar. The documentation
 generates its syntax sections from it, the parser tests are generated from it,
 and the tree-sitter grammar is checked against it in CI.
 
@@ -52,7 +52,7 @@ Pratt parser.
 
 ### D-ECO-3 — Examples corpus
 
-**Accepted (2026-12-20).** `examples/` contains runnable programs with
+**Proposed (2026-12-20).** `examples/` contains runnable programs with
 expected output, used by CI, by the documentation, and as the acceptance
 test for new features. Every example must compile in debug and release-safe
 modes.
@@ -83,7 +83,7 @@ test suite that also happens to teach.
 
 ### D-ECO-4 — Reference implementation
 
-**Accepted (2026-12-20).** The OCaml compiler is the reference implementation. Where the
+**Proposed (2026-12-20).** The OCaml compiler is the reference implementation. Where the
 spec and the implementation disagree, the spec wins and the compiler has a bug.
 
 **Amendments:**
@@ -104,7 +104,7 @@ spec and the implementation disagree, the spec wins and the compiler has a bug.
 
 ### D-ECO-5 — Language versions
 
-**Accepted (2026-12-20).** Language versions are `0.x` before 1.0, with
+**Proposed (2026-12-20).** Language versions are `0.x` before 1.0, with
 full iteration freedom: breaking changes are permitted across 0.x minor
 bumps (0.1 → 0.2), with compatibility only guaranteed within a minor series
 (0.x.0 → 0.x.1). After 1.0, semantic versioning applies: breaking changes
@@ -162,7 +162,7 @@ particular break was allowed.
 
 ### D-ECO-7 — Deprecation
 
-**Accepted (2026-12-20) with amendment.** A deprecated item stays functional
+**Proposed (2026-12-20) with amendment.** A deprecated item stays functional
 for at least one minor release after the deprecation warning appears, and the
 warning must name the replacement or migration path. Removal occurs only in a
 later major version or a later edition (post‑1.0) where the feature is hidden
@@ -181,7 +181,7 @@ compatibility.
 
 ### D-ECO-8 — Editor support
 
-**Accepted (2026-12-20) with amendment.** Option B (full reference stack) is
+**Proposed (2026-12-20) with amendment.** Option B (full reference stack) is
 adopted as the official editor support model: an official tree-sitter-nyx
 grammar, an official LSP server (`nyx lsp`) built on the compiler frontend,
 and a reference VS Code extension that ships with the toolchain.
@@ -218,7 +218,7 @@ and a reference VS Code extension that ships with the toolchain.
 
 ### D-ECO-9 — Governance
 
-**Accepted (2026-12-20) with amendment.** A small rotating team (2–3
+**Proposed (2026-12-20) with amendment.** A small rotating team (2–3
 maintainers) manages the public decision log in `docs/decisions/` and ratifies
 proposals. Proposals are submitted as RFC-style documents
 (`RFC-1-<title>.md`) with a summary, rationale, impact analysis, and a status

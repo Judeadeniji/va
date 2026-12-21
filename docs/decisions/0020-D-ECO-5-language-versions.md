@@ -1,6 +1,6 @@
 # D-ECO-5 — Language versions
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -25,7 +25,7 @@ The language versioning scheme must balance flexibility during early development
 
 ## Decision
 
-**Accepted (2026-12-20) with amendment.** Language versions are `0.x` before 1.0, with full iteration freedom: breaking changes are permitted across 0.x minor bumps (0.1 → 0.2), with compatibility only guaranteed within a minor series (0.x.0 → 0.x.1). After 1.0, semantic versioning applies: breaking changes require a major version, and a major version may ship as an *edition* that coexists with the previous one.
+**Proposed (2026-12-20) with amendment.** Language versions are `0.x` before 1.0, with full iteration freedom: breaking changes are permitted across 0.x minor bumps (0.1 → 0.2), with compatibility only guaranteed within a minor series (0.x.0 → 0.x.1). After 1.0, semantic versioning applies: breaking changes require a major version, and a major version may ship as an *edition* that coexists with the previous one.
 
 **Amendments:**
 

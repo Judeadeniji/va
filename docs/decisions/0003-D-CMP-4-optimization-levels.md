@@ -1,6 +1,6 @@
 # D-CMP-4 — Optimization levels
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —

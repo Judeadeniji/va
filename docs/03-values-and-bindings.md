@@ -88,7 +88,7 @@ read-only data.)
 
 ### D-VAL-3 — Scope rules
 
-**Accepted (2026-12-20).** Lexical, block-scoped, no hoisting. A name is visible from its
+**Proposed (2026-12-20).** Lexical, block-scoped, no hoisting. A name is visible from its
 declaration to the end of its block. Module-level declarations are visible
 throughout the module regardless of order, with no initialization-order
 dependencies.
@@ -103,7 +103,7 @@ cycles, and a cycle is a compile error.)
 
 ### D-VAL-4 — Shadowing
 
-**Accepted (2026-12-20).** Shadowing is allowed in an inner scope. Shadowing in the *same*
+**Proposed (2026-12-20).** Shadowing is allowed in an inner scope. Shadowing in the *same*
 scope is an error. Shadowing a bare immutable binding with a `var` (or vice
 versa) is allowed.
 

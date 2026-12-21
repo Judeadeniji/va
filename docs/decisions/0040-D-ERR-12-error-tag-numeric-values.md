@@ -1,6 +1,6 @@
 # D-ERR-12 — Error Tags Are Opaque and ABI-Unstable
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Error tags in Nyx are internal integers used for error identification. External 
 
 ## Decision
 
-**Accepted (2026-12-20).** Internal error tag integers are opaque and ABI-unstable (per D-ECO-6). FFI and wire protocols must use explicit integer-backed error enums (`error(i32) { ... }` / `#[repr(i32)]`) with explicit boundary conversion. Exposing compiler-assigned tag numbers directly to FFI or serialization means adding an unrelated error anywhere in the codebase silently renumbers wire values. Explicit integer-backed error sets preserve zero-cost integer tagging internally while keeping external ABIs rock-solid.
+**Proposed (2026-12-20).** Internal error tag integers are opaque and ABI-unstable (per D-ECO-6). FFI and wire protocols must use explicit integer-backed error enums (`error(i32) { ... }` / `#[repr(i32)]`) with explicit boundary conversion. Exposing compiler-assigned tag numbers directly to FFI or serialization means adding an unrelated error anywhere in the codebase silently renumbers wire values. Explicit integer-backed error sets preserve zero-cost integer tagging internally while keeping external ABIs rock-solid.
 
 ## Why
 

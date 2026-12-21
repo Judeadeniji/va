@@ -1,6 +1,6 @@
 # D-DIA-3 — Suggestions and fixes
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -21,7 +21,7 @@ Diagnostics are only as useful as what you can do about them. A textual suggesti
 
 ## Decision
 
-**Accepted (2026-12-20).** Suggestions carry machine-applicable replacement spans, marked in the human output. `nyx fix` applies all machine-applicable suggestions; `nyx fix --dry-run` shows the diff. Suggestions that would change semantics (e.g. adding an `@int_cast` that can panic) are marked "maybe incorrect" and are not applied by default.
+**Proposed (2026-12-20).** Suggestions carry machine-applicable replacement spans, marked in the human output. `nyx fix` applies all machine-applicable suggestions; `nyx fix --dry-run` shows the diff. Suggestions that would change semantics (e.g. adding an `@int_cast` that can panic) are marked "maybe incorrect" and are not applied by default.
 
 **Applicability gating.** Only semantics-preserving, guaranteed-valid patches auto-apply under `nyx fix`. Suggestions that alter runtime behavior or can panic are tagged `"maybe-incorrect"` and are skipped by default. Suggestions carrying `"has-placeholders"` (template tokens that do not compile as-is) are never applied by `nyx fix`, even with an opt-in flag.
 

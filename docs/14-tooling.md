@@ -12,7 +12,7 @@ throughout: one binary, no required plugins.
 
 ### D-TOO-1 — Commands
 
-**Accepted (2026-12-20).** Commands are executable statements that invoke the compiler, test runner, formatter, or other tools. Each command has a distinct name and may accept arguments.
+**Proposed (2026-12-20).** Commands are executable statements that invoke the compiler, test runner, formatter, or other tools. Each command has a distinct name and may accept arguments.
 
 **Amendments.**
 1. `nyx build` compiles the current module to a bytecode file.
@@ -51,7 +51,7 @@ tool? (Proposal: same binary, because it shares the parser and must not drift.)
 
 ### D-TOO-2 — Exit codes
 
-**Accepted (2026-12-20).** Exit codes are:
+**Proposed (2026-12-20).** Exit codes are:
 - `0` success
 - `1` compilation or test failure
 - `2` usage error
@@ -118,7 +118,7 @@ duration, and failure message.
 
 ### D-TOO-5 — Debug info and debuggers
 
-**Accepted (2026-12-20).** DWARF debug info in debug and release-safe builds, consumed by `gdb` and `lldb`. `nyx run --debug` starts the program under the debugger if one is found. Nyx does not ship its own debugger.
+**Proposed (2026-12-20).** DWARF debug info in debug and release-safe builds, consumed by `gdb` and `lldb`. `nyx run --debug` starts the program under the debugger if one is found. Nyx does not ship its own debugger.
 
 **Amendments.** Are Nyx types mapped to DWARF well enough to print a `Bytes` in the debugger? (Accepted: yes for structs and slices, with a pretty-printer script for collections.)
 
@@ -128,7 +128,7 @@ duration, and failure message.
 
 ### D-TOO-6 — LSP scope
 
-**Accepted (2026-12-20).** `nyx lsp` over stdio, supporting in v0: diagnostics,
+**Proposed (2026-12-20).** `nyx lsp` over stdio, supporting in v0: diagnostics,
 formatting, hover (type and doc comment), go-to-definition, find references,
 and rename. Completion is later.
 
@@ -138,14 +138,14 @@ not have yet.
 
 ### D-TOO-7 — Editor support
 
-**Accepted (2026-12-20).** A tree-sitter grammar for syntax highlighting in editors that
+**Proposed (2026-12-20).** A tree-sitter grammar for syntax highlighting in editors that
 use it, plus the LSP for everything semantic. A VS Code extension is the reference client.
 
 ## Documentation
 
 ### D-TOO-8 — Doc generation
 
-**Accepted (2026-12-20).** `///` comments attach to declarations and are extracted by `nyx doc` into HTML and JSON. Cross-references in doc comments use a backtick-and-name form (`[Vec]`, `[std.fmt.println]`) that the generator resolves and warns about when broken.
+**Proposed (2026-12-20).** `///` comments attach to declarations and are extracted by `nyx doc` into HTML and JSON. Cross-references in doc comments use a backtick-and-name form (`[Vec]`, `[std.fmt.println]`) that the generator resolves and warns about when broken.
 
 **Amendments.** Are code blocks in doc comments compiled and run as tests? (Accepted: yes, opt-in per block, because doc examples that do not compile are worse than no examples.)
 
@@ -153,7 +153,7 @@ use it, plus the LSP for everything semantic. A VS Code extension is the referen
 
 ### D-TOO-9 — Lint rules
 
-**Accepted (2026-12-20).** `nyx lint` runs a fixed set of rules, each with an ID
+**Proposed (2026-12-20).** `nyx lint` runs a fixed set of rules, each with an ID
 (`L0001 unused variable`), a default level (allow/warn/deny), and a
 configuration override in `nyx.toml`:
 

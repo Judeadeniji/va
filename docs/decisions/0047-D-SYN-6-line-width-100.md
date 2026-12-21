@@ -1,6 +1,6 @@
 # D-SYN-6 — Canonical Line Width: 100 Characters
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ The formatter must choose a canonical line width. The two main candidates are 80
 
 ## Decision
 
-**Accepted (2026-12-20).** 100 characters as the canonical `nyx fmt` target width.
+**Proposed (2026-12-20).** 100 characters as the canonical `nyx fmt` target width.
 
 ## Why
 

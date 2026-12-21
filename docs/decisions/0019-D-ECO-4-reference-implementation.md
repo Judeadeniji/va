@@ -1,6 +1,6 @@
 # D-ECO-4 — Reference implementation
 
-**Status:** Accepted (2026-12-20)  
+**Status:** Proposed
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -25,7 +25,7 @@ The reference implementation defines the authoritative behavior of the language 
 
 ## Decision
 
-**Accepted (2026-12-20) with amendment.** The OCaml compiler is the reference implementation. The reference implementation must:
+**Proposed (2026-12-20) with amendment.** The OCaml compiler is the reference implementation. The reference implementation must:
 - Be versioned and its source code must be included in the repository (e.g., in a `tools/ocaml/` directory or referenced via a specific commit hash in the spec).
 - Provide a clear process for reporting discrepancies: when the spec and the compiler disagree, the spec is authoritative, and the compiler is considered to have a bug (subject to verification).
 - Support multiple target architectures (native, WebAssembly, etc.) as part of its official support matrix.

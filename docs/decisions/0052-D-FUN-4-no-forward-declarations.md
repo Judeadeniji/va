@@ -1,6 +1,6 @@
 # D-FUN-4 — Order-Independent Top-Level Declarations
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ The language must decide whether functions require forward declarations (C-style
 
 ## Decision
 
-**Accepted (2026-12-20).** Order-independent top-level declarations (no C-style forward prototypes); bodyless declarations exist only for `extern` FFI functions.
+**Proposed (2026-12-20).** Order-independent top-level declarations (no C-style forward prototypes); bodyless declarations exist only for `extern` FFI functions.
 
 ## Why
 

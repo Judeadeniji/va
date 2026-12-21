@@ -12,7 +12,7 @@ in the syntactic-expansion sense are explicitly out of scope.
 
 ### D-MET-1 — `comptime`
 
-**Accepted (2026-12-20).** A `comptime` block is evaluated during compilation:
+**Proposed (2026-12-20).** A `comptime` block is evaluated during compilation:
 
 ```
 const LIMIT = comptime {
@@ -63,7 +63,7 @@ known types, which is where most compile-time-evaluation bugs live.
 
 ### D-MET-3 — Intrinsic namespace
 
-**Accepted (2026-12-20).** Compiler intrinsics are prefixed with `@` and form a closed,
+**Proposed (2026-12-20).** Compiler intrinsics are prefixed with `@` and form a closed,
 documented set: `@size_of`, `@align_of`, `@offset_of`, `@int_cast`, `@truncate`,
 `@bit_cast`, `@ptr_cast`, `@byte_swap`, `@clz`, `@ctz`, `@pop_count`,
 `@volatile_load`, `@volatile_store`, `@type_info`, and `@is_error`. They are
@@ -79,7 +79,7 @@ reassigned are a security and optimization hazard.
 
 ### D-MET-3 — Intrinsic namespace
 
-**Accepted (2026-12-20).** Compiler intrinsics are prefixed with `@` and form a closed,
+**Proposed (2026-12-20).** Compiler intrinsics are prefixed with `@` and form a closed,
 documented set: `@size_of`, `@align_of`, `@offset_of`, `@int_cast`, `@truncate`,
 `@bit_cast`, `@ptr_cast`, `@byte_swap`, `@clz`, `@ctz`, `@pop_count`,
 `@volatile_load`, `@volatile_store`, `@type_info`, and `@is_error`. They are

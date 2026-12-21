@@ -1,6 +1,6 @@
 # D-VAL-4 — No Function-Local Mutable Static Storage
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ The language must decide whether functions can declare local mutable `static`-st
 
 ## Decision
 
-**Accepted (2026-12-20).** No function-local mutable static variables; allow only compile-time `const` declarations inside functions. Any persistent mutable state is explicit at module scope.
+**Proposed (2026-12-20).** No function-local mutable static variables; allow only compile-time `const` declarations inside functions. Any persistent mutable state is explicit at module scope.
 
 ## Why
 

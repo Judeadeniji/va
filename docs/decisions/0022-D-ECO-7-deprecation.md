@@ -1,6 +1,6 @@
 # D-ECO-7 — Deprecation
 
-**Status:** Accepted (2026-12-20) 
+**Status:** Proposed
 **Date:** 2026-12-20 
 **Supersedes:** — 
 **Superseded by:** — 
@@ -22,7 +22,7 @@ Deprecation is a transition mechanism that allows a feature to be phased out whi
    - *Cons:* No migration path, forces immediate breaking change, may cause churn.
 
 ## Decision
-**Accepted (2026-12-20) with amendment.** A deprecated item stays functional for at least one minor release after the deprecation warning appears, and the warning must name the replacement or migration path. Removal occurs only in a later major version or a later edition (post‑1.0) where the feature is hidden or removed via edition boundaries.
+**Proposed (2026-12-20) with amendment.** A deprecated item stays functional for at least one minor release after the deprecation warning appears, and the warning must name the replacement or migration path. Removal occurs only in a later major version or a later edition (post‑1.0) where the feature is hidden or removed via edition boundaries.
 
 ## Amendments
 - **Pre‑1.0 (0.x) removal timeline:** A deprecated item remains available for at least one 0.x minor release (e.g., deprecated in 0.2.0, removable no earlier than 0.3.0).  

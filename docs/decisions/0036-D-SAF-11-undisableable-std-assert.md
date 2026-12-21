@@ -1,6 +1,6 @@
 # D-SAF-11 — Undisableable std assert vs debug_assert
 
-**Status:** Accepted (2026-12-20)
+**Status:** Proposed
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ The standard library needs two assertion levels: checks that must always be acti
 
 ## Decision
 
-**Accepted (2026-12-20).** Provide `assert` (active in all modes, including `release-fast`) alongside `debug_assert` (stripped in `release-fast`). Any std check guarding memory safety, slice bounds, UTF-8 validity, or public API contracts uses `assert` so release builds remain sound; `debug_assert` is reserved for expensive O(n) internal consistency checks.
+**Proposed (2026-12-20).** Provide `assert` (active in all modes, including `release-fast`) alongside `debug_assert` (stripped in `release-fast`). Any std check guarding memory safety, slice bounds, UTF-8 validity, or public API contracts uses `assert` so release builds remain sound; `debug_assert` is reserved for expensive O(n) internal consistency checks.
 
 ## Why
 
