@@ -96,21 +96,6 @@ its own name and checkable rule. A codebase can be audited by grepping for
 ### D-SAF-7 — Debug-mode instrumentation
 
 **Proposed (2026-12-20).** Debug builds can enable, per flag:
-`--sanitize=address` — address checking via the debug allocator (no ASan dependency).
-`--sanitize=undefined` — extra checks for casts and shifts.
-`--sanitize=leak` — leak report at exit.
-
-All sanitizers are turned on by default. Multiple sanitizers may be enabled
-at once (e.g. address and leak).
-
-**Why.** The debug allocator already tracks allocations; turning that into a
-report is cheap and catches the leaks that manual memory management produces.
-
-## Debug facilities
-
-### D-SAF-7 — Debug-mode instrumentation
-
-**Proposed.** Debug builds can enable, per flag:
 
 - `--sanitize=address` — address checking via the debug allocator (no
   dependency on ASan).
@@ -119,6 +104,8 @@ report is cheap and catches the leaks that manual memory management produces.
 
 **Why.** The debug allocator already tracks allocations; turning that into a
 report is cheap and catches the leaks that manual memory management produces.
+
+**Note.** Sanitizers are opt-in per flag; none are enabled by default.
 
 ## Open questions
 

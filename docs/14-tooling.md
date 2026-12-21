@@ -92,22 +92,6 @@ run examples in documentation.
 `main`? (Proposal: yes, a generated runner with a per-test arena, so a leaking
 test does not poison the next one.)
 
-### D-TOO-3 — Built-in test framework
-
-**Proposed.**
-
-`test "addition works" {
-    assert(1 + 1 == 2, "math is broken")
-}
-
-test "parse rejects empty input" {
-    expect_error(parse(""), .UnexpectedEof)
-}
-
-**Proposed.** Human-readable by default with pass/fail per test and a summary;
-`--message-format=json` emits one object per test event with name, status,
-duration, and failure message.
-
 ### D-TOO-4 — Test output
 
 **Proposed.** Human-readable by default with pass/fail per test and a summary;

@@ -61,7 +61,7 @@ with open('README.md', 'r') as f:
 for i, line in enumerate(lines):
     if 'Diagnostic suggestion and fix modes:' in line and 'D-DIA-4' in line:
         # Insert D-DIA-5 row after this line
-        diia5_row = "\n| 2026-12-20 | Spans: byte-offset per-token spans with file_id, half-open [start,end) intervals, Span.dummy sentinel, HIR/MIR propagation, nyx fix guard; exact spans for JSON, note: lines for secondary spans in human output | [15](15-diagnostics.md) D-DIA-5 |"
+        diia5_row = "\n| 2026-12-20 | Spans: byte-offset per-token spans with file_id, half-open [start,end) intervals, Span.dummy sentinel, HIR/MIR propagation, nyx fix guard; exact spans for JSON, note: lines for secondary spans in human output | [15](../15-diagnostics.md) D-DIA-5 |"
         lines.insert(i+1, diia5_row)
         print("Inserted D-DIA-5 row")
         break

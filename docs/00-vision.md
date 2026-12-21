@@ -1,7 +1,7 @@
 # 00 — Vision and overview
 
-**Status:** Foundations locked 2026-12-19. The purpose sentence is proposed
-(2026-12-21).
+**Status:** Foundations locked 2026-12-19. The purpose sentence is accepted
+(user-ratified 2026-12-21).
 
 ## Foundations (D-VIS-1, accepted 2026-12-19)
 
@@ -27,7 +27,7 @@ types, and shows the conversion is the product.
 
 ## Purpose
 
-**Proposed (user-edited 2026-12-21).** Nyx is a self-sufficient systems language: from bare metal to large, well-structured programs, in one language.
+**Accepted (user-ratified 2026-12-21).** Nyx is a self-sufficient systems language: from bare metal to large, well-structured programs, in one language.
 
 The wording was chosen by the user.
 
@@ -211,7 +211,7 @@ build environment.
 
 ## Open questions
 
-- **Q-VIS-7** (Answered 2026-12-21 with user-edited wording) The purpose sentence is the
+- **Q-VIS-7** (Accepted 2026-12-21, user-ratified wording) The purpose sentence is the
   sentence under Purpose above, chosen by the user; earlier drafts are kept for comparison.
 - **Q-VIS-8** (Closed 2026-12-20 by D-CMP-8) Self-hosting is deferred
   past 1.0; OCaml stays as the implementation language through 1.0.

@@ -165,8 +165,7 @@ committed and contains vendored dependencies. The build output folder
 (`build/`) is not committed. `docs/` has no meaning in v0 and is dropped
 from the layout.
 
-D-MOD-8 (single-file programs) is a good idea. It can only import standard
-packages, since there's no manifest to declare dependencies.
+### D-MOD-8 — Single-file programs
 
 **Proposed (2026-12-20).** A single `.nyx` file with a `main` function runs
 with `nyx run file.nyx` and builds with `nyx build file.nyx`, with no manifest.

@@ -206,6 +206,7 @@ Decisions defined inline in the numbered documents:
 | D-MOD-5 | Manifest and manager | Proposed (2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
 | D-MOD-6 | Versioning | Proposed (2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
 | D-MOD-7 | Module structure | Proposed (2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
+| D-MOD-8 | Single-file programs | Proposed (2026-12-20) | [08-modules-and-packages.md](08-modules-and-packages.md) |
 | D-STD-1 | Namespaces and naming | Proposed (2026-12-20) | [09-standard-library.md](09-standard-library.md) |
 | D-STD-2 | Concrete collections | Proposed (2026-12-20) | [09-standard-library.md](09-standard-library.md) |
 | D-STD-3 | String library | Proposed (2026-12-20) | [09-standard-library.md](09-standard-library.md) |
@@ -290,6 +291,7 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 |------|----------|-------|
 | 2026-12-19 | Pillars, non-goals, audience; C is a guest, not the host | [00](00-vision.md) D-VIS-2, 3, 4, 6 |
 | 2026-12-19 | Non-goals for 1.0 | [00](00-vision.md) D-VIS-3 |
+| 2026-12-21 | Purpose sentence (user-ratified) | [00](00-vision.md) Purpose (Q-VIS-7) |
 
 ## Known gaps in the outline
 

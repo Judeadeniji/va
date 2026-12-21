@@ -29,7 +29,7 @@ The specification is the contract between implementations. It must be precise, s
 
 - Normative text for every rule, using MUST/SHOULD/MAY deliberately.
 - A conformance test suite in `spec/tests/`, where each test names the rule it exercises.
-- An appendix listing undefined behavior (see [16 Safety](16-safety.md)).
+- An appendix listing undefined behavior (see [16 Safety](../16-safety.md)).
 - A changelog per version, listing every normative change.
 
 **Amendments:**

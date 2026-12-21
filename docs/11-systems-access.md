@@ -112,25 +112,10 @@ access, which is where it actually matters.
 **Alternatives.** `volatile *T` (C). Rejected for the reasons above; worth
 revisiting if the intrinsic form proves noisy in drivers.
 
-## Raw access
-
 ### D-SYS-5 — Raw memory
 
-**Proposed (2026-12-20).** std.mem.copy, std.mem.set, std.mem.zero,
-@ptr_cast, @align_cast, @bit_cast, @size_of, @align_of. 
-Unaligned access requires explicit @unaligned_load/@unaligned_store pair or #[packed] field.
-
-**Why.** A systems language needs to reinterpret bytes. Naming each operation 
-keeps the reinterpretation visible, and requiring an explicit unaligned form 
-means unaligned access is never accidental.
-
-
-## Raw access
-
-### D-SYS-5 — Raw memory
-
-**Proposed.** `std.mem.copy`, `std.mem.set`, `std.mem.zero`,
-`@ptrCast`, `@alignCast`, `@bitCast`, `@size_of`, `@align_of`. Unaligned
+**Proposed (2026-12-20).** `std.mem.copy`, `std.mem.set`, `std.mem.zero`,
+`@ptr_cast`, `@align_cast`, `@bit_cast`, `@size_of`, `@align_of`. Unaligned
 access requires an explicit `@unaligned_load`/`@unaligned_store` pair or a
 `#[packed]` field.
 
