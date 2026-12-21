@@ -52,6 +52,8 @@ crash with a line number.
 - Calling a function through a pointer with incompatible type
 - Violating the `extern "c"` contract (e.g., unwinding across extern calls)
 
+`unreachable` being reached is **not** UB; it is a checked runtime trap per D-CTL-8 (panic terminates process, defer does not run).
+
 Null pointer dereference is prevented by the type system (`*T` is never null; `?*T` must be checked). Dangling pointers can be prevented via escape analysis/deadly detection (deferred to post-v0). Out-of-bounds access is a runtime error through bounds checks, not UB.
 
 **Why.** Minimize UB to the absolute minimum. A precise list is testable. "The compiler may do anything" is a license for optimizer bugs that users cannot diagnose.

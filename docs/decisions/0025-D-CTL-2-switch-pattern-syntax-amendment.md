@@ -72,7 +72,7 @@ case n => { ... }                 // no guard, arrow + payload
 | Alternative | Reason rejected |
 | --- | --- |
 | Require `=>` always | Adds visual noise for payload-less arms |
-| Require comma-separated payloads always | Breaks existing code; single-payload `|r|` unchanged |
+| Require comma-separated payloads always | Breaks existing code; single-payload `\|r\|` unchanged |
 | Add a new `match` construct | Violates D-CTL-2's one-construct principle |
 
 ## Open questions

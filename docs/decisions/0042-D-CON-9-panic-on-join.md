@@ -14,7 +14,7 @@ When a thread joins another thread that is panicking, the joining thread should 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
 | **A — Re-panic** | Parent thread re-panics when joining a panicking child, propagating the original panic. | Simple implementation; matches panic propagation in other languages. | Breaks soundness guarantees: a panic represents a broken invariant, not a recoverable error. |
-| **B — Return T | E error** | Join returns `T | E` with a `panic` error tag (or `panic` error) instead of re-panicking. Parent thread can handle the error as a recoverable failure. | Maintains soundness guarantees; allows graceful error handling; aligns with "errors as values" principle. | Slightly more complex error handling path. |
+| **B — Return T \| E error** | Join returns `T \| E` with a `panic` error tag (or `panic` error) instead of re-panicking. Parent thread can handle the error as a recoverable failure. | Maintains soundness guarantees; allows graceful error handling; aligns with "errors as values" principle. | Slightly more complex error handling path. |
 
 ## Decision
 

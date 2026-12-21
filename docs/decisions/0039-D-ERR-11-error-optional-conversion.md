@@ -13,8 +13,8 @@ Nyx needs explicit conversion forms between error unions (`T | E`) and optional 
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Explicit conversions only** (proposed) | Forbid implicit coercion; provide explicit conversion forms via `switch`: `T | E` → `?T` via `switch expr { case ok => ok else => null }`; `?T` → `T | E` via `switch opt { case val => val else => return MyError }`. | Makes error loss and error synthesis grep-able at call sites; prevents silent data loss; explicit about intent. | More verbose than implicit coercion. |
-| **B — Implicit coercion** | Implicitly convert `T | E` to `?T` and vice versa. | Less verbose call sites. | Silently discards failure causes; invents errors for null; control flow hidden at call sites. |
+| **A — Explicit conversions only** (proposed) | Forbid implicit coercion; provide explicit conversion forms via `switch`: `T \| E` → `?T` via `switch expr { case ok => ok else => null }`; `?T` → `T \| E` via `switch opt { case val => val else => return MyError }`. | Makes error loss and error synthesis grep-able at call sites; prevents silent data loss; explicit about intent. | More verbose than implicit coercion. |
+| **B — Implicit coercion** | Implicitly convert `T \| E` to `?T` and vice versa. | Less verbose call sites. | Silently discards failure causes; invents errors for null; control flow hidden at call sites. |
 
 ## Decision
 

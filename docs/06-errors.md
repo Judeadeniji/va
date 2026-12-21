@@ -123,11 +123,12 @@ Q-ERR-1.)
 
 **Accepted (2026-12-20).** `panic("message")` aborts the current task. A panic is not
 recoverable and cannot be caught. By default the runtime unwinds, running
-`defer`s and printing a stack trace; a `panic=abort` build option skips
-unwinding.
+`defer`s and printing a stack trace.
 
 **Why.** Two failure modes — recoverable errors and bugs — is the right number.
 A catchable panic becomes an exception by another name.
+
+**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
 
 **Open sub-questions.** Are panics allowed in `extern "c"` functions, where
 unwinding across the FFI boundary is undefined? (Proposal: no; a panic in

@@ -13,7 +13,7 @@ Allocators can fail (out of memory, invalid alignment). Nyx needs a consistent m
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Error union `T | AllocError`** (proposed) | Allocators return `T | AllocError` (e.g., `OutOfMemory`, `InvalidAlignment`). Failure integrates with postfix `?` propagation. | Consistent with "errors as values"; preserves failure cause; callers can recover or wrap explicitly. | Requires callers to handle failure at every allocation site. |
+| **A — Error union `T \| AllocError`** (proposed) | Allocators return `T \| AllocError` (e.g., `OutOfMemory`, `InvalidAlignment`). Failure integrates with postfix `?` propagation. | Consistent with "errors as values"; preserves failure cause; callers can recover or wrap explicitly. | Requires callers to handle failure at every allocation site. |
 | **B — `?T` optional return** | Allocators return `?T` on failure. | Minimal syntax at call site. | Loses failure cause (why did allocation fail?); `?T` is reserved for normal absence, not allocator errors. |
 | **C — Implicit abort / panic** | Allocation failure aborts the process. | Simplest for callers who never want to handle OOM. | No way to recover; hides failure cause; contradicts "errors as values" and "explicit allocators". |
 

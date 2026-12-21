@@ -58,7 +58,7 @@ one paragraph.
 | 1 | error returned from `main` or test failure |
 | 2 | usage error (bad CLI arguments) |
 | 101 | panic (Rust-compatible value, so tooling expectations match) |
-| 134 | abort (SIGABRT), when `panic=abort` |
+| 134 | abort (SIGABRT) |
 
 **Open sub-questions.** Should panic exit with 101 or with the signal that
 caused it? (Proposal: 101 for unwinding panics, 134 for aborts, documented.)
@@ -77,10 +77,12 @@ stack backtrace:
 ```
 
 Backtrace detail is controlled by `NYX_BACKTRACE=0|1|full`, defaulting to
-`1`. Unwinding runs `defer`s; `panic=abort` does not.
+`1`. Unwinding runs `defer`s.
 
 **Why.** A panic message without a location is a support ticket. The
 environment variable follows the convention users already know.
+
+**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
 
 ### D-RUN-5 — Arguments and environment
 
@@ -96,11 +98,13 @@ deferred unless Windows support lands.)
 
 **Accepted (2026-12-20).** No `atexit` hooks and no signal handlers registered by the
 runtime by default. `std.os.signal` installs a handler explicitly. `defer` at
-the top of `main` is the cleanup mechanism for normal exit; a `SIGKILL` or
-`panic=abort` skips it, and the documentation says so.
+the top of `main` is the cleanup mechanism for normal exit; a `SIGKILL`
+skips it, and the documentation says so.
 
 **Why.** A runtime that installs handlers you did not ask for makes embedded
 use and `exec`-style programs harder.
+
+**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
 
 ## Open questions
 

@@ -13,7 +13,7 @@ Thread cancellation needs a mechanism that allows blocked threads to wake immedi
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Explicit CancelToken** (proposed) | Explicit, cooperative cancellation via CancelToken. Blocking std primitives (Channel, Condvar, sleep, I/O waits) accept a CancelToken and wake immediately returning error.Cancelled. | Prevents corrupted locks from skipped defer cleanup; threads wake cleanly via OS wait primitives (futex / WaitOnAddress / poll) and run normal defer cleanup on the error.Cancelled path; opt-in cancellation scope. |
+| **A — Explicit CancelToken** (proposed) | Explicit, cooperative cancellation via CancelToken. Blocking std primitives (Channel, Condvar, sleep, I/O waits) accept a CancelToken and wake immediately returning error.Cancelled. | Prevents corrupted locks from skipped defer cleanup; threads wake cleanly via OS wait primitives (futex / WaitOnAddress / poll) and run normal defer cleanup on the error.Cancelled path; opt-in cancellation scope. | |
 | **B — Preemptive thread killing** | Kill threads immediately on cancel. | Simple cancellation mechanism. | Skips defer blocks; leaves shared locks corrupted; violates "errors as values" and no hidden control flow. |
 | **C — No cancellation** | No cancellation mechanism. | Simplest. | Blocked threads cannot be released on cancel; no way to implement timeout or cooperative cancellation. |
 

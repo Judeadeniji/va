@@ -180,7 +180,7 @@ Semantics of `defer`:
 - They run on normal exit, on `return`, on `break`/`continue`, and on error
   propagation via `?`.
 - They run during a panic (see [06 Errors](06-errors.md)) if the runtime
-  unwinds; with `panic=abort` they do not.
+  unwinds.
 - A `defer` may not contain `return`, `break`, or `continue`.
 - Deferring inside a loop body runs once per iteration, at the end of that
   iteration's block.
@@ -216,6 +216,7 @@ condition expression to evaluate at exit.
 reference, and if so, does it see the value at registration or at execution?
 (Proposal: value at registration; a `&` capture is an error inside
 `defer`/`errdefer`.)
+**Amended 2026-12-20: removed panic= switch, see D-CTL-8.**
 
 ### D-CTL-7 — Unreachable code
 
@@ -232,7 +233,7 @@ warning that fires reliably trains people to trust the compiler.
 - **Q-CTL-1** (Closed 2026-12-19 by D-CTL-1 / Q-SYN-2) Is `if` an expression? Yes — blocks are expressions, `if` blocks produce values.
 - **Q-CTL-2** (Closed 2026-12-20 by user verdict) Is there a `goto`, or labeled blocks as a substitute? **No `goto`; labeled blocks for early exit from nested scopes.**
 - **Q-CTL-3** (Closed 2026-12-20 by user verdict) Does `switch` support string values? **Yes** — compiled to length-then-bytes comparison.
-- **Q-CTL-4** (Closed 2026-12-19 by Q-TYP-2; amended 2026-12-20) Is there a `noreturn`/`unreachable` marker? Yes — `never` is the never type. Functions that never return are declared `: never`; `never` is also the type of `return`, `panic`, and `unreachable` in expression position. `unreachable` is a statement that resolves to `never`; it marks code that cannot be executed and is not undefined behavior if reached. **D-CTL-8** (2026-12-20) specifies runtime semantics of `unreachable` with Option A defer unwinding, including deterministic panic on reach, build-mode-protected trap, and LIFO `defer` unwinding.
+- **Q-CTL-4** (Closed 2026-12-19 by Q-TYP-2; amended 2026-12-20) Is there a `noreturn`/`unreachable` marker? Yes — `never` is the never type. Functions that never return are declared `: never`; `never` is also the type of `return`, `panic`, and `unreachable` in expression position. `unreachable` is a statement that resolves to `never`; it marks code that cannot be executed and is not undefined behavior if reached. **D-CTL-8** (2026-12-20) specifies runtime semantics of `unreachable` with the panic-terminates-the-process decision (no defer unwinding on panic), including build-mode-protected trap.
 - **Q-CTL-5** (Closed 2026-12-19 by D-CTL-6) Can `defer` be conditional? No.
   `defer` always runs on block exit; `errdefer` covers the error-only case.
 
