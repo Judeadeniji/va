@@ -5,7 +5,7 @@
 ## Scope
 
 Conditionals, multi-way dispatch, loops, loop control, `return`, and `defer`.
-Error propagation (`?`) and the `@is_error` check are in
+Error propagation (`?`) and the `@is_error(x)` check are in
 [06 Errors](06-errors.md) even though they are control flow, because their
 design is inseparable from the error model.
 
@@ -85,7 +85,7 @@ yes, evaluated in order.
 
 ### D-CTL-3 — Two loop forms
 
-**Proposed (2026-12-20).** Two loop forms:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Two loop forms:
 
 ```
 for i in 0..n { ... }          // range, exclusive end
@@ -133,7 +133,7 @@ matter for debug info? (Proposal: yes, with source mapping preserved.)
 
 ### D-CTL-4 — `break` and `continue`
 
-**Proposed (2026-12-20).** Both take an optional label: `break :outer`, `continue :outer`.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Both take an optional label: `break :outer`, `continue :outer`.
 `break` inside a `while` may carry a value: `break result`. Labels are written
 with a leading colon at both the loop and the use site. A `while true` loop with
 `break value` replaces the removed `loop` form.
@@ -146,7 +146,7 @@ which is one of the most common readability complaints in C-family code.
 
 ### D-CTL-5 — `return`
 
-**Proposed (2026-12-20).** `return` for functions returning nothing, `return expr`
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `return` for functions returning nothing, `return expr`
 otherwise. The return type annotation may be omitted — the compiler infers it
 (including `void` for functions that produce nothing, `never` for functions
 that never return); explicit annotations are recommended style (linter
@@ -179,8 +179,8 @@ Semantics of `defer`:
   registration (LIFO).
 - They run on `return`, on `break`/`continue`, and on error propagation via
   `?`.
-- They do not run on panic: a panic terminates the process without unwinding
-  (see [06 Errors](06-errors.md) and D-CTL-8).
+- They run during panic unwinding within the task, in LIFO order, stopping at
+  the enclosing task boundary (D-ERR-13).
 - A `defer` may not contain `return`, `break`, or `continue`.
 - Deferring inside a loop body runs once per iteration, at the end of that
   iteration's block.
@@ -217,10 +217,11 @@ reference, and if so, does it see the value at registration or at execution?
 (Proposal: value at registration; a `&` capture is an error inside
 `defer`/`errdefer`.)
 **Amended 2026-12-20 to match D-CTL-8.**
+**Amended 2026-12-21: see D-ERR-13.**
 
 ### D-CTL-7 — Unreachable code
 
-**Proposed (2026-12-20).** Code after a `return`, `break`, `continue`, `panic`, or a
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Code after a `return`, `break`, `continue`, `panic`, or a
 `switch` arm that returns in every branch is flagged as unreachable. It is a
 warning in debug builds and an error when it can be proven without flow
 analysis.
@@ -233,13 +234,13 @@ warning that fires reliably trains people to trust the compiler.
 - **Q-CTL-1** (Closed 2026-12-19 by D-CTL-1 / Q-SYN-2) Is `if` an expression? Yes — blocks are expressions, `if` blocks produce values.
 - **Q-CTL-2** (Closed 2026-12-20 by user verdict) Is there a `goto`, or labeled blocks as a substitute? **No `goto`; labeled blocks for early exit from nested scopes.**
 - **Q-CTL-3** (Closed 2026-12-20 by user verdict) Does `switch` support string values? **Yes** — compiled to length-then-bytes comparison.
-- **Q-CTL-4** (Closed 2026-12-19 by Q-TYP-2; amended 2026-12-20) Is there a `noreturn`/`unreachable` marker? Yes — `never` is the never type. Functions that never return are declared `: never`; `never` is also the type of `return`, `panic`, and `unreachable` in expression position. `unreachable` is a statement that resolves to `never`; it marks code that cannot be executed and is not undefined behavior if reached. **D-CTL-8** (2026-12-20) specifies runtime semantics of `unreachable` with the panic-terminates-the-process decision (no defer unwinding on panic), including build-mode-protected trap.
+- **Q-CTL-4** (Closed 2026-12-19 by Q-TYP-2; amended 2026-12-20) Is there a `noreturn`/`unreachable` marker? Yes — `never` is the never type. Functions that never return are declared `: never`; `never` is also the type of `return`, `panic`, and `unreachable` in expression position. `unreachable` is a statement that resolves to `never`; it marks code that cannot be executed and is not undefined behavior if reached. **D-CTL-8** (2026-12-20) specifies the build-mode-protected checked trap for `unreachable`; its panic clause is superseded by D-ERR-13, so reaching `unreachable` is an ordinary panic that unwinds to the task boundary with `defer` running. Amended 2026-12-21: see D-ERR-13.
 - **Q-CTL-5** (Closed 2026-12-19 by D-CTL-6) Can `defer` be conditional? No.
   `defer` always runs on block exit; `errdefer` covers the error-only case.
 
 ## Cross-references
 
-- `?` error propagation and `@is_error` narrowing are in
+- `?` error propagation and `@is_error(x)` narrowing are in
   [06 Errors](06-errors.md).
 - `defer` and destructors interact with [07 Memory](07-memory.md).
 - Panic behavior during `defer` is in [17 Runtime](17-runtime.md).

@@ -1,6 +1,6 @@
 # D-ECO-7 — Deprecation
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20 
 **Supersedes:** — 
 **Superseded by:** — 
@@ -22,13 +22,13 @@ Deprecation is a transition mechanism that allows a feature to be phased out whi
    - *Cons:* No migration path, forces immediate breaking change, may cause churn.
 
 ## Decision
-**Proposed (2026-12-20) with amendment.** A deprecated item stays functional for at least one minor release after the deprecation warning appears, and the warning must name the replacement or migration path. Removal occurs only in a later major version or a later edition (post‑1.0) where the feature is hidden or removed via edition boundaries.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** A deprecated item stays functional for at least one minor release after the deprecation warning appears, and the warning must name the replacement or migration path. Removal occurs only in a later major version or a later edition (post‑1.0) where the feature is hidden or removed via edition boundaries.
 
 ## Amendments
 - **Pre‑1.0 (0.x) removal timeline:** A deprecated item remains available for at least one 0.x minor release (e.g., deprecated in 0.2.0, removable no earlier than 0.3.0).  
 - **Post‑1.0 (1.0+) edition model:** Because breaking changes after 1.0 are shipped via coexisting opt‑in editions (D-ECO-5), deprecation may become a hard error in a later edition rather than a simple major‑version bump; the deprecation warning remains in earlier editions.  
 - **Actionable diagnostics:** The deprecation warning must specify either a concrete replacement spelling or a clear migration rationale, and when the replacement is a mechanical 1‑to‑1 rewrite, attach a machine‑applicable `nyx fix` suggestion (D-DIA-3).  
-- **@deprecated annotation & warning code:** Package authors use `@deprecated(msg)` with a stable warning code (e.g., `W0xxx`), and the same annotation is exposed to third‑party packages so ecosystem authors follow the same workflow as the standard library (D-DIA-2, D-DIA-6).  
+- **#[deprecated(msg)] annotation & warning code:** Package authors use `#[deprecated(msg)]` with a stable warning code (e.g., `W0xxx`), and the same annotation is exposed to third‑party packages so ecosystem authors follow the same workflow as the standard library (D-DIA-2, D-DIA-6).  
 - **Scoped suppression:** By default suppress deprecation warnings from third‑party dependencies, surfacing only those in the active workspace; provide a scoped suppression attribute for callers intentionally maintaining backward compatibility.
 
 ## Why
@@ -51,6 +51,6 @@ Deprecation is a transition mechanism that allows a feature to be phased out whi
 ## Open sub-questions (resolved)
 - **Deprecation warning window:** Resolved (at least one minor release).  
 - **Actionable diagnostics:** Resolved (warning must name replacement or migration path; attach nyx fix when mechanical).  
-- **@deprecated annotation & warning code:** Resolved (expose annotation, stable warning code, scoped suppression).  
+- **#[deprecated(msg)] annotation & warning code:** Resolved (expose annotation, stable warning code, scoped suppression).  
 
 **Note:** All open sub-questions are now resolved.

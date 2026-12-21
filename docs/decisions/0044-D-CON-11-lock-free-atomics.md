@@ -1,6 +1,6 @@
 # D-CON-11 — Lock-Free Atomics Guarantee
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Nyx needs to guarantee that hardware lock-free atomic operations are available f
 
 ## Decision
 
-**Proposed (2026-12-20).** All supported integer/pointer atomics up to target pointer width (8–64 bits on v0 64-bit targets in D-CMP-5) are guaranteed hardware lock-free in core. Atomic(T) is a compile-time error on widths lacking native lock-free instructions — never a hidden lock fallback. Expose `@atomic_lock_free(T)` comptime target capability query so libraries can branch explicitly at comptime when needed.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** All supported integer/pointer atomics up to target pointer width (8–64 bits on v0 64-bit targets in D-CMP-5) are guaranteed hardware lock-free in core. Atomic(T) is a compile-time error on widths lacking native lock-free instructions — never a hidden lock fallback. Expose `@atomic_lock_free(T)` comptime target capability query so libraries can branch explicitly at comptime when needed.
 
 ## Why
 

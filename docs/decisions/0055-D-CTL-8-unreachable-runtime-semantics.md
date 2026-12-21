@@ -4,6 +4,7 @@
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
+**Note:** Panic clause superseded by D-ERR-13; the checked-trap rule for unreachable stands.
 
 ## Context
 

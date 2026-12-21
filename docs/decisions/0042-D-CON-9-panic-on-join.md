@@ -3,7 +3,7 @@
 **Status:** Superseded
 **Date:** 2026-12-20
 **Supersedes:** —
-**Superseded by:** D-CON-14
+**Superseded by:** D-ERR-13
 
 ## Context
 

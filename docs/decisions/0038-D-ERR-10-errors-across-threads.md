@@ -21,7 +21,9 @@ Error values need to cross thread boundaries via channels, mutex-protected state
 
 **Proposed (2026-12-20).** Error values cross threads by value with no special marshaling. Error tags are assigned deterministic, program-wide unique integer IDs at compile/link time rather than per-thread counters. Because error tags are plain integers and any error payload is plain copied data with no thread-local state or destructors, `T | E` moves across channels, mutex-protected state, and `join()` results identically to any other value type.
 
-**Note:** A panic is not an error value and never crosses `join()`; a panicking thread terminates the process per D-CON-14.
+**Note:** A panicked task is observed at `join()` as `T | E` with a panic tag (D-ERR-13); panic itself is not a recoverable error value and there is no `recover()`.
+
+**Amended 2026-12-21: see D-ERR-13.**
 
 ## Why
 

@@ -1,6 +1,6 @@
 # D-ECO-8 — Editor support
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20 
 **Supersedes:** — 
 **Superseded by:** — 
@@ -26,7 +26,7 @@ Other editors (e.g., Vim, Emacs, Sublime) can be built on top of the same LSP se
 
 ## Decision
 
-**Proposed (2026-12-20) with amendment.** Option B (full reference stack) is adopted as the official editor support model: an official tree-sitter-nyx grammar, an official LSP server (`nyx lsp`) built on the compiler frontend, and a reference VS Code extension that ships with the toolchain.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** Option B (full reference stack) is adopted as the official editor support model: an official tree-sitter-nyx grammar, an official LSP server (`nyx lsp`) built on the compiler frontend, and a reference VS Code extension that ships with the toolchain.
 
 ## Amendments
 

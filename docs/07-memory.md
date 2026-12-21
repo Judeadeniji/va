@@ -12,7 +12,7 @@ merely a compiled one.
 
 ### D-MEM-1 — Manual memory, no GC, no borrow checker
 
-**Proposed (2026-12-20).** Memory is managed by the programmer through explicit
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Memory is managed by the programmer through explicit
 allocators. There is no garbage collector, no reference counting inserted by the
 compiler, and no lifetime checking. Use-after-free, double-free, and leaks are
 possible; the language's answer is structure (allocators, `defer`, bounds
@@ -31,7 +31,7 @@ scope for 1.0.
 
 ### D-MEM-2 — Allocators are explicit
 
-**Proposed (2026-12-20).** An allocator is a value with a vtable:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** An allocator is a value with a vtable:
 
 ```
 struct Allocator {
@@ -73,7 +73,7 @@ warning? (Proposal: a lint, not an error.)
 
 ### D-MEM-4 — Deallocation
 
-**Proposed (2026-12-20).** `defer alloc.free(buf);` is the idiom. There are no destructors
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `defer alloc.free(buf);` is the idiom. There are no destructors
 in v0; `defer` is the cleanup mechanism, and it composes with error returns
 because it runs on every exit path.
 
@@ -87,7 +87,7 @@ one.)
 
 ### D-MEM-5 — Pointer rules
 
-**Proposed (2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
 
 - `*T` cannot be offset. `[*]T` can.
 - Nullability only through `?*T`.
@@ -101,7 +101,7 @@ explicit that they are not enforced is more honest than a half-enforced model.
 
 ### D-MEM-6 — Layout control
 
-**Proposed (2026-12-20).** `#[align(n)]` on fields and types, `#[packed]` on types,
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `#[align(n)]` on fields and types, `#[packed]` on types,
 `#[c]` on types for the platform C layout, and the intrinsics `@size_of(T)`,
 `@align_of(T)`, `@offset_of(T, field)`.
 
@@ -109,8 +109,8 @@ explicit that they are not enforced is more honest than a half-enforced model.
 a network packet cannot replace C. These attributes are the minimum.
 
 **Open sub-questions.** Does `#[packed]` allow unaligned loads through normal
-pointers, or does it require `@unaligned_load`/`@unaligned_store` accessors? (Proposal: it requires
-explicit unaligned accessors, because unaligned loads are UB on some targets.)
+pointers, or does it require `@unaligned_load(ptr)`/`@unaligned_store(ptr, value)`
+accessors? (Proposal: it requires explicit unaligned accessors, because unaligned loads are UB on some targets.)
 
 ## Allocation strategy in the standard library
 
@@ -146,7 +146,7 @@ the compiler.
 Every allocation is initialized before it is returned. Raw byte allocations are
 zero-filled by the allocator; typed allocations receive the zero/null value of
 their type (D-VAL-5). There is no uninitialized allocation path and no
-`@undefined` marker. If a value is not ready, use an optional initialized to
+`@undefined()` marker. If a value is not ready, use an optional initialized to
 `null` and assign it later.
 
 **Why.** Uninitialized memory is UB and a security bug. Paying for zeroing at

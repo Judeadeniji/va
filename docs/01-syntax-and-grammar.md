@@ -193,7 +193,7 @@ in is comptime extern asm unsafe error
   (D-TOO-3).
 - `try` and `catch` are **not** keywords. Exception-style propagation was
   rejected; errors are values, propagated explicitly with postfix `?` and
-  inspected with the `@is_error` intrinsic and type narrowing (D-ERR-7,
+  inspected with the `@is_error(x)` intrinsic and type narrowing (D-ERR-7,
   D-ERR-8, and D-ERR-3, accepted).
 
 `error` is included in the frozen list because the error-value design uses it as syntax; it was omitted from the earlier draft list. `orelse` was removed by amendment (2026-12-20) in favor of `||`. `const` is a **runtime immutable** binding by default; `comptime const`
@@ -310,7 +310,7 @@ scale to long or nested types.
 
 ### D-SYN-9 — Evaluation order
 
-**Proposed (2026-12-20).** Expressions are evaluated left to right, and every subexpression
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Expressions are evaluated left to right, and every subexpression
 is evaluated exactly once. There is no unspecified or unsequenced evaluation
 order.
 

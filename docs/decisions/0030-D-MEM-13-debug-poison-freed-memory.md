@@ -1,6 +1,6 @@
 # D-MEM-13 — Debug Poisoning of Freed Memory
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Use-after-free bugs are silent in release builds but should fail loudly in debug
 
 ## Decision
 
-**Proposed (2026-12-20).** Debug builds poison freed memory (0xAA / 0xDD) and invalidate allocation metadata/generations. Overwriting freed buffers guarantees dangling slices or pointers fail loudly on read/write or double-free rather than silently reading stale bytes from an unrecycled page.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Debug builds poison freed memory (0xAA / 0xDD) and invalidate allocation metadata/generations. Overwriting freed buffers guarantees dangling slices or pointers fail loudly on read/write or double-free rather than silently reading stale bytes from an unrecycled page.
 
 ## Why
 

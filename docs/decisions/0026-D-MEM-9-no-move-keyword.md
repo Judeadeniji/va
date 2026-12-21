@@ -1,6 +1,6 @@
 # D-MEM-9 — No Move Keyword / Affine Move Semantics
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Nyx avoids hidden control flow and RAII-style destructor semantics. Without dest
 
 ## Decision
 
-**Proposed (2026-12-20).** No `move` keyword and no Rust-style affine move semantics. Values are plain data copied by value; closures capture explicitly without move inference. Single-owner transfer is handled at API boundaries (or debug-poisoned handles) rather than a language-level affine type system.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No `move` keyword and no Rust-style affine move semantics. Values are plain data copied by value; closures capture explicitly without move inference. Single-owner transfer is handled at API boundaries (or debug-poisoned handles) rather than a language-level affine type system.
 
 ## Why
 

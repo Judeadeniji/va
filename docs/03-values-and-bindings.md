@@ -88,7 +88,7 @@ read-only data.)
 
 ### D-VAL-3 — Scope rules
 
-**Proposed (2026-12-20).** Lexical, block-scoped, no hoisting. A name is visible from its
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Lexical, block-scoped, no hoisting. A name is visible from its
 declaration to the end of its block. Module-level declarations are visible
 throughout the module regardless of order, with no initialization-order
 dependencies.
@@ -103,7 +103,7 @@ cycles, and a cycle is a compile error.)
 
 ### D-VAL-4 — Shadowing
 
-**Proposed (2026-12-20).** Shadowing is allowed in an inner scope. Shadowing in the *same*
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Shadowing is allowed in an inner scope. Shadowing in the *same*
 scope is an error. Shadowing a bare immutable binding with a `var` (or vice
 versa) is allowed.
 
@@ -121,7 +121,7 @@ forces invented names like `x2`, which hide intent.
 **Status: Accepted (2026-12-19).**
 
 Every binding and storage location is initialized when it is created. There is
-no uninitialized state and no `@undefined` marker.
+no uninitialized state and no `@undefined()` marker.
 
 - A `var` binding without an initializer is zero-initialized to its type's
   all-zero value: `0`, `false`, zeroed aggregate fields, or `null` for an
@@ -141,14 +141,14 @@ initializer.
 and representing "not ready yet" as `null` gives every storage location a
 defined state without a debug-only poison marker.
 
-**Alternatives.** The earlier `@undefined` marker was rejected: it reintroduced
+**Alternatives.** The earlier `@undefined()` marker was rejected: it reintroduced
 uninitialized reads and only made them visible in debug builds. Requiring every
 binding to spell out `= 0` was rejected as noisy; zero-initialization is the
 defined default for value types.
 
 ### D-VAL-6 — Assignment and destructuring
 
-**Proposed.** Assignment is a statement. Compound assignment (`+=`, `<<=`, and
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Assignment is a statement. Compound assignment (`+=`, `<<=`, and
 friends) exists. Destructuring is allowed in bare immutable bindings, `var`,
 `for`, and function parameters:
 
@@ -166,8 +166,8 @@ partial, so they need exhaustiveness checking, which belongs to `switch`.
 
 ### D-VAL-7 — Module-level state
 
-**Proposed.** Module-level `var` is allowed. Initializers run once, before
-`main`, in dependency order. `@thread_local` marks a module-level variable as
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Module-level `var` is allowed. Initializers run once, before
+`main`, in dependency order. `#[thread_local]` marks a module-level variable as
 per-thread.
 
 **Why.** Global state is necessary for allocators, logging, and OS handles, and

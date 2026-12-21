@@ -1,6 +1,6 @@
 # D-FUN-6 — Receiver Rules: Single-Step Auto-ref / Auto-deref
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ The `recv.method(args)` sugar must define receiver auto-ref / auto-deref behavio
 
 ## Decision
 
-**Proposed (2026-12-20).** Keep deferred to D-FUN-6, anchored on single-step auto-ref / auto-deref between `T` and `*T` (no multi-hop deref chains and no implicit dynamic dispatch).
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Keep deferred to D-FUN-6, anchored on single-step auto-ref / auto-deref between `T` and `*T` (no multi-hop deref chains and no implicit dynamic dispatch).
 
 ## Why
 

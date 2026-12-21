@@ -1,6 +1,6 @@
 # D-FUN-8 — extern "C" Plus Parameterized #[callconv]
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ The language must decide how to express calling conventions for FFI and platform
 
 ## Decision
 
-**Proposed (2026-12-20).** Use `extern "C"` (D-ECO-6) for the platform C ABI, plus parameterized `#[callconv("...")]` ("sysv64", "win64", "stdcall", "naked") validated against the active target triple (D-CMP-5).
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Use `extern "C"` (D-ECO-6) for the platform C ABI, plus parameterized `#[callconv("...")]` ("sysv64", "win64", "stdcall", "naked") validated against the active target triple (D-CMP-5).
 
 ## Why
 

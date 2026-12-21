@@ -12,7 +12,7 @@ what "Nyx 1.0" means.
 
 ### D-ECO-1 — Shape of the spec
 
-**Proposed (2026-12-20).** A normative specification in `spec/`, organized by area, with:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A normative specification in `spec/`, organized by area, with:
 
 - Normative text for every rule, using MUST/SHOULD/MAY deliberately.
 - A conformance test suite in `spec/tests/`, where each test names the rule it
@@ -27,8 +27,8 @@ change freely.
 **Amendments:**
 
 - **EBNF + explicit precedence/associativity table:** Standard EBNF + separate operator table locked (no custom grammar DSL). The table covers prefix, infix, and postfix binding powers including ? error propagation and maps 1-to-1 onto recursive descent + Pratt parser.
-- **Rule IDs + CI test metadata:** Stable `[area.topic.rule]` identifiers on every normative rule; conformance tests declare structured headers (`@rule`, expected outcome: pass / diagnostic code from D-DIA-2 / runtime trap) for CI traceability.
-- **UB Appendix (16 Safety alignment):** Structured into three categories — Undefined Behavior (confined to unsafe/FFI boundaries, never reachable in safe code), Checked Runtime Traps (deterministic aborts like bounds checks or failing @int_cast), Implementation-Defined Behavior (target-dependent details governed by D-CMP-5 target description).
+- **Rule IDs + CI test metadata:** Stable `[area.topic.rule]` identifiers on every normative rule; conformance tests declare structured headers (`#[rule]`, expected outcome: pass / diagnostic code from D-DIA-2 / runtime trap) for CI traceability.
+- **UB Appendix (16 Safety alignment):** Structured into three categories — Undefined Behavior (confined to unsafe/FFI boundaries, never reachable in safe code), Checked Runtime Traps (deterministic aborts like bounds checks or failing @int_cast(x)), Implementation-Defined Behavior (target-dependent details governed by D-CMP-5 target description).
 - **Changelog edition tagging (D-MOD-6 alignment):** Each normative changelog item states whether it applies universally or is gated behind a specific language edition.
 
 **Why.** Separating normative from informative is what lets a second
@@ -36,7 +36,7 @@ implementation exist without arguing about intent.
 
 ### D-ECO-2 — Grammar as a single source of truth
 
-**Proposed (2026-12-20).** `grammar/nyx.ebnf` is the only grammar. The documentation
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `grammar/nyx.ebnf` is the only grammar. The documentation
 generates its syntax sections from it, the parser tests are generated from it,
 and the tree-sitter grammar is checked against it in CI.
 
@@ -52,7 +52,7 @@ Pratt parser.
 
 ### D-ECO-3 — Examples corpus
 
-**Proposed (2026-12-20).** `examples/` contains runnable programs with
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `examples/` contains runnable programs with
 expected output, used by CI, by the documentation, and as the acceptance
 test for new features. Every example must compile in debug and release-safe
 modes.
@@ -83,7 +83,7 @@ test suite that also happens to teach.
 
 ### D-ECO-4 — Reference implementation
 
-**Proposed (2026-12-20).** The OCaml compiler is the reference implementation. Where the
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The OCaml compiler is the reference implementation. Where the
 spec and the implementation disagree, the spec wins and the compiler has a bug.
 
 **Amendments:**
@@ -104,7 +104,7 @@ spec and the implementation disagree, the spec wins and the compiler has a bug.
 
 ### D-ECO-5 — Language versions
 
-**Proposed (2026-12-20).** Language versions are `0.x` before 1.0, with
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Language versions are `0.x` before 1.0, with
 full iteration freedom: breaking changes are permitted across 0.x minor
 bumps (0.1 → 0.2), with compatibility only guaranteed within a minor series
 (0.x.0 → 0.x.1). After 1.0, semantic versioning applies: breaking changes
@@ -162,14 +162,14 @@ particular break was allowed.
 
 ### D-ECO-7 — Deprecation
 
-**Proposed (2026-12-20) with amendment.** A deprecated item stays functional
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** A deprecated item stays functional
 for at least one minor release after the deprecation warning appears, and the
 warning must name the replacement or migration path. Removal occurs only in a
 later major version or a later edition (post‑1.0) where the feature is hidden
 or removed via edition boundaries. The warning must specify either a concrete
 replacement spelling or a clear migration rationale, and when the replacement
 is a mechanical 1‑to‑1 rewrite, attach a machine-applicable `nyx fix`
-suggestion (D-DIA-3). Packages use `@deprecated(msg)` with a stable warning
+suggestion (D-DIA-3). Packages use `#[deprecated(msg)]` with a stable warning
 code (e.g., `W0xxx`), and the same annotation is exposed to third‑party
 packages so ecosystem authors follow the same workflow as the standard library
 (D-DIA-2, D-DIA-6). By default suppress deprecation warnings from third‑party
@@ -181,7 +181,7 @@ compatibility.
 
 ### D-ECO-8 — Editor support
 
-**Proposed (2026-12-20) with amendment.** Option B (full reference stack) is
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** Option B (full reference stack) is
 adopted as the official editor support model: an official tree-sitter-nyx
 grammar, an official LSP server (`nyx lsp`) built on the compiler frontend,
 and a reference VS Code extension that ships with the toolchain.

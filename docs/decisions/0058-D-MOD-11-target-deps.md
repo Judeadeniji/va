@@ -1,6 +1,6 @@
 # D-MOD-11 — Target-Conditional Dependencies
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Nyx needs a way to express dependencies that are only resolved for certain targe
 
 ## Decision
 
-**Proposed (2026-12-20).** Supported in `nyx.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Supported in `nyx.toml` via target predicates (`[target.'cfg(os = "linux")'.dependencies]`) evaluated against the active target description (D-CMP-5). Lockfiles resolve and pin all target branches in a single unified lockfile.
 
 ## Why
 

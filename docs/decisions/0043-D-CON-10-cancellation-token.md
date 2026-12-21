@@ -1,6 +1,6 @@
 # D-CON-10 — Cancellation via CancelToken
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Thread cancellation needs a mechanism that allows blocked threads to wake immedi
 
 ## Decision
 
-**Proposed (2026-12-20).** Explicit, cooperative cancellation via CancelToken (never preemptive thread killing). Blocking std primitives (Channel, Condvar, sleep, I/O waits) accept a CancelToken and wake immediately returning error.Cancelled. Threads wake cleanly via OS wait primitives (futex / WaitOnAddress / poll) and run normal `defer` cleanup on the error.Cancelled path.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Explicit, cooperative cancellation via CancelToken (never preemptive thread killing). Blocking std primitives (Channel, Condvar, sleep, I/O waits) accept a CancelToken and wake immediately returning error.Cancelled. Threads wake cleanly via OS wait primitives (futex / WaitOnAddress / poll) and run normal `defer` cleanup on the error.Cancelled path.
 
 ## Why
 

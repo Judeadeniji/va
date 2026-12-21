@@ -1,6 +1,6 @@
 # D-SAF-9 — Stack Overflow Checks via LLVM Stack Probes
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Large stack frames in safe code can jump past OS guard pages into adjacent memor
 
 ## Decision
 
-**Proposed (2026-12-20).** LLVM stack probes (`probe-stack`) plus OS guard pages on hosted targets; opt-in explicit stack-depth/bound checks on MMU-less no_std targets. Stack probes guarantee sequential page touches and deterministic traps across Linux and Windows.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** LLVM stack probes (`probe-stack`) plus OS guard pages on hosted targets; opt-in explicit stack-depth/bound checks on MMU-less no_std targets. Stack probes guarantee sequential page touches and deterministic traps across Linux and Windows.
 
 ## Why
 

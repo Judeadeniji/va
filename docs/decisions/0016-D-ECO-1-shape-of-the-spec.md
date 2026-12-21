@@ -1,6 +1,6 @@
 # D-ECO-1 — Shape of the spec
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20  
 **Supersedes:** —  
 **Superseded by:** —  
@@ -25,7 +25,7 @@ The specification is the contract between implementations. It must be precise, s
 
 ## Decision
 
-**Proposed (2026-12-20) with amendments.** A normative specification in `spec/`, organized by area, with:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendments.** A normative specification in `spec/`, organized by area, with:
 
 - Normative text for every rule, using MUST/SHOULD/MAY deliberately.
 - A conformance test suite in `spec/tests/`, where each test names the rule it exercises.
@@ -36,11 +36,11 @@ The specification is the contract between implementations. It must be precise, s
 
 - **Close the open sub-question with EBNF + explicit precedence/associativity table:** Lock the proposal (standard EBNF + separate operator table) rather than inventing a custom grammar DSL. Standard EBNF requires zero custom tooling to read, and an explicit precedence/associativity table (covering prefix, infix, and postfix binding powers, including ? error propagation) maps 1-to-1 onto recursive descent + Pratt parser.
 
-- **Assign stable rule IDs to normative clauses ([area.topic.rule]) and enforce test metadata in CI:** For spec/tests/ to reliably name the rule each test exercises, every normative rule in spec/ needs a stable, greppable identifier. Require conformance tests to declare structured headers (@rule, expected outcome: pass, specific diagnostic code from D-DIA-2, or runtime trap) so CI can verify rule-to-test traceability automatically.
+- **Assign stable rule IDs to normative clauses ([area.topic.rule]) and enforce test metadata in CI:** For spec/tests/ to reliably name the rule each test exercises, every normative rule in spec/ needs a stable, greppable identifier. Require conformance tests to declare structured headers (#[rule], expected outcome: pass, specific diagnostic code from D-DIA-2, or runtime trap) so CI can verify rule-to-test traceability automatically.
 
 - **Broaden and sharpen the UB Appendix (16 Safety alignment):** In a low-footgun language with no undefined values, calling an appendix simply "undefined behavior" risks conflating C-style UB with deterministic traps. Structure the appendix into three explicit categories:
   * Undefined Behavior: Strictly confined to explicit unsafe/FFI boundaries (e.g., invalid raw *T dereference or violated extern ABI contracts)—never reachable in safe code.
-  * Checked Runtime Traps: Deterministic aborts (such as bounds checks or failing @int_cast) that are guaranteed to trap rather than exhibit UB.
+  * Checked Runtime Traps: Deterministic aborts (such as bounds checks or failing @int_cast(x)) that are guaranteed to trap rather than exhibit UB.
   * Implementation-Defined Behavior: Target-dependent details governed by the target description (D-CMP-5), such as usize width or default record field layout.
 
 - **Tag normative changelog entries by Language Edition (D-MOD-6 alignment):** Require each normative changelog item to state whether it applies universally or is gated behind a specific language edition so alternative implementations can support multi-edition dependency graphs cleanly.

@@ -1,6 +1,6 @@
 # D-DIA-1 — Diagnostic Output Formats (Human & JSON)
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —

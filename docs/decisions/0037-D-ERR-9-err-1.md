@@ -1,6 +1,6 @@
 # D-ERR-9 — Disallow `?` Inside `defer` Blocks
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -13,13 +13,13 @@ Error propagation in Nyx uses postfix `?` and `return` for explicit error handli
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Disallow `?` and `return` in `defer` blocks** (proposed) | Compile-time error if `?` or `return` appears inside `defer` blocks. Errors must be handled explicitly inline via `_ = expr`, `unreachable`, or `if @is_error` / `switch` constructs. | Prevents error handling ambiguity on exit paths; ensures all `defer` cleanups run with the current error context; aligns with "errors as values" and "explicit" design principles. | Slightly more verbose error handling in cleanup code. |
+| **A — Disallow `?` and `return` in `defer` blocks** (proposed) | Compile-time error if `?` or `return` appears inside `defer` blocks. Errors must be handled explicitly inline via `_ = expr`, `unreachable`, or `if @is_error(x)` / `switch` constructs. | Prevents error handling ambiguity on exit paths; ensures all `defer` cleanups run with the current error context; aligns with "errors as values" and "explicit" design principles. | Slightly more verbose error handling in cleanup code. |
 | **B — Allow `?` in `defer` blocks** | Allow `?` and `return` inside `defer` blocks. | More flexible error propagation in cleanup code. | Creates ambiguity: which error takes precedence when multiple `defer` blocks execute on exit? Risk of skipping cleanup in error paths. |
 | **C — Allow `?` with special semantics** | Allow `?` in `defer` but require explicit error tagging or context. | Attempts to balance flexibility with clarity. | Adds complexity to language semantics; complicates error propagation rules. |
 
 ## Decision
 
-**Proposed (2026-12-20).** Disallow `?` and `return` inside `defer` blocks with a compile-time error. Errors during cleanup must be handled explicitly inline via `_ = expr`, `unreachable`, or `if @is_error` / `switch` constructs. This ensures all `defer` cleanups run with the current error context and prevents ambiguity in error handling on exit paths.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Disallow `?` and `return` inside `defer` blocks with a compile-time error. Errors during cleanup must be handled explicitly inline via `_ = expr`, `unreachable`, or `if @is_error(x)` / `switch` constructs. This ensures all `defer` cleanups run with the current error context and prevents ambiguity in error handling on exit paths.
 
 ## Why
 

@@ -1,6 +1,6 @@
 # D-MEM-10 — Allocator Failure Returns Error Union
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Allocators can fail (out of memory, invalid alignment). Nyx needs a consistent m
 
 ## Decision
 
-**Proposed (2026-12-20).** Allocators can fail and return an error union (`T | AllocError`, e.g., `OutOfMemory` vs `InvalidAlignment`), never `?T` or an implicit abort. Failure integrates directly with postfix `?` propagation and preserves the failure cause. Callers wanting to abort on OOM can wrap explicitly.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Allocators can fail and return an error union (`T | AllocError`, e.g., `OutOfMemory` vs `InvalidAlignment`), never `?T` or an implicit abort. Failure integrates directly with postfix `?` propagation and preserves the failure cause. Callers wanting to abort on OOM can wrap explicitly.
 
 ## Why
 

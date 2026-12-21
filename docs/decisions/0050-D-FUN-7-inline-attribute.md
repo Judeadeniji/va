@@ -1,6 +1,6 @@
-# D-FUN-7 — No Inline Keyword; @inline Attribute as Hint
+# D-FUN-7 — No Inline Keyword; #[inline] Attribute as Hint
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -13,13 +13,13 @@ The language must decide whether to provide an `inline` keyword in surface synta
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — No `inline` keyword; `@inline(.always)` / `@inline(.never)` attributes** (proposed) | Attributes only, treated as backend optimization hints with zero linkage side effects. | Avoids C/C++ conflation of inlining with linkage rules; gives explicit control over LLVM cost model (D-CMP-3); no hidden ABI implications. | Slightly more verbose than a keyword; optimizer may ignore hints. |
+| **A — No `inline` keyword; `#[inline(always)]` / `#[inline(never)]` attributes** (proposed) | Attributes only, treated as backend optimization hints with zero linkage side effects. | Avoids C/C++ conflation of inlining with linkage rules; gives explicit control over LLVM cost model (D-CMP-3); no hidden ABI implications. | Slightly more verbose than a keyword; optimizer may ignore hints. |
 | **B — `inline` keyword with linkage effects** | Keyword that both hints inlining and may affect symbol visibility/linkage. | Familiar from C/C++; concise syntax. | Conflates optimization with linkage; creates ABI implications; hidden complexity in symbol resolution. |
 | **C — No inline mechanism** | No way to hint inlining at all. | Simplest language surface; optimizer decides freely. | No way for performance-critical code to express inlining intent; LLVM cost model ignored. |
 
 ## Decision
 
-**Proposed (2026-12-20).** No `inline` keyword in surface syntax; provide `@inline(.always)` / `@inline(.never)` attributes purely as backend optimization hints with zero linkage side effects.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No `inline` keyword in surface syntax; provide `#[inline(always)]` / `#[inline(never)]` attributes purely as backend optimization hints with zero linkage side effects.
 
 ## Why
 

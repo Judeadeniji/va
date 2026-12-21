@@ -1,6 +1,6 @@
 # D-ECO-6 — Compatibility matrix
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20 
 **Supersedes:** — 
 **Superseded by:** — 
@@ -22,7 +22,7 @@ The compatibility matrix captures what is stable across compiler versions and re
    - *Cons:* Overly restrictive; would require full ABI stability which is impractical.
 
 ## Decision
-**Proposed (2026-12-20) with amendment.** A compatibility matrix with rows for diagnostic codes, CLI flags, compiler internals, ABI, std API, manifest/lockfile, JSON schema, CLI exit codes, and human diagnostic prose; explicit ABI vs. API boundaries; std versioning aligned with D-ECO-5; rows for JSON schema, CLI exit codes, and human diagnostic prose; all rows stable after 1.0.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) with amendment.** A compatibility matrix with rows for diagnostic codes, CLI flags, compiler internals, ABI, std API, manifest/lockfile, JSON schema, CLI exit codes, and human diagnostic prose; explicit ABI vs. API boundaries; std versioning aligned with D-ECO-5; rows for JSON schema, CLI exit codes, and human diagnostic prose; all rows stable after 1.0.
 
 **Amendments:**
 - **Close the open sub-question (ABI vs. API boundary):** Only C / OS FFI boundaries have a stable ABI: calling conventions and data layouts for extern "C" functions and C-layout types (#[repr(C)]) are stable per target platform description (D-CMP-5). All pure-Nyx and std ABIs remain unstable: because std and all dependencies are compiled from source per target (D-CMP-5) and prebuilt binary .nyx libraries are not distributed across compiler versions, std ABI, pure-Nyx calling conventions, and default struct/union layouts (such as niche packing for T | null) are intentionally unstable across compiler releases.

@@ -12,7 +12,7 @@ the document that most directly constrains the OCaml implementation.
 
 ### D-CMP-1 — Stages
 
-**Proposed (2026-12-20).** The compiler is split into separate stages:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The compiler is split into separate stages:
 source → lex → parse → resolve → typecheck → lower → optimize → codegen → link.
 Each stage is a separate OCaml module with a stable input/output type, so that
 `nyx check` can stop after typecheck and `nyx dump --ir` can stop after lower.
@@ -74,7 +74,7 @@ broader target support, and debug info.
 
 ### D-CMP-4 — Optimization levels
 
-**Proposed (2026-12-20).** `-O0` (no optimization, debug info on), `-O1`, `-O2`
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `-O0` (no optimization, debug info on), `-O1`, `-O2`
 (default for release), `-O3` (aggressive), `-Os` (size). The level selects a pass
 pipeline; it does not change program semantics.
 
@@ -83,7 +83,7 @@ or not they exist.
 
 ### D-CMP-5 — Cross-compilation
 
-**Proposed (2026-12-20).** Targets are named by triple (`x86_64-linux-gnu`,
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Targets are named by triple (`x86_64-linux-gnu`,
 `aarch64-linux-gnu`, `x86_64-windows-msvc`). `nyx build --target` selects one.
 The standard library is compiled per target from source; there are no prebuilt
 target libraries in v0.
@@ -120,7 +120,7 @@ libraries. Separates target-specific concerns into a target description layer.
 
 ### D-CMP-6 — Build modes
 
-**Proposed (2026-12-20).** Three modes selected by distinct flags:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Three modes selected by distinct flags:
 
 | Mode | Flags | Safety checks | Debug info |
 | --- | --- | --- | --- |
@@ -135,7 +135,7 @@ between correctness checks and performance, which is the wrong trade to force.
 
 ### D-CMP-7 — Incremental builds
 
-**Proposed (2026-12-20).** Per-module content hashing: a module is recompiled when its
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Per-module content hashing: a module is recompiled when its
 source or any of its dependencies' public interfaces change. The cache lives in
 `.nyx-cache/` and is keyed by compiler version, target, and flags. A full
 rebuild is always available with `--force`.
@@ -149,7 +149,7 @@ hashes only, no timestamps)? (Proposal: yes.)
 
 ### D-CMP-8 — Implementation language and bootstrap
 
-**Proposed (2026-12-20).** The compiler is written in OCaml and stays that way for 1.0. A
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The compiler is written in OCaml and stays that way for 1.0. A
 self-hosted compiler comes later, framed as a real-world scale, diagnostics,
 and stdlib ergonomics benchmark rather than a Turing-completeness check (D-VIS-1,
 Q-VIS-8) — not as a mandate. No language feature is added solely to make

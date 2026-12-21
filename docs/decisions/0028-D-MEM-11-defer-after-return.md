@@ -1,6 +1,6 @@
 # D-MEM-11 — defer Runs After Return Expression Evaluation
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ When a function returns a value derived from a resource that is cleaned up by `d
 
 ## Decision
 
-**Proposed (2026-12-20).** `defer` executes after the return expression is evaluated into the return slot, and before control returns to the caller. Evaluating the return first prevents use-after-free bugs when returning a value derived from a resource cleaned up in `defer` (e.g., `defer alloc.free(buf); return parse(buf)`).
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `defer` executes after the return expression is evaluated into the return slot, and before control returns to the caller. Evaluating the return first prevents use-after-free bugs when returning a value derived from a resource cleaned up in `defer` (e.g., `defer alloc.free(buf); return parse(buf)`).
 
 ## Why
 

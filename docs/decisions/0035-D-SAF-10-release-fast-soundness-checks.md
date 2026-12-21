@@ -1,24 +1,24 @@
 # D-SAF-10 — release-fast Retains Soundness-Critical Checks
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
 
 ## Context
 
-`release-fast` is Nyx's most aggressive optimization mode. The question is whether soundness-critical checks (bounds, tag/null, `@int_cast`) can be stripped globally.
+`release-fast` is Nyx's most aggressive optimization mode. The question is whether soundness-critical checks (bounds, tag/null, `@int_cast(x)`) can be stripped globally.
 
 ## Options considered
 
 | Option | Description | Pros | Cons |
 |--------|-------------|------|------|
-| **A — Retain soundness checks** (proposed) | `release-fast` strips `debug_assert` and debug instrumentation but retains bounds checks, tag/null checks, and `@int_cast` unless statically proven redundant. | Safe code remains sound in release-fast; no C-style UB from globally stripped checks. | Slightly less aggressive optimization than full stripping. |
+| **A — Retain soundness checks** (proposed) | `release-fast` strips `debug_assert` and debug instrumentation but retains bounds checks, tag/null checks, and `@int_cast(x)` unless statically proven redundant. | Safe code remains sound in release-fast; no C-style UB from globally stripped checks. | Slightly less aggressive optimization than full stripping. |
 | **B — Strip all checks globally** | All runtime checks removed in release-fast. | Maximum performance. | Turns safe code into C-style UB; breaks Q-SAF-1. |
 
 ## Decision
 
-**Proposed (2026-12-20).** `release-fast` strips `debug_assert` and debug instrumentation, but retains all soundness-critical checks (bounds, tag/null, `@int_cast`) unless statically proven redundant. Stripping bounds checks globally would turn safe code into C-style UB and break Q-SAF-1. Unchecked indexing/casts must be explicit per-call-site `unsafe` operations, never toggled globally by a compiler flag.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `release-fast` strips `debug_assert` and debug instrumentation, but retains all soundness-critical checks (bounds, tag/null, `@int_cast(x)`) unless statically proven redundant. Stripping bounds checks globally would turn safe code into C-style UB and break Q-SAF-1. Unchecked indexing/casts must be explicit per-call-site `unsafe` operations, never toggled globally by a compiler flag.
 
 ## Why
 

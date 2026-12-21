@@ -1,6 +1,6 @@
 # D-DIA-2 — Error codes
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -33,7 +33,7 @@ retiring obsolete codes without breaking consumers.
 
 ## Decision
 
-**Proposed (2026-12-20).** Every diagnostic has a stable code: `E` for errors,
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Every diagnostic has a stable code: `E` for errors,
 `W` for warnings, `L` for lints. Codes are never reused and never renumbered.
 `nyx explain E0308` prints the full explanation with examples, which is also
 what the website shows.

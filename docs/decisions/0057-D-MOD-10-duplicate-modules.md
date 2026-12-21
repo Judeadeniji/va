@@ -1,6 +1,6 @@
 # D-MOD-10 — Duplicate Module Names Across Packages
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -19,7 +19,7 @@ Nyx must decide how to handle the case where two different packages export modul
 
 ## Decision
 
-**Proposed (2026-12-20).** Allowed — each package has an isolated root namespace. Imports always qualify through the consumer's local dependency alias in `nyx.toml` (`dep_a.net.Socket` vs. `dep_b.net.Socket`). Duplicate dependency aliases in the same manifest fail with a compile-time manifest error (E00xx).
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Allowed — each package has an isolated root namespace. Imports always qualify through the consumer's local dependency alias in `nyx.toml` (`dep_a.net.Socket` vs. `dep_b.net.Socket`). Duplicate dependency aliases in the same manifest fail with a compile-time manifest error (E00xx).
 
 ## Why
 

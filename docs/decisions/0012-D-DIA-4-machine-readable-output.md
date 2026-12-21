@@ -1,6 +1,6 @@
 # D-DIA-4 — Machine-readable output
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -26,7 +26,7 @@ so automated consumers never choke on prose.
 
 ## Decision
 
-**Proposed (2026-12-20).** `--message-format=json` emits one JSON object per
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `--message-format=json` emits one JSON object per
 diagnostic on stdout, with a versioned schema `"schema": 1`.
 
 **Streaming NDJSON.** One self-contained JSON object per line, newline-delimited,

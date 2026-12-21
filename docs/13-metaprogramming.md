@@ -12,7 +12,7 @@ in the syntactic-expansion sense are explicitly out of scope.
 
 ### D-MET-1 — `comptime`
 
-**Proposed (2026-12-20).** A `comptime` block is evaluated during compilation:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A `comptime` block is evaluated during compilation:
 
 ```
 const LIMIT = comptime {
@@ -63,11 +63,12 @@ known types, which is where most compile-time-evaluation bugs live.
 
 ### D-MET-3 — Intrinsic namespace
 
-**Proposed (2026-12-20).** Compiler intrinsics are prefixed with `@` and form a closed,
-documented set: `@size_of`, `@align_of`, `@offset_of`, `@int_cast`, `@truncate`,
-`@bit_cast`, `@ptr_cast`, `@byte_swap`, `@clz`, `@ctz`, `@pop_count`,
-`@volatile_load`, `@volatile_store`, `@type_info`, and `@is_error`. They are
-not functions; they cannot be shadowed, passed, or stored. `@is_error(x)` is a
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Compiler intrinsics are prefixed with `@` and form
+a closed, documented set: `@size_of(T)`, `@align_of(T)`,
+`@offset_of(T, field)`, `@int_cast(x)`, `@truncate(x)`, `@bit_cast(x)`,
+`@ptr_cast(x)`, `@byte_swap(x)`, `@clz(x)`, `@ctz(x)`, `@pop_count(x)`,
+`@volatile_load(ptr)`, `@volatile_store(ptr, value)`, `@type_info(T)`, and
+`@is_error(x)`. They are not functions; they cannot be shadowed, passed, or stored. `@is_error(x)` is a
 boolean check on an error union, and in an `if` branch it narrows `x` to its
 error type (`error` or a declared `enum(error)` type) or to its success type
 (D-ERR-3).
@@ -77,7 +78,7 @@ reassigned are a security and optimization hazard.
 
 ### D-MET-4 — Conditional compilation
 
-**Proposed.** No preprocessor. Conditions are compile-time `if` over builtin
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No preprocessor. Conditions are compile-time `if` over builtin
 constants:
 
 ```
@@ -103,7 +104,7 @@ code can reference platform-specific symbols.)
 
 - **No syntactic macros.** No `macro_rules`, no `#define`, no quasiquotation.
 - **No procedural macros / compiler plugins.** The compiler has no plugin API.
-- **No reflection at runtime.** `@type_info` is compile-time only.
+- **No reflection at runtime.** `@type_info(T)` is compile-time only.
 - **No code generation at runtime.** JIT is out of scope.
 
 **Why.** Each of these is a language inside the language. The use cases they
@@ -123,7 +124,7 @@ the first place.
   (reflection) for serialization libraries?
 - **Q-MET-5** Does `comptime` run before or after name resolution, and can it
   influence the module graph?
-- **Q-MET-6** Does `comptime` show up in type reflection (e.g. `@type_info` or
+- **Q-MET-6** Does `comptime` show up in type reflection (e.g. `@type_info(T)` or
   any future reflection API), or is it erased from the runtime type system?
   (Proposal: keep this open until a reflection API is designed.)
 

@@ -47,7 +47,7 @@ language cannot do without.
 
 ### D-TYP-1 — Sized integers only
 
-**Proposed (2026-12-20).** `i8 i16 i32 i64`, `u8 u16 u32 u64`, plus `usize`/`isize` for
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `i8 i16 i32 i64`, `u8 u16 u32 u64`, plus `usize`/`isize` for
 pointer-sized values. There is no `int` and no `number`. Integer literals have
 type `i32` unless inferred otherwise.
 
@@ -65,7 +65,7 @@ literals, formatting, and codegen for a small audience.
 
 ### D-TYP-2 — Floats
 
-**Proposed (2026-12-20).** `f32` and `f64`. No `f16`/`f128` in v0. Float
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `f32` and `f64`. No `f16`/`f128` in v0. Float
 literals default to `f64`, but contextual inference may make an untyped float
 literal infer `f32` when the expected type is already known and the literal
 fits without loss; if the expected type is not known, the literal defaults to
@@ -94,7 +94,7 @@ truncates. Both should require an explicit cast.
 
 ### D-TYP-3 — Bool only
 
-**Proposed (2026-12-20).** `bool` with exactly `true` and `false`, one byte in
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `bool` with exactly `true` and `false`, one byte in
 memory, no implicit conversion to or from integers.
 
 **Why.** Having a distinct boolean type avoids the confusion of integer-to-bool
@@ -106,7 +106,7 @@ addressed in [11 Systems access](11-systems-access.md) (D-SYS-*).
 
 ### D-TYP-4 — Structs are record declarations
 
-**Proposed (2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
 
 ```
 struct Point {
@@ -218,7 +218,7 @@ without creating a new type.
 
 ### D-TYP-14 — Anonymous record types and literals
 
-**Proposed (2026-12-20).** A record type can be written inline anywhere a type is expected:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A record type can be written inline anywhere a type is expected:
 
 ```
 fn area(r: { w: f64, h: f64 }): f64 {
@@ -247,7 +247,7 @@ The block/record disambiguation is contextual (expression vs statement).
 
 ### D-TYP-15 — Optional fields
 
-**Proposed (2026-12-20).** `name?: T` is sugar for `name: ?T`, defaulting to `null`:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `name?: T` is sugar for `name: ?T`, defaulting to `null`:
 
 ```
 struct Config {
@@ -268,7 +268,7 @@ optional encoding is a later optimization.)
 
 ### D-TYP-16 — Unions
 
-**Proposed (2026-12-20).** A union type is written with `|`, following TypeScript. There is no `union` keyword (D-SYN-5):
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** A union type is written with `|`, following TypeScript. There is no `union` keyword (D-SYN-5):
 
 ```
 type Color = "red" | "green" | "blue"
@@ -280,7 +280,7 @@ type MaybeCount = u32 | null
 * **Tag representation:** A union of literal types, tag‑only enums, and `null` is represented as a tag. Duplicate or overlapping members (e.g., `u8 | u32` or repeated literals) are rejected at compile time.
 * **General record/payload unions:** Unions of records or payload enums are directed to a declared enum (Q‑TYP‑12 closed).
 * **Error unions:** `T | error` and `T | ErrorEnum` are separate built‑in tagged error unions with their own layout and `?` handling (D‑ERR‑7, D‑ERR‑8); `error` is a built‑in first‑class universal error type.
-* **Narrowing:** `switch` and `if (x)` on optionals narrow; error unions narrow with `@is_error` and `switch` (D‑ERR‑3).
+* **Narrowing:** `switch` and `if (x)` on optionals narrow; error unions narrow with `@is_error(x)` and `switch` (D‑ERR‑3).
 * **Assignment:** Assignment to a union member is checked against the member types.
 
 **Amendments.**
@@ -288,14 +288,14 @@ type MaybeCount = u32 | null
 2. **Tag representation:** A union of literal types, tag‑only enums, and `null` is represented as a tag. Duplicate or overlapping members are rejected at compile time.
 3. **General unions:** Unions of records or payload enums are directed to a declared enum (Q‑TYP‑12 closed). `|` unions of literals or tag-only enums narrow like enum `switch`.
 4. **Error unions:** `T | error` and `T | ErrorEnum` are separate built‑in tagged error unions with their own layout and `?` handling (D‑ERR‑7, D‑ERR‑8); `error` is a built‑in first‑class universal error type.
-5. **Narrowing:** `switch` and `if (x)` on optionals narrow; error unions narrow with `@is_error` and `switch` (D‑ERR‑3).
+5. **Narrowing:** `switch` and `if (x)` on optionals narrow; error unions narrow with `@is_error(x)` and `switch` (D‑ERR‑3).
 6. **Cross‑reference:** When a `|` union contains literal types or tag‑only enums, narrowing via `switch` or `if (x)` follows the same exhaustiveness rules as enum `switch`; however, mixing `|` unions with enum matching in the same function requires explicit exhaustiveness checks to avoid divergent narrowing.
 
 **Why.** `|` provides lightweight tagged unions for literals, enums, and optionals without re‑introducing C‑style overlapping storage or general structural union bloat, while keeping error unions ergonomic and distinct.
 
 ### D-TYP-17 — Literal types
 
-**Proposed (2026-12-20).** Integer, string, and boolean literals are types. A literal type
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Integer, string, and boolean literals are types. A literal type
 is a subtype of its base type:
 
 ```
@@ -325,7 +325,7 @@ configuration, not dependent typing.)
 
 ### D-TYP-5 — Enums and untagged-union status
 
-**Proposed (2026-12-20).** Enums are the declared sum type:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Enums are the declared sum type:
 
 - `enum` — tag-only by default, with an explicit backing integer if requested:
   `enum Color : u8 { Red, Green }`. Not implicitly convertible to integers.
@@ -377,9 +377,9 @@ question.
 
 ### D-TYP-18 — No `any`, no `unknown`
 
-**Proposed (2026-12-20).** There is no top type that disables checking. The escape hatches
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** There is no top type that disables checking. The escape hatches
 are `*anyopaque` (a pointer with no type information, requiring a cast to use)
-and explicit unions. `@type_info` exists at compile time for reflection, not as
+and explicit unions. `@type_info(T)` exists at compile time for reflection, not as
 a runtime type.
 
 **Why.** `any` is the single feature that most undermines TypeScript's value in
@@ -390,7 +390,7 @@ pointer, and the cast is visible.
 
 ### D-TYP-6 — Arrays, slices, many-pointers
 
-**Proposed (2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
 
 | Type | Meaning | Typical size |
 | --- | --- | --- |
@@ -413,7 +413,7 @@ Mutability is governed by binding rules (`var`/`const`), not by a `const` type p
 
 ### D-TYP-7 — Strings
 
-**Proposed (2026-12-20).** `str` is an immutable UTF-8 slice: pointer plus
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `str` is an immutable UTF-8 slice: pointer plus
 byte length, no terminator, not NUL-terminated. `cstr` is a separate type for
 NUL-terminated C strings. A growable `String` lives in the standard library,
 not in the language.
@@ -443,7 +443,7 @@ better as the default; C strings become an FFI concern.
 
 ### D-TYP-8 — Pointers and nullability
 
-**Proposed (2026-12-20).** Pointers are non-nullable. Nullability is expressed
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Pointers are non-nullable. Nullability is expressed
 with optionals: `?*T`, `?[*]T`. There is no implicit null pointer, no `NULL`,
 and no `nil`.
 
@@ -467,7 +467,7 @@ system work prevents a large class of crashes.
 
 ### D-TYP-9 — Optionals
 
-**Proposed (2026-12-20).** `?T` is a value that is either absent or a `T`. For pointer-like
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `?T` is a value that is either absent or a `T`. For pointer-like
 `T` the absent case is the null bit (no size cost); for other types it is a
 tag.
 
@@ -492,7 +492,7 @@ compiler treats them identically.)
 
 ### D-TYP-10 — Tuples
 
-**Status: Proposed (2026-12-20).** Anonymous products share the array bracket
+**Status: Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Anonymous products share the array bracket
 syntax:
 - Type syntax: `[i32, str]`, literal `[7, "a"]`, destructuring `[a, b] = pair`.
 - The expected type decides whether a bracket literal is an array (`[N]T`) or
@@ -537,7 +537,7 @@ separate keyword.
 
 ### D-TYP-12 — Casting rules
 
-**Proposed (2026-12-20).** No implicit numeric conversions, including widening. The only
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No implicit numeric conversions, including widening. The only
 implicit conversions are:
 
 - `[N]T` → `[]T`
@@ -566,7 +566,7 @@ one call-like form and make the loss visible.
 
 **Open sub-questions.** Does `T(x)` cover pointer casts too, or is every pointer
 conversion an intrinsic? (Proposal: `T(x)` for numbers only; pointers always
-through `@ptr_cast`, so a grep finds them.) Does conversion syntax need
+through `@ptr_cast(x)`, so a grep finds them.) Does conversion syntax need
 disambiguating from calls when a type and function share a name? (Closed 2026-12-19, Q-TYP-13: separate type/value namespaces.)
 
 ## Generics
@@ -574,6 +574,8 @@ disambiguating from calls when a type and function share a name? (Closed 2026-12
 ### D-TYP-21 — No generics in v0
 
 **Status: Accepted (2026-12-19).**
+
+Amended 2026-12-21: see D-TYP-22 (schedule and direction).
 
 The language has no type parameters, no generic functions, and no
 generic types. Container types in the standard library are concrete (see
@@ -599,12 +601,37 @@ would make generics a library pattern rather than a language feature. This is
 the most likely path when the question reopens, and it is why `comptime` is in
 the language now.
 
+### D-TYP-22 — Generics via `comptime` type parameters
+
+**Status: Accepted (user-ratified 2026-12-21) for the direction only.**
+
+The direction for generics is `comptime` type parameters (Q-TYP-1), not
+dedicated `[T]`/`<T>` syntax. This decision settles only that direction and the
+schedule below; detailed syntax and semantics are deliberately left to later
+decisions.
+
+v0 ships without user-defined generics and with compiler or std built-in
+containers (see D-STD-2 and Q-TYP-14). The `comptime` evaluator needed to
+instantiate generics is a pre-1.0 milestone, not part of v0.
+
+**Pillar check.**
+
+- **Pillar 1 (cost visible at the call site).** Each instantiation is
+  attributable to its call site; code size and compile time are reportable
+  rather than hidden.
+- **Pillar 2 (no hidden control flow).** Instantiating a generic is explicit at
+  the call site; there is no implicit inference or hidden runtime dispatch.
+- **Pillar 4 (error quality).** A failed instantiation points at the call site
+  and explains the unmet requirement, with the generic body as supporting
+  context.
+
 ## Open questions
 
 - **Q-TYP-1** (Closed 2026-12-19) When generics arrive, they use `comptime`
   type parameters (D-MET-1 mechanism), not dedicated `[T]`/`<T>` syntax. This
   is a direction record only: no generics exist in v0 (D-TYP-21), and final
   surface details stay for a future decision.
+  Amended 2026-12-21: see D-TYP-22 (schedule and direction).
 - **Q-TYP-2** (Closed 2026-12-19; amended 2026-12-19 by inference clarification) Unit type is `void`. Never type is `never` (matching TypeScript/JavaScript); `never` is the type of `return`, `panic`, `unreachable`, and calls to never‑returning functions. The type of `return` in expression position is `never`. The compiler **may infer types including return types**; explicit annotations are recommended (linter suggests them) but not required syntactically.
 - **Q-TYP-3** (Closed 2026-12-19) Local inference only: variable bindings may infer from their initializer (`count = 42` → `i32`), function return types may be inferred locally, but **function parameters must be annotated** and there is **no inference across function boundaries**. Callers match declared parameter types exactly; changing one function's implementation never changes another function's inferred types.
 - **Q-TYP-4** (Closed 2026-12-19) Slices (`[]T`) and arrays (`[N]T`) are
@@ -628,6 +655,28 @@ the language now.
   `distinct` keyword or attribute is needed.
 - **Q-TYP-12** (Closed 2026-12-19) Unions of records or payload enums are not allowed as TypeScript-style discriminated unions in v0; those cases are directed to a declared `enum`. Only unions of literal types, tag-only enums, and `null` are supported (D-TYP-16). Error unions `T | error` and `T | ErrorEnum` are a separate built-in form (D-ERR-7, D-ERR-8), not general unions.
 - **Q-TYP-13** (Closed 2026-12-19) Conversion position has separate type and value namespaces: `T(x)` is always parsed as a conversion when `T` resolves to a type, even if a value with the same name exists in scope. To call a value that shadows a type name, bind it first (`f = my_fn`) then call `f(x)`.
+- **Q-TYP-14** (Proposed 2026-12-21) Which containers are built in for v0
+  (slices, optionals, list, map)? (Proposal: slices and optionals are compiler
+  built-ins; growable `list` and `map` are std library containers, concrete in
+  v0 per D-STD-2 rather than compiler magic.)
+- **Q-TYP-15** (Proposed 2026-12-21) How are failed instantiations reported, so
+  errors point at the call site and not inside the generic body (Pillar 4)?
+  (Proposal: the primary diagnostic points at the call site that supplied the
+  failing type argument, with the instantiation chain and the generic body shown
+  only as secondary notes.)
+- **Q-TYP-16** (Proposed 2026-12-21) Can an interface (D-TYP-19) constrain
+  `comptime T`, or is it duck-typed? (Proposal: constraints are explicit;
+  `comptime T` may be constrained by a D-TYP-19 interface, and undeclared duck
+  typing is rejected so requirements are visible before instantiation.)
+- **Q-TYP-17** (Proposed 2026-12-21) How is code-size and compile-time cost of
+  instantiation made visible (Pillar 1)? (Proposal: every instantiation is
+  attributed to its call site in build reports covering code size and compile
+  time, with an optional lint for runaway monomorphization.)
+- **Q-TYP-18** (Proposed 2026-12-21) How much of D-MET-1 to D-MET-3 does the
+  evaluator need? (Proposal: only D-MET-1's `comptime` evaluation and the
+  compile-time intrinsics from D-MET-3 needed for type parameters and
+  reflection; D-MET-2 remains the v0 baseline, with no syntactic macro system
+  or runtime reflection added.)
 
 ## Cross-references
 

@@ -12,7 +12,7 @@ environment. The design goal is that there is almost nothing here.
 
 ### D-RUN-1 — `main`
 
-**Proposed (2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
 
 ```
 fn main(): void { ... }
@@ -33,7 +33,7 @@ exposes the ABI to every program and forces manual argument decoding.
 
 ### D-RUN-2 — Startup
 
-**Proposed.** The binary links a small startup object that:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The binary links a small startup object that:
 
 1. Sets up the stack guard (if the platform requires it).
 2. Initializes thread-local storage.
@@ -42,7 +42,7 @@ exposes the ABI to every program and forces manual argument decoding.
 5. Flushes and exits.
 
 There is no runtime initialization of a GC, no scheduler, and no thread pool.
-`@no_rt` on `main` (or a `no_rt` build mode) skips steps 1–3 for freestanding
+`#[no_rt]` on `main` (or a `no_rt` build mode) skips steps 1–3 for freestanding
 targets.
 
 **Why.** Startup cost should be measurable in microseconds and describable in
@@ -50,7 +50,7 @@ one paragraph.
 
 ### D-RUN-3 — Exit codes
 
-**Proposed (2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
 
 | Code | Meaning |
 | --- | --- |
@@ -60,12 +60,15 @@ one paragraph.
 | 101 | panic (Rust-compatible value, so tooling expectations match) |
 
 **Open sub-questions.** Should panic exit with 101 or with the signal that
-caused it? (Proposal: 101; panics terminate the process without unwinding, per
-D-CTL-8.)
+caused it? (Proposal: 101; unrecovered panics print a backtrace and exit after
+task-boundary unwinding, per D-ERR-13.)
 
 ### D-RUN-4 — Panics
 
-**Proposed (2026-12-20).** A panic prints the backtrace and exits with code 101:
+**Proposed (2026-12-20).** A panic unwinds only to the enclosing task boundary,
+running `defer` blocks in LIFO order; `join()` returns `T | E` with a panic tag
+(D-ERR-13). Exit code 101 applies only to an unrecovered panic—in the main task
+or in a task nobody joins—which prints the backtrace and exits:
 
 ```
 thread 0 panicked at src/main.nyx:12:5
@@ -77,17 +80,17 @@ stack backtrace:
 ```
 
 Backtrace detail is controlled by `NYX_BACKTRACE=0|1|full`, defaulting to
-`1`. A panic terminates the process without unwinding the stack, so `defer`
-blocks do not run (D-CTL-8).
+`1`.
 
 **Why.** A panic message without a location is a support ticket. The
 environment variable follows the convention users already know.
 
 **Amended 2026-12-20 to match D-CTL-8.**
+**Amended 2026-12-21: see D-ERR-13.**
 
 ### D-RUN-5 — Arguments and environment
 
-**Proposed (2026-12-20).** `std.os.args()` returns `[]str` including the program name at
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `std.os.args()` returns `[]str` including the program name at
 index 0. `std.os.env(name)` returns `?str`; `std.os.env_all()` iterates.
 Invalid UTF-8 in arguments is replaced lossily and a warning is printed once,
 unless `std.os.args_raw()` is used.
@@ -97,7 +100,7 @@ deferred unless Windows support lands.)
 
 ### D-RUN-6 — Signals and cleanup
 
-**Proposed (2026-12-20).** No `atexit` hooks and no signal handlers registered by the
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No `atexit` hooks and no signal handlers registered by the
 runtime by default. `std.os.signal` installs a handler explicitly. `defer` at
 the top of `main` is the cleanup mechanism for normal exit; a `SIGKILL`
 skips it, and the documentation says so.

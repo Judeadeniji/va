@@ -67,6 +67,13 @@ Ordered. When two pillars conflict, the higher one wins.
    without C: no C syntax legacy, no implicit conversions, no dependency on
    libc. Calling C is possible and honest; it is not the foundation (D-VIS-6).
 
+**Proposed Pillar 2 amendment (2026-12-21, not yet Accepted; see
+[D-ERR-13](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md)):**
+Do not change D-VIS-2 until this amendment is ratified.
+
+> Panic is the one non-local exit. It unwinds only to the task boundary and is
+> observed only at join. There is no other exception mechanism.
+
 ## Non-goals for 1.0 (D-VIS-3, accepted 2026-12-19)
 
 Stating these prevents scope drift:

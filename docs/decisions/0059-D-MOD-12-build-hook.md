@@ -1,6 +1,6 @@
 # D-MOD-12 — No Build Script Hook
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -18,7 +18,7 @@ Nyx must decide whether to allow arbitrary `build.nyx` scripts during builds, or
 
 ## Decision
 
-**Proposed (2026-12-20).** No arbitrary `build.nyx` script execution during builds. Keep `nyx.toml` declarative: code generation and asset embedding use sandboxed comptime (Q-MET-3), and native linking uses declarative manifest fields (`[native]` / system library specs) or checked-in bindings.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** No arbitrary `build.nyx` script execution during builds. Keep `nyx.toml` declarative: code generation and asset embedding use sandboxed comptime (Q-MET-3), and native linking uses declarative manifest fields (`[native]` / system library specs) or checked-in bindings.
 
 ## Why
 

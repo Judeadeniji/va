@@ -1,6 +1,6 @@
 # D-DIA-3 — Suggestions and fixes
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -12,7 +12,7 @@ Diagnostics are only as useful as what you can do about them. A textual suggesti
 ## Options considered
 
 1. **Machine-applicable only, no gating.** `nyx fix` applies every replacement span it emits.
-   - *Cons:* Semantics-changing suggestions (e.g. inserting `@int_cast`, which can panic) can silently add runtime traps; placeholder-bearing suggestions produce uncompilable code.
+   - *Cons:* Semantics-changing suggestions (e.g. inserting `@int_cast(x)`, which can panic) can silently add runtime traps; placeholder-bearing suggestions produce uncompilable code.
 2. **Accepted: machine-applicable + maybe-incorrect + has-placeholders tags + `nyx fix --dry-run` + `--allow-maybe-incorrect` opt-in.**
    - *Pros:* Clear boundary between safe auto-applies and advisory suggestions; `has-placeholders` never applied even with opt-in; dry-run lets users inspect first.
    - *Cons:* More tool surface than auto-applying everything.
@@ -21,7 +21,7 @@ Diagnostics are only as useful as what you can do about them. A textual suggesti
 
 ## Decision
 
-**Proposed (2026-12-20).** Suggestions carry machine-applicable replacement spans, marked in the human output. `nyx fix` applies all machine-applicable suggestions; `nyx fix --dry-run` shows the diff. Suggestions that would change semantics (e.g. adding an `@int_cast` that can panic) are marked "maybe incorrect" and are not applied by default.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Suggestions carry machine-applicable replacement spans, marked in the human output. `nyx fix` applies all machine-applicable suggestions; `nyx fix --dry-run` shows the diff. Suggestions that would change semantics (e.g. adding an `@int_cast(x)` that can panic) are marked "maybe incorrect" and are not applied by default.
 
 **Applicability gating.** Only semantics-preserving, guaranteed-valid patches auto-apply under `nyx fix`. Suggestions that alter runtime behavior or can panic are tagged `"maybe-incorrect"` and are skipped by default. Suggestions carrying `"has-placeholders"` (template tokens that do not compile as-is) are never applied by `nyx fix`, even with an opt-in flag.
 
@@ -29,9 +29,9 @@ Diagnostics are only as useful as what you can do about them. A textual suggesti
 
 **Convergence, boundaries, and dirty-tree safety.** `nyx fix` runs in a bounded fixpoint loop (up to 4–5 passes) until no new machine-applicable fixes apply, because fixing one diagnostic can unlock others. Edits are restricted to workspace-owned source files; dependencies and `std` are never modified. `nyx fix` refuses to modify files with uncommitted VCS changes unless `--allow-dirty` is passed.
 
-**Opting into maybe-incorrect fixes.** Pass `--allow-maybe-incorrect` to apply semantics-changing suggestions such as `@int_cast` and inspect the diff; `"has-placeholders"` suggestions remain excluded even with this flag.
+**Opting into maybe-incorrect fixes.** Pass `--allow-maybe-incorrect` to apply semantics-changing suggestions such as `@int_cast(x)` and inspect the diff; `"has-placeholders"` suggestions remain excluded even with this flag.
 
-**Why.** `nyx fix` must never silently inject a runtime trap like `@int_cast` without explicit developer opt-in; separating semantics-preserving patches from advisory suggestions is the exact right boundary for a low-footgun compiler.
+**Why.** `nyx fix` must never silently inject a runtime trap like `@int_cast(x)` without explicit developer opt-in; separating semantics-preserving patches from advisory suggestions is the exact right boundary for a low-footgun compiler.
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 # D-DIA-7 — Limits and behavior
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** —
 **Superseded by:** —
@@ -21,7 +21,7 @@ Cascade errors bury the real one. A limit is a feature, but the limit must be ov
 
 ## Decision
 
-**Proposed (2026-12-20).** At most 20 errors by default before the compiler stops (`--error-limit`), because the 21st error is usually a cascade.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** At most 20 errors by default before the compiler stops (`--error-limit`), because the 21st error is usually a cascade.
 
 **`--error-limit=0` means unlimited.** Editors, LSP servers, `--message-format=json` agents (D-DIA-4), and `nyx fix` (D-DIA-3) can collect full diagnostics in one pass without truncation. Warnings and lints (W/L) do not count toward `--error-limit` unless promoted to errors via `-Werror` or `--deny`. When truncated, the compiler emits a clear closing line (e.g. `aborting due to 20 errors; pass --error-limit=0 to show all`).
 

@@ -1,6 +1,6 @@
 # D-CTL-2 — `switch` with patterns: Syntax amendment (optional `=>`, comma-separated payloads)
 
-**Status:** Proposed
+**Status:** Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20)
 **Date:** 2026-12-20
 **Supersedes:** D-CTL-2 (original accepted 2026-12-19)
 **Superseded by:** —

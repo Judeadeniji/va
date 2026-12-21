@@ -55,7 +55,7 @@ error enum FileError {
 ```
 
 The variants are the error tags. An ordinary enum is not an error set: only an
-`error enum` takes part in `!T`, postfix `?`, `@is_error`, and error-set
+`error enum` takes part in `!T`, postfix `?`, `@is_error(x)`, and error-set
 exhaustiveness. There is no separate `error Name` declaration or union alias.
 A function's error set is the exact union of the tags it can produce. The set
 is closed and part of the function's type; it is inferred from the body unless
@@ -82,7 +82,7 @@ propagation look automatic. Errors are values; they do not bubble unless the
 call site explicitly says so. `try` and `catch` are not keywords (D-SYN-5).
 There is no `.unwrap()` or `.expect()`.
 
-The call-site forms are postfix `?` to propagate and the `@is_error` intrinsic
+The call-site forms are postfix `?` to propagate and the `@is_error(x)` intrinsic
 to check with type narrowing:
 
 ```
@@ -121,22 +121,26 @@ Q-ERR-1.)
 
 ### D-ERR-4 — Panics
 
-**Proposed (2026-12-20).** `panic("message")` terminates the process. A panic is
-not recoverable and cannot be caught. A panic prints a stack trace and exits
-with code 101; it does not unwind the stack, so `defer` blocks do not run
-(D-CTL-8).
+**Proposed (2026-12-20).** `panic("message")` unwinds only to the enclosing
+task boundary, running `defer` blocks in LIFO order (D-ERR-13). A panicked
+task's `join()` returns `T | E` with a panic tag. A panic in the main task, or
+in a task nobody joins, prints a backtrace and exits with code 101. There is
+no `recover()`. Freestanding targets have no task boundary, so a panic
+terminates. Unwinding across `extern` calls is not allowed. `unreachable` and
+failed safety checks are ordinary panics.
 
 **Why.** Two failure modes — recoverable errors and bugs — is the right number.
 A catchable panic becomes an exception by another name.
 
 **Amended 2026-12-20 to match D-CTL-8.**
+**Amended 2026-12-21: see D-ERR-13.**
 
 **Open sub-questions.** Are panics allowed in `extern "c"` functions?
-(Proposal: no; a panic in `extern` code terminates the process.)
+(Proposal: no; unwinding across `extern` calls is not allowed, per D-ERR-13.)
 
 ### D-ERR-5 — Asserts
 
-**Proposed (2026-12-20).** `assert(cond, "msg")` panics when false, compiled out in `--release-fast`; `assert_always(cond, "msg")` panics when false, never compiled out; `debug_assert(cond, "msg")` is an alias for `assert`.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `assert(cond, "msg")` panics when false, compiled out in `--release-fast`; `assert_always(cond, "msg")` panics when false, never compiled out; `debug_assert(cond, "msg")` is an alias for `assert`.
 
 | Form | Behavior |
 | --- | --- |
@@ -156,7 +160,7 @@ reached; it marks code that cannot be executed. This amends Q-CTL-4 and D-SAF-3.
 
 ### D-ERR-6 — Error context
 
-**Proposed (2026-12-20).** Errors carry only a tag by default, with no payload and no
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Errors carry only a tag by default, with no payload and no
 backtrace, because error values must be cheap to pass through error-union returns.
 Richer context is opt-in:
 
@@ -174,7 +178,7 @@ call site.)
 
 ### D-ERR-7 — Error unions and the `error` type
 
-**Proposed (2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
 
 A function that can fail returns an error union, written `T | error`, or
 `T | E` where `E` is a declared error enum (D-ERR-8) for a narrower failure
@@ -187,7 +191,7 @@ fn parse_int(s: str): i32 | ParseError { ... }
 
 - `error` is a built-in first-class type: a universal error type analogous to
   Zig's `anyerror`. Any value of any `enum(error)` type is assignable to
-  `error`; the reverse requires explicit narrowing (`@is_error`, `switch`).
+  `error`; the reverse requires explicit narrowing (`@is_error(x)`, `switch`).
 - `error` is usable anywhere a type is: variables `e: error`, parameters,
   struct fields, `[]error`, `?error`, and other type positions.
 - `T | error` means "a `T`, or any error". `T | ParseError` means "a `T`, or one
@@ -198,7 +202,7 @@ fn parse_int(s: str): i32 | ParseError { ... }
   (D-TYP-16, Q-TYP-12 closed).
 - The union itself does not allocate. Opt-in error context is separate
   (D-ERR-6).
-- Postfix `?` propagation and `@is_error` narrowing work unchanged (D-ERR-3).
+- Postfix `?` propagation and `@is_error(x)` narrowing work unchanged (D-ERR-3).
 
 **Why.** `T | error` replaces `!T` with the same `|` union syntax used by
 D-TYP-16, and makes `error` an ordinary type that can appear anywhere a type
@@ -212,7 +216,7 @@ rejected: it loses closed-set exhaustiveness (D-ERR-8).
 
 ### D-ERR-8 — Error enums
 
-**Proposed (2026-12-20).** Error enums are declared with `enum(error)` and
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Error enums are declared with `enum(error)` and
 remain closed:
 
 ```
@@ -229,7 +233,7 @@ enum(error) FileError {
   `FileError.FileNotFound` and are assignable to `FileError` and to universal
   `error`.
 - Ordinary `enum` declarations are not error types and do not take part in
-  error unions, `?`, `@is_error`, or error-set exhaustiveness.
+  error unions, `?`, `@is_error(x)`, or error-set exhaustiveness.
 - Error enums are closed: `switch` over one must be exhaustive (D-ERR-3), and
   a function returning `T | FileError` may only produce tags from `FileError`.
 - The compiler may infer concrete tags inside a function for diagnostics and

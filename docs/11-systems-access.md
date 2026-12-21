@@ -13,15 +13,16 @@ loudly it marks the danger.
 
 ### D-SYS-1 — C interop
 
-**Proposed (2026-12-20).** Attribute syntax is `@`-prefixed (`@c`, `@link`),
-consistent with other intrinsics. C-named types (c_int, c_long, ...) live in
-a standard package; usize maps to size_t. Null-terminated C strings have a
-distinct pointer type ([*:0]u8). Each extern declaration carries a stack
-bound or gets a configured default, and @max_stack includes it. Blocking
-externs are marked at the declaration (D-CON-1). The no-undefined-behavior
-guarantee does not extend across the FFI boundary: the compiler can list all
-extern declarations and calls. Memory returned by C is explicit memory,
-freed by its matching C function; a c_allocator wrapper is provided.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Attributes use `#[ … ]` bracket syntax (`#[c]`,
+`#[link]`), keeping them distinct from intrinsics (which use `@`). C-named
+types (c_int, c_long, ...) live in a standard package; usize maps to size_t.
+Null-terminated C strings have a distinct pointer type ([*:0]u8). Each extern
+declaration carries a stack bound or gets a configured default, and
+`#[max_stack]` includes it. Blocking externs are marked at the declaration
+(D-CON-1). The no-undefined-behavior guarantee does not extend across the FFI
+boundary: the compiler can list all extern declarations and calls. Memory
+returned by C is explicit memory, freed by its matching C function; a
+c_allocator wrapper is provided.
 Variadic parameters are allowed only on extern declarations. Callbacks use
 extern "c" function types; a trap inside a callback ends the process.
 Unsupported calling conventions are a compile error on that target.
@@ -29,14 +30,13 @@ Unsupported calling conventions are a compile error on that target.
 ```
 extern "c" fn puts(s: [* :0]u8): i32
 extern "c" fn malloc(size: usize): ?*anyopaque
-@extern
 extern "c" fn free(p: ?*anyopaque)
 ```
 
 `extern "c"` declares a foreign function with the C calling convention and no
-name mangling. `@c` on a struct requests the platform C layout. Calling
+name mangling. `#[c]` on a struct requests the platform C layout. Calling
 conventions beyond `"c"` (`"sysv"`, `"win64"`, `"fastcall"`) are named strings
-and validated by the backend. Linking: the manifest wins over `@link`. No
+and validated by the backend. Linking: the manifest wins over `#[link]`. No
 build-time command execution, and freestanding builds link nothing by default.
 
 **Why.** C interop is part of "C is a guest, not the host" (D-VIS-6): optional,
@@ -46,7 +46,7 @@ say what crosses it.
 
 ### D-SYS-2 — Inline assembly
 
-**Proposed (2026-12-20).** Inline assembly is a statement with a template
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Inline assembly is a statement with a template
 compile-time string literal and an operand list. Named operands declare
 direction (input, output, or both), and clobbers are listed explicitly.
 
@@ -56,10 +56,10 @@ is not a goal.
 An asm block is assumed to have side effects and is never removed or
 reordered; `pure` is an opt-in. Memory effects are declared with a memory
 clobber. Each block carries a stack bound or a configured default, and
-@max_stack includes it. Assembly must not modify the stack pointer or switch
-stacks, except in the runtime. The no-undefined-behavior guarantee does not
-extend into unsafe or asm: the compiler can list every asm block. A block for
-the wrong target architecture is a compile error. File-level assembly is
+`#[max_stack]` includes it. Assembly must not modify the stack pointer or
+switch stacks, except in the runtime. The no-undefined-behavior guarantee does
+not extend into unsafe or asm: the compiler can list every asm block. A block
+for the wrong target architecture is a compile error. File-level assembly is
 deferred.
 
 ```asm
@@ -68,7 +68,7 @@ asm("add {0}, {1}", [x, y] : outputs, "memory" : clobbers)
 ```
 ### D-SYS-3 — No libc by default; the OS layer is a target layer
 
-**Proposed (2026-12-20).** The rule is "no C standard library or C runtime
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The rule is "no C standard library or C runtime
 by default." Linux uses direct syscalls. macOS, Windows, and other targets
 without a stable syscall interface bind to the OS's own system library,
 which is part of the platform layer.
@@ -101,7 +101,7 @@ runtime, written in nyx or assembly, never C, exported as weak symbols.)
 
 ### D-SYS-4 — Volatile
 
-**Proposed (2026-12-20).** Volatile is expressed with intrinsics, not a type
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Volatile is expressed with intrinsics, not a type
 qualifier: `@volatile_load(ptr)`, `@volatile_store(ptr, value)`. There is no
 `volatile` keyword.
 
@@ -114,10 +114,11 @@ revisiting if the intrinsic form proves noisy in drivers.
 
 ### D-SYS-5 — Raw memory
 
-**Proposed (2026-12-20).** `std.mem.copy`, `std.mem.set`, `std.mem.zero`,
-`@ptr_cast`, `@align_cast`, `@bit_cast`, `@size_of`, `@align_of`. Unaligned
-access requires an explicit `@unaligned_load`/`@unaligned_store` pair or a
-`#[packed]` field.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `std.mem.copy`, `std.mem.set`, `std.mem.zero`,
+`@ptr_cast(x)`, `@align_cast(x)`, `@bit_cast(x)`, `@size_of(T)`,
+`@align_of(T)`. Unaligned access requires an explicit
+`@unaligned_load(ptr)`/`@unaligned_store(ptr, value)` pair or a `#[packed]`
+field.
 
 **Why.** A systems language needs to reinterpret bytes. Naming each operation
 keeps the reinterpretation visible, and requiring an explicit unaligned form
@@ -125,7 +126,7 @@ means unaligned access is never accidental.
 
 ### D-SYS-6 — Endianness
 
-**Proposed (2026-12-20).** `std.mem.read_int(T, bytes, endian)` and
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `std.mem.read_int(T, bytes, endian)` and
 `std.mem.write_int(T, bytes, endian)`, plus `@byte_swap(x)`. There is no
 implicit endian conversion; a target's endianness is available as a
 compile-time constant (`builtin.endian`).
@@ -135,9 +136,9 @@ Making the direction an argument at every call site is the fix.
 
 ### D-SYS-7 — Bit operations
 
-**Proposed (2026-12-20).** `@clz`, `@ctz`, `@pop_count`, `@rotate_left`, `@rotate_right`,
-`@byte_swap`, and the wrapping/saturating arithmetic operators. These are
-intrinsics so the backend can map them to single instructions.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `@clz(x)`, `@ctz(x)`, `@pop_count(x)`,
+`@rotate_left(x, n)`, `@rotate_right(x, n)`, `@byte_swap(x)`, and the
+wrapping/saturating arithmetic operators. These are intrinsics so the backend can map them to single instructions.
 
 **Open sub-questions.** Are these intrinsics or `std.math` functions?
 (Proposal: intrinsics for the ones with hardware instructions, `std.math`
@@ -168,7 +169,7 @@ boundary a block (rather than a modifier on declarations) keeps it local to the
 statements that need it.
 
 **Alternatives.** No `unsafe` block, relying only on the individual names
-(`@ptr_cast`, `asm`, `extern` calls). Rejected: a reviewer can find dangerous
+(`@ptr_cast(x)`, `asm`, `extern` calls). Rejected: a reviewer can find dangerous
 code in one grep. A declaration modifier was not adopted because it would
 spread the boundary beyond the lines that need it.
 
