@@ -31,6 +31,7 @@ type keyword =
   | Error
 
 type literal = Int | Float | String | Raw_string | Fenced_string | Char
+type doc_style = Line_doc | Block_doc
 
 type punct =
   | LParen
@@ -42,6 +43,7 @@ type punct =
   | Comma
   | Colon
   | Dot
+  | Dot_question
   | Dot_dot
   | Dot_dot_eq
   | Ellipsis
@@ -93,6 +95,7 @@ type kind =
   | Literal of literal
   | Attribute_open
   | Intrinsic
+  | Doc_comment of doc_style
   | Newline
   | Punct of punct
 
@@ -167,6 +170,10 @@ let literal_to_string = function
   | Fenced_string -> "fenced_string"
   | Char -> "char"
 
+let doc_style_to_string = function
+  | Line_doc -> "line_doc"
+  | Block_doc -> "block_doc"
+
 let punct_to_string = function
   | LParen -> "("
   | RParen -> ")"
@@ -177,6 +184,7 @@ let punct_to_string = function
   | Comma -> ","
   | Colon -> ":"
   | Dot -> "."
+  | Dot_question -> ".?"
   | Dot_dot -> ".."
   | Dot_dot_eq -> "..="
   | Ellipsis -> "..."
@@ -228,6 +236,7 @@ let kind_to_string = function
   | Literal lit -> literal_to_string lit
   | Attribute_open -> "#["
   | Intrinsic -> "intrinsic"
+  | Doc_comment style -> doc_style_to_string style
   | Newline -> "newline"
   | Punct punct -> punct_to_string punct
 

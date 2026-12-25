@@ -33,6 +33,7 @@ type keyword =
   | Error
 
 type literal = Int | Float | String | Raw_string | Fenced_string | Char
+type doc_style = Line_doc | Block_doc
 
 type punct =
   | LParen
@@ -44,6 +45,7 @@ type punct =
   | Comma
   | Colon
   | Dot
+  | Dot_question
   | Dot_dot
   | Dot_dot_eq
   | Ellipsis
@@ -95,6 +97,7 @@ type kind =
   | Literal of literal
   | Attribute_open
   | Intrinsic
+  | Doc_comment of doc_style
   | Newline
   | Punct of punct
 
@@ -103,6 +106,7 @@ type t = { kind : kind; lexeme : string; span : Span.t }
 val keyword_to_string : keyword -> string
 val keyword_of_string : string -> keyword option
 val literal_to_string : literal -> string
+val doc_style_to_string : doc_style -> string
 val punct_to_string : punct -> string
 val kind_to_string : kind -> string
 val show : t -> string

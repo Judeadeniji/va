@@ -21,6 +21,11 @@ let print_kinds source =
         tok.lexeme)
     (tokens_exn source)
 
+let print_recover source =
+  let out = Va_syntax.Lexer.tokenize_recover target source in
+  List.iter (fun tok -> print_endline (Va_syntax.Token.show tok)) out.tokens;
+  List.iter (fun diag -> print_endline (Diagnostic.show diag)) out.diagnostics
+
 let%expect_test "keywords and contextual identifiers" =
   print_kinds
     "fn var const type struct enum pub return if else switch case for while \
@@ -146,8 +151,8 @@ let%expect_test "attributes and intrinsics" =
 
 let%expect_test "operators" =
   print_kinds
-    "( ) [ ] { } , : . ? -> => .. ..= ... + - * / % & | ^ ~ ! << >> && || = == \
-     != < <= > >= += -= *= /= %= &= |= ^= <<= >>= +% -% *% +| -| *|";
+    "( ) [ ] { } , : . .? ? -> => .. ..= ... + - * / % & | ^ ~ ! << >> && || = \
+     == != < <= > >= += -= *= /= %= &= |= ^= <<= >>= +% -% *% +| -| *|";
   [%expect
     {|
     (("(")
@@ -159,6 +164,7 @@ let%expect_test "operators" =
     ,(",")
     :(":")
     .(".")
+    .?(".?")
     ?("?")
     ->("->")
     =>("=>")
@@ -205,6 +211,106 @@ let%expect_test "operators" =
     eof("")
     |}]
 
+let%expect_test "optional unwrap token" =
+  print_kinds "x.? a.?b . ? .? ..?";
+  [%expect
+    {|
+    ident("x")
+    .?(".?")
+    ident("a")
+    .?(".?")
+    ident("b")
+    .(".")
+    ?("?")
+    .?(".?")
+    ..("..")
+    ?("?")
+    eof("")
+    |}]
+
+let%expect_test "leading shebang" =
+  print_tokens "#!/usr/bin/env va\nfn main() {}\n";
+  print_tokens "#!/usr/bin/env va\r\nvar x = 1";
+  print_tokens "#!\n";
+  print_recover "x\n#!bad";
+  print_recover "#!/bin/va\rid";
+  [%expect
+    {|
+    fn("fn") f0:18..20
+    ident("main") f0:21..25
+    (("(") f0:25..26
+    )(")") f0:26..27
+    {("{") f0:28..29
+    }("}") f0:29..30
+    newline("\n") f0:30..31
+    eof("") f0:31..31
+    var("var") f0:19..22
+    ident("x") f0:23..24
+    =("=") f0:25..26
+    int("1") f0:27..28
+    eof("") f0:28..28
+    eof("") f0:3..3
+    ident("x") f0:0..1
+    newline("\n") f0:1..2
+    !("!") f0:3..4
+    ident("bad") f0:4..7
+    eof("") f0:7..7
+    error[E0101]: expected '[' after '#' (f0:2..3)
+    ident("id") f0:10..12
+    eof("") f0:12..12
+    error[E0101]: carriage return must be followed by line feed (f0:9..10)
+    |}]
+
+let%expect_test "doc comments are preserved" =
+  print_tokens
+    {|/// line one
+//// not a doc
+/**/
+/// line two
+fn f() {}
+
+/**
+ * Block doc
+ */
+var x = 1|};
+  print_tokens "/** crlf\r\n * body\r\n */\r\nfn g() {}";
+  print_tokens "/** outer /* inner */ done */";
+  [%expect
+    {|
+    line_doc("/// line one") f0:0..12
+    newline("\n") f0:12..13
+    newline("\n") f0:27..28
+    newline("\n") f0:32..33
+    line_doc("/// line two") f0:33..45
+    newline("\n") f0:45..46
+    fn("fn") f0:46..48
+    ident("f") f0:49..50
+    (("(") f0:50..51
+    )(")") f0:51..52
+    {("{") f0:53..54
+    }("}") f0:54..55
+    newline("\n") f0:55..56
+    newline("\n") f0:56..57
+    block_doc("/**\n * Block doc\n */") f0:57..77
+    newline("\n") f0:77..78
+    var("var") f0:78..81
+    ident("x") f0:82..83
+    =("=") f0:84..85
+    int("1") f0:86..87
+    eof("") f0:87..87
+    block_doc("/** crlf\n * body\n */") f0:0..22
+    newline("\n") f0:22..24
+    fn("fn") f0:24..26
+    ident("g") f0:27..28
+    (("(") f0:28..29
+    )(")") f0:29..30
+    {("{") f0:31..32
+    }("}") f0:32..33
+    eof("") f0:33..33
+    block_doc("/** outer /* inner */ done */") f0:0..29
+    eof("") f0:29..29
+    |}]
+
 let%expect_test "comments and CRLF" =
   print_tokens
     {|// line
@@ -220,9 +326,9 @@ b|};
     newline("\n") f0:7..8
     newline("\n") f0:37..38
     ident("a") f0:38..39
+    line_doc("/// doc") f0:40..47
     newline("\n") f0:47..48
-    newline("\n") f0:57..58
-    newline("\n") f0:65..66
+    block_doc("/** jsdoc\n * body\n */") f0:48..69
     newline("\n") f0:69..70
     ident("b") f0:70..71
     eof("") f0:71..71
@@ -231,6 +337,43 @@ b|};
     ident("b") f0:3..4
     newline("\n") f0:4..6
     eof("") f0:6..6
+    |}]
+
+let%expect_test "recovers and reports multiple errors" =
+  print_recover "var a = 1; var b @ 2\n\"bad\\q\" 0o8 'ab' x";
+  let show_diags source =
+    match Va_syntax.Lexer.tokenize target source with
+    | Ok _ -> print_endline "ok"
+    | Error diags ->
+        List.iter (fun diag -> print_endline (Diagnostic.show diag)) diags
+  in
+  show_diags "x; y; z;";
+  show_diags "\xFFx\xFE";
+  show_diags "\"unterminated\nnext;";
+  [%expect
+    {|
+    var("var") f0:0..3
+    ident("a") f0:4..5
+    =("=") f0:6..7
+    int("1") f0:8..9
+    var("var") f0:11..14
+    ident("b") f0:15..16
+    int("2") f0:19..20
+    newline("\n") f0:20..21
+    ident("x") f0:38..39
+    eof("") f0:39..39
+    error[E0101]: semicolons are not part of VA syntax (f0:9..10)
+    error[E0107]: expected an intrinsic name after '@' (f0:17..18)
+    error[E0104]: invalid escape sequence \q (f0:25..27)
+    error[E0105]: invalid digit in octal literal (f0:29..32)
+    error[E0106]: character literal must contain exactly one Unicode scalar value (f0:33..36)
+    error[E0101]: semicolons are not part of VA syntax (f0:1..2)
+    error[E0101]: semicolons are not part of VA syntax (f0:4..5)
+    error[E0101]: semicolons are not part of VA syntax (f0:7..8)
+    error[E0100]: invalid UTF-8 sequence (f0:0..1)
+    error[E0100]: invalid UTF-8 sequence (f0:2..3)
+    error[E0103]: unterminated string literal (f0:0..1)
+    error[E0101]: semicolons are not part of VA syntax (f0:18..19)
     |}]
 
 let%expect_test "lexer diagnostics" =
@@ -247,6 +390,7 @@ let%expect_test "lexer diagnostics" =
       "\xFF";
       "\xEF\xBB\xBFfn";
       "/* x";
+      "/** doc";
       "\"abc";
       "r\"abc";
       "```\nabc";
@@ -274,6 +418,7 @@ let%expect_test "lexer diagnostics" =
     "\255": error[E0100]: invalid UTF-8 sequence (f0:0..1)
     "\239\187\191fn": error[E0101]: byte-order mark is not allowed (f0:0..3)
     "/* x": error[E0102]: unterminated block comment (f0:0..2)
+    "/** doc": error[E0102]: unterminated documentation comment (f0:0..2)
     "\"abc": error[E0103]: unterminated string literal (f0:0..1)
     "r\"abc": error[E0103]: unterminated raw string literal (f0:0..2)
     "```\nabc": error[E0103]: unterminated fenced string literal (f0:0..3)
