@@ -1,3 +1,4 @@
-(** Thin CLI driver entrypoint. Skeleton placeholder. *)
+(** Process-level driver entrypoint: evaluates the CLI and exits with the
+    appropriate cmdliner status. *)
 
 val run : unit -> unit

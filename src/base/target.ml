@@ -19,6 +19,47 @@ let os_to_string = function
   | Freebsd -> "freebsd"
   | Freestanding -> "freestanding"
 
+let arch_of_string = function
+  | "x86_64" | "amd64" -> Some X86_64
+  | "aarch64" | "arm64" -> Some Aarch64
+  | "riscv64" -> Some Riscv64
+  | "x86" | "i386" | "i686" -> Some X86
+  | "arm" | "armv7" -> Some Arm
+  | "wasm32" -> Some Wasm32
+  | _ -> None
+
+let os_of_string = function
+  | "linux" -> Some Linux
+  | "macos" | "darwin" -> Some Macos
+  | "windows" | "win32" -> Some Windows
+  | "freebsd" -> Some Freebsd
+  | "freestanding" -> Some Freestanding
+  | _ -> None
+
+let ptr_bits = function
+  | X86_64 | Aarch64 | Riscv64 -> 64
+  | X86 | Arm | Wasm32 -> 32
+
+let endian_of_arch = function
+  | X86_64 | Aarch64 | Riscv64 | X86 | Arm | Wasm32 -> Little
+
+let parse s =
+  match String.split_on_char '-' s with
+  | [arch_s; os_s] -> (
+      match arch_of_string arch_s, os_of_string os_s with
+      | Some arch, Some os ->
+          Some
+            {
+              os;
+              arch;
+              endian = endian_of_arch arch;
+              ptr_bits = ptr_bits arch;
+              mode = Debug;
+              freestanding = false;
+            }
+      | _ -> None)
+  | _ -> None
+
 let arch_to_string = function
   | X86_64 -> "x86_64"
   | Aarch64 -> "aarch64"

@@ -17,6 +17,7 @@ dev-repo: "https://github.com/yourusername/va"
 depends: [
   "ocaml" {>= "5.0"}
   "dune" {>= "3.25"}
+  "cmdliner"
   "ppx_expect" {with-test}
   "alcotest" {with-test}
   "qcheck" {with-test}

@@ -1,0 +1,9 @@
+; Run the static code-organization policy as part of `dune runtest`.
+(rule
+ (alias runtest)
+ (deps
+  (source_tree src)
+  (source_tree test)
+  (source_tree tools))
+ (action
+  (run sh %{dep:tools/check_organization.sh} %{workspace_root})))

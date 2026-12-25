@@ -17,5 +17,7 @@ type t = {
 val os_to_string : os -> string
 val arch_to_string : arch -> string
 val mode_to_string : mode -> string
+(** [parse "<arch>-<os>"] returns a debug, non-freestanding target. *)
+val parse : string -> t option
 val default : t
 val show : t -> string

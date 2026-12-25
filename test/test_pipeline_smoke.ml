@@ -22,3 +22,18 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
     }
 
     ub-free: yes |}]
+
+let%expect_test "target parsing" =
+  List.iter
+    (fun s ->
+      match Va_base.Target.parse s with
+      | Some t -> print_endline (s ^ " -> " ^ Va_base.Target.show t)
+      | None -> print_endline (s ^ " -> invalid"))
+    [ "x86_64-linux"; "aarch64-macos"; "wasm32-freestanding"; "mips-linux"; "x86_64" ];
+  [%expect
+    {|
+    x86_64-linux -> x86_64-linux/debug 64b
+    aarch64-macos -> aarch64-macos/debug 64b
+    wasm32-freestanding -> wasm32-freestanding/debug 32b
+    mips-linux -> invalid
+    x86_64 -> invalid |}]

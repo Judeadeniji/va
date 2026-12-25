@@ -88,6 +88,14 @@ Dune `(name ...)` fields are snake_case (`va_base`, `va_syntax`); the dotted nam
 - **Public names stay stable when splitting.** A folder's facade defines the module name callers use (`Va_syntax.Lexer.scan`, `Va_syntax.Parser.parse_expr`); private helper modules are hidden behind the facade's `.mli`. Libraries with subfolders put `(include_subdirs unqualified)` at the top level of their `dune` file and prefix helper modules with their component name to avoid collisions.
 - **600-line cap:** No `.ml` or `.mli` file — compiler, harness, or test — may exceed **600 lines**. When a file passes roughly 500 lines and is gaining responsibilities, split it into its folder. Do not shrink code by compressing formatting or moving logic out of OCaml to dodge the cap. Facades stay thin (re-exports and types only).
 - A single file that truly needs more than 600 lines is a signal to split by responsibility, not a reason for a waiver.
+- **Automated enforcement:** `sh tools/check_organization.sh` is the executable source of truth for the mechanical rules below and runs automatically as part of `dune runtest` (via the root `dune` file). It fails on:
+  - any `.ml`/`.mli` under `src/`, `test/`, or `tools/` exceeding 600 lines;
+  - any library `.ml` under `src/` (except `src/main.ml`) or `test/harness/` missing its sibling `.mli`;
+  - a `src/<layer>` directory that is not one of `base`, `syntax`, `hir`, `mir`, `codegen`, `driver`, lacks `(name va_<layer>)`, `(public_name va.<layer>)`, or the `va_<layer>.ml/.mli` facade, or has source subdirectories without `(include_subdirs unqualified)`;
+  - helper modules in `src/<layer>/<component>/` not named `<component>.ml`, `<component>.mli`, or `<component>_*`;
+  - Dune library dependencies outside the allowed DAG and whitelist: `base` → none, `syntax` → `va.base`, `hir` → `va.syntax`, `mir` → `va.hir`, `codegen` → `va.mir`, `driver` → `va.codegen cmdliner`; `src/main.ml`'s `src/dune` → only `va.driver`;
+  - code in the pure layers (`base`, `syntax`, `hir`, `mir`, `codegen`) containing OS/process/filesystem/output calls (`Unix.`, `Sys.`, `open_in`, `print_endline`, `Printf.printf`, bare `exit`, etc.) or top-level mutable state (`let ... = ref`, `Hashtbl.create`).
+- Changing an allowed layer, facade, helper naming rule, or dependency whitelist requires updating both `tools/check_organization.sh` and this section in the same change. Never bypass or weaken the checker to land a file; split or move the code into its proper layer/component instead.
 
 ### 3.4 Compiler Pass Responsibilities
 - **Parser (`va_syntax`):** Parse all syntax in both branches of `if`/`switch` (including untaken `builtin` branches) so dead platform code cannot harbor syntax errors (`D-STD-10`).
