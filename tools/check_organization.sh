@@ -44,7 +44,7 @@ allowed_deps() {
     hir) echo "va.syntax" ;;
     mir) echo "va.hir" ;;
     codegen) echo "va.mir" ;;
-    driver) echo "va.codegen cmdliner" ;;
+    driver) echo "va.codegen cmdliner unix" ;;
     *) return 1 ;;
   esac
 }

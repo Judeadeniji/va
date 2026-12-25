@@ -1,0 +1,62 @@
+open Va_base
+
+let run_command prog args =
+  let argv = Array.of_list (prog :: args) in
+  try
+    let pid = Unix.create_process prog argv Unix.stdin Unix.stdout Unix.stderr in
+    match snd (Unix.waitpid [] pid) with
+    | Unix.WEXITED 0 -> Ok ()
+    | Unix.WEXITED code ->
+        Error (Printf.sprintf "%s failed with exit status %d" prog code)
+    | Unix.WSIGNALED signal ->
+        Error (Printf.sprintf "%s terminated by signal %d" prog signal)
+    | Unix.WSTOPPED signal ->
+        Error (Printf.sprintf "%s stopped by signal %d" prog signal)
+  with Unix.Unix_error (err, fn, _arg) ->
+    Error
+      (Printf.sprintf "could not run %s (%s): %s" prog fn
+         (Unix.error_message err))
+
+let write_file path contents =
+  try
+    Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents);
+    Ok ()
+  with Sys_error msg -> Error msg
+
+let with_temp_file suffix f =
+  let path = Filename.temp_file "va-" suffix in
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
+    (fun () -> f path)
+
+let link (target : Target.t) ~obj ~output =
+  match target.os with
+  | Target.Linux | Target.Freebsd | Target.Freestanding ->
+      run_command "ld.lld"
+        [ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+  | Target.Macos ->
+      run_command "ld64.lld"
+        [ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+  | Target.Windows ->
+      run_command "lld-link"
+        [
+          "/entry:" ^ Target.entry_symbol target.os;
+          "/subsystem:console";
+          "/nodefaultlib";
+          "/out:" ^ output;
+          obj;
+        ]
+
+let build ~target:(target : Target.t) ~llvm_ir ~output =
+  with_temp_file ".ll" (fun input_ll ->
+      with_temp_file ".ll" (fun verified_ll ->
+          with_temp_file ".o" (fun obj ->
+              Result.bind (write_file input_ll llvm_ir) (fun () ->
+                  Result.bind
+                    (run_command "opt"
+                       [ "-passes=verify"; "-S"; input_ll; "-o"; verified_ll ])
+                    (fun () ->
+                      Result.bind
+                        (run_command "llc"
+                           [ "-filetype=obj"; "-o"; obj; verified_ll ])
+                        (fun () -> link target ~obj ~output))))))

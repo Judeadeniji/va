@@ -17,6 +17,9 @@ type t = {
 val all_os : os list
 val all_arch : arch list
 val is_unix : os -> bool
+val entry_symbol : os -> string
+(** Canonical LLVM target triple for this target. *)
+val triple : t -> string
 val os_to_string : os -> string
 val arch_to_string : arch -> string
 val mode_to_string : mode -> string

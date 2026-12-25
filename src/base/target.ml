@@ -19,6 +19,30 @@ let is_unix = function
   | Linux | Macos | Freebsd -> true
   | Windows | Freestanding -> false
 
+let entry_symbol = function
+  | Windows -> "WinMainCRTStartup"
+  | Linux | Macos | Freebsd | Freestanding -> "_start"
+
+let triple (t : t) =
+  let arch =
+    match t.arch with
+    | X86_64 -> "x86_64"
+    | Aarch64 -> "aarch64"
+    | Riscv64 -> "riscv64"
+    | X86 -> "i686"
+    | Arm -> "armv7"
+    | Wasm32 -> "wasm32"
+  in
+  let os =
+    match t.os with
+    | Linux -> "unknown-linux-gnu"
+    | Macos -> "apple-macosx"
+    | Windows -> "pc-windows-msvc"
+    | Freebsd -> "unknown-freebsd"
+    | Freestanding -> "unknown-none"
+  in
+  arch ^ "-" ^ os
+
 let os_to_string = function
   | Linux -> "linux"
   | Macos -> "macos"
