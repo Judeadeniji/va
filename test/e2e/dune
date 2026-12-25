@@ -1,2 +1,4 @@
 (cram
+ (deps
+  %{exe:../../src/main.exe})
  (enabled_if true))
