@@ -15,13 +15,84 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
     {|
     <expr>
     <hir-module>
-
-    define void @va_placeholder() {
     entry:
+    target triple = "x86_64-unknown-linux-gnu"
+
+    define i32 @main() {
+    entry:
+      ret i32 42
+    }
+
+    define void @_start() {
+    entry:
+      %status = call i32 @main()
+      %code = sext i32 %status to i64
+      %ignored = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},~{rcx},~{r11},~{memory}"(i64 60, i64 %code)
       ret void
     }
 
-    ub-free: yes |}]
+    ub-free: yes
+    |}]
+
+let contains ~needle haystack =
+  let nlen = String.length needle and hlen = String.length haystack in
+  let rec go i =
+    if i + nlen > hlen then false
+    else if String.sub haystack i nlen = needle then true
+    else go (i + 1)
+  in
+  go 0
+
+let target arch os = { Va_base.Target.default with arch; os }
+
+let%expect_test "target-specific entry stubs" =
+  let cases =
+    [
+      ( "linux-x86_64",
+        target Va_base.Target.X86_64 Va_base.Target.Linux,
+        [ "target triple = \"x86_64-unknown-linux-gnu\""; "define void @_start()";
+          "\"syscall\""; "i64 60"; "ret i32 42" ],
+        [ "ExitProcess"; "WinMainCRTStartup" ] );
+      ( "macos-aarch64",
+        target Va_base.Target.Aarch64 Va_base.Target.Macos,
+        [ "target triple = \"aarch64-apple-macosx\""; "define void @_start()";
+          "\"svc #0x80\""; "i64 1" ],
+        [ "syscall"; "ExitProcess" ] );
+      ( "windows-x86_64",
+        target Va_base.Target.X86_64 Va_base.Target.Windows,
+        [ "target triple = \"x86_64-pc-windows-msvc\"";
+          "define void @WinMainCRTStartup()"; "@ExitProcess"; "ret i32 42" ],
+        [ "@_start" ] );
+      ( "freestanding-wasm32",
+        target Va_base.Target.Wasm32 Va_base.Target.Freestanding,
+        [ "target triple = \"wasm32-unknown-none\""; "define void @_start()";
+          "call void @llvm.trap()" ],
+        [ "@ExitProcess" ] );
+    ]
+  in
+  List.iter
+    (fun (name, t, expected, forbidden) ->
+      let ir =
+        Test_harness.llvm_ir_of_string ~target:t "fn main() -> int { 42 }"
+      in
+      let ok = List.for_all (fun needle -> contains ~needle ir) expected in
+      let clean =
+        List.for_all (fun needle -> not (contains ~needle ir)) forbidden
+      in
+      let ub_free =
+        match Va_codegen.check_llvm_ir ir with
+        | Ok () -> true
+        | Error _ -> false
+      in
+      Printf.printf "%s ok=%b forbidden_absent=%b ub_free=%b\n" name ok clean
+        ub_free)
+    cases;
+  [%expect
+    {|
+    linux-x86_64 ok=true forbidden_absent=true ub_free=true
+    macos-aarch64 ok=true forbidden_absent=true ub_free=true
+    windows-x86_64 ok=true forbidden_absent=true ub_free=true
+    freestanding-wasm32 ok=true forbidden_absent=true ub_free=true |}]
 
 let%expect_test "target parsing" =
   List.iter

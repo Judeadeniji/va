@@ -5,5 +5,5 @@ open Va_mir
 module Llvm_emit = Llvm_emit
 module Verify_ub_free = Verify_ub_free
 
-val emit_module : Mir.module_ -> string
+val emit_module : target:Va_base.Target.t -> Mir.module_ -> string
 val check_llvm_ir : string -> (unit, string) result

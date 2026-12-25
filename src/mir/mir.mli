@@ -3,7 +3,7 @@
 
 type value = { vname : string }
 
-type instr = Placeholder
+type instr = Ret_const of int64
 
 type block = { bname : string; binstrs : instr list }
 

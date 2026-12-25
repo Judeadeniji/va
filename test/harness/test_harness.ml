@@ -31,4 +31,4 @@ let mir_errors ~target source =
   | Error diags -> diags
 
 let llvm_ir_of_string ~target source =
-  mir_of_string ~target source |> Va_codegen.emit_module
+  mir_of_string ~target source |> Va_codegen.emit_module ~target

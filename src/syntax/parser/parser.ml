@@ -8,4 +8,9 @@ let parse_stmt _target source =
   Ok { Ast.sdesc = Ast.Placeholder; sspan = placeholder_span source }
 
 let parse_file _target source =
-  Ok { Ast.fitems = []; fspan = placeholder_span source }
+  let span = placeholder_span source in
+  Ok
+    {
+      Ast.fitems = [ { Ast.idesc = Ast.Placeholder; ispan = span } ];
+      fspan = span;
+    }
