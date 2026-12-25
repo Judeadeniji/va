@@ -51,14 +51,14 @@ rules.
   background timer threads.
 - Stack-linked `Backdrop` values may cross into `thread.scope` children only;
   passing a stack-linked `Backdrop` to unscoped `thread.spawn` is a compile
-  error (unscoped `thread.spawn` requires `with_cancel(alloc) ->
+  error (unscoped `thread.spawn` requires `with_cancel(alloc):
   (Backdrop, CancelSource) | AllocError`).
 - A frame-local `with_cancel()` takes its node from the caller's own stack—no
   ambient "active frame" lookup.
 - Blocking primitives register an intrusive waiter node on the `Backdrop`;
   cancellation wakes waiters without allocation; deadlines use timed waits.
-- `bd.check() -> void | BackdropError` (tags `.canceled` and
-  `.deadline_exceeded`) and `bd.is_done() -> bool`.
+- `bd.check(): void | BackdropError` (tags `.canceled` and
+  `.deadline_exceeded`) and `bd.is_done(): bool`.
 - `defer src.close()` unlinks and cancels; missing `close()` on a
   `CancelSource` is a compile-time error enforced via `D-CTL-9` flow analysis.
 - `check()` walks the parent chain and reads the monotonic clock;

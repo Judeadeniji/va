@@ -29,7 +29,6 @@ let punct_at source i =
   else if has_at source i "..." then Some (Token.Ellipsis, 3)
   else if has_at source i ".." then Some (Token.Dot_dot, 2)
   else if has_at source i ".?" then Some (Token.Dot_question, 2)
-  else if has_at source i "->" then Some (Token.Arrow, 2)
   else if has_at source i "=>" then Some (Token.Fat_arrow, 2)
   else if has_at source i "==" then Some (Token.Eq_eq, 2)
   else if has_at source i "!=" then Some (Token.Not_eq, 2)

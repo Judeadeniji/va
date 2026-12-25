@@ -177,8 +177,8 @@ in is comptime extern asm unsafe error
 - `union` is removed. Union types follow TypeScript and are written with `|`
   (D-TYP-16). There is no untagged `union` type keyword; C-style untagged
   storage is Q-TYP-12 / Q-SYS-7.
-- `import` is removed from syntax. `import("path")` is a compiler built-in
-  function returning a module namespace (D-MOD-2).
+- `import` is removed from syntax. `@import("path")` is a compiler intrinsic
+  returning a module namespace (D-MOD-2).
 - `loop` is removed. Unbounded iteration is `while true { ... }` (D-CTL-3).
 - `as` is removed. Explicit conversions use Go-style `T(x)` syntax, e.g.
   `u8(x)` (D-TYP-12).
@@ -205,7 +205,7 @@ questions (NFC vs NFD) that have bitten other languages. Reserving keywords
 globally means `type` cannot be a variable name, which is a small cost paid
 once rather than a parser complication paid forever. Each removal replaces a
 keyword with a grammar form that is either clearer (`T(x)`, `A | B`,
-`while true`) or a library built-in (`import(...)`).
+`while true`) or a compiler intrinsic (`@import(...)`).
 
 **Alternatives.** Contextual keywords (Rust, Swift) allow nicer field names at
 the cost of parser complexity; only `test` and `package` are contextual here.
@@ -376,8 +376,8 @@ block       := "{" stmt* "}"
 stmt        := decl | expr_stmt | "return" expr? | ...
 ```
 
-There is no `import` production: `import("path")` is a call to a compiler
-built-in function (D-MOD-2), so `const io = import("std/io")` is an ordinary
+There is no `import` production: `@import("path")` is a compiler intrinsic
+(D-MOD-2), so `const io = @import("std/io")` is an ordinary
 `const_decl` (a compile-time constant). `bind_decl` is the bare immutable
 runtime binding (D-VAL-1); `var_decl` is the mutable form, and `enum_error_decl`
 is the `enum(error)` error enum (D-ERR-8). `bind_decl` and assignment share `name
@@ -414,7 +414,7 @@ column width target; 100 characters as the canonical `va fmt` target width.
   [04 Control flow](04-control-flow.md).
 - Attribute syntax is needed by [07 Memory](07-memory.md) (layout) and
   [11 Systems access](11-systems-access.md) (FFI, volatile).
-- `import` as a built-in function is specified in
+- `@import` as a compiler intrinsic is specified in
   [08 Modules and packages](08-modules-and-packages.md).
 - `unsafe` blocks are specified in [11 Systems access](11-systems-access.md)
   (D-SYS-8).

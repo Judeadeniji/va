@@ -6,7 +6,7 @@
 
 ### D-FUN-1 — Tuple returns
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Functions support tuple returns via `-> (T1, T2, ...)` or `-> (T1 | T2)`. Multiple return values are unpacked at call sites with destructuring assignment.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Functions support tuple returns via `: (T1, T2, ...)` or `: (T1 | T2)`. Multiple return values are unpacked at call sites with destructuring assignment.
 
 ### D-FUN-2 — Value capture only
 

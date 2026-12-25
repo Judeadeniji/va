@@ -27,15 +27,15 @@ disagree with the path.
 
 ### D-MOD-2 — Imports are a compiler intrinsic
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `import` is not a keyword (D-SYN-5); it is a
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `@import(...)` is not a keyword (D-SYN-5); it is a
 compiler intrinsic that takes a string literal (not a runtime string) and
 returns a module type — essentially a glorified struct of the module's
 exported names:
 
 ```
-const io = import("std/io")
-const fmt = import("std/fmt")
-const geometry = import("vendor/geometry")
+const io = @import("std/io")
+const fmt = @import("std/fmt")
+const geometry = @import("vendor/geometry")
 
 io.println("hi")
 fmt.println("{x}")
@@ -45,7 +45,7 @@ geometry.area(shape)
 The binding name is chosen at the call site. The path is relative to the
 package root for dependencies and to the current directory for siblings. There
 are no wildcard imports and no implicit prelude beyond the language builtins.
-`import` resolves at compile time, so its binding may be `const` (D-VAL-2):
+`@import` resolves at compile time, so its binding may be `const` (D-VAL-2):
 a module namespace is a compile-time constant.
 
 **Why.** Explicit imports make the dependency graph readable in the file
@@ -57,7 +57,7 @@ preludes disagree.
 
 **Open sub-questions.** Is there a `use` form to import individual names?
 (Proposal: no in v0; qualification is short enough and unambiguous.) Must
-`import(...)` appear at module scope only, or may it also appear in a function
+`@import(...)` appear at module scope only, or may it also appear in a function
 body? (Proposal: module scope only in v0, so the dependency graph is visible at
 the top of the file.)
 

@@ -177,10 +177,10 @@ let%expect_test "unit: wrapping and saturating operators" =
   print_kinds "+% -% *% +| -| *|";
   [%expect {| +%("+%") -%("-%") *%("*%") +|("+|") -|("-|") *|("*|") eof("") |}]
 
-let%expect_test "unit: range, optional, and arrow punctuation" =
-  print_kinds "? .? .. ..= ... -> =>";
+let%expect_test "unit: range, optional, and case punctuation" =
+  print_kinds "? .? .. ..= ... =>";
   [%expect
-    {| ?("?") .?(".?") ..("..") ..=("..=") ...("...") ->("->") =>("=>") eof("") |}]
+    {| ?("?") .?(".?") ..("..") ..=("..=") ...("...") =>("=>") eof("") |}]
 
 let%expect_test "unit: CRLF normalization" =
   print_kinds "a\r\nb\n";

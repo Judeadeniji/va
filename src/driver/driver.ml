@@ -10,7 +10,7 @@ let format_diagnostics diags =
   String.concat "; " (List.map Diagnostic.show diags)
 
 let compile_stub ~(target : Target.t) =
-  let source = "fn main() -> int { 42 }" in
+  let source = "fn main(): i32 { 42 }" in
   match Va_hir.lower_module ~target source with
   | Error diags -> Error (format_diagnostics diags)
   | Ok hir -> (

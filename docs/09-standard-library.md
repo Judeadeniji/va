@@ -60,14 +60,14 @@ There is no `std` root namespace. Standard package names are reserved and cannot
 **`Bytes`/`[]u8` ↔ `str`/`String` conversions (D-SAF-12 and D-MEM-14):**
 
 - **`str` → `[]u8`/`Bytes` (infallible, always valid UTF-8):**
-  - `s.as_bytes() -> []const u8`: zero-copy read-only byte slice view inheriting `s`'s D-MEM-14 frame/borrow provenance.
-  - `Bytes.from_str_in_frame(s)`, `Bytes.from_str_on_buf(buf, s)`, and `Bytes.from_str(alloc, s) -> Bytes | AllocError` (plus `b.append_str(s)`): copies UTF-8 bytes into an owned mutable `Bytes` buffer.
+  - `s.as_bytes(): []const u8`: zero-copy read-only byte slice view inheriting `s`'s D-MEM-14 frame/borrow provenance.
+  - `Bytes.from_str_in_frame(s)`, `Bytes.from_str_on_buf(buf, s)`, and `Bytes.from_str(alloc, s): Bytes | AllocError` (plus `b.append_str(s)`): copies UTF-8 bytes into an owned mutable `Bytes` buffer.
 - **`[]u8`/`Bytes` → `str`/`String` (UTF-8 validated in safe code):**
-  - `str.from_bytes(slice: []const u8) -> str | Utf8Error` and `b.as_str() -> str | Utf8Error`: validates UTF-8 in $O(n)$ with zero allocation and returns a borrowed `str` slice pointing to the same backing memory, carrying the source's D-MEM-14 provenance.
-  - `b.into_string() -> String | Utf8Error`: consumes an owned `Bytes` value in-place with zero copy if valid UTF-8, preserving its backing mode (`in_frame`, `on_buf`, or `init(alloc)`).
-  - `String.from_bytes_in_frame(slice)`, `String.from_bytes_on_buf(buf, slice)`, and `String.from_bytes(alloc, slice) -> String | (Utf8Error | AllocError)`: validates UTF-8 and copies into a newly owned `String`.
+  - `str.from_bytes(slice: []const u8): str | Utf8Error` and `b.as_str(): str | Utf8Error`: validates UTF-8 in $O(n)$ with zero allocation and returns a borrowed `str` slice pointing to the same backing memory, carrying the source's D-MEM-14 provenance.
+  - `b.into_string(): String | Utf8Error`: consumes an owned `Bytes` value in-place with zero copy if valid UTF-8, preserving its backing mode (`in_frame`, `on_buf`, or `init(alloc)`).
+  - `String.from_bytes_in_frame(slice)`, `String.from_bytes_on_buf(buf, slice)`, and `String.from_bytes(alloc, slice): String | (Utf8Error | AllocError)`: validates UTF-8 and copies into a newly owned `String`.
   - `String.from_bytes_lossy_*` variants: allocate an owned `String` replacing invalid UTF-8 sequences with U+FFFD (`\u{FFFD}`).
-- **Unchecked `unsafe` fast path (D-SAF-12):** `unsafe str.from_bytes_unchecked(slice: []const u8) -> str` and `unsafe b.into_string_unchecked() -> String` bypass UTF-8 validation when callers have externally verified UTF-8 invariants, confined strictly to `unsafe` blocks.
+- **Unchecked `unsafe` fast path (D-SAF-12):** `unsafe str.from_bytes_unchecked(slice: []const u8): str` and `unsafe b.into_string_unchecked(): String` bypass UTF-8 validation when callers have externally verified UTF-8 invariants, confined strictly to `unsafe` blocks.
 
 **No `*anyopaque` in safe `collections` (D-SAF-12).** `PtrList` with `*anyopaque` and unchecked casts is rejected from `collections` so safe code cannot forge pointers or violate type soundness. Any raw untyped pointer buffer belongs in `mem` using VA's raw pointer type (D-TYP-8 / D-SYS-5) with `unsafe` element access.
 
@@ -128,11 +128,11 @@ documented default.)
 
 ```
 struct Reader {
-    read: fn(self: *Reader, buf: []u8) -> usize | IoError  // 0 signals EOF
+    read: fn(self: *Reader, buf: []u8): usize | IoError  // 0 signals EOF
 }
 struct Writer {
-    write: fn(self: *Writer, data: []const u8) -> usize | IoError
-    flush: fn(self: *Writer) -> void | IoError
+    write: fn(self: *Writer, data: []const u8): usize | IoError
+    flush: fn(self: *Writer): void | IoError
 }
 ```
 
@@ -211,13 +211,13 @@ and runs defer normally. Document that buffered output must be flushed before
 
 **Compile-time target introspection, Level-2 HIR pruning, and file-level filtering (`builtin`, D-CMP-3, Q-STD-2, Q-STD-3):**
 
-- **Importable `builtin` target enums and constants:** `import "builtin"` exposes `builtin.os` (`enum Os { linux, macos, windows, freebsd, freestanding }`, plus `builtin.os.is_unix()`), `builtin.arch` (`enum Arch { x86_64, aarch64, riscv64, x86, arm, wasm32 }`), `builtin.endian` (`enum Endian { little, big }`), `builtin.ptr_bits` (`u8`: `32` or `64`), and `builtin.mode` (`enum BuildMode { debug, release_safe, release_fast }`). Because `builtin` has no OS runtime dependencies, it is available in both hosted and `--freestanding` builds.
+- **Importable `builtin` target enums and constants:** `@import("builtin")` exposes `builtin.os` (`enum Os { linux, macos, windows, freebsd, freestanding }`, plus `builtin.os.is_unix()`), `builtin.arch` (`enum Arch { x86_64, aarch64, riscv64, x86, arm, wasm32 }`), `builtin.endian` (`enum Endian { little, big }`), `builtin.ptr_bits` (`u8`: `32` or `64`), and `builtin.mode` (`enum BuildMode { debug, release_safe, release_fast }`). Because `builtin` has no OS runtime dependencies, it is available in both hosted and `--freestanding` builds.
 - **Level-2 HIR constant folding and untaken-branch pruning:** Any `if` or `switch` whose condition evaluates to a compile-time `builtin` target/build constant is resolved in **HIR** prior to name resolution and typechecking of branch bodies. All branches are syntax-parsed (preventing dead-branch syntax rot), while **only the taken branch is name-resolved, typechecked, and lowered to MIR/LLVM**. Untaken branches may reference OS- or ISA-specific symbols without causing unresolved-symbol errors on other targets, and zero branch instructions ever reach MIR or LLVM in any build mode.
 - **File-level target filtering:** Package file discovery filters source files matching `<stem>_<os>.va`, `<stem>_<arch>.va`, `<stem>_<os>_<arch>.va` (canonical `os`-then-`arch` suffix order), and `<stem>_unix.va` / `<stem>_unix_<arch>.va` (where `_unix` matches `.linux`, `.macos`, and `.freebsd`). Files whose platform/architecture suffix does not match the active target are excluded before compilation.
 
 **Unified `io.Reader` / `io.Writer` and sink architecture (`io`, integrating D-TYP-21, D-MEM-14, D-MEM-10, and Q-STD-3):**
 
-- **Concrete vtable interfaces (no v0 generics required):** `io.Reader` (`read(buf: []u8) -> usize | IoError`, where `0` signals EOF) and `io.Writer` (`write(data: []const u8) -> usize | IoError`, plus `flush() -> void | IoError`) are uniform fat-pointer/vtable values (matching `mem.Allocator` in D-MEM-2). Every byte-oriented API across `io`, `fs`, `collections`, `fmt`, and user libraries accepts or exposes `io.Reader` / `io.Writer` directly.
+- **Concrete vtable interfaces (no v0 generics required):** `io.Reader` (`read(buf: []u8): usize | IoError`, where `0` signals EOF) and `io.Writer` (`write(data: []const u8): usize | IoError`, plus `flush(): void | IoError`) are uniform fat-pointer/vtable values (matching `mem.Allocator` in D-MEM-2). Every byte-oriented API across `io`, `fs`, `collections`, `fmt`, and user libraries accepts or exposes `io.Reader` / `io.Writer` directly.
 - **Seamless source/destination switching and sinks:** Because `io.Reader` and `io.Writer` share a single concrete runtime representation, callers can swap sources or destinations dynamically (`stdout`, `fs.File`, `collections.Bytes`, `FixedWriter`, future network streams, or `io.sink()`), retarget live streams via `io.SwitchReader` / `io.SwitchWriter`, fan out writes via `io.MultiWriter`, or mirror reads via `io.TeeReader`. `io.sink()` provides a first-class discarding `io.Writer` sink; `io.empty()` and `io.zero()` provide canonical `io.Reader` sources.
 - **Zero-hidden-allocation streaming (D-MEM-14):** `io.copy_buf(dst: io.Writer, src: io.Reader, scratch: []u8)` and `io.copy_in_frame(dst, src)` stream data using caller-provided or lexical-frame scratch buffers without touching a heap allocator. Convenience helpers `read_all`, `read_exact`, and `write_all` work uniformly over any `io.Reader` / `io.Writer`.
 - **Freestanding vs. hosted split (Q-STD-3):** All `io` interfaces, memory/slice adapters, buffered wrappers, combinators, sinks, and copy helpers are OS-independent and available in freestanding builds; only `io.stdin`, `io.stdout`, and `io.stderr` are hosted-only.
@@ -225,10 +225,10 @@ and runs defer normally. Document that buffered output must be flushed before
 **Full `fmt` engine from day 1 (`fmt`, integrating D-CMP-3, D-MEM-14, D-MEM-7, and D-TYP-21):**
 
 - **Zero-hidden-allocation output targets:**
-  - `fmt.write(writer: io.Writer, template, ...)` / `fmt.writeln(...) -> void | IoError`: stream directly to any `io.Writer` (files, `collections.Bytes`, `collections.String`, `io.sink()`, custom writers) with zero intermediate heap allocation.
-  - `fmt.buf_print(buf: []u8, template, ...) -> str | AllocError`: format into a caller-provided slice (D-MEM-14) with zero OS or heap calls, returning `AllocError.OutOfMemory` if `buf` is too small.
-  - `fmt.frame_print(template, ...) -> str`: allocate the formatted string inside the active lexical/call-frame bump-arena (D-MEM-14), reclaimed in $O(1)$ on frame exit and statically prevented from escaping the frame.
-  - `fmt.alloc_print(alloc, template, ...) -> collections.String | AllocError`: format into an explicit `mem.Allocator`-backed `collections.String` (D-MEM-7, D-MEM-10).
+  - `fmt.write(writer: io.Writer, template, ...)` / `fmt.writeln(...): void | IoError`: stream directly to any `io.Writer` (files, `collections.Bytes`, `collections.String`, `io.sink()`, custom writers) with zero intermediate heap allocation.
+  - `fmt.buf_print(buf: []u8, template, ...): str | AllocError`: format into a caller-provided slice (D-MEM-14) with zero OS or heap calls, returning `AllocError.OutOfMemory` if `buf` is too small.
+  - `fmt.frame_print(template, ...): str`: allocate the formatted string inside the active lexical/call-frame bump-arena (D-MEM-14), reclaimed in $O(1)$ on frame exit and statically prevented from escaping the frame.
+  - `fmt.alloc_print(alloc, template, ...): collections.String | AllocError`: format into an explicit `mem.Allocator`-backed `collections.String` (D-MEM-7, D-MEM-10).
   - `fmt.print(...)`, `fmt.println(...)`, `fmt.eprint(...)`, and `fmt.eprintln(...)`: hosted convenience wrappers writing to `io.stdout` / `io.stderr`.
 - **Complete format specifier mini-language (compile-time checked):** Supports positional placeholders (`{}`, `{0}`, `{1}`), named placeholders (`{name}`), literal brace escaping (`{{`, `}}`), fill and alignment (`<`, `>`, `^`, sign-aware numeric zero-padding `=`), explicit signs (`+`, `-`, space), alternate forms (`#` for `0x`/`0b`/`0o` prefixes and multi-line `{:#?}` pretty-printing), static and dynamic width/precision (`{:*>` / `{:.*}`), and representation types (`d`, `x`/`X`, `o`, `b`, `p`, `c`, `s`, `q` escaped strings/bytes, `e`/`E`, `f`/`F`, shortest round-trip `g`, and `?` structural debug). Compile-time format strings are validated in HIR/MIR for placeholder arity, index bounds, and type compatibility with format specifiers.
 - **Pure-VA numeric and float formatting (D-CMP-3):** All integer formatting and IEEE-754 floating-point formatting (`f16`/`f32`/`f64`, including shortest round-trip Ryū/Dragonbox-class formatting plus fixed and scientific notation) are implemented in pure VA with zero `libc`/`snprintf` dependency.

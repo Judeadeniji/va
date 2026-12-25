@@ -48,7 +48,6 @@ type punct =
   | Dot_dot_eq
   | Ellipsis
   | Question
-  | Arrow
   | Fat_arrow
   | Plus
   | Minus
@@ -189,7 +188,6 @@ let punct_to_string = function
   | Dot_dot_eq -> "..="
   | Ellipsis -> "..."
   | Question -> "?"
-  | Arrow -> "->"
   | Fat_arrow -> "=>"
   | Plus -> "+"
   | Minus -> "-"
