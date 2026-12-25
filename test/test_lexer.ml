@@ -9,22 +9,26 @@ let tokens_exn source =
       failwith (String.concat "; " (List.map Diagnostic.show diags))
 
 let print_tokens source =
-  List.iter (fun tok -> print_endline (Va_syntax.Token.show tok)) (tokens_exn source)
+  List.iter
+    (fun tok -> print_endline (Va_syntax.Token.show tok))
+    (tokens_exn source)
 
 let print_kinds source =
   List.iter
     (fun (tok : Va_syntax.Token.t) ->
-      Printf.printf "%s(%S)\n" (Va_syntax.Token.kind_to_string tok.kind)
+      Printf.printf "%s(%S)\n"
+        (Va_syntax.Token.kind_to_string tok.kind)
         tok.lexeme)
     (tokens_exn source)
 
 let%expect_test "keywords and contextual identifiers" =
   print_kinds
     "fn var const type struct enum pub return if else switch case for while \
-     break continue defer errdefer true false null in is comptime extern asm unsafe \
-     error test bench try catch package let union import loop as distinct \
-     undefined orelse _ _x x1";
-  [%expect {|
+     break continue defer errdefer true false null in is comptime extern asm \
+     unsafe error test bench try catch package let union import loop as \
+     distinct undefined orelse _ _x x1";
+  [%expect
+    {|
     fn("fn")
     var("var")
     const("const")
@@ -76,7 +80,8 @@ let%expect_test "numeric literals" =
   print_kinds
     "123 0xFF 0o755 0b1010 1_000_000 1.0 1e9 1.5e-3 0x1p3 0x1.8P-2 08 1_0_0 \
      0xff_ff 1..10 1..=10";
-  [%expect {|
+  [%expect
+    {|
     int("123")
     int("0xFF")
     int("0o755")
@@ -103,7 +108,8 @@ let%expect_test "string raw fenced and char literals" =
   print_tokens
     {|"text\n" r"no \escapes" 'a' '\n' '\u{1F600}' "\x41\u{1F600}\0\\\""|};
   print_tokens "```\nline 1\r\n  line 2\n  ```";
-  [%expect {|
+  [%expect
+    {|
     string("\"text\\n\"") f0:0..8
     raw_string("r\"no \\escapes\"") f0:9..23
     char("'a'") f0:24..27
@@ -117,7 +123,8 @@ let%expect_test "string raw fenced and char literals" =
 
 let%expect_test "attributes and intrinsics" =
   print_tokens {|#[align(16)] @is_error(x) @import("memory") @int_cast @_foo|};
-  [%expect {|
+  [%expect
+    {|
     #[("#[") f0:0..2
     ident("align") f0:2..7
     (("(") f0:7..8
@@ -141,7 +148,8 @@ let%expect_test "operators" =
   print_kinds
     "( ) [ ] { } , : . ? -> => .. ..= ... + - * / % & | ^ ~ ! << >> && || = == \
      != < <= > >= += -= *= /= %= &= |= ^= <<= >>= +% -% *% +| -| *|";
-  [%expect {|
+  [%expect
+    {|
     (("(")
     )(")")
     [("[")
@@ -207,7 +215,8 @@ a /// doc
  */
 b|};
   print_tokens "a\r\nb\r\n";
-  [%expect {|
+  [%expect
+    {|
     newline("\n") f0:7..8
     newline("\n") f0:37..38
     ident("a") f0:38..39
@@ -258,7 +267,8 @@ let%expect_test "lexer diagnostics" =
       "\"\\u{}\"";
       "\"\\u{110000}\"";
     ];
-  [%expect {|
+  [%expect
+    {|
     ";": error[E0101]: semicolons are not part of VA syntax (f0:0..1)
     "x;": error[E0101]: semicolons are not part of VA syntax (f0:1..2)
     "\255": error[E0100]: invalid UTF-8 sequence (f0:0..1)

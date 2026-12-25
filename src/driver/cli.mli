@@ -10,13 +10,9 @@ type config = {
   mode : Va_base.Target.mode;
 }
 
-type outcome =
-  | Config of config
-  | Help
-  | Version
-  | Invalid_cli
+type outcome = Config of config | Help | Version | Invalid_cli
 
 val show : config -> string
 
-(** Parse [Sys.argv] and report what the driver should do. *)
 val eval : unit -> outcome
+(** Parse [Sys.argv] and report what the driver should do. *)

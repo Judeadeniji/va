@@ -50,23 +50,39 @@ let%expect_test "target-specific entry stubs" =
     [
       ( "linux-x86_64",
         target Va_base.Target.X86_64 Va_base.Target.Linux,
-        [ "target triple = \"x86_64-unknown-linux-gnu\""; "define void @_start()";
-          "\"syscall\""; "i64 60"; "ret i32 42" ],
+        [
+          "target triple = \"x86_64-unknown-linux-gnu\"";
+          "define void @_start()";
+          "\"syscall\"";
+          "i64 60";
+          "ret i32 42";
+        ],
         [ "ExitProcess"; "WinMainCRTStartup" ] );
       ( "macos-aarch64",
         target Va_base.Target.Aarch64 Va_base.Target.Macos,
-        [ "target triple = \"aarch64-apple-macosx\""; "define void @_start()";
-          "\"svc #0x80\""; "i64 1" ],
+        [
+          "target triple = \"aarch64-apple-macosx\"";
+          "define void @_start()";
+          "\"svc #0x80\"";
+          "i64 1";
+        ],
         [ "syscall"; "ExitProcess" ] );
       ( "windows-x86_64",
         target Va_base.Target.X86_64 Va_base.Target.Windows,
-        [ "target triple = \"x86_64-pc-windows-msvc\"";
-          "define void @WinMainCRTStartup()"; "@ExitProcess"; "ret i32 42" ],
+        [
+          "target triple = \"x86_64-pc-windows-msvc\"";
+          "define void @WinMainCRTStartup()";
+          "@ExitProcess";
+          "ret i32 42";
+        ],
         [ "@_start" ] );
       ( "freestanding-wasm32",
         target Va_base.Target.Wasm32 Va_base.Target.Freestanding,
-        [ "target triple = \"wasm32-unknown-none\""; "define void @_start()";
-          "call void @llvm.trap()" ],
+        [
+          "target triple = \"wasm32-unknown-none\"";
+          "define void @_start()";
+          "call void @llvm.trap()";
+        ],
         [ "@ExitProcess" ] );
     ]
   in
@@ -100,7 +116,13 @@ let%expect_test "target parsing" =
       match Va_base.Target.parse s with
       | Some t -> print_endline (s ^ " -> " ^ Va_base.Target.show t)
       | None -> print_endline (s ^ " -> invalid"))
-    [ "x86_64-linux"; "aarch64-macos"; "wasm32-freestanding"; "mips-linux"; "x86_64" ];
+    [
+      "x86_64-linux";
+      "aarch64-macos";
+      "wasm32-freestanding";
+      "mips-linux";
+      "x86_64";
+    ];
   [%expect
     {|
     x86_64-linux -> x86_64-linux/debug 64b

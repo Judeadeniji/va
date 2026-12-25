@@ -1,7 +1,8 @@
 open Va_base
+
 open Va_hir
-(** Facade for the [va.mir] library: HIR lowering, flow and escape checks,
-    and deterministic MIR printing. Pure; no I/O. *)
+(** Facade for the [va.mir] library: HIR lowering, flow and escape checks, and
+    deterministic MIR printing. Pure; no I/O. *)
 
 module Mir = Mir
 module Lower_hir = Lower_hir

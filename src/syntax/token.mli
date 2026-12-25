@@ -32,13 +32,7 @@ type keyword =
   | Unsafe
   | Error
 
-type literal =
-  | Int
-  | Float
-  | String
-  | Raw_string
-  | Fenced_string
-  | Char
+type literal = Int | Float | String | Raw_string | Fenced_string | Char
 
 type punct =
   | LParen
@@ -104,11 +98,7 @@ type kind =
   | Newline
   | Punct of punct
 
-type t = {
-  kind : kind;
-  lexeme : string;
-  span : Span.t;
-}
+type t = { kind : kind; lexeme : string; span : Span.t }
 
 val keyword_to_string : keyword -> string
 val keyword_of_string : string -> keyword option

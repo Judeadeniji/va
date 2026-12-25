@@ -132,6 +132,18 @@ for d in src/base src/syntax src/hir src/mir src/codegen; do
   done
 done
 
+# 5. All OCaml sources are ocamlformat-clean at the version pinned in .ocamlformat.
+if ! command -v ocamlformat >/dev/null 2>&1; then
+  fail "ocamlformat not found on PATH (expected per the .ocamlformat version pin)"
+else
+  for f in $(find src test tools -type f \( -name '*.ml' -o -name '*.mli' \) | sort); do
+    if ! out=$(ocamlformat --check "$f" 2>&1); then
+      fail "$f is not ocamlformat-clean (fix with: ocamlformat --inplace $f)"
+      printf '%s\n' "$out" >&2
+    fi
+  done
+fi
+
 if [ "$failures" -ne 0 ]; then
   printf 'organization: %d violation(s); see AGENTS.md section 3\n' "$failures" >&2
   exit 1

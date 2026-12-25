@@ -16,9 +16,9 @@ let compile_stub ~(target : Target.t) =
   | Ok hir -> (
       match Va_mir.lower_module ~target hir with
       | Error diags -> Error (format_diagnostics diags)
-      | Ok mir ->
+      | Ok mir -> (
           let ir = Va_codegen.emit_module ~target mir in
-          (match Va_codegen.check_llvm_ir ir with
+          match Va_codegen.check_llvm_ir ir with
           | Error msg -> Error msg
           | Ok () -> Ok ir))
 
@@ -44,7 +44,8 @@ let run_program path =
     | Unix.WSIGNALED signal -> 128 + signal
     | Unix.WSTOPPED signal -> 128 + signal
   with Unix.Unix_error (err, _, _) ->
-    prerr_endline ("error: failed to run " ^ path ^ ": " ^ Unix.error_message err);
+    prerr_endline
+      ("error: failed to run " ^ path ^ ": " ^ Unix.error_message err);
     1
 
 let fail msg =

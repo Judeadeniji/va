@@ -1,4 +1,5 @@
 open Va_base
+
 open Va_hir
 (** Typed HIR -> SSA MIR lowering. Skeleton placeholder. *)
 

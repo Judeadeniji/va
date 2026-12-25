@@ -30,13 +30,7 @@ type keyword =
   | Unsafe
   | Error
 
-type literal =
-  | Int
-  | Float
-  | String
-  | Raw_string
-  | Fenced_string
-  | Char
+type literal = Int | Float | String | Raw_string | Fenced_string | Char
 
 type punct =
   | LParen
@@ -102,11 +96,7 @@ type kind =
   | Newline
   | Punct of punct
 
-type t = {
-  kind : kind;
-  lexeme : string;
-  span : Span.t;
-}
+type t = { kind : kind; lexeme : string; span : Span.t }
 
 let keyword_to_string = function
   | Fn -> "fn"

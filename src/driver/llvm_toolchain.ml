@@ -3,7 +3,9 @@ open Va_base
 let run_command prog args =
   let argv = Array.of_list (prog :: args) in
   try
-    let pid = Unix.create_process prog argv Unix.stdin Unix.stdout Unix.stderr in
+    let pid =
+      Unix.create_process prog argv Unix.stdin Unix.stdout Unix.stderr
+    in
     match snd (Unix.waitpid [] pid) with
     | Unix.WEXITED 0 -> Ok ()
     | Unix.WEXITED code ->
@@ -19,7 +21,8 @@ let run_command prog args =
 
 let write_file path contents =
   try
-    Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents);
+    Out_channel.with_open_bin path (fun oc ->
+        Out_channel.output_string oc contents);
     Ok ()
   with Sys_error msg -> Error msg
 
@@ -47,7 +50,7 @@ let link (target : Target.t) ~obj ~output =
           obj;
         ]
 
-let build ~target:(target : Target.t) ~llvm_ir ~output =
+let build ~(target : Target.t) ~llvm_ir ~output =
   with_temp_file ".ll" (fun input_ll ->
       with_temp_file ".ll" (fun verified_ll ->
           with_temp_file ".o" (fun obj ->

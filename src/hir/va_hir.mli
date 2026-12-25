@@ -1,4 +1,5 @@
 open Va_base
+
 open Va_syntax
 (** Facade for the [va.hir] library: lowering, [builtin] pruning, name
     resolution, typechecking, and printing. Pure; no I/O. *)

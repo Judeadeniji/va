@@ -9,11 +9,7 @@ type config = {
   mode : Va_base.Target.mode;
 }
 
-type outcome =
-  | Config of config
-  | Help
-  | Version
-  | Invalid_cli
+type outcome = Config of config | Help | Version | Invalid_cli
 
 let target_conv : Va_base.Target.t Arg.conv =
   Arg.Conv.make ~docv:"ARCH-OS"
@@ -43,8 +39,7 @@ let target_opt =
        ~doc:"target arch-os (e.g. x86_64-linux)")
 
 let freestanding_flag =
-  Arg.flag
-    (Arg.info [ "freestanding" ] ~doc:"freestanding build (no libc)")
+  Arg.flag (Arg.info [ "freestanding" ] ~doc:"freestanding build (no libc)")
 
 let mode_opt =
   Arg.opt mode_conv Va_base.Target.Debug
@@ -59,8 +54,7 @@ let term =
   Term.(
     const (fun command target freestanding mode ->
         { command; target; freestanding; mode })
-    $ Arg.value command_arg
-    $ Arg.value target_opt
+    $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
     $ Arg.value mode_opt)
 

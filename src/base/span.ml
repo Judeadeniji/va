@@ -1,10 +1,5 @@
 type file_id = int
-
-type t = {
-  file_id : file_id;
-  start_off : int;
-  end_off : int;
-}
+type t = { file_id : file_id; start_off : int; end_off : int }
 
 let dummy = { file_id = -1; start_off = 0; end_off = 0 }
 

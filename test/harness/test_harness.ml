@@ -26,9 +26,7 @@ let mir_of_string ~target source =
 
 let mir_errors ~target source =
   let hir = hir_of_string ~target source in
-  match Va_mir.lower_module ~target hir with
-  | Ok _ -> []
-  | Error diags -> diags
+  match Va_mir.lower_module ~target hir with Ok _ -> [] | Error diags -> diags
 
 let llvm_ir_of_string ~target source =
   mir_of_string ~target source |> Va_codegen.emit_module ~target

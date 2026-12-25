@@ -4,8 +4,7 @@ open Va_hir
 let lower_fn (_target : Target.t) (_item : Hir.item) : Mir.fn =
   {
     fname = "main";
-    fblocks =
-      [ { bname = "entry"; binstrs = [ Mir.Ret_const 42L ] } ];
+    fblocks = [ { bname = "entry"; binstrs = [ Mir.Ret_const 42L ] } ];
   }
 
 let lower_item = lower_fn

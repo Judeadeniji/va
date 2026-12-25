@@ -1,14 +1,9 @@
 open Va_base
 
-type syscall = {
-  asm : string;
-  constraints : string;
-  nr : int;
-  wide : bool;
-}
+type syscall = { asm : string; constraints : string; nr : int; wide : bool }
 
 let unix_syscall (t : Target.t) : syscall option =
-  match t.arch, t.os with
+  match (t.arch, t.os) with
   | Target.X86_64, Target.Linux ->
       Some
         {
@@ -105,17 +100,15 @@ let unix_syscall (t : Target.t) : syscall option =
           nr = 1;
           wide = false;
         }
-  | ( (Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86
-      | Target.Arm),
+  | ( (Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86 | Target.Arm),
       Target.Windows )
-  | ( (Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86
-      | Target.Arm),
+  | ( (Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86 | Target.Arm),
       Target.Freestanding )
-  | (Target.Wasm32, (Target.Linux | Target.Macos | Target.Freebsd))
+  | Target.Wasm32, (Target.Linux | Target.Macos | Target.Freebsd)
   | Target.X86, Target.Macos
   | Target.Arm, Target.Macos
   | Target.Riscv64, Target.Macos
-  | (Target.Wasm32, (Target.Windows | Target.Freestanding)) ->
+  | Target.Wasm32, (Target.Windows | Target.Freestanding) ->
       None
 
 let unix_entry (sys : syscall) =

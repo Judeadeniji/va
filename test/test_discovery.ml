@@ -2,7 +2,6 @@ open Va_base
 open Va_driver
 
 let target arch os = { Target.default with arch; os }
-
 let linux_x86_64 = target Target.X86_64 Target.Linux
 let linux_aarch64 = target Target.Aarch64 Target.Linux
 let macos_aarch64 = target Target.Aarch64 Target.Macos
@@ -26,9 +25,18 @@ let%expect_test "suffixes_for excludes _unix on non-unix targets" =
 let%expect_test "os suffixes" =
   List.iter
     (fun path -> print_endline (accept linux_x86_64 path))
-    [ "main.va"; "fs_linux.va"; "fs_macos.va"; "fs_windows.va";
-      "fs_freebsd.va"; "fs_freestanding.va"; "src/io/fs_linux.va";
-      "src/io/fs_windows.va"; "README.md"; "fs_linux.txt" ];
+    [
+      "main.va";
+      "fs_linux.va";
+      "fs_macos.va";
+      "fs_windows.va";
+      "fs_freebsd.va";
+      "fs_freestanding.va";
+      "src/io/fs_linux.va";
+      "src/io/fs_windows.va";
+      "README.md";
+      "fs_linux.txt";
+    ];
   [%expect
     {|
     main.va -> true
@@ -45,14 +53,16 @@ let%expect_test "os suffixes" =
 let%expect_test "arch and composite suffixes" =
   List.iter
     (fun (t, path) -> print_endline (accept t path))
-    [ (linux_x86_64, "simd_x86_64.va");
+    [
+      (linux_x86_64, "simd_x86_64.va");
       (linux_aarch64, "simd_x86_64.va");
       (windows_x86_64, "simd_x86_64.va");
       (linux_x86_64, "sys_linux_x86_64.va");
       (linux_x86_64, "sys_windows_x86_64.va");
       (linux_aarch64, "sys_linux_x86_64.va");
       (windows_x86_64, "sys_windows_x86_64.va");
-      (linux_x86_64, "sys_windows_aarch64.va") ];
+      (linux_x86_64, "sys_windows_aarch64.va");
+    ];
   [%expect
     {|
     simd_x86_64.va -> true
@@ -67,12 +77,14 @@ let%expect_test "arch and composite suffixes" =
 let%expect_test "unix suffixes" =
   let paths = [ "backend_unix.va"; "backend_unix_x86_64.va" ] in
   List.iter
-    (fun t ->
-      List.iter
-        (fun path -> print_endline (accept t path))
-        paths)
-    [ linux_x86_64; macos_aarch64; freebsd_x86_64; windows_x86_64;
-      freestanding_wasm32 ];
+    (fun t -> List.iter (fun path -> print_endline (accept t path)) paths)
+    [
+      linux_x86_64;
+      macos_aarch64;
+      freebsd_x86_64;
+      windows_x86_64;
+      freestanding_wasm32;
+    ];
   [%expect
     {|
     backend_unix.va -> true
@@ -92,19 +104,23 @@ let%expect_test "generic stems containing platform words" =
       let path = "linux_tools.va" in
       print_endline (accept t path))
     [ linux_x86_64; windows_x86_64 ];
-  [%expect
-    {|
+  [%expect {|
     linux_tools.va -> true
     linux_tools.va -> true |}]
 
 let%expect_test "filter preserves order" =
   let paths =
-    [ "z.va"; "a_linux.va"; "b_windows.va"; "c_unix.va";
-      "d_linux_x86_64.va"; "e_x86_64.va" ]
+    [
+      "z.va";
+      "a_linux.va";
+      "b_windows.va";
+      "c_unix.va";
+      "d_linux_x86_64.va";
+      "e_x86_64.va";
+    ]
   in
   List.iter
-    (fun t ->
-      print_endline (String.concat " " (Discovery.filter t paths)))
+    (fun t -> print_endline (String.concat " " (Discovery.filter t paths)))
     [ linux_x86_64; windows_x86_64; macos_aarch64 ];
   [%expect
     {|

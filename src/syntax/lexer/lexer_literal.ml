@@ -5,9 +5,7 @@ let err ~code source start end_off msg =
     (Va_base.Diagnostic.error ~code ~span:(Va_base.Span.make start end_off) msg)
 
 let is_digit c = c >= '0' && c <= '9'
-
-let is_hex c =
-  is_digit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+let is_hex c = is_digit c || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
 let hex_digit c =
   if is_digit c then Some (Char.code c - Char.code '0')
@@ -17,13 +15,12 @@ let hex_digit c =
 
 let is_octal c = c >= '0' && c <= '7'
 let is_binary c = c = '0' || c = '1'
-let is_ident_start c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+
+let is_ident_start c =
+  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 
 let is_alnum c =
-  is_digit c
-  || (c >= 'a' && c <= 'z')
-  || (c >= 'A' && c <= 'Z')
-  || c = '_'
+  is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
 
 let valid_scalar cp =
   cp >= 0 && cp <= 0x10FFFF && not (cp >= 0xD800 && cp <= 0xDFFF)
@@ -64,7 +61,9 @@ let validate_escape source slash ~in_char =
             "invalid escape sequence \\'"
     | 'x' ->
         if slash + 3 < len then
-          match (hex_digit source.[slash + 2], hex_digit source.[slash + 3]) with
+          match
+            (hex_digit source.[slash + 2], hex_digit source.[slash + 3])
+          with
           | Some _, Some _ -> Ok (slash + 4)
           | _ ->
               err ~code:"E0104" source slash (slash + 4)
@@ -74,8 +73,7 @@ let validate_escape source slash ~in_char =
             "incomplete hexadecimal escape sequence"
     | 'u' ->
         if slash + 2 >= len || source.[slash + 2] <> '{' then
-          err ~code:"E0104" source slash (slash + 2)
-            "expected '{' after \\u"
+          err ~code:"E0104" source slash (slash + 2) "expected '{' after \\u"
         else
           let digits_start = slash + 3 in
           let rec find_close i =
@@ -161,8 +159,7 @@ let scan_fenced_string source start =
     if i + 2 >= len then
       err ~code:"E0103" source start (start + 3)
         "unterminated fenced string literal"
-    else if
-      source.[i] = '`' && source.[i + 1] = '`' && source.[i + 2] = '`'
+    else if source.[i] = '`' && source.[i + 1] = '`' && source.[i + 2] = '`'
     then Ok (i + 3)
     else if source.[i] = '\r' then
       if i + 1 < len && source.[i + 1] = '\n' then find (i + 2)
@@ -212,8 +209,7 @@ let scan_digit_run is_digit source pos =
       else if c = '_' then go (i + 1) false
       else (i, last_digit)
   in
-  if pos < len && is_digit source.[pos] then go (pos + 1) true
-  else (pos, false)
+  if pos < len && is_digit source.[pos] then go (pos + 1) true else (pos, false)
 
 let scan_required_digits is_digit source lit_start pos missing_msg =
   let len = String.length source in
@@ -230,9 +226,7 @@ let scan_exponent is_digit source lit_start marker =
   let len = String.length source in
   let pos = marker + 1 in
   let pos =
-    if
-      pos < len && (source.[pos] = '+' || source.[pos] = '-')
-    then pos + 1
+    if pos < len && (source.[pos] = '+' || source.[pos] = '-') then pos + 1
     else pos
   in
   scan_required_digits is_digit source lit_start pos
@@ -240,9 +234,12 @@ let scan_exponent is_digit source lit_start marker =
 
 let check_suffix source lit_start end_off =
   let len = String.length source in
-  if end_off < len && (is_ident_start source.[end_off] || is_digit source.[end_off])
+  if
+    end_off < len
+    && (is_ident_start source.[end_off] || is_digit source.[end_off])
   then
-    err ~code:"E0105" source lit_start (min len (end_off + 1))
+    err ~code:"E0105" source lit_start
+      (min len (end_off + 1))
       "invalid suffix on numeric literal"
   else Ok ()
 
@@ -253,7 +250,7 @@ let scan_decimal source start =
       "numeric literal requires at least one digit"
   with
   | Error _ as error -> error
-  | Ok int_end ->
+  | Ok int_end -> (
       let frac =
         if
           int_end + 1 < len
@@ -268,9 +265,9 @@ let scan_decimal source start =
           | Ok end_off -> Ok (end_off, true)
         else Ok (int_end, false)
       in
-      (match frac with
+      match frac with
       | Error _ as error -> error
-      | Ok (after_frac, is_float) ->
+      | Ok (after_frac, is_float) -> (
           let exp =
             if
               after_frac < len
@@ -281,15 +278,13 @@ let scan_decimal source start =
               | Ok end_off -> Ok (end_off, true)
             else Ok (after_frac, is_float)
           in
-          (match exp with
+          match exp with
           | Error _ as error -> error
           | Ok (end_off, is_float) -> (
               match check_suffix source start end_off with
               | Error _ as error -> error
               | Ok () ->
-                  Ok
-                    ( (if is_float then Token.Float else Token.Int),
-                      end_off ))))
+                  Ok ((if is_float then Token.Float else Token.Int), end_off))))
 
 let scan_hex source start =
   let len = String.length source in
@@ -298,7 +293,7 @@ let scan_hex source start =
       "expected at least one hexadecimal digit"
   with
   | Error _ as error -> error
-  | Ok mantissa_end ->
+  | Ok mantissa_end -> (
       let dot =
         if
           mantissa_end + 1 < len
@@ -313,23 +308,22 @@ let scan_hex source start =
           | Ok end_off -> Ok (end_off, true)
         else Ok (mantissa_end, false)
       in
-      (match dot with
+      match dot with
       | Error _ as error -> error
-      | Ok (after_mantissa, has_dot) ->
+      | Ok (after_mantissa, has_dot) -> (
           let exp =
             if
               after_mantissa < len
-              && (source.[after_mantissa] = 'p'
-                 || source.[after_mantissa] = 'P')
+              && (source.[after_mantissa] = 'p' || source.[after_mantissa] = 'P')
             then
               match scan_exponent is_digit source start after_mantissa with
               | Error _ as error -> error
               | Ok end_off -> Ok (end_off, true)
             else Ok (after_mantissa, false)
           in
-          (match exp with
+          match exp with
           | Error _ as error -> error
-          | Ok (end_off, has_exp) ->
+          | Ok (end_off, has_exp) -> (
               if has_dot && not has_exp then
                 err ~code:"E0105" source start (end_off + 1)
                   "hexadecimal float requires a p exponent"
@@ -337,19 +331,15 @@ let scan_hex source start =
                 match check_suffix source start end_off with
                 | Error _ as error -> error
                 | Ok () ->
-                    Ok
-                      ( (if has_exp then Token.Float else Token.Int),
-                        end_off )))
+                    Ok ((if has_exp then Token.Float else Token.Int), end_off)))
+      )
 
 let scan_prefixed source start pred label =
   let len = String.length source in
   let pos = start + 2 in
-  if
-    pos < len
-    && is_digit source.[pos]
-    && not (pred source.[pos])
-  then
-    err ~code:"E0105" source start (min len (pos + 1))
+  if pos < len && is_digit source.[pos] && not (pred source.[pos]) then
+    err ~code:"E0105" source start
+      (min len (pos + 1))
       ("invalid digit in " ^ label ^ " literal")
   else
     match
@@ -359,7 +349,8 @@ let scan_prefixed source start pred label =
     | Error _ as error -> error
     | Ok end_off ->
         if end_off < len && is_alnum source.[end_off] then
-          err ~code:"E0105" source start (min len (end_off + 1))
+          err ~code:"E0105" source start
+            (min len (end_off + 1))
             ("invalid digit in " ^ label ^ " literal")
         else Ok (Token.Int, end_off)
 

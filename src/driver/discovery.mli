@@ -11,5 +11,5 @@ open Va_base
 val suffixes_for : Target.t -> string list
 val accepts : Target.t -> string -> bool
 
-(** [filter target paths] keeps matching paths in input order. *)
 val filter : Target.t -> string list -> string list
+(** [filter target paths] keeps matching paths in input order. *)

@@ -1,11 +1,5 @@
 type severity = Error | Warning | Note | Help
-
-type t = {
-  severity : severity;
-  code : string;
-  message : string;
-  span : Span.t;
-}
+type t = { severity : severity; code : string; message : string; span : Span.t }
 
 let error ?(code = "E0000") ?(span = Span.dummy) message =
   { severity = Error; code; message; span }

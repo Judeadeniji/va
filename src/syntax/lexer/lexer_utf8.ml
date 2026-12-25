@@ -1,7 +1,6 @@
 open Va_base
 
 let byte source i = Char.code (String.get source i)
-
 let is_cont b = b >= 0x80 && b <= 0xBF
 
 let expected_width b =
@@ -75,10 +74,7 @@ let scalar_at source i =
     (((b land 0x1F) lsl 6) lor (b1 land 0x3F), 2)
   else if b < 0xF0 then
     let b1 = byte source (i + 1) and b2 = byte source (i + 2) in
-    ( ((b land 0x0F) lsl 12)
-      lor ((b1 land 0x3F) lsl 6)
-      lor (b2 land 0x3F),
-      3 )
+    (((b land 0x0F) lsl 12) lor ((b1 land 0x3F) lsl 6) lor (b2 land 0x3F), 3)
   else
     let b1 = byte source (i + 1)
     and b2 = byte source (i + 2)

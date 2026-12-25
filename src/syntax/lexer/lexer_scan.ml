@@ -11,9 +11,7 @@ let has_at source i needle =
   let n = String.length needle in
   if i + n > String.length source then false
   else
-    let rec go j =
-      j = n || (source.[i + j] = needle.[j] && go (j + 1))
-    in
+    let rec go j = j = n || (source.[i + j] = needle.[j] && go (j + 1)) in
     go 0
 
 let punct_at source i =
@@ -93,12 +91,7 @@ let newline_token start end_off =
 let err ~code source start end_off msg =
   let len = String.length source in
   let end_off = min len (max start end_off) in
-  Error
-    [
-      Diagnostic.error ~code
-        ~span:(Span.make start end_off)
-        msg;
-    ]
+  Error [ Diagnostic.error ~code ~span:(Span.make start end_off) msg ]
 
 let skip_line source i =
   let len = String.length source in
@@ -113,13 +106,11 @@ let scan_block_comment source start i =
   let len = String.length source in
   let rec go i depth acc =
     if i >= len then
-      err ~code:"E0102" source start (start + 2)
-        "unterminated block comment"
+      err ~code:"E0102" source start (start + 2) "unterminated block comment"
     else if i + 1 < len && source.[i] = '/' && source.[i + 1] = '*' then
       go (i + 2) (depth + 1) acc
     else if i + 1 < len && source.[i] = '*' && source.[i + 1] = '/' then
-      if depth = 1 then Ok (i + 2, List.rev acc)
-      else go (i + 2) (depth - 1) acc
+      if depth = 1 then Ok (i + 2, List.rev acc) else go (i + 2) (depth - 1) acc
     else
       match source.[i] with
       | '\n' -> go (i + 1) depth (newline_token i (i + 1) :: acc)
@@ -139,11 +130,7 @@ let tokenize (_target : Target.t) source =
     if i >= len then
       Ok
         (List.rev
-           ({
-              Token.kind = Token.Eof;
-              lexeme = "";
-              span = Span.make len len;
-            }
+           ({ Token.kind = Token.Eof; lexeme = ""; span = Span.make len len }
            :: acc))
     else
       match source.[i] with
@@ -155,8 +142,7 @@ let tokenize (_target : Target.t) source =
           else
             err ~code:"E0101" source i (i + 1)
               "carriage return must be followed by line feed"
-      | '/' when has_at source i "//" ->
-          loop (skip_line source (i + 2)) acc
+      | '/' when has_at source i "//" -> loop (skip_line source (i + 2)) acc
       | '/' when has_at source i "/*" -> (
           match scan_block_comment source i (i + 2) with
           | Error _ as error -> error
@@ -167,14 +153,14 @@ let tokenize (_target : Target.t) source =
               loop next acc)
       | '"' -> (
           match Lexer_literal.scan_string source i with
-          | Error diag -> Error [diag]
+          | Error diag -> Error [ diag ]
           | Ok end_off ->
               loop end_off
                 (token (Token.Literal Token.String) source i end_off :: acc))
       | '`' ->
           if has_at source i "```" then
             match Lexer_literal.scan_fenced_string source i with
-            | Error diag -> Error [diag]
+            | Error diag -> Error [ diag ]
             | Ok end_off ->
                 let raw = String.sub source i (end_off - i) in
                 let lexeme = Lexer_literal.normalize_newlines raw in
@@ -190,16 +176,17 @@ let tokenize (_target : Target.t) source =
               "expected three backticks to open a fenced string"
       | '\'' -> (
           match Lexer_literal.scan_char source i with
-          | Error diag -> Error [diag]
+          | Error diag -> Error [ diag ]
           | Ok end_off ->
               loop end_off
                 (token (Token.Literal Token.Char) source i end_off :: acc))
       | 'r' when has_at source i "r\"" -> (
           match Lexer_literal.scan_raw_string source i with
-          | Error diag -> Error [diag]
+          | Error diag -> Error [ diag ]
           | Ok end_off ->
               loop end_off
-                (token (Token.Literal Token.Raw_string) source i end_off :: acc))
+                (token (Token.Literal Token.Raw_string) source i end_off :: acc)
+          )
       | '#' ->
           if has_at source i "#[" then
             loop (i + 2)
@@ -209,8 +196,7 @@ let tokenize (_target : Target.t) source =
                  span = Span.make i (i + 2);
                }
               :: acc)
-          else
-            err ~code:"E0101" source i (i + 1) "expected '[' after '#'"
+          else err ~code:"E0101" source i (i + 1) "expected '[' after '#'"
       | '@' ->
           if i + 1 < len && is_ident_start source.[i + 1] then
             let rec scan j =
@@ -242,10 +228,9 @@ let tokenize (_target : Target.t) source =
             ({ Token.kind; lexeme; span = Span.make i end_off } :: acc)
       | c when is_digit c -> (
           match Lexer_literal.scan_number source i with
-          | Error diag -> Error [diag]
+          | Error diag -> Error [ diag ]
           | Ok (lit, end_off) ->
-              loop end_off
-                (token (Token.Literal lit) source i end_off :: acc))
+              loop end_off (token (Token.Literal lit) source i end_off :: acc))
       | ';' ->
           err ~code:"E0101" source i (i + 1)
             "semicolons are not part of VA syntax"
@@ -253,8 +238,7 @@ let tokenize (_target : Target.t) source =
           match punct_at source i with
           | Some (punct, width) ->
               let end_off = i + width in
-              loop end_off
-                (token (Token.Punct punct) source i end_off :: acc)
+              loop end_off (token (Token.Punct punct) source i end_off :: acc)
           | None ->
               let cp, width =
                 if Char.code source.[i] < 0x80 then (Char.code source.[i], 1)
@@ -268,5 +252,5 @@ let tokenize (_target : Target.t) source =
                 ("unexpected character " ^ desc))
   in
   match Lexer_utf8.validate source with
-  | Error diag -> Error [diag]
+  | Error diag -> Error [ diag ]
   | Ok () -> loop 0 []

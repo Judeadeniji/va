@@ -76,8 +76,8 @@ let endian_of_arch = function
 
 let parse s =
   match String.split_on_char '-' s with
-  | [arch_s; os_s] -> (
-      match arch_of_string arch_s, os_of_string os_s with
+  | [ arch_s; os_s ] -> (
+      match (arch_of_string arch_s, os_of_string os_s) with
       | Some arch, Some os ->
           Some
             {
