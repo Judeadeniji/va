@@ -24,6 +24,38 @@ let compile_stub ~(target : Target.t) =
 
 let default_output () = if Sys.win32 then "a.exe" else "a.out"
 
+let fail msg =
+  prerr_endline ("error: " ^ msg);
+  exit 1
+
+let reject_source config =
+  match config.Cli.source with
+  | None -> ()
+  | Some _ -> fail "only 'va lex SOURCE' accepts a source file today"
+
+let read_source path =
+  try Ok (In_channel.with_open_bin path In_channel.input_all)
+  with Sys_error msg -> Error msg
+
+let lex_source config path =
+  match read_source path with
+  | Error msg -> fail msg
+  | Ok source -> (
+      let out =
+        Va_syntax.Lexer.tokenize_recover (target_of_config config) source
+      in
+      List.iter
+        (fun (tok : Va_syntax.Token.t) ->
+          print_endline (Va_syntax.Token.show tok))
+        out.tokens;
+      match out.diagnostics with
+      | [] -> ()
+      | diags ->
+          List.iter
+            (fun (diag : Diagnostic.t) -> prerr_endline (Diagnostic.show diag))
+            diags;
+          exit 1)
+
 let build (config : Cli.config) =
   let target = target_of_config config in
   match compile_stub ~target with
@@ -48,10 +80,6 @@ let run_program path =
       ("error: failed to run " ^ path ^ ": " ^ Unix.error_message err);
     1
 
-let fail msg =
-  prerr_endline ("error: " ^ msg);
-  exit 1
-
 let run () =
   match Cli.eval () with
   | Cli.Help | Cli.Version -> exit Cmdliner.Cmd.Exit.ok
@@ -59,9 +87,17 @@ let run () =
   | Cli.Config config -> (
       match config.command with
       | Cli.Build -> (
+          reject_source config;
           match build config with Ok () -> () | Error msg -> fail msg)
       | Cli.Run -> (
+          reject_source config;
           match build config with
           | Error msg -> fail msg
           | Ok () -> exit (run_program (default_output ())))
-      | Cli.Dump_ir -> print_endline (Cli.show config))
+      | Cli.Dump_ir ->
+          reject_source config;
+          print_endline (Cli.show config)
+      | Cli.Lex -> (
+          match config.source with
+          | None -> fail "va lex requires a SOURCE file"
+          | Some path -> lex_source config path))

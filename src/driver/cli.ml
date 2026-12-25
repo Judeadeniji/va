@@ -1,12 +1,13 @@
 open Cmdliner
 
-type command = Build | Run | Dump_ir
+type command = Build | Run | Dump_ir | Lex
 
 type config = {
   command : command;
   target : Va_base.Target.t option;
   freestanding : bool;
   mode : Va_base.Target.mode;
+  source : string option;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -31,7 +32,7 @@ let mode_conv : Va_base.Target.mode Arg.conv =
     ]
 
 let command_conv : command Arg.conv =
-  Arg.enum [ ("build", Build); ("run", Run); ("dump", Dump_ir) ]
+  Arg.enum [ ("build", Build); ("run", Run); ("dump", Dump_ir); ("lex", Lex) ]
 
 let target_opt =
   Arg.opt (Arg.some' target_conv) None
@@ -48,15 +49,19 @@ let mode_opt =
 
 let command_arg =
   Arg.pos 0 command_conv Build
-    (Arg.info [] ~docv:"COMMAND" ~doc:"build | run | dump")
+    (Arg.info [] ~docv:"COMMAND" ~doc:"build | run | dump | lex")
+
+let source_arg =
+  Arg.pos 1 (Arg.some Arg.string) None
+    (Arg.info [] ~docv:"SOURCE" ~doc:"source .va file (used by lex)")
 
 let term =
   Term.(
-    const (fun command target freestanding mode ->
-        { command; target; freestanding; mode })
+    const (fun command target freestanding mode source ->
+        { command; target; freestanding; mode; source })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
-    $ Arg.value mode_opt)
+    $ Arg.value mode_opt $ Arg.value source_arg)
 
 let cmd = Cmd.v (Cmd.info "va" ~doc:"VA compiler driver") term
 
@@ -66,13 +71,18 @@ let show config =
     | Some t -> Va_base.Target.show t
     | None -> "<host default>"
   in
-  Printf.sprintf "command=%s target=%s freestanding=%b mode=%s"
+  let source_str =
+    match config.source with Some path -> path | None -> "<none>"
+  in
+  Printf.sprintf "command=%s target=%s freestanding=%b mode=%s source=%s"
     (match config.command with
     | Build -> "build"
     | Run -> "run"
-    | Dump_ir -> "dump")
+    | Dump_ir -> "dump"
+    | Lex -> "lex")
     target_str config.freestanding
     (Va_base.Target.mode_to_string config.mode)
+    source_str
 
 let eval () =
   match Cmd.eval_value cmd with

@@ -1,13 +1,16 @@
+open Va_base
+
 (** CLI argument definitions using cmdliner. Evaluation reports an outcome;
     process output and exit status live in [Driver]. *)
 
-type command = Build | Run | Dump_ir
+type command = Build | Run | Dump_ir | Lex
 
 type config = {
   command : command;
-  target : Va_base.Target.t option;
+  target : Target.t option;
   freestanding : bool;
-  mode : Va_base.Target.mode;
+  mode : Target.mode;
+  source : string option;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
