@@ -210,7 +210,7 @@ let%expect_test "unit: labeled loop and loop control" =
 
 let%expect_test "unit: return statement" =
   print_kinds
-    {|fn f(x: i32) -> i32 {
+    {|fn f(x: i32): i32 {
     if x == 0 {
         return
     }
@@ -219,7 +219,7 @@ let%expect_test "unit: return statement" =
 |};
   [%expect
     {|
-    fn("fn") ident("f") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{") newline("\n") if("if")
+    fn("fn") ident("f") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") newline("\n") if("if")
     ident("x") ==("==") int("0") {("{") newline("\n") return("return") newline("\n") }("}") newline("\n") return("return")
     ident("x") +("+") int("1") newline("\n") }("}") newline("\n") eof("")
     |}]
@@ -388,7 +388,7 @@ let%expect_test "unit: error checking and narrowing" =
 let%expect_test "unit: thread scope and spawn calls" =
   print_kinds
     {|thread.scope {
-    handle = thread.spawn(fn(x: i32) -> i32 { x }, [42])
+    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
     result = handle.join()?
     handle.detach()
 }
@@ -396,7 +396,7 @@ let%expect_test "unit: thread scope and spawn calls" =
   [%expect
     {|
     ident("thread") .(".") ident("scope") {("{") newline("\n") ident("handle") =("=") ident("thread") .(".") ident("spawn")
-    (("(") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{") ident("x") }("}") ,(",")
-    [("[") int("42") ]("]") )(")") newline("\n") ident("result") =("=") ident("handle") .(".") ident("join") (("(") )(")")
-    ?("?") newline("\n") ident("handle") .(".") ident("detach") (("(") )(")") newline("\n") }("}") newline("\n") eof("")
+    (("(") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") ,(",") [("[")
+    int("42") ]("]") )(")") newline("\n") ident("result") =("=") ident("handle") .(".") ident("join") (("(") )(")") ?("?")
+    newline("\n") ident("handle") .(".") ident("detach") (("(") )(")") newline("\n") }("}") newline("\n") eof("")
     |}]

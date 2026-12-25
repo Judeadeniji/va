@@ -86,10 +86,10 @@ let%expect_test "unit: tuple types" =
   print_kinds
     {|type Pair = [i32, str]
 type Triple = [i32, str, bool]
-fn tuple_return() -> (i32, str) {
+fn tuple_return(): (i32, str) {
     [1, "one"]
 }
-fn union_return() -> (i32 | str) {
+fn union_return(): (i32 | str) {
     1
 }
 |};
@@ -97,9 +97,9 @@ fn union_return() -> (i32 | str) {
     {|
     type("type") ident("Pair") =("=") [("[") ident("i32") ,(",") ident("str") ]("]") newline("\n") type("type")
     ident("Triple") =("=") [("[") ident("i32") ,(",") ident("str") ,(",") ident("bool") ]("]") newline("\n") fn("fn")
-    ident("tuple_return") (("(") )(")") ->("->") (("(") ident("i32") ,(",") ident("str") )(")") {("{") newline("\n") [("[")
+    ident("tuple_return") (("(") )(")") :(":") (("(") ident("i32") ,(",") ident("str") )(")") {("{") newline("\n") [("[")
     int("1") ,(",") string("\"one\"") ]("]") newline("\n") }("}") newline("\n") fn("fn") ident("union_return") (("(") )(")")
-    ->("->") (("(") ident("i32") |("|") ident("str") )(")") {("{") newline("\n") int("1") newline("\n") }("}") newline("\n")
+    :(":") (("(") ident("i32") |("|") ident("str") )(")") {("{") newline("\n") int("1") newline("\n") }("}") newline("\n")
     eof("")
     |}]
 
@@ -123,24 +123,22 @@ type Nested = { inner: { x: i32, y: i32 }, label: str }
 
 let%expect_test "unit: function types" =
   print_kinds
-    {|type Callback = fn(self: *Writer, bytes: []u8) -> usize | error
-type ColonCallback = fn(self: *Writer, bytes: []u8): usize | error
-type Thunk = fn() -> void
-type RestFn = fn(...values: []i32) -> i32
+    {|type Callback = fn(self: *Writer, bytes: []u8): usize | error
+type Thunk = fn(): void
+type RestFn = fn(...values: []i32): i32
 type VariadicExtern = fn(format: [*:0]u8, ...): i32
-type AllocCallback = fn[alloc](x: i32) -> i32
+type AllocCallback = fn[alloc](x: i32): i32
 |};
   [%expect
     {|
     type("type") ident("Callback") =("=") fn("fn") (("(") ident("self") :(":") *("*") ident("Writer") ,(",") ident("bytes")
-    :(":") [("[") ]("]") ident("u8") )(")") ->("->") ident("usize") |("|") error("error") newline("\n") type("type")
-    ident("ColonCallback") =("=") fn("fn") (("(") ident("self") :(":") *("*") ident("Writer") ,(",") ident("bytes") :(":")
-    [("[") ]("]") ident("u8") )(")") :(":") ident("usize") |("|") error("error") newline("\n") type("type") ident("Thunk")
-    =("=") fn("fn") (("(") )(")") ->("->") ident("void") newline("\n") type("type") ident("RestFn") =("=") fn("fn") (("(")
-    ...("...") ident("values") :(":") [("[") ]("]") ident("i32") )(")") ->("->") ident("i32") newline("\n") type("type")
-    ident("VariadicExtern") =("=") fn("fn") (("(") ident("format") :(":") [("[") *("*") :(":") int("0") ]("]") ident("u8")
-    ,(",") ...("...") )(")") :(":") ident("i32") newline("\n") type("type") ident("AllocCallback") =("=") fn("fn") [("[")
-    ident("alloc") ]("]") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") newline("\n") eof("")
+    :(":") [("[") ]("]") ident("u8") )(")") :(":") ident("usize") |("|") error("error") newline("\n") type("type")
+    ident("Thunk") =("=") fn("fn") (("(") )(")") :(":") ident("void") newline("\n") type("type") ident("RestFn") =("=")
+    fn("fn") (("(") ...("...") ident("values") :(":") [("[") ]("]") ident("i32") )(")") :(":") ident("i32") newline("\n")
+    type("type") ident("VariadicExtern") =("=") fn("fn") (("(") ident("format") :(":") [("[") *("*") :(":") int("0") ]("]")
+    ident("u8") ,(",") ...("...") )(")") :(":") ident("i32") newline("\n") type("type") ident("AllocCallback") =("=")
+    fn("fn") [("[") ident("alloc") ]("]") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") newline("\n")
+    eof("")
     |}]
 
 let%expect_test "unit: qualified and built-in parameterized types" =
@@ -179,14 +177,14 @@ type Matrix = [[4]f64]
 
 let%expect_test "unit: never type" =
   print_kinds
-    {|fn fail() -> never {
+    {|fn fail(): never {
     unreachable
 }
-type Diverges = fn() -> never
+type Diverges = fn(): never
 |};
   [%expect
     {|
-    fn("fn") ident("fail") (("(") )(")") ->("->") ident("never") {("{") newline("\n") ident("unreachable") newline("\n")
-    }("}") newline("\n") type("type") ident("Diverges") =("=") fn("fn") (("(") )(")") ->("->") ident("never") newline("\n")
+    fn("fn") ident("fail") (("(") )(")") :(":") ident("never") {("{") newline("\n") ident("unreachable") newline("\n")
+    }("}") newline("\n") type("type") ident("Diverges") =("=") fn("fn") (("(") )(")") :(":") ident("never") newline("\n")
     eof("")
     |}]

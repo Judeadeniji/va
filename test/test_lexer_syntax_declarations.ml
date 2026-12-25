@@ -37,6 +37,24 @@ comptime const DEFAULT_NAME = "va"
     comptime("comptime") const("const") ident("DEFAULT_NAME") =("=") string("\"va\"") newline("\n") eof("")
     |}]
 
+let%expect_test "unit: destructuring function parameters" =
+  print_kinds
+    {|fn pair_sum([a, b]: [i32, str]): i32 {
+    return a
+}
+fn point_sum(Point { x, y }: Point): f64 {
+    return x + y
+}
+|};
+  [%expect
+    {|
+    fn("fn") ident("pair_sum") (("(") [("[") ident("a") ,(",") ident("b") ]("]") :(":") [("[") ident("i32") ,(",")
+    ident("str") ]("]") )(")") :(":") ident("i32") {("{") newline("\n") return("return") ident("a") newline("\n") }("}")
+    newline("\n") fn("fn") ident("point_sum") (("(") ident("Point") {("{") ident("x") ,(",") ident("y") }("}") :(":")
+    ident("Point") )(")") :(":") ident("f64") {("{") newline("\n") return("return") ident("x") +("+") ident("y")
+    newline("\n") }("}") newline("\n") eof("")
+    |}]
+
 let%expect_test "unit: destructuring bindings" =
   print_kinds
     {|[a, b] = pair
@@ -70,46 +88,45 @@ fn no_return(): void {}
     }("}") newline("\n") fn("fn") ident("no_return") (("(") )(")") :(":") ident("void") {("{") }("}") newline("\n") eof("")
     |}]
 
-let%expect_test "unit: function declaration with arrow return" =
+let%expect_test "unit: function declaration with tuple return type" =
   print_kinds
-    {|fn add(a: i32, b: i32) -> i32 {
+    {|fn add(a: i32, b: i32): i32 {
     a + b
 }
-fn tuple_result() -> (i32, str) {
+fn tuple_result(): (i32, str) {
     [1, "one"]
 }
 |};
   [%expect
     {|
-    fn("fn") ident("add") (("(") ident("a") :(":") ident("i32") ,(",") ident("b") :(":") ident("i32") )(")") ->("->")
+    fn("fn") ident("add") (("(") ident("a") :(":") ident("i32") ,(",") ident("b") :(":") ident("i32") )(")") :(":")
     ident("i32") {("{") newline("\n") ident("a") +("+") ident("b") newline("\n") }("}") newline("\n") fn("fn")
-    ident("tuple_result") (("(") )(")") ->("->") (("(") ident("i32") ,(",") ident("str") )(")") {("{") newline("\n") [("[")
+    ident("tuple_result") (("(") )(")") :(":") (("(") ident("i32") ,(",") ident("str") )(")") {("{") newline("\n") [("[")
     int("1") ,(",") string("\"one\"") ]("]") newline("\n") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: function visibility" =
   print_kinds
-    {|pub fn exported(x: i32) -> i32 { x }
-pub(package) fn package_visible(x: i32) -> i32 { x }
-fn private_fn(x: i32) -> i32 { x }
+    {|pub fn exported(x: i32): i32 { x }
+pub(package) fn package_visible(x: i32): i32 { x }
+fn private_fn(x: i32): i32 { x }
 |};
   [%expect
     {|
-    pub("pub") fn("fn") ident("exported") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{")
-    ident("x") }("}") newline("\n") pub("pub") (("(") ident("package") )(")") fn("fn") ident("package_visible") (("(")
-    ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{") ident("x") }("}") newline("\n") fn("fn")
-    ident("private_fn") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{") ident("x") }("}")
-    newline("\n") eof("")
+    pub("pub") fn("fn") ident("exported") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x")
+    }("}") newline("\n") pub("pub") (("(") ident("package") )(")") fn("fn") ident("package_visible") (("(") ident("x")
+    :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") newline("\n") fn("fn") ident("private_fn")
+    (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: function rest parameter" =
-  print_kinds {|fn sum(...values: []i64) -> i64 {
+  print_kinds {|fn sum(...values: []i64): i64 {
     return 0
 }
 |};
   [%expect
     {|
-    fn("fn") ident("sum") (("(") ...("...") ident("values") :(":") [("[") ]("]") ident("i64") )(")") ->("->") ident("i64")
+    fn("fn") ident("sum") (("(") ...("...") ident("values") :(":") [("[") ]("]") ident("i64") )(")") :(":") ident("i64")
     {("{") newline("\n") return("return") int("0") newline("\n") }("}") newline("\n") eof("")
     |}]
 
@@ -126,13 +143,13 @@ let%expect_test "unit: comptime function parameter" =
     |}]
 
 let%expect_test "unit: method receiver parameter" =
-  print_kinds {|fn length(self: *Point) -> f64 {
+  print_kinds {|fn length(self: *Point): f64 {
     return self.x
 }
 |};
   [%expect
     {|
-    fn("fn") ident("length") (("(") ident("self") :(":") *("*") ident("Point") )(")") ->("->") ident("f64") {("{")
+    fn("fn") ident("length") (("(") ident("self") :(":") *("*") ident("Point") )(")") :(":") ident("f64") {("{")
     newline("\n") return("return") ident("self") .(".") ident("x") newline("\n") }("}") newline("\n") eof("")
     |}]
 
@@ -242,14 +259,14 @@ let%expect_test "unit: type alias declaration" =
     {|type Meters = f64
 type Point = { x: f64, y: f64 }
 type P2Alias = P2
-type Callback = fn(x: i32) -> i32
+type Callback = fn(x: i32): i32
 |};
   [%expect
     {|
     type("type") ident("Meters") =("=") ident("f64") newline("\n") type("type") ident("Point") =("=") {("{") ident("x")
     :(":") ident("f64") ,(",") ident("y") :(":") ident("f64") }("}") newline("\n") type("type") ident("P2Alias") =("=")
     ident("P2") newline("\n") type("type") ident("Callback") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")")
-    ->("->") ident("i32") newline("\n") eof("")
+    :(":") ident("i32") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: extern declaration" =
@@ -282,7 +299,7 @@ extern "c" fn stdcall_call(x: i32): i32
 #[callconv("naked")]
 extern "c" fn naked_call(x: i32): i32
 #[blocking]
-extern "c" fn blocking_call(x: i32) -> void
+extern "c" fn blocking_call(x: i32): void
 |};
   [%expect
     {|
@@ -297,22 +314,20 @@ extern "c" fn blocking_call(x: i32) -> void
     ident("callconv") (("(") string("\"naked\"") )(")") ]("]") newline("\n") extern("extern") string("\"c\"") fn("fn")
     ident("naked_call") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") newline("\n") #[("#[")
     ident("blocking") ]("]") newline("\n") extern("extern") string("\"c\"") fn("fn") ident("blocking_call") (("(")
-    ident("x") :(":") ident("i32") )(")") ->("->") ident("void") newline("\n") eof("")
+    ident("x") :(":") ident("i32") )(")") :(":") ident("void") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: import binding" =
   print_kinds
-    {|const io = import("io")
-const mem = @import("mem")
+    {|const mem = @import("mem")
 const json = @import("encoding/json")
 const sibling = @import("./helper")
 |};
   [%expect
     {|
-    const("const") ident("io") =("=") ident("import") (("(") string("\"io\"") )(")") newline("\n") const("const")
-    ident("mem") =("=") intrinsic("@import") (("(") string("\"mem\"") )(")") newline("\n") const("const") ident("json")
-    =("=") intrinsic("@import") (("(") string("\"encoding/json\"") )(")") newline("\n") const("const") ident("sibling")
-    =("=") intrinsic("@import") (("(") string("\"./helper\"") )(")") newline("\n") eof("")
+    const("const") ident("mem") =("=") intrinsic("@import") (("(") string("\"mem\"") )(")") newline("\n") const("const")
+    ident("json") =("=") intrinsic("@import") (("(") string("\"encoding/json\"") )(")") newline("\n") const("const")
+    ident("sibling") =("=") intrinsic("@import") (("(") string("\"./helper\"") )(")") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: item attributes" =
@@ -320,16 +335,16 @@ let%expect_test "unit: item attributes" =
     {|#[thread_local]
 var counter: u32 = 0
 #[inline(always)]
-fn fast() -> void {}
+fn fast(): void {}
 #[inline(never)]
-fn slow() -> void {}
+fn slow(): void {}
 #[cold]
-fn rarely() -> void {}
+fn rarely(): void {}
 #[deprecated("use new_fn")]
 #[allow(unused)]
-fn old_fn() -> void {}
+fn old_fn(): void {}
 #[max_stack(64)]
-fn bounded() -> void {}
+fn bounded(): void {}
 #[repr(i32)]
 enum(error) FfiError { BadInput, BadOutput }
 #[repr(C)]
@@ -339,13 +354,13 @@ struct ReprHeader { kind: i32 }
     {|
     #[("#[") ident("thread_local") ]("]") newline("\n") var("var") ident("counter") :(":") ident("u32") =("=") int("0")
     newline("\n") #[("#[") ident("inline") (("(") ident("always") )(")") ]("]") newline("\n") fn("fn") ident("fast") (("(")
-    )(")") ->("->") ident("void") {("{") }("}") newline("\n") #[("#[") ident("inline") (("(") ident("never") )(")") ]("]")
-    newline("\n") fn("fn") ident("slow") (("(") )(")") ->("->") ident("void") {("{") }("}") newline("\n") #[("#[")
-    ident("cold") ]("]") newline("\n") fn("fn") ident("rarely") (("(") )(")") ->("->") ident("void") {("{") }("}")
+    )(")") :(":") ident("void") {("{") }("}") newline("\n") #[("#[") ident("inline") (("(") ident("never") )(")") ]("]")
+    newline("\n") fn("fn") ident("slow") (("(") )(")") :(":") ident("void") {("{") }("}") newline("\n") #[("#[")
+    ident("cold") ]("]") newline("\n") fn("fn") ident("rarely") (("(") )(")") :(":") ident("void") {("{") }("}")
     newline("\n") #[("#[") ident("deprecated") (("(") string("\"use new_fn\"") )(")") ]("]") newline("\n") #[("#[")
-    ident("allow") (("(") ident("unused") )(")") ]("]") newline("\n") fn("fn") ident("old_fn") (("(") )(")") ->("->")
+    ident("allow") (("(") ident("unused") )(")") ]("]") newline("\n") fn("fn") ident("old_fn") (("(") )(")") :(":")
     ident("void") {("{") }("}") newline("\n") #[("#[") ident("max_stack") (("(") int("64") )(")") ]("]") newline("\n")
-    fn("fn") ident("bounded") (("(") )(")") ->("->") ident("void") {("{") }("}") newline("\n") #[("#[") ident("repr") (("(")
+    fn("fn") ident("bounded") (("(") )(")") :(":") ident("void") {("{") }("}") newline("\n") #[("#[") ident("repr") (("(")
     ident("i32") )(")") ]("]") newline("\n") enum("enum") (("(") error("error") )(")") ident("FfiError") {("{")
     ident("BadInput") ,(",") ident("BadOutput") }("}") newline("\n") #[("#[") ident("repr") (("(") ident("C") )(")") ]("]")
     newline("\n") struct("struct") ident("ReprHeader") {("{") ident("kind") :(":") ident("i32") }("}") newline("\n") eof("")
@@ -354,21 +369,21 @@ struct ReprHeader { kind: i32 }
 let%expect_test "unit: function attributes" =
   print_kinds
     {|#[naked]
-fn naked_body() -> void {
+fn naked_body(): void {
     asm("ret")
 }
 #[interrupt]
-fn interrupt_handler() -> void {}
+fn interrupt_handler(): void {}
 #[no_rt]
-fn no_runtime() -> void {}
+fn no_runtime(): void {}
 |};
   [%expect
     {|
-    #[("#[") ident("naked") ]("]") newline("\n") fn("fn") ident("naked_body") (("(") )(")") ->("->") ident("void") {("{")
+    #[("#[") ident("naked") ]("]") newline("\n") fn("fn") ident("naked_body") (("(") )(")") :(":") ident("void") {("{")
     newline("\n") asm("asm") (("(") string("\"ret\"") )(")") newline("\n") }("}") newline("\n") #[("#[") ident("interrupt")
-    ]("]") newline("\n") fn("fn") ident("interrupt_handler") (("(") )(")") ->("->") ident("void") {("{") }("}")
-    newline("\n") #[("#[") ident("no_rt") ]("]") newline("\n") fn("fn") ident("no_runtime") (("(") )(")") ->("->")
-    ident("void") {("{") }("}") newline("\n") eof("")
+    ]("]") newline("\n") fn("fn") ident("interrupt_handler") (("(") )(")") :(":") ident("void") {("{") }("}") newline("\n")
+    #[("#[") ident("no_rt") ]("]") newline("\n") fn("fn") ident("no_runtime") (("(") )(")") :(":") ident("void") {("{")
+    }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: test block" =
@@ -376,13 +391,15 @@ let%expect_test "unit: test block" =
     {|#[tag("fast")]
 test "addition works" {
     assert(1 + 1 == 2, "math is broken")
+    debug_assert(1 < 2, "ordering")
 }
 |};
   [%expect
     {|
     #[("#[") ident("tag") (("(") string("\"fast\"") )(")") ]("]") newline("\n") ident("test") string("\"addition works\"")
     {("{") newline("\n") ident("assert") (("(") int("1") +("+") int("1") ==("==") int("2") ,(",")
-    string("\"math is broken\"") )(")") newline("\n") }("}") newline("\n") eof("")
+    string("\"math is broken\"") )(")") newline("\n") ident("debug_assert") (("(") int("1") <("<") int("2") ,(",")
+    string("\"ordering\"") )(")") newline("\n") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: benchmark block" =

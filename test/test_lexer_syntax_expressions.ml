@@ -97,13 +97,20 @@ wrapped = calculate(
     1,
     2,
 )
+value =
+    1
+fn split(x: i32):
+    i32 {
+    x
+}
 |};
   [%expect
     {|
     ident("total") =("=") ident("first") +("+") newline("\n") ident("second") newline("\n") ident("called") =("=")
     ident("object") .(".") newline("\n") ident("method") (("(") )(")") newline("\n") ident("wrapped") =("=")
     ident("calculate") (("(") newline("\n") int("1") ,(",") newline("\n") int("2") ,(",") newline("\n") )(")") newline("\n")
-    eof("")
+    ident("value") =("=") newline("\n") int("1") newline("\n") fn("fn") ident("split") (("(") ident("x") :(":") ident("i32")
+    )(")") :(":") newline("\n") ident("i32") {("{") newline("\n") ident("x") newline("\n") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: spread call argument" =
@@ -191,28 +198,28 @@ inclusive = 0..=n
 
 let%expect_test "unit: closure expressions" =
   print_kinds
-    {|f = fn(x: i32) -> i32 { x + 1 }
-g = fn(x: i32): i32 { x * 2 }
+    {|f = fn(x: i32): i32 { x + 1 }
+g = fn(x: i32) { x * 2 }
 h = fn() { 42 }
 |};
   [%expect
     {|
-    ident("f") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{") ident("x") +("+")
-    int("1") }("}") newline("\n") ident("g") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":")
-    ident("i32") {("{") ident("x") *("*") int("2") }("}") newline("\n") ident("h") =("=") fn("fn") (("(") )(")") {("{")
-    int("42") }("}") newline("\n") eof("")
+    ident("f") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") +("+")
+    int("1") }("}") newline("\n") ident("g") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") {("{") ident("x")
+    *("*") int("2") }("}") newline("\n") ident("h") =("=") fn("fn") (("(") )(")") {("{") int("42") }("}") newline("\n")
+    eof("")
     |}]
 
 let%expect_test "unit: allocator closure capture" =
   print_kinds
-    {|f = fn[alloc](x: i32) -> i32 { x }
-f_with_buffer = fn[scratch](x: i32) -> i32 { x }
+    {|f = fn[alloc](x: i32): i32 { x }
+f_with_buffer = fn[scratch](x: i32): i32 { x }
 |};
   [%expect
     {|
-    ident("f") =("=") fn("fn") [("[") ident("alloc") ]("]") (("(") ident("x") :(":") ident("i32") )(")") ->("->")
-    ident("i32") {("{") ident("x") }("}") newline("\n") ident("f_with_buffer") =("=") fn("fn") [("[") ident("scratch")
-    ]("]") (("(") ident("x") :(":") ident("i32") )(")") ->("->") ident("i32") {("{") ident("x") }("}") newline("\n") eof("")
+    ident("f") =("=") fn("fn") [("[") ident("alloc") ]("]") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32")
+    {("{") ident("x") }("}") newline("\n") ident("f_with_buffer") =("=") fn("fn") [("[") ident("scratch") ]("]") (("(")
+    ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: error context expression" =
