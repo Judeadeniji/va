@@ -1,14 +1,3 @@
-(rule
- (targets complete_syntax_source.ml)
- (deps fixtures/complete_syntax.va)
- (action
-  (with-stdout-to
-   complete_syntax_source.ml
-   (progn
-    (echo "let source = {|")
-    (cat fixtures/complete_syntax.va)
-    (echo "|}")))))
-
 (library
  (name va_smoke_tests)
  (inline_tests)
