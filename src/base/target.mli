@@ -14,6 +14,9 @@ type t = {
   freestanding : bool;
 }
 
+val all_os : os list
+val all_arch : arch list
+val is_unix : os -> bool
 val os_to_string : os -> string
 val arch_to_string : arch -> string
 val mode_to_string : mode -> string

@@ -1,6 +1,6 @@
 (library
  (name va_smoke_tests)
  (inline_tests)
- (libraries test_harness va.base va.syntax va.hir va.mir va.codegen)
+ (libraries test_harness va.base va.syntax va.hir va.mir va.codegen va.driver)
  (preprocess
   (pps ppx_expect)))

@@ -12,6 +12,13 @@ type t = {
   freestanding : bool;
 }
 
+let all_os = [ Linux; Macos; Windows; Freebsd; Freestanding ]
+let all_arch = [ X86_64; Aarch64; Riscv64; X86; Arm; Wasm32 ]
+
+let is_unix = function
+  | Linux | Macos | Freebsd -> true
+  | Windows | Freestanding -> false
+
 let os_to_string = function
   | Linux -> "linux"
   | Macos -> "macos"
