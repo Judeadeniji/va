@@ -161,7 +161,7 @@ position as `test "name" { ... }`), and `package` is contextual inside
 
 ```
 fn var const type struct enum pub return if else
-switch case for while break continue defer true false null
+switch case for while break continue defer errdefer true false null
 in is comptime extern asm unsafe error
 ```
 
@@ -196,7 +196,7 @@ in is comptime extern asm unsafe error
   inspected with the `@is_error(x)` intrinsic and type narrowing (D-ERR-7,
   D-ERR-8, and D-ERR-3, accepted).
 
-`error` is included in the frozen list because the error-value design uses it as syntax; it was omitted from the earlier draft list. `orelse` was removed by amendment (2026-12-20) in favor of `||`. `const` is a **runtime immutable** binding by default; `comptime const`
+`error` is included in the frozen list because the error-value design uses it as syntax; it was omitted from the earlier draft list. `errdefer` is included alongside `defer` to match the cleanup pair in D-CTL-6. `orelse` was removed by amendment (2026-12-20) in favor of `||`. `const` is a **runtime immutable** binding by default; `comptime const`
 is a true compile-time constant. Runtime bindings add no new keyword: bare
 bindings are immutable and `var` is mutable (D-VAL-1).
 

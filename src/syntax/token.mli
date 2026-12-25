@@ -20,6 +20,7 @@ type keyword =
   | Break
   | Continue
   | Defer
+  | Errdefer
   | True
   | False
   | Null

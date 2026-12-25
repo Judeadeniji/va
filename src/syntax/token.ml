@@ -18,6 +18,7 @@ type keyword =
   | Break
   | Continue
   | Defer
+  | Errdefer
   | True
   | False
   | Null
@@ -125,6 +126,7 @@ let keyword_to_string = function
   | Break -> "break"
   | Continue -> "continue"
   | Defer -> "defer"
+  | Errdefer -> "errdefer"
   | True -> "true"
   | False -> "false"
   | Null -> "null"
@@ -154,6 +156,7 @@ let keyword_of_string = function
   | "break" -> Some Break
   | "continue" -> Some Continue
   | "defer" -> Some Defer
+  | "errdefer" -> Some Errdefer
   | "true" -> Some True
   | "false" -> Some False
   | "null" -> Some Null

@@ -21,7 +21,7 @@ let print_kinds source =
 let%expect_test "keywords and contextual identifiers" =
   print_kinds
     "fn var const type struct enum pub return if else switch case for while \
-     break continue defer true false null in is comptime extern asm unsafe \
+     break continue defer errdefer true false null in is comptime extern asm unsafe \
      error test bench try catch package let union import loop as distinct \
      undefined orelse _ _x x1";
   [%expect {|
@@ -42,6 +42,7 @@ let%expect_test "keywords and contextual identifiers" =
     break("break")
     continue("continue")
     defer("defer")
+    errdefer("errdefer")
     true("true")
     false("false")
     null("null")
