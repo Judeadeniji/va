@@ -8,6 +8,7 @@ type config = {
   freestanding : bool;
   mode : Va_base.Target.mode;
   source : string option;
+  dump_ir : bool;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -55,13 +56,16 @@ let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
     (Arg.info [] ~docv:"SOURCE" ~doc:"source .va file (used by lex)")
 
+let ir_flag =
+  Arg.flag (Arg.info [ "ir" ] ~doc:"dump canonical MIR (va dump --ir SOURCE)")
+
 let term =
   Term.(
-    const (fun command target freestanding mode source ->
-        { command; target; freestanding; mode; source })
+    const (fun command target freestanding mode source dump_ir ->
+        { command; target; freestanding; mode; source; dump_ir })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
-    $ Arg.value mode_opt $ Arg.value source_arg)
+    $ Arg.value mode_opt $ Arg.value source_arg $ Arg.value ir_flag)
 
 let cmd = Cmd.v (Cmd.info "va" ~doc:"VA compiler driver") term
 

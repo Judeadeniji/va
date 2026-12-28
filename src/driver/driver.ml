@@ -104,6 +104,8 @@ let run () =
   | Cli.Help | Cli.Version -> exit Cmdliner.Cmd.Exit.ok
   | Cli.Invalid_cli -> exit Cmdliner.Cmd.Exit.cli_error
   | Cli.Config config -> (
+      if config.dump_ir && config.command <> Cli.Dump_ir then
+        fail "--ir is only valid with va dump";
       match config.command with
       | Cli.Build -> (
           match build config with Ok () -> () | Error msg -> fail msg)

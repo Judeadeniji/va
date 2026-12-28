@@ -1,6 +1,68 @@
 open Va_base
 
+(** Resolve an LLVM tool without requiring it on PATH: $VA_LLVM_DIR first, then
+    PATH, then versioned names, then the usual install prefixes (LLVM 23.1.x,
+    D-CMP-3). *)
+let resolve_tool name =
+  let executable path =
+    try
+      Unix.access path [ Unix.X_OK ];
+      true
+    with Unix.Unix_error _ -> false
+  in
+  let in_dir dir = Filename.concat dir name in
+  let from_env =
+    match Sys.getenv_opt "VA_LLVM_DIR" with
+    | Some dir when executable (in_dir dir) -> Some (in_dir dir)
+    | _ -> None
+  in
+  let from_path =
+    match Sys.getenv_opt "PATH" with
+    | None -> None
+    | Some path ->
+        String.split_on_char ':' path
+        |> List.find_map (fun dir ->
+            let candidate = in_dir dir in
+            if dir <> "" && executable candidate then Some candidate else None)
+  in
+  let versioned =
+    List.find_map
+      (fun suffix ->
+        let candidate = name ^ suffix in
+        match Sys.getenv_opt "PATH" with
+        | None -> None
+        | Some path ->
+            String.split_on_char ':' path
+            |> List.find_map (fun dir ->
+                let full = Filename.concat dir candidate in
+                if dir <> "" && executable full then Some full else None))
+      [ "-23"; "-23.1" ]
+  in
+  let prefixes =
+    [
+      "/usr/lib/llvm-23/bin";
+      "/usr/lib/llvm-23.1/bin";
+      "/opt/homebrew/opt/llvm@23/bin";
+      "/usr/local/opt/llvm@23/bin";
+    ]
+  in
+  let from_prefix =
+    List.find_map
+      (fun dir ->
+        let candidate = in_dir dir in
+        if executable candidate then Some candidate else None)
+      prefixes
+  in
+  match from_env with
+  | Some _ as found -> found
+  | None -> (
+      match from_path with
+      | Some _ as found -> found
+      | None -> (
+          match versioned with Some _ as found -> found | None -> from_prefix))
+
 let run_command prog args =
+  let prog = Option.value (resolve_tool prog) ~default:prog in
   let argv = Array.of_list (prog :: args) in
   try
     let pid =

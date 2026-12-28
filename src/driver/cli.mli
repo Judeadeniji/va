@@ -11,6 +11,7 @@ type config = {
   freestanding : bool;
   mode : Target.mode;
   source : string option;
+  dump_ir : bool;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
