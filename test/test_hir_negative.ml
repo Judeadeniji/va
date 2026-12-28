@@ -189,3 +189,60 @@ fn small(): u8 { 256 }
     generics rejected at parse:
     E0110: user-defined generics are not supported in v0 (D-TYP-21): a struct cannot take type parameters
     |}]
+
+let%expect_test "narrowing invalidation" =
+  show "assign in narrowed branch"
+    {|enum(error) E { Bad }
+fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn bad(): i32 {
+    var x: i32 | E = load(true)
+    if @is_error(x) { 1 } else { x = load(false)
+        x + 1 }
+}
+|};
+  show "valid narrowing"
+    {|enum(error) E { Bad }
+fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn good(): i32 {
+    x = load(true)
+    if @is_error(x) { 1 } else { x + 1 }
+}
+|};
+  show "address of narrowed"
+    {|enum(error) E { Bad }
+fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn poison(p: *(i32 | E)): void { unsafe { *p = load(false) } }
+fn bad(): i32 {
+    var x: i32 | E = load(true)
+    if @is_error(x) { 1 } else { poison(&x)
+        x + 1 }
+}
+|};
+  show "loop back edge"
+    {|enum(error) E { Bad }
+fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn bad(): i32 {
+    var x: i32 | E = load(true)
+    var i: i32 = 0
+    var out: i32 = 0
+    if @is_error(x) { out = 1 } else {
+        while i < 2 {
+            out = x
+            i = i + 1
+            x = load(false)
+        }
+    }
+    out
+}
+|};
+  [%expect
+    {|
+    assign in narrowed branch:
+    E0305: arithmetic on (i32 | E) and i32; operands must share a numeric type, no implicit conversion
+    valid narrowing:
+    ok
+    address of narrowed:
+    E0305: arithmetic on (i32 | E) and i32; operands must share a numeric type, no implicit conversion
+    loop back edge:
+    E0300: assignment: expected i32, found (i32 | E)
+    |}]

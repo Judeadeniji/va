@@ -3,6 +3,8 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 
 let define_local ctx env name ty mutable_ span =
+  (* A fresh binding shadows any narrowed outer binding of the same name. *)
+  invalidate_narrowing ctx name;
   let env', dup =
     Name_res.define env
       {
@@ -346,6 +348,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
         check_pattern checker ctx (Name_res.push_scope env) elem_ty false pat
       in
       let break_ty = ref None in
+      List.iter (invalidate_narrowing ctx) (mutated_names body);
       let ctx' = { ctx with loops = (label, break_ty) :: ctx.loops } in
       let hbody = check_block checker ctx' body_env ~expected:None body in
       (env, [ one (Hir.Stmt_for (label, hpat, hiter, hbody)) ])
@@ -418,6 +421,7 @@ and check_assign checker ctx env target op rhs span =
               let hrhs = checker.expr ctx env ~expected:(Some sym.sty) rhs in
               Typeck_expr.check_assignable ctx rhs.espan hrhs.ety sym.sty
                 "assignment";
+              invalidate_narrowing ctx id.name;
               let hplace = checker.expr ctx env ~expected:None place in
               (env, [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ])
           )
@@ -447,6 +451,19 @@ and check_assign checker ctx env target op rhs span =
               | _ -> ())
           | _ -> ());
           let hrhs = checker.expr ctx env ~expected:(Some hplace.ety) rhs in
+          List.iter (invalidate_narrowing ctx)
+            (mutated_names
+               {
+                 Ast.bstmts =
+                   [
+                     {
+                       Ast.sdesc = Ast.Stmt_assign (target, op, rhs);
+                       sspan = span;
+                       sdocs = [];
+                     };
+                   ];
+                 bspan = span;
+               });
           if op = Ast.Assign then
             Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety
               "assignment"

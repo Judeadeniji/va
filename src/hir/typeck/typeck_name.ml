@@ -7,7 +7,7 @@ let rec check_name ctx env path span =
   let names = path_names path in
   match names with
   | [ name ] -> (
-      match List.assoc_opt name ctx.narrowing with
+      match narrowing_ty ctx name with
       | Some ty -> mk ty (Hir.Expr_name names) span
       | None -> (
           match Name_res.lookup env name with

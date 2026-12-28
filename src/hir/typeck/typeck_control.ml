@@ -51,6 +51,7 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   let then_env =
     match (ife.if_capture, capture_ty) with
     | Some id, Some ty ->
+        invalidate_narrowing ctx id.name;
         fst
           (Name_res.define (Name_res.push_scope env)
              {
@@ -66,8 +67,8 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   let then_ctx, else_ctx =
     match narrowing_of ctx env ife.if_cond with
     | Some (name, err_ty, success) ->
-        ( { ctx with narrowing = (name, err_ty) :: ctx.narrowing },
-          { ctx with narrowing = (name, success) :: ctx.narrowing } )
+        ( { ctx with narrowing = (name, err_ty, ref true) :: ctx.narrowing },
+          { ctx with narrowing = (name, success, ref true) :: ctx.narrowing } )
     | None -> (ctx, ctx)
   in
   let hthen = checker.block then_ctx then_env ~expected ife.if_then in
@@ -252,6 +253,7 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   let body_env =
     match (capture, hcond.ety) with
     | Some id, Hir.Ty_optional inner ->
+        invalidate_narrowing ctx id.Ast.name;
         fst
           (Name_res.define (Name_res.push_scope env)
              {
@@ -275,6 +277,9 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   in
   let label = Option.map (fun id -> id.Ast.name) label in
   let break_ty = ref None in
+  (* Back edge: assignments in the body invalidate outer narrowing for
+     every iteration, including reads before the assignment. *)
+  List.iter (invalidate_narrowing ctx) (mutated_names body);
   let ctx' = { ctx with loops = (label, break_ty) :: ctx.loops } in
   let hbody = checker.block ctx' body_env ~expected:None body in
   let ty = Option.value !break_ty ~default:Hir.Ty_void in
@@ -317,7 +322,9 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
         | Some (Hir.Ty_fn expected_fn) -> Some expected_fn.Hir.ret
         | _ -> None)
   in
-  let ctx' = { ctx with ret_ty = ret_expected; loops = [] } in
+  (* Captures are copies of the declared type; outer narrowing does not
+     describe the captured value's type inside the closure. *)
+  let ctx' = { ctx with ret_ty = ret_expected; loops = []; narrowing = [] } in
   let hbody = checker.block ctx' body_env ~expected:ret_expected body in
   let ret =
     match ret_expected with
