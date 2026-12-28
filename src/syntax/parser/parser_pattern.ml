@@ -1,0 +1,177 @@
+open Va_base
+module S = Parser_state
+
+let mk desc span = { Ast.pat_desc = desc; pat_span = span }
+
+let literal_of tok kind =
+  {
+    Ast.lkind = Parser_type.literal_kind kind;
+    ltext = tok.Token.lexeme;
+    lspan = tok.Token.span;
+  }
+
+(* Literal/range pattern operands must not consume the arm body brace as a
+   block argument: [case 0 { ... }] (D-CTL-2, optional [=>]). *)
+let parse_operand ps st =
+  let saved = S.no_block_call st in
+  S.set_no_block_call st true;
+  let e = ps.S.p_expr st 200 in
+  S.set_no_block_call st saved;
+  e
+
+let rec parse_pattern ps st =
+  let tok = S.peek st in
+  match tok.Token.kind with
+  | Token.Ident when tok.Token.lexeme = "_" ->
+      ignore (S.advance st);
+      mk Ast.Pat_wildcard tok.Token.span
+  | Token.Punct Token.LBracket ->
+      ignore (S.advance st);
+      let rec go acc =
+        S.skip_newlines st;
+        if S.eat_punct st Token.RBracket then List.rev acc
+        else if S.at_eof st then (
+          S.error_here st ~code:"E0108" "expected `]` after tuple pattern";
+          List.rev acc)
+        else
+          let p = parse_pattern ps st in
+          S.skip_newlines st;
+          if S.eat_punct st Token.Comma then go (p :: acc)
+          else if S.eat_punct st Token.RBracket then List.rev (p :: acc)
+          else (
+            S.error_here st ~code:"E0108" "expected `,` or `]` in tuple pattern";
+            List.rev (p :: acc))
+      in
+      let pats = go [] in
+      let span =
+        List.fold_left
+          (fun acc p -> S.span_join acc p.Ast.pat_span)
+          tok.Token.span pats
+      in
+      mk (Ast.Pat_tuple pats) span
+  | Token.Literal kind -> (
+      (* Literal or range pattern: [0], ["red"], [1..=9]. *)
+      let lo = parse_operand ps st in
+      match S.peek_kind st with
+      | Token.Punct (Token.Dot_dot | Token.Dot_dot_eq) ->
+          let inclusive = S.at_punct st Token.Dot_dot_eq in
+          ignore (S.advance st);
+          S.skip_newlines st;
+          let hi = parse_operand ps st in
+          mk
+            (Ast.Pat_range (lo, hi, inclusive))
+            (S.span_join lo.Ast.espan hi.Ast.espan)
+      | _ -> mk (Ast.Pat_literal (literal_of tok kind)) tok.Token.span)
+  | Token.Keyword (Token.True | Token.False) ->
+      ignore (S.advance st);
+      mk
+        (Ast.Pat_literal
+           {
+             Ast.lkind = Ast.Lit_bool;
+             ltext = tok.Token.lexeme;
+             lspan = tok.Token.span;
+           })
+        tok.Token.span
+  | Token.Punct Token.Minus -> (
+      match S.peek2_kind st with
+      | Token.Literal Token.Int -> (
+          let lo = parse_operand ps st in
+          match S.peek_kind st with
+          | Token.Punct (Token.Dot_dot | Token.Dot_dot_eq) ->
+              let inclusive = S.at_punct st Token.Dot_dot_eq in
+              ignore (S.advance st);
+              S.skip_newlines st;
+              let hi = parse_operand ps st in
+              mk
+                (Ast.Pat_range (lo, hi, inclusive))
+                (S.span_join lo.Ast.espan hi.Ast.espan)
+          | _ ->
+              let text =
+                match lo.Ast.edesc with
+                | Ast.Expr_unary (_, inner) -> (
+                    match inner.Ast.edesc with
+                    | Ast.Expr_literal lit -> "-" ^ lit.Ast.ltext
+                    | _ -> "-")
+                | _ -> "-"
+              in
+              mk
+                (Ast.Pat_literal
+                   {
+                     Ast.lkind = Ast.Lit_int;
+                     ltext = text;
+                     lspan = lo.Ast.espan;
+                   })
+                lo.Ast.espan)
+      | _ ->
+          S.error_here st ~code:"E0109" "expected a pattern, found `-`";
+          ignore (S.advance st);
+          mk Ast.Pat_invalid tok.Token.span)
+  | Token.Ident -> (
+      match S.peek2_kind st with
+      | Token.Punct Token.Dot ->
+          let path = parse_path st in
+          let span =
+            List.fold_left
+              (fun acc id -> S.span_join acc id.Ast.nspan)
+              tok.Token.span path
+          in
+          mk (Ast.Pat_path path) span
+      | Token.Punct Token.LBrace ->
+          let path = parse_path st in
+          ignore (S.advance st);
+          let fields = parse_record_fields ps st in
+          let close = S.peek st in
+          ignore (S.expect_punct st Token.RBrace "`}` after record pattern");
+          mk
+            (Ast.Pat_record (path, fields))
+            (S.span_join tok.Token.span close.Token.span)
+      | Token.Punct (Token.Dot_dot | Token.Dot_dot_eq) ->
+          let lo = parse_operand ps st in
+          let inclusive = S.at_punct st Token.Dot_dot_eq in
+          ignore (S.advance st);
+          S.skip_newlines st;
+          let hi = parse_operand ps st in
+          mk
+            (Ast.Pat_range (lo, hi, inclusive))
+            (S.span_join lo.Ast.espan hi.Ast.espan)
+      | _ ->
+          ignore (S.advance st);
+          mk (Ast.Pat_name (S.ident_of tok)) tok.Token.span)
+  | _ ->
+      S.error_here st ~code:"E0109"
+        (Printf.sprintf "expected a pattern, found %s" (S.describe tok));
+      (match tok.Token.kind with
+      | Token.Newline | Token.Eof | Token.Punct Token.RBrace -> ()
+      | _ -> ignore (S.advance st));
+      mk Ast.Pat_invalid tok.Token.span
+
+and parse_path st =
+  let first = S.expect_ident st "a name" in
+  let rec go acc =
+    if S.at_punct st Token.Dot then
+      match S.peek2_kind st with
+      | Token.Ident ->
+          ignore (S.advance st);
+          go (S.expect_ident st "a name after `.`" :: acc)
+      | _ -> List.rev acc
+    else List.rev acc
+  in
+  go [ first ]
+
+and parse_record_fields ps st =
+  let rec go acc =
+    S.skip_newlines st;
+    if S.at_punct st Token.RBrace || S.at_eof st then List.rev acc
+    else
+      let name = S.expect_ident st "a field name in record pattern" in
+      let sub =
+        if S.eat_punct st Token.Colon then (
+          S.skip_newlines st;
+          Some (parse_pattern ps st))
+        else None
+      in
+      S.skip_newlines st;
+      ignore (S.eat_punct st Token.Comma);
+      go ((name, sub) :: acc)
+  in
+  go []

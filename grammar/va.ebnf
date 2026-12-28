@@ -1,0 +1,280 @@
+(* VA v0.1 grammar: the single source of truth (D-ECO-2, ADR 0017).
+   Standard EBNF (ISO/IEC 14977) plus the explicit precedence table at the
+   end, which maps 1-to-1 onto the recursive-descent + Pratt parser in
+   src/syntax/parser/. The parser snapshot tests in test/test_parser_*.ml
+   are the executable check of this file; when grammar and parser disagree,
+   one of them is wrong and the disagreement is a bug, not a choice.
+
+   Lexical rules (D-SYN-1..5) are summarised at the end; the lexer in
+   src/syntax/lexer/ is their implementation. Statements end at newlines
+   (D-SYN-2): "newline" below is a statement terminator, and a line
+   continues when it ends inside an unclosed ( [ {, or after a binary
+   operator, ",", ":", "=", ".", "=>", or a fn signature ":" with no return
+   type yet. Inside ( ) [ ] delimiters newlines are insignificant. *)
+
+file = { newline | item } ;
+
+item = { doc-comment | attribute | newline } , [ visibility ] , declaration ;
+
+visibility = "pub" , [ "(" , "package" , ")" ] ;
+
+declaration
+  = fn-decl
+  | extern-decl
+  | struct-decl
+  | enum-decl
+  | type-decl
+  | binding-decl
+  | test-decl
+  | comptime-if-item ;
+
+fn-decl = "fn" , ident , params , [ ":" , type ] , block ;
+  (* No type parameters: user generics do not exist in v0 (D-TYP-21).
+     "fn name<T>(...)" is rejected with E0110. *)
+
+extern-decl = "extern" , string-literal , "fn" , ident , params ,
+              [ ":" , type ] , [ block ] ;
+  (* Bodyless form is the FFI declaration; a body is a VA-exported
+     extern function (D-ERR-4). Bare "..." variadic params are legal
+     only here (D-FUN-5). *)
+
+struct-decl = "struct" , ident , "{" , { field , field-sep } , "}" ;
+field-sep = "," | newline ;
+field = { doc-comment | attribute | newline } , ident , [ "?" ] , ":" , type ;
+  (* "name?: T" is sugar for "name: ?T" (D-TYP-15). *)
+
+enum-decl = "enum" , [ "(" , "error" , ")" ] , ident ,
+            [ ":" , type ] , "{" , { variant , variant-sep } , "}" ;
+variant-sep = "," | newline ;
+variant = { doc-comment | attribute | newline } , ident ,
+          [ "(" , field , { "," , field } , [ "," ] , ")"
+          | "=" , expr ] ;
+
+type-decl = "type" , ident , "=" , type ;
+
+binding-decl
+  = "const" , binding
+  | "comptime" , "const" , binding
+  | "var" , binding
+  | binding ;
+  (* Bare binding is immutable (D-VAL-1); "const" is a runtime immutable
+     binding and "comptime const" a compile-time constant (D-SYN-5).
+     Only "var name: T" may omit the initializer (D-VAL-5). At statement
+     level a bare "name = expr" is bind-or-assign, decided by name
+     visibility in HIR (D-VAL-1); the parser emits one node. *)
+
+binding = pattern , [ ":" , type ] , [ "=" , expr ] ;
+
+test-decl = ( "test" | "bench" ) , string-literal , block ;
+  (* Contextual keywords at item position only (D-SYN-5, D-TOO-3). *)
+
+comptime-if-item = "comptime" , if-expr ;
+
+params = "(" , [ param , { "," , param } , [ "," ] ] , ")" ;
+param = [ "comptime" ] , [ "..." ] ,
+        ( ident | pattern ) , ":" , type
+      | "..." ;
+  (* "...name: T" is the rest parameter (D-FUN-5); bare "..." is the
+     extern C variadic. "comptime T: type" is rejected (D-TYP-21). *)
+
+(* Types *)
+
+type = union-type ;
+union-type = type-member , { "|" , type-member } ;
+  (* One syntax for literal unions, "T | null" (= ?T), and error unions
+     "T | E"; classification is semantic (D-TYP-16, D-ERR-7). *)
+
+type-member
+  = "?" , type-member
+  | "*" , type-member
+  | "[" , "]" , type-member                  (* slice []T *)
+  | "[" , "*" , "]" , type-member            (* many-pointer [*]T *)
+  | "[" , "*" , ":" , expr , "]" , type-member
+                                             (* sentinel pointer [*:0]T *)
+  | "[" , expr , "]" , type-member           (* array [N]T *)
+  | type-atom ;
+
+type-atom
+  = path , [ "(" , type , { "," , type } , [ "," ] , ")" ]
+      (* Applied form is only for compiler-parameterised types such as
+         thread.JoinHandle(i32) (D-CON-2); HIR rejects the rest.
+         "Foo<T>" is rejected with E0110 (D-TYP-21). *)
+  | "error"
+  | "null"
+  | literal                                  (* literal types *)
+  | "-" , int-literal                        (* negative literal type *)
+  | "[" , type , { "," , type } , [ "," ] , "]"   (* tuple [i32, str] *)
+  | "(" , type , { "," , type } , [ "," ] , ")"
+      (* Grouped type, or tuple in return position: fn f(): (i32, str).
+         One element is just grouping. *)
+  | "{" , { field , field-sep } , "}"        (* anonymous record *)
+  | [ "extern" , string-literal ] , "fn" , [ "[" , ident , "]" ] ,
+    params , [ ":" , type ] ;
+
+path = ident , { "." , ident } ;
+
+(* Patterns *)
+
+pattern
+  = "_"
+  | ident                                    (* binding *)
+  | path                                     (* Color.Red *)
+  | path , "{" , pat-field , { "," , pat-field } , [ "," ] , "}"
+  | "[" , pattern , { "," , pattern } , [ "," ] , "]"
+  | literal
+  | "-" , int-literal
+  | expr-primary , ( ".." | "..=" ) , expr-primary ;
+pat-field = ident , [ ":" , pattern ] ;
+
+(* Statements *)
+
+block = "{" , { newline | stmt } , "}" ;
+  (* Blocks are expressions (Q-SYN-2); the final expression statement,
+     when present, is the block value. *)
+
+stmt
+  = declaration
+  | "return" , [ expr ]
+  | "break" , [ ":" , ident ] , [ expr ]
+  | "continue" , [ ":" , ident ]
+  | "defer" , expr
+  | "errdefer" , expr
+  | for-stmt
+  | assign-stmt
+  | expr ;
+
+for-stmt = [ ":" , ident ] , "for" , pattern , "in" , expr , block ;
+  (* A braceless single-statement body is accepted for while/for, as in
+     the D-MET-1 example "while (n < 1000) n *= 2"; braces are the norm. *)
+
+assign-stmt = assign-target , assign-op , expr ;
+assign-target = expr | pattern ;
+  (* Pattern target is destructuring: "[a, b] = pair",
+     "Point { x, y } = p" (D-VAL-8). Assignment is a statement,
+     not an expression (D-SYN-6). *)
+assign-op = "=" | "+=" | "-=" | "*=" | "/=" | "%="
+          | "&=" | "|=" | "^=" | "<<=" | ">>=" ;
+
+(* Expressions: see the precedence table. expr-primary is the tightest
+   level (postfix); binary levels are defined by the table, not by
+   separate productions. *)
+
+expr = range-expr ;
+
+expr-primary
+  = literal
+  | "true" | "false" | "null"
+  | "unreachable"
+  | path
+  | "error" , { "." , ident }                (* error.Context(...) *)
+  | "." , ident                              (* .linux shorthand *)
+  | intrinsic , [ "(" , [ intrinsic-arg ,
+                    { "," , intrinsic-arg } , [ "," ] ] , ")" ]
+  | "(" , expr , ")"
+  | "[" , [ expr , { "," , expr } , [ "," ] ] , "]"
+      (* Array literal, or tuple literal; expected type decides. *)
+  | "{" , record-field , { "," , record-field } , [ "," ] , "}"
+  | path , "{" , record-field , { "," , record-field } , [ "," ] , "}"
+  | block
+  | "fn" , [ "[" , ident , "]" ] , params , [ ":" , type ] , block
+  | if-expr
+  | switch-expr
+  | while-expr
+  | "unsafe" , block
+  | "comptime" , block
+  | "asm" , "(" , string-literal ,
+    { "," , expr , ":" , ident } , ")"
+  | type-cast-head ;
+record-field = ident , [ ":" , expr ] ;
+intrinsic-arg = expr | type ;
+  (* Type arguments (@size_of(u32), @size_of([]u8)) parse as types when
+     they start with [ * ? { fn or error; a bare name is ambiguous and
+     resolved by intrinsic name in HIR. *)
+
+type-cast-head = ( "[" , "]" | "[" , "*" , [ ":" , expr ] , "]" ) ,
+                 type-member ;
+  (* []u8(buffer): a type in expression position, called postfix.
+     Name conversions u8(x) are ordinary call syntax (D-TYP-12). *)
+
+if-expr = [ "comptime" ] , "if" , expr ,
+          [ "|" , ident , "|" ] , block ,
+          [ "else" , ( block | if-expr ) ] ;
+  (* Capture form is "if (maybe) |value| { ... }" (D-TYP-9): the
+     parenthesised condition keeps "|" from reading as bitwise-or. *)
+
+while-expr = [ ":" , ident ] , "while" , expr ,
+             [ "|" , ident , "|" ] , block ;
+
+switch-expr = "switch" , expr , "{" , { switch-arm } , "}" ;
+switch-arm
+  = "case" , pattern , [ "if" , expr ] ,
+    [ "=>" ] , [ "|" , ident , { "," , ident } , "|" ] , block
+  | "else" , [ "=>" ] , block ;
+  (* "=>" is required when a payload is bound, optional otherwise
+     (D-CTL-2). *)
+
+postfix
+  = "(" , [ arg , { "," , arg } , [ "," ] ] , ")"   (* call *)
+  | "." , ident                                      (* field *)
+  | "." , int-literal                                (* tuple index *)
+  | ".?"                                             (* unwrap optional *)
+  | "?"                                              (* propagate error *)
+  | "[" , expr , "]"                                 (* index *)
+  | "[" , [ expr ] , ( ".." | "..=" ) , [ expr ] , "]"  (* slice *)
+  | block ;
+  (* A trailing block is a block argument: thread.scope { ... }.
+     It is not read after an if/while/for/switch header, where the
+     brace opens the body. *)
+
+arg = [ ident , ":" ] , [ "..." ] , expr ;
+  (* Named arguments (Shape.Circle(radius: 2.0)) and one spread
+     argument f(...values) (D-FUN-5). *)
+
+(* Operator precedence and associativity (D-SYN-6). Level 1 binds
+   tightest. This table is normative and maps onto the Pratt binding
+   powers in src/syntax/parser/parser_expr.ml.
+
+   Level  Operators                                   Associativity
+   -----  ------------------------------------------  -------------
+     1    () [] . .? ? (postfix)                      left
+     2    - ! ~ & * (unary prefix)                    prefix
+     3    * / % *% *|                                 left
+     4    + - +% -% +| -|                             left
+     5    << >>                                       left
+     6    &                                           left
+     7    ^                                           left
+     8    |                                           left
+     9    == != < <= > >=                             non-associative
+    10    &&                                          left
+    11    ||                                          left
+    12    .. ..=                                      non-associative
+    13    = += -= *= /= %= &= |= ^= <<= >>=           statement only
+
+   Wrapping (+% -% *%) and saturating (+| -| *|) arithmetic bind with
+   their base operators. || is also the optional fallback (D-TYP-9);
+   the distinction is semantic. Chained comparisons and ranges are
+   syntax errors (E0111). *)
+
+(* Lexical summary (D-SYN-1..5; src/syntax/lexer/ is normative code)
+
+   ident        = (letter | "_") , { letter | digit | "_" } ;  (* ASCII *)
+   keywords     = fn var const type struct enum pub return if else
+                  switch case for while break continue defer errdefer
+                  true false null in is comptime extern asm unsafe error ;
+   attribute    = "#[" , ident , [ "(" , expr , { "," , expr } , ")" ] ,
+                  "]" ;
+   intrinsic    = "@" , ident ;   (* @import, @size_of, @is_error, ... *)
+   doc-comment  = "///" line | "/**" ... "*/" block ;
+   comment      = "//" line | "/*" nestable block "*/" ;
+   int-literal  = decimal | 0x hex | 0o octal | 0b binary,
+                  "_" separators allowed inside ;
+   float-literal = decimal float | hex float (0x1p3) ;
+   string-literal = '"' escapes '"' | r'"' raw '"' |
+                    "```" fenced raw multiline "```" ;
+   char-literal = "'" unicode-scalar-or-escape "'" ;
+   literal      = int-literal | float-literal | string-literal
+                | char-literal ;
+
+   Removed by decision and rejected with a migration hint (E0115):
+   let, val, union, import, loop, as, distinct, undefined, try, catch,
+   match, orelse. There are no semicolons (D-SYN-2). *)

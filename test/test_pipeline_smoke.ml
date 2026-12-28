@@ -13,7 +13,7 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
   | Error msg -> print_endline ("ub-free: " ^ msg));
   [%expect
     {|
-    <expr>
+    (binary + (literal 1) (literal 2))
     <hir-module>
     entry:
     target triple = "x86_64-unknown-linux-gnu"
