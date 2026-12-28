@@ -22,7 +22,7 @@ uniform return inference (private and pub, mutual recursion).
   > fn main(): i32 { pkg.secret() }
   > EOF
   $ ../../src/main.exe run main3.va 2>&1 | head -1
-  error[E0202]: member `secret` of module `pkg` is private
+  error[E0202]: `secret` is private to module `pkg`, so it cannot be used here. Mark it `pub` in that module if it should be shared
   $ cat > arrlen.va <<'EOF'
   > comptime const N: usize = 3
   > fn main(): i32 {
@@ -65,7 +65,7 @@ uniform return inference (private and pub, mutual recursion).
   > }
   > EOF
   $ ../../src/main.exe run usepoint.va 2>&1 | head -1
-  error[E0202]: field `y` of struct `Point` is private
+  error[E0202]: field `y` of `Point` is private, so it cannot be read here. Mark the field `pub` if it should be shared
   $ printf 'pub const helper = @import("helper.va")\n' > reexport.va
   $ cat > main4.va <<'EOF'
   > const re = @import("reexport.va")
@@ -78,7 +78,7 @@ uniform return inference (private and pub, mutual recursion).
   > fn main(): i32 { 0 }
   > EOF
   $ ../../src/main.exe check badimport.va 2>&1 | head -1
-  error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, or stdlib package (D-MOD-2)
+  error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, or stdlib package
   $ mkdir -p dep/src app/src
   $ printf 'pub fn value(): i32 { 7 }\n' > dep/src/lib.va
   $ cat > app/va.toml <<'EOF'

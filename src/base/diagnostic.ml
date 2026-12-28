@@ -210,63 +210,183 @@ let render_json ~file ~source d =
 (* D-DIA-2 registry: every emitted code has an explain entry. *)
 let registry =
   [
-    ("E0000", "generic compiler error");
-    ("E0100", "invalid character or token");
-    ("E0101", "syntax not part of VA (for example semicolons)");
-    ("E0102", "unterminated literal or comment");
-    ("E0103", "invalid literal");
-    ("E0104", "invalid escape sequence");
-    ("E0105", "invalid number literal");
-    ("E0106", "invalid character literal");
-    ("E0107", "lexer error");
-    ("E0108", "unexpected token");
-    ("E0109", "expected a declaration or statement");
-    ("E0110", "user generics are not supported in v0 (D-TYP-21)");
-    ("E0111", "expected an expression");
-    ("E0112", "expected end of line after statement (D-SYN-2)");
-    ("E0113", "expected a type");
-    ("E0115", "removed keyword; use the current spelling");
-    ("E0116", "slice const syntax rejected (D-TYP-6)");
-    ("E0117", "expected a pattern");
-    ("E0118", "expected a name");
-    ("E0119", "malformed attribute");
-    ("E0120", "malformed declaration");
-    ("E0121", "parser recovery error");
-    ("E0200", "unresolved name");
-    ("E0201", "duplicate definition");
-    ("E0202", "module has no such member");
-    ("E0203", "name resolution error");
-    ("E0300", "type mismatch");
-    ("E0301", "not callable or not a value");
-    ("E0302", "wrong number of arguments");
-    ("E0303", "argument type mismatch");
-    ("E0304", "unknown field or variant");
-    ("E0305", "invalid operation for this type");
-    ("E0306", "literal does not fit in the target type");
-    ("E0308", "mismatched types");
-    ("E0307", "assignment to immutable or invalid place");
-    ("E0310", "error union propagation is invalid here");
-    ("E0311", "optional handling is invalid here");
-    ("E0312", "switch is not exhaustive or arm is invalid");
-    ("E0313", "invalid conversion");
-    ("E0314", "recursive or infinite-size type");
-    ("E0315", "invalid main signature (D-RUN-1)");
-    ("E0316", "duplicate field or variant");
-    ("E0317", "invalid intrinsic use");
-    ("E0318", "format string validation failed");
-    ("E0319", "invalid method or receiver");
-    ("E0320", "invalid return");
-    ("E0321", "type checking error");
-    ("E0400", "unsafe operation outside an unsafe block (D-SAF-12)");
-    ("E0500", "possibly uninitialized value (definite initialization)");
-    ("E0501", "must-consume value leaked or overwritten");
-    ("E0502", "must-consume value used after consumption");
-    ("E0503", "unreachable code");
-    ("E0510", "frame value escapes its lexical region (D-MEM-14)");
-    ("E0511", "stack-linked Backdrop escapes its scope");
-    ("E0512", "escape analysis error");
-    ("W0503", "unreachable code (warning in debug mode)");
-    ("W0001", "unused declaration (parameter, constant, function, or import)");
+    ( "E0000",
+      "Something is wrong with this code. The message above says what to \
+       change." );
+    ( "E0100",
+      "This character cannot appear here. Remove it, or check for a typo." );
+    ( "E0101",
+      "This is not VA syntax. The message above shows the VA spelling to use \
+       instead." );
+    ( "E0102",
+      "This string or comment is never closed. Add the closing quote or \
+       comment marker." );
+    ( "E0103",
+      "This literal is not written correctly. Check its spelling against the \
+       examples in the message above." );
+    ( "E0104",
+      "This escape sequence is not recognised. Common escapes are backslash-n \
+       for newline, backslash-t for tab, and backslash-backslash for a \
+       backslash." );
+    ( "E0105",
+      "This number is not written correctly. Remove stray letters, or check \
+       the base prefix (0x, 0o, 0b)." );
+    ( "E0106",
+      "A character literal holds exactly one character, for example 'a'. Use a \
+       string with double quotes for longer text." );
+    ( "E0107",
+      "The compiler could not read this part of the file. Check for stray \
+       characters or an unclosed string or comment." );
+    ( "E0108",
+      "Something else was expected here. The message above says what belongs \
+       in this spot." );
+    ( "E0109",
+      "A declaration or statement was expected here, for example `fn main() { \
+       ... }` or `x = 42`." );
+    ( "E0110",
+      "Generic types like `Box<T>` are not supported. Write a concrete type \
+       instead, for example `Box` with an `i32` field." );
+    ( "E0111",
+      "An expression was expected here, for example a value like `42`, a name, \
+       or a call like `f(x)`." );
+    ( "E0112",
+      "Statements end at the newline. Put the next statement on its own line; \
+       VA does not use semicolons." );
+    ( "E0113",
+      "Only declarations belong at the top level of a file. Move statements \
+       inside a function, for example `fn main() { ... }`." );
+    ( "E0115",
+      "That keyword is not VA syntax. The message above shows what to write \
+       instead." );
+    ( "E0116",
+      "Write the slice type as `[]T`. Whether you may change its elements \
+       depends on how the binding was declared: use `var` for a mutable \
+       binding." );
+    ( "E0117",
+      "A pattern was expected here, for example a name, `_`, or `Shape.Circle` \
+       in a switch arm." );
+    ( "E0118",
+      "A name was expected here. Names start with a letter or underscore and \
+       contain letters, digits, and underscores." );
+    ( "E0119",
+      "This attribute is not written correctly. Attributes look like `#[name]` \
+       or `#[name(argument)]` before a declaration." );
+    ( "E0120",
+      "This declaration is not written correctly. The message above points at \
+       the part to fix." );
+    ( "E0121",
+      "The compiler could not make sense of this code and skipped ahead. Fix \
+       the first error reported in this area; later ones may disappear." );
+    ( "E0200",
+      "This name is not defined here. Check the spelling, or declare it before \
+       this point." );
+    ( "E0201",
+      "This name is already defined. Rename one of them, or remove the \
+       duplicate." );
+    ( "E0202",
+      "That module has no member with this name. Check the spelling against \
+       what the module declares with `pub`." );
+    ( "E0203",
+      "This name cannot be used here. The message above explains why and what \
+       to write instead." );
+    ( "E0300",
+      "These types do not match. The message above shows the expected and \
+       actual types; convert explicitly, for example `i64(x)`, if that is what \
+       you meant." );
+    ( "E0301",
+      "This value cannot be called or used that way. Check that it is a \
+       function, and that you are not calling a plain value." );
+    ( "E0302",
+      "Wrong number of arguments. Compare the call with the function \
+       declaration and add or remove arguments to match." );
+    ( "E0303",
+      "An argument has the wrong type. The message above shows what was \
+       expected; convert it explicitly if needed, for example `i64(x)`." );
+    ( "E0304",
+      "This field or variant does not exist. Check the spelling against the \
+       type declaration." );
+    ( "E0305",
+      "This operation does not work on this type. The message above says which \
+       types it works on." );
+    ( "E0306",
+      "This number is too large or too small for its type. Use a wider type, \
+       for example `i64` instead of `i32`, or a smaller value." );
+    ( "E0308",
+      "These types do not match. The message above shows the expected and \
+       actual types; convert explicitly if that is what you meant." );
+    ( "E0307",
+      "You cannot assign to this. Only `var` bindings, fields of mutable \
+       values, and elements of mutable slices can be assigned to." );
+    ( "E0310",
+      "The `?` operator only works on a value that can fail, inside a function \
+       that can return that same error. Check both sides." );
+    ( "E0311",
+      "This optional value may be `null`. Handle both cases, for example with \
+       `if (x) |value| { ... }` or a fallback `x || default`." );
+    ( "E0312",
+      "This switch does not cover every case, or an arm is wrong. Add the \
+       missing arms named above, or an `else` arm." );
+    ( "E0313",
+      "This conversion is not allowed. The message above says which \
+       conversions exist between these types." );
+    ( "E0314",
+      "This type contains itself by value, so it would need infinite space. \
+       Break the cycle with a pointer `*T` or a slice `[]T`." );
+    ( "E0315",
+      "This control flow is not allowed here. The message above says where \
+       `return`, `break`, and `continue` may appear, and what `main` must look \
+       like." );
+    ( "E0316",
+      "This name appears twice in the same declaration. Remove or rename the \
+       duplicate." );
+    ( "E0317",
+      "This compiler intrinsic is used incorrectly. The message above shows \
+       the correct form, for example `@size_of(i32)`." );
+    ( "E0318",
+      "This format string does not match its arguments. Check that every \
+       placeholder has a matching argument of a compatible type." );
+    ( "E0319",
+      "This method call does not work. Check the receiver type and that a \
+       function with that name takes it as the first parameter." );
+    ( "E0320",
+      "This return value does not match what the function promises to return. \
+       Change the value or the declared return type." );
+    ( "E0321",
+      "This code does not type-check. The message above explains the mismatch \
+       and how to fix it." );
+    ( "E0400",
+      "This operation is unsafe, so it is only allowed inside an `unsafe { ... \
+       }` block. Wrap it if you have checked it is safe, or use a safe \
+       alternative." );
+    ( "E0500",
+      "This value might be read before it is set on some path. Give it a \
+       starting value, for example `var x: i32 = 0`." );
+    ( "E0501",
+      "This handle must be finished with exactly once, for example by calling \
+       `join()` or `close()`. It is currently dropped, overwritten, or stored \
+       where it can be forgotten." );
+    ( "E0502",
+      "This handle was already finished with, so it cannot be used again. Keep \
+       a copy of the result instead." );
+    ( "E0503",
+      "This code can never run because control flow never reaches it. Remove \
+       it, or fix the condition or return above it." );
+    ( "E0510",
+      "This value points into the current function call, so it would dangle \
+       after the function returns. Return a copy, or allocate it with an \
+       allocator that outlives the call." );
+    ( "E0511",
+      "This cancellation scope belongs to the current function call and cannot \
+       outlive it. Pass it down to callees, or create it in the caller." );
+    ( "E0512",
+      "This value would outlive the storage it points into. Return a copy, or \
+       allocate it somewhere that lives longer." );
+    ( "W0503",
+      "This code can never run because control flow never reaches it. Remove \
+       it, or fix the condition or return above it." );
+    ( "W0001",
+      "This is declared but never used. Remove it, or rename it with a leading \
+       underscore like `_x` if it is intentional." );
   ]
 
 let explain code =

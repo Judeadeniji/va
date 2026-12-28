@@ -56,7 +56,7 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
     | Ast.Deref -> (
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span
-            "raw pointer dereference requires an unsafe block (D-SAF-12)";
+            "raw pointer dereference requires an unsafe block";
         match hx.ety with
         | Hir.Ty_pointer inner
         | Hir.Ty_many_pointer inner
@@ -96,7 +96,7 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
       | Ast.And ->
           if ha.ety = Hir.Ty_bool && hb.ety = Hir.Ty_bool then Hir.Ty_bool
           else (
-            error ctx "E0305" span "`&&` requires bool operands (D-CTL-1)";
+            error ctx "E0305" span "`&&` requires bool operands";
             Hir.Ty_invalid)
       | Ast.Or -> (
           match ha.ety with
@@ -111,7 +111,7 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
           | _ ->
               error ctx "E0305" span
                 ("`||` on " ^ Hir_pp.ty_to_string ha.ety
-               ^ "; expected bool or ?T (D-TYP-9)");
+               ^ "; expected bool or ?T");
               Hir.Ty_invalid)
       | Ast.Eq | Ast.Not_eq ->
           if
@@ -341,8 +341,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
   let usize = Hir.Ty_int Hir.Usize in
   let arity_error expected_n =
     error ctx "E0318" span
-      (Printf.sprintf "@%s takes %d argument(s), got %d (D-MET-3)" name
-         expected_n (List.length args))
+      (Printf.sprintf "@%s takes %d argument(s), got %d" name expected_n
+         (List.length args))
   in
   let type_arg_of = function
     | { Ast.edesc = Ast.Expr_type ty; _ } -> Some (T.resolve_ty ctx ty)
@@ -428,8 +428,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
     match name with
     | "import" -> (
         if ctx.in_fn_body then
-          error ctx "E0202" span
-            "@import is only allowed at file scope (D-MOD-4)";
+          error ctx "E0202" span "@import is only allowed at file scope";
         match args with
         | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] -> (
             match Typeck_fmt.decode_string_literal lit.ltext with
@@ -481,7 +480,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | None, _ -> Hir.Ty_invalid)
     | "ptr_cast" -> (
         if ctx.unsafe_depth = 0 then
-          error ctx "E0400" span "@ptr_cast requires an unsafe block (D-SAF-12)";
+          error ctx "E0400" span "@ptr_cast requires an unsafe block";
         match (one_arg (), expected) with
         | Some arg, Some t ->
             let is_ptr = function
@@ -591,8 +590,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
             Hir.Ty_invalid)
     | _ ->
         error ctx "E0318" span
-          ("unknown intrinsic `@" ^ name
-         ^ "`; the intrinsic set is closed (D-MET-3)");
+          ("unknown intrinsic `@" ^ name ^ "`; the intrinsic set is closed");
         Hir.Ty_invalid
   in
   mk ty (Hir.Expr_intrinsic (name, ty_arg, field, hargs)) span

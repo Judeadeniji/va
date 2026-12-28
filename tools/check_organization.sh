@@ -150,4 +150,5 @@ if [ "$failures" -ne 0 ]; then
 fi
 
 sh tools/check_diagnostic_registry.sh >/dev/null || exit 1
+python3 tools/check_diagnostic_messages.py || exit 1
 echo "organization: ok"

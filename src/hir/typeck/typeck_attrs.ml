@@ -47,9 +47,7 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
       | "struct", "align" -> (
           match attr_int_arg attr with
           | Some n when n > 0 && n land (n - 1) = 0 && n <= 4096 -> ()
-          | _ ->
-              bad_args
-                "#[align(N)] requires a power-of-two N in 1..4096 (D-TYP-4)")
+          | _ -> bad_args "#[align(N)] requires a power-of-two N in 1..4096")
       | "field", "align" -> unimplemented ()
       | "enum", "repr" -> unimplemented ()
       | "fn", "inline" -> (
@@ -58,7 +56,7 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
           | _ -> (
               match attr_name_arg attr with
               | Some ("always" | "never") -> ()
-              | _ -> bad_args "#[inline] takes always or never (D-FUN-7)"))
+              | _ -> bad_args "#[inline] takes always or never"))
       | "fn", "cold" ->
           if attr.aargs <> [] then bad_args "#[cold] takes no arguments"
       | "fn", "callconv" -> (
@@ -77,14 +75,12 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
               in
               if not ok then
                 error ctx "E0300" attr.aspan
-                  ("unsupported #[callconv(\"" ^ conv
-                 ^ "\")] on this target (D-FUN-8)")
-          | None -> bad_args "#[callconv] takes one string argument (D-FUN-8)")
+                  ("unsupported #[callconv(\"" ^ conv ^ "\")] on this target")
+          | None -> bad_args "#[callconv] takes one string argument")
       | "fn", "link" -> (
           match attr_string_arg attr with
           | Some lib when lib <> "" -> ()
-          | _ ->
-              bad_args "#[link] takes one non-empty string argument (D-SYS-1)")
+          | _ -> bad_args "#[link] takes one non-empty string argument")
       | "fn", ("blocking" | "naked" | "interrupt" | "no_rt") -> unimplemented ()
       | "fn", "max_stack" -> unimplemented ()
       | _, "deprecated" -> (
@@ -94,7 +90,7 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
       | _, "allow" -> (
           match attr_name_arg attr with
           | Some _ -> ()
-          | None -> bad_args "#[allow] takes one warning name (D-DIA-6)")
+          | None -> bad_args "#[allow] takes one warning name")
       | "binding", "thread_local" -> unimplemented ()
       | "test", "tag" -> (
           match attr_string_arg attr with
@@ -197,14 +193,13 @@ let validate_extern ctx span (_item : Ast.item) linkage_opt param_tys ret_ty =
       in
       if not ok then
         error ctx "E0300" span
-          ("unsupported calling convention \"" ^ linkage
-         ^ "\" on this target (D-SYS-1, D-FUN-8)");
+          ("unsupported calling convention \"" ^ linkage ^ "\" on this target");
       List.iter
         (fun ty ->
           if not (c_representable ctx [] ty) then
             error ctx "E0300" span
               ("type " ^ Hir_pp.ty_to_string ty
-             ^ " is not C-representable at an extern boundary (D-SYS-1)"))
+             ^ " is not C-representable at an extern boundary"))
         (ret_ty :: param_tys)
   | None -> ());
   ()

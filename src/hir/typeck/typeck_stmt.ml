@@ -17,8 +17,7 @@ let define_local ctx env name ty mutable_ span =
       }
   in
   if dup then
-    error ctx "E0201" span
-      ("redeclaration of `" ^ name ^ "` in the same scope (D-VAL-4)");
+    error ctx "E0201" span ("redeclaration of `" ^ name ^ "` in the same scope");
   env'
 
 let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
@@ -213,12 +212,11 @@ let check_binding checker ctx env (b : Ast.binding) span =
         t
     | Some t, None ->
         if b.bkind <> Ast.Bind_var then
-          error ctx "E0300" span
-            "immutable binding requires an initializer (D-VAL-5)";
+          error ctx "E0300" span "immutable binding requires an initializer";
         if not (T.zero_initializable t) then
           error ctx "E0300" span
             ("type " ^ Hir_pp.ty_to_string t
-           ^ " has no valid zero value; initialize it explicitly (D-VAL-5)");
+           ^ " has no valid zero value; initialize it explicitly");
         t
     | None, Some init -> init.ety
     | None, None ->
@@ -347,7 +345,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
       check_assign checker ctx env target op rhs span
   | Ast.Stmt_return e ->
       if ctx.in_defer then
-        error ctx "E0315" span "return inside defer is an error (D-CTL-5)";
+        error ctx "E0315" span "return inside defer is an error";
       let he = Option.map (checker.expr ctx env ~expected:ctx.ret_ty) e in
       (match (ctx.ret_ty, he) with
       | Some ret, Some value ->
@@ -363,7 +361,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
   | Ast.Stmt_break (label, e) ->
       let label = Option.map (fun id -> id.Ast.name) label in
       if ctx.in_defer then
-        error ctx "E0315" span "break inside defer is an error (D-CTL-6)";
+        error ctx "E0315" span "break inside defer is an error";
       let he = Option.map (checker.expr ctx env ~expected:None) e in
       (match
          List.find_opt (fun (l, _) -> l = label || label = None) ctx.loops
@@ -387,7 +385,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
   | Ast.Stmt_continue label ->
       let label = Option.map (fun id -> id.Ast.name) label in
       if ctx.in_defer then
-        error ctx "E0315" span "continue inside defer is an error (D-CTL-6)";
+        error ctx "E0315" span "continue inside defer is an error";
       if not (List.exists (fun (l, _) -> l = label || label = None) ctx.loops)
       then error ctx "E0315" span "continue outside a loop (or unknown label)";
       (env, [ one (Hir.Stmt_continue label) ])
@@ -480,12 +478,13 @@ and check_assign checker ctx env target op rhs span =
           | Some sym ->
               if not sym.smutable then
                 error ctx "E0307" span
-                  ("assignment to immutable binding `" ^ id.name ^ "` (D-VAL-1)");
+                  ("cannot assign to `" ^ id.name
+                 ^ "` because it was declared without `var`. Declare it as \
+                    `var " ^ id.name ^ " = ...` if it needs to change");
               if sym.skind = Name_res.Module_binding && ctx.unsafe_depth = 0
               then
                 error ctx "E0400" span
-                  "writing a mutable module global requires an unsafe block \
-                   (D-SAF-12)";
+                  "writing a mutable module global requires an unsafe block";
               let hrhs = checker.expr ctx env ~expected:(Some sym.sty) rhs in
               Typeck_expr.check_assignable ctx rhs.espan hrhs.ety sym.sty
                 "assignment";
@@ -507,7 +506,10 @@ and check_assign checker ctx env target op rhs span =
               | Some (_, target, _, _) when narrowing_active ctx env target ->
                   error ctx "E0307" span
                     ("mutation through alias `" ^ pid.Ast.name ^ "` while `"
-                   ^ target ^ "` is narrowed (D-ERR-3)")
+                   ^ target
+                   ^ "` was already checked and is being treated as its \
+                      success type here. Assign to a new variable instead of \
+                      changing `" ^ target ^ "`")
               | _ -> ())
           | _ -> ());
           let hplace = checker.expr ctx env ~expected:None place in
@@ -519,19 +521,17 @@ and check_assign checker ctx env target op rhs span =
               match Name_res.lookup env id.name with
               | Some sym when not sym.smutable ->
                   error ctx "E0307" span
-                    ("assignment to immutable binding `" ^ id.name
-                   ^ "` (D-VAL-1)")
+                    ("assignment to immutable binding `" ^ id.name ^ "`")
               | _ -> ())
           | Ast.Expr_index (recv, _) -> (
               let hrecv = checker.expr ctx env ~expected:None recv in
               (match hrecv.ety with
               | Hir.Ty_slice (_, true) ->
                   error ctx "E0307" span
-                    "assignment through an immutable slice is not allowed \
-                     (D-TYP-6)"
+                    "assignment through an immutable slice is not allowed"
               | Hir.Ty_str ->
                   error ctx "E0307" span
-                    "assignment through a str is not allowed (D-TYP-7)"
+                    "assignment through a str is not allowed"
               | _ -> ());
               let rec root_name (e : Ast.expr) =
                 match e.edesc with
@@ -547,7 +547,7 @@ and check_assign checker ctx env target op rhs span =
                     when (not sym.smutable) && sym.skind = Name_res.Local ->
                       error ctx "E0307" span
                         ("index assignment through immutable binding `" ^ name
-                       ^ "` requires a var binding (D-TYP-6)")
+                       ^ "` requires a var binding")
                   | _ -> ())
               | None -> ())
           | Ast.Expr_field (recv, _) -> (

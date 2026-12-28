@@ -86,7 +86,7 @@ let error ctx code span message =
 let check_import_shadow ctx name span =
   if ctx.in_fn_body && List.mem_assoc name ctx.import_aliases then
     error ctx "E0201" span
-      ("local declaration `" ^ name ^ "` shadows an import binding (D-MOD-4)")
+      ("local declaration `" ^ name ^ "` shadows an import binding")
 
 (* Narrowing entries carry a validity cell so assignment, shadowing, or
    address-of in any nested block invalidates the narrowed type for all

@@ -86,8 +86,7 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
                 remaining := prest;
                 if a.arg_spread then
                   error ctx "E0302" a.arg_span
-                    "spread argument only allowed for a rest parameter \
-                     (D-FUN-5)";
+                    "spread argument only allowed for a rest parameter";
                 check_one a (Some ty)
             | [] -> (
                 match rest_elem with
@@ -95,7 +94,7 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
                     if a.arg_spread then (
                       if positional_args <> args then
                         error ctx "E0302" a.arg_span
-                          "spread must be the only rest argument (D-FUN-5)";
+                          "spread must be the only rest argument";
                       let he = check_expr ctx env ~expected:None a.arg_expr in
                       (match he.ety with
                       | Hir.Ty_slice (e, _) | Hir.Ty_array (_, e) ->
@@ -275,7 +274,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                 if ctx.unsafe_depth = 0 then
                   error ctx "E0400" span
                     ("call to extern function `" ^ id.name
-                   ^ "` requires an unsafe block (D-SAF-12)");
+                   ^ "` requires an unsafe block");
                 Hir.Call_extern
             | _ -> Hir.Call_normal)
         | _ -> Hir.Call_normal
@@ -314,7 +313,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                       | _, None ->
                           error ctx "E0318" a.arg_span
                             ("argument for comptime parameter `" ^ n
-                           ^ "` must be compile-time evaluable (D-MET-1)"))
+                           ^ "` must be compile-time evaluable"))
                   | _ -> ())
                 args
           | None -> ())

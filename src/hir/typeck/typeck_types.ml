@@ -153,7 +153,7 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
         | Some v when v >= 0L && v <= 100000000L -> Some (Int64.to_int v)
         | _ ->
             error ctx "E0318" len.espan
-              "array length must be a compile-time constant (D-MET-1)";
+              "array length must be a compile-time constant";
             None
       in
       Hir.Ty_array (n, resolve_ty_seen ctx seen t)
@@ -188,7 +188,7 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           error ctx "E0321" ty.tspan
             ("applied type `" ^ path_string names
            ^ "(...)` is not a builtin parameterized type; user generics do not \
-              exist in v0 (D-TYP-21)");
+              exist in v0");
           Hir.Ty_invalid)
   | Ast.Ty_invalid -> Hir.Ty_invalid
 
@@ -207,7 +207,7 @@ and classify_union ctx span members =
   | _, [] -> Hir.Ty_union (dedup_tys members)
   | _ ->
       error ctx "E0300" span
-        "error union must have exactly one success type: T | E (D-ERR-7)";
+        "error union must have exactly one success type: T | E";
       Hir.Ty_union (dedup_tys members)
 
 and dedup_tys tys =

@@ -34,13 +34,13 @@ fn bad(): void {
   [%expect
     {|
     leaked handle:
-    E0501: thread.JoinHandle(i32) `call` not consumed on exit path (created at byte 63; join/detach or close it, D-CTL-9 must-consume)
+    E0501: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
     conditional consume:
-    E0501: thread.JoinHandle(i32) `call` not consumed on exit path (created at byte 73; join/detach or close it, D-CTL-9 must-consume)
+    E0501: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
     joined handle ok:
     ok
     use after detach:
-    E0502: use of consumed thread.JoinHandle(i32) `handle` (D-CTL-9 must-consume)
+    E0502: `handle` was already finished with, so this thread.JoinHandle(i32) cannot be used again
     |}]
 
 let%expect_test "must-consume cancel source" =
@@ -64,7 +64,7 @@ fn good(): void {
   [%expect
     {|
     leaked cancel source:
-    E0501: backdrop.CancelSource `elem` not consumed on exit path (created at byte 98; join/detach or close it, D-CTL-9 must-consume)
+    E0501: `elem` is never finished on the exit path. Finish this backdrop.CancelSource exactly once, for example with `join()`, `detach()`, or `close()`
     deferred close ok:
     ok
     |}]
@@ -88,7 +88,7 @@ fn bad(): i32 {
   [%expect
     {|
     unreachable after return:
-    E0503: unreachable code (D-CTL-7, flow-proven by D-CTL-9)
+    E0503: unreachable code
     |}]
 
 let%expect_test "must-consume named containers and globals" =
@@ -122,11 +122,11 @@ fn good(): void {
   [%expect
     {|
     struct handle leak:
-    E0501: Box `record` not consumed on exit path (created at byte 105; join/detach or close it, D-CTL-9 must-consume)
+    E0501: `record` is never finished on the exit path. Finish this Box exactly once, for example with `join()`, `detach()`, or `close()`
     param struct handle leak:
-    E0501: Box `box` not consumed on exit path (created at byte 81; join/detach or close it, D-CTL-9 must-consume)
+    E0501: `box` is never finished on the exit path. Finish this Box exactly once, for example with `join()`, `detach()`, or `close()`
     global handle store:
-    E0501: must-consume value stored in a mutable global is never consumed (D-CTL-9)
+    E0501: a handle stored in a mutable global can be forgotten and never finished. Keep it in a local binding and finish it with `join()` or `close()`
     struct handle detached ok:
     ok
     |}]

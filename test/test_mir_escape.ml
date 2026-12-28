@@ -25,9 +25,9 @@ fn good(): i32 {
   [%expect
     {|
     return address of local:
-    E0510: frame reference to `x` escapes via return value (D-MEM-14 lexical frame regions)
+    E0510: `x` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     return frame slice:
-    E0510: frame reference to `buf` escapes via return value (D-MEM-14 lexical frame regions)
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     downward pass ok:
     ok
     |}]
@@ -54,7 +54,7 @@ fn good(): void {
   [%expect
     {|
     stack backdrop to spawn:
-    E0511: stack-linked backdrop.Backdrop escapes via unscoped thread.spawn capture; only thread.scope children may receive it, unscoped thread.spawn requires with_cancel(alloc) (D-CON-15)
+    E0511: this cancellation scope belongs to the current function call and cannot escape via unscoped thread.spawn capture. Only `thread.scope` children may receive it; for `thread.spawn`, create it with an allocator instead
     root backdrop to spawn ok:
     ok
     |}]
@@ -107,17 +107,17 @@ fn bad(box: SBox): void {
   [%expect
     {|
     array coercion return:
-    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    E0510: `slice.tmp` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     list literal slice return:
-    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    E0510: `slice.tmp` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     struct field coercion return:
-    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    E0510: `slice.tmp` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     pointer alias store:
-    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    E0510: `slice.tmp` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     spawn alias bypass:
-    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn (D-CON-6)
+    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn
     struct slice to spawn:
-    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn (D-CON-6)
+    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn
     local coercion ok:
     ok
     |}]

@@ -37,8 +37,8 @@ let reject_generics st what =
     skip ();
     S.error st ~code:"E0110" start
       (Printf.sprintf
-         "user-defined generics are not supported in v0 (D-TYP-21): %s cannot \
-          take type parameters"
+         "generic types like `Box<T>` are not supported: %s cannot take type \
+          parameters"
          what))
 
 let rec parse_type ps st =
@@ -82,8 +82,8 @@ and parse_bracket_type ps st =
       ignore (S.advance st);
       if S.at_keyword st Token.Const then (
         S.error_here st ~code:"E0116"
-          "`[]const T` is not a type (D-TYP-6): mutability is governed by the \
-           binding, not a `const` type qualifier";
+          "`[]const T` is not a type: mutability is governed by the binding, \
+           not a `const` type qualifier";
         ignore (S.advance st));
       let inner = parse_member ps st in
       mk (Ast.Ty_slice inner) (S.span_join start inner.Ast.tspan)
@@ -324,8 +324,8 @@ and parse_atom ps st =
         mk Ast.Ty_invalid tok.Token.span)
   | Token.Keyword Token.Type ->
       S.error_here st ~code:"E0110"
-        "`comptime T: type` type parameters are not supported in v0 (D-TYP-21, \
-         D-MET-2)";
+        "`comptime T: type` type parameters are not supported. Write a \
+         concrete type instead";
       ignore (S.advance st);
       mk Ast.Ty_invalid tok.Token.span
   | _ ->

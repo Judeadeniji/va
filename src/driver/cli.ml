@@ -118,12 +118,12 @@ let message_format_opt =
     (Arg.enum [ ("human", `Human); ("json", `Json) ])
     `Human
     (Arg.info [ "message-format" ] ~docv:"FORMAT"
-       ~doc:"diagnostic format: human|json (D-DIA-1/D-DIA-4)")
+       ~doc:"diagnostic format: human|json")
 
 let error_limit_opt =
   Arg.opt Arg.int 20
     (Arg.info [ "error-limit" ] ~docv:"N"
-       ~doc:"stop after N errors; 0 means unlimited (D-DIA-7)")
+       ~doc:"stop after N errors; 0 means unlimited")
 
 let filter_opt =
   Arg.opt (Arg.some Arg.string) None
@@ -168,10 +168,12 @@ let debug_info_flag =
 let warn_opt =
   Arg.opt_all Arg.string []
     (Arg.info [ "W" ] ~docv:"WARN"
-       ~doc:"warning policy: -Werror, -Wno-unused, -Wno-unreachable (D-DIA-6)")
+       ~doc:"warning policy: -Werror, -Wno-unused, -Wno-unreachable")
 
 let ir_flag =
-  Arg.flag (Arg.info [ "ir" ] ~doc:"dump canonical MIR (va dump --ir SOURCE)")
+  Arg.flag
+    (Arg.info [ "ir" ]
+       ~doc:"dump the intermediate representation (va dump --ir SOURCE)")
 
 let term =
   Term.(

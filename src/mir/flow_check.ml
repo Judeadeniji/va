@@ -24,9 +24,9 @@ let check_exits ctx st (fn : Mir.fn) term =
       report ctx
         (diag "E0501" span
            (Printf.sprintf
-              "%s `%s` not consumed on %s path (created at byte %d; \
-               join/detach or close it, D-CTL-9 must-consume)"
-              (ty_name o.oty) o.oname where o.ospan.Span.start_off))
+              "`%s` is never finished on the %s path. Finish this %s exactly \
+               once, for example with `join()`, `detach()`, or `close()`"
+              o.oname where (ty_name o.oty)))
   in
   let returned_slot =
     match returned_vid with
@@ -283,10 +283,10 @@ let check_fn target decls out_params (fn : Mir.fn) =
                       (match severity with
                       | Diagnostic.Warning ->
                           Diagnostic.warning ~code ~span:instr.Mir.ispan
-                            "unreachable code (D-CTL-7, flow-proven by D-CTL-9)"
+                            "unreachable code"
                       | _ ->
                           Diagnostic.error ~code ~span:instr.Mir.ispan
-                            "unreachable code (D-CTL-7, flow-proven by D-CTL-9)"))
+                            "unreachable code"))
               block.Mir.binstrs
           with
           | Some d -> [ d ]

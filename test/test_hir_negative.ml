@@ -30,16 +30,16 @@ fn good(): void { unsafe { asm("nop") } }
   [%expect
     {|
     deref:
-    E0400: raw pointer dereference requires an unsafe block (D-SAF-12)
+    E0400: raw pointer dereference requires an unsafe block
     extern call:
-    E0400: call to extern function `puts` requires an unsafe block (D-SAF-12)
+    E0400: call to extern function `puts` requires an unsafe block
     mutable global:
-    E0400: accessing mutable module global `counter` requires an unsafe block (D-SAF-12)
+    E0400: accessing mutable module global `counter` requires an unsafe block
     ptr cast and bytes to str:
-    E0400: @ptr_cast requires an unsafe block (D-SAF-12)
-    E0400: unchecked bytes-to-str conversion requires an unsafe block (D-SAF-12)
+    E0400: @ptr_cast requires an unsafe block
+    E0400: unchecked bytes-to-str conversion requires an unsafe block
     asm:
-    E0400: asm requires an unsafe block (D-SAF-12)
+    E0400: asm requires an unsafe block
     |}]
 
 let%expect_test "fmt validation failures" =
@@ -104,9 +104,9 @@ fn bad(): i32 | FileError {
   [%expect
     {|
     return type:
-    E0311: postfix `?` requires the enclosing function to return an error union T | E (D-ERR-3)
+    E0311: postfix `?` requires the enclosing function to return an error union T | E
     error set:
-    E0311: propagated error set is not contained in the enclosing function's error set (D-ERR-3)
+    E0311: propagated error set is not contained in the enclosing function's error set
     non error union:
     E0311: postfix `?` on non-error-union type i32
     |}]
@@ -153,7 +153,7 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
   [%expect
     {|
     rest slice assignment:
-    E0307: assignment through an immutable slice is not allowed (D-TYP-6)
+    E0307: assignment through an immutable slice is not allowed
     join arity:
     E0302: too many arguments: expected 0, got 1
     join unknown method:
@@ -161,13 +161,13 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
     join handle type arity:
     E0319: thread.JoinHandle takes exactly one type argument
     applied user type:
-    E0321: applied type `Box(...)` is not a builtin parameterized type; user generics do not exist in v0 (D-TYP-21)
+    E0321: applied type `Box(...)` is not a builtin parameterized type; user generics do not exist in v0
     str to mutable bytes:
-    E0307: cannot convert str to a mutable []u8 slice (D-TYP-6/D-TYP-7)
+    E0307: cannot convert str to a mutable []u8 slice
     immutable slice index write:
-    E0307: index assignment through immutable binding `b` requires a var binding (D-TYP-6)
+    E0307: index assignment through immutable binding `b` requires a var binding
     compound assign immutable:
-    E0307: assignment to immutable binding `x` (D-VAL-1)
+    E0307: assignment to immutable binding `x`
     |}]
 
 let%expect_test "scope and type failures" =
@@ -199,17 +199,17 @@ fn small(): u8 { 256 }
   [%expect
     {|
     same scope redeclaration:
-    E0201: redeclaration of `x` in the same scope (D-VAL-4)
+    E0201: redeclaration of `x` in the same scope
     immutable assignment:
-    E0307: assignment to immutable binding `x` (D-VAL-1)
+    E0307: cannot assign to `x` because it was declared without `var`. Declare it as `var x = ...` if it needs to change
     unresolved and unknown field:
     E0203: type Point has no field `z`
-    E0200: unresolved name `missing`
+    E0200: `missing` is not defined here. Check the spelling, or declare it before this point
     condition and literal range:
-    E0304: if condition must be bool, found i32 (D-CTL-1)
+    E0304: if condition must be bool, found i32
     E0306: integer literal 256 does not fit in u8
     generics rejected at parse:
-    E0110: user-defined generics are not supported in v0 (D-TYP-21): a struct cannot take type parameters
+    E0110: generic types like `Box<T>` are not supported: a struct cannot take type parameters
     |}]
 
 let%expect_test "narrowing invalidation" =
@@ -266,7 +266,7 @@ fn bad(): i32 {
     address of narrowed:
     E0305: arithmetic on (i32 | E) and i32; operands must share a numeric type, no implicit conversion
     loop back edge:
-    E0300: assignment: expected i32, found (i32 | E)
+    E0300: assignment: expected i32, found (i32 | E). VA does not convert types automatically; convert explicitly, for example `i32(value)`, if that is what you meant
     |}]
 
 let%expect_test "switch guards and compound assignment" =
@@ -315,17 +315,17 @@ fn f(c: Color, flag: bool): i32 {
   [%expect
     {|
     guarded arm not exhaustive:
-    E0316: non-exhaustive switch over Color: missing Red (D-CTL-2)
+    E0316: non-exhaustive switch over Color: missing Red
     guard plus catchall ok:
     ok
     bool guarded arm:
-    E0316: non-exhaustive switch over bool (D-CTL-2)
+    E0316: non-exhaustive switch over bool
     compound assign str:
-    E0300: compound assignment: expected i32, found str
+    E0300: compound assignment: expected i32, found str. VA does not convert types automatically; convert explicitly, for example `i32(value)`, if that is what you meant
     bracket tuple default:
     ok
     str to mutable slice:
-    E0300: function body: expected []u8, found str
+    E0300: function body: expected []u8, found str. VA does not convert types automatically; convert explicitly, for example `[]u8(value)`, if that is what you meant
     |}]
 
 let%expect_test "record order and literal union switch" =
@@ -349,7 +349,7 @@ let%expect_test "record order and literal union switch" =
     literal union exhaustive:
     ok
     literal union missing:
-    E0316: non-exhaustive switch over literal union: missing 2 (D-CTL-2)
+    E0316: non-exhaustive switch over literal union: missing 2
     |}]
 
 let%expect_test "comptime breadth" =
@@ -379,7 +379,7 @@ fn f(): usize { builtin.compiler_version.len }
     comptime array and record:
     ok
     comptime param non-const arg:
-    E0318: argument for comptime parameter `n` must be compile-time evaluable (D-MET-1)
+    E0318: argument for comptime parameter `n` must be compile-time evaluable
     compiler version:
     ok
     |}]

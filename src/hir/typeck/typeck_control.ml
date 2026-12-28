@@ -18,13 +18,12 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
     | None, Hir.Ty_bool -> (None, true)
     | None, Hir.Ty_optional _ ->
         error ctx "E0304" ife.if_cond.espan
-          "optional condition needs a capture: if (x) |value| (D-TYP-9)";
+          "optional condition needs a capture: if (x) |value|";
         (None, false)
     | None, t ->
         if t <> Hir.Ty_invalid then
           error ctx "E0304" ife.if_cond.espan
-            ("if condition must be bool, found " ^ Hir_pp.ty_to_string t
-           ^ " (D-CTL-1)");
+            ("if condition must be bool, found " ^ Hir_pp.ty_to_string t ^ "");
         (None, false)
   in
   ignore cond_ok;
@@ -106,7 +105,7 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
                   if arm.arm_guard = None then (
                     if List.mem variant !seen_variants then
                       error ctx "E0316" arm.arm_span
-                        ("duplicate switch arm for `" ^ variant ^ "` (D-CTL-2)");
+                        ("duplicate switch arm for `" ^ variant ^ "`");
                     seen_variants := variant :: !seen_variants)
               | Ast.Pat_wildcard ->
                   if arm.arm_guard = None then has_catchall := true
@@ -141,8 +140,7 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
                 && (arm.arm_payload <> [] || payload_fields <> [])
               then
                 error ctx "E0316" arm.arm_span
-                  "switch payload bindings do not match the variant \
-                   payload                    (D-CTL-2)";
+                  "switch payload bindings do not match the variant payload";
               let payload =
                 List.mapi
                   (fun i id ->
@@ -210,14 +208,14 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               ^ Hir_pp.ty_to_string hscrut.ety
               ^ ": missing "
               ^ String.concat ", " (List.map (fun v -> v.Hir.vname) missing)
-              ^ " (D-CTL-2)")
+              ^ "")
       | None -> ())
   | Hir.Ty_bool ->
       if
         (not !has_catchall)
         && not
              (List.mem "true" !seen_variants && List.mem "false" !seen_variants)
-      then error ctx "E0316" span "non-exhaustive switch over bool (D-CTL-2)"
+      then error ctx "E0316" span "non-exhaustive switch over bool"
   | Hir.Ty_union members
     when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
     ->
@@ -232,15 +230,16 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
       if missing <> [] && not !has_catchall then
         error ctx "E0316" span
           ("non-exhaustive switch over literal union: missing "
-         ^ String.concat ", " missing ^ " (D-CTL-2)")
+         ^ String.concat ", " missing ^ "")
   | Hir.Ty_error ->
       if not !has_catchall then
         error ctx "E0316" span
-          "switch over universal error needs an else arm (D-ERR-3)"
+          "this switch needs an `else` arm to cover errors it does not name"
   | _ ->
       if not !has_catchall then
         error ctx "E0316" span
-          "switch needs an else arm for non-enum scrutinee (D-CTL-2)");
+          "this switch needs an `else` arm, because the value being matched is \
+           not an enum with a fixed set of cases");
   let ty =
     match harms with
     | [] -> Hir.Ty_void
@@ -250,8 +249,7 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
             match T.unify ctx acc arm.abody.Hir.bty with
             | Some t -> t
             | None ->
-                error ctx "E0300" arm.aspan
-                  "switch arms have different types (D-CTL-2)";
+                error ctx "E0300" arm.aspan "switch arms have different types";
                 acc)
           first.abody.Hir.bty rest
   in

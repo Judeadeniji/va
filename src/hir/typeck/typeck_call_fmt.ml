@@ -172,21 +172,18 @@ let conversion_ok ctx span src dst =
     | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, false) ->
         (* D-TYP-7: str is immutable; a mutable byte view would alias
            read-only storage. *)
-        error ctx "E0307" span
-          "cannot convert str to a mutable []u8 slice (D-TYP-6/D-TYP-7)";
+        error ctx "E0307" span "cannot convert str to a mutable []u8 slice";
         true
     | Hir.Ty_slice (Hir.Ty_int Hir.U8, _), Hir.Ty_str ->
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span
-            "unchecked bytes-to-str conversion requires an unsafe block \
-             (D-SAF-12)";
+            "unchecked bytes-to-str conversion requires an unsafe block";
         true
     | Hir.Ty_pointer _, Hir.Ty_pointer _
     | Hir.Ty_many_pointer _, Hir.Ty_pointer _
     | Hir.Ty_pointer _, Hir.Ty_many_pointer _ ->
         if ctx.unsafe_depth = 0 then
-          error ctx "E0400" span
-            "pointer conversion requires an unsafe block (D-SAF-12)";
+          error ctx "E0400" span "pointer conversion requires an unsafe block";
         true
     | Hir.Ty_named _, Hir.Ty_int _ -> true
     | Hir.Ty_int _, Hir.Ty_named _ -> true
@@ -197,4 +194,4 @@ let conversion_ok ctx span src dst =
   if not ok then
     error ctx "E0317" span
       ("cannot convert " ^ Hir_pp.ty_to_string src ^ " to "
-     ^ Hir_pp.ty_to_string dst ^ " (D-TYP-12)")
+     ^ Hir_pp.ty_to_string dst ^ "")

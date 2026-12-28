@@ -361,18 +361,18 @@ let%expect_test "recovers and reports multiple errors" =
     newline("\n") f0:20..21
     ident("x") f0:38..39
     eof("") f0:39..39
-    error[E0101]: semicolons are not part of VA syntax (f0:9..10)
+    error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:9..10)
     error[E0107]: expected an intrinsic name after '@' (f0:17..18)
     error[E0104]: invalid escape sequence \q (f0:25..27)
     error[E0105]: invalid digit in octal literal (f0:29..32)
     error[E0106]: character literal must contain exactly one Unicode scalar value (f0:33..36)
-    error[E0101]: semicolons are not part of VA syntax (f0:1..2)
-    error[E0101]: semicolons are not part of VA syntax (f0:4..5)
-    error[E0101]: semicolons are not part of VA syntax (f0:7..8)
+    error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:1..2)
+    error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:4..5)
+    error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:7..8)
     error[E0100]: invalid UTF-8 sequence (f0:0..1)
     error[E0100]: invalid UTF-8 sequence (f0:2..3)
     error[E0103]: unterminated string literal (f0:0..1)
-    error[E0101]: semicolons are not part of VA syntax (f0:18..19)
+    error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:18..19)
     |}]
 
 let%expect_test "lexer diagnostics" =
@@ -412,8 +412,8 @@ let%expect_test "lexer diagnostics" =
     ];
   [%expect
     {|
-    ";": error[E0101]: semicolons are not part of VA syntax (f0:0..1)
-    "x;": error[E0101]: semicolons are not part of VA syntax (f0:1..2)
+    ";": error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:0..1)
+    "x;": error[E0101]: semicolons are not used in VA. End each statement with a newline instead (f0:1..2)
     "\255": error[E0100]: invalid UTF-8 sequence (f0:0..1)
     "\239\187\191fn": error[E0101]: byte-order mark is not allowed (f0:0..3)
     "/* x": error[E0102]: unterminated block comment (f0:0..2)

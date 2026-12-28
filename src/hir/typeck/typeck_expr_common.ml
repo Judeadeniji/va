@@ -21,7 +21,10 @@ let check_assignable ctx span src dst what =
   if not (T.assignable ctx src dst) then
     error ctx "E0300" span
       (what ^ ": expected " ^ Hir_pp.ty_to_string dst ^ ", found "
-     ^ Hir_pp.ty_to_string src)
+     ^ Hir_pp.ty_to_string src
+     ^ ". VA does not convert types automatically; convert explicitly, for \
+        example `" ^ Hir_pp.ty_to_string dst
+     ^ "(value)`, if that is what you meant")
 
 let path_names path = List.map (fun (id : Ast.ident) -> id.name) path
 

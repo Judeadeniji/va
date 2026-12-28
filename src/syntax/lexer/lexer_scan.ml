@@ -377,7 +377,8 @@ let scan source =
       | ';' ->
           let diag =
             error ~code:"E0101" source i (i + 1)
-              "semicolons are not part of VA syntax"
+              "semicolons are not used in VA. End each statement with a \
+               newline instead"
           in
           loop (i + 1) tokens (diag :: diags)
       | _ -> (

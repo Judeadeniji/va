@@ -16,7 +16,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       Typeck_attrs.validate_attributes ctx ~position:"struct" item.iattrs;
       let layout = Typeck_attrs.layout_of_attrs item.iattrs in
       if layout.Hir.lpacked && layout.Hir.lc then
-        error ctx "E0300" span "#[packed] and #[c] layouts conflict (D-TYP-4)";
+        error ctx "E0300" span "#[packed] and #[c] layouts conflict";
       List.iter
         (fun (f : Ast.field) ->
           Typeck_attrs.validate_attributes ctx ~position:"field" f.fattrs)
@@ -57,12 +57,11 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       in
       if variadic && f.fextern = None then
         error ctx "E0302" span
-          "bare `...` variadic is only allowed on extern declarations (D-FUN-5)";
+          "bare `...` variadic is only allowed on extern declarations";
       let rest_count =
         List.length (List.filter (fun p -> p.Hir.prest) hparams)
       in
-      if rest_count > 1 then
-        error ctx "E0302" span "at most one rest parameter (D-FUN-5)";
+      if rest_count > 1 then error ctx "E0302" span "at most one rest parameter";
       let annotated_ret = Option.map (T.resolve_ty ctx) f.fsig.ret in
       let hparams_ref = ref [] in
       let body_env =
@@ -141,7 +140,8 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
          in
          if hparams <> [] || variadic || not ret_ok then
            error ctx "E0300" span
-             "invalid main signature (D-RUN-1): void, void | error, or i32");
+             "`main` must take no arguments and return nothing, `i32`, or \
+              `void | error`. For example: `fn main(): i32 { 0 }`");
       mk
         (Hir.Item_fn
            {
@@ -206,7 +206,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
           (fun (v : Hir.variant) ->
             if v.Hir.vpayload <> [] then
               error ctx "E0300" v.Hir.vspan
-                "error enum variants carry no payload (D-ERR-8)")
+                "error enum variants carry no payload")
           variants;
       mk
         (Hir.Item_enum
@@ -287,8 +287,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
             | Some v -> (id.name, v) :: acc
             | None ->
                 error ctx0 "E0318" item.ispan
-                  "comptime const initializer is not compile-time evaluable \
-                   (D-MET-1)";
+                  "comptime const initializer is not compile-time evaluable";
                 acc)
         | _ -> acc)
       [] pruned.fitems
@@ -333,8 +332,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
                   splice_item { item with Ast.idesc = Ast.Item_comptime x })
           | _ ->
               error ctx0 "E0318" item.ispan
-                "item-level comptime-if condition is not compile-time \
-                 evaluable (D-MET-4)";
+                "item-level comptime-if condition is not compile-time evaluable";
               [])
       | _ -> [ item ]
     and decls_of_block (b : Ast.block) =

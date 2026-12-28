@@ -99,16 +99,18 @@ let escape_diag ctx span prov sink =
       report ctx
         (diag "E0510" span
            (Printf.sprintf
-              "frame reference to `%s` escapes via %s (D-MEM-14 lexical frame \
-               regions)"
+              "`%s` points into the current function call and cannot escape \
+               via %s, because it would dangle after the function returns. \
+               Return a copy, or allocate it somewhere that lives longer"
               name sink))
   | Mir.Prov_backdrop_stack _ ->
       report ctx
         (diag "E0511" span
            (Printf.sprintf
-              "stack-linked backdrop.Backdrop escapes via %s; only \
-               thread.scope children may receive it, unscoped thread.spawn \
-               requires with_cancel(alloc) (D-CON-15)"
+              "this cancellation scope belongs to the current function call \
+               and cannot escape via %s. Only `thread.scope` children may \
+               receive it; for `thread.spawn`, create it with an allocator \
+               instead"
               sink))
   | Mir.Prov_unknown | Mir.Prov_static -> ()
 
@@ -274,7 +276,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 report ctx
                   (diag "E0512" span
                      "mutable pointer/slice argument cannot be passed to \
-                      unscoped thread.spawn (D-CON-6)"))
+                      unscoped thread.spawn"))
             args;
         st
     | Mir.Closure _ -> st

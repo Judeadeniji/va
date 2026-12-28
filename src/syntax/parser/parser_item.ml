@@ -24,7 +24,7 @@ let parse_visibility st =
           if inner.Token.lexeme = "package" then Ast.Pub_package
           else (
             S.error st ~code:"E0121" inner.Token.span
-              "only `pub` and `pub(package)` visibility exist (D-MOD-3)";
+              "only `pub` and `pub(package)` visibility exist";
             Ast.Pub)
       | _ -> Ast.Pub
     else Ast.Pub
@@ -62,12 +62,12 @@ let parse_binding ps st kind vis =
   | Ast.Bind_var, None, None ->
       S.error st ~code:"E0120" start
         "a `var` binding without an initializer requires a type annotation and \
-         is zero-initialised: `var x: i32` (D-VAL-5)"
+         is zero-initialised: `var x: i32`"
   | Ast.Bind_var, _, _ -> ()
   | (Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const), _, None ->
       S.error st ~code:"E0120" start
-        "immutable bindings require an initializer (D-VAL-5); only `var name: \
-         T` may omit one"
+        "immutable bindings require an initializer; only `var name: T` may \
+         omit one"
   | (Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const), _, Some _ -> ());
   let end_span =
     match binit with
@@ -166,8 +166,7 @@ let rec parse_item ps st =
             ignore (S.expect_punct st Token.RParen "`)` after `enum(error`");
             true)
           else (
-            S.error_here st ~code:"E0109"
-              "expected `error` in `enum(error)` (D-ERR-8)";
+            S.error_here st ~code:"E0109" "expected `error` in `enum(error)`";
             S.synchronise st;
             false))
         else false
@@ -224,7 +223,8 @@ let rec parse_item ps st =
           finish (Ast.Item_comptime e) e.Ast.espan
       | _ ->
           S.error_here st ~code:"E0109"
-            "expected `const` or `if` after `comptime` at item level";
+            "expected `const` or `if` after `comptime` here, for example \
+             `comptime const limit = 10`";
           ignore (S.advance st);
           S.synchronise st;
           finish Ast.Item_invalid tok.Token.span)
@@ -279,8 +279,8 @@ let rec parse_item ps st =
           finish (Ast.Item_binding binding) end_span
       | _ ->
           S.error st ~code:"E0113" tok.Token.span
-            "top-level statements are not allowed (D-SYN-10): a module is \
-             declarations only, and executables require `fn main()`";
+            "statements cannot live at the top level of a file. Put this \
+             inside a function, for example `fn main() { ... }`";
           ignore (ps.S.p_expr st 0);
           S.synchronise st;
           finish Ast.Item_invalid tok.Token.span)
@@ -288,11 +288,30 @@ let rec parse_item ps st =
       let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
       finish (Ast.Item_binding binding) end_span
   | Token.Eof -> finish Ast.Item_invalid tok.Token.span
+  | Token.Punct Token.LParen when S.peek2_kind st = Token.Punct Token.Star ->
+      S.error st ~code:"E0101" tok.Token.span
+        "`(* ... *)` is not a comment in VA. Use `//` for a line comment or \
+         `/* ... */` for a block comment";
+      let rec skip_comment () =
+        match (S.peek_kind st, S.peek2_kind st) with
+        | Token.Eof, _ -> ()
+        | Token.Punct Token.Star, Token.Punct Token.RParen ->
+            ignore (S.advance st);
+            ignore (S.advance st)
+        | Token.Newline, _ -> ()
+        | _ ->
+            ignore (S.advance st);
+            skip_comment ()
+      in
+      skip_comment ();
+      S.synchronise st;
+      finish Ast.Item_invalid tok.Token.span
   | _ ->
       S.error st ~code:"E0113" tok.Token.span
         (Printf.sprintf
-           "expected a declaration at item level, found %s (top-level \
-            statements are not allowed, D-SYN-10)"
+           "expected a declaration here (a function, type, or binding), found \
+            %s. Statements belong inside a function, for example `fn main() { \
+            ... }`"
            (S.describe tok));
       ignore (S.advance st);
       S.synchronise st;
@@ -398,8 +417,7 @@ let parse_file_items ps st =
       | _ ->
           if S.prev_kind st <> Token.Punct Token.RBrace then (
             S.error_here st ~code:"E0112"
-              (Printf.sprintf
-                 "expected end of line after declaration (D-SYN-2), found %s"
+              (Printf.sprintf "expected end of line after declaration, found %s"
                  (S.describe (S.peek st)));
             S.synchronise st));
       go (item :: acc)

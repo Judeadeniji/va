@@ -30,7 +30,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                 Error
                   (Printf.sprintf
                      "error[E0202]: unknown import \"%s\" from %s: no such \
-                      file, manifest dependency, or stdlib package (D-MOD-2)"
+                      file, manifest dependency, or stdlib package"
                      literal file)
           | Some path -> (
               match read_source path with
@@ -198,7 +198,7 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
             | _ -> false)
           hir.Va_hir.Hir.mitems
       in
-      if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
+      if not has_main then Error "error[E0300]: no `main` function"
       else
         let merged = Driver_merge.merge_mir mirs in
         let debug_info =
@@ -283,7 +283,7 @@ let build (config : Cli.config) =
       prerr_endline
         "error: --sanitize address/thread is not implemented yet: VA \
          has          no allocator instrumentation or race detector in the \
-         runtime;          refusing to silently ignore the flag (D-CMP-3)";
+         runtime;          refusing to silently ignore the flag";
       exit 2
   | Some other ->
       prerr_endline ("error: unknown sanitizer " ^ other);

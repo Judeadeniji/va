@@ -308,7 +308,7 @@ let emit_module ?source ?(debug_info = false) ~target (m : Mir.module_) =
     }
   in
   let buf = Buffer.create 16384 in
-  Buffer.add_string buf "; VA module (Phase 4 LLVM lowering, D-CMP-3)\n";
+  Buffer.add_string buf "; VA module\n";
   Buffer.add_string buf
     (Printf.sprintf "target datalayout = \"%s\"\n" (T.datalayout target));
   Buffer.add_string buf

@@ -133,15 +133,15 @@ let check_value_use ctx st v span =
       report ctx
         (diag "E0502" span
            (Printf.sprintf
-              "use of consumed %s value `%s` (D-CTL-9 must-consume)"
-              (ty_name v.Mir.vty) v.Mir.vname))
+              "`%s` was already finished with, so this %s cannot be used again"
+              v.Mir.vname (ty_name v.Mir.vty)))
   | Maybe_live o ->
       report ctx
         (diag "E0502" span
            (Printf.sprintf
-              "use of %s value `%s` that may already be consumed on another \
-               path (created at byte %d, D-CTL-9)"
-              (ty_name o.oty) o.oname o.ospan.Span.start_off))
+              "`%s` may already have been finished with on another path, so \
+               this %s cannot be used here"
+              o.oname (ty_name o.oty)))
   | Live _ | No_oblig -> ()
 
 let consume_value ctx st v span =
@@ -199,23 +199,24 @@ let transfer_instr ctx st (instr : Mir.instr) =
           report ctx
             (diag "E0500" span
                (Printf.sprintf
-                  "use of possibly uninitialized `%s` (D-CTL-9 definite \
-                   initialization)"
+                  "`%s` might be read before it is set. Give it a starting \
+                   value first"
                   slot.Mir.sname));
         (match ss.oblig with
         | Consumed when is_bare_must_consume slot.Mir.sty ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
-                    "use of consumed %s `%s` (D-CTL-9 must-consume)"
-                    (ty_name slot.Mir.sty) slot.Mir.sname))
+                    "`%s` was already finished with, so this %s cannot be used \
+                     again"
+                    slot.Mir.sname (ty_name slot.Mir.sty)))
         | Maybe_live o ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
-                    "use of %s `%s` that may already be consumed on another \
-                     path (created at byte %d, D-CTL-9)"
-                    (ty_name o.oty) o.oname o.ospan.Span.start_off))
+                    "`%s` may already have been finished with on another path, \
+                     so this %s cannot be used here"
+                    o.oname (ty_name o.oty)))
         | Live _ | No_oblig | Consumed -> ());
         (* Load of a bare must-consume slot moves the obligation out.
            Container slots keep it until a payload is extracted. *)
@@ -229,9 +230,9 @@ let transfer_instr ctx st (instr : Mir.instr) =
             report ctx
               (diag "E0501" span
                  (Printf.sprintf
-                    "%s `%s` overwritten without being consumed (created at \
-                     byte %d, D-CTL-9 must-consume)"
-                    (ty_name o.oty) o.oname o.ospan.Span.start_off))
+                    "`%s` is overwritten before being finished with. Finish \
+                     this %s first, for example with `join()` or `close()`"
+                    o.oname (ty_name o.oty)))
         | No_oblig | Consumed -> ());
         let oblig =
           if must_consume ctx slot.Mir.sty then
@@ -282,10 +283,10 @@ let transfer_instr ctx st (instr : Mir.instr) =
                       report ctx
                         (diag "E0501" span
                            (Printf.sprintf
-                              "%s `%s` overwritten through out-parameter \
-                               without being consumed (created at byte %d, \
-                               D-CTL-9 must-consume)"
-                              (ty_name o.oty) o.oname o.ospan.Span.start_off))
+                              "`%s` is overwritten before being finished with. \
+                               Finish this %s first, for example with `join()` \
+                               or `close()`"
+                              o.oname (ty_name o.oty)))
                   | No_oblig | Consumed -> ());
                   let pointee =
                     match arg.Mir.vty with
@@ -306,8 +307,9 @@ let transfer_instr ctx st (instr : Mir.instr) =
         then
           report ctx
             (diag "E0501" span
-               "must-consume value stored in a mutable global is never \
-                consumed (D-CTL-9)");
+               "a handle stored in a mutable global can be forgotten and never \
+                finished. Keep it in a local binding and finish it with \
+                `join()` or `close()`");
         consume_value ctx st v span
     | Mir.Aggregate (_, vs) ->
         List.fold_left (fun acc v -> consume_value ctx acc v span) st vs
@@ -327,8 +329,8 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 | Consumed ->
                     report ctx
                       (diag "E0502" span
-                         "must-consume payload already moved out of its \
-                          container (D-CTL-9)")
+                         "this handle was already taken out of its container, \
+                          so it cannot be taken out again")
                 | Live _ | Maybe_live _ | No_oblig -> ())
             | None -> ());
             consume_value ctx st v span

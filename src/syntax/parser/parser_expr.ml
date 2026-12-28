@@ -58,8 +58,8 @@ and parse_binary ps st min_bp lhs =
         (match (assoc, binary_op st) with
         | false, Some (_, bp2, _) when bp2 = bp ->
             S.error_here st ~code:"E0111"
-              "this operator is non-associative (D-SYN-6); parenthesise to \
-               make the grouping explicit"
+              "this operator is non-associative; parenthesise to make the \
+               grouping explicit"
         | _ -> ());
         parse_binary ps st min_bp node)
 
@@ -324,7 +324,7 @@ and parse_primary ps st =
       S.skip_newlines st;
       if S.at_punct st Token.Comma then (
         S.error_here st ~code:"E0117"
-          "tuple literals use brackets: `[a, b]`, not `(a, b)` (D-TYP-10)";
+          "tuple literals use brackets: `[a, b]`, not `(a, b)`";
         let rec skip () =
           S.skip_newlines st;
           if S.eat_punct st Token.Comma then (

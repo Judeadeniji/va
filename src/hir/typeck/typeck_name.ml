@@ -3,6 +3,36 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
+let edit_distance a b =
+  let la = String.length a and lb = String.length b in
+  let prev = Array.init (lb + 1) (fun j -> j) in
+  for i = 1 to la do
+    let cur = Array.make (lb + 1) i in
+    for j = 1 to lb do
+      let cost = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+      cur.(j) <- min (min (prev.(j) + 1) (cur.(j - 1) + 1)) (prev.(j - 1) + cost)
+    done;
+    Array.blit cur 0 prev 0 (lb + 1)
+  done;
+  prev.(lb)
+
+let suggestion env name =
+  let candidates =
+    Name_res.in_scope_names env
+    @ [ "panic"; "assert"; "debug_assert"; "builtin" ]
+  in
+  let best =
+    List.fold_left
+      (fun acc cand ->
+        let d = edit_distance name cand in
+        match acc with Some (_, bd) when bd <= d -> acc | _ -> Some (cand, d))
+      None candidates
+  in
+  match best with
+  | Some (cand, d) when d <= 2 && cand <> name ->
+      ". Did you mean `" ^ cand ^ "`?"
+  | _ -> ". Check the spelling, or declare it before this point"
+
 let rec check_name ctx env path span =
   let names = path_names path in
   match names with
@@ -22,7 +52,7 @@ let rec check_name ctx env path span =
               then
                 error ctx "E0400" span
                   ("accessing mutable module global `" ^ name
-                 ^ "` requires an unsafe block (D-SAF-12)");
+                 ^ "` requires an unsafe block");
               mk sym.sty (Hir.Expr_name names) span
           | None ->
               if List.mem name ctx.builtin_aliases || name = "builtin" then
@@ -57,7 +87,8 @@ let rec check_name ctx env path span =
                 || List.mem_assoc name ctx.decls.aliases
               then mk Hir.Ty_type (Hir.Expr_name names) span
               else (
-                error ctx "E0200" span ("unresolved name `" ^ name ^ "`");
+                error ctx "E0200" span
+                  ("`" ^ name ^ "` is not defined here" ^ suggestion env name);
                 mk Hir.Ty_invalid (Hir.Expr_name names) span)))
   | head :: _ -> (
       (* Fold field access over the head, or resolve a qualified path. *)
@@ -108,11 +139,15 @@ let rec check_name ctx env path span =
                         mk Hir.Ty_invalid (Hir.Expr_name names) span)
                 | None ->
                     error ctx "E0200" span
-                      ("unresolved name `" ^ String.concat "." names ^ "`");
+                      ("`" ^ String.concat "." names
+                     ^ "` is not defined here. Check the spelling, or declare \
+                        it before this point");
                     mk Hir.Ty_invalid (Hir.Expr_name names) span)
             | _ ->
                 error ctx "E0200" span
-                  ("unresolved name `" ^ String.concat "." names ^ "`");
+                  ("`" ^ String.concat "." names
+                 ^ "` is not defined here. Check the spelling, or declare it \
+                    before this point");
                 mk Hir.Ty_invalid (Hir.Expr_name names) span))
   | [] -> invalid span
 
@@ -126,8 +161,9 @@ and check_module_path ctx module_name rest names span =
               mk ty (Hir.Expr_name [ module_name; member ]) span
           | Some _ ->
               error ctx "E0202" span
-                ("member `" ^ member ^ "` of module `" ^ module_name
-               ^ "` is private");
+                ("`" ^ member ^ "` is private to module `" ^ module_name
+               ^ "`, so it cannot be used here. Mark it `pub` in that module \
+                  if it should be shared");
               mk Hir.Ty_invalid (Hir.Expr_name names) span
           | None ->
               error ctx "E0202" span
@@ -139,7 +175,7 @@ and check_module_path ctx module_name rest names span =
           | None ->
               error ctx "E0202" span
                 ("module `" ^ module_name ^ "` has no member `" ^ member
-               ^ "` in the known stdlib surface");
+               ^ "`. Check the spelling against what that module provides");
               mk Hir.Ty_invalid (Hir.Expr_name names) span))
   | [ "os"; "is_unix" ] when module_name = "builtin" ->
       mk
@@ -160,8 +196,9 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
             | Some (_, t, Hir.Pub) | Some (_, t, Hir.Pub_package) -> t
             | Some _ ->
                 error ctx "E0202" span
-                  ("member `" ^ id.name ^ "` of module `" ^ module_name
-                 ^ "` is private");
+                  ("`" ^ id.name ^ "` is private to module `" ^ module_name
+                 ^ "`, so it cannot be used here. Mark it `pub` in that module \
+                    if it should be shared");
                 Hir.Ty_invalid
             | None ->
                 error ctx "E0202" span
@@ -190,8 +227,9 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 with
                 | Some { Hir.fvis = Hir.Private; _ } ->
                     error ctx "E0202" span
-                      ("field `" ^ id.name ^ "` of struct `" ^ sname
-                     ^ "` is private")
+                      ("field `" ^ id.name ^ "` of `" ^ sname
+                     ^ "` is private, so it cannot be read here. Mark the \
+                        field `pub` if it should be shared")
                 | _ -> ())
             | None -> ())
         | _ -> ());

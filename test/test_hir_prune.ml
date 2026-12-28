@@ -42,10 +42,10 @@ let%expect_test "taken platform branches are resolved" =
   [%expect
     {|
     windows target, linux source:
-    E0200: unresolved name `missing_windows_syscall`
-    E0200: unresolved name `missing_non_unix_syscall`
+    E0200: `missing_windows_syscall` is not defined here. Check the spelling, or declare it before this point
+    E0200: `missing_non_unix_syscall` is not defined here. Check the spelling, or declare it before this point
     linux target, windows source:
-    E0200: unresolved name `missing_linux_syscall`
+    E0200: `missing_linux_syscall` is not defined here. Check the spelling, or declare it before this point
     |}]
 
 let%expect_test "builtin switch and item pruning" =
@@ -83,8 +83,8 @@ fn bits(): i32 {
     (fn platform (): i32 (block: i32 (: (name PLATFORM) i32)))
     (fn bits (): i32 (block: i32 (: (block: i32 (: (literal 64) i32)) i32))))
     windows errors:
-    E0200: unresolved name `missing_windows_value`
-    E0200: unresolved name `missing_windows_syscall`
+    E0200: `missing_windows_value` is not defined here. Check the spelling, or declare it before this point
+    E0200: `missing_windows_syscall` is not defined here. Check the spelling, or declare it before this point
     |}]
 
 let%expect_test "guarded builtin switch arm is not pruned" =

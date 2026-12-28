@@ -158,7 +158,7 @@ let collect_decls ctx (file : Ast.file) : decls =
               error ctx "E0320" s.sname.nspan
                 ("struct `" ^ s.sname.name
                ^ "` contains itself by value through `" ^ cycle
-               ^ "` has infinite size (D-TYP-4); use a pointer or slice")
+               ^ "` has infinite size; use a pointer or slice")
           | None -> ())
       | Ast.Item_enum e -> (
           match
@@ -174,7 +174,7 @@ let collect_decls ctx (file : Ast.file) : decls =
               error ctx "E0320" e.ename.nspan
                 ("enum `" ^ e.ename.name
                ^ "` contains itself by value through `" ^ cycle
-               ^ "` has infinite size (D-TYP-4); use a pointer or slice")
+               ^ "` has infinite size; use a pointer or slice")
           | None -> ())
       | Ast.Item_fn _ | Ast.Item_type_alias _ | Ast.Item_binding _
       | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid ->

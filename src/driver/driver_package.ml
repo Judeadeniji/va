@@ -71,8 +71,7 @@ let parse_manifest_text text =
               if List.exists (fun d -> d.dname = key) !deps then
                 errors :=
                   Printf.sprintf
-                    "error[E0202]: duplicate dependency alias `%s` in va.toml \
-                     (D-MOD-5)"
+                    "error[E0202]: duplicate dependency alias `%s` in va.toml"
                     key
                   :: !errors;
               let path =
@@ -171,8 +170,8 @@ let validate root manifest parse_errors =
   | Some edition when not (List.mem edition supported_editions) ->
       errors :=
         Printf.sprintf
-          "error[E0202]: unsupported edition \"%s\" in va.toml (supported: %s; \
-           D-ECO-5)"
+          "error[E0202]: unsupported edition \"%s\" in va.toml. Supported \
+           editions: %s"
           edition
           (String.concat ", " supported_editions)
         :: !errors
@@ -184,16 +183,14 @@ let validate root manifest parse_errors =
           errors :=
             Printf.sprintf
               "error[E0202]: dependency `%s` has a version requirement but no \
-               path: the VA registry does not exist yet, use a path dependency \
-               (D-MOD-5)"
+               path: the VA registry does not exist yet, use a path dependency"
               dep.dname
             :: !errors
       | None, Some _, _ ->
           errors :=
             Printf.sprintf
               "error[E0202]: dependency `%s` is a git dependency: fetching is \
-               not implemented yet, vendor it and use a path dependency \
-               (D-MOD-5)"
+               not implemented yet, vendor it and use a path dependency"
               dep.dname
             :: !errors
       | Some _, _, Some req -> (
@@ -202,7 +199,7 @@ let validate root manifest parse_errors =
               errors :=
                 Printf.sprintf
                   "error[E0202]: dependency `%s` requires version %s but the \
-                   path dependency provides %s (D-MOD-5)"
+                   path dependency provides %s"
                   dep.dname req version
                 :: !errors
           | _ -> ())
@@ -289,7 +286,7 @@ let verify_lockfile manifest_path =
         else
           Error
             "error[E0202]: va.lock is stale; run `va update` to refresh \
-             dependency hashes (D-MOD-5)"
+             dependency hashes"
     | Error msg, _ -> Error msg
     | _, Error msg -> Error msg
 

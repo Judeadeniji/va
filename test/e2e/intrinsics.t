@@ -48,7 +48,7 @@ arity and operand misuse are diagnostics, never silent zeroes.
   $ echo 'fn main(): i32 { x: i32 = @int_cast(1, 2)
   >     x }' > arity.va
   $ ../../src/main.exe run arity.va; echo "exit=$?"
-  error[E0318]: @int_cast takes 1 argument(s), got 2 (D-MET-3)
+  error[E0318]: @int_cast takes 1 argument(s), got 2
     --> arity.va:1:27
     |
   1 | fn main(): i32 { x: i32 = @int_cast(1, 2)

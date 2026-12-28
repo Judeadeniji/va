@@ -99,7 +99,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         | Hir.Ty_many_pointer elem | Hir.Ty_sentinel_pointer (_, elem) ->
             if ctx.unsafe_depth = 0 then
               error ctx "E0400" span
-                "indexing a raw pointer requires an unsafe block (D-SAF-12)";
+                "indexing a raw pointer requires an unsafe block";
             elem
         | Hir.Ty_pointer elem -> elem
         | t ->
@@ -127,8 +127,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         match hx.ety with
         | Hir.Ty_error_union (success, set) ->
             if ctx.in_defer then
-              error ctx "E0311" span
-                "postfix `?` is not allowed inside defer (D-ERR-9)";
+              error ctx "E0311" span "postfix `?` is not allowed inside defer";
             (match ctx.ret_ty with
             | Some (Hir.Ty_error_union (_, ret_set)) ->
                 if
@@ -137,11 +136,11 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
                 then
                   error ctx "E0311" span
                     "propagated error set is not contained in the enclosing \
-                     function's error set (D-ERR-3)"
+                     function's error set"
             | Some _ ->
                 error ctx "E0311" span
                   "postfix `?` requires the enclosing function to return an \
-                   error union T | E (D-ERR-3)"
+                   error union T | E"
             | None ->
                 error ctx "E0311" span
                   "postfix `?` outside a function returning T | E");
@@ -222,8 +221,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           | Some e -> e
           | None ->
               error ctx "E0318" span
-                "comptime block result is not compile-time representable \
-                 (D-MET-1)";
+                "comptime block result is not compile-time representable";
               mk hb.Hir.bty (Hir.Expr_comptime hb) span)
       | None ->
           (* Deferred only when the block references a comptime parameter
@@ -285,13 +283,12 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           in
           if not references_comptime_param then
             error ctx "E0318" span
-              "comptime block is not compile-time evaluable (D-MET-1): runtime \
-               values, mutable state, and extern calls cannot appear in \
-               comptime";
+              "comptime block is not compile-time evaluable: runtime values, \
+               mutable state, and extern calls cannot appear in comptime";
           mk hb.Hir.bty (Hir.Expr_comptime hb) span)
   | Ast.Expr_asm (lit, operands) ->
       if ctx.unsafe_depth = 0 then
-        error ctx "E0400" span "asm requires an unsafe block (D-SAF-12)";
+        error ctx "E0400" span "asm requires an unsafe block";
       let template =
         Option.value
           (Typeck_fmt.decode_string_literal lit.ltext)
@@ -302,9 +299,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           (fun (x, id) ->
             let role = id.Ast.name in
             if not (List.mem role [ "inputs"; "outputs"; "clobbers" ]) then
-              error ctx "E0318" span
-                ("unknown asm operand role `" ^ role
-               ^ "` (inputs, outputs, or clobbers, D-SYS-2)");
+              error ctx "E0318" span ("unknown asm operand role `" ^ role ^ "`");
             match x.Ast.edesc with
             | Ast.Expr_list elems ->
                 List.map
@@ -417,7 +412,7 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
         | Some (Hir.Ty_float _) ->
             error ctx "E0300" span
               "integer literal where a float is expected; no implicit \
-               int-to-float conversion (D-TYP-2)";
+               int-to-float conversion";
             Hir.Ty_int Hir.I32
         | _ -> Hir.Ty_int Hir.I32)
     | Ast.Lit_float -> (
@@ -426,7 +421,7 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
         | Some (Hir.Ty_int _) ->
             error ctx "E0300" span
               "float literal where an integer is expected; no implicit \
-               float-to-int conversion (D-TYP-2)";
+               float-to-int conversion";
             Hir.Ty_float 64
         | _ -> Hir.Ty_float 64)
     | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string -> (
