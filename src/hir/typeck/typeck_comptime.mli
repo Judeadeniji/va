@@ -1,6 +1,12 @@
 module Ast = Va_syntax.Ast
 
-type value = VInt of int64 | VBool of bool
+type value =
+  | VInt of int64
+  | VBool of bool
+  | VStr of string
+  | VArray of value list
+  | VRecord of string option * (string * value) list
+
 type fn_decl = string * Ast.fn_sig * Ast.block
 
 val eval :

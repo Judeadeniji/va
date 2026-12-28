@@ -615,8 +615,32 @@ let lower_file checker ~target ~name ?(user_modules = [])
         | _ -> acc)
       [] pruned.fitems
   in
+  let comptime_params =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_fn { fname; fsig; _ } ->
+            let names =
+              List.filter_map
+                (fun (param : Ast.param) ->
+                  match (param.pcomptime, param.pdesc) with
+                  | true, Ast.Param_name id -> Some id.name
+                  | _ -> None)
+                fsig.params
+            in
+            if names = [] then None else Some (fname.name, names)
+        | _ -> None)
+      pruned.fitems
+  in
   let ctx =
-    { ctx0 with decls; comptime_consts; comptime_fns; imported_structs }
+    {
+      ctx0 with
+      decls;
+      comptime_consts;
+      comptime_fns;
+      comptime_params;
+      imported_structs;
+    }
   in
   (* Uniform return inference for all functions, private or public
      (user ruling 2026-12-28): fixpoint over unannotated bodies so mutual

@@ -329,3 +329,35 @@ let%expect_test "record order and literal union switch" =
     literal union missing:
     E0316: non-exhaustive switch over literal union: missing 2 (D-CTL-2)
     |}]
+
+let%expect_test "comptime breadth" =
+  show "comptime string const"
+    {|comptime const S = "hello"
+fn f(): usize { S.len }
+|};
+  show "comptime array and record"
+    {|struct P { x: i32, y: i32 }
+comptime const Q = P { x: 3, y: 4 }
+comptime const XS = [10, 20, 30]
+fn f(): i32 { Q.x + XS[1] }
+|};
+  show "comptime param non-const arg"
+    {|fn f(comptime n: i32): i32 { n + 1 }
+fn g(): i32 { var x: i32 = 5
+    f(x) }
+|};
+  show "compiler version"
+    {|const builtin = @import("builtin")
+fn f(): usize { builtin.compiler_version.len }
+|};
+  [%expect
+    {|
+    comptime string const:
+    ok
+    comptime array and record:
+    ok
+    comptime param non-const arg:
+    E0318: argument for comptime parameter `n` must be compile-time evaluable (D-MET-1)
+    compiler version:
+    ok
+    |}]

@@ -4,7 +4,13 @@ module Ast = Va_syntax.Ast
     boolean values, with a step limit so runaway loops are compile errors. Used
     for [comptime const], array lengths, and [comptime] blocks. *)
 
-type value = VInt of int64 | VBool of bool
+type value =
+  | VInt of int64
+  | VBool of bool
+  | VStr of string
+  | VArray of value list
+  | VRecord of string option * (string * value) list
+
 type fn_decl = string * Ast.fn_sig * Ast.block
 
 exception Fail
@@ -33,12 +39,19 @@ let eval ~consts ~fns expr =
     step ();
     match e.edesc with
     | Ast.Expr_literal lit -> (
-        match int_literal lit.ltext with
-        | Some n -> VInt n
-        | None ->
-            if lit.ltext = "true" then VBool true
-            else if lit.ltext = "false" then VBool false
-            else raise Fail)
+        match lit.lkind with
+        | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string ->
+            let t = lit.ltext in
+            if String.length t >= 2 && t.[0] = '"' then
+              VStr (String.sub t 1 (String.length t - 2))
+            else raise Fail
+        | Ast.Lit_int | Ast.Lit_float | Ast.Lit_char | Ast.Lit_bool -> (
+            match int_literal lit.ltext with
+            | Some n -> VInt n
+            | None ->
+                if lit.ltext = "true" then VBool true
+                else if lit.ltext = "false" then VBool false
+                else raise Fail))
     | Ast.Expr_name [ id ] -> (
         match List.assoc_opt id.name !env with
         | Some v -> v
@@ -61,7 +74,7 @@ let eval ~consts ~fns expr =
             | Some (Ast.Else_block blk) -> eval_block env blk
             | Some (Ast.Else_if e2) -> eval_expr env e2
             | None -> raise Fail)
-        | VInt _ -> raise Fail)
+        | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
     | Ast.Expr_while (_, cond, _, body) -> (
         let rec loop () =
           step ();
@@ -70,7 +83,7 @@ let eval ~consts ~fns expr =
               (try ignore (eval_block env body) with Break _ -> raise Fail);
               loop ()
           | VBool false -> VInt 0L
-          | VInt _ -> raise Fail
+          | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail
         in
         try loop () with Break (Some v) -> v | Break None -> VInt 0L)
     | Ast.Expr_block blk | Ast.Expr_comptime blk -> eval_block env blk
@@ -95,19 +108,53 @@ let eval ~consts ~fns expr =
                 try eval_block env' body with Return v -> v)
             | None -> raise Fail)
         | _ -> raise Fail)
-    | _ -> raise Fail
+    | Ast.Expr_list elems -> VArray (List.map (eval_expr env) elems)
+    | Ast.Expr_record (name, fields) ->
+        VRecord
+          ( Option.map
+              (fun path ->
+                String.concat "."
+                  (List.map (fun (id : Ast.ident) -> id.name) path))
+              name,
+            List.map (fun (id, e) -> (id.Ast.name, eval_expr env e)) fields )
+    | Ast.Expr_field (base, field) -> (
+        match (eval_expr env base, field.Ast.name) with
+        | VRecord (_, fields), name -> (
+            match List.assoc_opt name fields with
+            | Some v -> v
+            | None -> raise Fail)
+        | VStr str, "len" -> VInt (Int64.of_int (String.length str))
+        | VArray elems, "len" -> VInt (Int64.of_int (List.length elems))
+        | _ -> raise Fail)
+    | Ast.Expr_index (base, index) -> (
+        match (eval_expr env base, eval_expr env index) with
+        | VArray elems, VInt i -> (
+            match List.nth_opt elems (Int64.to_int i) with
+            | Some v -> v
+            | None -> raise Fail)
+        | VStr str, VInt i ->
+            let i = Int64.to_int i in
+            if i < 0 || i >= String.length str then raise Fail
+            else VInt (Int64.of_int (Char.code str.[i]))
+        | _ -> raise Fail)
+    | Ast.Expr_switch _ | Ast.Expr_unsafe _ | Ast.Expr_closure _
+    | Ast.Expr_intrinsic _ | Ast.Expr_type _ | Ast.Expr_null | Ast.Expr_name _
+    | Ast.Expr_dot_shorthand _ | Ast.Expr_range _ | Ast.Expr_propagate _
+    | Ast.Expr_unwrap_optional _ | Ast.Expr_slice _ | Ast.Expr_tuple_index _
+    | Ast.Expr_asm _ | Ast.Expr_unreachable | Ast.Expr_invalid ->
+        raise Fail
   and eval_binary env op a b =
     match op with
     | Ast.And -> (
         match eval_expr env a with
         | VBool false -> VBool false
         | VBool true -> eval_expr env b
-        | VInt _ -> raise Fail)
+        | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
     | Ast.Or -> (
         match eval_expr env a with
         | VBool true -> VBool true
         | VBool false -> eval_expr env b
-        | VInt _ -> raise Fail)
+        | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
     | _ -> (
         match (eval_expr env a, eval_expr env b) with
         | VInt x, VInt y -> (
@@ -133,6 +180,12 @@ let eval ~consts ~fns expr =
             match op with
             | Ast.Eq -> VBool (x = y)
             | Ast.Not_eq -> VBool (x <> y)
+            | _ -> raise Fail)
+        | VStr x, VStr y -> (
+            match op with
+            | Ast.Eq -> VBool (x = y)
+            | Ast.Not_eq -> VBool (x <> y)
+            | Ast.Add -> VStr (x ^ y)
             | _ -> raise Fail)
         | _ -> raise Fail)
   and eval_block (env : (string * value) list ref) (blk : Ast.block) : value =
@@ -195,4 +248,4 @@ let eval ~consts ~fns expr =
 let eval_int ~consts ~fns expr =
   match eval ~consts ~fns expr with
   | Some (VInt n) -> Some n
-  | Some (VBool _) | None -> None
+  | Some _ | None -> None

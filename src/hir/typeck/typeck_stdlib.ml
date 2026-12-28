@@ -15,6 +15,7 @@ let builtin_member_ty = function
   | "endian" -> Some (Hir.Ty_named [ "builtin"; "Endian" ])
   | "mode" -> Some (Hir.Ty_named [ "builtin"; "BuildMode" ])
   | "ptr_bits" -> Some (Hir.Ty_int Hir.U8)
+  | "compiler_version" -> Some Hir.Ty_str
   | _ -> None
 
 let io_error = Hir.Ty_named [ "io"; "IoError" ]

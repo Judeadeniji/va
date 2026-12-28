@@ -313,6 +313,10 @@ and lower_name _ops st e path =
             B.emit_value st name e.Hir.ety Mir.Prov_unknown
               (Mir.Aggregate (Mir.Agg_variant path, []))
               span)
+  | [ "builtin"; "compiler_version" ] ->
+      B.emit_value st "compiler_version" Hir.Ty_str Mir.Prov_static
+        (Mir.Const (Hir.Lit_string, "\"0.1.0\""))
+        span
   | _ -> (
       match e.Hir.ety with
       | Hir.Ty_fn _ ->

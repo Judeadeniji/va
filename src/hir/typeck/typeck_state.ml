@@ -20,6 +20,7 @@ type ctx = {
   user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
+  comptime_params : (string * string list) list;
   inferred_rets : (string * Hir.ty) list;
   imported_structs : (string * Hir.field list) list;
 }
@@ -64,6 +65,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     user_modules;
     comptime_consts = [];
     comptime_fns = [];
+    comptime_params = [];
     inferred_rets = [];
     imported_structs = [];
   }

@@ -217,6 +217,10 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           mk Hir.Ty_bool
             (Hir.Expr_literal (Hir.Lit_bool, string_of_bool b))
             span
+      | Some value -> (
+          match hir_of_comptime_value ~expected hb.Hir.bty value span with
+          | Some e -> e
+          | None -> mk hb.Hir.bty (Hir.Expr_comptime hb) span)
       | None -> mk hb.Hir.bty (Hir.Expr_comptime hb) span)
   | Ast.Expr_asm (lit, operands) ->
       if ctx.unsafe_depth = 0 then
@@ -248,6 +252,76 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         span
   | Ast.Expr_unreachable -> mk Hir.Ty_never Hir.Expr_unreachable span
   | Ast.Expr_invalid -> invalid span
+
+and hir_of_comptime_value ~expected ty value span =
+  let rec go ty value =
+    match (ty, value) with
+    | _, Typeck_comptime.VInt n ->
+        let t = match ty with Hir.Ty_int _ -> ty | _ -> Hir.Ty_int Hir.I32 in
+        Some (mk t (Hir.Expr_literal (Hir.Lit_int, Int64.to_string n)) span)
+    | _, Typeck_comptime.VBool b ->
+        Some
+          (mk Hir.Ty_bool
+             (Hir.Expr_literal (Hir.Lit_bool, string_of_bool b))
+             span)
+    | _, Typeck_comptime.VStr str ->
+        Some
+          (mk Hir.Ty_str
+             (Hir.Expr_literal (Hir.Lit_string, Printf.sprintf "%S" str))
+             span)
+    | Hir.Ty_array (n, elem), Typeck_comptime.VArray elems ->
+        let helems = List.map (fun v -> go elem v) elems in
+        if List.exists Option.is_none helems then None
+        else
+          Some
+            (mk
+               (Hir.Ty_array (n, elem))
+               (Hir.Expr_list (List.filter_map Fun.id helems))
+               span)
+    | Hir.Ty_slice (elem, const_), Typeck_comptime.VArray elems ->
+        let helems = List.map (fun v -> go elem v) elems in
+        if List.exists Option.is_none helems then None
+        else
+          Some
+            (mk
+               (Hir.Ty_slice (elem, const_))
+               (Hir.Expr_list (List.filter_map Fun.id helems))
+               span)
+    | Hir.Ty_tuple tys, Typeck_comptime.VArray elems
+      when List.length tys = List.length elems ->
+        let helems = List.map2 go tys elems in
+        if List.exists Option.is_none helems then None
+        else Some (mk ty (Hir.Expr_list (List.filter_map Fun.id helems)) span)
+    | _, Typeck_comptime.VRecord (name, fields) ->
+        let hfields =
+          List.map
+            (fun (fname, v) ->
+              Option.map (fun e -> (fname, e)) (go Hir.Ty_invalid v))
+            fields
+        in
+        if List.exists Option.is_none hfields then None
+        else
+          Some
+            (mk ty
+               (Hir.Expr_record
+                  ( Option.map (String.split_on_char '.') name,
+                    List.filter_map Fun.id hfields ))
+               span)
+    | _, Typeck_comptime.VArray elems ->
+        let helems = List.map (fun v -> go Hir.Ty_invalid v) elems in
+        if List.exists Option.is_none helems then None
+        else
+          let helems = List.filter_map Fun.id helems in
+          let elem_ty =
+            match helems with e :: _ -> e.Hir.ety | [] -> Hir.Ty_invalid
+          in
+          Some
+            (mk
+               (Hir.Ty_array (Some (List.length helems), elem_ty))
+               (Hir.Expr_list helems) span)
+  in
+  ignore expected;
+  go ty value
 
 and check_literal ctx ~expected (lit : Ast.literal) span =
   let kind = literal_kind lit.lkind in
