@@ -454,6 +454,25 @@ let resolve_manifest_import ~from_file literal =
             candidates
       | None -> None)
 
+(* Manifest validation + native libs for the package containing [file]. *)
+let manifest_check file =
+  match find_manifest file with
+  | None -> Ok []
+  | Some manifest_path -> (
+      match Driver_package.parse_manifest manifest_path with
+      | Error msg -> Error msg
+      | Ok (manifest, parse_errors) -> (
+          match
+            Driver_package.validate
+              (Filename.dirname manifest_path)
+              manifest parse_errors
+          with
+          | [] -> (
+              match Driver_package.verify_lockfile manifest_path with
+              | Ok () -> Ok manifest.Driver_package.mnative_libs
+              | Error msg -> Error msg)
+          | errors -> Error (String.concat "\n" errors)))
+
 let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
   let module Mir = Va_mir.Mir in
   let qualify name =
@@ -780,7 +799,15 @@ let build (config : Cli.config) =
   | Some other ->
       prerr_endline ("error: unknown sanitizer " ^ other);
       exit 2);
-  match Result.bind source (compile_source ~config ~file ~target) with
+  match
+    Result.bind source (fun source ->
+        match manifest_check file with
+        | Error msg -> Error msg
+        | Ok native_libs ->
+            Result.map
+              (fun (ir, libs) -> (ir, libs @ native_libs))
+              (compile_source ~config ~file ~target source))
+  with
   | Error _ as err -> err
   | Ok (llvm_ir, link_libs) ->
       let llvm_ir =
@@ -828,9 +855,12 @@ let check config =
       match read_source path with
       | Error msg -> fail msg
       | Ok source -> (
-          match load_hir ~config ~target ~visited:[] ~file:path source with
+          match manifest_check path with
           | Error msg -> fail msg
-          | Ok _ -> ()))
+          | Ok _ -> (
+              match load_hir ~config ~target ~visited:[] ~file:path source with
+              | Error msg -> fail msg
+              | Ok _ -> ())))
 
 let explain config =
   match config.Cli.source with
@@ -1431,6 +1461,8 @@ let new_package config =
       prerr_endline "error: va new requires a package NAME";
       exit 2
   | Some name ->
+      if not (Driver_package.valid_package_name name) then
+        fail ("error: invalid package name `" ^ name ^ "`");
       if Sys.file_exists name then fail ("error: " ^ name ^ " already exists");
       Unix.mkdir name 0o755;
       Unix.mkdir (Filename.concat name "src") 0o755;
@@ -1485,4 +1517,26 @@ let run () =
       | Cli.Lsp -> lsp config
       | Cli.Fix ->
           fmt config;
-          lint config)
+          lint config
+      | Cli.Add -> (
+          match (config.Cli.source, config.Cli.extra) with
+          | Some name, Some path -> (
+              match Driver_package.add_dep (Sys.getcwd ()) name path with
+              | Ok msg -> print_endline msg
+              | Error msg -> fail msg)
+          | _ ->
+              prerr_endline "error: va add requires NAME and PATH";
+              exit 2)
+      | Cli.Remove -> (
+          match config.Cli.source with
+          | Some name -> (
+              match Driver_package.remove_dep (Sys.getcwd ()) name with
+              | Ok msg -> print_endline msg
+              | Error msg -> fail msg)
+          | None ->
+              prerr_endline "error: va remove requires NAME";
+              exit 2)
+      | Cli.Update -> (
+          match Driver_package.update (Sys.getcwd ()) with
+          | Ok msg -> print_endline msg
+          | Error msg -> fail msg))

@@ -454,3 +454,22 @@ Out-parameter must-consume transfer:
   $ sed 's/r0 = h.join()/r0 = 0/' outparam.va > outleak.va
   $ ../../src/main.exe run outleak.va 2>&1 | grep -c "out-parameter"; true
   1
+
+Package add/update/lockfile:
+
+  $ mkdir -p pkgapp/src pkglib/src
+  $ printf 'name = "pkglib"\nversion = "1.2.0"\nedition = "2026"\n[dependencies]\n' > pkglib/va.toml
+  $ printf 'pub fn answer(): i32 { 42 }\n' > pkglib/src/lib.va
+  $ printf 'name = "pkgapp"\nversion = "0.1.0"\nedition = "2026"\n[dependencies]\n' > pkgapp/va.toml
+  $ printf 'const pkglib = @import("pkglib")\nfn main(): i32 { pkglib.answer() }\n' > pkgapp/src/main.va
+  $ (cd pkgapp && ../../../src/main.exe add pkglib ../pkglib)
+  added pkglib = { path = "../pkglib" }
+  $ grep -c pkglib pkgapp/va.lock; true
+  1
+  $ (cd pkgapp && ../../../src/main.exe run src/main.va); echo $?
+  42
+  $ printf 'pub fn answer(): i32 { 41 }\n' > pkglib/src/lib.va
+  $ (cd pkgapp && ../../../src/main.exe check src/main.va 2>&1 | grep -c stale); true
+  1
+  $ (cd pkgapp && ../../../src/main.exe update > /dev/null && ../../../src/main.exe remove pkglib)
+  removed pkglib

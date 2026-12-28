@@ -15,6 +15,9 @@ type command =
   | New
   | Lsp
   | Fix
+  | Add
+  | Remove
+  | Update
 
 type config = {
   command : command;
@@ -33,6 +36,7 @@ type config = {
   sanitize : string option;
   debug_info : bool;
   warn : string list;
+  extra : string option;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -76,6 +80,9 @@ let command_conv : command Arg.conv =
       ("new", New);
       ("lsp", Lsp);
       ("fix", Fix);
+      ("add", Add);
+      ("remove", Remove);
+      ("update", Update);
     ]
 
 let target_opt =
@@ -96,11 +103,15 @@ let command_arg =
     (Arg.info [] ~docv:"COMMAND"
        ~doc:
          "build | run | dump | lex | check | explain | test | bench | fmt | \
-          doc | lint | new | lsp | fix")
+          doc | lint | new | lsp | fix | add | remove | update")
 
 let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
     (Arg.info [] ~docv:"SOURCE" ~doc:"source .va file (used by lex)")
+
+let extra_arg =
+  Arg.pos 2 (Arg.some Arg.string) None
+    (Arg.info [] ~docv:"EXTRA" ~doc:"extra argument (va add NAME PATH)")
 
 let message_format_opt =
   Arg.opt
@@ -185,6 +196,7 @@ let term =
         sanitize
         debug_info
         warn
+        extra
       ->
         let mode =
           if release_fast then Va_base.Target.Release_fast
@@ -209,6 +221,7 @@ let term =
           sanitize;
           debug_info;
           warn;
+          extra;
         })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
@@ -220,7 +233,7 @@ let term =
     $ Arg.value release_fast_flag
     $ Arg.value release_small_flag
     $ Arg.value color_opt $ Arg.value sanitize_opt $ Arg.value debug_info_flag
-    $ Arg.value warn_opt)
+    $ Arg.value warn_opt $ Arg.value extra_arg)
 
 let cmd = Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
 
@@ -248,7 +261,10 @@ let show config =
     | Lint -> "lint"
     | New -> "new"
     | Lsp -> "lsp"
-    | Fix -> "fix")
+    | Fix -> "fix"
+    | Add -> "add"
+    | Remove -> "remove"
+    | Update -> "update")
     target_str config.freestanding
     (Va_base.Target.mode_to_string config.mode)
     source_str

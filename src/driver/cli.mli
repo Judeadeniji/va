@@ -18,6 +18,9 @@ type command =
   | New
   | Lsp
   | Fix
+  | Add
+  | Remove
+  | Update
 
 type config = {
   command : command;
@@ -36,6 +39,7 @@ type config = {
   sanitize : string option;
   debug_info : bool;
   warn : string list;
+  extra : string option;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
