@@ -1,0 +1,207 @@
+open Va_base
+
+(* Unused declaration warnings (D-DIA-6). *)
+
+let unused_warnings target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  let module Ast = Va_syntax.Ast in
+  let refs = ref [] in
+  let add_ref (id : Ast.ident) = refs := (id.name, id.nspan) :: !refs in
+  let rec walk_expr (e : Ast.expr) =
+    (match e.edesc with
+    | Ast.Expr_name ids -> List.iter add_ref ids
+    | Ast.Expr_record (Some ids, _) -> List.iter add_ref ids
+    | _ -> ());
+    walk_desc e.edesc
+  and walk_desc = function
+    | Ast.Expr_binary (_, a, b) ->
+        walk_expr a;
+        walk_expr b
+    | Ast.Expr_unary (_, a) -> walk_expr a
+    | Ast.Expr_call (callee, args) ->
+        walk_expr callee;
+        List.iter (fun (a : Ast.arg) -> walk_expr a.arg_expr) args
+    | Ast.Expr_block blk | Ast.Expr_comptime blk | Ast.Expr_unsafe blk ->
+        walk_block blk
+    | Ast.Expr_if ife -> (
+        walk_expr ife.if_cond;
+        walk_block ife.if_then;
+        match ife.if_else with
+        | Some (Ast.Else_block b) -> walk_block b
+        | Some (Ast.Else_if e) -> walk_expr e
+        | None -> ())
+    | Ast.Expr_switch (scrut, arms) ->
+        walk_expr scrut;
+        List.iter
+          (fun (arm : Ast.arm) ->
+            Option.iter walk_expr arm.arm_guard;
+            walk_block arm.arm_body)
+          arms
+    | Ast.Expr_while (_, cond, _, body) ->
+        walk_expr cond;
+        walk_block body
+    | Ast.Expr_closure (_, body) -> walk_block body
+    | Ast.Expr_list elems -> List.iter walk_expr elems
+    | Ast.Expr_record (_, fields) ->
+        List.iter (fun (_, e) -> walk_expr e) fields
+    | Ast.Expr_field (base, field) ->
+        add_ref field;
+        walk_expr base
+    | Ast.Expr_index (base, index) ->
+        walk_expr base;
+        walk_expr index
+    | Ast.Expr_slice (base, lo, hi, _) ->
+        walk_expr base;
+        Option.iter walk_expr lo;
+        Option.iter walk_expr hi
+    | Ast.Expr_range (lo, hi, _) ->
+        Option.iter walk_expr lo;
+        Option.iter walk_expr hi
+    | Ast.Expr_propagate e | Ast.Expr_unwrap_optional e -> walk_expr e
+    | Ast.Expr_tuple_index (base, _) -> walk_expr base
+    | Ast.Expr_intrinsic (_, args) -> List.iter walk_expr args
+    | Ast.Expr_type ty -> walk_ty ty
+    | Ast.Expr_asm (_, operands) ->
+        List.iter (fun (e, _) -> walk_expr e) operands
+    | Ast.Expr_literal _ | Ast.Expr_name _ | Ast.Expr_dot_shorthand _
+    | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_invalid ->
+        ()
+  and walk_ty (ty : Ast.ty) =
+    match ty.tdesc with
+    | Ast.Ty_name ids -> List.iter add_ref ids
+    | Ast.Ty_optional t
+    | Ast.Ty_pointer t
+    | Ast.Ty_many_pointer t
+    | Ast.Ty_slice t ->
+        walk_ty t
+    | Ast.Ty_sentinel_pointer (_, t) -> walk_ty t
+    | Ast.Ty_array (len, t) ->
+        walk_expr len;
+        walk_ty t
+    | Ast.Ty_tuple ts | Ast.Ty_union ts -> List.iter walk_ty ts
+    | Ast.Ty_record fields ->
+        List.iter (fun (f : Ast.field) -> walk_ty f.fty) fields
+    | Ast.Ty_fn sig_ -> walk_sig sig_
+    | Ast.Ty_applied (ids, args) ->
+        List.iter add_ref ids;
+        List.iter walk_ty args
+    | Ast.Ty_error | Ast.Ty_literal _ | Ast.Ty_null | Ast.Ty_invalid -> ()
+  and walk_sig (sig_ : Ast.fn_sig) =
+    List.iter (fun (p : Ast.param) -> Option.iter walk_ty p.pty) sig_.params;
+    Option.iter walk_ty sig_.ret
+  and walk_block (blk : Ast.block) = List.iter walk_stmt blk.bstmts
+  and walk_stmt (s : Ast.stmt) =
+    match s.sdesc with
+    | Ast.Stmt_expr e -> walk_expr e
+    | Ast.Stmt_decl item -> walk_item item
+    | Ast.Stmt_assign (target, _, e) ->
+        (match target with
+        | Ast.Target_expr te -> walk_expr te
+        | Ast.Target_pattern _ -> ());
+        walk_expr e
+    | Ast.Stmt_return e -> Option.iter walk_expr e
+    | Ast.Stmt_break (_, e) -> Option.iter walk_expr e
+    | Ast.Stmt_continue _ | Ast.Stmt_invalid -> ()
+    | Ast.Stmt_defer e | Ast.Stmt_errdefer e -> walk_expr e
+    | Ast.Stmt_for (_, _, iter, body) ->
+        walk_expr iter;
+        walk_block body
+  and walk_item (item : Ast.item) =
+    match item.idesc with
+    | Ast.Item_fn f ->
+        walk_sig f.fsig;
+        Option.iter walk_block f.fbody
+    | Ast.Item_struct s ->
+        List.iter (fun (f : Ast.field) -> walk_ty f.fty) s.sfields
+    | Ast.Item_enum e ->
+        Option.iter walk_ty e.ebacking;
+        List.iter
+          (fun (v : Ast.variant) ->
+            List.iter (fun (f : Ast.field) -> walk_ty f.fty) v.vpayload;
+            Option.iter walk_expr v.vdiscriminant)
+          e.evariants
+    | Ast.Item_type_alias a -> walk_ty a.tty
+    | Ast.Item_binding b ->
+        Option.iter walk_ty b.bty;
+        Option.iter walk_expr b.binit
+    | Ast.Item_test t -> walk_block t.test_body
+    | Ast.Item_comptime e -> walk_expr e
+    | Ast.Item_invalid -> ()
+  in
+  List.iter walk_item file.fitems;
+  let is_used name decl_span =
+    List.exists (fun (n, span) -> n = name && span <> decl_span) !refs
+  in
+  let allow_unused (item : Ast.item) =
+    List.exists
+      (fun (attr : Ast.attribute) ->
+        attr.aname.name = "allow"
+        && List.exists
+             (fun (a : Ast.expr) ->
+               match a.edesc with
+               | Ast.Expr_name [ id ] -> id.name = "unused"
+               | _ -> false)
+             attr.aargs)
+      item.iattrs
+  in
+  let warn span message = Diagnostic.warning ~code:"W0001" ~span message in
+  List.concat_map
+    (fun (item : Ast.item) ->
+      if allow_unused item then []
+      else
+        match item.idesc with
+        | Ast.Item_fn f ->
+            let fn_warn =
+              if
+                f.fvis = Ast.Private && f.fname.name <> "main"
+                && (not (String.starts_with ~prefix:"__va_" f.fname.name))
+                && f.fextern = None
+                && not (is_used f.fname.name f.fname.nspan)
+              then
+                [
+                  warn f.fname.nspan ("unused function `" ^ f.fname.name ^ "`");
+                ]
+              else []
+            in
+            let param_warns =
+              match f.fbody with
+              | None -> []
+              | Some _ ->
+                  List.filter_map
+                    (fun (p : Ast.param) ->
+                      match p.pdesc with
+                      | Ast.Param_name id
+                        when (not (String.starts_with ~prefix:"_" id.name))
+                             && not (is_used id.name id.nspan) ->
+                          Some
+                            (warn id.nspan
+                               ("unused parameter `" ^ id.name ^ "`"))
+                      | _ -> None)
+                    f.fsig.params
+            in
+            fn_warn @ param_warns
+        | Ast.Item_binding b -> (
+            match b.bpattern.pat_desc with
+            | Ast.Pat_name id
+              when b.bvis = Ast.Private
+                   && (not (String.starts_with ~prefix:"_" id.name))
+                   && not (is_used id.name id.nspan) ->
+                let is_import =
+                  match b.binit with
+                  | Some { Ast.edesc = Ast.Expr_intrinsic (name, _); _ } ->
+                      name.name = "import"
+                  | _ -> false
+                in
+                [
+                  warn id.nspan
+                    ((if is_import then "unused import `"
+                      else "unused constant `")
+                    ^ id.name ^ "`");
+                ]
+            | _ -> [])
+        | _ -> [])
+    file.fitems
+
+(* User module resolution (D-MOD): @import("path") relative to the importing
+   file, directory modules via index.va, cycles rejected. Stdlib short names
+   stay with the checker surface table (packages paused). *)

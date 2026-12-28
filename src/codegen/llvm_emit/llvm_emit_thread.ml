@@ -93,8 +93,11 @@ entry:
          "@__va_tls_main = internal global [131072 x i8] zeroinitializer\n"
        else "");
       errno_fns;
-      "define i32 @__va_captured_errno_value() {\nentry:\n  %v = load i32, \
-       ptr @__va_captured_errno\n  ret i32 %v\n}\n";
+      "define i32 @__va_captured_errno_value() {\n\
+       entry:\n\
+      \  %v = load i32, ptr @__va_captured_errno\n\
+      \  ret i32 %v\n\
+       }\n";
       thread_fns;
       {|
 define void @__va_state_lock(ptr %state) {

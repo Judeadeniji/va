@@ -1,0 +1,210 @@
+open Typeck_state
+module Ast = Va_syntax.Ast
+module T = Typeck_types
+
+let attr_string_arg (attr : Ast.attribute) =
+  match attr.aargs with
+  | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ->
+      Typeck_fmt.decode_string_literal lit.ltext
+  | _ -> None
+
+let attr_int_arg (attr : Ast.attribute) =
+  match attr.aargs with
+  | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ->
+      int_of_string_opt (String.trim lit.ltext)
+  | _ -> None
+
+let attr_name_arg (attr : Ast.attribute) =
+  match attr.aargs with
+  | [ { Ast.edesc = Ast.Expr_name [ id ]; _ } ] -> Some id.name
+  | [ { Ast.edesc = Ast.Expr_type { Ast.tdesc = Ast.Ty_name [ id ]; _ }; _ } ]
+    ->
+      Some id.name
+  | _ -> None
+
+let validate_attributes ctx ~position (attrs : Ast.attribute list) =
+  let seen = ref [] in
+  List.iter
+    (fun (attr : Ast.attribute) ->
+      let name = attr.aname.name in
+      if List.mem name !seen then
+        error ctx "E0300" attr.aspan ("duplicate attribute #[" ^ name ^ "]")
+      else seen := name :: !seen;
+      let bad_args msg = error ctx "E0300" attr.aspan msg in
+      let misplaced () =
+        error ctx "E0300" attr.aspan
+          ("attribute #[" ^ name ^ "] is not allowed on " ^ position)
+      in
+      let unimplemented () =
+        error ctx "E0300" attr.aspan
+          ("attribute #[" ^ name
+         ^ "] is recognized but not yet implemented; refusing to ignore it")
+      in
+      match (position, name) with
+      | "struct", ("packed" | "c") ->
+          if attr.aargs <> [] then
+            bad_args ("#[" ^ name ^ "] takes no arguments")
+      | "struct", "align" -> (
+          match attr_int_arg attr with
+          | Some n when n > 0 && n land (n - 1) = 0 && n <= 4096 -> ()
+          | _ ->
+              bad_args
+                "#[align(N)] requires a power-of-two N in 1..4096 (D-TYP-4)")
+      | "field", "align" -> unimplemented ()
+      | "enum", "repr" -> unimplemented ()
+      | "fn", "inline" -> (
+          match attr.aargs with
+          | [] -> ()
+          | _ -> (
+              match attr_name_arg attr with
+              | Some ("always" | "never") -> ()
+              | _ -> bad_args "#[inline] takes always or never (D-FUN-7)"))
+      | "fn", "cold" ->
+          if attr.aargs <> [] then bad_args "#[cold] takes no arguments"
+      | "fn", "callconv" -> (
+          match attr_string_arg attr with
+          | Some conv ->
+              let arch = ctx.target.Va_base.Target.arch in
+              let os = ctx.target.Va_base.Target.os in
+              let ok =
+                match conv with
+                | "sysv64" ->
+                    arch = Va_base.Target.X86_64 && os <> Va_base.Target.Windows
+                | "win64" -> arch = Va_base.Target.X86_64
+                | "stdcall" | "fastcall" | "cdecl" -> arch = Va_base.Target.X86
+                | "naked" -> true
+                | _ -> false
+              in
+              if not ok then
+                error ctx "E0300" attr.aspan
+                  ("unsupported #[callconv(\"" ^ conv
+                 ^ "\")] on this target (D-FUN-8)")
+          | None -> bad_args "#[callconv] takes one string argument (D-FUN-8)")
+      | "fn", "link" -> (
+          match attr_string_arg attr with
+          | Some lib when lib <> "" -> ()
+          | _ ->
+              bad_args "#[link] takes one non-empty string argument (D-SYS-1)")
+      | "fn", ("blocking" | "naked" | "interrupt" | "no_rt") -> unimplemented ()
+      | "fn", "max_stack" -> unimplemented ()
+      | _, "deprecated" -> (
+          match attr_string_arg attr with
+          | Some _ -> ()
+          | None -> bad_args "#[deprecated] takes one string argument")
+      | _, "allow" -> (
+          match attr_name_arg attr with
+          | Some _ -> ()
+          | None -> bad_args "#[allow] takes one warning name (D-DIA-6)")
+      | "binding", "thread_local" -> unimplemented ()
+      | "test", "tag" -> (
+          match attr_string_arg attr with
+          | Some _ -> ()
+          | None -> bad_args "#[tag] takes one string argument")
+      | ( _,
+          ( "packed" | "c" | "align" | "inline" | "cold" | "callconv" | "link"
+          | "blocking" | "naked" | "interrupt" | "no_rt" | "max_stack"
+          | "thread_local" | "tag" | "repr" | "shared" | "cfg" | "name" ) ) ->
+          misplaced ()
+      | _ ->
+          error ctx "E0300" attr.aspan
+            ("unknown attribute #[" ^ name ^ "] on " ^ position))
+    attrs
+
+let layout_of_attrs (attrs : Ast.attribute list) : Hir.layout =
+  List.fold_left
+    (fun (acc : Hir.layout) (attr : Ast.attribute) ->
+      match attr.aname.name with
+      | "packed" -> { acc with Hir.lpacked = true }
+      | "c" -> { acc with Hir.lc = true }
+      | "align" -> { acc with Hir.lalign = attr_int_arg attr }
+      | _ -> acc)
+    { Hir.lpacked = false; lalign = None; lc = false }
+    attrs
+
+let link_libs_of_attrs (attrs : Ast.attribute list) =
+  List.filter_map
+    (fun (attr : Ast.attribute) ->
+      if attr.aname.name = "link" then attr_string_arg attr else None)
+    attrs
+
+let rec c_representable ctx seen ty =
+  match ty with
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_error ->
+      true
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ -> true
+  | Hir.Ty_optional
+      ( Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+      | Hir.Ty_fn _ ) ->
+      true
+  | Hir.Ty_array (Some _, elem) -> c_representable ctx seen elem
+  | Hir.Ty_tuple elems -> List.for_all (c_representable ctx seen) elems
+  | Hir.Ty_record fields ->
+      List.for_all
+        (fun (_, t, opt) -> (not opt) && c_representable ctx seen t)
+        fields
+  | Hir.Ty_named path -> (
+      let name = match List.rev path with n :: _ -> n | [] -> "" in
+      if List.mem name seen then true
+      else
+        match T.struct_fields ctx path with
+        | Some fields ->
+            List.for_all
+              (fun (f : Hir.field) ->
+                (not f.Hir.foptional)
+                && c_representable ctx (name :: seen) f.Hir.fty)
+              fields
+        | None -> (
+            match T.enum_variants ctx path with
+            | Some (_, variants) ->
+                List.for_all
+                  (fun (v : Hir.variant) -> v.Hir.vpayload = [])
+                  variants
+            | None -> true))
+  | Hir.Ty_fn _ -> true
+  | Hir.Ty_str | Hir.Ty_slice _
+  | Hir.Ty_array (None, _)
+  | Hir.Ty_range _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_optional _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+(* Attribute validation (Q-SYN-4): every #[...] must be known for its
+   position and well-formed; unknown or misplaced attributes are errors,
+   never silently ignored. Known-but-unimplemented attributes also error
+   until their semantics land, except documented optimization hints. *)
+
+let validate_extern ctx span (_item : Ast.item) linkage_opt param_tys ret_ty =
+  (match linkage_opt with
+  | Some linkage ->
+      let arch = ctx.target.Va_base.Target.arch in
+      let os = ctx.target.Va_base.Target.os in
+      let ok =
+        match
+          String.lowercase_ascii
+            (let t = String.trim linkage in
+             if String.length t >= 2 && t.[0] = '"' then
+               String.sub t 1 (String.length t - 2)
+             else t)
+        with
+        | "c" -> true
+        | "sysv" | "sysv64" ->
+            arch = Va_base.Target.X86_64 && os <> Va_base.Target.Windows
+        | "win64" -> arch = Va_base.Target.X86_64
+        | "stdcall" | "fastcall" | "cdecl" -> arch = Va_base.Target.X86
+        | "aapcs" -> arch = Va_base.Target.Aarch64
+        | _ -> false
+      in
+      if not ok then
+        error ctx "E0300" span
+          ("unsupported calling convention \"" ^ linkage
+         ^ "\" on this target (D-SYS-1, D-FUN-8)");
+      List.iter
+        (fun ty ->
+          if not (c_representable ctx [] ty) then
+            error ctx "E0300" span
+              ("type " ^ Hir_pp.ty_to_string ty
+             ^ " is not C-representable at an extern boundary (D-SYS-1)"))
+        (ret_ty :: param_tys)
+  | None -> ());
+  ()
