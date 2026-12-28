@@ -290,7 +290,8 @@ let extern_thunks ctx (m : Mir.module_) =
       | Some _ | None -> None)
     m.Mir.mfns
 
-let emit_module ?source ?(debug_info = false) ~target (m : Mir.module_) =
+let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
+    (m : Mir.module_) =
   let ctx = T.make ~target m in
   let strings = Llvm_emit_collect.collect_strings ?source m in
   let local_names = List.map (fun (fn : Mir.fn) -> fn.Mir.fname) m.Mir.mfns in
@@ -329,7 +330,7 @@ let emit_module ?source ?(debug_info = false) ~target (m : Mir.module_) =
            (T.zero ctx g.Mir.gty)))
     m.Mir.mglobals;
   Buffer.add_char buf '\n';
-  Buffer.add_string buf (Llvm_emit_runtime.emit target);
+  Buffer.add_string buf (Llvm_emit_runtime.emit ~sanitize target);
   List.iter (Buffer.add_string buf)
     (Llvm_emit_collect.collect_declarations ctx m local_names);
   Buffer.add_char buf '\n';

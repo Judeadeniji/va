@@ -384,6 +384,10 @@ let registry =
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );
+    ( "W0002",
+      "This is marked deprecated, meaning it still works but should not be \
+       used in new code. Follow the replacement named in the warning, or add \
+       #[allow(deprecated)] above the function if you must keep using it." );
     ( "W0001",
       "This is declared but never used. Remove it, or rename it with a leading \
        underscore like `_x` if it is intentional." );

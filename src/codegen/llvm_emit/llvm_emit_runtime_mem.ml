@@ -118,7 +118,7 @@ entry:
 |}
   | _ -> "define void @__va_install_stack_guard() {\nentry:\n  ret void\n}\n"
 
-let alloc_fns (t : Target.t) =
+let alloc_fns_raw (t : Target.t) =
   match (t.arch, t.os) with
   | Target.X86_64, Target.Linux ->
       {|
@@ -159,3 +159,147 @@ entry:
        entry:\n\
       \  ret void\n\
        }\n"
+
+(* Address/leak sanitizer allocator: header magic + size, 32-byte
+   redzone after the user region, overwrite on free, live-allocation
+   count for the leak check at exit. Catches heap overflow past the
+   end (at free time), double free, invalid free, and leaks. *)
+let sanitize_wrapper ~leak =
+  let leak_check =
+    if leak then
+      {|
+define void @__va_sanitize_leak_check() {
+entry:
+  %live = load i64, ptr @__va_san_live
+  %any = icmp sgt i64 %live, 0
+  br i1 %any, label %report, label %done
+report:
+  call void @__va_write(ptr @__va_san_msg_leak, i64 53)
+  call void @__va_exit(i32 101)
+  br label %done
+done:
+  ret void
+}
+|}
+    else "define void @__va_sanitize_leak_check() {\nentry:\n  ret void\n}\n"
+  in
+  {|
+@__va_san_live = internal global i64 0
+@__va_san_msg_leak = private unnamed_addr constant [54 x i8] c"sanitizer: memory leak: allocations were never freed\0A\00"
+@__va_san_msg_badfree = private unnamed_addr constant [56 x i8] c"sanitizer: invalid or double free of a heap allocation\0A\00"
+@__va_san_msg_overflow = private unnamed_addr constant [70 x i8] c"sanitizer: heap buffer overflow: wrote past the end of an allocation\0A\00"
+define ptr @__va_alloc(i64 %size) {
+entry:
+  %total = add i64 %size, 64
+  %raw = call ptr @__va_alloc_raw(i64 %total)
+  %isnull = icmp eq ptr %raw, null
+  br i1 %isnull, label %done, label %init
+init:
+  store i64 1447908946, ptr %raw
+  %sizep = getelementptr i8, ptr %raw, i64 8
+  store i64 %size, ptr %sizep
+  %user = getelementptr i8, ptr %raw, i64 32
+  %rz = getelementptr i8, ptr %user, i64 %size
+  br label %rzloop
+rzloop:
+  %i = phi i64 [0, %init], [%next, %rzbody]
+  %more = icmp slt i64 %i, 32
+  br i1 %more, label %rzbody, label %count
+rzbody:
+  %rp = getelementptr i8, ptr %rz, i64 %i
+  store i8 -6, ptr %rp
+  %next = add i64 %i, 1
+  br label %rzloop
+count:
+  %live = load i64, ptr @__va_san_live
+  %live2 = add i64 %live, 1
+  store i64 %live2, ptr @__va_san_live
+  br label %done
+done:
+  %result = phi ptr [null, %entry], [%user, %count]
+  ret ptr %result
+}
+define void @__va_free(ptr %p, i64 %size) {
+entry:
+  %isnull = icmp eq ptr %p, null
+  br i1 %isnull, label %done, label %check
+check:
+  %raw = getelementptr i8, ptr %p, i64 -32
+  %magic = load i64, ptr %raw
+  %ok = icmp eq i64 %magic, 1447908946
+  br i1 %ok, label %rzcheck, label %badfree
+badfree:
+  call void @__va_write(ptr @__va_san_msg_badfree, i64 55)
+  call void @__va_exit(i32 101)
+  br label %done
+rzcheck:
+  %sizep = getelementptr i8, ptr %raw, i64 8
+  %stored = load i64, ptr %sizep
+  %rz = getelementptr i8, ptr %p, i64 %stored
+  br label %rzloop
+rzloop:
+  %i = phi i64 [0, %rzcheck], [%next, %rznext]
+  %more = icmp slt i64 %i, 32
+  br i1 %more, label %rzbody, label %overwrite
+rzbody:
+  %rp = getelementptr i8, ptr %rz, i64 %i
+  %byte = load i8, ptr %rp
+  %intact = icmp eq i8 %byte, -6
+  br i1 %intact, label %rznext, label %overflow
+rznext:
+  %next = add i64 %i, 1
+  br label %rzloop
+overflow:
+  call void @__va_write(ptr @__va_san_msg_overflow, i64 69)
+  call void @__va_exit(i32 101)
+  br label %done
+overwrite:
+  br label %ploop
+ploop:
+  %j = phi i64 [0, %overwrite], [%jnext, %pbody]
+  %pmore = icmp slt i64 %j, %stored
+  br i1 %pmore, label %pbody, label %release
+pbody:
+  %pp = getelementptr i8, ptr %p, i64 %j
+  store i8 -35, ptr %pp
+  %jnext = add i64 %j, 1
+  br label %ploop
+release:
+  store i64 0, ptr %raw
+  %live = load i64, ptr @__va_san_live
+  %live2 = sub i64 %live, 1
+  store i64 %live2, ptr @__va_san_live
+  %total = add i64 %stored, 64
+  call void @__va_free_raw(ptr %raw, i64 %total)
+  br label %done
+done:
+  ret void
+}
+|}
+  ^ leak_check
+
+let alloc_fns ?(sanitize = []) (t : Target.t) =
+  let raw = alloc_fns_raw t in
+  if List.mem "address" sanitize || List.mem "leak" sanitize then
+    let replace_all text needle replacement =
+      let n = String.length needle in
+      let buf = Buffer.create (String.length text) in
+      let rec go i =
+        if i + n <= String.length text && String.sub text i n = needle then (
+          Buffer.add_string buf replacement;
+          go (i + n))
+        else if i < String.length text then (
+          Buffer.add_char buf text.[i];
+          go (i + 1))
+      in
+      go 0;
+      Buffer.contents buf
+    in
+    let renamed =
+      replace_all
+        (replace_all raw "@__va_alloc(" "@__va_alloc_raw(")
+        "@__va_free(" "@__va_free_raw("
+    in
+    renamed ^ sanitize_wrapper ~leak:(List.mem "leak" sanitize)
+  else
+    raw ^ "define void @__va_sanitize_leak_check() {\nentry:\n  ret void\n}\n"

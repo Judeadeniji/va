@@ -28,6 +28,8 @@ type ctx = {
   in_fn_body : bool;
   current_comptime_params : string list;
   include_tests : bool;
+  deprecated : (string * string) list;
+  allowed_warnings : string list;
 }
 
 type checker = {
@@ -78,10 +80,15 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     in_fn_body = false;
     current_comptime_params = [];
     include_tests = false;
+    deprecated = [];
+    allowed_warnings = [];
   }
 
 let error ctx code span message =
   ctx.diags := Diagnostic.error ~code ~span message :: !(ctx.diags)
+
+let warn ctx code span message =
+  ctx.diags := Diagnostic.warning ~code ~span message :: !(ctx.diags)
 
 let check_import_shadow ctx name span =
   if ctx.in_fn_body && List.mem_assoc name ctx.import_aliases then
@@ -306,4 +313,6 @@ let mutated_names (root : Va_syntax.Ast.block) : string list =
   !acc
 
 let diagnostics ctx = List.rev !(ctx.diags)
-let has_errors ctx = !(ctx.diags) <> []
+
+let has_errors ctx =
+  List.exists (fun d -> d.Diagnostic.severity = Diagnostic.Error) !(ctx.diags)

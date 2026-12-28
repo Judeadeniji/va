@@ -4,6 +4,7 @@ open Va_mir
 val emit_module :
   ?source:string * string ->
   ?debug_info:bool ->
+  ?sanitize:string list ->
   target:Va_base.Target.t ->
   Mir.module_ ->
   string

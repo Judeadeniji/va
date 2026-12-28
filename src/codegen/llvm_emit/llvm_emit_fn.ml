@@ -138,7 +138,17 @@ let emit_fn env (fn : Mir.fn) =
            Printf.sprintf "%s %%v%d" (T.llvm_ty ctx p.Mir.vty) p.Mir.vid)
          fn.Mir.fparams)
   in
+  let hint_attrs =
+    (match fn.Mir.finline with
+      | Some "always" -> " alwaysinline"
+      | Some "never" -> " noinline"
+      | Some _ -> " inlinehint"
+      | None -> "")
+    ^ if fn.Mir.fcold then " cold" else ""
+  in
   let attrs =
+    hint_attrs
+    ^
     match ctx.T.target.Va_base.Target.arch with
     | Va_base.Target.Wasm32 -> ""
     | Va_base.Target.X86_64 | Va_base.Target.Aarch64 | Va_base.Target.Riscv64

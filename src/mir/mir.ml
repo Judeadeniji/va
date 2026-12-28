@@ -112,6 +112,8 @@ type fn = {
   fextern : string option;
   fhas_body : bool;
   fvariadic : bool;
+  finline : string option;
+  fcold : bool;
 }
 
 type type_decl =

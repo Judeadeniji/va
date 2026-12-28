@@ -10,6 +10,9 @@ type dep = {
   dpath : string option;
   dversion_req : string option;
   dgit : string option;
+  drev : string option;
+  durl : string option;
+  dsha256 : string option;
 }
 
 type manifest = {
@@ -38,13 +41,13 @@ let quoted_values text =
 let extract_key value key =
   let parts = String.split_on_char '"' value in
   let rec go = function
-    | a :: b :: _ ->
+    | a :: b :: rest ->
         let a = String.trim a in
         if
           String.ends_with ~suffix:(key ^ " =") a
           || String.ends_with ~suffix:(key ^ "=") a
         then Some b
-        else go (b :: [])
+        else go (b :: rest)
     | _ -> None
   in
   go parts
@@ -84,12 +87,56 @@ let parse_manifest_text text =
                       | v :: _ -> Some v
                       | [] -> None)
               in
+              let known =
+                [
+                  "path";
+                  "version";
+                  "git";
+                  "rev";
+                  "tag";
+                  "branch";
+                  "url";
+                  "sha256";
+                ]
+              in
+              (if String.contains value '{' then
+                 let inner =
+                   match
+                     (String.index_opt value '{', String.rindex_opt value '}')
+                   with
+                   | Some a, Some b when b > a ->
+                       String.sub value (a + 1) (b - a - 1)
+                   | _ -> ""
+                 in
+                 List.iter
+                   (fun part ->
+                     match String.split_on_char '=' part with
+                     | k :: _ ->
+                         let k = String.trim k in
+                         if k <> "" && not (List.mem k known) then
+                           errors :=
+                             Printf.sprintf
+                               "error[E0202]: dependency `%s` has unknown key \
+                                `%s` in va.toml. Known keys: %s"
+                               key k (String.concat ", " known)
+                             :: !errors
+                     | [] -> ())
+                   (String.split_on_char ',' inner));
               deps :=
                 {
                   dname = key;
                   dpath = path;
                   dversion_req = extract_key value "version";
                   dgit = extract_key value "git";
+                  drev =
+                    (match extract_key value "rev" with
+                    | Some _ as r -> r
+                    | None -> (
+                        match extract_key value "tag" with
+                        | Some _ as r -> r
+                        | None -> extract_key value "branch"));
+                  durl = extract_key value "url";
+                  dsha256 = extract_key value "sha256";
                 }
                 :: !deps)
             else if !section = "[native]" && key = "libs" then
@@ -179,20 +226,24 @@ let validate root manifest parse_errors =
   List.iter
     (fun dep ->
       match (dep.dpath, dep.dgit, dep.dversion_req) with
-      | None, None, Some _ ->
+      | None, None, Some _ when dep.durl = None ->
           errors :=
             Printf.sprintf
               "error[E0202]: dependency `%s` has a version requirement but no \
                path: the VA registry does not exist yet, use a path dependency"
               dep.dname
             :: !errors
-      | None, Some _, _ ->
-          errors :=
-            Printf.sprintf
-              "error[E0202]: dependency `%s` is a git dependency: fetching is \
-               not implemented yet, vendor it and use a path dependency"
-              dep.dname
-            :: !errors
+      | (None, Some _, _ | None, None, None) when dep.durl <> None ->
+          let fetched =
+            Filename.concat (Filename.concat root ".va-deps") dep.dname
+          in
+          if not (Sys.file_exists fetched) then
+            errors :=
+              Printf.sprintf
+                "error[E0202]: dependency `%s` has not been fetched yet. Run \
+                 `va update` in the package directory to download it"
+                dep.dname
+              :: !errors
       | Some _, _, Some req -> (
           match dep_manifest_version root dep with
           | Some version when not (version_satisfies req version) ->
@@ -242,6 +293,106 @@ let hash_tree root =
   in
   Digest.to_hex (Digest.string digest)
 
+let shell_quote text =
+  "'" ^ String.concat "'\\''" (String.split_on_char '\'' text) ^ "'"
+
+let run_cmd cmd =
+  let status = Sys.command (cmd ^ " >/dev/null 2>&1") in
+  status = 0
+
+(* Fetch git and tarball dependencies into [.va-deps/<name>]. Fetching
+   happens only in [va update]/[va add]; builds read the fetched tree
+   offline. *)
+let fetch_dep root dep =
+  let dest = Filename.concat (Filename.concat root ".va-deps") dep.dname in
+  match (dep.dgit, dep.durl) with
+  | Some url, _ ->
+      let ok =
+        if Sys.file_exists (Filename.concat dest ".git") then
+          run_cmd
+            (Printf.sprintf "git -C %s fetch --quiet --tags origin"
+               (shell_quote dest))
+        else
+          run_cmd
+            (Printf.sprintf "mkdir -p %s && git clone --quiet %s %s"
+               (shell_quote (Filename.dirname dest))
+               (shell_quote url) (shell_quote dest))
+      in
+      if not ok then
+        Error
+          (Printf.sprintf
+             "error[E0202]: could not fetch git dependency `%s` from %s. Check \
+              the URL and your network connection, then run `va update` again"
+             dep.dname url)
+      else
+        let checkout =
+          match dep.drev with
+          | Some rev ->
+              run_cmd
+                (Printf.sprintf "git -C %s checkout --quiet %s"
+                   (shell_quote dest) (shell_quote rev))
+          | None -> true
+        in
+        if checkout then Ok ()
+        else
+          Error
+            (Printf.sprintf
+               "error[E0202]: git dependency `%s` has no revision `%s`. Check \
+                the rev, tag, or branch in va.toml"
+               dep.dname
+               (Option.value dep.drev ~default:""))
+  | None, Some url ->
+      let archive = dest ^ ".tar.gz" in
+      let ok =
+        run_cmd
+          (Printf.sprintf "mkdir -p %s && curl -fsSL -o %s %s"
+             (shell_quote (Filename.dirname dest))
+             (shell_quote archive) (shell_quote url))
+      in
+      if not ok then
+        Error
+          (Printf.sprintf
+             "error[E0202]: could not download dependency `%s` from %s. Check \
+              the URL and your network connection, then run `va update` again"
+             dep.dname url)
+      else
+        let hash_ok =
+          match dep.dsha256 with
+          | None -> true
+          | Some expected ->
+              run_cmd
+                (Printf.sprintf "echo %s | sha256sum -c -"
+                   (shell_quote (expected ^ "  " ^ archive)))
+        in
+        if not hash_ok then
+          Error
+            (Printf.sprintf
+               "error[E0202]: downloaded dependency `%s` does not match the \
+                sha256 in va.toml, so it was not unpacked. The archive may \
+                have changed or been corrupted"
+               dep.dname)
+        else if
+          run_cmd
+            (Printf.sprintf
+               "rm -rf %s && mkdir -p %s && tar -xzf %s -C %s \
+                --strip-components=1"
+               (shell_quote dest) (shell_quote dest) (shell_quote archive)
+               (shell_quote dest))
+        then Ok ()
+        else
+          Error
+            (Printf.sprintf
+               "error[E0202]: could not unpack dependency `%s` (expected a \
+                .tar.gz archive with one top-level directory)"
+               dep.dname)
+  | None, None -> Ok ()
+
+let fetch_all root manifest =
+  List.fold_left
+    (fun acc dep ->
+      match acc with Error _ -> acc | Ok () -> fetch_dep root dep)
+    (Ok ()) manifest.mdeps
+
 let lockfile_text root manifest =
   let lines =
     List.map
@@ -249,14 +400,25 @@ let lockfile_text root manifest =
         let version =
           Option.value (dep_manifest_version root dep) ~default:"0.0.0"
         in
-        let hash =
-          match dep.dpath with
-          | Some path -> hash_tree (Filename.concat root path)
-          | None -> "none"
+        let fetched =
+          Filename.concat (Filename.concat root ".va-deps") dep.dname
         in
-        Printf.sprintf "%s %s %s %s" dep.dname version
-          (Option.value dep.dpath ~default:"-")
-          hash)
+        let hash, source =
+          match dep.dpath with
+          | Some path -> (hash_tree (Filename.concat root path), path)
+          | None -> (
+              match (dep.dgit, dep.durl) with
+              | Some url, _ ->
+                  ( hash_tree fetched,
+                    "git:" ^ url
+                    ^ match dep.drev with Some r -> "@" ^ r | None -> "" )
+              | None, Some url ->
+                  ( hash_tree fetched,
+                    "url:" ^ url
+                    ^ match dep.dsha256 with Some h -> "#" ^ h | None -> "" )
+              | None, None -> ("none", "-"))
+        in
+        Printf.sprintf "%s %s %s %s" dep.dname version source hash)
       manifest.mdeps
   in
   "# va.lock - generated by va update; do not edit\n" ^ String.concat "\n" lines
@@ -267,13 +429,16 @@ let write_lockfile manifest_path =
   match parse_manifest manifest_path with
   | Error msg -> Error msg
   | Ok (manifest, parse_errors) -> (
-      match validate root manifest parse_errors with
-      | [] ->
-          write_file
-            (Filename.concat root "va.lock")
-            (lockfile_text root manifest);
-          Ok manifest
-      | errors -> Error (String.concat "\n" errors))
+      match fetch_all root manifest with
+      | Error msg -> Error msg
+      | Ok () -> (
+          match validate root manifest parse_errors with
+          | [] ->
+              write_file
+                (Filename.concat root "va.lock")
+                (lockfile_text root manifest);
+              Ok manifest
+          | errors -> Error (String.concat "\n" errors)))
 
 let verify_lockfile manifest_path =
   let root = Filename.dirname manifest_path in
@@ -329,9 +494,18 @@ let add_dep cwd name path =
             else
               match read_file manifest_path with
               | Error msg -> Error msg
-              | Ok text -> (
+              | Ok original_text -> (
+                  let text = original_text in
                   let entry =
-                    Printf.sprintf "%s = { path = \"%s\" }\n" name path
+                    if
+                      String.ends_with ~suffix:".git" path
+                      || String.starts_with ~prefix:"git@" path
+                    then Printf.sprintf "%s = { git = \"%s\" }\n" name path
+                    else if
+                      String.starts_with ~prefix:"https://" path
+                      || String.starts_with ~prefix:"http://" path
+                    then Printf.sprintf "%s = { url = \"%s\" }\n" name path
+                    else Printf.sprintf "%s = { path = \"%s\" }\n" name path
                   in
                   let text =
                     if String.contains text '[' then
@@ -354,10 +528,10 @@ let add_dep cwd name path =
                   in
                   write_file manifest_path text;
                   match write_lockfile manifest_path with
-                  | Ok _ ->
-                      Ok
-                        (Printf.sprintf "added %s = { path = \"%s\" }" name path)
-                  | Error msg -> Error msg)))
+                  | Ok _ -> Ok ("added " ^ String.trim entry)
+                  | Error msg ->
+                      write_file manifest_path original_text;
+                      Error msg)))
 
 let remove_dep cwd name =
   match find_manifest_from cwd with

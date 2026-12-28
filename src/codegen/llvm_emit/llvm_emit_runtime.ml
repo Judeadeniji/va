@@ -225,7 +225,7 @@ entry:
 |}
             bits)
 
-let emit (t : Target.t) =
+let emit ?(sanitize = []) (t : Target.t) =
   let bits = t.ptr_bits in
   let tls =
     if Llvm_emit_thread.is_linux_x86_64 t then "thread_local(localexec) "
@@ -287,7 +287,7 @@ let emit (t : Target.t) =
       ^ "eq:\n  ret i32 0\nne:\n  ret i32 1\n}\n";
       write_exit_fns t;
       Llvm_emit_runtime_mem.weak_mem_fns;
-      Llvm_emit_runtime_mem.alloc_fns t;
+      Llvm_emit_runtime_mem.alloc_fns ~sanitize t;
       Llvm_emit_runtime_mem.stack_guard_fns t;
       Llvm_emit_thread.emit t;
       Printf.sprintf
@@ -440,6 +440,7 @@ entry:
   store ptr %%argv, ptr @__va_argv
   store ptr %%envp, ptr @__va_envp
   %%status = call i32 @__va_main_entry()
+  call void @__va_sanitize_leak_check()
   call void @__va_exit(i32 %%status)
   ret void
 }

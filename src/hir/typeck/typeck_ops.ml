@@ -22,16 +22,24 @@ let rec check_unary ctx env ~expected op x span ~check_expr =
 and check_unary_rest ctx env ~expected op x span ~check_expr =
   (* Taking an address exposes the declared type and lets callees mutate
      through it: narrowed type no longer applies (D-ERR-3). *)
-  (match (op, x.Ast.edesc) with
-  | Ast.Addr, Ast.Expr_name [ id ] ->
-      if
-        not
-          (List.exists
-             (fun (_, _, _, addr_span) -> addr_span = span)
-             !(ctx.aliases))
-      then invalidate_narrowing ctx env id.Ast.name
+  (match op with
+  | Ast.Addr -> (
+      let rec place_key (e : Ast.expr) =
+        match e.Ast.edesc with
+        | Ast.Expr_name ids ->
+            Some (String.concat "." (List.map (fun i -> i.Ast.name) ids))
+        | Ast.Expr_field (base, id) ->
+            Option.map (fun k -> k ^ "." ^ id.Ast.name) (place_key base)
+        | Ast.Expr_index (base, _) -> place_key base
+        | _ -> None
+      in
+      match place_key x with
+      | Some key -> invalidate_narrowing ctx env key
+      | None -> ())
   | _ -> ());
-  let hx : Hir.expr = check_expr ctx env ~expected x in
+  let hx : Hir.expr =
+    check_expr ctx env ~expected:(if op = Ast.Addr then None else expected) x
+  in
   let ty =
     match op with
     | Ast.Neg ->

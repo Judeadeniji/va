@@ -482,7 +482,9 @@ Debug info, sanitizer diagnostic, Windows link:
   2
   $ grep -c DILocalVariable dbg.ll; true
   2
-  $ ../../src/main.exe build --sanitize address -o dbgprog dbg.va 2>&1 | grep -c "not implemented"; true
+  $ ../../src/main.exe build --sanitize address,leak -o dbgprog dbg.va && ./dbgprog; echo $?
+  42
+  $ ../../src/main.exe build --sanitize thread -o dbgprog dbg.va 2>&1 | grep -c "no race"; true
   1
   $ ../../src/main.exe build -t x86_64-windows -o dbg.exe dbg.va; echo $?
   0

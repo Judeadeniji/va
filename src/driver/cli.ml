@@ -160,7 +160,8 @@ let color_opt =
 let sanitize_opt =
   Arg.opt (Arg.some Arg.string) None
     (Arg.info [ "sanitize" ] ~docv:"KIND"
-       ~doc:"enable sanitizer checks (address|undefined)")
+       ~doc:
+         "enable sanitizer checks: address, leak, undefined (comma-separated)")
 
 let debug_info_flag =
   Arg.flag (Arg.info [ "debug-info"; "g" ] ~doc:"emit DWARF debug info")

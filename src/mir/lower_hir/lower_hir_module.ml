@@ -8,7 +8,7 @@ let zero st ty span =
 
 let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
     ~fn_names ~global_names ~name ~params ~ret ~body ~span ~test ~extern_
-    ?(variadic = false) () =
+    ?(variadic = false) ?(inline = None) ?(cold = false) () =
   let st =
     B.create ~target ~ret_ty:ret ~fn_names ~global_names ~decls ~fn_name:name ()
   in
@@ -63,6 +63,8 @@ let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
       fextern = extern_;
       fhas_body = body <> None;
       fvariadic = variadic;
+      finline = inline;
+      fcold = cold;
     }
   in
   fn :: List.rev st.B.lifted_rev
@@ -161,12 +163,14 @@ and make_ops ~bind_pattern ~lower_block () : B.ops =
 let lower_fn_item ~bind_pattern ~lower_block ~target ~fn_names ~global_names
     ?(decls = []) (item : Hir.item) =
   match item.Hir.idesc with
-  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; fvariadic; _ } -> (
+  | Hir.Item_fn
+      { fname; fparams; fret; fbody; fextern; fvariadic; finline; fcold; _ }
+    -> (
       match
         lower_function ~bind_pattern ~lower_block ~target ~decls ~fn_names
           ~global_names ~name:fname ~params:fparams ~ret:fret ~body:fbody
           ~span:item.Hir.ispan ~test:false ~extern_:fextern ~variadic:fvariadic
-          ()
+          ~inline:finline ~cold:fcold ()
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -220,6 +224,8 @@ let lower_fn_item ~bind_pattern ~lower_block ~target ~fn_names ~global_names
           fextern = None;
           fhas_body = false;
           fvariadic = false;
+          finline = None;
+          fcold = false;
         },
         [] )
 

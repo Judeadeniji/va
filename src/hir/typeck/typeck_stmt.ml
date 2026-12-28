@@ -309,9 +309,53 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
       | Ast.Item_binding b ->
           let env', hitem = check_binding checker ctx env b item.ispan in
           (env', [ one (Hir.Stmt_decl hitem) ])
-      | Ast.Item_fn _ | Ast.Item_struct _ | Ast.Item_enum _
-      | Ast.Item_type_alias _ | Ast.Item_test _ | Ast.Item_comptime _
-      | Ast.Item_invalid ->
+      | Ast.Item_fn f -> (
+          (* A local named function is a closure binding: it captures
+             locals by copy like [fn(...) { ... }] values do, so calls
+             use the closure calling convention. *)
+          match f.fbody with
+          | None ->
+              error ctx "E0300" span
+                "a function without a body cannot be declared \
+                 inside                  another function. Move it to the top \
+                 level of the file";
+              ( env,
+                [
+                  one (Hir.Stmt_decl Hir.{ idesc = Item_invalid; ispan = span });
+                ] )
+          | Some body ->
+              let closure_expr : Ast.expr =
+                { Ast.edesc = Ast.Expr_closure (f.fsig, body); espan = span }
+              in
+              let binding : Ast.binding =
+                {
+                  Ast.bkind = Ast.Bind_bare;
+                  bpattern =
+                    {
+                      Ast.pat_desc = Ast.Pat_name f.fname;
+                      pat_span = f.fname.nspan;
+                    };
+                  bty = None;
+                  binit = Some closure_expr;
+                  bvis = Ast.Private;
+                }
+              in
+              let env', hitem = check_binding checker ctx env binding span in
+              (match hitem.Hir.idesc with
+              | Hir.Item_binding { binit = Some init; _ } -> (
+                  match init.Hir.edesc with
+                  | Hir.Expr_closure (_, _, captures, _) ->
+                      if List.mem_assoc f.fname.name captures then
+                        error ctx "E0300" span
+                          ("local function `" ^ f.fname.name
+                         ^ "` cannot call itself. Move it to the top \
+                            level                             of the file if \
+                            it needs recursion")
+                  | _ -> ())
+              | _ -> ());
+              (env', [ one (Hir.Stmt_decl hitem) ]))
+      | Ast.Item_struct _ | Ast.Item_enum _ | Ast.Item_type_alias _
+      | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid ->
           let hitem = checker.item ctx env item in
           (* Local declarations introduce names for following statements. *)
           let env' =

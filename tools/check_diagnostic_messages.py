@@ -9,7 +9,7 @@ import re
 import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
-PATTERN = re.compile(r"D-[A-Z]+-[0-9]+|ADR ?[0-9]+")
+PATTERN = re.compile(r"D-[A-Z]+(-[0-9]+)?|ADR ?[0-9]+")
 
 
 def string_literals(text):

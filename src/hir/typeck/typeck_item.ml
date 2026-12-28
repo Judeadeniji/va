@@ -107,6 +107,13 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                 loops = [];
                 narrowing = [];
                 in_fn_body = true;
+                allowed_warnings =
+                  List.filter_map
+                    (fun (attr : Ast.attribute) ->
+                      if attr.aname.name = "allow" then
+                        Typeck_attrs.attr_name_arg attr
+                      else None)
+                    item.iattrs;
                 current_comptime_params =
                   List.filter_map
                     (fun (p : Ast.param) ->
@@ -152,6 +159,9 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
              fvariadic = variadic;
              fextern = f.fextern;
              flink_libs = Typeck_attrs.link_libs_of_attrs item.iattrs;
+             finline = Typeck_attrs.inline_of_attrs item.iattrs;
+             fcold = Typeck_attrs.cold_of_attrs item.iattrs;
+             fdeprecated = Typeck_attrs.deprecated_of_attrs item.iattrs;
              fbody = hbody;
            })
   | Ast.Item_struct s ->
@@ -403,6 +413,21 @@ let lower_file checker ~target ~name ?(user_modules = [])
     let rec iterate ctx rounds =
       if rounds <= 0 then ctx
       else
+        let ctx =
+          {
+            ctx with
+            deprecated =
+              List.filter_map
+                (fun (item : Ast.item) ->
+                  match item.idesc with
+                  | Ast.Item_fn f -> (
+                      match Typeck_attrs.deprecated_of_attrs item.iattrs with
+                      | Some msg -> Some (f.fname.name, msg)
+                      | None -> None)
+                  | _ -> None)
+                pruned.fitems;
+          }
+        in
         let env = Typeck_decls.module_env checker ctx pruned in
         let inferred =
           List.filter_map
@@ -423,9 +448,24 @@ let lower_file checker ~target ~name ?(user_modules = [])
     in
     iterate ctx 10
   in
+  let ctx =
+    {
+      ctx with
+      deprecated =
+        List.filter_map
+          (fun (item : Ast.item) ->
+            match item.idesc with
+            | Ast.Item_fn f -> (
+                match Typeck_attrs.deprecated_of_attrs item.iattrs with
+                | Some msg -> Some (f.fname.name, msg)
+                | None -> None)
+            | _ -> None)
+          pruned.fitems;
+    }
+  in
   let env = Typeck_decls.module_env checker ctx pruned in
   (* Module binding types inferred from initializers need a second pass
      once items are checked; check items in order with module env. *)
   let items = List.map (check_item checker ctx env) pruned.fitems in
   if has_errors ctx then Error (diagnostics ctx)
-  else Ok { Hir.mname = name; mitems = items }
+  else Ok { Hir.mname = name; mitems = items; mwarnings = diagnostics ctx }

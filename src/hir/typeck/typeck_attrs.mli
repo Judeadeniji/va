@@ -12,3 +12,8 @@ val validate_extern :
   Hir.ty list ->
   Hir.ty ->
   unit
+
+val attr_name_arg : Va_syntax.Ast.attribute -> string option
+val inline_of_attrs : Va_syntax.Ast.attribute list -> string option
+val cold_of_attrs : Va_syntax.Ast.attribute list -> bool
+val deprecated_of_attrs : Va_syntax.Ast.attribute list -> string option

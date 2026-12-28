@@ -60,6 +60,7 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
 let warning_name_of_code = function
   | "W0001" -> Some "unused"
   | "W0503" -> Some "unreachable"
+  | "W0002" -> Some "deprecated"
   | _ -> None
 
 let apply_warning_policy (config : Cli.config option) diags =

@@ -181,6 +181,9 @@ and item_desc =
       fvariadic : bool;
       fextern : string option;
       flink_libs : string list;
+      finline : string option;
+      fcold : bool;
+      fdeprecated : string option;
       fbody : block option;
     }
   | Item_struct of {
@@ -208,4 +211,8 @@ and item_desc =
   | Item_pruned
   | Item_invalid
 
-type module_ = { mname : string; mitems : item list }
+type module_ = {
+  mname : string;
+  mitems : item list;
+  mwarnings : Va_base.Diagnostic.t list;
+}

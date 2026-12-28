@@ -33,6 +33,8 @@ type ctx = {
   in_fn_body : bool;
   current_comptime_params : string list;
   include_tests : bool;
+  deprecated : (string * string) list;
+  allowed_warnings : string list;
 }
 
 type checker = {
@@ -67,6 +69,7 @@ val make_ctx :
   decls ->
   ctx
 
+val warn : ctx -> string -> Va_base.Span.t -> string -> unit
 val error : ctx -> string -> Span.t -> string -> unit
 val check_import_shadow : ctx -> string -> Va_base.Span.t -> unit
 val invalidate_narrowing_name : ctx -> string -> unit

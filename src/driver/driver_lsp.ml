@@ -86,67 +86,7 @@ let occurrences text word =
   in
   go 0 []
 
-type decl = { dname : string; dspan : Span.t; ddetail : string }
-
-let declarations target text =
-  let file, _ = Va_syntax.Parser.parse_file_recover target text in
-  List.filter_map
-    (fun (item : Va_syntax.Ast.item) ->
-      let docs =
-        String.concat "\n"
-          (List.map (fun (d : Va_syntax.Ast.doc) -> d.dtext) item.idocs)
-      in
-      let with_docs detail =
-        if docs = "" then detail else detail ^ "\n\n" ^ docs
-      in
-      match item.idesc with
-      | Va_syntax.Ast.Item_fn f ->
-          Some
-            {
-              dname = f.fname.name;
-              dspan = f.fname.nspan;
-              ddetail = with_docs (Printf.sprintf "fn %s(...)" f.fname.name);
-            }
-      | Va_syntax.Ast.Item_struct s ->
-          Some
-            {
-              dname = s.sname.name;
-              dspan = s.sname.nspan;
-              ddetail = with_docs ("struct " ^ s.sname.name);
-            }
-      | Va_syntax.Ast.Item_enum e ->
-          Some
-            {
-              dname = e.ename.name;
-              dspan = e.ename.nspan;
-              ddetail = with_docs ("enum " ^ e.ename.name);
-            }
-      | Va_syntax.Ast.Item_type_alias a ->
-          Some
-            {
-              dname = a.tname.name;
-              dspan = a.tname.nspan;
-              ddetail = with_docs ("type " ^ a.tname.name);
-            }
-      | Va_syntax.Ast.Item_binding b -> (
-          match b.bpattern.pat_desc with
-          | Va_syntax.Ast.Pat_name id ->
-              Some
-                {
-                  dname = id.name;
-                  dspan = id.nspan;
-                  ddetail = with_docs ("binding " ^ id.name);
-                }
-          | _ -> None)
-      | Va_syntax.Ast.Item_test _ | Va_syntax.Ast.Item_comptime _
-      | Va_syntax.Ast.Item_invalid ->
-          None)
-    file.fitems
-
-let diagnostics_of target text =
-  match Va_hir.lower_module ~target text with
-  | Ok _ -> []
-  | Error diags -> diags
+open Driver_lsp_decls
 
 let run ~target ~format_source =
   let documents = ref [] in
@@ -210,7 +150,7 @@ let run ~target ~format_source =
               ("source", JStr "va");
               ("message", JStr d.message);
             ])
-        (diagnostics_of target text)
+        (diagnostics_of ~documents:!documents ~uri target text)
     in
     send
       (JObj
@@ -263,6 +203,8 @@ let run ~target ~format_source =
                              ("definitionProvider", JBool true);
                              ("referencesProvider", JBool true);
                              ("renameProvider", JBool true);
+                             ("completionProvider", JObj []);
+                             ("codeActionProvider", JBool true);
                            ] );
                        ( "serverInfo",
                          JObj
@@ -334,7 +276,8 @@ let run ~target ~format_source =
                     match
                       List.find_opt
                         (fun d -> d.dname = word)
-                        (declarations target text)
+                        (all_declarations ~documents:!documents ~uri:_uri target
+                           text)
                     with
                     | Some decl ->
                         respond id
@@ -359,15 +302,27 @@ let run ~target ~format_source =
                     match
                       List.find_opt
                         (fun d -> d.dname = word)
-                        (declarations target text)
+                        (all_declarations ~documents:!documents ~uri target text)
                     with
                     | Some decl ->
+                        let decl_text =
+                          if decl.duri = uri then text
+                          else
+                            Option.value
+                              (List.assoc_opt decl.duri !documents)
+                              ~default:
+                                (try
+                                   In_channel.with_open_bin
+                                     (path_of_uri decl.duri)
+                                     In_channel.input_all
+                                 with Sys_error _ -> text)
+                        in
                         respond id
                           (JObj
                              [
-                               ("uri", JStr uri);
+                               ("uri", JStr decl.duri);
                                ( "range",
-                                 range_json text decl.dspan.Span.start_off
+                                 range_json decl_text decl.dspan.Span.start_off
                                    decl.dspan.Span.end_off );
                              ])
                     | None -> respond id JNull))
@@ -415,6 +370,84 @@ let run ~target ~format_source =
                                         (occurrences text word)) );
                                ] );
                          ]))
+            | "textDocument/completion" ->
+                let uri, text, _offset = doc_params params in
+                let keywords =
+                  [
+                    "fn";
+                    "var";
+                    "const";
+                    "comptime";
+                    "if";
+                    "else";
+                    "while";
+                    "for";
+                    "switch";
+                    "return";
+                    "break";
+                    "continue";
+                    "defer";
+                    "errdefer";
+                    "struct";
+                    "enum";
+                    "type";
+                    "pub";
+                    "unsafe";
+                    "test";
+                    "bench";
+                    "true";
+                    "false";
+                    "null";
+                  ]
+                in
+                let decl_items =
+                  List.map
+                    (fun d ->
+                      JObj
+                        [ ("label", JStr d.dname); ("detail", JStr d.ddetail) ])
+                    (all_declarations ~documents:!documents ~uri target text)
+                in
+                let keyword_items =
+                  List.map
+                    (fun k ->
+                      JObj [ ("label", JStr k); ("detail", JStr "keyword") ])
+                    keywords
+                in
+                respond id (JArr (decl_items @ keyword_items))
+            | "textDocument/codeAction" ->
+                let uri, text, _offset = doc_params params in
+                let formatted = format_source text in
+                let actions =
+                  if formatted = text then []
+                  else
+                    [
+                      JObj
+                        [
+                          ("title", JStr "Format document");
+                          ("kind", JStr "source.format");
+                          ( "edit",
+                            JObj
+                              [
+                                ( "changes",
+                                  JObj
+                                    [
+                                      ( uri,
+                                        JArr
+                                          [
+                                            JObj
+                                              [
+                                                ( "range",
+                                                  range_json text 0
+                                                    (String.length text) );
+                                                ("newText", JStr formatted);
+                                              ];
+                                          ] );
+                                    ] );
+                              ] );
+                        ];
+                    ]
+                in
+                respond id (JArr actions)
             | _ ->
                 if id <> JNull then
                   respond_error id (-32601) ("method not found: " ^ method_));

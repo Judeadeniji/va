@@ -148,6 +148,8 @@ type fn = {
   fextern : string option;
   fhas_body : bool;
   fvariadic : bool;
+  finline : string option;
+  fcold : bool;
 }
 
 (** Type declarations carried for Phase 4 layout (struct/enum fields, variant

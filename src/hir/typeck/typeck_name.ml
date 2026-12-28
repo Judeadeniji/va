@@ -37,6 +37,12 @@ let rec check_name ctx env path span =
   let names = path_names path in
   match names with
   | [ name ] -> (
+      (match List.assoc_opt name ctx.deprecated with
+      | Some msg when not (List.mem "deprecated" ctx.allowed_warnings) ->
+          warn ctx "W0002" span
+            ("`" ^ name ^ "` is deprecated: " ^ msg
+           ^ ". It still works, but new code should not use it")
+      | _ -> ());
       List.iter
         (fun (ptr, target, _, _) ->
           if ptr = name then invalidate_narrowing ctx env target)

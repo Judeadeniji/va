@@ -9,7 +9,10 @@ let target_of_config (config : Cli.config) =
 let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
   if List.mem file visited then
     Error
-      (Printf.sprintf "error[E0203]: import cycle involving %s (D-MOD)" file)
+      (Printf.sprintf
+         "error[E0203]: these files import each other in a circle involving \
+          %s. Break the circle by moving the shared code into a third file"
+         file)
   else
     let literals = Driver_modules.imports_of_source target source in
     let rec load_imports acc = function
@@ -74,7 +77,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                   | None -> visited = []
                 in
                 let all_warnings =
-                  warnings
+                  hir.Va_hir.Hir.mwarnings @ warnings
                   @
                   if is_root then Driver_unused.unused_warnings target source
                   else []
@@ -186,6 +189,30 @@ and read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error msg -> Error msg
 
+let sanitize_set (config : Cli.config) =
+  match config.Cli.sanitize with
+  | None -> []
+  | Some text -> String.split_on_char ',' text |> List.map String.trim
+
+let validate_sanitize (config : Cli.config) =
+  List.iter
+    (fun kind ->
+      match kind with
+      | "address" | "leak" | "undefined" -> ()
+      | "thread" ->
+          prerr_endline
+            "error: --sanitize thread is not available: VA has no race \
+             detector yet, so the flag would check nothing. Use --sanitize \
+             address,leak for heap checks";
+          exit 2
+      | other ->
+          prerr_endline
+            ("error: unknown sanitizer `" ^ other
+           ^ "`. Known sanitizers: address, leak, undefined (comma-separated, \
+              for example --sanitize address,leak)");
+          exit 2)
+    (sanitize_set config)
+
 let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
   match load_hir ?config ~target ~visited:[] ~file source with
   | Error _ as e -> e
@@ -206,9 +233,12 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
           | Some c -> c.Cli.debug_info || c.Cli.mode = Target.Debug
           | None -> false
         in
+        let sanitize =
+          match config with Some c -> sanitize_set c | None -> []
+        in
         let ir =
-          Va_codegen.emit_module ~source:(file, source) ~debug_info ~target
-            merged
+          Va_codegen.emit_module ~source:(file, source) ~debug_info ~sanitize
+            ~target merged
         in
         match Va_codegen.check_llvm_ir ir with
         | Error msg -> Error msg
@@ -273,21 +303,7 @@ let build (config : Cli.config) =
     | Some path -> read_source path
   in
   let file = match config.Cli.source with Some p -> p | None -> "<input>" in
-  (match config.Cli.sanitize with
-  | None | Some "undefined" ->
-      (* Undefined-behavior checks are always on in safe VA (checked
-         arithmetic, bounds, null): --sanitize undefined is satisfied
-         by construction. *)
-      ()
-  | Some ("address" | "thread") ->
-      prerr_endline
-        "error: --sanitize address/thread is not implemented yet: VA \
-         has          no allocator instrumentation or race detector in the \
-         runtime;          refusing to silently ignore the flag";
-      exit 2
-  | Some other ->
-      prerr_endline ("error: unknown sanitizer " ^ other);
-      exit 2);
+  validate_sanitize config;
   match
     Result.bind source (fun source ->
         match Driver_modules.manifest_check file with
@@ -323,6 +339,7 @@ let run_program path =
     1
 
 let check config =
+  validate_sanitize config;
   let target = target_of_config config in
   match config.Cli.source with
   | None ->
@@ -377,8 +394,35 @@ let case_of_line line =
   in
   match parse "test" with Some _ as r -> r | None -> parse "bench"
 
+let tag_of_line line =
+  let t = trim_left line in
+  let prefix = "#[tag(\"" in
+  if String.starts_with ~prefix t then
+    match String.index_from_opt t (String.length prefix) '"' with
+    | Some stop ->
+        Some (String.sub t (String.length prefix) (stop - String.length prefix))
+    | None -> None
+  else None
+
+(* Each case carries the #[tag("...")] labels written directly above it;
+   --filter matches the case name or any of its tags. *)
 let test_items source =
-  String.split_on_char '\n' source |> List.filter_map case_of_line
+  let pending = ref [] in
+  String.split_on_char '\n' source
+  |> List.filter_map (fun line ->
+      match tag_of_line line with
+      | Some tag ->
+          pending := tag :: !pending;
+          None
+      | None -> (
+          match case_of_line line with
+          | Some (kind, name) ->
+              let tags = List.rev !pending in
+              pending := [];
+              Some (kind, name, tags)
+          | None ->
+              if trim_left line <> "" then pending := [];
+              None))
 
 let rename_tests source =
   let counter = ref 0 in
@@ -388,6 +432,7 @@ let rename_tests source =
       | Some _ ->
           incr counter;
           Printf.sprintf "fn __va_case_%d(): void {" !counter
+      | None when tag_of_line line <> None -> ""
       | None ->
           let t = trim_left line in
           if
@@ -398,6 +443,7 @@ let rename_tests source =
   |> String.concat "\n"
 
 let run_cases config ~bench =
+  validate_sanitize config;
   let target = target_of_config config in
   match config.Cli.source with
   | None ->
@@ -409,7 +455,7 @@ let run_cases config ~bench =
       | Ok source ->
           let items =
             List.filter
-              (fun (kind, name) ->
+              (fun (kind, name, tags) ->
                 (kind = if bench then "bench" else "test")
                 &&
                 match config.Cli.filter with
@@ -420,7 +466,7 @@ let run_cases config ~bench =
                       && (String.sub name i (String.length f) = f
                          || contains (i + 1))
                     in
-                    contains 0)
+                    contains 0 || List.mem f tags)
               (test_items source)
           in
           if items = [] then (
@@ -430,11 +476,11 @@ let run_cases config ~bench =
           let all_items = test_items source in
           let failures = ref 0 in
           List.iter
-            (fun (_, name) ->
+            (fun (_, name, _) ->
               let idx =
                 let rec find i = function
                   | [] -> 0
-                  | (_, n) :: rest ->
+                  | (_, n, _) :: rest ->
                       if n = name then i + 1 else find (i + 1) rest
                 in
                 find 0 all_items

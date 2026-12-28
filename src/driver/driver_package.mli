@@ -3,6 +3,9 @@ type dep = {
   dpath : string option;
   dversion_req : string option;
   dgit : string option;
+  drev : string option;
+  durl : string option;
+  dsha256 : string option;
 }
 
 type manifest = {

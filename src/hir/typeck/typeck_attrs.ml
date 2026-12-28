@@ -203,3 +203,22 @@ let validate_extern ctx span (_item : Ast.item) linkage_opt param_tys ret_ty =
         (ret_ty :: param_tys)
   | None -> ());
   ()
+
+let inline_of_attrs (attrs : Ast.attribute list) =
+  List.fold_left
+    (fun acc (attr : Ast.attribute) ->
+      if attr.aname.name = "inline" then
+        match attr_name_arg attr with
+        | Some mode -> Some mode
+        | None -> Some "hint"
+      else acc)
+    None attrs
+
+let cold_of_attrs (attrs : Ast.attribute list) =
+  List.exists (fun (attr : Ast.attribute) -> attr.aname.name = "cold") attrs
+
+let deprecated_of_attrs (attrs : Ast.attribute list) =
+  List.fold_left
+    (fun acc (attr : Ast.attribute) ->
+      if attr.aname.name = "deprecated" then attr_string_arg attr else acc)
+    None attrs

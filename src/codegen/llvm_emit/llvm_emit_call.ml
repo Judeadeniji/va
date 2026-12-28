@@ -168,6 +168,7 @@ let emit_extern_call st (result : Mir.value) callee_op sig_ args =
       let r = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = load %s, ptr %s" r (T.llvm_ty ctx sig_.ret) slot);
+      S.line st "  call void @__va_errno_capture()";
       st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases
   | Abi.Direct lls when Abi.is_aggregate ctx sig_.ret ->
       let tmp = S.fresh st in
@@ -202,6 +203,7 @@ let emit_extern_call st (result : Mir.value) callee_op sig_ args =
       let r = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = load %s, ptr %s" r (T.llvm_ty ctx sig_.ret) slot);
+      S.line st "  call void @__va_errno_capture()";
       st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases
   | Abi.Direct _ | Abi.Indirect ->
       (match sig_.ret with

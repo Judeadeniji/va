@@ -106,13 +106,13 @@ let manifest_deps manifest_path =
                 let extract key =
                   let parts = String.split_on_char '"' value in
                   let rec go = function
-                    | a :: b :: _ ->
+                    | a :: b :: rest ->
                         let a = String.trim a in
                         if
                           String.ends_with ~suffix:(key ^ " =") a
                           || String.ends_with ~suffix:(key ^ "=") a
                         then Some b
-                        else go (b :: [])
+                        else go (b :: rest)
                     | _ -> None
                   in
                   match go parts with
@@ -125,7 +125,10 @@ let manifest_deps manifest_path =
                 in
                 match extract "path" with
                 | Some path -> Some (name, path)
-                | None -> None)
+                | None ->
+                    if extract "git" <> None || extract "url" <> None then
+                      Some (name, Filename.concat ".va-deps" name)
+                    else None)
             | [] -> None
           else None)
         (String.split_on_char '\n' text)

@@ -8,6 +8,7 @@ module Verify_ub_free = Verify_ub_free
 val emit_module :
   ?source:string * string ->
   ?debug_info:bool ->
+  ?sanitize:string list ->
   target:Va_base.Target.t ->
   Mir.module_ ->
   string

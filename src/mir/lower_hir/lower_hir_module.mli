@@ -51,5 +51,7 @@ val lower_function :
   test:bool ->
   extern_:string option ->
   ?variadic:bool ->
+  ?inline:string option ->
+  ?cold:bool ->
   unit ->
   Mir.fn list
