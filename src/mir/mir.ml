@@ -71,7 +71,7 @@ type instr_desc =
   | Bounds_check of value * value
   | Make_range of value * value * bool
   | Closure of string * value list
-  | Asm of string * value list
+  | Asm of string * (value * string) list * string list
   | Global_ref of string list
   | Fn_ref of string list
   | Discriminant of value * string list

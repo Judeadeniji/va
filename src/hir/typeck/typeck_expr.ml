@@ -203,14 +203,30 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
   | Ast.Expr_asm (lit, operands) ->
       if ctx.unsafe_depth = 0 then
         error ctx "E0400" span "asm requires an unsafe block (D-SAF-12)";
+      let template =
+        Option.value
+          (Typeck_fmt.decode_string_literal lit.ltext)
+          ~default:lit.ltext
+      in
       let hops =
-        List.map
-          (fun (x, id) -> (check checker ctx env ~expected:None x, id.Ast.name))
+        List.concat_map
+          (fun (x, id) ->
+            let role = id.Ast.name in
+            if not (List.mem role [ "inputs"; "outputs"; "clobbers" ]) then
+              error ctx "E0318" span
+                ("unknown asm operand role `" ^ role
+               ^ "` (inputs, outputs, or clobbers, D-SYS-2)");
+            match x.Ast.edesc with
+            | Ast.Expr_list elems ->
+                List.map
+                  (fun e -> (check checker ctx env ~expected:None e, role))
+                  elems
+            | _ -> [ (check checker ctx env ~expected:None x, role) ])
           operands
       in
       mk
         (Option.value expected ~default:Hir.Ty_void)
-        (Hir.Expr_asm (lit.ltext, hops))
+        (Hir.Expr_asm (template, hops))
         span
   | Ast.Expr_unreachable -> mk Hir.Ty_never Hir.Expr_unreachable span
   | Ast.Expr_invalid -> invalid span

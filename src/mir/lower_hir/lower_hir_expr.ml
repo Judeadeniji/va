@@ -174,9 +174,27 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
   | Hir.Expr_unsafe block -> ops.B.block_value st block
   | Hir.Expr_comptime block -> ops.B.block_value st block
   | Hir.Expr_asm (template, operands) ->
-      let values = List.map (fun (oe, _) -> lower_expr ops st oe) operands in
+      let clobbers, values =
+        List.fold_left
+          (fun (clobbers, values) (oe, role) ->
+            if role = "clobbers" then
+              match oe.Hir.edesc with
+              | Hir.Expr_literal (Hir.Lit_string, text) ->
+                  let text =
+                    if
+                      String.length text >= 2
+                      && text.[0] = '"'
+                      && text.[String.length text - 1] = '"'
+                    then String.sub text 1 (String.length text - 2)
+                    else text
+                  in
+                  (text :: clobbers, values)
+              | _ -> (clobbers, values)
+            else (clobbers, (lower_expr ops st oe, role) :: values))
+          ([], []) operands
+      in
       B.emit_value st "asm" e.Hir.ety Mir.Prov_unknown
-        (Mir.Asm (template, values))
+        (Mir.Asm (template, List.rev values, List.rev clobbers))
         span
   | Hir.Expr_unreachable ->
       B.cleanup_then ops st ~error:false ~entries:(B.defer_snapshot st)

@@ -103,8 +103,15 @@ let instr_desc = function
       ^ if inclusive then ", inclusive" else ", exclusive"
   | Mir.Closure (name, captures) ->
       "closure " ^ name ^ " (" ^ values captures ^ ")"
-  | Mir.Asm (template, operands) ->
-      "asm " ^ Printf.sprintf "%S" template ^ " (" ^ values operands ^ ")"
+  | Mir.Asm (template, operands, clobbers) ->
+      "asm "
+      ^ Printf.sprintf "%S" template
+      ^ " ("
+      ^ values (List.map fst operands)
+      ^ ")"
+      ^
+      if clobbers = [] then ""
+      else " clobbers(" ^ String.concat "," clobbers ^ ")"
   | Mir.Global_ref p -> "global_ref " ^ path p
   | Mir.Fn_ref p -> "fn_ref " ^ path p
   | Mir.Discriminant (v, p) -> "is_variant " ^ value v ^ ", " ^ path p

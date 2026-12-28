@@ -349,32 +349,61 @@ let emit_instr st (instr : Mir.instr) =
             (Printf.sprintf "insertvalue { ptr, ptr } %s, ptr %s, 1" agg env);
           ignore r
       | None -> ())
-  | Mir.Asm (template, operands) -> (
+  | Mir.Asm (template, operands, clobbers) -> (
+      (* {0} placeholders become LLVM $0; outputs first (=r), then
+         inputs (r), then ~{clobber} (D-SYS-2). *)
+      let template =
+        let buf = Buffer.create (String.length template) in
+        let i = ref 0 in
+        while !i < String.length template do
+          if
+            template.[!i] = '{'
+            && !i + 2 < String.length template
+            && template.[!i + 2] = '}'
+            && template.[!i + 1] >= '0'
+            && template.[!i + 1] <= '9'
+          then (
+            Buffer.add_char buf '$';
+            Buffer.add_char buf template.[!i + 1];
+            i := !i + 3)
+          else (
+            Buffer.add_char buf template.[!i];
+            incr i)
+        done;
+        Buffer.contents buf
+      in
+      let outputs = List.filter (fun (_, role) -> role = "outputs") operands in
+      let inputs = List.filter (fun (_, role) -> role <> "outputs") operands in
+      let ordered = outputs @ inputs in
+      let constraints =
+        String.concat ","
+          (List.map
+             (fun (_, role) -> if role = "outputs" then "=r" else "r")
+             ordered
+          @ List.mapi (fun i _ -> string_of_int i) outputs
+          @ List.map (fun c -> "~{" ^ c ^ "}") clobbers)
+      in
       let arg_text =
         String.concat ", "
           (List.map
-             (fun (v : Mir.value) ->
+             (fun ((v : Mir.value), _) ->
                Printf.sprintf "%s %s" (T.llvm_ty ctx v.Mir.vty) (S.operand st v))
-             operands)
+             ordered)
       in
       match result with
       | Some r when not (T.is_void r.Mir.vty) ->
           assign_typed st result
             (Printf.sprintf "call %s asm sideeffect %S, %S(%s)"
-               (T.llvm_ty ctx r.Mir.vty) template
-               ("=r" ^ String.concat "" (List.map (fun _ -> ",r") operands))
-               arg_text)
+               (T.llvm_ty ctx r.Mir.vty) template constraints arg_text)
       | Some r ->
           S.line st
             (Printf.sprintf "  call void asm sideeffect %S, %S(%s)" template
-               (String.concat "," (List.map (fun _ -> "r") operands))
-               arg_text);
+               constraints arg_text);
           assign st result (T.zero ctx r.Mir.vty)
       | None ->
           S.line st
             (Printf.sprintf "  call void asm sideeffect %S, %S(%s)" template
-               (String.concat "," (List.map (fun _ -> "r") operands))
-               arg_text))
+               constraints arg_text))
   | Mir.Global_ref path ->
       let name = match List.rev path with n :: _ -> n | [] -> "" in
       assign st result ("@va.global." ^ T.sanitize name)

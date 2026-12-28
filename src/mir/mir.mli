@@ -102,7 +102,7 @@ type instr_desc =
           tuple-shaped placeholder, representation is Phase 4. *)
   | Closure of string * value list
       (** Lifted function name and capture values. *)
-  | Asm of string * value list
+  | Asm of string * (value * string) list * string list
   | Global_ref of string list
   | Fn_ref of string list
   | Discriminant of value * string list

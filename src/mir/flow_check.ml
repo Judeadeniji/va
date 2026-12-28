@@ -166,7 +166,7 @@ let operands_of = function
   | Mir.Bounds_check (a, b) -> [ a; b ]
   | Mir.Make_range (a, b, _) -> [ a; b ]
   | Mir.Closure (_, captures) -> captures
-  | Mir.Asm (_, operands) -> operands
+  | Mir.Asm (_, operands, _) -> List.map fst operands
   | Mir.Discriminant (v, _) -> [ v ]
 
 let transfer_instr ctx st (instr : Mir.instr) =
