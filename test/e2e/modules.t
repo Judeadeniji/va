@@ -66,3 +66,30 @@ uniform return inference (private and pub, mutual recursion).
   > EOF
   $ ../../src/main.exe run usepoint.va 2>&1 | head -1
   error[E0202]: field `y` of struct `Point` is private
+  $ printf 'pub const helper = @import("helper.va")\n' > reexport.va
+  $ cat > main4.va <<'EOF'
+  > const re = @import("reexport.va")
+  > fn main(): i32 { re.helper.answer() }
+  > EOF
+  $ ../../src/main.exe run main4.va; echo exit=$?
+  exit=42
+  $ cat > badimport.va <<'EOF'
+  > const nope = @import("does/not/exist")
+  > fn main(): i32 { 0 }
+  > EOF
+  $ ../../src/main.exe check badimport.va 2>&1 | head -1
+  error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, or stdlib package (D-MOD-2)
+  $ mkdir -p dep/src app/src
+  $ printf 'pub fn value(): i32 { 7 }\n' > dep/src/lib.va
+  $ cat > app/va.toml <<'EOF'
+  > name = "app"
+  > version = "0.1.0"
+  > [dependencies]
+  > dep = { path = "../dep" }
+  > EOF
+  $ cat > app/src/main.va <<'EOF'
+  > const dep = @import("dep")
+  > fn main(): i32 { dep.value() }
+  > EOF
+  $ ../../src/main.exe run app/src/main.va; echo exit=$?
+  exit=7

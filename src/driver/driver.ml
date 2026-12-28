@@ -88,11 +88,131 @@ let resolve_import_path ~from_file literal =
     (fun p -> Sys.file_exists p && not (Sys.is_directory p))
     candidates
 
+let stdlib_names =
+  [
+    "builtin";
+    "mem";
+    "heap";
+    "collections";
+    "string";
+    "fmt";
+    "io";
+    "fs";
+    "math";
+    "os";
+    "time";
+    "thread";
+    "sync";
+    "backdrop";
+    "testing";
+    "debug";
+    "sys";
+  ]
+
+(* va.toml manifest (D-MOD-5): [dependencies] name = { path = "..." } or
+   name = "..." path strings; [native] libs = ["m", ...]. Minimal TOML
+   subset parser, deterministic, offline. *)
+let find_manifest from_file =
+  let rec go dir depth =
+    if depth > 8 then None
+    else
+      let candidate = Filename.concat dir "va.toml" in
+      if Sys.file_exists candidate then Some candidate
+      else
+        let parent = Filename.dirname dir in
+        if parent = dir then None else go parent (depth + 1)
+  in
+  go (Filename.dirname from_file) 0
+
+let manifest_deps manifest_path =
+  match
+    try Ok (In_channel.with_open_bin manifest_path In_channel.input_all)
+    with Sys_error msg -> Error msg
+  with
+  | Error _ -> []
+  | Ok text ->
+      let section = ref "" in
+      List.filter_map
+        (fun line ->
+          let line = String.trim line in
+          if String.starts_with ~prefix:"[" line then (
+            section := line;
+            None)
+          else if !section = "[dependencies]" then
+            match String.split_on_char '=' line with
+            | name :: rest -> (
+                let name = String.trim name in
+                let value = String.concat "=" rest in
+                let extract key =
+                  let parts = String.split_on_char '"' value in
+                  let rec go = function
+                    | a :: b :: _ ->
+                        let a = String.trim a in
+                        if
+                          String.ends_with ~suffix:(key ^ " =") a
+                          || String.ends_with ~suffix:(key ^ "=") a
+                        then Some b
+                        else go (b :: [])
+                    | _ -> None
+                  in
+                  match go parts with
+                  | Some _ as v -> v
+                  | None -> (
+                      match parts with
+                      | _ :: v :: _ when not (String.contains value '{') ->
+                          Some v
+                      | _ -> None)
+                in
+                match extract "path" with
+                | Some path -> Some (name, path)
+                | None -> None)
+            | [] -> None
+          else None)
+        (String.split_on_char '\n' text)
+
+let resolve_manifest_import ~from_file literal =
+  match find_manifest from_file with
+  | None -> None
+  | Some manifest -> (
+      let root = Filename.dirname manifest in
+      let head =
+        match String.split_on_char '/' literal with
+        | h :: _ -> h
+        | [] -> literal
+      in
+      match List.assoc_opt head (manifest_deps manifest) with
+      | Some dep_path ->
+          let rest =
+            if literal = head then ""
+            else
+              String.sub literal
+                (String.length head + 1)
+                (String.length literal - String.length head - 1)
+          in
+          let base = Filename.concat root dep_path in
+          let candidates =
+            [
+              Filename.concat base rest;
+              Filename.concat base (rest ^ ".va");
+              Filename.concat (Filename.concat base rest) "index.va";
+              Filename.concat base "src/lib.va";
+              Filename.concat base "src/main.va";
+              Filename.concat base "index.va";
+            ]
+          in
+          List.find_opt
+            (fun p -> Sys.file_exists p && not (Sys.is_directory p))
+            candidates
+      | None -> None)
+
 let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
   let module Mir = Va_mir.Mir in
   let qualify name =
     if String.starts_with ~prefix:"init." name then
-      "init." ^ prefix ^ "." ^ String.sub name 5 (String.length name - 5)
+      let rest = String.sub name 5 (String.length name - 5) in
+      if String.contains rest '.' || String.contains rest '/' then name
+      else "init." ^ prefix ^ "." ^ rest
+    else if String.contains name '.' || String.contains name '/' then name
     else prefix ^ "." ^ name
   in
   let rewrite_instr (instr : Mir.instr) : Mir.instr =
@@ -148,8 +268,18 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
     let rec load_imports acc = function
       | [] -> Ok (List.rev acc)
       | literal :: rest -> (
-          match resolve_import_path ~from_file:file literal with
-          | None -> load_imports acc rest (* stdlib surface name *)
+          match
+            match resolve_import_path ~from_file:file literal with
+            | Some _ as p -> p
+            | None -> resolve_manifest_import ~from_file:file literal
+          with
+          | None ->
+              if List.mem literal stdlib_names then load_imports acc rest
+              else
+                Error
+                  (Printf.sprintf
+                     "error[E0202]: unknown import \"%s\" from %s: no such file, manifest dependency, or stdlib package (D-MOD-2)"
+                     literal file)
           | Some path -> (
               match read_source path with
               | Error msg -> Error msg
@@ -159,13 +289,19 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                       ~file:path dep_source
                   with
                   | Error _ as e -> e
-                  | Ok (dep_hir, dep_mirs) ->
-                      load_imports ((literal, dep_hir, dep_mirs) :: acc) rest)))
+                  | Ok (dep_hir, dep_mirs, dep_imports) ->
+                      load_imports
+                        ((literal, dep_hir, dep_mirs, dep_imports) :: acc)
+                        rest)))
     in
     match load_imports [] literals with
     | Error _ as e -> e
     | Ok deps -> (
-        let imports = List.map (fun (lit, hir, _) -> (lit, hir)) deps in
+        let imports =
+          List.concat_map
+            (fun (lit, hir, _, transitive) -> (lit, hir) :: transitive)
+            deps
+        in
         match Va_hir.lower_module_with_imports ~target ~imports source with
         | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
         | Ok hir -> (
@@ -178,7 +314,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                   warnings;
                 let dep_mirs =
                   List.concat_map
-                    (fun (lit, _, mirs) ->
+                    (fun (lit, _, mirs, _) ->
                       List.map (rename_mir_module lit) mirs)
                     deps
                 in
@@ -186,7 +322,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                    and codegen see struct/enum layouts. *)
                 let dep_decls =
                   List.concat_map
-                    (fun (_, dep_hir, _) ->
+                    (fun (_, dep_hir, _, _) ->
                       List.filter
                         (fun (item : Va_hir.Hir.item) ->
                           match item.Va_hir.Hir.idesc with
@@ -207,7 +343,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                 match Va_mir.lower_module_with_warnings ~target hir with
                 | Error diags ->
                     Error (format_diagnostics ?config ~file ~source diags)
-                | Ok (mir, _) -> Ok (hir, dep_mirs @ [ mir ]))))
+                | Ok (mir, _) -> Ok (hir, dep_mirs @ [ mir ], imports))))
 
 and read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
@@ -216,7 +352,7 @@ and read_source path =
 let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
   match load_hir ?config ~target ~visited:[] ~file source with
   | Error _ as e -> e
-  | Ok (hir, mirs) -> (
+  | Ok (hir, mirs, _imports) -> (
       let has_main =
         List.exists
           (fun (item : Va_hir.Hir.item) ->
@@ -331,19 +467,9 @@ let check config =
       match read_source path with
       | Error msg -> fail msg
       | Ok source -> (
-          match Va_hir.lower_module ~target source with
-          | Error diags ->
-              fail (format_diagnostics ~config ~file:path ~source diags)
-          | Ok hir -> (
-              match Va_mir.lower_module_with_warnings ~target hir with
-              | Error diags ->
-                  fail (format_diagnostics ~config ~file:path ~source diags)
-              | Ok (_, warnings) ->
-                  List.iter
-                    (fun d ->
-                      prerr_endline
-                        (format_diagnostics ~config ~file:path ~source [ d ]))
-                    warnings)))
+          match load_hir ~config ~target ~visited:[] ~file:path source with
+          | Error msg -> fail msg
+          | Ok _ -> ()))
 
 let explain config =
   match config.Cli.source with
