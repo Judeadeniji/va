@@ -388,7 +388,10 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
     | _ -> (None, None, args)
   in
   let hargs : Hir.expr list =
-    List.map (check_expr ctx env ~expected:None) value_args
+    List.mapi
+      (fun i a ->
+        check_expr ctx env ~expected:(if i = 0 then expected else None) a)
+      value_args
   in
   let one_arg () =
     match hargs with
@@ -489,6 +492,50 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
             error ctx "E0318" span ("@" ^ name ^ " takes one integer argument");
             Hir.Ty_invalid
         | None -> Hir.Ty_invalid)
+    | "rotate_left" | "rotate_right" -> (
+        match hargs with
+        | [ a; _ ] when T.is_int a.ety -> a.ety
+        | _ ->
+            arity_error 2;
+            Hir.Ty_invalid)
+    | "align_cast" -> (
+        if ctx.unsafe_depth = 0 then
+          error ctx "E0400" span "@align_cast requires an unsafe block";
+        match (one_arg (), expected) with
+        | Some _, Some t -> t
+        | Some arg, None -> arg.ety
+        | None, _ -> Hir.Ty_invalid)
+    | "unaligned_load" -> (
+        if ctx.unsafe_depth = 0 then
+          error ctx "E0400" span "@unaligned_load requires an unsafe block";
+        match one_arg () with
+        | Some arg -> (
+            match arg.ety with
+            | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> inner
+            | _ ->
+                error ctx "E0318" span "@unaligned_load takes a pointer";
+                Hir.Ty_invalid)
+        | None -> Hir.Ty_invalid)
+    | "unaligned_store" -> (
+        if ctx.unsafe_depth = 0 then
+          error ctx "E0400" span "@unaligned_store requires an unsafe block";
+        match hargs with
+        | [ _; _ ] -> Hir.Ty_void
+        | _ ->
+            arity_error 2;
+            Hir.Ty_invalid)
+    | "unchecked_index" -> (
+        if ctx.unsafe_depth = 0 then
+          error ctx "E0400" span "@unchecked_index requires an unsafe block";
+        match hargs with
+        | [ base; _ ] -> (
+            match base.ety with
+            | Hir.Ty_slice (inner, _) | Hir.Ty_array (_, inner) -> inner
+            | Hir.Ty_str -> Hir.Ty_int Hir.U8
+            | _ -> Hir.Ty_invalid)
+        | _ ->
+            arity_error 2;
+            Hir.Ty_invalid)
     | "volatile_load" -> (
         match one_arg () with
         | Some arg -> (

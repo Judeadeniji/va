@@ -416,7 +416,7 @@ let emit_instr st (instr : Mir.instr) =
             match path with
             | [ name ]
               when match List.assoc_opt name st.S.env.local_fns with
-                   | Some fn -> fn.Mir.fextern <> None && fn.Mir.fhas_body
+                   | Some fn -> fn.Mir.fextern <> None
                    | None -> false ->
                 name
             | [ name ] when List.mem_assoc name st.S.env.local_fns ->

@@ -147,6 +147,7 @@ type fn = {
   ftest : bool;
   fextern : string option;
   fhas_body : bool;
+  fvariadic : bool;
 }
 
 (** Type declarations carried for Phase 4 layout (struct/enum fields, variant

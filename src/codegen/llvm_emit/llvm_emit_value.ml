@@ -324,6 +324,27 @@ and scalar_convert st (v : Mir.value) operand target src_ll dst_ll =
 let convert_checked_int st (v : Mir.value) operand target unwind =
   let ctx = st.S.env.ctx in
   match (T.int_bits ctx v.Mir.vty, T.int_bits ctx target) with
+  | None, Some db when T.is_float v.Mir.vty ->
+      (* D-SAF/D-CMP-3: float-to-int cast traps on NaN/inf/out of range
+         instead of emitting poison-producing bare fptosi/fptoui. *)
+      let src_ll = T.llvm_ty ctx v.Mir.vty in
+      let signed_dst = T.is_signed_int target in
+      let lo, hi =
+        if signed_dst then
+          ( Printf.sprintf "%.1f" (-.(2. ** float_of_int (db - 1))),
+            Printf.sprintf "%.1f" (2. ** float_of_int (db - 1)) )
+        else ("0.0", Printf.sprintf "%.1f" (2. ** float_of_int db))
+      in
+      let check op bound =
+        let bad = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = fcmp %s %s %s, %s" bad op src_ll operand bound);
+        S.branch_on st bad unwind "float cast out of range"
+      in
+      check "uno" "0.0";
+      check "olt" lo;
+      check "oge" hi;
+      convert st v operand target
   | Some sb, Some db
     when sb > db
          || (sb = db && T.is_signed_int v.Mir.vty <> T.is_signed_int target) ->

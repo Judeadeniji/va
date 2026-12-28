@@ -1,0 +1,35 @@
+FFI import declaration and call symbol agree; undefined foreign symbol
+is a link error, not invalid LLVM. Float-to-int cast traps on inf.
+D-SYS intrinsics rotate/unaligned work.
+
+  $ cat > ffi.va <<'EOF'
+  > extern "C" fn va_missing(x: i32): i32
+  > fn main(): i32 { unsafe { va_missing(1) } }
+  > EOF
+  $ VA_DUMP_LLVM=1 ../../src/main.exe dump ffi.va | grep va_missing
+  @__va_str_10 = private unnamed_addr constant [10 x i8] c"va_missing"
+  declare i32 @va_missing(i32)
+    %t1 = insertvalue { ptr, ptr } zeroinitializer, ptr @va_missing, 0
+  $ ../../src/main.exe run ffi.va 2>&1 | head -1
+  ld.lld: error: undefined symbol: va_missing
+  $ cat > floatcast.va <<'EOF'
+  > fn main(): i32 {
+  >     x: f64 = 1.0 / 0.0
+  >     y: i32 = @int_cast(x)
+  >     y
+  > }
+  > EOF
+  $ ../../src/main.exe run floatcast.va; echo exit=$?
+  thread 0 panicked: float cast out of range
+  
+  stack backtrace:
+     0: main
+  exit=101
+  $ cat > rotate.va <<'EOF'
+  > fn main(): i32 {
+  >     x: u32 = @rotate_left(1, 4)
+  >     i32(x)
+  > }
+  > EOF
+  $ ../../src/main.exe run rotate.va; echo exit=$?
+  exit=16

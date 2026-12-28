@@ -147,11 +147,12 @@ and lower_decl ops st (item : Hir.item) =
         | None -> zero st bty item.Hir.ispan
       in
       bind_pattern ops st bpattern value
-  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; _ } ->
+  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; fvariadic; _ } ->
       let lifted =
         lower_function ~target:st.B.target ~fn_names:st.B.fn_names
           ~global_names:st.B.global_names ~name:fname ~params:fparams ~ret:fret
           ~body:fbody ~span:item.Hir.ispan ~test:false ~extern_:fextern
+          ~variadic:fvariadic ()
       in
       st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
       let slot =
@@ -436,7 +437,7 @@ and lower_for ops st stmt label pat iterable body =
   B.switch_to st exit_b
 
 and lower_function ~target ~fn_names ~global_names ~name ~params ~ret ~body
-    ~span ~test ~extern_ =
+    ~span ~test ~extern_ ?(variadic = false) () =
   let st = B.create ~target ~ret_ty:ret ~fn_names ~global_names in
   let ops = make_ops () in
   B.set_unwind_ops st ops;
@@ -488,6 +489,7 @@ and lower_function ~target ~fn_names ~global_names ~name ~params ~ret ~body
       ftest = test;
       fextern = extern_;
       fhas_body = body <> None;
+      fvariadic = variadic;
     }
   in
   fn :: List.rev st.B.lifted_rev
@@ -571,7 +573,7 @@ and make_ops () : B.ops =
             lower_function ~target:st.B.target ~fn_names:st.B.fn_names
               ~global_names:st.B.global_names ~name ~params:hir_params
               ~ret:fn_ty.Hir.ret ~body:(Some body) ~span ~test:false
-              ~extern_:None
+              ~extern_:None ()
           in
           st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
           name);
@@ -582,11 +584,11 @@ and make_ops () : B.ops =
 
 let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
   match item.Hir.idesc with
-  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; _ } -> (
+  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; fvariadic; _ } -> (
       match
         lower_function ~target ~fn_names ~global_names ~name:fname
           ~params:fparams ~ret:fret ~body:fbody ~span:item.Hir.ispan ~test:false
-          ~extern_:fextern
+          ~extern_:fextern ~variadic:fvariadic ()
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -595,7 +597,7 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
       match
         lower_function ~target ~fn_names ~global_names ~name ~params:[]
           ~ret:Hir.Ty_void ~body:(Some test_body) ~span:item.Hir.ispan
-          ~test:true ~extern_:None
+          ~test:true ~extern_:None ()
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -617,7 +619,7 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
       match
         lower_function ~target ~fn_names ~global_names ~name:("init." ^ name)
           ~params:[] ~ret:bty ~body ~span:item.Hir.ispan ~test:false
-          ~extern_:None
+          ~extern_:None ()
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -637,6 +639,7 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
           ftest = false;
           fextern = None;
           fhas_body = false;
+          fvariadic = false;
         },
         [] )
 

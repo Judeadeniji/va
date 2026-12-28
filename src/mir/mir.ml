@@ -111,6 +111,7 @@ type fn = {
   ftest : bool;
   fextern : string option;
   fhas_body : bool;
+  fvariadic : bool;
 }
 
 type type_decl =

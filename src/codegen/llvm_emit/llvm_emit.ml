@@ -12,6 +12,7 @@ let panic_messages =
     "index out of bounds";
     "unwrap of null optional";
     "integer cast out of range";
+    "float cast out of range";
     "explicit panic";
     "impossible branch reached";
   ]
@@ -91,13 +92,14 @@ let collect_declarations ctx (m : Mir.module_) local_names =
       match fn.Mir.fextern with
       | Some _ when not fn.Mir.fhas_body ->
           add fn.Mir.fname
-            (Printf.sprintf "declare %s @%s(%s)\n"
+            (Printf.sprintf "declare %s @%s(%s%s)\n"
                (T.llvm_ty ctx fn.Mir.fret)
                fn.Mir.fname
                (String.concat ", "
                   (List.map
                      (fun (p : Mir.value) -> T.llvm_ty ctx p.Mir.vty)
-                     fn.Mir.fparams)))
+                     fn.Mir.fparams))
+               (if fn.Mir.fvariadic then ", ..." else ""))
       | Some _ | None -> ())
     m.Mir.mfns;
   List.iter

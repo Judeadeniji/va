@@ -241,6 +241,43 @@ let intrinsic st result name ty_arg field args unwind =
       else
         assign_typed st result
           (Printf.sprintf "call %s @%s(%s %s)" ll intr ll (S.operand st a))
+  | ("rotate_left" | "rotate_right"), [ a; n ], Some _ ->
+      let ll = T.llvm_ty ctx a.Mir.vty in
+      let intr =
+        (if name = "rotate_left" then "llvm.fshl." else "llvm.fshr.") ^ ll
+      in
+      assign_typed st result
+        (Printf.sprintf "call %s @%s(%s %s, %s %s, %s %s)" ll intr ll
+           (S.operand st a) ll (S.operand st a) ll
+           (V.convert st n (S.operand st n) a.Mir.vty))
+  | "align_cast", [ a ], Some r ->
+      assign st result (V.convert st a (S.operand st a) r.Mir.vty)
+  | "unaligned_load", [ a ], Some r ->
+      assign_typed st result
+        (Printf.sprintf "load %s, ptr %s, align 1" (T.llvm_ty ctx r.Mir.vty)
+           (S.operand st a))
+  | "unaligned_store", [ a; v ], _ ->
+      S.line st
+        (Printf.sprintf "  store %s %s, ptr %s, align 1"
+           (T.llvm_ty ctx v.Mir.vty) (S.operand st v) (S.operand st a))
+  | "unchecked_index", [ a; i ], Some r ->
+      let elem_ll = T.llvm_ty ctx r.Mir.vty in
+      let base =
+        match a.Mir.vty with
+        | Hir.Ty_slice _ | Hir.Ty_str ->
+            let b = S.fresh st in
+            S.line st
+              (Printf.sprintf "  %s = extractvalue %s %s, 0" b
+                 (T.llvm_ty ctx a.Mir.vty) (S.operand st a));
+            b
+        | _ -> S.operand st a
+      in
+      let ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 %s" ptr elem_ll
+           base
+           (V.convert st i (S.operand st i) (Hir.Ty_int Hir.I64)));
+      assign_typed st result (Printf.sprintf "load %s, ptr %s" elem_ll ptr)
   | "volatile_load", [ a ], Some r ->
       assign_typed st result
         (Printf.sprintf "load volatile %s, ptr %s" (T.llvm_ty ctx r.Mir.vty)
