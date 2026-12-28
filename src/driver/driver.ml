@@ -253,16 +253,28 @@ let fail msg =
   else prerr_endline ("error: " ^ msg);
   exit 1
 
+(* Entry point: an explicit file argument wins; with none, the package
+   default is used (va.toml `entry`, else src/main.va, else src/lib.va
+   for check/test/bench). *)
+let entry_path config ~command ~allow_lib =
+  match config.Cli.source with
+  | Some path -> path
+  | None -> (
+      match Driver_modules.resolve_entry ~allow_lib with
+      | Some path -> path
+      | None ->
+          prerr_endline
+            ("error: no entry point found for `va " ^ command
+           ^ "`. Pass a file, for example `va " ^ command
+           ^ " main.va`, or create src/main.va in your package (or set "
+           ^ "`entry` in va.toml)");
+          exit 2)
+
 let dump_ir config =
   let target = target_of_config config in
-  let file = Option.value config.Cli.source ~default:"<input>" in
+  let file = entry_path config ~command:"dump" ~allow_lib:true in
   let source =
-    match config.Cli.source with
-    | None -> "fn main(): i32 { 42 }"
-    | Some path -> (
-        match read_source path with
-        | Ok source -> source
-        | Error msg -> fail msg)
+    match read_source file with Ok source -> source | Error msg -> fail msg
   in
   match load_hir ~config ~target ~visited:[] ~file source with
   | Error msg -> fail msg
@@ -297,12 +309,8 @@ let lex_source config path =
 
 let build (config : Cli.config) =
   let target = target_of_config config in
-  let source =
-    match config.Cli.source with
-    | None -> Ok "fn main(): i32 { 42 }"
-    | Some path -> read_source path
-  in
-  let file = match config.Cli.source with Some p -> p | None -> "<input>" in
+  let file = entry_path config ~command:"build" ~allow_lib:false in
+  let source = read_source file in
   validate_sanitize config;
   match
     Result.bind source (fun source ->
@@ -341,20 +349,16 @@ let run_program path =
 let check config =
   validate_sanitize config;
   let target = target_of_config config in
-  match config.Cli.source with
-  | None ->
-      prerr_endline "error: va check requires a SOURCE file";
-      exit 2
-  | Some path -> (
-      match read_source path with
+  let path = entry_path config ~command:"check" ~allow_lib:true in
+  match read_source path with
+  | Error msg -> fail msg
+  | Ok source -> (
+      match Driver_modules.manifest_check path with
       | Error msg -> fail msg
-      | Ok source -> (
-          match Driver_modules.manifest_check path with
+      | Ok _ -> (
+          match load_hir ~config ~target ~visited:[] ~file:path source with
           | Error msg -> fail msg
-          | Ok _ -> (
-              match load_hir ~config ~target ~visited:[] ~file:path source with
-              | Error msg -> fail msg
-              | Ok _ -> ())))
+          | Ok _ -> ()))
 
 let explain config =
   match config.Cli.source with
@@ -445,96 +449,93 @@ let rename_tests source =
 let run_cases config ~bench =
   validate_sanitize config;
   let target = target_of_config config in
-  match config.Cli.source with
-  | None ->
-      prerr_endline "error: va test/bench requires a SOURCE file";
-      exit 2
-  | Some path -> (
-      match read_source path with
-      | Error msg -> fail msg
-      | Ok source ->
-          let items =
-            List.filter
-              (fun (kind, name, tags) ->
-                (kind = if bench then "bench" else "test")
-                &&
-                match config.Cli.filter with
-                | None -> true
-                | Some f ->
-                    let rec contains i =
-                      i + String.length f <= String.length name
-                      && (String.sub name i (String.length f) = f
-                         || contains (i + 1))
-                    in
-                    contains 0 || List.mem f tags)
-              (test_items source)
-          in
-          if items = [] then (
-            Printf.printf "0 %s\n" (if bench then "benches" else "tests");
-            exit 0);
-          let renamed = rename_tests source in
-          let all_items = test_items source in
-          let failures = ref 0 in
-          List.iter
-            (fun (_, name, _) ->
-              let idx =
-                let rec find i = function
-                  | [] -> 0
-                  | (_, n, _) :: rest ->
-                      if n = name then i + 1 else find (i + 1) rest
+  let path =
+    entry_path config
+      ~command:(if bench then "bench" else "test")
+      ~allow_lib:true
+  in
+  match read_source path with
+  | Error msg -> fail msg
+  | Ok source ->
+      let items =
+        List.filter
+          (fun (kind, name, tags) ->
+            (kind = if bench then "bench" else "test")
+            &&
+            match config.Cli.filter with
+            | None -> true
+            | Some f ->
+                let rec contains i =
+                  i + String.length f <= String.length name
+                  && (String.sub name i (String.length f) = f
+                     || contains (i + 1))
                 in
-                find 0 all_items
-              in
-              let main_src =
-                if bench then
-                  Printf.sprintf
-                    "\n\
-                     fn main(): i32 {\n\
-                    \    var i: i32 = 0\n\
-                    \    while i < 1000 {\n\
-                    \        __va_case_%d()\n\
-                    \        i = i + 1\n\
-                    \    }\n\
-                    \    0\n\
-                     }\n"
-                    idx
-                else
-                  Printf.sprintf "\nfn main(): i32 { __va_case_%d()\n    0\n}\n"
-                    idx
-              in
+                contains 0 || List.mem f tags)
+          (test_items source)
+      in
+      if items = [] then (
+        Printf.printf "0 %s\n" (if bench then "benches" else "tests");
+        exit 0);
+      let renamed = rename_tests source in
+      let all_items = test_items source in
+      let failures = ref 0 in
+      List.iter
+        (fun (_, name, _) ->
+          let idx =
+            let rec find i = function
+              | [] -> 0
+              | (_, n, _) :: rest ->
+                  if n = name then i + 1 else find (i + 1) rest
+            in
+            find 0 all_items
+          in
+          let main_src =
+            if bench then
+              Printf.sprintf
+                "\n\
+                 fn main(): i32 {\n\
+                \    var i: i32 = 0\n\
+                \    while i < 1000 {\n\
+                \        __va_case_%d()\n\
+                \        i = i + 1\n\
+                \    }\n\
+                \    0\n\
+                 }\n"
+                idx
+            else
+              Printf.sprintf "\nfn main(): i32 { __va_case_%d()\n    0\n}\n" idx
+          in
+          match
+            compile_source ~config ~file:path ~target (renamed ^ main_src)
+          with
+          | Error msg ->
+              incr failures;
+              Printf.printf "FAIL %s (compile)\n%s\n" name msg
+          | Ok (ir, link_libs) -> (
+              let output = default_output () in
               match
-                compile_source ~config ~file:path ~target (renamed ^ main_src)
+                Llvm_toolchain.build ~libs:link_libs ~target ~llvm_ir:ir ~output
               with
               | Error msg ->
                   incr failures;
-                  Printf.printf "FAIL %s (compile)\n%s\n" name msg
-              | Ok (ir, link_libs) -> (
-                  let output = default_output () in
-                  match
-                    Llvm_toolchain.build ~libs:link_libs ~target ~llvm_ir:ir
-                      ~output
-                  with
-                  | Error msg ->
-                      incr failures;
-                      Printf.printf "FAIL %s (link) %s\n" name msg
-                  | Ok () ->
-                      let started = Unix.gettimeofday () in
-                      let code = run_program output in
-                      let elapsed = Unix.gettimeofday () -. started in
-                      if code = 0 then
-                        if bench then
-                          Printf.printf "bench %s: %.3f ms/iter (1000 iters)\n"
-                            name
-                            (elapsed *. 1000.0 /. 1000.0)
-                        else Printf.printf "ok %s\n" name
-                      else (
-                        incr failures;
-                        Printf.printf "FAIL %s (exit %d)\n" name code)))
-            items;
-          Printf.printf "%d passed, %d failed\n"
-            (List.length items - !failures)
-            !failures;
-          if !failures > 0 then exit 1)
+                  Printf.printf "FAIL %s (link) %s\n" name msg
+              | Ok () ->
+                  let started = Unix.gettimeofday () in
+                  let code = run_program output in
+                  let elapsed = Unix.gettimeofday () -. started in
+                  if code = 0 then
+                    if bench then
+                      Printf.printf "bench %s: %.3f ms/iter (1000 iters)\n" name
+                        (elapsed *. 1000.0 /. 1000.0)
+                    else Printf.printf "ok %s\n" name
+                  else (
+                    incr failures;
+                    Printf.printf "FAIL %s (exit %d)\n" name code)))
+        items;
+      Printf.printf "%d passed, %d failed\n"
+        (List.length items - !failures)
+        !failures;
+      if !failures > 0 then exit 1
 
 (* Formatter v1: normalize indentation by brace depth, trim trailing
    whitespace, single final newline. Lines inside fenced strings are

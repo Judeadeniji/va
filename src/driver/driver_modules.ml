@@ -186,3 +186,65 @@ let manifest_check file =
               | Ok () -> Ok manifest.Driver_package.mnative_libs
               | Error msg -> Error msg)
           | errors -> Error (String.concat "\n" errors)))
+
+(* Entry-point resolution for `va build`/`run`/`check`/`test`/`bench`
+   with no file argument: an `entry = "..."` key in va.toml's [package]
+   section wins, then the conventional src/main.va (src/lib.va for
+   check/test/bench on libraries). The package root is found by walking
+   up from the current directory to the nearest va.toml; without a
+   manifest, src/main.va under the current directory still counts. *)
+let manifest_entry manifest_path =
+  match
+    try Ok (In_channel.with_open_bin manifest_path In_channel.input_all)
+    with Sys_error _ -> Error ()
+  with
+  | Error () -> None
+  | Ok text ->
+      let section = ref "" in
+      let found = ref None in
+      List.iter
+        (fun raw ->
+          let line = String.trim raw in
+          if String.starts_with ~prefix:"[" line then section := line
+          else if !section = "" || !section = "[package]" then
+            match String.split_on_char '=' line with
+            | key :: rest when String.trim key = "entry" -> (
+                match String.split_on_char '"' (String.concat "=" rest) with
+                | _ :: v :: _ -> found := Some v
+                | _ -> ())
+            | _ -> ())
+        (String.split_on_char '\n' text);
+      !found
+
+let find_package_root () =
+  let rec go dir depth =
+    if depth > 32 then None
+    else if Sys.file_exists (Filename.concat dir "va.toml") then Some dir
+    else
+      let parent = Filename.dirname dir in
+      if parent = dir then None else go parent (depth + 1)
+  in
+  go (Sys.getcwd ()) 0
+
+let resolve_entry ~allow_lib =
+  let root = Option.value (find_package_root ()) ~default:(Sys.getcwd ()) in
+  let from_manifest =
+    match find_package_root () with
+    | None -> None
+    | Some root -> (
+        match manifest_entry (Filename.concat root "va.toml") with
+        | Some entry -> Some (Filename.concat root entry)
+        | None -> None)
+  in
+  let candidates =
+    (match from_manifest with Some p -> [ p ] | None -> [])
+    @ [ Filename.concat root "src/main.va" ]
+    @ if allow_lib then [ Filename.concat root "src/lib.va" ] else []
+  in
+  match
+    List.find_opt
+      (fun p -> Sys.file_exists p && not (Sys.is_directory p))
+      candidates
+  with
+  | Some _ as found -> found
+  | None -> from_manifest

@@ -107,7 +107,11 @@ let command_arg =
 
 let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
-    (Arg.info [] ~docv:"SOURCE" ~doc:"source .va file (used by lex)")
+    (Arg.info [] ~docv:"ENTRY"
+       ~doc:
+         "entry .va file; optional for build/run/check/test/bench, \
+          which           default to the package entry (va.toml `entry`, else \
+          src/main.va)")
 
 let extra_arg =
   Arg.pos 2 (Arg.some Arg.string) None
