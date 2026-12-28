@@ -95,9 +95,7 @@ let state_equal a b =
   && List.sort compare a.origins = List.sort compare b.origins
   && List.sort compare a.global_addrs = List.sort compare b.global_addrs
 
-let diag code span message =
-  { Diagnostic.severity = Diagnostic.Error; code; message; span }
-
+let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
 
 let is_bare_must_consume = function

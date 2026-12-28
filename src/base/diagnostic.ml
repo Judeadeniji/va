@@ -1,8 +1,33 @@
 type severity = Error | Warning | Note | Help
-type t = { severity : severity; code : string; message : string; span : Span.t }
 
-let error ?(code = "E0000") ?(span = Span.dummy) message =
-  { severity = Error; code; message; span }
+type t = {
+  severity : severity;
+  code : string;
+  message : string;
+  span : Span.t;
+  label : string option;
+  secondary : (Span.t * string) list;
+  children : t list;
+}
+
+let make severity ?(code = "E0000") ?(span = Span.dummy) ?label
+    ?(secondary = []) ?(children = []) message =
+  { severity; code; message; span; label; secondary; children }
+
+let error ?code ?span ?label ?secondary ?children message =
+  make Error ?code ?span ?label ?secondary ?children message
+
+let warning ?code ?span ?label ?secondary ?children message =
+  make Warning ?code ?span ?label ?secondary ?children message
+
+let note ?(code = "N0000") ?span message = make Note ~code ?span message
+let help ?(code = "H0000") ?span message = make Help ~code ?span message
+let with_label d label = { d with label = Some label }
+
+let with_secondary d span label =
+  { d with secondary = d.secondary @ [ (span, label) ] }
+
+let with_child d child = { d with children = d.children @ [ child ] }
 
 let show d =
   let sev =
@@ -84,16 +109,42 @@ let render_human ~file ~source d =
       done;
       !c
     in
+    let label_suffix =
+      match d.label with Some label -> " " ^ label | None -> ""
+    in
+    let secondary_lines =
+      List.concat_map
+        (fun (span, label) ->
+          if span.Span.file_id < 0 then
+            [ Printf.sprintf "%s = note: %s" pad label ]
+          else
+            let sline, scol, _ = line_col source span.Span.start_off in
+            [
+              Printf.sprintf "%s --> %s:%d:%d" pad file sline scol;
+              Printf.sprintf "%s = note: %s" pad label;
+            ])
+        d.secondary
+    in
+    let child_lines =
+      List.map
+        (fun child ->
+          Printf.sprintf "%s = %s: %s" pad
+            (severity_string child.severity)
+            child.message)
+        d.children
+    in
     String.concat "\n"
-      [
-        headline;
-        Printf.sprintf "%s --> %s:%d:%d" pad file line col;
-        Printf.sprintf "%s |" pad;
-        Printf.sprintf "%d | %s" line text;
-        Printf.sprintf "%s | %s%s" pad
-          (String.make (expanded_col - 1) ' ')
-          (String.make caret_len '^');
-      ]
+      ([
+         headline;
+         Printf.sprintf "%s --> %s:%d:%d" pad file line col;
+         Printf.sprintf "%s |" pad;
+         Printf.sprintf "%d | %s" line text;
+         Printf.sprintf "%s | %s%s%s" pad
+           (String.make (expanded_col - 1) ' ')
+           (String.make caret_len '^')
+           label_suffix;
+       ]
+      @ secondary_lines @ child_lines)
 
 let json_escape s =
   let buf = Buffer.create (String.length s + 8) in
@@ -118,15 +169,43 @@ let render_json ~file ~source d =
     else
       let line, col, _ = line_col source d.span.Span.start_off in
       let eline, ecol, _ = line_col source d.span.Span.end_off in
+      let label_json =
+        match d.label with
+        | Some label -> Printf.sprintf "\"%s\"" (json_escape label)
+        | None -> "null"
+      in
+      let secondary_json =
+        List.map
+          (fun (span, label) ->
+            let sline, scol, _ = line_col source span.Span.start_off in
+            let seline, secol, _ = line_col source span.Span.end_off in
+            Printf.sprintf
+              "{\"file\":\"%s\",\"is_primary\":false,\"start\":%d,\"end\":%d,\"line\":%d,\"column\":%d,\"end_line\":%d,\"end_column\":%d,\"label\":\"%s\"}"
+              (json_escape file) span.Span.start_off span.Span.end_off sline
+              scol seline secol (json_escape label))
+          d.secondary
+      in
       Printf.sprintf
-        "[{\"file\":\"%s\",\"is_primary\":true,\"start\":%d,\"end\":%d,\"line\":%d,\"column\":%d,\"end_line\":%d,\"end_column\":%d,\"label\":null}]"
+        "[{\"file\":\"%s\",\"is_primary\":true,\"start\":%d,\"end\":%d,\"line\":%d,\"column\":%d,\"end_line\":%d,\"end_column\":%d,\"label\":%s}%s]"
         (json_escape file) d.span.Span.start_off d.span.Span.end_off line col
-        eline ecol
+        eline ecol label_json
+        (String.concat "" (List.map (fun s -> "," ^ s) secondary_json))
+  in
+  let children_json =
+    String.concat ","
+      (List.map
+         (fun child ->
+           Printf.sprintf
+             "{\"severity\":\"%s\",\"code\":\"%s\",\"message\":\"%s\"}"
+             (severity_string child.severity)
+             child.code
+             (json_escape child.message))
+         d.children)
   in
   Printf.sprintf
-    "{\"schema\":1,\"severity\":\"%s\",\"code\":\"%s\",\"message\":\"%s\",\"spans\":%s,\"children\":[]}"
+    "{\"schema\":1,\"severity\":\"%s\",\"code\":\"%s\",\"message\":\"%s\",\"spans\":%s,\"children\":[%s]}"
     (severity_string d.severity)
-    d.code (json_escape d.message) spans
+    d.code (json_escape d.message) spans children_json
 
 (* D-DIA-2 registry: every emitted code has an explain entry. *)
 let registry =
@@ -187,6 +266,7 @@ let registry =
     ("E0511", "stack-linked Backdrop escapes its scope");
     ("E0512", "escape analysis error");
     ("W0503", "unreachable code (warning in debug mode)");
+    ("W0001", "unused declaration (parameter, constant, function, or import)");
   ]
 
 let explain code =

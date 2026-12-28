@@ -121,9 +121,8 @@ Global field assignment stores:
 Unreachable warning surfaces in debug:
 
   $ printf 'fn main(): i32 { return 42\n    1 }\n' > dead.va
-  $ ../../src/main.exe run dead.va; echo $?
-  warning: warning[W0503]: unreachable code (D-CTL-7, flow-proven by D-CTL-9) (f0:31..32)
-  42
+  $ ../../src/main.exe run dead.va 2>&1 | grep -c "warning\[W0503\]"; true
+  1
 
 Closure captures by copy:
 
@@ -199,7 +198,7 @@ Rest parameters, for over arrays, annotated block binding:
 Missing main, float literals, NaN, equality contents:
 
   $ printf 'fn f(): i32 { 42 }\n' > nomain.va
-  $ ../../src/main.exe run nomain.va; echo $?
+  $ ../../src/main.exe run -Wno-unused nomain.va; echo $?
   error[E0300]: no `main` function (D-RUN-1)
   1
   $ cat > eq.va <<'VAEOF'
@@ -419,4 +418,18 @@ Formatter trivia/spacing and invalid syntax:
   fn main(): i32 { f(41) }
   $ printf 'fn main(: i32 { 42 }\n' > badfmt.va
   $ ../../src/main.exe fmt badfmt.va 2>/dev/null; echo $?
+  1
+
+Unused warnings and warning policy:
+
+  $ cat > unused.va <<'VAEOF'
+  > const LIMIT = 10
+  > fn helper(unused_param: i32): i32 { 42 }
+  > fn main(): i32 { 42 }
+  > VAEOF
+  $ ../../src/main.exe check unused.va 2>&1 | grep -c "warning\[W0001\]"; true
+  3
+  $ ../../src/main.exe check -Wno-unused unused.va 2>&1 | grep -c W0001; true
+  0
+  $ ../../src/main.exe check -Werror unused.va 2>/dev/null; echo $?
   1

@@ -35,6 +35,7 @@ type config = {
   color : [ `Auto | `Always | `Never ];
   sanitize : string option;
   debug_info : bool;
+  warn : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli

@@ -230,13 +230,13 @@ let check_fn target decls (fn : Mir.fn) =
                           (Diagnostic.Error, "E0503")
                     in
                     Some
-                      {
-                        Diagnostic.severity;
-                        code;
-                        message =
-                          "unreachable code (D-CTL-7, flow-proven by D-CTL-9)";
-                        span = instr.Mir.ispan;
-                      })
+                      (match severity with
+                      | Diagnostic.Warning ->
+                          Diagnostic.warning ~code ~span:instr.Mir.ispan
+                            "unreachable code (D-CTL-7, flow-proven by D-CTL-9)"
+                      | _ ->
+                          Diagnostic.error ~code ~span:instr.Mir.ispan
+                            "unreachable code (D-CTL-7, flow-proven by D-CTL-9)"))
               block.Mir.binstrs
           with
           | Some d -> [ d ]

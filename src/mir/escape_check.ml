@@ -79,8 +79,7 @@ let state_equal a b =
   && List.sort compare a.fn_ids = List.sort compare b.fn_ids
   && List.sort compare a.slot_fn = List.sort compare b.slot_fn
 
-let diag code span message =
-  { Diagnostic.severity = Diagnostic.Error; code; message; span }
+let diag code span message = Diagnostic.error ~code ~span message
 
 type ctx = {
   fn_refs : (int * string list) list;

@@ -32,6 +32,7 @@ type config = {
   color : [ `Auto | `Always | `Never ];
   sanitize : string option;
   debug_info : bool;
+  warn : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -93,7 +94,9 @@ let mode_opt =
 let command_arg =
   Arg.pos 0 command_conv Build
     (Arg.info [] ~docv:"COMMAND"
-       ~doc:"build | run | dump | lex | check | explain | test | bench | fmt | doc | lint | new | lsp | fix")
+       ~doc:
+         "build | run | dump | lex | check | explain | test | bench | fmt | \
+          doc | lint | new | lsp | fix")
 
 let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
@@ -140,7 +143,8 @@ let color_opt =
   Arg.opt
     (Arg.enum [ ("auto", `Auto); ("always", `Always); ("never", `Never) ])
     `Auto
-    (Arg.info [ "color" ] ~docv:"WHEN" ~doc:"diagnostic color: auto|always|never")
+    (Arg.info [ "color" ] ~docv:"WHEN"
+       ~doc:"diagnostic color: auto|always|never")
 
 let sanitize_opt =
   Arg.opt (Arg.some Arg.string) None
@@ -149,6 +153,11 @@ let sanitize_opt =
 
 let debug_info_flag =
   Arg.flag (Arg.info [ "debug-info"; "g" ] ~doc:"emit DWARF debug info")
+
+let warn_opt =
+  Arg.opt_all Arg.string []
+    (Arg.info [ "W" ] ~docv:"WARN"
+       ~doc:"warning policy: -Werror, -Wno-unused, -Wno-unreachable (D-DIA-6)")
 
 let ir_flag =
   Arg.flag (Arg.info [ "ir" ] ~doc:"dump canonical MIR (va dump --ir SOURCE)")
@@ -175,6 +184,7 @@ let term =
         color
         sanitize
         debug_info
+        warn
       ->
         let mode =
           if release_fast then Va_base.Target.Release_fast
@@ -198,6 +208,7 @@ let term =
           color;
           sanitize;
           debug_info;
+          warn;
         })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
@@ -207,11 +218,11 @@ let term =
     $ Arg.value output_opt $ Arg.value libs_opt
     $ Arg.value release_safe_flag
     $ Arg.value release_fast_flag
-    $ Arg.value release_small_flag $ Arg.value color_opt
-    $ Arg.value sanitize_opt $ Arg.value debug_info_flag)
+    $ Arg.value release_small_flag
+    $ Arg.value color_opt $ Arg.value sanitize_opt $ Arg.value debug_info_flag
+    $ Arg.value warn_opt)
 
-let cmd =
-  Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
+let cmd = Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
 
 let show config =
   let target_str =

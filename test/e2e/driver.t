@@ -60,6 +60,6 @@ Diagnostics render with snippet and caret (D-DIA-1), JSON on request
   error: unknown diagnostic code E9999
   [1]
   $ printf 'fn f(): i32 { 42 }\n' > nomains.va
-  $ ../../src/main.exe check nomains.va
+  $ ../../src/main.exe check -Wno-unused nomains.va
   $ echo check-ok
   check-ok
