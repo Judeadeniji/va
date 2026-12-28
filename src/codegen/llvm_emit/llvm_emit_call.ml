@@ -255,6 +255,12 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
   in
   if
     match origin with
+    | Some "os.errno" ->
+        let r = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = call i32 @__va_captured_errno_value()" r);
+        st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases;
+        true
     | Some ("thread.spawn" | "thread.scope" | "join" | "detach") ->
         Llvm_emit_call_thread.emit_thread_call st result (Option.get origin)
           args

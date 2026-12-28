@@ -102,6 +102,7 @@ let module_member_ty module_name member =
         (fn_ty
            [ param "f" Hir.Ty_invalid; param "args" Hir.Ty_invalid ]
            (Hir.Ty_join_handle Hir.Ty_invalid))
+  | "os", "errno" -> Some (fn_ty [] (Hir.Ty_int Hir.I32))
   | "thread", "scope" -> Some (fn_ty [ param "f" Hir.Ty_invalid ] Hir.Ty_void)
   | "backdrop", "Backdrop" -> Some (Hir.Ty_named [ "backdrop"; "Backdrop" ])
   | "backdrop", "CancelSource" ->
