@@ -231,7 +231,14 @@ and resolve_param ctx (p : Ast.param) : Hir.param =
     | Ast.Param_variadic -> (None, Hir.Ty_invalid)
   in
   let pty = if p.prest then Hir.Ty_slice (pty, true) else pty in
-  { Hir.pname; pty; prest = p.prest; pcomptime = p.pcomptime; pspan = p.pspan }
+  {
+    Hir.pname;
+    ppattern = None;
+    pty;
+    prest = p.prest;
+    pcomptime = p.pcomptime;
+    pspan = p.pspan;
+  }
 
 and fn_ty_of_sig ctx (sig_ : Ast.fn_sig) : Hir.fn_ty =
   let params =

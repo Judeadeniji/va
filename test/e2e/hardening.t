@@ -122,3 +122,12 @@ Closure captures by copy:
   > VAEOF
   $ ../../src/main.exe run closure.va; echo $?
   42
+
+Destructuring parameters:
+
+  $ cat > destructure.va <<'VAEOF'
+  > fn sum([a, b]: (i32, i32)): i32 { a + b }
+  > fn main(): i32 { sum([40, 2]) }
+  > VAEOF
+  $ ../../src/main.exe run destructure.va; echo $?
+  42

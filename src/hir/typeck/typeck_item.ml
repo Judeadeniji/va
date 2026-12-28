@@ -286,11 +286,13 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       if rest_count > 1 then
         error ctx "E0302" span "at most one rest parameter (D-FUN-5)";
       let annotated_ret = Option.map (T.resolve_ty ctx) f.fsig.ret in
+      let hparams_ref = ref [] in
       let body_env =
         List.fold_left2
           (fun env (p : Ast.param) (hp : Hir.param) ->
             match p.pdesc with
             | Ast.Param_name id ->
+                hparams_ref := hp :: !hparams_ref;
                 fst
                   (Name_res.define env
                      {
@@ -302,7 +304,10 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                        sspan = id.nspan;
                      })
             | Ast.Param_pattern pat ->
-                fst (checker.pattern ctx env hp.Hir.pty false pat)
+                let env', hpat = checker.pattern ctx env hp.Hir.pty false pat in
+                hparams_ref :=
+                  { hp with Hir.ppattern = Some hpat } :: !hparams_ref;
+                env'
             | Ast.Param_variadic -> env)
           (Name_res.push_scope env)
           (List.filter
@@ -347,7 +352,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
            {
              fname = f.fname.name;
              fvis = visibility f.fvis;
-             fparams = hparams;
+             fparams = List.rev !hparams_ref;
              fret = ret;
              fvariadic = variadic;
              fextern = f.fextern;

@@ -144,6 +144,7 @@ and visibility = Private | Pub | Pub_package
 
 and param = {
   pname : string option;
+  ppattern : pattern option;
   pty : ty;
   prest : bool;
   pcomptime : bool;

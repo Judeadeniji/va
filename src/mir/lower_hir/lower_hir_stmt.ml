@@ -403,12 +403,13 @@ and lower_function ~target ~fn_names ~global_names ~name ~params ~ret ~body
   B.switch_to st entry;
   List.iter2
     (fun (p : Hir.param) v ->
-      match p.Hir.pname with
-      | Some pname ->
+      match (p.Hir.pname, p.Hir.ppattern) with
+      | Some pname, _ ->
           let slot = B.new_slot st pname p.Hir.pty p.Hir.pspan in
           B.bind st pname slot;
           B.emit st (Mir.Store (slot, v)) p.Hir.pspan
-      | None -> ())
+      | None, Some pat -> bind_pattern ops st pat v
+      | None, None -> ())
     params param_values;
   (match body with
   | Some block ->
@@ -458,6 +459,7 @@ and make_ops () : B.ops =
           let hir_params =
             {
               Hir.pname = Some ".env";
+              ppattern = None;
               pty = env_ty;
               prest = false;
               pcomptime = false;
@@ -467,6 +469,7 @@ and make_ops () : B.ops =
                  (fun (pname, pty) ->
                    {
                      Hir.pname = Some pname;
+                     ppattern = None;
                      pty;
                      prest = false;
                      pcomptime = false;
