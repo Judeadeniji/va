@@ -134,7 +134,7 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
   | Hir.Expr_record (path, fields) ->
       let values = List.map (fun (_, fe) -> lower_expr ops st fe) fields in
       B.emit_value st "record" e.Hir.ety Mir.Prov_unknown
-        (Mir.Aggregate (Mir.Agg_record path, values))
+        (Mir.Aggregate (Mir.Agg_record (path, List.map fst fields), values))
         span
   | Hir.Expr_block block -> ops.B.block_value st block
   | Hir.Expr_if _ | Hir.Expr_switch _ | Hir.Expr_while _ -> ops.B.control st e
@@ -393,8 +393,28 @@ and lower_slice ops st e base lo hi inclusive =
         else hv
     | None -> len
   in
-  B.emit st (Mir.Bounds_check (hi_v, len)) span;
-  B.emit st (Mir.Bounds_check (lo_v, hi_v)) span;
+  (* Slice end is exclusive: hi <= len and lo <= hi, expressed through
+     the strict Bounds_check against len+1 / hi+1. *)
+  let len_plus =
+    B.emit_value st "len.plus" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+      (Mir.Binary
+         ( Va_syntax.Ast.Add,
+           len,
+           const_int st 1 (Hir.Ty_int Hir.Usize) span,
+           false ))
+      span
+  in
+  B.emit st (Mir.Bounds_check (hi_v, len_plus)) span;
+  let hi_plus =
+    B.emit_value st "hi.plus" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+      (Mir.Binary
+         ( Va_syntax.Ast.Add,
+           hi_v,
+           const_int st 1 (Hir.Ty_int Hir.Usize) span,
+           false ))
+      span
+  in
+  B.emit st (Mir.Bounds_check (lo_v, hi_plus)) span;
   let slice_len =
     B.emit_value st "slice.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
       (Mir.Binary (Va_syntax.Ast.Sub, hi_v, lo_v, false))

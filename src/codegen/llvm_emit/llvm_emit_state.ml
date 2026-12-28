@@ -1,0 +1,123 @@
+open Va_hir
+open Va_mir
+module T = Llvm_emit_type
+
+type env = {
+  ctx : T.ctx;
+  strings : (string * string) list;
+  local_fns : (string * Mir.fn) list;
+}
+
+type state = {
+  env : env;
+  fn : Mir.fn;
+  buf : Buffer.t;
+  mutable temp : int;
+  mutable label : int;
+  mutable aliases : (int * string) list;
+  mutable origins : (int * string) list;
+  mutable cur_label : string;
+  mutable panic_edges : (int * string) list;
+}
+
+let create env fn =
+  {
+    env;
+    fn;
+    buf = Buffer.create 4096;
+    temp = 0;
+    label = 0;
+    aliases = [];
+    origins = [];
+    cur_label = "entry";
+    panic_edges = [];
+  }
+
+let line st s =
+  Buffer.add_string st.buf s;
+  Buffer.add_char st.buf '\n'
+
+let fresh st =
+  st.temp <- st.temp + 1;
+  "%t" ^ string_of_int st.temp
+
+let fresh_label st base =
+  st.label <- st.label + 1;
+  base ^ "." ^ string_of_int st.label
+
+let operand st (v : Mir.value) =
+  match List.assoc_opt v.Mir.vid st.aliases with
+  | Some name -> name
+  | None -> "%v" ^ string_of_int v.Mir.vid
+
+let ty st t = T.llvm_ty st.env.ctx t
+let zero st t = T.zero st.env.ctx t
+
+let string_global st s =
+  match List.assoc_opt s st.env.strings with
+  | Some name -> ("@" ^ name, String.length s)
+  | None -> ("null", 0)
+
+let fn_name_args st =
+  let name, len = string_global st st.fn.Mir.fname in
+  Printf.sprintf "ptr %s, i%d %d" name (T.ptr_bits st.env.ctx) len
+
+let panic_set st msg =
+  let name, len = string_global st msg in
+  line st
+    (Printf.sprintf "  call void @__va_panic_set(ptr %s, i%d %d, %s)" name
+       (T.ptr_bits st.env.ctx) len (fn_name_args st))
+
+let propagate st =
+  if st.fn.Mir.fname = "main" then (
+    line st "  call void @__va_panic_print_exit()";
+    line st "  call void @llvm.trap()";
+    match st.fn.Mir.fret with
+    | Hir.Ty_void | Hir.Ty_never -> line st "  ret void"
+    | ret -> line st (Printf.sprintf "  ret %s %s" (ty st ret) (zero st ret)))
+  else
+    match st.fn.Mir.fret with
+    | Hir.Ty_void | Hir.Ty_never -> line st "  ret void"
+    | ret -> line st (Printf.sprintf "  ret %s %s" (ty st ret) (zero st ret))
+
+let branch_on st cond unwind msg =
+  let panic_label = fresh_label st "panic" in
+  let cont_label = fresh_label st "cont" in
+  line st
+    (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" cond panic_label
+       cont_label);
+  line st (panic_label ^ ":");
+  panic_set st msg;
+  (match unwind with
+  | Some bid ->
+      st.panic_edges <- (bid, panic_label) :: st.panic_edges;
+      line st (Printf.sprintf "  br label %%bb%d" bid)
+  | None -> propagate st);
+  line st (cont_label ^ ":");
+  st.cur_label <- cont_label
+
+let panic_branch st unwind msg =
+  let cond = fresh st in
+  line st (Printf.sprintf "  %s = icmp ne i32 1, 0" cond);
+  branch_on st cond unwind msg
+
+let call_panic_check st was_clear unwind =
+  let flag = fresh st in
+  line st (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
+  let set_now = fresh st in
+  line st (Printf.sprintf "  %s = icmp ne i32 %s, 0" set_now flag);
+  let both = fresh st in
+  line st (Printf.sprintf "  %s = and i1 %s, %s" both was_clear set_now);
+  let panic_label = fresh_label st "unwind" in
+  let cont_label = fresh_label st "cont" in
+  line st
+    (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" both panic_label
+       cont_label);
+  line st (panic_label ^ ":");
+  (match unwind with
+  | Some bid ->
+      st.panic_edges <- (bid, panic_label) :: st.panic_edges;
+      line st (Printf.sprintf "  br label %%bb%d" bid)
+  | None -> propagate st);
+  line st (cont_label ^ ":");
+  st.cur_label <- cont_label

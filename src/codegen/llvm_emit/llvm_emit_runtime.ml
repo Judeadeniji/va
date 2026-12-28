@@ -1,0 +1,321 @@
+open Va_base
+open Va_mir
+
+let kind_code = function
+  | Mir.Trap_overflow -> 1
+  | Mir.Trap_div_by_zero -> 2
+  | Mir.Trap_shift -> 3
+  | Mir.Trap_bounds -> 4
+  | Mir.Trap_null_unwrap -> 5
+  | Mir.Trap_unreachable -> 6
+  | Mir.Trap_panic -> 7
+
+let kind_message = function
+  | Mir.Trap_overflow -> "integer overflow"
+  | Mir.Trap_div_by_zero -> "division by zero"
+  | Mir.Trap_shift -> "shift count out of range"
+  | Mir.Trap_bounds -> "index out of bounds"
+  | Mir.Trap_null_unwrap -> "unwrap of null optional"
+  | Mir.Trap_unreachable -> "impossible branch reached"
+  | Mir.Trap_panic -> "explicit panic"
+
+type syscall3 = {
+  asm : string;
+  constraints : string;
+  write_nr : int;
+  exit_nr : int;
+  wide : bool;
+}
+
+let syscall3 (t : Target.t) : syscall3 option =
+  let open Target in
+  match (t.arch, t.os) with
+  | X86_64, Linux ->
+      Some
+        {
+          asm = "syscall";
+          constraints = "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}";
+          write_nr = 1;
+          exit_nr = 60;
+          wide = true;
+        }
+  | X86_64, Macos ->
+      Some
+        {
+          asm = "syscall";
+          constraints = "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}";
+          write_nr = 0x2000004;
+          exit_nr = 0x2000001;
+          wide = true;
+        }
+  | X86_64, Freebsd ->
+      Some
+        {
+          asm = "syscall";
+          constraints = "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}";
+          write_nr = 4;
+          exit_nr = 1;
+          wide = true;
+        }
+  | Aarch64, Linux ->
+      Some
+        {
+          asm = "svc #0";
+          constraints = "={x0},{x8},{x0},{x1},{x2},~{memory}";
+          write_nr = 64;
+          exit_nr = 93;
+          wide = true;
+        }
+  | Aarch64, Macos ->
+      Some
+        {
+          asm = "svc #0x80";
+          constraints = "={x0},{x16},{x0},{x1},{x2},~{memory}";
+          write_nr = 0x2000004;
+          exit_nr = 0x2000001;
+          wide = true;
+        }
+  | Aarch64, Freebsd ->
+      Some
+        {
+          asm = "svc #0";
+          constraints = "={x0},{x8},{x0},{x1},{x2},~{memory}";
+          write_nr = 4;
+          exit_nr = 1;
+          wide = true;
+        }
+  | Riscv64, Linux ->
+      Some
+        {
+          asm = "ecall";
+          constraints = "={a0},{a7},{a0},{a1},{a2},~{memory}";
+          write_nr = 64;
+          exit_nr = 93;
+          wide = true;
+        }
+  | Riscv64, Freebsd ->
+      Some
+        {
+          asm = "ecall";
+          constraints = "={a0},{a7},{a0},{a1},{a2},~{memory}";
+          write_nr = 4;
+          exit_nr = 1;
+          wide = true;
+        }
+  | X86, (Linux | Freebsd) ->
+      Some
+        {
+          asm = "int $$0x80";
+          constraints = "={eax},{eax},{ebx},{ecx},{edx},~{memory}";
+          write_nr = 4;
+          exit_nr = 1;
+          wide = false;
+        }
+  | Arm, (Linux | Freebsd) ->
+      Some
+        {
+          asm = "svc #0";
+          constraints = "={r0},{r7},{r0},{r1},{r2},~{memory}";
+          write_nr = 4;
+          exit_nr = 1;
+          wide = false;
+        }
+  | (X86_64 | Aarch64 | Riscv64 | X86 | Arm | Wasm32), (Windows | Freestanding)
+  | Wasm32, (Linux | Macos | Freebsd)
+  | (X86 | Arm | Riscv64), Macos ->
+      None
+
+let esc s =
+  let buf = Buffer.create (String.length s * 2) in
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\22"
+      | '\\' -> Buffer.add_string buf "\\5C"
+      | '\n' -> Buffer.add_string buf "\\0A"
+      | c when Char.code c >= 32 && Char.code c < 127 -> Buffer.add_char buf c
+      | c -> Buffer.add_string buf (Printf.sprintf "\\%02X" (Char.code c)))
+    s;
+  Buffer.contents buf
+
+let str_global name s =
+  Printf.sprintf "@%s = private unnamed_addr constant [%d x i8] c\"%s\"\n" name
+    (String.length s) (esc s)
+
+let write_exit_fns (t : Target.t) =
+  let bits = t.ptr_bits in
+  match t.os with
+  | Target.Windows ->
+      Printf.sprintf
+        {|
+declare ptr @GetStdHandle(i32)
+declare i32 @WriteFile(ptr, ptr, i32, ptr, ptr)
+declare void @ExitProcess(i32)
+
+define internal void @__va_write(ptr %%p, i%d %%n) {
+entry:
+  %%h = call ptr @GetStdHandle(i32 -12)
+  %%written = alloca i32
+  %%len32 = trunc i%d %%n to i32
+  %%ok = call i32 @WriteFile(ptr %%h, ptr %%p, i32 %%len32, ptr %%written, ptr null)
+  ret void
+}
+
+define internal void @__va_exit(i32 %%code) noreturn {
+entry:
+  call void @ExitProcess(i32 %%code)
+  call void @llvm.trap()
+  ret void
+}
+|}
+        bits bits
+  | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> (
+      match syscall3 t with
+      | Some sys when sys.wide ->
+          Printf.sprintf
+            {|
+define internal void @__va_write(ptr %%p, i%d %%n) {
+entry:
+  %%ignored = call i64 asm sideeffect %S, %S(i64 %d, i64 2, ptr %%p, i64 %%n)
+  ret void
+}
+
+define internal void @__va_exit(i32 %%code) noreturn {
+entry:
+  %%wide = sext i32 %%code to i64
+  %%ignored = call i64 asm sideeffect %S, %S(i64 %d, i64 %%wide, ptr null, i64 0)
+  call void @llvm.trap()
+  ret void
+}
+|}
+            bits sys.asm sys.constraints sys.write_nr sys.asm sys.constraints
+            sys.exit_nr
+      | Some sys ->
+          Printf.sprintf
+            {|
+define internal void @__va_write(ptr %%p, i%d %%n) {
+entry:
+  %%ignored = call i32 asm sideeffect %S, %S(i32 %d, i32 2, ptr %%p, i32 %%n)
+  ret void
+}
+
+define internal void @__va_exit(i32 %%code) noreturn {
+entry:
+  %%ignored = call i32 asm sideeffect %S, %S(i32 %d, i32 %%code, ptr null, i32 0)
+  call void @llvm.trap()
+  ret void
+}
+|}
+            bits sys.asm sys.constraints sys.write_nr sys.asm sys.constraints
+            sys.exit_nr
+      | None ->
+          Printf.sprintf
+            {|
+define internal void @__va_write(ptr %%p, i%d %%n) {
+entry:
+  ret void
+}
+
+define internal void @__va_exit(i32 %%code) noreturn {
+entry:
+  call void @llvm.trap()
+  ret void
+}
+|}
+            bits)
+
+let emit (t : Target.t) =
+  let bits = t.ptr_bits in
+  let debug_assert_body =
+    match t.mode with
+    | Target.Release_fast -> "  ret void\n"
+    | Target.Debug | Target.Release_safe | Target.Release_small ->
+        Printf.sprintf
+          "  call void @__va_assert(i1 %%cond, { ptr, i%d } %%msg, ptr %%fn, \
+           i%d %%fnlen)\n\
+          \  ret void\n"
+          bits bits
+  in
+  String.concat ""
+    [
+      str_global "__va_str_panic_prefix" "thread 0 panicked: ";
+      str_global "__va_str_newline" "\n";
+      str_global "__va_str_backtrace" "\nstack backtrace:\n   0: ";
+      str_global "__va_str_assert" "assertion failed";
+      "@__va_panic_flag = internal global i32 0\n";
+      "@__va_panic_msg = internal global ptr null\n";
+      Printf.sprintf "@__va_panic_msg_len = internal global i%d 0\n" bits;
+      "@__va_panic_fn = internal global ptr null\n";
+      Printf.sprintf "@__va_panic_fn_len = internal global i%d 0\n" bits;
+      "declare void @llvm.trap()\n";
+      write_exit_fns t;
+      Printf.sprintf
+        {|
+define internal void @__va_write_str(ptr %%p, i%d %%n) {
+entry:
+  %%isnull = icmp eq ptr %%p, null
+  br i1 %%isnull, label %%done, label %%go
+go:
+  call void @__va_write(ptr %%p, i%d %%n)
+  br label %%done
+done:
+  ret void
+}
+
+define void @__va_panic_print_exit() noreturn {
+entry:
+  call void @__va_write(ptr @__va_str_panic_prefix, i%d 19)
+  %%msg = load ptr, ptr @__va_panic_msg
+  %%msglen = load i%d, ptr @__va_panic_msg_len
+  call void @__va_write_str(ptr %%msg, i%d %%msglen)
+  call void @__va_write(ptr @__va_str_newline, i%d 1)
+  call void @__va_write(ptr @__va_str_backtrace, i%d 24)
+  %%fn = load ptr, ptr @__va_panic_fn
+  %%fnlen = load i%d, ptr @__va_panic_fn_len
+  call void @__va_write_str(ptr %%fn, i%d %%fnlen)
+  call void @__va_write(ptr @__va_str_newline, i%d 1)
+  call void @__va_exit(i32 101)
+  ret void
+}
+
+define void @__va_panic_set(ptr %%msg, i%d %%msglen, ptr %%fn, i%d %%fnlen) {
+entry:
+  %%flag = load i32, ptr @__va_panic_flag
+  %%already = icmp ne i32 %%flag, 0
+  br i1 %%already, label %%double, label %%set
+double:
+  call void @__va_panic_print_exit()
+  br label %%done
+set:
+  store i32 1, ptr @__va_panic_flag
+  store ptr %%msg, ptr @__va_panic_msg
+  store i%d %%msglen, ptr @__va_panic_msg_len
+  store ptr %%fn, ptr @__va_panic_fn
+  store i%d %%fnlen, ptr @__va_panic_fn_len
+  br label %%done
+done:
+  ret void
+}
+
+define void @__va_assert(i1 %%cond, { ptr, i%d } %%msg, ptr %%fn, i%d %%fnlen) {
+entry:
+  br i1 %%cond, label %%ok, label %%fail
+fail:
+  %%p = extractvalue { ptr, i%d } %%msg, 0
+  %%n = extractvalue { ptr, i%d } %%msg, 1
+  %%isnull = icmp eq ptr %%p, null
+  %%usep = select i1 %%isnull, ptr @__va_str_assert, ptr %%p
+  %%usen = select i1 %%isnull, i%d 16, i%d %%n
+  call void @__va_panic_set(ptr %%usep, i%d %%usen, ptr %%fn, i%d %%fnlen)
+  br label %%ok
+ok:
+  ret void
+}
+
+define void @__va_debug_assert(i1 %%cond, { ptr, i%d } %%msg, ptr %%fn, i%d %%fnlen) {
+entry:
+%s}
+|}
+        bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+        bits bits bits bits bits bits bits bits bits bits debug_assert_body;
+    ]

@@ -1,0 +1,97 @@
+(* Phase 4 LLVM lowering tests: feature checks on emitted .ll plus the
+   UB-free scan on every module (D-CMP-3). End-to-end exit-code checks
+   live in test/e2e/phase4.t. *)
+
+let contains ~needle haystack =
+  let nlen = String.length needle and hlen = String.length haystack in
+  let rec go i =
+    i + nlen <= hlen && (String.sub haystack i nlen = needle || go (i + 1))
+  in
+  go 0
+
+let check name source needles =
+  let ll =
+    Test_harness.llvm_ir_of_string ~target:Test_harness.default_target source
+  in
+  let ub_free =
+    match Va_codegen.check_llvm_ir ll with Ok () -> true | Error _ -> false
+  in
+  Printf.printf "%s ub_free=%b" name ub_free;
+  List.iter
+    (fun needle -> Printf.printf " [%s]=%b" needle (contains ~needle ll))
+    needles;
+  print_newline ()
+
+let%expect_test "codegen checked arithmetic and panic runtime" =
+  check "overflow" "fn main(): i32 { var x: i32 = 2147483647\n x + 1 }"
+    [
+      "llvm.sadd.with.overflow.i32";
+      "@__va_panic_set";
+      "@__va_panic_print_exit";
+      "thread 0 panicked: ";
+      "i32 101";
+    ];
+  [%expect
+    {|
+    overflow ub_free=true [llvm.sadd.with.overflow.i32]=true [@__va_panic_set]=true [@__va_panic_print_exit]=true [thread 0 panicked: ]=true [i32 101]=true |}]
+
+let%expect_test "codegen slices structs enums error unions" =
+  check "slice"
+    "fn main(): i32 { var xs: [3]i32 = [10, 20, 30]\n\
+    \ var s: []i32 = xs[0..3]\n\
+    \ s[1] }"
+    [ "{ ptr, i64 }"; "index out of bounds" ];
+  check "enum"
+    {|enum Shape { Circle(radius: i32), Empty }
+fn area(s: Shape): i32 {
+ switch s {
+  case Shape.Circle => |radius| { radius * 2 }
+  case Shape.Empty { 0 }
+ }
+}
+fn main(): i32 { area(Shape.Circle(radius: 3)) }|}
+    [ "{ i32, [4 x i8] }"; "define i32 @va.area" ];
+  check "error-union"
+    {|enum(error) FileError { NotFound, Denied }
+fn read_it(): i32 | FileError { FileError.NotFound }
+fn main(): i32 | FileError { var v = read_it()?
+ v }|}
+    [ "{ i32, i32 }"; "define { i32, i32 } @main()" ];
+  [%expect
+    {|
+    slice ub_free=true [{ ptr, i64 }]=true [index out of bounds]=true
+    enum ub_free=true [{ i32, [4 x i8] }]=true [define i32 @va.area]=true
+    error-union ub_free=true [{ i32, i32 }]=true [define { i32, i32 } @main()]=true |}]
+
+let%expect_test "codegen defer panic unwind and extern thunk" =
+  check "defer-panic"
+    {|var log: i32 = 0
+fn mark(n: i32): void { unsafe { log = log * 10 + n } }
+fn boom(): i32 {
+ defer mark(1)
+ defer mark(2)
+ panic("deep")
+}
+fn main(): i32 { boom() }|}
+    [ "@va.boom"; "@__va_panic_flag" ];
+  check "extern"
+    {|extern "C" fn va_add(a: i32, b: i32): i32 { a + b }
+fn main(): i32 { unsafe { va_add(20, 22) } - 42 }|}
+    [ "define i32 @va_add(i32 %a0, i32 %a1)"; "@va.impl.va_add" ];
+  [%expect
+    {|
+    defer-panic ub_free=true [@va.boom]=true [@__va_panic_flag]=true
+    extern ub_free=true [define i32 @va_add(i32 %a0, i32 %a1)]=true [@va.impl.va_add]=true |}]
+
+let%expect_test "codegen release-fast still bounds checks" =
+  let target =
+    { Test_harness.default_target with mode = Va_base.Target.Release_fast }
+  in
+  let ll =
+    Test_harness.llvm_ir_of_string ~target
+      "fn main(): i32 { var xs: [3]i32 = [10, 20, 30]\n xs[5] }"
+  in
+  Printf.printf "bounds=%b ub_free=%b\n"
+    (contains ~needle:"index out of bounds" ll)
+    (match Va_codegen.check_llvm_ir ll with Ok () -> true | Error _ -> false);
+  [%expect {| bounds=true ub_free=true |}]

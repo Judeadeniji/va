@@ -1,0 +1,53 @@
+open Va_mir
+
+(** Shared emission state for one function. Mutable fields are local to a single
+    [emit_fn] call; no top-level state (AGENTS 3.1). *)
+
+type env = {
+  ctx : Llvm_emit_type.ctx;
+  strings : (string * string) list;
+  local_fns : (string * Mir.fn) list;
+}
+
+type state = {
+  env : env;
+  fn : Mir.fn;
+  buf : Buffer.t;
+  mutable temp : int;
+  mutable label : int;
+  mutable aliases : (int * string) list;
+  mutable origins : (int * string) list;
+  mutable cur_label : string;
+  mutable panic_edges : (int * string) list;
+}
+
+val create : env -> Mir.fn -> state
+val line : state -> string -> unit
+val fresh : state -> string
+val fresh_label : state -> string -> string
+val operand : state -> Mir.value -> string
+val ty : state -> Mir.ty -> string
+val zero : state -> Mir.ty -> string
+val string_global : state -> string -> string * int
+
+val fn_name_args : state -> string
+(** [ptr @..., i<bits> len] arguments naming the current function. *)
+
+val panic_set : state -> string -> unit
+(** Emit a call recording a panic with the given message. *)
+
+val propagate : state -> unit
+(** Emit panic propagation: print+exit 101 in [main], else return zero. *)
+
+val panic_branch : state -> int option -> string -> unit
+(** Branch to a fresh panic block (set message, then unwind/propagate) or fall
+    through to the returned continuation label. Caller emits the condition
+    branch itself via [branch_on]. *)
+
+val branch_on : state -> string -> int option -> string -> unit
+(** [branch_on st cond unwind msg]: if [cond] panic with [msg] following
+    [unwind], else continue in a fresh block. *)
+
+val call_panic_check : state -> string -> int option -> unit
+(** After a VA call: if the panic flag was clear before ([was_clear] operand)
+    and is set now, follow [unwind] or propagate. *)

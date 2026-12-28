@@ -9,8 +9,7 @@ let target_of_config (config : Cli.config) =
 let format_diagnostics diags =
   String.concat "; " (List.map Diagnostic.show diags)
 
-let compile_stub ~(target : Target.t) =
-  let source = "fn main(): i32 { 42 }" in
+let compile_source ~(target : Target.t) source =
   match Va_hir.lower_module ~target source with
   | Error diags -> Error (format_diagnostics diags)
   | Ok hir -> (
@@ -27,13 +26,6 @@ let default_output () = if Sys.win32 then "a.exe" else "a.out"
 let fail msg =
   prerr_endline ("error: " ^ msg);
   exit 1
-
-let reject_source config =
-  match config.Cli.source with
-  | None -> ()
-  | Some _ ->
-      fail
-        "only 'va lex SOURCE' and 'va dump SOURCE' accept a source file today"
 
 let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
@@ -54,7 +46,10 @@ let dump_ir config =
   | Ok hir -> (
       match Va_mir.lower_module ~target hir with
       | Error diags -> fail (format_diagnostics diags)
-      | Ok mir -> print_endline (Va_mir.Mir_pp.module_to_string mir))
+      | Ok mir ->
+          if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
+            print_string (Va_codegen.emit_module ~target mir)
+          else print_endline (Va_mir.Mir_pp.module_to_string mir))
 
 let lex_source config path =
   match read_source path with
@@ -77,7 +72,12 @@ let lex_source config path =
 
 let build (config : Cli.config) =
   let target = target_of_config config in
-  match compile_stub ~target with
+  let source =
+    match config.Cli.source with
+    | None -> Ok "fn main(): i32 { 42 }"
+    | Some path -> read_source path
+  in
+  match Result.bind source (compile_source ~target) with
   | Error _ as err -> err
   | Ok llvm_ir ->
       let output = default_output () in
@@ -106,10 +106,8 @@ let run () =
   | Cli.Config config -> (
       match config.command with
       | Cli.Build -> (
-          reject_source config;
           match build config with Ok () -> () | Error msg -> fail msg)
       | Cli.Run -> (
-          reject_source config;
           match build config with
           | Error msg -> fail msg
           | Ok () -> exit (run_program (default_output ())))

@@ -1,38 +1,380 @@
+open Va_hir
 open Va_mir
+module T = Llvm_emit_type
+module S = Llvm_emit_state
+module V = Llvm_emit_value
 
-(* Phase 3 placeholder: real MIR -> LLVM lowering is Phase 4. Until
-   then, emit the Phase 0 walking skeleton shape: [main] returning its
-   constant return value when traceable, else 0. Never emits LLVM
-   [unreachable]/[poison]/[undef]/[nsw]/[nuw]/fast-math (D-CMP-3). *)
+let panic_messages =
+  [
+    "integer overflow";
+    "division by zero";
+    "shift count out of range";
+    "index out of bounds";
+    "unwrap of null optional";
+    "integer cast out of range";
+    "explicit panic";
+    "impossible branch reached";
+  ]
 
-let const_return (f : Mir.fn) =
-  let consts =
-    List.concat_map
-      (fun block ->
-        List.filter_map
-          (fun instr ->
-            match (instr.Mir.idesc, instr.Mir.iresult) with
-            | Mir.Const (_, text), Some result -> Some (result.Mir.vid, text)
-            | _ -> None)
-          block.Mir.binstrs)
-      f.Mir.fblocks
+let collect_strings (m : Mir.module_) =
+  let acc = ref panic_messages in
+  List.iter (fun (fn : Mir.fn) -> acc := fn.Mir.fname :: !acc) m.Mir.mfns;
+  List.iter
+    (fun (fn : Mir.fn) ->
+      List.iter
+        (fun (block : Mir.block) ->
+          List.iter
+            (fun (instr : Mir.instr) ->
+              match instr.Mir.idesc with
+              | Mir.Const
+                  ( (( Hir.Lit_string | Hir.Lit_raw_string
+                     | Hir.Lit_fenced_string ) as kind),
+                    text ) ->
+                  acc := V.unescape_string kind text :: !acc
+              | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
+              | Mir.Store _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Addr_of _
+              | Mir.Field_addr _ | Mir.Index_addr _ | Mir.Binary _ | Mir.Unary _
+              | Mir.Call _ | Mir.Intrinsic _ | Mir.Convert _ | Mir.Aggregate _
+              | Mir.Extract _ | Mir.Make_optional _ | Mir.Make_error_union _
+              | Mir.Is_error _ | Mir.Unwrap_error _ | Mir.Unwrap_optional _
+              | Mir.Is_null _ | Mir.Make_slice _ | Mir.Slice_len _
+              | Mir.Bounds_check _ | Mir.Make_range _ | Mir.Closure _
+              | Mir.Asm _ | Mir.Global_ref _ | Mir.Fn_ref _ | Mir.Discriminant _
+                ->
+                  ())
+            block.Mir.binstrs)
+        fn.Mir.fblocks)
+    m.Mir.mfns;
+  let sorted = List.sort_uniq String.compare !acc in
+  List.mapi (fun i s -> (s, Printf.sprintf "__va_str_%d" i)) sorted
+
+let esc s =
+  let buf = Buffer.create (String.length s * 2) in
+  String.iter
+    (fun c ->
+      match c with
+      | '"' -> Buffer.add_string buf "\\22"
+      | '\\' -> Buffer.add_string buf "\\5C"
+      | '\n' -> Buffer.add_string buf "\\0A"
+      | c when Char.code c >= 32 && Char.code c < 127 -> Buffer.add_char buf c
+      | c -> Buffer.add_string buf (Printf.sprintf "\\%02X" (Char.code c)))
+    s;
+  Buffer.contents buf
+
+let signature_decl ctx symbol (callee : Mir.value) =
+  let params, ret, variadic =
+    match callee.Mir.vty with
+    | Hir.Ty_fn fn ->
+        ( List.map (fun (_, t, _) -> t) fn.Hir.params,
+          fn.Hir.ret,
+          fn.Hir.variadic )
+    | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+    | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
+    | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+    | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _
+    | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+    | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+    | Hir.Ty_type | Hir.Ty_invalid ->
+        ([], callee.Mir.vty, false)
   in
-  List.find_map
-    (fun block ->
-      match block.Mir.bterm.Mir.tdesc with
-      | Mir.Return (Some v) -> List.assoc_opt v.Mir.vid consts
-      | _ -> None)
-    f.Mir.fblocks
+  Printf.sprintf "declare %s @%s(%s%s)\n" (T.llvm_ty ctx ret) symbol
+    (String.concat ", " (List.map (T.llvm_ty ctx) params))
+    (if variadic then ", ..." else "")
 
-let fn_to_ll (f : Mir.fn) =
-  let value = Option.value (const_return f) ~default:"0" in
-  Printf.sprintf "define i32 @%s() {\nentry:\n  ret i32 %s\n}\n" f.Mir.fname
-    value
-
-let emit_module ~(target : Va_base.Target.t) (m : Mir.module_) =
-  let header =
-    Printf.sprintf "target triple = %S\n\n" (Va_base.Target.triple target)
+let collect_declarations ctx (m : Mir.module_) local_names =
+  let decls = ref [] in
+  let add symbol text =
+    if not (List.mem_assoc symbol !decls) then decls := (symbol, text) :: !decls
   in
-  let mains = List.filter (fun f -> f.Mir.fname = "main") m.Mir.mfns in
-  let body = String.concat "\n" (List.map fn_to_ll mains) in
-  header ^ body ^ "\n" ^ Llvm_emit_start.emit target
+  List.iter
+    (fun (fn : Mir.fn) ->
+      match fn.Mir.fextern with
+      | Some _ when not fn.Mir.fhas_body ->
+          add fn.Mir.fname
+            (Printf.sprintf "declare %s @%s(%s)\n"
+               (T.llvm_ty ctx fn.Mir.fret)
+               fn.Mir.fname
+               (String.concat ", "
+                  (List.map
+                     (fun (p : Mir.value) -> T.llvm_ty ctx p.Mir.vty)
+                     fn.Mir.fparams)))
+      | Some _ | None -> ())
+    m.Mir.mfns;
+  List.iter
+    (fun (fn : Mir.fn) ->
+      List.iter
+        (fun (block : Mir.block) ->
+          List.iter
+            (fun (instr : Mir.instr) ->
+              match instr.Mir.idesc with
+              | Mir.Fn_ref path -> (
+                  match (path, instr.Mir.iresult) with
+                  | [ name ], _ when List.mem name local_names -> ()
+                  | [ name ], Some callee ->
+                      let symbol = "va.method." ^ T.sanitize name in
+                      add symbol (signature_decl ctx symbol callee)
+                  | _, Some callee ->
+                      let joined = String.concat "." path in
+                      if List.mem joined local_names then ()
+                      else
+                        let symbol = "va.ext." ^ T.sanitize joined in
+                        add symbol (signature_decl ctx symbol callee)
+                  | _, None -> ())
+              | Mir.Binary (op, a, _, _) when T.int_bits ctx a.Mir.vty <> None
+                -> (
+                  let ll = T.llvm_ty ctx a.Mir.vty in
+                  let prefix = if T.is_signed_int a.Mir.vty then "s" else "u" in
+                  match op with
+                  | Va_syntax.Ast.Add | Va_syntax.Ast.Sub | Va_syntax.Ast.Mul ->
+                      let name =
+                        match op with
+                        | Va_syntax.Ast.Add -> "add"
+                        | Va_syntax.Ast.Sub -> "sub"
+                        | _ -> "mul"
+                      in
+                      let intr =
+                        Printf.sprintf "llvm.%s%s.with.overflow.%s" prefix name
+                          ll
+                      in
+                      add intr
+                        (Printf.sprintf "declare { %s, i1 } @%s(%s, %s)\n" ll
+                           intr ll ll)
+                  | Va_syntax.Ast.Add_sat | Va_syntax.Ast.Sub_sat
+                  | Va_syntax.Ast.Mul_sat ->
+                      let name =
+                        match op with
+                        | Va_syntax.Ast.Add_sat -> "add"
+                        | Va_syntax.Ast.Sub_sat -> "sub"
+                        | _ -> "mul"
+                      in
+                      let intr =
+                        Printf.sprintf "llvm.%s%s.sat.%s" prefix name ll
+                      in
+                      add intr
+                        (Printf.sprintf "declare %s @%s(%s, %s)\n" ll intr ll ll)
+                  | Va_syntax.Ast.Div | Va_syntax.Ast.Rem
+                  | Va_syntax.Ast.Add_wrap | Va_syntax.Ast.Sub_wrap
+                  | Va_syntax.Ast.Mul_wrap | Va_syntax.Ast.Shl
+                  | Va_syntax.Ast.Shr | Va_syntax.Ast.Bit_and
+                  | Va_syntax.Ast.Bit_xor | Va_syntax.Ast.Bit_or
+                  | Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq | Va_syntax.Ast.Lt
+                  | Va_syntax.Ast.Le | Va_syntax.Ast.Gt | Va_syntax.Ast.Ge
+                  | Va_syntax.Ast.And | Va_syntax.Ast.Or ->
+                      ())
+              | Mir.Intrinsic (name, args) -> (
+                  match args with
+                  | a :: _ -> (
+                      let ll = T.llvm_ty ctx a.Mir.vty in
+                      match name with
+                      | "byte_swap" ->
+                          let intr = "llvm.bswap." ^ ll in
+                          add intr
+                            (Printf.sprintf "declare %s @%s(%s)\n" ll intr ll)
+                      | "clz" ->
+                          let intr = "llvm.ctlz." ^ ll in
+                          add intr
+                            (Printf.sprintf "declare %s @%s(%s, i1)\n" ll intr
+                               ll)
+                      | "ctz" ->
+                          let intr = "llvm.cttz." ^ ll in
+                          add intr
+                            (Printf.sprintf "declare %s @%s(%s, i1)\n" ll intr
+                               ll)
+                      | "pop_count" ->
+                          let intr = "llvm.ctpop." ^ ll in
+                          add intr
+                            (Printf.sprintf "declare %s @%s(%s)\n" ll intr ll)
+                      | _ -> ())
+                  | [] -> ())
+              | Mir.Binary _ | Mir.Const _ | Mir.Null | Mir.Zero _
+              | Mir.Alloca _ | Mir.Load _ | Mir.Store _ | Mir.Load_ptr _
+              | Mir.Store_ptr _ | Mir.Addr_of _ | Mir.Field_addr _
+              | Mir.Index_addr _ | Mir.Unary _ | Mir.Call _ | Mir.Convert _
+              | Mir.Aggregate _ | Mir.Extract _ | Mir.Make_optional _
+              | Mir.Make_error_union _ | Mir.Is_error _ | Mir.Unwrap_error _
+              | Mir.Unwrap_optional _ | Mir.Is_null _ | Mir.Make_slice _
+              | Mir.Slice_len _ | Mir.Bounds_check _ | Mir.Make_range _
+              | Mir.Closure _ | Mir.Asm _ | Mir.Global_ref _
+              | Mir.Discriminant _ ->
+                  ())
+            block.Mir.binstrs)
+        fn.Mir.fblocks)
+    m.Mir.mfns;
+  List.rev_map snd !decls
+
+let main_wrapper ctx (m : Mir.module_) =
+  match
+    List.find_opt (fun (fn : Mir.fn) -> fn.Mir.fname = "main") m.Mir.mfns
+  with
+  | None -> ""
+  | Some main ->
+      let buf = Buffer.create 1024 in
+      Buffer.add_string buf "define i32 @__va_main_entry() {\nentry:\n";
+      List.iteri
+        (fun i (fn : Mir.fn) ->
+          if
+            String.length fn.Mir.fname > 5
+            && String.sub fn.Mir.fname 0 5 = "init."
+          then (
+            let global_name =
+              String.sub fn.Mir.fname 5 (String.length fn.Mir.fname - 5)
+            in
+            Buffer.add_string buf
+              (Printf.sprintf "  %%init.val%d = call %s @%s()\n" i
+                 (T.llvm_ty ctx fn.Mir.fret)
+                 (T.fn_symbol fn.Mir.fname));
+            Buffer.add_string buf
+              (Printf.sprintf "  store %s %%init.val%d, ptr @va.global.%s\n"
+                 (T.llvm_ty ctx fn.Mir.fret)
+                 i (T.sanitize global_name));
+            Buffer.add_string buf
+              (Printf.sprintf
+                 "  %%flag.init%d = load i32, ptr @__va_panic_flag\n" i);
+            Buffer.add_string buf
+              (Printf.sprintf "  %%bad.init%d = icmp ne i32 %%flag.init%d, 0\n"
+                 i i);
+            Buffer.add_string buf
+              (Printf.sprintf
+                 "  br i1 %%bad.init%d, label %%panic.init%d, label %%ok.init%d\n"
+                 i i i);
+            Buffer.add_string buf (Printf.sprintf "panic.init%d:\n" i);
+            Buffer.add_string buf "  call void @__va_panic_print_exit()\n";
+            Buffer.add_string buf "  ret i32 101\n";
+            Buffer.add_string buf (Printf.sprintf "ok.init%d:\n" i)))
+        m.Mir.mfns;
+      (match main.Mir.fret with
+      | Hir.Ty_void | Hir.Ty_never ->
+          Buffer.add_string buf "  call void @main()\n  ret i32 0\n"
+      | Hir.Ty_error_union _ ->
+          Buffer.add_string buf
+            (Printf.sprintf
+               "  %%result = call %s @main()\n\
+               \  %%tag = extractvalue %s %%result, 0\n\
+               \  %%is.err = icmp ne i32 %%tag, 0\n\
+               \  %%code = select i1 %%is.err, i32 1, i32 0\n\
+               \  ret i32 %%code\n"
+               (T.llvm_ty ctx main.Mir.fret)
+               (T.llvm_ty ctx main.Mir.fret))
+      | Hir.Ty_int _ ->
+          Buffer.add_string buf
+            (Printf.sprintf "  %%result = call %s @main()\n"
+               (T.llvm_ty ctx main.Mir.fret));
+          if T.llvm_ty ctx main.Mir.fret = "i32" then
+            Buffer.add_string buf "  ret i32 %result\n"
+          else
+            Buffer.add_string buf
+              (Printf.sprintf
+                 "  %%code = trunc %s %%result to i32\n  ret i32 %%code\n"
+                 (T.llvm_ty ctx main.Mir.fret))
+      | Hir.Ty_bool | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _
+      | Hir.Ty_optional _ | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+      | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_array _
+      | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+      | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+      | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+          Buffer.add_string buf
+            (Printf.sprintf "  call %s @main()\n  ret i32 0\n"
+               (T.llvm_ty ctx main.Mir.fret)));
+      Buffer.add_string buf "}\n";
+      Buffer.contents buf
+
+let extern_thunks ctx (m : Mir.module_) =
+  List.filter_map
+    (fun (fn : Mir.fn) ->
+      match fn.Mir.fextern with
+      | Some _ when fn.Mir.fhas_body && fn.Mir.fname <> "main" ->
+          let params =
+            String.concat ", "
+              (List.mapi
+                 (fun i (p : Mir.value) ->
+                   Printf.sprintf "%s %%a%d" (T.llvm_ty ctx p.Mir.vty) i)
+                 fn.Mir.fparams)
+          in
+          let args =
+            String.concat ", "
+              (List.mapi
+                 (fun i (p : Mir.value) ->
+                   Printf.sprintf "%s %%a%d" (T.llvm_ty ctx p.Mir.vty) i)
+                 fn.Mir.fparams)
+          in
+          let ret_ll = T.llvm_ty ctx fn.Mir.fret in
+          let call, ret, panic_ret =
+            match fn.Mir.fret with
+            | Hir.Ty_void | Hir.Ty_never ->
+                ( Printf.sprintf "  call void @va.impl.%s(%s)\n"
+                    (T.sanitize fn.Mir.fname) args,
+                  "  ret void\n",
+                  "  ret void\n" )
+            | _ ->
+                ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n" ret_ll
+                    (T.sanitize fn.Mir.fname) args,
+                  Printf.sprintf "  ret %s %%result\n" ret_ll,
+                  Printf.sprintf "  ret %s %s\n" ret_ll (T.zero ctx fn.Mir.fret)
+                )
+          in
+          Some
+            (Printf.sprintf
+               "define %s @%s(%s) {\n\
+                entry:\n\
+               \  store i32 0, ptr @__va_panic_flag\n\
+                %s  %%flag = load i32, ptr @__va_panic_flag\n\
+               \  %%bad = icmp ne i32 %%flag, 0\n\
+               \  br i1 %%bad, label %%panic, label %%ok\n\
+                panic:\n\
+               \  call void @__va_panic_print_exit()\n\
+                %sok:\n\
+                %s}\n"
+               ret_ll fn.Mir.fname params call panic_ret ret)
+      | Some _ | None -> None)
+    m.Mir.mfns
+
+let emit_module ~target (m : Mir.module_) =
+  let ctx = T.make ~target m in
+  let strings = collect_strings m in
+  let local_names = List.map (fun (fn : Mir.fn) -> fn.Mir.fname) m.Mir.mfns in
+  let env : S.env =
+    {
+      ctx;
+      strings;
+      local_fns = List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, fn)) m.Mir.mfns;
+    }
+  in
+  let buf = Buffer.create 16384 in
+  Buffer.add_string buf "; VA module (Phase 4 LLVM lowering, D-CMP-3)\n";
+  Buffer.add_string buf
+    (Printf.sprintf "target datalayout = \"%s\"\n" (T.datalayout target));
+  Buffer.add_string buf
+    (Printf.sprintf "target triple = \"%s\"\n\n" (Va_base.Target.triple target));
+  List.iter
+    (fun (content, name) ->
+      Buffer.add_string buf
+        (Printf.sprintf
+           "@%s = private unnamed_addr constant [%d x i8] c\"%s\"\n" name
+           (String.length content) (esc content)))
+    strings;
+  List.iter
+    (fun (g : Mir.global) ->
+      Buffer.add_string buf
+        (Printf.sprintf "@va.global.%s = internal global %s %s\n"
+           (T.sanitize g.Mir.gname) (T.llvm_ty ctx g.Mir.gty)
+           (T.zero ctx g.Mir.gty)))
+    m.Mir.mglobals;
+  Buffer.add_char buf '\n';
+  Buffer.add_string buf (Llvm_emit_runtime.emit target);
+  List.iter (Buffer.add_string buf) (collect_declarations ctx m local_names);
+  Buffer.add_char buf '\n';
+  List.iter
+    (fun (fn : Mir.fn) ->
+      match fn.Mir.fextern with
+      | Some _ when not fn.Mir.fhas_body -> ()
+      | Some _ | None ->
+          Buffer.add_string buf (Llvm_emit_fn.emit_fn env fn);
+          Buffer.add_char buf '\n')
+    m.Mir.mfns;
+  List.iter (Buffer.add_string buf) (extern_thunks ctx m);
+  let wrapper = main_wrapper ctx m in
+  if wrapper <> "" then (
+    Buffer.add_string buf wrapper;
+    Buffer.add_char buf '\n';
+    Buffer.add_string buf (Llvm_emit_start.emit target));
+  Buffer.contents buf

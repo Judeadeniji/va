@@ -7,7 +7,23 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
   let mir = Test_harness.mir_of_string ~target "fn main(): i32 { 42 }" in
   print_endline (Va_mir.Mir_pp.module_to_string mir);
   let ll = Test_harness.llvm_ir_of_string ~target "fn main(): i32 { 42 }" in
-  print_endline ll;
+  List.iter
+    (fun needle ->
+      Printf.printf "ll has %s: %b\n" needle
+        (let nlen = String.length needle and hlen = String.length ll in
+         let rec go i =
+           i + nlen <= hlen && (String.sub ll i nlen = needle || go (i + 1))
+         in
+         go 0))
+    [
+      "target triple = \"x86_64-unknown-linux-gnu\"";
+      "define i32 @main()";
+      "ret i32 42";
+      "define i32 @__va_main_entry()";
+      "define void @_start()";
+      "call i32 @__va_main_entry()";
+      "i64 60";
+    ];
   (match Va_codegen.Verify_ub_free.check ll with
   | Ok () -> print_endline "ub-free: yes"
   | Error msg -> print_endline ("ub-free: " ^ msg));
@@ -21,21 +37,13 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
       %v0: i32 = const 42
       return %v0
     }
-    target triple = "x86_64-unknown-linux-gnu"
-
-    define i32 @main() {
-    entry:
-      ret i32 42
-    }
-
-    define void @_start() {
-    entry:
-      %status = call i32 @main()
-      %code = sext i32 %status to i64
-      %ignored = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},~{rcx},~{r11},~{memory}"(i64 60, i64 %code)
-      ret void
-    }
-
+    ll has target triple = "x86_64-unknown-linux-gnu": true
+    ll has define i32 @main(): true
+    ll has ret i32 42: true
+    ll has define i32 @__va_main_entry(): true
+    ll has define void @_start(): true
+    ll has call i32 @__va_main_entry(): true
+    ll has i64 60: true
     ub-free: yes
     |}]
 

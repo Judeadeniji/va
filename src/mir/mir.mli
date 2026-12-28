@@ -61,7 +61,7 @@ type call_kind = Call_direct | Call_indirect | Call_method | Call_extern
 type aggregate_kind =
   | Agg_tuple
   | Agg_array
-  | Agg_record of string list option
+  | Agg_record of string list option * string list
   | Agg_variant of string list
 
 type instr_desc =
@@ -145,10 +145,24 @@ type fn = {
   fblocks : block list;
   fspan : Span.t;
   ftest : bool;
+  fextern : string option;
+  fhas_body : bool;
 }
 
+(** Type declarations carried for Phase 4 layout (struct/enum fields, variant
+    order for opaque tags D-ERR-12, alias targets). *)
+type type_decl =
+  | Decl_struct of string * Hir.field list
+  | Decl_enum of string * ty option * bool * Hir.variant list
+  | Decl_alias of string * ty
+
 type global = { gname : string; gty : ty; gspan : Span.t }
-type module_ = { mfns : fn list; mglobals : global list }
+
+type module_ = {
+  mfns : fn list;
+  mglobals : global list;
+  mdecls : type_decl list;
+}
 
 val is_must_consume_ty : ty -> bool
 (** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the

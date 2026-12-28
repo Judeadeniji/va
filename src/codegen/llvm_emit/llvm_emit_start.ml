@@ -116,7 +116,7 @@ let unix_entry (sys : syscall) =
     Printf.sprintf
       "define void @_start() {\n\
        entry:\n\
-      \  %%status = call i32 @main()\n\
+      \  %%status = call i32 @__va_main_entry()\n\
       \  %%code = sext i32 %%status to i64\n\
       \  %%ignored = call i64 asm sideeffect %S, %S(i64 %d, i64 %%code)\n\
       \  ret void\n\
@@ -126,7 +126,7 @@ let unix_entry (sys : syscall) =
     Printf.sprintf
       "define void @_start() {\n\
        entry:\n\
-      \  %%status = call i32 @main()\n\
+      \  %%status = call i32 @__va_main_entry()\n\
       \  %%ignored = call i32 asm sideeffect %S, %S(i32 %d, i32 %%status)\n\
       \  ret void\n\
        }\n"
@@ -134,10 +134,10 @@ let unix_entry (sys : syscall) =
 
 let windows_entry () =
   Printf.sprintf
-    "declare i32 @ExitProcess(i32)\n\n\
+    "declare void @ExitProcess(i32)\n\n\
      define void @%s() {\n\
      entry:\n\
-    \  %%status = call i32 @main()\n\
+    \  %%status = call i32 @__va_main_entry()\n\
     \  %%ignored = call i32 @ExitProcess(i32 %%status)\n\
     \  ret void\n\
      }\n"
@@ -148,7 +148,7 @@ let trap_entry () =
     "declare void @llvm.trap()\n\n\
      define void @%s() {\n\
      entry:\n\
-    \  %%status = call i32 @main()\n\
+    \  %%status = call i32 @__va_main_entry()\n\
     \  call void @llvm.trap()\n\
     \  ret void\n\
      }\n"

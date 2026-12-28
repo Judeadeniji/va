@@ -72,8 +72,8 @@ let instr_desc = function
         match kind with
         | Mir.Agg_tuple -> "tuple"
         | Mir.Agg_array -> "array"
-        | Mir.Agg_record None -> "record"
-        | Mir.Agg_record (Some p) -> "record " ^ path p
+        | Mir.Agg_record (None, _) -> "record"
+        | Mir.Agg_record (Some p, _) -> "record " ^ path p
         | Mir.Agg_variant p -> "variant " ^ path p
       in
       "aggregate " ^ kind_s ^ " (" ^ values vs ^ ")"

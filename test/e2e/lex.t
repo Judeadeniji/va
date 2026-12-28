@@ -45,8 +45,9 @@ Missing source file is rejected.
   error: va lex requires a SOURCE file
   exit=1
 
-Only lex accepts a source path for now.
+Build accepts a source path (Phase 4).
 
-  $ ../../src/main.exe build sample.va 2>&1; echo "exit=$?"
-  error: only 'va lex SOURCE' and 'va dump SOURCE' accept a source file today
-  exit=1
+  $ ../../src/main.exe build sample.va; echo "exit=$?"
+  exit=0
+  $ ./a.out; echo "run_exit=$?"
+  run_exit=42

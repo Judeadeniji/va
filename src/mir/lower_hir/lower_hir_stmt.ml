@@ -117,11 +117,11 @@ and lower_decl ops st (item : Hir.item) =
         | None -> zero st bty item.Hir.ispan
       in
       bind_pattern ops st bpattern value
-  | Hir.Item_fn { fname; fparams; fret; fbody; _ } ->
+  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; _ } ->
       let lifted =
         lower_function ~target:st.B.target ~fn_names:st.B.fn_names
           ~global_names:st.B.global_names ~name:fname ~params:fparams ~ret:fret
-          ~body:fbody ~span:item.Hir.ispan ~test:false
+          ~body:fbody ~span:item.Hir.ispan ~test:false ~extern_:fextern
       in
       st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
       let slot =
@@ -193,7 +193,22 @@ and lower_assign ops st stmt target op rhs =
               B.emit st
                 (Mir.Store (slot, E.coerce st value slot.Mir.sty span))
                 span
-          | None -> ignore (ops.B.expr st rhs))
+          | None ->
+              if List.mem name st.B.global_names then
+                let addr =
+                  B.emit_value st name (Hir.Ty_pointer expr.Hir.ety)
+                    Mir.Prov_static (Mir.Global_ref [ name ]) span
+                in
+                let current =
+                  match op with
+                  | Va_syntax.Ast.Assign -> zero st expr.Hir.ety span
+                  | _ ->
+                      B.emit_value st "load" expr.Hir.ety Mir.Prov_unknown
+                        (Mir.Load_ptr addr) span
+                in
+                let value = compound current in
+                B.emit st (Mir.Store_ptr (addr, value)) span
+              else ignore (ops.B.expr st rhs))
       | _ -> (
           match E.addr_of_expr ops st expr with
           | Some addr ->
@@ -372,7 +387,7 @@ and lower_for ops st stmt label pat iterable body =
   B.switch_to st exit_b
 
 and lower_function ~target ~fn_names ~global_names ~name ~params ~ret ~body
-    ~span ~test =
+    ~span ~test ~extern_ =
   let st = B.create ~target ~ret_ty:ret ~fn_names ~global_names in
   let ops = make_ops () in
   B.set_unwind_ops st ops;
@@ -421,6 +436,8 @@ and lower_function ~target ~fn_names ~global_names ~name ~params ~ret ~body
       fblocks = B.finish_blocks st;
       fspan = span;
       ftest = test;
+      fextern = extern_;
+      fhas_body = body <> None;
     }
   in
   fn :: List.rev st.B.lifted_rev
@@ -450,6 +467,7 @@ and make_ops () : B.ops =
             lower_function ~target:st.B.target ~fn_names:st.B.fn_names
               ~global_names:st.B.global_names ~name ~params:hir_params
               ~ret:fn_ty.Hir.ret ~body:(Some body) ~span ~test:false
+              ~extern_:None
           in
           st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
           name);
@@ -460,10 +478,11 @@ and make_ops () : B.ops =
 
 let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
   match item.Hir.idesc with
-  | Hir.Item_fn { fname; fparams; fret; fbody; _ } -> (
+  | Hir.Item_fn { fname; fparams; fret; fbody; fextern; _ } -> (
       match
         lower_function ~target ~fn_names ~global_names ~name:fname
           ~params:fparams ~ret:fret ~body:fbody ~span:item.Hir.ispan ~test:false
+          ~extern_:fextern
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -472,7 +491,7 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
       match
         lower_function ~target ~fn_names ~global_names ~name ~params:[]
           ~ret:Hir.Ty_void ~body:(Some test_body) ~span:item.Hir.ispan
-          ~test:true
+          ~test:true ~extern_:None
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -494,6 +513,7 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
       match
         lower_function ~target ~fn_names ~global_names ~name:("init." ^ name)
           ~params:[] ~ret:bty ~body ~span:item.Hir.ispan ~test:false
+          ~extern_:None
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
@@ -511,6 +531,8 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
           fblocks = B.finish_blocks st;
           fspan = item.Hir.ispan;
           ftest = false;
+          fextern = None;
+          fhas_body = false;
         },
         [] )
 
@@ -551,4 +573,19 @@ let lower_module target (m : Hir.module_) : Mir.module_ =
             fn :: lifted)
       m.Hir.mitems
   in
-  { Mir.mfns = fns; mglobals = globals }
+  let decls =
+    List.filter_map
+      (fun (item : Hir.item) ->
+        match item.Hir.idesc with
+        | Hir.Item_struct { sname; sfields; _ } ->
+            Some (Mir.Decl_struct (sname, sfields))
+        | Hir.Item_enum { ename; ebacking; eerror; evariants; _ } ->
+            Some (Mir.Decl_enum (ename, ebacking, eerror, evariants))
+        | Hir.Item_type_alias { tname; tty; _ } ->
+            Some (Mir.Decl_alias (tname, tty))
+        | Hir.Item_fn _ | Hir.Item_binding _ | Hir.Item_test _ | Hir.Item_pruned
+        | Hir.Item_invalid ->
+            None)
+      m.Hir.mitems
+  in
+  { Mir.mfns = fns; mglobals = globals; mdecls = decls }

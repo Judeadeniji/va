@@ -38,7 +38,7 @@ type call_kind = Call_direct | Call_indirect | Call_method | Call_extern
 type aggregate_kind =
   | Agg_tuple
   | Agg_array
-  | Agg_record of string list option
+  | Agg_record of string list option * string list
   | Agg_variant of string list
 
 type instr_desc =
@@ -109,10 +109,22 @@ type fn = {
   fblocks : block list;
   fspan : Va_base.Span.t;
   ftest : bool;
+  fextern : string option;
+  fhas_body : bool;
 }
 
+type type_decl =
+  | Decl_struct of string * Hir.field list
+  | Decl_enum of string * ty option * bool * Hir.variant list
+  | Decl_alias of string * ty
+
 type global = { gname : string; gty : ty; gspan : Va_base.Span.t }
-type module_ = { mfns : fn list; mglobals : global list }
+
+type module_ = {
+  mfns : fn list;
+  mglobals : global list;
+  mdecls : type_decl list;
+}
 
 let is_must_consume_ty = function
   | Hir.Ty_join_handle _ -> true

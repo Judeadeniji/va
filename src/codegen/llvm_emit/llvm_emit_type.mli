@@ -1,0 +1,39 @@
+open Va_hir
+open Va_mir
+
+(** MIR/HIR type -> LLVM type layout (Phase 4, D-CMP-3). Pure. *)
+
+type ctx = { target : Va_base.Target.t; decls : Mir.type_decl list }
+
+val make : target:Va_base.Target.t -> Mir.module_ -> ctx
+val ptr_bits : ctx -> int
+val llvm_ty : ctx -> Mir.ty -> string
+
+val zero : ctx -> Mir.ty -> string
+(** LLVM zero constant text for the type ([zeroinitializer] for aggregates). *)
+
+val size_align : ctx -> Mir.ty -> int * int
+(** Approximate (size, align) in bytes under the Phase 4 layout. *)
+
+val int_bits : ctx -> Mir.ty -> int option
+val is_signed_int : Mir.ty -> bool
+val is_float : Mir.ty -> bool
+val is_void : Mir.ty -> bool
+val decl_of : ctx -> string list -> Mir.type_decl option
+val struct_fields : ctx -> Mir.ty -> Hir.field list option
+val enum_variants : ctx -> Mir.ty -> Hir.variant list option
+
+val variant_index : ctx -> Mir.ty -> string list -> int
+(** Opaque discriminant for a variant path (D-ERR-12); 0 when unknown. *)
+
+val error_tag_base : ctx -> string -> int
+(** Cumulative variant offset of an error enum, for universal [error] tags. *)
+
+val field_index : ctx -> Mir.ty -> string -> int option
+val payload_fields : ctx -> Mir.ty -> string -> Hir.field list
+val sanitize : string -> string
+
+val fn_symbol : string -> string
+(** LLVM symbol (without [@]) for a VA function name. *)
+
+val datalayout : Va_base.Target.t -> string
