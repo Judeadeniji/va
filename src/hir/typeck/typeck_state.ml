@@ -24,6 +24,8 @@ type ctx = {
   comptime_params : (string * string list) list;
   inferred_rets : (string * Hir.ty) list;
   imported_structs : (string * Hir.field list) list;
+  imported_enums : (string * bool * Hir.variant list * Hir.visibility) list;
+  imported_aliases : (string * Hir.ty * Hir.visibility) list;
   import_aliases : (string * string) list;
   in_fn_body : bool;
   current_comptime_params : string list;
@@ -76,6 +78,8 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     comptime_params = [];
     inferred_rets = [];
     imported_structs = [];
+    imported_enums = [];
+    imported_aliases = [];
     import_aliases = [];
     in_fn_body = false;
     current_comptime_params = [];

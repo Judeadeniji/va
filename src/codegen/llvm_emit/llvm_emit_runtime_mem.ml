@@ -278,8 +278,34 @@ done:
 |}
   ^ leak_check
 
+let mprotect_fn (t : Target.t) =
+  match (t.arch, t.os) with
+  | Target.X86_64, Target.Linux ->
+      {|
+define void @__va_mprotect_none(ptr %p, i64 %size) {
+entry:
+  %addr = ptrtoint ptr %p to i64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 10, i64 %addr, i64 %size, i64 0)
+  ret void
+}
+|}
+  | Target.Aarch64, Target.Linux ->
+      {|
+define void @__va_mprotect_none(ptr %p, i64 %size) {
+entry:
+  %addr = ptrtoint ptr %p to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 226, i64 %addr, i64 %size, i64 0)
+  ret void
+}
+|}
+  | _ ->
+      "define void @__va_mprotect_none(ptr %p, i64 %size) {\n\
+       entry:\n\
+      \  ret void\n\
+       }\n"
+
 let alloc_fns ?(sanitize = []) (t : Target.t) =
-  let raw = alloc_fns_raw t in
+  let raw = alloc_fns_raw t ^ mprotect_fn t in
   if List.mem "address" sanitize || List.mem "leak" sanitize then
     let replace_all text needle replacement =
       let n = String.length needle in

@@ -328,6 +328,16 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             | Ast.Expr_name [ a; b ] -> a.name = "thread" && b.name = member
             | _ -> false
           in
+          if
+            (is_thread "spawn" || is_thread "scope")
+            && not
+                 (ctx.target.Va_base.Target.arch = Va_base.Target.X86_64
+                 && ctx.target.Va_base.Target.os = Va_base.Target.Linux)
+          then
+            error ctx "E0300" span
+              "threads are only supported on Linux x86_64 for now. This target \
+               has no thread runtime yet, so thread.spawn and thread.scope \
+               cannot run here";
           if is_thread "spawn" then
             let hargs =
               List.map

@@ -62,4 +62,29 @@ let lower_module_with_imports ~target ?(name = "main") ~imports source =
               m.Hir.mitems)
           imports
       in
-      Typeck.lower_file ~target ~name ~user_modules ~imported_structs file
+      let imported_enums =
+        List.concat_map
+          (fun (_, m) ->
+            List.filter_map
+              (fun (item : Hir.item) ->
+                match item.Hir.idesc with
+                | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
+                    Some (ename, eerror, evariants, evis)
+                | _ -> None)
+              m.Hir.mitems)
+          imports
+      in
+      let imported_aliases =
+        List.concat_map
+          (fun (_, m) ->
+            List.filter_map
+              (fun (item : Hir.item) ->
+                match item.Hir.idesc with
+                | Hir.Item_type_alias { tname; tvis; tty } ->
+                    Some (tname, tty, tvis)
+                | _ -> None)
+              m.Hir.mitems)
+          imports
+      in
+      Typeck.lower_file ~target ~name ~user_modules ~imported_structs
+        ~imported_enums ~imported_aliases file

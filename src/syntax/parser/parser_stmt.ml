@@ -110,8 +110,8 @@ let rec parse_block ps st =
               if S.prev_kind st <> Token.Punct Token.RBrace then (
                 S.error_here st ~code:"E0112"
                   (Printf.sprintf
-                     "expected end of line after statement (: statements end \
-                      at newlines; there are no semicolons), found %s"
+                     "expected end of line after statement (statements end at \
+                      newlines; there are no semicolons), found %s"
                      (S.describe (S.peek st)));
                 S.synchronise st));
           go (stmt :: acc)

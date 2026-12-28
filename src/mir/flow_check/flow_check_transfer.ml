@@ -265,7 +265,33 @@ let transfer_instr ctx st (instr : Mir.instr) =
            join/detach/close consume by design (D-CON-2/D-CON-15);
            passing to any other callee is a move/transfer. *)
         let st =
-          List.fold_left (fun acc arg -> consume_value ctx acc arg span) st args
+          List.fold_left
+            (fun acc arg ->
+              (* cancel() only signals; close() is what finishes a
+                 CancelSource, so cancel does not consume it. *)
+              if
+                last = "cancel"
+                && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
+              then
+                (* The load moved the obligation out of its slot;
+                   cancel only signals, so put it back. *)
+                match List.assoc_opt arg.Mir.vid acc.origins with
+                | Some sid ->
+                    let ss = slot_state acc sid in
+                    set_slot acc sid
+                      {
+                        ss with
+                        oblig =
+                          Live
+                            {
+                              ospan = span;
+                              oname = arg.Mir.vname;
+                              oty = arg.Mir.vty;
+                            };
+                      }
+                | None -> acc
+              else consume_value ctx acc arg span)
+            st args
         in
         (* Out-parameter transfer: callee writes a fresh must-consume
            value through &slot; the caller slot becomes Live, and a

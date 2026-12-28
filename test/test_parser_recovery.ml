@@ -73,7 +73,7 @@ let%expect_test "statement termination and top level" =
   Test_harness.print_parse_errors "println(\"hi\")\n";
   [%expect
     {|
-    E0112: expected end of line after statement (: statements end at newlines; there are no semicolons), found identifier `y`
+    E0112: expected end of line after statement (statements end at newlines; there are no semicolons), found identifier `y`
     ok
     E0113: statements cannot live at the top level of a file. Put this inside a function, for example `fn main() { ... }`
     |}]
@@ -95,7 +95,7 @@ let%expect_test "missing pieces" =
     E0113: expected a declaration here (a function, type, or binding), found `}`. Statements belong inside a function, for example `fn main() { ... }`
     E0109: expected a type, found `}`
     E0108: expected `{`, found identifier `x`
-    E0112: expected end of line after statement (: statements end at newlines; there are no semicolons), found identifier `x`
+    E0112: expected end of line after statement (statements end at newlines; there are no semicolons), found identifier `x`
     E0120: a `var` binding without an initializer requires a type annotation and is zero-initialised: `var x: i32`
     E0120: immutable bindings require an initializer; only `var name: T` may omit one
     E0118: payload bindings require `=>`: `case Shape.Circle => |r| { ... }`

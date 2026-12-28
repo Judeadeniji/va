@@ -114,13 +114,22 @@ let emit_thread_call st (result : Mir.value) origin args =
       line "}";
       let state = S.fresh st in
       S.line st (Printf.sprintf "  %s = call ptr @__va_alloc(i64 8192)" state);
-      let stack = S.fresh st in
+      let stack_base = S.fresh st in
       S.line st
-        (Printf.sprintf "  %s = call ptr @__va_alloc(i64 1048576)" stack);
+        (Printf.sprintf "  %s = call ptr @__va_alloc(i64 1052672)" stack_base);
+      (* Guard page at the low end of the child stack: overflow hits
+         PROT_NONE instead of corrupting adjacent mappings. *)
+      S.line st
+        (Printf.sprintf "  call void @__va_mprotect_none(ptr %s, i64 4096)"
+           stack_base);
+      let stack = gep_i8 st stack_base 4096 in
       let tls = S.fresh st in
       S.line st (Printf.sprintf "  %s = call ptr @__va_alloc(i64 131072)" tls);
       let stack_slot = gep_i8 st state 16 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack stack_slot);
+      let stack_base_slot = gep_i8 st state 32 in
+      S.line st
+        (Printf.sprintf "  store ptr %s, ptr %s" stack_base stack_base_slot);
       let tls_slot = gep_i8 st state 24 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls tls_slot);
       let fn_slot = gep_i8 st state 2048 in
@@ -140,7 +149,7 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" state (slot 1));
       let tls_base = gep_i8 st tls 65536 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls_base (slot 2));
-      S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack (slot 3));
+      S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack_base (slot 3));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls (slot 4));
       let tid = S.fresh st in
       S.line st
@@ -159,6 +168,8 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  br label %%%s" ok_label);
       S.line st (ok_label ^ ":");
       st.S.cur_label <- ok_label;
+      S.line st
+        (Printf.sprintf "  call void @__va_scope_register(ptr %s)" state);
       let handle = S.fresh st in
       S.line st
         (Printf.sprintf
@@ -172,20 +183,36 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st
         (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" state agg);
       let free_all () =
-        let stack_slot = gep_i8 st state 16 in
+        S.line st
+          (Printf.sprintf "  call void @__va_scope_unregister(ptr %s)" state);
+        let stack_slot = gep_i8 st state 32 in
         let stack = S.fresh st in
         S.line st (Printf.sprintf "  %s = load ptr, ptr %s" stack stack_slot);
         let tls_slot = gep_i8 st state 24 in
         let tls = S.fresh st in
         S.line st (Printf.sprintf "  %s = load ptr, ptr %s" tls tls_slot);
         S.line st
-          (Printf.sprintf "  call void @__va_free(ptr %s, i64 1048576)" stack);
+          (Printf.sprintf "  call void @__va_free(ptr %s, i64 1052672)" stack);
         S.line st
           (Printf.sprintf "  call void @__va_free(ptr %s, i64 131072)" tls);
         S.line st
           (Printf.sprintf "  call void @__va_free(ptr %s, i64 8192)" state)
       in
       (if origin = "detach" then (
+         (* Inside a scope, detach does not unregister: the scope joins
+            the child before it exits. *)
+         let in_scope = S.fresh st in
+         S.line st
+           (Printf.sprintf "  %s = call i1 @__va_scope_active()" in_scope);
+         let scoped_label = S.fresh_label st "detachscoped" in
+         let real_label = S.fresh_label st "detachreal" in
+         S.line st
+           (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" in_scope
+              scoped_label real_label);
+         S.line st (scoped_label ^ ":");
+         let scoped_cont = S.fresh_label st "detachscopedcont" in
+         S.line st (Printf.sprintf "  br label %%%s" scoped_cont);
+         S.line st (real_label ^ ":");
          S.line st (Printf.sprintf "  call void @__va_state_lock(ptr %s)" state);
          let done_slot = gep_i8 st state 4 in
          let done_v = S.fresh st in
@@ -220,7 +247,9 @@ let emit_thread_call st (result : Mir.value) origin args =
          free_all ();
          S.line st (Printf.sprintf "  br label %%%s" cont_label);
          S.line st (cont_label ^ ":");
-         st.S.cur_label <- cont_label;
+         S.line st (Printf.sprintf "  br label %%%s" scoped_cont);
+         S.line st (scoped_cont ^ ":");
+         st.S.cur_label <- scoped_cont;
          st.S.aliases <-
            (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases)
        else
@@ -267,6 +296,7 @@ let emit_thread_call st (result : Mir.value) origin args =
          st.S.aliases <- (result.Mir.vid, agg2) :: st.S.aliases);
       true
   | "thread.scope", closure :: _ ->
+      S.line st "  call void @__va_scope_enter()";
       let agg = S.operand st closure in
       let fn_op = S.fresh st in
       S.line st
@@ -303,6 +333,7 @@ let emit_thread_call st (result : Mir.value) origin args =
                    params)
           in
           S.line st (Printf.sprintf "  call void (%s) %s(%s)" tys fn_op vals));
+      S.line st "  call void @__va_scope_exit()";
       st.S.aliases <-
         (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
       true

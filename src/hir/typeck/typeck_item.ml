@@ -265,7 +265,8 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
   | Ast.Item_invalid -> mk Hir.Item_invalid
 
 let lower_file checker ~target ~name ?(user_modules = [])
-    ?(imported_structs = []) (file : Ast.file) =
+    ?(imported_structs = []) ?(imported_enums = []) ?(imported_aliases = [])
+    (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned = Builtin_prune.prune_file target file in
   let ctx0 =
@@ -403,6 +404,8 @@ let lower_file checker ~target ~name ?(user_modules = [])
       comptime_fns;
       comptime_params;
       imported_structs;
+      imported_enums;
+      imported_aliases;
       import_aliases;
     }
   in

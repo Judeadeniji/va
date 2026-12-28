@@ -20,5 +20,7 @@ val lower_file :
   name:string ->
   ?user_modules:(string * (string * Hir.ty * Hir.visibility) list) list ->
   ?imported_structs:(string * Hir.field list) list ->
+  ?imported_enums:(string * bool * Hir.variant list * Hir.visibility) list ->
+  ?imported_aliases:(string * Hir.ty * Hir.visibility) list ->
   Va_syntax.Ast.file ->
   (Hir.module_, Va_base.Diagnostic.t list) result

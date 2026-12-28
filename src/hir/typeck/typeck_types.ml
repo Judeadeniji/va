@@ -69,10 +69,17 @@ let struct_fields ctx = function
   | _ -> None
 
 let enum_variants ctx = function
-  | [ name ] ->
+  | [ name ] -> (
+      match List.find_opt (fun (n, _, _, _) -> n = name) ctx.decls.enums with
+      | Some (_, is_error, variants, _) -> Some (is_error, variants)
+      | None ->
+          Option.map
+            (fun (_, is_error, variants, _) -> (is_error, variants))
+            (List.find_opt (fun (n, _, _, _) -> n = name) ctx.imported_enums))
+  | [ alias; name ] when List.mem_assoc alias ctx.import_aliases ->
       Option.map
         (fun (_, is_error, variants, _) -> (is_error, variants))
-        (List.find_opt (fun (n, _, _, _) -> n = name) ctx.decls.enums)
+        (List.find_opt (fun (n, _, _, _) -> n = name) ctx.imported_enums)
   | _ -> None
 
 let is_error_ty ctx = function
@@ -127,10 +134,52 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           Hir.Ty_invalid
       | [ alias; type_name ]
         when List.mem_assoc alias ctx.import_aliases
-             && List.mem_assoc type_name ctx.imported_structs ->
-          (* Imported struct identity is the bare nominal type, matching
-             the defining module's own HIR (diamond identity, D-MOD). *)
-          Hir.Ty_named [ type_name ]
+             && not (is_stdlib_module alias) -> (
+          (* Imported type identity is the bare nominal type, matching
+             the defining module's own HIR. A local type with the same
+             name would collide, so that is an error rather than a
+             silent conflation. *)
+          let local_clash =
+            List.exists (fun (n, _, _) -> n = type_name) ctx.decls.structs
+            || List.exists (fun (n, _, _, _) -> n = type_name) ctx.decls.enums
+          in
+          if local_clash then (
+            error ctx "E0201" ty.tspan
+              ("type `" ^ type_name
+             ^ "` is defined in this file and also imported from `" ^ alias
+             ^ "`, so the name is ambiguous. Rename one of them");
+            Hir.Ty_named [ type_name ])
+          else if List.mem_assoc type_name ctx.imported_structs then
+            Hir.Ty_named [ type_name ]
+          else
+            match
+              List.find_opt
+                (fun (n, _, _, _) -> n = type_name)
+                ctx.imported_enums
+            with
+            | Some (_, _, _, Hir.Private) ->
+                error ctx "E0202" ty.tspan
+                  ("type `" ^ type_name ^ "` is private to module `" ^ alias
+                 ^ "`. Mark it `pub` there if it should be shared");
+                Hir.Ty_named [ type_name ]
+            | Some _ -> Hir.Ty_named [ type_name ]
+            | None -> (
+                match
+                  List.find_opt
+                    (fun (n, _, _) -> n = type_name)
+                    ctx.imported_aliases
+                with
+                | Some (_, _, Hir.Private) ->
+                    error ctx "E0202" ty.tspan
+                      ("type `" ^ type_name ^ "` is private to module `" ^ alias
+                     ^ "`. Mark it `pub` there if it should be shared");
+                    Hir.Ty_invalid
+                | Some (_, target_ty, _) -> target_ty
+                | None ->
+                    error ctx "E0320" ty.tspan
+                      ("module `" ^ alias ^ "` has no type `" ^ type_name
+                     ^ "`. Check the spelling, or define it in that module");
+                    Hir.Ty_named [ type_name ]))
       | _ -> Hir.Ty_named names)
   | Ast.Ty_error -> Hir.Ty_error
   | Ast.Ty_optional t -> Hir.Ty_optional (resolve_ty_seen ctx seen t)

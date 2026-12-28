@@ -266,6 +266,110 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
     | Some ("thread.spawn" | "thread.scope" | "join" | "detach") ->
         Llvm_emit_call_thread.emit_thread_call st result (Option.get origin)
           args
+    | Some
+        ( "backdrop.root" | "backdrop.with_cancel" | "child" | "is_done"
+        | "check" | "cancel" | "close" | "with_deadline" | "with_timeout" )
+      when match args with
+           | recv :: _ ->
+               recv.Mir.vty = Hir.Ty_named [ "backdrop"; "Backdrop" ]
+               || recv.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
+           | [] -> true ->
+        let name = Option.get origin in
+        let node_of recv =
+          let op = S.operand st recv in
+          let r = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" r op);
+          r
+        in
+        let wrap node =
+          let a = S.fresh st in
+          S.line st
+            (Printf.sprintf
+               "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr %s, 0" a
+               node);
+          a
+        in
+        (match name with
+        | "backdrop.root" ->
+            st.S.aliases <- (result.Mir.vid, "zeroinitializer") :: st.S.aliases
+        | "backdrop.with_cancel" ->
+            let node = S.fresh st in
+            S.line st
+              (Printf.sprintf
+                 "  %s = call ptr @__va_backdrop_new(ptr null, i64 0)" node);
+            let bd = wrap node in
+            let pair_ty = T.llvm_ty ctx result.Mir.vty in
+            let a = S.fresh st in
+            S.line st
+              (Printf.sprintf
+                 "  %s = insertvalue %s zeroinitializer, { ptr, ptr } %s, 0" a
+                 pair_ty bd);
+            let b = S.fresh st in
+            S.line st
+              (Printf.sprintf "  %s = insertvalue %s %s, { ptr, ptr } %s, 1" b
+                 pair_ty a bd);
+            st.S.aliases <- (result.Mir.vid, b) :: st.S.aliases
+        | "child" | "with_deadline" | "with_timeout" -> (
+            match args with
+            | recv :: rest ->
+                let parent = node_of recv in
+                let deadline =
+                  match rest with d :: _ -> S.operand st d | [] -> "0"
+                in
+                let node = S.fresh st in
+                S.line st
+                  (Printf.sprintf
+                     "  %s = call ptr @__va_backdrop_new(ptr %s, i64 %s)" node
+                     parent deadline);
+                st.S.aliases <- (result.Mir.vid, wrap node) :: st.S.aliases
+            | [] ->
+                st.S.aliases <-
+                  (result.Mir.vid, "zeroinitializer") :: st.S.aliases)
+        | "is_done" -> (
+            match args with
+            | recv :: _ ->
+                let node = node_of recv in
+                let r = S.fresh st in
+                S.line st
+                  (Printf.sprintf
+                     "  %s = call i1 @__va_backdrop_is_done(ptr %s)" r node);
+                st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases
+            | [] -> st.S.aliases <- (result.Mir.vid, "0") :: st.S.aliases)
+        | "check" -> (
+            match args with
+            | recv :: _ ->
+                let node = node_of recv in
+                let done_ = S.fresh st in
+                S.line st
+                  (Printf.sprintf
+                     "  %s = call i1 @__va_backdrop_is_done(ptr %s)" done_ node);
+                let tag = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = select i1 %s, i32 1, i32 0" tag done_);
+                let ty = T.llvm_ty ctx result.Mir.vty in
+                let a = S.fresh st in
+                S.line st
+                  (Printf.sprintf
+                     "  %s = insertvalue %s zeroinitializer, i32 %s, 0" a ty tag);
+                st.S.aliases <- (result.Mir.vid, a) :: st.S.aliases
+            | [] ->
+                st.S.aliases <-
+                  (result.Mir.vid, "zeroinitializer") :: st.S.aliases)
+        | "cancel" | "close" -> (
+            match args with
+            | recv :: _ ->
+                let node = node_of recv in
+                S.line st
+                  (Printf.sprintf "  call void @__va_backdrop_cancel(ptr %s)"
+                     node);
+                st.S.aliases <-
+                  (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases
+            | [] ->
+                st.S.aliases <-
+                  (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases)
+        | _ -> ());
+        true
     | Some _ | None -> false
   then ()
   else
