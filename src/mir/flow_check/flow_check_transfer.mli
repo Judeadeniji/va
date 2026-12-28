@@ -1,0 +1,38 @@
+open Va_base
+open Va_hir
+
+type obligation = { ospan : Span.t; oname : string; oty : Hir.ty }
+
+type oblig_state =
+  | No_oblig
+  | Live of obligation
+  | Maybe_live of obligation
+  | Consumed
+
+type init_state = Init | Uninit | Maybe_init
+type slot_state = { init : init_state; oblig : oblig_state }
+
+type state = {
+  slots : (int * slot_state) list;
+  values : (int * oblig_state) list;
+  origins : (int * int) list;
+  global_addrs : int list;
+}
+
+type ctx = {
+  fn_refs : (int * string list) list;
+  decls : Mir.type_decl list;
+  collect : bool;
+  mutable diags : Diagnostic.t list;
+}
+
+val empty_state : state
+val slot_state : state -> int -> slot_state
+val set_value : state -> Mir.value -> oblig_state -> state
+val value_oblig : state -> Mir.value -> oblig_state
+val join_state : state -> state -> state
+val state_equal : state -> state -> bool
+val diag : string -> Span.t -> string -> Diagnostic.t
+val ty_name : Hir.ty -> string
+val report : ctx -> Diagnostic.t -> unit
+val transfer_instr : ctx -> state -> Mir.instr -> state
