@@ -115,7 +115,7 @@ type fn = {
 }
 
 type type_decl =
-  | Decl_struct of string * Hir.field list
+  | Decl_struct of string * Hir.field list * Hir.layout
   | Decl_enum of string * ty option * bool * Hir.variant list
   | Decl_alias of string * ty
 
@@ -125,6 +125,7 @@ type module_ = {
   mfns : fn list;
   mglobals : global list;
   mdecls : type_decl list;
+  mlink_libs : string list;
 }
 
 let rec is_must_consume_ty = function
@@ -150,7 +151,7 @@ let decl_fields decls path =
   let name = match List.rev path with n :: _ -> n | [] -> "" in
   List.find_map
     (function
-      | Decl_struct (n, fields) when n = name ->
+      | Decl_struct (n, fields, _) when n = name ->
           Some (List.map (fun (f : Hir.field) -> f.Hir.fty) fields)
       | Decl_enum (n, _, _, variants) when n = name ->
           Some

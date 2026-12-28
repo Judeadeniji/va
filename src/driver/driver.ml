@@ -255,6 +255,7 @@ let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
           { g with Mir.gname = prefix ^ "." ^ g.Mir.gname })
         m.Mir.mglobals;
     mdecls = m.Mir.mdecls;
+    mlink_libs = m.Mir.mlink_libs;
   }
 
 let merge_mir modules : Va_mir.Mir.module_ =
@@ -263,6 +264,9 @@ let merge_mir modules : Va_mir.Mir.module_ =
     Mir.mfns = List.concat_map (fun m -> m.Mir.mfns) modules;
     mglobals = List.concat_map (fun m -> m.Mir.mglobals) modules;
     mdecls = List.concat_map (fun m -> m.Mir.mdecls) modules;
+    mlink_libs =
+      List.concat_map (fun m -> m.Mir.mlink_libs) modules
+      |> List.sort_uniq compare;
   }
 
 let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
@@ -284,7 +288,8 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
               else
                 Error
                   (Printf.sprintf
-                     "error[E0202]: unknown import \"%s\" from %s: no such file, manifest dependency, or stdlib package (D-MOD-2)"
+                     "error[E0202]: unknown import \"%s\" from %s: no such \
+                      file, manifest dependency, or stdlib package (D-MOD-2)"
                      literal file)
           | Some path -> (
               match read_source path with
@@ -369,12 +374,11 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
       in
       if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
       else
-        let ir =
-          Va_codegen.emit_module ~source:(file, source) ~target (merge_mir mirs)
-        in
+        let merged = merge_mir mirs in
+        let ir = Va_codegen.emit_module ~source:(file, source) ~target merged in
         match Va_codegen.check_llvm_ir ir with
         | Error msg -> Error msg
-        | Ok () -> Ok ir)
+        | Ok () -> Ok (ir, merged.Va_mir.Mir.mlink_libs))
 
 let default_output () = if Sys.win32 then "a.exe" else "a.out"
 
@@ -446,24 +450,25 @@ let build (config : Cli.config) =
       exit 2);
   match Result.bind source (compile_source ~config ~file ~target) with
   | Error _ as err -> err
-  | Ok llvm_ir ->
+  | Ok (llvm_ir, link_libs) ->
       let llvm_ir =
         if config.Cli.debug_info || config.Cli.mode = Target.Debug then
-          llvm_ir
-          ^ "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n"
+          llvm_ir ^ "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n"
           ^ "!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, "
           ^ "producer: \"va 0.1.0\", isOptimized: false, runtimeVersion: 0, "
           ^ "emissionKind: FullDebug)\n"
           ^ "!1 = !{i32 2, !\"Dwarf Version\", i32 5}\n"
           ^ "!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
-          ^ Printf.sprintf
-              "!3 = !DIFile(filename: \"%s\", directory: \".\")\n" file
+          ^ Printf.sprintf "!3 = !DIFile(filename: \"%s\", directory: \".\")\n"
+              file
         else llvm_ir
       in
       let output =
         match config.Cli.output with Some o -> o | None -> default_output ()
       in
-      Llvm_toolchain.build ~libs:config.Cli.libs ~target ~llvm_ir ~output
+      Llvm_toolchain.build
+        ~libs:(config.Cli.libs @ link_libs)
+        ~target ~llvm_ir ~output
 
 let run_program path =
   let absolute = Filename.concat (Sys.getcwd ()) path in
@@ -618,10 +623,11 @@ let run_cases config ~bench =
               | Error msg ->
                   incr failures;
                   Printf.printf "FAIL %s (compile)\n%s\n" name msg
-              | Ok ir -> (
+              | Ok (ir, link_libs) -> (
                   let output = default_output () in
                   match
-                    Llvm_toolchain.build ~libs:[] ~target ~llvm_ir:ir ~output
+                    Llvm_toolchain.build ~libs:link_libs ~target ~llvm_ir:ir
+                      ~output
                   with
                   | Error msg ->
                       incr failures;
@@ -732,7 +738,7 @@ let doc config =
   | Some path -> (
       match read_source path with
       | Error msg -> fail msg
-      | Ok source ->
+      | Ok source -> (
           let target = target_of_config config in
           let file, _ = Va_syntax.Parser.parse_file_recover target source in
           let esc s =
@@ -774,7 +780,7 @@ let doc config =
                   Some (name, kind, docs))
               file.fitems
           in
-          (match config.Cli.message_format with
+          match config.Cli.message_format with
           | `Json ->
               print_endline
                 ("["
@@ -817,17 +823,18 @@ let lint_source path source =
             in
             match idx with
             | Some idx ->
-              let rest =
-                String.sub trimmed (idx + String.length prefix)
-                  (String.length trimmed - idx - String.length prefix)
-              in
-              let name =
-                String.split_on_char ' ' rest |> List.hd
-                |> String.split_on_char ':' |> List.hd
-                |> String.split_on_char '=' |> List.hd |> String.trim
-              in
-              if name = "" || String.starts_with ~prefix:"_" name then None
-              else Some name
+                let rest =
+                  String.sub trimmed
+                    (idx + String.length prefix)
+                    (String.length trimmed - idx - String.length prefix)
+                in
+                let name =
+                  String.split_on_char ' ' rest
+                  |> List.hd |> String.split_on_char ':' |> List.hd
+                  |> String.split_on_char '=' |> List.hd |> String.trim
+                in
+                if name = "" || String.starts_with ~prefix:"_" name then None
+                else Some name
             | None -> None)
           prefixes
       in
@@ -839,18 +846,18 @@ let lint_source path source =
                 if
                   String.split_on_char ' ' l
                   |> List.exists (fun w ->
-                         String.trim w = name
-                         || String.starts_with ~prefix:(name ^ ".") (String.trim w)
-                         || String.starts_with ~prefix:(name ^ "(") (String.trim w)
-                         || String.starts_with ~prefix:(name ^ "[") (String.trim w))
+                      String.trim w = name
+                      || String.starts_with ~prefix:(name ^ ".") (String.trim w)
+                      || String.starts_with ~prefix:(name ^ "(") (String.trim w)
+                      || String.starts_with ~prefix:(name ^ "[") (String.trim w))
                 then acc + 1
                 else acc)
               0 lines
           in
           if uses <= 1 then
             warnings :=
-              Printf.sprintf "%s:%d: warning[L0001]: unused variable `%s`"
-                path (i + 1) name
+              Printf.sprintf "%s:%d: warning[L0001]: unused variable `%s`" path
+                (i + 1) name
               :: !warnings
       | None -> ())
     lines;
@@ -880,11 +887,14 @@ let new_package config =
       Unix.mkdir (Filename.concat name "src") 0o755;
       Out_channel.with_open_bin (Filename.concat name "va.toml") (fun oc ->
           Printf.fprintf oc
-            "name = \"%s\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[dependencies]\n"
+            "name = \"%s\"\n\
+             version = \"0.1.0\"\n\
+             edition = \"2026\"\n\n\
+             [dependencies]\n"
             name);
       Out_channel.with_open_bin
-        (Filename.concat (Filename.concat name "src") "main.va") (fun oc ->
-          Out_channel.output_string oc "fn main(): i32 { 0 }\n");
+        (Filename.concat (Filename.concat name "src") "main.va")
+        (fun oc -> Out_channel.output_string oc "fn main(): i32 { 0 }\n");
       Printf.printf "created package %s\n" name
 
 let lsp _config =
@@ -919,22 +929,23 @@ let lsp _config =
     match read_message () with
     | None -> ()
     | Some msg ->
-        if String.contains msg '"' && String.length msg > 0 then (
-          let contains sub =
-            let n = String.length sub and h = String.length msg in
-            let rec go i = i + n <= h && (String.sub msg i n = sub || go (i + 1)) in
-            go 0
-          in
-          if contains "\"initialize\"" then
-            send
-              "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true}}}"
-          else if contains "\"shutdown\"" then
-            send "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null}"
-          else if contains "\"exit\"" then raise Exit);
+        (if String.contains msg '"' && String.length msg > 0 then
+           let contains sub =
+             let n = String.length sub and h = String.length msg in
+             let rec go i =
+               i + n <= h && (String.sub msg i n = sub || go (i + 1))
+             in
+             go 0
+           in
+           if contains "\"initialize\"" then
+             send
+               "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"textDocumentSync\":1,\"documentFormattingProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true}}}"
+           else if contains "\"shutdown\"" then
+             send "{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":null}"
+           else if contains "\"exit\"" then raise Exit);
         loop ()
   in
   try loop () with Exit -> ()
-
 
 let run () =
   match Cli.eval () with

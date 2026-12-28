@@ -17,7 +17,7 @@ let sanitize s =
 let fn_symbol name = if name = "main" then "main" else "va." ^ sanitize name
 
 let decl_name = function
-  | Mir.Decl_struct (n, _) -> n
+  | Mir.Decl_struct (n, _, _) -> n
   | Mir.Decl_enum (n, _, _, _) -> n
   | Mir.Decl_alias (n, _) -> n
 
@@ -44,7 +44,7 @@ let struct_fields ctx ty =
   match resolve_alias ctx ty with
   | Hir.Ty_named path -> (
       match decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields)) -> Some fields
+      | Some (Mir.Decl_struct (_, fields, _)) -> Some fields
       | Some (Mir.Decl_enum _) | Some (Mir.Decl_alias _) | None -> None)
   | Hir.Ty_record fields ->
       Some
@@ -265,8 +265,19 @@ let rec size_align ctx ty =
   | Hir.Ty_join_handle _ -> (2 * ptr, ptr)
   | Hir.Ty_named path -> (
       match decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields)) ->
-          struct_size ctx (List.map (fun f -> f.Hir.fty) fields)
+      | Some (Mir.Decl_struct (_, fields, layout)) ->
+          let tys = List.map (fun f -> f.Hir.fty) fields in
+          if layout.Hir.lpacked then
+            ( List.fold_left (fun acc t -> acc + fst (size_align ctx t)) 0 tys,
+              Option.value layout.Hir.lalign ~default:1 )
+          else
+            let size, align = struct_size ctx tys in
+            let align =
+              match layout.Hir.lalign with
+              | Some a -> max align a
+              | None -> align
+            in
+            (align_up size align, align)
       | Some (Mir.Decl_enum (_, _, _, variants)) ->
           let payload =
             List.fold_left
@@ -376,11 +387,13 @@ let rec llvm_ty ctx ty =
   | Hir.Ty_join_handle _ -> "{ ptr, ptr }"
   | Hir.Ty_named path -> (
       match decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields)) ->
-          "{ "
-          ^ String.concat ", "
+      | Some (Mir.Decl_struct (_, fields, layout)) ->
+          let inner =
+            String.concat ", "
               (List.map (fun f -> llvm_ty ctx f.Hir.fty) fields)
-          ^ " }"
+          in
+          if layout.Hir.lpacked then "<{ " ^ inner ^ " }>"
+          else "{ " ^ inner ^ " }"
       | Some (Mir.Decl_enum (_, _, _, variants)) ->
           let payload =
             List.fold_left
@@ -443,22 +456,25 @@ let datalayout (t : Va_base.Target.t) =
 let field_offset ctx ty field =
   let fields =
     match resolve_alias ctx ty with
-    | Hir.Ty_record fields -> Some (List.map (fun (n, t, _) -> (n, t)) fields)
+    | Hir.Ty_record fields ->
+        Some (false, List.map (fun (n, t, _) -> (n, t)) fields)
     | Hir.Ty_named path -> (
         match decl_of ctx path with
-        | Some (Mir.Decl_struct (_, fields)) ->
-            Some (List.map (fun f -> (f.Hir.fname, f.Hir.fty)) fields)
+        | Some (Mir.Decl_struct (_, fields, layout)) ->
+            Some
+              ( layout.Hir.lpacked,
+                List.map (fun f -> (f.Hir.fname, f.Hir.fty)) fields )
         | _ -> None)
     | _ -> None
   in
   match fields with
   | None -> None
-  | Some fields ->
+  | Some (packed, fields) ->
       let rec go off = function
         | [] -> None
         | (name, t) :: rest ->
             let size, align = size_align ctx t in
-            let off = align_up off align in
+            let off = if packed then off else align_up off align in
             if name = field then Some off else go (off + size) rest
       in
       go 0 fields

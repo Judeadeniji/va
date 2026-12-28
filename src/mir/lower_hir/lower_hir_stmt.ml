@@ -676,8 +676,8 @@ let lower_module target (m : Hir.module_) : Mir.module_ =
     List.filter_map
       (fun (item : Hir.item) ->
         match item.Hir.idesc with
-        | Hir.Item_struct { sname; sfields; _ } ->
-            Some (Mir.Decl_struct (sname, sfields))
+        | Hir.Item_struct { sname; sfields; slayout; _ } ->
+            Some (Mir.Decl_struct (sname, sfields, slayout))
         | Hir.Item_enum { ename; ebacking; eerror; evariants; _ } ->
             Some (Mir.Decl_enum (ename, ebacking, eerror, evariants))
         | Hir.Item_type_alias { tname; tty; _ } ->
@@ -702,4 +702,12 @@ let lower_module target (m : Hir.module_) : Mir.module_ =
             fn :: lifted)
       m.Hir.mitems
   in
-  { Mir.mfns = fns; mglobals = globals; mdecls = decls }
+  let mlink_libs =
+    List.concat_map
+      (fun (item : Hir.item) ->
+        match item.Hir.idesc with
+        | Hir.Item_fn { flink_libs; _ } -> flink_libs
+        | _ -> [])
+      m.Hir.mitems
+  in
+  { Mir.mfns = fns; mglobals = globals; mdecls = decls; mlink_libs }

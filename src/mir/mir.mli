@@ -153,7 +153,7 @@ type fn = {
 (** Type declarations carried for Phase 4 layout (struct/enum fields, variant
     order for opaque tags D-ERR-12, alias targets). *)
 type type_decl =
-  | Decl_struct of string * Hir.field list
+  | Decl_struct of string * Hir.field list * Hir.layout
   | Decl_enum of string * ty option * bool * Hir.variant list
   | Decl_alias of string * ty
 
@@ -163,6 +163,7 @@ type module_ = {
   mfns : fn list;
   mglobals : global list;
   mdecls : type_decl list;
+  mlink_libs : string list;
 }
 
 val is_must_consume_ty : ty -> bool

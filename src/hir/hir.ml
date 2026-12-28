@@ -167,6 +167,9 @@ and variant = {
   vspan : Span.t;
 }
 
+and layout = { lpacked : bool; lalign : int option; lc : bool }
+(** Struct layout attributes: #[packed], #[align(N)], #[c] (D-TYP-4). *)
+
 and item = { idesc : item_desc; ispan : Span.t }
 
 and item_desc =
@@ -177,9 +180,15 @@ and item_desc =
       fret : ty;
       fvariadic : bool;
       fextern : string option;
+      flink_libs : string list;
       fbody : block option;
     }
-  | Item_struct of { sname : string; svis : visibility; sfields : field list }
+  | Item_struct of {
+      sname : string;
+      svis : visibility;
+      sfields : field list;
+      slayout : layout;
+    }
   | Item_enum of {
       ename : string;
       evis : visibility;

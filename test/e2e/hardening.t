@@ -269,3 +269,30 @@ Closure use-then-shadow capture and unique closure symbols:
   > VAEOF
   $ ../../src/main.exe run clo.va; echo $?
   42
+
+Attributes validated, packed/align layout, link libs collected:
+
+  $ cat > attr.va <<'VAEOF'
+  > #[bogus]
+  > fn main(): i32 { 42 }
+  > VAEOF
+  $ ../../src/main.exe run attr.va 2>&1 | grep -c "unknown attribute"; true
+  1
+  $ cat > layout.va <<'VAEOF'
+  > #[packed]
+  > struct P { a: u8, b: i32 }
+  > #[align(16)]
+  > struct A { a: u8 }
+  > #[link("m")]
+  > extern "c" fn sqrt(x: f64): f64
+  > fn main(): i32 {
+  >     var p = P { a: 1, b: 41 }
+  >     if @size_of(P) != 5 { return 1 }
+  >     if @align_of(A) != 16 { return 2 }
+  >     if @size_of(A) != 16 { return 3 }
+  >     unsafe { if i32(sqrt(1764.0)) != 42 { return 4 } }
+  >     p.b + i32(p.a)
+  > }
+  > VAEOF
+  $ ../../src/main.exe run layout.va; echo $?
+  42

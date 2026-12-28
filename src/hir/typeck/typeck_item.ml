@@ -312,7 +312,136 @@ let rec c_representable ctx seen ty =
   | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
-let validate_extern ctx span (item : Ast.item) linkage_opt param_tys ret_ty =
+(* Attribute validation (Q-SYN-4): every #[...] must be known for its
+   position and well-formed; unknown or misplaced attributes are errors,
+   never silently ignored. Known-but-unimplemented attributes also error
+   until their semantics land, except documented optimization hints. *)
+let attr_string_arg (attr : Ast.attribute) =
+  match attr.aargs with
+  | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ->
+      Typeck_fmt.decode_string_literal lit.ltext
+  | _ -> None
+
+let attr_int_arg (attr : Ast.attribute) =
+  match attr.aargs with
+  | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ->
+      int_of_string_opt (String.trim lit.ltext)
+  | _ -> None
+
+let attr_name_arg (attr : Ast.attribute) =
+  match attr.aargs with
+  | [ { Ast.edesc = Ast.Expr_name [ id ]; _ } ] -> Some id.name
+  | [ { Ast.edesc = Ast.Expr_type { Ast.tdesc = Ast.Ty_name [ id ]; _ }; _ } ]
+    ->
+      Some id.name
+  | _ -> None
+
+let validate_attributes ctx ~position (attrs : Ast.attribute list) =
+  let seen = ref [] in
+  List.iter
+    (fun (attr : Ast.attribute) ->
+      let name = attr.aname.name in
+      if List.mem name !seen then
+        error ctx "E0300" attr.aspan ("duplicate attribute #[" ^ name ^ "]")
+      else seen := name :: !seen;
+      let bad_args msg = error ctx "E0300" attr.aspan msg in
+      let misplaced () =
+        error ctx "E0300" attr.aspan
+          ("attribute #[" ^ name ^ "] is not allowed on " ^ position)
+      in
+      let unimplemented () =
+        error ctx "E0300" attr.aspan
+          ("attribute #[" ^ name
+         ^ "] is recognized but not yet implemented; refusing to ignore it")
+      in
+      match (position, name) with
+      | "struct", ("packed" | "c") ->
+          if attr.aargs <> [] then
+            bad_args ("#[" ^ name ^ "] takes no arguments")
+      | "struct", "align" -> (
+          match attr_int_arg attr with
+          | Some n when n > 0 && n land (n - 1) = 0 && n <= 4096 -> ()
+          | _ ->
+              bad_args
+                "#[align(N)] requires a power-of-two N in 1..4096 (D-TYP-4)")
+      | "field", "align" -> unimplemented ()
+      | "enum", "repr" -> unimplemented ()
+      | "fn", "inline" -> (
+          match attr.aargs with
+          | [] -> ()
+          | _ -> (
+              match attr_name_arg attr with
+              | Some ("always" | "never") -> ()
+              | _ -> bad_args "#[inline] takes always or never (D-FUN-7)"))
+      | "fn", "cold" ->
+          if attr.aargs <> [] then bad_args "#[cold] takes no arguments"
+      | "fn", "callconv" -> (
+          match attr_string_arg attr with
+          | Some conv ->
+              let arch = ctx.target.Va_base.Target.arch in
+              let os = ctx.target.Va_base.Target.os in
+              let ok =
+                match conv with
+                | "sysv64" ->
+                    arch = Va_base.Target.X86_64 && os <> Va_base.Target.Windows
+                | "win64" -> arch = Va_base.Target.X86_64
+                | "stdcall" | "fastcall" | "cdecl" -> arch = Va_base.Target.X86
+                | "naked" -> true
+                | _ -> false
+              in
+              if not ok then
+                error ctx "E0300" attr.aspan
+                  ("unsupported #[callconv(\"" ^ conv
+                 ^ "\")] on this target (D-FUN-8)")
+          | None -> bad_args "#[callconv] takes one string argument (D-FUN-8)")
+      | "fn", "link" -> (
+          match attr_string_arg attr with
+          | Some lib when lib <> "" -> ()
+          | _ ->
+              bad_args "#[link] takes one non-empty string argument (D-SYS-1)")
+      | "fn", ("blocking" | "naked" | "interrupt" | "no_rt") -> unimplemented ()
+      | "fn", "max_stack" -> unimplemented ()
+      | _, "deprecated" -> (
+          match attr_string_arg attr with
+          | Some _ -> ()
+          | None -> bad_args "#[deprecated] takes one string argument")
+      | _, "allow" -> (
+          match attr_name_arg attr with
+          | Some _ -> ()
+          | None -> bad_args "#[allow] takes one warning name (D-DIA-6)")
+      | "binding", "thread_local" -> unimplemented ()
+      | "test", "tag" -> (
+          match attr_string_arg attr with
+          | Some _ -> ()
+          | None -> bad_args "#[tag] takes one string argument")
+      | ( _,
+          ( "packed" | "c" | "align" | "inline" | "cold" | "callconv" | "link"
+          | "blocking" | "naked" | "interrupt" | "no_rt" | "max_stack"
+          | "thread_local" | "tag" | "repr" | "shared" | "cfg" | "name" ) ) ->
+          misplaced ()
+      | _ ->
+          error ctx "E0300" attr.aspan
+            ("unknown attribute #[" ^ name ^ "] on " ^ position))
+    attrs
+
+let layout_of_attrs (attrs : Ast.attribute list) : Hir.layout =
+  List.fold_left
+    (fun (acc : Hir.layout) (attr : Ast.attribute) ->
+      match attr.aname.name with
+      | "packed" -> { acc with Hir.lpacked = true }
+      | "c" -> { acc with Hir.lc = true }
+      | "align" -> { acc with Hir.lalign = attr_int_arg attr }
+      | _ -> acc)
+    { Hir.lpacked = false; lalign = None; lc = false }
+    attrs
+
+let link_libs_of_attrs (attrs : Ast.attribute list) =
+  List.filter_map
+    (fun (attr : Ast.attribute) ->
+      if attr.aname.name = "link" then attr_string_arg attr else None)
+    attrs
+
+let validate_extern ctx span (_item : Ast.item) linkage_opt param_tys ret_ty =
   (match linkage_opt with
   | Some linkage ->
       let arch = ctx.target.Va_base.Target.arch in
@@ -345,48 +474,39 @@ let validate_extern ctx span (item : Ast.item) linkage_opt param_tys ret_ty =
              ^ " is not C-representable at an extern boundary (D-SYS-1)"))
         (ret_ty :: param_tys)
   | None -> ());
-  List.iter
-    (fun (attr : Ast.attribute) ->
-      match attr.aname.name with
-      | "callconv" -> (
-          match attr.aargs with
-          | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ->
-              let conv =
-                String.trim lit.ltext |> fun t ->
-                if String.length t >= 2 && t.[0] = '"' then
-                  String.sub t 1 (String.length t - 2)
-                else t
-              in
-              let arch = ctx.target.Va_base.Target.arch in
-              let os = ctx.target.Va_base.Target.os in
-              let ok =
-                match conv with
-                | "sysv64" ->
-                    arch = Va_base.Target.X86_64 && os <> Va_base.Target.Windows
-                | "win64" -> arch = Va_base.Target.X86_64
-                | "stdcall" | "fastcall" | "cdecl" -> arch = Va_base.Target.X86
-                | "naked" -> true
-                | _ -> false
-              in
-              if not ok then
-                error ctx "E0300" attr.aspan
-                  ("unsupported #[callconv(\"" ^ conv
-                 ^ "\")] on this target (D-FUN-8)")
-          | _ ->
-              error ctx "E0300" attr.aspan
-                "#[callconv] takes one string argument (D-FUN-8)")
-      | "link" -> (
-          match attr.aargs with
-          | [ { Ast.edesc = Ast.Expr_literal _; _ } ] -> ()
-          | _ ->
-              error ctx "E0300" attr.aspan
-                "#[link] takes one string argument (D-SYS-1)")
-      | _ -> ())
-    item.iattrs
+  ()
 
 let check_item checker ctx env (item : Ast.item) : Hir.item =
   let span = item.ispan in
   let mk idesc = { Hir.idesc; ispan = span } in
+  (match item.idesc with
+  | Ast.Item_fn _ -> validate_attributes ctx ~position:"fn" item.iattrs
+  | Ast.Item_struct s ->
+      validate_attributes ctx ~position:"struct" item.iattrs;
+      let layout = layout_of_attrs item.iattrs in
+      if layout.Hir.lpacked && layout.Hir.lc then
+        error ctx "E0300" span "#[packed] and #[c] layouts conflict (D-TYP-4)";
+      List.iter
+        (fun (f : Ast.field) ->
+          validate_attributes ctx ~position:"field" f.fattrs)
+        s.sfields
+  | Ast.Item_enum e ->
+      validate_attributes ctx ~position:"enum" item.iattrs;
+      List.iter
+        (fun (v : Ast.variant) ->
+          validate_attributes ctx ~position:"variant" v.vattrs;
+          List.iter
+            (fun (f : Ast.field) ->
+              validate_attributes ctx ~position:"field" f.fattrs)
+            v.vpayload)
+        e.evariants
+  | Ast.Item_type_alias _ ->
+      validate_attributes ctx ~position:"type alias" item.iattrs
+  | Ast.Item_binding _ ->
+      validate_attributes ctx ~position:"binding" item.iattrs
+  | Ast.Item_test _ -> validate_attributes ctx ~position:"test" item.iattrs
+  | Ast.Item_comptime _ | Ast.Item_invalid ->
+      validate_attributes ctx ~position:"item" item.iattrs);
   match item.idesc with
   | Ast.Item_fn f ->
       let hparams =
@@ -485,6 +605,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
              fret = ret;
              fvariadic = variadic;
              fextern = f.fextern;
+             flink_libs = link_libs_of_attrs item.iattrs;
              fbody = hbody;
            })
   | Ast.Item_struct s ->
@@ -504,7 +625,12 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       in
       mk
         (Hir.Item_struct
-           { sname = s.sname.name; svis = visibility s.svis; sfields = fields })
+           {
+             sname = s.sname.name;
+             svis = visibility s.svis;
+             sfields = fields;
+             slayout = layout_of_attrs item.iattrs;
+           })
   | Ast.Item_enum e ->
       let seen = ref [] in
       List.iter
