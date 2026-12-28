@@ -142,3 +142,27 @@ Inline asm operands and clobbers:
   > VAEOF
   $ ../../src/main.exe run asm.va; echo $?
   42
+
+Switch payload fields, guard bindings, errdefer on error exit:
+
+  $ cat > switch.va <<'VAEOF'
+  > enum Shape { Rect(w: i32, h: i32), Empty }
+  > fn main(): i32 { s = Shape.Rect(w: 4, h: 2)
+  >     switch s {
+  >     case Shape.Rect => |a, b| { a * 10 + b }
+  >     case Shape.Empty { 0 }
+  >     } }
+  > VAEOF
+  $ ../../src/main.exe run switch.va; echo $?
+  42
+  $ cat > errdefer.va <<'VAEOF'
+  > enum(error) E { Bad }
+  > var g: i32 = 0
+  > fn f(): i32 | E { errdefer unsafe { g = g * 10 + 1 }
+  >     defer unsafe { g = g * 10 + 2 }
+  >     E.Bad }
+  > fn main(): i32 { v = f()
+  >     if @is_error(v) { unsafe { g } } else { 0 } }
+  > VAEOF
+  $ ../../src/main.exe run errdefer.va; echo $?
+  21

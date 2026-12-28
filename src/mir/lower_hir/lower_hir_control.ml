@@ -119,13 +119,59 @@ and lower_switch ops st e scrutinee arms =
               span);
         B.switch_to st arm_block;
         B.push_scope st;
+        (* Bind pattern names (guard bindings) and payload fields. *)
+        (match arm.Hir.apat with
+        | Some pat -> (
+            match pat.Hir.pdesc with
+            | Hir.Pat_name name ->
+                let slot = B.new_slot st name pat.Hir.pty arm.Hir.aspan in
+                B.bind st name slot;
+                B.emit st (Mir.Store (slot, sv)) arm.Hir.aspan
+            | Hir.Pat_tuple pats ->
+                List.iteri
+                  (fun i (sub : Hir.pattern) ->
+                    match sub.Hir.pdesc with
+                    | Hir.Pat_name name ->
+                        let slot =
+                          B.new_slot st name sub.Hir.pty arm.Hir.aspan
+                        in
+                        B.bind st name slot;
+                        let elem =
+                          B.emit_value st name sub.Hir.pty sv.Mir.vprov
+                            (Mir.Extract (sv, string_of_int i))
+                            arm.Hir.aspan
+                        in
+                        B.emit st (Mir.Store (slot, elem)) arm.Hir.aspan
+                    | _ -> ())
+                  pats
+            | Hir.Pat_record (_, fields) ->
+                List.iter
+                  (fun (field, (sub : Hir.pattern)) ->
+                    match sub.Hir.pdesc with
+                    | Hir.Pat_name name ->
+                        let slot =
+                          B.new_slot st name sub.Hir.pty arm.Hir.aspan
+                        in
+                        B.bind st name slot;
+                        let elem =
+                          B.emit_value st name sub.Hir.pty sv.Mir.vprov
+                            (Mir.Extract (sv, field))
+                            arm.Hir.aspan
+                        in
+                        B.emit st (Mir.Store (slot, elem)) arm.Hir.aspan
+                    | _ -> ())
+                  fields
+            | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _
+            | Hir.Pat_path _ | Hir.Pat_invalid ->
+                ())
+        | None -> ());
         List.iter
-          (fun (name, ty) ->
+          (fun (field, name, ty) ->
             let slot = B.new_slot st name ty arm.Hir.aspan in
             B.bind st name slot;
             let payload =
               B.emit_value st name ty sv.Mir.vprov
-                (Mir.Extract (sv, name))
+                (Mir.Extract (sv, field))
                 arm.Hir.aspan
             in
             B.emit st (Mir.Store (slot, payload)) arm.Hir.aspan)

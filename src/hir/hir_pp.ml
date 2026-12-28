@@ -240,7 +240,7 @@ and arm_to_string a =
   ^ (if a.apayload = [] then ""
      else
        " |"
-       ^ join (List.map (fun (n, t) -> n ^ ": " ^ ty_to_string t) a.apayload)
+       ^ join (List.map (fun (_, n, t) -> n ^ ": " ^ ty_to_string t) a.apayload)
        ^ "|")
   ^ " " ^ block_to_string a.abody ^ ")"
 

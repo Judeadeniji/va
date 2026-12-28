@@ -252,10 +252,18 @@ fn work(): i32 | FileError {
       alloca %x.0: i32
       store %x.0, %v6
       %v7: i32 = load %x.0
-      jump bb3(%v7)
+      %v9: (i32 | FileError) = make_error_union %v7, ok
+      %v10: bool = is_error %v9
+      branch %v10, bb4(), bb5()
     bb3 block.exit(%v8: i32):
-      %v9: (i32 | FileError) = make_error_union %v8, ok
-      return %v9
+      %v13: (i32 | FileError) = make_error_union %v8, ok
+      return %v13
+    bb4 block.err:
+      %v11: (fn (): void) = fn_ref cleanup
+      %v12: void = call %v11()
+      jump bb3(%v7)
+    bb5 block.ok:
+      jump bb3(%v7)
     }
     |}]
 

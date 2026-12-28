@@ -106,7 +106,7 @@ and else_branch = Else_block of block | Else_if of expr
 and arm = {
   apat : pattern option;
   aguard : expr option;
-  apayload : (string * ty) list;
+  apayload : (string * string * ty) list;
   abody : block;
   aspan : Span.t;
 }

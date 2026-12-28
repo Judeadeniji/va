@@ -63,11 +63,41 @@ let rec lower_block ops st (block : Hir.block) : Mir.value =
                   v.Mir.vprov
               in
               let join = B.new_block st "block.exit" [ join_param ] in
-              if not (B.is_terminated st) then
-                B.cleanup_then ops st ~error:false ~entries
-                  (Mir.Jump
-                     (join.B.bid, [ E.coerce st v block.Hir.bty last.Hir.sspan ]))
-                  last.Hir.sspan;
+              (if not (B.is_terminated st) then
+                 let coerced = E.coerce st v block.Hir.bty last.Hir.sspan in
+                 match (block.Hir.bty, st.B.ret_ty) with
+                 | Hir.Ty_error_union _, _ | _, Hir.Ty_error_union _ ->
+                     (* errdefer runs when the block value is an error
+                       (D-CTL-6), including final-expression exits.
+                       The final value may still need coercion to the
+                       function return error union. *)
+                     let check_v =
+                       match st.B.ret_ty with
+                       | Hir.Ty_error_union _ ->
+                           E.coerce st v st.B.ret_ty last.Hir.sspan
+                       | _ -> coerced
+                     in
+                     let is_err =
+                       B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown
+                         (Mir.Is_error check_v) last.Hir.sspan
+                     in
+                     let err_b = B.new_block st "block.err" [] in
+                     let ok_b = B.new_block st "block.ok" [] in
+                     B.terminate st
+                       (Mir.Branch (is_err, err_b.B.bid, [], ok_b.B.bid, []))
+                       last.Hir.sspan;
+                     B.switch_to st err_b;
+                     B.cleanup_then ops st ~error:true ~entries
+                       (Mir.Jump (join.B.bid, [ coerced ]))
+                       last.Hir.sspan;
+                     B.switch_to st ok_b;
+                     B.cleanup_then ops st ~error:false ~entries
+                       (Mir.Jump (join.B.bid, [ coerced ]))
+                       last.Hir.sspan
+                 | _ ->
+                     B.cleanup_then ops st ~error:false ~entries
+                       (Mir.Jump (join.B.bid, [ coerced ]))
+                       last.Hir.sspan);
               B.switch_to st join;
               join_param
         | _ ->

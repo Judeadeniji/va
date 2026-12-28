@@ -154,17 +154,14 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               let payload =
                 List.mapi
                   (fun i id ->
-                    let ty =
-                      match List.nth_opt payload_fields i with
-                      | Some field -> field.Hir.fty
-                      | None -> Hir.Ty_invalid
-                    in
-                    (id.Ast.name, ty))
+                    match List.nth_opt payload_fields i with
+                    | Some field -> (field.Hir.fname, id.Ast.name, field.Hir.fty)
+                    | None -> (id.Ast.name, id.Ast.name, Hir.Ty_invalid))
                   arm.arm_payload
               in
               let arm_env =
                 List.fold_left2
-                  (fun env id (_, ty) ->
+                  (fun env id (_, _, ty) ->
                     let env', duplicate =
                       Name_res.define env
                         {
@@ -381,7 +378,9 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
         walk_expr scrut;
         List.iter
           (fun arm ->
-            List.iter (fun (n, _) -> defined := n :: !defined) arm.Hir.apayload;
+            List.iter
+              (fun (_, n, _) -> defined := n :: !defined)
+              arm.Hir.apayload;
             Option.iter walk_expr arm.Hir.aguard;
             walk_block arm.Hir.abody)
           arms
