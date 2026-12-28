@@ -16,7 +16,14 @@ let record_like st n =
   match S.peek_n_kind st (n + 1) with
   | Token.Ident -> (
       match S.peek_n_kind st (n + 2) with
-      | Token.Punct (Token.Colon | Token.Comma | Token.RBrace) -> true
+      | Token.Punct Token.Colon ->
+          (* { x: i32 = 42 } is a block with an annotated binding,
+             not a record literal. *)
+          not
+            (match S.peek_n_kind st (n + 4) with
+            | Token.Punct Token.Eq -> true
+            | _ -> false)
+      | Token.Punct (Token.Comma | Token.RBrace) -> true
       | _ -> false)
   | _ -> false
 
@@ -432,7 +439,10 @@ and parse_record ps st path =
       S.error_here st ~code:"E0108" "expected `}` after record literal";
       (List.rev acc, (S.peek st).Token.span))
     else
+      let before = S.peek st in
       let name = S.expect_ident st "a field name" in
+      (* Progress guarantee: never loop on an unexpected token. *)
+      if S.peek st == before then ignore (S.advance st);
       let value =
         if S.eat_punct st Token.Colon then (
           S.skip_newlines st;

@@ -612,7 +612,48 @@ and lower_call ops st e kind callee args =
 and lower_plain_call ops st e kind callee args =
   let span = e.Hir.espan in
   let callee_v = lower_expr ops st callee in
-  let values = List.map (fun a -> lower_expr ops st a.Hir.aexpr) args in
+  (* Rest parameters (D-FUN-5): materialize trailing arguments as a
+     caller-stack array passed as a slice. *)
+  let values =
+    match callee.Hir.ety with
+    | Hir.Ty_fn fn_ty
+      when List.exists (fun (_, _, rest) -> rest) fn_ty.Hir.params
+           && not (List.exists (fun a -> a.Hir.aspread) args) ->
+        let fixed =
+          List.length
+            (List.filter (fun (_, _, rest) -> not rest) fn_ty.Hir.params)
+        in
+        let fixed_args, rest_args =
+          List.fold_left
+            (fun (f, r) (i, a) ->
+              if i < fixed then (a :: f, r) else (f, a :: r))
+            ([], [])
+            (List.mapi (fun i a -> (i, a)) args)
+        in
+        let fixed_values =
+          List.map
+            (fun a -> lower_expr ops st a.Hir.aexpr)
+            (List.rev fixed_args)
+        in
+        let rest_values =
+          List.map (fun a -> lower_expr ops st a.Hir.aexpr) (List.rev rest_args)
+        in
+        let elem_ty =
+          match List.find_opt (fun (_, _, rest) -> rest) fn_ty.Hir.params with
+          | Some (_, Hir.Ty_slice (elem, _), _) -> elem
+          | Some (_, t, _) -> t
+          | None -> Hir.Ty_invalid
+        in
+        let array_ty = Hir.Ty_array (Some (List.length rest_values), elem_ty) in
+        let agg =
+          B.emit_value st "rest" array_ty Mir.Prov_unknown
+            (Mir.Aggregate (Mir.Agg_array, rest_values))
+            span
+        in
+        let slice = coerce st agg (Hir.Ty_slice (elem_ty, true)) span in
+        fixed_values @ [ slice ]
+    | _ -> List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
+  in
   let call_kind =
     match kind with
     | Hir.Call_extern -> Mir.Call_extern

@@ -163,7 +163,9 @@ and parse_record_fields ps st =
     S.skip_newlines st;
     if S.at_punct st Token.RBrace || S.at_eof st then List.rev acc
     else
+      let before = S.position st in
       let name = S.expect_ident st "a field name in record pattern" in
+      if S.position st = before then ignore (S.advance st);
       let sub =
         if S.eat_punct st Token.Colon then (
           S.skip_newlines st;

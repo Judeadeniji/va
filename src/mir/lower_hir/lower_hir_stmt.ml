@@ -322,12 +322,31 @@ and lower_continue ops st stmt label =
 
 and lower_for ops st stmt label pat iterable body =
   let span = stmt.Hir.sspan in
-  let iterable_v = ops.B.expr st iterable in
+  let iterable_v =
+    match iterable.Hir.ety with
+    | Hir.Ty_array (Some n, elem) -> (
+        match E.addr_of_expr ops st iterable with
+        | Some addr ->
+            let zero_v = zero st (Hir.Ty_int Hir.Usize) span in
+            let len_v =
+              B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+                (Mir.Const (Hir.Lit_int, string_of_int n))
+                span
+            in
+            B.emit_value st "for.slice"
+              (Hir.Ty_slice (elem, false))
+              addr.Mir.vprov
+              (Mir.Make_slice (addr, zero_v, len_v))
+              span
+        | None -> ops.B.expr st iterable)
+    | _ -> ops.B.expr st iterable
+  in
   let elem_ty = pat.Hir.pty in
   let index_slot = B.new_slot st "for.index" (Hir.Ty_int Hir.Usize) span in
   let start =
     match iterable.Hir.edesc with
-    | Hir.Expr_range (Some lo, _, _) -> ops.B.expr st lo
+    | Hir.Expr_range (Some lo, _, _) ->
+        E.coerce st (ops.B.expr st lo) (Hir.Ty_int Hir.Usize) span
     | _ -> zero st (Hir.Ty_int Hir.Usize) span
   in
   B.emit st (Mir.Store (index_slot, start)) span;
@@ -344,7 +363,7 @@ and lower_for ops st stmt label pat iterable body =
   let limit =
     match iterable.Hir.edesc with
     | Hir.Expr_range (_, Some hi, inclusive) ->
-        let hv = ops.B.expr st hi in
+        let hv = E.coerce st (ops.B.expr st hi) (Hir.Ty_int Hir.Usize) span in
         if inclusive then
           B.emit_value st "for.limit" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
             (Mir.Binary
@@ -370,7 +389,7 @@ and lower_for ops st stmt label pat iterable body =
   B.push_scope st;
   let elem =
     match iterable.Hir.edesc with
-    | Hir.Expr_range _ -> index
+    | Hir.Expr_range _ -> E.coerce st index elem_ty span
     | _ ->
         let addr =
           B.emit_value st "for.addr" (Hir.Ty_pointer elem_ty)

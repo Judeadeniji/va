@@ -48,6 +48,7 @@ val peek2_kind : t -> Token.kind
 
 val peek_n_kind : t -> int -> Token.kind
 val at_eof : t -> bool
+val position : t -> int
 
 val advance : t -> Token.t
 (** Consume and return the current token. Never advances past [Eof]. *)

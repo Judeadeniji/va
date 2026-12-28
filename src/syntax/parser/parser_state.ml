@@ -37,6 +37,7 @@ let make tokens =
   }
 
 let diagnostics st = List.rev st.diags
+let position st = st.pos
 
 let peek_at st n =
   let i = min (st.pos + n) (Array.length st.tokens - 1) in

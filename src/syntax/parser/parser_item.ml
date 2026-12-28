@@ -305,8 +305,10 @@ and parse_variants ps st =
     S.skip_newlines st;
     if S.at_punct st Token.RBrace || S.at_eof st then List.rev acc
     else
+      let before = S.position st in
       let start = (S.peek st).Token.span in
       let vname = S.expect_ident st "an enum variant name" in
+      if S.position st = before then ignore (S.advance st);
       S.skip_newlines st;
       let vpayload, vdiscriminant =
         if S.at_punct st Token.LParen then (
@@ -386,7 +388,10 @@ let parse_file_items ps st =
     S.skip_newlines st;
     if S.at_eof st then List.rev acc
     else
+      let before = S.position st in
       let item = parse_item ps st in
+      (* Progress guarantee against recovery loops. *)
+      if S.position st = before then ignore (S.advance st);
       (match S.peek_kind st with
       | Token.Newline | Token.Eof -> ()
       | _ ->

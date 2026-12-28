@@ -101,7 +101,9 @@ let rec parse_block ps st =
           S.error_here st ~code:"E0108" "expected `}` to close block";
           (List.rev acc, (S.peek st).Token.span)
       | _ ->
+          let before = S.position st in
           let stmt = parse_stmt ps st in
+          if S.position st = before then ignore (S.advance st);
           (match S.peek_kind st with
           | Token.Newline | Token.Eof | Token.Punct Token.RBrace -> ()
           | _ ->

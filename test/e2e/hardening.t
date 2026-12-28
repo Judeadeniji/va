@@ -166,3 +166,20 @@ Switch payload fields, guard bindings, errdefer on error exit:
   > VAEOF
   $ ../../src/main.exe run errdefer.va; echo $?
   21
+
+Rest parameters, for over arrays, annotated block binding:
+
+  $ cat > rest.va <<'VAEOF'
+  > fn sum(...xs: i32): i32 { xs[0] + xs[1] }
+  > fn main(): i32 { sum(40, 2) }
+  > VAEOF
+  $ ../../src/main.exe run rest.va; echo $?
+  42
+  $ cat > shadow.va <<'VAEOF'
+  > fn main(): i32 { x = 41
+  >     var y: i32 = { x: i32 = 42
+  >         x }
+  >     y }
+  > VAEOF
+  $ ../../src/main.exe run shadow.va; echo $?
+  42
