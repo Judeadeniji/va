@@ -143,13 +143,17 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
       B.emit_value st "closure" e.Hir.ety Mir.Prov_unknown
         (Mir.Closure (name, []))
         span
-  | Hir.Expr_intrinsic (name, args) ->
+  | Hir.Expr_intrinsic (name, ty_arg, field, args) ->
       let values = List.map (lower_expr ops st) args in
       let prov =
-        match values with v :: _ -> v.Mir.vprov | [] -> Mir.Prov_unknown
+        (* Only @ptr_cast preserves provenance; loads/casts produce
+           fresh values that do not alias the frame slot. *)
+        match (name, values) with
+        | "ptr_cast", v :: _ -> v.Mir.vprov
+        | _ -> Mir.Prov_unknown
       in
       B.emit_value st "intrinsic" e.Hir.ety prov
-        (Mir.Intrinsic (name, values))
+        (Mir.Intrinsic (name, ty_arg, field, values))
         span
   | Hir.Expr_type _ -> zero st e.Hir.ety span
   | Hir.Expr_unsafe block -> ops.B.block_value st block

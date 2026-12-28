@@ -141,7 +141,7 @@ let operands_of = function
   | Mir.Binary (_, a, b, _) -> [ a; b ]
   | Mir.Unary (_, v) -> [ v ]
   | Mir.Call (callee, args, _) -> callee :: args
-  | Mir.Intrinsic (_, args) -> args
+  | Mir.Intrinsic (_, _, _, args) -> args
   | Mir.Convert (v, _) -> [ v ]
   | Mir.Aggregate (_, vs) -> vs
   | Mir.Extract (v, _) -> [ v ]

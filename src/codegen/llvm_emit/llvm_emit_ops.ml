@@ -205,7 +205,7 @@ let binary st result op a b checked unwind =
              ll (S.operand st a) (S.operand st b))
       else checked_arith st result op a b checked unwind
 
-let intrinsic st result name args unwind =
+let intrinsic st result name ty_arg field args unwind =
   let ctx = st.S.env.ctx in
   let bits = T.ptr_bits ctx in
   match (name, args, result) with
@@ -255,13 +255,13 @@ let intrinsic st result name args unwind =
         (Printf.sprintf "  %s = extractvalue %s %s, 0" tag
            (T.llvm_ty ctx a.Mir.vty) (S.operand st a));
       assign_typed st result (Printf.sprintf "icmp ne i32 %s, 0" tag)
-  | ("size_of" | "align_of" | "offset_of" | "type_info"), _, Some r ->
-      (* Type argument is not carried in MIR (flagged); recover size from
-         the result slot type when the argument value retained it. *)
+  | ("size_of" | "align_of" | "offset_of"), _, Some r ->
       let value =
-        match args with
-        | a :: _ when name = "size_of" -> fst (T.size_align ctx a.Mir.vty)
-        | a :: _ when name = "align_of" -> snd (T.size_align ctx a.Mir.vty)
+        match (name, ty_arg, field) with
+        | "size_of", Some t, _ -> fst (T.size_align ctx t)
+        | "align_of", Some t, _ -> snd (T.size_align ctx t)
+        | "offset_of", Some t, Some f ->
+            Option.value (T.field_offset ctx t f) ~default:0
         | _ -> 0
       in
       ignore bits;
@@ -269,6 +269,17 @@ let intrinsic st result name args unwind =
         (V.convert st
            { r with Mir.vty = Hir.Ty_int Hir.Usize }
            (string_of_int value) r.Mir.vty)
+  | "type_info", _, Some r ->
+      let size, align =
+        match ty_arg with Some t -> T.size_align ctx t | None -> (0, 0)
+      in
+      let ll = T.llvm_ty ctx r.Mir.vty in
+      let step1 = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i%d %d, 0" step1
+           ll bits size);
+      assign_typed st result
+        (Printf.sprintf "insertvalue %s %s, i%d %d, 1" ll step1 bits align)
   | _ -> (
       match result with
       | Some r -> assign st result (T.zero ctx r.Mir.vty)

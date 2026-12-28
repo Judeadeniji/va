@@ -183,8 +183,12 @@ let rec expr_to_string e =
         "(closure " ^ ty_to_string (Ty_fn sig_) ^ " ("
         ^ join (List.map (fun (n, t) -> n ^ ": " ^ ty_to_string t) params)
         ^ ") " ^ block_to_string b ^ ")"
-    | Expr_intrinsic (n, args) ->
+    | Expr_intrinsic (n, ty_arg, field, args) ->
         "(intrinsic @" ^ n
+        ^ (match ty_arg with
+          | Some t -> " (type " ^ ty_to_string t ^ ")"
+          | None -> "")
+        ^ (match field with Some f -> " " ^ f | None -> "")
         ^ (if args = [] then "" else " " ^ join (List.map expr_to_string args))
         ^ ")"
     | Expr_type t -> "(type " ^ ty_to_string t ^ ")"

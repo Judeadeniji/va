@@ -150,7 +150,8 @@ let emit_instr st (instr : Mir.instr) =
             }
           in
           C.emit_call st dummy callee args kind unwind)
-  | Mir.Intrinsic (name, args) -> Ops.intrinsic st result name args unwind
+  | Mir.Intrinsic (name, ty_arg, field, args) ->
+      Ops.intrinsic st result name ty_arg field args unwind
   | Mir.Convert (v, target) ->
       assign st result (V.convert st v (S.operand st v) target)
   | Mir.Aggregate (kind, values) -> (

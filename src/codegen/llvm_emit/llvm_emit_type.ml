@@ -376,3 +376,26 @@ let datalayout (t : Va_base.Target.t) =
       "e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:32-n8:16:32-S128"
   | Va_base.Target.Arm -> "e-p:32:32-i64:64-v128:64:128-a:0:32-n32-S64"
   | Va_base.Target.Wasm32 -> "e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128"
+
+let field_offset ctx ty field =
+  let fields =
+    match resolve_alias ctx ty with
+    | Hir.Ty_record fields -> Some (List.map (fun (n, t, _) -> (n, t)) fields)
+    | Hir.Ty_named path -> (
+        match decl_of ctx path with
+        | Some (Mir.Decl_struct (_, fields)) ->
+            Some (List.map (fun f -> (f.Hir.fname, f.Hir.fty)) fields)
+        | _ -> None)
+    | _ -> None
+  in
+  match fields with
+  | None -> None
+  | Some fields ->
+      let rec go off = function
+        | [] -> None
+        | (name, t) :: rest ->
+            let size, align = size_align ctx t in
+            let off = align_up off align in
+            if name = field then Some off else go (off + size) rest
+      in
+      go 0 fields

@@ -17,6 +17,8 @@ val intrinsic :
   Llvm_emit_state.state ->
   Mir.value option ->
   string ->
+  Mir.ty option ->
+  string option ->
   Mir.value list ->
   int option ->
   unit

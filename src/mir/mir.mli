@@ -80,7 +80,7 @@ type instr_desc =
       (** [checked] traps on overflow/div-by-zero/shift (D-SAF-1/2). *)
   | Unary of Va_syntax.Ast.unop * value
   | Call of value * value list * call_kind
-  | Intrinsic of string * value list
+  | Intrinsic of string * ty option * string option * value list
   | Convert of value * ty
   | Aggregate of aggregate_kind * value list
   | Extract of value * string

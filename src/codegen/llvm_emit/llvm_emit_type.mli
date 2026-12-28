@@ -30,6 +30,10 @@ val error_tag_base : ctx -> string -> int
 (** Cumulative variant offset of an error enum, for universal [error] tags. *)
 
 val field_index : ctx -> Mir.ty -> string -> int option
+
+val field_offset : ctx -> Mir.ty -> string -> int option
+(** Byte offset of a struct/record field under the Phase 4 layout. *)
+
 val payload_fields : ctx -> Mir.ty -> string -> Hir.field list
 val sanitize : string -> string
 

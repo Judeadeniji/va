@@ -65,7 +65,14 @@ let instr_desc = function
         | Mir.Call_extern -> "call_extern"
       in
       kind_s ^ " " ^ value callee ^ "(" ^ values args ^ ")"
-  | Mir.Intrinsic (name, args) -> "intrinsic @" ^ name ^ "(" ^ values args ^ ")"
+  | Mir.Intrinsic (name, ty_arg, field, args) ->
+      "intrinsic @" ^ name ^ "("
+      ^ (match ty_arg with
+        | Some t -> Va_hir.Hir_pp.ty_to_string t
+        | None -> "")
+      ^ (match field with Some f -> ", " ^ f | None -> "")
+      ^ (if args = [] then "" else values args)
+      ^ ")"
   | Mir.Convert (v, t) -> "convert " ^ value v ^ " to " ^ ty t
   | Mir.Aggregate (kind, vs) ->
       let kind_s =

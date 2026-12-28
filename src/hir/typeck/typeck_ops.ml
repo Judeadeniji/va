@@ -271,12 +271,107 @@ let check_record ctx env ~expected name fields span ~check_expr =
   in
   mk ty (Hir.Expr_record (Option.map path_names name, hfields)) span
 
+let int_bits = function
+  | Hir.I8 | Hir.U8 -> 8
+  | Hir.I16 | Hir.U16 -> 16
+  | Hir.I32 | Hir.U32 -> 32
+  | Hir.I64 | Hir.U64 -> 64
+  | Hir.Isize | Hir.Usize -> 64
+
+let prim_bits = function
+  | Hir.Ty_int w -> Some (int_bits w)
+  | Hir.Ty_float bits -> Some bits
+  | Hir.Ty_bool -> Some 8
+  | Hir.Ty_char -> Some 32
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
+      Some 64
+  | _ -> None
+
 let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
   let name = id.name in
-  let hargs : Hir.expr list =
-    List.map (check_expr ctx env ~expected:None) args
-  in
   let usize = Hir.Ty_int Hir.Usize in
+  let arity_error expected_n =
+    error ctx "E0318" span
+      (Printf.sprintf "@%s takes %d argument(s), got %d (D-MET-3)" name
+         expected_n (List.length args))
+  in
+  let type_arg_of = function
+    | { Ast.edesc = Ast.Expr_type ty; _ } -> Some (T.resolve_ty ctx ty)
+    | _ -> None
+  in
+  (* Type-taking intrinsics: the type (and field for @offset_of) are
+     payload, not value arguments (D-MET-3). *)
+  let ty_arg, field, value_args =
+    match name with
+    | "size_of" | "align_of" | "type_info" | "atomic_lock_free" -> (
+        match args with
+        | [ a ] -> (
+            match type_arg_of a with
+            | Some t -> (Some t, None, [])
+            | None ->
+                error ctx "E0318" span
+                  ("@" ^ name ^ " takes a type argument, e.g. @" ^ name
+                 ^ "(i32)");
+                (None, None, []))
+        | _ ->
+            arity_error 1;
+            (None, None, []))
+    | "offset_of" -> (
+        match args with
+        | [ a; { Ast.edesc = Ast.Expr_name [ field_id ]; _ } ] -> (
+            match type_arg_of a with
+            | Some t ->
+                (match t with
+                | Hir.Ty_named path -> (
+                    match T.struct_fields ctx path with
+                    | Some fields
+                      when List.exists
+                             (fun (f : Hir.field) ->
+                               f.fname = field_id.Ast.name)
+                             fields ->
+                        ()
+                    | Some _ ->
+                        error ctx "E0203" field_id.Ast.nspan
+                          ("unknown field `" ^ field_id.Ast.name ^ "` in "
+                         ^ Hir_pp.ty_to_string t)
+                    | None ->
+                        error ctx "E0318" span
+                          ("@offset_of requires a struct type, got "
+                         ^ Hir_pp.ty_to_string t))
+                | Hir.Ty_record fields ->
+                    if
+                      not
+                        (List.exists
+                           (fun (n, _, _) -> n = field_id.Ast.name)
+                           fields)
+                    then
+                      error ctx "E0203" field_id.Ast.nspan
+                        ("unknown field `" ^ field_id.Ast.name ^ "`")
+                | _ ->
+                    error ctx "E0318" span
+                      ("@offset_of requires a struct type, got "
+                     ^ Hir_pp.ty_to_string t));
+                (Some t, Some field_id.Ast.name, [])
+            | None ->
+                error ctx "E0318" span
+                  "@offset_of takes a type and a field name, e.g. \
+                   @offset_of(Point, x)";
+                (None, None, []))
+        | _ ->
+            arity_error 2;
+            (None, None, []))
+    | _ -> (None, None, args)
+  in
+  let hargs : Hir.expr list =
+    List.map (check_expr ctx env ~expected:None) value_args
+  in
+  let one_arg () =
+    match hargs with
+    | [ a ] -> Some a
+    | _ ->
+        arity_error 1;
+        None
+  in
   let ty =
     match name with
     | "import" -> (
@@ -288,54 +383,117 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             error ctx "E0318" span "@import takes one string literal path";
             Hir.Ty_invalid)
-    | "size_of" | "align_of" -> usize
-    | "offset_of" -> usize
-    | "type_info" -> Hir.Ty_named [ "builtin"; "TypeInfo" ]
-    | "atomic_lock_free" -> Hir.Ty_bool
+    | "size_of" | "align_of" | "offset_of" -> usize
+    | "type_info" ->
+        (* Provisional shape: docs name @type_info but never define
+           TypeInfo fields; size/align only, flagged for decision. *)
+        Hir.Ty_record [ ("size", usize, false); ("align", usize, false) ]
     | "is_error" -> (
-        match hargs with
-        | [ arg ] -> (
+        match one_arg () with
+        | Some arg -> (
             match arg.ety with
             | Hir.Ty_error_union _ -> Hir.Ty_bool
             | t ->
                 error ctx "E0318" span
                   ("@is_error on non-error-union type " ^ Hir_pp.ty_to_string t);
                 Hir.Ty_invalid)
-        | _ ->
-            error ctx "E0318" span "@is_error takes one argument";
-            Hir.Ty_invalid)
+        | None -> Hir.Ty_invalid)
     | "int_cast" | "truncate" | "bit_cast" -> (
-        match expected with
-        | Some t -> t
-        | None ->
+        match (one_arg (), expected) with
+        | Some arg, Some t ->
+            let arg_ok =
+              match name with
+              | "int_cast" -> T.is_numeric arg.ety && T.is_numeric t
+              | "truncate" -> T.is_int arg.ety && T.is_int t
+              | _ -> (
+                  (* @bit_cast requires equal size where both are
+                     primitive; aggregate sizes are checked by layout. *)
+                  match (prim_bits arg.ety, prim_bits t) with
+                  | Some a, Some b -> a = b
+                  | _ -> true)
+            in
+            if not arg_ok then
+              error ctx "E0318" span
+                ("@" ^ name ^ " cannot convert "
+                ^ Hir_pp.ty_to_string arg.ety
+                ^ " to " ^ Hir_pp.ty_to_string t);
+            t
+        | Some _, None ->
             error ctx "E0318" span
               ("@" ^ name
              ^ " needs an expected target type (annotation or return type)");
-            Hir.Ty_invalid)
-    | "ptr_cast" ->
+            Hir.Ty_invalid
+        | None, _ -> Hir.Ty_invalid)
+    | "ptr_cast" -> (
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span "@ptr_cast requires an unsafe block (D-SAF-12)";
-        Option.value expected ~default:Hir.Ty_invalid
+        match (one_arg (), expected) with
+        | Some arg, Some t ->
+            let is_ptr = function
+              | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+              | Hir.Ty_sentinel_pointer _ ->
+                  true
+              | _ -> false
+            in
+            if
+              not
+                ((is_ptr arg.ety || T.is_int arg.ety)
+                && (is_ptr t || T.is_int t))
+            then
+              error ctx "E0318" span
+                ("@ptr_cast converts between pointers and integers, got "
+                ^ Hir_pp.ty_to_string arg.ety
+                ^ " to " ^ Hir_pp.ty_to_string t);
+            t
+        | Some _, None ->
+            error ctx "E0318" span
+              "@ptr_cast needs an expected target type (annotation or return \
+               type)";
+            Hir.Ty_invalid
+        | None, _ -> Hir.Ty_invalid)
     | "byte_swap" | "clz" | "ctz" | "pop_count" -> (
-        match hargs with
-        | [ arg ] when T.is_int arg.ety -> arg.ety
-        | _ ->
+        match one_arg () with
+        | Some arg when T.is_int arg.ety ->
+            (match (name, arg.ety) with
+            | "byte_swap", Hir.Ty_int (Hir.I8 | Hir.U8) ->
+                error ctx "E0318" span
+                  "@byte_swap requires an integer of at least 16 bits"
+            | _ -> ());
+            arg.ety
+        | Some _ ->
             error ctx "E0318" span ("@" ^ name ^ " takes one integer argument");
-            Hir.Ty_invalid)
+            Hir.Ty_invalid
+        | None -> Hir.Ty_invalid)
     | "volatile_load" -> (
-        match hargs with
-        | [ arg ] -> (
+        match one_arg () with
+        | Some arg -> (
             match arg.ety with
             | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> inner
             | _ ->
                 error ctx "E0318" span "@volatile_load takes a pointer";
                 Hir.Ty_invalid)
-        | _ -> Hir.Ty_invalid)
-    | "volatile_store" -> Hir.Ty_void
+        | None -> Hir.Ty_invalid)
+    | "volatile_store" -> (
+        match hargs with
+        | [ ptr; value ] ->
+            (match ptr.ety with
+            | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner ->
+                if not (T.assignable ctx value.ety inner) then
+                  error ctx "E0318" span
+                    ("@volatile_store value type "
+                    ^ Hir_pp.ty_to_string value.ety
+                    ^ " does not match pointee " ^ Hir_pp.ty_to_string inner)
+            | _ ->
+                error ctx "E0318" span
+                  "@volatile_store takes a pointer and a value");
+            Hir.Ty_void
+        | _ ->
+            arity_error 2;
+            Hir.Ty_invalid)
     | _ ->
         error ctx "E0318" span
           ("unknown intrinsic `@" ^ name
          ^ "`; the intrinsic set is closed (D-MET-3)");
         Hir.Ty_invalid
   in
-  mk ty (Hir.Expr_intrinsic (name, hargs)) span
+  mk ty (Hir.Expr_intrinsic (name, ty_arg, field, hargs)) span

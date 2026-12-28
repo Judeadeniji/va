@@ -161,7 +161,7 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                   | Va_syntax.Ast.Le | Va_syntax.Ast.Gt | Va_syntax.Ast.Ge
                   | Va_syntax.Ast.And | Va_syntax.Ast.Or ->
                       ())
-              | Mir.Intrinsic (name, args) -> (
+              | Mir.Intrinsic (name, _, _, args) -> (
                   match args with
                   | a :: _ -> (
                       let ll = T.llvm_ty ctx a.Mir.vty in
