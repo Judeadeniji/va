@@ -105,3 +105,10 @@ Global field assignment stores:
   > VAEOF
   $ ../../src/main.exe run global.va; echo $?
   42
+
+Unreachable warning surfaces in debug:
+
+  $ printf 'fn main(): i32 { return 42\n    1 }\n' > dead.va
+  $ ../../src/main.exe run dead.va; echo $?
+  warning: warning[W0503]: unreachable code (D-CTL-7, flow-proven by D-CTL-9) (f0:31..32)
+  42

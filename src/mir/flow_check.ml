@@ -15,9 +15,10 @@ type slot_state = { init : init_state; oblig : oblig_state }
 type state = {
   slots : (int * slot_state) list;
   values : (int * oblig_state) list;
+  origins : (int * int) list;
 }
 
-let empty_state = { slots = []; values = [] }
+let empty_state = { slots = []; values = []; origins = [] }
 
 let slot_state st sid =
   match List.assoc_opt sid st.slots with
@@ -77,6 +78,7 @@ let join_state a b =
           in
           (vid, join_oblig oa ob))
         value_ids;
+    origins = List.filter (fun pair -> List.mem pair b.origins) a.origins;
   }
 
 let state_equal a b =
@@ -85,12 +87,19 @@ let state_equal a b =
       (List.map (fun (sid, ss) -> (sid, ss.init, ss.oblig)) s.slots)
   in
   let norm_values s = List.sort compare s.values in
-  norm_slots a = norm_slots b && norm_values a = norm_values b
+  norm_slots a = norm_slots b
+  && norm_values a = norm_values b
+  && List.sort compare a.origins = List.sort compare b.origins
 
 let diag code span message =
   { Diagnostic.severity = Diagnostic.Error; code; message; span }
 
 let ty_name ty = Hir_pp.ty_to_string ty
+
+let is_bare_must_consume = function
+  | Hir.Ty_join_handle _ -> true
+  | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
+  | _ -> false
 
 let callee_name (callee : Mir.value) instrs =
   (* Fn_ref result values are defined by an earlier instr in the fn;
@@ -174,7 +183,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                    initialization)"
                   slot.Mir.sname));
         (match ss.oblig with
-        | Consumed when Mir.is_must_consume_ty slot.Mir.sty ->
+        | Consumed when is_bare_must_consume slot.Mir.sty ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -188,8 +197,9 @@ let transfer_instr ctx st (instr : Mir.instr) =
                      path (created at byte %d, D-CTL-9)"
                     (ty_name o.oty) o.oname o.ospan.Span.start_off))
         | Live _ | No_oblig | Consumed -> ());
-        (* Load of a must-consume slot moves the obligation out. *)
-        if Mir.is_must_consume_ty slot.Mir.sty then
+        (* Load of a bare must-consume slot moves the obligation out.
+           Container slots keep it until a payload is extracted. *)
+        if is_bare_must_consume slot.Mir.sty then
           set_slot st slot.Mir.sid { ss with oblig = Consumed }
         else st
     | Mir.Store (slot, v) ->
@@ -232,6 +242,30 @@ let transfer_instr ctx st (instr : Mir.instr) =
         List.fold_left (fun acc v -> consume_value ctx acc v span) st vs
     | Mir.Make_error_union (v, _) | Mir.Make_optional (Some v) ->
         consume_value ctx st v span
+    | Mir.Extract (v, _)
+    | Mir.Unwrap_error v
+    | Mir.Unwrap_optional v
+    | Mir.Load_ptr v -> (
+        (* Moving a must-consume payload out consumes the container
+           slot it was loaded from, so a second extraction is caught. *)
+        match instr.Mir.iresult with
+        | Some result when Mir.is_must_consume_ty result.Mir.vty -> (
+            let st = consume_value ctx st v span in
+            match List.assoc_opt v.Mir.vid st.origins with
+            | Some sid ->
+                let ss = slot_state st sid in
+                (match ss.oblig with
+                | Consumed ->
+                    report ctx
+                      (diag "E0502" span
+                         "must-consume payload already moved out of \
+                          its                           container (D-CTL-9)")
+                | Live _ | Maybe_live _ | No_oblig -> ());
+                set_slot st sid { ss with oblig = Consumed }
+            | None -> st)
+        | Some _ | None ->
+            check_value_use ctx st v span;
+            st)
     | _ ->
         List.iter
           (fun v -> check_value_use ctx st v span)
@@ -239,10 +273,11 @@ let transfer_instr ctx st (instr : Mir.instr) =
         st
   in
   match instr.Mir.iresult with
-  | Some result when Mir.is_must_consume_ty result.Mir.vty ->
+  | Some result when Mir.is_must_consume_ty result.Mir.vty -> (
       let oblig =
         match instr.Mir.idesc with
         | Mir.Load slot -> (slot_state st slot.Mir.sid).oblig
+        | Mir.Zero _ | Mir.Null -> No_oblig
         | _ ->
             Live
               { ospan = span; oname = result.Mir.vname; oty = result.Mir.vty }
@@ -251,17 +286,37 @@ let transfer_instr ctx st (instr : Mir.instr) =
          recover it from the pre-transfer state via result origin. *)
       let oblig =
         match (instr.Mir.idesc, oblig) with
-        | Mir.Load slot, Consumed ->
+        | Mir.Load slot, Consumed when is_bare_must_consume slot.Mir.sty ->
             Live
               {
                 ospan = slot.Mir.sspan;
                 oname = slot.Mir.sname;
                 oty = slot.Mir.sty;
               }
+        | Mir.Load _, _ -> No_oblig
         | _ -> oblig
       in
-      set_value st result oblig
-  | Some _ | None -> st
+      let st = set_value st result oblig in
+      match instr.Mir.idesc with
+      | Mir.Load slot ->
+          {
+            st with
+            origins =
+              (result.Mir.vid, slot.Mir.sid)
+              :: List.remove_assoc result.Mir.vid st.origins;
+          }
+      | _ -> st)
+  | Some result -> (
+      match instr.Mir.idesc with
+      | Mir.Load slot ->
+          {
+            st with
+            origins =
+              (result.Mir.vid, slot.Mir.sid)
+              :: List.remove_assoc result.Mir.vid st.origins;
+          }
+      | _ -> st)
+  | None -> st
 
 let check_exits ctx st (fn : Mir.fn) term =
   let span = term.Mir.tspan in
@@ -289,11 +344,17 @@ let check_exits ctx st (fn : Mir.fn) term =
                join/detach or close it, D-CTL-9 must-consume)"
               (ty_name o.oty) o.oname where o.ospan.Span.start_off))
   in
+  let returned_slot =
+    match returned_vid with
+    | Some vid -> List.assoc_opt vid st.origins
+    | None -> None
+  in
   List.iter
     (fun slot ->
-      match (slot_state st slot.Mir.sid).oblig with
-      | Live o | Maybe_live o -> report_oblig o "exit"
-      | No_oblig | Consumed -> ())
+      if Some slot.Mir.sid <> returned_slot then
+        match (slot_state st slot.Mir.sid).oblig with
+        | Live o | Maybe_live o -> report_oblig o "exit"
+        | No_oblig | Consumed -> ())
     fn.Mir.fslots;
   List.iter
     (fun (vid, oblig) ->
@@ -435,8 +496,11 @@ let check_fn target (fn : Mir.fn) =
   let diags =
     List.concat_map
       (fun block ->
-        let _, d, _ = run_block true block in
-        d)
+        match get_in block.Mir.bid with
+        | None -> []
+        | Some _ ->
+            let _, d, _ = run_block true block in
+            d)
       fn.Mir.fblocks
   in
   (* Reachability (D-CTL-7). *)
@@ -462,7 +526,7 @@ let check_fn target (fn : Mir.fn) =
             List.find_map
               (fun instr ->
                 match instr.Mir.idesc with
-                | Mir.Zero _ | Mir.Alloca _ -> None
+                | Mir.Zero _ | Mir.Alloca _ | Mir.Convert _ -> None
                 | _ ->
                     let severity, code =
                       match target.Target.mode with
@@ -488,8 +552,17 @@ let check_fn target (fn : Mir.fn) =
   diags @ unreachable_diags
 
 let check target (m : Mir.module_) =
-  let diags = List.concat_map (check_fn target) m.Mir.mfns in
+  let diags =
+    List.sort_uniq
+      (fun a b ->
+        compare
+          (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
+          (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
+      (List.concat_map
+         (fun fn -> if fn.Mir.fhas_body then check_fn target fn else [])
+         m.Mir.mfns)
+  in
   let errors =
     List.filter (fun d -> d.Diagnostic.severity = Diagnostic.Error) diags
   in
-  match errors with [] -> Ok () | _ -> Error diags
+  match errors with [] -> Ok diags | _ -> Error diags

@@ -8,11 +8,16 @@ module Mir_pp = Mir_pp
 
 let lower_fn ~target (item : Hir.item) : Mir.fn = Lower_hir.lower_fn target item
 
-let lower_module ~target (hir : Hir.module_) =
+let lower_module_with_warnings ~target (hir : Hir.module_) =
   let mir = Lower_hir.lower_module target hir in
   match Flow_check.check target mir with
   | Error _ as err -> err
-  | Ok () -> (
+  | Ok warnings -> (
       match Escape_check.check target mir with
       | Error _ as err -> err
-      | Ok () -> Ok mir)
+      | Ok () -> Ok (mir, warnings))
+
+let lower_module ~target hir =
+  match lower_module_with_warnings ~target hir with
+  | Ok (mir, _) -> Ok mir
+  | Error _ as err -> err

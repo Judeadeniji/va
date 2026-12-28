@@ -13,9 +13,12 @@ let compile_source ~(target : Target.t) source =
   match Va_hir.lower_module ~target source with
   | Error diags -> Error (format_diagnostics diags)
   | Ok hir -> (
-      match Va_mir.lower_module ~target hir with
+      match Va_mir.lower_module_with_warnings ~target hir with
       | Error diags -> Error (format_diagnostics diags)
-      | Ok mir -> (
+      | Ok (mir, warnings) -> (
+          List.iter
+            (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
+            warnings;
           let ir = Va_codegen.emit_module ~target mir in
           match Va_codegen.check_llvm_ir ir with
           | Error msg -> Error msg
@@ -44,9 +47,12 @@ let dump_ir config =
   match Va_hir.lower_module ~target source with
   | Error diags -> fail (format_diagnostics diags)
   | Ok hir -> (
-      match Va_mir.lower_module ~target hir with
+      match Va_mir.lower_module_with_warnings ~target hir with
       | Error diags -> fail (format_diagnostics diags)
-      | Ok mir ->
+      | Ok (mir, warnings) ->
+          List.iter
+            (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
+            warnings;
           if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
             print_string (Va_codegen.emit_module ~target mir)
           else print_endline (Va_mir.Mir_pp.module_to_string mir))

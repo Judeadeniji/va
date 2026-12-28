@@ -14,3 +14,8 @@ val lower_fn : target:Target.t -> Hir.item -> Mir.fn
 
 val lower_module :
   target:Target.t -> Hir.module_ -> (Mir.module_, Diagnostic.t list) result
+
+val lower_module_with_warnings :
+  target:Target.t ->
+  Hir.module_ ->
+  (Mir.module_ * Diagnostic.t list, Diagnostic.t list) result
