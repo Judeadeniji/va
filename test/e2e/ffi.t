@@ -33,3 +33,25 @@ D-SYS intrinsics rotate/unaligned work.
   > EOF
   $ ../../src/main.exe run rotate.va; echo exit=$?
   exit=16
+  $ cat > range.va <<'EOF'
+  > fn main(): i32 {
+  >     var total: i32 = 0
+  >     for i in 1..5 { total = total + i }
+  >     total + 32
+  > }
+  > EOF
+  $ ../../src/main.exe run range.va; echo exit=$?
+  exit=42
+  $ cat > defer.va <<'EOF'
+  > fn main(): i32 {
+  >     var total: i32 = 0
+  >     var i: i32 = 0
+  >     while i < 3 {
+  >         defer { total = total + i }
+  >         i = i + 1
+  >     }
+  >     total
+  > }
+  > EOF
+  $ ../../src/main.exe run defer.va; echo exit=$?
+  exit=3

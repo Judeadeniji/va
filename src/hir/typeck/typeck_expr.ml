@@ -61,7 +61,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         | None, Some y -> y.ety
         | None, None -> Hir.Ty_int Hir.I32
       in
-      mk (Hir.Ty_tuple [ elem; elem ]) (Hir.Expr_range (ea, eb, incl)) span
+      mk (Hir.Ty_range elem) (Hir.Expr_range (ea, eb, incl)) span
   | Ast.Expr_call (callee, args) ->
       Typeck_call.check checker ctx env ~expected callee args span
         ~check_expr:(check checker)
@@ -74,7 +74,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         match hx.ety with
         | Hir.Ty_tuple elems when idx >= 0 && idx < List.length elems ->
             List.nth elems idx
-        | Hir.Ty_tuple _ ->
+        | Hir.Ty_tuple _ | Hir.Ty_range _ ->
             error ctx "E0313" span ("tuple index " ^ index ^ " out of bounds");
             Hir.Ty_invalid
         | t ->

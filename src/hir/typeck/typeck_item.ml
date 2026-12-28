@@ -132,6 +132,7 @@ let collect_decls ctx (file : Ast.file) : decls =
               | None -> None))
     | Hir.Ty_optional inner | Hir.Ty_array (_, inner) -> contains stack inner
     | Hir.Ty_tuple elems -> List.find_map (contains stack) elems
+    | Hir.Ty_range t -> contains stack t
     | Hir.Ty_record fields ->
         List.find_map (fun (_, t, _) -> contains stack t) fields
     | Hir.Ty_union members -> List.find_map (contains stack) members

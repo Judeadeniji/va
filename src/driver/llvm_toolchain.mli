@@ -4,4 +4,8 @@ open Va_base
     -> [lld]. Side effects live here, never in pure compiler layers. *)
 
 val build :
-  target:Target.t -> llvm_ir:string -> output:string -> (unit, string) result
+  libs:string list ->
+  target:Target.t ->
+  llvm_ir:string ->
+  output:string ->
+  (unit, string) result

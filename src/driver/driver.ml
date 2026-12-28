@@ -294,8 +294,10 @@ let build (config : Cli.config) =
   match Result.bind source (compile_source ~config ~file ~target) with
   | Error _ as err -> err
   | Ok llvm_ir ->
-      let output = default_output () in
-      Llvm_toolchain.build ~target ~llvm_ir ~output
+      let output =
+        match config.Cli.output with Some o -> o | None -> default_output ()
+      in
+      Llvm_toolchain.build ~libs:config.Cli.libs ~target ~llvm_ir ~output
 
 let run_program path =
   let absolute = Filename.concat (Sys.getcwd ()) path in
@@ -462,7 +464,9 @@ let run_cases config ~bench =
                   Printf.printf "FAIL %s (compile)\n%s\n" name msg
               | Ok ir -> (
                   let output = default_output () in
-                  match Llvm_toolchain.build ~target ~llvm_ir:ir ~output with
+                  match
+                    Llvm_toolchain.build ~libs:[] ~target ~llvm_ir:ir ~output
+                  with
                   | Error msg ->
                       incr failures;
                       Printf.printf "FAIL %s (link) %s\n" name msg
@@ -574,7 +578,12 @@ let run () =
       | Cli.Run -> (
           match build config with
           | Error msg -> fail msg
-          | Ok () -> exit (run_program (default_output ())))
+          | Ok () ->
+              exit
+                (run_program
+                   (match config.Cli.output with
+                   | Some o -> o
+                   | None -> default_output ())))
       | Cli.Dump_ir -> dump_ir config
       | Cli.Lex -> (
           match config.source with

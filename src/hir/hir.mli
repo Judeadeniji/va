@@ -28,6 +28,7 @@ type ty =
   | Ty_slice of ty * bool
   | Ty_array of int option * ty
   | Ty_tuple of ty list
+  | Ty_range of ty
   | Ty_record of (string * ty * bool) list
   | Ty_fn of fn_ty
   | Ty_union of ty list

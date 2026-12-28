@@ -333,7 +333,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
         match hiter.ety with
         | Hir.Ty_slice (elem, _) -> elem
         | Hir.Ty_array (_, elem) -> elem
-        | Hir.Ty_tuple [ elem; _ ] -> elem
+        | Hir.Ty_range elem -> elem
         | Hir.Ty_str -> Hir.Ty_char
         | t ->
             error ctx "E0305" iterable.espan

@@ -22,6 +22,8 @@ type config = {
   error_limit : int;
   filter : string option;
   check_only : bool;
+  output : string option;
+  libs : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -41,8 +43,11 @@ let mode_conv : Va_base.Target.mode Arg.conv =
     [
       ("debug", Va_base.Target.Debug);
       ("release_safe", Va_base.Target.Release_safe);
+      ("release-safe", Va_base.Target.Release_safe);
       ("release_fast", Va_base.Target.Release_fast);
+      ("release-fast", Va_base.Target.Release_fast);
       ("release_small", Va_base.Target.Release_small);
+      ("release-small", Va_base.Target.Release_small);
     ]
 
 let command_conv : command Arg.conv =
@@ -98,6 +103,23 @@ let filter_opt =
     (Arg.info [ "filter" ] ~docv:"TEXT"
        ~doc:"only run tests/benches whose name contains TEXT")
 
+let output_opt =
+  Arg.opt (Arg.some Arg.string) None
+    (Arg.info [ "o"; "output" ] ~docv:"FILE" ~doc:"output executable path")
+
+let libs_opt =
+  Arg.opt_all Arg.string []
+    (Arg.info [ "l" ] ~docv:"LIB" ~doc:"link against library LIB (FFI)")
+
+let release_safe_flag =
+  Arg.flag (Arg.info [ "release-safe" ] ~doc:"release_safe mode")
+
+let release_fast_flag =
+  Arg.flag (Arg.info [ "release-fast" ] ~doc:"release_fast mode")
+
+let release_small_flag =
+  Arg.flag (Arg.info [ "release-small" ] ~doc:"release_small mode")
+
 let check_flag =
   Arg.flag (Arg.info [ "check" ] ~doc:"verify formatting only (va fmt --check)")
 
@@ -118,7 +140,18 @@ let term =
         error_limit
         filter
         check_only
+        output
+        libs
+        release_safe
+        release_fast
+        release_small
       ->
+        let mode =
+          if release_fast then Va_base.Target.Release_fast
+          else if release_small then Va_base.Target.Release_small
+          else if release_safe then Va_base.Target.Release_safe
+          else mode
+        in
         {
           command;
           target;
@@ -130,12 +163,18 @@ let term =
           error_limit;
           filter;
           check_only;
+          output;
+          libs;
         })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
     $ Arg.value mode_opt $ Arg.value source_arg $ Arg.value ir_flag
     $ Arg.value message_format_opt
-    $ Arg.value error_limit_opt $ Arg.value filter_opt $ Arg.value check_flag)
+    $ Arg.value error_limit_opt $ Arg.value filter_opt $ Arg.value check_flag
+    $ Arg.value output_opt $ Arg.value libs_opt
+    $ Arg.value release_safe_flag
+    $ Arg.value release_fast_flag
+    $ Arg.value release_small_flag)
 
 let cmd = Cmd.v (Cmd.info "va" ~doc:"VA compiler driver") term
 

@@ -103,6 +103,7 @@ let rec may_ref = function
       true
   | Hir.Ty_optional t | Hir.Ty_array (_, t) -> may_ref t
   | Hir.Ty_tuple ts -> List.exists may_ref ts
+  | Hir.Ty_range t -> may_ref t
   | Hir.Ty_record fields -> List.exists (fun (_, t, _) -> may_ref t) fields
   | Hir.Ty_error_union (t, _) -> may_ref t
   | Hir.Ty_union ts -> List.exists may_ref ts
@@ -201,6 +202,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                     true
                 | Hir.Ty_optional t | Hir.Ty_array (_, t) -> has_mut_ref t
                 | Hir.Ty_tuple ts -> List.exists has_mut_ref ts
+                | Hir.Ty_range t -> has_mut_ref t
                 | Hir.Ty_record fields ->
                     List.exists (fun (_, t, _) -> has_mut_ref t) fields
                 | Hir.Ty_error_union (t, _) -> has_mut_ref t

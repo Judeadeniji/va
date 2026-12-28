@@ -8,7 +8,13 @@ open Va_hir
     registry whose cleanup chains are materialised on every exit edge (D-CTL-6,
     D-ERR-13). *)
 
-type defer_entry = { did : int; dexpr : Hir.expr; derr : bool; ddepth : int }
+type defer_entry = {
+  did : int;
+  dexpr : Hir.expr;
+  derr : bool;
+  ddepth : int;
+  dcaptures : (string * Mir.slot) list;
+}
 
 type loop_ctx = {
   llabel : string option;

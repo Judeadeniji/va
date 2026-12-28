@@ -16,8 +16,8 @@ let is_error_ty = function
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_fn _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
+  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
   | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
   | Hir.Ty_invalid ->
       false
@@ -125,7 +125,7 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
       let values = List.map (lower_expr ops st) elems in
       let kind =
         match e.Hir.ety with
-        | Hir.Ty_tuple _ -> Mir.Agg_tuple
+        | Hir.Ty_tuple _ | Hir.Ty_range _ -> Mir.Agg_tuple
         | _ -> Mir.Agg_array
       in
       let agg_ty =
@@ -301,9 +301,10 @@ and elem_ty_of = function
   | Hir.Ty_str -> Hir.Ty_int Hir.U8
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_tuple _
-  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
-  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
-  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+  | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
       Hir.Ty_int Hir.U8
 
 and index_addr ops st base index span =

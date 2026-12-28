@@ -25,6 +25,8 @@ type config = {
   error_limit : int;
   filter : string option;
   check_only : bool;
+  output : string option;
+  libs : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli

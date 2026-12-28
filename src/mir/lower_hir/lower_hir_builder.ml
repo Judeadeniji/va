@@ -1,7 +1,13 @@
 open Va_base
 open Va_hir
 
-type defer_entry = { did : int; dexpr : Hir.expr; derr : bool; ddepth : int }
+type defer_entry = {
+  did : int;
+  dexpr : Hir.expr;
+  derr : bool;
+  ddepth : int;
+  dcaptures : (string * Mir.slot) list;
+}
 
 type loop_ctx = {
   llabel : string option;
@@ -123,6 +129,21 @@ let panics = function
   | Mir.Fn_ref _ | Mir.Discriminant _ ->
       false
 
+let push_scope st =
+  st.depth <- st.depth + 1;
+  st.scopes <- [] :: st.scopes
+
+let pop_scope st =
+  st.depth <- st.depth - 1;
+  match st.scopes with
+  | _ :: rest -> st.scopes <- rest
+  | [] -> st.scopes <- [ [] ]
+
+let bind st name slot =
+  match st.scopes with
+  | scope :: rest -> st.scopes <- ((name, slot) :: scope) :: rest
+  | [] -> st.scopes <- [ [ (name, slot) ] ]
+
 let rec cleanup_then ops st ~error ~entries term span =
   let saved_defers = st.defers in
   let rec go = function
@@ -131,7 +152,10 @@ let rec cleanup_then ops st ~error ~entries term span =
         if entry.derr && not error then go rest
         else (
           st.defers <- rest;
+          push_scope st;
+          List.iter (fun (n, slot) -> bind st n slot) entry.dcaptures;
           ignore (ops.expr st entry.dexpr);
+          pop_scope st;
           if is_terminated st then ensure_open st span;
           go rest)
   in
@@ -186,21 +210,6 @@ let emit_value st name ty prov desc span =
 
 let jump_to st b args span = terminate st (Mir.Jump (b.bid, args)) span
 
-let push_scope st =
-  st.depth <- st.depth + 1;
-  st.scopes <- [] :: st.scopes
-
-let pop_scope st =
-  st.depth <- st.depth - 1;
-  match st.scopes with
-  | _ :: rest -> st.scopes <- rest
-  | [] -> st.scopes <- [ [] ]
-
-let bind st name slot =
-  match st.scopes with
-  | scope :: rest -> st.scopes <- ((name, slot) :: scope) :: rest
-  | [] -> st.scopes <- [ [ (name, slot) ] ]
-
 let lookup st name =
   let rec go = function
     | [] -> None
@@ -221,11 +230,132 @@ let new_slot st name ty span =
   emit st (Mir.Alloca slot) span;
   slot
 
+(* Defer capture snapshot (user ruling 2026-12-28): variables read but not
+   assigned in the defer body are copied at registration, so loop variables
+   keep their per-iteration value and later shadowing cannot hijack the
+   defer. Assigned variables resolve at exit so writes persist. *)
+let defer_reads expr =
+  let reads = ref [] in
+  let writes = ref [] in
+  let bound = ref [] in
+  let rec pat_names (p : Hir.pattern) =
+    match p.Hir.pdesc with
+    | Hir.Pat_name n -> bound := n :: !bound
+    | Hir.Pat_tuple ps -> List.iter pat_names ps
+    | Hir.Pat_record (_, fs) -> List.iter (fun (_, p) -> pat_names p) fs
+    | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _
+    | Hir.Pat_invalid ->
+        ()
+  and walk_expr (e : Hir.expr) =
+    match e.Hir.edesc with
+    | Hir.Expr_name [ n ] -> reads := n :: !reads
+    | Hir.Expr_name _ | Hir.Expr_literal _ | Hir.Expr_null
+    | Hir.Expr_dot_shorthand _ | Hir.Expr_type _ | Hir.Expr_unreachable
+    | Hir.Expr_invalid ->
+        ()
+    | Hir.Expr_unary (_, a)
+    | Hir.Expr_field (a, _)
+    | Hir.Expr_tuple_index (a, _)
+    | Hir.Expr_propagate a
+    | Hir.Expr_unwrap_optional a ->
+        walk_expr a
+    | Hir.Expr_binary (_, a, b) | Hir.Expr_index (a, b) ->
+        walk_expr a;
+        walk_expr b
+    | Hir.Expr_range (a, b, _) | Hir.Expr_slice (_, a, b, _) ->
+        Option.iter walk_expr a;
+        Option.iter walk_expr b
+    | Hir.Expr_call (_, callee, args) ->
+        walk_expr callee;
+        List.iter (fun (a : Hir.arg) -> walk_expr a.Hir.aexpr) args
+    | Hir.Expr_list es -> List.iter walk_expr es
+    | Hir.Expr_record (_, fs) -> List.iter (fun (_, e) -> walk_expr e) fs
+    | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b -> walk_block b
+    | Hir.Expr_if (cond, capture, then_b, else_b) -> (
+        walk_expr cond;
+        Option.iter (fun n -> bound := n :: !bound) capture;
+        walk_block then_b;
+        match else_b with
+        | Some (Hir.Else_block b) -> walk_block b
+        | Some (Hir.Else_if e) -> walk_expr e
+        | None -> ())
+    | Hir.Expr_switch (scrut, arms) ->
+        walk_expr scrut;
+        List.iter
+          (fun (arm : Hir.arm) ->
+            List.iter (fun (_, n, _) -> bound := n :: !bound) arm.Hir.apayload;
+            Option.iter walk_expr arm.Hir.aguard;
+            walk_block arm.Hir.abody)
+          arms
+    | Hir.Expr_while (_, cond, capture, body) ->
+        walk_expr cond;
+        Option.iter (fun n -> bound := n :: !bound) capture;
+        walk_block body
+    | Hir.Expr_closure (_, params, captures, body) ->
+        List.iter (fun (n, _) -> bound := n :: !bound) (params @ captures);
+        walk_block body
+    | Hir.Expr_intrinsic (_, _, _, args) -> List.iter walk_expr args
+    | Hir.Expr_asm (_, operands) ->
+        List.iter (fun (e, _) -> walk_expr e) operands
+  and walk_block (b : Hir.block) = List.iter walk_stmt b.Hir.bstmts
+  and walk_stmt (stmt : Hir.stmt) =
+    match stmt.Hir.sdesc with
+    | Hir.Stmt_decl item -> (
+        match item.Hir.idesc with
+        | Hir.Item_binding { bpattern; binit; _ } ->
+            Option.iter walk_expr binit;
+            pat_names bpattern
+        | Hir.Item_fn _ | Hir.Item_struct _ | Hir.Item_enum _
+        | Hir.Item_type_alias _ | Hir.Item_test _ | Hir.Item_pruned
+        | Hir.Item_invalid ->
+            ())
+    | Hir.Stmt_expr e | Hir.Stmt_defer e | Hir.Stmt_errdefer e -> walk_expr e
+    | Hir.Stmt_assign (target, _, rhs) ->
+        (match target with
+        | Hir.Target_expr { Hir.edesc = Hir.Expr_name [ n ]; _ } ->
+            writes := n :: !writes;
+            reads := n :: !reads
+        | Hir.Target_expr e -> walk_expr e
+        | Hir.Target_pattern p -> pat_names p);
+        walk_expr rhs
+    | Hir.Stmt_return e | Hir.Stmt_break (_, e) -> Option.iter walk_expr e
+    | Hir.Stmt_continue _ | Hir.Stmt_invalid -> ()
+    | Hir.Stmt_for (_, pat, iter, body) ->
+        walk_expr iter;
+        pat_names pat;
+        walk_block body
+  in
+  walk_expr expr;
+  List.filter
+    (fun n -> (not (List.mem n !writes)) && not (List.mem n !bound))
+    !reads
+  |> List.sort_uniq compare
+
 let register_defer st expr is_err =
   let did = st.next_did in
   st.next_did <- did + 1;
+  let dcaptures =
+    List.filter_map
+      (fun name ->
+        if List.mem name st.fn_names || List.mem name st.global_names then None
+        else
+          match lookup st name with
+          | None -> None
+          | Some slot ->
+              let copy =
+                new_slot st (name ^ ".defer") slot.Mir.sty expr.Hir.espan
+              in
+              let value =
+                emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
+                  expr.Hir.espan
+              in
+              emit st (Mir.Store (copy, value)) expr.Hir.espan;
+              Some (name, copy))
+      (defer_reads expr)
+  in
   st.defers <-
-    { did; dexpr = expr; derr = is_err; ddepth = st.depth } :: st.defers
+    { did; dexpr = expr; derr = is_err; ddepth = st.depth; dcaptures }
+    :: st.defers
 
 let defer_snapshot st = st.defers
 

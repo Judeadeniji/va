@@ -223,10 +223,11 @@ let rec convert st (v : Mir.value) operand target =
           | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
           | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _
           | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-          | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _
-          | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-          | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
-          | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+          | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _
+          | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+          | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+          | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+          | Hir.Ty_invalid ->
               0
         in
         let r = S.fresh st in
@@ -284,8 +285,8 @@ and error_tag_of st (v : Mir.value) operand =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_fn _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
+  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
   | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
   | Hir.Ty_invalid ->
       "0"
@@ -553,9 +554,10 @@ let extract st (base : Mir.value) operand field result_ty =
           | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
           | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_pointer _
           | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _
-          | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
-          | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
-          | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+          | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _
+          | Hir.Ty_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+          | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+          | Hir.Ty_invalid ->
               T.zero ctx result_ty))
 
 let rec leaf_eq st ty a b =
@@ -568,6 +570,12 @@ let rec leaf_eq st ty a b =
            (fun i elem ->
              leaf_eq st elem (extract_idx st ll a i) (extract_idx st ll b i))
            elems)
+  | Hir.Ty_range elem ->
+      combine st
+        [
+          leaf_eq st elem (extract_idx st ll a 0) (extract_idx st ll b 0);
+          leaf_eq st elem (extract_idx st ll a 1) (extract_idx st ll b 1);
+        ]
   | Hir.Ty_record fields ->
       combine st
         (List.mapi

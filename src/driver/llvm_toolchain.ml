@@ -94,11 +94,24 @@ let with_temp_file suffix f =
     ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
     (fun () -> f path)
 
-let link (target : Target.t) ~obj ~output =
+let link ?(libs = []) (target : Target.t) ~obj ~output =
   match target.os with
   | Target.Linux | Target.Freebsd | Target.Freestanding ->
       run_command "ld.lld"
-        [ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+        ([ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+        @ (if libs <> [] && target.arch = Target.X86_64 then
+             [ "--dynamic-linker"; "/lib64/ld-linux-x86-64.so.2" ]
+           else [])
+        @ List.concat_map
+            (fun d -> if Sys.file_exists d then [ "-L" ^ d ] else [])
+            [
+              "/usr/lib/x86_64-linux-gnu";
+              "/lib/x86_64-linux-gnu";
+              "/usr/lib/aarch64-linux-gnu";
+              "/usr/lib";
+              "/lib";
+            ]
+        @ List.map (fun l -> "-l" ^ l) libs)
   | Target.Macos ->
       run_command "ld64.lld"
         [ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
@@ -112,7 +125,7 @@ let link (target : Target.t) ~obj ~output =
           obj;
         ]
 
-let build ~(target : Target.t) ~llvm_ir ~output =
+let build ~libs ~(target : Target.t) ~llvm_ir ~output =
   with_temp_file ".ll" (fun input_ll ->
       with_temp_file ".ll" (fun verified_ll ->
           with_temp_file ".o" (fun obj ->
@@ -123,5 +136,15 @@ let build ~(target : Target.t) ~llvm_ir ~output =
                     (fun () ->
                       Result.bind
                         (run_command "llc"
-                           [ "-filetype=obj"; "-o"; obj; verified_ll ])
-                        (fun () -> link target ~obj ~output))))))
+                           [
+                             "-filetype=obj";
+                             (match target.mode with
+                             | Target.Debug -> "-O0"
+                             | Target.Release_safe -> "-O2"
+                             | Target.Release_fast -> "-O3"
+                             | Target.Release_small -> "-Os");
+                             "-o";
+                             obj;
+                             verified_ll;
+                           ])
+                        (fun () -> link ~libs target ~obj ~output))))))
