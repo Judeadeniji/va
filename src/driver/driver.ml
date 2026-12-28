@@ -7,6 +7,14 @@ let target_of_config (config : Cli.config) =
   { base with mode = config.mode; freestanding = config.freestanding }
 
 let format_diagnostics diags =
+  let diags =
+    List.sort_uniq
+      (fun a b ->
+        compare
+          (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
+          (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
+      diags
+  in
   String.concat "; " (List.map Diagnostic.show diags)
 
 let compile_source ~(target : Target.t) source =
@@ -108,7 +116,7 @@ let run_program path =
 let run () =
   match Cli.eval () with
   | Cli.Help | Cli.Version -> exit Cmdliner.Cmd.Exit.ok
-  | Cli.Invalid_cli -> exit Cmdliner.Cmd.Exit.cli_error
+  | Cli.Invalid_cli -> exit 2 (* D-RUN-3 usage error *)
   | Cli.Config config -> (
       if config.dump_ir && config.command <> Cli.Dump_ir then
         fail "--ir is only valid with va dump";
@@ -122,5 +130,7 @@ let run () =
       | Cli.Dump_ir -> dump_ir config
       | Cli.Lex -> (
           match config.source with
-          | None -> fail "va lex requires a SOURCE file"
+          | None ->
+              prerr_endline "error: va lex requires a SOURCE file";
+              exit 2
           | Some path -> lex_source config path))

@@ -43,7 +43,7 @@ Missing source file is rejected.
 
   $ ../../src/main.exe lex 2>&1; echo "exit=$?"
   error: va lex requires a SOURCE file
-  exit=1
+  exit=2
 
 Build accepts a source path (Phase 4).
 

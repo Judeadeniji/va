@@ -25,4 +25,4 @@ exit nonzero with diagnostics.
   exit=1
   $ ../../src/main.exe lex; echo "exit=$?"
   error: va lex requires a SOURCE file
-  exit=1
+  exit=2
