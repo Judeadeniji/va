@@ -224,8 +224,72 @@ let format_source source =
                acc seg)
          0
   in
+
+  (* Wrap lines over the 100-column canonical width at the top-level
+     commas of the first parenthesised group (parameter or argument
+     lists), one item per line. Lines without such a group, and lines
+     inside strings or comments, are left alone. *)
+  let wrap_line indent line =
+    if String.length (indent ^ line) <= 100 then indent ^ line
+    else
+      let n = String.length line in
+      let rec find_open i =
+        if i >= n then None
+        else if line.[i] = '"' then
+          let rec skip j =
+            if j >= n then n
+            else if line.[j] = '\\' then skip (j + 2)
+            else if line.[j] = '"' then j + 1
+            else skip (j + 1)
+          in
+          find_open (skip (i + 1))
+        else if line.[i] = '(' then Some i
+        else find_open (i + 1)
+      in
+      match find_open 0 with
+      | None -> indent ^ line
+      | Some open_i -> (
+          let depth = ref 0 in
+          let close_i = ref None in
+          let commas = ref [] in
+          let i = ref open_i in
+          while !i < n && !close_i = None do
+            (match line.[!i] with
+            | '(' | '[' | '{' -> incr depth
+            | ')' ->
+                decr depth;
+                if !depth = 0 then close_i := Some !i
+            | ']' | '}' -> decr depth
+            | ',' when !depth = 1 -> commas := !i :: !commas
+            | '"' ->
+                incr i;
+                while !i < n && line.[!i] <> '"' do
+                  if line.[!i] = '\\' then incr i;
+                  incr i
+                done
+            | _ -> ());
+            incr i
+          done;
+          match (!close_i, List.rev !commas) with
+          | Some close_i, (_ :: _ as commas) ->
+              let head = String.sub line 0 (open_i + 1) in
+              let tail = String.sub line close_i (n - close_i) in
+              let starts = (open_i + 1) :: List.map (fun c -> c + 1) commas in
+              let stops = commas @ [ close_i ] in
+              let items =
+                List.map2
+                  (fun a b -> trim (String.sub line a (b - a)))
+                  starts stops
+              in
+              indent ^ head ^ "\n"
+              ^ String.concat "\n"
+                  (List.map (fun item -> indent ^ "    " ^ item ^ ",") items)
+              ^ "\n" ^ indent ^ tail
+          | _ -> indent ^ line)
+  in
   let lines = String.split_on_char '\n' source in
   let depth = ref 0 in
+  let paren_depth = ref 0 in
   let in_fence = ref false in
   let blank_run = ref 0 in
   let out =
@@ -248,9 +312,23 @@ let format_source source =
           let dedent =
             if String.length trimmed > 0 && trimmed.[0] = '}' then 1 else 0
           in
-          let indent = String.make (max 0 (!depth - dedent) * 4) ' ' in
+          let paren_dedent =
+            if String.length trimmed > 0 && trimmed.[0] = ')' then 1 else 0
+          in
+          let indent =
+            String.make
+              (max 0 (!depth - dedent + !paren_depth - paren_dedent) * 4)
+              ' '
+          in
           depth := max 0 (!depth + brace_delta trimmed);
-          Some (indent ^ normalize_line trimmed)))
+          paren_depth :=
+            max 0
+              (!paren_depth
+              + String.fold_left
+                  (fun a c ->
+                    if c = '(' then a + 1 else if c = ')' then a - 1 else a)
+                  0 trimmed);
+          Some (wrap_line indent (normalize_line trimmed))))
       lines
   in
   let text = String.concat "\n" out in
