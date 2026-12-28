@@ -55,6 +55,7 @@ and state = {
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
   ret_ty : Hir.ty;
+  decls : Mir.type_decl list;
   fn_names : string list;
   global_names : string list;
   mutable unwind_cache : (int list * int) list;
@@ -75,7 +76,7 @@ let new_block st name params =
   st.blocks_rev <- b :: st.blocks_rev;
   b
 
-let create ~target ~ret_ty ~fn_names ~global_names =
+let create ~target ~ret_ty ~fn_names ~global_names ?(decls = []) () =
   let st =
     {
       target;
@@ -100,6 +101,7 @@ let create ~target ~ret_ty ~fn_names ~global_names =
       lifted_rev = [];
       closure_count = 0;
       ret_ty;
+      decls;
       fn_names;
       global_names;
       unwind_cache = [];

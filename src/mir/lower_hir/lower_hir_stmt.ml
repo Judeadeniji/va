@@ -149,10 +149,10 @@ and lower_decl ops st (item : Hir.item) =
       bind_pattern ops st bpattern value
   | Hir.Item_fn { fname; fparams; fret; fbody; fextern; fvariadic; _ } ->
       let lifted =
-        lower_function ~target:st.B.target ~fn_names:st.B.fn_names
-          ~global_names:st.B.global_names ~name:fname ~params:fparams ~ret:fret
-          ~body:fbody ~span:item.Hir.ispan ~test:false ~extern_:fextern
-          ~variadic:fvariadic ()
+        lower_function ~target:st.B.target ~decls:st.B.decls
+          ~fn_names:st.B.fn_names ~global_names:st.B.global_names ~name:fname
+          ~params:fparams ~ret:fret ~body:fbody ~span:item.Hir.ispan ~test:false
+          ~extern_:fextern ~variadic:fvariadic ()
       in
       st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
       let slot =
@@ -436,9 +436,9 @@ and lower_for ops st stmt label pat iterable body =
   B.jump_to st header [] span;
   B.switch_to st exit_b
 
-and lower_function ~target ~fn_names ~global_names ~name ~params ~ret ~body
-    ~span ~test ~extern_ ?(variadic = false) () =
-  let st = B.create ~target ~ret_ty:ret ~fn_names ~global_names in
+and lower_function ~target ?(decls = []) ~fn_names ~global_names ~name ~params
+    ~ret ~body ~span ~test ~extern_ ?(variadic = false) () =
+  let st = B.create ~target ~ret_ty:ret ~fn_names ~global_names ~decls () in
   let ops = make_ops () in
   B.set_unwind_ops st ops;
   let param_values =
@@ -570,10 +570,10 @@ and make_ops () : B.ops =
           in
           let body = { body with Hir.bstmts = prologue @ body.Hir.bstmts } in
           let lifted =
-            lower_function ~target:st.B.target ~fn_names:st.B.fn_names
-              ~global_names:st.B.global_names ~name ~params:hir_params
-              ~ret:fn_ty.Hir.ret ~body:(Some body) ~span ~test:false
-              ~extern_:None ()
+            lower_function ~target:st.B.target ~decls:st.B.decls
+              ~fn_names:st.B.fn_names ~global_names:st.B.global_names ~name
+              ~params:hir_params ~ret:fn_ty.Hir.ret ~body:(Some body) ~span
+              ~test:false ~extern_:None ()
           in
           st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
           name);
@@ -582,11 +582,12 @@ and make_ops () : B.ops =
   in
   ops
 
-let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
+let lower_fn_item ~target ~fn_names ~global_names ?(decls = [])
+    (item : Hir.item) =
   match item.Hir.idesc with
   | Hir.Item_fn { fname; fparams; fret; fbody; fextern; fvariadic; _ } -> (
       match
-        lower_function ~target ~fn_names ~global_names ~name:fname
+        lower_function ~target ~decls ~fn_names ~global_names ~name:fname
           ~params:fparams ~ret:fret ~body:fbody ~span:item.Hir.ispan ~test:false
           ~extern_:fextern ~variadic:fvariadic ()
       with
@@ -595,7 +596,7 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
   | Hir.Item_test { test_name; test_bench; test_body } -> (
       let name = (if test_bench then "bench." else "test.") ^ test_name in
       match
-        lower_function ~target ~fn_names ~global_names ~name ~params:[]
+        lower_function ~target ~decls ~fn_names ~global_names ~name ~params:[]
           ~ret:Hir.Ty_void ~body:(Some test_body) ~span:item.Hir.ispan
           ~test:true ~extern_:None ()
       with
@@ -617,15 +618,17 @@ let lower_fn_item ~target ~fn_names ~global_names (item : Hir.item) =
           binit
       in
       match
-        lower_function ~target ~fn_names ~global_names ~name:("init." ^ name)
-          ~params:[] ~ret:bty ~body ~span:item.Hir.ispan ~test:false
-          ~extern_:None ()
+        lower_function ~target ~decls ~fn_names ~global_names
+          ~name:("init." ^ name) ~params:[] ~ret:bty ~body ~span:item.Hir.ispan
+          ~test:false ~extern_:None ()
       with
       | fn :: lifted -> (fn, lifted)
       | [] -> assert false)
   | Hir.Item_struct _ | Hir.Item_enum _ | Hir.Item_type_alias _
   | Hir.Item_pruned | Hir.Item_invalid ->
-      let st = B.create ~target ~ret_ty:Hir.Ty_void ~fn_names ~global_names in
+      let st =
+        B.create ~target ~ret_ty:Hir.Ty_void ~fn_names ~global_names ()
+      in
       let entry = B.new_block st "entry" [] in
       B.switch_to st entry;
       B.terminate st (Mir.Return None) item.Hir.ispan;
@@ -665,21 +668,6 @@ let lower_module target (m : Hir.module_) : Mir.module_ =
       m.Hir.mitems
   in
   let global_names = List.map (fun g -> g.Mir.gname) globals in
-  let fns =
-    List.concat_map
-      (fun (item : Hir.item) ->
-        match item.Hir.idesc with
-        | Hir.Item_struct _ | Hir.Item_enum _ | Hir.Item_type_alias _
-        | Hir.Item_pruned | Hir.Item_invalid ->
-            []
-        | Hir.Item_binding { binit = None; _ } -> []
-        | _ ->
-            let fn, lifted =
-              lower_fn_item ~target ~fn_names ~global_names item
-            in
-            fn :: lifted)
-      m.Hir.mitems
-  in
   let decls =
     List.filter_map
       (fun (item : Hir.item) ->
@@ -693,6 +681,21 @@ let lower_module target (m : Hir.module_) : Mir.module_ =
         | Hir.Item_fn _ | Hir.Item_binding _ | Hir.Item_test _ | Hir.Item_pruned
         | Hir.Item_invalid ->
             None)
+      m.Hir.mitems
+  in
+  let fns =
+    List.concat_map
+      (fun (item : Hir.item) ->
+        match item.Hir.idesc with
+        | Hir.Item_struct _ | Hir.Item_enum _ | Hir.Item_type_alias _
+        | Hir.Item_pruned | Hir.Item_invalid ->
+            []
+        | Hir.Item_binding { binit = None; _ } -> []
+        | _ ->
+            let fn, lifted =
+              lower_fn_item ~target ~fn_names ~global_names ~decls item
+            in
+            fn :: lifted)
       m.Hir.mitems
   in
   { Mir.mfns = fns; mglobals = globals; mdecls = decls }

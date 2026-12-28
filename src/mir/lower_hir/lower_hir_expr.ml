@@ -43,8 +43,24 @@ let coerce st v target span =
     | Hir.Ty_slice _, Hir.Ty_array (Some n, _) ->
         let len = const_int st n (Hir.Ty_int Hir.Usize) span in
         let start = const_int st 0 (Hir.Ty_int Hir.Usize) span in
-        B.emit_value st "slice" target v.Mir.vprov
-          (Mir.Make_slice (v, start, len))
+        (* The slice points into a frame slot holding the array copy, so
+           it carries frame provenance and cannot escape (D-MEM-14).
+           Static arrays keep static provenance. *)
+        let base, prov =
+          match v.Mir.vprov with
+          | Mir.Prov_static -> (v, Mir.Prov_static)
+          | Mir.Prov_unknown | Mir.Prov_frame _ | Mir.Prov_backdrop_stack _ ->
+              let slot = B.new_slot st "slice.tmp" v.Mir.vty span in
+              B.emit st (Mir.Store (slot, v)) span;
+              let prov = Mir.Prov_frame ("slice.tmp", st.B.depth) in
+              let addr =
+                B.emit_value st "slice.addr" (Hir.Ty_pointer v.Mir.vty) prov
+                  (Mir.Addr_of slot) span
+              in
+              (addr, prov)
+        in
+        B.emit_value st "slice" target prov
+          (Mir.Make_slice (base, start, len))
           span
     | Hir.Ty_slice _, Hir.Ty_str ->
         let len =
@@ -140,7 +156,59 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
       in
       coerce st agg e.Hir.ety span
   | Hir.Expr_record (path, fields) ->
-      let values = List.map (fun (_, fe) -> lower_expr ops st fe) fields in
+      let field_tys =
+        match e.Hir.ety with
+        | Hir.Ty_record declared ->
+            List.map
+              (fun (name, _) ->
+                match List.find_opt (fun (n, _, _) -> n = name) declared with
+                | Some (_, t, _) -> Some t
+                | None -> None)
+              fields
+        | Hir.Ty_named named -> (
+            match Mir.decl_fields st.B.decls named with
+            | Some tys when List.length tys = List.length fields ->
+                (* Declared order may differ from literal order; map by
+                   field name through the struct decl. *)
+                let declared =
+                  List.find_map
+                    (function
+                      | Mir.Decl_struct (n, fs)
+                        when n
+                             =
+                             match List.rev named with
+                             | last :: _ -> last
+                             | [] -> "" ->
+                          Some fs
+                      | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
+                        ->
+                          None)
+                    st.B.decls
+                in
+                ignore tys;
+                List.map
+                  (fun (name, _) ->
+                    match declared with
+                    | Some fs -> (
+                        match
+                          List.find_opt
+                            (fun (f : Hir.field) -> f.Hir.fname = name)
+                            fs
+                        with
+                        | Some f -> Some f.Hir.fty
+                        | None -> None)
+                    | None -> None)
+                  fields
+            | _ -> List.map (fun _ -> None) fields)
+        | _ -> List.map (fun _ -> None) fields
+      in
+      let values =
+        List.map2
+          (fun (_, fe) ty ->
+            let v = lower_expr ops st fe in
+            match ty with Some t -> coerce st v t span | None -> v)
+          fields field_tys
+      in
       B.emit_value st "record" e.Hir.ety Mir.Prov_unknown
         (Mir.Aggregate (Mir.Agg_record (path, List.map fst fields), values))
         span

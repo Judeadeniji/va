@@ -58,3 +58,66 @@ fn good(): void {
     root backdrop to spawn ok:
     ok
     |}]
+
+let%expect_test "coercion and alias escape" =
+  show "array coercion return"
+    {|fn bad(): []i32 { var buf: [4]i32 = [1, 2, 3, 4]
+    buf }
+|};
+  show "list literal slice return"
+    {|fn bad(): []i32 { var a: i32 = 1
+    var s: []i32 = [a, 2, 3]
+    s }
+|};
+  show "struct field coercion return"
+    {|struct Box { xs: []i32 }
+fn bad(): Box { var buf: [4]i32 = [1, 2, 3, 4]
+    Box { xs: buf } }
+|};
+  show "pointer alias store"
+    {|fn bad(): []i32 {
+    var buf: [4]i32 = [1, 2, 3, 4]
+    var s: []i32 = [9]
+    var p: *[]i32 = &s
+    unsafe { *p = buf[0..2] }
+    s
+}
+|};
+  show "spawn alias bypass"
+    {|const thread = @import("thread")
+fn bad(xs: []i32): void {
+    spawn_fn = thread.spawn
+    handle = spawn_fn(fn(ys: []i32): i32 { ys[0] }, [xs])
+    handle.detach()
+}
+|};
+  show "struct slice to spawn"
+    {|const thread = @import("thread")
+struct SBox { xs: []i32 }
+fn bad(box: SBox): void {
+    handle = thread.spawn(fn(b: SBox): i32 { b.xs[0] }, [box])
+    handle.detach()
+}
+|};
+  show "local coercion ok"
+    {|fn good(): i32 { var buf: [4]i32 = [1, 2, 3, 4]
+    s: []i32 = buf
+    s[0] + s[1] }
+|};
+  [%expect
+    {|
+    array coercion return:
+    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    list literal slice return:
+    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    struct field coercion return:
+    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    pointer alias store:
+    E0510: frame reference to `slice.tmp` escapes via return value (D-MEM-14 lexical frame regions)
+    spawn alias bypass:
+    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn (D-CON-6)
+    struct slice to spawn:
+    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn (D-CON-6)
+    local coercion ok:
+    ok
+    |}]

@@ -143,6 +143,62 @@ let rec is_must_consume_ty = function
   | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
+(* Named types expand through module decls, cycle-guarded, so a struct
+   or enum containing a handle/slice is seen by must-consume and spawn
+   checks (D-CTL-9, D-CON-6). *)
+let decl_fields decls path =
+  let name = match List.rev path with n :: _ -> n | [] -> "" in
+  List.find_map
+    (function
+      | Decl_struct (n, fields) when n = name ->
+          Some (List.map (fun (f : Hir.field) -> f.Hir.fty) fields)
+      | Decl_enum (n, _, _, variants) when n = name ->
+          Some
+            (List.concat_map
+               (fun (v : Hir.variant) ->
+                 List.map (fun (f : Hir.field) -> f.Hir.fty) v.Hir.vpayload)
+               variants)
+      | Decl_alias (n, ty) when n = name -> Some [ ty ]
+      | Decl_struct _ | Decl_enum _ | Decl_alias _ -> None)
+    decls
+
+let rec ty_contains decls seen pred ty =
+  if pred ty then true
+  else
+    match ty with
+    | Hir.Ty_named path -> (
+        if List.mem path seen then false
+        else
+          match decl_fields decls path with
+          | Some tys -> List.exists (ty_contains decls (path :: seen) pred) tys
+          | None -> false)
+    | Hir.Ty_optional t
+    | Hir.Ty_array (_, t)
+    | Hir.Ty_range t
+    | Hir.Ty_error_union (t, _) ->
+        ty_contains decls seen pred t
+    | Hir.Ty_tuple ts | Hir.Ty_union ts ->
+        List.exists (ty_contains decls seen pred) ts
+    | Hir.Ty_record fields ->
+        List.exists (fun (_, t, _) -> ty_contains decls seen pred t) fields
+    | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+    | Hir.Ty_char | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+    | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_fn _ | Hir.Ty_error
+    | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+    | Hir.Ty_type | Hir.Ty_invalid ->
+        false
+
+let is_must_consume_ty_in decls ty = ty_contains decls [] is_must_consume_ty ty
+
+let has_mut_ref_ty_in decls ty =
+  ty_contains decls []
+    (function
+      | Hir.Ty_slice _ | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+      | Hir.Ty_sentinel_pointer _ ->
+          true
+      | _ -> false)
+    ty
+
 let is_backdrop_ty = function
   | Hir.Ty_named [ "backdrop"; "Backdrop" ] -> true
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _

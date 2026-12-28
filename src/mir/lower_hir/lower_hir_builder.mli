@@ -64,6 +64,7 @@ and state = {
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
   ret_ty : Hir.ty;
+  decls : Mir.type_decl list;
   fn_names : string list;
   global_names : string list;
   mutable unwind_cache : (int list * int) list;
@@ -75,6 +76,8 @@ val create :
   ret_ty:Hir.ty ->
   fn_names:string list ->
   global_names:string list ->
+  ?decls:Mir.type_decl list ->
+  unit ->
   state
 
 val fresh_value :
