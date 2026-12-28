@@ -60,6 +60,8 @@ let stdlib_error_enums =
   ]
 
 let struct_fields ctx = function
+  | [ alias; name ] when List.mem_assoc alias ctx.import_aliases ->
+      List.assoc_opt name ctx.imported_structs
   | [ name ] -> (
       match List.find_opt (fun (n, _, _) -> n = name) ctx.decls.structs with
       | Some (_, fields, _) -> Some fields
@@ -114,6 +116,7 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                     || List.exists
                          (fun (n, _, _, _) -> n = name)
                          ctx.decls.enums
+                    || List.mem_assoc name ctx.imported_structs
                   then Hir.Ty_named names
                   else (
                     error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
@@ -122,6 +125,12 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";
           Hir.Ty_invalid
+      | [ alias; type_name ]
+        when List.mem_assoc alias ctx.import_aliases
+             && List.mem_assoc type_name ctx.imported_structs ->
+          (* Imported struct identity is the bare nominal type, matching
+             the defining module's own HIR (diamond identity, D-MOD). *)
+          Hir.Ty_named [ type_name ]
       | _ -> Hir.Ty_named names)
   | Ast.Ty_error -> Hir.Ty_error
   | Ast.Ty_optional t -> Hir.Ty_optional (resolve_ty_seen ctx seen t)

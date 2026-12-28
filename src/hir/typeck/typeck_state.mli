@@ -29,6 +29,8 @@ type ctx = {
   comptime_params : (string * string list) list;
   inferred_rets : (string * Hir.ty) list;
   imported_structs : (string * Hir.field list) list;
+  import_aliases : (string * string) list;
+  in_fn_body : bool;
 }
 
 type checker = {
@@ -64,6 +66,7 @@ val make_ctx :
   ctx
 
 val error : ctx -> string -> Span.t -> string -> unit
+val check_import_shadow : ctx -> string -> Va_base.Span.t -> unit
 val invalidate_narrowing_name : ctx -> string -> unit
 val invalidate_narrowing : ctx -> Name_res.env -> string -> unit
 val narrowing_ty : ctx -> Name_res.env -> string -> Hir.ty option

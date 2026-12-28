@@ -31,6 +31,7 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   let then_env =
     match (ife.if_capture, capture_ty) with
     | Some id, Some ty ->
+        check_import_shadow ctx id.name id.nspan;
         fst
           (Name_res.define (Name_res.push_scope env)
              {
@@ -153,6 +154,7 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               let arm_env =
                 List.fold_left2
                   (fun env id (_, _, ty) ->
+                    check_import_shadow ctx id.Ast.name id.nspan;
                     let env', duplicate =
                       Name_res.define env
                         {
@@ -261,6 +263,7 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   let body_env =
     match (capture, hcond.ety) with
     | Some id, Hir.Ty_optional inner ->
+        check_import_shadow ctx id.Ast.name id.nspan;
         fst
           (Name_res.define (Name_res.push_scope env)
              {
@@ -309,6 +312,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
   let body_env =
     List.fold_left
       (fun env (name, ty) ->
+        check_import_shadow ctx name span;
         fst
           (Name_res.define env
              {
@@ -331,7 +335,15 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
   in
   (* Captures are copies of the declared type; outer narrowing does not
      describe the captured value's type inside the closure. *)
-  let ctx' = { ctx with ret_ty = ret_expected; loops = []; narrowing = [] } in
+  let ctx' =
+    {
+      ctx with
+      ret_ty = ret_expected;
+      loops = [];
+      narrowing = [];
+      in_fn_body = true;
+    }
+  in
   let hbody = checker.block ctx' body_env ~expected:ret_expected body in
   let ret =
     match ret_expected with

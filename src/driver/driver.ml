@@ -258,12 +258,35 @@ let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
     mlink_libs = m.Mir.mlink_libs;
   }
 
+let dedup_by key xs =
+  let seen = ref [] in
+  List.filter
+    (fun x ->
+      let k = key x in
+      if List.mem k !seen then false
+      else (
+        seen := k :: !seen;
+        true))
+    xs
+
 let merge_mir modules : Va_mir.Mir.module_ =
   let module Mir = Va_mir.Mir in
   {
-    Mir.mfns = List.concat_map (fun m -> m.Mir.mfns) modules;
-    mglobals = List.concat_map (fun m -> m.Mir.mglobals) modules;
-    mdecls = List.concat_map (fun m -> m.Mir.mdecls) modules;
+    Mir.mfns =
+      dedup_by
+        (fun fn -> fn.Mir.fname)
+        (List.concat_map (fun m -> m.Mir.mfns) modules);
+    mglobals =
+      dedup_by
+        (fun g -> g.Mir.gname)
+        (List.concat_map (fun m -> m.Mir.mglobals) modules);
+    mdecls =
+      dedup_by
+        (function
+          | Mir.Decl_struct (n, _, _) -> n
+          | Mir.Decl_enum (n, _, _, _) -> n
+          | Mir.Decl_alias (n, _) -> n)
+        (List.concat_map (fun m -> m.Mir.mdecls) modules);
     mlink_libs =
       List.concat_map (fun m -> m.Mir.mlink_libs) modules
       |> List.sort_uniq compare;
@@ -302,7 +325,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                   | Error _ as e -> e
                   | Ok (dep_hir, dep_mirs, dep_imports) ->
                       load_imports
-                        ((literal, dep_hir, dep_mirs, dep_imports) :: acc)
+                        ((literal, path, dep_hir, dep_mirs, dep_imports) :: acc)
                         rest)))
     in
     match load_imports [] literals with
@@ -310,10 +333,15 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
     | Ok deps -> (
         let imports =
           List.concat_map
-            (fun (lit, hir, _, transitive) -> (lit, hir) :: transitive)
+            (fun (lit, path, hir, _, transitive) ->
+              (lit, path, hir) :: transitive)
             deps
         in
-        match Va_hir.lower_module_with_imports ~target ~imports source with
+        match
+          Va_hir.lower_module_with_imports ~target
+            ~imports:(List.map (fun (lit, _, hir) -> (lit, hir)) imports)
+            source
+        with
         | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
         | Ok hir -> (
             match Va_mir.lower_module_with_warnings ~target hir with
@@ -323,26 +351,36 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                 List.iter
                   (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
                   warnings;
+                let canonical path =
+                  try Unix.realpath path with Unix.Unix_error _ -> path
+                in
                 let dep_mirs =
                   List.concat_map
-                    (fun (lit, _, mirs, _) ->
-                      List.map (rename_mir_module lit) mirs)
+                    (fun (_, path, _, mirs, _) ->
+                      List.map (rename_mir_module (canonical path)) mirs)
                     deps
                 in
                 (* Imported type declarations join the root module so MIR
                    and codegen see struct/enum layouts. *)
                 let dep_decls =
-                  List.concat_map
-                    (fun (_, dep_hir, _, _) ->
-                      List.filter
-                        (fun (item : Va_hir.Hir.item) ->
-                          match item.Va_hir.Hir.idesc with
-                          | Va_hir.Hir.Item_struct _ | Va_hir.Hir.Item_enum _
-                          | Va_hir.Hir.Item_type_alias _ ->
-                              true
-                          | _ -> false)
-                        dep_hir.Va_hir.Hir.mitems)
-                    deps
+                  dedup_by
+                    (fun (item : Va_hir.Hir.item) ->
+                      match item.Va_hir.Hir.idesc with
+                      | Va_hir.Hir.Item_struct { sname; _ } -> sname
+                      | Va_hir.Hir.Item_enum { ename; _ } -> ename
+                      | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
+                      | _ -> "")
+                    (List.concat_map
+                       (fun (_, _, dep_hir, _, _) ->
+                         List.filter
+                           (fun (item : Va_hir.Hir.item) ->
+                             match item.Va_hir.Hir.idesc with
+                             | Va_hir.Hir.Item_struct _ | Va_hir.Hir.Item_enum _
+                             | Va_hir.Hir.Item_type_alias _ ->
+                                 true
+                             | _ -> false)
+                           dep_hir.Va_hir.Hir.mitems)
+                       deps)
                 in
                 let hir =
                   {
@@ -354,7 +392,51 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                 match Va_mir.lower_module_with_warnings ~target hir with
                 | Error diags ->
                     Error (format_diagnostics ?config ~file ~source diags)
-                | Ok (mir, _) -> Ok (hir, dep_mirs @ [ mir ], imports))))
+                | Ok (mir, _) ->
+                    let rewrite_refs (m : Va_mir.Mir.module_) =
+                      let module Mir = Va_mir.Mir in
+                      let map_path = function
+                        | lit :: rest -> (
+                            match
+                              List.find_opt (fun (l, _, _) -> l = lit) imports
+                            with
+                            | Some (_, path, _) -> canonical path :: rest
+                            | None -> lit :: rest)
+                        | [] -> []
+                      in
+                      {
+                        m with
+                        Mir.mfns =
+                          List.map
+                            (fun (fn : Mir.fn) ->
+                              {
+                                fn with
+                                Mir.fblocks =
+                                  List.map
+                                    (fun (b : Mir.block) ->
+                                      {
+                                        b with
+                                        Mir.binstrs =
+                                          List.map
+                                            (fun (instr : Mir.instr) ->
+                                              let idesc =
+                                                match instr.Mir.idesc with
+                                                | Mir.Fn_ref path ->
+                                                    Mir.Fn_ref (map_path path)
+                                                | Mir.Global_ref path ->
+                                                    Mir.Global_ref
+                                                      (map_path path)
+                                                | other -> other
+                                              in
+                                              { instr with Mir.idesc })
+                                            b.Mir.binstrs;
+                                      })
+                                    fn.Mir.fblocks;
+                              })
+                            m.Mir.mfns;
+                      }
+                    in
+                    Ok (hir, dep_mirs @ [ rewrite_refs mir ], imports))))
 
 and read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
@@ -391,6 +473,7 @@ let fail msg =
 
 let dump_ir config =
   let target = target_of_config config in
+  let file = Option.value config.Cli.source ~default:"<input>" in
   let source =
     match config.Cli.source with
     | None -> "fn main(): i32 { 42 }"
@@ -399,22 +482,13 @@ let dump_ir config =
         | Ok source -> source
         | Error msg -> fail msg)
   in
-  match Va_hir.lower_module ~target source with
-  | Error diags -> fail (format_diagnostics diags)
-  | Ok hir -> (
-      match Va_mir.lower_module_with_warnings ~target hir with
-      | Error diags -> fail (format_diagnostics diags)
-      | Ok (mir, warnings) ->
-          List.iter
-            (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
-            warnings;
-          if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
-            print_string
-              (Va_codegen.emit_module
-                 ~source:
-                   (Option.value config.Cli.source ~default:"<input>", source)
-                 ~target mir)
-          else print_endline (Va_mir.Mir_pp.module_to_string mir))
+  match load_hir ~config ~target ~visited:[] ~file source with
+  | Error msg -> fail msg
+  | Ok (_hir, mirs, _imports) ->
+      let mir = merge_mir mirs in
+      if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
+        print_string (Va_codegen.emit_module ~source:(file, source) ~target mir)
+      else print_endline (Va_mir.Mir_pp.module_to_string mir)
 
 let lex_source config path =
   match read_source path with

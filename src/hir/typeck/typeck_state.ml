@@ -24,6 +24,8 @@ type ctx = {
   comptime_params : (string * string list) list;
   inferred_rets : (string * Hir.ty) list;
   imported_structs : (string * Hir.field list) list;
+  import_aliases : (string * string) list;
+  in_fn_body : bool;
 }
 
 type checker = {
@@ -70,10 +72,17 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     comptime_params = [];
     inferred_rets = [];
     imported_structs = [];
+    import_aliases = [];
+    in_fn_body = false;
   }
 
 let error ctx code span message =
   ctx.diags := Diagnostic.error ~code ~span message :: !(ctx.diags)
+
+let check_import_shadow ctx name span =
+  if ctx.in_fn_body && List.mem_assoc name ctx.import_aliases then
+    error ctx "E0201" span
+      ("local declaration `" ^ name ^ "` shadows an import binding (D-MOD-4)")
 
 (* Narrowing entries carry a validity cell so assignment, shadowing, or
    address-of in any nested block invalidates the narrowed type for all

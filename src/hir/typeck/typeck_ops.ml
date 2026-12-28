@@ -427,6 +427,9 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
   let ty =
     match name with
     | "import" -> (
+        if ctx.in_fn_body then
+          error ctx "E0202" span
+            "@import is only allowed at file scope (D-MOD-4)";
         match args with
         | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] -> (
             match Typeck_fmt.decode_string_literal lit.ltext with

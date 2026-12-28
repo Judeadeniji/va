@@ -337,3 +337,31 @@ Real OS threads: spawn/join, panic propagation, detach:
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrdetach.va; echo $?
   42
+
+Diamond imports deduplicated, imported type identity, dump loads imports:
+
+  $ mkdir -p mod && cd mod
+  $ cat > d.va <<'VAEOF'
+  > pub var count: i32 = 0
+  > pub struct S { pub x: i32 }
+  > pub fn make(): S { S { x: 42 } }
+  > pub fn bump(): i32 { unsafe { count = count + 1
+  >     count } }
+  > VAEOF
+  $ printf 'const d = @import("./d.va")\npub fn via_b(): i32 { d.bump() }\n' > b.va
+  $ printf 'const d = @import("d.va")\npub fn via_c(): i32 { d.bump() }\n' > c.va
+  $ cat > main.va <<'VAEOF'
+  > const b = @import("./b.va")
+  > const c = @import("./c.va")
+  > const d = @import("./d.va")
+  > fn take(s: d.S): i32 { s.x }
+  > fn main(): i32 { x = b.via_b()
+  >     y = c.via_c()
+  >     if x * 10 + y != 12 { return 1 }
+  >     take(d.make()) }
+  > VAEOF
+  $ ../../../src/main.exe run main.va; echo $?
+  42
+  $ ../../../src/main.exe dump main.va > /dev/null; echo $?
+  0
+  $ cd ..

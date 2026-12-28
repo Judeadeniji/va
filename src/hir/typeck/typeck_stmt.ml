@@ -3,6 +3,7 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 
 let define_local ctx env name ty mutable_ span =
+  check_import_shadow ctx name span;
   (* A fresh binding shadows any narrowed outer binding of the same name. *)
   let env', dup =
     Name_res.define env

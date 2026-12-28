@@ -538,6 +538,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
           (fun env (p : Ast.param) (hp : Hir.param) ->
             match p.pdesc with
             | Ast.Param_name id ->
+                check_import_shadow ctx id.name id.nspan;
                 hparams_ref := hp :: !hparams_ref;
                 fst
                   (Name_res.define env
@@ -569,7 +570,13 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
             (None, Option.value annotated_ret ~default:Hir.Ty_void)
         | Some body ->
             let ctx' =
-              { ctx with ret_ty = annotated_ret; loops = []; narrowing = [] }
+              {
+                ctx with
+                ret_ty = annotated_ret;
+                loops = [];
+                narrowing = [];
+                in_fn_body = true;
+              }
             in
             let hb = checker.block ctx' body_env ~expected:annotated_ret body in
             let ret =
@@ -685,7 +692,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
   | Ast.Item_test t ->
       let hb =
         checker.block
-          { ctx with ret_ty = Some Hir.Ty_void; loops = [] }
+          { ctx with ret_ty = Some Hir.Ty_void; loops = []; in_fn_body = true }
           env ~expected:None t.test_body
       in
       mk
@@ -758,6 +765,30 @@ let lower_file checker ~target ~name ?(user_modules = [])
         | _ -> None)
       pruned.fitems
   in
+  let import_aliases =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_binding
+            {
+              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+              binit =
+                Some
+                  {
+                    Ast.edesc =
+                      Ast.Expr_intrinsic
+                        ( { Ast.name = "import"; _ },
+                          [ { Ast.edesc = Ast.Expr_literal lit; _ } ] );
+                    _;
+                  };
+              _;
+            } -> (
+            match Typeck_fmt.decode_string_literal lit.ltext with
+            | Some path -> Some (id.name, path)
+            | None -> None)
+        | _ -> None)
+      pruned.fitems
+  in
   let ctx =
     {
       ctx0 with
@@ -766,6 +797,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
       comptime_fns;
       comptime_params;
       imported_structs;
+      import_aliases;
     }
   in
   (* Uniform return inference for all functions, private or public
