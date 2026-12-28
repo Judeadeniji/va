@@ -21,8 +21,45 @@ exit nonzero with diagnostics.
   exit=1
   $ echo 'fn main(): i32 { nope }' > bad.va
   $ ../../src/main.exe run bad.va; echo "exit=$?"
-  error: error[E0200]: unresolved name `nope` (f0:17..21)
+  error[E0200]: unresolved name `nope`
+    --> bad.va:1:18
+    |
+  1 | fn main(): i32 { nope }
+    |                  ^^^^
   exit=1
   $ ../../src/main.exe lex; echo "exit=$?"
   error: va lex requires a SOURCE file
   exit=2
+
+Diagnostics render with snippet and caret (D-DIA-1), JSON on request
+(D-DIA-4), va check typechecks without main, va explain uses registry
+(D-DIA-2):
+
+  $ cat > bad.va <<'EOF'
+  > fn main(): i32 {
+  >     count: u32 = "hello"
+  >     count
+  > }
+  > EOF
+  $ ../../src/main.exe check bad.va 2>&1 | head -12
+  error[E0300]: function body: expected i32, found u32
+    --> bad.va:1:16
+    |
+  1 | fn main(): i32 {
+    |                ^
+  error[E0300]: binding: expected u32, found str
+    --> bad.va:2:18
+    |
+  2 |     count: u32 = "hello"
+    |                  ^^^^^^^
+  $ ../../src/main.exe --message-format=json check bad.va 2>&1 | head -1
+  {"schema":1,"severity":"error","code":"E0300","message":"function body: expected i32, found u32","spans":[{"file":"bad.va","is_primary":true,"start":15,"end":53,"line":1,"column":16,"end_line":4,"end_column":2,"label":null}],"children":[]}
+  $ ../../src/main.exe explain E0300
+  E0300: type mismatch
+  $ ../../src/main.exe explain E9999
+  error: unknown diagnostic code E9999
+  [1]
+  $ printf 'fn f(): i32 { 42 }\n' > nomains.va
+  $ ../../src/main.exe check nomains.va
+  $ echo check-ok
+  check-ok

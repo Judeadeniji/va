@@ -13,7 +13,11 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
   $ echo 'struct Node { next: Node, v: i32 }
   > fn main(): i32 { 42 }' > rec.va
   $ ../../src/main.exe run rec.va; echo "exit=$?"
-  error: error[E0320]: struct `Node` contains itself by value through `Node` has infinite size (D-TYP-4); use a pointer or slice (f0:7..11)
+  error[E0320]: struct `Node` contains itself by value through `Node` has infinite size (D-TYP-4); use a pointer or slice
+    --> rec.va:1:8
+    |
+  1 | struct Node { next: Node, v: i32 }
+    |        ^^^^
   exit=1
   $ cat > node.va <<'EOF'
   > struct Node { next: ?*Node, v: i32 }
@@ -26,11 +30,19 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
   exit=42
   $ echo 'fn main(): i32 { }' > void.va
   $ ../../src/main.exe run void.va; echo "exit=$?"
-  error: error[E0300]: function body: expected i32, found void (f0:15..18)
+  error[E0300]: function body: expected i32, found void
+    --> void.va:1:16
+    |
+  1 | fn main(): i32 { }
+    |                ^^^
   exit=1
   $ echo 'fn main(x: i32): str { "hi" }' > sig.va
   $ ../../src/main.exe run sig.va; echo "exit=$?"
-  error: error[E0300]: invalid main signature (D-RUN-1): void, void | error, or i32 (f0:0..29)
+  error[E0300]: invalid main signature (D-RUN-1): void, void | error, or i32
+    --> sig.va:1:1
+    |
+  1 | fn main(x: i32): str { "hi" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   exit=1
   $ cat > slice.va <<'EOF'
   > fn f(xs: []i32): i32 { xs[0] + xs[1] }
@@ -188,7 +200,7 @@ Missing main, float literals, NaN, equality contents:
 
   $ printf 'fn f(): i32 { 42 }\n' > nomain.va
   $ ../../src/main.exe run nomain.va; echo $?
-  error: error[E0300]: no `main` function (D-RUN-1)
+  error[E0300]: no `main` function (D-RUN-1)
   1
   $ cat > eq.va <<'VAEOF'
   > enum E { A(n: i32), B }

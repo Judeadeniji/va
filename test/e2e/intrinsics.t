@@ -48,10 +48,18 @@ arity and operand misuse are diagnostics, never silent zeroes.
   $ echo 'fn main(): i32 { x: i32 = @int_cast(1, 2)
   >     x }' > arity.va
   $ ../../src/main.exe run arity.va; echo "exit=$?"
-  error: error[E0318]: @int_cast takes 1 argument(s), got 2 (D-MET-3) (f0:26..41)
+  error[E0318]: @int_cast takes 1 argument(s), got 2 (D-MET-3)
+    --> arity.va:1:27
+    |
+  1 | fn main(): i32 { x: i32 = @int_cast(1, 2)
+    |                           ^^^^^^^^^^^^^^^
   exit=1
   $ echo 'struct P { a: i32 }
   > fn main(): i32 { i32(@offset_of(P, z)) }' > offset.va
   $ ../../src/main.exe run offset.va; echo "exit=$?"
-  error: error[E0203]: unknown field `z` in P (f0:55..56)
+  error[E0203]: unknown field `z` in P
+    --> offset.va:2:36
+    |
+  2 | fn main(): i32 { i32(@offset_of(P, z)) }
+    |                                    ^
   exit=1

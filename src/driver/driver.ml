@@ -6,20 +6,42 @@ let target_of_config (config : Cli.config) =
   in
   { base with mode = config.mode; freestanding = config.freestanding }
 
-let format_diagnostics diags =
+let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
+    ?(source = "") diags =
   let diags =
     List.sort_uniq
       (fun a b ->
         compare
-          (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
-          (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
+          ( a.Diagnostic.span.Span.start_off,
+            a.Diagnostic.code,
+            a.Diagnostic.message )
+          ( b.Diagnostic.span.Span.start_off,
+            b.Diagnostic.code,
+            b.Diagnostic.message ))
       diags
   in
-  String.concat "; " (List.map Diagnostic.show diags)
+  let limit = match config with Some c -> c.Cli.error_limit | None -> 20 in
+  let shown, truncated =
+    if limit <= 0 || List.length diags <= limit then (diags, false)
+    else (List.filteri (fun i _ -> i < limit) diags, true)
+  in
+  let render d =
+    match config with
+    | Some { Cli.message_format = `Json; _ } ->
+        Diagnostic.render_json ~file ~source d
+    | _ -> Diagnostic.render_human ~file ~source d
+  in
+  let body = String.concat "\n" (List.map render shown) in
+  if truncated then
+    body
+    ^ Printf.sprintf
+        "\naborting due to %d errors; pass --error-limit=0 to show all"
+        (List.length diags)
+  else body
 
-let compile_source ~(target : Target.t) source =
+let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
   match Va_hir.lower_module ~target source with
-  | Error diags -> Error (format_diagnostics diags)
+  | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
   | Ok hir -> (
       let has_main =
         List.exists
@@ -32,7 +54,7 @@ let compile_source ~(target : Target.t) source =
       if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
       else
         match Va_mir.lower_module_with_warnings ~target hir with
-        | Error diags -> Error (format_diagnostics diags)
+        | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
         | Ok (mir, warnings) -> (
             List.iter
               (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
@@ -45,7 +67,10 @@ let compile_source ~(target : Target.t) source =
 let default_output () = if Sys.win32 then "a.exe" else "a.out"
 
 let fail msg =
-  prerr_endline ("error: " ^ msg);
+  if
+    String.starts_with ~prefix:"error" msg || String.starts_with ~prefix:"{" msg
+  then prerr_endline msg
+  else prerr_endline ("error: " ^ msg);
   exit 1
 
 let read_source path =
@@ -101,7 +126,8 @@ let build (config : Cli.config) =
     | None -> Ok "fn main(): i32 { 42 }"
     | Some path -> read_source path
   in
-  match Result.bind source (compile_source ~target) with
+  let file = match config.Cli.source with Some p -> p | None -> "<input>" in
+  match Result.bind source (compile_source ~config ~file ~target) with
   | Error _ as err -> err
   | Ok llvm_ir ->
       let output = default_output () in
@@ -123,6 +149,42 @@ let run_program path =
       ("error: failed to run " ^ path ^ ": " ^ Unix.error_message err);
     1
 
+let check config =
+  let target = target_of_config config in
+  match config.Cli.source with
+  | None ->
+      prerr_endline "error: va check requires a SOURCE file";
+      exit 2
+  | Some path -> (
+      match read_source path with
+      | Error msg -> fail msg
+      | Ok source -> (
+          match Va_hir.lower_module ~target source with
+          | Error diags ->
+              fail (format_diagnostics ~config ~file:path ~source diags)
+          | Ok hir -> (
+              match Va_mir.lower_module_with_warnings ~target hir with
+              | Error diags ->
+                  fail (format_diagnostics ~config ~file:path ~source diags)
+              | Ok (_, warnings) ->
+                  List.iter
+                    (fun d ->
+                      prerr_endline
+                        (format_diagnostics ~config ~file:path ~source [ d ]))
+                    warnings)))
+
+let explain config =
+  match config.Cli.source with
+  | None ->
+      prerr_endline "error: va explain requires a diagnostic CODE";
+      exit 2
+  | Some code -> (
+      match Diagnostic.explain code with
+      | Some text -> print_endline text
+      | None ->
+          prerr_endline ("error: unknown diagnostic code " ^ code);
+          exit 1)
+
 let run () =
   match Cli.eval () with
   | Cli.Help | Cli.Version -> exit Cmdliner.Cmd.Exit.ok
@@ -143,4 +205,10 @@ let run () =
           | None ->
               prerr_endline "error: va lex requires a SOURCE file";
               exit 2
-          | Some path -> lex_source config path))
+          | Some path -> lex_source config path)
+      | Cli.Check -> check config
+      | Cli.Explain -> explain config
+      | Cli.Test | Cli.Bench ->
+          (* Runner mechanics land in the test/bench slice; keep CLI honest. *)
+          prerr_endline "error: va test/bench runner not yet implemented";
+          exit 1)
