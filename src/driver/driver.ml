@@ -31,11 +31,30 @@ let fail msg =
 let reject_source config =
   match config.Cli.source with
   | None -> ()
-  | Some _ -> fail "only 'va lex SOURCE' accepts a source file today"
+  | Some _ ->
+      fail
+        "only 'va lex SOURCE' and 'va dump SOURCE' accept a source file today"
 
 let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error msg -> Error msg
+
+let dump_ir config =
+  let target = target_of_config config in
+  let source =
+    match config.Cli.source with
+    | None -> "fn main(): i32 { 42 }"
+    | Some path -> (
+        match read_source path with
+        | Ok source -> source
+        | Error msg -> fail msg)
+  in
+  match Va_hir.lower_module ~target source with
+  | Error diags -> fail (format_diagnostics diags)
+  | Ok hir -> (
+      match Va_mir.lower_module ~target hir with
+      | Error diags -> fail (format_diagnostics diags)
+      | Ok mir -> print_endline (Va_mir.Mir_pp.module_to_string mir))
 
 let lex_source config path =
   match read_source path with
@@ -94,9 +113,7 @@ let run () =
           match build config with
           | Error msg -> fail msg
           | Ok () -> exit (run_program (default_output ())))
-      | Cli.Dump_ir ->
-          reject_source config;
-          print_endline (Cli.show config)
+      | Cli.Dump_ir -> dump_ir config
       | Cli.Lex -> (
           match config.source with
           | None -> fail "va lex requires a SOURCE file"

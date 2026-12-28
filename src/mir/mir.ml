@@ -1,5 +1,160 @@
-type value = { vname : string }
-type instr = Ret_const of int64
-type block = { bname : string; binstrs : instr list }
-type fn = { fname : string; fblocks : block list }
-type module_ = { mfns : fn list }
+open Va_hir
+
+type ty = Hir.ty
+
+type provenance =
+  | Prov_unknown
+  | Prov_frame of string * int
+  | Prov_backdrop_stack of int
+  | Prov_static
+
+type value = {
+  vid : int;
+  vname : string;
+  vty : ty;
+  vspan : Va_base.Span.t;
+  vprov : provenance;
+}
+
+type slot = {
+  sid : int;
+  sname : string;
+  sty : ty;
+  sspan : Va_base.Span.t;
+  sdepth : int;
+}
+
+type trap_kind =
+  | Trap_overflow
+  | Trap_div_by_zero
+  | Trap_shift
+  | Trap_bounds
+  | Trap_null_unwrap
+  | Trap_unreachable
+  | Trap_panic
+
+type call_kind = Call_direct | Call_indirect | Call_method | Call_extern
+
+type aggregate_kind =
+  | Agg_tuple
+  | Agg_array
+  | Agg_record of string list option
+  | Agg_variant of string list
+
+type instr_desc =
+  | Const of Hir.literal_kind * string
+  | Null
+  | Zero of ty
+  | Alloca of slot
+  | Load of slot
+  | Store of slot * value
+  | Load_ptr of value
+  | Store_ptr of value * value
+  | Addr_of of slot
+  | Field_addr of value * string
+  | Index_addr of value * value
+  | Binary of Va_syntax.Ast.binop * value * value * bool
+  | Unary of Va_syntax.Ast.unop * value
+  | Call of value * value list * call_kind
+  | Intrinsic of string * value list
+  | Convert of value * ty
+  | Aggregate of aggregate_kind * value list
+  | Extract of value * string
+  | Make_optional of value option
+  | Make_error_union of value * bool
+  | Is_error of value
+  | Unwrap_error of value
+  | Unwrap_optional of value
+  | Is_null of value
+  | Make_slice of value * value * value
+  | Slice_len of value
+  | Bounds_check of value * value
+  | Make_range of value * value * bool
+  | Closure of string * value list
+  | Asm of string * value list
+  | Global_ref of string list
+  | Fn_ref of string list
+  | Discriminant of value * string list
+
+type instr = {
+  iresult : value option;
+  idesc : instr_desc;
+  ispan : Va_base.Span.t;
+  iunwind : int option;
+}
+
+type terminator = { tdesc : terminator_desc; tspan : Va_base.Span.t }
+
+and terminator_desc =
+  | Jump of int * value list
+  | Branch of value * int * value list * int * value list
+  | Switch of value * (string * int) list * int
+  | Return of value option
+  | Trap of trap_kind
+  | Resume_panic
+
+type block = {
+  bid : int;
+  bname : string;
+  bparams : value list;
+  binstrs : instr list;
+  bterm : terminator;
+}
+
+type fn = {
+  fname : string;
+  fparams : value list;
+  fret : ty;
+  fslots : slot list;
+  fblocks : block list;
+  fspan : Va_base.Span.t;
+  ftest : bool;
+}
+
+type global = { gname : string; gty : ty; gspan : Va_base.Span.t }
+type module_ = { mfns : fn list; mglobals : global list }
+
+let is_must_consume_ty = function
+  | Hir.Ty_join_handle _ -> true
+  | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+  | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
+      false
+
+let is_backdrop_ty = function
+  | Hir.Ty_named [ "backdrop"; "Backdrop" ] -> true
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+  | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+let trap_kind_to_string = function
+  | Trap_overflow -> "overflow"
+  | Trap_div_by_zero -> "div_by_zero"
+  | Trap_shift -> "shift"
+  | Trap_bounds -> "bounds"
+  | Trap_null_unwrap -> "null_unwrap"
+  | Trap_unreachable -> "unreachable"
+  | Trap_panic -> "panic"
+
+let provenance_to_string = function
+  | Prov_unknown -> "unknown"
+  | Prov_frame (name, depth) ->
+      "frame(" ^ name ^ "@" ^ string_of_int depth ^ ")"
+  | Prov_backdrop_stack depth -> "backdrop_stack@" ^ string_of_int depth
+  | Prov_static -> "static"
+
+let successors = function
+  | Jump (b, _) -> [ b ]
+  | Branch (_, t, _, e, _) -> [ t; e ]
+  | Switch (_, cases, default) -> List.map snd cases @ [ default ]
+  | Return _ | Trap _ | Resume_panic -> []

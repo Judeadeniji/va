@@ -33,3 +33,12 @@ val print_hir_errors : ?target:Va_base.Target.t -> string -> unit
 val mir_of_string : target:Va_base.Target.t -> string -> Va_mir.Mir.module_
 val mir_errors : target:Va_base.Target.t -> string -> Va_base.Diagnostic.t list
 val llvm_ir_of_string : target:Va_base.Target.t -> string -> string
+
+val print_mir : ?target:Va_base.Target.t -> string -> unit
+(** Print canonical MIR (va dump format), or diagnostics. *)
+
+val print_mir_errors : ?target:Va_base.Target.t -> string -> unit
+(** Print [code: message] flow/escape diagnostics, or [ok]. *)
+
+val print_mir_unchecked : ?target:Va_base.Target.t -> string -> unit
+(** Print MIR without flow/escape checks (debugging, negative tests). *)

@@ -103,8 +103,24 @@ let module_member_ty module_name member =
            (Hir.Ty_join_handle Hir.Ty_invalid))
   | "thread", "scope" -> Some (fn_ty [ param "f" Hir.Ty_invalid ] Hir.Ty_void)
   | "backdrop", "Backdrop" -> Some (Hir.Ty_named [ "backdrop"; "Backdrop" ])
+  | "backdrop", "CancelSource" ->
+      Some (Hir.Ty_named [ "backdrop"; "CancelSource" ])
+  | "backdrop", "BackdropError" ->
+      Some (Hir.Ty_named [ "backdrop"; "BackdropError" ])
   | "backdrop", "root" ->
       Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
+  | "backdrop", "with_cancel" ->
+      (* Frame-local form (D-CON-15): stack node, no allocation. The
+         with_cancel(alloc) root-owned form returning
+         (Backdrop, CancelSource) | AllocError is not yet in the
+         surface table; flagged in phase3-design.md. *)
+      Some
+        (fn_ty []
+           (Hir.Ty_tuple
+              [
+                Hir.Ty_named [ "backdrop"; "Backdrop" ];
+                Hir.Ty_named [ "backdrop"; "CancelSource" ];
+              ]))
   | _ -> None
 
 let method_ty ~struct_fields ctx ty name =
@@ -113,6 +129,22 @@ let method_ty ~struct_fields ctx ty name =
       Some
         (fn_ty [] (Hir.Ty_error_union (inner, [ [ "thread"; "PanicError" ] ])))
   | Hir.Ty_join_handle _, "detach" -> Some (fn_ty [] Hir.Ty_void)
+  | Hir.Ty_named [ "backdrop"; "Backdrop" ], "child" ->
+      Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
+  | Hir.Ty_named [ "backdrop"; "Backdrop" ], ("with_deadline" | "with_timeout")
+    ->
+      Some
+        (fn_ty
+           [ param "instant" (Hir.Ty_int Hir.I64) ]
+           (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
+  | Hir.Ty_named [ "backdrop"; "Backdrop" ], "check" ->
+      Some
+        (fn_ty []
+           (Hir.Ty_error_union (Hir.Ty_void, [ [ "backdrop"; "BackdropError" ] ])))
+  | Hir.Ty_named [ "backdrop"; "Backdrop" ], "is_done" ->
+      Some (fn_ty [] Hir.Ty_bool)
+  | Hir.Ty_named [ "backdrop"; "CancelSource" ], ("close" | "cancel") ->
+      Some (fn_ty [] Hir.Ty_void)
   | Hir.Ty_named [ "mem"; "Allocator" ], "alloc" ->
       Some
         (fn_ty

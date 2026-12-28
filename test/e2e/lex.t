@@ -48,5 +48,5 @@ Missing source file is rejected.
 Only lex accepts a source path for now.
 
   $ ../../src/main.exe build sample.va 2>&1; echo "exit=$?"
-  error: only 'va lex SOURCE' accepts a source file today
+  error: only 'va lex SOURCE' and 'va dump SOURCE' accept a source file today
   exit=1
