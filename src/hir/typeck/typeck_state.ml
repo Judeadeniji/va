@@ -26,6 +26,8 @@ type ctx = {
   imported_structs : (string * Hir.field list) list;
   import_aliases : (string * string) list;
   in_fn_body : bool;
+  current_comptime_params : string list;
+  include_tests : bool;
 }
 
 type checker = {
@@ -74,6 +76,8 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     imported_structs = [];
     import_aliases = [];
     in_fn_body = false;
+    current_comptime_params = [];
+    include_tests = false;
   }
 
 let error ctx code span message =

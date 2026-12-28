@@ -31,6 +31,8 @@ type ctx = {
   imported_structs : (string * Hir.field list) list;
   import_aliases : (string * string) list;
   in_fn_body : bool;
+  current_comptime_params : string list;
+  include_tests : bool;
 }
 
 type checker = {

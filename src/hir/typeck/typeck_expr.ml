@@ -220,8 +220,75 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       | Some value -> (
           match hir_of_comptime_value ~expected hb.Hir.bty value span with
           | Some e -> e
-          | None -> mk hb.Hir.bty (Hir.Expr_comptime hb) span)
-      | None -> mk hb.Hir.bty (Hir.Expr_comptime hb) span)
+          | None ->
+              error ctx "E0318" span
+                "comptime block result is not compile-time representable \
+                 (D-MET-1)";
+              mk hb.Hir.bty (Hir.Expr_comptime hb) span)
+      | None ->
+          (* Deferred only when the block references a comptime parameter
+             of the enclosing function, whose value is known at each
+             specialized call site (D-MET-1). Anything else (runtime
+             values, mutable globals, extern calls, division by zero)
+             is a compile error, never runtime evaluation. *)
+          let references_comptime_param =
+            let found = ref false in
+            let rec walk_expr (e : Ast.expr) =
+              (match e.edesc with
+              | Ast.Expr_name [ id ]
+                when List.mem id.name ctx.current_comptime_params ->
+                  found := true
+              | _ -> ());
+              walk_desc e.edesc
+            and walk_desc = function
+              | Ast.Expr_binary (_, a, b) ->
+                  walk_expr a;
+                  walk_expr b
+              | Ast.Expr_unary (_, a) -> walk_expr a
+              | Ast.Expr_call (callee, args) ->
+                  walk_expr callee;
+                  List.iter (fun (a : Ast.arg) -> walk_expr a.arg_expr) args
+              | Ast.Expr_block blk | Ast.Expr_comptime blk | Ast.Expr_unsafe blk
+                ->
+                  walk_block blk
+              | Ast.Expr_if ife -> (
+                  walk_expr ife.if_cond;
+                  walk_block ife.if_then;
+                  match ife.if_else with
+                  | Some (Ast.Else_block b) -> walk_block b
+                  | Some (Ast.Else_if e) -> walk_expr e
+                  | None -> ())
+              | Ast.Expr_list elems -> List.iter walk_expr elems
+              | Ast.Expr_field (base, _) -> walk_expr base
+              | Ast.Expr_index (base, index) ->
+                  walk_expr base;
+                  walk_expr index
+              | _ -> ()
+            and walk_block (blk : Ast.block) =
+              List.iter
+                (fun (s : Ast.stmt) ->
+                  match s.sdesc with
+                  | Ast.Stmt_expr e -> walk_expr e
+                  | Ast.Stmt_decl
+                      {
+                        Ast.idesc = Ast.Item_binding { binit = Some init; _ };
+                        _;
+                      } ->
+                      walk_expr init
+                  | Ast.Stmt_assign (_, _, e) -> walk_expr e
+                  | Ast.Stmt_return (Some e) -> walk_expr e
+                  | _ -> ())
+                blk.bstmts
+            in
+            walk_block block;
+            !found
+          in
+          if not references_comptime_param then
+            error ctx "E0318" span
+              "comptime block is not compile-time evaluable (D-MET-1): runtime \
+               values, mutable state, and extern calls cannot appear in \
+               comptime";
+          mk hb.Hir.bty (Hir.Expr_comptime hb) span)
   | Ast.Expr_asm (lit, operands) ->
       if ctx.unsafe_depth = 0 then
         error ctx "E0400" span "asm requires an unsafe block (D-SAF-12)";
@@ -263,6 +330,12 @@ and hir_of_comptime_value ~expected ty value span =
         Some
           (mk Hir.Ty_bool
              (Hir.Expr_literal (Hir.Lit_bool, string_of_bool b))
+             span)
+    | _, Typeck_comptime.VFloat f ->
+        let t = match ty with Hir.Ty_float _ -> ty | _ -> Hir.Ty_float 64 in
+        Some
+          (mk t
+             (Hir.Expr_literal (Hir.Lit_float, Printf.sprintf "%.17g" f))
              span)
     | _, Typeck_comptime.VStr str ->
         Some

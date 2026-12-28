@@ -495,11 +495,18 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                   match param_name with
                   | Some n when List.mem n names -> (
                       match
-                        Typeck_comptime.eval ~consts:ctx.comptime_consts
-                          ~fns:ctx.comptime_fns a.arg_expr
+                        ( a.arg_expr.Ast.edesc,
+                          Typeck_comptime.eval ~consts:ctx.comptime_consts
+                            ~fns:ctx.comptime_fns a.arg_expr )
                       with
-                      | Some _ -> ()
-                      | None ->
+                      | Ast.Expr_name [ id ], _
+                        when List.mem id.name ctx.current_comptime_params ->
+                          (* Specialization propagates: the enclosing
+                             comptime parameter is known at its own
+                             call sites. *)
+                          ()
+                      | _, Some _ -> ()
+                      | _, None ->
                           error ctx "E0318" a.arg_span
                             ("argument for comptime parameter `" ^ n
                            ^ "` must be compile-time evaluable (D-MET-1)"))

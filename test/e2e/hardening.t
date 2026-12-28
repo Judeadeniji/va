@@ -365,3 +365,33 @@ Diamond imports deduplicated, imported type identity, dump loads imports:
   $ ../../../src/main.exe dump main.va > /dev/null; echo $?
   0
   $ cd ..
+
+Comptime floats, block enforcement, comptime-if, test exclusion:
+
+  $ cat > ct.va <<'VAEOF'
+  > comptime const X = 1.5
+  > const FLAG = true
+  > comptime if FLAG {
+  >     fn helper(): i32 { 42 }
+  > } else {
+  >     fn helper(): i32 { 1 }
+  > }
+  > fn pow2(comptime x: i32): i32 { x * x }
+  > fn mid(comptime x: i32): i32 { pow2(x) + 18 }
+  > fn main(): i32 {
+  >     if X + X != 3.0 { return 1 }
+  >     if mid(5) - 1 != 42 { return 2 }
+  >     helper()
+  > }
+  > test "bad" {
+  >     x: i32 = "nope"
+  > }
+  > VAEOF
+  $ ../../src/main.exe run ct.va; echo $?
+  42
+  $ cat > ctbad.va <<'VAEOF'
+  > fn f(y: i32): i32 { comptime { y + 1 } }
+  > fn main(): i32 { f(41) }
+  > VAEOF
+  $ ../../src/main.exe run ctbad.va 2>&1 | grep -c "not compile-time evaluable"; true
+  1

@@ -2,6 +2,7 @@ module Ast = Va_syntax.Ast
 
 type value =
   | VInt of int64
+  | VFloat of float
   | VBool of bool
   | VStr of string
   | VArray of value list

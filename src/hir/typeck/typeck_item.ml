@@ -576,6 +576,13 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                 loops = [];
                 narrowing = [];
                 in_fn_body = true;
+                current_comptime_params =
+                  List.filter_map
+                    (fun (p : Ast.param) ->
+                      match (p.pcomptime, p.pdesc) with
+                      | true, Ast.Param_name id -> Some id.name
+                      | _ -> None)
+                    f.fsig.params;
               }
             in
             let hb = checker.block ctx' body_env ~expected:annotated_ret body in
@@ -690,18 +697,25 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       let _, hitem = Typeck_stmt.check_binding checker ctx env b span in
       hitem
   | Ast.Item_test t ->
-      let hb =
-        checker.block
-          { ctx with ret_ty = Some Hir.Ty_void; loops = []; in_fn_body = true }
-          env ~expected:None t.test_body
-      in
-      mk
-        (Hir.Item_test
-           {
-             test_name = t.test_name.ltext;
-             test_bench = t.test_bench;
-             test_body = hb;
-           })
+      if not ctx.include_tests then mk Hir.Item_pruned
+      else
+        let hb =
+          checker.block
+            {
+              ctx with
+              ret_ty = Some Hir.Ty_void;
+              loops = [];
+              in_fn_body = true;
+            }
+            env ~expected:None t.test_body
+        in
+        mk
+          (Hir.Item_test
+             {
+               test_name = t.test_name.ltext;
+               test_bench = t.test_bench;
+               test_body = hb;
+             })
   | Ast.Item_comptime _ ->
       (* Non-builtin comptime-if at item level: kept as pruned marker;
          general comptime evaluation is not Phase 2 (D-MET-1). *)
@@ -716,7 +730,6 @@ let lower_file checker ~target ~name ?(user_modules = [])
     make_ctx ~target ~builtin_aliases:aliases ~user_modules
       { structs = []; enums = []; aliases = [] }
   in
-  let decls = collect_decls ctx0 pruned in
   (* D-MET-1: collect comptime fns and evaluate comptime consts in order. *)
   let comptime_fns =
     List.filter_map
@@ -748,6 +761,59 @@ let lower_file checker ~target ~name ?(user_modules = [])
         | _ -> acc)
       [] pruned.fitems
   in
+  (* Item-level comptime-if over user constants (comptime const or plain
+     const with evaluable initializer), splicing the taken branch's
+     declarations before decl collection. *)
+  let if_consts =
+    List.fold_left
+      (fun acc (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_binding
+            {
+              bkind = Ast.Bind_const;
+              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+              binit = Some init;
+              _;
+            } -> (
+            match
+              Typeck_comptime.eval ~consts:(acc @ comptime_consts)
+                ~fns:comptime_fns init
+            with
+            | Some v -> (id.name, v) :: acc
+            | None -> acc)
+        | _ -> acc)
+      [] pruned.fitems
+    @ comptime_consts
+  in
+  let pruned =
+    let rec splice_item (item : Ast.item) : Ast.item list =
+      match item.idesc with
+      | Ast.Item_comptime { Ast.edesc = Ast.Expr_if ife; _ } -> (
+          match
+            Typeck_comptime.eval ~consts:if_consts ~fns:comptime_fns ife.if_cond
+          with
+          | Some (Typeck_comptime.VBool true) -> decls_of_block ife.if_then
+          | Some (Typeck_comptime.VBool false) -> (
+              match ife.if_else with
+              | None -> []
+              | Some (Ast.Else_block b) -> decls_of_block b
+              | Some (Ast.Else_if x) ->
+                  splice_item { item with Ast.idesc = Ast.Item_comptime x })
+          | _ ->
+              error ctx0 "E0318" item.ispan
+                "item-level comptime-if condition is not compile-time \
+                 evaluable (D-MET-4)";
+              [])
+      | _ -> [ item ]
+    and decls_of_block (b : Ast.block) =
+      List.concat_map
+        (fun (s : Ast.stmt) ->
+          match s.sdesc with Ast.Stmt_decl item -> splice_item item | _ -> [])
+        b.bstmts
+    in
+    { pruned with Ast.fitems = List.concat_map splice_item pruned.fitems }
+  in
+  let decls = collect_decls ctx0 pruned in
   let comptime_params =
     List.filter_map
       (fun (item : Ast.item) ->

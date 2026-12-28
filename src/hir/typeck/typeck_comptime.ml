@@ -6,6 +6,7 @@ module Ast = Va_syntax.Ast
 
 type value =
   | VInt of int64
+  | VFloat of float
   | VBool of bool
   | VStr of string
   | VArray of value list
@@ -45,7 +46,14 @@ let eval ~consts ~fns expr =
             if String.length t >= 2 && t.[0] = '"' then
               VStr (String.sub t 1 (String.length t - 2))
             else raise Fail
-        | Ast.Lit_int | Ast.Lit_float | Ast.Lit_char | Ast.Lit_bool -> (
+        | Ast.Lit_float -> (
+            match
+              float_of_string_opt
+                (String.concat "" (String.split_on_char '_' lit.ltext))
+            with
+            | Some f -> VFloat f
+            | None -> raise Fail)
+        | Ast.Lit_int | Ast.Lit_char | Ast.Lit_bool -> (
             match int_literal lit.ltext with
             | Some n -> VInt n
             | None ->
@@ -62,6 +70,7 @@ let eval ~consts ~fns expr =
     | Ast.Expr_unary (op, a) -> (
         match (op, eval_expr env a) with
         | Ast.Neg, VInt n -> VInt (Int64.neg n)
+        | Ast.Neg, VFloat f -> VFloat (-.f)
         | Ast.Not, VBool b -> VBool (not b)
         | Ast.Bit_not, VInt n -> VInt (Int64.lognot n)
         | _ -> raise Fail)
@@ -74,7 +83,7 @@ let eval ~consts ~fns expr =
             | Some (Ast.Else_block blk) -> eval_block env blk
             | Some (Ast.Else_if e2) -> eval_expr env e2
             | None -> raise Fail)
-        | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
+        | VInt _ | VFloat _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
     | Ast.Expr_while (_, cond, _, body) -> (
         let rec loop () =
           step ();
@@ -83,7 +92,7 @@ let eval ~consts ~fns expr =
               (try ignore (eval_block env body) with Break _ -> raise Fail);
               loop ()
           | VBool false -> VInt 0L
-          | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail
+          | VInt _ | VFloat _ | VStr _ | VArray _ | VRecord _ -> raise Fail
         in
         try loop () with Break (Some v) -> v | Break None -> VInt 0L)
     | Ast.Expr_block blk | Ast.Expr_comptime blk -> eval_block env blk
@@ -149,12 +158,12 @@ let eval ~consts ~fns expr =
         match eval_expr env a with
         | VBool false -> VBool false
         | VBool true -> eval_expr env b
-        | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
+        | VInt _ | VFloat _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
     | Ast.Or -> (
         match eval_expr env a with
         | VBool true -> VBool true
         | VBool false -> eval_expr env b
-        | VInt _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
+        | VInt _ | VFloat _ | VStr _ | VArray _ | VRecord _ -> raise Fail)
     | _ -> (
         match (eval_expr env a, eval_expr env b) with
         | VInt x, VInt y -> (
@@ -169,6 +178,20 @@ let eval ~consts ~fns expr =
             | Ast.Bit_xor -> VInt (Int64.logxor x y)
             | Ast.Shl -> VInt (Int64.shift_left x (Int64.to_int y))
             | Ast.Shr -> VInt (Int64.shift_right x (Int64.to_int y))
+            | Ast.Eq -> VBool (x = y)
+            | Ast.Not_eq -> VBool (x <> y)
+            | Ast.Lt -> VBool (x < y)
+            | Ast.Le -> VBool (x <= y)
+            | Ast.Gt -> VBool (x > y)
+            | Ast.Ge -> VBool (x >= y)
+            | _ -> raise Fail)
+        | VFloat x, VFloat y -> (
+            match op with
+            | Ast.Add -> VFloat (x +. y)
+            | Ast.Sub -> VFloat (x -. y)
+            | Ast.Mul -> VFloat (x *. y)
+            | Ast.Div -> VFloat (x /. y)
+            | Ast.Rem -> VFloat (mod_float x y)
             | Ast.Eq -> VBool (x = y)
             | Ast.Not_eq -> VBool (x <> y)
             | Ast.Lt -> VBool (x < y)
