@@ -433,3 +433,24 @@ Unused warnings and warning policy:
   0
   $ ../../src/main.exe check -Werror unused.va 2>/dev/null; echo $?
   1
+
+Out-parameter must-consume transfer:
+
+  $ cat > outparam.va <<'VAEOF'
+  > const thread = @import("thread")
+  > fn produce(out: *thread.JoinHandle(i32)): void {
+  >     unsafe { *out = thread.spawn(fn(): i32 { 42 }) }
+  > }
+  > fn main(): i32 {
+  >     var h = thread.spawn(fn(): i32 { 1 })
+  >     r0 = h.join()
+  >     produce(&h)
+  >     r = h.join()
+  >     if (@is_error(r)) { 0 } else { r }
+  > }
+  > VAEOF
+  $ ../../src/main.exe run outparam.va; echo $?
+  42
+  $ sed 's/r0 = h.join()/r0 = 0/' outparam.va > outleak.va
+  $ ../../src/main.exe run outleak.va 2>&1 | grep -c "out-parameter"; true
+  1

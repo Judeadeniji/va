@@ -17,6 +17,7 @@ type state = {
   values : (int * oblig_state) list;
   origins : (int * int) list;
   global_addrs : int list;
+  addr_slots : (int * int) list;
 }
 
 type ctx = {
@@ -24,6 +25,7 @@ type ctx = {
   decls : Mir.type_decl list;
   collect : bool;
   mutable diags : Diagnostic.t list;
+  out_params : (string * int list) list;
 }
 
 val empty_state : state

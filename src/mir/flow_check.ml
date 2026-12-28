@@ -83,7 +83,57 @@ let edge_state decls st args params =
       else acc)
     st args params
 
-let check_fn target decls (fn : Mir.fn) =
+(* Summary: parameter indices a function writes a must-consume value
+   through (out-parameters). Derived by tracking which parameter each
+   Store_ptr address originates from. *)
+let out_param_summary decls (fn : Mir.fn) =
+  let param_index =
+    List.mapi (fun i (param : Mir.value) -> (param.Mir.vid, i)) fn.Mir.fparams
+  in
+  let slot_param = ref [] in
+  let value_param = ref param_index in
+  let instrs =
+    List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
+  in
+  for _ = 1 to 4 do
+    List.iter
+      (fun (instr : Mir.instr) ->
+        match (instr.Mir.idesc, instr.Mir.iresult) with
+        | Mir.Store (slot, v), _ -> (
+            match List.assoc_opt v.Mir.vid !value_param with
+            | Some i ->
+                slot_param :=
+                  (slot.Mir.sid, i)
+                  :: List.remove_assoc slot.Mir.sid !slot_param
+            | None -> ())
+        | Mir.Load slot, Some result -> (
+            match List.assoc_opt slot.Mir.sid !slot_param with
+            | Some i ->
+                value_param :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_param
+            | None -> ())
+        | (Mir.Convert (v, _) | Mir.Field_addr (v, _)), Some result -> (
+            match List.assoc_opt v.Mir.vid !value_param with
+            | Some i ->
+                value_param :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_param
+            | None -> ())
+        | _ -> ())
+      instrs
+  done;
+  List.sort_uniq compare
+    (List.filter_map
+       (fun (instr : Mir.instr) ->
+         match instr.Mir.idesc with
+         | Mir.Store_ptr (addr, v)
+           when Mir.is_must_consume_ty_in decls v.Mir.vty ->
+             List.assoc_opt addr.Mir.vid !value_param
+         | _ -> None)
+       instrs)
+
+let check_fn target decls out_params (fn : Mir.fn) =
   let fn_refs =
     List.concat_map
       (fun block ->
@@ -119,7 +169,7 @@ let check_fn target decls (fn : Mir.fn) =
   | entry :: _ -> set_in entry.Mir.bid entry_state
   | [] -> ());
   let run_block collect block =
-    let ctx = { fn_refs; decls; collect; diags = [] } in
+    let ctx = { fn_refs; decls; collect; diags = []; out_params } in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
     let unwind_edges = ref [] in
     let st =
@@ -246,6 +296,11 @@ let check_fn target decls (fn : Mir.fn) =
   diags @ unreachable_diags
 
 let check target (m : Mir.module_) =
+  let out_params =
+    List.map
+      (fun (fn : Mir.fn) -> (fn.Mir.fname, out_param_summary m.Mir.mdecls fn))
+      m.Mir.mfns
+  in
   let diags =
     List.sort_uniq
       (fun a b ->
@@ -254,7 +309,8 @@ let check target (m : Mir.module_) =
           (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
       (List.concat_map
          (fun fn ->
-           if fn.Mir.fhas_body then check_fn target m.Mir.mdecls fn else [])
+           if fn.Mir.fhas_body then check_fn target m.Mir.mdecls out_params fn
+           else [])
          m.Mir.mfns)
   in
   let errors =

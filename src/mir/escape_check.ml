@@ -86,6 +86,9 @@ type ctx = {
   decls : Mir.type_decl list;
   collect : bool;
   mutable diags : Diagnostic.t list;
+  (* Interprocedural summary: fn name -> parameter indices whose
+     provenance may flow into the return value. *)
+  summaries : (string * int list) list;
 }
 
 let report ctx d = if ctx.collect then ctx.diags <- d :: ctx.diags
@@ -129,7 +132,7 @@ let rec may_ref = function
   | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
-let result_prov st instr result =
+let result_prov ctx st instr result =
   match instr.Mir.idesc with
   | Mir.Load slot ->
       if may_ref result.Mir.vty then slot_prov st slot.Mir.sid
@@ -164,17 +167,37 @@ let result_prov st instr result =
         match List.assoc_opt addr.Mir.vid st.addr_slots with
         | Some sid -> join_prov (slot_prov st sid) (value_prov st addr)
         | None -> join_prov result.Mir.vprov (value_prov st addr))
-  | Mir.Call (callee, args, _) ->
-      ignore callee;
-      (* Without interprocedural summaries, a result that may contain
-         references inherits the join of every argument provenance.
-         This covers collections .view()/.as_str() receivers in any
-         argument position (D-MEM-14). *)
-      if may_ref result.Mir.vty then
-        List.fold_left
-          (fun acc arg -> join_prov acc (value_prov st arg))
-          result.Mir.vprov args
-      else result.Mir.vprov
+  | Mir.Call (callee, args, _) -> (
+      if not (may_ref result.Mir.vty) then result.Mir.vprov
+      else
+        let path =
+          match List.assoc_opt callee.Mir.vid st.fn_ids with
+          | Some p -> p
+          | None ->
+              Option.value
+                (List.assoc_opt callee.Mir.vid ctx.fn_refs)
+                ~default:[ callee.Mir.vname ]
+        in
+        let last = match List.rev path with x :: _ -> x | [] -> "" in
+        match
+          match List.assoc_opt last ctx.summaries with
+          | Some _ as s -> s
+          | None -> List.assoc_opt (String.concat "." path) ctx.summaries
+        with
+        | Some sources ->
+            (* Summary precision: only listed arguments flow to result. *)
+            List.fold_left
+              (fun acc (i, arg) ->
+                if List.mem i sources then join_prov acc (value_prov st arg)
+                else acc)
+              result.Mir.vprov
+              (List.mapi (fun i arg -> (i, arg)) args)
+        | None ->
+            (* Unknown callee: result inherits join of every argument
+               provenance (collections .view()/.as_str(), D-MEM-14). *)
+            List.fold_left
+              (fun acc arg -> join_prov acc (value_prov st arg))
+              result.Mir.vprov args)
   | _ -> result.Mir.vprov
 
 let transfer_instr ctx st (instr : Mir.instr) =
@@ -259,7 +282,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
   in
   match instr.Mir.iresult with
   | Some result -> (
-      let st = set_value st result (result_prov st instr result) in
+      let st = set_value st result (result_prov ctx st instr result) in
       let track sid =
         {
           st with
@@ -322,7 +345,7 @@ let transfer_terminator ctx st term =
       ());
   st
 
-let check_fn decls (fn : Mir.fn) =
+let check_fn decls summaries (fn : Mir.fn) =
   let fn_refs =
     List.concat_map
       (fun block ->
@@ -341,7 +364,7 @@ let check_fn decls (fn : Mir.fn) =
     in_states := (bid, s) :: List.remove_assoc bid !in_states
   in
   let run_block collect block =
-    let ctx = { fn_refs; decls; collect; diags = [] } in
+    let ctx = { fn_refs; decls; collect; diags = []; summaries } in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
     let unwind_edges = ref [] in
     let st =
@@ -444,13 +467,152 @@ let check_fn decls (fn : Mir.fn) =
           d)
     fn.Mir.fblocks
 
+(* Return-provenance summary: which parameter indices may flow into the
+   return value. Symbolic source sets propagated to a fixpoint over the
+   module so summaries compose through intermediate functions. *)
+let summary_of summaries (fn : Mir.fn) =
+  let value_sources =
+    ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
+  in
+  let slot_sources = ref [] in
+  let fn_refs =
+    List.concat_map
+      (fun (block : Mir.block) ->
+        List.filter_map
+          (fun (instr : Mir.instr) ->
+            match (instr.Mir.idesc, instr.Mir.iresult) with
+            | Mir.Fn_ref path, Some result -> Some (result.Mir.vid, path)
+            | _ -> None)
+          block.Mir.binstrs)
+      fn.Mir.fblocks
+  in
+  let sources_of (v : Mir.value) =
+    Option.value (List.assoc_opt v.Mir.vid !value_sources) ~default:[]
+  in
+  let union lists = List.sort_uniq compare (List.concat lists) in
+  let instrs =
+    List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
+  in
+  for _ = 1 to 6 do
+    List.iter
+      (fun (instr : Mir.instr) ->
+        let set_result sources =
+          match instr.Mir.iresult with
+          | Some result ->
+              let old = sources_of result in
+              value_sources :=
+                (result.Mir.vid, union [ old; sources ])
+                :: List.remove_assoc result.Mir.vid !value_sources
+          | None -> ()
+        in
+        match instr.Mir.idesc with
+        | Mir.Store (slot, v) ->
+            let old =
+              Option.value
+                (List.assoc_opt slot.Mir.sid !slot_sources)
+                ~default:[]
+            in
+            slot_sources :=
+              (slot.Mir.sid, union [ old; sources_of v ])
+              :: List.remove_assoc slot.Mir.sid !slot_sources
+        | Mir.Load slot ->
+            set_result
+              (Option.value
+                 (List.assoc_opt slot.Mir.sid !slot_sources)
+                 ~default:[])
+        | Mir.Call (callee, args, _) -> (
+            let path =
+              Option.value
+                (List.assoc_opt callee.Mir.vid fn_refs)
+                ~default:[ callee.Mir.vname ]
+            in
+            let last = match List.rev path with x :: _ -> x | [] -> "" in
+            match
+              match List.assoc_opt last summaries with
+              | Some _ as s -> s
+              | None -> List.assoc_opt (String.concat "." path) summaries
+            with
+            | Some sources ->
+                set_result
+                  (union
+                     (List.filter_map
+                        (fun (i, arg) ->
+                          if List.mem i sources then Some (sources_of arg)
+                          else None)
+                        (List.mapi (fun i arg -> (i, arg)) args)))
+            | None -> set_result (union (List.map sources_of args)))
+        | Mir.Aggregate (_, vs) -> set_result (union (List.map sources_of vs))
+        | Mir.Closure (_, captures) ->
+            set_result (union (List.map sources_of captures))
+        | Mir.Extract (v, _)
+        | Mir.Convert (v, _)
+        | Mir.Make_optional (Some v)
+        | Mir.Make_error_union (v, _)
+        | Mir.Unwrap_error v
+        | Mir.Unwrap_optional v
+        | Mir.Load_ptr v
+        | Mir.Make_slice (v, _, _)
+        | Mir.Field_addr (v, _)
+        | Mir.Index_addr (v, _) ->
+            set_result (sources_of v)
+        | _ -> ())
+      instrs;
+    (* Block parameters inherit jump argument sources. *)
+    List.iter
+      (fun (block : Mir.block) ->
+        let edges =
+          match block.Mir.bterm.Mir.tdesc with
+          | Mir.Jump (bid, args) -> [ (bid, args) ]
+          | Mir.Branch (_, t, targs, e, eargs) -> [ (t, targs); (e, eargs) ]
+          | _ -> []
+        in
+        List.iter
+          (fun (bid, args) ->
+            match
+              List.find_opt
+                (fun (b : Mir.block) -> b.Mir.bid = bid)
+                fn.Mir.fblocks
+            with
+            | Some succ when List.length args = List.length succ.Mir.bparams ->
+                List.iter2
+                  (fun arg param ->
+                    let old = sources_of param in
+                    value_sources :=
+                      (param.Mir.vid, union [ old; sources_of arg ])
+                      :: List.remove_assoc param.Mir.vid !value_sources)
+                  args succ.Mir.bparams
+            | _ -> ())
+          edges)
+      fn.Mir.fblocks
+  done;
+  union
+    (List.filter_map
+       (fun (block : Mir.block) ->
+         match block.Mir.bterm.Mir.tdesc with
+         | Mir.Return (Some v) -> Some (sources_of v)
+         | _ -> None)
+       fn.Mir.fblocks)
+
 let check _target (m : Mir.module_) =
+  let summaries =
+    let rec fixpoint rounds current =
+      if rounds <= 0 then current
+      else
+        let next =
+          List.map
+            (fun (fn : Mir.fn) -> (fn.Mir.fname, summary_of current fn))
+            m.Mir.mfns
+        in
+        if next = current then current else fixpoint (rounds - 1) next
+    in
+    fixpoint 8 (List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, [])) m.Mir.mfns)
+  in
   let diags =
     List.sort_uniq
       (fun a b ->
         compare
           (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
           (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
-      (List.concat_map (check_fn m.Mir.mdecls) m.Mir.mfns)
+      (List.concat_map (check_fn m.Mir.mdecls summaries) m.Mir.mfns)
   in
   match diags with [] -> Ok () | diags -> Error diags

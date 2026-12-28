@@ -17,9 +17,11 @@ type state = {
   values : (int * oblig_state) list;
   origins : (int * int) list;
   global_addrs : int list;
+  addr_slots : (int * int) list;
 }
 
-let empty_state = { slots = []; values = []; origins = []; global_addrs = [] }
+let empty_state =
+  { slots = []; values = []; origins = []; global_addrs = []; addr_slots = [] }
 
 let slot_state st sid =
   match List.assoc_opt sid st.slots with
@@ -82,6 +84,8 @@ let join_state a b =
     origins = List.filter (fun pair -> List.mem pair b.origins) a.origins;
     global_addrs =
       List.filter (fun vid -> List.mem vid b.global_addrs) a.global_addrs;
+    addr_slots =
+      List.filter (fun pair -> List.mem pair b.addr_slots) a.addr_slots;
   }
 
 let state_equal a b =
@@ -94,6 +98,7 @@ let state_equal a b =
   && norm_values a = norm_values b
   && List.sort compare a.origins = List.sort compare b.origins
   && List.sort compare a.global_addrs = List.sort compare b.global_addrs
+  && List.sort compare a.addr_slots = List.sort compare b.addr_slots
 
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
@@ -114,6 +119,9 @@ type ctx = {
   decls : Mir.type_decl list;
   collect : bool;
   mutable diags : Diagnostic.t list;
+  (* Interprocedural summary: fn name -> parameter indices written
+     through as must-consume out-parameters (D-CTL-9). *)
+  out_params : (string * int list) list;
 }
 
 let must_consume ctx ty = Mir.is_must_consume_ty_in ctx.decls ty
@@ -244,11 +252,55 @@ let transfer_instr ctx st (instr : Mir.instr) =
             ~default:[ callee_name callee [] ]
         in
         let last = match List.rev path with x :: _ -> x | [] -> "" in
-        ignore last;
+        let outs =
+          match List.assoc_opt last ctx.out_params with
+          | Some idxs -> idxs
+          | None -> (
+              match List.assoc_opt (String.concat "." path) ctx.out_params with
+              | Some idxs -> idxs
+              | None -> [])
+        in
         (* Every must-consume argument is consumed by the call:
            join/detach/close consume by design (D-CON-2/D-CON-15);
            passing to any other callee is a move/transfer. *)
-        List.fold_left (fun acc arg -> consume_value ctx acc arg span) st args
+        let st =
+          List.fold_left (fun acc arg -> consume_value ctx acc arg span) st args
+        in
+        (* Out-parameter transfer: callee writes a fresh must-consume
+           value through &slot; the caller slot becomes Live, and a
+           previously Live slot overwritten this way leaks. *)
+        List.fold_left
+          (fun acc (i, arg) ->
+            if not (List.mem i outs) then acc
+            else
+              match List.assoc_opt arg.Mir.vid acc.addr_slots with
+              | None -> acc
+              | Some sid ->
+                  let ss = slot_state acc sid in
+                  (match ss.oblig with
+                  | Live o | Maybe_live o ->
+                      report ctx
+                        (diag "E0501" span
+                           (Printf.sprintf
+                              "%s `%s` overwritten through out-parameter \
+                               without being consumed (created at byte %d, \
+                               D-CTL-9 must-consume)"
+                              (ty_name o.oty) o.oname o.ospan.Span.start_off))
+                  | No_oblig | Consumed -> ());
+                  let pointee =
+                    match arg.Mir.vty with
+                    | Hir.Ty_pointer inner -> inner
+                    | ty -> ty
+                  in
+                  set_slot acc sid
+                    {
+                      init = Init;
+                      oblig =
+                        Live
+                          { ospan = span; oname = arg.Mir.vname; oty = pointee };
+                    })
+          st
+          (List.mapi (fun i arg -> (i, arg)) args)
     | Mir.Store_ptr (addr, v) ->
         if List.mem addr.Mir.vid st.global_addrs && must_consume ctx v.Mir.vty
         then
@@ -329,7 +381,25 @@ let transfer_instr ctx st (instr : Mir.instr) =
           }
       | Mir.Global_ref _ ->
           { st with global_addrs = result.Mir.vid :: st.global_addrs }
+      | Mir.Addr_of slot ->
+          {
+            st with
+            addr_slots =
+              (result.Mir.vid, slot.Mir.sid)
+              :: List.remove_assoc result.Mir.vid st.addr_slots;
+          }
       | Mir.Field_addr (base, _) | Mir.Index_addr (base, _) ->
+          let st =
+            match List.assoc_opt base.Mir.vid st.addr_slots with
+            | Some sid ->
+                {
+                  st with
+                  addr_slots =
+                    (result.Mir.vid, sid)
+                    :: List.remove_assoc result.Mir.vid st.addr_slots;
+                }
+            | None -> st
+          in
           if List.mem base.Mir.vid st.global_addrs then
             { st with global_addrs = result.Mir.vid :: st.global_addrs }
           else st
@@ -345,7 +415,25 @@ let transfer_instr ctx st (instr : Mir.instr) =
           }
       | Mir.Global_ref _ ->
           { st with global_addrs = result.Mir.vid :: st.global_addrs }
+      | Mir.Addr_of slot ->
+          {
+            st with
+            addr_slots =
+              (result.Mir.vid, slot.Mir.sid)
+              :: List.remove_assoc result.Mir.vid st.addr_slots;
+          }
       | Mir.Field_addr (base, _) | Mir.Index_addr (base, _) ->
+          let st =
+            match List.assoc_opt base.Mir.vid st.addr_slots with
+            | Some sid ->
+                {
+                  st with
+                  addr_slots =
+                    (result.Mir.vid, sid)
+                    :: List.remove_assoc result.Mir.vid st.addr_slots;
+                }
+            | None -> st
+          in
           if List.mem base.Mir.vid st.global_addrs then
             { st with global_addrs = result.Mir.vid :: st.global_addrs }
           else st
