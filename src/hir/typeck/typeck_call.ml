@@ -168,7 +168,13 @@ let conversion_ok ctx span src dst =
     || (T.is_int src && dst = Hir.Ty_char)
     ||
     match (src, dst) with
-    | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, _) -> true
+    | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, true) -> true
+    | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, false) ->
+        (* D-TYP-7: str is immutable; a mutable byte view would alias
+           read-only storage. *)
+        error ctx "E0307" span
+          "cannot convert str to a mutable []u8 slice (D-TYP-6/D-TYP-7)";
+        true
     | Hir.Ty_slice (Hir.Ty_int Hir.U8, _), Hir.Ty_str ->
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span

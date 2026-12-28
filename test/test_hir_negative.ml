@@ -134,10 +134,26 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
 |};
   show "applied user type" {|fn bad(x: Box(i32)): void {}
 |};
+  show "str to mutable bytes" {|fn bad(s: str): []u8 { []u8(s) }
+|};
+  show "immutable slice index write"
+    {|fn bad(): i32 {
+    b: []u8 = [1, 2, 3]
+    b[0] = 9
+    i32(b[0])
+}
+|};
+  show "compound assign immutable"
+    {|fn bad(): i32 {
+    x = 1
+    x += 2
+    x
+}
+|};
   [%expect
     {|
     rest slice assignment:
-    E0307: assignment through a []const T slice is not allowed
+    E0307: assignment through an immutable slice is not allowed (D-TYP-6)
     join arity:
     E0302: too many arguments: expected 0, got 1
     join unknown method:
@@ -146,6 +162,12 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
     E0319: thread.JoinHandle takes exactly one type argument
     applied user type:
     E0321: applied type `Box(...)` is not a builtin parameterized type; user generics do not exist in v0 (D-TYP-21)
+    str to mutable bytes:
+    E0307: cannot convert str to a mutable []u8 slice (D-TYP-6/D-TYP-7)
+    immutable slice index write:
+    E0307: index assignment through immutable binding `b` requires a var binding (D-TYP-6)
+    compound assign immutable:
+    E0307: assignment to immutable binding `x` (D-VAL-1)
     |}]
 
 let%expect_test "scope and type failures" =

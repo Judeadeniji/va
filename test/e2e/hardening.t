@@ -56,7 +56,7 @@ Array and slice aliasing through places:
   $ cat > alias.va <<'VAEOF'
   > fn main(): i32 { var buf: [3]i32 = [1, 2, 3]
   >     buf[0] = 40
-  >     s = buf[0..3]
+  >     var s = buf[0..3]
   >     s[1] = 2
   >     buf[0] + buf[1] }
   > VAEOF

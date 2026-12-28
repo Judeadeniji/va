@@ -430,15 +430,45 @@ and check_assign checker ctx env target op rhs span =
           )
       | _ ->
           let hplace = checker.expr ctx env ~expected:None place in
-          (* Slice element assignment through []const T is rejected. *)
+          (* D-VAL-1/D-TYP-6: compound assignment and index assignment
+             require mutable access at the binding level. Parameters carry
+             the caller's mutable access for slice elements. *)
           (match place.edesc with
+          | Ast.Expr_name [ id ] -> (
+              match Name_res.lookup env id.name with
+              | Some sym when not sym.smutable ->
+                  error ctx "E0307" span
+                    ("assignment to immutable binding `" ^ id.name
+                   ^ "` (D-VAL-1)")
+              | _ -> ())
           | Ast.Expr_index (recv, _) -> (
               let hrecv = checker.expr ctx env ~expected:None recv in
-              match hrecv.ety with
+              (match hrecv.ety with
               | Hir.Ty_slice (_, true) ->
                   error ctx "E0307" span
-                    "assignment through a []const T slice is not allowed"
-              | _ -> ())
+                    "assignment through an immutable slice is not allowed \
+                     (D-TYP-6)"
+              | Hir.Ty_str ->
+                  error ctx "E0307" span
+                    "assignment through a str is not allowed (D-TYP-7)"
+              | _ -> ());
+              let rec root_name (e : Ast.expr) =
+                match e.edesc with
+                | Ast.Expr_name [ id ] -> Some id.name
+                | Ast.Expr_index (r, _) | Ast.Expr_field (r, _) -> root_name r
+                | Ast.Expr_slice (r, _, _, _) -> root_name r
+                | _ -> None
+              in
+              match root_name recv with
+              | Some name -> (
+                  match Name_res.lookup env name with
+                  | Some sym
+                    when (not sym.smutable) && sym.skind = Name_res.Local ->
+                      error ctx "E0307" span
+                        ("index assignment through immutable binding `" ^ name
+                       ^ "` requires a var binding (D-TYP-6)")
+                  | _ -> ())
+              | None -> ())
           | Ast.Expr_field (recv, _) -> (
               let hrecv = checker.expr ctx env ~expected:None recv in
               match (hrecv.ety, hrecv.edesc) with

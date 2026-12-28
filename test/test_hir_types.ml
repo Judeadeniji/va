@@ -119,7 +119,6 @@ let%expect_test "methods conversions rest and shadowing" =
 fn length(self: *Point): i32 { self.x }
 fn measure(p: Point): i32 { p.length() }
 fn widen(x: i32): i64 { i64(x) }
-fn bytes(s: str): []u8 { []u8(s) }
 fn count(...xs: i32): usize { xs.len }
 fn count_values(xs: []i32): usize { count(...xs) }
 fn count_literal(): usize { count(1, 2, 3) }
@@ -141,7 +140,6 @@ fn set_first(xs: []u8): void {
     (fn length (self: *Point): i32 (block: i32 (: (field (: (name self) *Point) x) i32)))
     (fn measure (p: Point): i32 (block: i32 (: (method-call (: (field (: (name p) Point) length) (fn (self: *Point): i32)) (: (name p) Point)) i32)))
     (fn widen (x: i32): i64 (block: i64 (: (convert (: (type i64) type) (: (name x) i32)) i64)))
-    (fn bytes (s: str): []u8 (block: []u8 (: (convert (: (type []u8) type) (: (name s) str)) []u8)))
     (fn count (...xs: []const i32): usize (block: usize (: (field (: (name xs) []const i32) len) usize)))
     (fn count_values (xs: []i32): usize (block: usize (: (call (: (name count) (fn (...xs: []const i32): usize)) ...(: (name xs) []i32)) usize)))
     (fn count_literal (): usize (block: usize (: (call (: (name count) (fn (...xs: []const i32): usize)) (: (literal 1) i32) (: (literal 2) i32) (: (literal 3) i32)) usize)))
