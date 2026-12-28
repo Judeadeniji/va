@@ -144,7 +144,7 @@ let binary st result op a b checked unwind =
       if T.is_float a.Mir.vty then
         assign_typed st result
           (Printf.sprintf "fcmp %s %s %s, %s"
-             (if op = Ast.Eq then "oeq" else "one")
+             (if op = Ast.Eq then "oeq" else "une")
              ll aop bop)
       else if T.int_bits ctx a.Mir.vty <> None || ll = "ptr" || ll = "i1" then
         assign_typed st result

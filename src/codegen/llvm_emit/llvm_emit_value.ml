@@ -117,7 +117,10 @@ let const_operand st (v : Mir.value) kind text =
   | Hir.Lit_float -> (
       let s = String.concat "" (String.split_on_char '_' text) in
       match float_of_string_opt s with
-      | Some f -> Printf.sprintf "%s" (string_of_float f)
+      | Some f ->
+          (* Exact LLVM hex float; decimal printing loses precision
+             and exponent form without a dot is invalid LLVM. *)
+          Printf.sprintf "0x%016LX" (Int64.bits_of_float f)
       | None -> s)
   | Hir.Lit_string | Hir.Lit_raw_string | Hir.Lit_fenced_string ->
       let content = unescape_string kind text in
@@ -568,13 +571,18 @@ let rec leaf_eq st ty a b =
           leaf_eq st payload (extract_idx st ll a 1) (extract_idx st ll b 1);
         ]
   | Hir.Ty_str | Hir.Ty_slice _ ->
-      combine st
-        [
-          leaf_eq st (Hir.Ty_pointer Hir.Ty_void) (extract_idx st ll a 0)
-            (extract_idx st ll b 0);
-          leaf_eq st (Hir.Ty_int Hir.Usize) (extract_idx st ll a 1)
-            (extract_idx st ll b 1);
-        ]
+      let aptr = extract_idx st ll a 0 in
+      let bptr = extract_idx st ll b 0 in
+      let alen = extract_idx st ll a 1 in
+      let blen = extract_idx st ll b 1 in
+      let len_eq = leaf_eq st (Hir.Ty_int Hir.Usize) alen blen in
+      let cmp = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call i32 @__va_memcmp(ptr %s, ptr %s, i64 %s)"
+           cmp aptr bptr alen);
+      let bytes_eq = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp eq i32 %s, 0" bytes_eq cmp);
+      combine st [ len_eq; bytes_eq ]
   | Hir.Ty_named _ -> (
       match T.struct_fields ctx ty with
       | Some fields ->
@@ -585,11 +593,36 @@ let rec leaf_eq st ty a b =
                    (extract_idx st ll b i))
                fields)
       | None ->
-          let r = S.fresh st in
-          S.line st
-            (Printf.sprintf "  %s = icmp eq i32 %s, %s" r
-               (extract_idx st ll a 0) (extract_idx st ll b 0));
-          r)
+          (* Enum: tag plus payload bytes (constructors zero-fill). *)
+          let tag_eq =
+            leaf_eq st Hir.Ty_error (extract_idx st ll a 0)
+              (extract_idx st ll b 0)
+          in
+          let payload_size =
+            match T.enum_variants ctx ty with
+            | Some variants ->
+                List.fold_left
+                  (fun acc variant ->
+                    max acc
+                      (List.fold_left
+                         (fun off f ->
+                           let size, align = T.size_align ctx f.Hir.fty in
+                           ((off + align - 1) / align * align) + size)
+                         0 variant.Hir.vpayload))
+                  0 variants
+            | None -> 0
+          in
+          if payload_size = 0 then tag_eq
+          else
+            let payload_ty =
+              Hir.Ty_array (Some payload_size, Hir.Ty_int Hir.U8)
+            in
+            combine st
+              [
+                tag_eq;
+                leaf_eq st payload_ty (extract_idx st ll a 1)
+                  (extract_idx st ll b 1);
+              ])
   | Hir.Ty_float _ ->
       let r = S.fresh st in
       S.line st (Printf.sprintf "  %s = fcmp oeq %s %s, %s" r ll a b);

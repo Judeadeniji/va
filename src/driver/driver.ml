@@ -21,16 +21,26 @@ let compile_source ~(target : Target.t) source =
   match Va_hir.lower_module ~target source with
   | Error diags -> Error (format_diagnostics diags)
   | Ok hir -> (
-      match Va_mir.lower_module_with_warnings ~target hir with
-      | Error diags -> Error (format_diagnostics diags)
-      | Ok (mir, warnings) -> (
-          List.iter
-            (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
-            warnings;
-          let ir = Va_codegen.emit_module ~target mir in
-          match Va_codegen.check_llvm_ir ir with
-          | Error msg -> Error msg
-          | Ok () -> Ok ir))
+      let has_main =
+        List.exists
+          (fun (item : Va_hir.Hir.item) ->
+            match item.Va_hir.Hir.idesc with
+            | Va_hir.Hir.Item_fn { fname = "main"; _ } -> true
+            | _ -> false)
+          hir.Va_hir.Hir.mitems
+      in
+      if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
+      else
+        match Va_mir.lower_module_with_warnings ~target hir with
+        | Error diags -> Error (format_diagnostics diags)
+        | Ok (mir, warnings) -> (
+            List.iter
+              (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
+              warnings;
+            let ir = Va_codegen.emit_module ~target mir in
+            match Va_codegen.check_llvm_ir ir with
+            | Error msg -> Error msg
+            | Ok () -> Ok ir))
 
 let default_output () = if Sys.win32 then "a.exe" else "a.out"
 

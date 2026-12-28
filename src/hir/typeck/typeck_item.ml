@@ -359,6 +359,15 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
              fbody = hbody;
            })
   | Ast.Item_struct s ->
+      let seen = ref [] in
+      List.iter
+        (fun (f : Ast.field) ->
+          if List.mem f.fname.name !seen then
+            error ctx "E0201" f.fname.nspan
+              ("duplicate field `" ^ f.fname.name ^ "` in struct `"
+             ^ s.sname.name ^ "`")
+          else seen := f.fname.name :: !seen)
+        s.sfields;
       let fields =
         match T.struct_fields ctx [ s.sname.name ] with
         | Some fs -> fs
@@ -368,6 +377,15 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
         (Hir.Item_struct
            { sname = s.sname.name; svis = visibility s.svis; sfields = fields })
   | Ast.Item_enum e ->
+      let seen = ref [] in
+      List.iter
+        (fun (v : Ast.variant) ->
+          if List.mem v.vname.name !seen then
+            error ctx "E0201" v.vname.nspan
+              ("duplicate variant `" ^ v.vname.name ^ "` in enum `"
+             ^ e.ename.name ^ "`")
+          else seen := v.vname.name :: !seen)
+        e.evariants;
       let variants =
         match T.enum_variants ctx [ e.ename.name ] with
         | Some (_, vs) ->

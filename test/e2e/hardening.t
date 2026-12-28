@@ -183,3 +183,18 @@ Rest parameters, for over arrays, annotated block binding:
   > VAEOF
   $ ../../src/main.exe run shadow.va; echo $?
   42
+
+Missing main, float literals, NaN, equality contents:
+
+  $ printf 'fn f(): i32 { 42 }\n' > nomain.va
+  $ ../../src/main.exe run nomain.va; echo $?
+  error: error[E0300]: no `main` function (D-RUN-1)
+  1
+  $ cat > eq.va <<'VAEOF'
+  > enum E { A(n: i32), B }
+  > fn main(): i32 { s = "hello world"
+  >     x = 0.0 / 0.0
+  >     if s[0..5] == "hello" && E.A(n: 1) != E.A(n: 2) && x != x && 1.0e30 > 1.0 { 42 } else { 0 } }
+  > VAEOF
+  $ ../../src/main.exe run eq.va; echo $?
+  42

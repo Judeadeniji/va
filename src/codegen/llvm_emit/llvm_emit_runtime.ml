@@ -247,7 +247,17 @@ let emit (t : Target.t) =
       Printf.sprintf "@__va_panic_msg_len = internal global i%d 0\n" bits;
       "@__va_panic_fn = internal global ptr null\n";
       Printf.sprintf "@__va_panic_fn_len = internal global i%d 0\n" bits;
-      "declare void @llvm.trap()\n";
+      "declare void @llvm.trap()\n"
+      ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) {\n"
+      ^ "entry:\n  br label %loop\n"
+      ^ "loop:\n  %i = phi i64 [0, %entry], [%next, %inc]\n"
+      ^ "  %done = icmp uge i64 %i, %n\n  br i1 %done, label %eq, label %body\n"
+      ^ "body:\n  %pa = getelementptr i8, ptr %a, i64 %i\n"
+      ^ "  %pb = getelementptr i8, ptr %b, i64 %i\n"
+      ^ "  %ca = load i8, ptr %pa\n  %cb = load i8, ptr %pb\n"
+      ^ "  %diff = icmp ne i8 %ca, %cb\n  br i1 %diff, label %ne, label %inc\n"
+      ^ "inc:\n  %next = add i64 %i, 1\n  br label %loop\n"
+      ^ "eq:\n  ret i32 0\nne:\n  ret i32 1\n}\n";
       write_exit_fns t;
       Printf.sprintf
         {|

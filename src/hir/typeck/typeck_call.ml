@@ -205,6 +205,7 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
     | [ (_, Hir.Ty_slice (elem, _), _) ] -> Some elem
     | _ -> None
   in
+  let total_args = List.length args in
   let named_args, positional_args =
     List.partition (fun (a : Ast.arg) -> a.arg_name <> None) args
   in
@@ -288,15 +289,13 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
               error ctx "E0302" span
                 ("too many arguments: expected "
                 ^ string_of_int (List.length fixed)
-                ^ ", got "
-                ^ string_of_int (List.length args));
+                ^ ", got " ^ string_of_int total_args);
               List.iter (fun a -> check_one a None) (a :: arest)))
     | _ :: _, [] ->
         error ctx "E0302" span
           ("too few arguments: expected "
           ^ string_of_int (List.length fixed)
-          ^ ", got "
-          ^ string_of_int (List.length args))
+          ^ ", got " ^ string_of_int total_args)
   in
   go remaining_fixed positional_args;
   List.rev !hargs
