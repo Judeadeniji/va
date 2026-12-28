@@ -6,6 +6,10 @@ module Llvm_emit = Llvm_emit
 module Verify_ub_free = Verify_ub_free
 
 val emit_module :
-  ?source:string * string -> target:Va_base.Target.t -> Mir.module_ -> string
+  ?source:string * string ->
+  ?debug_info:bool ->
+  target:Va_base.Target.t ->
+  Mir.module_ ->
+  string
 
 val check_llvm_ir : string -> (unit, string) result

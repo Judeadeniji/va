@@ -110,6 +110,21 @@ let predecessors (fn : Mir.fn) =
 
 let emit_fn env (fn : Mir.fn) =
   let st = S.create env fn in
+  let dbg_subprogram =
+    if env.S.debug then (
+      let line_no, _ = S.line_col_of env fn.Mir.fspan in
+      let id =
+        S.dbg_meta env
+          (Printf.sprintf
+             "distinct !DISubprogram(name: \"%s\", scope: !3, file: !3, line: \
+              %d, type: !5, scopeLine: %d, unit: !0, retainedNodes: !6)"
+             fn.Mir.fname line_no line_no)
+      in
+      st.S.dbg_scope <- Some id;
+      st.S.cur_span <- fn.Mir.fspan;
+      Some id)
+    else None
+  in
   let ctx = env.S.ctx in
   let symbol =
     match fn.Mir.fextern with
@@ -149,7 +164,24 @@ let emit_fn env (fn : Mir.fn) =
               S.line st
                 (Printf.sprintf "  store %s %s, ptr %s"
                    (T.llvm_ty ctx slot.Mir.sty)
-                   (T.zero ctx slot.Mir.sty) (slot_name slot)))
+                   (T.zero ctx slot.Mir.sty) (slot_name slot));
+              match dbg_subprogram with
+              | Some scope ->
+                  let line_no, _ = S.line_col_of env slot.Mir.sspan in
+                  let var_id =
+                    S.dbg_meta env
+                      (Printf.sprintf
+                         "!DILocalVariable(name: \"%s\", scope: !%d, file: !3, \
+                          line: %d, type: !4)"
+                         slot.Mir.sname scope line_no)
+                  in
+                  let expr_id = S.dbg_meta env "!DIExpression()" in
+                  S.line st
+                    (Printf.sprintf
+                       "  call void @llvm.dbg.declare(metadata ptr %s, \
+                        metadata !%d, metadata !%d)"
+                       (slot_name slot) var_id expr_id)
+              | None -> ())
             fn.Mir.fslots);
         List.iter (emit_instr st) block.Mir.binstrs;
         emit_terminator st block.Mir.bterm;
@@ -168,9 +200,12 @@ let emit_fn env (fn : Mir.fn) =
   let preds = predecessors fn in
   let out = Buffer.create 8192 in
   Buffer.add_string out
-    (Printf.sprintf "define %s @%s(%s)%s {\n"
+    (Printf.sprintf "define %s @%s(%s)%s%s {\n"
        (T.llvm_ty ctx fn.Mir.fret)
-       symbol params attrs);
+       symbol params attrs
+       (match dbg_subprogram with
+       | Some id -> Printf.sprintf " !dbg !%d" id
+       | None -> ""));
   List.iteri
     (fun block_index ((block : Mir.block), body, _) ->
       Buffer.add_string out (Printf.sprintf "bb%d:\n" block.Mir.bid);

@@ -516,7 +516,7 @@ let extern_thunks ctx (m : Mir.module_) =
       | Some _ | None -> None)
     m.Mir.mfns
 
-let emit_module ?source ~target (m : Mir.module_) =
+let emit_module ?source ?(debug_info = false) ~target (m : Mir.module_) =
   let ctx = T.make ~target m in
   let strings = collect_strings ?source m in
   let local_names = List.map (fun (fn : Mir.fn) -> fn.Mir.fname) m.Mir.mfns in
@@ -528,6 +528,9 @@ let emit_module ?source ~target (m : Mir.module_) =
       source;
       pending_defs = Buffer.create 4096;
       tramp_counter = 0;
+      debug = debug_info;
+      dbg_next = 10;
+      dbg_metas = [];
     }
   in
   let buf = Buffer.create 16384 in
@@ -570,4 +573,32 @@ let emit_module ?source ~target (m : Mir.module_) =
     Buffer.add_string buf wrapper;
     Buffer.add_char buf '\n';
     Buffer.add_string buf (Llvm_emit_start.emit target));
+  if debug_info then (
+    let file = match source with Some (file, _) -> file | None -> "<input>" in
+    let esc_file =
+      String.concat "\\22"
+        (String.split_on_char '"'
+           (String.concat "\\\\" (String.split_on_char '\\' file)))
+    in
+    Buffer.add_string buf
+      "declare void @llvm.dbg.declare(metadata, metadata, metadata)\n";
+    Buffer.add_string buf "!llvm.dbg.cu = !{!0}\n";
+    Buffer.add_string buf "!llvm.module.flags = !{!1, !2}\n";
+    Buffer.add_string buf
+      "!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, producer: \
+       \"va 0.1.0\", isOptimized: false, runtimeVersion: 0, emissionKind: \
+       FullDebug, enums: !6, retainedTypes: !6, globals: !6, imports: !6)\n";
+    Buffer.add_string buf "!1 = !{i32 2, !\"Dwarf Version\", i32 5}\n";
+    Buffer.add_string buf "!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n";
+    Buffer.add_string buf
+      (Printf.sprintf "!3 = !DIFile(filename: \"%s\", directory: \".\")\n"
+         esc_file);
+    Buffer.add_string buf
+      "!4 = !DIBasicType(name: \"i64\", size: 64, encoding: DW_ATE_signed)\n";
+    Buffer.add_string buf "!5 = !DISubroutineType(types: !6)\n";
+    Buffer.add_string buf "!6 = !{}\n";
+    List.iter
+      (fun (id, text) ->
+        Buffer.add_string buf (Printf.sprintf "!%d = %s\n" id text))
+      (List.rev env.S.dbg_metas));
   Buffer.contents buf

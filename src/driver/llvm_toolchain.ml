@@ -100,49 +100,86 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
       run_command "wasm-ld"
         [ "--no-entry"; "--export-all"; "--allow-undefined"; "-o"; output; obj ]
   | _, _ -> (
-  match target.os with
-  | Target.Linux | Target.Freebsd | Target.Freestanding ->
-      run_command "ld.lld"
-        ([ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
-        @ (if libs <> [] && target.arch = Target.X86_64 then
-             [ "--dynamic-linker"; "/lib64/ld-linux-x86-64.so.2" ]
-           else [])
-        @ List.concat_map
-            (fun d -> if Sys.file_exists d then [ "-L" ^ d ] else [])
+      match target.os with
+      | Target.Linux | Target.Freebsd | Target.Freestanding ->
+          run_command "ld.lld"
+            ([ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+            @ (if libs <> [] && target.arch = Target.X86_64 then
+                 [ "--dynamic-linker"; "/lib64/ld-linux-x86-64.so.2" ]
+               else [])
+            @ List.concat_map
+                (fun d -> if Sys.file_exists d then [ "-L" ^ d ] else [])
+                [
+                  "/usr/lib/x86_64-linux-gnu";
+                  "/lib/x86_64-linux-gnu";
+                  "/usr/lib/aarch64-linux-gnu";
+                  "/usr/lib";
+                  "/lib";
+                ]
+            @ List.map (fun l -> "-l" ^ l) libs)
+      | Target.Macos ->
+          run_command "ld64.lld"
             [
-              "/usr/lib/x86_64-linux-gnu";
-              "/lib/x86_64-linux-gnu";
-              "/usr/lib/aarch64-linux-gnu";
-              "/usr/lib";
-              "/lib";
+              "-arch";
+              (match target.arch with
+              | Target.Aarch64 -> "arm64"
+              | _ -> "x86_64");
+              "-platform_version";
+              "macos";
+              "11.0";
+              "11.0";
+              "-e";
+              "__start";
+              "-o";
+              output;
+              obj;
             ]
-        @ List.map (fun l -> "-l" ^ l) libs)
-  | Target.Macos ->
-      run_command "ld64.lld"
-        [
-          "-arch";
-          (match target.arch with
-          | Target.Aarch64 -> "arm64"
-          | _ -> "x86_64");
-          "-platform_version";
-          "macos";
-          "11.0";
-          "11.0";
-          "-e";
-          "__start";
-          "-o";
-          output;
-          obj;
-        ]
-  | Target.Windows ->
-      run_command "lld-link"
-        [
-          "/entry:" ^ Target.entry_symbol target.os;
-          "/subsystem:console";
-          "/nodefaultlib";
-          "/out:" ^ output;
-          obj;
-        ])
+      | Target.Windows ->
+          (* No SDK import libraries in this environment: generate minimal
+         .def stubs for the kernel32 symbols the runtime uses and let
+         lld-link synthesize the import library (D-CMP-3). User -l libs
+         are passed through as <lib>.lib. *)
+          with_temp_file ".def" (fun def_file ->
+              with_temp_file ".lib" (fun import_lib ->
+                  Result.bind
+                    (write_file def_file
+                       "LIBRARY kernel32\n\
+                        EXPORTS\n\
+                       \  ExitProcess\n\
+                       \  GetStdHandle\n\
+                       \  WriteFile\n\
+                       \  VirtualAlloc\n\
+                       \  VirtualFree\n\
+                       \  CreateThread\n\
+                       \  WaitForSingleObject\n\
+                       \  GetLastError\n") (fun () ->
+                      Result.bind
+                        (run_command "llvm-dlltool"
+                           [
+                             "-m";
+                             "i386:x86-64";
+                             "-d";
+                             def_file;
+                             "-l";
+                             import_lib;
+                           ])
+                        (fun () ->
+                          run_command "lld-link"
+                            ([
+                               "/entry:" ^ Target.entry_symbol target.os;
+                               "/subsystem:console";
+                               "/nodefaultlib";
+                               ("/machine:"
+                               ^
+                               match target.arch with
+                               | Target.Aarch64 -> "arm64"
+                               | Target.X86 -> "x86"
+                               | _ -> "x64");
+                               "/out:" ^ output;
+                               obj;
+                               import_lib;
+                             ]
+                            @ List.map (fun l -> l ^ ".lib") libs))))))
 
 let build ~libs ~(target : Target.t) ~llvm_ir ~output =
   with_temp_file ".ll" (fun input_ll ->

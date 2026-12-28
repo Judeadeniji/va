@@ -734,7 +734,15 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
       if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
       else
         let merged = merge_mir mirs in
-        let ir = Va_codegen.emit_module ~source:(file, source) ~target merged in
+        let debug_info =
+          match config with
+          | Some c -> c.Cli.debug_info || c.Cli.mode = Target.Debug
+          | None -> false
+        in
+        let ir =
+          Va_codegen.emit_module ~source:(file, source) ~debug_info ~target
+            merged
+        in
         match Va_codegen.check_llvm_ir ir with
         | Error msg -> Error msg
         | Ok () -> Ok (ir, merged.Va_mir.Mir.mlink_libs))
@@ -764,7 +772,11 @@ let dump_ir config =
   | Ok (_hir, mirs, _imports) ->
       let mir = merge_mir mirs in
       if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
-        print_string (Va_codegen.emit_module ~source:(file, source) ~target mir)
+        print_string
+          (Va_codegen.emit_module ~source:(file, source)
+             ~debug_info:
+               (config.Cli.debug_info || config.Cli.mode = Target.Debug)
+             ~target mir)
       else print_endline (Va_mir.Mir_pp.module_to_string mir)
 
 let lex_source config path =
@@ -795,7 +807,17 @@ let build (config : Cli.config) =
   in
   let file = match config.Cli.source with Some p -> p | None -> "<input>" in
   (match config.Cli.sanitize with
-  | Some ("address" | "undefined" | "thread") | None -> ()
+  | None | Some "undefined" ->
+      (* Undefined-behavior checks are always on in safe VA (checked
+         arithmetic, bounds, null): --sanitize undefined is satisfied
+         by construction. *)
+      ()
+  | Some ("address" | "thread") ->
+      prerr_endline
+        "error: --sanitize address/thread is not implemented yet: VA \
+         has          no allocator instrumentation or race detector in the \
+         runtime;          refusing to silently ignore the flag (D-CMP-3)";
+      exit 2
   | Some other ->
       prerr_endline ("error: unknown sanitizer " ^ other);
       exit 2);
@@ -810,18 +832,6 @@ let build (config : Cli.config) =
   with
   | Error _ as err -> err
   | Ok (llvm_ir, link_libs) ->
-      let llvm_ir =
-        if config.Cli.debug_info || config.Cli.mode = Target.Debug then
-          llvm_ir ^ "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n"
-          ^ "!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, "
-          ^ "producer: \"va 0.1.0\", isOptimized: false, runtimeVersion: 0, "
-          ^ "emissionKind: FullDebug)\n"
-          ^ "!1 = !{i32 2, !\"Dwarf Version\", i32 5}\n"
-          ^ "!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
-          ^ Printf.sprintf "!3 = !DIFile(filename: \"%s\", directory: \".\")\n"
-              file
-        else llvm_ir
-      in
       let output =
         match config.Cli.output with Some o -> o | None -> default_output ()
       in

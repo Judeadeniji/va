@@ -9,6 +9,9 @@ type env = {
   source : (string * string) option;
   pending_defs : Buffer.t;
   mutable tramp_counter : int;
+  debug : bool;
+  mutable dbg_next : int;
+  mutable dbg_metas : (int * string) list;
 }
 
 type state = {
@@ -22,6 +25,7 @@ type state = {
   mutable cur_label : string;
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
+  mutable dbg_scope : int option;
 }
 
 let create env fn =
@@ -36,9 +40,46 @@ let create env fn =
     cur_label = "entry";
     panic_edges = [];
     cur_span = Va_base.Span.dummy;
+    dbg_scope = None;
   }
 
+let dbg_meta env text =
+  let id = env.dbg_next in
+  env.dbg_next <- id + 1;
+  env.dbg_metas <- (id, text) :: env.dbg_metas;
+  id
+
+let line_col_of env span =
+  match env.source with
+  | None -> (1, 1)
+  | Some (_, text) ->
+      let off = min span.Va_base.Span.start_off (String.length text) in
+      let line = ref 1 and col = ref 1 in
+      for i = 0 to off - 1 do
+        if text.[i] = '\n' then (
+          incr line;
+          col := 1)
+        else incr col
+      done;
+      (!line, !col)
+
 let line st s =
+  let s =
+    match (st.env.debug, st.dbg_scope) with
+    | true, Some scope
+      when String.starts_with ~prefix:"  " s
+           && (not (String.ends_with ~suffix:"[" s))
+           && (not (String.ends_with ~suffix:"]" s))
+           && not (String.contains s '{') ->
+        let line_no, col = line_col_of st.env st.cur_span in
+        let id =
+          dbg_meta st.env
+            (Printf.sprintf "!DILocation(line: %d, column: %d, scope: !%d)"
+               line_no col scope)
+        in
+        Printf.sprintf "%s, !dbg !%d" s id
+    | _ -> s
+  in
   Buffer.add_string st.buf s;
   Buffer.add_char st.buf '\n'
 

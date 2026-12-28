@@ -473,3 +473,16 @@ Package add/update/lockfile:
   1
   $ (cd pkgapp && ../../../src/main.exe update > /dev/null && ../../../src/main.exe remove pkglib)
   removed pkglib
+
+Debug info, sanitizer diagnostic, Windows link:
+
+  $ printf 'fn helper(x: i32): i32 { y = x + 1\n y }\nfn main(): i32 { helper(41) }\n' > dbg.va
+  $ VA_DUMP_LLVM=1 ../../src/main.exe dump dbg.va > dbg.ll
+  $ grep -c DISubprogram dbg.ll; true
+  2
+  $ grep -c DILocalVariable dbg.ll; true
+  2
+  $ ../../src/main.exe build --sanitize address -o dbgprog dbg.va 2>&1 | grep -c "not implemented"; true
+  1
+  $ ../../src/main.exe build -t x86_64-windows -o dbg.exe dbg.va; echo $?
+  0

@@ -10,6 +10,9 @@ type env = {
   source : (string * string) option;
   pending_defs : Buffer.t;
   mutable tramp_counter : int;
+  debug : bool;
+  mutable dbg_next : int;
+  mutable dbg_metas : (int * string) list;
 }
 
 type state = {
@@ -23,9 +26,12 @@ type state = {
   mutable cur_label : string;
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
+  mutable dbg_scope : int option;
 }
 
 val create : env -> Mir.fn -> state
+val dbg_meta : env -> string -> int
+val line_col_of : env -> Va_base.Span.t -> int * int
 val line : state -> string -> unit
 val fresh : state -> string
 val fresh_label : state -> string -> string
