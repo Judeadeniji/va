@@ -246,3 +246,62 @@ fn bad(): i32 {
     loop back edge:
     E0300: assignment: expected i32, found (i32 | E)
     |}]
+
+let%expect_test "switch guards and compound assignment" =
+  show "guarded arm not exhaustive"
+    {|enum Color { Red, Green }
+fn f(c: Color, flag: bool): i32 {
+    switch c {
+        case Color.Red if flag { 1 }
+        case Color.Green { 2 }
+    }
+}
+|};
+  show "guard plus catchall ok"
+    {|enum Color { Red, Green }
+fn f(c: Color, flag: bool): i32 {
+    switch c {
+        case Color.Red if flag { 1 }
+        case _ { 2 }
+    }
+}
+|};
+  show "bool guarded arm"
+    {|fn f(b: bool, flag: bool): i32 {
+    switch b {
+        case true if flag { 1 }
+        case false { 2 }
+    }
+}
+|};
+  show "compound assign str"
+    {|fn f(): i32 {
+    var x: i32 = 1
+    x += "a"
+    x
+}
+|};
+  show "bracket tuple default"
+    {|fn f(): i32 {
+    x = [1, "a"]
+    y = [7]
+    x.0 + y.0
+}
+|};
+  show "str to mutable slice" {|fn f(s: str): []u8 { s }
+|};
+  [%expect
+    {|
+    guarded arm not exhaustive:
+    E0316: non-exhaustive switch over Color: missing Red (D-CTL-2)
+    guard plus catchall ok:
+    ok
+    bool guarded arm:
+    E0316: non-exhaustive switch over bool (D-CTL-2)
+    compound assign str:
+    E0300: compound assignment: expected i32, found str
+    bracket tuple default:
+    ok
+    str to mutable slice:
+    E0300: function body: expected []u8, found str
+    |}]

@@ -212,21 +212,24 @@ let check_list ctx env ~expected elems span ~check_expr =
           error ctx "E0300" span "tuple literal arity mismatch";
         t
     | _ -> (
+        (* D-TYP-10: without an expected type, a heterogeneous bracket
+           literal and a single-element bracket are tuples; a homogeneous
+           multi-element bracket is an array of known size. *)
         match helems with
         | [] -> Hir.Ty_array (Some 0, Hir.Ty_invalid)
-        | first :: rest ->
+        | [ single ] -> Hir.Ty_tuple [ single.ety ]
+        | first :: rest -> (
             let elem =
               List.fold_left
                 (fun acc (e : Hir.expr) ->
-                  match T.unify ctx acc e.ety with
-                  | Some t -> t
-                  | None ->
-                      error ctx "E0300" e.espan
-                        "list elements must share a type (D-TYP-10)";
-                      acc)
-                first.ety rest
+                  match acc with None -> None | Some a -> T.unify ctx a e.ety)
+                (Some first.ety) rest
             in
-            Hir.Ty_array (Some (List.length elems), elem))
+            match elem with
+            | Some elem -> Hir.Ty_array (Some (List.length elems), elem)
+            | None ->
+                Hir.Ty_tuple (List.map (fun (e : Hir.expr) -> e.Hir.ety) helems)
+            ))
   in
   mk ty (Hir.Expr_list helems) span
 

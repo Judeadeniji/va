@@ -209,11 +209,40 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
     | _ -> None
   in
   let total_args = List.length args in
-  let named_args, positional_args =
-    List.partition (fun (a : Ast.arg) -> a.arg_name <> None) args
+  (* Bind first, check in written order: D-SYN-9 evaluates arguments left
+     to right as written, while named arguments bind by parameter name.
+     HIR keeps written order; MIR reorders values into parameter order. *)
+  let consumed = ref [] in
+  List.iter
+    (fun (a : Ast.arg) ->
+      match a.arg_name with
+      | Some id -> (
+          let name = id.Ast.name in
+          if List.mem name !consumed then
+            error ctx "E0302" a.arg_span
+              ("duplicate named argument `" ^ name ^ "`");
+          match
+            List.find_opt (fun (pname, _, _) -> pname = Some name) fixed
+          with
+          | Some _ -> consumed := name :: !consumed
+          | None ->
+              error ctx "E0302" a.arg_span ("no parameter named `" ^ name ^ "`")
+          )
+      | None -> ())
+    args;
+  let remaining =
+    ref
+      (List.filter
+         (fun (pname, _, _) ->
+           match pname with
+           | Some n -> not (List.mem n !consumed)
+           | None -> true)
+         fixed)
   in
-  let hargs = ref [] in
-  let push a = hargs := a :: !hargs in
+  let positional_args =
+    List.filter (fun (a : Ast.arg) -> a.arg_name = None) args
+  in
+  let too_many_reported = ref false in
   let check_one (a : Ast.arg) expected =
     let he : Hir.expr = check_expr ctx env ~expected a.arg_expr in
     (match expected with
@@ -223,85 +252,75 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
             ("argument type mismatch: expected " ^ Hir_pp.ty_to_string t
            ^ ", found " ^ Hir_pp.ty_to_string he.ety)
     | None -> ());
-    push
-      {
-        Hir.aname = Option.map (fun id -> id.Ast.name) a.arg_name;
-        aspread = a.arg_spread;
-        aexpr = he;
-        aspan = a.arg_span;
-      }
+    {
+      Hir.aname = Option.map (fun id -> id.Ast.name) a.arg_name;
+      aspread = a.arg_spread;
+      aexpr = he;
+      aspan = a.arg_span;
+    }
   in
-  (* Named arguments bind by parameter name. *)
-  let consumed = ref [] in
-  List.iter
-    (fun (a : Ast.arg) ->
-      let name = (Option.get a.arg_name).Ast.name in
-      match List.find_opt (fun (pname, _, _) -> pname = Some name) fixed with
-      | Some (_, ty, _) ->
-          consumed := name :: !consumed;
-          check_one a (Some ty)
-      | None ->
-          error ctx "E0302" a.arg_span ("no parameter named `" ^ name ^ "`");
-          check_one a None)
-    named_args;
-  let remaining_fixed =
-    List.filter
-      (fun (pname, _, _) ->
-        match pname with Some n -> not (List.mem n !consumed) | None -> true)
-      fixed
+  let hargs =
+    List.map
+      (fun (a : Ast.arg) ->
+        match a.arg_name with
+        | Some id -> (
+            match
+              List.find_opt
+                (fun (pname, _, _) -> pname = Some id.Ast.name)
+                fixed
+            with
+            | Some (_, ty, _) -> check_one a (Some ty)
+            | None -> check_one a None)
+        | None -> (
+            match !remaining with
+            | (_, ty, _) :: prest ->
+                remaining := prest;
+                if a.arg_spread then
+                  error ctx "E0302" a.arg_span
+                    "spread argument only allowed for a rest parameter \
+                     (D-FUN-5)";
+                check_one a (Some ty)
+            | [] -> (
+                match rest_elem with
+                | Some elem ->
+                    if a.arg_spread then (
+                      if positional_args <> args then
+                        error ctx "E0302" a.arg_span
+                          "spread must be the only rest argument (D-FUN-5)";
+                      let he = check_expr ctx env ~expected:None a.arg_expr in
+                      (match he.ety with
+                      | Hir.Ty_slice (e, _) | Hir.Ty_array (_, e) ->
+                          if not (T.assignable ctx e elem) then
+                            error ctx "E0303" a.arg_span
+                              "spread slice element type mismatch"
+                      | t ->
+                          error ctx "E0303" a.arg_span
+                            ("spread of non-slice type " ^ Hir_pp.ty_to_string t));
+                      {
+                        Hir.aname = None;
+                        aspread = true;
+                        aexpr = he;
+                        aspan = a.arg_span;
+                      })
+                    else check_one a (Some elem)
+                | None ->
+                    if fn_ty.Hir.variadic then check_one a None
+                    else (
+                      if not !too_many_reported then (
+                        too_many_reported := true;
+                        error ctx "E0302" span
+                          ("too many arguments: expected "
+                          ^ string_of_int (List.length fixed)
+                          ^ ", got " ^ string_of_int total_args));
+                      check_one a None))))
+      args
   in
-  let rec go params args =
-    match (params, args) with
-    | [], [] -> ()
-    | (_, ty, _) :: prest, (a : Ast.arg) :: arest ->
-        if a.arg_spread then
-          error ctx "E0302" a.arg_span
-            "spread argument only allowed for a rest parameter (D-FUN-5)";
-        check_one a (Some ty);
-        go prest arest
-    | [], (a : Ast.arg) :: arest -> (
-        match rest_elem with
-        | Some elem ->
-            if a.arg_spread then (
-              if arest <> [] || positional_args <> args then
-                error ctx "E0302" a.arg_span
-                  "spread must be the only rest argument (D-FUN-5)";
-              let he = check_expr ctx env ~expected:None a.arg_expr in
-              (match he.ety with
-              | Hir.Ty_slice (e, _) | Hir.Ty_array (_, e) ->
-                  if not (T.assignable ctx e elem) then
-                    error ctx "E0303" a.arg_span
-                      "spread slice element type mismatch"
-              | t ->
-                  error ctx "E0303" a.arg_span
-                    ("spread of non-slice type " ^ Hir_pp.ty_to_string t));
-              push
-                {
-                  Hir.aname = None;
-                  aspread = true;
-                  aexpr = he;
-                  aspan = a.arg_span;
-                })
-            else check_one a (Some elem);
-            go [] arest
-        | None ->
-            if fn_ty.Hir.variadic then (
-              check_one a None;
-              go [] arest)
-            else (
-              error ctx "E0302" span
-                ("too many arguments: expected "
-                ^ string_of_int (List.length fixed)
-                ^ ", got " ^ string_of_int total_args);
-              List.iter (fun a -> check_one a None) (a :: arest)))
-    | _ :: _, [] ->
-        error ctx "E0302" span
-          ("too few arguments: expected "
-          ^ string_of_int (List.length fixed)
-          ^ ", got " ^ string_of_int total_args)
-  in
-  go remaining_fixed positional_args;
-  List.rev !hargs
+  if !remaining <> [] then
+    error ctx "E0302" span
+      ("too few arguments: expected "
+      ^ string_of_int (List.length fixed)
+      ^ ", got " ^ string_of_int total_args);
+  hargs
 
 let rec check checker ctx env ~expected (callee : Ast.expr) args span
     ~check_expr =

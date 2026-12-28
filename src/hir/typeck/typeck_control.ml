@@ -109,7 +109,7 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
         let arm_env, hpat, payload =
           match arm.arm_pat with
           | None ->
-              has_catchall := true;
+              if arm.arm_guard = None then has_catchall := true;
               (env, None, [])
           | Some pat ->
               let env', hpat = checker.pattern ctx env hscrut.ety false pat in
@@ -117,11 +117,16 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               | Ast.Pat_path path ->
                   let names = path_names path in
                   let variant = List.hd (List.rev names) in
-                  if List.mem variant !seen_variants then
-                    error ctx "E0316" arm.arm_span
-                      ("duplicate switch arm for `" ^ variant ^ "` (D-CTL-2)");
-                  seen_variants := variant :: !seen_variants
-              | Ast.Pat_wildcard -> has_catchall := true
+                  if arm.arm_guard = None then (
+                    if List.mem variant !seen_variants then
+                      error ctx "E0316" arm.arm_span
+                        ("duplicate switch arm for `" ^ variant ^ "` (D-CTL-2)");
+                    seen_variants := variant :: !seen_variants)
+              | Ast.Pat_wildcard ->
+                  if arm.arm_guard = None then has_catchall := true
+              | Ast.Pat_literal lit ->
+                  if arm.arm_guard = None then
+                    seen_variants := lit.ltext :: !seen_variants
               | _ -> ());
               let payload_fields =
                 match pat.pat_desc with
@@ -221,8 +226,11 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               ^ " (D-CTL-2)")
       | None -> ())
   | Hir.Ty_bool ->
-      if (not !has_catchall) && List.length arms < 2 then
-        error ctx "E0316" span "non-exhaustive switch over bool (D-CTL-2)"
+      if
+        (not !has_catchall)
+        && not
+             (List.mem "true" !seen_variants && List.mem "false" !seen_variants)
+      then error ctx "E0316" span "non-exhaustive switch over bool (D-CTL-2)"
   | Hir.Ty_error ->
       if not !has_catchall then
         error ctx "E0316" span

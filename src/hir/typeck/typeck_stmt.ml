@@ -467,6 +467,9 @@ and check_assign checker ctx env target op rhs span =
           if op = Ast.Assign then
             Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety
               "assignment"
-          else if not (T.is_numeric hplace.ety || T.is_int hplace.ety) then
-            error ctx "E0305" span "compound assignment needs a numeric place";
+          else (
+            if not (T.is_numeric hplace.ety || T.is_int hplace.ety) then
+              error ctx "E0305" span "compound assignment needs a numeric place";
+            Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety
+              "compound assignment");
           (env, [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ]))

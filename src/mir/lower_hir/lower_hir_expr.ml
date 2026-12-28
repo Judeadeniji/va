@@ -619,6 +619,47 @@ and lower_propagate ops st e inner =
   B.switch_to st ok_block;
   B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov (Mir.Unwrap_error v) span
 
+(* Arguments evaluate in written order (D-SYN-9) but bind by name:
+   reorder evaluated values into fixed-parameter order, returning
+   overflow (rest/variadic) values separately in written order. *)
+and reorder_args params args values =
+  if not (List.exists (fun a -> a.Hir.aname <> None) args) then (values, [])
+  else
+    let fixed = List.filter (fun (_, _, rest) -> not rest) params in
+    let slots = Array.make (List.length fixed) None in
+    let extras = ref [] in
+    let next_free () =
+      let rec go i =
+        if i >= Array.length slots then None
+        else if slots.(i) = None then Some i
+        else go (i + 1)
+      in
+      go 0
+    in
+    List.iter2
+      (fun a v ->
+        let idx =
+          match a.Hir.aname with
+          | Some name ->
+              let rec find i = function
+                | [] -> None
+                | (pname, _, _) :: rest ->
+                    if pname = Some name then Some i else find (i + 1) rest
+              in
+              find 0 fixed
+          | None -> next_free ()
+        in
+        match idx with
+        | Some i when slots.(i) = None -> slots.(i) <- Some v
+        | _ -> extras := v :: !extras)
+      args values;
+    let ordered =
+      Array.fold_right
+        (fun slot acc -> match slot with Some v -> v :: acc | None -> acc)
+        slots []
+    in
+    (ordered, List.rev !extras)
+
 and lower_call ops st e kind callee args =
   let span = e.Hir.espan in
   match kind with
@@ -659,9 +700,18 @@ and lower_call ops st e kind callee args =
           (* HIR method args include the receiver first; rv is the
              adjusted receiver, so skip the unadjusted copy. *)
           let rest_args = match args with _ :: rest -> rest | [] -> [] in
-          let values =
-            rv :: List.map (fun a -> lower_expr ops st a.Hir.aexpr) rest_args
+          let evaluated =
+            List.map (fun a -> lower_expr ops st a.Hir.aexpr) rest_args
           in
+          let ordered, extras =
+            match callee.Hir.ety with
+            | Hir.Ty_fn fn_ty -> (
+                match fn_ty.Hir.params with
+                | _ :: tail -> reorder_args tail rest_args evaluated
+                | [] -> (evaluated, []))
+            | _ -> (evaluated, [])
+          in
+          let values = rv :: (ordered @ extras) in
           let fn_ref =
             B.emit_value st method_name callee.Hir.ety Mir.Prov_static
               (Mir.Fn_ref [ method_name ]) span
@@ -688,24 +738,27 @@ and lower_plain_call ops st e kind callee args =
     | Hir.Ty_fn fn_ty
       when List.exists (fun (_, _, rest) -> rest) fn_ty.Hir.params
            && not (List.exists (fun a -> a.Hir.aspread) args) ->
-        let fixed =
-          List.length
-            (List.filter (fun (_, _, rest) -> not rest) fn_ty.Hir.params)
+        let evaluated =
+          List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
         in
-        let fixed_args, rest_args =
-          List.fold_left
-            (fun (f, r) (i, a) ->
-              if i < fixed then (a :: f, r) else (f, a :: r))
-            ([], [])
-            (List.mapi (fun i a -> (i, a)) args)
-        in
-        let fixed_values =
-          List.map
-            (fun a -> lower_expr ops st a.Hir.aexpr)
-            (List.rev fixed_args)
-        in
-        let rest_values =
-          List.map (fun a -> lower_expr ops st a.Hir.aexpr) (List.rev rest_args)
+        let fixed_values, rest_values =
+          if List.exists (fun a -> a.Hir.aname <> None) args then
+            reorder_args fn_ty.Hir.params args evaluated
+          else
+            let fixed =
+              List.length
+                (List.filter (fun (_, _, rest) -> not rest) fn_ty.Hir.params)
+            in
+            let rec split n xs =
+              if n = 0 then ([], xs)
+              else
+                match xs with
+                | [] -> ([], [])
+                | x :: rest ->
+                    let a, b = split (n - 1) rest in
+                    (x :: a, b)
+            in
+            split fixed evaluated
         in
         let elem_ty =
           match List.find_opt (fun (_, _, rest) -> rest) fn_ty.Hir.params with
@@ -721,6 +774,12 @@ and lower_plain_call ops st e kind callee args =
         in
         let slice = coerce st agg (Hir.Ty_slice (elem_ty, true)) span in
         fixed_values @ [ slice ]
+    | Hir.Ty_fn fn_ty ->
+        let evaluated =
+          List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
+        in
+        let ordered, extras = reorder_args fn_ty.Hir.params args evaluated in
+        ordered @ extras
     | _ -> List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
   in
   let call_kind =
