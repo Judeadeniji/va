@@ -395,3 +395,28 @@ Comptime floats, block enforcement, comptime-if, test exclusion:
   > VAEOF
   $ ../../src/main.exe run ctbad.va 2>&1 | grep -c "not compile-time evaluable"; true
   1
+
+Formatter trivia/spacing and invalid syntax:
+
+  $ cat > fmt.va <<'VAEOF'
+  > fn f( x:i32 ):i32{
+  > s="{ not a brace }"
+  >  // } comment brace
+  > y=x+1
+  > if y>0{return y}
+  > 0
+  > }
+  > fn main():i32{f(41)}
+  > VAEOF
+  $ ../../src/main.exe fmt fmt.va && cat fmt.va
+  fn f(x: i32): i32 {
+      s = "{ not a brace }"
+      // } comment brace
+      y = x + 1
+      if y > 0 { return y }
+      0
+  }
+  fn main(): i32 { f(41) }
+  $ printf 'fn main(: i32 { 42 }\n' > badfmt.va
+  $ ../../src/main.exe fmt badfmt.va 2>/dev/null; echo $?
+  1
