@@ -377,8 +377,14 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             match T.method_ty ctx recv_ty id.name with
             | Some (Hir.Ty_fn fn_ty) ->
                 let hargs =
-                  check_args_against ctx env span fn_ty args ~check_expr
-                    ~skip_first:false
+                  {
+                    Hir.aname = None;
+                    aspread = false;
+                    aexpr = hrecv;
+                    aspan = recv.espan;
+                  }
+                  :: check_args_against ctx env span fn_ty args ~check_expr
+                       ~skip_first:false
                 in
                 Some
                   (mk fn_ty.Hir.ret

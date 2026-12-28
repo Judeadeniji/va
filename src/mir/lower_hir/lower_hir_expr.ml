@@ -185,8 +185,26 @@ and lower_name _ops st e path =
   match path with
   | [ name ] -> (
       match B.lookup st name with
-      | Some slot ->
-          B.emit_value st name e.Hir.ety Mir.Prov_unknown (Mir.Load slot) span
+      | Some slot -> (
+          let loaded =
+            B.emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
+              span
+          in
+          (* Narrowing (D-ERR-3): HIR retypes the name in each branch;
+             extract the payload/tag from the union slot here. *)
+          if slot.Mir.sty = e.Hir.ety then loaded
+          else
+            match (slot.Mir.sty, e.Hir.ety) with
+            | Hir.Ty_error_union (payload, _), t when t = payload ->
+                B.emit_value st name t Mir.Prov_unknown
+                  (Mir.Unwrap_error loaded) span
+            | Hir.Ty_optional inner, t when t = inner ->
+                B.emit_value st name t Mir.Prov_unknown
+                  (Mir.Unwrap_optional loaded) span
+            | _ ->
+                B.emit_value st name e.Hir.ety Mir.Prov_unknown
+                  (Mir.Convert (loaded, e.Hir.ety))
+                  span)
       | None ->
           if List.mem name st.B.fn_names then
             B.emit_value st name e.Hir.ety Mir.Prov_static (Mir.Fn_ref path)
@@ -225,7 +243,13 @@ and addr_of_expr ops st (e : Hir.expr) : Mir.value option =
                (Mir.Addr_of slot) span)
       | None -> None)
   | Hir.Expr_field (base, field) -> (
-      match addr_of_expr ops st base with
+      let base_addr =
+        match base.Hir.ety with
+        | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ ->
+            Some (lower_expr ops st base)
+        | _ -> addr_of_expr ops st base
+      in
+      match base_addr with
       | Some base_addr ->
           Some
             (B.emit_value st "field.addr" (Hir.Ty_pointer e.Hir.ety)
@@ -238,8 +262,31 @@ and addr_of_expr ops st (e : Hir.expr) : Mir.value option =
       Some (lower_expr ops st operand)
   | _ -> None
 
+and elem_ty_of = function
+  | Hir.Ty_slice (elem, _) -> elem
+  | Hir.Ty_array (_, elem) -> elem
+  | Hir.Ty_pointer elem -> elem
+  | Hir.Ty_many_pointer elem -> elem
+  | Hir.Ty_sentinel_pointer (_, elem) -> elem
+  | Hir.Ty_str -> Hir.Ty_int Hir.U8
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_tuple _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      Hir.Ty_int Hir.U8
+
 and index_addr ops st base index span =
-  let bv = lower_expr ops st base in
+  (* Array places index through their real address so writes alias the
+     slot; slices/str/pointers index through the base pointer. *)
+  let bv =
+    match base.Hir.ety with
+    | Hir.Ty_array _ -> (
+        match addr_of_expr ops st base with
+        | Some addr -> addr
+        | None -> lower_expr ops st base)
+    | _ -> lower_expr ops st base
+  in
   let iv = lower_expr ops st index in
   (match base.Hir.ety with
   | Hir.Ty_slice _ | Hir.Ty_str ->
@@ -252,7 +299,9 @@ and index_addr ops st base index span =
       let len = const_int st n (Hir.Ty_int Hir.Usize) span in
       B.emit st (Mir.Bounds_check (iv, len)) span
   | _ -> ());
-  B.emit_value st "index.addr" (Hir.Ty_pointer bv.Mir.vty) bv.Mir.vprov
+  B.emit_value st "index.addr"
+    (Hir.Ty_pointer (elem_ty_of base.Hir.ety))
+    bv.Mir.vprov
     (Mir.Index_addr (bv, iv))
     span
 
@@ -377,7 +426,15 @@ and lower_field ops st e base field =
 
 and lower_slice ops st e base lo hi inclusive =
   let span = e.Hir.espan in
-  let bv = lower_expr ops st base in
+  (* Slice of an array place aliases the slot (D-MEM-14 frame slice). *)
+  let bv =
+    match base.Hir.ety with
+    | Hir.Ty_array _ -> (
+        match addr_of_expr ops st base with
+        | Some addr -> addr
+        | None -> lower_expr ops st base)
+    | _ -> lower_expr ops st base
+  in
   let len =
     match base.Hir.ety with
     | Hir.Ty_array (Some n, _) -> const_int st n (Hir.Ty_int Hir.Usize) span
@@ -477,9 +534,34 @@ and lower_call ops st e kind callee args =
   | Hir.Call_method -> (
       match callee.Hir.edesc with
       | Hir.Expr_field (receiver, method_name) ->
-          let rv = lower_expr ops st receiver in
+          (* Receiver adjustment (D-FUN-6): auto-ref for *T self,
+             auto-deref for value self on a pointer receiver. *)
+          let self_ty =
+            match callee.Hir.ety with
+            | Hir.Ty_fn fn_ty -> (
+                match fn_ty.Hir.params with
+                | (_, t, _) :: _ -> Some t
+                | [] -> None)
+            | _ -> None
+          in
+          let rv =
+            match (self_ty, receiver.Hir.ety) with
+            | Some (Hir.Ty_pointer _), Hir.Ty_pointer _ ->
+                lower_expr ops st receiver
+            | Some (Hir.Ty_pointer _), _ -> (
+                match addr_of_expr ops st receiver with
+                | Some addr -> addr
+                | None -> lower_expr ops st receiver)
+            | Some t, Hir.Ty_pointer inner when t = inner ->
+                let pv = lower_expr ops st receiver in
+                B.emit_value st "deref" t pv.Mir.vprov (Mir.Load_ptr pv) span
+            | _ -> lower_expr ops st receiver
+          in
+          (* HIR method args include the receiver first; rv is the
+             adjusted receiver, so skip the unadjusted copy. *)
+          let rest_args = match args with _ :: rest -> rest | [] -> [] in
           let values =
-            rv :: List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
+            rv :: List.map (fun a -> lower_expr ops st a.Hir.aexpr) rest_args
           in
           let fn_ref =
             B.emit_value st method_name callee.Hir.ety Mir.Prov_static

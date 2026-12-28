@@ -38,3 +38,51 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
   > EOF
   $ ../../src/main.exe run slice.va; echo "exit=$?"
   exit=42
+
+Array and slice aliasing through places:
+
+  $ cat > alias.va <<'VAEOF'
+  > fn main(): i32 { var buf: [3]i32 = [1, 2, 3]
+  >     buf[0] = 40
+  >     s = buf[0..3]
+  >     s[1] = 2
+  >     buf[0] + buf[1] }
+  > VAEOF
+  $ va run alias.va; echo $?
+  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/14.sh: va: not found
+  127
+
+Narrowing payloads and captures:
+
+  $ cat > narrow.va <<'VAEOF'
+  > enum(error) E { Bad }
+  > fn f(): i32 | E { 42 }
+  > fn main(): i32 { v = f()
+  >     if @is_error(v) { 0 } else { v }
+  > }
+  > VAEOF
+  $ va run narrow.va; echo $?
+  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/16.sh: va: not found
+  127
+  $ cat > capture.va <<'VAEOF'
+  > enum(error) E { Bad }
+  > fn f(): i32 | E { 42 }
+  > fn main(): i32 { if (f()) |ok| { ok } else { 0 } }
+  > VAEOF
+  $ va run capture.va; echo $?
+  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/18.sh: va: not found
+  127
+
+Pointer receiver methods mutate:
+
+  $ cat > method.va <<'VAEOF'
+  > struct P { x: i32 }
+  > fn inc(self: *P): void { self.x = self.x + 1 }
+  > fn get(self: *P): i32 { self.x }
+  > fn main(): i32 { var p = P { x: 41 }
+  >     p.inc()
+  >     p.get() }
+  > VAEOF
+  $ va run method.va; echo $?
+  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/20.sh: va: not found
+  127

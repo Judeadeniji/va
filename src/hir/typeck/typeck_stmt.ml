@@ -432,8 +432,11 @@ and check_assign checker ctx env target op rhs span =
               | _ -> ())
           | Ast.Expr_field (recv, _) -> (
               let hrecv = checker.expr ctx env ~expected:None recv in
-              match hrecv.edesc with
-              | Hir.Expr_name [ name ] -> (
+              match (hrecv.ety, hrecv.edesc) with
+              | (Hir.Ty_pointer _ | Hir.Ty_many_pointer _), _ ->
+                  (* Writing through a pointer does not rebind it. *)
+                  ()
+              | _, Hir.Expr_name [ name ] -> (
                   match Name_res.lookup env name with
                   | Some sym when not sym.smutable ->
                       error ctx "E0307" span

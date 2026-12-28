@@ -107,7 +107,11 @@ let emit_instr st (instr : Mir.instr) =
                payload (T.llvm_ty ctx pointee) (S.operand st base));
           assign st result payload)
   | Mir.Index_addr (base, index) ->
-      let elem = elem_ty base.Mir.vty in
+      let elem =
+        match result with
+        | Some r -> elem_ty r.Mir.vty
+        | None -> elem_ty base.Mir.vty
+      in
       let ptr = base_ptr st base in
       let idx =
         V.convert st index (S.operand st index) (Hir.Ty_int Hir.Isize)
@@ -264,7 +268,7 @@ let emit_instr st (instr : Mir.instr) =
   | Mir.Make_slice (base, start, len) -> (
       match result with
       | Some r ->
-          let elem = elem_ty base.Mir.vty in
+          let elem = elem_ty r.Mir.vty in
           let ptr = base_ptr st base in
           let start_op =
             V.convert st start (S.operand st start) (Hir.Ty_int Hir.Isize)

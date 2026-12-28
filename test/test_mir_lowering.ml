@@ -282,7 +282,7 @@ let%expect_test "mir optional slice index traps" =
       %v5: usize = const 0
       %v6: usize = slice_len %v4
       bounds_check %v5, %v6
-      %v7: *[]i32 = index_addr %v4, %v5
+      %v7: *i32 = index_addr %v4, %v5
       %v8: i32 = load_ptr %v7
       %v9: i32 = load %y.2
       %v10: i32 = add.checked %v8, %v9

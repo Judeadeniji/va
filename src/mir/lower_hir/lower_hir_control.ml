@@ -21,22 +21,33 @@ let rec lower_if ops st e cond capture then_block else_branch =
   (match capture with
   | Some name ->
       let cv = ops.B.expr st cond in
-      let is_null =
-        B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_null cv)
-          span
+      let is_absent, inner_ty, unwrap_desc =
+        match cond.Hir.ety with
+        | Hir.Ty_error_union (success, _) ->
+            ( B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Is_error cv) span,
+              success,
+              Mir.Unwrap_error cv )
+        | Hir.Ty_optional inner ->
+            ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Is_null cv) span,
+              inner,
+              Mir.Unwrap_optional cv )
+        | ty ->
+            ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Is_null cv) span,
+              ty,
+              Mir.Unwrap_optional cv )
       in
       B.terminate st
-        (Mir.Branch (is_null, else_b.B.bid, [], then_b.B.bid, []))
+        (Mir.Branch (is_absent, else_b.B.bid, [], then_b.B.bid, []))
         span;
       B.switch_to st then_b;
       B.push_scope st;
-      let inner_ty =
-        match cond.Hir.ety with Hir.Ty_optional inner -> inner | ty -> ty
-      in
       let slot = B.new_slot st name inner_ty span in
       B.bind st name slot;
       let unwrapped =
-        B.emit_value st name inner_ty cv.Mir.vprov (Mir.Unwrap_optional cv) span
+        B.emit_value st name inner_ty cv.Mir.vprov unwrap_desc span
       in
       B.emit st (Mir.Store (slot, unwrapped)) span;
       let tv = ops.B.block_value st then_block in
@@ -205,16 +216,32 @@ and lower_while ops st e label cond capture body =
   let exit_b = B.new_block st "while.exit" (Option.to_list exit_param) in
   B.jump_to st header [] span;
   B.switch_to st header;
+  let capture_binding = ref None in
   (match capture with
-  | Some _name ->
+  | Some name ->
       let cv = ops.B.expr st cond in
-      let is_null =
-        B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_null cv)
-          span
+      let is_absent, inner_ty, unwrap_desc =
+        match cond.Hir.ety with
+        | Hir.Ty_error_union (success, _) ->
+            ( B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Is_error cv) span,
+              success,
+              Mir.Unwrap_error cv )
+        | Hir.Ty_optional inner ->
+            ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Is_null cv) span,
+              inner,
+              Mir.Unwrap_optional cv )
+        | ty ->
+            ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Is_null cv) span,
+              ty,
+              Mir.Unwrap_optional cv )
       in
+      capture_binding := Some (name, inner_ty, cv, unwrap_desc);
       B.terminate st
         (Mir.Branch
-           ( is_null,
+           ( is_absent,
              exit_b.B.bid,
              (if has_value then [ zero st e.Hir.ety span ] else []),
              body_b.B.bid,
@@ -231,6 +258,16 @@ and lower_while ops st e label cond capture body =
              if has_value then [ zero st e.Hir.ety span ] else [] ))
         span);
   B.switch_to st body_b;
+  B.push_scope st;
+  (match !capture_binding with
+  | Some (name, inner_ty, cv, unwrap_desc) ->
+      let slot = B.new_slot st name inner_ty span in
+      B.bind st name slot;
+      let unwrapped =
+        B.emit_value st name inner_ty cv.Mir.vprov unwrap_desc span
+      in
+      B.emit st (Mir.Store (slot, unwrapped)) span
+  | None -> ());
   let saved_loops = st.B.loops in
   st.B.loops <-
     {
@@ -242,6 +279,7 @@ and lower_while ops st e label cond capture body =
     }
     :: saved_loops;
   ignore (ops.B.block_value st body);
+  B.pop_scope st;
   st.B.loops <- saved_loops;
   if not (B.is_terminated st) then B.jump_to st header [] span;
   B.switch_to st exit_b;

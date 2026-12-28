@@ -203,6 +203,13 @@ let rec convert st (v : Mir.value) operand target =
           let tag1 = S.fresh st in
           S.line st (Printf.sprintf "  %s = add i32 %s, 1" tag1 tag);
           insert st dst_ll "zeroinitializer" "i32" tag1 0
+    | Hir.Ty_error_union _, Hir.Ty_named _ ->
+        (* Narrowed error value: tag-1 is the variant discriminant. *)
+        let tag = extract_idx st src_ll operand 0 in
+        let disc = S.fresh st in
+        S.line st (Printf.sprintf "  %s = sub i32 %s, 1" disc tag);
+        insert st dst_ll "zeroinitializer" "i32" disc 0
+    | Hir.Ty_error_union _, Hir.Ty_error -> extract_idx st src_ll operand 0
     | Hir.Ty_named _, Hir.Ty_error ->
         let tag = error_tag_of st v operand in
         let base =
@@ -435,80 +442,97 @@ let build_aggregate st ty kind values operands =
 let extract st (base : Mir.value) operand field result_ty =
   let ctx = st.S.env.ctx in
   let base_ll = T.llvm_ty ctx base.Mir.vty in
-  match T.field_index ctx base.Mir.vty field with
-  | Some idx -> extract_idx st base_ll operand idx
-  | None -> (
-      (* Enum payload field, slice len/ptr, optional/error payload. *)
-      match base.Mir.vty with
-      | Hir.Ty_slice _ | Hir.Ty_str ->
-          if field = "len" then extract_idx st base_ll operand 1
-          else extract_idx st base_ll operand 0
-      | Hir.Ty_optional _ | Hir.Ty_error_union _ ->
-          extract_idx st base_ll operand 1
-      | Hir.Ty_named _ ->
-          (* Search variant payloads for the field. *)
-          let variants =
-            Option.value (T.enum_variants ctx base.Mir.vty) ~default:[]
-          in
-          let found =
-            List.find_map
-              (fun variant ->
-                let rec go i = function
-                  | [] -> None
-                  | f :: rest ->
-                      if f.Hir.fname = field then Some i else go (i + 1) rest
-                in
-                go 0 variant.Hir.vpayload)
-              variants
-          in
-          let idx = Option.value found ~default:0 in
-          let payload_offset =
-            match
-              List.find_opt
-                (fun variant ->
-                  List.exists
-                    (fun f -> f.Hir.fname = field)
-                    variant.Hir.vpayload)
-                variants
-            with
-            | Some variant ->
-                let rec go off = function
-                  | [] -> off
-                  | f :: _ when f.Hir.fname = field ->
-                      let _, align = T.size_align ctx f.Hir.fty in
-                      (off + align - 1) / align * align
-                  | f :: rest ->
-                      let size, align = T.size_align ctx f.Hir.fty in
-                      go (((off + align - 1) / align * align) + size) rest
-                in
-                go 0 variant.Hir.vpayload
-            | None -> 0
-          in
-          ignore idx;
-          let slot = S.fresh st in
-          S.line st (Printf.sprintf "  %s = alloca %s" slot base_ll);
-          S.line st
-            (Printf.sprintf "  store %s %s, ptr %s" base_ll operand slot);
-          let payload = S.fresh st in
-          S.line st
-            (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 1"
-               payload base_ll slot);
+  match base.Mir.vty with
+  | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> (
+      (* Auto-deref field access through a pointer (D-FUN-6). *)
+      match T.field_index ctx inner field with
+      | Some idx ->
           let addr = S.fresh st in
           S.line st
-            (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 %d" addr
-               payload payload_offset);
+            (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 %d"
+               addr (T.llvm_ty ctx inner) operand idx);
           let r = S.fresh st in
           S.line st
             (Printf.sprintf "  %s = load %s, ptr %s" r (T.llvm_ty ctx result_ty)
                addr);
           r
-      | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-      | Hir.Ty_char | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
-      | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _ | Hir.Ty_tuple _
-      | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error
-      | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-      | Hir.Ty_type | Hir.Ty_invalid ->
-          T.zero ctx result_ty)
+      | None -> T.zero ctx result_ty)
+  | _ -> (
+      match T.field_index ctx base.Mir.vty field with
+      | Some idx -> extract_idx st base_ll operand idx
+      | None -> (
+          (* Enum payload field, slice len/ptr, optional/error payload. *)
+          match base.Mir.vty with
+          | Hir.Ty_slice _ | Hir.Ty_str ->
+              if field = "len" then extract_idx st base_ll operand 1
+              else extract_idx st base_ll operand 0
+          | Hir.Ty_optional _ | Hir.Ty_error_union _ ->
+              extract_idx st base_ll operand 1
+          | Hir.Ty_named _ ->
+              (* Search variant payloads for the field. *)
+              let variants =
+                Option.value (T.enum_variants ctx base.Mir.vty) ~default:[]
+              in
+              let found =
+                List.find_map
+                  (fun variant ->
+                    let rec go i = function
+                      | [] -> None
+                      | f :: rest ->
+                          if f.Hir.fname = field then Some i
+                          else go (i + 1) rest
+                    in
+                    go 0 variant.Hir.vpayload)
+                  variants
+              in
+              let idx = Option.value found ~default:0 in
+              let payload_offset =
+                match
+                  List.find_opt
+                    (fun variant ->
+                      List.exists
+                        (fun f -> f.Hir.fname = field)
+                        variant.Hir.vpayload)
+                    variants
+                with
+                | Some variant ->
+                    let rec go off = function
+                      | [] -> off
+                      | f :: _ when f.Hir.fname = field ->
+                          let _, align = T.size_align ctx f.Hir.fty in
+                          (off + align - 1) / align * align
+                      | f :: rest ->
+                          let size, align = T.size_align ctx f.Hir.fty in
+                          go (((off + align - 1) / align * align) + size) rest
+                    in
+                    go 0 variant.Hir.vpayload
+                | None -> 0
+              in
+              ignore idx;
+              let slot = S.fresh st in
+              S.line st (Printf.sprintf "  %s = alloca %s" slot base_ll);
+              S.line st
+                (Printf.sprintf "  store %s %s, ptr %s" base_ll operand slot);
+              let payload = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 1"
+                   payload base_ll slot);
+              let addr = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 %d" addr
+                   payload payload_offset);
+              let r = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = load %s, ptr %s" r
+                   (T.llvm_ty ctx result_ty) addr);
+              r
+          | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
+          | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_pointer _
+          | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _
+          | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+          | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+          | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+              T.zero ctx result_ty))
 
 let rec leaf_eq st ty a b =
   let ctx = st.S.env.ctx in
