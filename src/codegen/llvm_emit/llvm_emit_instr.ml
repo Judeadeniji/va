@@ -439,10 +439,36 @@ let emit_instr st (instr : Mir.instr) =
                     else "va.ext." ^ T.sanitize joined)
           in
           let agg = S.fresh st in
-          S.line st
-            (Printf.sprintf
-               "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0" agg
-               symbol);
+          if
+            List.mem joined
+              [
+                "thread.spawn";
+                "thread.scope";
+                "backdrop.root";
+                "backdrop.with_cancel";
+                "os.errno";
+                "join";
+                "detach";
+                "child";
+                "is_done";
+                "check";
+                "cancel";
+                "close";
+                "with_deadline";
+                "with_timeout";
+              ]
+          then
+            (* Intercepted built-in: the value itself is never called
+               indirectly; a null function pointer keeps the IR valid. *)
+            S.line st
+              (Printf.sprintf
+                 "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr null, 0"
+                 agg)
+          else
+            S.line st
+              (Printf.sprintf
+                 "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0"
+                 agg symbol);
           assign st result agg
       | None -> ())
   | Mir.Discriminant (v, path) ->

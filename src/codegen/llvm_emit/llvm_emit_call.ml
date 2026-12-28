@@ -257,6 +257,16 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
   in
   if
     match origin with
+    | Some "thread.scope_enter" ->
+        S.line st "  call void @__va_scope_enter()";
+        st.S.aliases <-
+          (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
+        true
+    | Some "thread.scope_exit" ->
+        S.line st "  call void @__va_scope_exit()";
+        st.S.aliases <-
+          (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
+        true
     | Some "os.errno" ->
         let r = S.fresh st in
         S.line st
@@ -315,7 +325,19 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             | recv :: rest ->
                 let parent = node_of recv in
                 let deadline =
-                  match rest with d :: _ -> S.operand st d | [] -> "0"
+                  match rest with
+                  | d :: _ ->
+                      if name = "with_timeout" then (
+                        let now = S.fresh st in
+                        S.line st
+                          (Printf.sprintf "  %s = call i64 @__va_now_ns()" now);
+                        let sum = S.fresh st in
+                        S.line st
+                          (Printf.sprintf "  %s = add i64 %s, %s" sum now
+                             (S.operand st d));
+                        sum)
+                      else S.operand st d
+                  | [] -> "0"
                 in
                 let node = S.fresh st in
                 S.line st

@@ -138,12 +138,38 @@ let collect_declarations ctx (m : Mir.module_) local_names =
               | Mir.Fn_ref path -> (
                   match (path, instr.Mir.iresult) with
                   | [ name ], _ when List.mem name local_names -> ()
-                  | [ name ], Some callee ->
+                  | [ name ], Some callee
+                    when not
+                           (List.mem name
+                              [
+                                "join";
+                                "detach";
+                                "child";
+                                "is_done";
+                                "check";
+                                "cancel";
+                                "close";
+                                "with_deadline";
+                                "with_timeout";
+                              ]) ->
                       let symbol = "va.method." ^ T.sanitize name in
                       add symbol (signature_decl ctx symbol callee)
                   | _, Some callee ->
                       let joined = String.concat "." path in
-                      if List.mem joined local_names then ()
+                      if
+                        List.mem joined local_names
+                        || List.mem joined
+                             [
+                               "thread.spawn";
+                               "thread.scope";
+                               "backdrop.root";
+                               "backdrop.with_cancel";
+                               "os.errno";
+                               "panic";
+                               "assert";
+                               "debug_assert";
+                             ]
+                      then ()
                       else
                         let symbol = "va.ext." ^ T.sanitize joined in
                         add symbol (signature_decl ctx symbol callee)

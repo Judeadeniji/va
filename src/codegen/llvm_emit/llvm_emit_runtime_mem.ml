@@ -115,8 +115,29 @@ entry:
   %r2 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 13, i64 11, ptr %act, ptr null, i64 8)
   ret void
 }
+
+define void @__va_install_child_guard(ptr %alt) {
+entry:
+  %stack = alloca { ptr, i32, i64 }
+  %sp = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 0
+  store ptr %alt, ptr %sp
+  %sf = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 1
+  store i32 0, ptr %sf
+  %ss = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 2
+  store i64 8192, ptr %ss
+  %r1 = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 131, ptr %stack, ptr null, i64 0)
+  ret void
+}
 |}
-  | _ -> "define void @__va_install_stack_guard() {\nentry:\n  ret void\n}\n"
+  | _ ->
+      "define void @__va_install_stack_guard() {\n\
+       entry:\n\
+      \  ret void\n\
+       }\n\
+       define void @__va_install_child_guard(ptr %alt) {\n\
+       entry:\n\
+      \  ret void\n\
+       }\n"
 
 let alloc_fns_raw (t : Target.t) =
   match (t.arch, t.os) with

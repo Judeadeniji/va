@@ -114,6 +114,7 @@ type fn = {
   fvariadic : bool;
   finline : string option;
   fcold : bool;
+  fscope : bool;
 }
 
 type type_decl =

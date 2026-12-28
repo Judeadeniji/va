@@ -74,6 +74,9 @@ let emit_thread_call st (result : Mir.value) origin args =
       line (Printf.sprintf "define internal i32 @%s(ptr %%state) {" tramp);
       line "entry:";
       line "  store i32 0, ptr @__va_panic_flag";
+      line "  %alt_slot = getelementptr i8, ptr %state, i64 56";
+      line "  %alt = load ptr, ptr %alt_slot";
+      line "  call void @__va_install_child_guard(ptr %alt)";
       line "  %fn_slot = getelementptr i8, ptr %state, i64 2048";
       line "  %fn = load ptr, ptr %fn_slot";
       line "  %env_slot = getelementptr i8, ptr %state, i64 2056";
@@ -132,6 +135,10 @@ let emit_thread_call st (result : Mir.value) origin args =
         (Printf.sprintf "  store ptr %s, ptr %s" stack_base stack_base_slot);
       let tls_slot = gep_i8 st state 24 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls tls_slot);
+      let alt = S.fresh st in
+      S.line st (Printf.sprintf "  %s = call ptr @__va_alloc(i64 8192)" alt);
+      let alt_slot = gep_i8 st state 56 in
+      S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt alt_slot);
       let fn_slot = gep_i8 st state 2048 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" fn_op fn_slot);
       let env_slot = gep_i8 st state 2056 in
@@ -195,6 +202,11 @@ let emit_thread_call st (result : Mir.value) origin args =
           (Printf.sprintf "  call void @__va_free(ptr %s, i64 1052672)" stack);
         S.line st
           (Printf.sprintf "  call void @__va_free(ptr %s, i64 131072)" tls);
+        let alt_slot = gep_i8 st state 56 in
+        let alt = S.fresh st in
+        S.line st (Printf.sprintf "  %s = load ptr, ptr %s" alt alt_slot);
+        S.line st
+          (Printf.sprintf "  call void @__va_free(ptr %s, i64 8192)" alt);
         S.line st
           (Printf.sprintf "  call void @__va_free(ptr %s, i64 8192)" state)
       in
@@ -203,7 +215,8 @@ let emit_thread_call st (result : Mir.value) origin args =
             the child before it exits. *)
          let in_scope = S.fresh st in
          S.line st
-           (Printf.sprintf "  %s = call i1 @__va_scope_active()" in_scope);
+           (Printf.sprintf "  %s = call i1 @__va_scope_registered(ptr %s)"
+              in_scope state);
          let scoped_label = S.fresh_label st "detachscoped" in
          let real_label = S.fresh_label st "detachreal" in
          S.line st
@@ -241,7 +254,9 @@ let emit_thread_call st (result : Mir.value) origin args =
          S.line st (panic_label ^ ":");
          (* D-CON-2: unjoined panic prints and exits 101. The child's panic
            message lives in its TLS; the flag is what we have here. *)
-         S.line st "  call void @__va_panic_print_exit()";
+         S.line st
+           (Printf.sprintf "  call void @__va_panic_print_state(ptr %s)" state);
+         S.line st "  call void @__va_exit(i32 101)";
          S.line st (Printf.sprintf "  br label %%%s" cont_label);
          S.line st (free_label ^ ":");
          free_all ();
@@ -304,37 +319,81 @@ let emit_thread_call st (result : Mir.value) origin args =
       let env_op = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 1" env_op agg);
-      (* Scope closure may take a scope/backdrop argument; pass env-sized
-         zeroed backdrop value when it declares one parameter. *)
       let fn_ty =
         match closure.Mir.vty with
         | Hir.Ty_fn f -> f
         | _ -> { Hir.params = []; ret = Hir.Ty_void; variadic = false }
       in
-      (match fn_ty.Hir.params with
-      | [] ->
-          S.line st (Printf.sprintf "  call void (ptr) %s(ptr %s)" fn_op env_op)
-      | [ (_, pty, _) ] ->
-          S.line st
-            (Printf.sprintf "  call void (ptr, %s) %s(ptr %s, %s %s)"
-               (T.llvm_ty ctx pty) fn_op env_op (T.llvm_ty ctx pty)
-               (T.zero ctx pty))
-      | params ->
-          let tys =
-            String.concat ", "
-              ("ptr" :: List.map (fun (_, t, _) -> T.llvm_ty ctx t) params)
-          in
-          let vals =
-            String.concat ", "
-              (("ptr " ^ env_op)
-              :: List.map
-                   (fun (_, t, _) ->
-                     Printf.sprintf "%s %s" (T.llvm_ty ctx t) (T.zero ctx t))
-                   params)
-          in
-          S.line st (Printf.sprintf "  call void (%s) %s(%s)" tys fn_op vals));
+      (* The scope owns a backdrop node; a closure parameter receives
+         it, and it is cancelled if the closure panics so children can
+         observe cancellation before the scope joins them. *)
+      let bd_node = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call ptr @__va_backdrop_new(ptr null, i64 0)"
+           bd_node);
+      let param_args =
+        List.map
+          (fun (_, pty, _) ->
+            if pty = Hir.Ty_named [ "backdrop"; "Backdrop" ] then (
+              let wrap = S.fresh st in
+              S.line st
+                (Printf.sprintf
+                   "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr %s, 0"
+                   wrap bd_node);
+              (T.llvm_ty ctx pty, wrap))
+            else (T.llvm_ty ctx pty, T.zero ctx pty))
+          fn_ty.Hir.params
+      in
+      let tys = String.concat ", " ("ptr" :: List.map fst param_args) in
+      let vals =
+        String.concat ", "
+          (("ptr " ^ env_op)
+          :: List.map (fun (ty, v) -> ty ^ " " ^ v) param_args)
+      in
+      let ret_ty = result.Mir.vty in
+      let ret_val =
+        match ret_ty with
+        | Hir.Ty_void | Hir.Ty_never ->
+            S.line st (Printf.sprintf "  call void (%s) %s(%s)" tys fn_op vals);
+            T.zero ctx ret_ty
+        | _ ->
+            let r = S.fresh st in
+            S.line st
+              (Printf.sprintf "  %s = call %s (%s) %s(%s)" r
+                 (T.llvm_ty ctx ret_ty) tys fn_op vals);
+            r
+      in
+      (* Closure panic: cancel the scope backdrop, join children, then
+         propagate the panic instead of swallowing it. *)
+      let flag = S.fresh st in
+      S.line st (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
+      let panicked = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp ne i32 %s, 0" panicked flag);
+      let cancel_label = S.fresh_label st "scopecancel" in
+      let join_label = S.fresh_label st "scopejoin" in
+      S.line st
+        (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" panicked
+           cancel_label join_label);
+      S.line st (cancel_label ^ ":");
+      S.line st
+        (Printf.sprintf "  call void @__va_backdrop_cancel(ptr %s)" bd_node);
+      S.line st (Printf.sprintf "  br label %%%s" join_label);
+      S.line st (join_label ^ ":");
       S.line st "  call void @__va_scope_exit()";
-      st.S.aliases <-
-        (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
+      let flag2 = S.fresh st in
+      S.line st (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag2);
+      let panicked2 = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp ne i32 %s, 0" panicked2 flag2);
+      let prop_label = S.fresh_label st "scopepanic" in
+      let cont_label = S.fresh_label st "scopecont" in
+      S.line st
+        (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" panicked2
+           prop_label cont_label);
+      S.line st (prop_label ^ ":");
+      S.line st "  call void @__va_panic_print_exit()";
+      S.line st (Printf.sprintf "  br label %%%s" cont_label);
+      S.line st (cont_label ^ ":");
+      st.S.cur_label <- cont_label;
+      st.S.aliases <- (result.Mir.vid, ret_val) :: st.S.aliases;
       true
   | _ -> false

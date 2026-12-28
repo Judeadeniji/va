@@ -63,6 +63,7 @@ and state = {
   mutable slots_rev : Mir.slot list;
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
+  mutable next_closure_scope : bool;
   fn_name : string;
   ret_ty : Hir.ty;
   decls : Mir.type_decl list;

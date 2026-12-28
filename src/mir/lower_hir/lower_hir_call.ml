@@ -60,78 +60,128 @@ let coerce_args st span params values =
   in
   go params values
 
+let scope_call_name callee =
+  match callee.Hir.edesc with
+  | Hir.Expr_name [ "thread"; "scope" ] -> true
+  | Hir.Expr_field (_, "scope") -> true
+  | _ -> false
+
+let synthetic_call name span =
+  {
+    Hir.ety = Hir.Ty_void;
+    edesc =
+      Hir.Expr_call
+        ( Hir.Call_normal,
+          {
+            Hir.ety =
+              Hir.Ty_fn { Hir.params = []; ret = Hir.Ty_void; variadic = false };
+            edesc = Hir.Expr_name [ "thread"; name ];
+            espan = span;
+          },
+          [] );
+    espan = span;
+  }
+
 let rec lower_call ~addr_of_expr ops st e kind callee args =
   let span = e.Hir.espan in
-  match kind with
-  | Hir.Call_conversion -> (
-      let values = List.map (fun a -> ops.B.expr st a.Hir.aexpr) args in
-      match values with
-      | [ v ] ->
-          B.emit_value st "convert" e.Hir.ety v.Mir.vprov
-            (Mir.Convert (v, e.Hir.ety))
-            span
-      | _ -> zero st e.Hir.ety span)
-  | Hir.Call_method -> (
-      match callee.Hir.edesc with
-      | Hir.Expr_field (receiver, method_name) ->
-          (* Receiver adjustment (D-FUN-6): auto-ref for *T self,
+  if scope_call_name callee then
+    match args with
+    | [ { Hir.aexpr = { Hir.edesc = Hir.Expr_block block; _ }; _ } ] ->
+        (* Block scope runs inline in the caller: enter the registry,
+           run the block, and join children on every exit path via a
+           defer-style cleanup entry. *)
+        ignore (ops.B.expr st (synthetic_call "scope_enter" span));
+        B.register_defer st (synthetic_call "scope_exit" span) false;
+        let result = ops.B.block_value st block in
+        (match st.B.defers with _ :: rest -> st.B.defers <- rest | [] -> ());
+        if not (B.is_terminated st) then
+          ignore (ops.B.expr st (synthetic_call "scope_exit" span));
+        result
+    | [ { Hir.aexpr = { Hir.edesc = Hir.Expr_closure _; _ }; _ } ] ->
+        st.B.next_closure_scope <- true;
+        lower_plain_call ~addr_of_expr ops st e kind callee args
+    | _ -> lower_plain_call ~addr_of_expr ops st e kind callee args
+  else
+    match kind with
+    | Hir.Call_conversion -> (
+        let values = List.map (fun a -> ops.B.expr st a.Hir.aexpr) args in
+        match values with
+        | [ v ] ->
+            B.emit_value st "convert" e.Hir.ety v.Mir.vprov
+              (Mir.Convert (v, e.Hir.ety))
+              span
+        | _ -> zero st e.Hir.ety span)
+    | Hir.Call_method -> (
+        match callee.Hir.edesc with
+        | Hir.Expr_field (receiver, method_name) ->
+            (* Receiver adjustment (D-FUN-6): auto-ref for *T self,
              auto-deref for value self on a pointer receiver. *)
-          let self_ty =
-            match callee.Hir.ety with
-            | Hir.Ty_fn fn_ty -> (
-                match fn_ty.Hir.params with
-                | (_, t, _) :: _ -> Some t
-                | [] -> None)
-            | _ -> None
-          in
-          let rv =
-            match (self_ty, receiver.Hir.ety) with
-            | Some (Hir.Ty_pointer _), Hir.Ty_pointer _ ->
-                ops.B.expr st receiver
-            | Some (Hir.Ty_pointer _), _ -> (
-                match addr_of_expr ops st receiver with
-                | Some addr -> addr
-                | None -> ops.B.expr st receiver)
-            | Some t, Hir.Ty_pointer inner when t = inner ->
-                let pv = ops.B.expr st receiver in
-                B.emit_value st "deref" t pv.Mir.vprov (Mir.Load_ptr pv) span
-            | _ -> ops.B.expr st receiver
-          in
-          (* HIR method args include the receiver first; rv is the
+            let self_ty =
+              match callee.Hir.ety with
+              | Hir.Ty_fn fn_ty -> (
+                  match fn_ty.Hir.params with
+                  | (_, t, _) :: _ -> Some t
+                  | [] -> None)
+              | _ -> None
+            in
+            let rv =
+              match (self_ty, receiver.Hir.ety) with
+              | Some (Hir.Ty_pointer _), Hir.Ty_pointer _ ->
+                  ops.B.expr st receiver
+              | Some (Hir.Ty_pointer _), _ -> (
+                  match addr_of_expr ops st receiver with
+                  | Some addr -> addr
+                  | None -> ops.B.expr st receiver)
+              | Some t, Hir.Ty_pointer inner when t = inner ->
+                  let pv = ops.B.expr st receiver in
+                  B.emit_value st "deref" t pv.Mir.vprov (Mir.Load_ptr pv) span
+              | _ -> ops.B.expr st receiver
+            in
+            (* HIR method args include the receiver first; rv is the
              adjusted receiver, so skip the unadjusted copy. *)
-          let rest_args = match args with _ :: rest -> rest | [] -> [] in
-          let evaluated =
-            List.map (fun a -> ops.B.expr st a.Hir.aexpr) rest_args
-          in
-          let ordered, extras =
-            match callee.Hir.ety with
-            | Hir.Ty_fn fn_ty -> (
-                match fn_ty.Hir.params with
-                | _ :: tail -> reorder_args tail rest_args evaluated
-                | [] -> (evaluated, []))
-            | _ -> (evaluated, [])
-          in
-          let values =
-            match callee.Hir.ety with
-            | Hir.Ty_fn fn_ty ->
-                coerce_args st span fn_ty.Hir.params (rv :: (ordered @ extras))
-            | _ -> rv :: (ordered @ extras)
-          in
-          let fn_ref =
-            B.emit_value st method_name callee.Hir.ety Mir.Prov_static
-              (Mir.Fn_ref [ method_name ]) span
-          in
-          let prov =
-            if Mir.is_backdrop_ty e.Hir.ety then
-              Mir.Prov_backdrop_stack st.B.depth
-            else Mir.Prov_unknown
-          in
-          B.emit_value st "call" e.Hir.ety prov
-            (Mir.Call (fn_ref, values, Mir.Call_method))
-            span
-      | _ -> lower_plain_call ~addr_of_expr ops st e kind callee args)
-  | Hir.Call_normal | Hir.Call_extern | Hir.Call_fmt ->
-      lower_plain_call ~addr_of_expr ops st e kind callee args
+            let rest_args = match args with _ :: rest -> rest | [] -> [] in
+            let evaluated =
+              List.map (fun a -> ops.B.expr st a.Hir.aexpr) rest_args
+            in
+            let ordered, extras =
+              match callee.Hir.ety with
+              | Hir.Ty_fn fn_ty -> (
+                  match fn_ty.Hir.params with
+                  | _ :: tail -> reorder_args tail rest_args evaluated
+                  | [] -> (evaluated, []))
+              | _ -> (evaluated, [])
+            in
+            let values =
+              match callee.Hir.ety with
+              | Hir.Ty_fn fn_ty ->
+                  (* Built-in method types list only the explicit
+                   parameters; the receiver is not among them and must
+                   not be coerced into the first parameter. *)
+                  let params =
+                    if
+                      List.length fn_ty.Hir.params
+                      = List.length ordered + List.length extras
+                    then (None, rv.Mir.vty, false) :: fn_ty.Hir.params
+                    else fn_ty.Hir.params
+                  in
+                  coerce_args st span params (rv :: (ordered @ extras))
+              | _ -> rv :: (ordered @ extras)
+            in
+            let fn_ref =
+              B.emit_value st method_name callee.Hir.ety Mir.Prov_static
+                (Mir.Fn_ref [ method_name ]) span
+            in
+            let prov =
+              if Mir.is_backdrop_ty e.Hir.ety then
+                Mir.Prov_backdrop_stack st.B.depth
+              else Mir.Prov_unknown
+            in
+            B.emit_value st "call" e.Hir.ety prov
+              (Mir.Call (fn_ref, values, Mir.Call_method))
+              span
+        | _ -> lower_plain_call ~addr_of_expr ops st e kind callee args)
+    | Hir.Call_normal | Hir.Call_extern | Hir.Call_fmt ->
+        lower_plain_call ~addr_of_expr ops st e kind callee args
 
 and lower_plain_call ~addr_of_expr ops st e kind callee args =
   let span = e.Hir.espan in

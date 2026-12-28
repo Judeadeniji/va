@@ -20,7 +20,10 @@ let check_exits ctx st (fn : Mir.fn) term =
     in
     (* Unwind implicitly joins JoinHandle (D-CON-2); CancelSource
        relies on defer close() in the cleanup chain. *)
-    if not (panic_path && is_join_handle) then
+    if
+      (not (panic_path && is_join_handle))
+      && not (fn.Mir.fscope && is_join_handle)
+    then
       report ctx
         (diag "E0501" span
            (Printf.sprintf
@@ -79,6 +82,7 @@ let edge_state decls st args params =
                    ospan = param.Mir.vspan;
                    oname = param.Mir.vname;
                    oty = param.Mir.vty;
+                   odepth = 0;
                  })
       else acc)
     st args params
@@ -156,6 +160,7 @@ let check_fn target decls out_params (fn : Mir.fn) =
                  ospan = param.Mir.vspan;
                  oname = param.Mir.vname;
                  oty = param.Mir.vty;
+                 odepth = 0;
                })
         else st)
       empty_state fn.Mir.fparams

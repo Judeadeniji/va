@@ -1,7 +1,7 @@
 open Va_base
 open Va_hir
 
-type obligation = { ospan : Span.t; oname : string; oty : Hir.ty }
+type obligation = { ospan : Span.t; oname : string; oty : Hir.ty; odepth : int }
 
 type oblig_state =
   | No_oblig
@@ -18,6 +18,7 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
+  scope_depth : int;
 }
 
 type ctx = {

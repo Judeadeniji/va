@@ -54,6 +54,7 @@ and state = {
   mutable slots_rev : Mir.slot list;
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
+  mutable next_closure_scope : bool;
   fn_name : string;
   ret_ty : Hir.ty;
   decls : Mir.type_decl list;
@@ -102,6 +103,7 @@ let create ~target ~ret_ty ~fn_names ~global_names ?(decls = [])
       slots_rev = [];
       lifted_rev = [];
       closure_count = 0;
+      next_closure_scope = false;
       fn_name;
       ret_ty;
       decls;

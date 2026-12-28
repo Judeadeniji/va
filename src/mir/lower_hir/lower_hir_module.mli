@@ -53,5 +53,6 @@ val lower_function :
   ?variadic:bool ->
   ?inline:string option ->
   ?cold:bool ->
+  ?scope:bool ->
   unit ->
   Mir.fn list

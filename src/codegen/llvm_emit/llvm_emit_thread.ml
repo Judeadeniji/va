@@ -135,8 +135,63 @@ entry:
   store atomic i32 0, ptr %lp release, align 4
   ret void
 }
+define void @__va_panic_snapshot(ptr %state) {
+entry:
+  %panic = load i32, ptr @__va_panic_flag
+  %ispanic = icmp ne i32 %panic, 0
+  br i1 %ispanic, label %copy, label %done
+copy:
+  %msg = load ptr, ptr @__va_panic_msg
+  %msglen64 = load i64, ptr @__va_panic_msg_len
+  %msgcap = icmp ugt i64 %msglen64, 511
+  %msglen = select i1 %msgcap, i64 511, i64 %msglen64
+  %msgdst = getelementptr i8, ptr %state, i64 4096
+  call void @memcpy(ptr %msgdst, ptr %msg, i64 %msglen)
+  %msglenp = getelementptr i8, ptr %state, i64 2064
+  store i64 %msglen, ptr %msglenp
+  %loc = load ptr, ptr @__va_panic_loc
+  %loclen64 = load i64, ptr @__va_panic_loc_len
+  %loccap = icmp ugt i64 %loclen64, 255
+  %loclen = select i1 %loccap, i64 255, i64 %loclen64
+  %hasloc = icmp ne ptr %loc, null
+  %loclen2 = select i1 %hasloc, i64 %loclen, i64 0
+  %locdst = getelementptr i8, ptr %state, i64 4608
+  call void @memcpy(ptr %locdst, ptr %loc, i64 %loclen2)
+  %loclenp = getelementptr i8, ptr %state, i64 2072
+  store i64 %loclen2, ptr %loclenp
+  br label %done
+done:
+  ret void
+}
+define void @__va_panic_print_state(ptr %state) {
+entry:
+  %msglenp = getelementptr i8, ptr %state, i64 2064
+  %msglen = load i64, ptr %msglenp
+  %hasmsg = icmp ne i64 %msglen, 0
+  br i1 %hasmsg, label %fromstate, label %fromtls
+fromstate:
+  call void @__va_write(ptr @__va_str_panic_prefix, i64 19)
+  %msgdst = getelementptr i8, ptr %state, i64 4096
+  call void @__va_write_str(ptr %msgdst, i64 %msglen)
+  %loclenp = getelementptr i8, ptr %state, i64 2072
+  %loclen = load i64, ptr %loclenp
+  %hasloc = icmp ne i64 %loclen, 0
+  br i1 %hasloc, label %printloc, label %newline
+printloc:
+  call void @__va_write(ptr @__va_str_at, i64 4)
+  %locdst = getelementptr i8, ptr %state, i64 4608
+  call void @__va_write_str(ptr %locdst, i64 %loclen)
+  br label %newline
+newline:
+  call void @__va_write(ptr @__va_str_newline, i64 1)
+  ret void
+fromtls:
+  call void @__va_panic_print()
+  ret void
+}
 define i32 @__va_thread_finish(ptr %state) {
 entry:
+  call void @__va_panic_snapshot(ptr %state)
   call void @__va_state_lock(ptr %state)
   %panic = load i32, ptr @__va_panic_flag
   store i32 %panic, ptr %state
@@ -152,7 +207,7 @@ det:
   %ispanic = icmp ne i32 %panic, 0
   br i1 %ispanic, label %print, label %clean
 print:
-  call void @__va_panic_print()
+  call void @__va_panic_print_state(ptr %state)
   ret i32 2
 clean:
   ret i32 1
@@ -193,6 +248,7 @@ done:
 }
 define i1 @__va_backdrop_is_done(ptr %node) {
 entry:
+  %now = call i64 @__va_now_ns()
   br label %loop
 loop:
   %cur = phi ptr [%node, %entry], [%parent, %next]
@@ -201,7 +257,14 @@ loop:
 check:
   %state = load atomic i64, ptr %cur acquire, align 8
   %cancelled = icmp ne i64 %state, 0
-  br i1 %cancelled, label %yes, label %next
+  br i1 %cancelled, label %yes, label %deadline
+deadline:
+  %dp = getelementptr i8, ptr %cur, i64 16
+  %dl = load i64, ptr %dp
+  %hasdl = icmp ne i64 %dl, 0
+  %past = icmp sge i64 %now, %dl
+  %expired = and i1 %hasdl, %past
+  br i1 %expired, label %yes, label %next
 next:
   %pp = getelementptr i8, ptr %cur, i64 8
   %parent = load ptr, ptr %pp
@@ -212,12 +275,50 @@ no:
   ret i1 0
 }
 |};
+      (if is_linux_x86_64 t then
+         {|
+define i64 @__va_now_ns() {
+entry:
+  %ts = alloca { i64, i64 }
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 228, i64 1, ptr %ts)
+  %sec = load i64, ptr %ts
+  %nsecp = getelementptr { i64, i64 }, ptr %ts, i32 0, i32 1
+  %nsec = load i64, ptr %nsecp
+  %secns = mul i64 %sec, 1000000000
+  %total = add i64 %secns, %nsec
+  ret i64 %total
+}
+|}
+       else if t.arch = Target.Aarch64 && t.os = Target.Linux then
+         {|
+define i64 @__va_now_ns() {
+entry:
+  %ts = alloca { i64, i64 }
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},~{memory}"(i64 113, i64 1, ptr %ts)
+  %sec = load i64, ptr %ts
+  %nsecp = getelementptr { i64, i64 }, ptr %ts, i32 0, i32 1
+  %nsec = load i64, ptr %nsecp
+  %secns = mul i64 %sec, 1000000000
+  %total = add i64 %secns, %nsec
+  ret i64 %total
+}
+|}
+       else "define i64 @__va_now_ns() {\nentry:\n  ret i64 0\n}\n");
+      Printf.sprintf
+        "@__va_scope_depth = internal %sglobal i32 0\n\
+         @__va_scope_head = internal %sglobal ptr null\n\
+         @__va_scope_saved = internal %sglobal [64 x ptr] zeroinitializer\n"
+        tls tls tls;
       {|
-@__va_scope_depth = internal global i32 0
-@__va_scope_head = internal global ptr null
-@__va_scope_saved = internal global [64 x ptr] zeroinitializer
 define void @__va_scope_enter() {
 entry:
+  %depth0 = load i32, ptr @__va_scope_depth
+  %toodeep = icmp sge i32 %depth0, 64
+  br i1 %toodeep, label %overflow, label %ok
+overflow:
+  call void @__va_exit(i32 101)
+  br label %ok
+ok:
   %depth = load i32, ptr @__va_scope_depth
   %depth64 = sext i32 %depth to i64
   %slot = getelementptr [64 x ptr], ptr @__va_scope_saved, i64 0, i64 %depth64
@@ -236,13 +337,24 @@ reg:
   %head = load ptr, ptr @__va_scope_head
   %nextp = getelementptr i8, ptr %state, i64 40
   store ptr %head, ptr %nextp
+  %regp = getelementptr i8, ptr %state, i64 48
+  store i32 1, ptr %regp
   store ptr %state, ptr @__va_scope_head
   br label %done
 done:
   ret void
 }
+define i1 @__va_scope_registered(ptr %state) {
+entry:
+  %regp = getelementptr i8, ptr %state, i64 48
+  %reg = load i32, ptr %regp
+  %isreg = icmp ne i32 %reg, 0
+  ret i1 %isreg
+}
 define void @__va_scope_unregister(ptr %state) {
 entry:
+  %regp = getelementptr i8, ptr %state, i64 48
+  store i32 0, ptr %regp
   %head = load ptr, ptr @__va_scope_head
   br label %loop
 loop:
@@ -290,9 +402,10 @@ entry:
   store ptr %saved, ptr @__va_scope_head
   br label %loop
 loop:
-  %cur = phi ptr [%head, %entry], [%next, %free]
+  %cur = phi ptr [%head, %entry], [%next, %cont]
+  %panicked = phi ptr [null, %entry], [%panicked2, %cont]
   %stop = icmp eq ptr %cur, %saved
-  br i1 %stop, label %done, label %join
+  br i1 %stop, label %finish, label %join
 join:
   %nextp = getelementptr i8, ptr %cur, i64 40
   %next = load ptr, ptr %nextp
@@ -300,9 +413,9 @@ join:
   call void @__va_futex_wait(ptr %donep, i32 0)
   %panic = load i32, ptr %cur
   %ispanic = icmp ne i32 %panic, 0
-  br i1 %ispanic, label %panicexit, label %free
-panicexit:
-  call void @__va_exit(i32 101)
+  %first = icmp eq ptr %panicked, null
+  %record = and i1 %ispanic, %first
+  %panicked2 = select i1 %record, ptr %cur, ptr %panicked
   br label %free
 free:
   %stackp = getelementptr i8, ptr %cur, i64 32
@@ -311,8 +424,28 @@ free:
   %tlsp = getelementptr i8, ptr %cur, i64 24
   %tls = load ptr, ptr %tlsp
   call void @__va_free(ptr %tls, i64 131072)
+  %altp = getelementptr i8, ptr %cur, i64 56
+  %alt = load ptr, ptr %altp
+  %hasalt = icmp ne ptr %alt, null
+  br i1 %hasalt, label %freealt, label %freestate
+freealt:
+  call void @__va_free(ptr %alt, i64 8192)
+  br label %freestate
+freestate:
+  %keep = icmp eq ptr %cur, %panicked2
+  br i1 %keep, label %cont, label %dofree
+dofree:
   call void @__va_free(ptr %cur, i64 8192)
+  br label %cont
+cont:
   br label %loop
+finish:
+  %anypanic = icmp ne ptr %panicked, null
+  br i1 %anypanic, label %report, label %done
+report:
+  call void @__va_panic_print_state(ptr %panicked)
+  call void @__va_exit(i32 101)
+  br label %done
 done:
   ret void
 }

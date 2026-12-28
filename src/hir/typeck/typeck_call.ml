@@ -390,7 +390,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
               match hargs with
               | { Hir.aexpr = { Hir.ety = Hir.Ty_fn f; _ }; _ } :: _ ->
                   f.Hir.ret
-              | _ -> Hir.Ty_void
+              | { Hir.aexpr; _ } :: _ -> aexpr.Hir.ety
+              | [] -> Hir.Ty_void
             in
             let callee_ty =
               Hir.Ty_fn

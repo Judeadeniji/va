@@ -1,7 +1,7 @@
 open Va_base
 open Va_hir
 
-type obligation = { ospan : Span.t; oname : string; oty : Hir.ty }
+type obligation = { ospan : Span.t; oname : string; oty : Hir.ty; odepth : int }
 
 type oblig_state =
   | No_oblig
@@ -18,10 +18,18 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
+  scope_depth : int;
 }
 
 let empty_state =
-  { slots = []; values = []; origins = []; global_addrs = []; addr_slots = [] }
+  {
+    slots = [];
+    values = [];
+    origins = [];
+    global_addrs = [];
+    addr_slots = [];
+    scope_depth = 0;
+  }
 
 let slot_state st sid =
   match List.assoc_opt sid st.slots with
@@ -86,6 +94,7 @@ let join_state a b =
       List.filter (fun vid -> List.mem vid b.global_addrs) a.global_addrs;
     addr_slots =
       List.filter (fun pair -> List.mem pair b.addr_slots) a.addr_slots;
+    scope_depth = min a.scope_depth b.scope_depth;
   }
 
 let state_equal a b =
@@ -99,6 +108,7 @@ let state_equal a b =
   && List.sort compare a.origins = List.sort compare b.origins
   && List.sort compare a.global_addrs = List.sort compare b.global_addrs
   && List.sort compare a.addr_slots = List.sort compare b.addr_slots
+  && a.scope_depth = b.scope_depth
 
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
@@ -241,7 +251,12 @@ let transfer_instr ctx st (instr : Mir.instr) =
             | Maybe_live _ as o -> o
             | No_oblig | Consumed ->
                 Live
-                  { ospan = span; oname = slot.Mir.sname; oty = slot.Mir.sty }
+                  {
+                    ospan = span;
+                    oname = slot.Mir.sname;
+                    oty = slot.Mir.sty;
+                    odepth = st.scope_depth;
+                  }
           else No_oblig
         in
         let st = consume_value ctx st v span in
@@ -287,6 +302,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                               ospan = span;
                               oname = arg.Mir.vname;
                               oty = arg.Mir.vty;
+                              odepth = acc.scope_depth;
                             };
                       }
                 | None -> acc
@@ -296,38 +312,72 @@ let transfer_instr ctx st (instr : Mir.instr) =
         (* Out-parameter transfer: callee writes a fresh must-consume
            value through &slot; the caller slot becomes Live, and a
            previously Live slot overwritten this way leaks. *)
-        List.fold_left
-          (fun acc (i, arg) ->
-            if not (List.mem i outs) then acc
-            else
-              match List.assoc_opt arg.Mir.vid acc.addr_slots with
-              | None -> acc
-              | Some sid ->
-                  let ss = slot_state acc sid in
-                  (match ss.oblig with
-                  | Live o | Maybe_live o ->
-                      report ctx
-                        (diag "E0501" span
-                           (Printf.sprintf
-                              "`%s` is overwritten before being finished with. \
-                               Finish this %s first, for example with `join()` \
-                               or `close()`"
-                              o.oname (ty_name o.oty)))
-                  | No_oblig | Consumed -> ());
-                  let pointee =
-                    match arg.Mir.vty with
-                    | Hir.Ty_pointer inner -> inner
-                    | ty -> ty
-                  in
-                  set_slot acc sid
-                    {
-                      init = Init;
-                      oblig =
-                        Live
-                          { ospan = span; oname = arg.Mir.vname; oty = pointee };
-                    })
-          st
-          (List.mapi (fun i arg -> (i, arg)) args)
+        let st =
+          List.fold_left
+            (fun acc (i, arg) ->
+              if not (List.mem i outs) then acc
+              else
+                match List.assoc_opt arg.Mir.vid acc.addr_slots with
+                | None -> acc
+                | Some sid ->
+                    let ss = slot_state acc sid in
+                    (match ss.oblig with
+                    | Live o | Maybe_live o ->
+                        report ctx
+                          (diag "E0501" span
+                             (Printf.sprintf
+                                "`%s` is overwritten before being finished \
+                                 with. Finish this %s first, for example with \
+                                 `join()` or `close()`"
+                                o.oname (ty_name o.oty)))
+                    | No_oblig | Consumed -> ());
+                    let pointee =
+                      match arg.Mir.vty with
+                      | Hir.Ty_pointer inner -> inner
+                      | ty -> ty
+                    in
+                    set_slot acc sid
+                      {
+                        init = Init;
+                        oblig =
+                          Live
+                            {
+                              ospan = span;
+                              oname = arg.Mir.vname;
+                              oty = pointee;
+                              odepth = acc.scope_depth;
+                            };
+                      })
+            st
+            (List.mapi (fun i arg -> (i, arg)) args)
+        in
+        let joined = String.concat "." path in
+        if joined = "thread.scope_enter" then
+          { st with scope_depth = st.scope_depth + 1 }
+        else if joined = "thread.scope_exit" then
+          (* The scope joins every child spawned inside it, so live
+             JoinHandle obligations from this depth are finished. *)
+          let finish oblig =
+            match oblig with
+            | (Live o | Maybe_live o)
+              when o.odepth = st.scope_depth
+                   &&
+                   match o.oty with
+                   | Hir.Ty_join_handle _ -> true
+                   | _ -> false ->
+                Consumed
+            | _ -> oblig
+          in
+          {
+            st with
+            scope_depth = max 0 (st.scope_depth - 1);
+            slots =
+              List.map
+                (fun (sid, ss) -> (sid, { ss with oblig = finish ss.oblig }))
+                st.slots;
+            values = List.map (fun (vid, o) -> (vid, finish o)) st.values;
+          }
+        else st
     | Mir.Store_ptr (addr, v) ->
         if List.mem addr.Mir.vid st.global_addrs && must_consume ctx v.Mir.vty
         then
@@ -377,7 +427,12 @@ let transfer_instr ctx st (instr : Mir.instr) =
         | Mir.Zero _ | Mir.Null -> No_oblig
         | _ ->
             Live
-              { ospan = span; oname = result.Mir.vname; oty = result.Mir.vty }
+              {
+                ospan = span;
+                oname = result.Mir.vname;
+                oty = result.Mir.vty;
+                odepth = st.scope_depth;
+              }
       in
       (* Load already moved the obligation out of the slot above;
          recover it from the pre-transfer state via result origin. *)
@@ -395,6 +450,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                         ospan = slot.Mir.sspan;
                         oname = slot.Mir.sname;
                         oty = slot.Mir.sty;
+                        odepth = st.scope_depth;
                       }))
         | _ -> oblig
       in

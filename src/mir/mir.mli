@@ -150,6 +150,7 @@ type fn = {
   fvariadic : bool;
   finline : string option;
   fcold : bool;
+  fscope : bool;
 }
 
 (** Type declarations carried for Phase 4 layout (struct/enum fields, variant

@@ -8,7 +8,7 @@ let zero st ty span =
 
 let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
     ~fn_names ~global_names ~name ~params ~ret ~body ~span ~test ~extern_
-    ?(variadic = false) ?(inline = None) ?(cold = false) () =
+    ?(variadic = false) ?(inline = None) ?(cold = false) ?(scope = false) () =
   let st =
     B.create ~target ~ret_ty:ret ~fn_names ~global_names ~decls ~fn_name:name ()
   in
@@ -65,6 +65,7 @@ let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
       fvariadic = variadic;
       finline = inline;
       fcold = cold;
+      fscope = scope;
     }
   in
   fn :: List.rev st.B.lifted_rev
@@ -76,6 +77,8 @@ and make_ops ~bind_pattern ~lower_block () : B.ops =
       block_value = (fun st b -> lower_block ops st b);
       lift_closure =
         (fun st fn_ty params captures body span ->
+          let scope = st.B.next_closure_scope in
+          st.B.next_closure_scope <- false;
           st.B.closure_count <- st.B.closure_count + 1;
           let name =
             "closure." ^ st.B.fn_name ^ "." ^ string_of_int st.B.closure_count
@@ -151,7 +154,7 @@ and make_ops ~bind_pattern ~lower_block () : B.ops =
               ~decls:st.B.decls ~fn_names:st.B.fn_names
               ~global_names:st.B.global_names ~name ~params:hir_params
               ~ret:fn_ty.Hir.ret ~body:(Some body) ~span ~test:false
-              ~extern_:None ()
+              ~extern_:None ~scope ()
           in
           st.B.lifted_rev <- List.rev_append lifted st.B.lifted_rev;
           name);
@@ -226,6 +229,7 @@ let lower_fn_item ~bind_pattern ~lower_block ~target ~fn_names ~global_names
           fvariadic = false;
           finline = None;
           fcold = false;
+          fscope = false;
         },
         [] )
 
