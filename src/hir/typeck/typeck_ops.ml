@@ -252,7 +252,13 @@ let check_record ctx env ~expected name fields span ~check_expr =
             ( Some
                 (List.map
                    (fun (n, ty, opt) ->
-                     { Hir.fname = n; fty = ty; foptional = opt; fspan = span })
+                     {
+                       Hir.fname = n;
+                       fvis = Hir.Pub;
+                       fty = ty;
+                       foptional = opt;
+                       fspan = span;
+                     })
                    fs),
               t )
         | _ -> (None, Hir.Ty_invalid))

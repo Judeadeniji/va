@@ -151,7 +151,13 @@ and param = {
   pspan : Span.t;
 }
 
-and field = { fname : string; fty : ty; foptional : bool; fspan : Span.t }
+and field = {
+  fname : string;
+  fvis : visibility;
+  fty : ty;
+  foptional : bool;
+  fspan : Span.t;
+}
 
 and variant = {
   vname : string;

@@ -20,6 +20,7 @@ type ctx = {
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
   inferred_rets : (string * Hir.ty) list;
+  imported_structs : (string * Hir.field list) list;
 }
 
 type checker = {
@@ -62,6 +63,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     comptime_consts = [];
     comptime_fns = [];
     inferred_rets = [];
+    imported_structs = [];
   }
 
 let error ctx code span message =

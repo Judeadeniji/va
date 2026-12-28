@@ -149,4 +149,5 @@ if [ "$failures" -ne 0 ]; then
   exit 1
 fi
 
+sh tools/check_diagnostic_registry.sh >/dev/null || exit 1
 echo "organization: ok"

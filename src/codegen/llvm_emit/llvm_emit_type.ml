@@ -50,7 +50,13 @@ let struct_fields ctx ty =
       Some
         (List.map
            (fun (fname, fty, foptional) ->
-             { Hir.fname; fty; foptional; fspan = Va_base.Span.dummy })
+             {
+               Hir.fname;
+               fvis = Hir.Pub;
+               fty;
+               foptional;
+               fspan = Va_base.Span.dummy;
+             })
            fields)
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _

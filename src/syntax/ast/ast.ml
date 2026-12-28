@@ -65,6 +65,7 @@ and ty_desc =
 
 and field = {
   fname : ident;
+  fvis : visibility;
   foptional : bool;  (** [name?: T] sugar for [name: ?T] (D-TYP-15). *)
   fty : ty;
   fattrs : attribute list;

@@ -173,6 +173,24 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                  ^ "`");
                 Hir.Ty_invalid))
     | Hir.Ty_named path -> (
+        (* Granular field visibility: imported struct fields are private
+           unless pub (user ruling 2026-12-28). *)
+        (match path with
+        | [ sname ] -> (
+            match List.assoc_opt sname ctx.imported_structs with
+            | Some fields -> (
+                match
+                  List.find_opt
+                    (fun (f : Hir.field) -> f.fname = id.name)
+                    fields
+                with
+                | Some { Hir.fvis = Hir.Private; _ } ->
+                    error ctx "E0202" span
+                      ("field `" ^ id.name ^ "` of struct `" ^ sname
+                     ^ "` is private")
+                | _ -> ())
+            | None -> ())
+        | _ -> ());
         match T.method_ty ctx recv.ety id.name with
         | Some t -> t
         | None -> (

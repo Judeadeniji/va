@@ -51,4 +51,15 @@ let lower_module_with_imports ~target ?(name = "main") ~imports source =
       let user_modules =
         List.map (fun (path, m) -> (path, members_of_module m)) imports
       in
-      Typeck.lower_file ~target ~name ~user_modules file
+      let imported_structs =
+        List.concat_map
+          (fun (_, m) ->
+            List.filter_map
+              (fun (item : Hir.item) ->
+                match item.Hir.idesc with
+                | Hir.Item_struct { sname; sfields; _ } -> Some (sname, sfields)
+                | _ -> None)
+              m.Hir.mitems)
+          imports
+      in
+      Typeck.lower_file ~target ~name ~user_modules ~imported_structs file

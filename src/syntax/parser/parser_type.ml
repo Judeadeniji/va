@@ -357,6 +357,18 @@ and parse_fields ps st =
       if S.at_punct st Token.RBrace || S.at_eof st then List.rev acc
       else
         let start = (S.peek st).Token.span in
+        (* Granular field visibility (user ruling 2026-12-28): private by
+           default, pub per-field opt-in. *)
+        let fvis =
+          if S.eat_keyword st Token.Pub then
+            if S.at_punct st Token.LParen then (
+              ignore (S.advance st);
+              ignore (S.advance st);
+              ignore (S.expect_punct st Token.RParen "`)` after pub(package");
+              Ast.Pub_package)
+            else Ast.Pub
+          else Ast.Private
+        in
         let fname = S.expect_ident st "a field name" in
         let foptional = S.eat_punct st Token.Question in
         ignore (S.expect_punct st Token.Colon "`:` after field name");
@@ -365,6 +377,7 @@ and parse_fields ps st =
         let field =
           {
             Ast.fname;
+            fvis;
             foptional;
             fty;
             fattrs = attrs;

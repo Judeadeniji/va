@@ -114,10 +114,13 @@ let check_fmt checker ctx env member args span ~check_expr =
   in
   mk ret (Hir.Expr_call (Hir.Call_fmt, callee, hargs)) span
 
-let conversion_target ctx (callee : Ast.expr) =
+let conversion_target ctx env (callee : Ast.expr) =
   match callee.edesc with
   | Ast.Expr_type ty -> Some (T.resolve_ty ctx ty)
-  | Ast.Expr_name [ id ] -> (
+  | Ast.Expr_name [ id ]
+    when match Name_res.lookup env id.name with
+         | Some { Name_res.sty = Hir.Ty_fn _; _ } -> false
+         | _ -> true -> (
       match
         List.find_opt
           (fun name -> name = id.name)
@@ -305,7 +308,7 @@ let rec check checker ctx env ~expected (callee : Ast.expr) args span
   match is_fmt_callee ctx env callee with
   | Some member -> check_fmt checker ctx env member args span ~check_expr
   | None -> (
-      match conversion_target ctx callee with
+      match conversion_target ctx env callee with
       | Some target_ty -> (
           match args with
           | [ arg ] ->

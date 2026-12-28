@@ -40,3 +40,29 @@ uniform return inference (private and pub, mutual recursion).
   > EOF
   $ ../../src/main.exe run infer.va; echo exit=$?
   exit=42
+  $ cat > ns.va <<'EOF'
+  > struct Foo { x: i32 }
+  > fn Foo(): i32 { 42 }
+  > fn main(): i32 {
+  >     var f: Foo = Foo { x: 1 }
+  >     Foo() + f.x - 1
+  > }
+  > EOF
+  $ ../../src/main.exe run ns.va; echo exit=$?
+  exit=42
+  $ cat > point.va <<'EOF'
+  > pub struct Point {
+  >     pub x: i32
+  >     y: i32
+  > }
+  > pub fn make(): Point { Point { x: 1, y: 41 } }
+  > EOF
+  $ cat > usepoint.va <<'EOF'
+  > const point = @import("point.va")
+  > fn main(): i32 {
+  >     var p = point.make()
+  >     p.x + p.y
+  > }
+  > EOF
+  $ ../../src/main.exe run usepoint.va 2>&1 | head -1
+  error[E0202]: field `y` of struct `Point` is private

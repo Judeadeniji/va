@@ -60,10 +60,10 @@ let stdlib_error_enums =
   ]
 
 let struct_fields ctx = function
-  | [ name ] ->
-      Option.map
-        (fun (_, fields, _) -> fields)
-        (List.find_opt (fun (n, _, _) -> n = name) ctx.decls.structs)
+  | [ name ] -> (
+      match List.find_opt (fun (n, _, _) -> n = name) ctx.decls.structs with
+      | Some (_, fields, _) -> Some fields
+      | None -> List.assoc_opt name ctx.imported_structs)
   | _ -> None
 
 let enum_variants ctx = function
@@ -209,7 +209,17 @@ and resolve_field ctx (f : Ast.field) : Hir.field =
       match base with Hir.Ty_optional _ -> base | t -> Hir.Ty_optional t
     else base
   in
-  { Hir.fname = f.fname.name; fty; foptional = f.foptional; fspan = f.fspan }
+  {
+    Hir.fname = f.fname.name;
+    fvis =
+      (match f.fvis with
+      | Ast.Private -> Hir.Private
+      | Ast.Pub -> Hir.Pub
+      | Ast.Pub_package -> Hir.Pub_package);
+    fty;
+    foptional = f.foptional;
+    fspan = f.fspan;
+  }
 
 and resolve_param ctx (p : Ast.param) : Hir.param =
   let pname, pty =

@@ -1,0 +1,25 @@
+va test / va bench / va fmt runner mechanics (D-TOO-3).
+
+  $ cat > cases.va <<'EOF'
+  > test "adds" {
+  >     assert(1 + 1 == 2, "adds")
+  > }
+  > bench "loop" {
+  >     var i: i32 = 0
+  >     while i < 100 { i = i + 1 }
+  > }
+  > EOF
+  $ ../../src/main.exe test cases.va
+  ok adds
+  1 passed, 0 failed
+  $ ../../src/main.exe bench cases.va | sed 's/: .*ms\/iter.*/: T ms\/iter/'
+  bench loop: T ms/iter
+  1 passed, 0 failed
+  $ printf 'fn main(): i32 {\n42\n}\n' > ugly.va
+  $ ../../src/main.exe --check fmt ugly.va; echo exit=$?
+  ugly.va is not formatted
+  exit=1
+  $ ../../src/main.exe fmt ugly.va && cat ugly.va
+  fn main(): i32 {
+      42
+  }

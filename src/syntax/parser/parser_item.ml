@@ -364,6 +364,7 @@ and parse_payload_fields ps st =
         let field =
           {
             Ast.fname;
+            fvis = Ast.Private;
             foptional;
             fty;
             fattrs = [];

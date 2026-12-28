@@ -3,7 +3,16 @@ open Va_base
 (** CLI argument definitions using cmdliner. Evaluation reports an outcome;
     process output and exit status live in [Driver]. *)
 
-type command = Build | Run | Dump_ir | Lex | Check | Explain | Test | Bench
+type command =
+  | Build
+  | Run
+  | Dump_ir
+  | Lex
+  | Check
+  | Explain
+  | Test
+  | Bench
+  | Fmt
 
 type config = {
   command : command;
@@ -15,6 +24,7 @@ type config = {
   message_format : [ `Human | `Json ];
   error_limit : int;
   filter : string option;
+  check_only : bool;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli

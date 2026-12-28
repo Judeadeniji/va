@@ -172,7 +172,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
             match Va_mir.lower_module_with_warnings ~target hir with
             | Error diags ->
                 Error (format_diagnostics ?config ~file ~source diags)
-            | Ok (mir, warnings) ->
+            | Ok (mir, warnings) -> (
                 List.iter
                   (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
                   warnings;
@@ -182,7 +182,32 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                       List.map (rename_mir_module lit) mirs)
                     deps
                 in
-                Ok (hir, dep_mirs @ [ mir ])))
+                (* Imported type declarations join the root module so MIR
+                   and codegen see struct/enum layouts. *)
+                let dep_decls =
+                  List.concat_map
+                    (fun (_, dep_hir, _) ->
+                      List.filter
+                        (fun (item : Va_hir.Hir.item) ->
+                          match item.Va_hir.Hir.idesc with
+                          | Va_hir.Hir.Item_struct _ | Va_hir.Hir.Item_enum _
+                          | Va_hir.Hir.Item_type_alias _ ->
+                              true
+                          | _ -> false)
+                        dep_hir.Va_hir.Hir.mitems)
+                    deps
+                in
+                let hir =
+                  {
+                    hir with
+                    Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems;
+                  }
+                in
+                (* Re-lower root MIR with layouts present. *)
+                match Va_mir.lower_module_with_warnings ~target hir with
+                | Error diags ->
+                    Error (format_diagnostics ?config ~file ~source diags)
+                | Ok (mir, _) -> Ok (hir, dep_mirs @ [ mir ]))))
 
 and read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
@@ -324,6 +349,218 @@ let explain config =
           prerr_endline ("error: unknown diagnostic code " ^ code);
           exit 1)
 
+(* Test/bench runner (D-TOO-3): each test/bench item is renamed to a
+   function and run in its own process via a synthesized main, so a panic
+   in one test does not hide the rest. *)
+let trim_left s =
+  let rec go i =
+    if i < String.length s && (s.[i] = ' ' || s.[i] = '\t') then go (i + 1)
+    else String.sub s i (String.length s - i)
+  in
+  go 0
+
+let case_of_line line =
+  let t = trim_left line in
+  let parse kind =
+    let prefix = kind ^ " \"" in
+    if String.starts_with ~prefix t then
+      match String.index_from_opt t (String.length prefix) '"' with
+      | Some stop ->
+          Some
+            ( kind,
+              String.sub t (String.length prefix) (stop - String.length prefix)
+            )
+      | None -> None
+    else None
+  in
+  match parse "test" with Some _ as r -> r | None -> parse "bench"
+
+let test_items source =
+  String.split_on_char '\n' source |> List.filter_map case_of_line
+
+let rename_tests source =
+  let counter = ref 0 in
+  String.split_on_char '\n' source
+  |> List.map (fun line ->
+      match case_of_line line with
+      | Some _ ->
+          incr counter;
+          Printf.sprintf "fn __va_case_%d(): void {" !counter
+      | None ->
+          let t = trim_left line in
+          if
+            String.starts_with ~prefix:"fn main(" t
+            || String.starts_with ~prefix:"fn main (" t
+          then "fn __va_user_main" ^ String.sub t 7 (String.length t - 7)
+          else line)
+  |> String.concat "\n"
+
+let run_cases config ~bench =
+  let target = target_of_config config in
+  match config.Cli.source with
+  | None ->
+      prerr_endline "error: va test/bench requires a SOURCE file";
+      exit 2
+  | Some path -> (
+      match read_source path with
+      | Error msg -> fail msg
+      | Ok source ->
+          let items =
+            List.filter
+              (fun (kind, name) ->
+                (kind = if bench then "bench" else "test")
+                &&
+                match config.Cli.filter with
+                | None -> true
+                | Some f ->
+                    let rec contains i =
+                      i + String.length f <= String.length name
+                      && (String.sub name i (String.length f) = f
+                         || contains (i + 1))
+                    in
+                    contains 0)
+              (test_items source)
+          in
+          if items = [] then (
+            Printf.printf "0 %s\n" (if bench then "benches" else "tests");
+            exit 0);
+          let renamed = rename_tests source in
+          let all_items = test_items source in
+          let failures = ref 0 in
+          List.iter
+            (fun (_, name) ->
+              let idx =
+                let rec find i = function
+                  | [] -> 0
+                  | (_, n) :: rest ->
+                      if n = name then i + 1 else find (i + 1) rest
+                in
+                find 0 all_items
+              in
+              let main_src =
+                if bench then
+                  Printf.sprintf
+                    "\n\
+                     fn main(): i32 {\n\
+                    \    var i: i32 = 0\n\
+                    \    while i < 1000 {\n\
+                    \        __va_case_%d()\n\
+                    \        i = i + 1\n\
+                    \    }\n\
+                    \    0\n\
+                     }\n"
+                    idx
+                else
+                  Printf.sprintf "\nfn main(): i32 { __va_case_%d()\n    0\n}\n"
+                    idx
+              in
+              match
+                compile_source ~config ~file:path ~target (renamed ^ main_src)
+              with
+              | Error msg ->
+                  incr failures;
+                  Printf.printf "FAIL %s (compile)\n%s\n" name msg
+              | Ok ir -> (
+                  let output = default_output () in
+                  match Llvm_toolchain.build ~target ~llvm_ir:ir ~output with
+                  | Error msg ->
+                      incr failures;
+                      Printf.printf "FAIL %s (link) %s\n" name msg
+                  | Ok () ->
+                      let started = Unix.gettimeofday () in
+                      let code = run_program output in
+                      let elapsed = Unix.gettimeofday () -. started in
+                      if code = 0 then
+                        if bench then
+                          Printf.printf "bench %s: %.3f ms/iter (1000 iters)\n"
+                            name
+                            (elapsed *. 1000.0 /. 1000.0)
+                        else Printf.printf "ok %s\n" name
+                      else (
+                        incr failures;
+                        Printf.printf "FAIL %s (exit %d)\n" name code)))
+            items;
+          Printf.printf "%d passed, %d failed\n"
+            (List.length items - !failures)
+            !failures;
+          if !failures > 0 then exit 1)
+
+(* Formatter v1: normalize indentation by brace depth, trim trailing
+   whitespace, single final newline. Lines inside fenced strings are
+   left untouched. *)
+let format_source source =
+  let lines = String.split_on_char '\n' source in
+  let depth = ref 0 in
+  let in_fence = ref false in
+  let out =
+    List.map
+      (fun line ->
+        let trimmed =
+          let rec strip i =
+            if i < String.length line && (line.[i] = ' ' || line.[i] = '\t')
+            then strip (i + 1)
+            else String.sub line i (String.length line - i)
+          in
+          strip 0
+        in
+        let trimmed =
+          let n = ref (String.length trimmed) in
+          while
+            !n > 0
+            && (trimmed.[!n - 1] = ' '
+               || trimmed.[!n - 1] = '\t'
+               || trimmed.[!n - 1] = '\r')
+          do
+            decr n
+          done;
+          String.sub trimmed 0 !n
+        in
+        if String.length trimmed >= 3 && String.sub trimmed 0 3 = "```" then
+          in_fence := not !in_fence;
+        if !in_fence || trimmed = "" then trimmed
+        else
+          let dedent =
+            if String.length trimmed > 0 && trimmed.[0] = '}' then 1 else 0
+          in
+          let indent = String.make (max 0 (!depth - dedent) * 4) ' ' in
+          let opens =
+            String.fold_left (fun a c -> if c = '{' then a + 1 else a) 0 trimmed
+          in
+          let closes =
+            String.fold_left (fun a c -> if c = '}' then a + 1 else a) 0 trimmed
+          in
+          depth := max 0 (!depth + opens - closes);
+          indent ^ trimmed)
+      lines
+  in
+  let text = String.concat "\n" out in
+  let text =
+    let n = ref (String.length text) in
+    while !n > 0 && text.[!n - 1] = '\n' do
+      decr n
+    done;
+    String.sub text 0 !n
+  in
+  text ^ "\n"
+
+let fmt config =
+  match config.Cli.source with
+  | None ->
+      prerr_endline "error: va fmt requires a SOURCE file";
+      exit 2
+  | Some path -> (
+      match read_source path with
+      | Error msg -> fail msg
+      | Ok source ->
+          let formatted = format_source source in
+          if config.Cli.check_only then (
+            if formatted <> source then (
+              prerr_endline (path ^ " is not formatted");
+              exit 1))
+          else
+            Out_channel.with_open_bin path (fun oc ->
+                Out_channel.output_string oc formatted))
+
 let run () =
   match Cli.eval () with
   | Cli.Help | Cli.Version -> exit Cmdliner.Cmd.Exit.ok
@@ -347,7 +584,6 @@ let run () =
           | Some path -> lex_source config path)
       | Cli.Check -> check config
       | Cli.Explain -> explain config
-      | Cli.Test | Cli.Bench ->
-          (* Runner mechanics land in the test/bench slice; keep CLI honest. *)
-          prerr_endline "error: va test/bench runner not yet implemented";
-          exit 1)
+      | Cli.Test -> run_cases config ~bench:false
+      | Cli.Bench -> run_cases config ~bench:true
+      | Cli.Fmt -> fmt config)

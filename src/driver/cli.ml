@@ -1,6 +1,15 @@
 open Cmdliner
 
-type command = Build | Run | Dump_ir | Lex | Check | Explain | Test | Bench
+type command =
+  | Build
+  | Run
+  | Dump_ir
+  | Lex
+  | Check
+  | Explain
+  | Test
+  | Bench
+  | Fmt
 
 type config = {
   command : command;
@@ -12,6 +21,7 @@ type config = {
   message_format : [ `Human | `Json ];
   error_limit : int;
   filter : string option;
+  check_only : bool;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -46,6 +56,7 @@ let command_conv : command Arg.conv =
       ("explain", Explain);
       ("test", Test);
       ("bench", Bench);
+      ("fmt", Fmt);
     ]
 
 let target_opt =
@@ -64,7 +75,7 @@ let mode_opt =
 let command_arg =
   Arg.pos 0 command_conv Build
     (Arg.info [] ~docv:"COMMAND"
-       ~doc:"build | run | dump | lex | check | explain | test | bench")
+       ~doc:"build | run | dump | lex | check | explain | test | bench | fmt")
 
 let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
@@ -87,6 +98,9 @@ let filter_opt =
     (Arg.info [ "filter" ] ~docv:"TEXT"
        ~doc:"only run tests/benches whose name contains TEXT")
 
+let check_flag =
+  Arg.flag (Arg.info [ "check" ] ~doc:"verify formatting only (va fmt --check)")
+
 let ir_flag =
   Arg.flag (Arg.info [ "ir" ] ~doc:"dump canonical MIR (va dump --ir SOURCE)")
 
@@ -103,6 +117,7 @@ let term =
         message_format
         error_limit
         filter
+        check_only
       ->
         {
           command;
@@ -114,12 +129,13 @@ let term =
           message_format;
           error_limit;
           filter;
+          check_only;
         })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
     $ Arg.value mode_opt $ Arg.value source_arg $ Arg.value ir_flag
     $ Arg.value message_format_opt
-    $ Arg.value error_limit_opt $ Arg.value filter_opt)
+    $ Arg.value error_limit_opt $ Arg.value filter_opt $ Arg.value check_flag)
 
 let cmd = Cmd.v (Cmd.info "va" ~doc:"VA compiler driver") term
 
@@ -141,7 +157,8 @@ let show config =
     | Check -> "check"
     | Explain -> "explain"
     | Test -> "test"
-    | Bench -> "bench")
+    | Bench -> "bench"
+    | Fmt -> "fmt")
     target_str config.freestanding
     (Va_base.Target.mode_to_string config.mode)
     source_str

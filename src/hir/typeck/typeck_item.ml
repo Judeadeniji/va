@@ -36,31 +36,33 @@ let collect_decls ctx (file : Ast.file) : decls =
       "type";
     ]
   in
-  let declare name span =
-    if List.mem name reserved then
+  (* Separate type/value namespaces (user ruling 2026-12-28): a struct and
+     a function may share a name. *)
+  let declare ns name span =
+    if ns = `Type && List.mem name reserved then
       error ctx "E0201" span
         ("`" ^ name ^ "` is a builtin type name and cannot be redeclared")
-    else if List.mem name !seen then
+    else if List.mem (ns, name) !seen then
       error ctx "E0201" span ("duplicate declaration of `" ^ name ^ "`")
-    else seen := name :: !seen
+    else seen := (ns, name) :: !seen
   in
   (* First pass: names only, so field types can reference later decls. *)
   List.iter
     (fun (item : Ast.item) ->
       match item.idesc with
       | Ast.Item_struct s ->
-          declare s.sname.name s.sname.nspan;
+          declare `Type s.sname.name s.sname.nspan;
           structs := (s.sname.name, [], visibility s.svis) :: !structs
       | Ast.Item_enum e ->
-          declare e.ename.name e.ename.nspan;
+          declare `Type e.ename.name e.ename.nspan;
           enums := (e.ename.name, e.eerror, [], visibility e.evis) :: !enums
       | Ast.Item_type_alias a ->
-          declare a.tname.name a.tname.nspan;
+          declare `Type a.tname.name a.tname.nspan;
           aliases := (a.tname.name, a.tty) :: !aliases
-      | Ast.Item_fn f -> declare f.fname.name f.fname.nspan
+      | Ast.Item_fn f -> declare `Value f.fname.name f.fname.nspan
       | Ast.Item_binding b -> (
           match b.bpattern.pat_desc with
-          | Ast.Pat_name id -> declare id.name id.nspan
+          | Ast.Pat_name id -> declare `Value id.name id.nspan
           | _ -> ())
       | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid -> ())
     file.fitems;
@@ -454,7 +456,8 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       mk Hir.Item_pruned
   | Ast.Item_invalid -> mk Hir.Item_invalid
 
-let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
+let lower_file checker ~target ~name ?(user_modules = [])
+    ?(imported_structs = []) (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned = Builtin_prune.prune_file target file in
   let ctx0 =
@@ -493,7 +496,9 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
         | _ -> acc)
       [] pruned.fitems
   in
-  let ctx = { ctx0 with decls; comptime_consts; comptime_fns } in
+  let ctx =
+    { ctx0 with decls; comptime_consts; comptime_fns; imported_structs }
+  in
   (* Uniform return inference for all functions, private or public
      (user ruling 2026-12-28): fixpoint over unannotated bodies so mutual
      recursion resolves; explicit annotation still checked in check_item. *)
