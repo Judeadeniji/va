@@ -32,6 +32,9 @@ type config = {
   check_only : bool;
   output : string option;
   libs : string list;
+  color : [ `Auto | `Always | `Never ];
+  sanitize : string option;
+  debug_info : bool;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli

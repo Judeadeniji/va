@@ -95,6 +95,11 @@ let with_temp_file suffix f =
     (fun () -> f path)
 
 let link ?(libs = []) (target : Target.t) ~obj ~output =
+  match (target.arch, target.os) with
+  | Target.Wasm32, _ ->
+      run_command "wasm-ld"
+        [ "--no-entry"; "--export-all"; "--allow-undefined"; "-o"; output; obj ]
+  | _, _ -> (
   match target.os with
   | Target.Linux | Target.Freebsd | Target.Freestanding ->
       run_command "ld.lld"
@@ -114,7 +119,21 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
         @ List.map (fun l -> "-l" ^ l) libs)
   | Target.Macos ->
       run_command "ld64.lld"
-        [ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+        [
+          "-arch";
+          (match target.arch with
+          | Target.Aarch64 -> "arm64"
+          | _ -> "x86_64");
+          "-platform_version";
+          "macos";
+          "11.0";
+          "11.0";
+          "-e";
+          "__start";
+          "-o";
+          output;
+          obj;
+        ]
   | Target.Windows ->
       run_command "lld-link"
         [
@@ -123,7 +142,7 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
           "/nodefaultlib";
           "/out:" ^ output;
           obj;
-        ]
+        ])
 
 let build ~libs ~(target : Target.t) ~llvm_ir ~output =
   with_temp_file ".ll" (fun input_ll ->

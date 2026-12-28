@@ -501,9 +501,9 @@ loop:
 body:
   br label %%loop
 done:
-  %%len64 = ptrtoint ptr %%end to i64
-  %%start64 = ptrtoint ptr %%prev to i64
-  %%len = sub i64 %%len64, %%start64
+  %%len64 = ptrtoint ptr %%end to i%d
+  %%start64 = ptrtoint ptr %%prev to i%d
+  %%len = sub i%d %%len64, %%start64
   call void @__va_write(ptr %%prev, i%d %%len)
   ret void
 }
@@ -588,7 +588,7 @@ entry:
 }
 
 |}
-        bits bits bits bits bits bits bits bits bits bits bits bits
+        bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       ^ Printf.sprintf
           {|define void @__va_panic_print_exit() noreturn {
 entry:

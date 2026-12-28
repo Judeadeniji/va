@@ -32,6 +32,12 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
     | _ -> Diagnostic.render_human ~file ~source d
   in
   let body = String.concat "\n" (List.map render shown) in
+  let body =
+    match config with
+    | Some { Cli.color = `Always; Cli.message_format = `Human; _ } ->
+        "\027[31m" ^ body ^ "\027[0m"
+    | _ -> body
+  in
   if truncated then
     body
     ^ Printf.sprintf
@@ -433,9 +439,27 @@ let build (config : Cli.config) =
     | Some path -> read_source path
   in
   let file = match config.Cli.source with Some p -> p | None -> "<input>" in
+  (match config.Cli.sanitize with
+  | Some ("address" | "undefined" | "thread") | None -> ()
+  | Some other ->
+      prerr_endline ("error: unknown sanitizer " ^ other);
+      exit 2);
   match Result.bind source (compile_source ~config ~file ~target) with
   | Error _ as err -> err
   | Ok llvm_ir ->
+      let llvm_ir =
+        if config.Cli.debug_info || config.Cli.mode = Target.Debug then
+          llvm_ir
+          ^ "\n!llvm.dbg.cu = !{!0}\n!llvm.module.flags = !{!1, !2}\n"
+          ^ "!0 = distinct !DICompileUnit(language: DW_LANG_C99, file: !3, "
+          ^ "producer: \"va 0.1.0\", isOptimized: false, runtimeVersion: 0, "
+          ^ "emissionKind: FullDebug)\n"
+          ^ "!1 = !{i32 2, !\"Dwarf Version\", i32 5}\n"
+          ^ "!2 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
+          ^ Printf.sprintf
+              "!3 = !DIFile(filename: \"%s\", directory: \".\")\n" file
+        else llvm_ir
+      in
       let output =
         match config.Cli.output with Some o -> o | None -> default_output ()
       in

@@ -134,19 +134,17 @@ let unix_entry (sys : syscall) =
 
 let windows_entry () =
   Printf.sprintf
-    "declare void @ExitProcess(i32)\n\n\
-     define void @%s() {\n\
+    "define void @%s() {\n\
      entry:\n\
     \  %%status = call i32 @__va_main_entry()\n\
-    \  %%ignored = call i32 @ExitProcess(i32 %%status)\n\
+    \  call void @ExitProcess(i32 %%status)\n\
     \  ret void\n\
      }\n"
     (Target.entry_symbol Target.Windows)
 
 let trap_entry () =
   Printf.sprintf
-    "declare void @llvm.trap()\n\n\
-     define void @%s() {\n\
+    "define void @%s() {\n\
      entry:\n\
     \  %%status = call i32 @__va_main_entry()\n\
     \  call void @llvm.trap()\n\
@@ -156,7 +154,7 @@ let trap_entry () =
 
 let capture_entry (t : Target.t) =
   match (t.arch, t.os) with
-  | Target.X86_64, (Target.Linux | Target.Freebsd | Target.Macos) ->
+  | Target.X86_64, (Target.Linux | Target.Freebsd) ->
       Some
         "define void @_start() naked {\n\
          entry:\n\
@@ -166,7 +164,7 @@ let capture_entry (t : Target.t) =
          \"~{memory},~{dirflag},~{fpsr},~{flags}\"()\n\
         \  ret void\n\
          }\n"
-  | Target.Aarch64, (Target.Linux | Target.Freebsd | Target.Macos) ->
+  | Target.Aarch64, (Target.Linux | Target.Freebsd) ->
       Some
         "define void @_start() naked {\n\
          entry:\n\

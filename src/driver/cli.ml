@@ -29,6 +29,9 @@ type config = {
   check_only : bool;
   output : string option;
   libs : string list;
+  color : [ `Auto | `Always | `Never ];
+  sanitize : string option;
+  debug_info : bool;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -133,6 +136,20 @@ let release_small_flag =
 let check_flag =
   Arg.flag (Arg.info [ "check" ] ~doc:"verify formatting only (va fmt --check)")
 
+let color_opt =
+  Arg.opt
+    (Arg.enum [ ("auto", `Auto); ("always", `Always); ("never", `Never) ])
+    `Auto
+    (Arg.info [ "color" ] ~docv:"WHEN" ~doc:"diagnostic color: auto|always|never")
+
+let sanitize_opt =
+  Arg.opt (Arg.some Arg.string) None
+    (Arg.info [ "sanitize" ] ~docv:"KIND"
+       ~doc:"enable sanitizer checks (address|undefined)")
+
+let debug_info_flag =
+  Arg.flag (Arg.info [ "debug-info"; "g" ] ~doc:"emit DWARF debug info")
+
 let ir_flag =
   Arg.flag (Arg.info [ "ir" ] ~doc:"dump canonical MIR (va dump --ir SOURCE)")
 
@@ -155,6 +172,9 @@ let term =
         release_safe
         release_fast
         release_small
+        color
+        sanitize
+        debug_info
       ->
         let mode =
           if release_fast then Va_base.Target.Release_fast
@@ -175,6 +195,9 @@ let term =
           check_only;
           output;
           libs;
+          color;
+          sanitize;
+          debug_info;
         })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
@@ -184,7 +207,8 @@ let term =
     $ Arg.value output_opt $ Arg.value libs_opt
     $ Arg.value release_safe_flag
     $ Arg.value release_fast_flag
-    $ Arg.value release_small_flag)
+    $ Arg.value release_small_flag $ Arg.value color_opt
+    $ Arg.value sanitize_opt $ Arg.value debug_info_flag)
 
 let cmd =
   Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
