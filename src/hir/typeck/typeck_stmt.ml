@@ -372,6 +372,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
                               hf.fparams;
                           ret = hf.fret;
                           variadic = hf.fvariadic;
+                          comptime_params = [];
                         }
                   | _ -> Hir.Ty_invalid
                 in

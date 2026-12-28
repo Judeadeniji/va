@@ -74,7 +74,13 @@ let synthetic_call name span =
         ( Hir.Call_normal,
           {
             Hir.ety =
-              Hir.Ty_fn { Hir.params = []; ret = Hir.Ty_void; variadic = false };
+              Hir.Ty_fn
+                {
+                  Hir.params = [];
+                  ret = Hir.Ty_void;
+                  variadic = false;
+                  comptime_params = [];
+                };
             edesc = Hir.Expr_name [ "thread"; name ];
             espan = span;
           },

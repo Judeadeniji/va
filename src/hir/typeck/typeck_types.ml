@@ -201,8 +201,17 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
         with
         | Some v when v >= 0L && v <= 100000000L -> Some (Int64.to_int v)
         | _ ->
-            error ctx "E0318" len.espan
-              "array length must be a compile-time constant";
+            (* Length from a comptime parameter is substituted when the
+               function is specialized for each call-site value. *)
+            let from_param =
+              match len.Ast.edesc with
+              | Ast.Expr_name [ id ] ->
+                  List.mem id.name ctx.current_comptime_params
+              | _ -> false
+            in
+            if not from_param then
+              error ctx "E0318" len.espan
+                "array length must be a compile-time constant";
             None
       in
       Hir.Ty_array (n, resolve_ty_seen ctx seen t)
@@ -334,7 +343,15 @@ and fn_ty_of_sig ctx (sig_ : Ast.fn_sig) : Hir.fn_ty =
   let ret =
     match sig_.ret with Some t -> resolve_ty ctx t | None -> Hir.Ty_void
   in
-  { Hir.params; ret; variadic }
+  let comptime_params =
+    List.filter_map
+      (fun (p : Ast.param) ->
+        match (p.pcomptime, p.pdesc) with
+        | true, Ast.Param_name id -> Some id.name
+        | _ -> None)
+      sig_.params
+  in
+  { Hir.params; ret; variadic; comptime_params }
 
 and ty_equal a b =
   match (a, b) with

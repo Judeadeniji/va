@@ -115,6 +115,7 @@ type fn = {
   finline : string option;
   fcold : bool;
   fscope : bool;
+  fcomptime : int list;
 }
 
 type type_decl =

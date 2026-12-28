@@ -45,6 +45,7 @@ and fn_ty = {
   params : (string option * ty * bool) list;
   ret : ty;
   variadic : bool;
+  comptime_params : string list;
 }
 
 type literal_kind =

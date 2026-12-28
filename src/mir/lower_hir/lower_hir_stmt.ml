@@ -167,6 +167,7 @@ and lower_decl ops st (item : Hir.item) =
                    fparams;
                ret = fret;
                variadic = false;
+               comptime_params = [];
              })
           item.Hir.ispan
       in

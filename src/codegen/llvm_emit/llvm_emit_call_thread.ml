@@ -20,7 +20,13 @@ let emit_thread_call st (result : Mir.value) origin args =
       let fn_ty =
         match closure.Mir.vty with
         | Hir.Ty_fn f -> f
-        | _ -> { Hir.params = []; ret = Hir.Ty_void; variadic = false }
+        | _ ->
+            {
+              Hir.params = [];
+              ret = Hir.Ty_void;
+              variadic = false;
+              comptime_params = [];
+            }
       in
       let agg = S.operand st closure in
       let fn_op = S.fresh st in
@@ -322,7 +328,13 @@ let emit_thread_call st (result : Mir.value) origin args =
       let fn_ty =
         match closure.Mir.vty with
         | Hir.Ty_fn f -> f
-        | _ -> { Hir.params = []; ret = Hir.Ty_void; variadic = false }
+        | _ ->
+            {
+              Hir.params = [];
+              ret = Hir.Ty_void;
+              variadic = false;
+              comptime_params = [];
+            }
       in
       (* The scope owns a backdrop node; a closure parameter receives
          it, and it is cancelled if the closure panics so children can

@@ -66,6 +66,10 @@ let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
       finline = inline;
       fcold = cold;
       fscope = scope;
+      fcomptime =
+        List.filter_map
+          (fun (i, (p : Hir.param)) -> if p.Hir.pcomptime then Some i else None)
+          (List.mapi (fun i p -> (i, p)) params);
     }
   in
   fn :: List.rev st.B.lifted_rev
@@ -230,6 +234,7 @@ let lower_fn_item ~bind_pattern ~lower_block ~target ~fn_names ~global_names
           finline = None;
           fcold = false;
           fscope = false;
+          fcomptime = [];
         },
         [] )
 

@@ -5,7 +5,9 @@ open Typeck_state
     [io.Writer]), [fmt] entry points, and [thread] spawn/scope shapes (D-STD-10,
     D-CON-2). This is a checker table, not a runtime. *)
 
-let fn_ty params ret : Hir.ty = Hir.Ty_fn { Hir.params; ret; variadic = false }
+let fn_ty params ret : Hir.ty =
+  Hir.Ty_fn { Hir.params; ret; variadic = false; comptime_params = [] }
+
 let param name ty = (Some name, ty, false)
 let rest_param name ty = (Some name, Hir.Ty_slice (ty, true), true)
 
@@ -45,6 +47,7 @@ let module_member_ty module_name member =
                [ param "template" Hir.Ty_str; rest_param "args" Hir.Ty_invalid ];
              ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", ("write" | "writeln") ->
       Some
@@ -58,6 +61,7 @@ let module_member_ty module_name member =
                ];
              ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", "buf_print" ->
       Some
@@ -71,6 +75,7 @@ let module_member_ty module_name member =
                ];
              ret = Hir.Ty_error_union (Hir.Ty_str, [ [ "mem"; "AllocError" ] ]);
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", "frame_print" ->
       Some
@@ -80,6 +85,7 @@ let module_member_ty module_name member =
                [ param "template" Hir.Ty_str; rest_param "args" Hir.Ty_invalid ];
              ret = Hir.Ty_str;
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", "alloc_print" ->
       Some
@@ -96,6 +102,7 @@ let module_member_ty module_name member =
                  ( Hir.Ty_named [ "collections"; "String" ],
                    [ [ "mem"; "AllocError" ] ] );
              variadic = false;
+             comptime_params = [];
            })
   | "thread", "spawn" ->
       Some

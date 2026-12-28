@@ -151,6 +151,7 @@ type fn = {
   finline : string option;
   fcold : bool;
   fscope : bool;
+  fcomptime : int list;
 }
 
 (** Type declarations carried for Phase 4 layout (struct/enum fields, variant

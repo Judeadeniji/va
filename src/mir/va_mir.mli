@@ -9,6 +9,7 @@ module Lower_hir = Lower_hir
 module Flow_check = Flow_check
 module Escape_check = Escape_check
 module Mir_pp = Mir_pp
+module Mir_specialize = Mir_specialize
 
 val lower_fn : target:Target.t -> Hir.item -> Mir.fn
 

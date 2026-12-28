@@ -108,7 +108,7 @@ let check_fmt checker ctx env member args span ~check_expr =
   in
   let callee =
     mk
-      (Hir.Ty_fn { Hir.params = []; ret; variadic = true })
+      (Hir.Ty_fn { Hir.params = []; ret; variadic = true; comptime_params = [] })
       (Hir.Expr_name [ "fmt"; member ])
       span
   in

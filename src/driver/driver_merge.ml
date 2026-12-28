@@ -60,23 +60,24 @@ let dedup_by key xs =
 
 let merge_mir modules : Va_mir.Mir.module_ =
   let module Mir = Va_mir.Mir in
-  {
-    Mir.mfns =
-      dedup_by
-        (fun fn -> fn.Mir.fname)
-        (List.concat_map (fun m -> m.Mir.mfns) modules);
-    mglobals =
-      dedup_by
-        (fun g -> g.Mir.gname)
-        (List.concat_map (fun m -> m.Mir.mglobals) modules);
-    mdecls =
-      dedup_by
-        (function
-          | Mir.Decl_struct (n, _, _) -> n
-          | Mir.Decl_enum (n, _, _, _) -> n
-          | Mir.Decl_alias (n, _) -> n)
-        (List.concat_map (fun m -> m.Mir.mdecls) modules);
-    mlink_libs =
-      List.concat_map (fun m -> m.Mir.mlink_libs) modules
-      |> List.sort_uniq compare;
-  }
+  Va_mir.Mir_specialize.specialize
+    {
+      Mir.mfns =
+        dedup_by
+          (fun fn -> fn.Mir.fname)
+          (List.concat_map (fun m -> m.Mir.mfns) modules);
+      mglobals =
+        dedup_by
+          (fun g -> g.Mir.gname)
+          (List.concat_map (fun m -> m.Mir.mglobals) modules);
+      mdecls =
+        dedup_by
+          (function
+            | Mir.Decl_struct (n, _, _) -> n
+            | Mir.Decl_enum (n, _, _, _) -> n
+            | Mir.Decl_alias (n, _) -> n)
+          (List.concat_map (fun m -> m.Mir.mdecls) modules);
+      mlink_libs =
+        List.concat_map (fun m -> m.Mir.mlink_libs) modules
+        |> List.sort_uniq compare;
+    }

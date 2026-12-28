@@ -231,54 +231,143 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
              is a compile error, never runtime evaluation. *)
           let references_comptime_param =
             let found = ref false in
-            let rec walk_expr (e : Ast.expr) =
-              (match e.edesc with
-              | Ast.Expr_name [ id ]
-                when List.mem id.name ctx.current_comptime_params ->
-                  found := true
-              | _ -> ());
-              walk_desc e.edesc
-            and walk_desc = function
-              | Ast.Expr_binary (_, a, b) ->
-                  walk_expr a;
-                  walk_expr b
-              | Ast.Expr_unary (_, a) -> walk_expr a
-              | Ast.Expr_call (callee, args) ->
-                  walk_expr callee;
-                  List.iter (fun (a : Ast.arg) -> walk_expr a.arg_expr) args
-              | Ast.Expr_block blk | Ast.Expr_comptime blk | Ast.Expr_unsafe blk
-                ->
-                  walk_block blk
-              | Ast.Expr_if ife -> (
-                  walk_expr ife.if_cond;
-                  walk_block ife.if_then;
-                  match ife.if_else with
-                  | Some (Ast.Else_block b) -> walk_block b
-                  | Some (Ast.Else_if e) -> walk_expr e
-                  | None -> ())
-              | Ast.Expr_list elems -> List.iter walk_expr elems
-              | Ast.Expr_field (base, _) -> walk_expr base
-              | Ast.Expr_index (base, index) ->
-                  walk_expr base;
-                  walk_expr index
-              | _ -> ()
-            and walk_block (blk : Ast.block) =
-              List.iter
-                (fun (s : Ast.stmt) ->
-                  match s.sdesc with
-                  | Ast.Stmt_expr e -> walk_expr e
-                  | Ast.Stmt_decl
-                      {
-                        Ast.idesc = Ast.Item_binding { binit = Some init; _ };
-                        _;
-                      } ->
-                      walk_expr init
-                  | Ast.Stmt_assign (_, _, e) -> walk_expr e
-                  | Ast.Stmt_return (Some e) -> walk_expr e
-                  | _ -> ())
-                blk.bstmts
+            let pat_names (pat : Ast.pattern) =
+              let rec go acc (p : Ast.pattern) =
+                match p.pat_desc with
+                | Ast.Pat_name id -> id.name :: acc
+                | Ast.Pat_tuple ps -> List.fold_left go acc ps
+                | Ast.Pat_record (_, fields) ->
+                    List.fold_left
+                      (fun acc (id, sub) ->
+                        match sub with
+                        | Some p -> go acc p
+                        | None -> id.Ast.name :: acc)
+                      acc fields
+                | Ast.Pat_wildcard | Ast.Pat_literal _ | Ast.Pat_range _
+                | Ast.Pat_path _ | Ast.Pat_invalid ->
+                    acc
+              in
+              go [] pat
             in
-            walk_block block;
+            let rec walk_expr bound (e : Ast.expr) =
+              match e.edesc with
+              | Ast.Expr_name [ id ]
+                when List.mem id.name ctx.current_comptime_params
+                     && not (List.mem id.name bound) ->
+                  found := true
+              | Ast.Expr_literal _ | Ast.Expr_null | Ast.Expr_name _
+              | Ast.Expr_dot_shorthand _ | Ast.Expr_type _
+              | Ast.Expr_unreachable | Ast.Expr_invalid ->
+                  ()
+              | Ast.Expr_unary (_, a) -> walk_expr bound a
+              | Ast.Expr_binary (_, a, b) ->
+                  walk_expr bound a;
+                  walk_expr bound b
+              | Ast.Expr_range (lo, hi, _) ->
+                  Option.iter (walk_expr bound) lo;
+                  Option.iter (walk_expr bound) hi
+              | Ast.Expr_call (callee, args) ->
+                  walk_expr bound callee;
+                  List.iter
+                    (fun (a : Ast.arg) -> walk_expr bound a.arg_expr)
+                    args
+              | Ast.Expr_field (base, _) -> walk_expr bound base
+              | Ast.Expr_tuple_index (base, _) -> walk_expr bound base
+              | Ast.Expr_index (base, index) ->
+                  walk_expr bound base;
+                  walk_expr bound index
+              | Ast.Expr_slice (base, lo, hi, _) ->
+                  walk_expr bound base;
+                  Option.iter (walk_expr bound) lo;
+                  Option.iter (walk_expr bound) hi
+              | Ast.Expr_propagate a | Ast.Expr_unwrap_optional a ->
+                  walk_expr bound a
+              | Ast.Expr_if ife -> (
+                  walk_expr bound ife.if_cond;
+                  walk_block bound ife.if_then;
+                  match ife.if_else with
+                  | Some (Ast.Else_block b) -> walk_block bound b
+                  | Some (Ast.Else_if e) -> walk_expr bound e
+                  | None -> ())
+              | Ast.Expr_switch (scrut, arms) ->
+                  walk_expr bound scrut;
+                  List.iter
+                    (fun (arm : Ast.arm) ->
+                      let bound =
+                        List.map (fun (i : Ast.ident) -> i.name) arm.arm_payload
+                        @ bound
+                      in
+                      Option.iter (walk_expr bound) arm.arm_guard;
+                      walk_block bound arm.arm_body)
+                    arms
+              | Ast.Expr_while (_, cond, capture, body) ->
+                  walk_expr bound cond;
+                  let bound =
+                    match capture with
+                    | Some id -> id.name :: bound
+                    | None -> bound
+                  in
+                  walk_block bound body
+              | Ast.Expr_closure (sig_, body) ->
+                  let bound =
+                    List.concat_map
+                      (fun (p : Ast.param) ->
+                        match p.pdesc with
+                        | Ast.Param_name id -> [ id.name ]
+                        | Ast.Param_pattern pat -> pat_names pat
+                        | Ast.Param_variadic -> [])
+                      sig_.params
+                    @ bound
+                  in
+                  walk_block bound body
+              | Ast.Expr_intrinsic (_, args) -> List.iter (walk_expr bound) args
+              | Ast.Expr_unsafe blk | Ast.Expr_comptime blk | Ast.Expr_block blk
+                ->
+                  walk_block bound blk
+              | Ast.Expr_list elems -> List.iter (walk_expr bound) elems
+              | Ast.Expr_record (_, fields) ->
+                  List.iter (fun (_, e) -> walk_expr bound e) fields
+              | Ast.Expr_asm (_, operands) ->
+                  List.iter (fun (e, _) -> walk_expr bound e) operands
+            and walk_block bound (blk : Ast.block) =
+              ignore
+                (List.fold_left
+                   (fun bound (stmt : Ast.stmt) ->
+                     match stmt.sdesc with
+                     | Ast.Stmt_expr e ->
+                         walk_expr bound e;
+                         bound
+                     | Ast.Stmt_decl
+                         {
+                           Ast.idesc = Ast.Item_binding { bpattern; binit; _ };
+                           _;
+                         } ->
+                         Option.iter (walk_expr bound) binit;
+                         pat_names bpattern @ bound
+                     | Ast.Stmt_decl _ -> bound
+                     | Ast.Stmt_assign (target, _, e) ->
+                         (match target with
+                         | Ast.Target_expr place -> walk_expr bound place
+                         | Ast.Target_pattern pat -> ignore (pat_names pat));
+                         walk_expr bound e;
+                         bound
+                     | Ast.Stmt_return e ->
+                         Option.iter (walk_expr bound) e;
+                         bound
+                     | Ast.Stmt_break (_, e) ->
+                         Option.iter (walk_expr bound) e;
+                         bound
+                     | Ast.Stmt_continue _ | Ast.Stmt_invalid -> bound
+                     | Ast.Stmt_defer e | Ast.Stmt_errdefer e ->
+                         walk_expr bound e;
+                         bound
+                     | Ast.Stmt_for (_, pat, iter, body) ->
+                         walk_expr bound iter;
+                         walk_block (pat_names pat @ bound) body;
+                         bound)
+                   bound blk.bstmts)
+            in
+            walk_block [] block;
             !found
           in
           if not references_comptime_param then

@@ -32,6 +32,11 @@ let members_of_module (m : Hir.module_) =
                       fparams;
                   ret = fret;
                   variadic = fvariadic;
+                  comptime_params =
+                    List.filter_map
+                      (fun (p : Hir.param) ->
+                        if p.Hir.pcomptime then p.Hir.pname else None)
+                      fparams;
                 },
               fvis )
       | Hir.Item_binding { bpattern; bty; bvis; _ } -> (

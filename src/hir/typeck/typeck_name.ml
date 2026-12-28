@@ -72,6 +72,7 @@ let rec check_name ctx env path span =
                        Hir.params = [ (Some "msg", Hir.Ty_str, false) ];
                        ret = Hir.Ty_never;
                        variadic = false;
+                       comptime_params = [];
                      })
                   (Hir.Expr_name names) span
               else if name = "assert" || name = "debug_assert" then
@@ -85,6 +86,7 @@ let rec check_name ctx env path span =
                          ];
                        ret = Hir.Ty_void;
                        variadic = false;
+                       comptime_params = [];
                      })
                   (Hir.Expr_name names) span
               else if
@@ -136,6 +138,7 @@ let rec check_name ctx env path span =
                                     v.Hir.vpayload;
                                 ret = Hir.Ty_named [ type_name ];
                                 variadic = false;
+                                comptime_params = [];
                               }
                         in
                         mk ty (Hir.Expr_name names) span
@@ -185,7 +188,13 @@ and check_module_path ctx module_name rest names span =
               mk Hir.Ty_invalid (Hir.Expr_name names) span))
   | [ "os"; "is_unix" ] when module_name = "builtin" ->
       mk
-        (Hir.Ty_fn { Hir.params = []; ret = Hir.Ty_bool; variadic = false })
+        (Hir.Ty_fn
+           {
+             Hir.params = [];
+             ret = Hir.Ty_bool;
+             variadic = false;
+             comptime_params = [];
+           })
         (Hir.Expr_name names) span
   | _ ->
       error ctx "E0202" span

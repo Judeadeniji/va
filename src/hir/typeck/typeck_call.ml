@@ -279,44 +279,39 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             | _ -> Hir.Call_normal)
         | _ -> Hir.Call_normal
       in
-      (match callee.edesc with
-      | Ast.Expr_name [ id ] -> (
-          match List.assoc_opt id.name ctx.comptime_params with
-          | Some names ->
-              List.iteri
-                (fun i (a : Ast.arg) ->
-                  let param_name =
-                    match a.arg_name with
-                    | Some nid -> Some nid.name
-                    | None -> (
-                        match hcallee.ety with
-                        | Hir.Ty_fn fn_ty -> (
-                            match List.nth_opt fn_ty.Hir.params i with
-                            | Some (Some n, _, _) -> Some n
-                            | _ -> None)
-                        | _ -> None)
-                  in
-                  match param_name with
-                  | Some n when List.mem n names -> (
-                      match
-                        ( a.arg_expr.Ast.edesc,
-                          Typeck_comptime.eval ~consts:ctx.comptime_consts
-                            ~fns:ctx.comptime_fns a.arg_expr )
-                      with
-                      | Ast.Expr_name [ id ], _
-                        when List.mem id.name ctx.current_comptime_params ->
-                          (* Specialization propagates: the enclosing
-                             comptime parameter is known at its own
-                             call sites. *)
-                          ()
-                      | _, Some _ -> ()
-                      | _, None ->
-                          error ctx "E0318" a.arg_span
-                            ("argument for comptime parameter `" ^ n
-                           ^ "` must be compile-time evaluable"))
-                  | _ -> ())
-                args
-          | None -> ())
+      (* Comptime parameter arguments must be compile-time evaluable,
+         however the callee was reached: direct, aliased, imported, or
+         method. The callee type carries the comptime flags. *)
+      (match hcallee.ety with
+      | Hir.Ty_fn fn_ty ->
+          List.iteri
+            (fun i (a : Ast.arg) ->
+              let param =
+                match a.arg_name with
+                | Some nid ->
+                    List.find_opt
+                      (fun (n, _, _) -> n = Some nid.name)
+                      fn_ty.Hir.params
+                | None -> List.nth_opt fn_ty.Hir.params i
+              in
+              match param with
+              | Some (Some n, _, _) when List.mem n fn_ty.Hir.comptime_params
+                -> (
+                  match
+                    ( a.arg_expr.Ast.edesc,
+                      Typeck_comptime.eval ~consts:ctx.comptime_consts
+                        ~fns:ctx.comptime_fns a.arg_expr )
+                  with
+                  | Ast.Expr_name [ id ], _
+                    when List.mem id.name ctx.current_comptime_params ->
+                      ()
+                  | _, Some _ -> ()
+                  | _, None ->
+                      error ctx "E0318" a.arg_span
+                        ("argument for comptime parameter `" ^ n
+                       ^ "` must be compile-time evaluable"))
+              | _ -> ())
+            args
       | _ -> ());
       match hcallee.ety with
       | Hir.Ty_fn fn_ty ->
@@ -368,6 +363,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                       hargs;
                   ret = Hir.Ty_join_handle inner;
                   variadic = false;
+                  comptime_params = [];
                 }
             in
             Typeck_call_fmt.mk (Hir.Ty_join_handle inner)
@@ -402,6 +398,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                       hargs;
                   ret;
                   variadic = false;
+                  comptime_params = [];
                 }
             in
             Typeck_call_fmt.mk ret
