@@ -3,6 +3,7 @@ open Va_mir
 module T = Llvm_emit_type
 module S = Llvm_emit_state
 module V = Llvm_emit_value
+module Abi = Llvm_emit_abi
 
 let panic_messages =
   [
@@ -91,14 +92,20 @@ let collect_declarations ctx (m : Mir.module_) local_names =
     (fun (fn : Mir.fn) ->
       match fn.Mir.fextern with
       | Some _ when not fn.Mir.fhas_body ->
+          let param_tys =
+            List.map (fun (p : Mir.value) -> p.Mir.vty) fn.Mir.fparams
+          in
+          let sret =
+            match Abi.classify_ret ctx fn.Mir.fret with
+            | Abi.Sret ->
+                [ Printf.sprintf "ptr sret(%s)" (T.llvm_ty ctx fn.Mir.fret) ]
+            | Abi.Direct _ | Abi.Indirect -> []
+          in
           add fn.Mir.fname
             (Printf.sprintf "declare %s @%s(%s%s)\n"
-               (T.llvm_ty ctx fn.Mir.fret)
+               (Abi.ret_decl_text ctx fn.Mir.fret)
                fn.Mir.fname
-               (String.concat ", "
-                  (List.map
-                     (fun (p : Mir.value) -> T.llvm_ty ctx p.Mir.vty)
-                     fn.Mir.fparams))
+               (String.concat ", " (sret @ Abi.param_decl_texts ctx param_tys))
                (if fn.Mir.fvariadic then ", ..." else ""))
       | Some _ | None -> ())
     m.Mir.mfns;
@@ -288,21 +295,106 @@ let extern_thunks ctx (m : Mir.module_) =
     (fun (fn : Mir.fn) ->
       match fn.Mir.fextern with
       | Some _ when fn.Mir.fhas_body && fn.Mir.fname <> "main" ->
-          let params =
-            String.concat ", "
-              (List.mapi
-                 (fun i (p : Mir.value) ->
-                   Printf.sprintf "%s %%a%d" (T.llvm_ty ctx p.Mir.vty) i)
-                 fn.Mir.fparams)
+          let counter = ref 0 in
+          let fresh () =
+            incr counter;
+            Printf.sprintf "%%t%d" !counter
           in
-          let args =
-            String.concat ", "
-              (List.mapi
-                 (fun i (p : Mir.value) ->
-                   Printf.sprintf "%s %%a%d" (T.llvm_ty ctx p.Mir.vty) i)
-                 fn.Mir.fparams)
+          let pre = Buffer.create 512 in
+          let line s = Buffer.add_string pre (s ^ "\n") in
+          let param_tys =
+            List.map (fun (p : Mir.value) -> p.Mir.vty) fn.Mir.fparams
           in
+          let sret = Abi.classify_ret ctx fn.Mir.fret = Abi.Sret in
+          (* ABI parameters with names; reconstruct VA values. *)
+          let abi_params = ref [] in
+          if sret then
+            abi_params :=
+              [
+                Printf.sprintf "ptr sret(%s) %%sret" (T.llvm_ty ctx fn.Mir.fret);
+              ];
+          let va_args =
+            List.mapi
+              (fun i ty ->
+                match Abi.classify_arg ctx ty with
+                | Abi.Direct lls when Abi.is_aggregate ctx ty ->
+                    let names =
+                      List.map
+                        (fun ll ->
+                          let n =
+                            Printf.sprintf "%%a%d_%s" i
+                              ( fresh () |> fun x ->
+                                String.sub x 2 (String.length x - 2) )
+                          in
+                          abi_params :=
+                            !abi_params @ [ Printf.sprintf "%s %s" ll n ];
+                          (ll, n))
+                        lls
+                    in
+                    let slot = fresh () in
+                    line
+                      (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
+                    List.iteri
+                      (fun j (ll, n) ->
+                        let p =
+                          if j = 0 then slot
+                          else
+                            let r = fresh () in
+                            line
+                              (Printf.sprintf
+                                 "  %s = getelementptr i8, ptr %s, i64 %d" r
+                                 slot (j * 8));
+                            r
+                        in
+                        line (Printf.sprintf "  store %s %s, ptr %s" ll n p))
+                      names;
+                    let v = fresh () in
+                    line
+                      (Printf.sprintf "  %s = load %s, ptr %s" v
+                         (T.llvm_ty ctx ty) slot);
+                    Printf.sprintf "%s %s" (T.llvm_ty ctx ty) v
+                | Abi.Direct [ ll ] ->
+                    let n = Printf.sprintf "%%a%d" i in
+                    abi_params :=
+                      !abi_params
+                      @ [ Printf.sprintf "%s%s %s" ll (Abi.ext_attr ty) n ];
+                    let v =
+                      match ty with
+                      | Hir.Ty_bool ->
+                          let r = fresh () in
+                          line (Printf.sprintf "  %s = icmp ne i8 %s, 0" r n);
+                          r
+                      | _ -> n
+                    in
+                    Printf.sprintf "%s %s" (T.llvm_ty ctx ty) v
+                | Abi.Direct lls ->
+                    let n = Printf.sprintf "%%a%d" i in
+                    List.iter
+                      (fun ll ->
+                        abi_params :=
+                          !abi_params @ [ Printf.sprintf "%s %s" ll n ])
+                      lls;
+                    Printf.sprintf "%s %s" (T.llvm_ty ctx ty) n
+                | Abi.Indirect ->
+                    let n = Printf.sprintf "%%a%d" i in
+                    abi_params :=
+                      !abi_params
+                      @ [ Printf.sprintf "ptr%s %s" (Abi.byval_attr ctx ty) n ];
+                    let v = fresh () in
+                    line
+                      (Printf.sprintf "  %s = load %s, ptr %s" v
+                         (T.llvm_ty ctx ty) n);
+                    Printf.sprintf "%s %s" (T.llvm_ty ctx ty) v
+                | Abi.Sret ->
+                    let n = Printf.sprintf "%%a%d" i in
+                    abi_params := !abi_params @ [ Printf.sprintf "ptr %s" n ];
+                    Printf.sprintf "%s %s" (T.llvm_ty ctx ty) n)
+              param_tys
+          in
+          let args = String.concat ", " va_args in
           let ret_ll = T.llvm_ty ctx fn.Mir.fret in
+          let post = Buffer.create 512 in
+          let pline s = Buffer.add_string post (s ^ "\n") in
           let call, ret, panic_ret =
             match fn.Mir.fret with
             | Hir.Ty_void | Hir.Ty_never ->
@@ -310,26 +402,97 @@ let extern_thunks ctx (m : Mir.module_) =
                     (T.sanitize fn.Mir.fname) args,
                   "  ret void\n",
                   "  ret void\n" )
-            | _ ->
+            | _ when sret ->
+                pline (Printf.sprintf "  store %s %%result, ptr %%sret" ret_ll);
                 ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n" ret_ll
                     (T.sanitize fn.Mir.fname) args,
-                  Printf.sprintf "  ret %s %%result\n" ret_ll,
-                  Printf.sprintf "  ret %s %s\n" ret_ll (T.zero ctx fn.Mir.fret)
-                )
+                  Buffer.contents post ^ "  ret void\n",
+                  "  ret void\n" )
+            | _ -> (
+                match Abi.classify_ret ctx fn.Mir.fret with
+                | Abi.Direct lls when Abi.is_aggregate ctx fn.Mir.fret ->
+                    let slot = fresh () in
+                    pline (Printf.sprintf "  %s = alloca %s" slot ret_ll);
+                    pline
+                      (Printf.sprintf "  store %s %%result, ptr %s" ret_ll slot);
+                    let pieces =
+                      List.mapi
+                        (fun j ll ->
+                          let p =
+                            if j = 0 then slot
+                            else
+                              let r = fresh () in
+                              pline
+                                (Printf.sprintf
+                                   "  %s = getelementptr i8, ptr %s, i64 %d" r
+                                   slot (j * 8));
+                              r
+                          in
+                          let v = fresh () in
+                          pline (Printf.sprintf "  %s = load %s, ptr %s" v ll p);
+                          (ll, v))
+                        lls
+                    in
+                    let ret_val =
+                      match pieces with
+                      | [ (ll, v) ] -> Printf.sprintf "  ret %s %s\n" ll v
+                      | _ ->
+                          let agg_ty =
+                            "{ "
+                            ^ String.concat ", " (List.map fst pieces)
+                            ^ " }"
+                          in
+                          let cur = ref "zeroinitializer" in
+                          List.iteri
+                            (fun j (ll, v) ->
+                              let r = fresh () in
+                              pline
+                                (Printf.sprintf
+                                   "  %s = insertvalue %s %s, %s %s, %d" r
+                                   agg_ty !cur ll v j);
+                              cur := r)
+                            pieces;
+                          Printf.sprintf "  ret %s %s\n" agg_ty !cur
+                    in
+                    ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n"
+                        ret_ll (T.sanitize fn.Mir.fname) args,
+                      Buffer.contents post ^ ret_val,
+                      Printf.sprintf "  ret %s zeroinitializer\n"
+                        (Abi.ret_decl_text ctx fn.Mir.fret) )
+                | Abi.Direct _ | Abi.Indirect | Abi.Sret ->
+                    let ret_val =
+                      match fn.Mir.fret with
+                      | Hir.Ty_bool ->
+                          let r = fresh () in
+                          pline
+                            (Printf.sprintf "  %s = zext i1 %%result to i8" r);
+                          Printf.sprintf "  ret i8 %s\n" r
+                      | _ ->
+                          Printf.sprintf "  ret %s %%result\n"
+                            (Abi.scalar_ll ctx fn.Mir.fret)
+                    in
+                    ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n"
+                        ret_ll (T.sanitize fn.Mir.fname) args,
+                      Buffer.contents post ^ ret_val,
+                      Printf.sprintf "  ret %s 0\n"
+                        (Abi.scalar_ll ctx fn.Mir.fret) ))
           in
           Some
             (Printf.sprintf
                "define %s @%s(%s) {\n\
                 entry:\n\
                \  store i32 0, ptr @__va_panic_flag\n\
-                %s  %%flag = load i32, ptr @__va_panic_flag\n\
+                %s%s  %%flag = load i32, ptr @__va_panic_flag\n\
                \  %%bad = icmp ne i32 %%flag, 0\n\
                \  br i1 %%bad, label %%panic, label %%ok\n\
                 panic:\n\
                \  call void @__va_panic_print_exit()\n\
                 %sok:\n\
                 %s}\n"
-               ret_ll fn.Mir.fname params call panic_ret ret)
+               (Abi.ret_decl_text ctx fn.Mir.fret)
+               fn.Mir.fname
+               (String.concat ", " !abi_params)
+               (Buffer.contents pre) call panic_ret ret)
       | Some _ | None -> None)
     m.Mir.mfns
 
@@ -354,8 +517,9 @@ let emit_module ~target (m : Mir.module_) =
     (fun (content, name) ->
       Buffer.add_string buf
         (Printf.sprintf
-           "@%s = private unnamed_addr constant [%d x i8] c\"%s\"\n" name
-           (String.length content) (esc content)))
+           "@%s = private unnamed_addr constant [%d x i8] c\"%s\\00\"\n" name
+           (String.length content + 1)
+           (esc content)))
     strings;
   List.iter
     (fun (g : Mir.global) ->

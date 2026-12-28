@@ -3,6 +3,7 @@ open Va_mir
 module T = Llvm_emit_type
 module S = Llvm_emit_state
 module V = Llvm_emit_value
+module Abi = Llvm_emit_abi
 
 type signature = { params : Mir.ty list; ret : Mir.ty; variadic : bool }
 
@@ -44,6 +45,185 @@ let assign st (result : Mir.value) ret_ty call_text =
           V.convert st { result with Mir.vty = ret_ty } tmp result.Mir.vty
         in
         st.S.aliases <- (result.Mir.vid, converted) :: st.S.aliases
+
+(* C ABI boundary coercion (D-FUN-8): aggregates travel as eightbyte
+   register pieces, HFA arrays, byval/indirect copies, or sret. *)
+let abi_store_agg st ty op =
+  let ctx = st.S.env.ctx in
+  let slot = S.fresh st in
+  S.line st (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
+  S.line st (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty) op slot);
+  slot
+
+let abi_load_piece st slot ll offset =
+  if offset = 0 then (
+    let r = S.fresh st in
+    S.line st (Printf.sprintf "  %s = load %s, ptr %s" r ll slot);
+    r)
+  else
+    let p = S.fresh st in
+    S.line st
+      (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 %d" p slot offset);
+    let r = S.fresh st in
+    S.line st (Printf.sprintf "  %s = load %s, ptr %s" r ll p);
+    r
+
+let abi_arg_texts st (arg : Mir.value) param_ty =
+  let ctx = st.S.env.ctx in
+  let op = V.convert st arg (S.operand st arg) param_ty in
+  match Abi.classify_arg ctx param_ty with
+  | Abi.Direct lls when Abi.is_aggregate ctx param_ty ->
+      let slot = abi_store_agg st param_ty op in
+      List.mapi
+        (fun i ll ->
+          Printf.sprintf "%s %s" ll (abi_load_piece st slot ll (i * 8)))
+        lls
+  | Abi.Direct [ ll ] ->
+      let op =
+        match param_ty with
+        | Hir.Ty_bool ->
+            let r = S.fresh st in
+            S.line st (Printf.sprintf "  %s = zext i1 %s to i8" r op);
+            r
+        | _ -> op
+      in
+      [ Printf.sprintf "%s%s %s" ll (Abi.ext_attr param_ty) op ]
+  | Abi.Direct lls -> List.map (fun ll -> Printf.sprintf "%s %s" ll op) lls
+  | Abi.Indirect ->
+      let slot = abi_store_agg st param_ty op in
+      [ Printf.sprintf "ptr%s %s" (Abi.byval_attr ctx param_ty) slot ]
+  | Abi.Sret -> [ Printf.sprintf "ptr %s" op ]
+
+let abi_variadic_text st (arg : Mir.value) =
+  (* C default argument promotions. *)
+  let op = S.operand st arg in
+  match arg.Mir.vty with
+  | Hir.Ty_float 32 ->
+      let r = S.fresh st in
+      S.line st (Printf.sprintf "  %s = fpext float %s to double" r op);
+      Printf.sprintf "double %s" r
+  | Hir.Ty_bool ->
+      let r = S.fresh st in
+      S.line st (Printf.sprintf "  %s = zext i1 %s to i32" r op);
+      Printf.sprintf "i32 %s" r
+  | Hir.Ty_int (Hir.I8 | Hir.I16) ->
+      let r = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = sext %s %s to i32" r
+           (T.llvm_ty st.S.env.ctx arg.Mir.vty)
+           op);
+      Printf.sprintf "i32 %s" r
+  | Hir.Ty_int (Hir.U8 | Hir.U16) ->
+      let r = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = zext %s %s to i32" r
+           (T.llvm_ty st.S.env.ctx arg.Mir.vty)
+           op);
+      Printf.sprintf "i32 %s" r
+  | _ -> Printf.sprintf "%s %s" (T.llvm_ty st.S.env.ctx arg.Mir.vty) op
+
+let emit_extern_call st (result : Mir.value) callee_op sig_ args =
+  let ctx = st.S.env.ctx in
+  let fixed_texts =
+    List.concat
+      (List.mapi
+         (fun i (arg : Mir.value) ->
+           match List.nth_opt sig_.params i with
+           | Some param_ty -> abi_arg_texts st arg param_ty
+           | None -> [ abi_variadic_text st arg ])
+         args)
+  in
+  let fixed_texts =
+    if List.length args < List.length sig_.params then
+      fixed_texts
+      @ List.concat_map
+          (fun p ->
+            match Abi.classify_arg ctx p with
+            | Abi.Direct lls ->
+                List.map (fun ll -> Printf.sprintf "%s zeroinitializer" ll) lls
+            | Abi.Indirect | Abi.Sret -> [ "ptr null" ])
+          (List.filteri (fun i _ -> i >= List.length args) sig_.params)
+    else fixed_texts
+  in
+  let params_text =
+    let sret =
+      match Abi.classify_ret ctx sig_.ret with
+      | Abi.Sret -> [ "ptr" ]
+      | Abi.Direct _ | Abi.Indirect -> []
+    in
+    String.concat ", " (sret @ Abi.param_type_texts ctx sig_.params)
+    ^ if sig_.variadic then ", ..." else ""
+  in
+  let ret_text = Abi.ret_decl_text ctx sig_.ret in
+  match Abi.classify_ret ctx sig_.ret with
+  | Abi.Sret ->
+      let slot = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx sig_.ret));
+      S.line st
+        (Printf.sprintf "  call void (%s) %s(ptr sret(%s) %s%s)" params_text
+           callee_op (T.llvm_ty ctx sig_.ret) slot
+           (if fixed_texts = [] then ""
+            else ", " ^ String.concat ", " fixed_texts));
+      let r = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = load %s, ptr %s" r (T.llvm_ty ctx sig_.ret) slot);
+      st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases
+  | Abi.Direct lls when Abi.is_aggregate ctx sig_.ret ->
+      let tmp = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call %s (%s) %s(%s)" tmp ret_text params_text
+           callee_op
+           (String.concat ", " fixed_texts));
+      let slot = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx sig_.ret));
+      List.iteri
+        (fun i ll ->
+          let piece =
+            if List.length lls = 1 then tmp
+            else
+              let r = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = extractvalue %s %s, %d" r ret_text tmp i);
+              r
+          in
+          let p =
+            if i = 0 then slot
+            else
+              let r = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 %d" r slot
+                   (i * 8));
+              r
+          in
+          S.line st (Printf.sprintf "  store %s %s, ptr %s" ll piece p))
+        lls;
+      let r = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = load %s, ptr %s" r (T.llvm_ty ctx sig_.ret) slot);
+      st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases
+  | Abi.Direct _ | Abi.Indirect -> (
+      match sig_.ret with
+      | Hir.Ty_void | Hir.Ty_never ->
+          S.line st
+            (Printf.sprintf "  call void (%s) %s(%s)" params_text callee_op
+               (String.concat ", " fixed_texts));
+          st.S.aliases <-
+            (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases
+      | Hir.Ty_bool ->
+          let tmp = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = call i8 (%s) %s(%s)" tmp params_text
+               callee_op
+               (String.concat ", " fixed_texts));
+          let r = S.fresh st in
+          S.line st (Printf.sprintf "  %s = icmp ne i8 %s, 0" r tmp);
+          st.S.aliases <- (result.Mir.vid, r) :: st.S.aliases
+      | _ ->
+          assign st result sig_.ret
+            (Printf.sprintf "call %s (%s) %s(%s)" ret_text params_text callee_op
+               (String.concat ", " fixed_texts)))
 
 let emit_call st (result : Mir.value) (callee : Mir.value)
     (args : Mir.value list) kind unwind =
@@ -179,44 +359,48 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                   } )
             | Mir.Call_direct | Mir.Call_method | Mir.Call_extern -> (args, sig_)
           in
-          let arg_texts =
-            List.mapi
-              (fun i (arg : Mir.value) ->
-                let op =
-                  if arg.Mir.vid = -2 then env_op else S.operand st arg
-                in
-                match List.nth_opt sig_.params i with
-                | Some param_ty ->
-                    let converted = V.convert st arg op param_ty in
-                    Printf.sprintf "%s %s" (T.llvm_ty ctx param_ty) converted
-                | None -> Printf.sprintf "%s %s" (T.llvm_ty ctx arg.Mir.vty) op)
-              args
-          in
-          let arg_texts =
-            if List.length args < List.length sig_.params then
-              arg_texts
-              @ List.filteri
-                  (fun i _ -> i >= List.length args)
-                  (List.map
-                     (fun p ->
-                       Printf.sprintf "%s %s" (T.llvm_ty ctx p) (T.zero ctx p))
-                     sig_.params)
-            else arg_texts
-          in
-          let params_text =
-            String.concat ", " (List.map (T.llvm_ty ctx) sig_.params)
-            ^ if sig_.variadic then ", ..." else ""
-          in
-          let ret_ll = T.llvm_ty ctx sig_.ret in
-          let was_clear = S.fresh st in
-          if not is_extern then (
-            let flag = S.fresh st in
-            S.line st
-              (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
-            S.line st (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag));
-          let call_text =
-            Printf.sprintf "call %s (%s) %s(%s)" ret_ll params_text callee_op
-              (String.concat ", " arg_texts)
-          in
-          assign st result sig_.ret call_text;
-          if not is_extern then S.call_panic_check st was_clear unwind)
+          if is_extern then emit_extern_call st result callee_op sig_ args
+          else
+            let arg_texts =
+              List.mapi
+                (fun i (arg : Mir.value) ->
+                  let op =
+                    if arg.Mir.vid = -2 then env_op else S.operand st arg
+                  in
+                  match List.nth_opt sig_.params i with
+                  | Some param_ty ->
+                      let converted = V.convert st arg op param_ty in
+                      Printf.sprintf "%s %s" (T.llvm_ty ctx param_ty) converted
+                  | None ->
+                      Printf.sprintf "%s %s" (T.llvm_ty ctx arg.Mir.vty) op)
+                args
+            in
+            let arg_texts =
+              if List.length args < List.length sig_.params then
+                arg_texts
+                @ List.filteri
+                    (fun i _ -> i >= List.length args)
+                    (List.map
+                       (fun p ->
+                         Printf.sprintf "%s %s" (T.llvm_ty ctx p) (T.zero ctx p))
+                       sig_.params)
+              else arg_texts
+            in
+            let params_text =
+              String.concat ", " (List.map (T.llvm_ty ctx) sig_.params)
+              ^ if sig_.variadic then ", ..." else ""
+            in
+            let ret_ll = T.llvm_ty ctx sig_.ret in
+            let was_clear = S.fresh st in
+            if not is_extern then (
+              let flag = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
+              S.line st
+                (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag));
+            let call_text =
+              Printf.sprintf "call %s (%s) %s(%s)" ret_ll params_text callee_op
+                (String.concat ", " arg_texts)
+            in
+            assign st result sig_.ret call_text;
+            if not is_extern then S.call_panic_check st was_clear unwind)

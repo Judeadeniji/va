@@ -269,6 +269,121 @@ let module_env checker ctx (file : Ast.file) =
     file.fitems;
   Name_res.with_module (List.rev !symbols)
 
+(* D-SYS-1 / D-FUN-8: extern boundary validation. *)
+let rec c_representable ctx seen ty =
+  match ty with
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_error ->
+      true
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ -> true
+  | Hir.Ty_optional
+      ( Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+      | Hir.Ty_fn _ ) ->
+      true
+  | Hir.Ty_array (Some _, elem) -> c_representable ctx seen elem
+  | Hir.Ty_tuple elems -> List.for_all (c_representable ctx seen) elems
+  | Hir.Ty_record fields ->
+      List.for_all
+        (fun (_, t, opt) -> (not opt) && c_representable ctx seen t)
+        fields
+  | Hir.Ty_named path -> (
+      let name = match List.rev path with n :: _ -> n | [] -> "" in
+      if List.mem name seen then true
+      else
+        match T.struct_fields ctx path with
+        | Some fields ->
+            List.for_all
+              (fun (f : Hir.field) ->
+                (not f.Hir.foptional)
+                && c_representable ctx (name :: seen) f.Hir.fty)
+              fields
+        | None -> (
+            match T.enum_variants ctx path with
+            | Some (_, variants) ->
+                List.for_all
+                  (fun (v : Hir.variant) -> v.Hir.vpayload = [])
+                  variants
+            | None -> true))
+  | Hir.Ty_fn _ -> true
+  | Hir.Ty_str | Hir.Ty_slice _
+  | Hir.Ty_array (None, _)
+  | Hir.Ty_range _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_optional _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+let validate_extern ctx span (item : Ast.item) linkage_opt param_tys ret_ty =
+  (match linkage_opt with
+  | Some linkage ->
+      let arch = ctx.target.Va_base.Target.arch in
+      let os = ctx.target.Va_base.Target.os in
+      let ok =
+        match
+          String.lowercase_ascii
+            (let t = String.trim linkage in
+             if String.length t >= 2 && t.[0] = '"' then
+               String.sub t 1 (String.length t - 2)
+             else t)
+        with
+        | "c" -> true
+        | "sysv" | "sysv64" ->
+            arch = Va_base.Target.X86_64 && os <> Va_base.Target.Windows
+        | "win64" -> arch = Va_base.Target.X86_64
+        | "stdcall" | "fastcall" | "cdecl" -> arch = Va_base.Target.X86
+        | "aapcs" -> arch = Va_base.Target.Aarch64
+        | _ -> false
+      in
+      if not ok then
+        error ctx "E0300" span
+          ("unsupported calling convention \"" ^ linkage
+         ^ "\" on this target (D-SYS-1, D-FUN-8)");
+      List.iter
+        (fun ty ->
+          if not (c_representable ctx [] ty) then
+            error ctx "E0300" span
+              ("type " ^ Hir_pp.ty_to_string ty
+             ^ " is not C-representable at an extern boundary (D-SYS-1)"))
+        (ret_ty :: param_tys)
+  | None -> ());
+  List.iter
+    (fun (attr : Ast.attribute) ->
+      match attr.aname.name with
+      | "callconv" -> (
+          match attr.aargs with
+          | [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ->
+              let conv =
+                String.trim lit.ltext |> fun t ->
+                if String.length t >= 2 && t.[0] = '"' then
+                  String.sub t 1 (String.length t - 2)
+                else t
+              in
+              let arch = ctx.target.Va_base.Target.arch in
+              let os = ctx.target.Va_base.Target.os in
+              let ok =
+                match conv with
+                | "sysv64" ->
+                    arch = Va_base.Target.X86_64 && os <> Va_base.Target.Windows
+                | "win64" -> arch = Va_base.Target.X86_64
+                | "stdcall" | "fastcall" | "cdecl" -> arch = Va_base.Target.X86
+                | "naked" -> true
+                | _ -> false
+              in
+              if not ok then
+                error ctx "E0300" attr.aspan
+                  ("unsupported #[callconv(\"" ^ conv
+                 ^ "\")] on this target (D-FUN-8)")
+          | _ ->
+              error ctx "E0300" attr.aspan
+                "#[callconv] takes one string argument (D-FUN-8)")
+      | "link" -> (
+          match attr.aargs with
+          | [ { Ast.edesc = Ast.Expr_literal _; _ } ] -> ()
+          | _ ->
+              error ctx "E0300" attr.aspan
+                "#[link] takes one string argument (D-SYS-1)")
+      | _ -> ())
+    item.iattrs
+
 let check_item checker ctx env (item : Ast.item) : Hir.item =
   let span = item.ispan in
   let mk idesc = { Hir.idesc; ispan = span } in
@@ -347,6 +462,9 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
             in
             (Some hb, ret)
       in
+      validate_extern ctx span item f.fextern
+        (List.map (fun (p : Hir.param) -> p.Hir.pty) hparams)
+        ret;
       (* D-RUN-1: exactly three main signatures. *)
       (if f.fname.name = "main" then
          let ret_ok =

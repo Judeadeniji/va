@@ -290,6 +290,8 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
                  members ->
             Hir.Ty_literal lit.ltext
         | Some (Hir.Ty_literal t) when t = lit.ltext -> Hir.Ty_literal t
+        | Some (Hir.Ty_sentinel_pointer (_, Hir.Ty_int Hir.U8) as t) -> t
+        | Some (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8) as t) -> t
         | _ -> Hir.Ty_str)
     | Ast.Lit_char -> Hir.Ty_char
     | Ast.Lit_bool -> (

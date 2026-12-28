@@ -96,3 +96,33 @@ let%expect_test "codegen release-fast still bounds checks" =
     (contains ~needle:"index out of bounds" ll)
     (match Va_codegen.check_llvm_ir ll with Ok () -> true | Error _ -> false);
   [%expect {| bounds=true ub_free=true |}]
+
+let%expect_test "codegen C ABI classification" =
+  check "abi"
+    {|struct Pair { a: i32, b: i32 }
+struct Big { a: i64, b: i64, c: i64 }
+extern "c" fn take_pair(p: Pair): i32
+extern "c" fn make_big(): Big
+extern "c" fn take_big(b: Big): i32
+extern "c" fn small(x: i8, flag: bool): i8
+extern "c" fn puts(s: [*:0]u8): i32
+fn main(): i32 {
+    unsafe { take_pair(Pair { a: 1, b: 2 }) + take_big(make_big()) + i32(small(1, true)) + puts("hi") }
+}|}
+    [
+      "declare i32 @take_pair(i64)";
+      "declare void @make_big(ptr sret({ i64, i64, i64 }))";
+      "declare i32 @take_big(ptr byval({ i64, i64, i64 }))";
+      "declare signext i8 @small(i8 signext, i8 zeroext)";
+      "declare i32 @puts(ptr)";
+    ];
+  check "abi-thunk"
+    {|struct Pair { a: i32, b: i32 }
+extern "C" fn va_pair(p: Pair): Pair { Pair { a: p.b, b: p.a } }
+fn main(): i32 { unsafe { va_pair(Pair { a: 1, b: 2 }).a } }|}
+    [ "define i64 @va_pair(i64" ];
+  [%expect
+    {|
+    abi ub_free=true [declare i32 @take_pair(i64)]=true [declare void @make_big(ptr sret({ i64, i64, i64 }))]=true [declare i32 @take_big(ptr byval({ i64, i64, i64 }))]=true [declare signext i8 @small(i8 signext, i8 zeroext)]=true [declare i32 @puts(ptr)]=true
+    abi-thunk ub_free=true [define i64 @va_pair(i64]=true
+    |}]

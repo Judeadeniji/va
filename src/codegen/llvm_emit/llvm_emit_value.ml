@@ -122,20 +122,25 @@ let const_operand st (v : Mir.value) kind text =
              and exponent form without a dot is invalid LLVM. *)
           Printf.sprintf "0x%016LX" (Int64.bits_of_float f)
       | None -> s)
-  | Hir.Lit_string | Hir.Lit_raw_string | Hir.Lit_fenced_string ->
+  | Hir.Lit_string | Hir.Lit_raw_string | Hir.Lit_fenced_string -> (
       let content = unescape_string kind text in
       let name, len = S.string_global st content in
-      let agg = S.fresh st in
-      S.line st
-        (Printf.sprintf
-           "  %s = insertvalue { ptr, i%d } zeroinitializer, ptr %s, 0" agg bits
-           name);
-      let agg2 = S.fresh st in
-      S.line st
-        (Printf.sprintf "  %s = insertvalue { ptr, i%d } %s, i%d %d, 1" agg2
-           bits agg bits len);
-      ignore v;
-      agg2
+      match v.Mir.vty with
+      | Hir.Ty_sentinel_pointer _ | Hir.Ty_many_pointer _ ->
+          (* C string literal: pointer to the static bytes; the global
+             is emitted NUL-terminated (see collect_strings). *)
+          name
+      | _ ->
+          let agg = S.fresh st in
+          S.line st
+            (Printf.sprintf
+               "  %s = insertvalue { ptr, i%d } zeroinitializer, ptr %s, 0" agg
+               bits name);
+          let agg2 = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = insertvalue { ptr, i%d } %s, i%d %d, 1" agg2
+               bits agg bits len);
+          agg2)
 
 let insert st ty agg elem_ty elem idx =
   let r = S.fresh st in

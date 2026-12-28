@@ -1,0 +1,35 @@
+open Va_mir
+
+(** C ABI classification for extern boundaries (D-FUN-8, D-SYS). SysV x86_64
+    eightbyte classification, AAPCS64 HFA/indirect rules, and Win64 aggregate
+    rules. Pure classification; emission helpers live in the call/thunk
+    emitters. *)
+
+type arg_class =
+  | Direct of string list
+      (** Coercion LLVM types passed in registers (one or two eightbytes, HFA
+          array, or a scalar). *)
+  | Indirect
+      (** Passed by reference to a caller copy: [byval] on SysV, plain pointer
+          on AAPCS64/Win64. *)
+  | Sret  (** Return only: hidden first pointer argument with [sret]. *)
+
+val classify_arg : Llvm_emit_type.ctx -> Mir.ty -> arg_class
+val classify_ret : Llvm_emit_type.ctx -> Mir.ty -> arg_class
+
+val ext_attr : Mir.ty -> string
+(** [signext]/[zeroext] attribute text (with leading space) for bool/small-int
+    boundary extension, or empty. *)
+
+val scalar_ll : Llvm_emit_type.ctx -> Mir.ty -> string
+(** Boundary LLVM type for a scalar: bool is [i8] (C [_Bool]). *)
+
+val is_aggregate : Llvm_emit_type.ctx -> Mir.ty -> bool
+
+val param_decl_texts : Llvm_emit_type.ctx -> Mir.ty list -> string list
+(** Declaration parameter texts including sret handling is the caller's job;
+    this covers ordinary parameters only. *)
+
+val ret_decl_text : Llvm_emit_type.ctx -> Mir.ty -> string
+val byval_attr : Llvm_emit_type.ctx -> Mir.ty -> string
+val param_type_texts : Llvm_emit_type.ctx -> Mir.ty list -> string list
