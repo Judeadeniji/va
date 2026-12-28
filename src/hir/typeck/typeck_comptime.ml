@@ -188,7 +188,7 @@ let eval ~consts ~fns expr =
                raise Fail)
          blk.bstmts
      with Break (Some v) -> result := Some v);
-    match !result with Some v -> v | None -> raise Fail
+    match !result with Some v -> v | None -> VInt 0L
   in
   try Some (eval_expr (ref []) expr) with Fail | Return _ | Break _ -> None
 

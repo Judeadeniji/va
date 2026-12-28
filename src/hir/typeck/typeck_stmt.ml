@@ -311,7 +311,9 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
                       error ctx "E0315" span
                         "break values in one loop must share a type"))
           | None -> ())
-      | None -> error ctx "E0315" span "break outside a loop (or unknown label)");
+      | None ->
+          if not ctx.in_comptime then
+            error ctx "E0315" span "break outside a loop (or unknown label)");
       (env, [ one (Hir.Stmt_break (label, he)) ])
   | Ast.Stmt_continue label ->
       let label = Option.map (fun id -> id.Ast.name) label in

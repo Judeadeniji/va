@@ -197,9 +197,27 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           env ~expected block
       in
       mk hb.Hir.bty (Hir.Expr_unsafe hb) span
-  | Ast.Expr_comptime block ->
-      let hb = checker.block ctx env ~expected block in
-      mk hb.Hir.bty (Hir.Expr_comptime hb) span
+  | Ast.Expr_comptime block -> (
+      let hb =
+        checker.block { ctx with in_comptime = true } env ~expected block
+      in
+      (* Fold evaluable comptime blocks to literals (D-MET-1). *)
+      match
+        Typeck_comptime.eval ~consts:ctx.comptime_consts ~fns:ctx.comptime_fns
+          { Ast.edesc = Ast.Expr_comptime block; espan = span }
+      with
+      | Some (Typeck_comptime.VInt n) ->
+          let ty =
+            match expected with
+            | Some (Hir.Ty_int _ as t) -> t
+            | _ -> Hir.Ty_int Hir.I32
+          in
+          mk ty (Hir.Expr_literal (Hir.Lit_int, Int64.to_string n)) span
+      | Some (Typeck_comptime.VBool b) ->
+          mk Hir.Ty_bool
+            (Hir.Expr_literal (Hir.Lit_bool, string_of_bool b))
+            span
+      | None -> mk hb.Hir.bty (Hir.Expr_comptime hb) span)
   | Ast.Expr_asm (lit, operands) ->
       if ctx.unsafe_depth = 0 then
         error ctx "E0400" span "asm requires an unsafe block (D-SAF-12)";
@@ -258,7 +276,15 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
                float-to-int conversion (D-TYP-2)";
             Hir.Ty_float 64
         | _ -> Hir.Ty_float 64)
-    | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string -> Hir.Ty_str
+    | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string -> (
+        match expected with
+        | Some (Hir.Ty_union members)
+          when List.exists
+                 (function Hir.Ty_literal t -> t = lit.ltext | _ -> false)
+                 members ->
+            Hir.Ty_literal lit.ltext
+        | Some (Hir.Ty_literal t) when t = lit.ltext -> Hir.Ty_literal t
+        | _ -> Hir.Ty_str)
     | Ast.Lit_char -> Hir.Ty_char
     | Ast.Lit_bool -> Hir.Ty_bool
   in

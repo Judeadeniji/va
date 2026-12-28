@@ -235,6 +235,10 @@ let rec size_align ctx ty =
   | Hir.Ty_range t -> struct_size ctx [ t; t ]
   | Hir.Ty_record fields ->
       struct_size ctx (List.map (fun (_, t, _) -> t) fields)
+  | Hir.Ty_union members
+    when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
+    ->
+      (2 * ptr, ptr)
   | Hir.Ty_union members ->
       let s =
         List.fold_left (fun acc t -> max acc (fst (size_align ctx t))) 0 members
@@ -338,6 +342,10 @@ let rec llvm_ty ctx ty =
       "{ "
       ^ String.concat ", " (List.map (fun (_, t, _) -> llvm_ty ctx t) fields)
       ^ " }"
+  | Hir.Ty_union members
+    when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
+    ->
+      Printf.sprintf "{ ptr, i%d }" ptr
   | Hir.Ty_union members ->
       let s =
         List.fold_left (fun acc t -> max acc (fst (size_align ctx t))) 0 members

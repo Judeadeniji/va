@@ -472,6 +472,15 @@ let rec assignable ctx src dst =
     | Hir.Ty_optional inner, Hir.Ty_optional inner2 ->
         assignable ctx inner inner2
     | _, Hir.Ty_optional inner -> assignable ctx src inner
+    | Hir.Ty_literal text, Hir.Ty_literal text2 -> text = text2
+    | Hir.Ty_literal text, Hir.Ty_union members -> (
+        List.exists
+          (function Hir.Ty_literal t -> t = text | _ -> false)
+          members
+        ||
+        match literal_base_ty text with
+        | Some base -> assignable ctx base dst
+        | None -> false)
     | Hir.Ty_literal text, _ -> (
         match literal_base_ty text with
         | Some base -> assignable ctx base dst

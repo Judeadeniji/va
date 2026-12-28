@@ -19,6 +19,7 @@ type ctx = {
   unsafe_depth : int;
   ret_ty : Hir.ty option;
   in_defer : bool;
+  in_comptime : bool;
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty) list;
   user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;

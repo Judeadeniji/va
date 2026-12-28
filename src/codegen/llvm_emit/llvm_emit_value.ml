@@ -233,6 +233,16 @@ let rec convert st (v : Mir.value) operand target =
         let r = S.fresh st in
         S.line st (Printf.sprintf "  %s = add i32 %s, %d" r tag (base + 1));
         r
+    | _, Hir.Ty_union members
+      when List.for_all
+             (function Hir.Ty_literal _ -> true | _ -> false)
+             members ->
+        operand
+    | Hir.Ty_union members, _
+      when List.for_all
+             (function Hir.Ty_literal _ -> true | _ -> false)
+             members ->
+        operand
     | _, Hir.Ty_union members ->
         let idx =
           let rec go i = function
@@ -599,6 +609,11 @@ let rec leaf_eq st ty a b =
             (extract_idx st ll b 0);
           leaf_eq st payload (extract_idx st ll a 1) (extract_idx st ll b 1);
         ]
+  | Hir.Ty_literal _ -> leaf_eq st Hir.Ty_str a b
+  | Hir.Ty_union members
+    when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
+    ->
+      leaf_eq st Hir.Ty_str a b
   | Hir.Ty_str | Hir.Ty_slice _ ->
       let aptr = extract_idx st ll a 0 in
       let bptr = extract_idx st ll b 0 in
@@ -660,8 +675,7 @@ let rec leaf_eq st ty a b =
   | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_char | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _
   | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       let r = S.fresh st in
       S.line st (Printf.sprintf "  %s = icmp eq %s %s, %s" r ll a b);
       r
