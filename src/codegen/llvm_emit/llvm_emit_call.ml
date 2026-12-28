@@ -117,8 +117,18 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
           S.call_panic_check st was_clear unwind
       | Some _ | None ->
           let sig_ = signature_of callee result args in
-          (* Resolve target symbol and effective arguments. *)
-          let callee_op = S.operand st callee in
+          (* Function values are { fn, env } pairs (D-FUN-2). Direct
+             and method calls ignore env; indirect calls pass it as
+             the hidden first argument. *)
+          let callee_agg = S.operand st callee in
+          let callee_op = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" callee_op
+               callee_agg);
+          let env_op = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 1" env_op
+               callee_agg);
           let is_extern =
             match kind with
             | Mir.Call_extern -> true
@@ -152,10 +162,29 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             | Mir.Call_direct | Mir.Call_indirect | Mir.Call_extern ->
                 (args, sig_)
           in
+          let args, sig_ =
+            match kind with
+            | Mir.Call_indirect ->
+                ( {
+                    Mir.vid = -2;
+                    vname = ".env";
+                    vty = Hir.Ty_pointer Hir.Ty_void;
+                    vspan = callee.Mir.vspan;
+                    vprov = Mir.Prov_unknown;
+                  }
+                  :: args,
+                  {
+                    sig_ with
+                    params = Hir.Ty_pointer Hir.Ty_void :: sig_.params;
+                  } )
+            | Mir.Call_direct | Mir.Call_method | Mir.Call_extern -> (args, sig_)
+          in
           let arg_texts =
             List.mapi
               (fun i (arg : Mir.value) ->
-                let op = S.operand st arg in
+                let op =
+                  if arg.Mir.vid = -2 then env_op else S.operand st arg
+                in
                 match List.nth_opt sig_.params i with
                 | Some param_ty ->
                     let converted = V.convert st arg op param_ty in

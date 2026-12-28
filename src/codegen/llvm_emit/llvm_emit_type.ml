@@ -208,9 +208,9 @@ let rec size_align ctx ty =
   | Hir.Ty_float bits -> (bits / 8, bits / 8)
   | Hir.Ty_char -> (4, 4)
   | Hir.Ty_error -> (4, 4)
-  | Hir.Ty_str | Hir.Ty_slice _ -> (2 * ptr, ptr)
+  | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_fn _ -> (2 * ptr, ptr)
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-  | Hir.Ty_fn _ | Hir.Ty_null ->
+  | Hir.Ty_null ->
       (ptr, ptr)
   | Hir.Ty_optional inner ->
       let s, a = size_align ctx inner in
@@ -299,8 +299,9 @@ let rec llvm_ty ctx ty =
   | Hir.Ty_char -> "i32"
   | Hir.Ty_error -> "i32"
   | Hir.Ty_str | Hir.Ty_slice _ -> Printf.sprintf "{ ptr, i%d }" ptr
+  | Hir.Ty_fn _ -> "{ ptr, ptr }"
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-  | Hir.Ty_fn _ | Hir.Ty_null ->
+  | Hir.Ty_null ->
       "ptr"
   | Hir.Ty_optional inner ->
       (* Void payloads use an i8 dummy: LLVM forbids void in aggregates. *)
@@ -369,12 +370,12 @@ let zero ctx ty =
   | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_char | Hir.Ty_error -> "0"
   | Hir.Ty_float _ -> "0.0"
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-  | Hir.Ty_fn _ | Hir.Ty_null | Hir.Ty_literal _ | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_null | Hir.Ty_literal _ | Hir.Ty_module _ | Hir.Ty_type
   | Hir.Ty_invalid ->
       "null"
-  | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_optional _ | Hir.Ty_array _
-  | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_union _ | Hir.Ty_error_union _
-  | Hir.Ty_join_handle _ | Hir.Ty_named _ ->
+  | Hir.Ty_fn _ | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_optional _
+  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_union _
+  | Hir.Ty_error_union _ | Hir.Ty_join_handle _ | Hir.Ty_named _ ->
       "zeroinitializer"
 
 let datalayout (t : Va_base.Target.t) =

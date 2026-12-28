@@ -448,21 +448,73 @@ and make_ops () : B.ops =
       B.expr = (fun st e -> E.lower_expr ops st e);
       block_value = (fun st b -> lower_block ops st b);
       lift_closure =
-        (fun st fn_ty params body span ->
+        (fun st fn_ty params captures body span ->
           st.B.closure_count <- st.B.closure_count + 1;
           let name = "closure." ^ string_of_int st.B.closure_count in
-          let hir_params =
-            List.map
-              (fun (pname, pty) ->
-                {
-                  Hir.pname = Some pname;
-                  pty;
-                  prest = false;
-                  pcomptime = false;
-                  pspan = span;
-                })
-              params
+          let env_ty =
+            Hir.Ty_pointer
+              (Hir.Ty_record (List.map (fun (n, t) -> (n, t, false)) captures))
           in
+          let hir_params =
+            {
+              Hir.pname = Some ".env";
+              pty = env_ty;
+              prest = false;
+              pcomptime = false;
+              pspan = span;
+            }
+            :: List.map
+                 (fun (pname, pty) ->
+                   {
+                     Hir.pname = Some pname;
+                     pty;
+                     prest = false;
+                     pcomptime = false;
+                     pspan = span;
+                   })
+                 params
+          in
+          let prologue =
+            List.map
+              (fun (cname, cty) ->
+                {
+                  Hir.sdesc =
+                    Hir.Stmt_decl
+                      {
+                        Hir.idesc =
+                          Hir.Item_binding
+                            {
+                              bkind = Hir.Bind_bare;
+                              bpattern =
+                                {
+                                  Hir.pty = cty;
+                                  pdesc = Hir.Pat_name cname;
+                                  pspan = span;
+                                };
+                              bty = cty;
+                              binit =
+                                Some
+                                  {
+                                    Hir.edesc =
+                                      Hir.Expr_field
+                                        ( {
+                                            Hir.edesc = Hir.Expr_name [ ".env" ];
+                                            ety = env_ty;
+                                            espan = span;
+                                          },
+                                          cname );
+                                    ety = cty;
+                                    espan = span;
+                                  };
+                              bvis = Hir.Private;
+                            };
+                        ispan = span;
+                      };
+                  sspan = span;
+                })
+              captures
+          in
+          let body = { body with Hir.bstmts = prologue @ body.Hir.bstmts } in
           let lifted =
             lower_function ~target:st.B.target ~fn_names:st.B.fn_names
               ~global_names:st.B.global_names ~name ~params:hir_params

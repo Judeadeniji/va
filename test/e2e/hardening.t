@@ -112,3 +112,13 @@ Unreachable warning surfaces in debug:
   $ ../../src/main.exe run dead.va; echo $?
   warning: warning[W0503]: unreachable code (D-CTL-7, flow-proven by D-CTL-9) (f0:31..32)
   42
+
+Closure captures by copy:
+
+  $ cat > closure.va <<'VAEOF'
+  > fn apply(f: fn(x: i32): i32): i32 { f(2) }
+  > fn main(): i32 { var base = 40
+  >     apply(fn(x: i32): i32 { x + base }) }
+  > VAEOF
+  $ ../../src/main.exe run closure.va; echo $?
+  42

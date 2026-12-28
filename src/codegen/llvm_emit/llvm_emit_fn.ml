@@ -318,7 +318,37 @@ let emit_instr st (instr : Mir.instr) =
             (Printf.sprintf "insertvalue %s %s, %s %s, 1" ll agg
                (T.llvm_ty ctx hi.Mir.vty) (S.operand st hi))
       | None -> ())
-  | Mir.Closure (name, _captures) -> assign st result ("@" ^ T.fn_symbol name)
+  | Mir.Closure (name, captures) -> (
+      match result with
+      | Some r ->
+          let env_ty =
+            Hir.Ty_record
+              (List.map
+                 (fun (v : Mir.value) -> (v.Mir.vname, v.Mir.vty, false))
+                 captures)
+          in
+          let env_ll = T.llvm_ty ctx env_ty in
+          let env = S.fresh st in
+          S.line st (Printf.sprintf "  %s = alloca %s" env env_ll);
+          List.iteri
+            (fun i (v : Mir.value) ->
+              let addr = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 %d"
+                   addr env_ll env i);
+              S.line st
+                (Printf.sprintf "  store %s %s, ptr %s"
+                   (T.llvm_ty ctx v.Mir.vty) (S.operand st v) addr))
+            captures;
+          let agg = S.fresh st in
+          S.line st
+            (Printf.sprintf
+               "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0" agg
+               (T.fn_symbol name));
+          assign_typed st result
+            (Printf.sprintf "insertvalue { ptr, ptr } %s, ptr %s, 1" agg env);
+          ignore r
+      | None -> ())
   | Mir.Asm (template, operands) -> (
       let arg_text =
         String.concat ", "
@@ -368,7 +398,12 @@ let emit_instr st (instr : Mir.instr) =
                 | Some _ -> T.fn_symbol joined
                 | None -> "va.ext." ^ T.sanitize joined)
           in
-          assign st result ("@" ^ symbol)
+          let agg = S.fresh st in
+          S.line st
+            (Printf.sprintf
+               "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0" agg
+               symbol);
+          assign st result agg
       | None -> ())
   | Mir.Discriminant (v, path) ->
       let tag = S.fresh st in

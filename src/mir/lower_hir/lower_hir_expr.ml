@@ -146,10 +146,17 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
         span
   | Hir.Expr_block block -> ops.B.block_value st block
   | Hir.Expr_if _ | Hir.Expr_switch _ | Hir.Expr_while _ -> ops.B.control st e
-  | Hir.Expr_closure (fn_ty, params, body) ->
-      let name = ops.B.lift_closure st fn_ty params body span in
+  | Hir.Expr_closure (fn_ty, params, captures, body) ->
+      let name = ops.B.lift_closure st fn_ty params captures body span in
+      let capture_values =
+        List.map
+          (fun (cname, cty) ->
+            lower_expr ops st
+              { Hir.edesc = Hir.Expr_name [ cname ]; ety = cty; espan = span })
+          captures
+      in
       B.emit_value st "closure" e.Hir.ety Mir.Prov_unknown
-        (Mir.Closure (name, []))
+        (Mir.Closure (name, capture_values))
         span
   | Hir.Expr_intrinsic (name, ty_arg, field, args) ->
       let values = List.map (lower_expr ops st) args in
@@ -592,7 +599,16 @@ and lower_plain_call ops st e kind callee args =
     match kind with
     | Hir.Call_extern -> Mir.Call_extern
     | Hir.Call_method -> Mir.Call_method
-    | Hir.Call_normal | Hir.Call_conversion | Hir.Call_fmt -> Mir.Call_direct
+    | Hir.Call_normal | Hir.Call_conversion | Hir.Call_fmt -> (
+        match callee.Hir.edesc with
+        | Hir.Expr_name [ name ] when List.mem name st.B.fn_names ->
+            Mir.Call_direct
+        | Hir.Expr_name _ -> Mir.Call_indirect
+        | Hir.Expr_field (base, _) -> (
+            match base.Hir.ety with
+            | Hir.Ty_module _ -> Mir.Call_direct
+            | _ -> Mir.Call_indirect)
+        | _ -> Mir.Call_indirect)
   in
   let prov =
     if Mir.is_backdrop_ty e.Hir.ety then

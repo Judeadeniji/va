@@ -130,6 +130,12 @@ let result_prov st instr result =
   | Mir.Unwrap_optional v
   | Mir.Convert (v, _) ->
       join_prov result.Mir.vprov (value_prov st v)
+  | Mir.Closure (_, captures) ->
+      List.fold_left
+        (fun acc capture ->
+          if may_ref capture.Mir.vty then join_prov acc (value_prov st capture)
+          else acc)
+        result.Mir.vprov captures
   | Mir.Make_slice (base, _, _)
   | Mir.Index_addr (base, _)
   | Mir.Field_addr (base, _) ->
@@ -213,16 +219,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                       unscoped thread.spawn (D-CON-6)"))
             args;
         st
-    | Mir.Closure (_, captures) ->
-        List.iter
-          (fun capture ->
-            match value_prov st capture with
-            | Mir.Prov_frame _ as prov ->
-                escape_diag ctx span prov "closure capture"
-            | Mir.Prov_backdrop_stack _ | Mir.Prov_unknown | Mir.Prov_static ->
-                ())
-          captures;
-        st
+    | Mir.Closure _ -> st
     | _ -> st
   in
   match instr.Mir.iresult with
