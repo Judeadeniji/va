@@ -150,12 +150,16 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
       Hir.Ty_array (n, resolve_ty_seen ctx seen t)
   | Ast.Ty_tuple ts -> Hir.Ty_tuple (List.map (resolve_ty_seen ctx seen) ts)
   | Ast.Ty_record fields ->
+      (* Anonymous record identity is field-set based: canonicalize
+         field order so {a, b} and {b, a} are the same type/layout. *)
       Hir.Ty_record
-        (List.map
-           (fun f ->
-             let hf = resolve_field ctx f in
-             (hf.Hir.fname, hf.Hir.fty, hf.Hir.foptional))
-           fields)
+        (List.sort
+           (fun (a, _, _) (b, _, _) -> String.compare a b)
+           (List.map
+              (fun f ->
+                let hf = resolve_field ctx f in
+                (hf.Hir.fname, hf.Hir.fty, hf.Hir.foptional))
+              fields))
   | Ast.Ty_fn sig_ -> Hir.Ty_fn (fn_ty_of_sig ctx sig_)
   | Ast.Ty_union members ->
       let resolved = List.map (resolve_ty_seen ctx seen) members in

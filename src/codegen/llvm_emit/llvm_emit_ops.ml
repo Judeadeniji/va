@@ -146,7 +146,11 @@ let binary st result op a b checked unwind =
           (Printf.sprintf "fcmp %s %s %s, %s"
              (if op = Ast.Eq then "oeq" else "une")
              ll aop bop)
-      else if T.int_bits ctx a.Mir.vty <> None || ll = "ptr" || ll = "i1" then
+      else if
+        T.int_bits ctx a.Mir.vty <> None
+        || ll = "ptr"
+        || (String.length ll > 1 && ll.[0] = 'i')
+      then
         assign_typed st result
           (Printf.sprintf "icmp %s %s %s, %s"
              (if op = Ast.Eq then "eq" else "ne")

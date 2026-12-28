@@ -204,6 +204,18 @@ let is_void = function
 
 let align_up n a = if a <= 1 then n else (n + a - 1) / a * a
 
+(* Literal types lay out as their base type: string literals as str,
+   bool literals as i1, integer/char literals as i32. *)
+let literal_base = function
+  | Hir.Ty_literal text ->
+      if String.length text > 0 && text.[0] = '"' then `Str
+      else if text = "true" || text = "false" then `Bool
+      else `Int
+  | _ -> `Int
+
+let literal_union_base members =
+  match members with first :: _ -> literal_base first | [] -> `Int
+
 let rec size_align ctx ty =
   let ptr = ptr_bits ctx / 8 in
   match resolve_alias ctx ty with
@@ -237,8 +249,11 @@ let rec size_align ctx ty =
       struct_size ctx (List.map (fun (_, t, _) -> t) fields)
   | Hir.Ty_union members
     when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
-    ->
-      (2 * ptr, ptr)
+    -> (
+      match literal_union_base members with
+      | `Str -> (2 * ptr, ptr)
+      | `Bool -> (1, 1)
+      | `Int -> (4, 4))
   | Hir.Ty_union members ->
       let s =
         List.fold_left (fun acc t -> max acc (fst (size_align ctx t))) 0 members
@@ -274,8 +289,12 @@ let rec size_align ctx ty =
           (align_up (align_up 4 a + payload) a, a)
       | Some (Mir.Decl_alias (_, inner)) -> size_align ctx inner
       | None -> named_unknown_size ctx path)
-  | Hir.Ty_literal _ | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
-      (ptr, ptr)
+  | Hir.Ty_literal _ as t -> (
+      match literal_base t with
+      | `Str -> (2 * ptr, ptr)
+      | `Bool -> (1, 1)
+      | `Int -> (4, 4))
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid -> (ptr, ptr)
 
 and struct_size ctx tys =
   let size, align =
@@ -344,8 +363,11 @@ let rec llvm_ty ctx ty =
       ^ " }"
   | Hir.Ty_union members
     when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
-    ->
-      Printf.sprintf "{ ptr, i%d }" ptr
+    -> (
+      match literal_union_base members with
+      | `Str -> Printf.sprintf "{ ptr, i%d }" ptr
+      | `Bool -> "i1"
+      | `Int -> "i32")
   | Hir.Ty_union members ->
       let s =
         List.fold_left (fun acc t -> max acc (fst (size_align ctx t))) 0 members
@@ -381,7 +403,12 @@ let rec llvm_ty ctx ty =
           | [ "backdrop"; "CancelSource" ] ->
               "{ ptr, ptr }"
           | _ -> Printf.sprintf "{ ptr, i%d }" ptr))
-  | Hir.Ty_literal _ | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid -> "ptr"
+  | Hir.Ty_literal _ as t -> (
+      match literal_base t with
+      | `Str -> Printf.sprintf "{ ptr, i%d }" ptr
+      | `Bool -> "i1"
+      | `Int -> "i32")
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid -> "ptr"
 
 let zero ctx ty =
   match resolve_alias ctx ty with
@@ -389,9 +416,12 @@ let zero ctx ty =
   | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_char | Hir.Ty_error -> "0"
   | Hir.Ty_float _ -> "0.0"
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-  | Hir.Ty_null | Hir.Ty_literal _ | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       "null"
+  | Hir.Ty_literal _ as t -> (
+      match literal_base t with
+      | `Str -> "zeroinitializer"
+      | `Bool | `Int -> "0")
   | Hir.Ty_fn _ | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_optional _
   | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
   | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _

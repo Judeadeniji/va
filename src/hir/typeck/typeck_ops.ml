@@ -306,7 +306,11 @@ let check_record ctx env ~expected name fields span ~check_expr =
   | None -> ());
   let ty =
     if result_ty <> Hir.Ty_invalid then result_ty
-    else Hir.Ty_record (List.map (fun (n, e) -> (n, e.Hir.ety, false)) hfields)
+    else
+      Hir.Ty_record
+        (List.sort
+           (fun (a, _, _) (b, _, _) -> String.compare a b)
+           (List.map (fun (n, e) -> (n, e.Hir.ety, false)) hfields))
   in
   mk ty (Hir.Expr_record (Option.map path_names name, hfields)) span
 

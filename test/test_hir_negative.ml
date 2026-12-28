@@ -305,3 +305,27 @@ fn f(c: Color, flag: bool): i32 {
     str to mutable slice:
     E0300: function body: expected []u8, found str
     |}]
+
+let%expect_test "record order and literal union switch" =
+  show "record field order identity"
+    {|fn f(): i32 {
+    r = {b: 2, a: 1}
+    s: {a: i32, b: i32} = r
+    s.a * 10 + s.b
+}
+|};
+  show "literal union exhaustive"
+    {|fn f(x: 1 | 2): i32 { switch x { case 1 { 10 } case 2 { 20 } } }
+|};
+  show "literal union missing"
+    {|fn f(x: 1 | 2): i32 { switch x { case 1 { 10 } } }
+|};
+  [%expect
+    {|
+    record field order identity:
+    ok
+    literal union exhaustive:
+    ok
+    literal union missing:
+    E0316: non-exhaustive switch over literal union: missing 2 (D-CTL-2)
+    |}]

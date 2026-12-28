@@ -255,6 +255,12 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
     match lit.lkind with
     | Ast.Lit_int -> (
         match expected with
+        | Some (Hir.Ty_union members)
+          when List.exists
+                 (function Hir.Ty_literal t -> t = lit.ltext | _ -> false)
+                 members ->
+            Hir.Ty_literal lit.ltext
+        | Some (Hir.Ty_literal t) when t = lit.ltext -> Hir.Ty_literal t
         | Some (Hir.Ty_int width) ->
             if not (T.int_literal_fits lit.ltext width) then
               error ctx "E0306" span
@@ -286,6 +292,14 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
         | Some (Hir.Ty_literal t) when t = lit.ltext -> Hir.Ty_literal t
         | _ -> Hir.Ty_str)
     | Ast.Lit_char -> Hir.Ty_char
-    | Ast.Lit_bool -> Hir.Ty_bool
+    | Ast.Lit_bool -> (
+        match expected with
+        | Some (Hir.Ty_union members)
+          when List.exists
+                 (function Hir.Ty_literal t -> t = lit.ltext | _ -> false)
+                 members ->
+            Hir.Ty_literal lit.ltext
+        | Some (Hir.Ty_literal t) when t = lit.ltext -> Hir.Ty_literal t
+        | _ -> Hir.Ty_bool)
   in
   mk ty (Hir.Expr_literal (kind, lit.ltext)) span

@@ -231,6 +231,21 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
         && not
              (List.mem "true" !seen_variants && List.mem "false" !seen_variants)
       then error ctx "E0316" span "non-exhaustive switch over bool (D-CTL-2)"
+  | Hir.Ty_union members
+    when List.for_all (function Hir.Ty_literal _ -> true | _ -> false) members
+    ->
+      let missing =
+        List.filter_map
+          (function
+            | Hir.Ty_literal lit when not (List.mem lit !seen_variants) ->
+                Some lit
+            | _ -> None)
+          members
+      in
+      if missing <> [] && not !has_catchall then
+        error ctx "E0316" span
+          ("non-exhaustive switch over literal union: missing "
+         ^ String.concat ", " missing ^ " (D-CTL-2)")
   | Hir.Ty_error ->
       if not !has_catchall then
         error ctx "E0316" span

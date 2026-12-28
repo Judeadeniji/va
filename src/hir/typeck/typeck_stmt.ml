@@ -85,7 +85,10 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
   | Ast.Pat_literal lit ->
       let base = Typeck_types.literal_base_ty lit.ltext in
       (match base with
-      | Some b when not (T.assignable ctx b ty) ->
+      | Some b
+        when not
+               (T.assignable ctx b ty
+               || T.assignable ctx (Hir.Ty_literal lit.ltext) ty) ->
           error ctx "E0316" span
             ("literal pattern " ^ lit.ltext ^ " does not match type "
            ^ Hir_pp.ty_to_string ty)
