@@ -1,8 +1,32 @@
-open Va_base
-(** Typechecker, compile-time [fmt] validation, and [unsafe] gating (D-SAF-12).
+(** Typechecker facade: ties the mutually recursive checker record and exposes
+    granular lowering entry points. *)
 
-    Skeleton placeholder. *)
+module Typeck_state = Typeck_state
+module Typeck_types = Typeck_types
+module Typeck_stdlib = Typeck_stdlib
+module Typeck_expr_common = Typeck_expr_common
+module Typeck_name = Typeck_name
+module Typeck_ops = Typeck_ops
+module Typeck_control = Typeck_control
+module Typeck_fmt = Typeck_fmt
+module Typeck_expr = Typeck_expr
+module Typeck_call = Typeck_call
+module Typeck_stmt = Typeck_stmt
+module Typeck_item = Typeck_item
 
-val check_expr : Target.t -> Hir.expr -> (Hir.expr, Diagnostic.t list) result
-val check_item : Target.t -> Hir.item -> (Hir.item, Diagnostic.t list) result
-val check_format_string : Target.t -> string -> (unit, Diagnostic.t list) result
+val checker : Typeck_state.checker
+
+val lower_file :
+  target:Va_base.Target.t ->
+  name:string ->
+  Va_syntax.Ast.file ->
+  (Hir.module_, Va_base.Diagnostic.t list) result
+(** Prune builtin branches, resolve names, typecheck, produce typed HIR. *)
+
+val lower_expr :
+  target:Va_base.Target.t ->
+  Va_syntax.Ast.expr ->
+  (Hir.expr, Va_base.Diagnostic.t list) result
+
+val check_format_string : string -> (unit, Va_base.Diagnostic.t list) result
+(** Validate a template with no arguments (arity errors surface). *)

@@ -1,0 +1,54 @@
+open Va_base
+
+(** Shared typechecker context: target, declaration registries, diagnostic
+    accumulation, and the mutually-recursive checker record tied together by the
+    [Typeck] facade. The diagnostic buffer is local to one lowering run,
+    threaded explicitly in [ctx]; there is no global state. *)
+
+type decls = {
+  structs : (string * Hir.field list * Hir.visibility) list;
+  enums : (string * bool * Hir.variant list * Hir.visibility) list;
+  aliases : (string * Va_syntax.Ast.ty) list;
+}
+
+type ctx = {
+  target : Target.t;
+  builtin_aliases : string list;
+  diags : Diagnostic.t list ref;
+  decls : decls;
+  unsafe_depth : int;
+  ret_ty : Hir.ty option;
+  in_defer : bool;
+  loops : (string option * Hir.ty option ref) list;
+  narrowing : (string * Hir.ty) list;
+}
+
+type checker = {
+  expr :
+    ctx ->
+    Name_res.env ->
+    expected:Hir.ty option ->
+    Va_syntax.Ast.expr ->
+    Hir.expr;
+  block :
+    ctx ->
+    Name_res.env ->
+    expected:Hir.ty option ->
+    Va_syntax.Ast.block ->
+    Hir.block;
+  stmt :
+    ctx -> Name_res.env -> Va_syntax.Ast.stmt -> Name_res.env * Hir.stmt list;
+  pattern :
+    ctx ->
+    Name_res.env ->
+    Hir.ty ->
+    bool ->
+    Va_syntax.Ast.pattern ->
+    Name_res.env * Hir.pattern;
+  item : ctx -> Name_res.env -> Va_syntax.Ast.item -> Hir.item;
+}
+
+val make_ctx : target:Target.t -> builtin_aliases:string list -> decls -> ctx
+val error : ctx -> string -> Span.t -> string -> unit
+val diagnostics : ctx -> Diagnostic.t list
+val has_errors : ctx -> bool

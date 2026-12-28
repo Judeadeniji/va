@@ -1,10 +1,194 @@
 open Va_base
-(** Typed HIR. Skeleton placeholder; real node kinds land with lowering. *)
 
-type expr = { hexpr_desc : expr_desc; hexpr_span : Span.t }
-and expr_desc = Placeholder
+(** Typed HIR for VA v0.1 (roadmap Phase 2).
 
-type item = { hitem_desc : item_desc; hitem_span : Span.t }
-and item_desc = Placeholder
+    Produced from the untyped AST after Level-2 [builtin] pruning (D-STD-10),
+    name resolution, and typechecking. Every expression carries its resolved
+    [ty] and span (D-DIA-5). Names are resolved to dotted paths;
+    bind-versus-assign (D-VAL-1), union classification (D-TYP-16/D-ERR-7), and
+    conversion-versus-call (D-TYP-12) are decided here. [Invalid] nodes appear
+    only when diagnostics were also reported; a successful lowering never
+    contains them. *)
+
+type int_width = I8 | I16 | I32 | I64 | Isize | U8 | U16 | U32 | U64 | Usize
+
+type ty =
+  | Ty_void
+  | Ty_never
+  | Ty_bool
+  | Ty_int of int_width
+  | Ty_float of int
+  | Ty_char
+  | Ty_str
+  | Ty_named of string list
+  | Ty_optional of ty
+  | Ty_pointer of ty
+  | Ty_many_pointer of ty
+  | Ty_sentinel_pointer of string option * ty
+  | Ty_slice of ty * bool
+  | Ty_array of int option * ty
+  | Ty_tuple of ty list
+  | Ty_record of (string * ty * bool) list
+  | Ty_fn of fn_ty
+  | Ty_union of ty list
+  | Ty_error_union of ty * string list list
+  | Ty_error
+  | Ty_join_handle of ty
+  | Ty_literal of string
+  | Ty_null
+  | Ty_module of string
+  | Ty_type
+  | Ty_invalid
+
+and fn_ty = {
+  params : (string option * ty * bool) list;
+  ret : ty;
+  variadic : bool;
+}
+
+type literal_kind =
+  | Lit_int
+  | Lit_float
+  | Lit_string
+  | Lit_raw_string
+  | Lit_fenced_string
+  | Lit_char
+  | Lit_bool
+
+type arg = {
+  aname : string option;
+  aspread : bool;
+  aexpr : expr;
+  aspan : Span.t;
+}
+
+and call_kind =
+  | Call_normal
+  | Call_extern
+  | Call_conversion
+  | Call_method
+  | Call_fmt
+
+and expr = { ety : ty; edesc : expr_desc; espan : Span.t }
+
+and expr_desc =
+  | Expr_literal of literal_kind * string
+  | Expr_null
+  | Expr_name of string list
+  | Expr_dot_shorthand of string
+  | Expr_unary of Va_syntax.Ast.unop * expr
+  | Expr_binary of Va_syntax.Ast.binop * expr * expr
+  | Expr_range of expr option * expr option * bool
+  | Expr_call of call_kind * expr * arg list
+  | Expr_field of expr * string
+  | Expr_tuple_index of expr * int
+  | Expr_index of expr * expr
+  | Expr_slice of expr * expr option * expr option * bool
+  | Expr_propagate of expr
+  | Expr_unwrap_optional of expr
+  | Expr_list of expr list
+  | Expr_record of string list option * (string * expr) list
+  | Expr_block of block
+  | Expr_if of expr * string option * block * else_branch option
+  | Expr_switch of expr * arm list
+  | Expr_while of string option * expr * string option * block
+  | Expr_closure of fn_ty * (string * ty) list * block
+  | Expr_intrinsic of string * expr list
+  | Expr_type of ty
+  | Expr_unsafe of block
+  | Expr_comptime of block
+  | Expr_asm of string * (expr * string) list
+  | Expr_unreachable
+  | Expr_invalid
+
+and else_branch = Else_block of block | Else_if of expr
+
+and arm = {
+  apat : pattern option;
+  aguard : expr option;
+  apayload : (string * ty) list;
+  abody : block;
+  aspan : Span.t;
+}
+
+and pattern = { pty : ty; pdesc : pattern_desc; pspan : Span.t }
+
+and pattern_desc =
+  | Pat_wildcard
+  | Pat_name of string
+  | Pat_tuple of pattern list
+  | Pat_record of string list * (string * pattern) list
+  | Pat_literal of literal_kind * string
+  | Pat_range of expr * expr * bool
+  | Pat_path of string list
+  | Pat_invalid
+
+and block = { bstmts : stmt list; bty : ty; bspan : Span.t }
+and stmt = { sdesc : stmt_desc; sspan : Span.t }
+
+and stmt_desc =
+  | Stmt_decl of item
+  | Stmt_expr of expr
+  | Stmt_assign of assign_target * Va_syntax.Ast.assign_op * expr
+  | Stmt_return of expr option
+  | Stmt_break of string option * expr option
+  | Stmt_continue of string option
+  | Stmt_defer of expr
+  | Stmt_errdefer of expr
+  | Stmt_for of string option * pattern * expr * block
+  | Stmt_invalid
+
+and assign_target = Target_expr of expr | Target_pattern of pattern
+and binding_kind = Bind_bare | Bind_const | Bind_comptime_const | Bind_var
+and visibility = Private | Pub | Pub_package
+
+and param = {
+  pname : string option;
+  pty : ty;
+  prest : bool;
+  pcomptime : bool;
+  pspan : Span.t;
+}
+
+and field = { fname : string; fty : ty; foptional : bool; fspan : Span.t }
+
+and variant = {
+  vname : string;
+  vpayload : field list;
+  vdiscriminant : expr option;
+  vspan : Span.t;
+}
+
+and item = { idesc : item_desc; ispan : Span.t }
+
+and item_desc =
+  | Item_fn of {
+      fname : string;
+      fvis : visibility;
+      fparams : param list;
+      fret : ty;
+      fvariadic : bool;
+      fextern : string option;
+      fbody : block option;
+    }
+  | Item_struct of { sname : string; svis : visibility; sfields : field list }
+  | Item_enum of {
+      ename : string;
+      evis : visibility;
+      ebacking : ty option;
+      eerror : bool;
+      evariants : variant list;
+    }
+  | Item_type_alias of { tname : string; tvis : visibility; tty : ty }
+  | Item_binding of {
+      bkind : binding_kind;
+      bpattern : pattern;
+      bty : ty;
+      binit : expr option;
+      bvis : visibility;
+    }
+  | Item_test of { test_name : string; test_bench : bool; test_body : block }
+  | Item_pruned
+  | Item_invalid
 
 type module_ = { mname : string; mitems : item list }

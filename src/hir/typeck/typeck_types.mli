@@ -1,0 +1,30 @@
+(** Type resolution (AST type -> HIR type), assignability, unification, literal
+    fitting, and the known stdlib surface (builtin, mem.Allocator,
+    io.Reader/Writer, fmt, thread.JoinHandle) resolved without user generics
+    (D-TYP-21, D-STD-10). *)
+
+val resolve_ty : Typeck_state.ctx -> Va_syntax.Ast.ty -> Hir.ty
+val resolve_field : Typeck_state.ctx -> Va_syntax.Ast.field -> Hir.field
+val resolve_param : Typeck_state.ctx -> Va_syntax.Ast.param -> Hir.param
+val fn_ty_of_sig : Typeck_state.ctx -> Va_syntax.Ast.fn_sig -> Hir.fn_ty
+val ty_equal : Hir.ty -> Hir.ty -> bool
+val assignable : Typeck_state.ctx -> Hir.ty -> Hir.ty -> bool
+val unify : Typeck_state.ctx -> Hir.ty -> Hir.ty -> Hir.ty option
+val is_int : Hir.ty -> bool
+val is_float : Hir.ty -> bool
+val is_numeric : Hir.ty -> bool
+val is_error_ty : Typeck_state.ctx -> Hir.ty -> bool
+val error_set_of : Hir.ty -> string list list option
+val int_literal_value : string -> int64 option
+val int_literal_fits : string -> Hir.int_width -> bool
+val literal_base_ty : string -> Hir.ty option
+val struct_fields : Typeck_state.ctx -> string list -> Hir.field list option
+
+val enum_variants :
+  Typeck_state.ctx -> string list -> (bool * Hir.variant list) option
+
+val is_stdlib_module : string -> bool
+val module_member_ty : string -> string -> Hir.ty option
+val builtin_member_ty : string -> Hir.ty option
+val method_ty : Typeck_state.ctx -> Hir.ty -> string -> Hir.ty option
+val zero_initializable : Hir.ty -> bool

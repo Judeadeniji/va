@@ -1,8 +1,5 @@
-open Va_base
-
-open Va_syntax
-(** Facade for the [va.hir] library: lowering, [builtin] pruning, name
-    resolution, typechecking, and printing. Pure; no I/O. *)
+(** HIR layer facade: builtin pruning, name resolution, typechecking, typed HIR
+    and its deterministic printer. *)
 
 module Hir = Hir
 module Builtin_prune = Builtin_prune
@@ -10,14 +7,20 @@ module Name_res = Name_res
 module Typeck = Typeck
 module Hir_pp = Hir_pp
 
-val lower_expr :
-  target:Target.t -> Ast.expr -> (Hir.expr, Diagnostic.t list) result
-
-val lower_item :
-  target:Target.t -> Ast.item -> (Hir.item, Diagnostic.t list) result
+val lower_file :
+  target:Va_base.Target.t ->
+  name:string ->
+  Va_syntax.Ast.file ->
+  (Hir.module_, Va_base.Diagnostic.t list) result
 
 val lower_module :
-  target:Target.t ->
+  target:Va_base.Target.t ->
   ?name:string ->
   string ->
-  (Hir.module_, Diagnostic.t list) result
+  (Hir.module_, Va_base.Diagnostic.t list) result
+(** Parse, prune Level-2 builtin branches, resolve, typecheck. *)
+
+val lower_expr :
+  target:Va_base.Target.t ->
+  string ->
+  (Hir.expr, Va_base.Diagnostic.t list) result

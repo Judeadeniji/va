@@ -1,0 +1,63 @@
+open Va_base
+
+type decls = {
+  structs : (string * Hir.field list * Hir.visibility) list;
+  enums : (string * bool * Hir.variant list * Hir.visibility) list;
+  aliases : (string * Va_syntax.Ast.ty) list;
+}
+
+type ctx = {
+  target : Target.t;
+  builtin_aliases : string list;
+  diags : Diagnostic.t list ref;
+  decls : decls;
+  unsafe_depth : int;
+  ret_ty : Hir.ty option;
+  in_defer : bool;
+  loops : (string option * Hir.ty option ref) list;
+  narrowing : (string * Hir.ty) list;
+}
+
+type checker = {
+  expr :
+    ctx ->
+    Name_res.env ->
+    expected:Hir.ty option ->
+    Va_syntax.Ast.expr ->
+    Hir.expr;
+  block :
+    ctx ->
+    Name_res.env ->
+    expected:Hir.ty option ->
+    Va_syntax.Ast.block ->
+    Hir.block;
+  stmt :
+    ctx -> Name_res.env -> Va_syntax.Ast.stmt -> Name_res.env * Hir.stmt list;
+  pattern :
+    ctx ->
+    Name_res.env ->
+    Hir.ty ->
+    bool ->
+    Va_syntax.Ast.pattern ->
+    Name_res.env * Hir.pattern;
+  item : ctx -> Name_res.env -> Va_syntax.Ast.item -> Hir.item;
+}
+
+let make_ctx ~target ~builtin_aliases decls =
+  {
+    target;
+    builtin_aliases;
+    diags = ref [];
+    decls;
+    unsafe_depth = 0;
+    ret_ty = None;
+    in_defer = false;
+    loops = [];
+    narrowing = [];
+  }
+
+let error ctx code span message =
+  ctx.diags := Diagnostic.error ~code ~span message :: !(ctx.diags)
+
+let diagnostics ctx = List.rev !(ctx.diags)
+let has_errors ctx = !(ctx.diags) <> []

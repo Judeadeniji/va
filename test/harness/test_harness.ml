@@ -1,5 +1,8 @@
 let default_target = Va_base.Target.default
 
+let windows_target =
+  { Va_base.Target.default with Va_base.Target.os = Va_base.Target.Windows }
+
 let fail_with diags =
   failwith (String.concat "; " (List.map Va_base.Diagnostic.show diags))
 
@@ -49,6 +52,29 @@ let hir_of_string ~target source =
   match Va_hir.lower_module ~target source with
   | Ok hir -> hir
   | Error diags -> fail_with diags
+
+let hir_errors ~target source =
+  match Va_hir.lower_module ~target source with
+  | Ok _ -> []
+  | Error diags -> diags
+
+let print_diagnostics diags =
+  match diags with
+  | [] -> print_endline "ok"
+  | _ ->
+      List.iter
+        (fun d ->
+          Printf.printf "%s: %s\n" d.Va_base.Diagnostic.code
+            d.Va_base.Diagnostic.message)
+        diags
+
+let print_hir ?(target = default_target) source =
+  match Va_hir.lower_module ~target source with
+  | Ok hir -> print_endline (Va_hir.Hir_pp.module_to_string hir)
+  | Error diags -> print_diagnostics diags
+
+let print_hir_errors ?(target = default_target) source =
+  print_diagnostics (hir_errors ~target source)
 
 let mir_of_string ~target source =
   let hir = hir_of_string ~target source in

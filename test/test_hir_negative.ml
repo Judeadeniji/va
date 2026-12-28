@@ -1,0 +1,191 @@
+let show label source =
+  print_endline (label ^ ":");
+  Test_harness.print_hir_errors source
+
+let%expect_test "unsafe isolation" =
+  show "deref"
+    {|fn bad(p: *i32): i32 { *p }
+fn good(p: *i32): i32 { unsafe { *p } }
+|};
+  show "extern call"
+    {|extern "c" fn puts(s: [*:0]u8): i32
+fn bad(s: [*:0]u8): i32 { puts(s) }
+fn good(s: [*:0]u8): i32 { unsafe { puts(s) } }
+|};
+  show "mutable global"
+    {|var counter: i32 = 0
+fn bad(): i32 { counter }
+fn good(): i32 { unsafe { counter } }
+|};
+  show "ptr cast and bytes to str"
+    {|fn bad_cast(p: *i32): *u8 { @ptr_cast(p) }
+fn good_cast(p: *i32): *u8 { unsafe { @ptr_cast(p) } }
+fn bad_str(b: []u8): str { str(b) }
+fn good_str(b: []u8): str { unsafe { str(b) } }
+|};
+  show "asm"
+    {|fn bad(): void { asm("nop") }
+fn good(): void { unsafe { asm("nop") } }
+|};
+  [%expect
+    {|
+    deref:
+    E0400: raw pointer dereference requires an unsafe block (D-SAF-12)
+    extern call:
+    E0400: call to extern function `puts` requires an unsafe block (D-SAF-12)
+    mutable global:
+    E0400: accessing mutable module global `counter` requires an unsafe block (D-SAF-12)
+    ptr cast and bytes to str:
+    E0400: @ptr_cast requires an unsafe block (D-SAF-12)
+    E0400: unchecked bytes-to-str conversion requires an unsafe block (D-SAF-12)
+    asm:
+    E0400: asm requires an unsafe block (D-SAF-12)
+    |}]
+
+let%expect_test "fmt validation failures" =
+  show "arity"
+    {|const fmt = @import("fmt")
+const io = @import("io")
+fn bad(): void | io.IoError { fmt.println("{} {}") }
+|};
+  show "index"
+    {|const fmt = @import("fmt")
+const io = @import("io")
+fn bad(): void | io.IoError { fmt.println("{2}", [1]) }
+|};
+  show "named"
+    {|const fmt = @import("fmt")
+const io = @import("io")
+fn bad(): void | io.IoError { fmt.println("{missing}") }
+|};
+  show "specifier"
+    {|const fmt = @import("fmt")
+const io = @import("io")
+fn bad(): void | io.IoError { fmt.println("{0:d}", ["x"]) }
+|};
+  show "unused"
+    {|const fmt = @import("fmt")
+const io = @import("io")
+fn bad(): void | io.IoError { fmt.println("{0}", [1, 2]) }
+|};
+  [%expect
+    {|
+    arity:
+    E0310: fmt template needs at least 2 positional argument(s), got 0
+    index:
+    E0310: fmt placeholder index 2 out of bounds for 1 argument(s)
+    named:
+    E0310: fmt named placeholder `{missing}` does not match a local in scope
+    specifier:
+    E0310: fmt specifier `{0:d}` is not compatible with type str
+    unused:
+    E0310: fmt call passes 1 unused positional argument(s)
+    |}]
+
+let%expect_test "error propagation failures" =
+  show "return type"
+    {|enum(error) FileError { NotFound }
+fn load(): i32 | FileError { FileError.NotFound }
+fn bad(): i32 { load()? }
+|};
+  show "error set"
+    {|enum(error) FileError { NotFound }
+enum(error) OtherError { Broken }
+fn load(): i32 | FileError { FileError.NotFound }
+fn bad(): i32 | OtherError { load()? }
+|};
+  show "non error union"
+    {|enum(error) FileError { NotFound }
+fn bad(): i32 | FileError {
+    x = 1
+    x?
+}
+|};
+  [%expect
+    {|
+    return type:
+    E0311: postfix `?` requires the enclosing function to return an error union T | E (D-ERR-3)
+    error set:
+    E0311: propagated error set is not contained in the enclosing function's error set (D-ERR-3)
+    non error union:
+    E0311: postfix `?` on non-error-union type i32
+    |}]
+
+let%expect_test "slice mutability and join handle misuse" =
+  show "rest slice assignment" {|fn bad(...xs: i32): void {
+    xs[0] = 9
+}
+|};
+  show "join arity"
+    {|const thread = @import("thread")
+fn bad(h: thread.JoinHandle(i32)): i32 | thread.PanicError {
+    h.join(1)?
+}
+|};
+  show "join unknown method"
+    {|const thread = @import("thread")
+fn bad(h: thread.JoinHandle(i32)): void {
+    h.unknown()
+}
+|};
+  show "join handle type arity"
+    {|const thread = @import("thread")
+fn bad(h: thread.JoinHandle(i32, str)): void {}
+|};
+  show "applied user type" {|fn bad(x: Box(i32)): void {}
+|};
+  [%expect
+    {|
+    rest slice assignment:
+    E0307: assignment through a []const T slice is not allowed
+    join arity:
+    E0302: too many arguments: expected 0, got 1
+    join unknown method:
+    E0203: type thread.JoinHandle(i32) has no field `unknown`
+    join handle type arity:
+    E0319: thread.JoinHandle takes exactly one type argument
+    applied user type:
+    E0321: applied type `Box(...)` is not a builtin parameterized type; user generics do not exist in v0 (D-TYP-21)
+    |}]
+
+let%expect_test "scope and type failures" =
+  show "same scope redeclaration"
+    {|fn bad(): i32 {
+    x = 1
+    x: i32 = 2
+    x
+}
+|};
+  show "immutable assignment" {|fn bad(): i32 {
+    x = 1
+    x = 2
+    x
+}
+|};
+  show "unresolved and unknown field"
+    {|struct Point { x: i32 }
+fn bad(p: Point): i32 { p.z + missing }
+|};
+  show "condition and literal range"
+    {|fn bad(): i32 {
+    if 1 { 2 } else { 3 }
+}
+fn small(): u8 { 256 }
+|};
+  show "generics rejected at parse" {|struct Box<T> { value: T }
+|};
+  [%expect
+    {|
+    same scope redeclaration:
+    E0201: redeclaration of `x` in the same scope (D-VAL-4)
+    immutable assignment:
+    E0307: assignment to immutable binding `x` (D-VAL-1)
+    unresolved and unknown field:
+    E0203: type Point has no field `z`
+    E0200: unresolved name `missing`
+    condition and literal range:
+    E0304: if condition must be bool, found i32 (D-CTL-1)
+    E0306: integer literal 256 does not fit in u8
+    generics rejected at parse:
+    E0110: user-defined generics are not supported in v0 (D-TYP-21): a struct cannot take type parameters
+    |}]

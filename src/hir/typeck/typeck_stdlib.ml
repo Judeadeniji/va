@@ -1,0 +1,171 @@
+open Typeck_state
+
+(** Known standard-library surface used by HIR before [stdlib/] exists:
+    [builtin] members, vtable interfaces ([mem.Allocator], [io.Reader],
+    [io.Writer]), [fmt] entry points, and [thread] spawn/scope shapes (D-STD-10,
+    D-CON-2). This is a checker table, not a runtime. *)
+
+let fn_ty params ret : Hir.ty = Hir.Ty_fn { Hir.params; ret; variadic = false }
+let param name ty = (Some name, ty, false)
+let rest_param name ty = (Some name, Hir.Ty_slice (ty, true), true)
+
+let builtin_member_ty = function
+  | "os" -> Some (Hir.Ty_named [ "builtin"; "Os" ])
+  | "arch" -> Some (Hir.Ty_named [ "builtin"; "Arch" ])
+  | "endian" -> Some (Hir.Ty_named [ "builtin"; "Endian" ])
+  | "mode" -> Some (Hir.Ty_named [ "builtin"; "BuildMode" ])
+  | "ptr_bits" -> Some (Hir.Ty_int Hir.U8)
+  | _ -> None
+
+let io_error = Hir.Ty_named [ "io"; "IoError" ]
+let alloc_error = Hir.Ty_named [ "mem"; "AllocError" ]
+let usize = Hir.Ty_int Hir.Usize
+let slice_u8 = Hir.Ty_slice (Hir.Ty_int Hir.U8, false)
+let const_slice_u8 = Hir.Ty_slice (Hir.Ty_int Hir.U8, true)
+
+let module_member_ty module_name member =
+  match (module_name, member) with
+  | "builtin", m -> builtin_member_ty m
+  | "mem", "Allocator" -> Some (Hir.Ty_named [ "mem"; "Allocator" ])
+  | "io", "Reader" -> Some (Hir.Ty_named [ "io"; "Reader" ])
+  | "io", "Writer" -> Some (Hir.Ty_named [ "io"; "Writer" ])
+  | "io", "IoError" -> Some io_error
+  | "mem", "AllocError" -> Some alloc_error
+  | "io", ("stdin" | "stdout" | "stderr") ->
+      Some (Hir.Ty_named [ "io"; "Writer" ])
+  | "io", "sink" -> Some (fn_ty [] (Hir.Ty_named [ "io"; "Writer" ]))
+  | "io", ("empty" | "zero") ->
+      Some (fn_ty [] (Hir.Ty_named [ "io"; "Reader" ]))
+  | "fmt", ("print" | "println" | "eprint" | "eprintln") ->
+      Some
+        (Hir.Ty_fn
+           {
+             Hir.params =
+               [ param "template" Hir.Ty_str; rest_param "args" Hir.Ty_invalid ];
+             ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
+             variadic = false;
+           })
+  | "fmt", ("write" | "writeln") ->
+      Some
+        (Hir.Ty_fn
+           {
+             Hir.params =
+               [
+                 param "writer" (Hir.Ty_named [ "io"; "Writer" ]);
+                 param "template" Hir.Ty_str;
+                 rest_param "args" Hir.Ty_invalid;
+               ];
+             ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
+             variadic = false;
+           })
+  | "fmt", "buf_print" ->
+      Some
+        (Hir.Ty_fn
+           {
+             Hir.params =
+               [
+                 param "buf" slice_u8;
+                 param "template" Hir.Ty_str;
+                 rest_param "args" Hir.Ty_invalid;
+               ];
+             ret = Hir.Ty_error_union (Hir.Ty_str, [ [ "mem"; "AllocError" ] ]);
+             variadic = false;
+           })
+  | "fmt", "frame_print" ->
+      Some
+        (Hir.Ty_fn
+           {
+             Hir.params =
+               [ param "template" Hir.Ty_str; rest_param "args" Hir.Ty_invalid ];
+             ret = Hir.Ty_str;
+             variadic = false;
+           })
+  | "fmt", "alloc_print" ->
+      Some
+        (Hir.Ty_fn
+           {
+             Hir.params =
+               [
+                 param "alloc" (Hir.Ty_named [ "mem"; "Allocator" ]);
+                 param "template" Hir.Ty_str;
+                 rest_param "args" Hir.Ty_invalid;
+               ];
+             ret =
+               Hir.Ty_error_union
+                 ( Hir.Ty_named [ "collections"; "String" ],
+                   [ [ "mem"; "AllocError" ] ] );
+             variadic = false;
+           })
+  | "thread", "spawn" ->
+      Some
+        (fn_ty
+           [ param "f" Hir.Ty_invalid; param "args" Hir.Ty_invalid ]
+           (Hir.Ty_join_handle Hir.Ty_invalid))
+  | "thread", "scope" -> Some (fn_ty [ param "f" Hir.Ty_invalid ] Hir.Ty_void)
+  | "backdrop", "Backdrop" -> Some (Hir.Ty_named [ "backdrop"; "Backdrop" ])
+  | "backdrop", "root" ->
+      Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
+  | _ -> None
+
+let method_ty ~struct_fields ctx ty name =
+  match (ty, name) with
+  | Hir.Ty_join_handle inner, "join" ->
+      Some
+        (fn_ty [] (Hir.Ty_error_union (inner, [ [ "thread"; "PanicError" ] ])))
+  | Hir.Ty_join_handle _, "detach" -> Some (fn_ty [] Hir.Ty_void)
+  | Hir.Ty_named [ "mem"; "Allocator" ], "alloc" ->
+      Some
+        (fn_ty
+           [ param "len" usize; param "align" usize ]
+           (Hir.Ty_error_union
+              ( Hir.Ty_many_pointer (Hir.Ty_int Hir.U8),
+                [ [ "mem"; "AllocError" ] ] )))
+  | Hir.Ty_named [ "mem"; "Allocator" ], "resize" ->
+      Some
+        (fn_ty
+           [
+             param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+             param "old" usize;
+             param "new" usize;
+             param "align" usize;
+           ]
+           Hir.Ty_bool)
+  | Hir.Ty_named [ "mem"; "Allocator" ], "free" ->
+      Some
+        (fn_ty
+           [
+             param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+             param "len" usize;
+             param "align" usize;
+           ]
+           Hir.Ty_void)
+  | Hir.Ty_named [ "io"; "Reader" ], "read" ->
+      Some
+        (fn_ty
+           [ param "buf" slice_u8 ]
+           (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
+  | Hir.Ty_named [ "io"; "Writer" ], "write" ->
+      Some
+        (fn_ty
+           [ param "data" const_slice_u8 ]
+           (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
+  | Hir.Ty_named [ "io"; "Writer" ], "flush" ->
+      Some
+        (fn_ty [] (Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ])))
+  | Hir.Ty_slice _, "len" -> Some usize
+  | Hir.Ty_array (Some n, _), "len" ->
+      ignore n;
+      Some usize
+  | Hir.Ty_str, "len" -> Some usize
+  | Hir.Ty_named path, _ -> (
+      match struct_fields ctx path with
+      | Some fields -> (
+          match List.find_opt (fun f -> f.Hir.fname = name) fields with
+          | Some f -> Some f.Hir.fty
+          | None -> None)
+      | None -> None)
+  | Hir.Ty_record fields, _ -> (
+      match List.find_opt (fun (n, _, _) -> n = name) fields with
+      | Some (_, t, _) -> Some t
+      | None -> None)
+  | _ -> None
