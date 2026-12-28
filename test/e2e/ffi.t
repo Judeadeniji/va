@@ -7,7 +7,7 @@ D-SYS intrinsics rotate/unaligned work.
   > fn main(): i32 { unsafe { va_missing(1) } }
   > EOF
   $ VA_DUMP_LLVM=1 ../../src/main.exe dump ffi.va | grep va_missing
-  @__va_str_10 = private unnamed_addr constant [11 x i8] c"va_missing\00"
+  @__va_str_14 = private unnamed_addr constant [11 x i8] c"va_missing\00"
   declare i32 @va_missing(i32)
     %t1 = insertvalue { ptr, ptr } zeroinitializer, ptr @va_missing, 0
   $ ../../src/main.exe run ffi.va 2>&1 | head -1
@@ -20,7 +20,7 @@ D-SYS intrinsics rotate/unaligned work.
   > }
   > EOF
   $ ../../src/main.exe run floatcast.va; echo exit=$?
-  thread 0 panicked: float cast out of range
+  thread 0 panicked: float cast out of range at floatcast.va:3:14
   
   stack backtrace:
      0: main

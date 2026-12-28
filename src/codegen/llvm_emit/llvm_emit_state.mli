@@ -7,6 +7,7 @@ type env = {
   ctx : Llvm_emit_type.ctx;
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
+  source : (string * string) option;
 }
 
 type state = {
@@ -19,6 +20,7 @@ type state = {
   mutable origins : (int * string) list;
   mutable cur_label : string;
   mutable panic_edges : (int * string) list;
+  mutable cur_span : Va_base.Span.t;
 }
 
 val create : env -> Mir.fn -> state
@@ -32,6 +34,8 @@ val string_global : state -> string -> string * int
 
 val fn_name_args : state -> string
 (** [ptr @..., i<bits> len] arguments naming the current function. *)
+
+val emit_panic_loc : state -> unit
 
 val panic_set : state -> string -> unit
 (** Emit a call recording a panic with the given message. *)

@@ -260,6 +260,7 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
   | None -> (
       match origin with
       | Some (("panic" | "assert" | "debug_assert") as name) ->
+          S.emit_panic_loc st;
           let fn_args = S.fn_name_args st in
           (match (name, args) with
           | "panic", [ msg ] ->

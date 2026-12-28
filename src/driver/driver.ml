@@ -227,7 +227,9 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
       in
       if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
       else
-        let ir = Va_codegen.emit_module ~target (merge_mir mirs) in
+        let ir =
+          Va_codegen.emit_module ~source:(file, source) ~target (merge_mir mirs)
+        in
         match Va_codegen.check_llvm_ir ir with
         | Error msg -> Error msg
         | Ok () -> Ok ir)
@@ -261,7 +263,11 @@ let dump_ir config =
             (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
             warnings;
           if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
-            print_string (Va_codegen.emit_module ~target mir)
+            print_string
+              (Va_codegen.emit_module
+                 ~source:
+                   (Option.value config.Cli.source ~default:"<input>", source)
+                 ~target mir)
           else print_endline (Va_mir.Mir_pp.module_to_string mir))
 
 let lex_source config path =

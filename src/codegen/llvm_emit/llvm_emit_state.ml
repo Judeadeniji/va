@@ -6,6 +6,7 @@ type env = {
   ctx : T.ctx;
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
+  source : (string * string) option;
 }
 
 type state = {
@@ -18,6 +19,7 @@ type state = {
   mutable origins : (int * string) list;
   mutable cur_label : string;
   mutable panic_edges : (int * string) list;
+  mutable cur_span : Va_base.Span.t;
 }
 
 let create env fn =
@@ -31,6 +33,7 @@ let create env fn =
     origins = [];
     cur_label = "entry";
     panic_edges = [];
+    cur_span = Va_base.Span.dummy;
   }
 
 let line st s =
@@ -62,7 +65,32 @@ let fn_name_args st =
   let name, len = string_global st st.fn.Mir.fname in
   Printf.sprintf "ptr %s, i%d %d" name (T.ptr_bits st.env.ctx) len
 
+let location_string st =
+  match st.env.source with
+  | None -> None
+  | Some (file, text) ->
+      let off = min st.cur_span.Va_base.Span.start_off (String.length text) in
+      let line = ref 1 and col = ref 1 in
+      for i = 0 to off - 1 do
+        if text.[i] = '\n' then (
+          incr line;
+          col := 1)
+        else incr col
+      done;
+      Some (Printf.sprintf "%s:%d:%d" file !line !col)
+
+let emit_panic_loc st =
+  match location_string st with
+  | Some loc ->
+      let name, len = string_global st loc in
+      if len > 0 then
+        line st
+          (Printf.sprintf "  call void @__va_set_panic_loc(ptr %s, i%d %d)" name
+             (T.ptr_bits st.env.ctx) len)
+  | None -> ()
+
 let panic_set st msg =
+  emit_panic_loc st;
   let name, len = string_global st msg in
   line st
     (Printf.sprintf "  call void @__va_panic_set(ptr %s, i%d %d, %s)" name

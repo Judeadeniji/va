@@ -18,7 +18,21 @@ let panic_messages =
     "impossible branch reached";
   ]
 
-let collect_strings (m : Mir.module_) =
+let location_of source off =
+  match source with
+  | None -> None
+  | Some (file, text) ->
+      let off = min off (String.length text) in
+      let line = ref 1 and col = ref 1 in
+      for i = 0 to off - 1 do
+        if text.[i] = '\n' then (
+          incr line;
+          col := 1)
+        else incr col
+      done;
+      Some (Printf.sprintf "%s:%d:%d" file !line !col)
+
+let collect_strings ?source (m : Mir.module_) =
   let acc = ref panic_messages in
   List.iter (fun (fn : Mir.fn) -> acc := fn.Mir.fname :: !acc) m.Mir.mfns;
   List.iter
@@ -33,6 +47,12 @@ let collect_strings (m : Mir.module_) =
                      | Hir.Lit_fenced_string ) as kind),
                     text ) ->
                   acc := V.unescape_string kind text :: !acc
+              | _ when source <> None -> (
+                  match
+                    location_of source instr.Mir.ispan.Va_base.Span.start_off
+                  with
+                  | Some loc -> acc := loc :: !acc
+                  | None -> ())
               | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
               | Mir.Store _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Addr_of _
               | Mir.Field_addr _ | Mir.Index_addr _ | Mir.Binary _ | Mir.Unary _
@@ -496,15 +516,16 @@ let extern_thunks ctx (m : Mir.module_) =
       | Some _ | None -> None)
     m.Mir.mfns
 
-let emit_module ~target (m : Mir.module_) =
+let emit_module ?source ~target (m : Mir.module_) =
   let ctx = T.make ~target m in
-  let strings = collect_strings m in
+  let strings = collect_strings ?source m in
   let local_names = List.map (fun (fn : Mir.fn) -> fn.Mir.fname) m.Mir.mfns in
   let env : S.env =
     {
       ctx;
       strings;
       local_fns = List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, fn)) m.Mir.mfns;
+      source;
     }
   in
   let buf = Buffer.create 16384 in

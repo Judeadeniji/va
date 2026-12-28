@@ -55,6 +55,7 @@ let base_ptr st (base : Mir.value) =
       op
 
 let emit_instr st (instr : Mir.instr) =
+  st.S.cur_span <- instr.Mir.ispan;
   let ctx = st.S.env.ctx in
   let bits = T.ptr_bits ctx in
   let result = instr.Mir.iresult in
@@ -454,6 +455,7 @@ let emit_instr st (instr : Mir.instr) =
            (T.variant_index ctx v.Mir.vty path))
 
 let emit_terminator st (term : Mir.terminator) =
+  st.S.cur_span <- term.Mir.tspan;
   let ctx = st.S.env.ctx in
   match term.Mir.tdesc with
   | Mir.Jump (bid, _args) -> S.line st (Printf.sprintf "  br label %%bb%d" bid)
@@ -508,6 +510,7 @@ let emit_terminator st (term : Mir.terminator) =
         cases;
       S.line st "  ]"
   | Mir.Return value -> (
+      S.line st "  call void @__va_frame_pop()";
       match (st.S.fn.Mir.fret, value) with
       | (Hir.Ty_void | Hir.Ty_never), _ -> S.line st "  ret void"
       | ret, Some v ->
@@ -575,7 +578,10 @@ let emit_fn env (fn : Mir.fn) =
       (fun block_index (block : Mir.block) ->
         st.S.cur_label <- "bb" ^ string_of_int block.Mir.bid;
         let start = Buffer.length st.S.buf in
-        if block_index = 0 then
+        if block_index = 0 then (
+          S.line st
+            (Printf.sprintf "  call void @__va_frame_push(%s)"
+               (S.fn_name_args st));
           List.iter
             (fun (slot : Mir.slot) ->
               S.line st
@@ -585,7 +591,7 @@ let emit_fn env (fn : Mir.fn) =
                 (Printf.sprintf "  store %s %s, ptr %s"
                    (T.llvm_ty ctx slot.Mir.sty)
                    (T.zero ctx slot.Mir.sty) (slot_name slot)))
-            fn.Mir.fslots;
+            fn.Mir.fslots);
         List.iter (emit_instr st) block.Mir.binstrs;
         emit_terminator st block.Mir.bterm;
         let text =

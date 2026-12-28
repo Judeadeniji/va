@@ -38,7 +38,7 @@ Overflow panics with exit 101 and a diagnostic.
   >     x + 1 }
   > EOF
   $ ../../src/main.exe run overflow.va 2>&1; echo "exit=$?"
-  thread 0 panicked: integer overflow
+  thread 0 panicked: integer overflow at overflow.va:2:5
   
   stack backtrace:
      0: main
@@ -51,7 +51,7 @@ Bounds check panics with exit 101.
   >     xs[5] }
   > EOF
   $ ../../src/main.exe run bounds.va 2>&1; echo "exit=$?"
-  thread 0 panicked: index out of bounds
+  thread 0 panicked: index out of bounds at bounds.va:2:5
   
   stack backtrace:
      0: main
@@ -70,10 +70,14 @@ Explicit panic unwinds through defers to the task boundary, exit 101.
   > fn main(): i32 { boom() }
   > EOF
   $ ../../src/main.exe run panic.va 2>&1; echo "exit=$?"
-  thread 0 panicked: deep
+  thread 0 panicked: deep at panic.va:6:5
   
   stack backtrace:
      0: boom
+     1: main
+  exit=101
+  $ VA_BACKTRACE=0 ../../src/main.exe run panic.va 2>&1; echo "exit=$?"
+  thread 0 panicked: deep at panic.va:6:5
   exit=101
 
 Error union propagation from main exits 1.

@@ -154,11 +154,37 @@ let trap_entry () =
      }\n"
     (Target.entry_symbol Target.Freestanding)
 
+let capture_entry (t : Target.t) =
+  match (t.arch, t.os) with
+  | Target.X86_64, (Target.Linux | Target.Freebsd | Target.Macos) ->
+      Some
+        "define void @_start() naked {\n\
+         entry:\n\
+        \  call void asm sideeffect \"mov (%rsp), %rdi\\0A\\09lea 8(%rsp), \
+         %rsi\\0A\\09lea 16(%rsp,%rdi,8), %rdx\\0A\\09and $$-16, \
+         %rsp\\0A\\09call __va_start\\0A\\09ud2\", \
+         \"~{memory},~{dirflag},~{fpsr},~{flags}\"()\n\
+        \  ret void\n\
+         }\n"
+  | Target.Aarch64, (Target.Linux | Target.Freebsd | Target.Macos) ->
+      Some
+        "define void @_start() naked {\n\
+         entry:\n\
+        \  call void asm sideeffect \"ldr x0, [sp]\\0A\\09add x1, sp, \
+         #8\\0A\\09add x2, x1, x0, lsl #3\\0A\\09add x2, x2, #8\\0A\\09bl \
+         __va_start\\0A\\09brk #0\", \"~{memory}\"()\n\
+        \  ret void\n\
+         }\n"
+  | _ -> None
+
 let emit (t : Target.t) =
-  match t.os with
-  | Target.Windows -> windows_entry ()
-  | Target.Freestanding -> trap_entry ()
-  | Target.Linux | Target.Macos | Target.Freebsd -> (
-      match unix_syscall t with
-      | Some sys -> unix_entry sys
-      | None -> trap_entry ())
+  match capture_entry t with
+  | Some entry -> entry
+  | None -> (
+      match t.os with
+      | Target.Windows -> windows_entry ()
+      | Target.Freestanding -> trap_entry ()
+      | Target.Linux | Target.Macos | Target.Freebsd -> (
+          match unix_syscall t with
+          | Some sys -> unix_entry sys
+          | None -> trap_entry ()))

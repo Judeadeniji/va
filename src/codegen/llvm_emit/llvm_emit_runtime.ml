@@ -357,12 +357,29 @@ let emit (t : Target.t) =
     [
       str_global "__va_str_panic_prefix" "thread 0 panicked: ";
       str_global "__va_str_newline" "\n";
-      str_global "__va_str_backtrace" "\nstack backtrace:\n   0: ";
+      str_global "__va_str_backtrace" "\nstack backtrace:\n";
+      str_global "__va_str_frame_prefix" "   ";
+      str_global "__va_str_colon" ": ";
+      str_global "__va_str_at" " at ";
       str_global "__va_str_assert" "assertion failed";
+      str_global "__va_str_backtrace_env" "VA_BACKTRACE=";
       "@__va_panic_flag = internal global i32 0\n";
       "@__va_panic_msg = internal global ptr null\n";
       Printf.sprintf "@__va_panic_msg_len = internal global i%d 0\n" bits;
       "@__va_panic_fn = internal global ptr null\n";
+      "@__va_panic_loc = internal global ptr null\n";
+      Printf.sprintf "@__va_panic_loc_len = internal global i%d 0\n" bits;
+      "@__va_argc = internal global i64 0\n";
+      "@__va_argv = internal global ptr null\n";
+      "@__va_envp = internal global ptr null\n";
+      "@__va_frame_depth = internal global i32 0\n";
+      "@__va_frames = internal global [128 x ptr] zeroinitializer\n";
+      Printf.sprintf
+        "@__va_frame_lens = internal global [128 x i%d] zeroinitializer\n" bits;
+      "@__va_snap_depth = internal global i32 0\n";
+      "@__va_snap_frames = internal global [128 x ptr] zeroinitializer\n";
+      Printf.sprintf
+        "@__va_snap_lens = internal global [128 x i%d] zeroinitializer\n" bits;
       Printf.sprintf "@__va_panic_fn_len = internal global i%d 0\n" bits;
       "declare void @llvm.trap()\n"
       ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) {\n"
@@ -379,8 +396,7 @@ let emit (t : Target.t) =
       weak_mem_fns;
       stack_guard_fns t;
       Printf.sprintf
-        {|
-define internal void @__va_write_str(ptr %%p, i%d %%n) {
+        {|define internal void @__va_write_str(ptr %%p, i%d %%n) {
 entry:
   %%isnull = icmp eq ptr %%p, null
   br i1 %%isnull, label %%done, label %%go
@@ -391,18 +407,198 @@ done:
   ret void
 }
 
-define void @__va_panic_print_exit() noreturn {
+define internal i32 @__va_backtrace_mode() {
+entry:
+  %%envp = load ptr, ptr @__va_envp
+  %%isnull = icmp eq ptr %%envp, null
+  br i1 %%isnull, label %%default, label %%scan
+default:
+  ret i32 1
+scan:
+  br label %%loop
+loop:
+  %%i = phi i64 [0, %%scan], [%%next, %%cont]
+  %%slot = getelementptr ptr, ptr %%envp, i64 %%i
+  %%enventry = load ptr, ptr %%slot
+  %%done = icmp eq ptr %%enventry, null
+  br i1 %%done, label %%default2, label %%check
+default2:
+  ret i32 1
+check:
+  %%cmp = call i32 @__va_memcmp(ptr %%enventry, ptr @__va_str_backtrace_env, i64 13)
+  %%match = icmp eq i32 %%cmp, 0
+  br i1 %%match, label %%found, label %%cont
+cont:
+  %%next = add i64 %%i, 1
+  br label %%loop
+found:
+  %%valp = getelementptr i8, ptr %%enventry, i64 13
+  %%val = load i8, ptr %%valp
+  %%is0 = icmp eq i8 %%val, 48
+  br i1 %%is0, label %%zero, label %%full
+zero:
+  ret i32 0
+full:
+  %%isf = icmp eq i8 %%val, 102
+  %%mode = select i1 %%isf, i32 2, i32 1
+  ret i32 %%mode
+}
+
+define internal void @__va_write_u32(i32 %%n) {
+entry:
+  %%buf = alloca [12 x i8]
+  %%end = getelementptr i8, ptr %%buf, i64 12
+  br label %%loop
+loop:
+  %%cur = phi ptr [%%end, %%entry], [%%prev, %%body]
+  %%v = phi i32 [%%n, %%entry], [%%q, %%body]
+  %%q = udiv i32 %%v, 10
+  %%r = urem i32 %%v, 10
+  %%digit = add i32 %%r, 48
+  %%digit8 = trunc i32 %%digit to i8
+  %%prev = getelementptr i8, ptr %%cur, i64 -1
+  store i8 %%digit8, ptr %%prev
+  %%more = icmp ne i32 %%q, 0
+  br i1 %%more, label %%body, label %%done
+body:
+  br label %%loop
+done:
+  %%len64 = ptrtoint ptr %%end to i64
+  %%start64 = ptrtoint ptr %%prev to i64
+  %%len = sub i64 %%len64, %%start64
+  call void @__va_write(ptr %%prev, i%d %%len)
+  ret void
+}
+
+define void @__va_frame_push(ptr %%name, i%d %%len) {
+entry:
+  %%depth = load i32, ptr @__va_frame_depth
+  %%full = icmp uge i32 %%depth, 128
+  br i1 %%full, label %%done, label %%push
+push:
+  %%idx = sext i32 %%depth to i64
+  %%slot = getelementptr [128 x ptr], ptr @__va_frames, i64 0, i64 %%idx
+  store ptr %%name, ptr %%slot
+  %%lslot = getelementptr [128 x i%d], ptr @__va_frame_lens, i64 0, i64 %%idx
+  store i%d %%len, ptr %%lslot
+  %%next = add i32 %%depth, 1
+  store i32 %%next, ptr @__va_frame_depth
+  br label %%done
+done:
+  ret void
+}
+
+define void @__va_frame_pop() {
+entry:
+  %%depth = load i32, ptr @__va_frame_depth
+  %%empty = icmp eq i32 %%depth, 0
+  br i1 %%empty, label %%done, label %%pop
+pop:
+  %%next = sub i32 %%depth, 1
+  store i32 %%next, ptr @__va_frame_depth
+  br label %%done
+done:
+  ret void
+}
+
+define internal void @__va_snapshot_frames() {
+entry:
+  %%depth = load i32, ptr @__va_frame_depth
+  store i32 %%depth, ptr @__va_snap_depth
+  br label %%loop
+loop:
+  %%i = phi i32 [0, %%entry], [%%next, %%body]
+  %%done = icmp uge i32 %%i, %%depth
+  br i1 %%done, label %%exit, label %%body
+body:
+  %%idx = sext i32 %%i to i64
+  %%src = getelementptr [128 x ptr], ptr @__va_frames, i64 0, i64 %%idx
+  %%name = load ptr, ptr %%src
+  %%dst = getelementptr [128 x ptr], ptr @__va_snap_frames, i64 0, i64 %%idx
+  store ptr %%name, ptr %%dst
+  %%lsrc = getelementptr [128 x i%d], ptr @__va_frame_lens, i64 0, i64 %%idx
+  %%len = load i%d, ptr %%lsrc
+  %%ldst = getelementptr [128 x i%d], ptr @__va_snap_lens, i64 0, i64 %%idx
+  store i%d %%len, ptr %%ldst
+  %%next = add i32 %%i, 1
+  br label %%loop
+exit:
+  ret void
+}
+
+define void @__va_set_panic_loc(ptr %%loc, i%d %%len) {
+entry:
+  %%flag = load i32, ptr @__va_panic_flag
+  %%already = icmp ne i32 %%flag, 0
+  br i1 %%already, label %%done, label %%set
+set:
+  store ptr %%loc, ptr @__va_panic_loc
+  store i%d %%len, ptr @__va_panic_loc_len
+  br label %%done
+done:
+  ret void
+}
+
+define void @__va_start(i64 %%argc, ptr %%argv, ptr %%envp) {
+entry:
+  store i64 %%argc, ptr @__va_argc
+  store ptr %%argv, ptr @__va_argv
+  store ptr %%envp, ptr @__va_envp
+  %%status = call i32 @__va_main_entry()
+  call void @__va_exit(i32 %%status)
+  ret void
+}
+
+|}
+        bits bits bits bits bits bits bits bits bits bits bits bits
+      ^ Printf.sprintf
+          {|define void @__va_panic_print_exit() noreturn {
 entry:
   call void @__va_write(ptr @__va_str_panic_prefix, i%d 19)
   %%msg = load ptr, ptr @__va_panic_msg
   %%msglen = load i%d, ptr @__va_panic_msg_len
   call void @__va_write_str(ptr %%msg, i%d %%msglen)
+  %%loc = load ptr, ptr @__va_panic_loc
+  %%loclen = load i%d, ptr @__va_panic_loc_len
+  %%hasloc = icmp ne ptr %%loc, null
+  br i1 %%hasloc, label %%printloc, label %%afterloc
+printloc:
+  call void @__va_write(ptr @__va_str_at, i%d 4)
+  call void @__va_write_str(ptr %%loc, i%d %%loclen)
+  br label %%afterloc
+afterloc:
   call void @__va_write(ptr @__va_str_newline, i%d 1)
-  call void @__va_write(ptr @__va_str_backtrace, i%d 24)
-  %%fn = load ptr, ptr @__va_panic_fn
-  %%fnlen = load i%d, ptr @__va_panic_fn_len
-  call void @__va_write_str(ptr %%fn, i%d %%fnlen)
+  %%mode = call i32 @__va_backtrace_mode()
+  %%fullmode = icmp eq i32 %%mode, 2
+  %%show = icmp ne i32 %%mode, 0
+  br i1 %%show, label %%bt, label %%exit
+bt:
+  call void @__va_write(ptr @__va_str_backtrace, i%d 18)
+  %%depth = load i32, ptr @__va_snap_depth
+  %%limit = select i1 %%fullmode, i32 %%depth, i32 32
+  br label %%loop
+loop:
+  %%i = phi i32 [0, %%bt], [%%next, %%body]
+  %%done = icmp uge i32 %%i, %%limit
+  %%past = icmp uge i32 %%i, %%depth
+  %%stop = or i1 %%done, %%past
+  br i1 %%stop, label %%exit, label %%body
+body:
+  %%rev = sub i32 %%depth, 1
+  %%idx32 = sub i32 %%rev, %%i
+  %%idx = sext i32 %%idx32 to i64
+  call void @__va_write(ptr @__va_str_frame_prefix, i%d 3)
+  call void @__va_write_u32(i32 %%i)
+  call void @__va_write(ptr @__va_str_colon, i%d 2)
+  %%slot = getelementptr [128 x ptr], ptr @__va_snap_frames, i64 0, i64 %%idx
+  %%name = load ptr, ptr %%slot
+  %%lslot = getelementptr [128 x i%d], ptr @__va_snap_lens, i64 0, i64 %%idx
+  %%len = load i%d, ptr %%lslot
+  call void @__va_write_str(ptr %%name, i%d %%len)
   call void @__va_write(ptr @__va_str_newline, i%d 1)
+  %%next = add i32 %%i, 1
+  br label %%loop
+exit:
   call void @__va_exit(i32 101)
   ret void
 }
@@ -416,6 +612,7 @@ double:
   call void @__va_panic_print_exit()
   br label %%done
 set:
+  call void @__va_snapshot_frames()
   store i32 1, ptr @__va_panic_flag
   store ptr %%msg, ptr @__va_panic_msg
   store i%d %%msglen, ptr @__va_panic_msg_len
@@ -445,6 +642,7 @@ define void @__va_debug_assert(i1 %%cond, { ptr, i%d } %%msg, ptr %%fn, i%d %%fn
 entry:
 %s}
 |}
-        bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-        bits bits bits bits bits bits bits bits bits bits debug_assert_body;
+          bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+          bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+          debug_assert_body;
     ]
