@@ -13,6 +13,11 @@ type command =
   | Test
   | Bench
   | Fmt
+  | Doc
+  | Lint
+  | New
+  | Lsp
+  | Fix
 
 type config = {
   command : command;

@@ -225,6 +225,162 @@ let emit_extern_call st (result : Mir.value) callee_op sig_ args =
             (Printf.sprintf "call %s (%s) %s(%s)" ret_text params_text callee_op
                (String.concat ", " fixed_texts)))
 
+(* thread.spawn/join/detach/scope runtime (D-CON-2): the child runs on
+   spawn with panic capture; join returns T | PanicError. *)
+let emit_thread_call st (result : Mir.value) origin args =
+  let ctx = st.S.env.ctx in
+  match (origin, args) with
+  | "thread.spawn", closure :: rest ->
+      let fn_ty =
+        match closure.Mir.vty with
+        | Hir.Ty_fn f -> f
+        | _ -> { Hir.params = []; ret = Hir.Ty_void; variadic = false }
+      in
+      let agg = S.operand st closure in
+      let fn_op = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" fn_op agg);
+      let env_op = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 1" env_op agg);
+      let arg_values =
+        if fn_ty.Hir.params = [] then []
+        else
+        match rest with
+        | [ tuple ] -> (
+            match tuple.Mir.vty with
+            | Hir.Ty_tuple elems ->
+                List.mapi
+                  (fun i elem ->
+                    let r = S.fresh st in
+                    S.line st
+                      (Printf.sprintf "  %s = extractvalue %s %s, %d" r
+                         (T.llvm_ty ctx tuple.Mir.vty) (S.operand st tuple) i);
+                    (elem, r))
+                  elems
+            | ty -> [ (ty, S.operand st tuple) ])
+        | _ -> List.map (fun a -> (a.Mir.vty, S.operand st a)) rest
+      in
+      let state = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call ptr @__va_alloc(i64 4096)" state);
+      let saved = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" saved);
+      S.line st "  store i32 0, ptr @__va_panic_flag";
+      let params_text =
+        String.concat ", "
+          ("ptr"
+          :: List.map (fun (_, t, _) -> T.llvm_ty ctx t) fn_ty.Hir.params)
+      in
+      let call_args =
+        String.concat ", "
+          (("ptr " ^ env_op)
+          :: List.map
+               (fun (ty, op) -> Printf.sprintf "%s %s" (T.llvm_ty ctx ty) op)
+               arg_values)
+      in
+      (match fn_ty.Hir.ret with
+      | Hir.Ty_void | Hir.Ty_never ->
+          S.line st
+            (Printf.sprintf "  call void (%s) %s(%s)" params_text fn_op
+               call_args)
+      | ret ->
+          let r = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = call %s (%s) %s(%s)" r
+               (T.llvm_ty ctx ret) params_text fn_op call_args);
+          let slot = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 16" slot
+               state);
+          S.line st
+            (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ret) r
+               slot));
+      let panicked = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" panicked);
+      S.line st
+        (Printf.sprintf "  store i32 %s, ptr %s" panicked state);
+      S.line st
+        (Printf.sprintf "  store i32 %s, ptr @__va_panic_flag" saved);
+      let handle = S.fresh st in
+      S.line st
+        (Printf.sprintf
+           "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr %s, 0" handle
+           state);
+      st.S.aliases <- (result.Mir.vid, handle) :: st.S.aliases;
+      true
+  | ("join" | "detach"), handle :: _ ->
+      let agg = S.operand st handle in
+      let state = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" state agg);
+      if origin = "detach" then (
+        S.line st
+          (Printf.sprintf "  call void @__va_free(ptr %s, i64 4096)" state);
+        st.S.aliases <-
+          (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases)
+      else (
+        let payload =
+          match result.Mir.vty with
+          | Hir.Ty_error_union (p, _) -> p
+          | ty -> ty
+        in
+        let panicked = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = load i32, ptr %s" panicked state);
+        let slot = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 16" slot
+             state);
+        let value =
+          match payload with
+          | Hir.Ty_void | Hir.Ty_never -> T.zero ctx payload
+          | _ ->
+              let r = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = load %s, ptr %s" r
+                   (T.llvm_ty ctx payload) slot);
+              r
+        in
+        S.line st
+          (Printf.sprintf "  call void @__va_free(ptr %s, i64 4096)" state);
+        let agg1 = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i32 %s, 0"
+             agg1 (T.llvm_ty ctx result.Mir.vty) panicked);
+        let agg2 = S.fresh st in
+        let payload_ll =
+          match payload with
+          | Hir.Ty_void | Hir.Ty_never -> "i8"
+          | _ -> T.llvm_ty ctx payload
+        in
+        let value =
+          match payload with
+          | Hir.Ty_void | Hir.Ty_never -> "0"
+          | _ -> value
+        in
+        S.line st
+          (Printf.sprintf "  %s = insertvalue %s %s, %s %s, 1" agg2
+             (T.llvm_ty ctx result.Mir.vty) agg1 payload_ll value);
+        st.S.aliases <- (result.Mir.vid, agg2) :: st.S.aliases);
+      true
+  | "thread.scope", closure :: _ ->
+      let agg = S.operand st closure in
+      let fn_op = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" fn_op agg);
+      let env_op = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 1" env_op agg);
+      S.line st
+        (Printf.sprintf "  call void (ptr) %s(ptr %s)" fn_op env_op);
+      st.S.aliases <-
+        (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
+      true
+  | _ -> false
+
 let emit_call st (result : Mir.value) (callee : Mir.value)
     (args : Mir.value list) kind unwind =
   let ctx = st.S.env.ctx in
@@ -249,6 +405,13 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
         | _ -> None)
     | None -> None
   in
+  if
+    match origin with
+    | Some ("thread.spawn" | "thread.scope" | "join" | "detach") ->
+        emit_thread_call st result (Option.get origin) args
+    | Some _ | None -> false
+  then ()
+  else
   match variant_path with
   | Some path ->
       (* Enum variant constructor call: Shape.Circle(radius: x). *)

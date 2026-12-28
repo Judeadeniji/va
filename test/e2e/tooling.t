@@ -1,0 +1,18 @@
+  $ printf '/// Adds one.\npub fn inc(x: i32): i32 { x + 1 }\nfn main(): i32 { inc(1) }\n' > doc.va
+  $ ../../src/main.exe doc doc.va
+  <!DOCTYPE html><html><body>
+  <h2>fn inc</h2><p>/// Adds one.</p>
+  <h2>fn main</h2><p></p>
+  </body></html>
+  $ ../../src/main.exe --message-format=json doc doc.va
+  [{"name":"inc","kind":"fn","doc":"/// Adds one."},{"name":"main","kind":"fn","doc":""}]
+  $ printf 'fn main(): i32 { var unused: i32 = 5\n    0 }\n' > lint.va
+  $ ../../src/main.exe lint lint.va
+  lint.va:1: warning[L0001]: unused variable `unused`
+  $ ../../src/main.exe new demo
+  created package demo
+  $ ls demo/src
+  main.va
+  $ printf 'const thread = @import("thread")\nfn main(): i32 {\n    handle = thread.spawn(fn(x: i32): i32 { x + 1 }, [41])\n    r = handle.join()\n    if @is_error(r) { 1 } else { r }\n}\n' > spawn.va
+  $ ../../src/main.exe run spawn.va
+  [42]

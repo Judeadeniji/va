@@ -341,6 +341,43 @@ entry:
 |}
   | _ -> "define void @__va_install_stack_guard() {\nentry:\n  ret void\n}\n"
 
+let alloc_fns (t : Target.t) =
+  match (t.arch, t.os) with
+  | Target.X86_64, Target.Linux ->
+      {|
+define ptr @__va_alloc(i64 %size) {
+entry:
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},{r8},{r9},~{rcx},~{r11},~{memory}"(i64 9, i64 0, i64 %size, i64 3, i64 34, i64 -1, i64 0)
+  %p = inttoptr i64 %r to ptr
+  ret ptr %p
+}
+define void @__va_free(ptr %p, i64 %size) {
+entry:
+  %addr = ptrtoint ptr %p to i64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},~{rcx},~{r11},~{memory}"(i64 11, i64 %addr, i64 %size)
+  ret void
+}
+|}
+  | Target.Aarch64, Target.Linux ->
+      {|
+define ptr @__va_alloc(i64 %size) {
+entry:
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},{x4},{x5},~{memory}"(i64 222, i64 0, i64 %size, i64 3, i64 34, i64 -1, i64 0)
+  %p = inttoptr i64 %r to ptr
+  ret ptr %p
+}
+define void @__va_free(ptr %p, i64 %size) {
+entry:
+  %addr = ptrtoint ptr %p to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},~{memory}"(i64 215, i64 %addr, i64 %size)
+  ret void
+}
+|}
+  | _ ->
+      "define ptr @__va_alloc(i64 %size) {\nentry:\n  ret ptr null\n}\n\
+       define void @__va_free(ptr %p, i64 %size) {\nentry:\n  ret void\n}\n"
+
+
 let emit (t : Target.t) =
   let bits = t.ptr_bits in
   let debug_assert_body =
@@ -394,6 +431,7 @@ let emit (t : Target.t) =
       ^ "eq:\n  ret i32 0\nne:\n  ret i32 1\n}\n";
       write_exit_fns t;
       weak_mem_fns;
+      alloc_fns t;
       stack_guard_fns t;
       Printf.sprintf
         {|define internal void @__va_write_str(ptr %%p, i%d %%n) {

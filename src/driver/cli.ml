@@ -10,6 +10,11 @@ type command =
   | Test
   | Bench
   | Fmt
+  | Doc
+  | Lint
+  | New
+  | Lsp
+  | Fix
 
 type config = {
   command : command;
@@ -62,6 +67,11 @@ let command_conv : command Arg.conv =
       ("test", Test);
       ("bench", Bench);
       ("fmt", Fmt);
+      ("doc", Doc);
+      ("lint", Lint);
+      ("new", New);
+      ("lsp", Lsp);
+      ("fix", Fix);
     ]
 
 let target_opt =
@@ -80,7 +90,7 @@ let mode_opt =
 let command_arg =
   Arg.pos 0 command_conv Build
     (Arg.info [] ~docv:"COMMAND"
-       ~doc:"build | run | dump | lex | check | explain | test | bench | fmt")
+       ~doc:"build | run | dump | lex | check | explain | test | bench | fmt | doc | lint | new | lsp | fix")
 
 let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
@@ -176,7 +186,8 @@ let term =
     $ Arg.value release_fast_flag
     $ Arg.value release_small_flag)
 
-let cmd = Cmd.v (Cmd.info "va" ~doc:"VA compiler driver") term
+let cmd =
+  Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
 
 let show config =
   let target_str =
@@ -197,7 +208,12 @@ let show config =
     | Explain -> "explain"
     | Test -> "test"
     | Bench -> "bench"
-    | Fmt -> "fmt")
+    | Fmt -> "fmt"
+    | Doc -> "doc"
+    | Lint -> "lint"
+    | New -> "new"
+    | Lsp -> "lsp"
+    | Fix -> "fix")
     target_str config.freestanding
     (Va_base.Target.mode_to_string config.mode)
     source_str
