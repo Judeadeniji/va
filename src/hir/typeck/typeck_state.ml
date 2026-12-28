@@ -16,6 +16,10 @@ type ctx = {
   in_defer : bool;
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty) list;
+  user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
+  comptime_consts : (string * Typeck_comptime.value) list;
+  comptime_fns : Typeck_comptime.fn_decl list;
+  inferred_rets : (string * Hir.ty) list;
 }
 
 type checker = {
@@ -43,7 +47,7 @@ type checker = {
   item : ctx -> Name_res.env -> Va_syntax.Ast.item -> Hir.item;
 }
 
-let make_ctx ~target ~builtin_aliases decls =
+let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
   {
     target;
     builtin_aliases;
@@ -54,6 +58,10 @@ let make_ctx ~target ~builtin_aliases decls =
     in_defer = false;
     loops = [];
     narrowing = [];
+    user_modules;
+    comptime_consts = [];
+    comptime_fns = [];
+    inferred_rets = [];
   }
 
 let error ctx code span message =

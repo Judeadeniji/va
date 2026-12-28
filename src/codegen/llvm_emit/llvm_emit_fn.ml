@@ -405,8 +405,7 @@ let emit_instr st (instr : Mir.instr) =
             (Printf.sprintf "  call void asm sideeffect %S, %S(%s)" template
                constraints arg_text))
   | Mir.Global_ref path ->
-      let name = match List.rev path with n :: _ -> n | [] -> "" in
-      assign st result ("@va.global." ^ T.sanitize name)
+      assign st result ("@va.global." ^ T.sanitize (String.concat "." path))
   | Mir.Fn_ref path -> (
       match result with
       | Some r ->
@@ -425,7 +424,16 @@ let emit_instr st (instr : Mir.instr) =
             | _ -> (
                 match List.assoc_opt joined st.S.env.local_fns with
                 | Some _ -> T.fn_symbol joined
-                | None -> "va.ext." ^ T.sanitize joined)
+                | None ->
+                    (* User-module path (import literal contains . or /):
+                       symbol matches driver-renamed imported fn. *)
+                    if
+                      List.exists
+                        (fun seg ->
+                          String.contains seg '.' || String.contains seg '/')
+                        path
+                    then T.fn_symbol joined
+                    else "va.ext." ^ T.sanitize joined)
           in
           let agg = S.fresh st in
           S.line st

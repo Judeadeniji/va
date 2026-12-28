@@ -24,3 +24,12 @@ val lower_expr :
   target:Va_base.Target.t ->
   string ->
   (Hir.expr, Va_base.Diagnostic.t list) result
+
+val lower_module_with_imports :
+  target:Va_base.Target.t ->
+  ?name:string ->
+  imports:(string * Hir.module_) list ->
+  string ->
+  (Hir.module_, Va_base.Diagnostic.t list) result
+(** Like [lower_module] with user modules resolved by the driver: [imports] maps
+    [@import] path literals to lowered modules (D-MOD). *)

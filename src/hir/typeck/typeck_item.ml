@@ -183,6 +183,14 @@ let fn_symbol ctx (item : Ast.item) =
   match item.idesc with
   | Ast.Item_fn f ->
       let fn_ty = T.fn_ty_of_sig ctx f.fsig in
+      let fn_ty =
+        match f.fsig.ret with
+        | Some _ -> fn_ty
+        | None -> (
+            match List.assoc_opt f.fname.name ctx.inferred_rets with
+            | Some ret -> { fn_ty with Hir.ret }
+            | None -> fn_ty)
+      in
       Some
         {
           Name_res.sname = f.fname.name;
@@ -446,15 +454,73 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       mk Hir.Item_pruned
   | Ast.Item_invalid -> mk Hir.Item_invalid
 
-let lower_file checker ~target ~name (file : Ast.file) =
+let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned = Builtin_prune.prune_file target file in
   let ctx0 =
-    make_ctx ~target ~builtin_aliases:aliases
+    make_ctx ~target ~builtin_aliases:aliases ~user_modules
       { structs = []; enums = []; aliases = [] }
   in
   let decls = collect_decls ctx0 pruned in
-  let ctx = { ctx0 with decls } in
+  (* D-MET-1: collect comptime fns and evaluate comptime consts in order. *)
+  let comptime_fns =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_fn { fname; fsig; fbody = Some body; _ } ->
+            Some (fname.name, fsig, body)
+        | _ -> None)
+      pruned.fitems
+  in
+  let comptime_consts =
+    List.fold_left
+      (fun acc (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_binding
+            {
+              bkind = Ast.Bind_comptime_const;
+              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+              binit = Some init;
+              _;
+            } -> (
+            match Typeck_comptime.eval ~consts:acc ~fns:comptime_fns init with
+            | Some v -> (id.name, v) :: acc
+            | None ->
+                error ctx0 "E0318" item.ispan
+                  "comptime const initializer is not compile-time evaluable \
+                   (D-MET-1)";
+                acc)
+        | _ -> acc)
+      [] pruned.fitems
+  in
+  let ctx = { ctx0 with decls; comptime_consts; comptime_fns } in
+  (* Uniform return inference for all functions, private or public
+     (user ruling 2026-12-28): fixpoint over unannotated bodies so mutual
+     recursion resolves; explicit annotation still checked in check_item. *)
+  let ctx =
+    let rec iterate ctx rounds =
+      if rounds <= 0 then ctx
+      else
+        let env = module_env checker ctx pruned in
+        let inferred =
+          List.filter_map
+            (fun (item : Ast.item) ->
+              match item.idesc with
+              | Ast.Item_fn
+                  { fname; fsig = { ret = None; _ }; fbody = Some _; _ } -> (
+                  let scratch = { ctx with diags = ref [] } in
+                  let hitem = check_item checker scratch env item in
+                  match hitem.Hir.idesc with
+                  | Hir.Item_fn { fret; _ } -> Some (fname.name, fret)
+                  | _ -> None)
+              | _ -> None)
+            pruned.fitems
+        in
+        if inferred = ctx.inferred_rets then ctx
+        else iterate { ctx with inferred_rets = inferred } (rounds - 1)
+    in
+    iterate ctx 10
+  in
   let env = module_env checker ctx pruned in
   (* Module binding types inferred from initializers need a second pass
      once items are checked; check items in order with module env. *)

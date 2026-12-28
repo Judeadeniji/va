@@ -10,6 +10,7 @@ module Typeck_expr = Typeck_expr
 module Typeck_call = Typeck_call
 module Typeck_stmt = Typeck_stmt
 module Typeck_item = Typeck_item
+module Typeck_comptime = Typeck_comptime
 
 let rec checker : Typeck_state.checker =
   {
@@ -25,8 +26,8 @@ let rec checker : Typeck_state.checker =
     item = (fun ctx env i -> Typeck_item.check_item checker ctx env i);
   }
 
-let lower_file ~target ~name file =
-  Typeck_item.lower_file checker ~target ~name file
+let lower_file ~target ~name ?user_modules file =
+  Typeck_item.lower_file checker ~target ~name ?user_modules file
 
 let lower_expr ~target expr =
   let ctx =

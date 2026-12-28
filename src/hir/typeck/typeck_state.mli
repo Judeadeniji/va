@@ -21,6 +21,10 @@ type ctx = {
   in_defer : bool;
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty) list;
+  user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
+  comptime_consts : (string * Typeck_comptime.value) list;
+  comptime_fns : Typeck_comptime.fn_decl list;
+  inferred_rets : (string * Hir.ty) list;
 }
 
 type checker = {
@@ -48,7 +52,13 @@ type checker = {
   item : ctx -> Name_res.env -> Va_syntax.Ast.item -> Hir.item;
 }
 
-val make_ctx : target:Target.t -> builtin_aliases:string list -> decls -> ctx
+val make_ctx :
+  target:Target.t ->
+  builtin_aliases:string list ->
+  ?user_modules:(string * (string * Hir.ty * Hir.visibility) list) list ->
+  decls ->
+  ctx
+
 val error : ctx -> string -> Span.t -> string -> unit
 val diagnostics : ctx -> Diagnostic.t list
 val has_errors : ctx -> bool

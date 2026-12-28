@@ -1,0 +1,42 @@
+User modules: @import relative file and directory index.va, private
+members rejected, cycles rejected. Comptime const array lengths and
+uniform return inference (private and pub, mutual recursion).
+
+  $ printf 'pub fn answer(): i32 { 42 }\n' > helper.va
+  $ cat > main.va <<'EOF'
+  > const helper = @import("helper.va")
+  > fn main(): i32 { helper.answer() }
+  > EOF
+  $ ../../src/main.exe run main.va; echo exit=$?
+  exit=42
+  $ mkdir -p pkg
+  $ printf 'pub fn answer(): i32 { 41 }\nfn secret(): i32 { 1 }\n' > pkg/index.va
+  $ cat > main2.va <<'EOF'
+  > const pkg = @import("pkg")
+  > fn main(): i32 { pkg.answer() + 1 }
+  > EOF
+  $ ../../src/main.exe run main2.va; echo exit=$?
+  exit=42
+  $ cat > main3.va <<'EOF'
+  > const pkg = @import("pkg")
+  > fn main(): i32 { pkg.secret() }
+  > EOF
+  $ ../../src/main.exe run main3.va 2>&1 | head -1
+  error[E0202]: member `secret` of module `pkg` is private
+  $ cat > arrlen.va <<'EOF'
+  > comptime const N: usize = 3
+  > fn main(): i32 {
+  >     var a: [N]i32 = [1, 2, 3]
+  >     a[2]
+  > }
+  > EOF
+  $ ../../src/main.exe run arrlen.va; echo exit=$?
+  exit=3
+  $ cat > infer.va <<'EOF'
+  > pub fn f() { 42 }
+  > fn even(n: i32) { if n == 0 { true } else { odd(n - 1) } }
+  > fn odd(n: i32) { if n == 0 { false } else { even(n - 1) } }
+  > fn main(): i32 { if even(10) { f() } else { 0 } }
+  > EOF
+  $ ../../src/main.exe run infer.va; echo exit=$?
+  exit=42

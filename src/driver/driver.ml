@@ -39,10 +39,159 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
         (List.length diags)
   else body
 
+(* User module resolution (D-MOD): @import("path") relative to the importing
+   file, directory modules via index.va, cycles rejected. Stdlib short names
+   stay with the checker surface table (packages paused). *)
+let decode_import_literal text =
+  let n = String.length text in
+  if n >= 2 && text.[0] = '"' && text.[n - 1] = '"' then
+    Some (String.sub text 1 (n - 2))
+  else None
+
+let imports_of_source target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  List.filter_map
+    (fun (item : Va_syntax.Ast.item) ->
+      match item.idesc with
+      | Va_syntax.Ast.Item_binding
+          {
+            binit =
+              Some
+                {
+                  Va_syntax.Ast.edesc =
+                    Va_syntax.Ast.Expr_intrinsic
+                      ( { Va_syntax.Ast.name = "import"; _ },
+                        [
+                          {
+                            Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_literal lit;
+                            _;
+                          };
+                        ] );
+                  _;
+                };
+            _;
+          } ->
+          decode_import_literal lit.ltext
+      | _ -> None)
+    file.fitems
+
+let resolve_import_path ~from_file literal =
+  let dir = Filename.dirname from_file in
+  let candidates =
+    [
+      Filename.concat dir literal;
+      Filename.concat dir (literal ^ ".va");
+      Filename.concat (Filename.concat dir literal) "index.va";
+    ]
+  in
+  List.find_opt
+    (fun p -> Sys.file_exists p && not (Sys.is_directory p))
+    candidates
+
+let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
+  let module Mir = Va_mir.Mir in
+  let qualify name =
+    if String.starts_with ~prefix:"init." name then
+      "init." ^ prefix ^ "." ^ String.sub name 5 (String.length name - 5)
+    else prefix ^ "." ^ name
+  in
+  let rewrite_instr (instr : Mir.instr) : Mir.instr =
+    let idesc =
+      match instr.Mir.idesc with
+      | Mir.Fn_ref [ name ] -> Mir.Fn_ref [ prefix; name ]
+      | Mir.Global_ref [ name ] -> Mir.Global_ref [ prefix; name ]
+      | other -> other
+    in
+    { instr with Mir.idesc }
+  in
+  {
+    Mir.mfns =
+      List.map
+        (fun (fn : Mir.fn) ->
+          if fn.Mir.fextern <> None || fn.Mir.fname = "decl" then fn
+          else
+            {
+              fn with
+              Mir.fname = qualify fn.Mir.fname;
+              fblocks =
+                List.map
+                  (fun (b : Mir.block) ->
+                    {
+                      b with
+                      Mir.binstrs = List.map rewrite_instr b.Mir.binstrs;
+                    })
+                  fn.Mir.fblocks;
+            })
+        m.Mir.mfns;
+    mglobals =
+      List.map
+        (fun (g : Mir.global) ->
+          { g with Mir.gname = prefix ^ "." ^ g.Mir.gname })
+        m.Mir.mglobals;
+    mdecls = m.Mir.mdecls;
+  }
+
+let merge_mir modules : Va_mir.Mir.module_ =
+  let module Mir = Va_mir.Mir in
+  {
+    Mir.mfns = List.concat_map (fun m -> m.Mir.mfns) modules;
+    mglobals = List.concat_map (fun m -> m.Mir.mglobals) modules;
+    mdecls = List.concat_map (fun m -> m.Mir.mdecls) modules;
+  }
+
+let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
+  if List.mem file visited then
+    Error
+      (Printf.sprintf "error[E0203]: import cycle involving %s (D-MOD)" file)
+  else
+    let literals = imports_of_source target source in
+    let rec load_imports acc = function
+      | [] -> Ok (List.rev acc)
+      | literal :: rest -> (
+          match resolve_import_path ~from_file:file literal with
+          | None -> load_imports acc rest (* stdlib surface name *)
+          | Some path -> (
+              match read_source path with
+              | Error msg -> Error msg
+              | Ok dep_source -> (
+                  match
+                    load_hir ?config ~target ~visited:(file :: visited)
+                      ~file:path dep_source
+                  with
+                  | Error _ as e -> e
+                  | Ok (dep_hir, dep_mirs) ->
+                      load_imports ((literal, dep_hir, dep_mirs) :: acc) rest)))
+    in
+    match load_imports [] literals with
+    | Error _ as e -> e
+    | Ok deps -> (
+        let imports = List.map (fun (lit, hir, _) -> (lit, hir)) deps in
+        match Va_hir.lower_module_with_imports ~target ~imports source with
+        | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
+        | Ok hir -> (
+            match Va_mir.lower_module_with_warnings ~target hir with
+            | Error diags ->
+                Error (format_diagnostics ?config ~file ~source diags)
+            | Ok (mir, warnings) ->
+                List.iter
+                  (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
+                  warnings;
+                let dep_mirs =
+                  List.concat_map
+                    (fun (lit, _, mirs) ->
+                      List.map (rename_mir_module lit) mirs)
+                    deps
+                in
+                Ok (hir, dep_mirs @ [ mir ])))
+
+and read_source path =
+  try Ok (In_channel.with_open_bin path In_channel.input_all)
+  with Sys_error msg -> Error msg
+
 let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
-  match Va_hir.lower_module ~target source with
-  | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
-  | Ok hir -> (
+  match load_hir ?config ~target ~visited:[] ~file source with
+  | Error _ as e -> e
+  | Ok (hir, mirs) -> (
       let has_main =
         List.exists
           (fun (item : Va_hir.Hir.item) ->
@@ -53,16 +202,10 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
       in
       if not has_main then Error "error[E0300]: no `main` function (D-RUN-1)"
       else
-        match Va_mir.lower_module_with_warnings ~target hir with
-        | Error diags -> Error (format_diagnostics ?config ~file ~source diags)
-        | Ok (mir, warnings) -> (
-            List.iter
-              (fun d -> prerr_endline ("warning: " ^ Diagnostic.show d))
-              warnings;
-            let ir = Va_codegen.emit_module ~target mir in
-            match Va_codegen.check_llvm_ir ir with
-            | Error msg -> Error msg
-            | Ok () -> Ok ir))
+        let ir = Va_codegen.emit_module ~target (merge_mir mirs) in
+        match Va_codegen.check_llvm_ir ir with
+        | Error msg -> Error msg
+        | Ok () -> Ok ir)
 
 let default_output () = if Sys.win32 then "a.exe" else "a.out"
 
@@ -72,10 +215,6 @@ let fail msg =
   then prerr_endline msg
   else prerr_endline ("error: " ^ msg);
   exit 1
-
-let read_source path =
-  try Ok (In_channel.with_open_bin path In_channel.input_all)
-  with Sys_error msg -> Error msg
 
 let dump_ir config =
   let target = target_of_config config in

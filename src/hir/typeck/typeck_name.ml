@@ -115,13 +115,28 @@ let rec check_name ctx env path span =
 and check_module_path ctx module_name rest names span =
   match rest with
   | [ member ] -> (
-      match T.module_member_ty module_name member with
-      | Some ty -> mk ty (Hir.Expr_name names) span
-      | None ->
-          error ctx "E0202" span
-            ("module `" ^ module_name ^ "` has no member `" ^ member
-           ^ "` in the known stdlib surface");
-          mk Hir.Ty_invalid (Hir.Expr_name names) span)
+      match List.assoc_opt module_name ctx.user_modules with
+      | Some members -> (
+          match List.find_opt (fun (n, _, _) -> n = member) members with
+          | Some (_, ty, Hir.Pub) | Some (_, ty, Hir.Pub_package) ->
+              mk ty (Hir.Expr_name [ module_name; member ]) span
+          | Some _ ->
+              error ctx "E0202" span
+                ("member `" ^ member ^ "` of module `" ^ module_name
+               ^ "` is private");
+              mk Hir.Ty_invalid (Hir.Expr_name names) span
+          | None ->
+              error ctx "E0202" span
+                ("module `" ^ module_name ^ "` has no member `" ^ member ^ "`");
+              mk Hir.Ty_invalid (Hir.Expr_name names) span)
+      | None -> (
+          match T.module_member_ty module_name member with
+          | Some ty -> mk ty (Hir.Expr_name names) span
+          | None ->
+              error ctx "E0202" span
+                ("module `" ^ module_name ^ "` has no member `" ^ member
+               ^ "` in the known stdlib surface");
+              mk Hir.Ty_invalid (Hir.Expr_name names) span))
   | [ "os"; "is_unix" ] when module_name = "builtin" ->
       mk
         (Hir.Ty_fn { Hir.params = []; ret = Hir.Ty_bool; variadic = false })
@@ -135,12 +150,28 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
   let ty =
     match recv.ety with
     | Hir.Ty_module module_name -> (
-        match T.module_member_ty module_name id.name with
-        | Some t -> t
-        | None ->
-            error ctx "E0202" span
-              ("module `" ^ module_name ^ "` has no member `" ^ id.name ^ "`");
-            Hir.Ty_invalid)
+        match List.assoc_opt module_name ctx.user_modules with
+        | Some members -> (
+            match List.find_opt (fun (n, _, _) -> n = id.name) members with
+            | Some (_, t, Hir.Pub) | Some (_, t, Hir.Pub_package) -> t
+            | Some _ ->
+                error ctx "E0202" span
+                  ("member `" ^ id.name ^ "` of module `" ^ module_name
+                 ^ "` is private");
+                Hir.Ty_invalid
+            | None ->
+                error ctx "E0202" span
+                  ("module `" ^ module_name ^ "` has no member `" ^ id.name
+                 ^ "`");
+                Hir.Ty_invalid)
+        | None -> (
+            match T.module_member_ty module_name id.name with
+            | Some t -> t
+            | None ->
+                error ctx "E0202" span
+                  ("module `" ^ module_name ^ "` has no member `" ^ id.name
+                 ^ "`");
+                Hir.Ty_invalid))
     | Hir.Ty_named path -> (
         match T.method_ty ctx recv.ety id.name with
         | Some t -> t

@@ -137,12 +137,15 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
   | Ast.Ty_slice t -> Hir.Ty_slice (resolve_ty_seen ctx seen t, false)
   | Ast.Ty_array (len, t) ->
       let n =
-        match len.edesc with
-        | Ast.Expr_literal lit -> (
-            match int_literal_value lit.ltext with
-            | Some v when v >= 0L && v <= 100000000L -> Some (Int64.to_int v)
-            | _ -> None)
-        | _ -> None
+        match
+          Typeck_comptime.eval_int ~consts:ctx.comptime_consts
+            ~fns:ctx.comptime_fns len
+        with
+        | Some v when v >= 0L && v <= 100000000L -> Some (Int64.to_int v)
+        | _ ->
+            error ctx "E0318" len.espan
+              "array length must be a compile-time constant (D-MET-1)";
+            None
       in
       Hir.Ty_array (n, resolve_ty_seen ctx seen t)
   | Ast.Ty_tuple ts -> Hir.Ty_tuple (List.map (resolve_ty_seen ctx seen) ts)
