@@ -241,7 +241,12 @@ and addr_of_expr ops st (e : Hir.expr) : Mir.value option =
             (B.emit_value st ("addr." ^ name) (Hir.Ty_pointer e.Hir.ety)
                (Mir.Prov_frame (name, slot.Mir.sdepth))
                (Mir.Addr_of slot) span)
-      | None -> None)
+      | None ->
+          if List.mem name st.B.global_names then
+            Some
+              (B.emit_value st ("addr." ^ name) (Hir.Ty_pointer e.Hir.ety)
+                 Mir.Prov_static (Mir.Global_ref [ name ]) span)
+          else None)
   | Hir.Expr_field (base, field) -> (
       let base_addr =
         match base.Hir.ety with

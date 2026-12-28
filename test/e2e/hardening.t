@@ -48,9 +48,8 @@ Array and slice aliasing through places:
   >     s[1] = 2
   >     buf[0] + buf[1] }
   > VAEOF
-  $ va run alias.va; echo $?
-  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/14.sh: va: not found
-  127
+  $ ../../src/main.exe run alias.va; echo $?
+  42
 
 Narrowing payloads and captures:
 
@@ -61,17 +60,15 @@ Narrowing payloads and captures:
   >     if @is_error(v) { 0 } else { v }
   > }
   > VAEOF
-  $ va run narrow.va; echo $?
-  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/16.sh: va: not found
-  127
+  $ ../../src/main.exe run narrow.va; echo $?
+  42
   $ cat > capture.va <<'VAEOF'
   > enum(error) E { Bad }
   > fn f(): i32 | E { 42 }
   > fn main(): i32 { if (f()) |ok| { ok } else { 0 } }
   > VAEOF
-  $ va run capture.va; echo $?
-  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/18.sh: va: not found
-  127
+  $ ../../src/main.exe run capture.va; echo $?
+  42
 
 Pointer receiver methods mutate:
 
@@ -83,6 +80,28 @@ Pointer receiver methods mutate:
   >     p.inc()
   >     p.get() }
   > VAEOF
-  $ va run method.va; echo $?
-  /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/main.sh: 1: /tmp/dune_204322_actions/dune_cram_caf992_.cram.sh/20.sh: va: not found
-  127
+  $ ../../src/main.exe run method.va; echo $?
+  42
+
+Escape analysis crosses blocks and derived slices:
+
+  $ cat > escape.va <<'VAEOF'
+  > fn bad(c: bool): []i32 { var buf: [3]i32 = [1, 2, 3]
+  >     s = buf[0..2]
+  >     if c { }
+  >     s }
+  > fn main(): i32 { bad(true)[0] }
+  > VAEOF
+  $ ../../src/main.exe run escape.va 2>&1 | grep -c E0510; true
+  1
+
+Global field assignment stores:
+
+  $ cat > global.va <<'VAEOF'
+  > struct G { a: i32 }
+  > var g = G { a: 1 }
+  > fn main(): i32 { unsafe { g.a = 42 }
+  >     unsafe { g.a } }
+  > VAEOF
+  $ ../../src/main.exe run global.va; echo $?
+  42

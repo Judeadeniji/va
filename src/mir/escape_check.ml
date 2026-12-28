@@ -4,14 +4,18 @@ open Va_hir
 type state = {
   slots : (int * Mir.provenance) list;
   values : (int * Mir.provenance) list;
+  addr_slots : (int * int) list;
 }
 
-let empty_state = { slots = []; values = [] }
+let empty_state = { slots = []; values = []; addr_slots = [] }
 
 let join_prov a b =
   match (a, b) with
+  | Mir.Prov_frame (_, d1), Mir.Prov_frame (_, d2) -> if d1 >= d2 then a else b
   | (Mir.Prov_frame _ as p), _ -> p
   | _, (Mir.Prov_frame _ as p) -> p
+  | Mir.Prov_backdrop_stack d1, Mir.Prov_backdrop_stack d2 ->
+      Mir.Prov_backdrop_stack (max d1 d2)
   | (Mir.Prov_backdrop_stack _ as p), _ -> p
   | _, (Mir.Prov_backdrop_stack _ as p) -> p
   | Mir.Prov_static, _ -> Mir.Prov_static
@@ -46,11 +50,17 @@ let join_state a b =
         (id, join_prov pa pb))
       ids
   in
-  { slots = join_map a.slots b.slots; values = join_map a.values b.values }
+  {
+    slots = join_map a.slots b.slots;
+    values = join_map a.values b.values;
+    addr_slots =
+      List.filter (fun pair -> List.mem pair b.addr_slots) a.addr_slots;
+  }
 
 let state_equal a b =
   List.sort compare a.slots = List.sort compare b.slots
   && List.sort compare a.values = List.sort compare b.values
+  && List.sort compare a.addr_slots = List.sort compare b.addr_slots
 
 let diag code span message =
   { Diagnostic.severity = Diagnostic.Error; code; message; span }
@@ -87,10 +97,29 @@ let prov_depth = function
   | Mir.Prov_backdrop_stack depth -> Some depth
   | Mir.Prov_unknown | Mir.Prov_static -> None
 
+let rec may_ref = function
+  | Hir.Ty_slice _ | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+  | Hir.Ty_sentinel_pointer _ | Hir.Ty_named _ | Hir.Ty_join_handle _ ->
+      true
+  | Hir.Ty_optional t | Hir.Ty_array (_, t) -> may_ref t
+  | Hir.Ty_tuple ts -> List.exists may_ref ts
+  | Hir.Ty_record fields -> List.exists (fun (_, t, _) -> may_ref t) fields
+  | Hir.Ty_error_union (t, _) -> may_ref t
+  | Hir.Ty_union ts -> List.exists may_ref ts
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
 let result_prov st instr result =
   match instr.Mir.idesc with
-  | Mir.Load slot -> slot_prov st slot.Mir.sid
-  | Mir.Extract (v, _) -> join_prov result.Mir.vprov (value_prov st v)
+  | Mir.Load slot ->
+      if may_ref result.Mir.vty then slot_prov st slot.Mir.sid
+      else result.Mir.vprov
+  | Mir.Extract (v, _) ->
+      if may_ref result.Mir.vty then
+        join_prov result.Mir.vprov (value_prov st v)
+      else result.Mir.vprov
   | Mir.Aggregate (_, vs) ->
       List.fold_left
         (fun acc v -> join_prov acc (value_prov st v))
@@ -101,17 +130,27 @@ let result_prov st instr result =
   | Mir.Unwrap_optional v
   | Mir.Convert (v, _) ->
       join_prov result.Mir.vprov (value_prov st v)
-  | Mir.Call (callee, args, _) -> (
-      (* collections .view()/.as_str() style views keep receiver
-         provenance when the result is a slice/str (roadmap Phase 3). *)
-      match result.Mir.vty with
-      | Hir.Ty_slice _ | Hir.Ty_str -> (
-          match args with
-          | receiver :: _ -> join_prov result.Mir.vprov (value_prov st receiver)
-          | [] -> result.Mir.vprov)
-      | _ ->
-          ignore callee;
-          result.Mir.vprov)
+  | Mir.Make_slice (base, _, _)
+  | Mir.Index_addr (base, _)
+  | Mir.Field_addr (base, _) ->
+      join_prov result.Mir.vprov (value_prov st base)
+  | Mir.Load_ptr addr -> (
+      if not (may_ref result.Mir.vty) then result.Mir.vprov
+      else
+        match List.assoc_opt addr.Mir.vid st.addr_slots with
+        | Some sid -> join_prov (slot_prov st sid) (value_prov st addr)
+        | None -> join_prov result.Mir.vprov (value_prov st addr))
+  | Mir.Call (callee, args, _) ->
+      ignore callee;
+      (* Without interprocedural summaries, a result that may contain
+         references inherits the join of every argument provenance.
+         This covers collections .view()/.as_str() receivers in any
+         argument position (D-MEM-14). *)
+      if may_ref result.Mir.vty then
+        List.fold_left
+          (fun acc arg -> join_prov acc (value_prov st arg))
+          result.Mir.vprov args
+      else result.Mir.vprov
   | _ -> result.Mir.vprov
 
 let transfer_instr ctx st (instr : Mir.instr) =
@@ -126,7 +165,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
               ("assignment to outer-frame variable `" ^ slot.Mir.sname ^ "`")
         | Some _ | None -> ());
         set_slot st slot.Mir.sid prov
-    | Mir.Store_ptr (addr, v) ->
+    | Mir.Store_ptr (addr, v) -> (
         let prov = value_prov st v in
         let addr_prov = value_prov st addr in
         (match (prov_depth prov, addr_prov) with
@@ -134,7 +173,9 @@ let transfer_instr ctx st (instr : Mir.instr) =
             ()
         | Some _, _ -> escape_diag ctx span prov "store through pointer"
         | None, _ -> ());
-        st
+        match List.assoc_opt addr.Mir.vid st.addr_slots with
+        | Some sid -> set_slot st sid (join_prov (slot_prov st sid) prov)
+        | None -> st)
     | Mir.Call (callee, args, _) ->
         let path =
           Option.value
@@ -145,7 +186,31 @@ let transfer_instr ctx st (instr : Mir.instr) =
           List.iter
             (fun arg ->
               escape_diag ctx span (value_prov st arg)
-                "unscoped thread.spawn capture")
+                "unscoped thread.spawn capture";
+              (* D-CON-6: mutable pointer/slice types cannot cross to
+                 an unscoped spawn regardless of provenance. *)
+              let rec has_mut_ref = function
+                | Hir.Ty_slice _ | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+                | Hir.Ty_sentinel_pointer _ ->
+                    true
+                | Hir.Ty_optional t | Hir.Ty_array (_, t) -> has_mut_ref t
+                | Hir.Ty_tuple ts -> List.exists has_mut_ref ts
+                | Hir.Ty_record fields ->
+                    List.exists (fun (_, t, _) -> has_mut_ref t) fields
+                | Hir.Ty_error_union (t, _) -> has_mut_ref t
+                | Hir.Ty_union ts -> List.exists has_mut_ref ts
+                | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
+                | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _
+                | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_join_handle _
+                | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+                | Hir.Ty_invalid ->
+                    false
+              in
+              if has_mut_ref arg.Mir.vty then
+                report ctx
+                  (diag "E0512" span
+                     "mutable pointer/slice argument cannot be passed to \
+                      unscoped thread.spawn (D-CON-6)"))
             args;
         st
     | Mir.Closure (_, captures) ->
@@ -161,7 +226,23 @@ let transfer_instr ctx st (instr : Mir.instr) =
     | _ -> st
   in
   match instr.Mir.iresult with
-  | Some result -> set_value st result (result_prov st instr result)
+  | Some result -> (
+      let st = set_value st result (result_prov st instr result) in
+      let track sid =
+        {
+          st with
+          addr_slots =
+            (result.Mir.vid, sid)
+            :: List.remove_assoc result.Mir.vid st.addr_slots;
+        }
+      in
+      match instr.Mir.idesc with
+      | Mir.Addr_of slot -> track slot.Mir.sid
+      | Mir.Field_addr (base, _) | Mir.Index_addr (base, _) -> (
+          match List.assoc_opt base.Mir.vid st.addr_slots with
+          | Some sid -> track sid
+          | None -> st)
+      | _ -> st)
   | None -> st
 
 let transfer_terminator ctx st term =
@@ -247,6 +328,9 @@ let check_fn (fn : Mir.fn) =
                   true)))
       false (edges @ unwind_edges)
   in
+  (match fn.Mir.fblocks with
+  | entry :: _ -> set_in entry.Mir.bid empty_state
+  | [] -> ());
   let rec iterate rounds =
     if rounds > 200 then ()
     else
@@ -265,11 +349,20 @@ let check_fn (fn : Mir.fn) =
   iterate 0;
   List.concat_map
     (fun block ->
-      let _, d, _ = run_block true block in
-      d)
+      match get_in block.Mir.bid with
+      | None -> []
+      | Some _ ->
+          let _, d, _ = run_block true block in
+          d)
     fn.Mir.fblocks
 
 let check _target (m : Mir.module_) =
-  match List.concat_map check_fn m.Mir.mfns with
-  | [] -> Ok ()
-  | diags -> Error diags
+  let diags =
+    List.sort_uniq
+      (fun a b ->
+        compare
+          (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
+          (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
+      (List.concat_map check_fn m.Mir.mfns)
+  in
+  match diags with [] -> Ok () | diags -> Error diags
