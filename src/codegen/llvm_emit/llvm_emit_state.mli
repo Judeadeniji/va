@@ -8,6 +8,8 @@ type env = {
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
   source : (string * string) option;
+  pending_defs : Buffer.t;
+  mutable tramp_counter : int;
 }
 
 type state = {

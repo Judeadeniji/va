@@ -296,3 +296,44 @@ Attributes validated, packed/align layout, link libs collected:
   > VAEOF
   $ ../../src/main.exe run layout.va; echo $?
   42
+
+Real OS threads: spawn/join, panic propagation, detach:
+
+  $ cat > thr.va <<'VAEOF'
+  > const thread = @import("thread")
+  > var g: i32 = 0
+  > fn main(): i32 {
+  >     h = thread.spawn(fn(x: i32): i32 { unsafe { g = 7 }
+  >         x + 1 }, [41])
+  >     before = unsafe { g }
+  >     r = h.join()
+  >     if @is_error(r) { return 1 }
+  >     if before != 0 { return 2 }
+  >     if unsafe { g } != 7 { return 3 }
+  >     r
+  > }
+  > VAEOF
+  $ timeout 10 ../../src/main.exe run thr.va; echo $?
+  42
+  $ cat > thrpanic.va <<'VAEOF'
+  > const thread = @import("thread")
+  > fn main(): i32 {
+  >     h = thread.spawn(fn(x: i32): i32 { panic("boom")
+  >         x }, [42])
+  >     r = h.join()
+  >     if @is_error(r) { 42 } else { 1 }
+  > }
+  > VAEOF
+  $ timeout 10 ../../src/main.exe run thrpanic.va; echo $?
+  42
+  $ cat > thrdetach.va <<'VAEOF'
+  > const thread = @import("thread")
+  > fn main(): i32 {
+  >     h = thread.spawn(fn(x: i32): i32 { while true { }
+  >         x }, [42])
+  >     h.detach()
+  >     42
+  > }
+  > VAEOF
+  $ timeout 10 ../../src/main.exe run thrdetach.va; echo $?
+  42

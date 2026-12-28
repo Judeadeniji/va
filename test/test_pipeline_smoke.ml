@@ -22,7 +22,7 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
       "define i32 @__va_main_entry()";
       "define void @_start()";
       "call i32 @__va_main_entry()";
-      "i64 60";
+      "i64 231";
     ];
   (match Va_codegen.Verify_ub_free.check ll with
   | Ok () -> print_endline "ub-free: yes"
@@ -43,7 +43,7 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
     ll has define i32 @__va_main_entry(): true
     ll has define void @_start(): true
     ll has call i32 @__va_main_entry(): true
-    ll has i64 60: true
+    ll has i64 231: true
     ub-free: yes
     |}]
 
@@ -67,7 +67,7 @@ let%expect_test "target-specific entry stubs" =
           "target triple = \"x86_64-unknown-linux-gnu\"";
           "define void @_start()";
           "\"syscall\"";
-          "i64 60";
+          "i64 231";
           "ret i32 42";
         ],
         [ "ExitProcess"; "WinMainCRTStartup" ] );

@@ -36,7 +36,8 @@ let syscall3 (t : Target.t) : syscall3 option =
           asm = "syscall";
           constraints = "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}";
           write_nr = 1;
-          exit_nr = 60;
+          exit_nr = 231;
+          (* exit_group: detached threads must not keep process alive *)
           wide = true;
         }
   | X86_64, Macos ->
@@ -63,7 +64,7 @@ let syscall3 (t : Target.t) : syscall3 option =
           asm = "svc #0";
           constraints = "={x0},{x8},{x0},{x1},{x2},~{memory}";
           write_nr = 64;
-          exit_nr = 93;
+          exit_nr = 94;
           wide = true;
         }
   | Aarch64, Macos ->
@@ -90,7 +91,7 @@ let syscall3 (t : Target.t) : syscall3 option =
           asm = "ecall";
           constraints = "={a0},{a7},{a0},{a1},{a2},~{memory}";
           write_nr = 64;
-          exit_nr = 93;
+          exit_nr = 94;
           wide = true;
         }
   | Riscv64, Freebsd ->
@@ -374,12 +375,21 @@ entry:
 }
 |}
   | _ ->
-      "define ptr @__va_alloc(i64 %size) {\nentry:\n  ret ptr null\n}\n\
-       define void @__va_free(ptr %p, i64 %size) {\nentry:\n  ret void\n}\n"
-
+      "define ptr @__va_alloc(i64 %size) {\n\
+       entry:\n\
+      \  ret ptr null\n\
+       }\n\
+       define void @__va_free(ptr %p, i64 %size) {\n\
+       entry:\n\
+      \  ret void\n\
+       }\n"
 
 let emit (t : Target.t) =
   let bits = t.ptr_bits in
+  let tls =
+    if Llvm_emit_thread.is_linux_x86_64 t then "thread_local(localexec) "
+    else ""
+  in
   let debug_assert_body =
     match t.mode with
     | Target.Release_fast -> "  ret void\n"
@@ -400,24 +410,29 @@ let emit (t : Target.t) =
       str_global "__va_str_at" " at ";
       str_global "__va_str_assert" "assertion failed";
       str_global "__va_str_backtrace_env" "VA_BACKTRACE=";
-      "@__va_panic_flag = internal global i32 0\n";
-      "@__va_panic_msg = internal global ptr null\n";
-      Printf.sprintf "@__va_panic_msg_len = internal global i%d 0\n" bits;
-      "@__va_panic_fn = internal global ptr null\n";
-      "@__va_panic_loc = internal global ptr null\n";
-      Printf.sprintf "@__va_panic_loc_len = internal global i%d 0\n" bits;
+      Printf.sprintf "@__va_panic_flag = internal %sglobal i32 0\n" tls;
+      Printf.sprintf "@__va_panic_msg = internal %sglobal ptr null\n" tls;
+      Printf.sprintf "@__va_panic_msg_len = internal %sglobal i%d 0\n" tls bits;
+      Printf.sprintf "@__va_panic_fn = internal %sglobal ptr null\n" tls;
+      Printf.sprintf "@__va_panic_loc = internal %sglobal ptr null\n" tls;
+      Printf.sprintf "@__va_panic_loc_len = internal %sglobal i%d 0\n" tls bits;
       "@__va_argc = internal global i64 0\n";
       "@__va_argv = internal global ptr null\n";
       "@__va_envp = internal global ptr null\n";
-      "@__va_frame_depth = internal global i32 0\n";
-      "@__va_frames = internal global [128 x ptr] zeroinitializer\n";
+      Printf.sprintf "@__va_frame_depth = internal %sglobal i32 0\n" tls;
       Printf.sprintf
-        "@__va_frame_lens = internal global [128 x i%d] zeroinitializer\n" bits;
-      "@__va_snap_depth = internal global i32 0\n";
-      "@__va_snap_frames = internal global [128 x ptr] zeroinitializer\n";
+        "@__va_frames = internal %sglobal [128 x ptr] zeroinitializer\n" tls;
       Printf.sprintf
-        "@__va_snap_lens = internal global [128 x i%d] zeroinitializer\n" bits;
-      Printf.sprintf "@__va_panic_fn_len = internal global i%d 0\n" bits;
+        "@__va_frame_lens = internal %sglobal [128 x i%d] zeroinitializer\n" tls
+        bits;
+      Printf.sprintf "@__va_snap_depth = internal %sglobal i32 0\n" tls;
+      Printf.sprintf
+        "@__va_snap_frames = internal %sglobal [128 x ptr] zeroinitializer\n"
+        tls;
+      Printf.sprintf
+        "@__va_snap_lens = internal %sglobal [128 x i%d] zeroinitializer\n" tls
+        bits;
+      Printf.sprintf "@__va_panic_fn_len = internal %sglobal i%d 0\n" tls bits;
       "declare void @llvm.trap()\n"
       ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) {\n"
       ^ "entry:\n  br label %loop\n"
@@ -433,6 +448,7 @@ let emit (t : Target.t) =
       weak_mem_fns;
       alloc_fns t;
       stack_guard_fns t;
+      Llvm_emit_thread.emit t;
       Printf.sprintf
         {|define internal void @__va_write_str(ptr %%p, i%d %%n) {
 entry:
@@ -588,9 +604,10 @@ entry:
 }
 
 |}
-        bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+        bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+        bits
       ^ Printf.sprintf
-          {|define void @__va_panic_print_exit() noreturn {
+          {|define void @__va_panic_print() {
 entry:
   call void @__va_write(ptr @__va_str_panic_prefix, i%d 19)
   %%msg = load ptr, ptr @__va_panic_msg
@@ -637,6 +654,12 @@ body:
   %%next = add i32 %%i, 1
   br label %%loop
 exit:
+  ret void
+}
+
+define void @__va_panic_print_exit() noreturn {
+entry:
+  call void @__va_panic_print()
   call void @__va_exit(i32 101)
   ret void
 }

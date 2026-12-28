@@ -154,7 +154,21 @@ let trap_entry () =
 
 let capture_entry (t : Target.t) =
   match (t.arch, t.os) with
-  | Target.X86_64, (Target.Linux | Target.Freebsd) ->
+  | Target.X86_64, Target.Linux ->
+      Some
+        "define void @_start() naked {\n\
+         entry:\n\
+        \  call void asm sideeffect \"mov (%rsp), %rdi\\0A\\09lea 8(%rsp), \
+         %rsi\\0A\\09lea 16(%rsp,%rdi,8), %rdx\\0A\\09push %rdi\\0A\\09push \
+         %rsi\\0A\\09push %rdx\\0A\\09lea __va_tls_main+65536(%rip), \
+         %rsi\\0A\\09mov $$4098, %edi\\0A\\09mov $$158, \
+         %eax\\0A\\09syscall\\0A\\09mov %rsi, %fs:0\\0A\\09pop %rdx\\0A\\09pop \
+         %rsi\\0A\\09pop %rdi\\0A\\09and $$-16, %rsp\\0A\\09call \
+         __va_start\\0A\\09ud2\", \
+         \"~{memory},~{dirflag},~{fpsr},~{flags},~{rax},~{rcx},~{r11}\"()\n\
+        \  ret void\n\
+         }\n"
+  | Target.X86_64, Target.Freebsd ->
       Some
         "define void @_start() naked {\n\
          entry:\n\

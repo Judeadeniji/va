@@ -526,6 +526,8 @@ let emit_module ?source ~target (m : Mir.module_) =
       strings;
       local_fns = List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, fn)) m.Mir.mfns;
       source;
+      pending_defs = Buffer.create 4096;
+      tramp_counter = 0;
     }
   in
   let buf = Buffer.create 16384 in
@@ -561,6 +563,7 @@ let emit_module ?source ~target (m : Mir.module_) =
           Buffer.add_string buf (Llvm_emit_fn.emit_fn env fn);
           Buffer.add_char buf '\n')
     m.Mir.mfns;
+  Buffer.add_buffer buf env.S.pending_defs;
   List.iter (Buffer.add_string buf) (extern_thunks ctx m);
   let wrapper = main_wrapper ctx m in
   if wrapper <> "" then (
