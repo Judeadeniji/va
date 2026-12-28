@@ -210,3 +210,62 @@ Missing main, float literals, NaN, equality contents:
   > VAEOF
   $ ../../src/main.exe run eq.va; echo $?
   42
+
+Switch payload shadow narrowing restore, early-exit and field narrowing:
+
+  $ cat > narrow2.va <<'VAEOF'
+  > enum(error) E { Bad }
+  > enum Shape { Circle(radius: i32 | E), Empty }
+  > struct S { f: i32 | E }
+  > fn main(): i32 {
+  >     var v: i32 | E = 20
+  >     if @is_error(v) { return 1 }
+  >     switch Shape.Circle(1) {
+  >         case Shape.Circle => |v| { }
+  >         case Shape.Empty { }
+  >     }
+  >     var s = S { f: 21 }
+  >     if @is_error(s.f) { return 1 }
+  >     switch Shape.Circle(41) {
+  >         case Shape.Circle => |r| {
+  >             if @is_error(r) { return 1 }
+  >             if r + v + s.f == 82 { return 42 }
+  >             return 2
+  >         }
+  >         case Shape.Empty { return 3 }
+  >     }
+  > }
+  > VAEOF
+  $ ../../src/main.exe run narrow2.va; echo $?
+  42
+
+Alias mutation while narrowed rejected:
+
+  $ cat > alias.va <<'VAEOF'
+  > enum(error) E { Bad }
+  > fn main(): i32 {
+  >     var v: i32 | E = 41
+  >     p = &v
+  >     if @is_error(v) { return 1 }
+  >     unsafe { *p = E.Bad }
+  >     v + 1
+  > }
+  > VAEOF
+  $ ../../src/main.exe run alias.va 2>&1 | grep -c "mutation through alias"; true
+  1
+
+Closure use-then-shadow capture and unique closure symbols:
+
+  $ cat > clo.va <<'VAEOF'
+  > fn a(): i32 { x = 10
+  >     f = fn(): i32 { y = x + 1
+  >         x: i32 = 100
+  >         y + x }
+  >     f() }
+  > fn b(): i32 { x = 20
+  >     g = fn(): i32 { x + 1 }
+  >     g() }
+  > fn main(): i32 { if a() + b() == 132 { 42 } else { 0 } }
+  > VAEOF
+  $ ../../src/main.exe run clo.va; echo $?
+  42

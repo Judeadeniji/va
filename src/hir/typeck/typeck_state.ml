@@ -16,7 +16,8 @@ type ctx = {
   in_defer : bool;
   in_comptime : bool;
   loops : (string option * Hir.ty option ref) list;
-  narrowing : (string * Hir.ty * bool ref) list;
+  narrowing : (string * Hir.ty * bool ref * Va_base.Span.t) list;
+  aliases : (string * string * Va_base.Span.t * Va_base.Span.t) list ref;
   user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
@@ -62,6 +63,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     in_comptime = false;
     loops = [];
     narrowing = [];
+    aliases = ref [];
     user_modules;
     comptime_consts = [];
     comptime_fns = [];
@@ -78,15 +80,103 @@ let error ctx code span message =
    later reads, including after the enclosing branch (D-ERR-3). Branch
    entries are fresh cells consed over outer entries, so invalidating in
    one branch does not kill the sibling branch's own entry. *)
-let invalidate_narrowing ctx name =
-  List.iter (fun (n, _, valid) -> if n = name then valid := false) ctx.narrowing
+let invalidate_narrowing_name ctx name =
+  List.iter
+    (fun (n, _, valid, _) -> if n = name then valid := false)
+    ctx.narrowing
 
-let narrowing_ty ctx name =
-  match
-    List.find_opt (fun (n, _, valid) -> n = name && !valid) ctx.narrowing
-  with
-  | Some (_, ty, _) -> Some ty
+(* Binding-identity narrowing: an entry applies only while the innermost
+   symbol for the name is the narrowed binding itself, so shadowing hides
+   it and leaving the shadow scope restores it. Assignment invalidates
+   only the entry for the binding actually assigned. *)
+let invalidate_narrowing ctx env name =
+  match Name_res.lookup env name with
+  | Some sym ->
+      List.iter
+        (fun (n, _, valid, span) ->
+          if n = name && span = sym.Name_res.sspan then valid := false)
+        ctx.narrowing
+  | None -> invalidate_narrowing_name ctx name
+
+let narrowing_ty ctx env name =
+  match Name_res.lookup env name with
+  | Some sym -> (
+      match
+        List.find_opt
+          (fun (n, _, valid, span) ->
+            n = name && !valid && span = sym.Name_res.sspan)
+          ctx.narrowing
+      with
+      | Some (_, ty, _, _) -> Some ty
+      | None -> None)
   | None -> None
+
+let rec narrowing_of ctx env cond =
+  (* @is_error(name) narrowing (D-ERR-3), optionally negated. Returns
+     (name, then_ty, else_ty, binding_span). *)
+  match cond.Va_syntax.Ast.edesc with
+  | Va_syntax.Ast.Expr_unary (Va_syntax.Ast.Not, inner) -> (
+      match narrowing_of ctx env inner with
+      | Some (name, then_ty, else_ty, span) ->
+          Some (name, else_ty, then_ty, span)
+      | None -> None)
+  | Va_syntax.Ast.Expr_intrinsic
+      ( { Va_syntax.Ast.name = "is_error"; _ },
+        [ { Va_syntax.Ast.edesc = arg; _ } ] ) -> (
+      let key_and_ty =
+        match arg with
+        | Va_syntax.Ast.Expr_name [ id ] -> (
+            match Name_res.lookup env id.name with
+            | Some sym -> Some (id.name, sym.sty, sym.sspan)
+            | None -> None)
+        | Va_syntax.Ast.Expr_field
+            ({ Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_name [ id ]; _ }, field)
+          -> (
+            match Name_res.lookup env id.name with
+            | Some sym -> (
+                let fields =
+                  match sym.sty with
+                  | Hir.Ty_record fields ->
+                      List.map (fun (n, ty, _) -> (n, ty)) fields
+                  | Hir.Ty_named path -> (
+                      let sname =
+                        match List.rev path with last :: _ -> last | [] -> ""
+                      in
+                      match
+                        List.find_opt
+                          (fun (n, _, _) -> n = sname)
+                          ctx.decls.structs
+                      with
+                      | Some (_, fields, _) ->
+                          List.map
+                            (fun (f : Hir.field) -> (f.Hir.fname, f.Hir.fty))
+                            fields
+                      | None -> [])
+                  | _ -> []
+                in
+                match List.assoc_opt field.name fields with
+                | Some ty -> Some (id.name ^ "." ^ field.name, ty, sym.sspan)
+                | None -> None)
+            | None -> None)
+        | _ -> None
+      in
+      match key_and_ty with
+      | Some (key, declared_ty, bspan) -> (
+          match declared_ty with
+          | Hir.Ty_error_union (success, set) ->
+              let err_ty =
+                match set with
+                | [ single ] -> Hir.Ty_named single
+                | _ -> Hir.Ty_error
+              in
+              Some (key, err_ty, success, bspan)
+          | _ -> None)
+      | None -> None)
+  | _ -> None
+
+let narrowing_active ctx env name =
+  narrowing_ty ctx env name <> None
+  || List.exists (fun (n, _, valid, _) -> n = name && !valid) ctx.narrowing
 
 (* Names assigned, shadow-bound, or address-taken anywhere in a block.
    Loop bodies pre-invalidate narrowing for these names: the back edge

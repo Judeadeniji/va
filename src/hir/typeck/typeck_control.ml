@@ -3,26 +3,6 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
-let narrowing_of ctx env cond =
-  (* @is_error(name) narrowing (D-ERR-3) and ?T capture handled by caller. *)
-  match cond.Ast.edesc with
-  | Ast.Expr_intrinsic
-      ({ Ast.name = "is_error"; _ }, [ { Ast.edesc = Ast.Expr_name [ id ]; _ } ])
-    -> (
-      match Name_res.lookup env id.name with
-      | Some sym -> (
-          match sym.sty with
-          | Hir.Ty_error_union (success, set) ->
-              let err_ty =
-                match set with
-                | [ single ] -> Hir.Ty_named single
-                | _ -> Hir.Ty_error
-              in
-              Some (id.name, err_ty, success)
-          | _ -> None)
-      | None -> None)
-  | _ -> None
-
 let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   let hcond : Hir.expr =
     check_expr ctx env ~expected:(Some Hir.Ty_bool) ife.if_cond
@@ -51,7 +31,6 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   let then_env =
     match (ife.if_capture, capture_ty) with
     | Some id, Some ty ->
-        invalidate_narrowing ctx id.name;
         fst
           (Name_res.define (Name_res.push_scope env)
              {
@@ -66,9 +45,15 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   in
   let then_ctx, else_ctx =
     match narrowing_of ctx env ife.if_cond with
-    | Some (name, err_ty, success) ->
-        ( { ctx with narrowing = (name, err_ty, ref true) :: ctx.narrowing },
-          { ctx with narrowing = (name, success, ref true) :: ctx.narrowing } )
+    | Some (name, err_ty, success, bspan) ->
+        ( {
+            ctx with
+            narrowing = (name, err_ty, ref true, bspan) :: ctx.narrowing;
+          },
+          {
+            ctx with
+            narrowing = (name, success, ref true, bspan) :: ctx.narrowing;
+          } )
     | None -> (ctx, ctx)
   in
   let hthen = checker.block then_ctx then_env ~expected ife.if_then in
@@ -276,7 +261,6 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   let body_env =
     match (capture, hcond.ety) with
     | Some id, Hir.Ty_optional inner ->
-        invalidate_narrowing ctx id.Ast.name;
         fst
           (Name_res.define (Name_res.push_scope env)
              {
@@ -302,7 +286,7 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   let break_ty = ref None in
   (* Back edge: assignments in the body invalidate outer narrowing for
      every iteration, including reads before the assignment. *)
-  List.iter (invalidate_narrowing ctx) (mutated_names body);
+  List.iter (invalidate_narrowing_name ctx) (mutated_names body);
   let ctx' = { ctx with loops = (label, break_ty) :: ctx.loops } in
   let hbody = checker.block ctx' body_env ~expected:None body in
   let ty = Option.value !break_ty ~default:Hir.Ty_void in
@@ -357,115 +341,139 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
     | None -> hbody.Hir.bty
   in
   let closure_ty = { fn_ty with Hir.ret } in
-  (* Capture analysis (D-FUN-2): free names resolving to enclosing
-     locals/params, captured by copy into the closure environment. *)
-  let defined = ref (List.map fst params) in
+  (* Capture analysis (D-FUN-2): scope-aware free-name walk. A name
+     referenced before a shadowing binding is a capture; branch-local
+     bindings (capture, payload, for pattern) do not leak to siblings. *)
   let referenced = ref [] in
-  let rec walk_expr (e : Hir.expr) =
+  let rec walk_expr defined (e : Hir.expr) =
     (match e.Hir.edesc with
-    | Hir.Expr_name [ name ] -> referenced := name :: !referenced
+    | Hir.Expr_name [ name ] ->
+        if not (List.mem name defined) then referenced := name :: !referenced
     | _ -> ());
-    walk_desc e.Hir.edesc
-  and walk_desc = function
+    walk_desc defined e.Hir.edesc
+  and walk_desc defined = function
     | Hir.Expr_literal _ | Hir.Expr_name _ | Hir.Expr_type _
     | Hir.Expr_unreachable | Hir.Expr_invalid | Hir.Expr_null
     | Hir.Expr_dot_shorthand _ ->
         ()
-    | Hir.Expr_tuple_index (base, _) -> walk_expr base
-    | Hir.Expr_field (base, _) -> walk_expr base
+    | Hir.Expr_tuple_index (base, _) -> walk_expr defined base
+    | Hir.Expr_field (base, _) -> walk_expr defined base
     | Hir.Expr_index (base, idx) ->
-        walk_expr base;
-        walk_expr idx
+        walk_expr defined base;
+        walk_expr defined idx
     | Hir.Expr_slice (base, lo, hi, _) ->
-        walk_expr base;
-        Option.iter walk_expr lo;
-        Option.iter walk_expr hi
+        walk_expr defined base;
+        Option.iter (walk_expr defined) lo;
+        Option.iter (walk_expr defined) hi
     | Hir.Expr_call (_, callee, args) ->
-        walk_expr callee;
-        List.iter (fun a -> walk_expr a.Hir.aexpr) args
+        walk_expr defined callee;
+        List.iter (fun a -> walk_expr defined a.Hir.aexpr) args
     | Hir.Expr_unary (_, e) | Hir.Expr_propagate e | Hir.Expr_unwrap_optional e
       ->
-        walk_expr e
+        walk_expr defined e
     | Hir.Expr_binary (_, a, b) ->
-        walk_expr a;
-        walk_expr b
+        walk_expr defined a;
+        walk_expr defined b
     | Hir.Expr_range (a, b, _) ->
-        Option.iter walk_expr a;
-        Option.iter walk_expr b
-    | Hir.Expr_list es -> List.iter walk_expr es
+        Option.iter (walk_expr defined) a;
+        Option.iter (walk_expr defined) b
+    | Hir.Expr_list es -> List.iter (walk_expr defined) es
     | Hir.Expr_record (_, fields) ->
-        List.iter (fun (_, e) -> walk_expr e) fields
-    | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b -> walk_block b
+        List.iter (fun (_, e) -> walk_expr defined e) fields
+    | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b ->
+        walk_block defined b
     | Hir.Expr_if (cond, capture, then_b, else_b) -> (
-        walk_expr cond;
-        Option.iter (fun n -> defined := n :: !defined) capture;
-        walk_block then_b;
+        walk_expr defined cond;
+        let then_defined =
+          match capture with Some n -> n :: defined | None -> defined
+        in
+        walk_block then_defined then_b;
         match else_b with
-        | Some (Hir.Else_block b) -> walk_block b
-        | Some (Hir.Else_if e) -> walk_expr e
+        | Some (Hir.Else_block b) -> walk_block defined b
+        | Some (Hir.Else_if e) -> walk_expr defined e
         | None -> ())
     | Hir.Expr_switch (scrut, arms) ->
-        walk_expr scrut;
+        walk_expr defined scrut;
         List.iter
           (fun arm ->
-            List.iter
-              (fun (_, n, _) -> defined := n :: !defined)
-              arm.Hir.apayload;
-            Option.iter walk_expr arm.Hir.aguard;
-            walk_block arm.Hir.abody)
+            let arm_defined =
+              List.fold_left
+                (fun d (_, n, _) -> n :: d)
+                defined arm.Hir.apayload
+            in
+            Option.iter (walk_expr arm_defined) arm.Hir.aguard;
+            walk_block arm_defined arm.Hir.abody)
           arms
     | Hir.Expr_while (_, cond, capture, body) ->
-        walk_expr cond;
-        Option.iter (fun n -> defined := n :: !defined) capture;
-        walk_block body
+        walk_expr defined cond;
+        let body_defined =
+          match capture with Some n -> n :: defined | None -> defined
+        in
+        walk_block body_defined body
     | Hir.Expr_closure (_, cparams, ccaptures, cbody) ->
-        List.iter (fun (n, _) -> defined := n :: !defined) cparams;
-        List.iter (fun (n, _) -> referenced := n :: !referenced) ccaptures;
-        walk_block cbody
-    | Hir.Expr_intrinsic (_, _, _, args) -> List.iter walk_expr args
+        (* Nested captures are references in this scope; nested params
+           are defined only inside the nested body. *)
+        List.iter
+          (fun (n, _) ->
+            if not (List.mem n defined) then referenced := n :: !referenced)
+          ccaptures;
+        walk_block (List.map fst cparams @ defined) cbody
+    | Hir.Expr_intrinsic (_, _, _, args) -> List.iter (walk_expr defined) args
     | Hir.Expr_asm (_, operands) ->
-        List.iter (fun (e, _) -> walk_expr e) operands
-  and walk_block (b : Hir.block) =
-    List.iter
-      (fun (stmt : Hir.stmt) ->
-        match stmt.Hir.sdesc with
-        | Hir.Stmt_decl item -> (
-            match item.Hir.idesc with
-            | Hir.Item_binding { bpattern; binit; _ } ->
-                Option.iter walk_expr binit;
-                let rec pat_names (p : Hir.pattern) =
-                  match p.Hir.pdesc with
-                  | Hir.Pat_name n -> defined := n :: !defined
-                  | Hir.Pat_tuple ps -> List.iter pat_names ps
-                  | Hir.Pat_record (_, fields) ->
-                      List.iter (fun (_, p) -> pat_names p) fields
-                  | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _
-                  | Hir.Pat_path _ | Hir.Pat_invalid ->
-                      ()
-                in
-                pat_names bpattern
-            | Hir.Item_fn _ | Hir.Item_struct _ | Hir.Item_enum _
-            | Hir.Item_type_alias _ | Hir.Item_test _ | Hir.Item_pruned
-            | Hir.Item_invalid ->
-                ())
-        | Hir.Stmt_expr e | Hir.Stmt_defer e | Hir.Stmt_errdefer e ->
-            walk_expr e
-        | Hir.Stmt_assign (_, _, e) -> walk_expr e
-        | Hir.Stmt_return e -> Option.iter walk_expr e
-        | Hir.Stmt_break (_, e) -> Option.iter walk_expr e
-        | Hir.Stmt_continue _ | Hir.Stmt_invalid -> ()
-        | Hir.Stmt_for (_, pat, iter, body) ->
-            walk_expr iter;
-            (match pat.Hir.pdesc with
-            | Hir.Pat_name n -> defined := n :: !defined
-            | _ -> ());
-            walk_block body)
-      b.Hir.bstmts
+        List.iter (fun (e, _) -> walk_expr defined e) operands
+  and pat_names (p : Hir.pattern) =
+    match p.Hir.pdesc with
+    | Hir.Pat_name n -> [ n ]
+    | Hir.Pat_tuple ps -> List.concat_map pat_names ps
+    | Hir.Pat_record (_, fields) ->
+        List.concat_map (fun (_, p) -> pat_names p) fields
+    | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _
+    | Hir.Pat_invalid ->
+        []
+  and walk_block defined (b : Hir.block) =
+    ignore
+      (List.fold_left
+         (fun defined (stmt : Hir.stmt) ->
+           match stmt.Hir.sdesc with
+           | Hir.Stmt_decl item -> (
+               match item.Hir.idesc with
+               | Hir.Item_binding { bpattern; binit; _ } ->
+                   Option.iter (walk_expr defined) binit;
+                   pat_names bpattern @ defined
+               | Hir.Item_fn { fname; _ } -> fname :: defined
+               | Hir.Item_struct _ | Hir.Item_enum _ | Hir.Item_type_alias _
+               | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid ->
+                   defined)
+           | Hir.Stmt_expr e | Hir.Stmt_defer e | Hir.Stmt_errdefer e ->
+               walk_expr defined e;
+               defined
+           | Hir.Stmt_assign (target, _, e) ->
+               (match target with
+               | Hir.Target_expr place -> walk_expr defined place
+               | Hir.Target_pattern pat ->
+                   List.iter
+                     (fun n ->
+                       if not (List.mem n defined) then
+                         referenced := n :: !referenced)
+                     (pat_names pat));
+               walk_expr defined e;
+               defined
+           | Hir.Stmt_return e ->
+               Option.iter (walk_expr defined) e;
+               defined
+           | Hir.Stmt_break (_, e) ->
+               Option.iter (walk_expr defined) e;
+               defined
+           | Hir.Stmt_continue _ | Hir.Stmt_invalid -> defined
+           | Hir.Stmt_for (_, pat, iter, body) ->
+               walk_expr defined iter;
+               walk_block (pat_names pat @ defined) body;
+               defined)
+         defined b.Hir.bstmts)
   in
-  walk_block hbody;
+  walk_block (List.map fst params) hbody;
   let captures =
     List.sort_uniq compare !referenced
-    |> List.filter (fun name -> not (List.mem name !defined))
     |> List.filter_map (fun name ->
         match Name_res.lookup env name with
         | Some sym

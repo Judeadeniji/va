@@ -63,6 +63,7 @@ and state = {
   mutable slots_rev : Mir.slot list;
   mutable lifted_rev : Mir.fn list;
   mutable closure_count : int;
+  fn_name : string;
   ret_ty : Hir.ty;
   decls : Mir.type_decl list;
   fn_names : string list;
@@ -77,6 +78,7 @@ val create :
   fn_names:string list ->
   global_names:string list ->
   ?decls:Mir.type_decl list ->
+  ?fn_name:string ->
   unit ->
   state
 

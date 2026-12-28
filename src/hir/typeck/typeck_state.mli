@@ -21,7 +21,8 @@ type ctx = {
   in_defer : bool;
   in_comptime : bool;
   loops : (string option * Hir.ty option ref) list;
-  narrowing : (string * Hir.ty * bool ref) list;
+  narrowing : (string * Hir.ty * bool ref * Span.t) list;
+  aliases : (string * string * Span.t * Span.t) list ref;
   user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
@@ -63,8 +64,17 @@ val make_ctx :
   ctx
 
 val error : ctx -> string -> Span.t -> string -> unit
-val invalidate_narrowing : ctx -> string -> unit
-val narrowing_ty : ctx -> string -> Hir.ty option
+val invalidate_narrowing_name : ctx -> string -> unit
+val invalidate_narrowing : ctx -> Name_res.env -> string -> unit
+val narrowing_ty : ctx -> Name_res.env -> string -> Hir.ty option
+
+val narrowing_of :
+  ctx ->
+  Name_res.env ->
+  Va_syntax.Ast.expr ->
+  (string * Hir.ty * Hir.ty * Span.t) option
+
+val narrowing_active : ctx -> Name_res.env -> string -> bool
 val mutated_names : Va_syntax.Ast.block -> string list
 val diagnostics : ctx -> Diagnostic.t list
 val has_errors : ctx -> bool

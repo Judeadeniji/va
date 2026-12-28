@@ -36,6 +36,10 @@ let coerce st v target span =
         B.emit_value st "ok" target v.Mir.vprov
           (Mir.Make_error_union (v, false))
           span
+    | payload, Hir.Ty_error_union (inner, _) when payload = inner ->
+        B.emit_value st "unwrap" target v.Mir.vprov (Mir.Unwrap_error v) span
+    | inner, Hir.Ty_optional payload when inner = payload ->
+        B.emit_value st "unwrap" target v.Mir.vprov (Mir.Unwrap_optional v) span
     | Hir.Ty_error_union _, ty when is_error_ty ty ->
         B.emit_value st "err" target v.Mir.vprov
           (Mir.Make_error_union (v, true))
@@ -90,6 +94,18 @@ let checked_binop st op ty =
       false
 
 let rec lower_expr ops st (e : Hir.expr) : Mir.value =
+  let v = lower_expr_raw ops st e in
+  (* Narrowed reads: HIR type is the success/inner type while the slot
+     still holds the union/optional representation. *)
+  match (v.Mir.vty, e.Hir.ety) with
+  | Hir.Ty_error_union (payload, _), ty when ty = payload ->
+      B.emit_value st "unwrap" ty v.Mir.vprov (Mir.Unwrap_error v) e.Hir.espan
+  | Hir.Ty_optional inner, ty when ty = inner ->
+      B.emit_value st "unwrap" ty v.Mir.vprov (Mir.Unwrap_optional v)
+        e.Hir.espan
+  | _ -> v
+
+and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
   let span = e.Hir.espan in
   match e.Hir.edesc with
   | Hir.Expr_literal (kind, text) ->
@@ -523,7 +539,45 @@ and lower_field ops st e base field =
       B.emit_value st "len" e.Hir.ety Mir.Prov_unknown (Mir.Slice_len bv) span
   | _ ->
       let bv = lower_expr ops st base in
-      B.emit_value st field e.Hir.ety bv.Mir.vprov
+      let declared_ty =
+        match base.Hir.ety with
+        | Hir.Ty_record fields -> (
+            match List.find_opt (fun (n, _, _) -> n = field) fields with
+            | Some (_, ty, _) -> ty
+            | None -> e.Hir.ety)
+        | Hir.Ty_named path -> (
+            match Mir.decl_fields st.B.decls path with
+            | Some tys -> (
+                let declared =
+                  List.find_map
+                    (function
+                      | Mir.Decl_struct (n, fs)
+                        when n
+                             =
+                             match List.rev path with
+                             | last :: _ -> last
+                             | [] -> "" ->
+                          Some fs
+                      | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
+                        ->
+                          None)
+                    st.B.decls
+                in
+                ignore tys;
+                match declared with
+                | Some fs -> (
+                    match
+                      List.find_opt
+                        (fun (f : Hir.field) -> f.Hir.fname = field)
+                        fs
+                    with
+                    | Some f -> f.Hir.fty
+                    | None -> e.Hir.ety)
+                | None -> e.Hir.ety)
+            | None -> e.Hir.ety)
+        | _ -> e.Hir.ety
+      in
+      B.emit_value st field declared_ty bv.Mir.vprov
         (Mir.Extract (bv, field))
         span
 
@@ -664,6 +718,23 @@ and reorder_args params args values =
     in
     (ordered, List.rev !extras)
 
+(* Coerce evaluated arguments to declared parameter types (error-union
+   and optional wrapping, slice coercion) at call boundaries. *)
+and coerce_args st span params values =
+  let rec go params values =
+    match (params, values) with
+    | [], _ -> values
+    | (_, ty, true) :: _, v :: rest ->
+        if v.Mir.vty = ty then v :: go params rest
+        else
+          let elem = match ty with Hir.Ty_slice (elem, _) -> elem | t -> t in
+          coerce st v elem span :: go params rest
+    | (_, Hir.Ty_invalid, false) :: prest, v :: rest -> v :: go prest rest
+    | (_, ty, false) :: prest, v :: rest -> coerce st v ty span :: go prest rest
+    | _ :: _, [] -> []
+  in
+  go params values
+
 and lower_call ops st e kind callee args =
   let span = e.Hir.espan in
   match kind with
@@ -715,7 +786,12 @@ and lower_call ops st e kind callee args =
                 | [] -> (evaluated, []))
             | _ -> (evaluated, [])
           in
-          let values = rv :: (ordered @ extras) in
+          let values =
+            match callee.Hir.ety with
+            | Hir.Ty_fn fn_ty ->
+                coerce_args st span fn_ty.Hir.params (rv :: (ordered @ extras))
+            | _ -> rv :: (ordered @ extras)
+          in
           let fn_ref =
             B.emit_value st method_name callee.Hir.ety Mir.Prov_static
               (Mir.Fn_ref [ method_name ]) span
@@ -785,6 +861,11 @@ and lower_plain_call ops st e kind callee args =
         let ordered, extras = reorder_args fn_ty.Hir.params args evaluated in
         ordered @ extras
     | _ -> List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
+  in
+  let values =
+    match callee.Hir.ety with
+    | Hir.Ty_fn fn_ty -> coerce_args st span fn_ty.Hir.params values
+    | _ -> values
   in
   let call_kind =
     match kind with

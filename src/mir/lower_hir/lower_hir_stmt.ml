@@ -438,7 +438,9 @@ and lower_for ops st stmt label pat iterable body =
 
 and lower_function ~target ?(decls = []) ~fn_names ~global_names ~name ~params
     ~ret ~body ~span ~test ~extern_ ?(variadic = false) () =
-  let st = B.create ~target ~ret_ty:ret ~fn_names ~global_names ~decls () in
+  let st =
+    B.create ~target ~ret_ty:ret ~fn_names ~global_names ~decls ~fn_name:name ()
+  in
   let ops = make_ops () in
   B.set_unwind_ops st ops;
   let param_values =
@@ -502,7 +504,9 @@ and make_ops () : B.ops =
       lift_closure =
         (fun st fn_ty params captures body span ->
           st.B.closure_count <- st.B.closure_count + 1;
-          let name = "closure." ^ string_of_int st.B.closure_count in
+          let name =
+            "closure." ^ st.B.fn_name ^ "." ^ string_of_int st.B.closure_count
+          in
           let env_ty =
             Hir.Ty_pointer
               (Hir.Ty_record (List.map (fun (n, t) -> (n, t, false)) captures))

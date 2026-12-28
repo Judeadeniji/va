@@ -23,7 +23,13 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
   (* Taking an address exposes the declared type and lets callees mutate
      through it: narrowed type no longer applies (D-ERR-3). *)
   (match (op, x.Ast.edesc) with
-  | Ast.Addr, Ast.Expr_name [ id ] -> invalidate_narrowing ctx id.Ast.name
+  | Ast.Addr, Ast.Expr_name [ id ] ->
+      if
+        not
+          (List.exists
+             (fun (_, _, _, addr_span) -> addr_span = span)
+             !(ctx.aliases))
+      then invalidate_narrowing ctx env id.Ast.name
   | _ -> ());
   let hx : Hir.expr = check_expr ctx env ~expected x in
   let ty =

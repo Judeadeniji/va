@@ -4,7 +4,6 @@ module T = Typeck_types
 
 let define_local ctx env name ty mutable_ span =
   (* A fresh binding shadows any narrowed outer binding of the same name. *)
-  invalidate_narrowing ctx name;
   let env', dup =
     Name_res.define env
       {
@@ -171,7 +170,39 @@ let visibility = function
   | Ast.Pub -> Hir.Pub
   | Ast.Pub_package -> Hir.Pub_package
 
+let register_alias ctx env ptr_name (init : Ast.expr) =
+  let rec root (e : Ast.expr) =
+    match e.Ast.edesc with
+    | Ast.Expr_name [ id ] -> Some id.Ast.name
+    | Ast.Expr_field (r, field) -> (
+        match root r with
+        | Some base -> Some (base ^ "." ^ field.Ast.name)
+        | None -> None)
+    | Ast.Expr_index (r, _) -> root r
+    | _ -> None
+  in
+  match init.Ast.edesc with
+  | Ast.Expr_unary (Ast.Addr, operand) -> (
+      match root operand with
+      | Some target -> (
+          let root_name =
+            match String.index_opt target '.' with
+            | Some i -> String.sub target 0 i
+            | None -> target
+          in
+          match Name_res.lookup env root_name with
+          | Some sym ->
+              ctx.aliases :=
+                (ptr_name, target, sym.Name_res.sspan, init.Ast.espan)
+                :: !(ctx.aliases)
+          | None -> ())
+      | None -> ())
+  | _ -> ()
+
 let check_binding checker ctx env (b : Ast.binding) span =
+  (match (b.bpattern.Ast.pat_desc, b.binit) with
+  | Ast.Pat_name id, Some init -> register_alias ctx env id.Ast.name init
+  | _ -> ());
   let annotated = Option.map (T.resolve_ty ctx) b.bty in
   let hinit = Option.map (checker.expr ctx env ~expected:annotated) b.binit in
   let ty =
@@ -211,20 +242,52 @@ let check_binding checker ctx env (b : Ast.binding) span =
 
 let rec check_block checker ctx env ~expected (block : Ast.block) : Hir.block =
   let env = Name_res.push_scope env in
-  let rec go env acc = function
-    | [] -> (env, List.rev acc)
+  let block_diverges (b : Ast.block) =
+    match List.rev b.Ast.bstmts with
+    | { Ast.sdesc = Ast.Stmt_return _; _ } :: _
+    | { Ast.sdesc = Ast.Stmt_break _; _ } :: _
+    | { Ast.sdesc = Ast.Stmt_continue _; _ } :: _ ->
+        true
+    | _ -> false
+  in
+  (* Early-exit narrowing: if (@is_error(v)) { return } narrows v to the
+     success type for the rest of the block (and symmetric else case). *)
+  let ctx_after_stmt ctx env (stmt : Ast.stmt) =
+    match stmt.Ast.sdesc with
+    | Ast.Stmt_expr { Ast.edesc = Ast.Expr_if ife; _ } -> (
+        match narrowing_of ctx env ife.Ast.if_cond with
+        | Some (name, then_ty, else_ty, bspan) -> (
+            if ife.Ast.if_else = None && block_diverges ife.Ast.if_then then
+              {
+                ctx with
+                narrowing = (name, else_ty, ref true, bspan) :: ctx.narrowing;
+              }
+            else
+              match ife.Ast.if_else with
+              | Some (Ast.Else_block b) when block_diverges b ->
+                  {
+                    ctx with
+                    narrowing =
+                      (name, then_ty, ref true, bspan) :: ctx.narrowing;
+                  }
+              | _ -> ctx)
+        | None -> ctx)
+    | _ -> ctx
+  in
+  let rec go ctx env acc = function
+    | [] -> (ctx, env, List.rev acc)
     | stmt :: rest ->
         let env', hstmts = check_stmt checker ctx env stmt in
-        go env' (List.rev_append hstmts acc) rest
+        go (ctx_after_stmt ctx env stmt) env' (List.rev_append hstmts acc) rest
   in
   let hstmts =
     match List.rev block.bstmts with
     | { Ast.sdesc = Ast.Stmt_expr last; sspan } :: rev_rest ->
-        let env', hrest = go env [] (List.rev rev_rest) in
-        let hlast = checker.expr ctx env' ~expected last in
+        let ctx', env', hrest = go ctx env [] (List.rev rev_rest) in
+        let hlast = checker.expr ctx' env' ~expected last in
         hrest @ [ { Hir.sdesc = Hir.Stmt_expr hlast; sspan } ]
     | _ ->
-        let _, hstmts = go env [] block.bstmts in
+        let _, _, hstmts = go ctx env [] block.bstmts in
         hstmts
   in
   let bty =
@@ -351,7 +414,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
         check_pattern checker ctx (Name_res.push_scope env) elem_ty false pat
       in
       let break_ty = ref None in
-      List.iter (invalidate_narrowing ctx) (mutated_names body);
+      List.iter (invalidate_narrowing_name ctx) (mutated_names body);
       let ctx' = { ctx with loops = (label, break_ty) :: ctx.loops } in
       let hbody = check_block checker ctx' body_env ~expected:None body in
       (env, [ one (Hir.Stmt_for (label, hpat, hiter, hbody)) ])
@@ -388,6 +451,7 @@ and check_assign checker ctx env target op rhs span =
           match Name_res.lookup env id.name with
           | None ->
               (* Bare binding (D-VAL-1). *)
+              register_alias ctx env id.name rhs;
               let hrhs = checker.expr ctx env ~expected:None rhs in
               let env' = define_local ctx env id.name hrhs.ety false id.nspan in
               ( env',
@@ -424,11 +488,27 @@ and check_assign checker ctx env target op rhs span =
               let hrhs = checker.expr ctx env ~expected:(Some sym.sty) rhs in
               Typeck_expr.check_assignable ctx rhs.espan hrhs.ety sym.sty
                 "assignment";
-              invalidate_narrowing ctx id.name;
+              invalidate_narrowing ctx env id.name;
               let hplace = checker.expr ctx env ~expected:None place in
               (env, [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ])
           )
       | _ ->
+          (* Mutation through a pre-narrowing alias is rejected while the
+             target is narrowed (D-ERR-3). *)
+          (match place.Ast.edesc with
+          | Ast.Expr_unary (Ast.Deref, { Ast.edesc = Ast.Expr_name [ pid ]; _ })
+            -> (
+              match
+                List.find_opt
+                  (fun (ptr, _, _, _) -> ptr = pid.Ast.name)
+                  !(ctx.aliases)
+              with
+              | Some (_, target, _, _) when narrowing_active ctx env target ->
+                  error ctx "E0307" span
+                    ("mutation through alias `" ^ pid.Ast.name ^ "` while `"
+                   ^ target ^ "` is narrowed (D-ERR-3)")
+              | _ -> ())
+          | _ -> ());
           let hplace = checker.expr ctx env ~expected:None place in
           (* D-VAL-1/D-TYP-6: compound assignment and index assignment
              require mutable access at the binding level. Parameters carry
@@ -484,7 +564,8 @@ and check_assign checker ctx env target op rhs span =
               | _ -> ())
           | _ -> ());
           let hrhs = checker.expr ctx env ~expected:(Some hplace.ety) rhs in
-          List.iter (invalidate_narrowing ctx)
+          List.iter
+            (invalidate_narrowing ctx env)
             (mutated_names
                {
                  Ast.bstmts =

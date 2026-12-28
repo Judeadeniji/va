@@ -7,7 +7,11 @@ let rec check_name ctx env path span =
   let names = path_names path in
   match names with
   | [ name ] -> (
-      match narrowing_ty ctx name with
+      List.iter
+        (fun (ptr, target, _, _) ->
+          if ptr = name then invalidate_narrowing ctx env target)
+        !(ctx.aliases);
+      match narrowing_ty ctx env name with
       | Some ty -> mk ty (Hir.Expr_name names) span
       | None -> (
           match Name_res.lookup env name with
@@ -228,7 +232,7 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
   (* Qualified enum variant / module member written with dots parses as
      field access over a name; route those through name resolution. *)
   match recv.Ast.edesc with
-  | Ast.Expr_name path ->
+  | Ast.Expr_name path -> (
       let names = path_names path @ [ id.name ] in
       let head = List.hd names in
       if
@@ -240,7 +244,22 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
       then check_name ctx env (path @ [ id ]) span
       else
         let hrecv = check_expr ctx env ~expected:None recv in
-        field_of ctx hrecv id span
+        let hf = field_of ctx hrecv id span in
+        match path with
+        | [ root ] -> (
+            match Name_res.lookup env root.Ast.name with
+            | Some sym -> (
+                match
+                  List.find_opt
+                    (fun (n, _, valid, bspan) ->
+                      n = root.Ast.name ^ "." ^ id.name
+                      && !valid && bspan = sym.Name_res.sspan)
+                    ctx.narrowing
+                with
+                | Some (_, ty, _, _) -> { hf with Hir.ety = ty }
+                | None -> hf)
+            | None -> hf)
+        | _ -> hf)
   | _ ->
       let hrecv = check_expr ctx env ~expected:None recv in
       field_of ctx hrecv id span
