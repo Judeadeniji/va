@@ -3,8 +3,24 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
-let check_unary ctx env op x span ~check_expr =
-  let hx : Hir.expr = check_expr ctx env ~expected:None x in
+let rec check_unary ctx env ~expected op x span ~check_expr =
+  (* Negative literal: fold sign into the literal and check magnitude
+     against the signed bound so the i64 minimum is writable and does
+     not trap as a runtime negation (D-TYP-1). *)
+  match (op, x.Ast.edesc, expected) with
+  | Ast.Neg, Ast.Expr_literal lit, Some (Hir.Ty_int width)
+    when lit.Ast.lkind = Ast.Lit_int ->
+      if not (T.int_literal_fits ("-" ^ lit.Ast.ltext) width) then
+        error ctx "E0306" x.Ast.espan
+          ("integer literal -" ^ lit.Ast.ltext ^ " does not fit in "
+          ^ Hir_pp.ty_to_string (Hir.Ty_int width));
+      mk (Hir.Ty_int width)
+        (Hir.Expr_literal (Hir.Lit_int, "-" ^ lit.Ast.ltext))
+        span
+  | _ -> check_unary_rest ctx env ~expected op x span ~check_expr
+
+and check_unary_rest ctx env ~expected op x span ~check_expr =
+  let hx : Hir.expr = check_expr ctx env ~expected x in
   let ty =
     match op with
     | Ast.Neg ->
@@ -210,6 +226,15 @@ let check_list ctx env ~expected elems span ~check_expr =
   mk ty (Hir.Expr_list helems) span
 
 let check_record ctx env ~expected name fields span ~check_expr =
+  let rec dup_check seen = function
+    | [] -> ()
+    | (id, _) :: rest ->
+        if List.mem id.Ast.name seen then
+          error ctx "E0300" id.Ast.nspan
+            ("duplicate field `" ^ id.Ast.name ^ "` in record literal");
+        dup_check (id.Ast.name :: seen) rest
+  in
+  dup_check [] fields;
   let declared_fields, result_ty =
     match name with
     | Some path -> (

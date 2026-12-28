@@ -42,7 +42,8 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
             ("dot shorthand `." ^ id.name ^ "` needs an expected enum type");
           mk Hir.Ty_invalid (Hir.Expr_dot_shorthand id.name) span)
   | Ast.Expr_unary (op, x) ->
-      Typeck_ops.check_unary ctx env op x span ~check_expr:(check checker)
+      Typeck_ops.check_unary ctx env ~expected op x span
+        ~check_expr:(check checker)
   | Ast.Expr_binary (op, a, b) ->
       Typeck_ops.check_binary ctx env ~expected op a b span
         ~check_expr:(check checker)

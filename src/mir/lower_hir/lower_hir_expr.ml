@@ -128,9 +128,17 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
         | Hir.Ty_tuple _ -> Mir.Agg_tuple
         | _ -> Mir.Agg_array
       in
-      B.emit_value st "agg" e.Hir.ety Mir.Prov_unknown
-        (Mir.Aggregate (kind, values))
-        span
+      let agg_ty =
+        match e.Hir.ety with
+        | Hir.Ty_slice (elem, _) -> Hir.Ty_array (Some (List.length elems), elem)
+        | t -> t
+      in
+      let agg =
+        B.emit_value st "agg" agg_ty Mir.Prov_unknown
+          (Mir.Aggregate (kind, values))
+          span
+      in
+      coerce st agg e.Hir.ety span
   | Hir.Expr_record (path, fields) ->
       let values = List.map (fun (_, fe) -> lower_expr ops st fe) fields in
       B.emit_value st "record" e.Hir.ety Mir.Prov_unknown

@@ -81,8 +81,8 @@ Error union propagation from main exits 1.
   $ cat > err.va <<'EOF'
   > enum(error) FileError { NotFound, Denied }
   > fn read_it(): i32 | FileError { FileError.NotFound }
-  > fn main(): i32 | FileError { var v = read_it()?
-  >     v }
+  > fn main(): void | FileError { var v = read_it()?
+  >     if v == 0 { } }
   > EOF
   $ ../../src/main.exe run err.va; echo "exit=$?"
   exit=1

@@ -3,6 +3,7 @@
 val check_unary :
   Typeck_state.ctx ->
   Name_res.env ->
+  expected:Hir.ty option ->
   Va_syntax.Ast.unop ->
   Va_syntax.Ast.expr ->
   Va_base.Span.t ->

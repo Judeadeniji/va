@@ -12,8 +12,35 @@ let collect_decls ctx (file : Ast.file) : decls =
   let enums = ref [] in
   let aliases = ref [] in
   let seen = ref [] in
+  let reserved =
+    [
+      "i8";
+      "i16";
+      "i32";
+      "i64";
+      "isize";
+      "u8";
+      "u16";
+      "u32";
+      "u64";
+      "usize";
+      "f16";
+      "f32";
+      "f64";
+      "bool";
+      "char";
+      "str";
+      "void";
+      "never";
+      "error";
+      "type";
+    ]
+  in
   let declare name span =
-    if List.mem name !seen then
+    if List.mem name reserved then
+      error ctx "E0201" span
+        ("`" ^ name ^ "` is a builtin type name and cannot be redeclared")
+    else if List.mem name !seen then
       error ctx "E0201" span ("duplicate declaration of `" ^ name ^ "`")
     else seen := name :: !seen
   in
@@ -76,7 +103,81 @@ let collect_decls ctx (file : Ast.file) : decls =
         | _ -> None)
       file.fitems
   in
-  { structs; enums; aliases = !aliases }
+  (* D-TYP-4: a struct/enum containing itself by value has infinite
+     size; indirection (pointer, slice, str, fn) breaks the cycle. *)
+  let decls = { structs; enums; aliases = !aliases } in
+  let ctx1 = { ctx with decls } in
+  let rec contains stack ty =
+    match ty with
+    | Hir.Ty_named path -> (
+        let name = match List.rev path with n :: _ -> n | [] -> "" in
+        if List.mem name stack then Some name
+        else
+          match T.struct_fields ctx1 path with
+          | Some fields ->
+              List.find_map
+                (fun (f : Hir.field) -> contains (name :: stack) f.fty)
+                fields
+          | None -> (
+              match T.enum_variants ctx1 path with
+              | Some (_, variants) ->
+                  List.find_map
+                    (fun (v : Hir.variant) ->
+                      List.find_map
+                        (fun (f : Hir.field) -> contains (name :: stack) f.fty)
+                        v.vpayload)
+                    variants
+              | None -> None))
+    | Hir.Ty_optional inner | Hir.Ty_array (_, inner) -> contains stack inner
+    | Hir.Ty_tuple elems -> List.find_map (contains stack) elems
+    | Hir.Ty_record fields ->
+        List.find_map (fun (_, t, _) -> contains stack t) fields
+    | Hir.Ty_union members -> List.find_map (contains stack) members
+    | Hir.Ty_error_union (payload, _) -> contains stack payload
+    | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+    | Hir.Ty_char | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+    | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_fn _ | Hir.Ty_error
+    | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+    | Hir.Ty_type | Hir.Ty_invalid ->
+        None
+  in
+  List.iter
+    (fun (item : Ast.item) ->
+      match item.idesc with
+      | Ast.Item_struct s -> (
+          match
+            List.find_map
+              (fun (f : Ast.field) ->
+                contains [ s.sname.name ] (T.resolve_ty ctx1 f.fty))
+              s.sfields
+          with
+          | Some cycle ->
+              error ctx "E0320" s.sname.nspan
+                ("struct `" ^ s.sname.name
+               ^ "` contains itself by value through `" ^ cycle
+               ^ "` has infinite size (D-TYP-4); use a pointer or slice")
+          | None -> ())
+      | Ast.Item_enum e -> (
+          match
+            List.find_map
+              (fun (v : Ast.variant) ->
+                List.find_map
+                  (fun (f : Ast.field) ->
+                    contains [ e.ename.name ] (T.resolve_ty ctx1 f.fty))
+                  v.vpayload)
+              e.evariants
+          with
+          | Some cycle ->
+              error ctx "E0320" e.ename.nspan
+                ("enum `" ^ e.ename.name
+               ^ "` contains itself by value through `" ^ cycle
+               ^ "` has infinite size (D-TYP-4); use a pointer or slice")
+          | None -> ())
+      | Ast.Item_fn _ | Ast.Item_type_alias _ | Ast.Item_binding _
+      | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid ->
+          ())
+    file.fitems;
+  decls
 
 let fn_symbol ctx (item : Ast.item) =
   match item.idesc with
@@ -223,14 +324,24 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
             let ret =
               match annotated_ret with
               | Some t ->
-                  if hb.Hir.bty <> Hir.Ty_void || t = Hir.Ty_void then
-                    Typeck_expr.check_assignable ctx body.bspan hb.Hir.bty t
-                      "function body";
+                  Typeck_expr.check_assignable ctx body.bspan hb.Hir.bty t
+                    "function body";
                   t
               | None -> hb.Hir.bty
             in
             (Some hb, ret)
       in
+      (* D-RUN-1: exactly three main signatures. *)
+      (if f.fname.name = "main" then
+         let ret_ok =
+           match ret with
+           | Hir.Ty_void | Hir.Ty_int Hir.I32 -> true
+           | Hir.Ty_error_union (Hir.Ty_void, _) -> true
+           | _ -> false
+         in
+         if hparams <> [] || variadic || not ret_ok then
+           error ctx "E0300" span
+             "invalid main signature (D-RUN-1): void, void | error, or i32");
       mk
         (Hir.Item_fn
            {

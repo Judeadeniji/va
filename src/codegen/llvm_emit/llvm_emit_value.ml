@@ -164,19 +164,39 @@ let rec convert st (v : Mir.value) operand target =
     match (src, target) with
     | _, Hir.Ty_void | _, Hir.Ty_never -> operand
     | Hir.Ty_void, _ | Hir.Ty_never, _ -> T.zero ctx target
+    | Hir.Ty_null, Hir.Ty_optional _ -> "zeroinitializer"
+    | Hir.Ty_array (Some n, _), Hir.Ty_slice _ ->
+        let slot = S.fresh st in
+        S.line st (Printf.sprintf "  %s = alloca %s" slot src_ll);
+        S.line st (Printf.sprintf "  store %s %s, ptr %s" src_ll operand slot);
+        let base = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i64 0" base
+             src_ll slot);
+        let agg = insert st dst_ll "zeroinitializer" "ptr" base 0 in
+        insert st dst_ll agg
+          (Printf.sprintf "i%d" (T.ptr_bits ctx))
+          (string_of_int n) 1
     | Hir.Ty_optional inner, _ when inner = target ->
         extract_idx st src_ll operand 1
-    | _, Hir.Ty_optional inner ->
+    | _, Hir.Ty_optional inner -> (
         let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
         let inner_op =
           if src = inner then operand else convert st v operand inner
         in
-        insert st dst_ll agg (T.llvm_ty ctx inner) inner_op 1
+        match inner with
+        | Hir.Ty_void | Hir.Ty_never -> insert st dst_ll agg "i8" "0" 1
+        | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) inner_op 1)
     | Hir.Ty_error_union (payload, _), _ when payload = target ->
         extract_idx st src_ll operand 1
     | _, Hir.Ty_error_union (payload, _) ->
         if src = payload then
-          insert st dst_ll "zeroinitializer" (T.llvm_ty ctx payload) operand 1
+          match payload with
+          | Hir.Ty_void | Hir.Ty_never ->
+              insert st dst_ll "zeroinitializer" "i8" "0" 1
+          | _ ->
+              insert st dst_ll "zeroinitializer" (T.llvm_ty ctx payload) operand
+                1
         else
           (* Error value into union: tag = discriminant + 1. *)
           let tag = error_tag_of st v operand in
@@ -336,15 +356,29 @@ let build_aggregate st ty kind values operands =
   let ll = T.llvm_ty ctx ty in
   match kind with
   | Mir.Agg_tuple | Mir.Agg_array ->
-      List.fold_left2
-        (fun agg (v : Mir.value) op ->
-          insert st ll agg (T.llvm_ty ctx v.Mir.vty) op
-            (List.length (List.filter (fun x -> x.Mir.vid < v.Mir.vid) values)))
-        "zeroinitializer" values operands
+      let elem_tys =
+        match ty with
+        | Hir.Ty_tuple elems -> elems
+        | Hir.Ty_array (_, elem) -> List.map (fun _ -> elem) values
+        | Hir.Ty_record fields -> List.map (fun (_, t, _) -> t) fields
+        | _ -> List.map (fun (v : Mir.value) -> v.Mir.vty) values
+      in
+      List.fold_left
+        (fun (agg, idx) ((v : Mir.value), op) ->
+          let elem_ty =
+            match List.nth_opt elem_tys idx with
+            | Some t -> t
+            | None -> v.Mir.vty
+          in
+          let converted = convert st v op elem_ty in
+          (insert st ll agg (T.llvm_ty ctx elem_ty) converted idx, idx + 1))
+        ("zeroinitializer", 0)
+        (List.combine values operands)
+      |> fst
   | Mir.Agg_record (_, field_names) ->
       let fields = Option.value (T.struct_fields ctx ty) ~default:[] in
       List.fold_left2
-        (fun agg name op ->
+        (fun agg name (v, op) ->
           match T.field_index ctx ty name with
           | Some idx ->
               let fty =
@@ -352,9 +386,11 @@ let build_aggregate st ty kind values operands =
                 | Some f -> f.Hir.fty
                 | None -> Hir.Ty_invalid
               in
-              insert st ll agg (T.llvm_ty ctx fty) op idx
+              let converted = convert st v op fty in
+              insert st ll agg (T.llvm_ty ctx fty) converted idx
           | None -> agg)
-        "zeroinitializer" field_names operands
+        "zeroinitializer" field_names
+        (List.combine values operands)
   | Mir.Agg_variant path -> (
       let idx = T.variant_index ctx ty path in
       let agg = insert st ll "zeroinitializer" "i32" (string_of_int idx) 0 in

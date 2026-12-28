@@ -302,9 +302,21 @@ let rec llvm_ty ctx ty =
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
   | Hir.Ty_fn _ | Hir.Ty_null ->
       "ptr"
-  | Hir.Ty_optional inner -> Printf.sprintf "{ i1, %s }" (llvm_ty ctx inner)
+  | Hir.Ty_optional inner ->
+      (* Void payloads use an i8 dummy: LLVM forbids void in aggregates. *)
+      let inner_ll =
+        match inner with
+        | Hir.Ty_void | Hir.Ty_never -> "i8"
+        | _ -> llvm_ty ctx inner
+      in
+      Printf.sprintf "{ i1, %s }" inner_ll
   | Hir.Ty_error_union (payload, _) ->
-      Printf.sprintf "{ i32, %s }" (llvm_ty ctx payload)
+      let payload_ll =
+        match payload with
+        | Hir.Ty_void | Hir.Ty_never -> "i8"
+        | _ -> llvm_ty ctx payload
+      in
+      Printf.sprintf "{ i32, %s }" payload_ll
   | Hir.Ty_array (Some n, elem) ->
       Printf.sprintf "[%d x %s]" n (llvm_ty ctx elem)
   | Hir.Ty_array (None, _) -> Printf.sprintf "{ ptr, i%d }" ptr

@@ -62,7 +62,10 @@ let emit_instr st (instr : Mir.instr) =
       match result with
       | Some r -> assign st result (V.const_operand st r kind text)
       | None -> ())
-  | Mir.Null -> assign st result "null"
+  | Mir.Null -> (
+      match result with
+      | Some r -> assign st result (T.zero ctx r.Mir.vty)
+      | None -> ())
   | Mir.Zero ty -> assign st result (T.zero ctx ty)
   | Mir.Alloca slot -> assign st result (slot_name slot)
   | Mir.Addr_of slot -> assign st result (slot_name slot)
@@ -180,20 +183,26 @@ let emit_instr st (instr : Mir.instr) =
       | None -> ())
   | Mir.Make_optional inner -> (
       match (result, inner) with
-      | Some r, Some v ->
+      | Some r, Some v -> (
           let agg = S.fresh st in
           S.line st
             (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i1 true, 0"
                agg (T.llvm_ty ctx r.Mir.vty));
-          assign_typed st result
-            (Printf.sprintf "insertvalue %s %s, %s %s, 1"
-               (T.llvm_ty ctx r.Mir.vty) agg (T.llvm_ty ctx v.Mir.vty)
-               (S.operand st v))
+          match v.Mir.vty with
+          | Hir.Ty_void | Hir.Ty_never ->
+              assign_typed st result
+                (Printf.sprintf "insertvalue %s %s, i8 0, 1"
+                   (T.llvm_ty ctx r.Mir.vty) agg)
+          | _ ->
+              assign_typed st result
+                (Printf.sprintf "insertvalue %s %s, %s %s, 1"
+                   (T.llvm_ty ctx r.Mir.vty) agg (T.llvm_ty ctx v.Mir.vty)
+                   (S.operand st v)))
       | Some r, None -> assign st result (T.zero ctx r.Mir.vty)
       | None, _ -> ())
   | Mir.Make_error_union (v, is_error) -> (
       match result with
-      | Some r ->
+      | Some r -> (
           if is_error then
             let converted = V.convert st v (S.operand st v) r.Mir.vty in
             assign st result converted
@@ -204,9 +213,15 @@ let emit_instr st (instr : Mir.instr) =
               | _ -> v.Mir.vty
             in
             let op = V.convert st v (S.operand st v) payload in
-            assign_typed st result
-              (Printf.sprintf "insertvalue %s zeroinitializer, %s %s, 1"
-                 (T.llvm_ty ctx r.Mir.vty) (T.llvm_ty ctx payload) op)
+            match payload with
+            | Hir.Ty_void | Hir.Ty_never ->
+                assign_typed st result
+                  (Printf.sprintf "insertvalue %s zeroinitializer, i8 0, 1"
+                     (T.llvm_ty ctx r.Mir.vty))
+            | _ ->
+                assign_typed st result
+                  (Printf.sprintf "insertvalue %s zeroinitializer, %s %s, 1"
+                     (T.llvm_ty ctx r.Mir.vty) (T.llvm_ty ctx payload) op))
       | None -> ())
   | Mir.Is_error v ->
       let tag = S.fresh st in

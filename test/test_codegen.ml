@@ -54,14 +54,15 @@ fn main(): i32 { area(Shape.Circle(radius: 3)) }|}
   check "error-union"
     {|enum(error) FileError { NotFound, Denied }
 fn read_it(): i32 | FileError { FileError.NotFound }
-fn main(): i32 | FileError { var v = read_it()?
- v }|}
-    [ "{ i32, i32 }"; "define { i32, i32 } @main()" ];
+fn work(): i32 | FileError { var v = read_it()?
+ v }
+fn main(): i32 { 42 }|}
+    [ "{ i32, i32 }"; "define { i32, i32 } @va.work" ];
   [%expect
     {|
     slice ub_free=true [{ ptr, i64 }]=true [index out of bounds]=true
     enum ub_free=true [{ i32, [4 x i8] }]=true [define i32 @va.area]=true
-    error-union ub_free=true [{ i32, i32 }]=true [define { i32, i32 } @main()]=true |}]
+    error-union ub_free=true [{ i32, i32 }]=true [define { i32, i32 } @va.work]=true |}]
 
 let%expect_test "codegen defer panic unwind and extern thunk" =
   check "defer-panic"
