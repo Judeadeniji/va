@@ -12,6 +12,18 @@ D-SYS intrinsics rotate/unaligned work.
     %t1 = insertvalue { ptr, ptr } zeroinitializer, ptr @va_missing, 0
   $ ../../src/main.exe run ffi.va 2>&1 | head -1
   ld.lld: error: undefined symbol: va_missing
+  $ cat > libc_tls.va <<'EOF'
+  > extern "c" fn malloc(n: usize): [*]u8
+  > extern "c" fn free(p: [*]u8): void
+  > fn main(): i32 {
+  >     const p = unsafe { malloc(32) }
+  >     if p == null { return 1 }
+  >     unsafe { free(p) }
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe run -lc libc_tls.va; echo $?
+  0
   $ cat > floatcast.va <<'EOF'
   > fn main(): i32 {
   >     const x: f64 = 1.0 / 0.0
