@@ -260,6 +260,10 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                 when self_ty = Hir.Ty_pointer recv_ty && through_optional recv
                 ->
                   error_pointer_into_optional ctx recv.espan
+              | (_, self_ty, _) :: _ when self_ty = Hir.Ty_pointer recv_ty -> (
+                  match union_payload_place ctx env ~root_counts:true recv with
+                  | Some kind -> error_pointer_into_union ctx recv.espan kind
+                  | None -> ())
               | _ -> ()
             in
             (* A real imported method wins over the compiler surface

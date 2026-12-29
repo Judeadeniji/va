@@ -43,3 +43,15 @@ Representation conformance landed 2026-12-29: `?*T`, `?[*]T`, and
 so an extern C function returning `?[*:0]u8` receives a plain C
 pointer. Nested `??*T` keeps a tag, because the inner optional can
 itself be null.
+
+Extension landed 2026-12-29: the same rule covers union and
+error-union payloads. Narrowing (`@is_error`, `is`) makes the
+payload readable, not addressable: address-of a payload place
+(`&u.inner` for a narrowed `u : Big | E`, including through a
+struct field holding the union) and pointer-receiver method calls
+on a narrowed union value are compile errors, in `unsafe` too,
+because assigning another variant would leave the pointer reading
+stale payload storage from safe code. Address-of the whole union
+(`&u : *(Big | E)`) and copying the payload out remain legal.
+Verified trigger before the fix: `&u.inner`, then `u = E.Bad`,
+then safe `p.x + p.y` read the overwritten payload.

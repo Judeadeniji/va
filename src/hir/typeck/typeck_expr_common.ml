@@ -79,6 +79,83 @@ let error_pointer_into_optional ctx span =
      `&value`, or store a pointer in the optional itself as `?*T` and unwrap \
      it to a `*T`"
 
+(* A place inside a union, error-union, or optional payload, reached by
+   narrowing: [&u.inner] where [u : Big | E] is narrowed to [Big]. The
+   pointer would alias payload storage that assigning another variant
+   invalidates, and safe field access through it would read the stale
+   payload. VA has no pointers into unions either; copy the payload out
+   first. [root_counts] is for pointer-receiver methods, where the
+   receiver itself is the payload place; a plain [&u] is a pointer to
+   the whole union and stays allowed. Returns the union kind for the
+   diagnostic. *)
+type place_segment = Seg_field of string | Seg_index of int option | Seg_deref
+
+let union_payload_place ctx env ~root_counts (e : Ast.expr) =
+  let rec segments acc (e : Ast.expr) =
+    match e.Ast.edesc with
+    | Ast.Expr_name [ id ] -> Some (id.Ast.name, acc)
+    | Ast.Expr_field (base, id) -> segments (Seg_field id.Ast.name :: acc) base
+    | Ast.Expr_index (base, _) -> segments (Seg_index None :: acc) base
+    | Ast.Expr_tuple_index (base, n) ->
+        segments (Seg_index (int_of_string_opt n) :: acc) base
+    | Ast.Expr_unary (Ast.Deref, base) -> segments (Seg_deref :: acc) base
+    | _ -> None
+  in
+  match segments [] e with
+  | None -> None
+  | Some (root, segs) -> (
+      match Name_res.lookup env root with
+      | None -> None
+      | Some sym ->
+          let kind_of = function
+            | Hir.Ty_error_union _ -> Some "error union"
+            | Hir.Ty_union _ -> Some "union"
+            | Hir.Ty_optional _ -> Some "optional"
+            | _ -> None
+          in
+          let rec walk ty = function
+            | [] -> if root_counts then kind_of ty else None
+            | seg :: rest -> (
+                match kind_of ty with
+                | Some kind -> Some kind
+                | None -> (
+                    let next =
+                      match (seg, ty) with
+                      | Seg_field name, Hir.Ty_record fields ->
+                          Option.map
+                            (fun (_, t, _) -> t)
+                            (List.find_opt (fun (n, _, _) -> n = name) fields)
+                      | Seg_field name, Hir.Ty_named path -> (
+                          match T.struct_fields ctx path with
+                          | Some fields ->
+                              Option.map
+                                (fun (f : Hir.field) -> f.Hir.fty)
+                                (List.find_opt
+                                   (fun (f : Hir.field) -> f.Hir.fname = name)
+                                   fields)
+                          | None -> None)
+                      | Seg_index None, Hir.Ty_slice (elem, _) -> Some elem
+                      | Seg_index None, Hir.Ty_array (_, elem) -> Some elem
+                      | Seg_index (Some n), Hir.Ty_tuple members ->
+                          List.nth_opt members n
+                      | Seg_deref, Hir.Ty_pointer inner -> Some inner
+                      | Seg_deref, Hir.Ty_many_pointer inner -> Some inner
+                      | Seg_deref, Hir.Ty_sentinel_pointer (_, inner) ->
+                          Some inner
+                      | _ -> None
+                    in
+                    match next with Some ty' -> walk ty' rest | None -> None))
+          in
+          walk sym.Name_res.sty segs)
+
+let error_pointer_into_union ctx span kind =
+  error ctx "E0305" span
+    ("cannot take the address of a " ^ kind
+   ^ " payload: VA has no pointers into unions, because assigning another \
+      variant would leave the pointer reading stale payload storage. Copy the \
+      value out first, for example `var value = u` after checking which \
+      variant it holds, and take `&value`")
+
 let path_names path = List.map (fun (id : Ast.ident) -> id.name) path
 let builtin_variants = Hir.builtin_variant_names
 let builtin_type_names = Typeck_stdlib.builtin_type_names

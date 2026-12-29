@@ -151,3 +151,80 @@ null when absent:
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu c_getenv.va; echo exit=$?
   exit=42
+
+No pointers into union or error-union payloads either: narrowing
+does not make the payload place addressable, because assigning
+another variant would leave the pointer reading stale storage.
+The whole-union pointer and copying the payload out stay legal:
+
+  $ cat > union_payload.va <<'EOF'
+  > enum(error) E { Bad }
+  > struct Inner { pub x: i32, pub y: i32 }
+  > struct Big { pub inner: Inner, pub b: i32 }
+  > fn main(): i32 {
+  >     var u: Big | E = Big { inner: Inner { x: 40, y: 2 }, b: 0 }
+  >     if @is_error(u) { return 1 }
+  >     var p = &u.inner
+  >     u = E.Bad
+  >     return p.x + p.y
+  > }
+  > EOF
+  $ ../../src/main.exe check union_payload.va 2>&1 | grep -o 'no pointers into unions'
+  no pointers into unions
+  $ cat > union_payload_field.va <<'EOF'
+  > enum(error) E { Bad }
+  > struct Inner { pub x: i32 }
+  > struct Big { pub inner: Inner }
+  > struct Holder { pub u: Big | E }
+  > fn main(): i32 {
+  >     var h = Holder { u: Big { inner: Inner { x: 42 } } }
+  >     if @is_error(h.u) { return 1 }
+  >     var p = unsafe { &h.u.inner }
+  >     return p.x
+  > }
+  > EOF
+  $ ../../src/main.exe check union_payload_field.va 2>&1 | grep -o 'no pointers into unions'
+  no pointers into unions
+  $ cat > union_payload_method.va <<'EOF'
+  > enum(error) E { Bad }
+  > struct Big { pub a: i32 }
+  > fn bump(self: *Big): void { unsafe { (*self).a += 1 } }
+  > fn main(): i32 {
+  >     var u: Big | E = Big { a: 41 }
+  >     if @is_error(u) { return 1 }
+  >     u.bump()
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check union_payload_method.va 2>&1 | grep -o 'no pointers into unions'
+  no pointers into unions
+  $ cat > general_union_payload.va <<'EOF'
+  > struct Big { pub a: i32, pub b: i32 }
+  > fn main(): i32 {
+  >     var u: Big | str = Big { a: 40, b: 2 }
+  >     if u is Big {
+  >         var p = &u.a
+  >         u = "x"
+  >         return unsafe { *p } + 2
+  >     }
+  >     return 1
+  > }
+  > EOF
+  $ ../../src/main.exe check general_union_payload.va 2>&1 | grep -o 'no pointers into unions'
+  no pointers into unions
+  $ cat > union_copy_out.va <<'EOF'
+  > enum(error) E { Bad }
+  > struct Big { pub a: i32, pub b: i32 }
+  > fn main(): i32 {
+  >     var u: Big | E = Big { a: 40, b: 2 }
+  >     var whole = &u
+  >     if @is_error(u) { return 1 }
+  >     var copied = u
+  >     var q = &copied
+  >     return q.a + q.b
+  > }
+  > EOF
+  $ ../../src/main.exe run --mode debug union_copy_out.va; echo exit=$?
+  exit=42
+  $ ../../src/main.exe run --mode release-fast union_copy_out.va; echo exit=$?
+  exit=42

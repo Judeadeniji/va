@@ -17,6 +17,17 @@ val check_assignable :
 
 val through_optional : Va_syntax.Ast.expr -> bool
 val error_pointer_into_optional : Typeck_state.ctx -> Va_base.Span.t -> unit
+
+val union_payload_place :
+  Typeck_state.ctx ->
+  Name_res.env ->
+  root_counts:bool ->
+  Va_syntax.Ast.expr ->
+  string option
+
+val error_pointer_into_union :
+  Typeck_state.ctx -> Va_base.Span.t -> string -> unit
+
 val path_names : Va_syntax.Ast.ident list -> string list
 val builtin_variants : string list -> string list option
 val builtin_type_names : string list

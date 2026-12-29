@@ -5,7 +5,12 @@ a reproduction, and what is known about the cause.
 
 ## llc crashes on a 64K stack array in main
 
-Status: open, reproduced 2026-12-29.
+Status: open, reproduced 2026-12-29. A 256 KiB frame array crashes
+the same way (verified 2026-12-29, UB ledger O13); stack probes are
+present and deep recursion with 8 KiB frames panics cleanly on main
+and spawned threads, so this is compiler robustness, not runtime
+corruption. Close by fixing or bounding the llc crash with a plain
+frame-size diagnostic.
 
 ```va
 fn main(): i32 {

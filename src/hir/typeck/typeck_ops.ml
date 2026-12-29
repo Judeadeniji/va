@@ -34,7 +34,18 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
         | _ -> None
       in
       match place_key x with
-      | Some key -> invalidate_narrowing ctx env key
+      | Some key ->
+          (* Invalidate narrowing of the place and every ancestor:
+             [&h.u.inner] exposes [h.u]'s payload storage. *)
+          let parts = String.split_on_char '.' key in
+          let rec ancestors prefix = function
+            | [] -> ()
+            | part :: rest ->
+                let key = if prefix = "" then part else prefix ^ "." ^ part in
+                invalidate_narrowing_exact ctx env key;
+                ancestors key rest
+          in
+          ancestors "" parts
       | None -> ())
   | _ -> ());
   let hx : Hir.expr =
@@ -62,6 +73,9 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
           Hir.Ty_invalid)
     | Ast.Addr ->
         if through_optional x then error_pointer_into_optional ctx span;
+        (match union_payload_place ctx env ~root_counts:false x with
+        | Some kind -> error_pointer_into_union ctx span kind
+        | None -> ());
         (match root_decl env x with
         | Some (Name_res.Decl_const | Name_res.Decl_comptime_const)
           when ctx.unsafe_depth = 0 ->

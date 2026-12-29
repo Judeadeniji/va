@@ -84,6 +84,7 @@ val error : ctx -> string -> Span.t -> string -> unit
 val check_import_shadow : ctx -> string -> Va_base.Span.t -> unit
 val invalidate_narrowing_name : ctx -> string -> unit
 val invalidate_narrowing : ctx -> Name_res.env -> string -> unit
+val invalidate_narrowing_exact : ctx -> Name_res.env -> string -> unit
 val narrowing_ty : ctx -> Name_res.env -> string -> Hir.ty option
 
 val narrowing_of :

@@ -375,6 +375,8 @@ Absence is expressed with optionals, as in [Errors and optionals](07-errors-and-
 
 There are no pointers into optionals. `&maybe.?` is rejected, even in `unsafe`, because assigning `null` to `maybe` afterwards would leave that pointer dangling. The same goes for a field of the payload, `&maybe.?.field`, and for a pointer-receiver method call on the payload, which would take its address implicitly. Copy the value out first (`var value = maybe.?`, then `&value`), or store the pointer in the optional itself as `?*T`.
 
+Unions follow the same rule. Narrowing an error union with `@is_error`, or a general union with `is`, lets you read the payload, but it does not make the payload place addressable: `&u.inner` where `u` is a narrowed `Big | E` is rejected, even in `unsafe`, because assigning another variant afterwards would leave the pointer reading stale payload storage. A pointer-receiver method call on a narrowed union value is rejected for the same reason. Taking the address of the whole union, `&u`, is fine; its type is `*(Big | E)`, so it cannot be read as a `*Big`. Copying the payload out after the check, then taking `&value`, is the way to get a payload pointer.
+
 ## Globals
 
 A `const` at module level is a compile-time constant and reads freely. A mutable module global, `var` at module level, is shared state that any function can touch, which is exactly the kind of thing that races and surprises; reading or writing one requires `unsafe`:

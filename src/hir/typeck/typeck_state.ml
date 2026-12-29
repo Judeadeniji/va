@@ -143,6 +143,26 @@ let invalidate_narrowing ctx env name =
         ctx.narrowing
   | None -> invalidate_narrowing_name ctx name
 
+(* Exact-entry invalidation, for address-of a subplace: taking [&h.u.inner]
+   must kill narrowing of [h.u] itself without killing sibling entries
+   such as [h.v]. Callers invalidate every ancestor key of the place. *)
+let invalidate_narrowing_exact ctx env name =
+  let root =
+    match String.index_opt name '.' with
+    | Some i -> String.sub name 0 i
+    | None -> name
+  in
+  match Name_res.lookup env root with
+  | Some sym ->
+      List.iter
+        (fun (n, _, valid, span) ->
+          if n = name && span = sym.Name_res.sspan then valid := false)
+        ctx.narrowing
+  | None ->
+      List.iter
+        (fun (n, _, valid, _) -> if n = name then valid := false)
+        ctx.narrowing
+
 let narrowing_ty ctx env name =
   match Name_res.lookup env name with
   | Some sym -> (
