@@ -139,6 +139,7 @@ let windows_entry (t : Target.t) =
     "define void @%s() {\n\
      entry:\n\
     \  %%status = call i32 @__va_main_entry()\n\
+    \  call void @__va_flush_libc(i32 %%status)\n\
     \  call void @ExitProcess(i32 %%status)\n\
     \  ret void\n\
      }\n"
@@ -149,6 +150,7 @@ let trap_entry (t : Target.t) =
     "define void @%s() {\n\
      entry:\n\
     \  %%status = call i32 @__va_main_entry()\n\
+    \  call void @__va_flush_libc(i32 %%status)\n\
     \  call void @llvm.trap()\n\
     \  ret void\n\
      }\n"
