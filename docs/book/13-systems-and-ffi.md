@@ -468,6 +468,11 @@ project that declares nothing checks only its resolved target.
 `check = "host"` or `check = "none"` in `[targets]` opts out of
 the full matrix, and every run prints the targets not checked, so
 opting out is never silent. `va build` always builds one target.
+Checking is more than typechecking: it also runs the flow, escape,
+and must-consume analysis, so a frame slice that would dangle or a
+join handle nobody joins fails `va check`, not just `va build`.
+`VA_CHECK_PROFILE=1 va check` prints where each target's time goes:
+manifest, load, typecheck, MIR, and the rest.
 
 Dependencies declare their own supported targets the same way. If a
 dependency does not cover a project target it is included for,

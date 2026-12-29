@@ -71,3 +71,12 @@ Supported entries must be full triples including the ABI:
   $ sed -i 's/"x86_64-windows-none"/"x86_64-windows"/' app/va.toml
   $ ../../src/main.exe check app/src/main.va 2>&1 | grep -c 'full target triple'; true
   1
+
+The check profile splits load, typecheck, and MIR per target. MIR
+stays in `va check` because the flow, escape, and must-consume
+errors are found there, not in typechecking:
+
+  $ sed -i 's/"x86_64-windows"/"x86_64-windows-none"/' app/va.toml
+  $ VA_CHECK_PROFILE=1 ../../src/main.exe check app/src/main.va 2>&1 | grep -oE 'profile [a-z0-9_-]+ manifest [0-9.]+ms load [0-9.]+ms typecheck [0-9.]+ms mir [0-9.]+ms other [0-9.]+ms total [0-9.]+ms' | sed -E 's/[0-9]+\.[0-9]+ms/Nms/g'
+  profile x86_64-linux-none manifest Nms load Nms typecheck Nms mir Nms other Nms total Nms
+  profile x86_64-windows-none manifest Nms load Nms typecheck Nms mir Nms other Nms total Nms

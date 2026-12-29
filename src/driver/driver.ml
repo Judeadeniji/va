@@ -11,8 +11,29 @@ let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error msg -> Error msg
 
-let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
-    ~visited ~file source =
+(* Phase timings for [VA_CHECK_PROFILE], accumulated across every
+   module a check loads, imports included. Load is reading, group
+   expansion, and import discovery; typecheck is HIR lowering; MIR
+   is both MIR lowerings, whose flow, escape, and must-consume
+   diagnostics are part of what [va check] reports, so check cannot
+   skip them. *)
+type check_profile = {
+  mutable prof_load : float;
+  mutable prof_typecheck : float;
+  mutable prof_mir : float;
+}
+
+let timed profile add f =
+  match profile with
+  | None -> f ()
+  | Some profile ->
+      let started = Unix.gettimeofday () in
+      let result = f () in
+      add profile (Unix.gettimeofday () -. started);
+      result
+
+let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
+    ~(target : Target.t) ~visited ~file source =
   if List.mem file visited then
     Error
       (Printf.sprintf
@@ -21,21 +42,28 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
          file)
   else
     match
-      match group with
-      | Some group ->
-          Driver_group.expand_module_group ?config ~read_source ?source_cache
-            ?warning_sink ~target ~file ~group source
-      | None -> (
-          match Driver_group.group_for_path ~target file with
-          | Error msg -> Error msg
-          | Ok None -> Ok (source, [])
-          | Ok (Some group) ->
+      timed profile
+        (fun p dt -> p.prof_load <- p.prof_load +. dt)
+        (fun () ->
+          match group with
+          | Some group ->
               Driver_group.expand_module_group ?config ~read_source
-                ?source_cache ?warning_sink ~target ~file ~group source)
+                ?source_cache ?warning_sink ~target ~file ~group source
+          | None -> (
+              match Driver_group.group_for_path ~target file with
+              | Error msg -> Error msg
+              | Ok None -> Ok (source, [])
+              | Ok (Some group) ->
+                  Driver_group.expand_module_group ?config ~read_source
+                    ?source_cache ?warning_sink ~target ~file ~group source))
     with
     | Error _ as e -> e
     | Ok (source, segments) -> (
-        let literals = Driver_modules.imports_of_source target source in
+        let literals =
+          timed profile
+            (fun p dt -> p.prof_load <- p.prof_load +. dt)
+            (fun () -> Driver_modules.imports_of_source target source)
+        in
         let rec load_imports acc = function
           | [] -> Ok (List.rev acc)
           | literal :: rest -> (
@@ -99,7 +127,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
                       | Ok dep_source -> (
                           match
                             load_hir ?config ?source_cache ?warning_sink
-                              ?group:dep_group ~target
+                              ?group:dep_group ?profile ~target
                               ~visited:(file :: visited) ~file:path dep_source
                           with
                           | Error _ as e -> e
@@ -119,25 +147,32 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
                 deps
             in
             match
-              Va_hir.lower_module_with_imports ~target
-                ~name:(canonical_path file)
-                ~imports:
-                  (List.map
-                     (fun (lit, path, hir) ->
-                       ( lit,
-                         canonical_path path,
-                         Driver_modules.package_identity file
-                         = Driver_modules.package_identity path,
-                         hir ))
-                     imports)
-                source
+              timed profile
+                (fun p dt -> p.prof_typecheck <- p.prof_typecheck +. dt)
+                (fun () ->
+                  Va_hir.lower_module_with_imports ~target
+                    ~name:(canonical_path file)
+                    ~imports:
+                      (List.map
+                         (fun (lit, path, hir) ->
+                           ( lit,
+                             canonical_path path,
+                             Driver_modules.package_identity file
+                             = Driver_modules.package_identity path,
+                             hir ))
+                         imports)
+                    source)
             with
             | Error diags ->
                 Error
                   (Driver_diag.format_diagnostics ?config ~file ~source
                      ~segments diags)
             | Ok hir -> (
-                match Va_mir.lower_module_with_warnings ~target hir with
+                match
+                  timed profile
+                    (fun p dt -> p.prof_mir <- p.prof_mir +. dt)
+                    (fun () -> Va_mir.lower_module_with_warnings ~target hir)
+                with
                 | Error diags ->
                     Error
                       (Driver_diag.format_diagnostics ?config ~file ~source
@@ -234,7 +269,12 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
                         }
                       in
                       (* Re-lower root MIR with layouts present. *)
-                      match Va_mir.lower_module_with_warnings ~target hir with
+                      match
+                        timed profile
+                          (fun p dt -> p.prof_mir <- p.prof_mir +. dt)
+                          (fun () ->
+                            Va_mir.lower_module_with_warnings ~target hir)
+                      with
                       | Error diags ->
                           Error
                             (Driver_diag.format_diagnostics ?config ~file
@@ -609,7 +649,11 @@ let check config =
           List.iter
             (fun target ->
               let triple = Target.target_name target in
-              let profile = Sys.getenv_opt "VA_CHECK_PROFILE" <> None in
+              let profile =
+                if Sys.getenv_opt "VA_CHECK_PROFILE" <> None then
+                  Some { prof_load = 0.0; prof_typecheck = 0.0; prof_mir = 0.0 }
+                else None
+              in
               let t0 = Unix.gettimeofday () in
               let manifest_result =
                 Driver_modules.manifest_check ~target path
@@ -620,18 +664,28 @@ let check config =
                 | Error msg -> Error msg
                 | Ok _ -> (
                     match
-                      load_hir ~config ~source_cache ~warning_sink ~target
-                        ~visited:[] ~file:path source
+                      load_hir ~config ~source_cache ~warning_sink ?profile
+                        ~target ~visited:[] ~file:path source
                     with
                     | Error msg -> Error msg
                     | Ok _ -> Ok ())
               in
-              if profile then
-                Printf.eprintf
-                  "profile %s manifest %.1fms load+typecheck+mir %.1fms\n%!"
-                  triple
-                  ((t1 -. t0) *. 1000.0)
-                  ((Unix.gettimeofday () -. t1) *. 1000.0);
+              (match profile with
+              | None -> ()
+              | Some profile ->
+                  let total = (Unix.gettimeofday () -. t0) *. 1000.0 in
+                  let manifest = (t1 -. t0) *. 1000.0 in
+                  let load = profile.prof_load *. 1000.0 in
+                  let typecheck = profile.prof_typecheck *. 1000.0 in
+                  let mir = profile.prof_mir *. 1000.0 in
+                  let other =
+                    max 0.0 (total -. manifest -. load -. typecheck -. mir)
+                  in
+                  Printf.eprintf
+                    "profile %s manifest %.1fms load %.1fms typecheck %.1fms \
+                     mir %.1fms other %.1fms total %.1fms\n\
+                     %!"
+                    triple manifest load typecheck mir other total);
               match result with
               | Ok () ->
                   if matrix && not config.Cli.quiet then
