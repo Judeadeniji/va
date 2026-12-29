@@ -378,12 +378,19 @@ let emit_thread_call st (result : Mir.value) origin args =
                r
          in
          free_all ();
+         let panic_tag = S.fresh st in
+         let panic_base =
+           T.error_tag_base ctx (Mir.decl_key [ "thread"; "PanicError" ]) + 1
+         in
+         S.line st
+           (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 0" panic_tag
+              joined_is_panic panic_base);
          let agg1 = S.fresh st in
          S.line st
            (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i32 %s, 0"
               agg1
               (T.llvm_ty ctx result.Mir.vty)
-              panicked);
+              panic_tag);
          let agg2 = S.fresh st in
          let payload_ll =
            match payload with

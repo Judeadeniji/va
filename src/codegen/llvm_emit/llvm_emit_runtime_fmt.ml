@@ -244,8 +244,7 @@ done:
      "@__va_fmt_lock_word = internal global i32 0\n"
      ^ "define void @__va_fmt_lock() {\nentry:\n"
      ^ "  %pair = cmpxchg ptr @__va_fmt_lock_word, i32 0, i32 1 acquire \
-        monotonic, align 4\n"
-     ^ "  %got = extractvalue { i32, i1 } %pair, 1\n"
+        monotonic, align 4\n" ^ "  %got = extractvalue { i32, i1 } %pair, 1\n"
      ^ "  br i1 %got, label %out, label %slow\nslow:\n"
      ^ "  %old = atomicrmw xchg ptr @__va_fmt_lock_word, i32 2 acquire, align 4\n"
      ^ "  %free = icmp eq i32 %old, 0\n"
@@ -263,7 +262,6 @@ done:
           ^ "  br label %out\nout:\n"
         else "")
      ^ "  ret void\n}\n")
-
   ^ (let futex =
        t.os = Target.Linux
        && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
@@ -991,10 +989,10 @@ entry:
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits
   ^ Printf.sprintf
       {|
 define void @__va_fmt_fd_begin(ptr %%state, ptr %%buf, i%d %%len, i32 %%fd) {
@@ -1005,7 +1003,7 @@ entry:
   ret void
 }
 
-define { i32, i8 } @__va_fmt_fd_result(ptr %%state, i32 %%status) {
+define { i32, i8 } @__va_fmt_fd_result(ptr %%state, i32 %%status, i32 %%io_tag) {
 entry:
   %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr, i32 }, ptr %%state, i64 0, i32 0
   %%buf_ptr = load ptr, ptr %%ptr_slot
@@ -1016,7 +1014,7 @@ entry:
   %%write_status = call i32 @__va_write_fd(i32 %%fd, ptr %%buf_ptr, i%d %%buf_pos)
   %%combined = or i32 %%status, %%write_status
   %%bad = icmp ne i32 %%combined, 0
-  %%tag = select i1 %%bad, i32 1, i32 0
+  %%tag = select i1 %%bad, i32 %%io_tag, i32 0
   %%a = insertvalue { i32, i8 } zeroinitializer, i32 %%tag, 0
   ret { i32, i8 } %%a
 }

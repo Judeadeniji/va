@@ -131,9 +131,13 @@ let variant_index ctx ty path =
           in
           Option.value found ~default:0)
 
+(* Global error-union tag base: variants of every error enum get
+   distinct tags, so merged sets such as IoError | BackdropError
+   stay distinguishable. Absent decl (surface-only contexts) keeps
+   the historical base 0. *)
 let error_tag_base ctx enum_name =
   let rec go acc = function
-    | [] -> acc
+    | [] -> 0
     | Mir.Decl_enum (n, _, true, variants) :: _ when n = enum_name -> acc
     | Mir.Decl_enum (_, _, true, variants) :: rest ->
         go (acc + List.length variants) rest

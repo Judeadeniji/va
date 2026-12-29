@@ -59,11 +59,15 @@ let module_member_ty module_name member =
            {
              Hir.params =
                [
+                 param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]);
                  param "writer" (Hir.Ty_named [ "io"; "Writer" ]);
                  param "template" Hir.Ty_str;
                  rest_param "args" Hir.Ty_invalid;
                ];
-             ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
+             ret =
+               Hir.Ty_error_union
+                 ( Hir.Ty_void,
+                   [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ] );
              variadic = false;
              comptime_params = [];
            })
@@ -222,18 +226,33 @@ let method_ty ~struct_fields ctx ty name =
           | [ "io"; "Reader" ], "read" ->
               Some
                 (fn_ty
-                   [ param "ctx" ctx_ty; param "buf" slice_u8 ]
-                   (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
+                   [
+                     param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]);
+                     param "buf" slice_u8;
+                   ]
+                   (Hir.Ty_error_union
+                      ( usize,
+                        [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ]
+                      )))
           | [ "io"; "Writer" ], "write" ->
               Some
                 (fn_ty
-                   [ param "ctx" ctx_ty; param "data" const_slice_u8 ]
-                   (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
+                   [
+                     param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]);
+                     param "data" const_slice_u8;
+                   ]
+                   (Hir.Ty_error_union
+                      ( usize,
+                        [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ]
+                      )))
           | [ "io"; "Writer" ], "flush" ->
               Some
                 (fn_ty
-                   [ param "ctx" ctx_ty ]
-                   (Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ])))
+                   [ param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]) ]
+                   (Hir.Ty_error_union
+                      ( Hir.Ty_void,
+                        [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ]
+                      )))
           | _ -> None))
   | Hir.Ty_record fields, _ -> (
       match List.find_opt (fun (n, _, _) -> n = name) fields with

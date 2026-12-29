@@ -300,6 +300,28 @@ let rec emit_drop st ty op =
 let intrinsic st result name ty_arg field args unwind =
   let ctx = st.S.env.ctx in
   let bits = T.ptr_bits ctx in
+  (* Global error-union tag for the first variant of [path]. *)
+  let error_tag path = T.error_tag_base ctx (Mir.decl_key path) + 1 in
+  let result_error_tag r =
+    match r.Mir.vty with
+    | Hir.Ty_error_union (_, first :: _) -> error_tag first
+    | _ -> 1
+  in
+  let status_tag st status tag =
+    let is_err = S.fresh st in
+    S.line st
+      (Printf.sprintf "  %s = icmp ne i32 %s, 0" is_err (S.operand st status));
+    let r = S.fresh st in
+    S.line st (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 0" r is_err tag);
+    r
+  in
+  let bd_node st bd =
+    let r = S.fresh st in
+    S.line st
+      (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" r
+         (S.operand st bd));
+    r
+  in
   match (name, args, result) with
   | "frozen_size", [ a ], Some _ ->
       let desc =
@@ -538,9 +560,10 @@ let intrinsic st result name ty_arg field args unwind =
            (S.operand st state)
            (V.convert st v (S.operand st v) (Hir.Ty_int Hir.I32)))
   | "fmt_buf_result", [ state; status ], Some r ->
+      let tag = status_tag st status (result_error_tag r) in
       assign_typed st result
         (Printf.sprintf "call %s @__va_fmt_buf_result(ptr %s, i32 %s)"
-           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status))
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) tag)
   | "fmt_frame_result", [ state; status ], Some r ->
       assign_typed st result
         (Printf.sprintf "call %s @__va_fmt_frame_result(ptr %s, i32 %s)"
@@ -586,7 +609,7 @@ let intrinsic st result name ty_arg field args unwind =
              value_ty value indices);
         step := next
       in
-      insert "i32" (S.operand st status) "0";
+      insert "i32" (status_tag st status (result_error_tag r)) "0";
       insert "ptr" buf_ptr "1, 0, 0, 0";
       insert (Printf.sprintf "i%d" bits) cap "1, 0, 0, 1";
       insert (Printf.sprintf "i%d" bits) pos "1, 0, 1";
@@ -594,6 +617,98 @@ let intrinsic st result name ty_arg field args unwind =
       insert "i1" "true" "1, 0, 3, 0";
       insert (T.llvm_ty ctx alloc.Mir.vty) (S.operand st alloc) "1, 0, 3, 1";
       assign st result !step
+  | "host_write_bd", [ bd; fd; data ], Some r ->
+      let node = bd_node st bd in
+      let ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 0" ptr
+           (T.llvm_ty ctx data.Mir.vty)
+           (S.operand st data));
+      let len_w = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 1" len_w
+           (T.llvm_ty ctx data.Mir.vty)
+           (S.operand st data));
+      let len =
+        if bits = 64 then len_w
+        else
+          let v = S.fresh st in
+          S.line st (Printf.sprintf "  %s = sext i%d %s to i64" v bits len_w);
+          v
+      in
+      let code = S.fresh st in
+      S.line st
+        (Printf.sprintf
+           "  %s = call i64 @__va_host_write_bd(ptr %s, i64 %s, ptr %s, i64 %s)"
+           code node (S.operand st fd) ptr len);
+      let is_cancel = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp eq i64 %s, -10001" is_cancel code);
+      let is_deadline = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = icmp eq i64 %s, -10002" is_deadline code);
+      let is_err = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp slt i64 %s, 0" is_err code);
+      let tag0 = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 0" tag0 is_err
+           (error_tag [ "io"; "IoError" ]));
+      let tag1 = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 %s" tag1 is_cancel
+           (error_tag [ "backdrop"; "BackdropError" ])
+           tag0);
+      let tag = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 %s" tag is_deadline
+           (error_tag [ "backdrop"; "BackdropError" ] + 1)
+           tag1);
+      let count64 = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i64 0, i64 %s" count64 is_err code);
+      let count =
+        if bits = 64 then count64
+        else
+          let v = S.fresh st in
+          S.line st (Printf.sprintf "  %s = trunc i64 %s to i%d" v count64 bits);
+          v
+      in
+      let ll = T.llvm_ty ctx r.Mir.vty in
+      let step = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i32 %s, 0" step
+           ll tag);
+      assign_typed st result
+        (Printf.sprintf "insertvalue %s %s, i%d %s, 1" ll step bits count)
+  | "host_flush_bd", [ bd; fd ], Some r ->
+      let node = bd_node st bd in
+      let code = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call i64 @__va_host_flush_bd(ptr %s, i64 %s)"
+           code node (S.operand st fd));
+      let is_cancel = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp eq i64 %s, -10001" is_cancel code);
+      let is_deadline = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = icmp eq i64 %s, -10002" is_deadline code);
+      let is_err = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp slt i64 %s, 0" is_err code);
+      let tag0 = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 0" tag0 is_err
+           (error_tag [ "io"; "IoError" ]));
+      let tag1 = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 %s" tag1 is_cancel
+           (error_tag [ "backdrop"; "BackdropError" ])
+           tag0);
+      let tag = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i32 %d, i32 %s" tag is_deadline
+           (error_tag [ "backdrop"; "BackdropError" ] + 1)
+           tag1);
+      assign_typed st result
+        (Printf.sprintf "insertvalue %s zeroinitializer, i32 %s, 0"
+           (T.llvm_ty ctx r.Mir.vty) tag)
   | "fmt_fd_begin", [ state; ptr; len; fd ], Some _ ->
       S.line st
         (Printf.sprintf
@@ -603,25 +718,41 @@ let intrinsic st result name ty_arg field args unwind =
       assign st result "0"
   | "fmt_fd_result", [ state; status ], Some r ->
       assign_typed st result
-        (Printf.sprintf "call %s @__va_fmt_fd_result(ptr %s, i32 %s)"
-           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status))
-  | "fmt_writer_result", [ state; writer; status ], Some r ->
+        (Printf.sprintf "call %s @__va_fmt_fd_result(ptr %s, i32 %s, i32 %d)"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status)
+           (error_tag [ "io"; "IoError" ]))
+  | "fmt_fd_result_bd", [ state; status; bd ], Some r ->
       assign_typed st result
         (Printf.sprintf
-           "call %s @__va_fmt_writer_result(ptr %s, ptr %s, i32 %s)"
+           "call %s @__va_fmt_fd_result_bd(ptr %s, i32 %s, ptr %s, i32 %d, i32 \
+            %d, i32 %d)"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status)
+           (bd_node st bd)
+           (error_tag [ "io"; "IoError" ])
+           (error_tag [ "backdrop"; "BackdropError" ])
+           (error_tag [ "backdrop"; "BackdropError" ] + 1))
+  | "fmt_writer_result", [ state; writer; status; bd ], Some r ->
+      assign_typed st result
+        (Printf.sprintf
+           "call %s @__va_fmt_writer_result(ptr %s, ptr %s, i32 %s, ptr %s, \
+            i32 %d, i32 %d, i32 %d)"
            (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st writer)
-           (S.operand st status))
+           (S.operand st status) (bd_node st bd)
+           (error_tag [ "io"; "IoError" ])
+           (error_tag [ "backdrop"; "BackdropError" ])
+           (error_tag [ "backdrop"; "BackdropError" ] + 1))
   | "fmt_result", [ status ], Some r ->
       let ll = T.llvm_ty ctx r.Mir.vty in
       assign_typed st result
         (Printf.sprintf "insertvalue %s zeroinitializer, i32 %s, 0" ll
-           (S.operand st status))
+           (status_tag st status (result_error_tag r)))
   | "fmt_result_usize", [ status; len ], Some r ->
       let ll = T.llvm_ty ctx r.Mir.vty in
       let step = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i32 %s, 0" step
-           ll (S.operand st status));
+           ll
+           (status_tag st status (result_error_tag r)));
       assign_typed st result
         (Printf.sprintf "insertvalue %s %s, i%d %s, 1" ll step bits
            (S.operand st len))

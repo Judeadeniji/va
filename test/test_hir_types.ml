@@ -69,11 +69,12 @@ let%expect_test "vtable interfaces fmt and join handle" =
 const io = @import("io")
 const fmt = @import("fmt")
 const thread = @import("thread")
-fn read_once(r: io.Reader, buf: []u8): usize | io.IoError {
-    return r.read(r.ctx, buf)?
+const backdrop = @import("backdrop")
+fn read_once(bd: backdrop.Backdrop, r: io.Reader, buf: []u8): usize | io.IoError | backdrop.BackdropError {
+    return r.read(bd, buf)?
 }
-fn write_once(w: io.Writer, data: []u8): usize | io.IoError {
-    return w.write(w.ctx, data)?
+fn write_once(bd: backdrop.Backdrop, w: io.Writer, data: []u8): usize | io.IoError | backdrop.BackdropError {
+    return w.write(bd, data)?
 }
 fn alloc_once(a: mem.Allocator): [*]u8 | mem.AllocError {
     return a.alloc(a.ctx, 16, 8)?
@@ -103,8 +104,9 @@ fn spawn_value(): i32 | thread.PanicError {
     (const io: (module io) = (: (intrinsic @import (: (literal "io") str)) (module io)))
     (const fmt: (module fmt) = (: (intrinsic @import (: (literal "fmt") str)) (module fmt)))
     (const thread: (module thread) = (: (intrinsic @import (: (literal "thread") str)) (module thread)))
-    (fn read_once (r: io.Reader buf: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name r) io.Reader) read) (fn (ctx: *u8 buf: []u8): (usize | io.IoError))) (: (name r) io.Reader) (: (field (: (name r) io.Reader) ctx) *u8) (: (name buf) []u8)) (usize | io.IoError))) usize))))
-    (fn write_once (w: io.Writer data: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name w) io.Writer) write) (fn (ctx: *u8 data: []const u8): (usize | io.IoError))) (: (name w) io.Writer) (: (field (: (name w) io.Writer) ctx) *u8) (: (name data) []u8)) (usize | io.IoError))) usize))))
+    (const backdrop: (module backdrop) = (: (intrinsic @import (: (literal "backdrop") str)) (module backdrop)))
+    (fn read_once (bd: backdrop.Backdrop r: io.Reader buf: []u8): (usize | io.IoError | backdrop.BackdropError) (block: void (return (: (propagate (: (method-call (: (field (: (name r) io.Reader) read) (fn (bd: backdrop.Backdrop buf: []u8): (usize | io.IoError | backdrop.BackdropError))) (: (name r) io.Reader) (: (name bd) backdrop.Backdrop) (: (name buf) []u8)) (usize | io.IoError | backdrop.BackdropError))) usize))))
+    (fn write_once (bd: backdrop.Backdrop w: io.Writer data: []u8): (usize | io.IoError | backdrop.BackdropError) (block: void (return (: (propagate (: (method-call (: (field (: (name w) io.Writer) write) (fn (bd: backdrop.Backdrop data: []const u8): (usize | io.IoError | backdrop.BackdropError))) (: (name w) io.Writer) (: (name bd) backdrop.Backdrop) (: (name data) []u8)) (usize | io.IoError | backdrop.BackdropError))) usize))))
     (fn alloc_once (a: mem.Allocator): ([*]u8 | mem.AllocError) (block: void (return (: (propagate (: (method-call (: (field (: (name a) mem.Allocator) alloc) (fn (ctx: *u8 len: usize align: usize): ([*]u8 | mem.AllocError))) (: (name a) mem.Allocator) (: (field (: (name a) mem.Allocator) ctx) *u8) (: (literal 16) usize) (: (literal 8) usize)) ([*]u8 | mem.AllocError))) [*]u8))))
     (fn greet (name: str count: i32): (void | io.IoError) (block: void (: (propagate (: (fmt-call (: (name fmt.println) (fn ( ...): (void | io.IoError))) (: (literal "hello {name}") str) name: (: (name name) str)) (void | io.IoError))) void) (return (: (propagate (: (fmt-call (: (name fmt.println) (fn ( ...): (void | io.IoError))) (: (literal "count {0:d}") str) (: (list (: (name count) i32)) [i32])) (void | io.IoError))) void))))
     (fn render (count: i32): str (block: void (return (: (fmt-call (: (name fmt.frame_print) (fn ( ...): str)) (: (literal "count={count}") str) count: (: (name count) i32)) str))))

@@ -500,11 +500,12 @@ exec:
       (nr (fun x -> x.sched_getaffinity))
       (nr (fun x -> x.fork))
       (nr (fun x -> x.execve))
-  ^ (let vm =
-       match t.os with
-       | Target.Linux ->
-           Printf.sprintf
-             {|
+  ^
+  let vm =
+    match t.os with
+    | Target.Linux ->
+        Printf.sprintf
+          {|
 define i64 @__va_host_page_size() {
 entry:
   %%envp = load ptr, ptr @__va_envp
@@ -579,11 +580,11 @@ ok:
   ret ptr %%q
 }
 |}
-             (nr (fun x -> x.mmap))
-             (nr (fun x -> x.munmap))
-             (nr (fun x -> x.mremap))
-       | Target.Windows ->
-           {|
+          (nr (fun x -> x.mmap))
+          (nr (fun x -> x.munmap))
+          (nr (fun x -> x.mremap))
+    | Target.Windows ->
+        {|
 declare ptr @VirtualAlloc(ptr, i64, i32, i32)
 declare i32 @VirtualFree(ptr, i64, i32)
 declare void @GetSystemInfo(ptr)
@@ -619,9 +620,9 @@ entry:
   ret ptr null
 }
 |}
-       | Target.Macos | Target.Freebsd ->
-           Printf.sprintf
-             {|
+    | Target.Macos | Target.Freebsd ->
+        Printf.sprintf
+          {|
 declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
 declare i32 @munmap(ptr, i64)
 
@@ -654,10 +655,10 @@ entry:
   ret ptr null
 }
 |}
-             (if t.os = Target.Macos then 16384 else 4096)
-       | Target.Wasi | Target.Freestanding ->
-           Printf.sprintf
-             {|
+          (if t.os = Target.Macos then 16384 else 4096)
+    | Target.Wasi | Target.Freestanding ->
+        Printf.sprintf
+          {|
 define i64 @__va_host_page_size() {
 entry:
   ret i64 %d
@@ -678,16 +679,16 @@ entry:
   ret ptr null
 }
 |}
-             (if t.os = Target.Wasi then 65536 else 4096)
-     in
-     (* Three-state futex lock on Linux: 0 free, 1 held with no
+          (if t.os = Target.Wasi then 65536 else 4096)
+  in
+  (* Three-state futex lock on Linux: 0 free, 1 held with no
         waiters, 2 held with waiters. Unlock only pays the futex
         wake syscall when a waiter actually exists; the previous
         two-state version woke unconditionally, costing one
         syscall per unlock (two per GPA alloc/free pair). *)
-     let lock =
-       if t.os = Target.Linux && not t.freestanding then
-         {|
+  let lock =
+    if t.os = Target.Linux && not t.freestanding then
+      {|
 define void @__va_host_lock(ptr %word) {
 entry:
   %pair = cmpxchg ptr %word, i32 0, i32 1 acquire monotonic, align 4
@@ -716,8 +717,8 @@ done:
   ret void
 }
 |}
-       else
-         {|
+    else
+      {|
 define void @__va_host_lock(ptr %word) {
 entry:
   br label %try
@@ -735,38 +736,8 @@ entry:
   ret void
 }
 |}
-     in
-     vm ^ lock)
-  ^ Printf.sprintf
-      {|
-define { i32, i8 } @__va_fmt_writer_result(ptr %%state, ptr %%writer, i32 %%status) {
-entry:
-  %%bad_status = icmp ne i32 %%status, 0
-  br i1 %%bad_status, label %%err, label %%go
-err:
-  ret { i32, i8 } { i32 1, i8 0 }
-go:
-  %%buf_slot = getelementptr { ptr, i%d, i%d, ptr, i32 }, ptr %%state, i64 0, i32 0
-  %%buf_ptr = load ptr, ptr %%buf_slot
-  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr, i32 }, ptr %%state, i64 0, i32 2
-  %%buf_pos = load i%d, ptr %%pos_slot
-  %%ctx = load ptr, ptr %%writer
-  %%fn_slot = getelementptr i8, ptr %%writer, i64 %d
-  %%write_fn = load ptr, ptr %%fn_slot
-  %%env_slot = getelementptr i8, ptr %%writer, i64 %d
-  %%write_env = load ptr, ptr %%env_slot
-  %%slice0 = insertvalue { ptr, i%d } zeroinitializer, ptr %%buf_ptr, 0
-  %%slice = insertvalue { ptr, i%d } %%slice0, i%d %%buf_pos, 1
-  %%written = call { i32, i%d } %%write_fn(ptr %%write_env, ptr %%ctx, { ptr, i%d } %%slice)
-  %%tag = extractvalue { i32, i%d } %%written, 0
-  %%failed = icmp ne i32 %%tag, 0
-  %%result_tag = select i1 %%failed, i32 1, i32 0
-  %%a = insertvalue { i32, i8 } zeroinitializer, i32 %%result_tag, 0
-  ret { i32, i8 } %%a
-}
-|}
-      bits bits bits bits bits (bits / 8) (bits / 4) bits bits bits bits bits
-      bits
+  in
+  vm ^ lock
 
 (* Freestanding: hosted helpers are omitted. Stdlib bodies that
    reference them still link, so each symbol is a trap stub; calling

@@ -928,9 +928,13 @@ joined:
 }
 |};
       (* Backdrop cancellation nodes: {state i64, parent ptr,
-         deadline_ns i64}. Root is a null node (never cancelled).
-         child/with_cancel allocate a node linked to the parent;
-         is_done walks the parent chain. *)
+         deadline_ns i64, wake_fd i64, lock i32, watchers i64}.
+         Root is a null node (never cancelled). child/with_cancel
+         allocate a node linked to the parent; is_done walks the
+         parent chain. Node memory is retained after close so view
+         copies observe Canceled instead of dangling; the wake
+         descriptor is released after watcher drain (see the
+         cancellation runtime). *)
       {|
 define ptr @__va_alloc_checked(i64 %size) {
 entry:
@@ -961,6 +965,12 @@ init:
   store ptr %parent, ptr %pp
   %dp = getelementptr i8, ptr %node, i64 16
   store i64 %deadline, ptr %dp
+  %wp = getelementptr i8, ptr %node, i64 24
+  store i64 -1, ptr %wp
+  %lp = getelementptr i8, ptr %node, i64 32
+  store i32 0, ptr %lp
+  %cp = getelementptr i8, ptr %node, i64 40
+  store i64 0, ptr %cp
   br label %done
 done:
   %result = phi ptr [null, %oom], [%node, %init]
@@ -971,7 +981,8 @@ entry:
   %isnull = icmp eq ptr %node, null
   br i1 %isnull, label %done, label %set
 set:
-  store atomic i64 1, ptr %node release, align 8
+  %pair = cmpxchg ptr %node, i64 0, i64 1 acq_rel monotonic, align 8
+  call void @__va_backdrop_wake(ptr %node)
   br label %done
 done:
   ret void
@@ -982,7 +993,9 @@ entry:
   %isnull = icmp eq ptr %node, null
   br i1 %isnull, label %done, label %set
 set:
-  store atomic i64 2, ptr %node release, align 8
+  %old = atomicrmw xchg ptr %node, i64 2 acq_rel, align 8
+  call void @__va_backdrop_wake(ptr %node)
+  call void @__va_backdrop_release_wake(ptr %node)
   br label %done
 done:
   ret void
@@ -990,26 +1003,34 @@ done:
 define i32 @__va_backdrop_done_kind(ptr %node) {
 entry:
   %now = call i64 @__va_now_ns()
-  br label %loop
-loop:
-  %cur = phi ptr [%node, %entry], [%parent, %next]
+  br label %cancel_loop
+cancel_loop:
+  %cur = phi ptr [%node, %entry], [%parent, %cancel_next]
   %isnull = icmp eq ptr %cur, null
-  br i1 %isnull, label %none, label %check
-check:
+  br i1 %isnull, label %deadline_loop, label %cancel_check
+cancel_check:
   %state = load atomic i64, ptr %cur acquire, align 8
   %cancelled = icmp ne i64 %state, 0
-  br i1 %cancelled, label %canceled, label %deadline
-deadline:
-  %dp = getelementptr i8, ptr %cur, i64 16
+  br i1 %cancelled, label %canceled, label %cancel_next
+cancel_next:
+  %pp = getelementptr i8, ptr %cur, i64 8
+  %parent = load ptr, ptr %pp
+  br label %cancel_loop
+deadline_loop:
+  %dcur = phi ptr [%node, %cancel_loop], [%dparent, %deadline_next]
+  %dnull = icmp eq ptr %dcur, null
+  br i1 %dnull, label %none, label %deadline_check
+deadline_check:
+  %dp = getelementptr i8, ptr %dcur, i64 16
   %dl = load i64, ptr %dp
   %hasdl = icmp ne i64 %dl, 0
   %past = icmp sge i64 %now, %dl
   %expired = and i1 %hasdl, %past
-  br i1 %expired, label %expiredlabel, label %next
-next:
-  %pp = getelementptr i8, ptr %cur, i64 8
-  %parent = load ptr, ptr %pp
-  br label %loop
+  br i1 %expired, label %expiredlabel, label %deadline_next
+deadline_next:
+  %dpp = getelementptr i8, ptr %dcur, i64 8
+  %dparent = load ptr, ptr %dpp
+  br label %deadline_loop
 none:
   ret i32 0
 canceled:

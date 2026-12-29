@@ -50,6 +50,8 @@ let stdlib_error_enums =
     [ "fs"; "FsError" ];
     [ "os"; "OsError" ];
     [ "thread"; "PanicError" ];
+    [ "backdrop"; "BackdropError" ];
+    [ "process"; "ProcessError" ];
   ]
 
 (* Only an [enum(error)] is an error value. A struct or ordinary

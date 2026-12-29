@@ -53,6 +53,8 @@ let is_error_src ctx = function
           [ "fs"; "FsError" ];
           [ "os"; "OsError" ];
           [ "thread"; "PanicError" ];
+          [ "backdrop"; "BackdropError" ];
+          [ "process"; "ProcessError" ];
         ]
       ||
       match T.decl_of ctx path with
@@ -215,16 +217,24 @@ let rec convert st (v : Mir.value) operand target =
               insert st dst_ll "zeroinitializer" (T.llvm_ty ctx payload)
                 converted 1
         else
-          (* Error value into union: tag = discriminant + 1. *)
+          (* Error value into union: tag = global base + discriminant
+             + 1, so merged error sets stay distinguishable. *)
           let tag = error_tag_of st v operand in
+          let base =
+            match src with
+            | Hir.Ty_named path -> T.error_tag_base ctx (Mir.decl_key path)
+            | _ -> 0
+          in
           let tag1 = S.fresh st in
-          S.line st (Printf.sprintf "  %s = add i32 %s, 1" tag1 tag);
+          S.line st (Printf.sprintf "  %s = add i32 %s, %d" tag1 tag (base + 1));
           insert st dst_ll "zeroinitializer" "i32" tag1 0
-    | Hir.Ty_error_union _, Hir.Ty_named _ ->
-        (* Narrowed error value: tag-1 is the variant discriminant. *)
+    | Hir.Ty_error_union _, Hir.Ty_named path ->
+        (* Narrowed error value: tag - base - 1 is the discriminant. *)
         let tag = extract_idx st src_ll operand 0 in
         let disc = S.fresh st in
-        S.line st (Printf.sprintf "  %s = sub i32 %s, 1" disc tag);
+        S.line st
+          (Printf.sprintf "  %s = sub i32 %s, %d" disc tag
+             (T.error_tag_base ctx (Mir.decl_key path) + 1));
         insert st dst_ll "zeroinitializer" "i32" disc 0
     | Hir.Ty_error_union _, Hir.Ty_error -> extract_idx st src_ll operand 0
     | Hir.Ty_named _, Hir.Ty_error ->

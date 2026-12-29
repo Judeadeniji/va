@@ -79,6 +79,8 @@ let stdlib_error_enums =
     [ "fs"; "FsError" ];
     [ "os"; "OsError" ];
     [ "thread"; "PanicError" ];
+    [ "backdrop"; "BackdropError" ];
+    [ "process"; "ProcessError" ];
   ]
 
 let struct_fields ctx = function

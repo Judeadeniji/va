@@ -376,12 +376,19 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                   (Printf.sprintf
                      "  %s = call i32 @__va_backdrop_done_kind(ptr %s)" kind
                      node);
+                (* kind 1/2 is variant 0/1 of BackdropError; the
+                   union tag is the global base + kind. *)
+                let base =
+                  T.error_tag_base ctx
+                    (Mir.decl_key [ "backdrop"; "BackdropError" ])
+                in
+                let tag = S.fresh st in
+                S.line st (Printf.sprintf "  %s = add i32 %s, %d" tag kind base);
                 let ty = T.llvm_ty ctx result.Mir.vty in
                 let a = S.fresh st in
                 S.line st
                   (Printf.sprintf
-                     "  %s = insertvalue %s zeroinitializer, i32 %s, 0" a ty
-                     kind);
+                     "  %s = insertvalue %s zeroinitializer, i32 %s, 0" a ty tag);
                 st.S.aliases <- (result.Mir.vid, a) :: st.S.aliases
             | [] ->
                 st.S.aliases <-

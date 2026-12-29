@@ -42,8 +42,10 @@ let check_fmt checker ctx env member args span ~check_expr =
   let template_arg, rest_args =
     match member with
     | "write" | "writeln" -> (
+        (* Backdrop first, like every blocking operation:
+           fmt.write(bd, writer, template, args). *)
         match args with
-        | writer :: template :: rest -> (Some (writer, template), rest)
+        | _bd :: writer :: template :: rest -> (Some (writer, template), rest)
         | _ -> (None, args))
     | "buf_print" | "alloc_print" -> (
         match args with
@@ -123,7 +125,15 @@ let check_fmt checker ctx env member args span ~check_expr =
   (match member with
   | "write" | "writeln" -> (
       match args with
-      | writer :: _ -> (
+      | bd :: writer :: _ -> (
+          (match (List.hd hargs).Hir.aexpr.ety with
+          | Hir.Ty_named [ "backdrop"; "Backdrop" ] -> ()
+          | _ ->
+              error ctx "E0310" bd.Ast.arg_span
+                "fmt.write takes a `backdrop.Backdrop` as its first argument, \
+                 for example `fmt.write(bd, &writer, \"hi {}\", [name])`; use \
+                 `backdrop.root()` when nothing can cancel it, or \
+                 `fmt.println` for uncancellable standard output");
           let writer_name =
             match writer.Ast.arg_expr.edesc with
             | Ast.Expr_name path -> Some (String.concat "." (path_names path))
@@ -151,16 +161,20 @@ let check_fmt checker ctx env member args span ~check_expr =
           | _ -> (
               (* Any `io.Writer` value or `&writer` works: the
                  formatted text goes through its write function. *)
-              match (List.hd hargs).Hir.aexpr.ety with
+              match (List.nth hargs 1).Hir.aexpr.ety with
               | Hir.Ty_named [ "io"; "Writer" ]
               | Hir.Ty_pointer (Hir.Ty_named [ "io"; "Writer" ]) ->
                   ()
               | _ ->
                   error ctx "E0310" writer.Ast.arg_span
-                    "fmt.write needs an `io.Writer` as its first argument, for \
-                     example `fmt.write(io.stdout(), \"hi {}\", [name])` or \
-                     `fmt.write(&writer, \"hi {}\", [name])`"))
-      | [] -> ())
+                    "fmt.write needs an `io.Writer` as its second argument, \
+                     after the backdrop, for example `fmt.write(bd, \
+                     io.stdout(), \"hi {}\", [name])` or `fmt.write(bd, \
+                     &writer, \"hi {}\", [name])`"))
+      | _ ->
+          error ctx "E0310" span
+            "fmt.write takes a backdrop, a writer, and a template, for example \
+             `fmt.write(bd, &writer, \"hi {}\", [name])`")
   | _ -> ());
   (match template_arg with
   | Some (_, template) -> (
@@ -209,6 +223,9 @@ let check_fmt checker ctx env member args span ~check_expr =
     | "alloc_print" ->
         Hir.Ty_error_union
           (Hir.Ty_named [ "collections"; "String" ], [ [ "mem"; "AllocError" ] ])
+    | "write" | "writeln" ->
+        Hir.Ty_error_union
+          (Hir.Ty_void, [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ])
     | _ -> Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ])
   in
   let callee =

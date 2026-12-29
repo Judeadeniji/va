@@ -247,11 +247,13 @@ let lower_fmt ops st (e : Hir.expr) callee args =
   in
   let alloc_value = ref None in
   let writer_value = ref None in
+  let bd_value = ref None in
   let target, template_arg, rest, initial_status =
     match member with
     | "write" | "writeln" -> (
         match plain with
-        | writer :: template :: rest -> (
+        | bd :: writer :: template :: rest -> (
+            bd_value := Some (ops.B.expr st bd.Hir.aexpr);
             let named_fd =
               match writer.Hir.aexpr.Hir.edesc with
               | Hir.Expr_name [ "io"; "stderr" ] -> Some 2
@@ -465,11 +467,15 @@ let lower_fmt ops st (e : Hir.expr) callee args =
           (Mir.Prov_frame ("fmt.frame", st.B.depth))
           [ state; !status ] span
     | ("write" | "writeln"), Buf state -> (
-        match !writer_value with
-        | Some writer ->
+        match (!writer_value, !bd_value) with
+        | Some writer, Some bd ->
             intrinsic_ty st "fmt_writer_result" e.Hir.ety Mir.Prov_unknown
-              [ state; writer; !status ] span
-        | None ->
+              [ state; writer; !status; bd ]
+              span
+        | None, Some bd ->
+            intrinsic_ty st "fmt_fd_result_bd" e.Hir.ety Mir.Prov_unknown
+              [ state; !status; bd ] span
+        | _ ->
             B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
               (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
               span)
@@ -491,28 +497,28 @@ let lower_fmt ops st (e : Hir.expr) callee args =
   if sync_line then ignore (intrinsic st "fmt_unlock" [] span);
   result
 
+(* io.stdout.write(bd, data) / io.stderr.flush(bd): the compiler
+   form of the stdio writers, cancellable like the vtable form. *)
 let lower_writer_method ops st (e : Hir.expr) ~fd ~method_name args =
   let span = e.Hir.espan in
   match method_name with
-  | "flush" ->
-      Some
-        (B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
-           (Mir.Intrinsic ("fmt_result", None, None, [ const_int st 0 span ]))
-           span)
+  | "flush" -> (
+      match args with
+      | [ bd ] ->
+          let bd_v = ops.B.expr st bd.Hir.aexpr in
+          Some
+            (intrinsic_ty st "host_flush_bd" e.Hir.ety Mir.Prov_unknown
+               [ bd_v; const_int st fd span ]
+               span)
+      | _ -> None)
   | "write" -> (
       match args with
-      | [ data ] ->
+      | [ bd; data ] ->
+          let bd_v = ops.B.expr st bd.Hir.aexpr in
           let v = ops.B.expr st data.Hir.aexpr in
-          let status =
-            intrinsic st "fmt_str" [ const_int st fd span; v ] span
-          in
-          let len =
-            B.emit_value st "len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
-              (Mir.Slice_len v) span
-          in
           Some
-            (B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
-               (Mir.Intrinsic ("fmt_result_usize", None, None, [ status; len ]))
+            (intrinsic_ty st "host_write_bd" e.Hir.ety Mir.Prov_unknown
+               [ bd_v; const_int st fd span; v ]
                span)
       | _ -> None)
   | _ -> None

@@ -62,6 +62,14 @@ pub(package) fn backdrop_with_timeout(self: Backdrop, timeout_ns: i64): Backdrop
     return self.with_deadline(now + timeout_ns)
 }
 
+/// The runtime node pointer, for standard library blocking
+/// helpers that hand it to the cancellation runtime. The pointer
+/// is opaque: dereferencing it, or building a backdrop from one,
+/// is an unsafe contract the compiler cannot check.
+pub(package) fn backdrop_raw_node(self: Backdrop): *u8 {
+    return self.node
+}
+
 pub(package) fn backdrop_is_done(self: Backdrop): bool {
     return unsafe { __va_backdrop_is_done(self.node) }
 }
