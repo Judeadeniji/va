@@ -36,9 +36,7 @@ fn sink_flush(ctx: *u8): void | IoError {
 
 /// A writer that discards everything and always succeeds.
 pub fn sink(): Writer {
-    const write = fn(ctx: *u8, data: []u8): usize | IoError { return sink_write(ctx, data) }
-    const flush = fn(ctx: *u8): void | IoError { return sink_flush(ctx) }
-    return Writer { ctx: unsafe { @ptr_cast(0) }, write: write, flush: flush }
+    return Writer { ctx: unsafe { @ptr_cast(0) }, write: sink_write, flush: sink_flush }
 }
 
 fn empty_read(ctx: *u8, buf: []u8): usize | IoError {
@@ -49,8 +47,7 @@ fn empty_read(ctx: *u8, buf: []u8): usize | IoError {
 
 /// A reader that is always at end of input.
 pub fn empty(): Reader {
-    const read = fn(ctx: *u8, buf: []u8): usize | IoError { return empty_read(ctx, buf) }
-    return Reader { ctx: unsafe { @ptr_cast(0) }, read: read }
+    return Reader { ctx: unsafe { @ptr_cast(0) }, read: empty_read }
 }
 
 fn zero_read(ctx: *u8, buf: []u8): usize | IoError {
@@ -65,8 +62,7 @@ fn zero_read(ctx: *u8, buf: []u8): usize | IoError {
 
 /// A reader that fills every buffer with zero bytes, forever.
 pub fn zero(): Reader {
-    const read = fn(ctx: *u8, buf: []u8): usize | IoError { return zero_read(ctx, buf) }
-    return Reader { ctx: unsafe { @ptr_cast(0) }, read: read }
+    return Reader { ctx: unsafe { @ptr_cast(0) }, read: zero_read }
 }
 
 /// Reads from a caller-provided byte slice.
@@ -91,9 +87,8 @@ fn slice_read(ctx: *u8, buf: []u8): usize | IoError {
 }
 
 pub fn reader(self: *SliceReader): Reader {
-    const read = fn(ctx: *u8, buf: []u8): usize | IoError { return slice_read(ctx, buf) }
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return Reader { ctx: ctx, read: read }
+    return Reader { ctx: ctx, read: slice_read }
 }
 
 pub fn remaining(self: SliceReader): usize {
@@ -129,10 +124,8 @@ fn fixed_flush(ctx: *u8): void | IoError {
 }
 
 pub fn writer(self: *FixedWriter): Writer {
-    const write = fn(ctx: *u8, data: []u8): usize | IoError { return fixed_write(ctx, data) }
-    const flush = fn(ctx: *u8): void | IoError { return fixed_flush(ctx) }
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return Writer { ctx: ctx, write: write, flush: flush }
+    return Writer { ctx: ctx, write: fixed_write, flush: fixed_flush }
 }
 
 /// The bytes written so far.

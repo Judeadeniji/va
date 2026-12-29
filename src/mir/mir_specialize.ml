@@ -207,7 +207,7 @@ let specialize (m : Mir.module_) : Mir.module_ =
             List.filter_map
               (fun (instr : Mir.instr) ->
                 match (instr.Mir.idesc, instr.Mir.iresult) with
-                | Mir.Fn_ref path, Some r ->
+                | (Mir.Fn_ref path | Mir.Fn_value path), Some r ->
                     Some (r.Mir.vid, String.concat "." path)
                 | _ -> None)
               b.Mir.binstrs)

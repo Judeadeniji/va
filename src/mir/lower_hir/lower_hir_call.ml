@@ -216,7 +216,28 @@ let rec lower_call ~addr_of_expr ops st e kind callee args =
 
 and lower_plain_call ~addr_of_expr ops st e kind callee args =
   let span = e.Hir.espan in
-  let callee_v = ops.B.expr st callee in
+  (* A named function in direct callee position keeps the plain
+     calling convention; only a named function used as a value gets
+     the closure { fn, env } convention via Fn_value thunks. *)
+  let callee_v =
+    match callee.Hir.edesc with
+    | Hir.Expr_name [ name ] when List.mem name st.B.fn_names ->
+        B.emit_value st name callee.Hir.ety Mir.Prov_static
+          (Mir.Fn_ref [ name ]) span
+    | Hir.Expr_name path
+      when (match callee.Hir.ety with Hir.Ty_fn _ -> true | _ -> false)
+           && List.length path > 1 ->
+        B.emit_value st "fn" callee.Hir.ety Mir.Prov_static (Mir.Fn_ref path)
+          span
+    | Hir.Expr_field (base, field) -> (
+        match base.Hir.ety with
+        | Hir.Ty_module path ->
+            B.emit_value st field callee.Hir.ety Mir.Prov_static
+              (Mir.Fn_ref [ path; field ])
+              span
+        | _ -> ops.B.expr st callee)
+    | _ -> ops.B.expr st callee
+  in
   (* Rest parameters (D-FUN-5): materialize trailing arguments as a
      caller-stack array passed as a slice. *)
   let values =

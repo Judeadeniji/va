@@ -161,9 +161,11 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
             (template, List.map (fun (v, c) -> (qv v, c)) operands, clobbers)
       | Mir.Fn_ref [ name ] when not (String.contains name '/') ->
           Mir.Fn_ref [ prefix; name ]
+      | Mir.Fn_value [ name ] when not (String.contains name '/') ->
+          Mir.Fn_value [ prefix; name ]
       | Mir.Global_ref [ name ] when not (String.contains name '/') ->
           Mir.Global_ref [ prefix; name ]
-      | (Mir.Fn_ref _ | Mir.Global_ref _) as d -> d
+      | (Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Global_ref _) as d -> d
       | Mir.Discriminant (v, [ name; variant ]) when List.mem name type_names ->
           Mir.Discriminant (qv v, [ prefix; name; variant ])
       | Mir.Discriminant (v, path) -> Mir.Discriminant (qv v, path)

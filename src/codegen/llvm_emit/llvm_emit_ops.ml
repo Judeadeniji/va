@@ -354,6 +354,116 @@ let intrinsic st result name ty_arg field args unwind =
         (Printf.sprintf "call i32 @__va_fmt_char(i32 %s, i32 %s)"
            (S.operand st fd)
            (V.convert st v (S.operand st v) (Hir.Ty_int Hir.I32)))
+  | "fmt_buf_begin", [ state; buf ], Some _ ->
+      let ll = T.llvm_ty ctx buf.Mir.vty in
+      let ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 0" ptr ll (S.operand st buf));
+      let len = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 1" len ll (S.operand st buf));
+      S.line st
+        (Printf.sprintf
+           "  call void @__va_fmt_buf_begin(ptr %s, ptr %s, i%d %s)"
+           (S.operand st state) ptr bits len);
+      assign st result "0"
+  | "fmt_buf_begin_ptr", [ state; ptr; len ], Some _ ->
+      S.line st
+        (Printf.sprintf
+           "  call void @__va_fmt_buf_begin(ptr %s, ptr %s, i%d %s)"
+           (S.operand st state) (S.operand st ptr) bits (S.operand st len));
+      assign st result "0"
+  | "fmt_buf_begin_alloc", [ state; alloc ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_buf_begin_alloc(ptr %s, ptr %s)"
+           (S.operand st state) (S.operand st alloc))
+  | "fmt_buf_str", [ state; v ], Some _ ->
+      let ll = T.llvm_ty ctx v.Mir.vty in
+      let ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 0" ptr ll (S.operand st v));
+      let len = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 1" len ll (S.operand st v));
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_buf_str(ptr %s, ptr %s, i%d %s)"
+           (S.operand st state) ptr bits len)
+  | ("fmt_buf_i64" | "fmt_buf_u64"), state :: v :: spec, Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_%s(ptr %s, i64 %s, %s)" name
+           (S.operand st state) (S.operand st v)
+           (String.concat ", "
+              (List.map (fun a -> "i32 " ^ S.operand st a) spec)))
+  | "fmt_buf_f64", [ state; v; precision ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_buf_f64(ptr %s, double %s, i32 %s)"
+           (S.operand st state) (S.operand st v) (S.operand st precision))
+  | "fmt_buf_bool", [ state; v ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_buf_bool(ptr %s, i1 %s)"
+           (S.operand st state) (S.operand st v))
+  | "fmt_buf_char", [ state; v ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_buf_char(ptr %s, i32 %s)"
+           (S.operand st state)
+           (V.convert st v (S.operand st v) (Hir.Ty_int Hir.I32)))
+  | "fmt_buf_result", [ state; status ], Some r ->
+      assign_typed st result
+        (Printf.sprintf "call %s @__va_fmt_buf_result(ptr %s, i32 %s)"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status))
+  | "fmt_frame_result", [ state; status ], Some r ->
+      assign_typed st result
+        (Printf.sprintf "call %s @__va_fmt_frame_result(ptr %s, i32 %s)"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status))
+  | "fmt_alloc_result", [ state; status; alloc ], Some r ->
+      (* Build collections.String | AllocError from buffer state:
+         { tag, { { { ptr, cap }, len, cap, { true, alloc } } } }.
+         On error the buffer is freed and tag is the status. *)
+      let ll = T.llvm_ty ctx r.Mir.vty in
+      let state_ll = Printf.sprintf "{ ptr, i%d, i%d, ptr }" bits bits in
+      let load_field idx ty =
+        let slot = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 %d" slot
+             state_ll (S.operand st state) idx);
+        let v = S.fresh st in
+        S.line st (Printf.sprintf "  %s = load %s, ptr %s" v ty slot);
+        v
+      in
+      let buf_ptr = load_field 0 "ptr" in
+      let cap = load_field 1 (Printf.sprintf "i%d" bits) in
+      let pos = load_field 2 (Printf.sprintf "i%d" bits) in
+      let is_err = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = icmp ne i32 %s, 0" is_err (S.operand st status));
+      let free_label = S.fresh_label st "fmt_alloc_err" in
+      let done_label = S.fresh_label st "fmt_alloc_done" in
+      S.line st
+        (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" is_err free_label
+           done_label);
+      S.line st (free_label ^ ":");
+      S.line st
+        (Printf.sprintf "  call void @__va_fmt_buf_free(ptr %s)"
+           (S.operand st state));
+      S.line st (Printf.sprintf "  br label %%%s" done_label);
+      S.line st (done_label ^ ":");
+      st.S.cur_label <- done_label;
+      let step = ref "zeroinitializer" in
+      let insert value_ty value indices =
+        let next = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = insertvalue %s %s, %s %s, %s" next ll !step
+             value_ty value indices);
+        step := next
+      in
+      insert "i32" (S.operand st status) "0";
+      insert "ptr" buf_ptr "1, 0, 0, 0";
+      insert (Printf.sprintf "i%d" bits) cap "1, 0, 0, 1";
+      insert (Printf.sprintf "i%d" bits) pos "1, 0, 1";
+      insert (Printf.sprintf "i%d" bits) cap "1, 0, 2";
+      insert "i1" "true" "1, 0, 3, 0";
+      insert (T.llvm_ty ctx alloc.Mir.vty) (S.operand st alloc) "1, 0, 3, 1";
+      assign st result !step
   | "fmt_result", [ status ], Some r ->
       let ll = T.llvm_ty ctx r.Mir.vty in
       assign_typed st result

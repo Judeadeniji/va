@@ -115,6 +115,7 @@ let instr_desc = function
       else " clobbers(" ^ String.concat "," clobbers ^ ")"
   | Mir.Global_ref p -> "global_ref " ^ path p
   | Mir.Fn_ref p -> "fn_ref " ^ path p
+  | Mir.Fn_value p -> "fn_value " ^ path p
   | Mir.Discriminant (v, p) -> "is_variant " ^ value v ^ ", " ^ path p
 
 let instr_to_string (i : Mir.instr) =

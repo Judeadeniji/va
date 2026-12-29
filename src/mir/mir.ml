@@ -74,6 +74,7 @@ type instr_desc =
   | Asm of string * (value * string) list * string list
   | Global_ref of string list
   | Fn_ref of string list
+  | Fn_value of string list
   | Discriminant of value * string list
 
 type instr = {

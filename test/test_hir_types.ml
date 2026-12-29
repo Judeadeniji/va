@@ -97,7 +97,21 @@ fn spawn_value(): i32 | thread.PanicError {
 }
 |};
   [%expect
-    {| E0310: fmt.frame_print is not implemented yet. Print directly with `fmt.println(...)` or `fmt.write(io.stdout, ...)` for now |}]
+    {|
+    (module main
+    (const mem: (module mem) = (: (intrinsic @import (: (literal "mem") str)) (module mem)))
+    (const io: (module io) = (: (intrinsic @import (: (literal "io") str)) (module io)))
+    (const fmt: (module fmt) = (: (intrinsic @import (: (literal "fmt") str)) (module fmt)))
+    (const thread: (module thread) = (: (intrinsic @import (: (literal "thread") str)) (module thread)))
+    (fn read_once (r: io.Reader buf: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name r) io.Reader) read) (fn (ctx: *u8 buf: []u8): (usize | io.IoError))) (: (name r) io.Reader) (: (field (: (name r) io.Reader) ctx) *u8) (: (name buf) []u8)) (usize | io.IoError))) usize))))
+    (fn write_once (w: io.Writer data: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name w) io.Writer) write) (fn (ctx: *u8 data: []u8): (usize | io.IoError))) (: (name w) io.Writer) (: (field (: (name w) io.Writer) ctx) *u8) (: (name data) []u8)) (usize | io.IoError))) usize))))
+    (fn alloc_once (a: mem.Allocator): ([*]u8 | mem.AllocError) (block: void (return (: (propagate (: (method-call (: (field (: (name a) mem.Allocator) alloc) (fn (ctx: *u8 len: usize align: usize): ([*]u8 | mem.AllocError))) (: (name a) mem.Allocator) (: (field (: (name a) mem.Allocator) ctx) *u8) (: (literal 16) usize) (: (literal 8) usize)) ([*]u8 | mem.AllocError))) [*]u8))))
+    (fn greet (name: str count: i32): (void | io.IoError) (block: void (: (propagate (: (fmt-call (: (name fmt.println) (fn ( ...): (void | io.IoError))) (: (literal "hello {name}") str) name: (: (name name) str)) (void | io.IoError))) void) (return (: (propagate (: (fmt-call (: (name fmt.println) (fn ( ...): (void | io.IoError))) (: (literal "count {0:d}") str) (: (list (: (name count) i32)) (i32))) (void | io.IoError))) void))))
+    (fn render (count: i32): str (block: void (return (: (fmt-call (: (name fmt.frame_print) (fn ( ...): str)) (: (literal "count={count}") str) count: (: (name count) i32)) str))))
+    (fn consume (h: thread.JoinHandle(i32)): (i32 | thread.PanicError) (block: void (return (: (propagate (: (method-call (: (field (: (name h) thread.JoinHandle(i32)) join) (fn (): (i32 | thread.PanicError))) (: (name h) thread.JoinHandle(i32))) (i32 | thread.PanicError))) i32))))
+    (fn detach (h: thread.JoinHandle(i32)): void (block: void (: (method-call (: (field (: (name h) thread.JoinHandle(i32)) detach) (fn (): void)) (: (name h) thread.JoinHandle(i32))) void)))
+    (fn spawn_value (): (i32 | thread.PanicError) (block: void (const handle: thread.JoinHandle(i32) = (: (call (: (field (: (name thread) (module thread)) spawn) (fn (f: (fn (x: i32): i32) args: (i32)): thread.JoinHandle(i32))) (: (closure (fn (x: i32): i32) (x: i32) (block: void (return (: (name x) i32)))) (fn (x: i32): i32)) (: (list (: (literal 42) i32)) (i32))) thread.JoinHandle(i32))) (return (: (propagate (: (method-call (: (field (: (name handle) thread.JoinHandle(i32)) join) (fn (): (i32 | thread.PanicError))) (: (name handle) thread.JoinHandle(i32))) (i32 | thread.PanicError))) i32)))))
+    |}]
 
 let%expect_test "methods conversions rest and shadowing" =
   Test_harness.print_hir

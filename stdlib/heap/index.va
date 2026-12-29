@@ -60,10 +60,7 @@ fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// borrows the `Fixed` value, so keep it alive while in use.
 pub fn allocator(self: *Fixed): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    const a = fn(x: *u8, len: usize, align: usize): [*]u8 | mem.AllocError { return fixed_alloc(x, len, align) }
-    const r = fn(x: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool { return fixed_resize(x, buf, old, new, align) }
-    const f = fn(x: *u8, buf: [*]u8, len: usize, align: usize): void { fixed_free(x, buf, len, align) }
-    return mem.Allocator { ctx: ctx, alloc: a, resize: r, free: f }
+    return mem.Allocator { ctx: ctx, alloc: fixed_alloc, resize: fixed_resize, free: fixed_free }
 }
 
 /// Bytes handed out so far.
@@ -115,10 +112,7 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// The `mem.Allocator` view of this arena.
 pub fn arena_allocator(self: *Arena): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    const a = fn(x: *u8, len: usize, align: usize): [*]u8 | mem.AllocError { return arena_alloc(x, len, align) }
-    const r = fn(x: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool { return arena_resize(x, buf, old, new, align) }
-    const f = fn(x: *u8, buf: [*]u8, len: usize, align: usize): void { arena_free(x, buf, len, align) }
-    return mem.Allocator { ctx: ctx, alloc: a, resize: r, free: f }
+    return mem.Allocator { ctx: ctx, alloc: arena_alloc, resize: arena_resize, free: arena_free }
 }
 
 /// Rewind the arena. Everything allocated from it is invalidated.

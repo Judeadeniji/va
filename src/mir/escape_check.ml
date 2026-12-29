@@ -390,7 +390,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
         | _ -> st
       in
       match instr.Mir.idesc with
-      | Mir.Fn_ref path ->
+      | Mir.Fn_ref path | Mir.Fn_value path ->
           {
             st with
             fn_ids =
@@ -427,7 +427,8 @@ let check_fn decls summaries out_summaries global_summaries scope_bodies
         List.filter_map
           (fun instr ->
             match (instr.Mir.idesc, instr.Mir.iresult) with
-            | Mir.Fn_ref path, Some result -> Some (result.Mir.vid, path)
+            | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
+                Some (result.Mir.vid, path)
             | _ -> None)
           block.Mir.binstrs)
       fn.Mir.fblocks
@@ -591,7 +592,7 @@ let check _target (m : Mir.module_) =
                   match (instr.Mir.idesc, instr.Mir.iresult) with
                   | Mir.Closure (name, _), Some result ->
                       Some (result.Mir.vid, name)
-                  | Mir.Fn_ref path, Some result ->
+                  | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
                       Some (result.Mir.vid, String.concat "." path)
                   | _ -> None)
                 block.Mir.binstrs)
@@ -603,7 +604,8 @@ let check _target (m : Mir.module_) =
               List.filter_map
                 (fun (instr : Mir.instr) ->
                   match (instr.Mir.idesc, instr.Mir.iresult) with
-                  | Mir.Fn_ref path, Some result -> Some (result.Mir.vid, path)
+                  | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
+                      Some (result.Mir.vid, path)
                   | _ -> None)
                 block.Mir.binstrs)
             fn.Mir.fblocks

@@ -453,55 +453,13 @@ let emit_instr st (instr : Mir.instr) =
                constraints arg_text))
   | Mir.Global_ref path ->
       assign st result ("@va.global." ^ T.sanitize (String.concat "." path))
-  | Mir.Fn_ref path -> (
+  | (Mir.Fn_ref path | Mir.Fn_value path) as desc -> (
       match result with
       | Some r ->
           let joined = String.concat "." path in
           st.S.origins <- (r.Mir.vid, joined) :: st.S.origins;
-          let symbol =
-            match path with
-            | [ name ]
-              when match List.assoc_opt name st.S.env.local_fns with
-                   | Some fn -> fn.Mir.fextern <> None
-                   | None -> false ->
-                name
-            | [ name ] when List.mem_assoc name st.S.env.local_fns ->
-                T.fn_symbol name
-            | [ name ] -> "va.method." ^ T.sanitize name
-            | _ -> (
-                match List.assoc_opt joined st.S.env.local_fns with
-                | Some _ -> T.fn_symbol joined
-                | None ->
-                    (* User-module path (import literal contains . or /):
-                       symbol matches driver-renamed imported fn. *)
-                    if
-                      List.exists
-                        (fun seg ->
-                          String.contains seg '.' || String.contains seg '/')
-                        path
-                    then T.fn_symbol joined
-                    else "va.ext." ^ T.sanitize joined)
-          in
           let agg = S.fresh st in
-          if
-            List.mem joined
-              [
-                "thread.spawn";
-                "thread.scope";
-                "backdrop.root";
-                "backdrop.with_cancel";
-                "os.errno";
-                "join";
-                "detach";
-                "child";
-                "is_done";
-                "check";
-                "cancel";
-                "close";
-                "with_deadline";
-                "with_timeout";
-              ]
-          then
+          if S.is_magic_fn path r then
             (* Intercepted built-in: the value itself is never called
                indirectly; a null function pointer keeps the IR valid. *)
             S.line st
@@ -509,11 +467,17 @@ let emit_instr st (instr : Mir.instr) =
                  "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr null, 0"
                  agg)
           else
+            let symbol =
+              match desc with
+              | Mir.Fn_value _ -> S.fn_thunk_symbol st.S.env path r
+              | Mir.Fn_ref _ -> S.fn_target_symbol st.S.env path
+              | _ -> S.fn_target_symbol st.S.env path
+            in
             S.line st
               (Printf.sprintf
                  "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0"
                  agg symbol);
-          assign st result agg
+            assign st result agg
       | None -> ())
   | Mir.Discriminant (v, path) ->
       let tag = S.fresh st in

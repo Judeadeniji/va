@@ -321,16 +321,12 @@ fn eq_i64(a: i64, b: i64): bool {
 
 /// A `str` keyed map over a caller-provided entry buffer.
 pub fn str_map_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
-    const hash = fn(k: str): u64 { return hash_str(k) }
-    const eq = fn(a: str, b: str): bool { return eq_str(a, b) }
-    return map_on_buf(str, V, entries, hash, eq)
+    return map_on_buf(str, V, entries, hash_str, eq_str)
 }
 
 /// An `i64` keyed map over a caller-provided entry buffer.
 pub fn int_map_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
-    const hash = fn(k: i64): u64 { return hash_i64(k) }
-    const eq = fn(a: i64, b: i64): bool { return eq_i64(a, b) }
-    return map_on_buf(i64, V, entries, hash, eq)
+    return map_on_buf(i64, V, entries, hash_i64, eq_i64)
 }
 
 test "list on buffer and allocator" {

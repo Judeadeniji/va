@@ -241,7 +241,7 @@ and lower_name _ops st e path =
             | _ -> false
           then zero st e.Hir.ety span
           else if List.mem name st.B.fn_names then
-            B.emit_value st name e.Hir.ety Mir.Prov_static (Mir.Fn_ref path)
+            B.emit_value st name e.Hir.ety Mir.Prov_static (Mir.Fn_value path)
               span
           else if List.mem name st.B.global_names then
             let addr =
@@ -261,7 +261,8 @@ and lower_name _ops st e path =
   | _ -> (
       match e.Hir.ety with
       | Hir.Ty_fn _ ->
-          B.emit_value st "fn" e.Hir.ety Mir.Prov_static (Mir.Fn_ref path) span
+          B.emit_value st "fn" e.Hir.ety Mir.Prov_static (Mir.Fn_value path)
+            span
       | Hir.Ty_module _ -> zero st e.Hir.ety span
       | Hir.Ty_type -> zero st e.Hir.ety span
       | _ ->
@@ -469,7 +470,7 @@ and lower_field ops st e base field =
       match e.Hir.ety with
       | Hir.Ty_fn _ ->
           B.emit_value st field e.Hir.ety Mir.Prov_static
-            (Mir.Fn_ref [ path; field ])
+            (Mir.Fn_value [ path; field ])
             span
       | _ ->
           let gv =

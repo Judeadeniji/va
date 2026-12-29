@@ -133,7 +133,7 @@ let panics = function
   | Mir.Extract _ | Mir.Make_optional _ | Mir.Make_error_union _
   | Mir.Is_error _ | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Make_slice _
   | Mir.Slice_len _ | Mir.Make_range _ | Mir.Closure _ | Mir.Global_ref _
-  | Mir.Fn_ref _ | Mir.Discriminant _ ->
+  | Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Discriminant _ ->
       false
 
 let push_scope st =

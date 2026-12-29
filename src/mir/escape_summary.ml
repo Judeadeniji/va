@@ -9,7 +9,8 @@ let summary_of summaries (fn : Mir.fn) =
         List.filter_map
           (fun (instr : Mir.instr) ->
             match (instr.Mir.idesc, instr.Mir.iresult) with
-            | Mir.Fn_ref path, Some result -> Some (result.Mir.vid, path)
+            | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
+                Some (result.Mir.vid, path)
             | _ -> None)
           block.Mir.binstrs)
       fn.Mir.fblocks

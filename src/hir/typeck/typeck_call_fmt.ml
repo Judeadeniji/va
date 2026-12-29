@@ -123,11 +123,6 @@ let check_fmt checker ctx env member args span ~check_expr =
         capture_names
   in
   (match member with
-  | "buf_print" | "frame_print" | "alloc_print" ->
-      error ctx "E0310" span
-        ("fmt." ^ member
-       ^ " is not implemented yet. Print directly with `fmt.println(...)` or \
-          `fmt.write(io.stdout, ...)` for now")
   | "write" | "writeln" -> (
       match args with
       | writer :: _ -> (

@@ -105,6 +105,7 @@ type instr_desc =
   | Asm of string * (value * string) list * string list
   | Global_ref of string list
   | Fn_ref of string list
+  | Fn_value of string list
   | Discriminant of value * string list
       (** Enum/error variant test for switch dispatch; result is bool. Tag
           numbering is Phase 4 layout (D-ERR-12). *)

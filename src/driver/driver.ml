@@ -219,6 +219,9 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                                                   match instr.Mir.idesc with
                                                   | Mir.Fn_ref path ->
                                                       Mir.Fn_ref (map_path path)
+                                                  | Mir.Fn_value path ->
+                                                      Mir.Fn_value
+                                                        (map_path path)
                                                   | Mir.Global_ref path ->
                                                       Mir.Global_ref
                                                         (map_path path)

@@ -12,6 +12,11 @@ let intrinsic st name args span =
     (Mir.Intrinsic (name, None, None, args))
     span
 
+let intrinsic_ty st name ty prov args span =
+  B.emit_value st name ty prov (Mir.Intrinsic (name, None, None, args)) span
+
+type target = Fd of int | Buf of Mir.value
+
 let decode_literal text =
   let n = String.length text in
   if n < 2 || text.[0] <> '"' then text
@@ -123,7 +128,7 @@ let is_signed = function
   | Hir.Ty_int (Hir.I8 | Hir.I16 | Hir.I32 | Hir.I64 | Hir.Isize) -> true
   | _ -> false
 
-let write_text st fd text span =
+let write_text st target text span =
   if text = "" then const_int st 0 span
   else
     let lit =
@@ -131,44 +136,51 @@ let write_text st fd text span =
         (Mir.Const (Hir.Lit_string, "\"" ^ String.escaped text ^ "\""))
         span
     in
-    intrinsic st "fmt_str" [ const_int st fd span; lit ] span
+    match target with
+    | Fd fd -> intrinsic st "fmt_str" [ const_int st fd span; lit ] span
+    | Buf state -> intrinsic st "fmt_buf_str" [ state; lit ] span
 
-let write_value ops st fd (expr : Hir.expr) spec span =
+let write_value ops st target (expr : Hir.expr) spec span =
   let v = ops.B.expr st expr in
   let base, upper, width, zero, precision = spec_params spec in
-  let fd_v = const_int st fd span in
+  let fd_v =
+    match target with Fd fd -> const_int st fd span | Buf state -> state
+  in
+  let prefix = match target with Fd _ -> "fmt_" | Buf _ -> "fmt_buf_" in
   let spec_args =
     List.map (fun n -> const_int st n span) [ base; upper; width; zero ]
   in
   match expr.Hir.ety with
   | Hir.Ty_str | Hir.Ty_slice (Hir.Ty_int Hir.U8, _) ->
-      intrinsic st "fmt_str" [ fd_v; v ] span
-  | Hir.Ty_bool -> intrinsic st "fmt_bool" [ fd_v; v ] span
-  | Hir.Ty_char -> intrinsic st "fmt_char" [ fd_v; v ] span
+      intrinsic st (prefix ^ "str") [ fd_v; v ] span
+  | Hir.Ty_bool -> intrinsic st (prefix ^ "bool") [ fd_v; v ] span
+  | Hir.Ty_char -> intrinsic st (prefix ^ "char") [ fd_v; v ] span
   | Hir.Ty_float _ ->
       let f = Lower_hir_coerce.coerce st v (Hir.Ty_float 64) span in
-      intrinsic st "fmt_f64" [ fd_v; f; const_int st precision span ] span
+      intrinsic st (prefix ^ "f64")
+        [ fd_v; f; const_int st precision span ]
+        span
   | Hir.Ty_int _ when is_signed expr.Hir.ety ->
       let i = Lower_hir_coerce.coerce st v (Hir.Ty_int Hir.I64) span in
-      intrinsic st "fmt_i64" (fd_v :: i :: spec_args) span
+      intrinsic st (prefix ^ "i64") (fd_v :: i :: spec_args) span
   | Hir.Ty_int _ ->
       let i = Lower_hir_coerce.coerce st v (Hir.Ty_int Hir.U64) span in
-      intrinsic st "fmt_u64" (fd_v :: i :: spec_args) span
+      intrinsic st (prefix ^ "u64") (fd_v :: i :: spec_args) span
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
       let i = Lower_hir_coerce.coerce st v (Hir.Ty_int Hir.U64) span in
-      intrinsic st "fmt_u64"
+      intrinsic st (prefix ^ "u64")
         (fd_v :: i :: List.map (fun n -> const_int st n span) [ 16; 0; 0; 0 ])
         span
   | Hir.Ty_named _ ->
       (* Enum/error values print as their discriminant for now. *)
       let i = Lower_hir_coerce.coerce st v (Hir.Ty_int Hir.I64) span in
-      intrinsic st "fmt_i64" (fd_v :: i :: spec_args) span
+      intrinsic st (prefix ^ "i64") (fd_v :: i :: spec_args) span
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_optional _ | Hir.Ty_slice _
   | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
   | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
   | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
   | Hir.Ty_type | Hir.Ty_invalid ->
-      write_text st fd "<value>" span
+      write_text st target "<value>" span
 
 let combine_status st span a b =
   B.emit_value st "fmt.status" (Hir.Ty_int Hir.I32) Mir.Prov_unknown
@@ -183,7 +195,22 @@ let lower_fmt ops st (e : Hir.expr) callee args =
     | _ -> "println"
   in
   let captures, plain = List.partition (fun a -> a.Hir.aname <> None) args in
-  let fd, template_arg, rest =
+  let state_ty =
+    Hir.Ty_record
+      [
+        ("ptr", Hir.Ty_pointer (Hir.Ty_int Hir.U8), false);
+        ("len", Hir.Ty_int Hir.Usize, false);
+        ("pos", Hir.Ty_int Hir.Usize, false);
+        ("alloc", Hir.Ty_pointer Hir.Ty_void, false);
+      ]
+  in
+  let make_state () =
+    let slot = B.new_slot st "fmt.state" state_ty span in
+    B.emit_value st "fmt.state.addr" (Hir.Ty_pointer state_ty) Mir.Prov_unknown
+      (Mir.Addr_of slot) span
+  in
+  let alloc_value = ref None in
+  let target, template_arg, rest, initial_status =
     match member with
     | "write" | "writeln" -> (
         match plain with
@@ -195,16 +222,67 @@ let lower_fmt ops st (e : Hir.expr) callee args =
               | Hir.Expr_call (_, _, _) -> -1
               | _ -> 1
             in
-            (fd, Some template, rest)
-        | _ -> (1, None, plain))
+            (Fd fd, Some template, rest, const_int st 0 span)
+        | _ -> (Fd 1, None, plain, const_int st 0 span))
     | "eprint" | "eprintln" -> (
         match plain with
-        | template :: rest -> (2, Some template, rest)
-        | [] -> (2, None, []))
+        | template :: rest -> (Fd 2, Some template, rest, const_int st 0 span)
+        | [] -> (Fd 2, None, [], const_int st 0 span))
+    | "buf_print" -> (
+        match plain with
+        | buf :: template :: rest ->
+            let state = make_state () in
+            let buf_v = ops.B.expr st buf.Hir.aexpr in
+            let status = intrinsic st "fmt_buf_begin" [ state; buf_v ] span in
+            (Buf state, Some template, rest, status)
+        | _ -> (Fd (-1), None, plain, const_int st 1 span))
+    | "frame_print" -> (
+        match plain with
+        | template :: rest ->
+            let state = make_state () in
+            let frame_slot =
+              B.new_slot st "fmt.frame"
+                (Hir.Ty_array (Some 8192, Hir.Ty_int Hir.U8))
+                span
+            in
+            let frame_addr =
+              B.emit_value st "fmt.frame.addr"
+                (Hir.Ty_pointer (Hir.Ty_int Hir.U8))
+                (Mir.Prov_frame ("fmt.frame", st.B.depth))
+                (Mir.Addr_of frame_slot) span
+            in
+            let len =
+              B.emit_value st "fmt.frame.len" (Hir.Ty_int Hir.Usize)
+                Mir.Prov_unknown
+                (Mir.Const (Hir.Lit_int, "8192"))
+                span
+            in
+            let status =
+              intrinsic st "fmt_buf_begin_ptr" [ state; frame_addr; len ] span
+            in
+            (Buf state, Some template, rest, status)
+        | [] -> (Fd (-1), None, [], const_int st 1 span))
+    | "alloc_print" -> (
+        match plain with
+        | alloc :: template :: rest ->
+            let state = make_state () in
+            let alloc_v = ops.B.expr st alloc.Hir.aexpr in
+            alloc_value := Some alloc_v;
+            let alloc_slot = B.new_slot st "fmt.alloc" alloc_v.Mir.vty span in
+            B.emit st (Mir.Store (alloc_slot, alloc_v)) span;
+            let alloc_addr =
+              B.emit_value st "fmt.alloc.addr" (Hir.Ty_pointer alloc_v.Mir.vty)
+                Mir.Prov_unknown (Mir.Addr_of alloc_slot) span
+            in
+            let status =
+              intrinsic st "fmt_buf_begin_alloc" [ state; alloc_addr ] span
+            in
+            (Buf state, Some template, rest, status)
+        | _ -> (Fd (-1), None, plain, const_int st 1 span))
     | _ -> (
         match plain with
-        | template :: rest -> (1, Some template, rest)
-        | [] -> (1, None, []))
+        | template :: rest -> (Fd 1, Some template, rest, const_int st 0 span)
+        | [] -> (Fd 1, None, [], const_int st 0 span))
   in
   let positional =
     match rest with
@@ -217,13 +295,13 @@ let lower_fmt ops st (e : Hir.expr) callee args =
         decode_literal text
     | _ -> ""
   in
-  let status = ref (const_int st 0 span) in
+  let status = ref initial_status in
   let add s = status := combine_status st span !status s in
   let next_pos = ref 0 in
   List.iter
     (fun seg ->
       match seg with
-      | Text text -> add (write_text st fd text span)
+      | Text text -> add (write_text st target text span)
       | Positional (index, spec) -> (
           let idx =
             match index with
@@ -234,18 +312,34 @@ let lower_fmt ops st (e : Hir.expr) callee args =
                 i
           in
           match List.nth_opt positional idx with
-          | Some expr -> add (write_value ops st fd expr spec span)
-          | None -> add (write_text st fd "{}" span))
+          | Some expr -> add (write_value ops st target expr spec span)
+          | None -> add (write_text st target "{}" span))
       | Named (name, spec) -> (
           match List.find_opt (fun a -> a.Hir.aname = Some name) captures with
-          | Some a -> add (write_value ops st fd a.Hir.aexpr spec span)
-          | None -> add (write_text st fd ("{" ^ name ^ "}") span)))
+          | Some a -> add (write_value ops st target a.Hir.aexpr spec span)
+          | None -> add (write_text st target ("{" ^ name ^ "}") span)))
     (segments_of template);
   if List.mem member [ "println"; "eprintln"; "writeln" ] then
-    add (write_text st fd "\n" span);
-  B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
-    (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
-    span
+    add (write_text st target "\n" span);
+  match (member, target) with
+  | "buf_print", Buf state ->
+      intrinsic_ty st "fmt_buf_result" e.Hir.ety Mir.Prov_unknown
+        [ state; !status ] span
+  | "frame_print", Buf state ->
+      intrinsic_ty st "fmt_frame_result" e.Hir.ety
+        (Mir.Prov_frame ("fmt.frame", st.B.depth))
+        [ state; !status ] span
+  | "alloc_print", Buf state ->
+      let alloc_v =
+        match !alloc_value with Some v -> v | None -> const_int st 0 span
+      in
+      intrinsic_ty st "fmt_alloc_result" e.Hir.ety Mir.Prov_unknown
+        [ state; !status; alloc_v ]
+        span
+  | _ ->
+      B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
+        (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
+        span
 
 let lower_writer_method ops st (e : Hir.expr) ~fd ~method_name args =
   let span = e.Hir.espan in

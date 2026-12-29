@@ -171,7 +171,8 @@ let check_fn target decls out_params (fn : Mir.fn) =
         List.filter_map
           (fun instr ->
             match (instr.Mir.idesc, instr.Mir.iresult) with
-            | Mir.Fn_ref path, Some result -> Some (result.Mir.vid, path)
+            | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
+                Some (result.Mir.vid, path)
             | _ -> None)
           block.Mir.binstrs)
       fn.Mir.fblocks

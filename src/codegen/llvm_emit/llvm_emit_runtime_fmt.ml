@@ -10,7 +10,7 @@ let emit (t : Target.t) ~(syscall : (string * string * int * bool) option) =
     | Target.Windows ->
         Printf.sprintf
           {|
-define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+define i32 @__va_write_raw(i32 %%fd, ptr %%p, i%d %%n) {
 entry:
   %%sink = icmp slt i32 %%fd, 0
   br i1 %%sink, label %%ok, label %%check
@@ -54,7 +54,7 @@ err:
         | Some (asm, constraints, write_nr, true) ->
             Printf.sprintf
               {|
-define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+define i32 @__va_write_raw(i32 %%fd, ptr %%p, i%d %%n) {
 entry:
   %%sink = icmp slt i32 %%fd, 0
   br i1 %%sink, label %%ok, label %%check
@@ -90,7 +90,7 @@ err:
         | Some (asm, constraints, write_nr, false) ->
             Printf.sprintf
               {|
-define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+define i32 @__va_write_raw(i32 %%fd, ptr %%p, i%d %%n) {
 entry:
   %%sink = icmp slt i32 %%fd, 0
   br i1 %%sink, label %%ok, label %%check
@@ -125,7 +125,7 @@ err:
         | None ->
             Printf.sprintf
               {|
-define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+define i32 @__va_write_raw(i32 %%fd, ptr %%p, i%d %%n) {
 entry:
   %%sink = icmp slt i32 %%fd, 0
   br i1 %%sink, label %%ok, label %%err
@@ -483,3 +483,262 @@ done:
 |}
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits
+  ^ Printf.sprintf
+      {|
+declare void @llvm.memcpy.p0.p0.i%d(ptr, ptr, i%d, i1)
+@__va_fmt_buf_ptr = internal %sglobal ptr null
+@__va_fmt_buf_len = internal %sglobal i%d 0
+@__va_fmt_buf_pos = internal %sglobal i%d 0
+@__va_fmt_buf_alloc = internal %sglobal ptr null
+
+define i32 @__va_fmt_buf_append(ptr %%p, i%d %%n) {
+entry:
+  %%pos = load i%d, ptr @__va_fmt_buf_pos
+  %%len = load i%d, ptr @__va_fmt_buf_len
+  %%avail = sub i%d %%len, %%pos
+  %%fits = icmp ule i%d %%n, %%avail
+  br i1 %%fits, label %%copy, label %%grow_check
+grow_check:
+  %%alloc = load ptr, ptr @__va_fmt_buf_alloc
+  %%has_alloc = icmp ne ptr %%alloc, null
+  br i1 %%has_alloc, label %%grow, label %%partial
+grow:
+  %%need = add i%d %%pos, %%n
+  %%double = mul i%d %%len, 2
+  %%cap0 = icmp ugt i%d %%double, %%need
+  %%cap = select i1 %%cap0, i%d %%double, i%d %%need
+  %%ctx = load ptr, ptr %%alloc
+  %%alloc_fn_slot = getelementptr i8, ptr %%alloc, i64 8
+  %%alloc_fn = load ptr, ptr %%alloc_fn_slot
+  %%alloc_env_slot = getelementptr i8, ptr %%alloc, i64 16
+  %%alloc_env = load ptr, ptr %%alloc_env_slot
+  %%new_res = call { i32, ptr } %%alloc_fn(ptr %%alloc_env, ptr %%ctx, i%d %%cap, i%d 1)
+  %%tag = extractvalue { i32, ptr } %%new_res, 0
+  %%failed = icmp ne i32 %%tag, 0
+  br i1 %%failed, label %%partial, label %%grown
+grown:
+  %%new_ptr = extractvalue { i32, ptr } %%new_res, 1
+  %%old_ptr = load ptr, ptr @__va_fmt_buf_ptr
+  call void @llvm.memcpy.p0.p0.i%d(ptr %%new_ptr, ptr %%old_ptr, i%d %%pos, i1 false)
+  %%free_fn_slot = getelementptr i8, ptr %%alloc, i64 40
+  %%free_fn = load ptr, ptr %%free_fn_slot
+  %%free_env_slot = getelementptr i8, ptr %%alloc, i64 48
+  %%free_env = load ptr, ptr %%free_env_slot
+  call void %%free_fn(ptr %%free_env, ptr %%ctx, ptr %%old_ptr, i%d %%len, i%d 1)
+  store ptr %%new_ptr, ptr @__va_fmt_buf_ptr
+  store i%d %%cap, ptr @__va_fmt_buf_len
+  br label %%copy
+partial:
+  %%take = select i1 %%fits, i%d %%n, i%d %%avail
+  br label %%copy_partial
+copy:
+  %%take2 = phi i%d [%%n, %%entry], [%%n, %%grown]
+  br label %%do_copy
+copy_partial:
+  br label %%do_copy
+do_copy:
+  %%count = phi i%d [%%take2, %%copy], [%%take, %%copy_partial]
+  %%dst_base = load ptr, ptr @__va_fmt_buf_ptr
+  %%dst = getelementptr i8, ptr %%dst_base, i%d %%pos
+  call void @llvm.memcpy.p0.p0.i%d(ptr %%dst, ptr %%p, i%d %%count, i1 false)
+  %%new_pos = add i%d %%pos, %%count
+  store i%d %%new_pos, ptr @__va_fmt_buf_pos
+  %%complete = icmp eq i%d %%count, %%n
+  %%status = select i1 %%complete, i32 0, i32 1
+  ret i32 %%status
+}
+
+define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+entry:
+  %%is_buf = icmp eq i32 %%fd, -2
+  br i1 %%is_buf, label %%buf, label %%raw
+buf:
+  %%status = call i32 @__va_fmt_buf_append(ptr %%p, i%d %%n)
+  ret i32 %%status
+raw:
+  %%status2 = call i32 @__va_write_raw(i32 %%fd, ptr %%p, i%d %%n)
+  ret i32 %%status2
+}
+
+define void @__va_fmt_buf_load(ptr %%state) {
+entry:
+  %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  %%buf_ptr = load ptr, ptr %%ptr_slot
+  store ptr %%buf_ptr, ptr @__va_fmt_buf_ptr
+  %%len_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 1
+  %%buf_len = load i%d, ptr %%len_slot
+  store i%d %%buf_len, ptr @__va_fmt_buf_len
+  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 2
+  %%buf_pos = load i%d, ptr %%pos_slot
+  store i%d %%buf_pos, ptr @__va_fmt_buf_pos
+  %%alloc_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 3
+  %%alloc_ptr = load ptr, ptr %%alloc_slot
+  store ptr %%alloc_ptr, ptr @__va_fmt_buf_alloc
+  ret void
+}
+
+define void @__va_fmt_buf_store(ptr %%state) {
+entry:
+  %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  %%buf_ptr = load ptr, ptr @__va_fmt_buf_ptr
+  store ptr %%buf_ptr, ptr %%ptr_slot
+  %%len_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 1
+  %%buf_len = load i%d, ptr %%len_slot
+  store i%d %%buf_len, ptr %%len_slot
+  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 2
+  %%buf_pos = load i%d, ptr @__va_fmt_buf_pos
+  store i%d %%buf_pos, ptr %%pos_slot
+  ret void
+}
+
+define void @__va_fmt_buf_begin(ptr %%state, ptr %%buf, i%d %%len) {
+entry:
+  %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  store ptr %%buf, ptr %%ptr_slot
+  %%len_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 1
+  store i%d %%len, ptr %%len_slot
+  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 2
+  store i%d 0, ptr %%pos_slot
+  %%alloc_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 3
+  store ptr null, ptr %%alloc_slot
+  ret void
+}
+
+define i32 @__va_fmt_buf_begin_alloc(ptr %%state, ptr %%alloc) {
+entry:
+  %%ctx = load ptr, ptr %%alloc
+  %%alloc_fn_slot = getelementptr i8, ptr %%alloc, i64 8
+  %%alloc_fn = load ptr, ptr %%alloc_fn_slot
+  %%alloc_env_slot = getelementptr i8, ptr %%alloc, i64 16
+  %%alloc_env = load ptr, ptr %%alloc_env_slot
+  %%res = call { i32, ptr } %%alloc_fn(ptr %%alloc_env, ptr %%ctx, i%d 256, i%d 1)
+  %%tag = extractvalue { i32, ptr } %%res, 0
+  %%failed = icmp ne i32 %%tag, 0
+  br i1 %%failed, label %%err, label %%ok
+err:
+  call void @__va_fmt_buf_begin(ptr %%state, ptr null, i%d 0)
+  ret i32 1
+ok:
+  %%buf = extractvalue { i32, ptr } %%res, 1
+  call void @__va_fmt_buf_begin(ptr %%state, ptr %%buf, i%d 256)
+  %%alloc_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 3
+  store ptr %%alloc, ptr %%alloc_slot
+  ret i32 0
+}
+
+define i32 @__va_fmt_buf_str(ptr %%state, ptr %%p, i%d %%n) {
+entry:
+  call void @__va_fmt_buf_load(ptr %%state)
+  %%status = call i32 @__va_fmt_str(i32 -2, ptr %%p, i%d %%n)
+  call void @__va_fmt_buf_store(ptr %%state)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_buf_i64(ptr %%state, i64 %%v, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero) {
+entry:
+  call void @__va_fmt_buf_load(ptr %%state)
+  %%status = call i32 @__va_fmt_i64(i32 -2, i64 %%v, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero)
+  call void @__va_fmt_buf_store(ptr %%state)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_buf_u64(ptr %%state, i64 %%v, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero) {
+entry:
+  call void @__va_fmt_buf_load(ptr %%state)
+  %%status = call i32 @__va_fmt_u64(i32 -2, i64 %%v, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero)
+  call void @__va_fmt_buf_store(ptr %%state)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_buf_f64(ptr %%state, double %%v, i32 %%precision) {
+entry:
+  call void @__va_fmt_buf_load(ptr %%state)
+  %%status = call i32 @__va_fmt_f64(i32 -2, double %%v, i32 %%precision)
+  call void @__va_fmt_buf_store(ptr %%state)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_buf_bool(ptr %%state, i1 %%v) {
+entry:
+  call void @__va_fmt_buf_load(ptr %%state)
+  %%status = call i32 @__va_fmt_bool(i32 -2, i1 %%v)
+  call void @__va_fmt_buf_store(ptr %%state)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_buf_char(ptr %%state, i32 %%v) {
+entry:
+  call void @__va_fmt_buf_load(ptr %%state)
+  %%status = call i32 @__va_fmt_char(i32 -2, i32 %%v)
+  call void @__va_fmt_buf_store(ptr %%state)
+  ret i32 %%status
+}
+
+
+define void @__va_fmt_buf_free(ptr %%state) {
+entry:
+  %%alloc_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 3
+  %%alloc = load ptr, ptr %%alloc_slot
+  %%has = icmp ne ptr %%alloc, null
+  br i1 %%has, label %%go, label %%done
+go:
+  %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  %%buf = load ptr, ptr %%ptr_slot
+  %%len_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 1
+  %%len = load i%d, ptr %%len_slot
+  %%ctx = load ptr, ptr %%alloc
+  %%free_fn_slot = getelementptr i8, ptr %%alloc, i64 40
+  %%free_fn = load ptr, ptr %%free_fn_slot
+  %%free_env_slot = getelementptr i8, ptr %%alloc, i64 48
+  %%free_env = load ptr, ptr %%free_env_slot
+  call void %%free_fn(ptr %%free_env, ptr %%ctx, ptr %%buf, i%d %%len, i%d 1)
+  br label %%done
+done:
+  ret void
+}
+
+define { i32, { ptr, i%d } } @__va_fmt_buf_result(ptr %%state, i32 %%status) {
+entry:
+  %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  %%buf_ptr = load ptr, ptr %%ptr_slot
+  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 2
+  %%buf_pos = load i%d, ptr %%pos_slot
+  %%a = insertvalue { i32, { ptr, i%d } } zeroinitializer, i32 %%status, 0
+  %%b = insertvalue { i32, { ptr, i%d } } %%a, ptr %%buf_ptr, 1, 0
+  %%c = insertvalue { i32, { ptr, i%d } } %%b, i%d %%buf_pos, 1, 1
+  ret { i32, { ptr, i%d } } %%c
+}
+
+define { ptr, i%d } @__va_fmt_frame_result(ptr %%state, i32 %%status) {
+entry:
+  %%ptr_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  %%buf_ptr = load ptr, ptr %%ptr_slot
+  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 2
+  %%buf_pos = load i%d, ptr %%pos_slot
+  %%a = insertvalue { ptr, i%d } zeroinitializer, ptr %%buf_ptr, 0
+  %%b = insertvalue { ptr, i%d } %%a, i%d %%buf_pos, 1
+  ret { ptr, i%d } %%b
+}
+|}
+      bits bits
+      (if t.arch = Target.X86_64 && t.os = Target.Linux then
+         "thread_local(localexec) "
+       else "")
+      (if t.arch = Target.X86_64 && t.os = Target.Linux then
+         "thread_local(localexec) "
+       else "")
+      bits
+      (if t.arch = Target.X86_64 && t.os = Target.Linux then
+         "thread_local(localexec) "
+       else "")
+      bits
+      (if t.arch = Target.X86_64 && t.os = Target.Linux then
+         "thread_local(localexec) "
+       else "")
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits

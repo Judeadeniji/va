@@ -194,3 +194,91 @@ let call_panic_check st was_clear unwind =
   | None -> propagate st);
   line st (cont_label ^ ":");
   st.cur_label <- cont_label
+
+(* Named-function values use the closure { fn, env } convention: the
+   pointer is a generated thunk taking a hidden env first argument and
+   forwarding to the plain named function. Direct calls keep Fn_ref. *)
+let fn_params (v : Mir.value) =
+  match v.Mir.vty with
+  | Va_hir.Hir.Ty_fn fn -> List.map (fun (_, t, _) -> t) fn.Va_hir.Hir.params
+  | _ -> []
+
+let is_magic_fn path (v : Mir.value) =
+  let joined = String.concat "." path in
+  if
+    List.mem joined
+      [
+        "thread.spawn";
+        "thread.scope";
+        "backdrop.root";
+        "backdrop.with_cancel";
+        "os.errno";
+      ]
+  then true
+  else
+    match path with
+    | [ name ] -> (
+        (* Bare builtin method names are magic only for their builtin
+           receiver; a user method named check/close/join on another
+           type is an ordinary function. Builtin method types list
+           only explicit parameters, so an empty list also matches. *)
+        let first = match fn_params v with t :: _ -> Some t | [] -> None in
+        let backdrop = Va_hir.Hir.Ty_named [ "backdrop"; "Backdrop" ] in
+        let cancel_source =
+          Va_hir.Hir.Ty_named [ "backdrop"; "CancelSource" ]
+        in
+        match name with
+        | "join" | "detach" -> (
+            match first with
+            | None -> true
+            | Some (Va_hir.Hir.Ty_join_handle _) -> true
+            | Some _ -> false)
+        | "child" | "is_done" | "check" | "with_deadline" | "with_timeout" ->
+            first = None || first = Some backdrop
+        | "cancel" | "close" -> first = None || first = Some cancel_source
+        | _ -> false)
+    | _ -> false
+
+let fn_target_symbol env path =
+  (* Template bodies carry a trusted defining-module marker segment
+     such as [_collections]; the merged function is [collections.*]. *)
+  let path =
+    match path with
+    | head :: (_ :: _ as rest)
+      when String.length head > 1 && (head.[0] = '_' || head.[0] = '\x00') ->
+        String.sub head 1 (String.length head - 1) :: rest
+    | _ -> path
+  in
+  let joined = String.concat "." path in
+  match path with
+  | [ name ]
+    when match List.assoc_opt name env.local_fns with
+         | Some fn -> fn.Mir.fextern <> None
+         | None -> false ->
+      name
+  | [ name ] when List.mem_assoc name env.local_fns -> T.fn_symbol name
+  | [ name ] -> "va.method." ^ T.sanitize name
+  | _ -> (
+      match List.assoc_opt joined env.local_fns with
+      | Some _ -> T.fn_symbol joined
+      | None ->
+          if
+            List.exists
+              (fun seg -> String.contains seg '.' || String.contains seg '/')
+              path
+          then T.fn_symbol joined
+          else "va.ext." ^ T.sanitize joined)
+
+let fn_thunk_symbol env path (v : Mir.value) =
+  let target = fn_target_symbol env path in
+  let sig_text =
+    match v.Mir.vty with
+    | Va_hir.Hir.Ty_fn fn ->
+        String.concat ","
+          (List.map (fun (_, t, _) -> T.llvm_ty env.ctx t) fn.Va_hir.Hir.params)
+        ^ "->"
+        ^ T.llvm_ty env.ctx fn.Va_hir.Hir.ret
+    | _ -> "invalid"
+  in
+  let digest = Digest.to_hex (Digest.string (target ^ "(" ^ sig_text ^ ")")) in
+  "va.thunk." ^ T.sanitize target ^ "." ^ String.sub digest 0 8

@@ -3,6 +3,7 @@ open Va_mir
 module T = Llvm_emit_type
 module Abi = Llvm_emit_abi
 module V = Llvm_emit_value
+module S = Llvm_emit_state
 
 let panic_messages =
   [
@@ -60,8 +61,8 @@ let collect_strings ?source (m : Mir.module_) =
               | Mir.Is_error _ | Mir.Unwrap_error _ | Mir.Unwrap_optional _
               | Mir.Is_null _ | Mir.Make_slice _ | Mir.Slice_len _
               | Mir.Bounds_check _ | Mir.Make_range _ | Mir.Closure _
-              | Mir.Asm _ | Mir.Global_ref _ | Mir.Fn_ref _ | Mir.Discriminant _
-                ->
+              | Mir.Asm _ | Mir.Global_ref _ | Mir.Fn_ref _ | Mir.Fn_value _
+              | Mir.Discriminant _ ->
                   ())
             block.Mir.binstrs)
         fn.Mir.fblocks)
@@ -135,45 +136,86 @@ let collect_declarations ctx (m : Mir.module_) local_names =
           List.iter
             (fun (instr : Mir.instr) ->
               match instr.Mir.idesc with
-              | Mir.Fn_ref path -> (
-                  match (path, instr.Mir.iresult) with
-                  | [ name ], _ when List.mem name local_names -> ()
-                  | [ name ], Some callee
-                    when not
-                           (List.mem name
-                              [
-                                "join";
-                                "detach";
-                                "child";
-                                "is_done";
-                                "check";
-                                "cancel";
-                                "close";
-                                "with_deadline";
-                                "with_timeout";
-                              ]) ->
-                      let symbol = "va.method." ^ T.sanitize name in
-                      add symbol (signature_decl ctx symbol callee)
-                  | _, Some callee ->
-                      let joined = String.concat "." path in
+              | (Mir.Fn_ref path | Mir.Fn_value path) as desc -> (
+                  let env : S.env =
+                    {
+                      S.ctx;
+                      strings = [];
+                      local_fns =
+                        List.map
+                          (fun (f : Mir.fn) -> (f.Mir.fname, f))
+                          m.Mir.mfns;
+                      source = None;
+                      pending_defs = Buffer.create 0;
+                      tramp_counter = 0;
+                      debug = false;
+                      sanitize_access = false;
+                      sanitize_thread = false;
+                      dbg_next = 0;
+                      dbg_metas = [];
+                    }
+                  in
+                  match instr.Mir.iresult with
+                  | Some callee when not (S.is_magic_fn path callee) -> (
+                      let target = S.fn_target_symbol env path in
+                      let joined =
+                        let j = String.concat "." path in
+                        if String.length j > 0 && j.[0] = '\x00' then
+                          String.sub j 1 (String.length j - 1)
+                        else j
+                      in
                       if
-                        List.mem joined local_names
-                        || List.mem joined
-                             [
-                               "thread.spawn";
-                               "thread.scope";
-                               "backdrop.root";
-                               "backdrop.with_cancel";
-                               "os.errno";
-                               "panic";
-                               "assert";
-                               "debug_assert";
-                             ]
-                      then ()
-                      else
-                        let symbol = "va.ext." ^ T.sanitize joined in
-                        add symbol (signature_decl ctx symbol callee)
-                  | _, None -> ())
+                        (not (List.mem joined local_names))
+                        && not
+                             (List.mem joined
+                                [ "panic"; "assert"; "debug_assert" ])
+                      then add target (signature_decl ctx target callee);
+                      match desc with
+                      | Mir.Fn_value _ ->
+                          let thunk = S.fn_thunk_symbol env path callee in
+                          let params, ret =
+                            match callee.Mir.vty with
+                            | Hir.Ty_fn fn ->
+                                ( List.map (fun (_, ty, _) -> ty) fn.Hir.params,
+                                  fn.Hir.ret )
+                            | _ -> ([], callee.Mir.vty)
+                          in
+                          let param_ll = List.map (T.llvm_ty ctx) params in
+                          let args =
+                            List.mapi
+                              (fun i ll -> Printf.sprintf "%s %%a%d" ll i)
+                              param_ll
+                          in
+                          let call_args =
+                            List.mapi
+                              (fun i ll -> Printf.sprintf "%s %%a%d" ll i)
+                              param_ll
+                          in
+                          let ret_ll = T.llvm_ty ctx ret in
+                          let body =
+                            if T.is_void ret then
+                              Printf.sprintf "  call void @%s(%s)\n  ret void\n"
+                                target
+                                (String.concat ", " call_args)
+                            else
+                              Printf.sprintf
+                                "  %%r = call %s @%s(%s)\n  ret %s %%r\n" ret_ll
+                                target
+                                (String.concat ", " call_args)
+                                ret_ll
+                          in
+                          add thunk
+                            (Printf.sprintf
+                               "define internal %s @%s(ptr %%env%s) {\n\
+                               \                                entry:\n\
+                                %s}\n"
+                               ret_ll thunk
+                               (if args = [] then ""
+                                else ", " ^ String.concat ", " args)
+                               body)
+                      | Mir.Fn_ref _ -> ()
+                      | _ -> ())
+                  | Some _ | None -> ())
               | Mir.Binary (op, a, _, _) when T.int_bits ctx a.Mir.vty <> None
                 -> (
                   let ll = T.llvm_ty ctx a.Mir.vty in

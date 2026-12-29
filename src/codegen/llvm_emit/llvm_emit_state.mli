@@ -65,3 +65,12 @@ val branch_on : state -> string -> int option -> string -> unit
 val call_panic_check : state -> string -> int option -> unit
 (** After a VA call: if the panic flag was clear before ([was_clear] operand)
     and is set now, follow [unwind] or propagate. *)
+
+val is_magic_fn : string list -> Mir.value -> bool
+(** Compiler-intercepted builtin (thread/backdrop/os.errno), scoped by receiver
+    type for bare method names. *)
+
+val fn_target_symbol : env -> string list -> string
+
+val fn_thunk_symbol : env -> string list -> Mir.value -> string
+(** Env-first thunk symbol for a named function used as a value. *)

@@ -2,7 +2,7 @@ open Va_hir
 
 let operands_of = function
   | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
-  | Mir.Addr_of _ | Mir.Global_ref _ | Mir.Fn_ref _ ->
+  | Mir.Addr_of _ | Mir.Global_ref _ | Mir.Fn_ref _ | Mir.Fn_value _ ->
       []
   | Mir.Store (_, v) -> [ v ]
   | Mir.Load_ptr v -> [ v ]

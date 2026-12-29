@@ -220,7 +220,7 @@ and lower_decl ops st (item : Hir.item) =
       B.bind st fname slot;
       let fn_ref =
         B.emit_value st fname slot.Mir.sty Mir.Prov_static
-          (Mir.Fn_ref [ fname ]) item.Hir.ispan
+          (Mir.Fn_value [ fname ]) item.Hir.ispan
       in
       B.emit st (Mir.Store (slot, fn_ref)) item.Hir.ispan
   | Hir.Item_struct _ | Hir.Item_enum _ | Hir.Item_type_alias _
