@@ -552,6 +552,13 @@ for no target, instead of silently becoming a generic file that
 loads everywhere. Rename it to the suffix you meant, or rename it so
 its last part is not close to a target name.
 
+Suffix selection applies to imports, never to a file you name
+directly. `va run ./ch13/15_freestanding.va` compiles that file on
+any target: it is a program you pointed at, not the freestanding
+variant of a module called `15`. An entry file still groups with
+variants of its whole name, so `15_freestanding_linux.va` beside it
+is part of the same module on Linux.
+
 Use one selection mechanism per file. A `platform_linux.va` that
 also wraps its declarations in a top-level `if builtin.os == ...`
 selects twice, and the two can disagree; the compiler warns. The

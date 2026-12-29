@@ -171,3 +171,29 @@ runs them:
   $ grep -oE 'error\[E0510\]|platform_linux\.va:[0-9]+:[0-9]+' esc.out
   error[E0510]
   platform_linux.va:4:5
+
+An explicitly named entry file is never suffix-filtered, whatever
+its name looks like. 15_freestanding.va is a program, not the
+freestanding variant of a module called 15, and it still groups
+with variants of its whole name:
+
+  $ mkdir -p ch13
+  $ printf 'fn main(): i32 { return helper() }\n' > ch13/15_freestanding.va
+  $ printf 'fn helper(): i32 { return 7 }\n' > ch13/15_freestanding_linux.va
+  $ ../../src/main.exe dump ./ch13/15_freestanding.va >/dev/null; echo "dump=$?"
+  dump=0
+  $ ../../src/main.exe run ./ch13/15_freestanding.va; echo "run=$?"
+  run=7
+  $ printf 'fn main(): i32 { return 9 }\n' > prog_windows.va
+  $ ../../src/main.exe run prog_windows.va; echo "explicit=$?"
+  explicit=9
+
+Plain-string diagnostics get the same colored headline as rendered
+ones when color is on, and stay plain when it is off:
+
+  $ printf 'const x = @import("./nope")\nfn main(): i32 { return 0 }\n' > imp.va
+  $ ../../src/main.exe dump --color always imp.va 2>&1 | sed -n 's/\x1b/E/gp'
+  E[1;31merrorE[0m[E[2mE0202E[0m]: unknown import "./nope" from imp.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+  $ ../../src/main.exe dump --color never imp.va 2>&1
+  error[E0202]: unknown import "./nope" from imp.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+  [1]

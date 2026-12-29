@@ -25,7 +25,17 @@ val warning : bool -> string -> string
 val success : bool -> string -> string
 val accent : bool -> string -> string
 
+val colorize : bool -> string -> string
+(** Style the headline of a plain-string diagnostic ([error[E0202]: ...] or
+    [warning[L0002]: ...]) the way the diagnostic renderer does: severity label
+    colored, code muted, message untouched. JSON, already-colored text, and
+    everything after the first line pass through unchanged. *)
+
+val print_diagnostic : [ `Auto | `Always | `Never ] -> string -> unit
+(** Print a plain-string diagnostic to stderr, colored per the choice and
+    whether stderr is a terminal. *)
+
 val fail_with : [ `Auto | `Always | `Never ] -> string -> 'a
-(** Print [msg] to stderr as an error and exit 1. Messages that are already
-    formatted diagnostics or JSON print unchanged; plain messages get a styled
-    [error:] prefix. *)
+(** Print [msg] to stderr as an error and exit 1. Formatted diagnostics keep
+    their shape with a styled headline; JSON prints unchanged; plain messages
+    get a styled [error:] prefix. *)

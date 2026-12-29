@@ -711,7 +711,12 @@ let check config =
                     Printf.printf "check %s ok\n%!" triple
               | Error msg -> failures := (triple, msg) :: !failures)
             plan.plan_targets;
-          List.iter prerr_endline !warning_sink;
+          List.iter
+            (fun text ->
+              match config.Cli.message_format with
+              | `Json -> prerr_endline text
+              | `Human -> Driver_style.print_diagnostic config.Cli.color text)
+            !warning_sink;
           match List.rev !failures with
           | [] -> ()
           | failures ->
@@ -729,7 +734,9 @@ let check config =
                   if matrix then
                     prerr_endline
                       ("check " ^ String.concat ", " triples ^ " failed:");
-                  prerr_endline msg)
+                  match config.Cli.message_format with
+                  | `Json -> prerr_endline msg
+                  | `Human -> Driver_style.print_diagnostic config.Cli.color msg)
                 grouped;
               exit 1))
 

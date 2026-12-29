@@ -40,34 +40,45 @@ let no_files_error ~target ~literal ~excluded =
     (String.concat ", " excluded)
     (Target.target_name target)
 
-let group_of_candidates ~target ~literal ~primary_hint candidates =
+let group_of_candidates ?explicit ~target ~literal ~primary_hint candidates =
+  let is_explicit path =
+    match explicit with Some e -> e = path | None -> false
+  in
   let selected = ref [] and excluded = ref [] and warnings = ref [] in
   List.iter
     (fun path ->
-      match Discovery.classify target path with
-      | Discovery.Generic -> selected := path :: !selected
-      | Discovery.Targeted { selected = true; _ } ->
-          selected := path :: !selected
-      | Discovery.Targeted { selected = false; _ } ->
-          excluded := path :: !excluded
-      | Discovery.Near_miss { suggestion; _ } ->
-          warnings :=
-            misspelled_warning path
-              (Filename.concat (Filename.dirname path) suggestion)
-            :: !warnings;
-          excluded := path :: !excluded
-      | Discovery.Not_va -> ())
+      (* An explicitly named file (the entry point) is never
+         suffix-filtered: [15_freestanding.va] is a program the user
+         pointed at, not the freestanding variant of module [15]. *)
+      if is_explicit path then selected := path :: !selected
+      else
+        match Discovery.classify target path with
+        | Discovery.Generic -> selected := path :: !selected
+        | Discovery.Targeted { selected = true; _ } ->
+            selected := path :: !selected
+        | Discovery.Targeted { selected = false; _ } ->
+            excluded := path :: !excluded
+        | Discovery.Near_miss { suggestion; _ } ->
+            warnings :=
+              misspelled_warning path
+                (Filename.concat (Filename.dirname path) suggestion)
+              :: !warnings;
+            excluded := path :: !excluded
+        | Discovery.Not_va -> ())
     candidates;
   let selected = List.rev !selected in
-  (* Generic file first, then variants in name order. *)
+  (* Explicit or generic file first, then variants in name order. *)
+  let rank path =
+    if is_explicit path then 0
+    else
+      match Discovery.classify target path with
+      | Discovery.Generic -> 0
+      | Discovery.Targeted _ | Discovery.Near_miss _ | Discovery.Not_va -> 1
+  in
   let selected =
     List.sort
       (fun a b ->
-        match (Discovery.classify target a, Discovery.classify target b) with
-        | Discovery.Generic, Discovery.Generic -> String.compare a b
-        | Discovery.Generic, _ -> -1
-        | _, Discovery.Generic -> 1
-        | _ -> String.compare a b)
+        match compare (rank a) (rank b) with 0 -> String.compare a b | n -> n)
       selected
   in
   match selected with
@@ -114,16 +125,48 @@ let group_for_directory ~target ~literal ~dir =
 
 (* Group around an already resolved file: entry points, dependency
    roots, and stdlib packages gain their target variants the same way
-   a relative import does. *)
+   a relative import does. The named file itself is explicit and is
+   never suffix-filtered, whatever its name looks like: the stem is
+   the whole file name, so [15_freestanding.va] groups with
+   [15_freestanding_linux.va], not with a module called [15]. *)
 let group_for_path ~target path =
-  let dir = Filename.dirname path in
-  let stem =
-    match Discovery.classify target path with
-    | Discovery.Targeted { stem; _ } | Discovery.Near_miss { stem; _ } -> stem
-    | Discovery.Generic | Discovery.Not_va ->
-        Filename.chop_suffix (Filename.basename path) ".va"
-  in
-  group_for_stem ~target ~literal:path ~dir ~stem
+  if not (Sys.file_exists path) then Ok None
+  else
+    let dir = Filename.dirname path in
+    let stem = Filename.chop_suffix (Filename.basename path) ".va" in
+    let candidates =
+      List.filter
+        (fun candidate ->
+          let base = Filename.basename candidate in
+          base = stem ^ ".va"
+          ||
+          match Discovery.classify target candidate with
+          | Discovery.Targeted { stem = s; _ }
+          | Discovery.Near_miss { stem = s; _ } ->
+              s = stem
+          | Discovery.Generic | Discovery.Not_va -> false)
+        (dir_va_files dir)
+    in
+    let candidates =
+      if
+        List.exists
+          (fun c ->
+            Driver_modules.normalize_path c = Driver_modules.normalize_path path)
+          candidates
+      then
+        (* Keep the spelling the user typed for the explicit file. *)
+        List.map
+          (fun c ->
+            if
+              Driver_modules.normalize_path c
+              = Driver_modules.normalize_path path
+            then path
+            else c)
+          candidates
+      else path :: candidates
+    in
+    group_of_candidates ~explicit:path ~target ~literal:path
+      ~primary_hint:(Some path) candidates
 
 let resolve_module_group ~target ~from_file literal =
   if Driver_modules.import_escape_error ~from_file literal <> None then Ok None
@@ -153,12 +196,16 @@ let resolve_module_group ~target ~from_file literal =
       group_for_stem ~target ~literal ~dir:(Filename.dirname path)
         ~stem:(Filename.basename path)
 
-let emit_group_warnings warning_sink warnings =
+let emit_group_warnings ?config warning_sink warnings =
   List.iter
     (fun text ->
       match warning_sink with
       | Some sink -> if not (List.mem text !sink) then sink := !sink @ [ text ]
-      | None -> prerr_endline text)
+      | None -> (
+          match config with
+          | Some { Cli.message_format = `Json; _ } -> prerr_endline text
+          | Some c -> Driver_style.print_diagnostic c.Cli.color text
+          | None -> Driver_style.print_diagnostic `Auto text))
     warnings
 
 let top_level_names (file : Va_syntax.Ast.file) =
@@ -230,7 +277,7 @@ let redundant_selection_warning target path source =
    selected files are reported with both files. *)
 let expand_module_group ?config ?source_cache ?warning_sink ~read_source ~target
     ~file ~group source =
-  emit_group_warnings warning_sink group.group_warnings;
+  emit_group_warnings ?config warning_sink group.group_warnings;
   (* Diagnostics name files the way the module was reached: a
      relative entry path keeps variant paths relative, an absolute
      one keeps them absolute. *)
@@ -307,7 +354,8 @@ let expand_module_group ?config ?source_cache ?warning_sink ~read_source ~target
                     @ seen
                   in
                   (match redundant_selection_warning target path text with
-                  | Some warning -> emit_group_warnings warning_sink [ warning ]
+                  | Some warning ->
+                      emit_group_warnings ?config warning_sink [ warning ]
                   | None -> ());
                   collect ((path, text) :: acc) seen rest))
   in
