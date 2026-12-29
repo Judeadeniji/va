@@ -443,7 +443,12 @@ Honest status, so you do not go looking for pieces that do not exist:
 - There is no async runtime, no task pool, and no netpoller. Threads
   are OS threads. Lightweight tasks, if they come, will live inside
   an explicitly created executor with an explicit allocator, never a
-  hidden global scheduler.
+  hidden global scheduler. There is deliberately no thread pool
+  either: size your own scoped workers with `thread.worker_count()`
+  (the number of CPUs this process may run on, from
+  `os.cpu_count()`), spawning that many children inside
+  `thread.scope` and letting the scope join them. You own the
+  workers, their storage, and their lifetime.
 - The spawn argument tuple and `?` propagation of `bd.check()` are
   the two rough edges noted above.
 

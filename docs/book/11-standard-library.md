@@ -6,9 +6,11 @@ and so on. There is no `std.` prefix and no prelude. If a program uses a
 package, the import line at the top says so, which is the same honesty rule
 the rest of the language follows: dependencies are visible in the source.
 
-Eight packages exist today. They are the freestanding core: none of them
-links against libc or libm, none of them allocates behind your back, and
-most of them work over memory you provide. That last point shapes every API
+Thirteen packages exist today. Eight are the freestanding core, and five
+are the hosted layer (`fs`, `os`, `process`, `thread`, `backdrop`) over
+raw operating system calls. None of them links against libc or libm,
+none of them allocates behind your back, and most of them work over
+memory you provide. That last point shapes every API
 in this chapter. A container either writes into a caller-provided buffer or
 grows through an explicit allocator you pass in. A formatter writes into
 your buffer or your writer. When something can fail, the failure is an
@@ -22,13 +24,19 @@ error value in the signature.
 | `io` | `Reader` and `Writer` interfaces, in-memory adapters, stream helpers |
 | `fmt` | The print family, plus formatting into buffers and writers |
 | `math` | Integer and float helpers with no libm dependency |
-| `time` | Duration and calendar arithmetic (it never reads a clock) |
+| `time` | Duration and calendar arithmetic, plus monotonic and wall clock reads |
 | `string` | UTF-8 validation, decoding, and text helpers |
+| `fs` | Hosted files: open, read, write, seek, rename, remove |
+| `os` | Arguments, environment, `cpu_count()`, `errno()`, exit |
+| `process` | Spawn child processes, wait, signal |
+| `thread` | Thread surface: `sleep`, `yield_now`, `worker_count()` |
+| `backdrop` | Cancellation and deadlines |
 
-Two packages you have already met, `thread` and `backdrop`, are provided by
-the hosted runtime rather than by VA source packages; they are covered in
-[Concurrency](12-concurrency.md). Packages that do not exist yet are listed
-at the end of this chapter, so you do not go looking for them.
+`thread.spawn` and `thread.scope` remain compiler forms, covered in
+[Concurrency](12-concurrency.md); the rest of `thread` and all of
+`backdrop` are ordinary VA source like the other packages. Packages
+that do not exist yet are listed at the end of this chapter, so you do
+not go looking for them.
 
 ## Allocators: `mem` and `heap`
 
@@ -453,14 +461,16 @@ text, and the wrong tool for untrusted input; the `string` package below
 has the checked conversion. Its sibling `mem.bytes_from_str(s)` views
 text as bytes, aliasing the string.
 
-Two status notes on this layer. `fmt.buf_print`, formatting a whole format
-string into a buffer, is not implemented yet; the compiler says so with a
-clean diagnostic and points you at `fmt.println` or
-`fmt.write(io.stdout, ...)` for now. Use the `format_*` and `write_*`
-building blocks when you need text in a buffer. And `io.stdout` works as
-the target of `fmt.write`, but taking it as a standalone `Writer` value
-and calling `io.write_all` on it does not compile cleanly yet. Print
-through the `fmt` family; use explicit writers for in-memory streams.
+The whole-template forms exist too. `fmt.buf_print(buf, template, ...)`
+formats into your buffer and returns `str | mem.AllocError`, with
+overflow as the error. `fmt.frame_print(template, ...)` formats into a
+frame buffer and returns a `str` that cannot escape the frame; output
+past 8192 bytes is truncated, so prefer `buf_print` when the size
+matters. `fmt.alloc_print(alloc, template, ...)` grows through your
+allocator and returns a `collections.String`. And `io.stdout()`,
+`io.stderr()`, and `io.stdin()` return real `Writer` and `Reader`
+values: `fmt.write` accepts any `io.Writer`, by value or by `&writer`,
+not just the standard streams.
 
 ## Numbers: `math`
 
@@ -579,21 +589,78 @@ encode bytes 3 valid true
 bad from_bytes true
 ```
 
+## Hosted packages: `fs`, `os`, `process`
+
+Blocking operations take a `backdrop.Backdrop` as their first
+parameter, so cancellation is visible in every signature that can
+wait. `fs` opens, reads, writes, seeks, renames, and removes files,
+and a `File` adapts to `io.Reader` and `io.Writer` with `file.reader()`
+and `file.writer()`. `os` reads arguments and environment, reports
+`os.cpu_count()` from the scheduler affinity mask (so container CPU
+limits count, not just hardware), exposes `os.errno()` for FFI code,
+and can exit the process. `process.spawn` runs an executable directly
+with no shell and no PATH search; `process.run` spawns and waits in
+one call. `time.now_monotonic()` never goes backwards and is the
+clock for measuring; `time.now_wall()` is nanoseconds since the Unix
+epoch and can jump.
+
+```va
+const backdrop = @import("backdrop")
+const fs = @import("fs")
+const os = @import("os")
+const process = @import("process")
+const thread = @import("thread")
+const time = @import("time")
+const io = @import("io")
+const fmt = @import("fmt")
+const mem = @import("mem")
+
+fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocError {
+    const bd = backdrop.root()
+    fs.write_file(bd, "/tmp/va-book.txt", mem.bytes_from_str("hello files"))?
+    var buf: [64]u8
+    const file = fs.open(bd, "/tmp/va-book.txt")?
+    const n = fs.read(bd, file, buf[0..64])?
+    _ = file.close()
+    _ = fs.remove(bd, "/tmp/va-book.txt")
+    var out = io.stdout()
+    fmt.write(&out, "read {} cpus {} workers {}\n", [mem.str_from_bytes_unchecked(buf[0..n]), os.cpu_count() >= 1, thread.worker_count() >= 1])?
+    var text_buf: [64]u8
+    const n2 = 42
+    fmt.println("{}", [fmt.buf_print(text_buf[0..64], "buf {n2}")?])?
+    fmt.println("{}", [fmt.frame_print("frame {n2}")])?
+    var storage: [0]str
+    const code = process.run(bd, "/bin/true", storage[0..0])?
+    const t0 = time.now_monotonic()
+    fmt.println("child {} clock {}", [code, time.now_monotonic().ns >= t0.ns])?
+    return
+}
+```
+
+```text
+read hello files cpus true workers true
+buf 42
+frame 42
+child 0 clock true
+```
+
+Status note: the hosted layer is implemented on Linux (x86_64 and
+aarch64) over raw syscalls. On other targets the hosted calls return
+errors until their platform layer lands. There is no `net` package:
+networking is deferred by design, not merely unwritten.
+
 ## What is not here yet
 
 Honest status, so you do not design around packages that do not exist:
 
-- No hosted packages as VA source: there is no `fs` for files, no `os`
-  package beyond the runtime-provided pieces chapter 13 covers (such as
-  `os.errno()`), no `net`, and no clock reading in `time`.
+- No `net` package, and no hosted layer beyond Linux yet, as noted
+  above.
 - No `sync` package: mutexes, channels, and atomics are designed but not
   written, as [Concurrency](12-concurrency.md) says.
 - No `testing` or `debug` package. Test and bench blocks are language and
   tooling features (chapter 14), not a library import.
-- No page or debug allocator in `heap`, and no `fmt.buf_print`. Both are
-  noted where they belong above.
-- `thread` and `backdrop` work today, but as runtime-provided packages,
-  not as VA source under the library. Their surface is chapter 12.
+- No page or debug allocator in `heap` yet.
+- No buffered reader or writer in `io`; streams are unbuffered.
 
 When a package you need is missing, the options are the ones this book
 has used throughout: build the small piece you need from slices, structs,
@@ -636,8 +703,9 @@ and explicit allocators, or cross to the operating system through FFI
 ## Summary
 
 - The library is VA source imported by short names, with no prelude and
-  no `std.` prefix. Eight freestanding packages exist: `mem`, `heap`,
-  `collections`, `io`, `fmt`, `math`, `time`, and `string`.
+  no `std.` prefix. Thirteen packages exist: the freestanding `mem`,
+  `heap`, `collections`, `io`, `fmt`, `math`, `time`, and `string`, and
+  the hosted `fs`, `os`, `process`, `thread`, and `backdrop`.
 - Allocators are explicit values. `heap.fixed` bumps through your buffer,
   `heap.arena` bumps through a block from a backing allocator, and
   `mem.Allocator` is the interface containers take. Failure is
@@ -647,15 +715,14 @@ and explicit allocators, or cross to the operating system through FFI
   and call `deinit`/`map_deinit` for allocator-backed storage. `String`
   and `Bytes` cover growable text and bytes.
 - `io.Reader` and `io.Writer` are explicit interface values with
-  in-memory adapters; `fmt` formats into buffers and writers under the
-  compiler-checked print family. `fmt.buf_print` and standalone
-  `io.stdout` values are not there yet.
+  in-memory adapters and hosted standard streams; `fmt` formats into
+  buffers, frames, allocators, and any writer under the
+  compiler-checked print family.
 - `math` needs no libm and says its accuracy plainly. `time` does
-  calendar and duration arithmetic without reading a clock. `string` is
+  calendar and duration arithmetic and reads both clocks. `string` is
   the checked UTF-8 boundary between bytes and text.
-- Hosted packages (`fs`, `net`, a full `os`), `sync`, `testing`, and
-  `debug` do not exist yet. `thread` and `backdrop` are runtime-provided
-  and covered in the next chapter.
+- Hosted `fs`, `os`, and `process` exist on Linux; `net`, `sync`,
+  `testing`, and `debug` do not exist yet.
 
 Next, [Concurrency](12-concurrency.md) covers threads, structured scopes,
 and cancellation. The allocator and container patterns from this chapter

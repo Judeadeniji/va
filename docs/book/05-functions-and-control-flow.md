@@ -342,7 +342,23 @@ fn main(): void {
 40
 ```
 
-Capture is by copy, and the copy is the closure's own: mutating `n` inside `bump` did not touch the outer binding, which still prints 40. There is no capture by reference and no hidden allocation. When a closure must outlive its frame or capture heap state, the allocation is spelled out with the `fn[alloc]` form, covered in [Memory](08-memory.md). Status note: in the current compiler, binding a named top-level function as a value (such as `const f = double`) does not produce a callable value; write a closure literal instead, as above.
+Capture is by copy, and the copy is the closure's own: mutating `n` inside `bump` did not touch the outer binding, which still prints 40. There is no capture by reference and no hidden allocation. When a closure must outlive its frame or capture heap state, the allocation is spelled out with the `fn[alloc]` form, covered in [Memory](08-memory.md).
+
+A named function is also a value. Binding it, passing it, or storing it in a struct field produces the same callable shape as a closure with no captures, so higher-order code does not care which form it received:
+
+```va
+const fmt = @import("fmt")
+fn double(x: i32): i32 { return x * 2 }
+fn apply(f: fn(x: i32): i32, x: i32): i32 { return f(x) }
+fn main() {
+    const f = double
+    _ = fmt.println("{} {}", [f(21), apply(double, 21)])
+}
+```
+
+```text
+42 42
+```
 
 ## Panic, `assert`, and `unreachable`
 
