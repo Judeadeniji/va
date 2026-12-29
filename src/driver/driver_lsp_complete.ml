@@ -198,14 +198,19 @@ let member_receiver text offset =
         | [] -> None)
     | _ -> None
 
-let member_items ?(roots = []) ~documents ~uri target text offset receiver =
+let member_items ~cache ?(roots = []) ~documents ~uri target text offset
+    receiver =
+  let items decls =
+    Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target decls
+    |> List.map (fun member -> decl_item ~method_:(member.dkind = KFn) member)
+  in
   match receiver with
   | [ alias ]
     when List.exists
            (fun (name, _, _) -> name = alias)
            (import_bindings target text) ->
       Driver_lsp_resolve.module_members ~roots ~documents ~uri target text alias
-      |> List.map decl_item
+      |> items
   | _ -> (
       match
         Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents ~uri
@@ -217,8 +222,7 @@ let member_items ?(roots = []) ~documents ~uri target text offset receiver =
              | _ -> false ->
           Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target text
             decl
-          |> List.map (fun member ->
-              decl_item ~method_:(member.dkind = KFn) member)
+          |> items
       | Some decl -> (
           match
             Driver_lsp_resolve.type_decl_of ~roots ~documents ~uri target text
@@ -227,8 +231,7 @@ let member_items ?(roots = []) ~documents ~uri target text offset receiver =
           | Some type_decl ->
               Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
                 text type_decl
-              |> List.map (fun member ->
-                  decl_item ~method_:(member.dkind = KFn) member)
+              |> items
           | None -> [])
       | None -> (
           (* Receiver is a value whose declaration resolve_chain could not
@@ -241,11 +244,10 @@ let member_items ?(roots = []) ~documents ~uri target text offset receiver =
           | Some type_decl ->
               Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
                 text type_decl
-              |> List.map (fun member ->
-                  decl_item ~method_:(member.dkind = KFn) member)
+              |> items
           | None -> []))
 
-let general_items ~documents:_ ~uri target text =
+let general_items ~cache ?(roots = []) ~documents ~uri target text =
   let own = declarations ~uri target text in
   let local = locals ~uri target text in
   let seen = ref [] in
@@ -258,12 +260,15 @@ let general_items ~documents:_ ~uri target text =
           true))
       decls
   in
-  let decl_items = List.map decl_item (dedupe own) in
+  let enrich decls =
+    Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target decls
+  in
+  let decl_items = List.map decl_item (enrich (dedupe own)) in
   let local_items =
     local
     |> List.filter (fun d ->
         d.dkind = KParam || d.dkind = KVar || d.dkind = KConst)
-    |> dedupe |> List.map decl_item
+    |> dedupe |> enrich |> List.map decl_item
   in
   let type_items =
     List.map
@@ -272,7 +277,7 @@ let general_items ~documents:_ ~uri target text =
   in
   decl_items @ local_items @ type_items @ keyword_items
 
-let completion ?(roots = []) ~documents ~uri target text offset =
+let completion ~cache ?(roots = []) ~documents ~uri target text offset =
   match import_partial text offset with
   | Some _ -> import_items ~uri
   | None -> (
@@ -280,13 +285,14 @@ let completion ?(roots = []) ~documents ~uri target text offset =
       else
         match member_receiver text offset with
         | Some receiver ->
-            member_items ~roots ~documents ~uri target text offset receiver
-        | None -> general_items ~documents ~uri target text)
+            member_items ~cache ~roots ~documents ~uri target text offset
+              receiver
+        | None -> general_items ~cache ~roots ~documents ~uri target text)
 
 (* Signature help: find the unmatched open paren before the cursor over
    the token stream, count top-level commas inside it, and resolve the
    callee chain in front of it. *)
-let signature_help ?(roots = []) ~documents ~uri target text offset =
+let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
   let toks =
     Driver_lsp_scan.tokens target text
     |> List.filter (fun (tok : T.t) -> tok.span.Va_base.Span.end_off <= offset)
@@ -377,6 +383,14 @@ let signature_help ?(roots = []) ~documents ~uri target text offset =
               target text callee
           with
           | Some decl when decl.dkind = KFn || decl.dparams <> [] ->
+              let decl =
+                match
+                  Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
+                    [ decl ]
+                with
+                | enriched :: _ -> enriched
+                | [] -> decl
+              in
               let active =
                 match decl.dparams with
                 | [] -> 0

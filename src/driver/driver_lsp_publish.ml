@@ -7,6 +7,7 @@ type t = {
 }
 
 let create () = { cache = Driver_lsp_diag.create_cache (); dep_map = ref [] }
+let cache t = t.cache
 
 let publish_one t ~send ~roots ~documents ~target ~uri text =
   let found, dep_paths =

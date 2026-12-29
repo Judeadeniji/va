@@ -30,52 +30,8 @@ let builtin_types =
   ]
 
 let is_builtin_type name = List.mem name builtin_types
-
-let rec render_ty (t : A.ty) =
-  match t.tdesc with
-  | A.Ty_name ids -> String.concat "." (List.map (fun i -> i.A.name) ids)
-  | A.Ty_error -> "error"
-  | A.Ty_optional inner -> "?" ^ render_ty inner
-  | A.Ty_pointer inner -> "*" ^ render_ty inner
-  | A.Ty_many_pointer inner -> "[*]" ^ render_ty inner
-  | A.Ty_sentinel_pointer (_, inner) -> "[*:0]" ^ render_ty inner
-  | A.Ty_slice inner -> "[]" ^ render_ty inner
-  | A.Ty_array (_, inner) -> "[_] " ^ render_ty inner
-  | A.Ty_tuple elems ->
-      "(" ^ String.concat ", " (List.map render_ty elems) ^ ")"
-  | A.Ty_union members -> String.concat " | " (List.map render_ty members)
-  | A.Ty_literal lit -> lit.ltext
-  | A.Ty_null -> "null"
-  | A.Ty_applied (ids, args) ->
-      String.concat "." (List.map (fun i -> i.A.name) ids)
-      ^ "("
-      ^ String.concat ", " (List.map render_ty args)
-      ^ ")"
-  | A.Ty_record fields ->
-      "{ "
-      ^ String.concat ", "
-          (List.map
-             (fun (f : A.field) -> f.fname.name ^ ": " ^ render_ty f.fty)
-             fields)
-      ^ " }"
-  | A.Ty_fn sig_ -> (
-      "fn("
-      ^ String.concat ", " (List.map render_param sig_.params)
-      ^ ")"
-      ^ match sig_.ret with Some t -> ": " ^ render_ty t | None -> "")
-  | A.Ty_invalid -> "..."
-
-and render_param (p : A.param) =
-  let name =
-    match p.pdesc with
-    | A.Param_name id -> id.name
-    | A.Param_pattern _ -> "_"
-    | A.Param_variadic -> "..."
-  in
-  let prefix = if p.prest then "..." else "" in
-  match p.pty with
-  | Some t -> prefix ^ name ^ ": " ^ render_ty t
-  | None -> prefix ^ name
+let render_ty = Driver_lsp_render.render_ty
+let render_param = Driver_lsp_render.render_param
 
 (* Named type path of an annotation, looking through pointers, optionals,
    and slices: *Point and ?io.Writer still name their type. *)
@@ -138,6 +94,9 @@ type decl = {
           argument can jump to the parameter it names. *)
   dsynthetic : bool;
       (** Compiler-provided, with no source declaration to rename. *)
+  dannotated : bool;
+      (** The declaration wrote its type in source. Inlay hints only fill in
+          types the user did not write. *)
   dinitializer : Span.t option;
       (** Span of the initializer a binding's name is not yet in scope inside,
           so [const x = x + 1] still sees an outer [x]. A closure initializer is
@@ -146,7 +105,8 @@ type decl = {
 
 let make ~uri ~kind ~name ~span ~full ~detail ?(doc = "") ?(pub = false)
     ?(params = []) ?(children = []) ?ty ?import ?self ?parent ?init
-    ?(param_spans = []) ?(synthetic = false) ?init_span () =
+    ?(param_spans = []) ?(synthetic = false) ?(annotated = false) ?init_span ()
+    =
   {
     dname = name;
     dspan = span;
@@ -165,6 +125,7 @@ let make ~uri ~kind ~name ~span ~full ~detail ?(doc = "") ?(pub = false)
     dinit = init;
     dparam_spans = param_spans;
     dsynthetic = synthetic;
+    dannotated = annotated;
     dinitializer = init_span;
   }
 
@@ -240,7 +201,7 @@ let field_decl ~uri ~parent_pub ?parent (f : A.field) =
     ~detail:(f.fname.name ^ ": " ^ render_ty f.fty)
     ~doc:(clean_doc f.fdocs)
     ~pub:(parent_pub && is_pub f.fvis)
-    ?ty:(type_path f.fty) ?parent ()
+    ~annotated:true ?ty:(type_path f.fty) ?parent ()
 
 let variant_decl ~uri ~parent_pub ?parent (v : A.variant) =
   let payload =
@@ -250,7 +211,10 @@ let variant_decl ~uri ~parent_pub ?parent (v : A.variant) =
         "("
         ^ String.concat ", "
             (List.map
-               (fun (f : A.field) -> f.fname.name ^ ": " ^ render_ty f.fty)
+               (fun (f : A.field) ->
+                 f.fname.name
+                 ^ (if f.foptional then "?" else "")
+                 ^ ": " ^ render_ty f.fty)
                fields)
         ^ ")"
   in
@@ -323,8 +287,8 @@ let binding_decls ~uri ~full ~doc (b : A.binding) =
               | A.Pat_name _, Some t ->
                   kind_word ^ " " ^ id.name ^ ": " ^ render_ty t
               | _ -> kind_word ^ " " ^ id.name)
-            ~doc ~pub:(is_pub b.bvis) ~params:closure_params
-            ~param_spans:closure_param_spans
+            ~doc ~pub:(is_pub b.bvis) ~annotated:(b.bty <> None)
+            ~params:closure_params ~param_spans:closure_param_spans
             ?ty:
               (match Option.bind b.bty type_path with
               | Some _ as annotated -> annotated
@@ -387,7 +351,7 @@ let declarations ?(uri = "") target text =
                    (match f.fsig.ret with
                    | Some t -> ": " ^ render_ty t
                    | None -> ""))
-              ~doc ~pub:(is_pub f.fvis) ~params
+              ~doc ~pub:(is_pub f.fvis) ~annotated:(f.fsig.ret <> None) ~params
               ~children:(type_fn_children ~uri ~parent:f.fname.name f.fbody)
               ~param_spans:(param_spans f.fsig)
               ?ty:(Option.bind f.fsig.ret type_path)
@@ -456,7 +420,7 @@ let locals ?(uri = "") target text =
         | A.Param_name id ->
             [
               make ~uri ~kind:KParam ~name:id.name ~span:id.nspan ~full
-                ~detail:(render_param p)
+                ~detail:(render_param p) ~annotated:(p.pty <> None)
                 ?ty:(Option.bind p.pty type_path)
                 ();
             ]

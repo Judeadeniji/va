@@ -36,6 +36,9 @@ type cache = { table : (string, loaded) Hashtbl.t }
 let create_cache () = { table = Hashtbl.create 128 }
 
 type broken = {
+  hir : Va_hir.Hir.module_ option;
+      (* Lowered HIR when typechecking succeeded and a later stage
+         failed, so editor type display still works. *)
   diags : Diagnostic.t list;
   wrap : bool;
       (* True when [diags] are in the dependency's coordinates and the
@@ -162,6 +165,7 @@ let resolve_literal ctx ~from_file literal =
       let code, message = parse_import_error msg in
       Failed
         {
+          hir = None;
           diags = [ Diagnostic.error ~code message ];
           wrap = false;
           tainted = false;
@@ -197,6 +201,7 @@ let resolve_literal ctx ~from_file literal =
                   else
                     Failed
                       {
+                        hir = None;
                         diags =
                           [
                             Diagnostic.error ~code:"E0202"
@@ -278,6 +283,7 @@ let rec load_module ctx ~stack ~depth ~file ~canonical source =
   if List.mem canonical stack then
     Broken
       {
+        hir = None;
         diags =
           [
             Diagnostic.error ~code:"E0203"
@@ -292,6 +298,7 @@ let rec load_module ctx ~stack ~depth ~file ~canonical source =
   else if depth > max_depth then
     Broken
       {
+        hir = None;
         diags =
           [
             Diagnostic.error ~code:"E0203"
@@ -372,6 +379,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
             | Error () ->
                 let broken =
                   {
+                    hir = None;
                     diags =
                       [
                         Diagnostic.error ~code:"E0202"
@@ -423,7 +431,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
       ([], [], [], [], false) literals
   in
   if edge_diags <> [] then
-    Broken { diags = List.rev edge_diags; wrap = true; tainted }
+    Broken { hir = None; diags = List.rev edge_diags; wrap = true; tainted }
   else
     let direct = List.rev direct in
     let flat = dedupe_entries (List.concat (List.rev flat_parts)) in
@@ -451,16 +459,20 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
           Va_hir.lower_module_with_imports ~target:ctx.target ~name:canonical
             ~imports source
         with
-        | Error diags -> Broken { diags; wrap = true; tainted = false }
+        | Error diags ->
+            Broken { hir = None; diags; wrap = true; tainted = false }
         | Ok hir -> (
             match Va_mir.lower_module_with_warnings ~target:ctx.target hir with
-            | Error diags -> Broken { diags; wrap = true; tainted = false }
+            | Error diags ->
+                Broken { hir = Some hir; diags; wrap = true; tainted = false }
             | Ok (_, mir_warnings) -> (
                 let hir = merge_dep_decls direct hir in
                 match
                   Va_mir.lower_module_with_warnings ~target:ctx.target hir
                 with
-                | Error diags -> Broken { diags; wrap = true; tainted = false }
+                | Error diags ->
+                    Broken
+                      { hir = Some hir; diags; wrap = true; tainted = false }
                 | Ok _ ->
                     let loaded = { hir; flat; mir_warnings } in
                     if Hashtbl.length ctx.cache.table > 512 then
@@ -490,7 +502,7 @@ let root_canonical ctx file =
       | Some literal -> literal
       | None -> canonical_of_path file)
 
-let diagnostics_of ~cache ~roots ~documents ~uri target text =
+let analysis_of ~cache ~roots ~documents ~uri target text =
   let file = Driver_lsp_decls.path_of_uri uri in
   let buffers =
     List.map
@@ -520,6 +532,12 @@ let diagnostics_of ~cache ~roots ~documents ~uri target text =
           true))
       !(ctx.dep_paths)
   in
+  let hir =
+    match outcome with
+    | Loaded (loaded, _) -> Some loaded.hir
+    | Compiler_backed -> None
+    | Broken broken -> broken.hir
+  in
   let diags =
     match outcome with
     | Loaded (loaded, _) ->
@@ -533,5 +551,11 @@ let diagnostics_of ~cache ~roots ~documents ~uri target text =
            removed by [dedupe_diags]. *)
         let _, parse_diags = Va_syntax.Parser.parse_file_recover target text in
         dedupe_diags (parse_diags @ broken.diags)
+  in
+  (diags, dep_paths, hir)
+
+let diagnostics_of ~cache ~roots ~documents ~uri target text =
+  let diags, dep_paths, _hir =
+    analysis_of ~cache ~roots ~documents ~uri target text
   in
   (diags, dep_paths)

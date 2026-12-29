@@ -1,0 +1,37 @@
+(** Inferred types for editor display, from the typechecker.
+
+    Types come from the lowered HIR module produced by the same analysis that
+    publishes diagnostics, never from guessing at the initializer shape. A
+    binding whose type the compiler could not resolve shows no type at all
+    rather than a placeholder. *)
+
+val render_hir_ty : Va_hir.Hir.ty -> string option
+(** Source-form rendering of a resolved type: [[3]i32], [collections.List(i32)],
+    [?i32], [i32 | ParseError]. [None] for invalid and module types, which have
+    no honest display form. *)
+
+val enrich_decls :
+  cache:Driver_lsp_diag.cache ->
+  roots:string list ->
+  documents:(string * string) list ->
+  target:Va_base.Target.t ->
+  Driver_lsp_decls.decl list ->
+  Driver_lsp_decls.decl list
+(** Fill in declaration details with resolved types: unannotated
+    [const]/[var]/parameter declarations gain [: T], annotated ones show the
+    resolved type (so [[size]i32] reads [[3]i32]), and functions without a
+    written return type gain theirs. Declarations from imported files are
+    enriched from those files' own analysis. *)
+
+val inlay_hints :
+  cache:Driver_lsp_diag.cache ->
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  target:Va_base.Target.t ->
+  string ->
+  range:int * int ->
+  Driver_lsp_json.json list
+(** LSP InlayHint values: [: T] after the name of every unannotated binding and
+    for-loop variable whose inferred type is known and whose name falls inside
+    the requested byte range. Annotated declarations never get a hint. *)

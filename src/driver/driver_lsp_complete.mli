@@ -1,6 +1,7 @@
 (** Completion and signature help for the language server. *)
 
 val completion :
+  cache:Driver_lsp_diag.cache ->
   ?roots:string list ->
   documents:(string * string) list ->
   uri:string ->
@@ -13,6 +14,7 @@ val completion :
     otherwise declarations, locals, builtin types, and keyword snippets. *)
 
 val signature_help :
+  cache:Driver_lsp_diag.cache ->
   ?roots:string list ->
   documents:(string * string) list ->
   uri:string ->

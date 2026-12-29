@@ -35,8 +35,10 @@ let rec document_symbol text (decl : decl) =
     | children ->
         [ ("children", JArr (List.map (document_symbol text) children)) ])
 
-let document_symbols ~uri target text =
-  declarations ~uri target text |> List.map (document_symbol text)
+let document_symbols ~cache ?(roots = []) ~documents ~uri target text =
+  declarations ~uri target text
+  |> Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
+  |> List.map (document_symbol text)
 
 let contains_ci haystack needle =
   let haystack = String.lowercase_ascii haystack in
@@ -47,10 +49,10 @@ let contains_ci haystack needle =
   in
   m = 0 || go 0
 
-let workspace_symbols ?(roots = []) ~documents target query =
+let workspace_symbols ~cache ?(roots = []) ~documents target query =
   let seen = ref [] in
   let collect uri text decls =
-    decls
+    Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target decls
     |> List.concat_map (fun decl -> decl :: decl.dchildren)
     |> List.filter_map (fun (decl : decl) ->
         let key = (decl.duri, decl.dname, decl.dspan.Span.start_off) in

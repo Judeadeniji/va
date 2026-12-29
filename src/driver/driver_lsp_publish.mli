@@ -5,6 +5,10 @@ type t
 
 val create : unit -> t
 
+val cache : t -> Driver_lsp_diag.cache
+(** The shared lowered-module cache, so type display reuses the analysis
+    diagnostics already paid for. *)
+
 val publish :
   t ->
   send:(Driver_lsp_json.json -> unit) ->

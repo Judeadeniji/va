@@ -36,3 +36,15 @@ val diagnostics_of :
 (** Diagnostics for one document, plus the normalized paths of every file its
     analysis depended on, so the server can republish this document when one of
     those files changes. *)
+
+val analysis_of :
+  cache:cache ->
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  Va_base.Diagnostic.t list * string list * Va_hir.Hir.module_ option
+(** Like [diagnostics_of], plus the lowered HIR module when typechecking
+    succeeded, so inferred types come from the same analysis that produced the
+    diagnostics. [None] when the module could not be typechecked. *)

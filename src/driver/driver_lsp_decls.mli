@@ -48,6 +48,9 @@ type decl = {
           argument can jump to the parameter it names. *)
   dsynthetic : bool;
       (** Compiler-provided, with no source declaration to rename. *)
+  dannotated : bool;
+      (** The declaration wrote its type in source. Inlay hints only fill in
+          types the user did not write. *)
   dinitializer : Va_base.Span.t option;
       (** Span of the initializer a binding's name is not yet in scope inside.
           [None] for closure initializers, which may recurse. *)
@@ -89,6 +92,7 @@ val make :
   ?init:init_hint ->
   ?param_spans:(string * Va_base.Span.t * string) list ->
   ?synthetic:bool ->
+  ?annotated:bool ->
   ?init_span:Va_base.Span.t ->
   unit ->
   decl
@@ -100,3 +104,9 @@ val type_path : Va_syntax.Ast.ty -> string list option
 val chain_of_expr : Va_syntax.Ast.expr -> string list option
 (** Dotted chain of a name or field expression, for example [["helper"; "add"]]
     or [["p"; "sum"]]. [None] for other shapes. *)
+
+val pattern_names : Va_syntax.Ast.pattern -> Va_syntax.Ast.ident list
+(** Names a pattern binds, destructuring included. *)
+
+val import_literal_of : Va_syntax.Ast.binding -> string option
+(** The literal of an [@import("...")] binding, when it is one. *)

@@ -3,10 +3,9 @@ open Driver_lsp_json
 open Driver_lsp_decls
 open Driver_lsp_resolve
 
-(* Language server: JSON-RPC over stdio. Positions are UTF-16 code units
-   on the wire and UTF-8 byte offsets inside, converted only through
-   Driver_lsp_pos. Analysis reuses the parser and HIR lowering, so editor
-   diagnostics match the compiler. *)
+(* Language server: JSON-RPC over stdio, UTF-16 positions on the wire,
+   UTF-8 byte offsets inside (Driver_lsp_pos). Analysis reuses the
+   parser and HIR lowering, so editor diagnostics match the compiler. *)
 
 let capabilities =
   JObj
@@ -38,6 +37,7 @@ let capabilities =
             ("retriggerCharacters", JArr [ JStr "," ]);
           ] );
       ("documentSymbolProvider", JBool true);
+      ("inlayHintProvider", JBool true);
       ("workspaceSymbolProvider", JBool true);
       ("documentHighlightProvider", JBool true);
       ("foldingRangeProvider", JBool true);
@@ -242,6 +242,15 @@ let run ~target ~format_source =
             | Some info -> (
                 match info.Driver_lsp_refs.decl with
                 | Some decl ->
+                    let decl =
+                      match
+                        Driver_lsp_types.enrich_decls
+                          ~cache:(Driver_lsp_publish.cache publisher)
+                          ~roots:!roots ~documents:!documents ~target [ decl ]
+                      with
+                      | enriched :: _ -> enriched
+                      | [] -> decl
+                    in
                     let value =
                       "```va\n" ^ decl.ddetail ^ "\n```"
                       ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
@@ -400,17 +409,24 @@ let run ~target ~format_source =
                ("isIncomplete", JBool false);
                ( "items",
                  JArr
-                   (Driver_lsp_complete.completion ~roots:!roots
-                      ~documents:!documents ~uri target text offset) );
+                   (Driver_lsp_complete.completion
+                      ~cache:(Driver_lsp_publish.cache publisher)
+                      ~roots:!roots ~documents:!documents ~uri target text
+                      offset) );
              ])
     | "textDocument/signatureHelp" ->
         let uri, text, offset = doc_params params in
         respond id
-          (Driver_lsp_complete.signature_help ~roots:!roots
-             ~documents:!documents ~uri target text offset)
+          (Driver_lsp_complete.signature_help
+             ~cache:(Driver_lsp_publish.cache publisher)
+             ~roots:!roots ~documents:!documents ~uri target text offset)
     | "textDocument/documentSymbol" ->
         let uri, text, _ = doc_params params in
-        respond id (JArr (Driver_lsp_symbols.document_symbols ~uri target text))
+        respond id
+          (JArr
+             (Driver_lsp_symbols.document_symbols
+                ~cache:(Driver_lsp_publish.cache publisher)
+                ~roots:!roots ~documents:!documents ~uri target text))
     | "workspace/symbol" ->
         let query =
           Option.value
@@ -419,8 +435,33 @@ let run ~target ~format_source =
         in
         respond id
           (JArr
-             (Driver_lsp_symbols.workspace_symbols ~roots:!roots
-                ~documents:!documents target query))
+             (Driver_lsp_symbols.workspace_symbols
+                ~cache:(Driver_lsp_publish.cache publisher)
+                ~roots:!roots ~documents:!documents target query))
+    | "textDocument/inlayHint" ->
+        let uri, text, _ = doc_params params in
+        let offset_of pos =
+          let line =
+            Option.value (Option.bind (field "line" pos) as_int) ~default:0
+          in
+          let character =
+            Option.value (Option.bind (field "character" pos) as_int) ~default:0
+          in
+          Driver_lsp_pos.offset_of_position text line character
+        in
+        let range =
+          match field "range" params with
+          | Some range ->
+              let start = Option.value (field "start" range) ~default:JNull in
+              let stop = Option.value (field "end" range) ~default:JNull in
+              (offset_of start, offset_of stop)
+          | None -> (0, String.length text)
+        in
+        respond id
+          (JArr
+             (Driver_lsp_types.inlay_hints
+                ~cache:(Driver_lsp_publish.cache publisher)
+                ~roots:!roots ~documents:!documents ~uri ~target text ~range))
     | "textDocument/documentHighlight" -> (
         let uri, text, offset = doc_params params in
         match Driver_lsp_pos.word_at text offset with
