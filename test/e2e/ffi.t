@@ -9,7 +9,8 @@ D-SYS intrinsics rotate/unaligned work.
   $ ../../src/main.exe dump --llvm ffi.va | grep va_missing
   @__va_str_14 = private unnamed_addr constant [11 x i8] c"va_missing\00"
   declare i32 @va_missing(i32)
-    %t1 = insertvalue { ptr, ptr } zeroinitializer, ptr @va_missing, 0
+    %t1 = insertvalue { ptr, ptr } zeroinitializer, ptr @va_missing, 0, !dbg !12
+    %v2 = call i32 (i32) @va_missing(i32 1), !dbg !13
   $ ../../src/main.exe run ffi.va 2>&1 | head -1
   ld.lld: error: undefined symbol: va_missing
   $ cat > libc_tls.va <<'EOF'

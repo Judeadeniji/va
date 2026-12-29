@@ -258,8 +258,19 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                    || String.starts_with ~prefix:"__va_futex_" last
                    || last = "__va_now_ns"
                    || last = "__va_captured_errno_value"
-                   || List.mem last [ "memcpy"; "memmove"; "memset"; "memcmp" ])
-        ->
+                   || List.mem last
+                        [
+                          "memcpy";
+                          "memmove";
+                          "memset";
+                          "memcmp";
+                          "strlen";
+                          "strcpy";
+                          "strncpy";
+                          "strcat";
+                          "strcmp";
+                          "memchr";
+                        ]) ->
           (* __va_* symbols and the memory routines are declared or
              defined by the runtime in this module (weak definitions
              without libc, canonical declarations with it); a second

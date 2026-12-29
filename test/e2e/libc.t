@@ -113,16 +113,16 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode mem.va; ../../src/main.exe dump --llvm --mode $mode mem.va > mem.ll; grep -c 'nobuiltin' mem.ll; ../../src/main.exe dump --asm --mode $mode mem.va > mem.s; awk '/^(memcpy|memmove|memset|memcmp):/{f=substr($0,1,length($0)-1)} /^[a-zA-Z_][a-zA-Z0-9_.]*:/{if($0 !~ /^(memcpy|memmove|memset|memcmp):/) f=""} f != "" && $0 ~ ("call[[:space:]]+" f "([[:space:]]|$)"){print "self-call in", f}' mem.s; echo "$mode ok"; done
   66 66 65 0
-  5
+  11
   debug ok
   66 66 65 0
-  5
+  11
   release-safe ok
   66 66 65 0
-  5
+  11
   release-fast ok
   66 66 65 0
-  5
+  11
   release-small ok
 
 Dead switch bodies emit no code in any optimize mode, guarded or not.

@@ -551,6 +551,14 @@ let emit ?(sanitize = []) (t : Target.t) =
          ^ "declare ptr @memmove(ptr, ptr, i64)\n"
          ^ "declare ptr @memset(ptr, i32, i64)\n"
          ^ "declare i32 @memcmp(ptr, ptr, i64)\n"
+         ^ Printf.sprintf
+             "declare i%d @strlen(ptr)\n\
+              declare ptr @strcpy(ptr, ptr)\n\
+              declare ptr @strncpy(ptr, ptr, i%d)\n\
+              declare ptr @strcat(ptr, ptr)\n\
+              declare i32 @strcmp(ptr, ptr)\n\
+              declare ptr @memchr(ptr, i32, i%d)\n"
+             bits bits bits
        else
          Llvm_emit_runtime_mem.weak_mem_fns
          ^ Llvm_emit_runtime_mem.weak_str_fns bits);
