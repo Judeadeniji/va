@@ -1,0 +1,537 @@
+open Va_base
+
+(* Diagnostics with compiler parity: mirror the HIR stage of
+   [Driver.load_hir] (src/driver/driver.ml), which is what [va check]
+   runs, instead of approximating it. The previous loader resolved
+   only relative imports, dropped standard library and manifest
+   dependencies, discarded transitive imports, and swallowed
+   dependency errors, so the typechecker reported missing members
+   for code the compiler accepts. Keep this loader in step with
+   [load_hir]: resolution order, transitive flattening, canonical
+   identity, and the dependency declaration merge before MIR
+   lowering all matter for member resolution at depth.
+
+   Editor-specific differences are deliberate and documented in the
+   .mli: buffers win over disk, a broken dependency becomes one
+   diagnostic on the import edge rather than aborting with the
+   dependency's diagnostics, and unchanged subtrees are cached
+   across calls so a keystroke does not re-lower the standard
+   library. *)
+
+type entry = {
+  literal : string;
+  canonical : string;
+  path : string;
+  hir : Va_hir.Hir.module_;
+}
+
+type loaded = {
+  hir : Va_hir.Hir.module_;
+  flat : entry list;
+  mir_warnings : Diagnostic.t list;
+}
+
+type cache = { table : (string, loaded) Hashtbl.t }
+
+let create_cache () = { table = Hashtbl.create 128 }
+
+type broken = {
+  diags : Diagnostic.t list;
+  wrap : bool;
+      (* True when [diags] are in the dependency's coordinates and the
+         consumer should report one edge diagnostic embedding the
+         first of them. False when the message already describes the
+         import itself (unknown, ambiguous, cycle, unreadable). *)
+  tainted : bool;
+      (* Outcome depended on the import stack (a cycle), so it must
+         not be memoized: reached through another path the same
+         module may load cleanly. *)
+}
+
+type outcome =
+  | Loaded of loaded * string (* subtree fingerprint *)
+  | Compiler_backed
+  | Broken of broken
+
+type context = {
+  target : Target.t;
+  roots : string list;
+  buffers : (string * string) list; (* normalized path -> text *)
+  cache : cache;
+  memo : (string, outcome) Hashtbl.t;
+  dep_paths : string list ref;
+}
+
+let normalize_path path =
+  let absolute =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+        | part -> part :: acc)
+      []
+      (String.split_on_char '/' absolute)
+  in
+  "/" ^ String.concat "/" (List.rev parts)
+
+let canonical_of_path path =
+  match Driver_modules.stdlib_identity_of_path path with
+  | Some identity -> identity
+  | None -> (
+      try Unix.realpath path with Unix.Unix_error _ -> normalize_path path)
+
+let dedupe_diags diags =
+  let seen = ref [] in
+  List.filter
+    (fun (d : Diagnostic.t) ->
+      let key =
+        ( d.span.Span.start_off,
+          d.span.Span.end_off,
+          d.code,
+          d.message,
+          d.severity )
+      in
+      if List.mem key !seen then false
+      else (
+        seen := key :: !seen;
+        true))
+    diags
+  |> List.sort (fun (a : Diagnostic.t) (b : Diagnostic.t) ->
+      compare
+        (a.span.Span.start_off, a.code, a.message)
+        (b.span.Span.start_off, b.code, b.message))
+
+let parse_import_error msg =
+  (* Driver_modules.import_error returns a formatted
+     [error[E0202]: ...] string; recover code and message. *)
+  let prefix = "error[" in
+  if String.starts_with ~prefix msg then
+    match String.index_opt msg ']' with
+    | Some close when close + 2 < String.length msg ->
+        let code = String.sub msg 6 (close - 6) in
+        let rest = String.sub msg (close + 2) (String.length msg - close - 2) in
+        (code, String.trim rest)
+    | _ -> ("E0202", msg)
+  else ("E0202", msg)
+
+let first_error diags =
+  match
+    List.find_opt
+      (fun (d : Diagnostic.t) -> d.severity = Diagnostic.Error)
+      diags
+  with
+  | Some d -> Some d
+  | None -> ( match diags with d :: _ -> Some d | [] -> None)
+
+let read_source ctx path =
+  match List.assoc_opt (normalize_path path) ctx.buffers with
+  | Some text -> Ok text
+  | None -> (
+      try Ok (In_channel.with_open_bin path In_channel.input_all)
+      with Sys_error _ -> Error ())
+
+(* An import of a file that exists only as an unsaved open buffer:
+   filesystem resolution cannot see it yet, so check the candidate
+   spellings against the buffer map before giving up. *)
+let buffer_candidate ctx ~from_file literal =
+  let dir = Filename.dirname from_file in
+  let candidates =
+    [
+      Filename.concat dir (literal ^ ".va");
+      Filename.concat (Filename.concat dir literal) "index.va";
+      Filename.concat dir literal;
+    ]
+  in
+  List.find_opt
+    (fun path -> List.mem_assoc (normalize_path path) ctx.buffers)
+    candidates
+
+type resolution =
+  | Resolved of string * string (* path, canonical *)
+  | Backed
+  | Failed of broken
+
+let resolve_literal ctx ~from_file literal =
+  match Driver_modules.import_error ~target:ctx.target ~from_file literal with
+  | Some msg ->
+      let code, message = parse_import_error msg in
+      Failed
+        {
+          diags = [ Diagnostic.error ~code message ];
+          wrap = false;
+          tainted = false;
+        }
+  | None -> (
+      let relative = Driver_modules.resolve_import_path ~from_file literal in
+      let manifest =
+        match relative with
+        | Some _ -> None
+        | None ->
+            Driver_modules.resolve_manifest_import ~target:ctx.target ~from_file
+              literal
+      in
+      match (relative, manifest) with
+      | Some path, _ | None, Some path -> Resolved (path, canonical_of_path path)
+      | None, None -> (
+          (* Standard library source: the compiler's own search first,
+             then the workspace roots the editor gave us, so diagnostics
+             agree with ctrl-click about where the package lives. The
+             canonical identity is the package name, matching
+             [Driver.canonical_path]; a realpath identity would make
+             nominal types mismatch every other reference. *)
+          match
+            Driver_lsp_resolve.find_stdlib_package ~roots:ctx.roots ~from_file
+              literal
+          with
+          | Some path -> Resolved (path, literal)
+          | None -> (
+              match buffer_candidate ctx ~from_file literal with
+              | Some path -> Resolved (path, canonical_of_path path)
+              | None ->
+                  if List.mem literal Driver_modules.stdlib_names then Backed
+                  else
+                    Failed
+                      {
+                        diags =
+                          [
+                            Diagnostic.error ~code:"E0202"
+                              (Printf.sprintf
+                                 "unknown import \"%s\" from %s: no such file, \
+                                  manifest dependency, or stdlib package. \
+                                  Check the path, or declare it in va.toml"
+                                 literal from_file);
+                          ];
+                        wrap = false;
+                        tainted = false;
+                      })))
+
+let dedupe_literals literals =
+  let seen = ref [] in
+  List.filter
+    (fun literal ->
+      if List.mem literal !seen then false
+      else (
+        seen := literal :: !seen;
+        true))
+    literals
+
+let dedupe_entries entries =
+  let seen = ref [] in
+  List.filter
+    (fun entry ->
+      let key = (entry.literal, entry.canonical) in
+      if List.mem key !seen then false
+      else (
+        seen := key :: !seen;
+        true))
+    entries
+
+(* Imported type declarations join the importing module so MIR
+   lowering sees struct and enum layouts, exactly as in
+   [Driver.load_hir]. Transitive declarations arrive already
+   qualified inside each dependency. *)
+let merge_dep_decls direct_deps hir =
+  let dep_decls =
+    Driver_merge.dedup_by
+      (fun (item : Va_hir.Hir.item) ->
+        match item.Va_hir.Hir.idesc with
+        | Va_hir.Hir.Item_struct { sname; _ } -> sname
+        | Va_hir.Hir.Item_enum { ename; _ } -> ename
+        | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
+        | _ -> "")
+      (List.concat_map
+         (fun (entry : entry) ->
+           let type_names =
+             List.filter_map
+               (fun (m : Va_hir.Hir.member) ->
+                 match m.Va_hir.Hir.mem_kind with
+                 | Va_hir.Hir.Member_struct _ | Va_hir.Hir.Member_enum _
+                 | Va_hir.Hir.Member_alias ->
+                     Some m.Va_hir.Hir.mem_name
+                 | Va_hir.Hir.Member_fn | Va_hir.Hir.Member_binding _
+                 | Va_hir.Hir.Member_template _ ->
+                     None)
+               entry.hir.Va_hir.Hir.mexports
+           in
+           List.filter_map
+             (fun (item : Va_hir.Hir.item) ->
+               match item.Va_hir.Hir.idesc with
+               | Va_hir.Hir.Item_struct _ | Va_hir.Hir.Item_enum _
+               | Va_hir.Hir.Item_type_alias _ ->
+                   Some
+                     (Driver_merge.qualify_decl_item entry.canonical type_names
+                        item)
+               | _ -> None)
+             entry.hir.Va_hir.Hir.mitems)
+         direct_deps)
+  in
+  { hir with Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems }
+
+let max_depth = 256
+
+let rec load_module ctx ~stack ~depth ~file ~canonical source =
+  if List.mem canonical stack then
+    Broken
+      {
+        diags =
+          [
+            Diagnostic.error ~code:"E0203"
+              (Printf.sprintf
+                 "these files import each other in a circle involving %s. \
+                  Break the circle by moving the shared code into a third file"
+                 file);
+          ];
+        wrap = false;
+        tainted = true;
+      }
+  else if depth > max_depth then
+    Broken
+      {
+        diags =
+          [
+            Diagnostic.error ~code:"E0203"
+              "imports are nested too deeply to analyze in the editor. Check \
+               for an import cycle, or run `va check` for the full diagnostic";
+          ];
+        wrap = false;
+        tainted = true;
+      }
+  else
+    match Hashtbl.find_opt ctx.memo canonical with
+    | Some outcome -> outcome
+    | None ->
+        let outcome =
+          load_module_uncached ctx ~stack:(canonical :: stack) ~depth ~file
+            ~canonical source
+        in
+        (match outcome with
+        | Broken { tainted = true; _ } -> ()
+        | _ -> Hashtbl.replace ctx.memo canonical outcome);
+        outcome
+
+and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
+  let literals =
+    dedupe_literals (Driver_modules.imports_of_source ctx.target source)
+  in
+  let bindings = Driver_lsp_decls.import_bindings ctx.target source in
+  let anchor_of literal =
+    match List.find_opt (fun (_, lit, _) -> lit = literal) bindings with
+    | Some (_, _, span) -> span
+    | None -> Span.make 0 0
+  in
+  let edge_diag literal (broken : broken) =
+    let span = anchor_of literal in
+    match first_error broken.diags with
+    | None ->
+        Diagnostic.error ~code:"E0202" ~span
+          (Printf.sprintf "import \"%s\" could not be loaded" literal)
+    | Some first ->
+        let code = if first.code = "" then "E0202" else first.code in
+        let message =
+          if
+            broken.wrap
+            && not
+                 (String.starts_with
+                    ~prefix:"these files import each other in a circle"
+                    first.message)
+          then
+            Printf.sprintf "import \"%s\" could not be loaded: %s" literal
+              first.message
+          else first.message
+        in
+        Diagnostic.error ~code ~span message
+  in
+  (* Resolve and load every direct dependency in source order,
+     collecting one edge diagnostic per broken import instead of
+     typechecking against a holed module table, which is what turned
+     one broken dependency into a cascade of missing members. *)
+  let direct, flat_parts, fingerprints, edge_diags, tainted =
+    List.fold_left
+      (fun (direct, flat_parts, fingerprints, edge_diags, tainted) literal ->
+        match resolve_literal ctx ~from_file:file literal with
+        | Backed ->
+            ( direct,
+              flat_parts,
+              ("backed:" ^ literal) :: fingerprints,
+              edge_diags,
+              tainted )
+        | Failed broken ->
+            ( direct,
+              flat_parts,
+              fingerprints,
+              edge_diag literal broken :: edge_diags,
+              tainted || broken.tainted )
+        | Resolved (path, dep_canonical) -> (
+            ctx.dep_paths := normalize_path path :: !(ctx.dep_paths);
+            match read_source ctx path with
+            | Error () ->
+                let broken =
+                  {
+                    diags =
+                      [
+                        Diagnostic.error ~code:"E0202"
+                          (Printf.sprintf
+                             "import \"%s\" could not be read from %s" literal
+                             path);
+                      ];
+                    wrap = false;
+                    tainted = false;
+                  }
+                in
+                ( direct,
+                  flat_parts,
+                  fingerprints,
+                  edge_diag literal broken :: edge_diags,
+                  tainted )
+            | Ok dep_source -> (
+                match
+                  load_module ctx ~stack ~depth:(depth + 1) ~file:path
+                    ~canonical:dep_canonical dep_source
+                with
+                | Loaded (dep, fingerprint) ->
+                    let entry =
+                      {
+                        literal;
+                        canonical = dep_canonical;
+                        path;
+                        hir = dep.hir;
+                      }
+                    in
+                    ( entry :: direct,
+                      (entry :: dep.flat) :: flat_parts,
+                      (literal ^ "\x00" ^ dep_canonical ^ "\x00" ^ fingerprint)
+                      :: fingerprints,
+                      edge_diags,
+                      tainted )
+                | Compiler_backed ->
+                    ( direct,
+                      flat_parts,
+                      ("backed:" ^ literal) :: fingerprints,
+                      edge_diags,
+                      tainted )
+                | Broken broken ->
+                    ( direct,
+                      flat_parts,
+                      fingerprints,
+                      edge_diag literal broken :: edge_diags,
+                      tainted || broken.tainted ))))
+      ([], [], [], [], false) literals
+  in
+  if edge_diags <> [] then
+    Broken { diags = List.rev edge_diags; wrap = true; tainted }
+  else
+    let direct = List.rev direct in
+    let flat = dedupe_entries (List.concat (List.rev flat_parts)) in
+    let fingerprint =
+      Digest.to_hex
+        (Digest.string
+           (canonical ^ "\x00" ^ source ^ "\x00"
+           ^ String.concat "\x00" (List.rev fingerprints)))
+    in
+    let cache_key = canonical ^ "\x00" ^ fingerprint in
+    match Hashtbl.find_opt ctx.cache.table cache_key with
+    | Some loaded -> Loaded (loaded, fingerprint)
+    | None -> (
+        let imports =
+          List.map
+            (fun entry ->
+              ( entry.literal,
+                entry.canonical,
+                Driver_modules.package_identity file
+                = Driver_modules.package_identity entry.path,
+                entry.hir ))
+            flat
+        in
+        match
+          Va_hir.lower_module_with_imports ~target:ctx.target ~name:canonical
+            ~imports source
+        with
+        | Error diags -> Broken { diags; wrap = true; tainted = false }
+        | Ok hir -> (
+            match Va_mir.lower_module_with_warnings ~target:ctx.target hir with
+            | Error diags -> Broken { diags; wrap = true; tainted = false }
+            | Ok (_, mir_warnings) -> (
+                let hir = merge_dep_decls direct hir in
+                match
+                  Va_mir.lower_module_with_warnings ~target:ctx.target hir
+                with
+                | Error diags -> Broken { diags; wrap = true; tainted = false }
+                | Ok _ ->
+                    let loaded = { hir; flat; mir_warnings } in
+                    if Hashtbl.length ctx.cache.table > 512 then
+                      Hashtbl.clear ctx.cache.table;
+                    Hashtbl.replace ctx.cache.table cache_key loaded;
+                    Loaded (loaded, fingerprint))))
+
+let root_canonical ctx file =
+  match Driver_modules.stdlib_identity_of_path file with
+  | Some identity -> identity
+  | None -> (
+      (* Editing a standard library file found through the workspace
+         roots: give it its package identity so it analyzes as the
+         package it is, with the same exemptions [va check] gives. *)
+      let normalized = normalize_path file in
+      match
+        List.find_opt
+          (fun literal ->
+            match
+              Driver_lsp_resolve.find_stdlib_package ~roots:ctx.roots
+                ~from_file:file literal
+            with
+            | Some path -> normalize_path path = normalized
+            | None -> false)
+          Driver_modules.stdlib_names
+      with
+      | Some literal -> literal
+      | None -> canonical_of_path file)
+
+let diagnostics_of ~cache ~roots ~documents ~uri target text =
+  let file = Driver_lsp_decls.path_of_uri uri in
+  let buffers =
+    List.map
+      (fun (doc_uri, doc_text) ->
+        (normalize_path (Driver_lsp_decls.path_of_uri doc_uri), doc_text))
+      documents
+  in
+  let ctx =
+    {
+      target;
+      roots;
+      buffers;
+      cache;
+      memo = Hashtbl.create 64;
+      dep_paths = ref [];
+    }
+  in
+  let canonical = root_canonical ctx file in
+  let outcome = load_module ctx ~stack:[] ~depth:0 ~file ~canonical text in
+  let dep_paths =
+    let seen = ref [] in
+    List.filter
+      (fun path ->
+        if List.mem path !seen then false
+        else (
+          seen := path :: !seen;
+          true))
+      !(ctx.dep_paths)
+  in
+  let diags =
+    match outcome with
+    | Loaded (loaded, _) ->
+        dedupe_diags
+          (loaded.hir.Va_hir.Hir.mwarnings @ loaded.mir_warnings
+          @ Driver_unused.unused_warnings target text)
+    | Compiler_backed -> []
+    | Broken broken ->
+        (* Root parse errors are independent of dependency health and
+           stay visible; exact duplicates from a lowering failure are
+           removed by [dedupe_diags]. *)
+        let _, parse_diags = Va_syntax.Parser.parse_file_recover target text in
+        dedupe_diags (parse_diags @ broken.diags)
+  in
+  (diags, dep_paths)

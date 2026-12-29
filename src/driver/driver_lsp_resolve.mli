@@ -1,5 +1,5 @@
 (** Cross-file resolution for the language server: imported module members,
-    dotted chain resolution, type definition lookup, and diagnostics.
+    dotted chain resolution, and type definition lookup.
 
     Resolution is syntactic: annotations and initializer shapes that name a type
     (record literals, calls with a known return type, copies) supply the type of
@@ -9,12 +9,11 @@
 
 open Driver_lsp_decls
 
-val diagnostics_of :
-  ?documents:(string * string) list ->
-  ?uri:string ->
-  Va_base.Target.t ->
-  string ->
-  Va_base.Diagnostic.t list
+val find_stdlib_package :
+  roots:string list -> from_file:string -> string -> string option
+(** Locate a standard library package source file: the compiler's own search
+    first, then workspace roots and document/executable ancestors. Used by
+    navigation and by diagnostics, so both agree on where a package lives. *)
 
 val text_of_uri : documents:(string * string) list -> string -> string option
 (** Open buffer text if present, else the file on disk. *)

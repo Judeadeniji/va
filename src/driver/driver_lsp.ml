@@ -63,6 +63,7 @@ let run ~target ~format_source =
      library source tree. The editor's working directory and the
      binary's location do not reliably name it. *)
   let roots = ref [] in
+  let publisher = Driver_lsp_publish.create () in
   let shutdown = ref false in
   let read_message () =
     let rec headers len =
@@ -106,35 +107,9 @@ let run ~target ~format_source =
            );
          ])
   in
-  let publish_diagnostics uri text =
-    let diags =
-      List.map
-        (fun (d : Diagnostic.t) ->
-          JObj
-            [
-              ( "range",
-                Driver_lsp_pos.range_json text d.span.Span.start_off
-                  d.span.Span.end_off );
-              ( "severity",
-                JNum
-                  (match d.severity with
-                  | Diagnostic.Error -> 1.0
-                  | Diagnostic.Warning -> 2.0
-                  | Diagnostic.Note -> 3.0
-                  | Diagnostic.Help -> 4.0) );
-              ("code", JStr d.code);
-              ("source", JStr "va");
-              ("message", JStr d.message);
-            ])
-        (diagnostics_of ~documents:!documents ~uri target text)
-    in
-    send
-      (JObj
-         [
-           ("jsonrpc", JStr "2.0");
-           ("method", JStr "textDocument/publishDiagnostics");
-           ("params", JObj [ ("uri", JStr uri); ("diagnostics", JArr diags) ]);
-         ])
+  let publish_with_dependents uri text =
+    Driver_lsp_publish.publish publisher ~send ~roots:!roots
+      ~documents:!documents ~target ~uri text
   in
   let doc_params params =
     let td = Option.value (field "textDocument" params) ~default:JNull in
@@ -211,7 +186,7 @@ let run ~target ~format_source =
               | _ -> "")
         in
         documents := (uri, text) :: List.remove_assoc uri !documents;
-        publish_diagnostics uri text
+        publish_with_dependents uri text
     | "textDocument/didSave" ->
         let td = Option.value (field "textDocument" params) ~default:JNull in
         let uri =
@@ -224,13 +199,15 @@ let run ~target ~format_source =
               t
           | None -> Option.value (List.assoc_opt uri !documents) ~default:""
         in
-        publish_diagnostics uri text
+        publish_with_dependents uri text
     | "textDocument/didClose" ->
         let td = Option.value (field "textDocument" params) ~default:JNull in
         let uri =
           Option.value (Option.bind (field "uri" td) as_string) ~default:""
         in
         documents := List.remove_assoc uri !documents;
+        Driver_lsp_publish.dependents publisher ~send ~roots:!roots
+          ~documents:!documents ~target ~changed_uri:uri;
         send
           (JObj
              [
