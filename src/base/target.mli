@@ -1,9 +1,9 @@
 (** Compile target description. Pure data; no host probing and no I/O.
 
     The [abi] fact names the C ABI a program opted into, if any. The default is
-    no C ABI on Linux, macOS, FreeBSD, WASI, and freestanding targets, and
-    [Msvc] on Windows. Selecting an ABI is how a program asks for libc or CRT
-    interop; nothing links a C library by default. *)
+    no C ABI on every OS, Windows included: a default Windows build uses the
+    [kernel32] OS interface and links no CRT. Selecting [Msvc] is the explicit
+    CRT opt-in. Nothing links a C library by default. *)
 
 type os = Linux | Macos | Windows | Freebsd | Wasi | Freestanding
 type arch = X86_64 | Aarch64 | Riscv64 | X86 | Arm | Wasm32
@@ -26,7 +26,7 @@ val all_os : os list
 val all_arch : arch list
 val all_abi : abi list
 val is_unix : os -> bool
-val entry_symbol : os -> string
+val entry_symbol : t -> string
 val default_abi : os -> abi
 
 (** Canonical LLVM target triple for this target. *)

@@ -264,6 +264,53 @@ but it is not type-checked, so it may reference symbols that only
 exist on that platform. That combination is what makes one source
 tree work across targets.
 
+Only target facts earn that skipping: `os`, `arch`, `abi`, `endian`,
+and `ptr_bits`, including through aliases like
+`const os = builtin.os` and helpers like
+`fn is_linux(): bool { return builtin.os == builtin.Os.linux }`.
+Everything else is treated as unknown when the compiler asks whether
+a branch may skip checking. So in
+`if TRACE && builtin.os == builtin.Os.linux`, the branch is skipped
+on Windows, where the target fact alone proves it dead, and checked
+on Linux even when `TRACE` is false. Branches dead for other reasons,
+a constant flag or a `builtin.optimize` check, are always
+type-checked and then removed. Conditions and switch case labels are
+always checked, so a misspelled variant such as `builtin.Os.linx` is
+an error on every target. The same rule applies to `else`,
+`else if`, `switch` arms, and top-level `if`.
+
+A top-level `if` selects declarations, which is how one file picks
+per-platform imports, types, and extern declarations:
+
+```va
+const fmt = @import("fmt")
+const builtin = @import("builtin")
+
+if builtin.os == builtin.Os.linux {
+    type Handle = i32
+} else {
+    type Handle = i64
+}
+
+fn main(): void | io.IoError {
+    const h: Handle = 0
+    fmt.println("{}", [h])?
+    return
+}
+```
+
+Output:
+
+```text
+0
+```
+
+An import inside a branch the target facts prove dead is not loaded,
+so the other platform's file does not need to exist on this machine.
+Check the other target explicitly, for example
+`va check --target x86_64-windows prog.va`, to catch errors in the
+branch this target skipped.
+
 The same branch form works for the other constants:
 
 ```va
@@ -336,11 +383,13 @@ tag number, like any other enum. Switch on it, as above, when you
 want a name.
 
 Targets are named architecture, operating system, and optionally ABI,
-such as `x86_64-linux`, `x86_64-linux-gnu`, `x86_64-windows-none`, or
+such as `x86_64-linux`, `x86_64-linux-gnu`, `x86_64-windows-msvc`, or
 `wasm32-wasi`. The ABI is the C ABI your program opted into. The
-default is `none` everywhere except Windows, where it is currently
-`msvc`: VA links no libc by default, and on Linux you ask for one
-explicitly with a `gnu` or `musl` target and a link flag. The
+default is `none` on every operating system, Windows included: a
+default Windows build uses the `kernel32` OS interface and links no
+CRT, and selecting `msvc` is the explicit CRT opt-in. VA links no
+libc by default, and on Linux you ask for one explicitly with a
+`gnu` or `musl` target and a link flag. The
 canonical target name always shows the ABI, as in
 `x86_64-linux-none`. `va targets` lists the targets with their ABI,
 `va env` shows the selected one, and `va dump --builtin` prints every

@@ -112,8 +112,9 @@ Supported targets: `x86_64`, `aarch64`, `riscv64`, `x86`, `arm`, and
 `wasm32`, each for `linux`, `macos`, `windows`, `freebsd`, `wasi`, and
 `freestanding`, written as `ARCH-OS` or `ARCH-OS-ABI` (for example
 `aarch64-linux`, `x86_64-linux-gnu`, `wasm32-wasi`). The ABI is `gnu`,
-`musl`, `msvc`, or `none`. The default is `none` everywhere except
-Windows (`msvc`): VA links no libc by default.
+`musl`, `msvc`, or `none`. The default is `none` on every OS,
+Windows included: VA links no libc by default, and `msvc` is the
+explicit CRT opt-in.
 
 ## Exit codes, summarized
 

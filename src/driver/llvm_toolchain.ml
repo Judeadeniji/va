@@ -103,7 +103,7 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
       match target.os with
       | Target.Linux | Target.Freebsd | Target.Wasi | Target.Freestanding ->
           run_command "ld.lld"
-            ([ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
+            ([ "-e"; Target.entry_symbol target; "-o"; output; obj ]
             @ (if libs <> [] && target.arch = Target.X86_64 then
                  [ "--dynamic-linker"; "/lib64/ld-linux-x86-64.so.2" ]
                else [])
@@ -135,9 +135,12 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
               obj;
             ]
       | Target.Windows ->
-          (* No SDK import libraries in this environment: generate minimal
-         .def stubs for the kernel32 symbols the runtime uses and let
-         lld-link synthesize the import library (D-CMP-3). User -l libs
+          (* Default Windows is abi none: kernel32 only, no CRT. The
+         .def stubs cover the kernel32 symbols the runtime uses and
+         lld-link synthesizes the import library (D-CMP-3). Selecting
+         the msvc ABI is the explicit CRT opt-in and links ucrt.lib
+         from the SDK; VA still defines the entry symbol and links
+         /nodefaultlib so no CRT startup is pulled in. User -l libs
          are passed through as <lib>.lib. *)
           with_temp_file ".def" (fun def_file ->
               with_temp_file ".lib" (fun import_lib ->
@@ -167,7 +170,7 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
                         (fun () ->
                           run_command "lld-link"
                             ([
-                               "/entry:" ^ Target.entry_symbol target.os;
+                               "/entry:" ^ Target.entry_symbol target;
                                "/subsystem:console";
                                "/nodefaultlib";
                                ("/machine:"
@@ -180,6 +183,9 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
                                obj;
                                import_lib;
                              ]
+                            @ (match target.abi with
+                              | Target.Msvc -> [ "ucrt.lib" ]
+                              | Target.Gnu | Target.Musl | Target.Abi_none -> [])
                             @ List.map (fun l -> l ^ ".lib") libs))))))
 
 let build ~libs ~(target : Target.t) ~llvm_ir ~output =

@@ -10,10 +10,10 @@ let decode_import_literal text =
     Some (String.sub text 1 (n - 2))
   else None
 
-(* Import bindings in a file: (binding name, import literal) pairs. *)
-let import_bindings_of_source source =
-  let file, _ = Va_syntax.Parser.parse_file_recover Target.default source in
-  List.filter_map
+(* Import bindings in a file: (binding name, import literal) pairs,
+   including imports selected by a top-level [if]. *)
+let rec import_bindings_of_items items =
+  List.concat_map
     (fun (item : Va_syntax.Ast.item) ->
       match item.idesc with
       | Va_syntax.Ast.Item_binding
@@ -36,13 +36,49 @@ let import_bindings_of_source source =
             _;
           } -> (
           match decode_import_literal lit.ltext with
-          | Some literal -> Some (id.name, literal)
-          | None -> None)
-      | _ -> None)
-    file.fitems
+          | Some literal -> [ (id.name, literal) ]
+          | None -> [])
+      | Va_syntax.Ast.Item_comptime
+          (_, { Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_if ife; _ }) -> (
+          let of_block (b : Va_syntax.Ast.block) =
+            import_bindings_of_items
+              (List.filter_map
+                 (fun (stmt : Va_syntax.Ast.stmt) ->
+                   match stmt.sdesc with
+                   | Va_syntax.Ast.Stmt_decl item -> Some item
+                   | _ -> None)
+                 b.bstmts)
+          in
+          of_block ife.if_then
+          @
+          match ife.if_else with
+          | None -> []
+          | Some (Va_syntax.Ast.Else_block b) -> of_block b
+          | Some (Va_syntax.Ast.Else_if x) ->
+              import_bindings_of_items
+                [
+                  {
+                    Va_syntax.Ast.idesc =
+                      Va_syntax.Ast.Item_comptime (Va_syntax.Ast.Private, x);
+                    ispan = x.espan;
+                    iattrs = [];
+                    idocs = [];
+                  };
+                ])
+      | _ -> [])
+    items
 
-let imports_of_source _target source =
-  List.map snd (import_bindings_of_source source)
+let import_bindings_of_source source =
+  let file, _ = Va_syntax.Parser.parse_file_recover Target.default source in
+  import_bindings_of_items file.fitems
+
+(* Imports this target actually selects: a top-level [if] branch the
+   target facts prove dead does not load its imports. Checked dead
+   branches (constant flags, optimize) still load theirs. *)
+let imports_of_source target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  let pruned = Va_hir.Builtin_prune.prune_file target file in
+  List.map snd (import_bindings_of_items pruned.fitems)
 
 (* Lexically normalize to an absolute path, resolving "." and ".."
    without touching the filesystem. *)

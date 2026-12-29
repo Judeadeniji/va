@@ -4,7 +4,7 @@ let windows_target =
   {
     Va_base.Target.default with
     Va_base.Target.os = Va_base.Target.Windows;
-    abi = Va_base.Target.Msvc;
+    abi = Va_base.Target.Abi_none;
   }
 
 let fail_with diags =

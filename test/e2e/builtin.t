@@ -33,8 +33,8 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   x86_64-linux-gnu (abi: gnu, optimize: debug)
   x86_64-linux-musl (abi: musl, optimize: debug)
   $ ../../src/main.exe env --target x86_64-windows | grep -E '^(target|abi|optimize):'
-  target: x86_64-windows-msvc
-  abi: msvc
+  target: x86_64-windows-none
+  abi: none
   optimize: debug
   $ cat > facts.va <<'EOF'
   > const fmt = @import("fmt")
@@ -68,3 +68,66 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   $ ../../src/main.exe check mode.va >mode.out 2>&1; echo "exit=$?"; head -1 mode.out
   exit=1
   error[E0202]: `builtin.mode` does not exist. Use `builtin.optimize`, which is one of `builtin.Optimize.debug`, `release_safe`, `release_fast`, or `release_small`. The `--mode` command line flag keeps its name
+
+M2 pruning: mixed conditions, checked dead branches, top-level if.
+
+  $ cat > mixed.va <<'EOF'
+  > const builtin = @import("builtin")
+  > const TRACE: bool = false
+  > fn f(): i32 {
+  >     if TRACE && builtin.os == builtin.Os.linux {
+  >         return missing_linux_only()
+  >     } else {
+  >         return 0
+  >     }
+  > }
+  > fn main(): i32 { return f() }
+  > EOF
+  $ ../../src/main.exe check --target x86_64-windows mixed.va >mixed.out 2>&1; echo "windows exit=$?"
+  windows exit=0
+  $ ../../src/main.exe check --target x86_64-linux mixed.va >mixed.out 2>&1; echo "linux exit=$?"; head -1 mixed.out
+  linux exit=1
+  error[E0200]: `missing_linux_only` is not defined here. Check the spelling, or declare it before this point
+  $ cat > checked.va <<'EOF'
+  > const builtin = @import("builtin")
+  > const TRACE: bool = false
+  > fn f(): i32 {
+  >     if TRACE {
+  >         return missing_flag_branch()
+  >     } else if builtin.optimize == builtin.Optimize.release_fast {
+  >         return missing_release_branch()
+  >     } else {
+  >         return 0
+  >     }
+  > }
+  > fn main(): i32 { return f() }
+  > EOF
+  $ ../../src/main.exe check checked.va >checked.out 2>&1; echo "exit=$?"; grep -c "is not defined" checked.out
+  exit=1
+  2
+  $ mkdir -p pkg
+  $ cat > pkg/linux_impl.va <<'EOF'
+  > pub fn value(): i32 { return 42 }
+  > EOF
+  $ cat > pkg/main.va <<'EOF'
+  > const builtin = @import("builtin")
+  > if builtin.os == builtin.Os.linux {
+  >     const impl = @import("./linux_impl.va")
+  >     type Handle = i32
+  >     extern "c" fn puts(s: [*:0]u8): i32
+  > } else {
+  >     const impl = @import("./windows_impl.va")
+  >     type Handle = i64
+  >     extern "c" fn win_puts(s: [*:0]u8): i32
+  > }
+  > fn main(): i32 {
+  >     const h: Handle = 0
+  >     _ = h
+  >     return impl.value() - 42
+  > }
+  > EOF
+  $ ../../src/main.exe run pkg/main.va; echo "linux run exit=$?"
+  linux run exit=0
+  $ ../../src/main.exe check --target x86_64-windows pkg/main.va >pkg.out 2>&1; echo "windows exit=$?"; head -1 pkg.out
+  windows exit=1
+  error[E0202]: unknown import "./windows_impl.va" from pkg/main.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml

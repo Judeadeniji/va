@@ -224,7 +224,8 @@ fmt.println("value {}", [42])?
   and `builtin.target_name`. There is no `builtin.mode` or
   `builtin.BuildMode`; the `--mode` flag keeps its name. Targets are
   `ARCH-OS[-ABI]`; the default ABI is `none` except on Windows
-  (`msvc`), and VA links no libc by default.
+  (`none` everywhere, `msvc` is the explicit CRT opt-in), and VA
+  links no libc by default.
 - Binary naming: `prog.va` builds `prog` (`prog.exe` on Windows,
   `prog.wasm` for wasm), never `a.out`. `-o NAME` overrides. Package builds
   use the package name.

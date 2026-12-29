@@ -134,7 +134,7 @@ let unix_entry (sys : syscall) =
        }\n"
       sys.asm sys.constraints sys.nr
 
-let windows_entry () =
+let windows_entry (t : Target.t) =
   Printf.sprintf
     "define void @%s() {\n\
      entry:\n\
@@ -142,9 +142,9 @@ let windows_entry () =
     \  call void @ExitProcess(i32 %%status)\n\
     \  ret void\n\
      }\n"
-    (Target.entry_symbol Target.Windows)
+    (Target.entry_symbol t)
 
-let trap_entry () =
+let trap_entry (t : Target.t) =
   Printf.sprintf
     "define void @%s() {\n\
      entry:\n\
@@ -152,7 +152,7 @@ let trap_entry () =
     \  call void @llvm.trap()\n\
     \  ret void\n\
      }\n"
-    (Target.entry_symbol Target.Freestanding)
+    (Target.entry_symbol t)
 
 let capture_entry (t : Target.t) =
   match (t.arch, t.os) with
@@ -208,9 +208,9 @@ let emit (t : Target.t) =
   | Some entry -> entry
   | None -> (
       match t.os with
-      | Target.Windows -> windows_entry ()
-      | Target.Wasi | Target.Freestanding -> trap_entry ()
+      | Target.Windows -> windows_entry t
+      | Target.Wasi | Target.Freestanding -> trap_entry t
       | Target.Linux | Target.Macos | Target.Freebsd -> (
           match unix_syscall t with
           | Some sys -> unix_entry sys
-          | None -> trap_entry ()))
+          | None -> trap_entry t))

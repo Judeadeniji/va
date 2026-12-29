@@ -86,12 +86,23 @@ let%expect_test "target-specific entry stubs" =
       ( "windows-x86_64",
         target Va_base.Target.X86_64 Va_base.Target.Windows,
         [
-          "target triple = \"x86_64-pc-windows-msvc\"";
-          "define void @WinMainCRTStartup()";
+          "target triple = \"x86_64-pc-windows\"";
+          "define void @va_start()";
           "@ExitProcess";
           "ret i32 42";
         ],
-        [ "@_start" ] );
+        [ "@_start"; "WinMainCRTStartup" ] );
+      ( "windows-x86_64-msvc",
+        {
+          (target Va_base.Target.X86_64 Va_base.Target.Windows) with
+          abi = Va_base.Target.Msvc;
+        },
+        [
+          "target triple = \"x86_64-pc-windows-msvc\"";
+          "define void @WinMainCRTStartup()";
+          "@ExitProcess";
+        ],
+        [ "@va_start" ] );
       ( "freestanding-wasm32",
         target Va_base.Target.Wasm32 Va_base.Target.Freestanding,
         [
@@ -124,6 +135,7 @@ let%expect_test "target-specific entry stubs" =
     linux-x86_64 ok=true forbidden_absent=true ub_free=true
     macos-aarch64 ok=true forbidden_absent=true ub_free=true
     windows-x86_64 ok=true forbidden_absent=true ub_free=true
+    windows-x86_64-msvc ok=true forbidden_absent=true ub_free=true
     freestanding-wasm32 ok=true forbidden_absent=true ub_free=true |}]
 
 let%expect_test "target parsing" =
@@ -150,7 +162,7 @@ let%expect_test "target parsing" =
     x86_64-linux -> x86_64-linux-none/debug 64b
     x86_64-linux-gnu -> x86_64-linux-gnu/debug 64b
     x86_64-linux-musl -> x86_64-linux-musl/debug 64b
-    x86_64-windows -> x86_64-windows-msvc/debug 64b
+    x86_64-windows -> x86_64-windows-none/debug 64b
     x86_64-windows-none -> x86_64-windows-none/debug 64b
     aarch64-macos -> aarch64-macos-none/debug 64b
     wasm32-wasi -> wasm32-wasi-none/debug 32b

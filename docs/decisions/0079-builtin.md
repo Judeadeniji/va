@@ -1,6 +1,6 @@
 # 0079: Builtin target facts, ABI selection, and no libc by default
 
-Status: Accepted (user rulings 2026-12-29; M1 implemented 2026-12-29)
+Status: Accepted (user rulings 2026-12-29; M1 and M2 implemented 2026-12-29)
 
 ## Context
 
@@ -57,10 +57,22 @@ so the branch is checked, even if `TRACE` happens to be false at
 runtime. The rule is not causal and does not ask why the branch would
 run; it asks only what the target facts prove.
 
-M1 implements the constants and keeps the existing pruning, which
-only folds conditions made entirely of builtin facts. The general
-three-valued rule for mixed conditions is M2. Until M2, a mixed
-condition is simply checked, which is the safe side of the rule.
+M2 implements the general three-valued rule. Every provably dead
+branch is removed: target-proven branches are spliced before type
+checking, and branches dead for non-target reasons (constant flags,
+`builtin.optimize`) are type checked under a literal condition and
+removed when MIR lowering folds it. The same rule applies to `else`,
+`else if`, `switch` arms, `while`, and top-level `if`. Aliases
+(`const os = builtin.os`) and single-return helpers
+(`fn is_linux(): bool { return builtin.os == .linux }`, including a
+helper taking the fact as a parameter) carry target facts. Conditions
+are always checked: a pruned `if` keeps its condition as a discarded
+statement, and switch case labels are validated before an arm may be
+skipped, so a misspelled variant is an error on every target.
+Top-level `if` selects imports, types, extern declarations, and other
+declarations; a target-proven dead import is not loaded, and a
+checked dead branch's declarations are type checked but not spliced
+into the module.
 
 ### D4: Facts are not user-settable
 
@@ -98,7 +110,7 @@ build matrix is a later optimization, not part of the semantics.
 | OS | Default ABI | Explicit alternatives |
 | --- | --- | --- |
 | linux | `none` | `gnu`, `musl` |
-| windows | `msvc` | `none` |
+| windows | `none` | `msvc` |
 | macos | `none` | none |
 | freebsd | `none` | none |
 | wasi | `none` | none |
@@ -112,12 +124,17 @@ Targets are written `<arch>-<os>` or `<arch>-<os>-<abi>`, for example
 `x86_64-unknown-linux-musl` for the libc ABIs, and
 `x86_64-pc-windows-msvc` or `x86_64-pc-windows` on Windows.
 
-Selecting `gnu`, `musl`, or `msvc` records the C ABI the program is
-built for. In M1 it does not by itself link a C library; linking is
-still explicit, for example `-lc`. Automatic libc or CRT linking for
-an opted-in ABI belongs to the C interop design, which is design
-only at this point and follows the same principle: the C library is
-a guest the program invites, never a default dependency.
+Selecting `msvc` is the explicit CRT opt-in: the entry symbol
+becomes `WinMainCRTStartup` and the link adds `ucrt.lib` from the
+Windows SDK, while VA still defines the entry symbol and links
+`/nodefaultlib` so no CRT startup is pulled in. The default Windows
+build is `none`: `va_start` entry, `kernel32` only, no CRT.
+
+Selecting `gnu` or `musl` currently records the C ABI fact and the
+LLVM triple but does not by itself link libc; `-lc` is still the
+explicit link request. That gap must not survive M3, because an ABI
+that silently means "no libc linked" is a hidden fact. The proposal
+to settle before M3 is below.
 
 macOS is the documented exception in form, not in principle. Raw
 syscalls are not a stable interface on macOS, so `libSystem` is the
@@ -156,16 +173,10 @@ runtime keeps a weak reference to C `exit` so that a program which
 does link libc flushes C stdio on the way out; a weak reference
 pulls in no library by itself.
 
-Windows: the entry symbol is named `WinMainCRTStartup`, which is
-conventionally the CRT entry point, so the name implies a CRT. The
-link does not pull one in. VA defines that symbol itself, links with
-`/nodefaultlib`, and imports only `kernel32` through a synthesized
-import library. No CRT library is linked. The proposal, for a later
-slice, is to make the Windows default ABI `none` with the `kernel32`
-interface and a VA-named entry symbol, keeping `msvc` as the opt-in
-for programs that want the CRT. M1 keeps the `msvc` default value so
-the fact does not change under existing Windows builds before that
-slice lands.
+Windows: M2 makes the default ABI `none`. The entry symbol is
+`va_start`, the link imports only `kernel32` through a synthesized
+import library, and no CRT is linked. `x86_64-windows-msvc` is the
+explicit CRT opt-in described in D8.
 
 WASI: the target parses, the facts report `wasi`, and a wasm32-wasi
 build produces a WebAssembly module. The hosted WASI runtime layer
@@ -183,5 +194,39 @@ recorded limitation, not a silent promise.
   does not link.
 - Adding an OS or ABI variant later is a breaking change for
   exhaustive switches, by design (D5).
-- M2 owes the three-valued mixed-condition pruning rule (D3), and M3
-  owes declared-target builds, sequential first (D7).
+- M3 owes declared-target builds, sequential first (D7), and must
+  settle the libc opt-in proposal below before it ships.
+
+## Proposal before M3: libc opt-in must be one explicit fact
+
+The problem: today `x86_64-linux-gnu` records an ABI but links no
+libc unless `-lc` is also passed, so the ABI fact can silently mean
+"no libc linked", and `-lc` on a `none` target links a libc the ABI
+fact denies. Both directions hide the truth.
+
+Proposal: the ABI selection is the opt-in, and it is sufficient.
+
+- `gnu` and `musl` targets link the matching libc automatically,
+  using the target sysroot (`--sysroot` or the discovered default),
+  with the dynamic linker and startup objects that libc requires.
+  If the sysroot or libc is not found, the build fails with a plain
+  error naming the missing piece; it never falls back to a no-libc
+  link.
+- `msvc` already links `ucrt.lib` (M2); it gains the same
+  fail-plainly rule when the SDK import library is missing.
+- `none` targets link no C library, and `-lc` (or any C library
+  link flag) on a `none` target is an error that names the fix:
+  select the ABI that matches the libc, for example
+  `--target x86_64-linux-gnu`.
+- A manifest may declare the ABI once (`[target] abi = "gnu"` in
+  `va.toml`) so a project that needs libc says so in one place;
+  `--target` overrides it for one build. There is no separate
+  `libc = true` switch to disagree with the ABI.
+- When libc is linked, the runtime uses libc startup and threading
+  (the C interop design), and `builtin.abi` reports the ABI that was
+  actually linked. When it is not, `builtin.abi` is `none` and the
+  binary has no libc dependency, which tests assert.
+- Library output stays open: building VA code as a static or shared
+  library callable from C is a separate output kind with its own
+  entry and initialization rules, and nothing in the ABI selection
+  above assumes an executable entry point.

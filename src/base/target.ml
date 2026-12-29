@@ -23,13 +23,14 @@ let is_unix = function
   | Linux | Macos | Freebsd -> true
   | Windows | Wasi | Freestanding -> false
 
-let entry_symbol = function
-  | Windows -> "WinMainCRTStartup"
-  | Linux | Macos | Freebsd | Wasi | Freestanding -> "_start"
+let entry_symbol (t : t) =
+  match (t.os, t.abi) with
+  | Windows, Msvc -> "WinMainCRTStartup"
+  | Windows, (Gnu | Musl | Abi_none) -> "va_start"
+  | (Linux | Macos | Freebsd | Wasi | Freestanding), _ -> "_start"
 
 let default_abi = function
-  | Windows -> Msvc
-  | Linux | Macos | Freebsd | Wasi | Freestanding -> Abi_none
+  | Windows | Linux | Macos | Freebsd | Wasi | Freestanding -> Abi_none
 
 let triple (t : t) =
   let arch =

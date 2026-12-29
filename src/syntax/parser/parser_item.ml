@@ -217,6 +217,9 @@ let rec parse_item ps st =
       S.skip_newlines st;
       let tty = ps.S.p_type st in
       finish (Ast.Item_type_alias { tname; tvis = vis; tty }) tty.Ast.tspan
+  | Token.Keyword Token.If ->
+      let e = ps.S.p_expr st 0 in
+      finish (Ast.Item_comptime (vis, e)) e.Ast.espan
   | Token.Keyword Token.Const ->
       ignore (S.advance st);
       S.skip_newlines st;

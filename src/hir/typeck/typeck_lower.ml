@@ -236,10 +236,14 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       comptime_fns imported.comptime_consts imported.comptime_widths
       pruned.fitems
   in
-  (* Item-level comptime-if over user constants, splicing the taken
-     branch's declarations before decl collection. *)
+  (* Top-level [if] over non-target compile-time conditions (constant
+     flags, [builtin.optimize]): splice the taken branch's declarations
+     before decl collection, and keep the dead branch's declarations
+     to check below. Target-proven branches were already spliced by
+     [Builtin_prune] without checking the dead side. *)
+  let dead_top_items = ref [] in
   let pruned =
-    let rec splice_item (item : Ast.item) : Ast.item list =
+    let rec splice_item ~dead (item : Ast.item) : Ast.item list =
       match item.idesc with
       | Ast.Item_comptime (_, { Ast.edesc = Ast.Expr_if ife; _ }) -> (
           let ctx =
@@ -251,30 +255,53 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
               comptime_fns;
             }
           in
-          match Typeck_stmt_const.eval_const_init ctx ife.if_cond with
-          | Ok (Typeck_comptime.VBool true) -> decls_of_block ife.if_then
-          | Ok (Typeck_comptime.VBool false) -> (
-              match ife.if_else with
-              | None -> []
-              | Some (Ast.Else_block b) -> decls_of_block b
-              | Some (Ast.Else_if x) ->
-                  splice_item
-                    { item with Ast.idesc = Ast.Item_comptime (Ast.Private, x) }
-              )
-          | Ok _ | Error _ ->
+          let condition =
+            match Builtin_prune.eval_full_condition target file ife.if_cond with
+            | Some _ as known -> known
+            | None -> (
+                match Typeck_stmt_const.eval_const_init ctx ife.if_cond with
+                | Ok (Typeck_comptime.VBool b) -> Some b
+                | Ok _ | Error _ -> None)
+          in
+          let else_items ~dead =
+            match ife.if_else with
+            | None -> []
+            | Some (Ast.Else_block b) -> decls_of_block ~dead b
+            | Some (Ast.Else_if x) ->
+                splice_item ~dead
+                  { item with Ast.idesc = Ast.Item_comptime (Ast.Private, x) }
+          in
+          match condition with
+          | Some true ->
+              ignore (else_items ~dead:true);
+              decls_of_block ~dead ife.if_then
+          | Some false ->
+              ignore (decls_of_block ~dead:true ife.if_then);
+              else_items ~dead
+          | None ->
               error ctx0 "E0318" item.ispan
-                "item-level comptime-if condition is not compile-time \
-                 evaluable: it must be a bool known at compile time";
+                "a top-level `if` condition must be known at compile time, for \
+                 example `if builtin.os == builtin.Os.linux` or a constant \
+                 flag";
               [])
-      | _ -> [ item ]
-    and decls_of_block (b : Ast.block) =
+      | _ ->
+          if dead then (
+            dead_top_items := item :: !dead_top_items;
+            [])
+          else [ item ]
+    and decls_of_block ~dead (b : Ast.block) =
       List.concat_map
         (fun (s : Ast.stmt) ->
-          match s.sdesc with Ast.Stmt_decl item -> splice_item item | _ -> [])
+          match s.sdesc with
+          | Ast.Stmt_decl item -> splice_item ~dead item
+          | _ -> [])
         b.bstmts
     in
     expand_module_destructuring
-      { pruned with Ast.fitems = List.concat_map splice_item pruned.fitems }
+      {
+        pruned with
+        Ast.fitems = List.concat_map (splice_item ~dead:false) pruned.fitems;
+      }
   in
   (* Templates defined here are exported with their defining-module
      environment so importers can instantiate them; imported templates
@@ -498,6 +525,51 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
             checked)
       pruned.fitems
   in
+  (* Check dead top-level declarations (constant-flag and optimize
+     branches): errors count, warnings do not, and nothing is spliced
+     into the module. Their own names shadow the taken branch's. *)
+  (match !dead_top_items with
+  | [] -> ()
+  | dead_items ->
+      let dead_env =
+        Typeck_decls.module_env checker ctx
+          { pruned with Ast.fitems = dead_items }
+      in
+      let dead_symbols = Name_res.module_symbols dead_env in
+      let env_for item =
+        let own_name =
+          match item.Ast.idesc with
+          | Ast.Item_fn f -> Some f.fname.name
+          | Ast.Item_struct st -> Some st.sname.name
+          | Ast.Item_enum en -> Some en.ename.name
+          | Ast.Item_type_alias a -> Some a.tname.name
+          | Ast.Item_binding b -> (
+              match b.bpattern.pat_desc with
+              | Ast.Pat_name id -> Some id.name
+              | _ -> None)
+          | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid -> None
+        in
+        List.fold_left
+          (fun env sym -> fst (Name_res.define env sym))
+          (Name_res.push_scope env)
+          (List.filter
+             (fun (sym : Name_res.symbol) -> Some sym.sname <> own_name)
+             dead_symbols)
+      in
+      let before = !(ctx.diags) in
+      List.iter
+        (fun item ->
+          ignore (Typeck_item.check_item checker ctx (env_for item) item))
+        dead_items;
+      let fresh, old =
+        List.partition (fun d -> not (List.memq d before)) !(ctx.diags)
+      in
+      ctx.diags :=
+        old
+        @ List.filter
+            (fun (d : Va_base.Diagnostic.t) ->
+              d.severity = Va_base.Diagnostic.Error)
+            fresh);
   let reexport_of alias =
     match List.assoc_opt alias import_aliases with
     | Some literal -> List.assoc_opt literal ctx.module_ids

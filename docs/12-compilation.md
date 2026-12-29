@@ -120,10 +120,13 @@ ABI is `none` (LLVM triple `x86_64-unknown-linux`, no libc linked, and
 a default Linux build depending on libc is a bug), with `gnu` and
 `musl` explicit. macOS, FreeBSD, WASI, and freestanding default to
 `none`; on macOS `libSystem` is the OS interface only, not a libc
-dependence. Windows currently defaults to `msvc` as a fact, but the
-link pulls in no CRT (`/nodefaultlib`, `kernel32` only, VA defines the
-entry symbol itself); the recorded proposal is a future `none` plus
-`kernel32` default with `msvc` as the CRT opt-in. The facts are
+dependence. Windows defaults to `none` too: `va_start` entry,
+`kernel32` only, no CRT. Selecting `msvc` is the explicit CRT
+opt-in and links `ucrt.lib`. Dead-branch pruning follows decision
+0079 D3: a branch skips type checking only when target facts alone
+prove it dead, mixed conditions treat non-target parts as unknown,
+and constant-flag or `builtin.optimize` branches are checked and
+then removed. Top-level `if` selects imports, types, and externs. The facts are
 exposed as `builtin.os`, `builtin.arch`, `builtin.abi`,
 `builtin.endian`, `builtin.ptr_bits`, `builtin.optimize`,
 `builtin.compiler_version`, and `builtin.target_name`, are closed and

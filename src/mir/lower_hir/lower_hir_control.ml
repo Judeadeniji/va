@@ -5,7 +5,67 @@ module B = Lower_hir_builder
 let zero st ty span =
   B.emit_value st "zero" ty Mir.Prov_unknown (Mir.Zero ty) span
 
+(* Checked dead branches (decision 0079 D3) reach MIR under a literal
+   condition or a known scrutinee; fold them away here so only the
+   taken branch is lowered. *)
+let literal_bool (e : Hir.expr) =
+  match e.Hir.edesc with
+  | Hir.Expr_literal (Hir.Lit_bool, "true") -> Some true
+  | Hir.Expr_literal (Hir.Lit_bool, "false") -> Some false
+  | _ -> None
+
+let known_scrutinee st (e : Hir.expr) =
+  match e.Hir.edesc with
+  | Hir.Expr_literal (_, text) -> Some text
+  | Hir.Expr_name [ "builtin"; member ] -> (
+      let t = st.B.target in
+      match member with
+      | "os" -> Some (Target.os_to_string t.os)
+      | "arch" -> Some (Target.arch_to_string t.arch)
+      | "abi" -> Some (Target.abi_to_string t.abi)
+      | "endian" ->
+          Some
+            (match t.endian with
+            | Target.Little -> "little"
+            | Target.Big -> "big")
+      | "optimize" -> Some (Target.optimize_to_string t.optimize)
+      | "ptr_bits" -> Some (string_of_int t.ptr_bits)
+      | _ -> None)
+  | Hir.Expr_name [ "builtin"; _type_name; variant ] -> Some variant
+  | Hir.Expr_name path -> (
+      match List.rev path with last :: _ :: _ -> Some last | _ -> None)
+  | _ -> None
+
+let arm_label (arm : Hir.arm) =
+  match arm.Hir.apat with
+  | None -> Some None
+  | Some pat -> (
+      match pat.Hir.pdesc with
+      | Hir.Pat_wildcard | Hir.Pat_name _ -> Some None
+      | Hir.Pat_literal (_, text) -> Some (Some text)
+      | Hir.Pat_path path -> (
+          match List.rev path with last :: _ -> Some (Some last) | [] -> None)
+      | Hir.Pat_range _ | Hir.Pat_tuple _ | Hir.Pat_record _ | Hir.Pat_type _
+      | Hir.Pat_invalid ->
+          None)
+
 let rec lower_if ops st e cond capture then_block else_branch =
+  match (capture, literal_bool cond) with
+  | None, Some taken ->
+      let span = e.Hir.espan in
+      let value =
+        if taken then ops.B.block_value st then_block
+        else
+          match else_branch with
+          | Some (Hir.Else_block block) -> ops.B.block_value st block
+          | Some (Hir.Else_if expr) -> ops.B.expr st expr
+          | None -> zero st e.Hir.ety span
+      in
+      if B.is_terminated st then value
+      else Lower_hir_expr.coerce st value e.Hir.ety span
+  | _ -> lower_if_unfolded ops st e cond capture then_block else_branch
+
+and lower_if_unfolded ops st e cond capture then_block else_branch =
   let span = e.Hir.espan in
   let has_value =
     match e.Hir.ety with Hir.Ty_void | Hir.Ty_never -> false | _ -> true
@@ -92,6 +152,39 @@ let rec lower_if ops st e cond capture then_block else_branch =
   match join_param with Some v -> v | None -> zero st Hir.Ty_void span
 
 and lower_switch ops st e scrutinee arms =
+  let span = e.Hir.espan in
+  let folded =
+    match known_scrutinee st scrutinee with
+    | None -> None
+    | Some value ->
+        let rec pick = function
+          | [] -> None
+          | arm :: rest -> (
+              match (arm_label arm, arm.Hir.aguard, arm.Hir.apayload) with
+              | Some None, None, [] -> Some arm
+              | Some (Some label), None, [] when label = value -> Some arm
+              | Some (Some _), _, _ -> pick rest
+              | _ -> None)
+        in
+        pick arms
+  in
+  match folded with
+  | Some arm ->
+      let sv = ops.B.expr st scrutinee in
+      B.push_scope st;
+      (match arm.Hir.apat with
+      | Some { Hir.pdesc = Hir.Pat_name name; pty; _ } ->
+          let slot = B.new_slot st name pty arm.Hir.aspan in
+          B.bind st name slot;
+          B.emit st (Mir.Store (slot, sv)) arm.Hir.aspan
+      | _ -> ());
+      let value = ops.B.block_value st arm.Hir.abody in
+      B.pop_scope st;
+      if B.is_terminated st then value
+      else Lower_hir_expr.coerce st value e.Hir.ety span
+  | None -> lower_switch_unfolded ops st e scrutinee arms
+
+and lower_switch_unfolded ops st e scrutinee arms =
   let span = e.Hir.espan in
   let sv = ops.B.expr st scrutinee in
   let has_value =
@@ -267,6 +360,11 @@ and pattern_matches ops st sv arm =
       | Hir.Pat_tuple _ | Hir.Pat_record _ | Hir.Pat_invalid -> None)
 
 and lower_while ops st e label cond capture body =
+  match (capture, literal_bool cond) with
+  | None, Some false -> zero st e.Hir.ety e.Hir.espan
+  | _ -> lower_while_unfolded ops st e label cond capture body
+
+and lower_while_unfolded ops st e label cond capture body =
   let span = e.Hir.espan in
   let has_value =
     match e.Hir.ety with Hir.Ty_void | Hir.Ty_never -> false | _ -> true
