@@ -971,7 +971,8 @@ try {
   check("completion trigger @", caps.completionProvider.triggerCharacters.includes("@"));
   const expectedIntrinsics = [
     "align_cast", "align_of", "bit_cast", "byte_swap", "clz", "ctz",
-    "import", "int_cast", "is_error", "name_of", "offset_of", "pop_count",
+    "import", "int_cast", "is_any_bits_valid", "is_error",
+    "is_zero_valid", "name_of", "offset_of", "pop_count",
     "ptr_cast", "rotate_left", "rotate_right", "size_of", "truncate",
     "type_info", "unaligned_load", "unaligned_store", "unchecked_index",
     "volatile_load", "volatile_store",
