@@ -14,3 +14,6 @@ val checked_binop :
   Lower_hir_builder.state -> Va_syntax.Ast.binop -> Hir.ty -> bool
 
 val elem_ty_of : Hir.ty -> Hir.ty
+
+val union_member_test :
+  Lower_hir_builder.state -> Mir.value -> Hir.ty -> Va_base.Span.t -> Mir.value

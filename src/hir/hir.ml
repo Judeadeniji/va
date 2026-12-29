@@ -123,6 +123,7 @@ and pattern_desc =
   | Pat_literal of literal_kind * string
   | Pat_range of expr * expr * bool
   | Pat_path of string list
+  | Pat_type of ty
   | Pat_invalid
 
 and block = { bstmts : stmt list; bty : ty; bspan : Span.t }

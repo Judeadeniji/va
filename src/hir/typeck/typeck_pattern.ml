@@ -177,6 +177,28 @@ let rec check_pattern_kind checker ctx env ty mutable_ decl (pat : Ast.pattern)
           in
           (env', mk_pat (Hir.Pat_path (enum_path @ [ variant ])))
       | [] -> (env, mk_pat Hir.Pat_invalid))
+  | Ast.Pat_type member_ast ->
+      let member = T.resolve_ty ctx member_ast in
+      let is_member =
+        match ty with
+        | Hir.Ty_union members -> List.exists (T.ty_equal member) members
+        | Hir.Ty_error_union (success, set) ->
+            T.ty_equal member success
+            || List.exists
+                 (fun path -> T.ty_equal member (Hir.Ty_named path))
+                 set
+            || member = Hir.Ty_error
+        | Hir.Ty_optional inner ->
+            T.ty_equal member inner || member = Hir.Ty_null
+        | _ -> false
+      in
+      if not is_member then
+        error ctx "E0316" span
+          ("type pattern `" ^ Hir_pp.ty_to_string member
+         ^ "` is not a member of " ^ Hir_pp.ty_to_string ty
+         ^ ". A type pattern must name one member of the union, for example \
+            `case i32` on an `i32 | str` value");
+      (env, { Hir.pty = member; pdesc = Hir.Pat_type member; pspan = span })
   | Ast.Pat_invalid -> (env, mk_pat Hir.Pat_invalid)
 
 let check_pattern checker ctx env ty mutable_ pat =

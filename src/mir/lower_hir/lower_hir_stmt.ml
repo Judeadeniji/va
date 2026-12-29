@@ -34,7 +34,9 @@ let rec bind_pattern ops st (pat : Hir.pattern) value =
           in
           bind_pattern ops st sub elem)
         fields
-  | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_invalid -> ()
+  | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_type _
+  | Hir.Pat_invalid ->
+      ()
 
 (* Bare pattern assignment stores into existing slots/globals; it never
    creates a binding. *)
@@ -75,7 +77,9 @@ let rec assign_pattern ops st (pat : Hir.pattern) value =
           in
           assign_pattern ops st sub elem)
         fields
-  | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_invalid -> ()
+  | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_type _
+  | Hir.Pat_invalid ->
+      ()
 
 let defers_above st count =
   let entries = B.defer_snapshot st in

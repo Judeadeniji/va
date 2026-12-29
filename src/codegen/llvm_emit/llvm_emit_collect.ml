@@ -213,7 +213,8 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                   | Va_syntax.Ast.Bit_xor | Va_syntax.Ast.Bit_or
                   | Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq | Va_syntax.Ast.Lt
                   | Va_syntax.Ast.Le | Va_syntax.Ast.Gt | Va_syntax.Ast.Ge
-                  | Va_syntax.Ast.And | Va_syntax.Ast.Or ->
+                  | Va_syntax.Ast.And | Va_syntax.Ast.Or | Va_syntax.Ast.Is_type
+                    ->
                       ())
               | Mir.Intrinsic (name, _, _, args) -> (
                   match args with

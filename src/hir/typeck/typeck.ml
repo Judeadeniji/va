@@ -27,7 +27,7 @@ let rec checker : Typeck_state.checker =
   }
 
 let lower_file ~target ~name ?user_modules file =
-  Typeck_item.lower_file checker ~target ~name ?user_modules file
+  Typeck_lower.lower_file checker ~target ~name ?user_modules file
 
 let lower_expr ~target expr =
   let ctx =

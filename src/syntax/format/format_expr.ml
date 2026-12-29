@@ -8,7 +8,7 @@ module T = Format_trivia
 let binop_bp = function
   | Ast.Or -> 20
   | Ast.And -> 30
-  | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> 40
+  | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge | Ast.Is_type -> 40
   | Ast.Bit_or -> 50
   | Ast.Bit_xor -> 60
   | Ast.Bit_and -> 70
@@ -42,10 +42,12 @@ let binop_text = function
   | Ast.Gt -> ">"
   | Ast.Ge -> ">="
   | Ast.And -> "&&"
+  | Ast.Is_type -> "is"
   | Ast.Or -> "||"
 
 let nonassoc = function
-  | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> true
+  | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge | Ast.Is_type ->
+      true
   | Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Rem | Ast.Add_wrap
   | Ast.Sub_wrap | Ast.Mul_wrap | Ast.Add_sat | Ast.Sub_sat | Ast.Mul_sat
   | Ast.Shl | Ast.Shr | Ast.Bit_and | Ast.Bit_xor | Ast.Bit_or | Ast.And

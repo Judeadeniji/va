@@ -267,8 +267,14 @@ let registry =
       "A declaration or statement was expected here, for example `fn main() { \
        ... }` or `const x = 42`." );
     ( "E0110",
-      "Generic types like `Box<T>` are not supported. Write a concrete type \
-       instead, for example `Box` with an `i32` field." );
+      "Generic types like `Box<T>` are not supported. Use a type function \
+       instead, for example `fn Box(T: type): type` returning a struct, then \
+       `const IntBox = Box(i32)`." );
+    ( "E0322",
+      "This type function or compile-time value is not valid. The message \
+       above shows the supported form, for example `fn List(T: type): type` \
+       with no `comptime` keyword, because a `type` is always known at compile \
+       time." );
     ( "E0111",
       "An expression was expected here, for example a value like `42`, a name, \
        or a call like `f(x)`." );

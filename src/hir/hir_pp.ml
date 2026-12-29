@@ -4,14 +4,43 @@ let join = String.concat " "
 
 (* Canonical defining paths display as their module basename: identity
    is the full path, but diagnostics should read [nb.P], not a tmpdir. *)
+let demangle segment =
+  (* Type function instantiations are named [List$i32] internally;
+     diagnostics show the source form [List(i32)]. *)
+  match String.split_on_char '$' segment with
+  | [] | [ _ ] -> segment
+  | name :: args ->
+      let rec decode arg =
+        let strip prefix =
+          if String.starts_with ~prefix arg then
+            Some
+              (String.sub arg (String.length prefix)
+                 (String.length arg - String.length prefix))
+          else None
+        in
+        match strip "slice_" with
+        | Some rest -> "[]" ^ decode rest
+        | None -> (
+            match strip "opt_" with
+            | Some rest -> "?" ^ decode rest
+            | None -> (
+                match strip "ptr_" with
+                | Some rest -> "*" ^ decode rest
+                | None ->
+                    if String.contains arg '_' then
+                      String.map (fun c -> if c = '_' then '.' else c) arg
+                    else arg))
+      in
+      name ^ "(" ^ String.concat ", " (List.map decode args) ^ ")"
+
 let display_segment segment =
   match String.rindex_opt segment '/' with
-  | None -> segment
+  | None -> demangle segment
   | Some i ->
       let base = String.sub segment (i + 1) (String.length segment - i - 1) in
       if String.ends_with ~suffix:".va" base then
         String.sub base 0 (String.length base - 3)
-      else base
+      else demangle base
 
 let path p = String.concat "." (List.map display_segment p)
 
@@ -113,6 +142,7 @@ let binop = function
   | Va_syntax.Ast.Gt -> ">"
   | Va_syntax.Ast.Ge -> ">="
   | Va_syntax.Ast.And -> "&&"
+  | Va_syntax.Ast.Is_type -> "is"
   | Va_syntax.Ast.Or -> "||"
 
 let assign_op = function
@@ -295,6 +325,7 @@ and pattern_to_string p =
       ^ (if incl then "..=" else "..")
       ^ expr_to_string b ^ ")"
   | Pat_path p -> path p
+  | Pat_type t -> ty_to_string t
   | Pat_invalid -> "<invalid>"
 
 and arm_to_string a =

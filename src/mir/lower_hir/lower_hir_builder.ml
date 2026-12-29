@@ -251,7 +251,7 @@ let defer_reads expr =
     | Hir.Pat_tuple ps -> List.iter pat_names ps
     | Hir.Pat_record (_, fs) -> List.iter (fun (_, p) -> pat_names p) fs
     | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _
-    | Hir.Pat_invalid ->
+    | Hir.Pat_type _ | Hir.Pat_invalid ->
         ()
   and walk_expr (e : Hir.expr) =
     match e.Hir.edesc with

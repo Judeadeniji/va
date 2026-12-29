@@ -88,7 +88,9 @@ let check_exits ctx st (fn : Mir.fn) term =
 
 let transfer_terminator ctx st fn term =
   (match term.Mir.tdesc with
-  | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> check_exits ctx st fn term
+  | Mir.Return _ | Mir.Resume_panic -> check_exits ctx st fn term
+  | Mir.Trap Mir.Trap_unreachable -> ()
+  | Mir.Trap _ -> check_exits ctx st fn term
   | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ -> ());
   st
 

@@ -1,0 +1,337 @@
+open Typeck_generic_state
+module Ast = Va_syntax.Ast
+
+let rec ty_of_type_arg ops st depth subst (e : Ast.expr) : Ast.ty option =
+  match e.edesc with
+  | Ast.Expr_type ty -> Some (ops.ty st depth subst ty)
+  | Ast.Expr_name path ->
+      Some
+        (ops.ty st depth subst
+           { Ast.tdesc = Ast.Ty_name path; tspan = e.espan })
+  | Ast.Expr_field (recv, field) -> (
+      let rec path_of (e : Ast.expr) : Ast.ident list option =
+        match e.edesc with
+        | Ast.Expr_name path -> Some path
+        | Ast.Expr_field (r, f) -> Option.map (fun p -> p @ [ f ]) (path_of r)
+        | _ -> None
+      in
+      match path_of recv with
+      | Some path ->
+          Some { Ast.tdesc = Ast.Ty_name (path @ [ field ]); tspan = e.espan }
+      | None -> None)
+  | Ast.Expr_call (callee, args) -> (
+      (* A type function call used as a type argument: f(List(i32)).
+         Applied builtin types too: Box(thread.JoinHandle(i32)). *)
+      let path_of_callee =
+        match callee.edesc with
+        | Ast.Expr_name path -> Some path
+        | Ast.Expr_field (recv, field) ->
+            let rec path_of (e : Ast.expr) : Ast.ident list option =
+              match e.edesc with
+              | Ast.Expr_name path -> Some path
+              | Ast.Expr_field (r, f) ->
+                  Option.map (fun p -> p @ [ f ]) (path_of r)
+              | _ -> None
+            in
+            Option.map (fun p -> p @ [ field ]) (path_of recv)
+        | _ -> None
+      in
+      match (callee.edesc, path_of_callee) with
+      | Ast.Expr_name [ id ], _ -> (
+          match template_of st id.name with
+          | Some t when t.tret_type -> (
+              match type_args_of_call ops st depth subst t args e.espan with
+              | Some targs ->
+                  Some (instantiate_type ops st depth t targs e.espan)
+              | None -> None)
+          | _ -> None)
+      | _, Some path ->
+          let targs =
+            List.map
+              (fun (a : Ast.arg) ->
+                ty_of_type_arg ops st depth subst a.arg_expr)
+              args
+          in
+          if List.exists Option.is_none targs then None
+          else
+            Some
+              {
+                Ast.tdesc = Ast.Ty_applied (path, List.filter_map Fun.id targs);
+                tspan = e.espan;
+              }
+      | _, None -> None)
+  | _ -> None
+
+and type_args_of_call ops st depth subst (t : template) (args : Ast.arg list)
+    span : Ast.ty list option =
+  let ok = ref true in
+  let targs =
+    List.map
+      (fun (pname, idx) ->
+        let arg =
+          match
+            List.find_opt
+              (fun (a : Ast.arg) ->
+                match a.arg_name with
+                | Some id -> id.name = pname
+                | None -> false)
+              args
+          with
+          | Some a -> Some a
+          | None -> List.nth_opt args idx
+        in
+        match arg with
+        | None ->
+            ok := false;
+            error st span
+              ("`" ^ t.tname ^ "` needs a type argument for `" ^ pname
+             ^ "`: write for example `" ^ t.tname ^ "(i32, ...)`");
+            ty_name "i32" span
+        | Some a -> (
+            match ty_of_type_arg ops st depth subst a.arg_expr with
+            | Some ty -> ty
+            | None ->
+                ok := false;
+                error st a.arg_span
+                  ("the argument for type parameter `" ^ pname ^ "` of `"
+                 ^ t.tname
+                 ^ "` must be a type known at compile time, for example `"
+                 ^ t.tname ^ "(i32, ...)`");
+                ty_name "i32" span))
+      t.ttype_params
+  in
+  if !ok then Some targs else None
+
+and value_args_of_call (t : template) (args : Ast.arg list) : Ast.arg list =
+  let type_indices = List.map snd t.ttype_params in
+  let type_names = List.map fst t.ttype_params in
+  List.filteri
+    (fun i (a : Ast.arg) ->
+      match a.arg_name with
+      | Some id -> not (List.mem id.name type_names)
+      | None -> not (List.mem i type_indices))
+    args
+
+and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
+    string =
+  let key = "fn:" ^ display t.tname targs in
+  match List.assoc_opt key st.cache with
+  | Some name -> name
+  | None ->
+      let name = mangled t.tname targs in
+      st.cache <- (key, name) :: st.cache;
+      st.instantiations <-
+        (name, display t.tname targs, span) :: st.instantiations;
+      if depth > max_depth then
+        error st span
+          ("type function instantiation is nested too deeply at `"
+         ^ display t.tname targs
+         ^ "`. This usually means a generic function calls itself with a \
+            bigger type each time")
+      else if check_cap st span (display t.tname targs) then (
+        st.count <- st.count + 1;
+        let subst =
+          List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
+        in
+        let params =
+          List.filter
+            (fun (p : Ast.param) ->
+              match (p.pdesc, p.pty) with
+              | Ast.Param_name _, Some ty when is_type_ty ty -> false
+              | _ -> true)
+            t.tsig.params
+        in
+        let sig_ = ops.sig_ st (depth + 1) subst { t.tsig with Ast.params } in
+        let locals =
+          List.filter_map
+            (fun (p : Ast.param) ->
+              match (p.pdesc, p.pty) with
+              | Ast.Param_name id, Some ty -> Some (id.name, ty)
+              | _ -> None)
+            sig_.params
+        in
+        let body = ops.block st (depth + 1) subst locals t.tbody in
+        let item : Ast.item =
+          {
+            t.titem with
+            Ast.idesc =
+              Ast.Item_fn
+                {
+                  fname = ident name t.titem.ispan;
+                  fvis = Ast.Private;
+                  fsig = sig_;
+                  fextern = None;
+                  fbody = Some body;
+                };
+          }
+        in
+        st.generated <- item :: st.generated;
+        st.fn_decls <- (name, sig_, body) :: st.fn_decls);
+      name
+
+and instantiate_type ops st depth (t : template) (targs : Ast.ty list) span :
+    Ast.ty =
+  let key = "ty:" ^ display t.tname targs in
+  match List.assoc_opt key st.cache with
+  | Some name -> ty_name name span
+  | None ->
+      if depth > max_depth then (
+        error st span
+          ("type function instantiation is nested too deeply at `"
+         ^ display t.tname targs
+         ^ "`. This usually means a type function keeps creating bigger types, \
+            for example by containing itself with a bigger type argument each \
+            time");
+        ty_name "i32" span)
+      else if not (check_cap st span (display t.tname targs)) then
+        ty_name "i32" span
+      else (
+        st.count <- st.count + 1;
+        let subst =
+          List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
+        in
+        match eval_type_body ops st depth t subst span with
+        | Some ty ->
+            (* Cache only struct instantiations under their own name;
+               other results are plain types and need no identity. *)
+            (match ty.tdesc with
+            | Ast.Ty_name [ id ] when String.contains id.name '$' ->
+                st.cache <- (key, id.name) :: st.cache
+            | _ -> ());
+            ty
+        | None -> ty_name "i32" span)
+
+and eval_type_body ops st depth (t : template) (subst : subst) span :
+    Ast.ty option =
+  let rec eval_block (env : (string * Ast.ty) list) (b : Ast.block) :
+      Ast.ty option =
+    let rec go env = function
+      | [] -> None
+      | (s : Ast.stmt) :: rest -> (
+          match s.sdesc with
+          | Ast.Stmt_return (Some e) -> eval_expr env e
+          | Ast.Stmt_decl
+              {
+                Ast.idesc =
+                  Ast.Item_binding
+                    {
+                      bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+                      binit = Some init;
+                      _;
+                    };
+                _;
+              } -> (
+              match eval_expr env init with
+              | Some ty -> go ((id.name, ty) :: env) rest
+              | None -> go env rest)
+          | Ast.Stmt_expr e when rest = [] -> eval_expr env e
+          | _ -> go env rest)
+    in
+    go env b.bstmts
+  and eval_expr env (e : Ast.expr) : Ast.ty option =
+    match e.edesc with
+    | Ast.Expr_type ({ Ast.tdesc = Ast.Ty_record fields; _ } as _ty) ->
+        (* Nominal struct identity is the instantiation. *)
+        let name = mangled t.tname (List.map snd subst) in
+        if List.mem_assoc name st.structs then Some (ty_name name span)
+        else (
+          st.structs <- (name, fields) :: st.structs;
+          st.struct_insts <-
+            (name, (t.tname, List.map snd subst)) :: st.struct_insts;
+          st.instantiations <-
+            (name, display t.tname (List.map snd subst), span)
+            :: st.instantiations;
+          let fields = List.map (ops.field st (depth + 1) subst) fields in
+          st.structs <-
+            (name, fields) :: List.filter (fun (n, _) -> n <> name) st.structs;
+          let item : Ast.item =
+            {
+              Ast.idesc =
+                Ast.Item_struct
+                  {
+                    sname = ident name span;
+                    svis = Ast.Private;
+                    sfields = fields;
+                  };
+              ispan = span;
+              iattrs = [];
+              idocs = [];
+            }
+          in
+          st.generated <- item :: st.generated;
+          Some (ty_name name span))
+    | Ast.Expr_type ty -> Some (ops.ty st (depth + 1) subst ty)
+    | Ast.Expr_name [ id ] -> (
+        match List.assoc_opt id.name env with
+        | Some ty -> Some ty
+        | None -> (
+            match List.assoc_opt id.name subst with
+            | Some ty -> Some ty
+            | None -> Some (ty_name id.name e.espan)))
+    | Ast.Expr_call (callee, args) -> (
+        match callee.edesc with
+        | Ast.Expr_name [ id ] -> (
+            match template_of st id.name with
+            | Some t2 when t2.tret_type -> (
+                match type_args_of_call ops st depth subst t2 args e.espan with
+                | Some targs ->
+                    Some (instantiate_type ops st (depth + 1) t2 targs e.espan)
+                | None -> None)
+            | _ -> None)
+        | _ -> None)
+    | Ast.Expr_if ife -> (
+        match
+          Typeck_comptime.eval_result ~consts:st.consts ~fns:st.fn_decls
+            ~layout:(layout_of ops st) ~offset:st.offset ife.if_cond
+        with
+        | Ok (Typeck_comptime.VBool true) -> eval_block env ife.if_then
+        | Ok (Typeck_comptime.VBool false) -> (
+            match ife.if_else with
+            | Some (Ast.Else_block b) -> eval_block env b
+            | Some (Ast.Else_if e2) -> eval_expr env e2
+            | None -> None)
+        | _ ->
+            error st ife.if_cond.espan
+              "the condition choosing a type must be known at compile time, \
+               for example a comparison of `@size_of(T)` with a literal";
+            None)
+    | Ast.Expr_block b -> eval_block env b
+    | Ast.Expr_comptime b -> eval_block env b
+    | _ -> None
+  in
+  match eval_block [] t.tbody with
+  | Some ty -> Some ty
+  | None ->
+      error st span
+        ("the body of type function `" ^ t.tname
+       ^ "` must return a type, for example `return struct { items: []T, len: \
+          usize }`, `return []T`, or `return T`");
+      None
+
+and layout_of ops st (ty : Ast.ty) : (int * int) option =
+  match st.layout ty with
+  | Some _ as r -> r
+  | None -> (
+      match ty.tdesc with
+      | Ast.Ty_name [ id ] -> (
+          match List.assoc_opt id.name st.structs with
+          | Some fields ->
+              let rec go offset align = function
+                | [] ->
+                    let size =
+                      if align = 0 then 0
+                      else (offset + align - 1) / align * align
+                    in
+                    Some (size, max align 1)
+                | (f : Ast.field) :: rest -> (
+                    match layout_of ops st f.fty with
+                    | Some (size, a) ->
+                        let offset = (offset + a - 1) / a * a in
+                        go (offset + size) (max align a) rest
+                    | None -> None)
+              in
+              go 0 1 fields
+          | None -> None)
+      | Ast.Ty_slice _ -> Some (16, 8)
+      | Ast.Ty_pointer _ | Ast.Ty_many_pointer _ -> Some (8, 8)
+      | _ -> None)

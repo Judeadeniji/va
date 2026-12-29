@@ -12,7 +12,7 @@ let%expect_test "generics are rejected with a clear diagnostic" =
     E0110: generic types like `Box<T>` are not supported: a function cannot take type parameters
     E0110: generic types like `Box<T>` are not supported: a struct cannot take type parameters
     E0110: generic types like `Box<T>` are not supported: a type cannot take type parameters
-    E0110: `comptime T: type` type parameters are not supported. Write a concrete type instead
+    E0322: `comptime T: type` does not need the `comptime` keyword: a `type` is always known at compile time. Write `T: type` instead
     |}]
 
 let%expect_test "removed keywords get migration hints" =

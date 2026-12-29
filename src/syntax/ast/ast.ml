@@ -107,6 +107,8 @@ and pattern_desc =
   | Pat_range of expr * expr * bool
       (** [1..=9] / [10..99]; the flag is [true] when inclusive. *)
   | Pat_path of ident list  (** [Color.Red], [FileError.FileNotFound]. *)
+  | Pat_type of ty
+      (** [case i32] / [case []u8 => |v|]: union member type pattern. *)
   | Pat_invalid
 
 and unop = Neg | Not | Bit_not | Addr | Deref
@@ -135,6 +137,7 @@ and binop =
   | Gt
   | Ge
   | And  (** [&&], short-circuit. *)
+  | Is_type  (** [x is T] union member test. *)
   | Or  (** [||], short-circuit or optional fallback (D-TYP-9). *)
 
 and arg = {

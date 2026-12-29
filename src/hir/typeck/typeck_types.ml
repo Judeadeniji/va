@@ -25,6 +25,7 @@ let primitive_of_name = function
   | "char" -> Some Hir.Ty_char
   | "str" -> Some Hir.Ty_str
   | "error" -> Some Hir.Ty_error
+  | "type" -> Some Hir.Ty_type
   | name -> Option.map (fun w -> Hir.Ty_int w) (int_width_of_name name)
 
 let stdlib_modules =
@@ -412,10 +413,11 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
             "thread.JoinHandle takes exactly one type argument";
           Hir.Ty_invalid
       | _ ->
-          error ctx "E0321" ty.tspan
+          error ctx "E0322" ty.tspan
             ("applied type `" ^ path_string names
-           ^ "(...)` is not a builtin parameterized type; user generics do not \
-              exist in v0");
+           ^ "(...)` is not defined here. Define a type function first, for \
+              example `fn " ^ path_string names
+           ^ "(T: type): type`, or use a concrete type");
           Hir.Ty_invalid)
   | Ast.Ty_invalid -> Hir.Ty_invalid
 

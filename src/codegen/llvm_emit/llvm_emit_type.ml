@@ -83,26 +83,29 @@ let enum_variants ctx ty =
       None
 
 let variant_index ctx ty path =
-  let name = match List.rev path with n :: _ -> n | [] -> "" in
-  let from_variants variants =
-    let rec go i = function
-      | [] -> None
-      | v :: rest -> if v.Hir.vname = name then Some i else go (i + 1) rest
-    in
-    go 0 variants
-  in
-  match enum_variants ctx ty with
-  | Some variants -> Option.value (from_variants variants) ~default:0
-  | None ->
-      (* Dot shorthand / unknown enum: search all enum decls. *)
-      let found =
-        List.find_map
-          (function
-            | Mir.Decl_enum (_, _, _, variants) -> from_variants variants
-            | Mir.Decl_struct _ | Mir.Decl_alias _ -> None)
-          ctx.decls
+  match path with
+  | [ "$union"; idx ] -> int_of_string idx
+  | _ -> (
+      let name = match List.rev path with n :: _ -> n | [] -> "" in
+      let from_variants variants =
+        let rec go i = function
+          | [] -> None
+          | v :: rest -> if v.Hir.vname = name then Some i else go (i + 1) rest
+        in
+        go 0 variants
       in
-      Option.value found ~default:0
+      match enum_variants ctx ty with
+      | Some variants -> Option.value (from_variants variants) ~default:0
+      | None ->
+          (* Dot shorthand / unknown enum: search all enum decls. *)
+          let found =
+            List.find_map
+              (function
+                | Mir.Decl_enum (_, _, _, variants) -> from_variants variants
+                | Mir.Decl_struct _ | Mir.Decl_alias _ -> None)
+              ctx.decls
+          in
+          Option.value found ~default:0)
 
 let error_tag_base ctx enum_name =
   let rec go acc = function

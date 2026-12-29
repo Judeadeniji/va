@@ -161,7 +161,7 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
     join handle type arity:
     E0319: thread.JoinHandle takes exactly one type argument
     applied user type:
-    E0321: applied type `Box(...)` is not a builtin parameterized type; user generics do not exist in v0
+    E0322: applied type `Box(...)` is not defined here. Define a type function first, for example `fn Box(T: type): type`, or use a concrete type
     str to mutable bytes:
     E0307: cannot convert str to a mutable []u8 slice
     immutable slice index write:

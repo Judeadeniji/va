@@ -313,4 +313,5 @@ and pattern_desc p st (pat : Ast.pattern) =
       ^^ D.text (if inclusive then "..=" else "..")
       ^^ D.defer (fun () ->
           T.with_no_block st (fun () -> p.T.expr st ~ctx:110 hi))
+  | Ast.Pat_type t -> ty p st ~ctx:T.Ty_top t
   | Ast.Pat_invalid -> raise T.Unrepresentable

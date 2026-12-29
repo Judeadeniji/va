@@ -495,6 +495,18 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Some _ | None ->
             check_value_use ctx st v span;
             st)
+    | Mir.Convert (v, _) -> (
+        (* Converting a union to one member moves the obligation: the
+           result carries it when the member must be consumed, and a
+           conversion to a plain member proves the must-consume member
+           is not present on this path. *)
+        match instr.Mir.iresult with
+        | Some result
+          when must_consume ctx result.Mir.vty || must_consume ctx v.Mir.vty ->
+            consume_value ctx st v span
+        | Some _ | None ->
+            check_value_use ctx st v span;
+            st)
     | Mir.Closure (_, captures) ->
         List.fold_left (fun acc v -> consume_value ctx acc v span) st captures
     | _ ->
@@ -550,6 +562,16 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
       in
       let st = set_value st result oblig in
       match instr.Mir.idesc with
+      | Mir.Convert (v, _) -> (
+          match List.assoc_opt v.Mir.vid st.origins with
+          | Some sid ->
+              {
+                st with
+                origins =
+                  (result.Mir.vid, sid)
+                  :: List.remove_assoc result.Mir.vid st.origins;
+              }
+          | None -> st)
       | Mir.Load slot ->
           {
             st with

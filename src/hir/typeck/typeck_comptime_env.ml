@@ -226,7 +226,7 @@ let int_binary op (x, wx) (y, wy) =
   | Ast.Le -> IBool (x <= y)
   | Ast.Gt -> IBool (x > y)
   | Ast.Ge -> IBool (x >= y)
-  | Ast.And | Ast.Or -> raise Fail
+  | Ast.And | Ast.Or | Ast.Is_type -> raise Fail
 
 let rec bind_pattern env (pat : Ast.pattern) value =
   match (pat.pat_desc, value) with

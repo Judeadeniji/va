@@ -41,7 +41,13 @@ and parse_binary ps st min_bp lhs =
         S.skip_newlines st;
         (* Left-associative and non-associative operators both parse the
            right operand above their own binding power (D-SYN-6). *)
-        let rhs = parse_expr ps st (bp + 1) in
+        let rhs =
+          match op with
+          | `Bin Ast.Is_type ->
+              let ty = ps.S.p_type st in
+              mk (Ast.Expr_type ty) ty.Ast.tspan
+          | _ -> parse_expr ps st (bp + 1)
+        in
         let node =
           match op with
           | `Range inclusive ->
@@ -76,6 +82,7 @@ and binary_op st =
   | Token.Punct Token.Le -> some (`Bin Ast.Le) 40 false
   | Token.Punct Token.Gt -> some (`Bin Ast.Gt) 40 false
   | Token.Punct Token.Ge -> some (`Bin Ast.Ge) 40 false
+  | Token.Keyword Token.Is -> some (`Bin Ast.Is_type) 40 false
   | Token.Punct Token.Pipe -> some (`Bin Ast.Bit_or) 50 true
   | Token.Punct Token.Caret -> some (`Bin Ast.Bit_xor) 60 true
   | Token.Punct Token.Amp -> some (`Bin Ast.Bit_and) 70 true
@@ -362,6 +369,13 @@ and parse_primary ps st =
       mk
         (Ast.Expr_closure (sig_, body))
         (S.span_join tok.Token.span body.Ast.bspan)
+  | Token.Keyword Token.Struct ->
+      (* Type expression: `return struct { items: []T, len: usize }` in a
+         type-returning function. *)
+      ignore (S.advance st);
+      S.skip_newlines st;
+      let ty = ps.S.p_type st in
+      mk (Ast.Expr_type ty) (S.span_join tok.Token.span ty.Ast.tspan)
   | Token.Keyword Token.If -> ps.S.p_if st false
   | Token.Keyword Token.Switch -> ps.S.p_switch st
   | Token.Keyword Token.While -> ps.S.p_while st None

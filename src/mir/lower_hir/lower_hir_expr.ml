@@ -377,6 +377,9 @@ and lower_unary ops st e op operand =
 and lower_binary ops st e op lhs rhs =
   let span = e.Hir.espan in
   match (op, lhs.Hir.ety) with
+  | Va_syntax.Ast.Is_type, _ ->
+      let lv = lower_expr ops st lhs in
+      Lower_hir_coerce.union_member_test st lv rhs.Hir.ety span
   | Va_syntax.Ast.And, _ ->
       let lv = lower_expr ops st lhs in
       let rhs_block = B.new_block st "and.rhs" [] in

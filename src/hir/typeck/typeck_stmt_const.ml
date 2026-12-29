@@ -15,7 +15,7 @@ let pattern_names (pat : Ast.pattern) =
             match sub with Some p -> go acc p | None -> id.Ast.name :: acc)
           acc fields
     | Ast.Pat_wildcard | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _
-    | Ast.Pat_invalid ->
+    | Ast.Pat_type _ | Ast.Pat_invalid ->
         acc
   in
   go [] pat

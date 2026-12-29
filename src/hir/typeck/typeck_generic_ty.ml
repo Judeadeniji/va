@@ -1,0 +1,104 @@
+open Typeck_generic_state
+module Ast = Va_syntax.Ast
+
+let rec transform_ty ops st depth (subst : subst) (ty : Ast.ty) : Ast.ty =
+  let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
+  match ty.tdesc with
+  | Ast.Ty_name [ id ] -> (
+      match List.assoc_opt id.name subst with Some arg -> arg | None -> ty)
+  | Ast.Ty_name _ | Ast.Ty_error | Ast.Ty_literal _ | Ast.Ty_null
+  | Ast.Ty_invalid ->
+      ty
+  | Ast.Ty_optional t ->
+      mk (Ast.Ty_optional (transform_ty ops st depth subst t))
+  | Ast.Ty_pointer t -> mk (Ast.Ty_pointer (transform_ty ops st depth subst t))
+  | Ast.Ty_many_pointer t ->
+      mk (Ast.Ty_many_pointer (transform_ty ops st depth subst t))
+  | Ast.Ty_sentinel_pointer (sentinel, t) ->
+      mk
+        (Ast.Ty_sentinel_pointer
+           ( Option.map (ops.expr st depth subst []) sentinel,
+             transform_ty ops st depth subst t ))
+  | Ast.Ty_slice t -> mk (Ast.Ty_slice (transform_ty ops st depth subst t))
+  | Ast.Ty_array (len, t) ->
+      mk
+        (Ast.Ty_array
+           (ops.expr st depth subst [] len, transform_ty ops st depth subst t))
+  | Ast.Ty_tuple ts ->
+      mk (Ast.Ty_tuple (List.map (transform_ty ops st depth subst) ts))
+  | Ast.Ty_record fields ->
+      mk (Ast.Ty_record (List.map (transform_field ops st depth subst) fields))
+  | Ast.Ty_fn sig_ -> mk (Ast.Ty_fn (transform_sig ops st depth subst sig_))
+  | Ast.Ty_union ts ->
+      mk (Ast.Ty_union (List.map (transform_ty ops st depth subst) ts))
+  | Ast.Ty_applied (path, args) -> (
+      let args = List.map (transform_ty ops st depth subst) args in
+      match path with
+      | [ id ] -> (
+          match template_of st id.name with
+          | Some t when t.tret_type ->
+              ops.instantiate_type st depth t args ty.tspan
+          | Some _ ->
+              error st ty.tspan
+                ("`" ^ id.name
+               ^ "` is a function, not a type function: it does not return \
+                  `type`, so `" ^ id.name ^ "(...)` cannot be used as a type");
+              ty
+          | None -> mk (Ast.Ty_applied (path, args)))
+      | _ -> mk (Ast.Ty_applied (path, args)))
+
+and transform_field ops st depth subst (f : Ast.field) : Ast.field =
+  { f with Ast.fty = transform_ty ops st depth subst f.fty }
+
+and transform_param ops st depth subst (p : Ast.param) : Ast.param =
+  {
+    p with
+    Ast.pty = Option.map (transform_ty ops st depth subst) p.pty;
+    pdesc =
+      (match p.pdesc with
+      | Ast.Param_pattern pat ->
+          Ast.Param_pattern (transform_pattern ops st depth subst pat)
+      | Ast.Param_name _ | Ast.Param_variadic -> p.pdesc);
+  }
+
+and transform_sig ops st depth subst (sig_ : Ast.fn_sig) : Ast.fn_sig =
+  if type_params_of sig_ <> [] then
+    error st
+      (match sig_.params with p :: _ -> p.pspan | [] -> Va_base.Span.dummy)
+      "a function type cannot take a `T: type` parameter. Type functions must \
+       be named declarations, for example `fn max(T: type, a: T, b: T): T`";
+  {
+    sig_ with
+    Ast.params = List.map (transform_param ops st depth subst) sig_.params;
+    ret = Option.map (transform_ty ops st depth subst) sig_.ret;
+  }
+
+and transform_pattern ops st depth subst (pat : Ast.pattern) : Ast.pattern =
+  let desc =
+    match pat.pat_desc with
+    | Ast.Pat_tuple pats ->
+        Ast.Pat_tuple (List.map (transform_pattern ops st depth subst) pats)
+    | Ast.Pat_record (path, fields) ->
+        let path =
+          match path with
+          | [ id ] -> (
+              match List.assoc_opt id.name st.aliases with
+              | Some { Ast.tdesc = Ast.Ty_name [ target ]; _ } -> [ target ]
+              | _ -> path)
+          | _ -> path
+        in
+        Ast.Pat_record
+          ( path,
+            List.map
+              (fun (id, sub) ->
+                (id, Option.map (transform_pattern ops st depth subst) sub))
+              fields )
+    | Ast.Pat_range (lo, hi, incl) ->
+        Ast.Pat_range
+          (ops.expr st depth subst [] lo, ops.expr st depth subst [] hi, incl)
+    | Ast.Pat_type ty -> Ast.Pat_type (transform_ty ops st depth subst ty)
+    | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_literal _ | Ast.Pat_path _
+    | Ast.Pat_invalid ->
+        pat.pat_desc
+  in
+  { pat with Ast.pat_desc = desc }

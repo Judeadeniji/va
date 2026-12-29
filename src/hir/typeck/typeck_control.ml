@@ -3,6 +3,42 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
+let is_narrowing ctx env (cond0 : Ast.expr) =
+  let rec go neg (cond : Ast.expr) =
+    match cond.edesc with
+    | Ast.Expr_unary (Ast.Not, inner) -> go (not neg) inner
+    | Ast.Expr_binary
+        ( Ast.Is_type,
+          { Ast.edesc = Ast.Expr_name [ id ]; _ },
+          { Ast.edesc = Ast.Expr_type member_ast; _ } ) -> (
+        match Name_res.lookup env id.name with
+        | Some sym ->
+            let member = T.resolve_ty ctx member_ast in
+            let remaining =
+              match sym.sty with
+              | Hir.Ty_union members -> (
+                  match
+                    List.filter (fun m -> not (T.ty_equal m member)) members
+                  with
+                  | [ single ] -> single
+                  | rest -> Hir.Ty_union rest)
+              | Hir.Ty_error_union (success, set) ->
+                  if T.ty_equal member success then
+                    match set with
+                    | [ single ] -> Hir.Ty_named single
+                    | _ -> Hir.Ty_error
+                  else success
+              | Hir.Ty_optional inner ->
+                  if member = Hir.Ty_null then inner else Hir.Ty_null
+              | _ -> sym.sty
+            in
+            if neg then Some (id.name, remaining, member, sym.sspan)
+            else Some (id.name, member, remaining, sym.sspan)
+        | None -> None)
+    | _ -> None
+  in
+  go false cond0
+
 let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   let hcond : Hir.expr =
     check_expr ctx env ~expected:(Some Hir.Ty_bool) ife.if_cond
@@ -45,7 +81,11 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
     | _ -> env
   in
   let then_ctx, else_ctx =
-    match narrowing_of ctx env ife.if_cond with
+    match
+      match is_narrowing ctx env ife.if_cond with
+      | Some _ as r -> r
+      | None -> narrowing_of ctx env ife.if_cond
+    with
     | Some (name, err_ty, success, bspan) ->
         ( {
             ctx with
@@ -93,6 +133,7 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
 let check_switch checker ctx env ~expected scrut arms span ~check_expr =
   let hscrut : Hir.expr = check_expr ctx env ~expected:None scrut in
   let seen_variants = ref [] in
+  let seen_types = ref [] in
   let has_catchall = ref false in
   let harms =
     List.map
@@ -118,9 +159,29 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               | Ast.Pat_literal lit ->
                   if arm.arm_guard = None then
                     seen_variants := lit.ltext :: !seen_variants
+              | Ast.Pat_type _ ->
+                  if arm.arm_guard = None then (
+                    if List.exists (T.ty_equal hpat.Hir.pty) !seen_types then
+                      error ctx "E0316" arm.arm_span
+                        ("duplicate switch arm for type `"
+                        ^ Hir_pp.ty_to_string hpat.Hir.pty
+                        ^ "`");
+                    seen_types := hpat.Hir.pty :: !seen_types)
               | _ -> ());
               let payload_fields =
                 match pat.pat_desc with
+                | Ast.Pat_type _ ->
+                    if arm.arm_payload = [] then []
+                    else
+                      [
+                        {
+                          Hir.fname = "";
+                          fvis = Hir.Private;
+                          fty = hpat.Hir.pty;
+                          foptional = false;
+                          fspan = pat.pat_span;
+                        };
+                      ]
                 | Ast.Pat_path path -> (
                     let names = path_names path in
                     let variant = List.hd (List.rev names) in
@@ -180,6 +241,21 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               (arm_env, Some hpat, payload)
         in
         let arm_ctx =
+          let ctx =
+            match (scrut.Ast.edesc, arm.arm_pat) with
+            | Ast.Expr_name [ id ], Some { Ast.pat_desc = Ast.Pat_type _; _ }
+              -> (
+                match (hpat, Name_res.lookup env id.name) with
+                | Some hp, Some sym ->
+                    {
+                      ctx with
+                      narrowing =
+                        (id.name, hp.Hir.pty, ref true, sym.Name_res.sspan)
+                        :: ctx.narrowing;
+                    }
+                | _ -> ctx)
+            | _ -> ctx
+          in
           Typeck_stmt_const.shadow_comptime ctx
             (List.map (fun (id : Ast.ident) -> id.name) arm.arm_payload
             @
@@ -246,6 +322,46 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
         error ctx "E0316" span
           ("non-exhaustive switch over literal union: missing "
          ^ String.concat ", " missing ^ "")
+  | Hir.Ty_union members ->
+      let missing =
+        List.filter
+          (fun m -> not (List.exists (T.ty_equal m) !seen_types))
+          members
+      in
+      if missing <> [] && not !has_catchall then
+        error ctx "E0316" span
+          ("non-exhaustive switch over "
+          ^ Hir_pp.ty_to_string hscrut.ety
+          ^ ": missing "
+          ^ String.concat ", "
+              (List.map
+                 (fun m -> "`case " ^ Hir_pp.ty_to_string m ^ "`")
+                 missing)
+          ^ ", or add an `else` arm")
+  | Hir.Ty_error_union (success, set) ->
+      let covered_success = List.exists (T.ty_equal success) !seen_types in
+      let covered_error =
+        List.exists (T.ty_equal Hir.Ty_error) !seen_types
+        || set <> []
+           && List.for_all
+                (fun path ->
+                  List.exists (T.ty_equal (Hir.Ty_named path)) !seen_types)
+                set
+      in
+      if not (!has_catchall || (covered_success && covered_error)) then
+        error ctx "E0316" span
+          "non-exhaustive switch over an error union: cover the \
+           success            type and the error type with `case` arms, or add \
+           an `else` arm"
+  | Hir.Ty_optional inner ->
+      let covered =
+        List.exists (T.ty_equal inner) !seen_types
+        && List.exists (T.ty_equal Hir.Ty_null) !seen_types
+      in
+      if not (!has_catchall || covered) then
+        error ctx "E0316" span
+          "non-exhaustive switch over an optional: cover the value type \
+           and            `null` with `case` arms, or add an `else` arm"
   | Hir.Ty_error ->
       if not !has_catchall then
         error ctx "E0316" span
@@ -304,6 +420,15 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   (* Back edge: assignments in the body invalidate outer narrowing for
      every iteration, including reads before the assignment. *)
   List.iter (invalidate_narrowing_name ctx) (mutated_names body);
+  let ctx =
+    match is_narrowing ctx env cond with
+    | Some (name, then_ty, _, bspan) ->
+        {
+          ctx with
+          narrowing = (name, then_ty, ref true, bspan) :: ctx.narrowing;
+        }
+    | None -> ctx
+  in
   let ctx' =
     Typeck_stmt_const.shadow_comptime
       { ctx with loops = (label, break_ty) :: ctx.loops }
@@ -458,7 +583,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
     | Hir.Pat_record (_, fields) ->
         List.concat_map (fun (_, p) -> pat_names p) fields
     | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _
-    | Hir.Pat_invalid ->
+    | Hir.Pat_type _ | Hir.Pat_invalid ->
         []
   and walk_block defined (b : Hir.block) =
     ignore

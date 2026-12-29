@@ -30,6 +30,7 @@ let binop = function
   | Va_syntax.Ast.Gt -> "gt"
   | Va_syntax.Ast.Ge -> "ge"
   | Va_syntax.Ast.And -> "and"
+  | Va_syntax.Ast.Is_type -> "is_type"
   | Va_syntax.Ast.Or -> "or"
 
 let unop = function

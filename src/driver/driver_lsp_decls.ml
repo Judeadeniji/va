@@ -114,7 +114,7 @@ let declarations ?(uri = "") target text =
                   fields
             | Va_syntax.Ast.Pat_wildcard | Va_syntax.Ast.Pat_literal _
             | Va_syntax.Ast.Pat_range _ | Va_syntax.Ast.Pat_path _
-            | Va_syntax.Ast.Pat_invalid ->
+            | Va_syntax.Ast.Pat_type _ | Va_syntax.Ast.Pat_invalid ->
                 []
           in
           (* One declaration per bound name, destructuring included.

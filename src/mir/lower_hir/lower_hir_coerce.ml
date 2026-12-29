@@ -22,7 +22,7 @@ let is_error_ty = function
   | Hir.Ty_invalid ->
       false
 
-let coerce st v target span =
+let rec coerce st v target span =
   if v.Mir.vty = target then v
   else
     match (target, v.Mir.vty) with
@@ -79,6 +79,29 @@ let coerce st v target span =
         B.emit_value st "slice" target v.Mir.vprov
           (Mir.Make_slice (v, start, len))
           span
+    | Hir.Ty_union members, _ -> (
+        (* A value that first needs a member conversion (an array
+           becoming the slice member, for example) converts to that
+           member first, so provenance and layout stay correct. *)
+        let member =
+          List.find_opt
+            (fun m ->
+              match (m, v.Mir.vty) with
+              | Hir.Ty_slice _, Hir.Ty_array _ -> true
+              | Hir.Ty_slice _, Hir.Ty_str -> true
+              | _ -> false)
+            members
+        in
+        match member with
+        | Some m ->
+            let mv = coerce st v m span in
+            B.emit_value st "coerce" target mv.Mir.vprov
+              (Mir.Convert (mv, target))
+              span
+        | None ->
+            B.emit_value st "coerce" target v.Mir.vprov
+              (Mir.Convert (v, target))
+              span)
     | _ ->
         B.emit_value st "coerce" target v.Mir.vprov
           (Mir.Convert (v, target))
@@ -94,7 +117,7 @@ let checked_binop st op ty =
       | Hir.Ty_int _, _ -> true
       | _ -> false)
   | Add_wrap | Sub_wrap | Mul_wrap | Add_sat | Sub_sat | Mul_sat | Bit_and
-  | Bit_xor | Bit_or | Eq | Not_eq | Lt | Le | Gt | Ge | And | Or ->
+  | Bit_xor | Bit_or | Eq | Not_eq | Lt | Le | Gt | Ge | And | Or | Is_type ->
       false
 
 let elem_ty_of = function
@@ -111,3 +134,34 @@ let elem_ty_of = function
   | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
   | Hir.Ty_invalid ->
       Hir.Ty_int Hir.U8
+
+(* Runtime tag test for a union member: general unions compare the
+   member index tag, error unions compare against the error tag, and
+   optionals test presence. *)
+let union_member_test st (v : Mir.value) member span =
+  let bool_value name desc =
+    B.emit_value st name Hir.Ty_bool Mir.Prov_unknown desc span
+  in
+  match v.Mir.vty with
+  | Hir.Ty_union members ->
+      let idx =
+        let rec go i = function
+          | [] -> 0
+          | m :: rest -> if m = member then i else go (i + 1) rest
+        in
+        go 0 members
+      in
+      bool_value "is_type"
+        (Mir.Discriminant (v, [ "$union"; string_of_int idx ]))
+  | Hir.Ty_error_union (success, _) ->
+      let is_error = bool_value "is_error" (Mir.Is_error v) in
+      if member = success then
+        bool_value "is_success" (Mir.Unary (Va_syntax.Ast.Not, is_error))
+      else is_error
+  | Hir.Ty_optional _ ->
+      let is_null = bool_value "is_null" (Mir.Is_null v) in
+      if member = Hir.Ty_null then is_null
+      else bool_value "is_present" (Mir.Unary (Va_syntax.Ast.Not, is_null))
+  | _ ->
+      bool_value "is_type"
+        (Mir.Const (Hir.Lit_bool, if v.Mir.vty = member then "true" else "false"))

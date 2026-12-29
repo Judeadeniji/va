@@ -1,0 +1,171 @@
+open Typeck_generic_state
+module Ast = Va_syntax.Ast
+
+type result = {
+  file : Ast.file;
+  diags : Va_base.Diagnostic.t list;
+  instantiations : (string * string * Va_base.Span.t) list;
+}
+
+let rec ops : ops =
+  {
+    ty = (fun st d s t -> Typeck_generic_ty.transform_ty ops st d s t);
+    field = (fun st d s f -> Typeck_generic_ty.transform_field ops st d s f);
+    sig_ = (fun st d s g -> Typeck_generic_ty.transform_sig ops st d s g);
+    pattern = (fun st d s p -> Typeck_generic_ty.transform_pattern ops st d s p);
+    expr = (fun st d s l e -> Typeck_generic_expr.transform_expr ops st d s l e);
+    block =
+      (fun st d s l b -> Typeck_generic_stmt.transform_block ops st d s l b);
+    item = (fun st d s i -> Typeck_generic_stmt.transform_item ops st d s i);
+    binding =
+      (fun st d s l b span ->
+        Typeck_generic_stmt.transform_binding ops st d s l b span);
+    type_binding =
+      (fun st d s b span ->
+        Typeck_generic_stmt.type_binding_item ops st d s b span);
+    instantiate_fn =
+      (fun st d t args span ->
+        Typeck_generic_inst.instantiate_fn ops st d t args span);
+    instantiate_type =
+      (fun st d t args span ->
+        Typeck_generic_inst.instantiate_type ops st d t args span);
+    type_args =
+      (fun st d s t args span ->
+        Typeck_generic_inst.type_args_of_call ops st d s t args span);
+    value_args = Typeck_generic_inst.value_args_of_call;
+    receiver_ty =
+      (fun st locals recv -> Typeck_generic_expr.receiver_ty ops st locals recv);
+    layout = (fun st ty -> Typeck_generic_inst.layout_of ops st ty);
+    type_arg =
+      (fun st d subst e -> Typeck_generic_inst.ty_of_type_arg ops st d subst e);
+  }
+
+let expand ~consts ~layout ~offset (file : Ast.file) : result =
+  let templates =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_fn f when type_params_of f.fsig <> [] -> (
+            match f.fbody with
+            | Some body ->
+                Some
+                  {
+                    tname = f.fname.name;
+                    titem = item;
+                    tsig = f.fsig;
+                    tbody = body;
+                    ttype_params = type_params_of f.fsig;
+                    tret_type = ret_is_type f.fsig;
+                  }
+            | None -> None)
+        | _ -> None)
+      file.fitems
+  in
+  if templates = [] then
+    (* Still materialize const calls with only compile-time arguments
+       when they return aggregates, so the boundary is uniform. *)
+    let st =
+      {
+        templates = [];
+        consts;
+        layout;
+        offset;
+        diags = [];
+        generated = [];
+        cache = [];
+        structs = [];
+        struct_insts = [];
+        aliases = [];
+        fn_decls =
+          List.filter_map
+            (fun (item : Ast.item) ->
+              match item.idesc with
+              | Ast.Item_fn f -> (
+                  match f.fbody with
+                  | Some body -> Some (f.fname.name, f.fsig, body)
+                  | None -> None)
+              | _ -> None)
+            file.fitems;
+        instantiations = [];
+        count = 0;
+        capped = false;
+      }
+    in
+    let items = List.map (ops.item st 0 []) file.fitems in
+    {
+      file = { file with Ast.fitems = items };
+      diags = List.rev st.diags;
+      instantiations = [];
+    }
+  else
+    let st =
+      {
+        templates;
+        consts;
+        layout;
+        offset;
+        diags = [];
+        generated = [];
+        cache = [];
+        structs =
+          List.filter_map
+            (fun (item : Ast.item) ->
+              match item.idesc with
+              | Ast.Item_struct s -> Some (s.sname.name, s.sfields)
+              | _ -> None)
+            file.fitems;
+        struct_insts = [];
+        aliases = [];
+        fn_decls =
+          List.filter_map
+            (fun (item : Ast.item) ->
+              match item.idesc with
+              | Ast.Item_fn f when type_params_of f.fsig = [] -> (
+                  match f.fbody with
+                  | Some body -> Some (f.fname.name, f.fsig, body)
+                  | None -> None)
+              | _ -> None)
+            file.fitems;
+        instantiations = [];
+        count = 0;
+        capped = false;
+      }
+    in
+    (* Validate templates: type parameters need a body, no extern, and
+       a type-returning function may only take type parameters. *)
+    List.iter
+      (fun t ->
+        match t.titem.idesc with
+        | Ast.Item_fn f ->
+            if f.fextern <> None then
+              error st t.titem.ispan
+                "an extern function cannot take a `T: type` parameter: extern \
+                 functions have one concrete signature";
+            if t.tret_type then
+              List.iter
+                (fun (p : Ast.param) ->
+                  match (p.pdesc, p.pty) with
+                  | Ast.Param_name id, Some ty when not (is_type_ty ty) ->
+                      error st p.pspan
+                        ("type function `" ^ t.tname
+                       ^ "` returns `type`, so parameter `" ^ id.name
+                       ^ "` must also be a type parameter (`" ^ id.name
+                       ^ ": type`): a type cannot depend on a runtime value")
+                  | _ -> ())
+                t.tsig.params
+        | _ -> ())
+      templates;
+    let template_names = List.map (fun t -> t.tname) templates in
+    let items =
+      List.filter_map
+        (fun (item : Ast.item) ->
+          match item.idesc with
+          | Ast.Item_fn f when List.mem f.fname.name template_names -> None
+          | _ -> Some (ops.item st 0 [] item))
+        file.fitems
+    in
+    {
+      file = { file with Ast.fitems = List.rev st.generated @ items };
+      diags = List.rev st.diags;
+      instantiations = st.instantiations;
+    }

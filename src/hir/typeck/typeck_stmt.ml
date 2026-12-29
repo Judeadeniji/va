@@ -53,7 +53,7 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
     | Ast.Pat_tuple pats -> List.iter check_irrefutable pats
     | Ast.Pat_record (_, fields) ->
         List.iter (fun (_, sub) -> Option.iter check_irrefutable sub) fields
-    | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _ ->
+    | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _ | Ast.Pat_type _ ->
         error ctx "E0316" pat.Ast.pat_span
           "this pattern can fail to match, so it cannot be used in a \
            declaration. Destructure with names or `_`, or use `switch` to \
@@ -73,7 +73,7 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
        ^ " _ = ...` does not declare anything. To discard a value, write `_ = \
           ...`")
   | Ast.Pat_name _ | Ast.Pat_tuple _ | Ast.Pat_record _ | Ast.Pat_literal _
-  | Ast.Pat_range _ | Ast.Pat_path _ | Ast.Pat_invalid ->
+  | Ast.Pat_range _ | Ast.Pat_path _ | Ast.Pat_type _ | Ast.Pat_invalid ->
       ());
   (match (b.bpattern.Ast.pat_desc, b.binit) with
   | Ast.Pat_name id, Some init -> register_alias ctx env id.Ast.name init
@@ -90,7 +90,7 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
           | Ast.Pat_tuple sub -> Hir.Ty_tuple (List.map hole sub)
           | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_record _
           | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _
-          | Ast.Pat_invalid ->
+          | Ast.Pat_type _ | Ast.Pat_invalid ->
               Hir.Ty_invalid
         in
         Some (Hir.Ty_tuple (List.map hole pats))
@@ -530,7 +530,8 @@ and check_assign_ctx checker ctx env target op rhs span =
         | Hir.Pat_record (_, fields) ->
             List.fold_left (fun env (_, sub) -> validate env sub) env fields
         | Hir.Pat_invalid -> env
-        | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ ->
+        | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_type _
+          ->
             error ctx "E0307" hp.Hir.pspan
               "this pattern cannot be assigned to. A bare pattern only \
                reassigns existing `var` names; use `const` or `var` to declare \

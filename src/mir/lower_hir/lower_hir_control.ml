@@ -162,7 +162,7 @@ and lower_switch ops st e scrutinee arms =
                     | _ -> ())
                   fields
             | Hir.Pat_wildcard | Hir.Pat_literal _ | Hir.Pat_range _
-            | Hir.Pat_path _ | Hir.Pat_invalid ->
+            | Hir.Pat_path _ | Hir.Pat_type _ | Hir.Pat_invalid ->
                 ())
         | None -> ());
         List.iter
@@ -170,12 +170,29 @@ and lower_switch ops st e scrutinee arms =
             let slot = B.new_slot st name ty arm.Hir.aspan in
             B.bind st name slot;
             let payload =
-              B.emit_value st name ty sv.Mir.vprov
-                (Mir.Extract (sv, field))
-                arm.Hir.aspan
+              if field = "" then
+                B.emit_value st name ty sv.Mir.vprov
+                  (Mir.Convert (sv, ty))
+                  arm.Hir.aspan
+              else
+                B.emit_value st name ty sv.Mir.vprov
+                  (Mir.Extract (sv, field))
+                  arm.Hir.aspan
             in
             B.emit st (Mir.Store (slot, payload)) arm.Hir.aspan)
           arm.Hir.apayload;
+        (* A type arm without a capture still converts, so flow
+           analysis knows which member is present on this path: a
+           plain member discharges a must-consume obligation, and a
+           dropped must-consume member is reported. *)
+        (match arm.Hir.apat with
+        | Some { Hir.pdesc = Hir.Pat_type member; _ } when arm.Hir.apayload = []
+          ->
+            ignore
+              (B.emit_value st "case.member" member sv.Mir.vprov
+                 (Mir.Convert (sv, member))
+                 arm.Hir.aspan)
+        | _ -> ());
         let guard_ok =
           match arm.Hir.aguard with
           | None -> true
@@ -245,6 +262,8 @@ and pattern_matches ops st sv arm =
             (B.emit_value st "case.and" Hir.Ty_bool Mir.Prov_unknown
                (Mir.Binary (Va_syntax.Ast.Bit_and, ge, le, false))
                span)
+      | Hir.Pat_type member ->
+          Some (Lower_hir_coerce.union_member_test st sv member span)
       | Hir.Pat_tuple _ | Hir.Pat_record _ | Hir.Pat_invalid -> None)
 
 and lower_while ops st e label cond capture body =

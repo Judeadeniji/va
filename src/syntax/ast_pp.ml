@@ -88,6 +88,7 @@ and pattern p =
         (if inclusive then "pat-range-inclusive" else "pat-range")
         [ expr lo; expr hi ]
   | Ast.Pat_path ids -> paren "pat-path" [ path ids ]
+  | Ast.Pat_type t -> paren "pat-type" [ ty t ]
   | Ast.Pat_invalid -> "(pat-invalid)"
 
 and unop = function
@@ -121,6 +122,7 @@ and binop = function
   | Ast.Gt -> ">"
   | Ast.Ge -> ">="
   | Ast.And -> "&&"
+  | Ast.Is_type -> "is"
   | Ast.Or -> "||"
 
 and arg a =

@@ -252,7 +252,7 @@ let mutated_names (root : Va_syntax.Ast.block) : string list =
     | Ast.Pat_record (_, fields) ->
         List.iter (fun (_, sub) -> Option.iter pattern_names sub) fields
     | Ast.Pat_wildcard | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _
-    | Ast.Pat_invalid ->
+    | Ast.Pat_type _ | Ast.Pat_invalid ->
         ()
   and expr (e : Ast.expr) =
     match e.Ast.edesc with

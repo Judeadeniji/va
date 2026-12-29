@@ -111,7 +111,8 @@ let checked_arith st result op a b checked unwind =
   | Ast.Bit_or -> plain "or"
   | Ast.And -> plain "and"
   | Ast.Or -> plain "or"
-  | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> assert false
+  | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge | Ast.Is_type ->
+      assert false
 
 let binary st result op a b checked unwind =
   let ctx = st.S.env.ctx in
@@ -170,7 +171,8 @@ let binary st result op a b checked unwind =
              | Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Rem | Ast.Add_wrap
              | Ast.Sub_wrap | Ast.Mul_wrap | Ast.Add_sat | Ast.Sub_sat
              | Ast.Mul_sat | Ast.Shl | Ast.Shr | Ast.Bit_and | Ast.Bit_xor
-             | Ast.Bit_or | Ast.Eq | Ast.Not_eq | Ast.And | Ast.Or ->
+             | Ast.Bit_or | Ast.Eq | Ast.Not_eq | Ast.And | Ast.Or | Ast.Is_type
+               ->
                  "olt")
              ll aop bop)
       else
@@ -191,7 +193,7 @@ let binary st result op a b checked unwind =
   | Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Rem | Ast.Add_wrap
   | Ast.Sub_wrap | Ast.Mul_wrap | Ast.Add_sat | Ast.Sub_sat | Ast.Mul_sat
   | Ast.Shl | Ast.Shr | Ast.Bit_and | Ast.Bit_xor | Ast.Bit_or | Ast.And
-  | Ast.Or ->
+  | Ast.Or | Ast.Is_type ->
       if T.is_float a.Mir.vty then
         let ll = T.llvm_ty ctx a.Mir.vty in
         assign_typed st result
@@ -204,7 +206,7 @@ let binary st result op a b checked unwind =
              | Ast.Rem -> "frem"
              | Ast.Shl | Ast.Shr | Ast.Bit_and | Ast.Bit_xor | Ast.Bit_or
              | Ast.And | Ast.Or | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt
-             | Ast.Ge ->
+             | Ast.Ge | Ast.Is_type ->
                  "fadd")
              ll (S.operand st a) (S.operand st b))
       else checked_arith st result op a b checked unwind

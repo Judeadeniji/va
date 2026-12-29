@@ -327,11 +327,12 @@ and parse_atom ps st =
           "expected `fn` after `extern` in a function type";
         mk Ast.Ty_invalid tok.Token.span)
   | Token.Keyword Token.Type ->
-      S.error_here st ~code:"E0110"
-        "`comptime T: type` type parameters are not supported. Write a \
-         concrete type instead";
+      (* `type` is always compile-time known, so a type parameter needs
+         no `comptime` keyword: `fn List(T: type): type`. *)
       ignore (S.advance st);
-      mk Ast.Ty_invalid tok.Token.span
+      mk
+        (Ast.Ty_name [ { Ast.name = "type"; nspan = tok.Token.span } ])
+        tok.Token.span
   | _ ->
       S.error_here st ~code:"E0109"
         (Printf.sprintf "expected a type, found %s" (S.describe tok));
@@ -497,6 +498,18 @@ and parse_param ps st =
           None)
       in
       let end_span = match pty with Some t -> t.Ast.tspan | None -> start in
+      let pcomptime =
+        match (pcomptime, pdesc, pty) with
+        | true, Ast.Param_name id, Some { Ast.tdesc = Ast.Ty_name [ t ]; _ }
+          when t.Ast.name = "type" ->
+            S.error st ~code:"E0322" start
+              ("`comptime " ^ id.Ast.name
+             ^ ": type` does not need the `comptime` keyword: a `type` is \
+                always known at compile time. Write `" ^ id.Ast.name
+             ^ ": type` instead");
+            false
+        | _ -> pcomptime
+      in
       { Ast.pdesc; pty; pcomptime; prest; pspan = S.span_join start end_span }
 
 and parse_fn_sig_tail ps st params =
