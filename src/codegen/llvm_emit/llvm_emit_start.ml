@@ -247,13 +247,37 @@ let libc_entry =
   \  ret i32 %status\n\
    }\n"
 
+(* The capture entries name runtime symbols inside inline asm, where
+   LLVM cannot see the reference. Without [llvm.compiler.used] the
+   release optimizer's global DCE deletes definitions it thinks are
+   unused and the asm is left naming missing symbols. Only symbols
+   with a definition on this target may be listed. *)
+let compiler_used (t : Target.t) =
+  let symbols =
+    match (t.arch, t.os) with
+    | Target.X86_64, Target.Linux ->
+        [ "__va_libc_fs"; "__va_tls_main"; "__va_start" ]
+    | Target.Aarch64, Target.Linux -> [ "__va_tls_main"; "__va_start" ]
+    | Target.X86_64, Target.Freebsd | Target.Aarch64, Target.Freebsd ->
+        [ "__va_start" ]
+    | _ -> []
+  in
+  match symbols with
+  | [] -> ""
+  | _ ->
+      Printf.sprintf
+        "@llvm.compiler.used = appending global [%d x ptr] [%s], section \
+         \"llvm.metadata\"\n"
+        (List.length symbols)
+        (String.concat ", " (List.map (fun s -> "ptr @" ^ s) symbols))
+
 let emit (t : Target.t) =
   if t.os = Target.Linux && Target.uses_libc t && not t.freestanding then
     libc_entry
   else if t.freestanding || t.os = Target.Freestanding then freestanding_entry t
   else
     match capture_entry t with
-    | Some entry -> entry
+    | Some entry -> compiler_used t ^ entry
     | None -> (
         match t.os with
         | Target.Windows -> windows_entry t

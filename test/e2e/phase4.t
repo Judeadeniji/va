@@ -1,5 +1,5 @@
-Phase 4: real VA programs compile end to end (opt -passes=verify runs in
-the driver), panic exits 101 with defers running LIFO, no libc.
+Phase 4: real VA programs compile end to end, panic exits 101 with
+defers running LIFO, no libc.
 
   $ cat > main.va <<'EOF'
   > fn add(a: i32, b: i32): i32 { return a + b }

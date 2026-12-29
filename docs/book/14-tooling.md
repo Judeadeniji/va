@@ -107,6 +107,12 @@ va build hello.va --release-fast -o hello-rf
 Dropping a check in `release-fast` never means undefined behavior is emitted; it means a bug that
 would have panicked can produce a wrong answer instead.
 
+In the release modes the compiler runs the LLVM optimizer over the whole program before code
+generation, so small functions are inlined into their callers, parameter slots become registers,
+and dead code is removed. Panics, error unions, and backtraces keep working the same way in every
+mode; only the speed and size of the result change. Debug mode skips the optimizer so the code
+you run maps closely to the code you wrote.
+
 ### Targets, freestanding, sanitizers, debug info, libraries
 
 Compile commands accept these options:

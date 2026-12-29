@@ -380,9 +380,10 @@ let rec link ?(libs = []) (target : Target.t) ~obj ~output =
                                     [])
                               @ List.map (fun l -> l ^ ".lib") libs))))))
 
-(* llc accepts only -O0..-O3 and LLVM 23 dropped opt -Os, so
-   release-small is verify-only opt plus llc -O1, the size-conscious
-   codegen level. *)
+(* Release modes run the matching default opt pipeline (inlining,
+   mem2reg, SROA) before llc; debug is verify-only so backtraces and
+   panic locations stay literal. llc accepts only -O0..-O3, so
+   release-small pairs the O1 pipeline with llc -O1. *)
 let llc_level (target : Target.t) =
   match target.optimize with
   | Target.Debug -> "-O0"
@@ -392,9 +393,10 @@ let llc_level (target : Target.t) =
 
 let opt_passes (target : Target.t) =
   match target.optimize with
-  | Target.Debug | Target.Release_safe | Target.Release_fast
-  | Target.Release_small ->
-      "-passes=verify"
+  | Target.Debug -> "-passes=verify"
+  | Target.Release_safe -> "-passes=default<O2>"
+  | Target.Release_fast -> "-passes=default<O3>"
+  | Target.Release_small -> "-passes=default<O1>"
 
 let build ~libs ~(target : Target.t) ~llvm_ir ~output =
   with_temp_file ".ll" (fun input_ll ->

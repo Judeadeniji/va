@@ -551,7 +551,9 @@ let emit ?(sanitize = []) (t : Target.t) =
          ^ "declare ptr @memmove(ptr, ptr, i64)\n"
          ^ "declare ptr @memset(ptr, i32, i64)\n"
          ^ "declare i32 @memcmp(ptr, ptr, i64)\n"
-       else Llvm_emit_runtime_mem.weak_mem_fns);
+       else
+         Llvm_emit_runtime_mem.weak_mem_fns
+         ^ Llvm_emit_runtime_mem.weak_str_fns bits);
       Llvm_emit_runtime_mem.alloc_fns ~sanitize t;
       Llvm_emit_runtime_mem.stack_guard_fns t;
       (if t.freestanding || t.os = Target.Freestanding then

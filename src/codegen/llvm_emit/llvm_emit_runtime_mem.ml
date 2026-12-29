@@ -105,6 +105,167 @@ entry:
 }
 |}
 
+(* The release optimizer's loop-idiom recognition may rewrite a byte
+   loop into a call to a libc string routine. VA links no libc unless
+   the target opts in, so provide weak definitions for every routine
+   idiom recognition can name; on libc targets the real ones win.
+   [no-builtins] stops each body being rewritten into a call to
+   itself. *)
+let weak_str_fns bits =
+  let template =
+    {|
+define weak iBITS @strlen(ptr %p) nobuiltin "no-builtins" {
+entry:
+  br label %loop
+loop:
+  %i = phi iBITS [0, %entry], [%next, %body]
+  %sp = getelementptr i8, ptr %p, iBITS %i
+  %c = load i8, ptr %sp
+  %done = icmp eq i8 %c, 0
+  br i1 %done, label %exit, label %body
+body:
+  %next = add iBITS %i, 1
+  br label %loop
+exit:
+  ret iBITS %i
+}
+
+define weak ptr @strcpy(ptr %dst, ptr %src) nobuiltin "no-builtins" {
+entry:
+  br label %loop
+loop:
+  %i = phi iBITS [0, %entry], [%next, %body]
+  %sp = getelementptr i8, ptr %src, iBITS %i
+  %c = load i8, ptr %sp
+  %dp = getelementptr i8, ptr %dst, iBITS %i
+  store i8 %c, ptr %dp
+  %done = icmp eq i8 %c, 0
+  br i1 %done, label %exit, label %body
+body:
+  %next = add iBITS %i, 1
+  br label %loop
+exit:
+  ret ptr %dst
+}
+
+define weak ptr @strncpy(ptr %dst, ptr %src, iBITS %n) nobuiltin "no-builtins" {
+entry:
+  br label %loop
+loop:
+  %i = phi iBITS [0, %entry], [%next, %body]
+  %full = icmp uge iBITS %i, %n
+  br i1 %full, label %exit, label %check
+check:
+  %sp = getelementptr i8, ptr %src, iBITS %i
+  %c = load i8, ptr %sp
+  %dp = getelementptr i8, ptr %dst, iBITS %i
+  store i8 %c, ptr %dp
+  %done = icmp eq i8 %c, 0
+  %next = add iBITS %i, 1
+  br i1 %done, label %pad, label %body
+pad:
+  %j = phi iBITS [%next, %check], [%jnext, %padbody]
+  %pfull = icmp uge iBITS %j, %n
+  br i1 %pfull, label %exit, label %padbody
+padbody:
+  %pp = getelementptr i8, ptr %dst, iBITS %j
+  store i8 0, ptr %pp
+  %jnext = add iBITS %j, 1
+  br label %pad
+body:
+  br label %loop
+exit:
+  ret ptr %dst
+}
+
+define weak ptr @strcat(ptr %dst, ptr %src) nobuiltin "no-builtins" {
+entry:
+  br label %scan
+scan:
+  %i = phi iBITS [0, %entry], [%inext, %scanbody]
+  %sp = getelementptr i8, ptr %dst, iBITS %i
+  %c = load i8, ptr %sp
+  %done = icmp eq i8 %c, 0
+  br i1 %done, label %copy, label %scanbody
+scanbody:
+  %inext = add iBITS %i, 1
+  br label %scan
+copy:
+  %j = phi iBITS [0, %scan], [%jnext, %copybody]
+  %scp = getelementptr i8, ptr %src, iBITS %j
+  %sc = load i8, ptr %scp
+  %off = add iBITS %i, %j
+  %dp = getelementptr i8, ptr %dst, iBITS %off
+  store i8 %sc, ptr %dp
+  %sdone = icmp eq i8 %sc, 0
+  br i1 %sdone, label %exit, label %copybody
+copybody:
+  %jnext = add iBITS %j, 1
+  br label %copy
+exit:
+  ret ptr %dst
+}
+
+define weak i32 @strcmp(ptr %a, ptr %b) nobuiltin "no-builtins" {
+entry:
+  br label %loop
+loop:
+  %i = phi iBITS [0, %entry], [%next, %body]
+  %ap = getelementptr i8, ptr %a, iBITS %i
+  %ca = load i8, ptr %ap
+  %bp = getelementptr i8, ptr %b, iBITS %i
+  %cb = load i8, ptr %bp
+  %diff = icmp ne i8 %ca, %cb
+  %end = icmp eq i8 %ca, 0
+  %stop = or i1 %diff, %end
+  br i1 %stop, label %exit, label %body
+body:
+  %next = add iBITS %i, 1
+  br label %loop
+exit:
+  %ua = zext i8 %ca to i32
+  %ub = zext i8 %cb to i32
+  %r = sub i32 %ua, %ub
+  ret i32 %r
+}
+
+define weak ptr @memchr(ptr %p, i32 %v, iBITS %n) nobuiltin "no-builtins" {
+entry:
+  %byte = trunc i32 %v to i8
+  br label %loop
+loop:
+  %i = phi iBITS [0, %entry], [%next, %body]
+  %full = icmp uge iBITS %i, %n
+  br i1 %full, label %miss, label %check
+check:
+  %sp = getelementptr i8, ptr %p, iBITS %i
+  %c = load i8, ptr %sp
+  %hit = icmp eq i8 %c, %byte
+  br i1 %hit, label %found, label %body
+body:
+  %next = add iBITS %i, 1
+  br label %loop
+found:
+  %r = getelementptr i8, ptr %p, iBITS %i
+  ret ptr %r
+miss:
+  ret ptr null
+}
+|}
+  in
+  let out = Buffer.create (String.length template) in
+  let rec go i =
+    if i >= String.length template then Buffer.contents out
+    else if i + 4 <= String.length template && String.sub template i 4 = "BITS"
+    then (
+      Buffer.add_string out (string_of_int bits);
+      go (i + 4))
+    else (
+      Buffer.add_char out template.[i];
+      go (i + 1))
+  in
+  go 0
+
 (* Stack-overflow guard (x86_64 Linux): SIGSEGV on an alternate stack
    prints a panic-style message and exits 101 instead of a raw segfault. *)
 let stack_guard_fns (t : Target.t) =
