@@ -7,10 +7,10 @@ const string = @import("string")
 fn main(): void | error {
   var state = heap.gpa()
   var alloc = state.gpa_allocator()
-  var buf = mem.alloc_slice(u8, &alloc, 4096)?
+  var buf = mem.alloc_slice(u8, alloc, 4096)?
   for i in 0..4096 { buf[i] = u8(97 + (i % 26)) }
   const a = unsafe { mem.str_from_bytes_unchecked(buf) }
-  var buf2 = mem.alloc_slice(u8, &alloc, 4096)?
+  var buf2 = mem.alloc_slice(u8, alloc, 4096)?
   for i in 0..4096 { buf2[i] = buf[i] }
   const b = unsafe { mem.str_from_bytes_unchecked(buf2) }
   var hits: i64 = 0

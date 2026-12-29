@@ -123,33 +123,33 @@ test "failing allocator injects out of memory" {
     var fx = heap.fixed(storage[0..4096])
     var state = failing(fx.allocator(), 2)
     var alloc = state.failing_allocator()
-    var a = mem.alloc_slice(u8, &alloc, 16)
+    var a = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(a), "first allocation succeeds")
-    var b = mem.alloc_slice(u8, &alloc, 16)
+    var b = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(b), "second allocation succeeds")
-    var c = mem.alloc_slice(u8, &alloc, 16)
+    var c = mem.alloc_slice(u8, alloc, 16)
     assert(@is_error(c), "third allocation fails")
-    var d = mem.alloc_slice(u8, &alloc, 16)
+    var d = mem.alloc_slice(u8, alloc, 16)
     assert(@is_error(d), "later allocations keep failing")
     assert(state.failing_allocations() == 2, "counts successes")
     assert(state.failing_failures() == 2, "counts failures")
     // Empty allocations never reach the vtable and never fail.
-    var empty = mem.alloc_slice(u8, &alloc, 0)
+    var empty = mem.alloc_slice(u8, alloc, 0)
     assert(!@is_error(empty), "empty allocation succeeds")
     // In-place resize is not injected.
     if !@is_error(b) {
         var b_owned = b
-        var resized = mem.resize_slice(u8, &alloc, b_owned, 32)
+        var resized = mem.resize_slice(u8, alloc, b_owned, 32)
         assert(resized != null, "resize last block not injected")
         if resized != null {
             // A moving remap counts as an allocation and fails,
             // leaving the original valid.
-            var moved = mem.remap_slice(u8, &alloc, resized.?, 8192)
+            var moved = mem.remap_slice(u8, alloc, resized.?, 8192)
             assert(moved == null, "moving remap injected")
             assert(resized.?.len == 32, "original still valid")
         }
     }
     state.failing_set_fail_after(100)
-    var e = mem.alloc_slice(u8, &alloc, 16)
+    var e = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(e), "raising the limit lets allocations succeed")
 }

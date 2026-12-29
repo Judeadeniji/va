@@ -680,7 +680,7 @@ pub fn arena_reset_free(self: *Arena): void {
     while chunk != null {
         const next = arena_chunk_next(chunk)
         const len = arena_chunk_own_len(chunk)
-        unsafe { mem.free_bytes(&backing, chunk, len, 16) }
+        unsafe { mem.free_bytes(backing, chunk, len, 16) }
         chunk = next
     }
     store_usize(addr_of(self.chunk) + 16, 0)
@@ -700,7 +700,7 @@ pub fn arena_deinit(self: *Arena): void {
     while chunk != null {
         const next = arena_chunk_next(chunk)
         const next_len = if next != null { arena_chunk_own_len(next) } else { usize(0) }
-        unsafe { mem.free_bytes(&backing, chunk, len, 16) }
+        unsafe { mem.free_bytes(backing, chunk, len, 16) }
         chunk = next
         len = next_len
     }
@@ -1155,7 +1155,7 @@ fn debug_index_ensure(self: *DebugAllocator): bool {
     var capacity = self.index.len * 2
     if capacity < 128 { capacity = 128 }
     var backing = self.backing
-    const table = mem.alloc_slice(usize, &backing, capacity)
+    const table = mem.alloc_slice(usize, backing, capacity)
     if @is_error(table) { return false }
     var fresh = table
     var used: usize = 0
@@ -1169,7 +1169,7 @@ fn debug_index_ensure(self: *DebugAllocator): bool {
     const old = self.index
     self.index = fresh
     self.index_used = used
-    mem.free_slice(usize, &backing, old)
+    mem.free_slice(usize, backing, old)
     return true
 }
 
@@ -1187,7 +1187,7 @@ fn debug_ensure_capacity(self: *DebugAllocator): bool {
         var capacity = self.records.len * 2
         if capacity < 64 { capacity = 64 }
         var backing = self.backing
-        const grown = mem.grow_slice(DebugRecord, &backing, self.records, capacity)
+        const grown = mem.grow_slice(DebugRecord, backing, self.records, capacity)
         if @is_error(grown) { return false }
         self.records = grown
     }
@@ -1496,8 +1496,8 @@ pub fn debug_deinit(self: *DebugAllocator): usize {
     self.index_used = 0
     var backing = self.backing
     unlock_word(&self.lock_word)
-    mem.free_slice(DebugRecord, &backing, records)
-    mem.free_slice(usize, &backing, index)
+    mem.free_slice(DebugRecord, backing, records)
+    mem.free_slice(usize, backing, index)
     return live
 }
 
@@ -1505,30 +1505,30 @@ test "fixed and arena allocators" {
     var backing: [256]u8
     var fx = fixed(backing[0..256])
     var alloc = fx.allocator()
-    assert(mem.is_valid_allocator(&alloc), "fixed allocator is valid")
-    const raw = mem.alloc_bytes(&alloc, 16, 8)
+    assert(mem.is_valid_allocator(alloc), "fixed allocator is valid")
+    const raw = mem.alloc_bytes(alloc, 16, 8)
     assert(!@is_error(raw), "fixed alloc succeeds")
     assert(fx.used() >= 16, "fixed tracks use")
     assert(fx.remaining() <= 240, "fixed tracks remaining")
     if !@is_error(raw) { assert(fx.owns(raw), "fixed owns its block") }
-    const too_big = mem.alloc_bytes(&alloc, 1000, 8)
+    const too_big = mem.alloc_bytes(alloc, 1000, 8)
     assert(@is_error(too_big), "fixed alloc out of memory")
-    const bad_align = mem.alloc_bytes(&alloc, 4, 3)
+    const bad_align = mem.alloc_bytes(alloc, 4, 3)
     assert(@is_error(bad_align), "fixed alloc bad alignment")
     fx.reset()
     assert(fx.used() == 0, "fixed reset rewinds")
-    var items = mem.alloc_slice(i32, &alloc, 2)
+    var items = mem.alloc_slice(i32, alloc, 2)
     assert(!@is_error(items), "typed alloc succeeds")
     if !@is_error(items) {
         var owned_items = items
         owned_items[0] = 40
         owned_items[1] = 2
-        var grown = mem.resize_slice(i32, &alloc, owned_items, 4)
+        var grown = mem.resize_slice(i32, alloc, owned_items, 4)
         assert(grown != null, "resize last block in place")
         if grown != null {
             assert(grown.?[0] + grown.?[1] == 42, "resize keeps values")
             assert(grown.?[3] == 0, "resize zeroes grown")
-            var shrunk = mem.remap_slice(i32, &alloc, grown.?, 1)
+            var shrunk = mem.remap_slice(i32, alloc, grown.?, 1)
             assert(shrunk != null && shrunk.?[0] == 40, "remap shrink")
         }
     }
@@ -1538,7 +1538,7 @@ test "fixed and arena allocators" {
     if !@is_error(ar) {
         var owned = ar
         var view = owned.arena_allocator()
-        const block = mem.alloc_bytes(&view, 32, 8)
+        const block = mem.alloc_bytes(view, 32, 8)
         assert(!@is_error(block), "arena alloc succeeds")
         owned.arena_reset()
         owned.arena_deinit()
@@ -1554,7 +1554,7 @@ test "arena grows, resets, and releases chunks" {
     var view = owned.arena_allocator()
     var i: usize = 0
     while i < 40 {
-        var block = mem.alloc_slice(u64, &view, 16)
+        var block = mem.alloc_slice(u64, view, 16)
         assert(!@is_error(block), "arena growth alloc succeeds")
         if !@is_error(block) { block[15] = u64(i) }
         i = i + 1
@@ -1562,12 +1562,12 @@ test "arena grows, resets, and releases chunks" {
     assert(owned.arena_reserved() > 64, "arena reserved grew")
     const reserved = owned.arena_reserved()
     owned.arena_reset()
-    var again = mem.alloc_slice(u64, &view, 16)
+    var again = mem.alloc_slice(u64, view, 16)
     assert(!@is_error(again), "arena alloc after reset")
     assert(owned.arena_reserved() == reserved, "reset keeps chunks")
     owned.arena_reset_free()
     assert(owned.arena_reserved() < reserved, "reset_free releases chunks")
-    var large = mem.alloc_bytes(&view, 200000, 16)
+    var large = mem.alloc_bytes(view, 200000, 16)
     assert(!@is_error(large), "arena large dedicated chunk")
     owned.arena_deinit()
 }
@@ -1575,56 +1575,56 @@ test "arena grows, resets, and releases chunks" {
 test "page allocator alignment, resize, remap, free" {
     assert(page_size() >= 4096, "page size is sane")
     var pages = page()
-    assert(mem.is_valid_allocator(&pages), "page allocator is valid")
-    var small = mem.alloc_slice(u64, &pages, 4)
+    assert(mem.is_valid_allocator(pages), "page allocator is valid")
+    var small = mem.alloc_slice(u64, pages, 4)
     assert(!@is_error(small), "page alloc succeeds")
     if !@is_error(small) {
         var small_owned = small
         small_owned[0] = 40
         small_owned[3] = 2
-        var grown = mem.remap_slice(u64, &pages, small_owned, 8192)
+        var grown = mem.remap_slice(u64, pages, small_owned, 8192)
         assert(grown != null, "page remap grows")
         if grown != null {
             assert(grown.?[0] + grown.?[3] == 42, "page remap keeps values")
             assert(grown.?[8191] == 0, "page remap zeroes grown")
-            mem.free_slice(u64, &pages, grown.?)
+            mem.free_slice(u64, pages, grown.?)
         }
     }
     // Over-aligned: alignment above the page size, freed and
     // remapped through the stored mapping base.
     const ps = page_size()
-    var over = mem.alloc_bytes(&pages, 64, ps * 16)
+    var over = mem.alloc_bytes(pages, 64, ps * 16)
     assert(!@is_error(over), "over-aligned page alloc succeeds")
     if !@is_error(over) {
         var over_owned = over
         assert(mem.ptr_is_aligned(u8, over_owned, ps * 16), "over-aligned pointer is aligned")
         unsafe { over_owned[0] = 7 }
-        var moved = unsafe { mem.remap_bytes(&pages, over_owned, 64, ps * 4, ps * 16) }
+        var moved = unsafe { mem.remap_bytes(pages, over_owned, 64, ps * 4, ps * 16) }
         assert(moved != null, "over-aligned remap succeeds")
         if moved != null {
             assert(mem.ptr_is_aligned(u8, moved.?, ps * 16), "remapped pointer stays aligned")
             assert(unsafe { moved.?[0] } == 7, "over-aligned remap keeps bytes")
-            unsafe { mem.free_bytes(&pages, moved.?, ps * 4, ps * 16) }
+            unsafe { mem.free_bytes(pages, moved.?, ps * 4, ps * 16) }
         }
     }
-    var over2 = mem.alloc_bytes(&pages, 128, ps * 2)
+    var over2 = mem.alloc_bytes(pages, 128, ps * 2)
     assert(!@is_error(over2), "second over-aligned alloc succeeds")
     if !@is_error(over2) {
         var over2_owned = over2
         assert(mem.ptr_is_aligned(u8, over2_owned, ps * 2), "second over-aligned pointer is aligned")
-        unsafe { mem.free_bytes(&pages, over2_owned, 128, ps * 2) }
+        unsafe { mem.free_bytes(pages, over2_owned, 128, ps * 2) }
     }
-    const bad = mem.alloc_bytes(&pages, 16, 3)
+    const bad = mem.alloc_bytes(pages, 16, 3)
     assert(@is_error(bad), "page bad alignment rejected")
 }
 
 test "gpa size classes, stats, page path" {
     var state = gpa()
     var alloc = state.gpa_allocator()
-    assert(mem.is_valid_allocator(&alloc), "gpa allocator is valid")
-    var a = mem.alloc_slice(u8, &alloc, 24)
-    var b = mem.alloc_slice(u8, &alloc, 100)
-    var c = mem.alloc_slice(u64, &alloc, 1000)
+    assert(mem.is_valid_allocator(alloc), "gpa allocator is valid")
+    var a = mem.alloc_slice(u8, alloc, 24)
+    var b = mem.alloc_slice(u8, alloc, 100)
+    var c = mem.alloc_slice(u64, alloc, 1000)
     assert(!@is_error(a) && !@is_error(b) && !@is_error(c), "gpa allocs succeed")
     if !@is_error(a) { a[0] = 1 }
     if !@is_error(b) { b[99] = 2 }
@@ -1634,32 +1634,32 @@ test "gpa size classes, stats, page path" {
     assert(stats.live_bytes == 24 + 100 + 8000, "gpa counts live bytes")
     assert(stats.pages_held > 0, "gpa holds pages")
     if !@is_error(a) {
-        var grown = mem.resize_slice(u8, &alloc, a, 32)
+        var grown = mem.resize_slice(u8, alloc, a, 32)
         assert(grown != null, "gpa resize within class")
-        if grown != null { mem.free_slice(u8, &alloc, grown.?) }
+        if grown != null { mem.free_slice(u8, alloc, grown.?) }
     }
     if !@is_error(b) {
-        var moved = mem.remap_slice(u8, &alloc, b, 5000)
+        var moved = mem.remap_slice(u8, alloc, b, 5000)
         assert(moved != null, "gpa remap across classes")
         if moved != null {
             assert(moved.?[99] == 2, "gpa remap keeps bytes")
-            mem.free_slice(u8, &alloc, moved.?)
+            mem.free_slice(u8, alloc, moved.?)
         }
     }
-    if !@is_error(c) { mem.free_slice(u64, &alloc, c) }
-    var big = mem.alloc_bytes(&alloc, 100000, 16)
+    if !@is_error(c) { mem.free_slice(u64, alloc, c) }
+    var big = mem.alloc_bytes(alloc, 100000, 16)
     assert(!@is_error(big), "gpa page path alloc")
     if !@is_error(big) {
         var big_owned = big
         unsafe { big_owned[99999] = 9 }
-        unsafe { mem.free_bytes(&alloc, big_owned, 100000, 16) }
+        unsafe { mem.free_bytes(alloc, big_owned, 100000, 16) }
     }
-    var over = mem.alloc_bytes(&alloc, 64, 4096)
+    var over = mem.alloc_bytes(alloc, 64, 4096)
     assert(!@is_error(over), "gpa over-aligned page path")
     if !@is_error(over) {
         var over_owned = over
         assert(mem.ptr_is_aligned(u8, over_owned, 4096), "gpa over-aligned pointer")
-        unsafe { mem.free_bytes(&alloc, over_owned, 64, 4096) }
+        unsafe { mem.free_bytes(alloc, over_owned, 64, 4096) }
     }
     stats = state.gpa_stats()
     assert(stats.live_allocations == 0, "gpa all freed")
@@ -1672,7 +1672,7 @@ test "gpa size classes, stats, page path" {
         var rounds: usize = 0
         while rounds < 2 {
             const want = size + rounds
-            var block = mem.alloc_slice(u8, &alloc, want)
+            var block = mem.alloc_slice(u8, alloc, want)
             assert(!@is_error(block), "gpa boundary alloc succeeds")
             if !@is_error(block) {
                 var owned = block
@@ -1681,7 +1681,7 @@ test "gpa size classes, stats, page path" {
                 owned[0] = 1
                 owned[want - 1] = 2
                 assert(owned[0] + owned[want - 1] == 3, "gpa block ends are writable")
-                mem.free_slice(u8, &alloc, owned)
+                mem.free_slice(u8, alloc, owned)
             }
             rounds = rounds + 1
         }
@@ -1697,57 +1697,57 @@ test "debug allocator detects contract violations" {
     var pages = page()
     var state = debug(pages)
     var alloc = state.debug_allocator()
-    var xs = mem.alloc_slice(i32, &alloc, 4)
+    var xs = mem.alloc_slice(i32, alloc, 4)
     assert(!@is_error(xs), "debug alloc succeeds")
     if @is_error(xs) { return }
     var xs_owned = xs
     xs_owned[0] = 42
     assert(state.debug_live_count() == 1, "debug counts live")
     assert(state.debug_live_bytes() == 16, "debug counts live bytes")
-    var grown = mem.remap_slice(i32, &alloc, xs_owned, 64)
+    var grown = mem.remap_slice(i32, alloc, xs_owned, 64)
     assert(grown != null, "debug remap succeeds")
     if grown == null { return }
     assert(grown.?[0] == 42, "debug remap keeps values")
-    mem.free_slice(i32, &alloc, grown.?)
+    mem.free_slice(i32, alloc, grown.?)
     assert(state.debug_violations() == 0, "no violations yet")
     // Double free is detected and refused.
-    mem.free_slice(i32, &alloc, grown.?)
+    mem.free_slice(i32, alloc, grown.?)
     assert(state.debug_violations() == 1, "double free detected")
     assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free named")
     // Foreign free is detected and refused.
     var storage: [64]u8
     var storage_ptr: [*]u8 = unsafe { @ptr_cast(&storage[0]) }
     var foreign = unsafe { mem.slice_from_ptr(u8, storage_ptr, 64) }
-    mem.free_slice(u8, &alloc, foreign)
+    mem.free_slice(u8, alloc, foreign)
     assert(state.debug_last_violation() == DebugViolation.ForeignFree, "foreign free detected")
     // Length mismatch is detected; the block is still released.
-    var ys = mem.alloc_slice(i32, &alloc, 4)
+    var ys = mem.alloc_slice(i32, alloc, 4)
     assert(!@is_error(ys), "debug second alloc")
     if !@is_error(ys) {
         var wrong = unsafe { mem.slice_from_ptr(i32, mem.ptr_from_slice(i32, ys), 2) }
-        mem.free_slice(i32, &alloc, wrong)
+        mem.free_slice(i32, alloc, wrong)
         assert(state.debug_last_violation() == DebugViolation.LengthMismatch, "length mismatch detected")
     }
     // Resize of a freed block is detected.
-    var zs = mem.alloc_slice(i32, &alloc, 2)
+    var zs = mem.alloc_slice(i32, alloc, 2)
     assert(!@is_error(zs), "debug third alloc")
     if !@is_error(zs) {
-        mem.free_slice(i32, &alloc, zs)
-        var resized = mem.resize_slice(i32, &alloc, zs, 8)
+        mem.free_slice(i32, alloc, zs)
+        var resized = mem.resize_slice(i32, alloc, zs, 8)
         assert(resized == null, "resize freed refused")
         assert(state.debug_last_violation() == DebugViolation.ResizeFreed, "resize freed detected")
     }
     // Canary corruption is detected at free.
-    var ws = mem.alloc_slice(u8, &alloc, 8)
+    var ws = mem.alloc_slice(u8, alloc, 8)
     assert(!@is_error(ws), "debug fourth alloc")
     if !@is_error(ws) {
         var raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(u8, ws)) }
         unsafe { raw[8] = 0 }
-        mem.free_slice(u8, &alloc, ws)
+        mem.free_slice(u8, alloc, ws)
         assert(state.debug_last_violation() == DebugViolation.CanaryCorrupted, "canary detected")
     }
     // Leak is reported at deinit.
-    var leaked = mem.alloc_slice(i32, &alloc, 1)
+    var leaked = mem.alloc_slice(i32, alloc, 1)
     assert(!@is_error(leaked), "debug leak alloc")
     assert(state.debug_deinit() == 1, "leak reported")
     assert(state.debug_last_violation() == DebugViolation.Leak, "leak named")
@@ -1762,7 +1762,7 @@ test "debug allocator churn keeps detection" {
     var blocks: [1000][]u8
     var i: usize = 0
     while i < 1000 {
-        var block = mem.alloc_slice(u8, &alloc, 32)
+        var block = mem.alloc_slice(u8, alloc, 32)
         assert(!@is_error(block), "debug churn alloc succeeds")
         if @is_error(block) { return }
         var owned = block
@@ -1775,7 +1775,7 @@ test "debug allocator churn keeps detection" {
     i = 0
     while i < 1000 {
         assert(blocks[i][31] == 7, "debug churn block intact")
-        mem.free_slice(u8, &alloc, blocks[i])
+        mem.free_slice(u8, alloc, blocks[i])
         i = i + 1
     }
     assert(state.debug_live_count() == 0, "debug churn all freed")
@@ -1783,17 +1783,17 @@ test "debug allocator churn keeps detection" {
     // A double free after churn is still detected, and a remap
     // that moves re-keys the record so freeing the moved block
     // works and freeing it again is detected.
-    mem.free_slice(u8, &alloc, blocks[500])
+    mem.free_slice(u8, alloc, blocks[500])
     assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free after churn detected")
-    var xs = mem.alloc_slice(u8, &alloc, 32)
+    var xs = mem.alloc_slice(u8, alloc, 32)
     assert(!@is_error(xs), "debug remap alloc succeeds")
     if @is_error(xs) { return }
-    var moved = mem.remap_slice(u8, &alloc, xs, 8192)
+    var moved = mem.remap_slice(u8, alloc, xs, 8192)
     assert(moved != null, "debug remap grows")
     if moved == null { return }
-    mem.free_slice(u8, &alloc, moved.?)
+    mem.free_slice(u8, alloc, moved.?)
     assert(state.debug_live_count() == 0, "debug remapped block freed")
-    mem.free_slice(u8, &alloc, moved.?)
+    mem.free_slice(u8, alloc, moved.?)
     assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free of moved block detected")
     assert(state.debug_deinit() == 0, "debug churn no leaks")
 }

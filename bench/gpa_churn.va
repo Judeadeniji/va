@@ -8,11 +8,11 @@ fn main(): void | error {
   var alloc = state.gpa_allocator()
   var total: i64 = 0
   for i in 0..500000 {
-    var xs = mem.alloc_slice(i64, &alloc, 64)?
+    var xs = mem.alloc_slice(i64, alloc, 64)?
     xs[0] = i64(i)
     xs[63] = 1
     total += xs[0] + xs[63]
-    mem.free_slice(i64, &alloc, xs)
+    mem.free_slice(i64, alloc, xs)
   }
   fmt.println("{}", [total])?
   return

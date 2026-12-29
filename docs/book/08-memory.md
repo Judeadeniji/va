@@ -146,8 +146,11 @@ capacity)` bumps through growing chunks from another allocator,
 is the thread-safe general-purpose allocator over those pages, and
 `heap.debug(backing)` wraps an allocator and detects contract
 violations during development. There is still no global heap: every
-allocator is a value you create, pass around, and tear down. This
-complete program allocates typed values through a fixed buffer:
+allocator is a value you create, pass around, and tear down. Every
+`mem` helper takes it by value, `mem.alloc_slice(i32, alloc, 4)`,
+never by pointer: copying the interface value is cheap, and the copy
+still points at the same allocator state, which must outlive every
+copy. This complete program allocates typed values through a fixed buffer:
 
 ```va
 const mem = @import("mem")
@@ -157,17 +160,17 @@ fn main(): i32 {
     var storage: [4096]u8
     var fixed = heap.fixed(storage[0..4096])
     var alloc = fixed.allocator()
-    var xs = mem.alloc_slice(i32, &alloc, 4)
+    var xs = mem.alloc_slice(i32, alloc, 4)
     if @is_error(xs) { return 1 }
     var owned = xs
     owned[0] = 40
     owned[3] = 2
-    var grown = mem.resize_slice(i32, &alloc, owned, 8)
+    var grown = mem.resize_slice(i32, alloc, owned, 8)
     if grown == null { return 2 }
     var ys = grown.?
     if ys[0] + ys[3] != 42 { return 3 }
     if ys[7] != 0 { return 4 }
-    mem.free_slice(i32, &alloc, ys)
+    mem.free_slice(i32, alloc, ys)
     fixed.reset()
     return 42
 }
@@ -175,13 +178,13 @@ fn main(): i32 {
 
 This program exits with code 42. The rules that matter:
 
-- `mem.alloc_slice(T, &alloc, n)` returns `[]T | mem.AllocError`, zeroed.
+- `mem.alloc_slice(T, alloc, n)` returns `[]T | mem.AllocError`, zeroed.
   Allocation failure is an ordinary error value (see
   [Errors and optionals](07-errors-and-optionals.md)): `OutOfMemory` when
   the backing storage cannot satisfy the request or the size computation
   overflows, `InvalidAlignment` when an alignment is not a power of two.
   Never a null pointer, never a panic. Propagate it with `?` or handle it.
-  `mem.create(T, &alloc)` and `mem.destroy` are the single-value pair,
+  `mem.create(T, alloc)` and `mem.destroy` are the single-value pair,
   `mem.dupe` copies a slice into fresh storage, and `mem.dupe_str` does
   the same for text.
 - Zeroing is only sound for some types. A type is zero-valid when its
@@ -205,11 +208,11 @@ This program exits with code 42. The rules that matter:
   allocate, copy, and free when in-place growth fails. On `heap.fixed`
   and `heap.arena`, resize and remap only work on the most recent
   allocation; anything older reports failure and stays valid.
-- Empty allocations are dangling, never null: `mem.alloc_slice(T, &alloc, 0)`
+- Empty allocations are dangling, never null: `mem.alloc_slice(T, alloc, 0)`
   succeeds with a zero-length slice whose pointer is aligned but points
   at nothing you may dereference, and freeing it is a no-op. The helpers
   never pass an empty allocation to the allocator's free or remap slots.
-- `mem.alloc_bytes(&alloc, len, align)` is the raw byte form, returning
+- `mem.alloc_bytes(alloc, len, align)` is the raw byte form, returning
   `[*]u8 | mem.AllocError`, zeroed. Its partners `mem.resize_bytes`,
   `mem.remap_bytes`, and `mem.free_bytes` require `unsafe`, as does
   `mem.alloc_bytes_uninit`. The length and alignment are passed back

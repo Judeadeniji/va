@@ -822,14 +822,14 @@ fn decref_state(state: *u8): void {
         var alloc = unsafe { (*h).alloc }
         const total = unsafe { (*h).total }
         const align = unsafe { (*h).align }
-        unsafe { mem.free_bytes(&alloc, @ptr_cast(state), total, align) }
+        unsafe { mem.free_bytes(alloc, @ptr_cast(state), total, align) }
     }
     return
 }
 
 fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align: usize): *u8 | mem.AllocError {
     var inner = mem.thread_safe_allocator_allocator(alloc)
-    const raw = mem.alloc_bytes(&inner, total, align)?
+    const raw = mem.alloc_bytes(inner, total, align)?
     var state: *u8 = unsafe { @ptr_cast(raw) }
     const h = hdr(state)
     unsafe {
@@ -2043,7 +2043,7 @@ pub fn sender_send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T): ?
             const alloc = unsafe { (*h).alloc }
             var inner = alloc
             const node_total = 16 + channel_stride(T)
-            const raw = mem.alloc_bytes(&inner, node_total, 16)
+            const raw = mem.alloc_bytes(inner, node_total, 16)
             if @is_error(raw) {
                 internal_unlock(state)
                 return send_error(T, SendErrorKind.OutOfMemory, value)
@@ -2148,7 +2148,7 @@ pub fn receiver_recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | Rec
                 }
                 var alloc = unsafe { (*h).alloc }
                 internal_unlock(state)
-                unsafe { mem.free_bytes(&alloc, @ptr_cast(node), 16 + channel_stride(T), 16) }
+                unsafe { mem.free_bytes(alloc, @ptr_cast(node), 16 + channel_stride(T), 16) }
                 return value
             }
             const slot = channel_slot(T, state, unsafe { (*h).a })

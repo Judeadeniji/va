@@ -123,13 +123,13 @@ fn main(): void | error {
     var fixed = heap.fixed(storage[0..256])
     var alloc = fixed.allocator()
 
-    var buf = mem.alloc_bytes(&alloc, 16, 8)?
+    var buf = mem.alloc_bytes(alloc, 16, 8)?
     unsafe { buf[0] = 42 }
     fmt.println("byte {} used {}", [unsafe { buf[0] }, fixed.used()])?
-    unsafe { mem.free_bytes(&alloc, buf, 16, 8) }
+    unsafe { mem.free_bytes(alloc, buf, 16, 8) }
 
-    const too_big = mem.alloc_bytes(&alloc, 10000, 8)
-    const bad_align = mem.alloc_bytes(&alloc, 4, 3)
+    const too_big = mem.alloc_bytes(alloc, 10000, 8)
+    const bad_align = mem.alloc_bytes(alloc, 4, 3)
     fmt.println("oom {} badalign {}", [@is_error(too_big), @is_error(bad_align)])?
 
     var dst: [4]i32
@@ -141,7 +141,7 @@ fn main(): void | error {
 
     var arena = heap.arena(alloc, 128)?
     var aalloc = arena.arena_allocator()
-    const block = mem.alloc_bytes(&aalloc, 32, 8)?
+    const block = mem.alloc_bytes(aalloc, 32, 8)?
     _ = block
     arena.arena_reset()
     arena.arena_deinit()
@@ -162,7 +162,7 @@ used after reset 0
 
 Things to notice:
 
-- `mem.alloc_bytes(&alloc, len, align)` returns `[*]u8 | mem.AllocError`.
+- `mem.alloc_bytes(alloc, len, align)` returns `[*]u8 | mem.AllocError`.
   The many-item pointer is the raw form; indexing it is an `unsafe`
   operation, as chapter 8 explained. Most code should not allocate raw
   bytes at all. It should let a collection allocate, which is the next
@@ -200,18 +200,18 @@ fn main(): void | error {
     var alloc = state.gpa_allocator()
     var dbg = heap.debug(alloc)
     var dalloc = dbg.debug_allocator()
-    var xs = mem.alloc_slice(i32, &dalloc, 4)?
+    var xs = mem.alloc_slice(i32, dalloc, 4)?
     xs[0] = 40
     xs[3] = 2
     fmt.println("sum {}", [xs[0] + xs[3]])?
-    mem.free_slice(i32, &dalloc, xs)
-    mem.free_slice(i32, &dalloc, xs)
+    mem.free_slice(i32, dalloc, xs)
+    mem.free_slice(i32, dalloc, xs)
     fmt.println("violations {}", [dbg.debug_violations()])?
     fmt.println("leaks {}", [dbg.debug_deinit()])?
     fmt.println("gpa leaks {}", [state.gpa_deinit()])?
-    var big = mem.alloc_bytes(&pages, 100000, 16)?
+    var big = mem.alloc_bytes(pages, 100000, 16)?
     unsafe { big[99999] = 1 }
-    unsafe { mem.free_bytes(&pages, big, 100000, 16) }
+    unsafe { mem.free_bytes(pages, big, 100000, 16) }
     fmt.println("page size {}", [heap.page_size()])?
     return
 }

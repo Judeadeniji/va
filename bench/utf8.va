@@ -7,7 +7,7 @@ const string = @import("string")
 fn main(): void | error {
   var state = heap.gpa()
   var alloc = state.gpa_allocator()
-  var buf = mem.alloc_slice(u8, &alloc, 65536)?
+  var buf = mem.alloc_slice(u8, alloc, 65536)?
   const pat = mem.bytes_from_str("hello va, this is plain ascii text. ")
   for i in 0..65536 { buf[i] = pat[usize(i) % pat.len] }
   var ok: i64 = 0

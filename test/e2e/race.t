@@ -88,7 +88,7 @@ scope captures still run.
   >     thread.scope {
   >         const h = thread.spawn(fn(): i32 {
   >             var a = alloc
-  >             const xs = mem.alloc_slice(u8, &a, 4)
+  >             const xs = mem.alloc_slice(u8, a, 4)
   >             return if @is_error(xs) { 1 } else { 42 }
   >         })
   >         const r = h.join()
@@ -106,7 +106,7 @@ scope captures still run.
   > const mem = @import("mem")
   > fn work(): []u8 {
   >     var alloc = heap.page()
-  >     const xs = mem.alloc_slice(u8, &alloc, 1)
+  >     const xs = mem.alloc_slice(u8, alloc, 1)
   >     if @is_error(xs) { return [] }
   >     var ys = xs
   >     ys[0] = 42

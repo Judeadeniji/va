@@ -34,7 +34,7 @@ and sequential spawn/join does not race child teardown.
   >     var alloc = fixed.allocator()
   >     var total: i64 = 0
   >     for i in 0..10000 {
-  >         var xs = mem.alloc_slice(i64, &alloc, 64)?
+  >         var xs = mem.alloc_slice(i64, alloc, 64)?
   >         xs[0] = i64(i)
   >         xs[63] = 1
   >         total += xs[0] + xs[63]
@@ -228,13 +228,13 @@ lock contention (waiters sleep and wake, stats return to zero).
   >     var total: i64 = 0
   >     for i in 0..20000 {
   >         var alloc = unsafe { state.gpa_allocator() }
-  >         var xs = mem.alloc_slice(i64, &alloc, 64)
+  >         var xs = mem.alloc_slice(i64, alloc, 64)
   >         if @is_error(xs) { return -1 }
   >         var ys = xs
   >         ys[0] = i64(i)
   >         ys[63] = 1
   >         total += ys[0] + ys[63]
-  >         mem.free_slice(i64, &alloc, ys)
+  >         mem.free_slice(i64, alloc, ys)
   >     }
   >     return total
   > }

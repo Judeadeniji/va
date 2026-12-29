@@ -16,82 +16,82 @@ helpers, search helpers, []const T, and the validity intrinsics:
   >     var storage: [8192]u8
   >     var fx = heap.fixed(storage[0..8192])
   >     var alloc = fx.allocator()
-  >     if !mem.is_valid_allocator(&alloc) { return 1 }
+  >     if !mem.is_valid_allocator(alloc) { return 1 }
   >     if mem.max_align < @align_of(usize) { return 2 }
   >     // typed alloc is zeroed, resize returns ?[]T and zeroes grown space
-  >     var xs = mem.alloc_slice(i32, &alloc, 4)
+  >     var xs = mem.alloc_slice(i32, alloc, 4)
   >     if @is_error(xs) { return 3 }
   >     if xs[0] != 0 || xs[3] != 0 { return 4 }
   >     var xs_owned = xs
   >     xs_owned[0] = 7
   >     xs_owned[3] = 9
-  >     var grown = mem.resize_slice(i32, &alloc, xs_owned, 8)
+  >     var grown = mem.resize_slice(i32, alloc, xs_owned, 8)
   >     if grown == null { return 5 }
   >     var ys = grown.?
   >     if ys.len != usize(8) || ys[0] != 7 || ys[3] != 9 || ys[7] != 0 { return 6 }
   >     // remap shrink in place
-  >     var shrunk = mem.remap_slice(i32, &alloc, ys, 2)
+  >     var shrunk = mem.remap_slice(i32, alloc, ys, 2)
   >     if shrunk == null { return 7 }
   >     var zs = shrunk.?
   >     if zs.len != usize(2) || zs[0] != 7 { return 8 }
-  >     mem.free_slice(i32, &alloc, zs)
+  >     mem.free_slice(i32, alloc, zs)
   >     // failed resize/remap leave the original valid: resize a block
   >     // that is not the last allocation on a fixed allocator
-  >     var a1 = mem.alloc_slice(i32, &alloc, 2)
+  >     var a1 = mem.alloc_slice(i32, alloc, 2)
   >     if @is_error(a1) { return 9 }
   >     var a1_owned = a1
   >     a1_owned[0] = 11
-  >     var a2 = mem.alloc_slice(i32, &alloc, 2)
+  >     var a2 = mem.alloc_slice(i32, alloc, 2)
   >     if @is_error(a2) { return 10 }
-  >     var failed = mem.resize_slice(i32, &alloc, a1_owned, 64)
+  >     var failed = mem.resize_slice(i32, alloc, a1_owned, 64)
   >     if failed != null { return 11 }
   >     if a1_owned[0] != 11 { return 12 }
-  >     var failed2 = mem.remap_slice(i32, &alloc, a1_owned, 64)
+  >     var failed2 = mem.remap_slice(i32, alloc, a1_owned, 64)
   >     if failed2 != null { return 13 }
   >     if a1_owned[0] != 11 { return 14 }
   >     // grow falls back to allocate-and-copy
-  >     var grown2 = mem.grow_slice(i32, &alloc, a1_owned, 6)
+  >     var grown2 = mem.grow_slice(i32, alloc, a1_owned, 6)
   >     if @is_error(grown2) { return 15 }
   >     if grown2.len != usize(6) || grown2[0] != 11 || grown2[5] != 0 { return 16 }
-  >     mem.free_slice(i32, &alloc, grown2)
-  >     mem.free_slice(i32, &alloc, a2)
+  >     mem.free_slice(i32, alloc, grown2)
+  >     mem.free_slice(i32, alloc, a2)
   >     // create/destroy, dupe
-  >     var one = mem.create(i32, &alloc)
+  >     var one = mem.create(i32, alloc)
   >     if @is_error(one) { return 17 }
   >     if one[0] != 0 { return 18 }
   >     var one_owned = one
   >     one_owned[0] = 5
-  >     mem.destroy(i32, &alloc, one_owned)
+  >     mem.destroy(i32, alloc, one_owned)
   >     var src: [3]i32 = [1, 2, 3]
-  >     var copy_of = mem.dupe(i32, &alloc, src[0..3])
+  >     var copy_of = mem.dupe(i32, alloc, src[0..3])
   >     if @is_error(copy_of) { return 19 }
   >     if copy_of[2] != 3 { return 20 }
-  >     mem.free_slice(i32, &alloc, copy_of)
-  >     var text = mem.dupe_str(&alloc, "hello")
+  >     mem.free_slice(i32, alloc, copy_of)
+  >     var text = mem.dupe_str(alloc, "hello")
   >     if @is_error(text) { return 21 }
   >     if text != "hello" { return 22 }
-  >     mem.free_str(&alloc, text)
+  >     mem.free_str(alloc, text)
   >     // empty allocations are dangling, never null, and free is a no-op
-  >     var empty = mem.alloc_slice(i32, &alloc, 0)
+  >     var empty = mem.alloc_slice(i32, alloc, 0)
   >     if @is_error(empty) { return 23 }
   >     if empty.len != usize(0) { return 24 }
   >     if unsafe { mem.ptr_from_slice(i32, empty) } == null { return 25 }
-  >     mem.free_slice(i32, &alloc, empty)
-  >     var empty_bytes = mem.alloc_bytes(&alloc, 0, 8)
+  >     mem.free_slice(i32, alloc, empty)
+  >     var empty_bytes = mem.alloc_bytes(alloc, 0, 8)
   >     if @is_error(empty_bytes) { return 26 }
   >     if empty_bytes == null { return 27 }
   >     // overflow and bad alignment are OutOfMemory, not wraps
-  >     var huge = mem.alloc_slice(u64, &alloc, usize(18446744073709551615) / 4)
+  >     var huge = mem.alloc_slice(u64, alloc, usize(18446744073709551615) / 4)
   >     if !@is_error(huge) { return 28 }
-  >     var bad_align = mem.alloc_bytes(&alloc, 16, 3)
+  >     var bad_align = mem.alloc_bytes(alloc, 16, 3)
   >     if !@is_error(bad_align) { return 29 }
-  >     var zero_align = mem.alloc_bytes(&alloc, 16, 0)
+  >     var zero_align = mem.alloc_bytes(alloc, 16, 0)
   >     if !@is_error(zero_align) { return 30 }
   >     // alloc_bytes is zeroed
-  >     var raw = mem.alloc_bytes(&alloc, 32, 8)
+  >     var raw = mem.alloc_bytes(alloc, 32, 8)
   >     if @is_error(raw) { return 31 }
   >     if unsafe { raw[0] } != 0 || unsafe { raw[31] } != 0 { return 32 }
-  >     unsafe { mem.free_bytes(&alloc, raw, 32, 8) }
+  >     unsafe { mem.free_bytes(alloc, raw, 32, 8) }
   >     // copy is overlap-safe both ways
   >     var buf: [8]u8 = [1, 2, 3, 4, 5, 6, 7, 8]
   >     mem.copy(u8, buf[2..8], buf[0..6])
@@ -183,7 +183,7 @@ generic wrapper, and writing through a []const T view:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var xs = mem.alloc_slice(mem.Allocator, &alloc, 1)
+  >     var xs = mem.alloc_slice(mem.Allocator, alloc, 1)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check alloc_allocator.va 2>&1 | grep -c "all-zero bytes are a valid value"; ../../src/main.exe check alloc_allocator.va 2>/dev/null; echo exit=$?
@@ -281,7 +281,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var xs = mem.alloc_slice_uninit(i32, &alloc, 4)
+  >     var xs = mem.alloc_slice_uninit(i32, alloc, 4)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_alloc_uninit.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_alloc_uninit.va 2>/dev/null; echo exit=$?
@@ -294,7 +294,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var x = mem.create_uninit(i32, &alloc)
+  >     var x = mem.create_uninit(i32, alloc)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_create_uninit.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_create_uninit.va 2>/dev/null; echo exit=$?
@@ -307,7 +307,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes_uninit(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes_uninit(alloc, 16, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_alloc_bytes_uninit.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_alloc_bytes_uninit.va 2>/dev/null; echo exit=$?
@@ -320,9 +320,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
-  >     mem.free_bytes(&alloc, raw, 16, 8)
+  >     mem.free_bytes(alloc, raw, 16, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_free_bytes.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_free_bytes.va 2>/dev/null; echo exit=$?
@@ -335,9 +335,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
-  >     const ok = mem.resize_bytes(&alloc, raw, 16, 32, 8)
+  >     const ok = mem.resize_bytes(alloc, raw, 16, 32, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_resize_bytes.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_resize_bytes.va 2>/dev/null; echo exit=$?
@@ -350,9 +350,9 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
-  >     var moved = mem.remap_bytes(&alloc, raw, 16, 32, 8)
+  >     var moved = mem.remap_bytes(alloc, raw, 16, 32, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_remap_bytes.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_remap_bytes.va 2>/dev/null; echo exit=$?
@@ -378,7 +378,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
   >     const ok = alloc.resize(alloc.ctx, raw, 16, 32, 8)
   >     return 42 }
@@ -393,7 +393,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
   >     var moved = alloc.remap(alloc.ctx, raw, 16, 32, 8)
   >     return 42 }
@@ -408,7 +408,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = mem.alloc_bytes(&alloc, 16, 8)
+  >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
   >     alloc.free(alloc.ctx, raw, 16, 8)
   >     return 42 }
@@ -467,3 +467,19 @@ release-fast:
   exit=101
   $ ../../src/main.exe run --mode release-small copy_bad.va 2>/dev/null; echo exit=$?
   exit=101
+
+Allocators pass by value: the old pointer spelling is a plain type error
+naming both types, with no address-of needed at any call site:
+  $ cat > alloc_by_value.va <<'EOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var storage: [256]u8
+  >     var fx = heap.fixed(storage[0..256])
+  >     var alloc = fx.allocator()
+  >     var xs = mem.alloc_slice(i32, &alloc, 4)
+  >     return 42 }
+  > EOF
+  $ ../../src/main.exe check alloc_by_value.va 2>&1 | grep -c "expected mem.Allocator, found \*mem.Allocator"; ../../src/main.exe check alloc_by_value.va 2>/dev/null; echo exit=$?
+  1
+  exit=1

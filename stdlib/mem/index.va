@@ -152,7 +152,7 @@ struct FnParts {
 /// True when all four vtable slots are non-null. `ctx` may be null
 /// for a stateless allocator, so it is not part of validity. This
 /// is a debug aid, not a proof that an allocator is correct.
-pub fn is_valid_allocator(alloc: *Allocator): bool {
+pub fn is_valid_allocator(alloc: Allocator): bool {
     const a = unsafe { alloc.alloc }
     const r = unsafe { alloc.resize }
     const m = unsafe { alloc.remap }
@@ -309,7 +309,7 @@ fn checked_mul(a: usize, b: usize): ?usize {
 
 /// Allocate `len` zeroed bytes through `alloc`. A zero length
 /// returns a dangling aligned pointer and never calls the vtable.
-pub fn alloc_bytes(alloc: *Allocator, len: usize, align: usize): [*]u8 | AllocError {
+pub fn alloc_bytes(alloc: Allocator, len: usize, align: usize): [*]u8 | AllocError {
     const raw = unsafe { alloc_bytes_uninit(alloc, len, align) }?
     zero_bytes(raw, len)
     return raw
@@ -317,7 +317,7 @@ pub fn alloc_bytes(alloc: *Allocator, len: usize, align: usize): [*]u8 | AllocEr
 
 /// Allocate `len` uninitialized bytes through `alloc`. The caller
 /// must initialize every byte before reading it.
-pub fn alloc_bytes_uninit(alloc: *Allocator, len: usize, align: usize): [*]u8 | AllocError {
+pub fn alloc_bytes_uninit(alloc: Allocator, len: usize, align: usize): [*]u8 | AllocError {
     if !is_power_of_two(align) { return AllocError.InvalidAlignment }
     if len == 0 {
         var empty: [*]u8 = unsafe { @ptr_cast(align) }
@@ -330,7 +330,7 @@ pub fn alloc_bytes_uninit(alloc: *Allocator, len: usize, align: usize): [*]u8 | 
     return raw
 }
 
-fn resize_bytes_raw(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+fn resize_bytes_raw(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     if !is_power_of_two(align) { return false }
     if old == 0 { return new == 0 }
     if new == 0 {
@@ -344,7 +344,7 @@ fn resize_bytes_raw(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align
 /// `false` leaves the original block valid and owned. Resizing to
 /// zero frees the block; resizing from empty to non-empty fails,
 /// because there is nothing to grow in place (use `remap_bytes`).
-pub fn resize_bytes(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+pub fn resize_bytes(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     if !resize_bytes_raw(alloc, buf, old, new, align) { return false }
     if new > old {
         const base: usize = unsafe { @ptr_cast(buf) }
@@ -354,7 +354,7 @@ pub fn resize_bytes(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align
     return true
 }
 
-fn remap_bytes_raw(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+fn remap_bytes_raw(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
     if !is_power_of_two(align) { return null }
     if new == 0 {
         if old > 0 { unsafe { alloc.free(alloc.ctx, buf, old, align) } }
@@ -374,7 +374,7 @@ fn remap_bytes_raw(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align:
 /// a non-null result the old pointer must not be used again.
 /// Remapping from empty allocates fresh; remapping to zero frees
 /// and returns a dangling aligned pointer.
-pub fn remap_bytes(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+pub fn remap_bytes(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
     const moved = remap_bytes_raw(alloc, buf, old, new, align)
     if moved == null { return null }
     const raw = moved.?
@@ -389,7 +389,7 @@ pub fn remap_bytes(alloc: *Allocator, buf: [*]u8, old: usize, new: usize, align:
 /// Free bytes allocated through `alloc`. The length and alignment
 /// must match the allocation. A zero length is a no-op and never
 /// reaches the vtable, so freeing an empty allocation is harmless.
-pub fn free_bytes(alloc: *Allocator, buf: [*]u8, len: usize, align: usize): void {
+pub fn free_bytes(alloc: Allocator, buf: [*]u8, len: usize, align: usize): void {
     if len == 0 { return }
     if !is_power_of_two(align) { return }
     unsafe { alloc.free(alloc.ctx, buf, len, align) }
@@ -443,7 +443,7 @@ pub fn set(T: type, dst: []T, value: T): void {
 /// Allocate a slice of `n` zeroed elements. `T` must be a type
 /// where all-zero bytes are a valid value, checked at compile
 /// time; otherwise use `alloc_slice_init`.
-pub fn alloc_slice(T: type, alloc: *Allocator, n: usize): []T | AllocError {
+pub fn alloc_slice(T: type, alloc: Allocator, n: usize): []T | AllocError {
     const byte_len = checked_mul(n, @size_of(T))
     if byte_len == null { return out_of_memory() }
     if byte_len.? == 0 {
@@ -455,7 +455,7 @@ pub fn alloc_slice(T: type, alloc: *Allocator, n: usize): []T | AllocError {
 }
 
 /// Allocate a slice of `n` elements, each a copy of `value`.
-pub fn alloc_slice_init(T: type, alloc: *Allocator, n: usize, value: T): []T | AllocError {
+pub fn alloc_slice_init(T: type, alloc: Allocator, n: usize, value: T): []T | AllocError {
     const items = unsafe { alloc_slice_uninit(T, alloc, n) }?
     set(T, items, value)
     return items
@@ -463,7 +463,7 @@ pub fn alloc_slice_init(T: type, alloc: *Allocator, n: usize, value: T): []T | A
 
 /// Allocate a slice of `n` uninitialized elements. The caller must
 /// initialize every element before reading it.
-pub fn alloc_slice_uninit(T: type, alloc: *Allocator, n: usize): []T | AllocError {
+pub fn alloc_slice_uninit(T: type, alloc: Allocator, n: usize): []T | AllocError {
     const byte_len = checked_mul(n, @size_of(T))
     if byte_len == null { return out_of_memory() }
     if byte_len.? == 0 {
@@ -474,7 +474,7 @@ pub fn alloc_slice_uninit(T: type, alloc: *Allocator, n: usize): []T | AllocErro
     return unsafe { slice_from_ptr(T, ptr, n) }
 }
 
-fn resize_slice_impl(T: type, alloc: *Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
+fn resize_slice_impl(T: type, alloc: Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
     if new_n == 0 {
         free_slice(T, alloc, items)
         return empty_slice(T)
@@ -505,17 +505,17 @@ fn resize_slice_impl(T: type, alloc: *Allocator, items: []T, new_n: usize, fill:
 /// result the old slice must not be used again; its length no
 /// longer matches the allocation. Resizing to zero frees and
 /// returns an empty slice.
-pub fn resize_slice(T: type, alloc: *Allocator, items: []T, new_n: usize): ?[]T {
+pub fn resize_slice(T: type, alloc: Allocator, items: []T, new_n: usize): ?[]T {
     return resize_slice_impl(T, alloc, items, new_n, false, zeroed(T))
 }
 
 /// `resize_slice`, filling grown elements with `value` instead of
 /// zero. Works for any `T`.
-pub fn resize_slice_init(T: type, alloc: *Allocator, items: []T, new_n: usize, value: T): ?[]T {
+pub fn resize_slice_init(T: type, alloc: Allocator, items: []T, new_n: usize, value: T): ?[]T {
     return resize_slice_impl(T, alloc, items, new_n, true, value)
 }
 
-fn remap_slice_impl(T: type, alloc: *Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
+fn remap_slice_impl(T: type, alloc: Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
     if new_n == 0 {
         free_slice(T, alloc, items)
         return empty_slice(T)
@@ -555,13 +555,13 @@ fn remap_slice_impl(T: type, alloc: *Allocator, items: []T, new_n: usize, fill: 
 /// non-null result the old slice must not be used again.
 /// Remapping from empty allocates fresh; remapping to zero frees
 /// and returns an empty slice.
-pub fn remap_slice(T: type, alloc: *Allocator, items: []T, new_n: usize): ?[]T {
+pub fn remap_slice(T: type, alloc: Allocator, items: []T, new_n: usize): ?[]T {
     return remap_slice_impl(T, alloc, items, new_n, false, zeroed(T))
 }
 
 /// `remap_slice`, filling grown elements with `value` instead of
 /// zero. Works for any `T`.
-pub fn remap_slice_init(T: type, alloc: *Allocator, items: []T, new_n: usize, value: T): ?[]T {
+pub fn remap_slice_init(T: type, alloc: Allocator, items: []T, new_n: usize, value: T): ?[]T {
     return remap_slice_impl(T, alloc, items, new_n, true, value)
 }
 
@@ -570,7 +570,7 @@ pub fn remap_slice_init(T: type, alloc: *Allocator, items: []T, new_n: usize, va
 /// allocate, copy, and free. This is the container growth path.
 /// On failure the original slice is still valid and owned; after
 /// success the old slice must not be used again.
-pub fn grow_slice(T: type, alloc: *Allocator, items: []T, new_n: usize): []T | AllocError {
+pub fn grow_slice(T: type, alloc: Allocator, items: []T, new_n: usize): []T | AllocError {
     const resized = resize_slice(T, alloc, items, new_n)
     if resized != null { return resized.? }
     const remapped = remap_slice(T, alloc, items, new_n)
@@ -584,7 +584,7 @@ pub fn grow_slice(T: type, alloc: *Allocator, items: []T, new_n: usize): []T | A
 
 /// `grow_slice`, filling grown elements with `value` instead of
 /// zero. Works for any `T`.
-pub fn grow_slice_init(T: type, alloc: *Allocator, items: []T, new_n: usize, value: T): []T | AllocError {
+pub fn grow_slice_init(T: type, alloc: Allocator, items: []T, new_n: usize, value: T): []T | AllocError {
     const resized = resize_slice_init(T, alloc, items, new_n, value)
     if resized != null { return resized.? }
     const remapped = remap_slice_init(T, alloc, items, new_n, value)
@@ -600,7 +600,7 @@ pub fn grow_slice_init(T: type, alloc: *Allocator, items: []T, new_n: usize, val
 /// are derived from the slice and `T`. An empty slice is a no-op.
 /// Freeing the same slice twice, or using it after freeing, is a
 /// contract violation that can corrupt memory.
-pub fn free_slice(T: type, alloc: *Allocator, items: []T): void {
+pub fn free_slice(T: type, alloc: Allocator, items: []T): void {
     if items.len == 0 { return }
     const byte_len = checked_mul(items.len, @size_of(T))
     if byte_len == null || byte_len.? == 0 { return }
@@ -612,7 +612,7 @@ pub fn free_slice(T: type, alloc: *Allocator, items: []T): void {
 /// Allocate one zeroed `T`. `T` must be a type where all-zero
 /// bytes are a valid value, checked at compile time; otherwise
 /// use `create_init`. Pair with `destroy`.
-pub fn create(T: type, alloc: *Allocator): *T | AllocError {
+pub fn create(T: type, alloc: Allocator): *T | AllocError {
     if @size_of(T) == 0 {
         var out: *T = unsafe { @ptr_cast(@align_of(T)) }
         return out
@@ -623,7 +623,7 @@ pub fn create(T: type, alloc: *Allocator): *T | AllocError {
 }
 
 /// Allocate one `T` initialized to `value`. Pair with `destroy`.
-pub fn create_init(T: type, alloc: *Allocator, value: T): *T | AllocError {
+pub fn create_init(T: type, alloc: Allocator, value: T): *T | AllocError {
     const out = unsafe { create_uninit(T, alloc) }?
     unsafe { *out = value }
     return out
@@ -631,7 +631,7 @@ pub fn create_init(T: type, alloc: *Allocator, value: T): *T | AllocError {
 
 /// Allocate one uninitialized `T`. The caller must initialize it
 /// before reading. Pair with `destroy`.
-pub fn create_uninit(T: type, alloc: *Allocator): *T | AllocError {
+pub fn create_uninit(T: type, alloc: Allocator): *T | AllocError {
     if @size_of(T) == 0 {
         var out: *T = unsafe { @ptr_cast(@align_of(T)) }
         return out
@@ -644,7 +644,7 @@ pub fn create_uninit(T: type, alloc: *Allocator): *T | AllocError {
 /// Free a pointer from the `create` family, through the same
 /// allocator. Destroying twice, or using the pointer afterwards,
 /// is a contract violation that can corrupt memory.
-pub fn destroy(T: type, alloc: *Allocator, ptr: *T): void {
+pub fn destroy(T: type, alloc: Allocator, ptr: *T): void {
     if @size_of(T) == 0 { return }
     const addr: usize = unsafe { @ptr_cast(ptr) }
     if addr == 0 { return }
@@ -655,7 +655,7 @@ pub fn destroy(T: type, alloc: *Allocator, ptr: *T): void {
 
 /// Copy `items` into a fresh allocation. An empty slice dupes to
 /// an empty slice without allocating. Pair with `free_slice`.
-pub fn dupe(T: type, alloc: *Allocator, items: []const T): []T | AllocError {
+pub fn dupe(T: type, alloc: Allocator, items: []const T): []T | AllocError {
     if items.len == 0 { return empty_slice(T) }
     const fresh = unsafe { alloc_slice_uninit(T, alloc, items.len) }?
     copy(T, fresh, items)
@@ -663,7 +663,7 @@ pub fn dupe(T: type, alloc: *Allocator, items: []const T): []T | AllocError {
 }
 
 /// Copy `s` into a fresh allocation. Pair with `free_str`.
-pub fn dupe_str(alloc: *Allocator, s: str): str | AllocError {
+pub fn dupe_str(alloc: Allocator, s: str): str | AllocError {
     if s.len == 0 { return "" }
     const raw = unsafe { alloc_bytes_uninit(alloc, s.len, 1) }?
     const buf = unsafe { slice_from_ptr(u8, raw, s.len) }
@@ -674,7 +674,7 @@ pub fn dupe_str(alloc: *Allocator, s: str): str | AllocError {
 /// Free a string from `dupe_str`, through the same allocator.
 /// Only for `dupe_str` results; freeing any other string is a
 /// contract violation.
-pub fn free_str(alloc: *Allocator, s: str): void {
+pub fn free_str(alloc: Allocator, s: str): void {
     if s.len == 0 { return }
     const buf: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(u8, bytes_from_str(s))) }
     unsafe { free_bytes(alloc, buf, s.len, 1) }
