@@ -1,0 +1,238 @@
+# Appendix B: Intrinsics reference
+
+Intrinsics are compiler builtins spelled `@name`. The list is closed: `@` is
+reserved for them, attributes use `#[...]` instead, and an unknown intrinsic
+is a compile error. This appendix is the complete list. Every program below
+compiles and runs with the current compiler; each returns exit code 42 on
+success.
+
+An invented intrinsic fails immediately:
+
+```text
+error[E0318]: unknown intrinsic `@frobnicate`; the intrinsic set is closed
+  --> d.va:2:12
+  |
+2 |     return @frobnicate(1)
+  |            ^^^^^^^^^^^^^^
+```
+
+## The closed list
+
+Signatures use `T` and `U` for types determined by the argument or by the
+expected type of the result. "Unsafe" means the intrinsic requires an
+enclosing `unsafe { ... }` block; using it in safe code is error E0400.
+
+| Intrinsic | Signature | Semantics | Unsafe |
+| --- | --- | --- | --- |
+| `@import` | `@import("path")` | Load a module or package, return its namespace. Bind with `const`. | no |
+| `@size_of` | `@size_of(T): usize` | Size of T in bytes, including padding. | no |
+| `@align_of` | `@align_of(T): usize` | Alignment of T in bytes. | no |
+| `@offset_of` | `@offset_of(T, field): usize` | Byte offset of a field within T. The field name is bare, not a string. | no |
+| `@type_info` | `@type_info(T)` | Compile-time type information value with `.size` and `.align` fields. | no |
+| `@int_cast` | `@int_cast(x): T` | Checked integer conversion. Panics if the value does not fit in T. | no |
+| `@truncate` | `@truncate(x): T` | Keep the low bits, discard the rest. Never panics. | no |
+| `@bit_cast` | `@bit_cast(x): T` | Reinterpret the bits of x as T. Same size required. | no |
+| `@ptr_cast` | `@ptr_cast(p): *U` | Reinterpret a pointer as pointing to a different type. | yes |
+| `@align_cast` | `@align_cast(p): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
+| `@byte_swap` | `@byte_swap(x): T` | Reverse the byte order of an integer. | no |
+| `@clz` | `@clz(x)` | Count leading zero bits. | no |
+| `@ctz` | `@ctz(x)` | Count trailing zero bits. | no |
+| `@pop_count` | `@pop_count(x)` | Count set bits. | no |
+| `@rotate_left` | `@rotate_left(x, n): T` | Rotate bits left by n. | no |
+| `@rotate_right` | `@rotate_right(x, n): T` | Rotate bits right by n. | no |
+| `@unaligned_load` | `@unaligned_load(p): T` | Load a T from a possibly unaligned address. | yes |
+| `@unaligned_store` | `@unaligned_store(p, value)` | Store a value at a possibly unaligned address. | yes |
+| `@volatile_load` | `@volatile_load(p): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
+| `@volatile_store` | `@volatile_store(p, value)` | Store that the compiler must not cache, merge, or elide. | no, see note |
+| `@is_error` | `@is_error(x): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
+| `@unchecked_index` | `@unchecked_index(xs, i): T` | Index a slice with no bounds check. Out of range is on you. | yes |
+
+Status notes, verified against the current compiler:
+
+- `@volatile_load` and `@volatile_store` do not currently require an
+  `unsafe` block, unlike the other raw-memory intrinsics. Treat them as
+  unsafe anyway: a volatile access through a bad pointer is still a bad
+  access. This may tighten in a future release.
+- `@unchecked_index` works on slices. Indexing an array value directly
+  currently fails in code generation; pass a slice (`xs[0..2]`) instead.
+
+## Layout: size, align, offset, type info
+
+```va
+struct Point {
+    x: i32,
+    y: i64
+}
+
+fn main(): i32 {
+    const info = @type_info(Point)
+    if @size_of(i32) != 4 { return 1 }
+    if @align_of(i64) != 8 { return 2 }
+    if @offset_of(Point, y) != 8 { return 3 }
+    if info.size != 16 { return 4 }
+    if info.align != 8 { return 5 }
+    return 42
+}
+```
+
+`Point` is 16 bytes, not 12: `y` needs 8-byte alignment, so 4 bytes of
+padding sit between `x` and `y`, and the struct size rounds up to its
+alignment. `@type_info(T)` currently exposes `.size` and `.align`, the same
+values as `@size_of(T)` and `@align_of(T)`, as one compile-time value you
+can pass around or store in a `comptime const`.
+
+## Conversions: int_cast, truncate, bit_cast
+
+The target type comes from context, usually the binding annotation:
+
+```va
+fn main(): i32 {
+    const big: i64 = 300
+    const small: u8 = @int_cast(big - 258)
+    const trunc: u8 = @truncate(big)
+    const f: f32 = 1.0
+    const bits: i32 = @bit_cast(f)
+    if bits != 1065353216 { return 1 }
+    if small != 42 { return 2 }
+    if trunc != 44 { return 3 }
+    return 42
+}
+```
+
+`@int_cast` is checked: converting 300 to `u8` panics with
+`integer cast out of range` and exit code 101, in every build mode where
+checks are kept. `@truncate` is the deliberate opposite: 300 truncated to
+`u8` is 44, the low 8 bits, no panic. Choose by intent, not by which one
+compiles. `@bit_cast` reinterprets bits without converting the value: the
+`f32` 1.0 becomes the `i32` with the same bit pattern. Plain `T(x)` casts
+cover the conversions that cannot fail; reach for these intrinsics when the
+conversion is checked, wrapping, or bitwise.
+
+## Bit operations
+
+```va
+fn main(): i32 {
+    const x: u32 = 0x12345678
+    if @byte_swap(x) != 0x78563412 { return 1 }
+    if @clz(1) != 31 { return 2 }
+    if @ctz(8) != 3 { return 3 }
+    if @pop_count(0b1011) != 3 { return 4 }
+    if @rotate_left(1, 4) != 16 { return 5 }
+    if @rotate_right(16, 4) != 1 { return 6 }
+    return 42
+}
+```
+
+These map to single hardware instructions on targets that have them. The
+count intrinsics take the operand's width from its type: `@clz(1)` on a
+32-bit value counts 31 leading zeros. Annotate the value when the width
+matters. `@byte_swap` is the endianness conversion primitive; there is no
+separate to-big-endian intrinsic because the swap is symmetric.
+
+## Pointers: ptr_cast and align_cast
+
+```va
+fn main(): i32 {
+    var x: i32 = 42
+    const p: *i32 = &x
+    unsafe {
+        const q: *u8 = @ptr_cast(p)
+        _ = q
+        const r: *i32 = @align_cast(p)
+        return *r
+    }
+}
+```
+
+Both require `unsafe`. Outside a block, the compiler stops you:
+
+```text
+error[E0400]: @ptr_cast requires an unsafe block
+  --> i.va:4:20
+  |
+4 |     const q: *u8 = @ptr_cast(p)
+  |                    ^^^^^^^^^^^^
+```
+
+`@ptr_cast` changes what a pointer points at without changing the address.
+`@align_cast` keeps the type and asserts the alignment: you promise the
+address satisfies `*T` alignment, and the compiler believes you. A wrong
+promise is undefined behavior you asked for, which is why it is unsafe.
+
+## Raw memory: unaligned and volatile access
+
+```va
+fn main(): i32 {
+    var x: i32 = 0
+    const p: *i32 = &x
+    unsafe {
+        @unaligned_store(p, 40)
+        @volatile_store(p, @unaligned_load(p) + 2)
+        return @volatile_load(p)
+    }
+}
+```
+
+`@unaligned_load` and `@unaligned_store` require `unsafe`; they exist for
+packed wire formats and file layouts where fields are not naturally aligned.
+`@volatile_load` and `@volatile_store` are for memory-mapped device
+registers: each access really happens, in order, exactly as written. As
+noted above, volatile access does not currently require `unsafe`, but write
+it inside an `unsafe` block anyway, as here, so the intent is clear and the
+code survives the rule tightening.
+
+## Unchecked indexing
+
+```va
+fn first(xs: []i32): i32 {
+    unsafe {
+        return @unchecked_index(xs, 0)
+    }
+}
+
+fn main(): i32 {
+    const xs = [42, 2]
+    return first(xs[0..2])
+}
+```
+
+Normal indexing is bounds-checked and panics out of range.
+`@unchecked_index` skips the check for hot loops where you have already
+proven the index valid. It requires `unsafe`, and an out-of-range index is
+undefined behavior, not a panic. The burden of proof moved to you; leave a
+comment saying why the index is in range.
+
+## Errors and imports
+
+`@import` and `@is_error` are the two intrinsics you will use daily:
+
+```va
+const fmt = @import("fmt")
+const io = @import("io")
+
+enum(error) ParseError {
+    BadInput
+}
+
+fn parse(ok: bool): i32 | ParseError {
+    if ok { return 42 }
+    return ParseError.BadInput
+}
+
+fn main(): void | io.IoError {
+    const good = parse(true)
+    if @is_error(good) {
+        fmt.println("unexpected error", [])?
+        return
+    }
+    fmt.println("value {}", [good])?
+    return
+}
+```
+
+`@import("fmt")` loads a standard library package by its short path; there
+is no `std.` prefix, and local files import by relative path
+(`@import("./helper")`). `@is_error(x)` tests an error union and narrows it:
+after the early return above, `good` is known to be an `i32`, so it can be
+printed directly. The postfix `?` operator is the propagation shorthand for
+the same idea when the caller can carry the error.

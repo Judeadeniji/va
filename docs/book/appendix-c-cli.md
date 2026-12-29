@@ -1,0 +1,130 @@
+# Appendix C: CLI reference
+
+Every command, its usage, its specific options, and its exit codes, taken
+from `va help <command>` on the current binary. Chapter 13 explains the
+commands; this appendix is for looking things up. If this appendix and
+`va help` disagree, `va help` wins.
+
+## Invocation forms
+
+| Form | Meaning |
+| --- | --- |
+| `va` | Print grouped help. Inside a package, build the package entry. |
+| `va ENTRY` | Build the entry file, like `va build ENTRY`. |
+| `va <command> [arguments] [options]` | Run a command. |
+| `va help [COMMAND]` | Grouped help, or one command's help. |
+| `va -h`, `va --help` | Grouped help. |
+| `va -V`, `va --version`, `va version` | Print the version, for example `va 0.1.0`. |
+| `va <command> -h`, `va <command> --help` | That command's help. |
+
+An unknown command prints grouped help plus a one-line error (with a
+did-you-mean suggestion for close spellings) and exits 2. A missing required
+argument exits 2 with usage and an example. A missing entry file exits 1.
+
+## Global options
+
+Accepted on every command, before or after the command name.
+
+| Option | Meaning |
+| --- | --- |
+| `--color <auto\|on\|off\|always\|never>` | Color output, default `auto`. `on` = `always`, `off` = `never`. Non-empty `NO_COLOR` disables color when no flag is given. |
+| `--message-format <human\|json>` | Diagnostic/output format, default `human`. |
+| `--json` | Shorthand for `--message-format=json` where JSON output exists. |
+| `-v`, `--verbose` | Show progress and timing. |
+| `-q`, `--quiet` | Suppress informational output and warnings. |
+| `-h`, `--help` | Show help. |
+
+## Compile options
+
+Accepted by `build`, `run`, `check`, `test`, `bench`, and `dump`, unless
+noted. `ENTRY` is a `.va` file; omitted, the entry is `va.toml`'s `entry`,
+else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
+`src/lib.va`).
+
+| Option | Meaning |
+| --- | --- |
+| `-t`, `--target <ARCH-OS>` | Target triple, default host. See `va targets`. Also on `lex` and `lsp`. |
+| `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. |
+| `--release-safe` | Optimized, all safety checks kept. |
+| `--release-fast` | Optimized for speed, costly checks dropped, no undefined behavior emitted. |
+| `--release-small` | Optimized for size, safety checks kept. Currently fails in the backend; see chapter 13. |
+| `--freestanding` | Build without a hosted runtime. |
+| `--sanitize <address,leak,thread,undefined>` | Enable sanitizer checks. |
+| `-g`, `--debug-info` | Emit debug info. |
+| `-W<WARN>` | Warning policy, for example `-Werror`, `-Wno-unused`, `-Wno-deprecated`. |
+| `--error-limit <N>` | Stop after N errors, default 20. `0` means all. |
+| `-l <LIB>` | Link against a library. Repeatable. |
+| `-o`, `--output <FILE>` | Output path. `build`/`run` only, plus `dump`. Default: entry file stem, plus `.exe` on Windows or `.wasm` for wasm. `dump` default is stdout. |
+
+## Project commands
+
+| Command | Usage | Notes | Exit codes |
+| --- | --- | --- | --- |
+| `new` | `va new <NAME>` | Create package `NAME` with `va.toml` and `src/main.va`. Prints `created package NAME` and the next step. | 0 success, 1 failure, 2 usage |
+| `init` | `va init [NAME]` | Initialize a package in this directory. Name defaults to the directory name. | 0, 1, 2 |
+
+## Compile commands
+
+| Command | Usage | Notes | Exit codes |
+| --- | --- | --- | --- |
+| `build` | `va build [ENTRY] [options]` | Compile to an executable. Default name is the entry stem, or the package name for a package build. | 0 success, 1 compile failure, 2 usage, 101 panic |
+| `run` | `va run [ENTRY] [options] [-- ARGS...]` | Compile and run. Everything after `--` goes to the program. | The program's own code; 1 compile failure, 2 usage, 101 panic |
+| `check` | `va check [ENTRY] [options]` | Type-check only, no binary. No `-o`. | 0, 1, 2, 101 |
+| `test` | `va test [ENTRY] [options]` | Run `test "name" { ... }` blocks. Extra option: `--filter <TEXT>`. JSON: one object per test plus a summary. | 0 all passed, 1 failures or compile failure, 2 usage |
+| `bench` | `va bench [ENTRY] [options]` | Run `bench "name" { ... }` blocks. Extra option: `--filter <TEXT>`. | 0, 1, 2 |
+
+## Source tools
+
+| Command | Usage | Notes | Exit codes |
+| --- | --- | --- | --- |
+| `fmt` | `va fmt <FILE\|DIR\|-> [--check]` | Format a file, a directory of `.va` files, or stdin (`-`, printed to stdout). `--check` verifies only. | 0 clean, 1 not formatted, 2 usage |
+| `fix` | `va fix <FILE> [--dry-run]` | Format, then report lint warnings. `--dry-run` writes nothing. Also accepts `--check`. | 0 clean, 1 warnings with `--check`, 2 usage |
+| `lint` | `va lint <FILE> [--check]` | Report lint warnings (`L` codes). Without `--check`, warnings still exit 0. | 0 clean, 1 warnings with `--check`, 2 usage |
+| `doc` | `va doc <FILE> [--message-format=json]` | Generate API documentation from `///` comments. HTML on stdout, or a JSON array of `name`/`kind`/`doc` objects. | 0, 1, 2, 101 |
+| `dump` | `va dump [ENTRY] [--mir \| --llvm \| --asm] [-o FILE]` | Print MIR (default), LLVM IR (`--llvm`, alias `--llvm-ir`), or assembly. Choose only one. There are no `--emit-*` flags. | 0, 1, 2, 101 |
+| `lex` | `va lex <FILE>` | Print the token stream with byte offsets. Accepts `-t`. | 0, 1, 2, 101 |
+| `explain` | `va explain <CODE>` | Explain a diagnostic code, for example `va explain E0307`. Unknown code exits 1. | 0, 1, 2, 101 |
+| `lsp` | `va lsp` | Language server over stdio. Accepts `-t`. Editors launch this. | 0, 1, 2, 101 |
+
+## Package commands
+
+See chapter 10 for the package model. All of these operate on the package in
+the current directory.
+
+| Command | Usage | Notes | Exit codes |
+| --- | --- | --- | --- |
+| `add` | `va add <NAME> <PATH>` | Add a path dependency. Updates `va.toml` and `va.lock`. | 0, 1, 2, 101 |
+| `remove` | `va remove <NAME>` | Remove a dependency. | 0, 1, 2, 101 |
+| `update` | `va update [--registry DIR]` | Resolve and lock dependencies in `va.lock`. | 0, 1, 2, 101 |
+| `publish` | `va publish [--dry-run] [--registry DIR]` | Publish this package to a registry directory. `--dry-run` previews files and hash, writes nothing. | 0, 1, 2, 101 |
+
+## Meta commands
+
+| Command | Usage | Notes | Exit codes |
+| --- | --- | --- | --- |
+| `completions` | `va completions <bash\|zsh\|fish>` | Print shell completions to stdout. Other shell names exit 2. | 0, 1, 2, 101 |
+| `env` | `va env` | Print version, lib path, std path, cache dir, host target. | 0, 1, 2, 101 |
+| `targets` | `va targets` | List supported target triples, one per line. | 0, 1, 2, 101 |
+| `help` | `va help [COMMAND]` | Grouped help, or one command's help. Unknown command exits 2. | 0, 1, 2, 101 |
+| `version` | `va version` | Print the version. Same as `va -V` and `va --version`. | 0, 1, 2, 101 |
+
+Supported targets: `x86_64`, `aarch64`, `riscv64`, `x86`, `arm`, and
+`wasm32`, each for `linux`, `macos`, `windows`, `freebsd`, and
+`freestanding`, written as `ARCH-OS` (for example `aarch64-linux`).
+
+## Exit codes, summarized
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Success. For `test`/`bench`, everything passed. Warnings alone still exit 0. |
+| 1 | Compile failure, test failure, `fmt --check` or `lint --check` findings, unknown `explain` code, missing entry file. |
+| 2 | Usage error: unknown command or option, invalid option value, missing argument. |
+| 101 | Panic. For `va run`, the program's panic. |
+| other | `va run` forwards the program's own exit code. |
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `NO_COLOR` | Non-empty disables color when no `--color` flag is given. |
+| `VA_BACKTRACE` | `0` suppresses panic backtraces. `1` or `full` shows them (the default). |

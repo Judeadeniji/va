@@ -1,0 +1,487 @@
+# Modules and packages
+
+Every program so far has lived in one file. Real programs split code
+across files, reuse libraries, and pin the versions they depend on.
+VA has three levels for that: a file is a module, a directory with a
+manifest is a package, and packages depend on other packages through
+the manifest. There is no module declaration syntax to keep in sync
+with the filesystem. The path is the name.
+
+This chapter covers imports, visibility, the `va.toml` manifest,
+dependencies, and publishing. Type functions from
+[Chapter 9](09-type-functions-and-comptime.md) cross modules like
+other exported items; that chapter shows a two-file example.
+
+## Imports are const values
+
+You have already seen the import form in every program that prints:
+
+```va-fragment
+const fmt = @import("fmt")
+```
+
+`@import` is a compiler intrinsic. It takes a string literal, never a
+runtime string, and returns the module as a value: a namespace of the
+module's exported names. You bind it with `const`, under a name you
+choose, and reach its members through that name: `fmt.println(...)`.
+Imports are resolved at compile time, so the binding is a compile-time
+constant like any other `const`.
+
+Standard library packages use short top-level paths. It is
+`@import("fmt")`, `@import("thread")`, `@import("os")`. There is no
+`std.` prefix to type, and no wildcard import that dumps names into
+your file. Every name from another module is qualified by its import
+binding, so a reader can always tell where a name came from. There is
+also no prelude injecting names: if a file uses `fmt`, the import is
+at the top of the file.
+
+The binding name is yours. Nothing requires it to match the package:
+
+```va
+const fmt = @import("fmt")
+const h = @import("./helper")
+
+fn main(): void | io.IoError {
+    fmt.println("{}", [h.answer()])?
+    return
+}
+```
+
+The program above is one file of a two-file example. The second file,
+`helper.va`, sits beside it:
+
+```va
+pub fn answer(): i32 {
+    return 42
+}
+```
+
+Output:
+
+```text
+42
+```
+
+## Local modules
+
+A relative path imports a sibling file. `@import("./helper")` loads
+`helper.va` in the same directory as the importing file. The `.va`
+extension is left off. A directory can also be a module: if `geo/` is
+a directory containing `index.va`, then `@import("./geo")` loads that
+`index.va`. Only `index.va` is importable from outside the directory;
+the other files in it are its private implementation, reached by
+relative imports from inside.
+
+Files that nothing imports are not compiled. The compiler follows the
+import graph from the entry file, so a stray file in the directory
+costs nothing and breaks nothing.
+
+Import cycles are an error. If `main.va` imports `a.va` and `a.va`
+imports `main.va` back, the compiler says so and suggests the fix:
+
+```text
+error[E0203]: these files import each other in a circle involving
+main.va. Break the circle by moving the shared code into a third file
+```
+
+Move the shared code into a third file that both can import. That is
+almost always the right shape anyway.
+
+## Visibility: pub and pub(package)
+
+Everything in a module is private unless marked `pub`. In the example
+above, `answer` is exported because it is declared `pub fn`. Remove
+the `pub` and the import still works, but the member does not:
+
+```va-fragment
+const helper = @import("./helper")
+
+fn main(): i32 {
+    return helper.secret()
+}
+```
+
+```text
+error[E0202]: `secret` is private to module `./helper`, so it cannot
+be used here. Mark it `pub` in that module if it should be shared
+```
+
+Private by default means the public surface of a module is a deliberate
+list. Internal helpers stay internal, and renaming one cannot break
+another file.
+
+Between private and public there is `pub(package)`: visible to every
+module in the same package, invisible to packages that depend on
+yours. It is the right level for code shared across your own files
+that you do not want to promise to the world:
+
+```va
+const fmt = @import("fmt")
+const helper = @import("./helper")
+
+fn main(): void | io.IoError {
+    fmt.println("{}", [helper.answer()])?
+    return
+}
+```
+
+with `helper.va` beside it:
+
+```va
+pub(package) fn answer(): i32 {
+    return 42
+}
+```
+
+Output:
+
+```text
+42
+```
+
+The same call from another package is refused, with a diagnostic that
+names both files and explains the two ways out: mark it `pub`, or move
+the caller into the package.
+
+Visibility is per item, and for struct fields it is per field
+(Chapter 6). A `pub struct` with private fields can be named and
+passed around by other modules, but only its own module can look
+inside. That is how you build a type with invariants.
+
+## When imports go wrong
+
+Three import mistakes cover most of what you will see.
+
+An import that resolves to nothing: no such file, no dependency in the
+manifest, no standard library package of that name.
+
+```text
+error[E0202]: unknown import "nope" from main.va: no such file,
+manifest dependency, or stdlib package. Check the path, or declare it
+in va.toml
+```
+
+A member that does not exist on a module that does:
+
+```text
+error[E0202]: module `os` has no member `args`
+```
+
+Check the spelling, and check that the member is `pub` in its module.
+A private member produces the private diagnostic from the previous
+section instead, so the two cases are easy to tell apart.
+
+A local file shadowing a standard library package. If your directory
+contains `fmt.va` and some file writes `@import("fmt")`, the compiler
+refuses to guess which one you meant:
+
+```text
+error[E0202]: import "fmt" is ambiguous: the local file fmt.va shadows
+the standard library package of that name. Rename the local file, or
+import it by its relative path ("./fmt")
+```
+
+Rename the local file. Shadowing the standard library is a trap for
+every future reader of the code, including you.
+
+## Re-exports and diamond imports
+
+A module can re-export another module by binding its import with
+`pub const`. Importers then reach through it:
+
+```va
+const fmt = @import("fmt")
+const middle = @import("./middle")
+
+fn main(): void | io.IoError {
+    fmt.println("{}", [middle.inner.answer()])?
+    return
+}
+```
+
+with `middle.va` and `inner.va` beside it, two more files of the same
+example:
+
+```va
+pub const inner = @import("./inner")
+```
+
+```va
+pub fn answer(): i32 {
+    return 42
+}
+```
+
+Output:
+
+```text
+42
+```
+
+This is how a package presents one entry module that gathers its
+parts: `src/lib.va` re-exports the submodules that make up the public
+API, and the rest stay private.
+
+Status note: re-exporting a single function by value, as in
+`pub const answer = inner.answer`, does not compile correctly today.
+Re-export the module, as above, or write a small `pub fn` wrapper that
+calls through.
+
+Diamond imports are fine. If `a.va` and `b.va` both import
+`shared.va`, and `main.va` imports both, there is one `shared` module,
+not two copies:
+
+```va
+const fmt = @import("fmt")
+const a = @import("./a")
+const b = @import("./b")
+
+fn main(): void | io.IoError {
+    fmt.println("{}", [a.value() + b.value()])?
+    return
+}
+```
+
+with `a.va`, `b.va`, and `shared.va` beside it:
+
+```va
+const shared = @import("./shared")
+
+pub fn value(): i32 {
+    return shared.base()
+}
+```
+
+```va
+const shared = @import("./shared")
+
+pub fn value(): i32 {
+    return shared.base()
+}
+```
+
+```va
+pub fn base(): i32 {
+    return 21
+}
+```
+
+Output:
+
+```text
+42
+```
+
+## Packages and the manifest
+
+A package is a directory with a `va.toml` manifest. Create one with
+`va new`, or turn the current directory into a package with `va init`:
+
+```sh
+va new myapp
+cd myapp
+va run
+```
+
+`va new` creates two files: `va.toml` and `src/main.va`. The manifest
+looks like this:
+
+```toml
+name = "myapp"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+```
+
+- `name` is the package name. It is how other packages import yours.
+- `version` is a semantic version: major, minor, patch. Before 1.0, a
+  minor bump may break compatibility and a patch bump may not.
+- `edition` is the language edition the package is written against.
+  The language versions separately from packages, so a package keeps
+  compiling under the rules it declared.
+- `[dependencies]` lists the packages yours depends on. It starts
+  empty.
+
+The entry point is `src/main.va` for a program and `src/lib.va` for a
+library. A single `.va` file with a `main` function also runs without
+any manifest, as every example so far has; you only need a package
+when you want dependencies or a library others can import.
+
+## Dependencies
+
+The everyday dependency is a path dependency: another package on disk.
+Suppose `../greeter` is a library package whose `src/lib.va` exports
+an `answer` function. Add it and import it by name:
+
+```sh
+va add greeter ../greeter
+```
+
+`va add` writes the dependency into `va.toml` and records it in the
+lockfile:
+
+```toml
+[dependencies]
+greeter = { path = "../greeter" }
+```
+
+Now `@import("greeter")` resolves to that package's entry module:
+
+```va-fragment
+const fmt = @import("fmt")
+const greeter = @import("greeter")
+
+fn main(): void | io.IoError {
+    fmt.println("{}", [greeter.answer()])?
+    return
+}
+```
+
+This program prints `42` when `greeter` exports an `answer` returning
+42. It is shown as a fragment because it needs the second package
+beside it; the path dependency round trip above is the way to run it.
+
+The lockfile, `va.lock`, records exactly what was resolved, with a
+SHA-256 content hash per dependency:
+
+```text
+# va.lock v2 - generated by va update; do not edit. Hashes are SHA-256.
+greeter 0.1.0 path:../greeter sha256:f6046707...
+```
+
+Commit `va.lock`. It is what makes a build reproducible: the same
+manifest and lockfile resolve to the same code, and the hash proves
+the code did not change under you. `va update` re-resolves
+dependencies and rewrites the lockfile. `va remove NAME` drops a
+dependency from both files. Builds themselves are offline; the network
+is only touched by the commands that fetch, never by `va build` or
+`va run`.
+
+Other dependency forms exist in the manifest. A version dependency,
+`greeter = "0.1.0"`, resolves from a registry (next section). A git
+dependency must pin a revision or tag, because an unpinned branch
+would make builds unreproducible, and the compiler says so if you
+leave it out:
+
+```toml
+greeter = { git = "https://example.com/greeter.git", rev = "<commit sha>" }
+```
+
+A tarball dependency names a URL and the SHA-256 of the archive, so
+the download can be verified before it is trusted:
+
+```toml
+greeter = { url = "https://example.com/greeter.tar.gz", sha256 = "<hash>" }
+```
+
+Status note: path dependencies and the local registry below work end
+to end today. The git and tarball forms are parsed, pinned, and
+locked, but fetching and importing through them is not yet reliable;
+prefer a path dependency or the local registry for now.
+
+## Publishing and the registry
+
+`va publish` publishes your package to a registry. Always look before
+you leap:
+
+```sh
+va publish --dry-run
+```
+
+```text
+dry run: would publish greeter 0.1.0 (2 files, hash f6046707...) to
+registry/greeter/0.1.0
+src/lib.va
+va.toml
+```
+
+The dry run lists exactly which files would be published and the
+content hash they produce, and writes nothing. When it looks right,
+publish for real, optionally choosing the registry directory:
+
+```sh
+va publish --registry ../registry
+```
+
+A registry is a directory laid out by name and version:
+`registry/greeter/0.1.0/` holds the published `va.toml` and sources.
+A consumer declares a version dependency and points the toolchain at
+the registry with the `VA_REGISTRY` environment variable:
+
+```sh
+VA_REGISTRY=../registry va update
+VA_REGISTRY=../registry va run
+```
+
+`va update` resolves `greeter = "0.1.0"` from that registry and locks
+it with its hash, the same as a path dependency. If the version is
+not in the registry, the error tells you where it looked and what to
+do: publish it there, set `VA_REGISTRY`, or use a path dependency.
+
+Status note: the registry protocol and the local, directory-based
+registry work today, which is enough for a team to share packages
+from a shared folder or a checked-in directory. There is no official
+hosted registry yet; that deployment comes later. Until then, path
+dependencies and local registries are the supported routes. One known
+rough edge: `va update --registry DIR` accepts the flag but does not
+honor it yet, so use `VA_REGISTRY` as shown above.
+
+## Common mistakes
+
+- Forgetting `pub` and then wondering why the member is invisible. The
+  diagnostic names the module and the fix.
+- Importing a sibling without the relative path. `@import("helper")`
+  looks for a dependency or standard library package;
+  `@import("./helper")` is the file beside you.
+- Naming a local file after a standard library package, such as
+  `fmt.va`. The compiler calls it ambiguous; rename the file.
+- Editing `va.lock` by hand. It is generated; change `va.toml` and run
+  `va update`.
+- Depending on a git branch without a pinned `rev` or `tag`. Pin it,
+  or the build is not reproducible and the compiler refuses.
+- Forgetting `pub` on a generic function another module should
+  instantiate. Type functions cross module boundaries like other
+  items (Chapter 9), so they follow the same visibility rules:
+  private until exported.
+
+## Summary
+
+- A file is a module, a directory with `va.toml` is a package, and
+  `@import` binds a module as a `const` value under a name you choose.
+- Standard library paths are short: `@import("fmt")`, never a `std.`
+  prefix. Local files use relative paths: `@import("./helper")`, and a
+  directory module is imported through its `index.va`.
+- Everything is private unless marked `pub`. `pub(package)` shares
+  within your package only. Visibility is per item and per struct
+  field.
+- Unknown imports, unknown members, private members, ambiguous
+  shadowing, and import cycles each have a diagnostic that names the
+  problem and the fix.
+- Re-export a module with `pub const inner = @import("./inner")`.
+  Diamond imports share one module instance. Type functions cross
+  too, including through re-exports: `helper.max(i32, ...)`,
+  `helper.List(i32)`, and generic methods with dot syntax
+  (Chapter 9).
+- `va new` and `va init` create packages. The manifest carries name,
+  version, edition, and dependencies.
+- `va add NAME PATH`, `va remove NAME`, and `va update` manage
+  dependencies. `va.lock` pins resolutions with SHA-256 hashes; commit
+  it. Builds are offline.
+- `va publish --dry-run` previews a publish; `va publish --registry
+  DIR` writes to a local registry, and consumers resolve version
+  dependencies through `VA_REGISTRY`. No official hosted registry yet.
+
+## Exercises
+
+1. Split a program you wrote earlier into `main.va` and `helper.va`.
+   Make one helper function `pub`, one `pub(package)`, and one
+   private. Call all three from `main.va` and read the diagnostics.
+2. Create two packages with `va new`, turn one into a library with
+   `src/lib.va`, and depend on it from the other with `va add`. Check
+   what landed in `va.toml` and `va.lock`.
+3. Publish your library to a local registry with
+   `va publish --registry ../registry`, switch the consumer to a
+   version dependency, and resolve it with `VA_REGISTRY` set.
+4. Create an import cycle between two files on purpose, then break it
+   the way the diagnostic suggests.

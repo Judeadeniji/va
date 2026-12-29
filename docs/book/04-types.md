@@ -1,0 +1,499 @@
+# Types
+
+VA is statically typed: every value has a type, known at compile time, and the compiler checks that you only do things
+that make sense for that type. [Bindings and values](03-bindings-and-values.md) showed how to name values. This
+chapter is about what those values can be.
+
+Two ideas run through everything below. Sizes are explicit: there is no `int` whose width depends on the platform and
+no `number` that is secretly a float, so layout and overflow behavior do not change when you cross-compile. And
+conversions are explicit: VA never quietly turns an `i32` into an `i64`, or an integer into a float, because each such
+conversion can lose information and the loss should be visible where it happens.
+
+## Scalar types
+
+| Type | Meaning |
+| --- | --- |
+| `i8` `i16` `i32` `i64` | signed integers of 8, 16, 32, and 64 bits |
+| `u8` `u16` `u32` `u64` | unsigned integers of 8, 16, 32, and 64 bits |
+| `isize` `usize` | signed and unsigned integers the width of a pointer |
+| `f32` `f64` | 32-bit and 64-bit floating point |
+| `bool` | `true` or `false` |
+| `str` | immutable UTF-8 text: a pointer plus a byte length |
+| `void` | the unit type, mostly for functions that return nothing |
+
+`isize` and `usize` are for sizes, lengths, and indexes. They are distinct types, not aliases for `i64` and `u64`, so
+code that typechecks on a 64-bit host does not silently depend on that width. Wider types such as 128-bit integers
+are not part of the language today. `bool` has exactly two values and no conversion to or from integers, so the C
+habit of treating `0` as false does not compile; conditions must be `bool` (see
+[Functions and control flow](05-functions-and-control-flow.md)). `void` is the type of a function that returns nothing
+useful, as in `fn main(): void`; it is also a value, so `return void` is allowed.
+
+## Literals
+
+Integer literals can be decimal, hexadecimal, octal, or binary, and underscores may separate digit groups. Float
+literals use a decimal point or an exponent. Character literals use single quotes and hold the character's code.
+String literals use double quotes, have type `str`, and support the usual escapes: `\n`, `\t`, `\"`, `\\`, `\0` for a
+NUL byte, and `\x` plus two hex digits for a raw byte.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const a = 42
+    const b = 0x2A
+    const c = 0o52
+    const d = 0b101010
+    const population = 1_000_000
+    const scaled = 1.5e2
+    _ = fmt.println("{} {} {} {} {} {}", [a, b, c, d, population, scaled])
+    _ = fmt.println("{} {} {}", ['a', i32('a'), i32('\n')])
+    _ = fmt.println("tab\tnewline\nquote\" backslash\\", [])
+    _ = fmt.println("{} {}", ["A\x42C", "a\0b".len])
+}
+```
+
+Output:
+
+```text
+42 42 42 42 1000000 150
+a 97 10
+tab	newline
+quote" backslash\
+ABC 3
+```
+
+Note that `"a\0b"` has length 3: a `str` carries its length, so NUL bytes are ordinary content, not terminators.
+Without an annotation, an integer literal is `i32` and a float literal is `f64`. With an annotation, the literal takes
+that type if it fits; if it does not, as in this fragment, it is a compile error, not a silent wrap. The same check
+rejects negative literals for unsigned types.
+
+```va-fragment
+const x: u8 = 256
+```
+
+```text
+error[E0306]: integer literal 256 does not fit in u8
+```
+
+## No implicit conversions, explicit casts
+
+VA does not convert between numeric types automatically, not even when it looks harmless. Adding an `i32` and an
+`i64` is an error, shown under common mistakes. Implicit widening hides cost and rounding: a large `i64` converted to
+`f64` loses precision, a float converted to an integer truncates, and a wide integer converted to a narrow one can
+wrap. VA makes you write the conversion as `T(x)`, the target type applied to the value, as in Go.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const a: i32 = 40
+    const b: i64 = 2
+    _ = fmt.println("{}", [i64(a) + b])
+    _ = fmt.println("{} {}", [i32(42.9), f64(42)])
+    _ = fmt.println("{} {}", [i32(-42.9), u8(300)])
+}
+```
+
+Output:
+
+```text
+42
+42 42
+-42 44
+```
+
+Float to integer casts truncate toward zero for both signs. Integer to float casts produce the nearest representable
+float, an approximation for very large integers. Narrowing integer casts keep the low bits, so `u8(300)` is `44`.
+The cast is right there in the source, greppable and reviewable, which is the whole point.
+
+The same rule applies to assignment. Binding an `i32` value where an `i64` is annotated is an error, and the
+diagnostic suggests the cast:
+
+```va-fragment
+const x = 42
+const y: i64 = x
+```
+
+```text
+error[E0300]: binding: expected i64, found i32. VA does not convert types automatically; convert explicitly, for example `i64(value)`, if that is what you meant
+```
+
+The only implicit conversions are safe by construction: array to slice, value to optional of that type, and pointer
+to optional pointer, all covered below. For a second name for a type, declare a transparent alias with `type`, as in
+this fragment; it is the same type, not a new one. For a genuinely distinct type, declare a `struct` instead, covered
+with enums and methods later in the book.
+
+```va-fragment
+type Meters = f64
+const distance: Meters = 42.5
+const plain: f64 = distance
+```
+
+## Operators
+
+The arithmetic operators are `+`, `-`, `*`, `/`, and `%`, plus unary `-`. Comparison operators are `==`, `!=`, `<`,
+`<=`, `>`, and `>=`, and they produce a `bool`. Both operands must share a type, per the conversion rules above.
+
+Integer division truncates toward zero and the remainder takes the sign of the dividend, as in C, Rust, and Go, so
+`a == (a / b) * b + a % b` always holds. Boolean operators are `&&`, `||`, and `!`; `&&` and `||` short-circuit. One
+caution: `||` is also the optional fallback spelling, as in `maybe || 7` (see
+[Errors and optionals](07-errors-and-optionals.md)); the type of the left operand tells the two uses apart. Bitwise
+operators are `&`, `|`, `^`, `~`, `<<`, and `>>`, most readable with binary literals.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    _ = fmt.println("{} {} {} {}", [7 / 2, 7 % 2, -7 / 2, -7 % 2])
+    _ = fmt.println("{} {}", [7.0 / 2.0, 7.0 % 2.0])
+    const a = true
+    const b = false
+    _ = fmt.println("{} {} {}", [a && b, a || b, !b])
+    _ = fmt.println("{} {} {}", [1 < 2, 2 == 2, 2 != 2])
+    _ = fmt.println("{} {} {}", [0b1100 & 0b1010, 0b1100 | 0b1010, 0b1100 ^ 0b1010])
+    _ = fmt.println("{} {} {}", [1 << 5, 64 >> 2, ~0])
+    var flags = 0b0101
+    flags |= 0b0010
+    flags <<= 1
+    _ = fmt.println("{}", [flags])
+}
+```
+
+Output:
+
+```text
+3 1 -3 -1
+3.5 1
+false true true
+true true false
+8 14 6
+32 16 -1
+14
+```
+
+## Overflow and bounds checks panic
+
+In the default debug build mode, integer overflow is checked. Adding past the largest value of a type does not wrap
+and does not produce undefined behavior: the program panics, prints where it happened, and exits with code 101.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    var x: i8 = 127
+    x += 1
+    _ = fmt.println("{}", [x])
+}
+```
+
+Saved as `overflow.va` and run with `va run overflow.va`, it prints this and exits with status 101:
+
+```text
+thread 0 panicked: integer overflow at overflow.va:5:5
+
+stack backtrace:
+   0: main
+```
+
+Division by zero panics the same way, with the message `division by zero`. Indexing outside an array, slice, or
+string panics with `index out of bounds`:
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const xs: [3]i32 = [10, 20, 30]
+    var i = 3
+    _ = fmt.println("{}", [xs[i]])
+}
+```
+
+Saved as `bounds.va`, it prints `thread 0 panicked: index out of bounds at bounds.va:6:28`, followed by the same
+backtrace, and exits with status 101.
+
+A panic is a bug report, not control flow: the program reached a state the programmer did not intend, and stopping
+loudly beats continuing with a wrapped number or a read from the wrong memory. Expected failures are values handled
+with error unions and optionals, not panics. Build modes can trade some checks for speed (see the tooling chapter),
+but no mode ever emits undefined behavior.
+
+## Arrays and slices
+
+An array type is `[N]T`: a fixed number `N` of elements of type `T`, stored together as a value, with the length part
+of the type, so `[3]i32` and `[4]i32` differ. Indexing is from zero and bounds checked. A bracket literal gets its
+meaning from the expected type; without an annotation, same-typed values infer an array of matching length.
+
+A slice type is `[]T`: a view over a run of elements, a pointer plus a length. It does not own its elements and must
+not outlive its backing storage, which the compiler checks ([Memory](08-memory.md) has the full story). Treat a slice
+as a window you look through, not a container you keep. An array converts to a slice implicitly, and `xs[lo..hi]`
+slices half-open, covering indexes `lo` to `hi - 1`; either end may be omitted.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const xs: [3]i32 = [10, 20, 30]
+    var total = 0
+    for x in xs {
+        total += x
+    }
+    _ = fmt.println("{} {}", [xs[0], total])
+    const view: []i32 = xs[1..3]
+    _ = fmt.println("{} {} {}", [view[0], view[1], view.len])
+    const whole: []i32 = xs
+    const tail: []i32 = xs[1..]
+    const head: []i32 = xs[..2]
+    const empty: []i32 = []
+    _ = fmt.println("{} {} {} {}", [whole.len, tail.len, head.len, empty.len])
+    const inferred = [10, 20, 30]
+    _ = fmt.println("{}", [inferred[2]])
+}
+```
+
+Output:
+
+```text
+10 60
+20 30 2
+3 2 2 0
+30
+```
+
+Writing through a mutable slice writes into the backing array, and elements of a `const` array cannot be assigned,
+because mutability comes from the binding. That also explains a type you cannot write: `[]const T` is not a type in
+VA, since there is no `const` type qualifier.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    var xs: [3]i32 = [10, 20, 30]
+    xs[1] = 99
+    var view: []i32 = xs[0..2]
+    view[0] = 11
+    _ = fmt.println("{} {} {}", [xs[0], xs[1], view.len])
+}
+```
+
+Output:
+
+```text
+11 99 2
+```
+
+Slices are the right parameter type for "some number of elements": the length travels with the pointer, so no separate
+count can disagree with it (see [Functions and control flow](05-functions-and-control-flow.md)). Status note: reading
+`.len` directly on an array currently hits a compiler code generation bug, so the examples avoid it; taking a slice
+first gives a `.len` that works today.
+
+## Strings are not byte slices
+
+`str` has a `.len`, can be indexed, and can be sliced, but it is its own type, an immutable UTF-8 slice, not
+interchangeable with `[]u8`. A `[]u8` is bytes that might mean anything; a `str` is bytes that are valid UTF-8 text,
+so conversion from untrusted bytes happens at one explicit, checked boundary. Indexing gives a byte, not a character,
+and `.len` counts bytes:
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const s: str = "hello"
+    _ = fmt.println("{} {}", [s.len, s[1]])
+    _ = fmt.println("{}", [s[1..3]])
+}
+```
+
+Output:
+
+```text
+5 101
+el
+```
+
+`s[1]` is `101`, the byte value of `e`. For ASCII, bytes and characters coincide; with multi-byte characters, byte
+indexes can land mid-character, so real text processing iterates over code points with library helpers. Slicing is a
+view of the same bytes, with no copying and no terminator. NUL-terminated C strings are a separate FFI concern.
+
+## Tuples
+
+A tuple type is `[T, U, ...]`: a fixed group of values that may have different types, sharing bracket syntax with
+arrays; the expected type decides which a literal is, and a mixed-type literal with no expected type is a tuple.
+Elements are read with `.0`, `.1`, and so on (out of range is a compile error), or destructured as in
+[Bindings and values](03-bindings-and-values.md). Tuples have no methods and cannot grow; they suit small,
+short-lived groupings, most often returning two values from a function.
+
+```va
+const fmt = @import("fmt")
+
+fn divmod(a: i32, b: i32): [i32, i32] {
+    const result: [i32, i32] = [a / b, a % b]
+    return result
+}
+
+fn main(): void {
+    const pair: [i32, str] = [42, "answer"]
+    _ = fmt.println("{} {}", [pair.0, pair.1])
+    const [n, word] = pair
+    _ = fmt.println("{} {}", [n, word])
+    const mixed = [42, "answer"]
+    _ = fmt.println("{} {}", [mixed.0, mixed.1])
+    const qr: [i32, i32] = divmod(43, 10)
+    _ = fmt.println("{} {}", [qr.0, qr.1])
+}
+```
+
+Output:
+
+```text
+42 answer
+42 answer
+42 answer
+4 3
+```
+
+Status note: the annotated `const result` in `divmod` is load-bearing today. Returning the bracket literal directly
+currently infers an array instead of the declared tuple type, so the caller sees `[2]i32`; binding the annotated
+constant first is the workaround. Annotate tuple bindings generally. And when a grouping outlives one function,
+prefer a named `struct` with named fields; tuples are for the quick, local case.
+
+## A preview of optionals
+
+An optional type is `?T`: either a `T` or the absence of one, written `null`. Optionals are how VA represents "maybe"
+without sentinel values or null pointers. A plain `T` converts to `?T` implicitly, so present values need no
+ceremony:
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const present: ?i32 = 42
+    const absent: ?i32 = null
+    if (present) |v| {
+        _ = fmt.println("present {}", [v])
+    } else {
+        _ = fmt.println("absent", [])
+    }
+    if (absent) |v| {
+        _ = fmt.println("present {}", [v])
+    } else {
+        _ = fmt.println("absent", [])
+    }
+}
+```
+
+Output:
+
+```text
+present 42
+absent
+```
+
+`if (present) |v|` tests for presence and binds the inner value, a plain `i32` in that branch, so the absent case can
+never be used as a number. The full treatment, including the `||` fallback and the `.?` assert-present operator, is
+in [Errors and optionals](07-errors-and-optionals.md). Status note: `maybe || 7` currently works when present but
+panics when `null` instead of producing the fallback, so use the `if` form until that is fixed.
+
+## A preview of pointers
+
+A pointer type is `*T`: the address of a single `T`. Pointers are never null; a pointer that might be absent is an
+optional pointer, `?*T`. There is no pointer arithmetic on `*T`. For runs of elements there are two more forms:
+`[*]T`, a many-pointer with no length, and `[*:0]u8`, a many-pointer to bytes terminated by a zero byte, which is the
+shape of a C string.
+
+Taking an address uses `&`, and dereferencing uses prefix `*`. Raw pointer dereference requires an `unsafe` block,
+because the compiler cannot prove a raw pointer is valid the way it proves a slice is in bounds:
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    var x = 41
+    const p: *i32 = &x
+    unsafe {
+        *p += 1
+    }
+    _ = fmt.println("{}", [x])
+}
+```
+
+Output:
+
+```text
+42
+```
+
+Prefer slices, which carry their length and are checked, over many-pointers, which carry neither; pointers earn their
+place at hardware and FFI boundaries. [Memory](08-memory.md) gives the full account of `unsafe`. To see what the
+compiler makes of these types, `va dump --mir`, `va dump --llvm`, and `va dump --asm` print the intermediate forms.
+
+## Common mistakes
+
+Mixing numeric types and expecting a quiet conversion. The fix is an explicit cast on one side, chosen so the result
+type is the one you meant:
+
+```va-fragment
+const a: i32 = 40
+const b: i64 = 2
+const total = a + b
+```
+
+```text
+error[E0305]: arithmetic on i32 and i64; operands must share a numeric type, no implicit conversion
+```
+
+Adding a number and a `bool`, C style. VA has no truthy integers:
+
+```va-fragment
+const x = 1
+const y = x + true
+```
+
+```text
+error[E0305]: arithmetic on i32 and bool; operands must share a numeric type, no implicit conversion
+```
+
+Treating text as bytes, or bytes as text. Convert explicitly at the boundary where validity is checked:
+
+```va-fragment
+const bytes: []u8 = "abc"
+```
+
+```text
+error[E0300]: binding: expected []u8, found str. These are different types and VA does not convert between them automatically
+```
+
+Writing a `const` qualifier into a type. Mutability lives on the binding:
+
+```va-fragment
+const xs: []const i32 = [1, 2]
+```
+
+```text
+error[E0116]: `[]const T` is not a type: mutability is governed by the binding, not a `const` type qualifier
+```
+
+Each diagnostic names the rule and usually spells out the fix; `va explain E0300` gives the longer version. The
+compact reference for every type form here is [Appendix A](appendix-a-syntax.md).
+
+## Summary
+
+- Integers are sized and explicit: `i8` to `i64`, `u8` to `u64`, plus `isize` and `usize`. Floats are `f32` and `f64`. There is no `int` and no `number`.
+- Literals come in decimal, hex `0x2A`, octal `0o52`, and binary `0b101010`, with `_` separators. Unannotated, integers are `i32` and floats are `f64`. Character literals hold a code; string literals are `str`.
+- There are no implicit numeric conversions. Convert with a cast, `T(x)`. Float to integer casts truncate toward zero, and narrowing integer casts keep the low bits.
+- `bool` is separate from integers. Logic is `&&`, `||`, and `!`; bitwise operators are `&`, `|`, `^`, `~`, `<<`, and `>>`.
+- Integer division truncates toward zero: `-7 / 2` is `-3` and `-7 % 2` is `-1`.
+- Overflow, division by zero, and out-of-bounds indexing panic with exit code 101 in debug builds. They never wrap silently and never invoke undefined behavior.
+- `[N]T` is an array value with the length in the type. `[]T` is a slice: a checked view with pointer and length. `xs[lo..hi]` slices, half-open.
+- `str` is immutable UTF-8 text, not `[]u8`. Its `.len` counts bytes and indexing yields a byte.
+- `[T, U]` is a tuple, read with `.0` and `.1` or destructured. Annotate tuple bindings so literals are not inferred as arrays.
+- `?T` is an optional, tested and unwrapped with `if (v) |x|`. `*T` is a non-null pointer, and raw dereference needs `unsafe`.
+
+Next, [Functions and control flow](05-functions-and-control-flow.md) puts these values to work: defining functions,
+branching, and looping.
+
+## Exercises
+
+1. Print `42` four times, once each from a decimal, hex, octal, and binary literal, then print `1_000_000` and `1.5e2`.
+2. Declare a `u8` holding `200` and another holding `100`. Print their sum by casting both to `u16` first. What happens if you add them as `u8` values instead? Explain the difference.
+3. Build an array of five `i32` scores, take a slice of the middle three, and print the slice length and its first element. Then write through the slice and print the original array element to prove they share storage.
+4. Write a `divmod` function that returns a tuple, destructure the result in `main`, and print both parts for `-7` and `2`. Check the signs against the division rules in this chapter.
+5. Declare a `?i32` that starts as `null`, print a message for each branch of an `if (v) |x|` test, then assign it a value and test again.
