@@ -52,7 +52,19 @@ let contains_ci haystack needle =
 let workspace_symbols ~cache ?(roots = []) ~documents target query =
   let seen = ref [] in
   let collect uri text decls =
-    Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target decls
+    (* Enrich only declarations the query can return, and without
+       partial analysis: a workspace-wide request must not pay
+       recovery rounds for every broken file it touches. A broken
+       file's symbols keep their written detail here; document
+       symbols and hover still show recovered types. *)
+    decls
+    |> List.filter (fun decl ->
+        contains_ci decl.dname query
+        || List.exists
+             (fun child -> contains_ci child.dname query)
+             decl.dchildren)
+    |> Driver_lsp_types.enrich_decls ~recover:false ~cache ~roots ~documents
+         ~target
     |> List.concat_map (fun decl -> decl :: decl.dchildren)
     |> List.filter_map (fun (decl : decl) ->
         let key = (decl.duri, decl.dname, decl.dspan.Span.start_off) in

@@ -31,9 +31,17 @@ type loaded = {
   mir_warnings : Diagnostic.t list;
 }
 
-type cache = { table : (string, loaded) Hashtbl.t }
+type cache = {
+  table : (string, loaded) Hashtbl.t;
+  recovered : (string, Va_hir.Hir.module_ option * Span.t list) Hashtbl.t;
+      (* Partial-analysis results keyed by a fingerprint of the root
+         text, the open buffers, and every dependency's contents, so
+         repeated hover and hint requests on a broken file do not
+         re-run the recovery rounds. *)
+}
 
-let create_cache () = { table = Hashtbl.create 128 }
+let create_cache () =
+  { table = Hashtbl.create 128; recovered = Hashtbl.create 32 }
 
 type broken = {
   hir : Va_hir.Hir.module_ option;
@@ -508,7 +516,7 @@ let root_canonical ctx file =
       | Some literal -> literal
       | None -> canonical_of_path file)
 
-let analysis_of ~cache ~roots ~documents ~uri target text =
+let raw_analysis_of ~cache ~roots ~documents ~uri target text =
   let file = Driver_lsp_decls.path_of_uri uri in
   let buffers =
     List.map
@@ -562,6 +570,29 @@ let analysis_of ~cache ~roots ~documents ~uri target text =
 
 let diagnostics_of ~cache ~roots ~documents ~uri target text =
   let diags, dep_paths, _hir =
-    analysis_of ~cache ~roots ~documents ~uri target text
+    raw_analysis_of ~cache ~roots ~documents ~uri target text
   in
   (diags, dep_paths)
+
+let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
+  let diags, dep_paths, hir =
+    raw_analysis_of ~cache ~roots ~documents ~uri target text
+  in
+  match hir with
+  | Some _ -> (diags, dep_paths, hir, [])
+  | None when not recover -> (diags, dep_paths, None, [])
+  | None ->
+      let recovered_hir, regions =
+        Driver_lsp_recover.cached ~table:cache.recovered target ~documents ~uri
+          ~dep_paths ~text
+          ~analyze:(fun next_text ->
+            let documents =
+              (uri, next_text) :: List.remove_assoc uri documents
+            in
+            let next_diags, _, next_hir =
+              raw_analysis_of ~cache ~roots ~documents ~uri target next_text
+            in
+            (next_diags, next_hir))
+          diags
+      in
+      (diags, dep_paths, recovered_hir, regions)

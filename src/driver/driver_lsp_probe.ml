@@ -221,10 +221,23 @@ let probe_receiver_ty ~cache ~roots ~documents ~uri target text ~receiver_start
   let documents = List.remove_assoc uri documents in
   probes target text ~receiver_start ~receiver_end ~partial_end
   |> List.find_map (fun (probe, start, stop) ->
-      let _, _, hir =
+      let _, _, hir, regions =
         Driver_lsp_diag.analysis_of ~cache ~roots
           ~documents:((uri, probe) :: documents)
           ~uri target probe
+      in
+      (* A receiver inside a neutralized region has no proved type;
+         a receiver elsewhere keeps the type partial analysis proved
+         for it, so member completion survives errors in other
+         declarations. *)
+      let hir =
+        if
+          List.exists
+            (fun region ->
+              region.Span.start_off < stop && start < region.Span.end_off)
+            regions
+        then None
+        else hir
       in
       match hir with
       | None -> None

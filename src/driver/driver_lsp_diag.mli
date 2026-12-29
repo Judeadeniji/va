@@ -38,13 +38,23 @@ val diagnostics_of :
     those files changes. *)
 
 val analysis_of :
+  ?recover:bool ->
   cache:cache ->
   roots:string list ->
   documents:(string * string) list ->
   uri:string ->
   Va_base.Target.t ->
   string ->
-  Va_base.Diagnostic.t list * string list * Va_hir.Hir.module_ option
+  Va_base.Diagnostic.t list
+  * string list
+  * Va_hir.Hir.module_ option
+  * Va_base.Span.t list
 (** Like [diagnostics_of], plus the lowered HIR module when typechecking
     succeeded, so inferred types come from the same analysis that produced the
-    diagnostics. [None] when the module could not be typechecked. *)
+    diagnostics. When the module does not typecheck, a recovered HIR from
+    partial analysis is returned instead (see [Driver_lsp_recover]), together
+    with the neutralized regions whose types must be suppressed; the region list
+    is empty for a clean analysis. Diagnostics are always from the original
+    analysis, unchanged. [~recover:false] skips partial analysis for
+    workspace-wide requests that would otherwise pay recovery rounds for every
+    broken file they touch. *)

@@ -3,7 +3,9 @@
     Types come from the lowered HIR module produced by the same analysis that
     publishes diagnostics, never from guessing at the initializer shape. A
     binding whose type the compiler could not resolve shows no type at all
-    rather than a placeholder. *)
+    rather than a placeholder. In a file with a type error, types that do not
+    depend on the error still show, from partial analysis; anything that
+    depended on a neutralized region is suppressed rather than guessed. *)
 
 val render_hir_ty : Va_hir.Hir.ty -> string option
 (** Source-form rendering of a resolved type: [[3]i32], [collections.List(i32)],
@@ -11,6 +13,7 @@ val render_hir_ty : Va_hir.Hir.ty -> string option
     no honest display form. *)
 
 val enrich_decls :
+  ?recover:bool ->
   cache:Driver_lsp_diag.cache ->
   roots:string list ->
   documents:(string * string) list ->

@@ -6,7 +6,9 @@ open Driver_lsp_action_edit
 (* Refactor actions, each probed against the compiler before it is
    offered: the edit is applied to a copy of the document and the
    copy is re-analyzed, and the action appears only when the copy
-   has no errors. That probe is what makes removing a type
+   has no errors the original did not already have, so a refactor in
+   a healthy declaration still works while another declaration is
+   broken. That probe is what makes removing a type
    annotation honest (an annotation can be the reason the inferred
    type is what it is, as in [const x: i64 = 1]) and what keeps
    extract and inline from changing types.
@@ -26,10 +28,20 @@ type context = {
   target : Target.t;
   text : string;
   file : A.file;
+  original_errors : (string * string) list Lazy.t;
+      (* (code, message) of every error in the unedited document,
+         the baseline a probed edit must not add to. Spans are not
+         compared: an edit shifts offsets after it. *)
 }
 
 let edited_documents ctx edited =
   (ctx.uri, edited) :: List.remove_assoc ctx.uri ctx.documents
+
+let error_keys diags =
+  List.filter_map
+    (fun (d : Diagnostic.t) ->
+      if d.severity = Diagnostic.Error then Some (d.code, d.message) else None)
+    diags
 
 let probe_ok ctx edits =
   match apply_edits ctx.text edits with
@@ -40,12 +52,25 @@ let probe_ok ctx edits =
           ~documents:(edited_documents ctx edited)
           ~uri:ctx.uri ctx.target edited
       in
-      if
-        List.exists
-          (fun (d : Diagnostic.t) -> d.severity = Diagnostic.Error)
-          diags
-      then None
-      else Some edited
+      (* Every error in the edited copy must already exist in the
+         original, with multiplicity: the edit may fix errors, and
+         may leave unrelated ones standing, but must not add any. *)
+      let rec covered original = function
+        | [] -> true
+        | key :: rest -> (
+            match List.find_opt (fun other -> other = key) original with
+            | None -> false
+            | Some _ ->
+                let rec remove_first = function
+                  | [] -> []
+                  | head :: tail ->
+                      if head = key then tail else head :: remove_first tail
+                in
+                covered (remove_first original) rest)
+      in
+      if covered (Lazy.force ctx.original_errors) (error_keys diags) then
+        Some edited
+      else None
 
 let annotation_actions ctx range =
   Driver_lsp_annotate.sites ~cache:ctx.cache ~roots:ctx.roots
@@ -509,6 +534,16 @@ let inline_actions ctx range =
 
 let refactor_actions ~cache ~roots ~documents ~uri target text ~range =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
-  let ctx = { cache; roots; documents; uri; target; text; file } in
+  let original_errors =
+    lazy
+      (let diags, _ =
+         Driver_lsp_diag.diagnostics_of ~cache ~roots ~documents ~uri target
+           text
+       in
+       error_keys diags)
+  in
+  let ctx =
+    { cache; roots; documents; uri; target; text; file; original_errors }
+  in
   annotation_actions ctx range
   @ extract_action ctx range @ inline_actions ctx range
