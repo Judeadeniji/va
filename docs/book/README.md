@@ -59,7 +59,11 @@ at.
 A block fenced as `va` is a complete program. You can save it to a file, compile
 it, and run it as shown, and the output printed after it is the output it
 actually produces. Every such program in this book was compiled and run against
-the compiler before publication. The one exception is a program shown in a
+the compiler before publication, and checked for every declared target:
+Linux, Windows, and macOS on x86_64, Linux on aarch64, freestanding, and
+WASI. Where a program is hosted or uses threads, the chapters say which
+targets reject it and why; everywhere else it checks clean on all of them.
+The one exception is a program shown in a
 common mistakes section: it is still complete, but it is complete and wrong on
 purpose, and the diagnostic printed after it is the one the compiler really
 produces.

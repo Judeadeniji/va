@@ -13,6 +13,14 @@ not yet by VA source packages in the standard library. Synchronization
 primitives and channels are designed but not yet written; the status note at
 the end says where that leaves you today.
 
+Status note: the thread runtime exists on Linux x86_64 and aarch64
+today. On Windows, macOS, WASI, and freestanding targets,
+`thread.spawn` and `thread.scope` are compile errors naming the
+target, so the examples in this chapter check and run on Linux and
+are rejected plainly elsewhere until those runtimes land. Declaring
+the targets in `[targets] supported` (chapter 13) makes that
+visible on any machine.
+
 ## Spawning a thread
 
 Import the `thread` package and call `thread.spawn` with a function. It returns a join

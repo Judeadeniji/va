@@ -69,11 +69,11 @@ Output:
 
 A relative path imports a sibling file. `@import("./helper")` loads
 `helper.va` in the same directory as the importing file. The `.va`
-extension is left off. A directory can also be a module: if `geo/` is
-a directory containing `index.va`, then `@import("./geo")` loads that
-`index.va`. Only `index.va` is importable from outside the directory;
-the other files in it are its private implementation, reached by
-relative imports from inside.
+extension is left off. A directory can also be a module:
+`@import("./geo")` loads every selected `.va` file in `geo/` as one
+module, with `index.va` as the primary file when present. File name
+suffixes select target variants inside the directory exactly as
+they do for a stem import; chapter 13 covers the suffix rules.
 
 Files that nothing imports are not compiled. The compiler follows the
 import graph from the entry file, so a stray file in the directory

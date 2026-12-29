@@ -243,7 +243,29 @@ recorded limitation, not a silent promise.
   and import-graph checking is about 80ms and load, typecheck, and
   MIR lowering about 500ms, repeated per target including stdlib
   modules. `VA_CHECK_PROFILE=1` prints the split. Parallelism and
-  result caching remain later optimizations, not done.
+  result caching remain later optimizations, not done. Split
+  profile measured 2026-12-29 (fmt/heap/collections/string, four
+  targets, about 0.65s per target): MIR lowering and its flow,
+  escape, and must-consume checks about 490ms (76%), manifest and
+  import-graph about 105ms (16%), load about 19ms, typecheck about
+  17ms, other about 9ms. Check needs MIR: the E05xx flow, escape,
+  and must-consume diagnostics and the unreachable warning are
+  produced by the MIR passes, so removing MIR from check would
+  silently drop them. Each module is MIR-lowered twice (once for
+  diagnostics, once with imported type layouts for codegen);
+  skipping the second lowering in check-only mode is the obvious
+  next optimization, not yet done.
+- M5 landed 2026-12-29: every complete program in the book (143
+  programs plus 8 companion files) checked against x86_64 linux,
+  windows, and macos, aarch64 linux, freestanding, and wasm32 wasi
+  by `tools/check_book_examples.py`. Linux and aarch64: 131 pass,
+  12 fail, all 12 the intentional common-mistakes programs. Windows,
+  macOS, and WASI: 126 pass, 17 fail, the extra 5 being thread
+  examples, now status-noted in chapter 12 as Linux-only today.
+  Freestanding: 33 pass, the rest hosted programs rejected with the
+  hosted-runtime diagnostic as chapter 13 teaches. The modules
+  chapter's stale directory rule (index.va only) was corrected to
+  the M4 every-selected-file rule.
 - Linking verification status: Linux `gnu` dynamic and static are
   tested, including a spawned thread calling libc. `musl` (no
   sysroot here), macOS, and Windows including `msvc` remain
