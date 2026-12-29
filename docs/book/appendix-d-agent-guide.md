@@ -172,13 +172,16 @@ fmt.println("value {}", [42])?
   keyword. Standard library packages use short paths (`"fmt"`, `"io"`,
   `"thread"`, `"backdrop"`); there is no `std.` prefix. Local files import
   by relative path: `@import("./helper")`. Only `pub` items cross modules.
-- Status note: the full standard library packages are not yet written.
-  Printing through `fmt` and `io` works, and `thread` spawn/join works.
-  Do not invent `collections`, `fs`, `math`, `os`, or other package APIs:
-  if you have not seen it in this book or verified it with `va check`, it
-  probably does not exist. An unknown import is one clear diagnostic
-  (E0202), and an unknown member is E0203; believe them and stop, do not
-  guess a second spelling.
+- Status note: the freestanding standard library core is real VA
+  source under `stdlib/`: `mem`, `heap`, `io`, `fmt` helpers,
+  `collections` (`List(T)` and `Map(K, V)` type functions), `math`,
+  `time`, and `string`. Printing through `fmt` and `io` works, and
+  `thread` spawn/join works. Hosted packages such as `fs` and `os`
+  are not written yet. Do not invent package APIs: if you have not
+  seen it in this book, in `stdlib/<pkg>/index.va`, or verified it
+  with `va check`, it probably does not exist. An unknown import is
+  one clear diagnostic (E0202), and an unknown member is E0203;
+  believe them and stop, do not guess a second spelling.
 
 ## Tooling facts
 

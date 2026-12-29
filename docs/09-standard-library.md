@@ -2,6 +2,14 @@
 
 **Status:** Working draft. Nothing here is ratified.
 
+Implementation note (2026-12-29): the freestanding core exists as
+real VA packages under `stdlib/` (`mem`, `heap`, `io`, `fmt`
+helpers, `collections`, `math`, `time`, `string`). Collections are
+`List(T)` and `Map(K, V)` type functions rather than the concrete
+containers below, storage is `on_buf` or allocator-backed
+(`in_frame` is not implemented), and the `fmt` print family stays
+compiler-backed. See `docs/decisions/0077-stdlib-phase5-start.md`.
+
 ## Scope
 
 What ships with the compiler, how it is organized, and what is in the first
