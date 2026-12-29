@@ -501,8 +501,10 @@ workspace and its own file that produce a value of it. An ordinary function or s
 nothing there. Document links make `@import` paths clickable, relative files, standard library
 packages, and manifest dependencies alike, along with dotted names in backticks in doc comments
 that resolve, such as `` `collections.List` ``, and URLs in comments; a broken import gets no
-link. In highlighting, the `error` in `enum(error) IoError` is a modifier like `pub` or
-`comptime`, distinct from the `enum` keyword and from the type name.
+link. In highlighting, the `error` in `enum(error) IoError` is a qualifier like `pub` or
+`comptime`, colored distinctly from the `enum` keyword and from the type name in the
+built-in themes (blue, purple, and teal in Dark+), as are the other declaration
+qualifiers.
 
 Code lenses sit above declarations in the editor. `Run` above `fn main` runs that file,
 saving it first when it has unsaved changes. `Run test` and `Run bench` above test and bench
