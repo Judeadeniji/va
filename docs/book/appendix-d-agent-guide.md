@@ -190,8 +190,15 @@ fmt.println("value {}", [42])?
   method calls do not resolve in the current compiler. Annotate
   `bytes_init` results as `collections.List(u8)`.
 - Allocators: `heap.fixed` and `heap.arena` only, both over memory you
-  supply. No page allocator, no global allocator. Allocation failure is
-  `mem.AllocError`. Resetting a fixed buffer or arena invalidates
+  supply. No page, debug, or general-purpose allocator yet, and no global
+  allocator. Allocation failure is `mem.AllocError`. Use the typed `mem`
+  helpers (`alloc_slice`, `resize_slice`, `remap_slice`, `grow_slice`,
+  `create`, `destroy`, `dupe`, `free_slice`); direct vtable field calls,
+  raw byte helpers other than `alloc_bytes`, uninitialized forms, and
+  forged view constructors require `unsafe`. `resize_slice` and
+  `remap_slice` return `?[]T`; after success the old slice is dead, after
+  failure it is still valid. `mem.copy` needs equal lengths and panics
+  otherwise in every mode. Resetting a fixed buffer or arena invalidates
   everything allocated from it.
 - Status notes: `collections.int_map_on_buf` fails to link, use
   `map_on_buf`/`map_init` with hash and eq closures. `fmt.buf_print`

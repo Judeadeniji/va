@@ -107,7 +107,7 @@ pub fn read(bd: backdrop.Backdrop, self: File, buf: []u8): usize | FsError {
 }
 
 /// Write all of `data`, retrying short writes.
-pub fn write(bd: backdrop.Backdrop, self: File, data: []u8): void | FsError {
+pub fn write(bd: backdrop.Backdrop, self: File, data: []const u8): void | FsError {
     check_bd(bd)?
     var offset: usize = 0
     while offset < data.len {
@@ -211,7 +211,7 @@ pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collec
 }
 
 /// Write `data` to `path`, creating or truncating it.
-pub fn write_file(bd: backdrop.Backdrop, path: str, data: []u8): void | FsError {
+pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | FsError {
     const file = create(bd, path)?
     const result = write(bd, file, data)
     _ = file.close()
@@ -225,7 +225,7 @@ fn file_read(ctx: *u8, buf: []u8): usize | io.IoError {
     return usize(r)
 }
 
-fn file_write(ctx: *u8, data: []u8): usize | io.IoError {
+fn file_write(ctx: *u8, data: []const u8): usize | io.IoError {
     const fd: i64 = unsafe { @bit_cast(ctx) }
     const r = unsafe { __va_host_write(fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
     if r < 0 { return io.IoError.WriteFailed }
@@ -262,7 +262,7 @@ test "fs round trip" {
         const n = read(bd, file, buf[0..16])
         assert(!@is_error(n), "read ok")
         if !@is_error(n) { assert(n == 8, "read count") }
-        assert(mem.str_from_bytes_unchecked(buf[0..8]) == "hello fs", "read text")
+        assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
         assert(!@is_error(file.close()), "close")
     }
     assert(!@is_error(remove(bd, path)), "remove")

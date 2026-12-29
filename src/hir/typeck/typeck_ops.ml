@@ -406,7 +406,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
      payload, not value arguments (D-MET-3). *)
   let ty_arg, field, value_args =
     match name with
-    | "size_of" | "align_of" | "type_info" | "atomic_lock_free" -> (
+    | "size_of" | "align_of" | "type_info" | "atomic_lock_free"
+    | "is_zero_valid" | "is_any_bits_valid" -> (
         match args with
         | [ a ] -> (
             match type_arg_of a with
@@ -497,6 +498,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
             error ctx "E0318" span "@import takes one string literal path";
             Hir.Ty_invalid)
     | "size_of" | "align_of" | "offset_of" -> usize
+    | "is_zero_valid" | "is_any_bits_valid" -> Hir.Ty_bool
     | "type_info" ->
         (* Provisional shape: docs name @type_info but never define
            TypeInfo fields; size/align only, flagged for decision. *)
@@ -669,5 +671,16 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
   in
   let ty_arg =
     match (name, hargs) with "name_of", [ arg ] -> Some arg.ety | _ -> ty_arg
+  in
+  (* The validity intrinsics are decided here, where the type is
+     known; the answer rides in the field slot so MIR lowering is a
+     plain bool constant. *)
+  let field =
+    match (name, ty_arg) with
+    | ("is_zero_valid" | "is_any_bits_valid"), Some t ->
+        Some
+          (if Typeck_mem_gate.intrinsic_value ctx name t then "true"
+           else "false")
+    | _ -> field
   in
   mk ty (Hir.Expr_intrinsic (name, ty_arg, field, hargs)) span

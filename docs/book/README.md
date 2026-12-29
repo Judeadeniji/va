@@ -3,8 +3,9 @@
 VA is a systems programming language. It is built for programs that need to be
 fast, predictable, and honest about what they cost: no hidden runtime doing work
 behind your back, no garbage collector pausing your program, no allocator
-quietly chosen for you, and no undefined behavior lurking in the safe subset of
-the language. Memory is explicit. Errors are values you can see in a function
+quietly chosen for you, and checked operations that panic instead of
+corrupting memory. Manual memory ownership is a contract the compiler
+states plainly rather than a proof it pretends to have. Memory is explicit. Errors are values you can see in a function
 signature. Concurrency is structured, so work you start has a clear owner and a
 clear end.
 

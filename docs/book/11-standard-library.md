@@ -44,9 +44,12 @@ Chapter 8 introduced the allocator idea: a function that allocates takes a
 `mem.Allocator` parameter, so allocation is visible in the signature and
 the caller chooses where the memory comes from. Now the concrete pieces
 exist. `mem.Allocator` is an interface value in the style of chapter 6: a
-context pointer plus three function fields, `alloc`, `resize`, and `free`.
-You rarely call those fields directly. The helpers `mem.alloc_bytes` and
-`mem.free_bytes` wrap them, and `alloc_bytes` zeroes what it returns.
+context pointer plus four function fields, `alloc`, `resize`, `remap`,
+and `free`. Calling a field directly requires `unsafe`, because the raw
+vtable hands out uninitialized memory. Safe code uses the `mem` helpers,
+which initialize: `mem.alloc_bytes` zeroes what it returns, and the typed
+helpers (`alloc_slice`, `create`, `dupe`, `grow_slice`, `resize_slice`,
+`remap_slice`, `free_slice`, `destroy`) manage element types for you.
 
 The `heap` package provides two allocators, and both are backed by memory
 you supply, because there is no global heap to fall back on:
@@ -86,7 +89,7 @@ fn main(): void | error {
     var buf = mem.alloc_bytes(&alloc, 16, 8)?
     unsafe { buf[0] = 42 }
     fmt.println("byte {} used {}", [unsafe { buf[0] }, fixed.used()])?
-    mem.free_bytes(&alloc, buf, 16, 8)
+    unsafe { mem.free_bytes(&alloc, buf, 16, 8) }
 
     const too_big = mem.alloc_bytes(&alloc, 10000, 8)
     const bad_align = mem.alloc_bytes(&alloc, 4, 3)
@@ -94,9 +97,9 @@ fn main(): void | error {
 
     var dst: [4]i32
     var src: [4]i32 = [40, 2, 0, 0]
-    const n = mem.copy(i32, dst[0..4], src[0..4])
+    mem.copy(i32, dst[0..4], src[0..4])
     mem.set(i32, dst[2..4], 7)
-    fmt.println("copy {} {} {} eql {}", [n, dst[0] + dst[1], dst[3], mem.eql(i32, src[0..2], dst[0..2])])?
+    fmt.println("copy {} {} eql {}", [dst[0] + dst[1], dst[3], mem.eql(i32, src[0..2], dst[0..2])])?
     fmt.println("align {} pow2 {}", [mem.align_up(13, 8), mem.is_power_of_two(8)])?
 
     var arena = heap.arena(alloc, 128)?
@@ -115,7 +118,7 @@ fn main(): void | error {
 ```text
 byte 42 used 16
 oom true badalign true
-copy 4 42 7 eql true
+copy 42 7 eql true
 align 16 pow2 true
 used after reset 0
 ```
@@ -127,7 +130,9 @@ Things to notice:
   operation, as chapter 8 explained. Most code should not allocate raw
   bytes at all. It should let a collection allocate, which is the next
   section.
-- `mem.free_bytes` takes the length and alignment back. Freeing needs no
+- `mem.free_bytes` takes the length and alignment back, and requires
+  `unsafe`, like the other raw byte helpers. Typed code should prefer
+  `mem.free_slice` and `mem.destroy`, which are safe. Freeing needs no
   hidden bookkeeping in the allocation itself, but it does mean the caller
   must remember what it asked for. With a `Fixed` allocator the free is a
   no-op and `reset()` is the real reclamation; with other allocators the
@@ -135,13 +140,16 @@ Things to notice:
 - `mem.copy(T, dst, src)`, `mem.set(T, dst, value)`, and
   `mem.eql(T, a, b)` are generic slice helpers. Like all type functions
   (chapter 9), the element type is an explicit first argument:
-  `mem.copy(i32, ...)`. `copy` copies the shorter length and returns how
-  many elements it moved.
+  `mem.copy(i32, ...)`. `copy` requires equal lengths, is overlap-safe,
+  returns nothing, and panics on unequal lengths in every optimize mode,
+  including release-fast. Slice the longer side down first if you mean a
+  partial copy.
 - `mem.align_up(value, align)` and `mem.is_power_of_two(n)` are the small
   arithmetic helpers allocator authors need. `align_up` returns the value
   unchanged for a bad alignment rather than guessing.
 
-There is no page allocator and no debug allocator yet: nothing in `heap`
+There is no page allocator, no debug allocator, and no general-purpose
+allocator yet: nothing in `heap`
 asks the operating system for memory. A program that needs more memory
 than a frame buffer holds must get that buffer from somewhere explicit,
 for example a large static array, an arena over one, or an FFI call
@@ -410,14 +418,14 @@ fn main(): void | error {
     fmt.write_i64(&w, 42)?
     fmt.write_str(&w, " ")?
     fmt.write_bool(&w, true)?
-    fmt.println("writer [{}]", [mem.str_from_bytes_unchecked(fw.written())])?
+    fmt.println("writer [{}]", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }])?
 
     var in_buf: [5]u8 = [104, 101, 108, 108, 111]
     var sr = io.slice_reader(in_buf[0..5])
     var r = sr.reader()
     var got: [5]u8
     io.read_exact(&r, got[0..5])?
-    fmt.println("read {} remaining {}", [mem.str_from_bytes_unchecked(got[0..5]), sr.remaining()])?
+    fmt.println("read {} remaining {}", [unsafe { mem.str_from_bytes_unchecked(got[0..5]) }, sr.remaining()])?
 
     var src_buf: [4]u8 = [1, 2, 3, 4]
     var sr2 = io.slice_reader(src_buf[0..4])

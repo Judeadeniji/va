@@ -191,11 +191,16 @@ let result_prov ctx st instr result =
                 (List.assoc_opt callee.Mir.vid ctx.fn_refs)
                 ~default:[ callee.Mir.vname ]
         in
-        let last = match List.rev path with x :: _ -> x | [] -> "" in
         match
-          match List.assoc_opt last ctx.summaries with
-          | Some _ as s -> s
-          | None -> List.assoc_opt (String.concat "." path) ctx.summaries
+          (* Imported non-generic mem helpers are not in this
+             module's summaries; allocation results are fresh. *)
+          if
+            List.exists
+              (fun seg -> Escape_summary.is_mem_allocation_name seg)
+              path
+            && match path with [ "mem"; _ ] | [ _ ] -> true | _ -> false
+          then Some []
+          else Escape_summary.lookup_summary ctx.summaries path
         with
         | Some sources ->
             (* Summary precision: only listed arguments flow to result. *)
@@ -294,12 +299,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                      "mutable pointer/slice argument cannot be passed to \
                       unscoped thread.spawn"))
             args;
-        let last = match List.rev path with x :: _ -> x | [] -> "" in
-        (match
-           match List.assoc_opt last ctx.out_summaries with
-           | Some _ as s -> s
-           | None -> List.assoc_opt (String.concat "." path) ctx.out_summaries
-         with
+        (match Escape_summary.lookup_summary ctx.out_summaries path with
         | Some pairs ->
             List.iter
               (fun (src_i, out_i) ->
@@ -330,12 +330,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 | _ -> ())
               pairs
         | None -> ());
-        (match
-           match List.assoc_opt last ctx.global_summaries with
-           | Some _ as s -> s
-           | None ->
-               List.assoc_opt (String.concat "." path) ctx.global_summaries
-         with
+        (match Escape_summary.lookup_summary ctx.global_summaries path with
         | Some idxs ->
             List.iter
               (fun i ->
@@ -562,6 +557,13 @@ let check_fn decls summaries out_summaries global_summaries scope_bodies
    return value. Symbolic source sets propagated to a fixpoint over the
    module so summaries compose through intermediate functions. *)
 let check _target (m : Mir.module_) =
+  (* Generic instantiations carry a [$hash$type] suffix; summaries
+     are keyed by the plain qualified name call sites resolve to. *)
+  let summary_key (fn : Mir.fn) =
+    match String.index_opt fn.Mir.fname '$' with
+    | Some i -> String.sub fn.Mir.fname 0 i
+    | None -> fn.Mir.fname
+  in
   let summaries =
     let rec fixpoint rounds current =
       if rounds <= 0 then current
@@ -569,16 +571,17 @@ let check _target (m : Mir.module_) =
         let next =
           List.map
             (fun (fn : Mir.fn) ->
-              (fn.Mir.fname, Escape_summary.summary_of current fn))
+              (summary_key fn, Escape_summary.summary_of m.Mir.mdecls current fn))
             m.Mir.mfns
         in
         if next = current then current else fixpoint (rounds - 1) next
     in
-    fixpoint 8 (List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, [])) m.Mir.mfns)
+    fixpoint 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns)
   in
   let out_summaries =
     List.map
-      (fun (fn : Mir.fn) -> (fn.Mir.fname, Escape_summary.out_summary_of fn))
+      (fun (fn : Mir.fn) ->
+        (summary_key fn, Escape_summary.out_summary_of m.Mir.mdecls fn))
       m.Mir.mfns
   in
   let scope_bodies =
@@ -626,7 +629,8 @@ let check _target (m : Mir.module_) =
   in
   let global_summaries =
     List.map
-      (fun (fn : Mir.fn) -> (fn.Mir.fname, Escape_summary.global_escape_of fn))
+      (fun (fn : Mir.fn) ->
+        (summary_key fn, Escape_summary.global_escape_of m.Mir.mdecls fn))
       m.Mir.mfns
   in
   let diags =

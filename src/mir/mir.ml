@@ -201,6 +201,18 @@ let rec ty_contains decls seen pred ty =
 
 let is_must_consume_ty_in decls ty = ty_contains decls [] is_must_consume_ty ty
 
+(* Types whose values can carry frame provenance: views, pointers,
+   strings, function values, and aggregates containing them. A
+   scalar loaded from a slice carries no provenance. *)
+let has_ref_ty_in decls ty =
+  ty_contains decls []
+    (function
+      | Hir.Ty_slice _ | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+      | Hir.Ty_sentinel_pointer _ | Hir.Ty_fn _ | Hir.Ty_join_handle _ ->
+          true
+      | _ -> false)
+    ty
+
 let has_mut_ref_ty_in decls ty =
   ty_contains decls []
     (function

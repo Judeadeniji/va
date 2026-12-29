@@ -266,8 +266,10 @@ Output:
 ```
 
 Writing through a mutable slice writes into the backing array, and elements of a `const` array cannot be assigned,
-because mutability comes from the binding. That also explains a type you cannot write: `[]const T` is not a type in
-VA, since there is no `const` type qualifier.
+because mutability comes from the binding. A slice type can also say the view itself is read-only: `[]const T` is a
+slice you cannot write through. A mutable `[]T` converts to `[]const T` implicitly, which is how read-only APIs
+accept either. The reverse does not convert, and assigning through a `[]const T` is a compile error. Text bytes
+are the common case: `mem.bytes_from_str` returns `[]const u8`, because the bytes belong to the string.
 
 ```va
 const fmt = @import("fmt")
@@ -469,15 +471,17 @@ const bytes: []u8 = "abc"
 error[E0300]: binding: expected []u8, found str. These are different types and VA does not convert between them automatically
 ```
 
-Writing a `const` qualifier into a type. Mutability lives on the binding:
+Writing through a read-only slice view. `[]const T` can be read and
+passed onward, but not assigned through:
 
 ```va-fragment
-const xs: []const i32 = [1, 2]
+var buf: [3]i32 = [1, 2, 3]
+const view: []const i32 = buf[0..3]
+view[0] = 9
 ```
 
-```text
-error[E0116]: `[]const T` is not a type: mutability is governed by the binding, not a `const` type qualifier
-```
+The assignment is a compile error. Keep a mutable `[]T` view if you need
+to write, and hand out `[]const T` when you do not.
 
 Each diagnostic names the rule and usually spells out the fix; `va explain E0300` gives the longer version. The
 compact reference for every type form here is [Appendix A](appendix-a-syntax.md).
@@ -490,7 +494,7 @@ compact reference for every type form here is [Appendix A](appendix-a-syntax.md)
 - `bool` is separate from integers. Logic is `&&`, `||`, and `!`; bitwise operators are `&`, `|`, `^`, `~`, `<<`, and `>>`.
 - Integer division truncates toward zero: `-7 / 2` is `-3` and `-7 % 2` is `-1`.
 - Overflow, division by zero, and out-of-bounds indexing panic with exit code 101 in debug builds. They never wrap silently and never invoke undefined behavior.
-- `[N]T` is an array value with the length in the type. `[]T` is a slice: a checked view with pointer and length. `xs[lo..hi]` slices, half-open.
+- `[N]T` is an array value with the length in the type. `[]T` is a slice: a checked view with pointer and length. `[]const T` is the read-only form; `[]T` converts to it implicitly. `xs[lo..hi]` slices, half-open.
 - `str` is immutable UTF-8 text, not `[]u8`. Its `.len` counts bytes and indexing yields a byte.
 - `[T, U]` is a tuple, read with `.0` and `.1` or destructured. Annotate tuple bindings so literals are not inferred as arrays.
 - `?T` is an optional, tested and unwrapped with `if (v) |x|`. `*T` is a non-null pointer, and raw dereference needs `unsafe`.

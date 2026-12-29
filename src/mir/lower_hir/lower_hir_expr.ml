@@ -162,6 +162,12 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
       B.emit_value st "closure" e.Hir.ety prov
         (Mir.Closure (name, capture_values))
         span
+  | Hir.Expr_intrinsic
+      (("is_zero_valid" | "is_any_bits_valid"), _ty_arg, field, _args) ->
+      (* Decided during typechecking; lowering is a bool constant. *)
+      B.emit_value st "intrinsic.validity" Hir.Ty_bool Mir.Prov_static
+        (Mir.Const (Hir.Lit_bool, Option.value field ~default:"false"))
+        span
   | Hir.Expr_intrinsic (name, ty_arg, field, args) ->
       let values = List.map (lower_expr ops st) args in
       let values =

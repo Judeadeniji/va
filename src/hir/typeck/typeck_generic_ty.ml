@@ -27,7 +27,8 @@ let rec transform_ty ops st depth (subst : subst) (ty : Ast.ty) : Ast.ty =
         (Ast.Ty_sentinel_pointer
            ( Option.map (ops.expr st depth subst []) sentinel,
              transform_ty ops st depth subst t ))
-  | Ast.Ty_slice t -> mk (Ast.Ty_slice (transform_ty ops st depth subst t))
+  | Ast.Ty_slice (is_const, t) ->
+      mk (Ast.Ty_slice (is_const, transform_ty ops st depth subst t))
   | Ast.Ty_array (len, t) ->
       mk
         (Ast.Ty_array

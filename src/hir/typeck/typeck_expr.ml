@@ -223,6 +223,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
             ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns
             ~layout:(Typeck_layout.layout_of_ast_ty ctx)
             ~offset:(Typeck_layout.offset_of_ast_ty ctx)
+            ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
             { Ast.edesc = Ast.Expr_comptime block; espan = span }
       with
       | Ok (Typeck_comptime.VInt n) ->

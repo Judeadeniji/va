@@ -24,11 +24,11 @@ pub struct Reader {
 
 pub struct Writer {
     pub ctx: *u8,
-    pub write: fn(ctx: *u8, data: []u8): usize | IoError,
+    pub write: fn(ctx: *u8, data: []const u8): usize | IoError,
     pub flush: fn(ctx: *u8): void | IoError
 }
 
-fn sink_write(ctx: *u8, data: []u8): usize | IoError {
+fn sink_write(ctx: *u8, data: []const u8): usize | IoError {
     _ = ctx
     return data.len
 }
@@ -110,7 +110,7 @@ pub fn fixed_writer(buf: []u8): FixedWriter {
     return FixedWriter { buf: buf, len: 0 }
 }
 
-fn fixed_write(ctx: *u8, data: []u8): usize | IoError {
+fn fixed_write(ctx: *u8, data: []const u8): usize | IoError {
     var state: *FixedWriter = unsafe { @ptr_cast(ctx) }
     var n: usize = 0
     while n < data.len && state.len < state.buf.len {
@@ -143,7 +143,7 @@ pub fn reset_writer(self: *FixedWriter): void {
 }
 
 /// Write all of `data`, retrying short writes.
-pub fn write_all(w: *Writer, data: []u8): void | IoError {
+pub fn write_all(w: *Writer, data: []const u8): void | IoError {
     var offset: usize = 0
     while offset < data.len {
         const n = w.write(w.ctx, data[offset..data.len])?
@@ -185,7 +185,7 @@ fn fd_read(ctx: *u8, buf: []u8): usize | IoError {
     return usize(r)
 }
 
-fn fd_write(ctx: *u8, data: []u8): usize | IoError {
+fn fd_write(ctx: *u8, data: []const u8): usize | IoError {
     const fd: i64 = unsafe { @bit_cast(ctx) }
     const r = unsafe { __va_host_write(fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
     if r < 0 { return IoError.WriteFailed }

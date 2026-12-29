@@ -3,7 +3,7 @@
 **Status:** Accepted (user-ratified 2026-12-21)
 **Date:** 2026-12-20
 **Supersedes:** —
-**Superseded by:** —
+**Superseded by:** decision 0081 (2026-12-29), for the unconditional zero-UB wording. The checked-operations half stands; manual allocator contract violations are named as able to corrupt memory, because heap ownership is not tracked.
 
 ## Context
 

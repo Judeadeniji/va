@@ -45,7 +45,7 @@ let rec type_path (t : A.ty) =
   | A.Ty_optional inner
   | A.Ty_pointer inner
   | A.Ty_many_pointer inner
-  | A.Ty_slice inner ->
+  | A.Ty_slice (_, inner) ->
       type_path inner
   | A.Ty_sentinel_pointer (_, inner) | A.Ty_array (_, inner) -> type_path inner
   | A.Ty_error | A.Ty_tuple _ | A.Ty_union _ | A.Ty_literal _ | A.Ty_null

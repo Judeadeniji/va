@@ -164,6 +164,7 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
 
 let rec check checker ctx env ~expected (callee : Ast.expr) args span
     ~check_expr =
+  Typeck_mem_gate.check_call ctx env callee args span;
   match Typeck_call_fmt.is_fmt_callee ctx env callee with
   | Some member ->
       Typeck_call_fmt.check_fmt checker ctx env member args span ~check_expr

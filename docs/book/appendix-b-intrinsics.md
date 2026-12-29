@@ -30,6 +30,8 @@ expected type, the annotation or return type, and is required there.
 | `@import` | `@import(path: str): module` | Load a module or package, return its namespace. Bind with `const`. | no |
 | `@size_of` | `@size_of(T: type): usize` | Size of T in bytes, including padding. | no |
 | `@align_of` | `@align_of(T: type): usize` | Alignment of T in bytes. | no |
+| `@is_zero_valid` | `@is_zero_valid(T: type): bool` | Whether all-zero bytes are a valid T. Compile-time bool. | no |
+| `@is_any_bits_valid` | `@is_any_bits_valid(T: type): bool` | Whether every bit pattern is a valid T. Compile-time bool. | no |
 | `@offset_of` | `@offset_of(T: type, field: name): usize` | Byte offset of a field within T. The field name is bare, not a string. | no |
 | `@type_info` | `@type_info(T: type): { size: usize, align: usize }` | Compile-time type information value with `.size` and `.align` fields. | no |
 | `@int_cast` | `@int_cast(x: numeric): T` | Checked integer conversion. Panics if the value does not fit in T. | no |
@@ -84,6 +86,34 @@ padding sit between `x` and `y`, and the struct size rounds up to its
 alignment. `@type_info(T)` currently exposes `.size` and `.align`, the same
 values as `@size_of(T)` and `@align_of(T)`, as one compile-time value you
 can pass around or store in a `comptime const`.
+
+Two more type questions are compile-time bools. `@is_zero_valid(T)` asks
+whether all-zero bytes are a valid `T`: true for integers, floats, `bool`,
+slices, optionals, and structs built from zero-valid fields; false for
+pointers, function values, and enums with no variant at discriminant 0.
+`@is_any_bits_valid(T)` asks whether every bit pattern is a valid `T`:
+true for integers, floats, and aggregates built only from such types;
+false for `bool`, enums, pointers, slices, and optionals. The `mem`
+package uses the same judgments: zeroing helpers reject types that are
+not zero-valid, and safe byte reinterpretation rejects types that are not
+any-bit-pattern-valid. You can ask directly, including at compile time:
+
+```va
+enum Color { Red = 1, Green = 2 }
+
+comptime const color_zero: bool = @is_zero_valid(Color)
+
+fn main(): i32 {
+    if color_zero { return 1 }
+    if !@is_zero_valid(i32) { return 2 }
+    if @is_zero_valid(*i32) { return 3 }
+    if !@is_any_bits_valid(u32) { return 4 }
+    if @is_any_bits_valid(bool) { return 5 }
+    return 42
+}
+```
+
+This program exits with code 42.
 
 ## Conversions: int_cast, truncate, bit_cast
 

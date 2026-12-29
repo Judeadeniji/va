@@ -17,7 +17,8 @@ type fn_decl = string * Ast.fn_sig * Ast.block
 open Typeck_comptime_arith
 open Typeck_comptime_env
 
-let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
+let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
+    expr =
   let steps = ref 0 in
   let step () =
     incr steps;
@@ -452,6 +453,12 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
     | "is_error", [ arg ] ->
         ignore (eval_expr env arg);
         IBool false
+    | ( ("is_zero_valid" | "is_any_bits_valid"),
+        [ { Ast.edesc = Ast.Expr_type ty; _ } ] ) -> (
+        match type_pred with
+        | Some pred -> (
+            match pred name ty with Some b -> IBool b | None -> raise Fail)
+        | None -> raise Fail)
     | _ -> raise Fail
   and eval_binary env op a b =
     match op with
@@ -650,12 +657,14 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
   | Fail_msg msg -> Error (Some msg)
   | Fail | Return _ | Break _ | Continue -> Error None
 
-let eval ~consts ?const_widths ~fns ?layout ?offset expr =
-  match eval_result ~consts ?const_widths ~fns ?layout ?offset expr with
+let eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr =
+  match
+    eval_result ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr
+  with
   | Ok v -> Some v
   | Error _ -> None
 
-let eval_int ~consts ?const_widths ~fns ?layout ?offset expr =
-  match eval ~consts ?const_widths ~fns ?layout ?offset expr with
+let eval_int ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr =
+  match eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr with
   | Some (VInt n) -> Some n
   | Some _ | None -> None

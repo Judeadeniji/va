@@ -20,6 +20,10 @@ checks, no pointer arithmetic on `*T`) rather than proof. Escape analysis and
 compiler analysis for catching double frees and dangling pointers are deferred
 to post-v0 (user note: these are desired but not in scope for 1.0).
 
+**Exact guarantee (decision 0081, 2026-12-29).** Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. A debug allocator (planned) detects some of these mistakes during development; it does not prevent them or prove a program correct. VA does not
+claim zero undefined behavior for safe code while heap ownership is manual
+and untracked.
+
 **Why.** Both a GC and a borrow checker are whole-language commitments: a GC
 requires a runtime and changes the meaning of every pointer; a borrow checker
 changes what programs are legal. Neither is on the table for a language that
@@ -31,15 +35,32 @@ scope for 1.0.
 
 ### D-MEM-2 — Allocators are explicit
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 to align with D-MEM-10).** An allocator is a value with a vtable:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 to align with D-MEM-10; amended 2026-12-29 by decision 0081).** An allocator is a value with a context pointer and a four-slot vtable:
 
 ```
 struct Allocator {
-    alloc: fn(self: *Allocator, len: usize, align: usize): ([*]u8 | AllocError)
-    resize: fn(self: *Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool
-    free: fn(self: *Allocator, buf: [*]u8, len: usize, align: usize): void
+    ctx: *u8
+    alloc: fn(ctx: *u8, len: usize, align: usize): ([*]u8 | AllocError)
+    resize: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool
+    remap: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8
+    free: fn(ctx: *u8, buf: [*]u8, len: usize, align: usize): void
 }
 ```
+
+`resize` grows or shrinks in place and reports success. `remap` may move
+the block and returns the new pointer, or null, in which case the original
+block is still valid. After a successful resize or remap the old slice or
+pointer must not be used again. Calling a vtable field directly requires
+`unsafe`, because the raw vtable hands out uninitialized memory; safe code
+uses the `mem` helpers, which initialize. Empty allocations are dangling,
+never null, and are never passed to the free or remap slots. Alignment
+must be a power of two. Size computations in the helpers are checked, and
+overflow is `AllocError.OutOfMemory`. Ownership is manual: whoever holds
+an allocation frees it with the same allocator, length, and alignment, or
+hands that duty to someone else explicitly. Each allocator declares
+whether it is single-threaded or thread-safe; `heap.fixed` and
+`heap.arena` are single-threaded, and their state must outlive every
+allocation and every `Allocator` copy derived from them.
 
 Functions that allocate take an `Allocator` parameter explicitly:
 
@@ -55,9 +76,8 @@ This is the single biggest difference from languages with a global heap.
 Rejected as the default because it hides the dependency; it may be offered as
 an opt-in convenience in the standard library.
 
-**Open sub-questions.** Are there default allocator parameters
-(`alloc: Allocator = heap.page`)? (Proposal: no defaults, because the
-signature is the documentation.)
+**Resolved 2026-12-29 (decision 0081).** No default allocator parameters:
+the signature is the documentation.
 
 ### D-MEM-3 — Stack and heap
 
@@ -116,7 +136,13 @@ accessors? (Proposal: it requires explicit unaligned accessors, because unaligne
 
 ### D-MEM-7 — Allocators shipped in v0
 
-**Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing VA's unified three-method `Allocator` interface (`alloc`, `resize`, `free`) returning `T | AllocError` (D-MEM-2, D-MEM-10). A general-purpose allocator (free lists, size classes) is planned post-`v0.1` and does not block the `v0.1` compiler.
+**Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing VA's unified four-method `Allocator` interface (`alloc`, `resize`, `remap`, `free`) returning `T | AllocError` where fallible (D-MEM-2, D-MEM-10).
+
+**Stage note (2026-12-29, decision 0081).** Mem stage 1 ships `fixed` and
+`arena` only, with last-block resize and remap. `page`, `debug`, and a
+general-purpose allocator are stage 2; the user approved the
+general-purpose allocator for stage 2 on 2026-12-29, superseding the
+earlier post-v0.1 deferral below. None of the three exists yet.
 
 | Allocator | Purpose |
 | --- | --- |
@@ -125,11 +151,11 @@ accessors? (Proposal: it requires explicit unaligned accessors, because unaligne
 | `heap.fixed` | Bump/slice allocator backed by a caller-supplied buffer with zero OS syscalls, for freestanding/embedded targets, scratch buffers, and deterministic tests |
 | `heap.debug` | Wrapping allocator for development/testing that detects memory leaks, double-frees, and invalid frees, and applies D-MEM-13 memory poisoning on freed regions |
 
-**Unified `Allocator` vtable (D-MEM-2 / D-MEM-10 / D-MEM-4).** Every `heap` allocator exposes the standard three-operation vtable (`alloc`, `resize`, `free`). Fallible allocation operations return `T | AllocError` (never optional `?T`, per D-MEM-10).
+**Unified `Allocator` vtable (D-MEM-2 / D-MEM-10 / D-MEM-4).** Every `heap` allocator exposes the standard four-operation vtable (`alloc`, `resize`, `remap`, `free`). Fallible allocation operations return `T | AllocError`; resize and remap report failure as `false` and `null` so the original block stays usable.
 
 **Separation from lexical frame regions (D-MEM-14).** Compiler-managed regions (D-MEM-14) are lexical/call frames (hardware stack + escape-checked frame bump-arenas) reclaimed in $O(1)$ on scope exit. `heap` allocators (`page`, `arena`, `fixed`, `debug`) are explicit runtime values used when data must outlive a frame and cannot simply be written into caller-owned memory.
 
-**General-purpose allocator deferred.** A multi-size-class general-purpose allocator (`heap.gpa`) is planned after `v0.1` and is not required to ship `v0.1`.
+**General-purpose allocator in stage 2.** A multi-size-class general-purpose allocator (`heap.gpa`) was approved for mem stage 2 on 2026-12-29 (decision 0081), superseding the earlier post-v0.1 deferral. It does not exist yet.
 
 **Arenas are a first-class strategy, not an afterthought.** The vision
 commits to region-based memory for allocations that live until the end of a
@@ -146,13 +172,20 @@ language-level lexical frame regions (D-MEM-14).
 
 ### D-MEM-8 — Allocations are initialized
 
-**Status: Accepted (2026-12-19).**
+**Status: Accepted (2026-12-19); amended 2026-12-29 by decision 0081.**
 
-Every allocation is initialized before it is returned. Raw byte allocations are
-zero-filled by the allocator; typed allocations receive the zero/null value of
-their type (D-VAL-5). There is no uninitialized allocation path and no
-`@undefined()` marker. If a value is not ready, use an optional initialized to
-`null` and assign it later.
+Every allocation returned by a safe `mem` helper is initialized before it
+is returned. The raw vtable hands out uninitialized memory and is behind
+`unsafe`; the helpers zero or fill at the helper boundary. `alloc_bytes`
+zeroes. Typed allocation zeroes only for zero-valid types, whose all-zero
+bytes are a valid value, enforced by the compiler and exposed as
+`@is_zero_valid(T)`; other types use the `_init` forms with an explicit
+value. Grown space from resize, remap, and grow is zeroed or filled the
+same way. Uninitialized forms exist only behind `unsafe`
+(`alloc_bytes_uninit`, `alloc_slice_uninit`, `create_uninit`), and reading
+that memory before initializing it is a contract violation. There is no
+`@undefined()` marker. If a value is not ready, use an optional initialized
+to `null` and assign it later.
 
 **Why.** Uninitialized memory is UB and a security bug. Paying for zeroing at
 the allocation boundary keeps every allocation in a defined state and removes
@@ -161,8 +194,9 @@ hidden in a poison pattern.
 
 **Alternatives.** Returning uninitialized memory and requiring explicit
 `std.mem.zero` (earlier proposal) was rejected: every allocation became a
-potential uninitialized read. An unsafe raw-allocation API, if ever added, must
-not be reachable from safe code.
+potential uninitialized read. The unsafe raw-allocation API that exists is
+not reachable from safe code: the compiler gates the vtable fields and the
+uninitialized helpers behind `unsafe`.
 
 ## Open questions
 

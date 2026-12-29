@@ -442,7 +442,8 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
               match e.edesc with Ast.Expr_literal lit -> lit.ltext | _ -> "?")
             sentinel,
           resolve_ty_seen ctx seen t )
-  | Ast.Ty_slice t -> Hir.Ty_slice (resolve_ty_seen ctx seen t, false)
+  | Ast.Ty_slice (is_const, t) ->
+      Hir.Ty_slice (resolve_ty_seen ctx seen t, is_const)
   | Ast.Ty_array (len, t) ->
       let elem = resolve_ty_seen ctx seen t in
       let n =

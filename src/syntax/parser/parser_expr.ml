@@ -549,7 +549,7 @@ and parse_intrinsic ps st =
             &&
             match name_text with
             | "size_of" | "align_of" | "offset_of" | "type_info"
-            | "atomic_lock_free" ->
+            | "atomic_lock_free" | "is_zero_valid" | "is_any_bits_valid" ->
                 true
             | _ -> false
           in

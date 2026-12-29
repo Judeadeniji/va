@@ -25,7 +25,7 @@ pub fn list_on_buf(T: type, buf: []T): List(T) {
 
 /// An empty list that grows through `alloc`.
 pub fn list_init(T: type, alloc: mem.Allocator): List(T) {
-    const empty: []T = mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0)
+    const empty: []T = unsafe { mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0) }
     return { items: empty, len: 0, cap: 0, alloc: alloc }
 }
 
@@ -40,7 +40,7 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
     var new_cap = self.cap * 2
     if new_cap < 4 { new_cap = 4 }
     while new_cap < needed { new_cap = new_cap * 2 }
-    const raw = alloc.alloc(alloc.ctx, new_cap * @size_of(T), @align_of(T))?
+    const raw = unsafe { alloc.alloc(alloc.ctx, new_cap * @size_of(T), @align_of(T)) }?
     var fresh: [*]T = unsafe { @ptr_cast(raw) }
     var i: usize = 0
     while i < self.len {
@@ -49,9 +49,9 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
     }
     if self.cap > 0 {
         const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
-        alloc.free(alloc.ctx, old_raw, self.cap * @size_of(T), @align_of(T))
+        unsafe { alloc.free(alloc.ctx, old_raw, self.cap * @size_of(T), @align_of(T)) }
     }
-    self.items = mem.slice_from_ptr(T, fresh, new_cap)
+    self.items = unsafe { mem.slice_from_ptr(T, fresh, new_cap) }
     self.cap = new_cap
     return
 }
@@ -65,7 +65,7 @@ pub fn push(T: type, self: *List(T), value: T): void | mem.AllocError {
 }
 
 /// Append every element of `values`.
-pub fn append(T: type, self: *List(T), values: []T): void | mem.AllocError {
+pub fn append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
     var i: usize = 0
     while i < values.len {
         self.push(values[i])?
@@ -111,7 +111,7 @@ pub fn deinit(T: type, self: *List(T)): void {
     if self.cap > 0 && self.alloc != null {
         var alloc = self.alloc.?
         const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
-        alloc.free(alloc.ctx, raw, self.cap * @size_of(T), @align_of(T))
+        unsafe { alloc.free(alloc.ctx, raw, self.cap * @size_of(T), @align_of(T)) }
     }
     self.len = 0
     self.cap = 0
@@ -148,7 +148,7 @@ pub fn string_len(self: String): usize {
 }
 
 pub fn as_str(self: String): str {
-    return mem.str_from_bytes_unchecked(self.bytes.view())
+    return unsafe { mem.str_from_bytes_unchecked(self.bytes.view()) }
 }
 
 pub fn push_str(self: *String, s: str): void | mem.AllocError {
@@ -187,7 +187,7 @@ pub fn map_on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64,
 
 /// An empty map that grows through `alloc`.
 pub fn map_init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
-    const empty: []Entry(K, V) = mem.slice_from_ptr(Entry(K, V), unsafe { @ptr_cast(0) }, 0)
+    const empty: []Entry(K, V) = unsafe { mem.slice_from_ptr(Entry(K, V), unsafe { @ptr_cast(0) }, 0) }
     return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq }
 }
 
@@ -209,7 +209,7 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     var alloc = self.alloc.?
     var new_cap = self.cap * 2
     if new_cap < 16 { new_cap = 16 }
-    const raw = alloc.alloc(alloc.ctx, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V)))?
+    const raw = unsafe { alloc.alloc(alloc.ctx, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }?
     var fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
     var i: usize = 0
     while i < new_cap {
@@ -219,7 +219,7 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     }
     const old_entries = self.entries
     const old_cap = self.cap
-    self.entries = mem.slice_from_ptr(Entry(K, V), fresh, new_cap)
+    self.entries = unsafe { mem.slice_from_ptr(Entry(K, V), fresh, new_cap) }
     self.cap = new_cap
     self.len = 0
     i = 0
@@ -234,7 +234,7 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     }
     if old_cap > 0 {
         const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), old_entries)) }
-        alloc.free(alloc.ctx, old_raw, old_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V)))
+        unsafe { alloc.free(alloc.ctx, old_raw, old_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
     }
     return
 }
@@ -288,7 +288,7 @@ pub fn map_deinit(K: type, V: type, self: *Map(K, V)): void {
     if self.cap > 0 && self.alloc != null {
         var alloc = self.alloc.?
         const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), self.entries)) }
-        alloc.free(alloc.ctx, raw, self.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V)))
+        unsafe { alloc.free(alloc.ctx, raw, self.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
     }
     self.len = 0
     self.cap = 0

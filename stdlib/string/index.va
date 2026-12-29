@@ -17,7 +17,7 @@ fn is_continuation(b: u8): bool {
 
 /// The byte length of the code point starting at `i`, or 0 when
 /// the bytes at `i` are not valid UTF-8.
-fn sequence_len(bytes: []u8, i: usize): usize {
+fn sequence_len(bytes: []const u8, i: usize): usize {
     const b0 = bytes[i]
     if b0 < 0x80 { return 1 }
     if b0 < 0xC2 { return 0 }
@@ -44,7 +44,7 @@ fn sequence_len(bytes: []u8, i: usize): usize {
     return 0
 }
 
-pub fn validate(bytes: []u8): void | Utf8Error {
+pub fn validate(bytes: []const u8): void | Utf8Error {
     var i: usize = 0
     while i < bytes.len {
         const n = sequence_len(bytes, i)
@@ -54,14 +54,14 @@ pub fn validate(bytes: []u8): void | Utf8Error {
     return
 }
 
-pub fn is_valid(bytes: []u8): bool {
+pub fn is_valid(bytes: []const u8): bool {
     return !@is_error(validate(bytes))
 }
 
 /// Convert bytes to `str` after validating UTF-8.
-pub fn from_bytes(bytes: []u8): str | Utf8Error {
+pub fn from_bytes(bytes: []const u8): str | Utf8Error {
     validate(bytes)?
-    return mem.str_from_bytes_unchecked(bytes)
+    return unsafe { mem.str_from_bytes_unchecked(bytes) }
 }
 
 /// Number of Unicode code points in `s`.
@@ -164,7 +164,7 @@ pub fn ascii_upper(buf: []u8, s: str): str | mem.AllocError {
         buf[i] = b
         i = i + 1
     }
-    return mem.str_from_bytes_unchecked(buf[0..s.len])
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..s.len]) }
 }
 
 pub fn ascii_lower(buf: []u8, s: str): str | mem.AllocError {
@@ -176,7 +176,7 @@ pub fn ascii_lower(buf: []u8, s: str): str | mem.AllocError {
         buf[i] = b
         i = i + 1
     }
-    return mem.str_from_bytes_unchecked(buf[0..s.len])
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..s.len]) }
 }
 
 test "string helpers" {

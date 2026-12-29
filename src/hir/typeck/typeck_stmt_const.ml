@@ -66,6 +66,7 @@ let eval_const_init ctx init =
   Typeck_comptime.eval_result ~consts:ctx.comptime_consts ~fns:ctx.comptime_fns
     ~layout:(Typeck_layout.layout_of_ast_ty ctx)
     ~offset:(Typeck_layout.offset_of_ast_ty ctx)
+    ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
     init
 
 let width_name_of_ty = function

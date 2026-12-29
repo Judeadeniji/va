@@ -6,7 +6,7 @@ This document defines the rules, architectural invariants, coding standards, tes
 
 ## 1. Project Identity & Authoritative Resources
 
-VA is a C/`libc`-free systems programming language with explicit memory management, lexical frame regions, structured concurrency, and a zero-UB safe subset, implemented in **OCaml** (`D-CMP-8`) and targeting **LLVM 23.1.x** (`D-CMP-3`).
+VA is a C/`libc`-free systems programming language with explicit memory management, lexical frame regions, structured concurrency, and checked operations that panic instead of invoking undefined behavior (manual allocator ownership is a contract, not a proof; decision 0081), implemented in **OCaml** (`D-CMP-8`) and targeting **LLVM 23.1.x** (`D-CMP-3`).
 
 **Naming note:** the language is **VA**, stylized **V∆** in display text (headings, prose branding, logo). Code, identifiers, CLI (`va build`, `va run`, `va dump --ir`), source extension (`.va`), and manifest (`va.toml`) stay ASCII `VA` / `va`. All docs spell the CLI `va`; keep new work on `va` and do not rewrite the roadmap unless asked.
 

@@ -16,6 +16,7 @@ val eval_result :
   fns:fn_decl list ->
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
+  ?type_pred:(string -> Ast.ty -> bool option) ->
   Ast.expr ->
   (value, string option) result
 (** D-MET-1 compile-time evaluation with step limit. [Error (Some msg)] is a
@@ -32,6 +33,7 @@ val eval :
   fns:fn_decl list ->
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
+  ?type_pred:(string -> Ast.ty -> bool option) ->
   Ast.expr ->
   value option
 
@@ -41,5 +43,6 @@ val eval_int :
   fns:fn_decl list ->
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
+  ?type_pred:(string -> Ast.ty -> bool option) ->
   Ast.expr ->
   int64 option

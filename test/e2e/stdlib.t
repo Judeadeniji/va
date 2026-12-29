@@ -34,7 +34,7 @@ compiler-backed fmt print family keeps working alongside them.
   >     var w = fw.writer()
   >     fmt.write_str(&w, "n=")?
   >     fmt.write_i64(&w, math.gcd(48, 36))?
-  >     fmt.println("writer {}", [mem.str_from_bytes_unchecked(fw.written())])?
+  >     fmt.println("writer {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }])?
   >     const date = time.civil_from_days(11016)
   >     var date_buf: [16]u8
   >     fmt.println("date {} weekday {} upper {}", [time.format_iso(date_buf[0..16], date)?, time.weekday(date), string.ascii_upper(out_buf[0..64], "va")?])?

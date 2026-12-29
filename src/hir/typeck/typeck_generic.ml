@@ -40,8 +40,8 @@ let rec ops : ops =
       (fun st d subst e -> Typeck_generic_inst.ty_of_type_arg ops st d subst e);
   }
 
-let expand ~consts ~layout ~offset ?(imported = []) ?(alias_paths = [])
-    ?current_module (file : Ast.file) : result =
+let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
+    ?(alias_paths = []) ?current_module (file : Ast.file) : result =
   let templates =
     List.filter_map
       (fun (item : Ast.item) ->
@@ -90,6 +90,8 @@ let expand ~consts ~layout ~offset ?(imported = []) ?(alias_paths = [])
         consts;
         layout;
         offset;
+        type_pred;
+        mem_gate;
         diags = [];
         generated = [];
         cache = [];
@@ -128,6 +130,8 @@ let expand ~consts ~layout ~offset ?(imported = []) ?(alias_paths = [])
         consts;
         layout;
         offset;
+        type_pred;
+        mem_gate;
         diags = [];
         generated = [];
         cache = [];

@@ -79,11 +79,11 @@ There is no `std` root namespace. Standard package names are reserved and cannot
 
 **No `*anyopaque` in safe `collections` (D-SAF-12).** `PtrList` with `*anyopaque` and unchecked casts is rejected from `collections` so safe code cannot forge pointers or violate type soundness. Any raw untyped pointer buffer belongs in `mem` using VA's raw pointer type (D-TYP-8 / D-SYS-5) with `unsafe` element access.
 
-**View and slice lifetime safety (D-MEM-14 and D-SAF-12).** `String` owns its underlying `Bytes` buffer. Borrowed slice views (`.view()`, `.as_str()`, `.as_bytes()`) carry lexical/borrow provenance under D-MEM-14 escape analysis and are statically prevented from outliving `deinit()`, `into_string()`, or capacity-mutating calls — eliminating dangling-slice UB in safe code with zero runtime overhead.
+**View and slice lifetime safety (D-MEM-14 and decision 0081).** `String` owns its underlying `Bytes` buffer. Borrowed slice views (`.view()`, `.as_str()`, `.as_bytes()`) carry lexical/borrow provenance under D-MEM-14 escape analysis for frame memory. Heap ownership is still manual: using a view after `deinit()`, `into_string()`, or a capacity-mutating call is a contract violation that can corrupt memory, not something the compiler proves away.
 
 **Post-v0 generic evolution.** When generics arrive post-v0, `Vec(T)`, `HashMap(K, V)`, and `Deque(T)` generalize this same three-mode (`in_frame` / `on_buf` / `init(alloc)`) architecture, and `Bytes`, `IntList`, `IdList`, and `StrMap` become standard type aliases or thin wrappers.
 
-**Why.** This integrates `collections` natively with VA's lexical frame regions and caller-owned buffers (D-MEM-14), keeps container ergonomics clean without `Unmanaged` splits, guarantees UTF-8 soundness on `str`/`String` without hidden copies, and preserves D-SAF-12 zero-UB soundness in safe code.
+**Why.** This integrates `collections` natively with VA's lexical frame regions and caller-owned buffers (D-MEM-14), keeps container ergonomics clean without `Unmanaged` splits, guarantees UTF-8 soundness on `str`/`String` without hidden copies, and keeps the exact guarantee of decision 0081: checked operations panic, manual ownership is a contract.
 
 **Costs.** Without v0 generics, element types outside `u8`, `i64`, `u32`, and `str -> usize` require either handle-indexed tables (`IdList`) or domain-specific structs until generics land.
 
@@ -201,8 +201,8 @@ and runs defer normally. Document that buffered output must be flushed before
 | Package | v0.1 scope and guarantees |
 | --- | --- |
 | `builtin` | Importable compile-time target/build constants (`builtin.os`, `builtin.arch`, `builtin.endian`, `builtin.ptr_bits`, `builtin.abi`, `builtin.optimize`, `builtin.compiler_version`, `builtin.target_name`, `builtin.os.is_unix()`) backed by Level-2 HIR dead-branch pruning and `<stem>_<os>_<arch>.va` / `<stem>_unix.va` file filtering; works identically in hosted and freestanding builds. |
-| `mem` | Unified three-method `Allocator` vtable (`alloc`, `resize`, `free`) returning `T \| AllocError` (D-MEM-2, D-MEM-10), `copy`, `set`, `zeroed`, alignment, and slice helpers. |
-| `heap` | `page`, `arena`, `fixed`, and `debug` allocators (D-MEM-7, D-MEM-13). General-purpose allocator (`heap.gpa`) deferred post-v0.1. |
+| `mem` | Unified `Allocator` vtable (context plus `alloc`, `resize`, `remap`, `free`; raw fields behind `unsafe`) returning `T \| AllocError` where fallible (D-MEM-2, D-MEM-10, decision 0081). Typed alloc/create/destroy/dupe/grow/resize/remap/free, `zeroed`/`zero` for zero-valid types, checked alignment helpers, slice search, endian read/write, and safe byte reinterpretation for any-bit-pattern-valid, padding-free types. `copy` needs equal lengths and panics otherwise in every mode. |
+| `heap` | `fixed` and `arena` allocators exist today, with last-block resize and remap (D-MEM-7). `page`, `debug`, and the general-purpose allocator (`heap.gpa`, approved 2026-12-29) are mem stage 2 and do not exist yet. |
 | `collections` | Concrete `Bytes`, `String`, `IntList`, `IdList`, and `StrMap` with `in_frame()`, `on_buf()`, and `init(alloc)` storage modes, non-escaping views, and UTF-8-checked `bytes <-> str` conversions (D-STD-2, D-TYP-21). |
 | `string` | UTF-8 validation, code-point iteration, ASCII case mapping, and substring search (D-STD-3). |
 | `fmt` | Full formatting engine from day 1: `io.Writer` streaming (`write`/`writeln`), zero-alloc `buf_print`, frame-scoped `frame_print`, allocator-backed `alloc_print`, hosted stdio (`print`/`println`/`eprint`/`eprintln`), complete format specifier mini-language with compile-time validation, pure-VA float/int formatting, `Formattable`, and structural `{:?}`/`{:#?}` debug formatting. |

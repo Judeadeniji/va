@@ -42,7 +42,7 @@ pub fn arg(index: usize): ?str {
     const addr: usize = unsafe { @ptr_cast(ptr) }
     if addr == 0 { return null }
     const len = unsafe { __va_host_strlen(ptr) }
-    return mem.str_from_bytes_unchecked(mem.slice_from_ptr(u8, ptr, usize(len)))
+    return unsafe { mem.str_from_bytes_unchecked(mem.slice_from_ptr(u8, ptr, usize(len))) }
 }
 
 /// Environment variable `name`, or null when unset.
@@ -52,7 +52,7 @@ pub fn env(name: str): ?str {
     const addr: usize = unsafe { @ptr_cast(ptr) }
     if addr == 0 { return null }
     const len = unsafe { __va_host_strlen(ptr) }
-    return mem.str_from_bytes_unchecked(mem.slice_from_ptr(u8, ptr, usize(len)))
+    return unsafe { mem.str_from_bytes_unchecked(mem.slice_from_ptr(u8, ptr, usize(len))) }
 }
 
 /// Number of CPUs this process may run on, from the scheduler
@@ -74,7 +74,7 @@ pub fn cwd(bd: backdrop.Backdrop, buf: []u8): str | OsError {
     if bd.is_done() { return OsError.Canceled }
     const r = unsafe { __va_host_cwd(mem.ptr_from_slice(u8, buf), i64(buf.len)) }
     if r < 0 { return OsError.Other }
-    return mem.str_from_bytes_unchecked(buf[0..usize(r)])
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..usize(r)]) }
 }
 
 /// Terminate the process immediately with `code`. Deferred blocks

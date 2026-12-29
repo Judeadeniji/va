@@ -87,7 +87,8 @@ and ty_desc p st ~ctx (t : Ast.ty) =
   | Ast.Ty_optional inner -> prefix p st "?" inner
   | Ast.Ty_pointer inner -> prefix p st "*" inner
   | Ast.Ty_many_pointer inner -> prefix p st "[*]" inner
-  | Ast.Ty_slice inner -> prefix p st "[]" inner
+  | Ast.Ty_slice (is_const, inner) ->
+      prefix p st (if is_const then "[]const " else "[]") inner
   | Ast.Ty_sentinel_pointer (sentinel, inner) ->
       let sentinel_doc =
         match sentinel with
@@ -169,7 +170,7 @@ and prefix p st op (inner : Ast.ty) =
     | Ast.Ty_optional inner
     | Ast.Ty_pointer inner
     | Ast.Ty_many_pointer inner
-    | Ast.Ty_slice inner ->
+    | Ast.Ty_slice (_, inner) ->
         needs_paren inner
     | Ast.Ty_sentinel_pointer (_, inner) | Ast.Ty_array (_, inner) ->
         needs_paren inner

@@ -26,7 +26,8 @@ let rec ty t =
   | Ast.Ty_sentinel_pointer (sentinel, inner) ->
       paren "ty-sentinel-pointer"
         [ (match sentinel with Some e -> expr e | None -> "_"); ty inner ]
-  | Ast.Ty_slice inner -> paren "ty-slice" [ ty inner ]
+  | Ast.Ty_slice (is_const, inner) ->
+      paren (if is_const then "ty-slice-const" else "ty-slice") [ ty inner ]
   | Ast.Ty_array (len, inner) -> paren "ty-array" [ expr len; ty inner ]
   | Ast.Ty_tuple elems -> paren "ty-tuple" (List.map ty elems)
   | Ast.Ty_record fields -> paren "ty-record" (List.map field fields)

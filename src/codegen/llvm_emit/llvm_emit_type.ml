@@ -348,12 +348,10 @@ and named_unknown_size ctx path =
   let ptr = ptr_bits ctx / 8 in
   match path with
   | [ "builtin"; _ ] -> (4, 4)
-  | [ "mem"; "Allocator" ]
-  | [ "io"; "Reader" ]
-  | [ "io"; "Writer" ]
-  | [ "backdrop"; "Backdrop" ]
-  | [ "backdrop"; "CancelSource" ] ->
-      (2 * ptr, ptr)
+  | [ "mem"; "Allocator" ] -> (9 * ptr, ptr)
+  | [ "io"; "Reader" ] -> (3 * ptr, ptr)
+  | [ "io"; "Writer" ] -> (5 * ptr, ptr)
+  | [ "backdrop"; "Backdrop" ] | [ "backdrop"; "CancelSource" ] -> (2 * ptr, ptr)
   | _ -> (2 * ptr, ptr)
 
 let rec llvm_ty ctx ty =

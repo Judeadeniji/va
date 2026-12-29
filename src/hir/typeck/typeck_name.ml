@@ -358,6 +358,7 @@ and check_module_path ctx module_name rest names span =
           mk Hir.Ty_invalid (Hir.Expr_name names) span)
 
 and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
+  Typeck_mem_gate.check_allocator_field ctx recv.ety id.name span;
   let ty =
     match recv.ety with
     | Hir.Ty_module module_name -> (

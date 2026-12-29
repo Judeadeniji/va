@@ -47,7 +47,7 @@ and ty_desc =
   | Ty_pointer of ty  (** [*T], non-nullable (D-TYP-6). *)
   | Ty_many_pointer of ty  (** [[*]T]. *)
   | Ty_sentinel_pointer of expr option * ty  (** [[*:0]u8] (D-SYS-1). *)
-  | Ty_slice of ty  (** [[]T]. *)
+  | Ty_slice of bool * ty  (** [[]T], or [[]const T] when the flag is set. *)
   | Ty_array of expr * ty  (** [[N]T]; [N] is a comptime expression. *)
   | Ty_tuple of ty list  (** [[i32, str]] and return-position [(i32, str)]. *)
   | Ty_record of field list  (** [{ w: f64, h: f64 }] (D-TYP-14). *)

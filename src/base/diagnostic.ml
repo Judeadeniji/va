@@ -288,9 +288,9 @@ let registry =
       "That keyword is not VA syntax. The message above shows what to write \
        instead." );
     ( "E0116",
-      "Write the slice type as `[]T`. Whether you may change its elements \
-       depends on how the binding was declared: use `var` for a mutable \
-       binding." );
+      "A slice type is `[]T` for a mutable view or `[]const T` for a read-only \
+       view. A `[]T` can be passed where `[]const T` is expected, never the \
+       other way round." );
     ( "E0117",
       "A pattern was expected here, for example a name, `_`, or `Shape.Circle` \
        in a switch arm." );

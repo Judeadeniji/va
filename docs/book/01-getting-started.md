@@ -36,10 +36,13 @@ are not fire and forget. Chapter 12 explains the model.
 support code for things like panic reporting. There is no background thread
 pool you did not start.
 
-**Zero undefined behavior in the safe subset, and no libc.** In safe VA code,
-integer overflow, out of bounds indexing, and similar hazards panic cleanly
-instead of corrupting memory. Unsafe operations exist but are fenced off and
-visible (chapter 13). The runtime does not depend on the C library; hosted
+**Checked operations panic, and no libc.** Integer overflow, out of bounds
+indexing, and similar hazards the compiler checks panic cleanly instead of
+corrupting memory. Manual allocator ownership is a contract, not a proof:
+double free, use after free, and freeing with the wrong allocator, length,
+or alignment can corrupt memory, because the compiler does not track heap
+ownership. Unsafe operations exist but are fenced off and visible
+(chapter 13), and chapter 8 states the exact guarantee. The runtime does not depend on the C library; hosted
 programs talk to the operating system directly, so VA also works freestanding.
 
 ## Building the compiler
@@ -422,8 +425,9 @@ will tell you if the value needed to change.
 ## Summary
 
 VA is a systems language with explicit memory, errors as values, structured
-concurrency, no hidden runtime or allocator, a safe subset with no undefined
-behavior, and no libc dependency. The compiler is a single tool, `va`, built
+concurrency, no hidden runtime or allocator, checked operations that panic instead of
+corrupting memory, manual ownership stated as a contract, and no libc
+dependency. The compiler is a single tool, `va`, built
 from a checkout with `dune build`. `va new` creates a package with a `va.toml`
 manifest and a `src/main.va` entry point. `va run`, `va build`, `va check`, `va
 test`, and `va fmt` are the daily commands. The entry point comes from the

@@ -390,6 +390,8 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
     Typeck_generic.expand ~consts:consts1
       ~layout:(Typeck_layout.layout_of_ast_ty layout_ctx)
       ~offset:(Typeck_layout.offset_of_ast_ty layout_ctx)
+      ~type_pred:(Typeck_mem_gate.type_pred_of_ast layout_ctx)
+      ~mem_gate:(Typeck_mem_gate.check_instantiation layout_ctx)
       ~imported:imported_template_paths ~alias_paths
       ?current_module:(if name = "main" then None else Some name)
       pruned

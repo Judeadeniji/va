@@ -92,6 +92,22 @@ let all =
         "Compile-time type information for T, as a value with size and align \
          fields."
       ~snippet:"type_info($1)" ();
+    make ~name:"is_zero_valid" ~signature:"@is_zero_valid(T: type): bool"
+      ~doc:
+        "Whether all-zero bytes are a valid value of T, known at compile time. \
+         True for integers, floats, bool, char, str, slices, optionals, and \
+         structs, arrays, and enums built from those with a zero variant. \
+         False for non-optional pointers, function values, and vtables. The \
+         safe mem zeroing helpers require it."
+      ~snippet:"is_zero_valid($1)" ();
+    make ~name:"is_any_bits_valid"
+      ~signature:"@is_any_bits_valid(T: type): bool"
+      ~doc:
+        "Whether every bit pattern is a valid value of T, known at compile \
+         time. True for integers, floats, and aggregates built only from \
+         those. False for bool, char, enums, pointers, slices, and tagged \
+         types. Safe mem byte reinterpretation requires it."
+      ~snippet:"is_any_bits_valid($1)" ();
     make ~name:"is_error" ~signature:"@is_error(x: T | E): bool"
       ~doc:
         "Test whether an error union value (T | E) holds an error. Inside the \

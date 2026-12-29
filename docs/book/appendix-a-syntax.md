@@ -56,6 +56,7 @@ binding keyword. `main` may return `void`, an integer exit code, or
 | `void` | No value. |
 | `[N]T` | Array of N elements of T. |
 | `[]T` | Slice: view over elements with a length. |
+| `[]const T` | Read-only slice view. `[]T` converts to it implicitly. |
 | `[T, U]` | Tuple. |
 | `?T` | Optional: a T or `null`. |
 | `*T` | Pointer to one T. Never null; use `?*T` if it may be absent. |
@@ -453,7 +454,11 @@ unsafe {
 }
 ```
 
-Safe VA code has zero undefined behavior. Raw pointer dereference, `extern`
-calls, and unchecked intrinsics live behind `unsafe { ... }`. Keep blocks
+Checked operations in VA panic instead of invoking undefined behavior.
+Manual allocator ownership is a contract, not a proof: double free, use
+after free, and mismatched allocator, length, or alignment can corrupt
+memory. Raw pointer dereference, `extern` calls, direct allocator vtable
+field calls, uninitialized allocation, forged view constructors, and
+unchecked intrinsics live behind `unsafe { ... }`. Keep blocks
 small and comment why the operation is sound. Forgetting the block is error
 E0400 naming the operation.

@@ -7,6 +7,33 @@ let visibility = function
   | Ast.Pub -> Hir.Pub
   | Ast.Pub_package -> Hir.Pub_package
 
+(* Keep an explicit discriminant visible to later classification
+   (@is_zero_valid): literal and negated-literal forms carry their
+   value, anything else is marked invalid so callers stay
+   conservative instead of assuming auto-increment from 0. The item
+   checker still typechecks the real expression. *)
+let discriminant_expr (e : Ast.expr) : Hir.expr =
+  let mk edesc = { Hir.ety = Hir.Ty_int Hir.I64; edesc; espan = e.espan } in
+  match e.edesc with
+  | Ast.Expr_literal lit ->
+      let kind =
+        match lit.lkind with
+        | Ast.Lit_int -> Hir.Lit_int
+        | Ast.Lit_float -> Hir.Lit_float
+        | Ast.Lit_string -> Hir.Lit_string
+        | Ast.Lit_raw_string -> Hir.Lit_raw_string
+        | Ast.Lit_fenced_string -> Hir.Lit_fenced_string
+        | Ast.Lit_char -> Hir.Lit_char
+        | Ast.Lit_bool -> Hir.Lit_bool
+      in
+      mk (Hir.Expr_literal (kind, lit.ltext))
+  | Ast.Expr_unary (Ast.Neg, inner) -> (
+      match inner.edesc with
+      | Ast.Expr_literal lit ->
+          mk (Hir.Expr_literal (Hir.Lit_int, "-" ^ lit.ltext))
+      | _ -> mk Hir.Expr_invalid)
+  | _ -> mk Hir.Expr_invalid
+
 let collect_decls ctx (file : Ast.file) : decls =
   let structs = ref [] in
   let enums = ref [] in
@@ -120,7 +147,7 @@ let collect_decls ctx (file : Ast.file) : decls =
                   {
                     Hir.vname = v.vname.name;
                     vpayload = List.map (T.resolve_field ctx0) v.vpayload;
-                    vdiscriminant = None;
+                    vdiscriminant = Option.map discriminant_expr v.vdiscriminant;
                     vspan = v.vspan;
                   })
                 e.evariants

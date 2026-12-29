@@ -5,6 +5,14 @@
 /// allocator, bumps through it, and releases everything at once
 /// with `reset` or `deinit`. There is no global allocator and no
 /// hidden heap: every byte comes from memory the caller supplied.
+///
+/// Both allocators are single-threaded: do not share a `Fixed`,
+/// an `Arena`, or an `Allocator` value made from one across
+/// threads without external synchronization. `reset` and
+/// `deinit` invalidate every outstanding allocation at once;
+/// using one afterwards is a contract violation that can corrupt
+/// memory. There is no page or general-purpose allocator yet:
+/// nothing here asks the operating system for memory.
 
 const mem = @import("mem")
 
@@ -19,33 +27,55 @@ pub fn fixed(buf: []u8): Fixed {
 
 fn fixed_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
     var state: *Fixed = unsafe { @ptr_cast(ctx) }
-    if state.buf.len == 0 {
-        if len == 0 {
-            var empty: [*]u8 = unsafe { @ptr_cast(align) }
-            return empty
-        }
+    if state.buf.len == 0 { return mem.AllocError.OutOfMemory }
+    const base: usize = unsafe { @ptr_cast(&state.buf[0]) }
+    if state.offset > ~usize(0) - base { return mem.AllocError.OutOfMemory }
+    const aligned = mem.align_up_checked(base + state.offset, align)
+    if aligned == null { return mem.AllocError.OutOfMemory }
+    const start = aligned.? - base
+    if start > state.buf.len || len > state.buf.len - start {
         return mem.AllocError.OutOfMemory
     }
-    const base: usize = unsafe { @ptr_cast(&state.buf[0]) }
-    const aligned = mem.align_up(base + state.offset, align)
-    const start = aligned - base
-    if start + len > state.buf.len { return mem.AllocError.OutOfMemory }
     state.offset = start + len
-    var out: [*]u8 = unsafe { @ptr_cast(aligned) }
+    var out: [*]u8 = unsafe { @ptr_cast(aligned.?) }
     return out
 }
 
 fn fixed_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
-    _ = align
+    if !mem.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
     var state: *Fixed = unsafe { @ptr_cast(ctx) }
     if state.buf.len == 0 { return false }
     const base: usize = unsafe { @ptr_cast(&state.buf[0]) }
     const start: usize = unsafe { @ptr_cast(buf) }
-    if start + old != base + state.offset { return false }
-    if start - base + new > state.buf.len { return false }
-    state.offset = start - base + new
+    if start < base { return false }
+    const rel = start - base
+    if rel > state.offset { return false }
+    if old != state.offset - rel { return false }
+    if new > state.buf.len - rel { return false }
+    state.offset = rel + new
     return true
+}
+
+fn fixed_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !mem.is_power_of_two(align) { return null }
+    if new == 0 {
+        if old > 0 { _ = fixed_resize(ctx, buf, old, 0, align) }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    if old == 0 {
+        const fresh = fixed_alloc(ctx, new, align)
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    if fixed_resize(ctx, buf, old, new, align) { return buf }
+    return null
 }
 
 fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
@@ -58,9 +88,11 @@ fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 
 /// The `mem.Allocator` view of this fixed buffer. The allocator
 /// borrows the `Fixed` value, so keep it alive while in use.
+/// Resize and remap only work for the most recent allocation;
+/// remap of anything else returns null and leaves it valid.
 pub fn allocator(self: *Fixed): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: fixed_alloc, resize: fixed_resize, free: fixed_free }
+    return mem.Allocator { ctx: ctx, alloc: fixed_alloc, resize: fixed_resize, remap: fixed_remap, free: fixed_free }
 }
 
 /// Bytes handed out so far.
@@ -84,8 +116,12 @@ pub struct Arena {
 /// An arena over one block of `capacity` bytes from `backing`.
 pub fn arena(backing: mem.Allocator, capacity: usize): Arena | mem.AllocError {
     var a = backing
-    const block = a.alloc(a.ctx, capacity, 16)?
-    const view = mem.slice_from_ptr(u8, block, capacity)
+    const block = if capacity == 0 {
+        mem.dangling_ptr(u8)
+    } else {
+        unsafe { a.alloc(a.ctx, capacity, 16) }?
+    }
+    const view = unsafe { mem.slice_from_ptr(u8, block, capacity) }
     return Arena { backing: backing, block: block, block_len: capacity, inner: fixed(view) }
 }
 
@@ -101,6 +137,12 @@ fn arena_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): boo
     return fixed_resize(inner, buf, old, new, align)
 }
 
+fn arena_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+    return fixed_remap(inner, buf, old, new, align)
+}
+
 fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     _ = ctx
     _ = buf
@@ -109,10 +151,11 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     return
 }
 
-/// The `mem.Allocator` view of this arena.
+/// The `mem.Allocator` view of this arena. Resize and remap only
+/// work for the most recent allocation.
 pub fn arena_allocator(self: *Arena): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: arena_alloc, resize: arena_resize, free: arena_free }
+    return mem.Allocator { ctx: ctx, alloc: arena_alloc, resize: arena_resize, remap: arena_remap, free: arena_free }
 }
 
 /// Rewind the arena. Everything allocated from it is invalidated.
@@ -121,10 +164,11 @@ pub fn arena_reset(self: *Arena): void {
     return
 }
 
-/// Return the arena block to the backing allocator.
+/// Return the arena block to the backing allocator. Everything
+/// allocated from the arena is invalidated.
 pub fn arena_deinit(self: *Arena): void {
     var backing = self.backing
-    mem.free_bytes(&backing, self.block, self.block_len, 16)
+    unsafe { mem.free_bytes(&backing, self.block, self.block_len, 16) }
     return
 }
 
@@ -132,6 +176,7 @@ test "fixed and arena allocators" {
     var backing: [256]u8
     var fx = fixed(backing[0..256])
     var alloc = fx.allocator()
+    assert(mem.is_valid_allocator(&alloc), "fixed allocator is valid")
     const raw = mem.alloc_bytes(&alloc, 16, 8)
     assert(!@is_error(raw), "fixed alloc succeeds")
     assert(fx.used() >= 16, "fixed tracks use")
@@ -141,6 +186,22 @@ test "fixed and arena allocators" {
     assert(@is_error(bad_align), "fixed alloc bad alignment")
     fx.reset()
     assert(fx.used() == 0, "fixed reset rewinds")
+    var items = mem.alloc_slice(i32, &alloc, 2)
+    assert(!@is_error(items), "typed alloc succeeds")
+    if !@is_error(items) {
+        var owned_items = items
+        owned_items[0] = 40
+        owned_items[1] = 2
+        var grown = mem.resize_slice(i32, &alloc, owned_items, 4)
+        assert(grown != null, "resize last block in place")
+        if grown != null {
+            assert(grown.?[0] + grown.?[1] == 42, "resize keeps values")
+            assert(grown.?[3] == 0, "resize zeroes grown")
+            var shrunk = mem.remap_slice(i32, &alloc, grown.?, 1)
+            assert(shrunk != null && shrunk.?[0] == 40, "remap shrink")
+        }
+    }
+    fx.reset()
     var ar = arena(alloc, 128)
     assert(!@is_error(ar), "arena creation succeeds")
     if !@is_error(ar) {

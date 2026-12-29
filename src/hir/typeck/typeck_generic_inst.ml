@@ -125,6 +125,9 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
   match List.assoc_opt key st.cache with
   | Some name -> name
   | None ->
+      (match t.tmodule with
+      | Some "mem" -> st.diags <- st.mem_gate t.tname targs span @ st.diags
+      | _ -> ());
       let name = mangled_template t targs in
       st.cache <- (key, name) :: st.cache;
       st.instantiations <-
@@ -304,7 +307,8 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
     | Ast.Expr_if ife -> (
         match
           Typeck_comptime.eval_result ~consts:st.consts ~fns:st.fn_decls
-            ~layout:(layout_of ops st) ~offset:st.offset ife.if_cond
+            ~layout:(layout_of ops st) ~offset:st.offset ~type_pred:st.type_pred
+            ife.if_cond
         with
         | Ok (Typeck_comptime.VBool true) -> eval_block env ife.if_then
         | Ok (Typeck_comptime.VBool false) -> (

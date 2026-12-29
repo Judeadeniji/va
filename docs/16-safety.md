@@ -5,9 +5,9 @@
 ## Scope
 
 What the compiler guarantees for code that does not opt out, what it checks at
-runtime, and what is explicitly undefined. The goal is a precise boundary: safe
-code never has undefined behavior, and unsafe code says so at the point where
-it stops being safe.
+runtime, and what is explicitly undefined. The goal is a precise boundary.
+
+**Exact guarantee (decision 0081, 2026-12-29).** Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. A debug allocator (planned) detects some of these mistakes during development; it does not prevent them or prove a program correct.
 
 ## Checks
 
@@ -41,12 +41,18 @@ crash with a line number.
 - Data races (concurrent writes to same memory location without synchronization)
 - Calling a function through a pointer with incompatible type
 - Violating the `extern "c"` contract (e.g., foreign unwinding across an extern call)
+- Manual allocator contract violations: double free, use after free,
+  freeing or resizing with a mismatched allocator, length, or alignment,
+  and using a slice after a successful resize or remap (decision 0081)
+- Reading uninitialized memory obtained through `unsafe`, and using forged
+  views built by unsafe view constructors with wrong pointer, length, or
+  validity facts
 
 `unreachable` being reached is **not** UB; it is a checked runtime trap per D-CTL-8. Its panic clause is superseded by D-ERR-13: reaching `unreachable` is an ordinary panic, so it unwinds to the task boundary with `defer` running.
 
 **Amended 2026-12-21: see D-ERR-13.**
 
-Null pointer dereference is prevented by the type system (`*T` is never null; `?*T` must be checked). References to lexical/call-frame memory cannot escape their frame (compile-time escape analysis, D-MEM-14); dangling pointers to explicitly freed heap allocations are not prevented in v0. Out-of-bounds access is a runtime error through bounds checks, not UB.
+Null pointer dereference is prevented by the type system (`*T` is never null; `?*T` must be checked). References to lexical/call-frame memory cannot escape their frame (compile-time escape analysis, D-MEM-14); dangling pointers to explicitly freed heap allocations are not prevented, which is exactly why the guarantee above is stated as checked operations plus a manual ownership contract, not zero UB. Out-of-bounds access is a runtime error through bounds checks, not UB.
 
 **Why.** Minimize UB to the absolute minimum. A precise list is testable. "The compiler may do anything" is a license for optimizer bugs that users cannot diagnose.
 
@@ -57,10 +63,12 @@ Null pointer dereference is prevented by the type system (`*T` is never null; `?
 **Status: Rejected (2026-12-19); replaced by D-VAL-5 and D-MEM-8.**
 
 The earlier proposal allowed `@undefined()` storage and treated reading it as
-undefined behavior. That is rejected: every binding and allocation is
-initialized at creation, either zeroed or starting as an optional at `null`.
-There is no uninitialized storage to read, and the debug-poison fill is no
-longer part of the safety model. "Not initialized yet" is represented by a
+undefined behavior. That is rejected for safe code: every binding and every
+allocation returned by a safe `mem` helper is initialized at creation,
+either zeroed, filled, or starting as an optional at `null`. Uninitialized
+allocation exists only behind `unsafe` (the raw allocator vtable and the
+`_uninit` helpers, decision 0081), and reading it before initializing is a
+contract violation. "Not initialized yet" in safe code is represented by a
 `null` optional and checked as such.
 
 ### D-SAF-5 — Null
@@ -77,11 +85,16 @@ one type constructor and removes an entire class of crash.
 **Status: Accepted (2026-12-19); `unsafe` is a block (D-SYS-8).**
 
 `unsafe { ... }` marks a block whose contents are audited as a unit. The
-operations that can trigger UB are individually named in D-SAF-3, and the
-safe-code guarantee applies outside `unsafe` blocks only. Requiring the block
-does not make everything inside it allowed: each dangerous operation still has
-its own name and checkable rule. A codebase can be audited by grepping for
-`unsafe`.
+operations that can trigger UB are individually named in D-SAF-3. The
+boundary includes raw pointer dereference, mutable globals, foreign calls,
+direct allocator vtable field calls, the raw byte helpers
+(`resize_bytes`, `remap_bytes`, `free_bytes`), uninitialized allocation
+(`alloc_bytes_uninit`, `alloc_slice_uninit`, `create_uninit`), and forged
+view constructors (`slice_from_ptr`, `str_from_bytes_unchecked`, the
+unchecked byte reinterpretations). Requiring the block does not make
+everything inside it allowed: each dangerous operation still has its own
+name and checkable rule, and checked operations keep panicking inside the
+block. A codebase can be audited by grepping for `unsafe`.
 
 ## Debug facilities
 
@@ -96,6 +109,9 @@ its own name and checkable rule. A codebase can be audited by grepping for
 
 **Why.** The debug allocator already tracks allocations; turning that into a
 report is cheap and catches the leaks that manual memory management produces.
+It detects some contract violations during development; it does not prevent
+them or prove a program correct (decision 0081). It is planned for mem
+stage 2 and does not exist yet.
 
 **Note.** Sanitizers are opt-in per flag; none are enabled by default.
 

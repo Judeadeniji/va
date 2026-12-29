@@ -54,7 +54,8 @@ and render_ty (t : A.ty) =
       "[*:"
       ^ (match sentinel with Some e -> render_const_expr e | None -> "0")
       ^ "]" ^ render_ty inner
-  | A.Ty_slice inner -> "[]" ^ render_ty inner
+  | A.Ty_slice (is_const, inner) ->
+      (if is_const then "[]const " else "[]") ^ render_ty inner
   | A.Ty_array (length, inner) ->
       "[" ^ render_const_expr length ^ "]" ^ render_ty inner
   | A.Ty_tuple elems ->

@@ -46,7 +46,7 @@ let analyze target text =
     | A.Ty_optional inner
     | A.Ty_pointer inner
     | A.Ty_many_pointer inner
-    | A.Ty_slice inner ->
+    | A.Ty_slice (_, inner) ->
         ty (venv, tenv) inner
     | A.Ty_sentinel_pointer (sentinel, inner) ->
         Option.iter (expr (venv, tenv)) sentinel;

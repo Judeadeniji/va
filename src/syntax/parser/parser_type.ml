@@ -80,13 +80,14 @@ and parse_bracket_type ps st =
   match S.peek_kind st with
   | Token.Punct Token.RBracket ->
       ignore (S.advance st);
-      if S.at_keyword st Token.Const then (
-        S.error_here st ~code:"E0116"
-          "`[]const T` is not a type: mutability is governed by the binding, \
-           not a `const` type qualifier";
-        ignore (S.advance st));
+      let is_const =
+        if S.at_keyword st Token.Const then (
+          ignore (S.advance st);
+          true)
+        else false
+      in
       let inner = parse_member ps st in
-      mk (Ast.Ty_slice inner) (S.span_join start inner.Ast.tspan)
+      mk (Ast.Ty_slice (is_const, inner)) (S.span_join start inner.Ast.tspan)
   | Token.Punct Token.Star ->
       ignore (S.advance st);
       S.skip_newlines st;

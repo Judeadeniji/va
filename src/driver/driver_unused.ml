@@ -72,7 +72,7 @@ let unused_warnings target source =
     | Ast.Ty_optional t
     | Ast.Ty_pointer t
     | Ast.Ty_many_pointer t
-    | Ast.Ty_slice t ->
+    | Ast.Ty_slice (_, t) ->
         walk_ty t
     | Ast.Ty_sentinel_pointer (_, t) -> walk_ty t
     | Ast.Ty_array (len, t) ->

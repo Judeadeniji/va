@@ -3,9 +3,12 @@
 VA is a systems language, which means it can talk to the machine and
 to foreign code: C libraries, inline assembly, raw memory, volatile
 device registers. It also means those powers are fenced. The safe
-subset of VA has zero undefined behavior, and every operation that can
-break that guarantee sits behind an `unsafe` block where a reviewer
-can find it. Chapter 8, [Memory](08-memory.md), introduced `unsafe`; this chapter puts it to
+subset of VA panics on the hazards the compiler checks, instead of
+corrupting memory. Manual allocator ownership is a contract, not a proof:
+double free, use after free, mismatched allocator, length, or alignment,
+reading uninitialized memory obtained through `unsafe`, and forged views
+can corrupt memory. Every operation that needs a fact the compiler cannot
+prove sits behind an `unsafe` block where a reviewer can find it. Chapter 8, [Memory](08-memory.md), introduced `unsafe`; this chapter puts it to
 work at the boundary with C and with hardware.
 
 One design point frames everything here: C is a guest, not the host.

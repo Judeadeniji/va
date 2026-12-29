@@ -196,11 +196,16 @@ and named_size_align ctx seen path =
             | None -> (
                 match path with
                 | [ "builtin"; _ ] -> Some (4, 4)
-                | [ "mem"; "Allocator" ]
-                | [ "io"; "Reader" ]
-                | [ "io"; "Writer" ]
-                | [ "backdrop"; "Backdrop" ]
-                | [ "backdrop"; "CancelSource" ] ->
+                | [ "mem"; "Allocator" ] ->
+                    let ptr = ctx.target.Va_base.Target.ptr_bits / 8 in
+                    Some (9 * ptr, ptr)
+                | [ "io"; "Reader" ] ->
+                    let ptr = ctx.target.Va_base.Target.ptr_bits / 8 in
+                    Some (3 * ptr, ptr)
+                | [ "io"; "Writer" ] ->
+                    let ptr = ctx.target.Va_base.Target.ptr_bits / 8 in
+                    Some (5 * ptr, ptr)
+                | [ "backdrop"; "Backdrop" ] | [ "backdrop"; "CancelSource" ] ->
                     let ptr = ctx.target.Va_base.Target.ptr_bits / 8 in
                     Some (2 * ptr, ptr)
                 | _ -> None)))

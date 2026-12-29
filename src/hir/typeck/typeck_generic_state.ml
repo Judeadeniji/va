@@ -27,6 +27,9 @@ type state = {
   consts : (string * Typeck_comptime.value) list;
   layout : Ast.ty -> (int * int) option;
   offset : Ast.ty -> string -> int option;
+  type_pred : string -> Ast.ty -> bool option;
+  mem_gate :
+    string -> Ast.ty list -> Va_base.Span.t -> Va_base.Diagnostic.t list;
   mutable diags : D.t list;
   mutable generated : Ast.item list;
   mutable cache : (string * string) list; (* key, generated name *)
@@ -89,7 +92,8 @@ let rec pretty_ty (ty : Ast.ty) : string =
   | Ast.Ty_pointer t -> "*" ^ pretty_ty t
   | Ast.Ty_many_pointer t -> "[*]" ^ pretty_ty t
   | Ast.Ty_sentinel_pointer (_, t) -> "[*:0]" ^ pretty_ty t
-  | Ast.Ty_slice t -> "[]" ^ pretty_ty t
+  | Ast.Ty_slice (is_const, t) ->
+      (if is_const then "[]const " else "[]") ^ pretty_ty t
   | Ast.Ty_array (len, t) ->
       "["
       ^ (match len.edesc with Ast.Expr_literal lit -> lit.ltext | _ -> "_")
@@ -138,7 +142,8 @@ let rec encode_ty (ty : Ast.ty) : string =
   | Ast.Ty_pointer t -> "ptr_" ^ encode_ty t
   | Ast.Ty_many_pointer t -> "manyptr_" ^ encode_ty t
   | Ast.Ty_sentinel_pointer (_, t) -> "sentptr_" ^ encode_ty t
-  | Ast.Ty_slice t -> "slice_" ^ encode_ty t
+  | Ast.Ty_slice (is_const, t) ->
+      (if is_const then "cslice_" else "slice_") ^ encode_ty t
   | Ast.Ty_array (len, t) ->
       "arr"
       ^ (match len.edesc with Ast.Expr_literal lit -> lit.ltext | _ -> "n")
@@ -277,7 +282,7 @@ let rec value_nodes = function
 let rec ty_has_pointer (ty : Ast.ty) : bool =
   match ty.tdesc with
   | Ast.Ty_pointer _ | Ast.Ty_many_pointer _ | Ast.Ty_sentinel_pointer _ -> true
-  | Ast.Ty_optional t | Ast.Ty_slice t -> ty_has_pointer t
+  | Ast.Ty_optional t | Ast.Ty_slice (_, t) -> ty_has_pointer t
   | Ast.Ty_array (_, t) -> ty_has_pointer t
   | Ast.Ty_tuple ts | Ast.Ty_union ts -> List.exists ty_has_pointer ts
   | Ast.Ty_record fields ->

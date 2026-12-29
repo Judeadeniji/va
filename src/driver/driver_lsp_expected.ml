@@ -284,7 +284,7 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
       | A.Expr_list elems ->
           let elem_expected =
             match expected with
-            | Some { A.tdesc = A.Ty_slice inner; _ }
+            | Some { A.tdesc = A.Ty_slice (_, inner); _ }
             | Some { A.tdesc = A.Ty_array (_, inner); _ } ->
                 Some inner
             | _ -> None

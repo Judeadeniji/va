@@ -169,7 +169,7 @@ pub fn format_iso(buf: []u8, date: Date): str | mem.AllocError {
     offset = put_digits(buf, offset + 1, i64(date.month), 2)
     buf[offset] = u8('-')
     offset = put_digits(buf, offset + 1, i64(date.day), 2)
-    return mem.str_from_bytes_unchecked(buf[0..offset])
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..offset]) }
 }
 
 test "time calendar" {

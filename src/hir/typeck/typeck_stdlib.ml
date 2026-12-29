@@ -198,6 +198,17 @@ let method_ty ~struct_fields ctx ty name =
                      param "align" usize;
                    ]
                    Hir.Ty_bool)
+          | [ "mem"; "Allocator" ], "remap" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty;
+                     param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+                     param "old" usize;
+                     param "new" usize;
+                     param "align" usize;
+                   ]
+                   (Hir.Ty_optional (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8))))
           | [ "mem"; "Allocator" ], "free" ->
               Some
                 (fn_ty
@@ -216,7 +227,7 @@ let method_ty ~struct_fields ctx ty name =
           | [ "io"; "Writer" ], "write" ->
               Some
                 (fn_ty
-                   [ param "ctx" ctx_ty; param "data" slice_u8 ]
+                   [ param "ctx" ctx_ty; param "data" const_slice_u8 ]
                    (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
           | [ "io"; "Writer" ], "flush" ->
               Some

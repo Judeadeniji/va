@@ -488,9 +488,9 @@ and infer_method ops st depth subst locals (t : template) recv args span :
                         List.for_all2 match_ty pargs targs
                     | _ -> false)
                 | _ -> false)
-            | Ast.Ty_slice p -> (
+            | Ast.Ty_slice (pc, p) -> (
                 match actual.tdesc with
-                | Ast.Ty_slice a -> match_ty p a
+                | Ast.Ty_slice (ac, a) -> pc = ac && match_ty p a
                 | _ -> false)
             | Ast.Ty_optional p -> (
                 match actual.tdesc with
