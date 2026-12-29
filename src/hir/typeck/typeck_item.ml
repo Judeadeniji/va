@@ -306,9 +306,7 @@ let comptime_fns_of (items : Ast.item list) =
       | _ -> None)
     items
 
-let lower_file checker ~target ~name ?(user_modules = [])
-    ?(imported_structs = []) ?(imported_enums = []) ?(imported_aliases = [])
-    (file : Ast.file) =
+let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned = Builtin_prune.prune_file target file in
   let ctx0 =
@@ -319,8 +317,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
      cross-module comptime const values (["a.N"]). *)
   let import_aliases = import_aliases_of pruned.fitems in
   let imported =
-    Typeck_module_meta.process_imports ~user_modules ~imported_structs
-      ~imported_enums ~imported_aliases ~import_aliases
+    Typeck_module_meta.process_imports ~user_modules ~import_aliases
   in
   let local_layouts =
     List.filter_map
@@ -335,6 +332,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
     {
       ctx0 with
       user_modules = imported.user_modules;
+      module_ids = imported.module_ids;
       imported_structs = imported.imported_structs;
       imported_enums = imported.imported_enums;
       imported_aliases = imported.imported_aliases;
@@ -399,13 +397,13 @@ let lower_file checker ~target ~name ?(user_modules = [])
   in
   let import_aliases = import_aliases_of pruned.fitems in
   let imported =
-    Typeck_module_meta.process_imports ~user_modules ~imported_structs
-      ~imported_enums ~imported_aliases ~import_aliases
+    Typeck_module_meta.process_imports ~user_modules ~import_aliases
   in
   let ctx_base =
     {
       ctx_base with
       user_modules = imported.user_modules;
+      module_ids = imported.module_ids;
       imported_structs = imported.imported_structs;
       imported_enums = imported.imported_enums;
       imported_aliases = imported.imported_aliases;
@@ -521,12 +519,21 @@ let lower_file checker ~target ~name ?(user_modules = [])
   (* Module binding types inferred from initializers need a second pass
      once items are checked; check items in order with module env. *)
   let items = List.map (check_item checker ctx env) pruned.fitems in
-  let items =
-    match
-      Typeck_module_meta.metadata_item pruned comptime_consts const_widths
-    with
-    | Some meta -> items @ [ meta ]
-    | None -> items
+  let reexport_of alias =
+    match List.assoc_opt alias import_aliases with
+    | Some literal -> List.assoc_opt literal ctx.module_ids
+    | None -> None
+  in
+  let mexports =
+    Typeck_module_meta.exports_of_items ~reexport_of items comptime_consts
+      const_widths
   in
   if has_errors ctx then Error (diagnostics ctx)
-  else Ok { Hir.mname = name; mitems = items; mwarnings = diagnostics ctx }
+  else
+    Ok
+      {
+        Hir.mname = name;
+        mitems = items;
+        mexports;
+        mwarnings = diagnostics ctx;
+      }

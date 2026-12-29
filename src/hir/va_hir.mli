@@ -28,8 +28,12 @@ val lower_expr :
 val lower_module_with_imports :
   target:Va_base.Target.t ->
   ?name:string ->
-  imports:(string * Hir.module_) list ->
+  imports:(string * string * Hir.module_) list ->
   string ->
   (Hir.module_, Va_base.Diagnostic.t list) result
 (** Like [lower_module] with user modules resolved by the driver: [imports] maps
     [@import] path literals to lowered modules (D-MOD). *)
+
+val members_of_module : Hir.module_ -> Hir.member list
+(** Exported members: name, type, visibility, and kind (binding kind,
+    initializer, and const value for bindings; declaration for types). *)

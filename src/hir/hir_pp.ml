@@ -1,7 +1,19 @@
 open Hir
 
 let join = String.concat " "
-let path p = String.concat "." p
+
+(* Canonical defining paths display as their module basename: identity
+   is the full path, but diagnostics should read [nb.P], not a tmpdir. *)
+let display_segment segment =
+  match String.rindex_opt segment '/' with
+  | None -> segment
+  | Some i ->
+      let base = String.sub segment (i + 1) (String.length segment - i - 1) in
+      if String.ends_with ~suffix:".va" base then
+        String.sub base 0 (String.length base - 3)
+      else base
+
+let path p = String.concat "." (List.map display_segment p)
 
 let int_width = function
   | I8 -> "i8"
@@ -66,7 +78,7 @@ let rec ty_to_string = function
   | Ty_join_handle t -> "thread.JoinHandle(" ^ ty_to_string t ^ ")"
   | Ty_literal s -> s
   | Ty_null -> "null"
-  | Ty_module p -> "(module " ^ p ^ ")"
+  | Ty_module p -> "(module " ^ display_segment p ^ ")"
   | Ty_type -> "type"
   | Ty_invalid -> "<invalid>"
 

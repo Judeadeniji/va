@@ -22,8 +22,8 @@ let decl_name = function
   | Mir.Decl_alias (n, _) -> n
 
 let decl_of ctx path =
-  let last = match List.rev path with n :: _ -> n | [] -> "" in
-  List.find_opt (fun d -> decl_name d = last) ctx.decls
+  let key = Mir.decl_key path in
+  List.find_opt (fun d -> decl_name d = key) ctx.decls
 
 let rec resolve_alias ctx ty =
   match ty with

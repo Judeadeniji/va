@@ -212,8 +212,41 @@ and item_desc =
   | Item_pruned
   | Item_invalid
 
+(* Compile-time value of an exported const, carried properly through
+   [member] so importers never re-derive it from encoded names. *)
+type const_value =
+  | CInt of int64
+  | CFloat of float
+  | CBool of bool
+  | CStr of string
+  | CArray of const_value list
+  | CRecord of string option * (string * const_value) list
+
+(* What an exported name is. Bindings carry their kind, initializer, and
+   evaluated const value (when compile-time known); nominal types carry
+   their declaration so identity/layout never travel through side lists. *)
+type member_kind =
+  | Member_fn
+  | Member_binding of {
+      bkind : binding_kind;
+      binit : expr option;
+      bconst : (const_value * string option) option;
+      breexport : string option;
+    }
+  | Member_struct of field list * layout
+  | Member_enum of bool * variant list
+  | Member_alias
+
+type member = {
+  mem_name : string;
+  mem_ty : ty;
+  mem_vis : visibility;
+  mem_kind : member_kind;
+}
+
 type module_ = {
   mname : string;
   mitems : item list;
+  mexports : member list;
   mwarnings : Va_base.Diagnostic.t list;
 }

@@ -346,14 +346,13 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                 -> (
                   match
                     ( a.arg_expr.Ast.edesc,
-                      Typeck_comptime.eval ~consts:ctx.comptime_consts
-                        ~fns:ctx.comptime_fns a.arg_expr )
+                      Typeck_stmt_const.eval_const_init ctx a.arg_expr )
                   with
                   | Ast.Expr_name [ id ], _
                     when List.mem id.name ctx.current_comptime_params ->
                       ()
-                  | _, Some _ -> ()
-                  | _, None ->
+                  | _, Ok _ -> ()
+                  | _, Error _ ->
                       error ctx "E0318" a.arg_span
                         ("argument for comptime parameter `" ^ n
                        ^ "` must be compile-time evaluable"))

@@ -174,6 +174,7 @@ val is_must_consume_ty : ty -> bool
 (** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the
     v0.1 non-copyable, must-consume types. *)
 
+val decl_key : string list -> string
 val decl_fields : type_decl list -> string list -> ty list option
 val is_must_consume_ty_in : type_decl list -> ty -> bool
 val has_mut_ref_ty_in : type_decl list -> ty -> bool

@@ -83,9 +83,7 @@ let rec convert st (v : Mir.value) operand target =
         let tag = error_tag_of st v operand in
         let base =
           match src with
-          | Hir.Ty_named path ->
-              T.error_tag_base ctx
-                (match List.rev path with n :: _ -> n | [] -> "")
+          | Hir.Ty_named path -> T.error_tag_base ctx (Mir.decl_key path)
           | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
           | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _
           | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _

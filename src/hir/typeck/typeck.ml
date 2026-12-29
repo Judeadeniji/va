@@ -26,10 +26,8 @@ let rec checker : Typeck_state.checker =
     item = (fun ctx env i -> Typeck_item.check_item checker ctx env i);
   }
 
-let lower_file ~target ~name ?user_modules ?imported_structs ?imported_enums
-    ?imported_aliases file =
-  Typeck_item.lower_file checker ~target ~name ?user_modules ?imported_structs
-    ?imported_enums ?imported_aliases file
+let lower_file ~target ~name ?user_modules file =
+  Typeck_item.lower_file checker ~target ~name ?user_modules file
 
 let lower_expr ~target expr =
   let ctx =

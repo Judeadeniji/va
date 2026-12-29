@@ -23,7 +23,8 @@ type ctx = {
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty * bool ref * Span.t) list;
   aliases : (string * string * Span.t * Span.t) list ref;
-  user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
+  user_modules : (string * Hir.member list) list;
+  module_ids : (string * string) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
   comptime_params : (string * string list) list;
@@ -72,7 +73,7 @@ type checker = {
 val make_ctx :
   target:Target.t ->
   builtin_aliases:string list ->
-  ?user_modules:(string * (string * Hir.ty * Hir.visibility) list) list ->
+  ?user_modules:(string * Hir.member list) list ->
   decls ->
   ctx
 

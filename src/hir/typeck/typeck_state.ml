@@ -18,7 +18,8 @@ type ctx = {
   loops : (string option * Hir.ty option ref) list;
   narrowing : (string * Hir.ty * bool ref * Va_base.Span.t) list;
   aliases : (string * string * Va_base.Span.t * Va_base.Span.t) list ref;
-  user_modules : (string * (string * Hir.ty * Hir.visibility) list) list;
+  user_modules : (string * Hir.member list) list;
+  module_ids : (string * string) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
   comptime_params : (string * string list) list;
@@ -78,6 +79,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     narrowing = [];
     aliases = ref [];
     user_modules;
+    module_ids = [];
     comptime_consts = [];
     comptime_fns = [];
     comptime_params = [];
@@ -347,7 +349,10 @@ let normalize_module_id literal =
 
 let module_id_of_alias ctx alias =
   match List.assoc_opt alias ctx.import_aliases with
-  | Some literal -> normalize_module_id literal
+  | Some literal -> (
+      match List.assoc_opt literal ctx.module_ids with
+      | Some canonical -> canonical
+      | None -> normalize_module_id literal)
   | None -> alias
 
 (* Imported declarations are keyed by qualified identity; the separator

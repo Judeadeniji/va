@@ -138,7 +138,11 @@ let diagnostics_of ?(documents = []) ?(uri = "") target text =
                   Va_hir.lower_module_with_imports ~target ~imports:dep_imports
                     dep_source
                 with
-                | Ok hir -> ((literal, hir) :: imports, diags)
+                | Ok hir ->
+                    let canonical =
+                      try Unix.realpath path with Unix.Unix_error _ -> path
+                    in
+                    ((literal, canonical, hir) :: imports, diags)
                 | Error _ -> (imports, diags))
             | None -> (imports, diags))
         | Some _ -> (imports, diags)

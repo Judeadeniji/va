@@ -18,9 +18,6 @@ val lower_file :
   Typeck_state.checker ->
   target:Va_base.Target.t ->
   name:string ->
-  ?user_modules:(string * (string * Hir.ty * Hir.visibility) list) list ->
-  ?imported_structs:(string * Hir.field list) list ->
-  ?imported_enums:(string * bool * Hir.variant list * Hir.visibility) list ->
-  ?imported_aliases:(string * Hir.ty * Hir.visibility) list ->
+  ?user_modules:(string * string * Hir.member list) list ->
   Va_syntax.Ast.file ->
   (Hir.module_, Va_base.Diagnostic.t list) result

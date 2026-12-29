@@ -162,7 +162,8 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
             match List.assoc_opt literal ctx.user_modules with
             | Some members ->
                 List.find_opt
-                  (fun (n, t, _) -> n = type_name && t = Hir.Ty_type)
+                  (fun (m : Hir.member) ->
+                    m.mem_name = type_name && m.mem_ty = Hir.Ty_type)
                   members
             | None -> None
           in
@@ -172,7 +173,7 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
              ^ "`. Mark it `pub` there if it should be shared")
           in
           match member with
-          | Some (_, _, Hir.Private) ->
+          | Some { Hir.mem_vis = Hir.Private; _ } ->
               private_error ();
               qualified
           | Some _ -> (

@@ -1,7 +1,104 @@
-(* MIR module renaming/merging for imports. *)
+(* MIR module renaming/merging for imports. [prefix] is the canonical
+   path of the defining file: function/global symbols and nominal type
+   identity both follow it, so same-name types from different files
+   never share a declaration or layout. *)
 
-let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
-  let module Mir = Va_mir.Mir in
+module Hir = Va_hir.Hir
+module Mir = Va_mir.Mir
+
+let rec qualify_ty prefix type_names ty =
+  let q = qualify_ty prefix type_names in
+  match ty with
+  | Hir.Ty_named [ name ] when List.mem name type_names ->
+      Hir.Ty_named [ prefix; name ]
+  | Hir.Ty_optional t -> Hir.Ty_optional (q t)
+  | Hir.Ty_pointer t -> Hir.Ty_pointer (q t)
+  | Hir.Ty_many_pointer t -> Hir.Ty_many_pointer (q t)
+  | Hir.Ty_sentinel_pointer (s, t) -> Hir.Ty_sentinel_pointer (s, q t)
+  | Hir.Ty_slice (t, c) -> Hir.Ty_slice (q t, c)
+  | Hir.Ty_array (n, t) -> Hir.Ty_array (n, q t)
+  | Hir.Ty_tuple ts -> Hir.Ty_tuple (List.map q ts)
+  | Hir.Ty_range t -> Hir.Ty_range (q t)
+  | Hir.Ty_record fields ->
+      Hir.Ty_record (List.map (fun (n, t, o) -> (n, q t, o)) fields)
+  | Hir.Ty_fn f ->
+      Hir.Ty_fn
+        {
+          f with
+          Hir.params = List.map (fun (n, t, r) -> (n, q t, r)) f.Hir.params;
+          ret = q f.Hir.ret;
+        }
+  | Hir.Ty_union members -> Hir.Ty_union (List.map q members)
+  | Hir.Ty_error_union (success, set) ->
+      Hir.Ty_error_union
+        ( q success,
+          List.map
+            (function
+              | [ name ] when List.mem name type_names -> [ prefix; name ]
+              | path -> path)
+            set )
+  | Hir.Ty_join_handle t -> Hir.Ty_join_handle (q t)
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_error | Hir.Ty_literal _
+  | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      ty
+
+let qualify_fields prefix type_names fields =
+  List.map
+    (fun (f : Hir.field) ->
+      { f with Hir.fty = qualify_ty prefix type_names f.Hir.fty })
+    fields
+
+(* Qualify a dependency's HIR type declarations for merging into an
+   importer: names become canonical-path keys and field types follow. *)
+let qualify_decl_item prefix type_names (item : Hir.item) : Hir.item =
+  let q = qualify_ty prefix type_names in
+  let idesc =
+    match item.Hir.idesc with
+    | Hir.Item_struct ({ sname; sfields; _ } as s) ->
+        Hir.Item_struct
+          {
+            s with
+            sname = Mir.decl_key [ prefix; sname ];
+            sfields = qualify_fields prefix type_names sfields;
+          }
+    | Hir.Item_enum ({ ename; evariants; _ } as e) ->
+        Hir.Item_enum
+          {
+            e with
+            ename = Mir.decl_key [ prefix; ename ];
+            evariants =
+              List.map
+                (fun (v : Hir.variant) ->
+                  {
+                    v with
+                    Hir.vpayload =
+                      qualify_fields prefix type_names v.Hir.vpayload;
+                  })
+                evariants;
+          }
+    | Hir.Item_type_alias ({ tname; tty; _ } as a) ->
+        Hir.Item_type_alias
+          { a with tname = Mir.decl_key [ prefix; tname ]; tty = q tty }
+    | Hir.Item_fn _ | Hir.Item_binding _ | Hir.Item_test _ | Hir.Item_pruned
+    | Hir.Item_invalid ->
+        item.Hir.idesc
+  in
+  { item with Hir.idesc }
+
+let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
+  let type_names =
+    List.filter_map
+      (function
+        | Mir.Decl_struct (n, _, _)
+        | Mir.Decl_enum (n, _, _, _)
+        | Mir.Decl_alias (n, _) ->
+            if String.contains n '\x00' then None else Some n)
+      m.Mir.mdecls
+  in
+  let q = qualify_ty prefix type_names in
+  let qvalue (v : Mir.value) = { v with Mir.vty = q v.Mir.vty } in
+  let qslot (s : Mir.slot) = { s with Mir.sty = q s.Mir.sty } in
   let qualify name =
     if String.starts_with ~prefix:"init." name then
       let rest = String.sub name 5 (String.length name - 5) in
@@ -13,37 +110,110 @@ let rename_mir_module prefix (m : Va_mir.Mir.module_) : Va_mir.Mir.module_ =
   let rewrite_instr (instr : Mir.instr) : Mir.instr =
     let idesc =
       match instr.Mir.idesc with
-      | Mir.Fn_ref [ name ] -> Mir.Fn_ref [ prefix; name ]
-      | Mir.Global_ref [ name ] -> Mir.Global_ref [ prefix; name ]
+      | Mir.Fn_ref [ name ] when not (String.contains name '/') ->
+          Mir.Fn_ref [ prefix; name ]
+      | Mir.Global_ref [ name ] when not (String.contains name '/') ->
+          Mir.Global_ref [ prefix; name ]
+      | Mir.Zero ty -> Mir.Zero (q ty)
+      | Mir.Convert (v, ty) -> Mir.Convert (qvalue v, q ty)
+      | Mir.Intrinsic (name, ty_arg, field, args) ->
+          Mir.Intrinsic (name, Option.map q ty_arg, field, List.map qvalue args)
+      | Mir.Alloca slot -> Mir.Alloca (qslot slot)
+      | Mir.Load slot -> Mir.Load (qslot slot)
+      | Mir.Store (slot, v) -> Mir.Store (qslot slot, qvalue v)
+      | Mir.Addr_of slot -> Mir.Addr_of (qslot slot)
+      | Mir.Aggregate (Mir.Agg_record (Some [ name ], fields), values)
+        when List.mem name type_names ->
+          Mir.Aggregate
+            ( Mir.Agg_record (Some [ prefix; name ], fields),
+              List.map qvalue values )
+      | Mir.Aggregate (Mir.Agg_variant [ name; variant ], values)
+        when List.mem name type_names ->
+          Mir.Aggregate
+            (Mir.Agg_variant [ prefix; name; variant ], List.map qvalue values)
+      | Mir.Discriminant (v, [ name; variant ]) when List.mem name type_names ->
+          Mir.Discriminant (qvalue v, [ prefix; name; variant ])
       | other -> other
     in
-    { instr with Mir.idesc }
+    { instr with Mir.idesc; iresult = Option.map qvalue instr.Mir.iresult }
+  in
+  let rewrite_term (t : Mir.terminator) : Mir.terminator =
+    let tdesc =
+      match t.Mir.tdesc with
+      | Mir.Jump (b, values) -> Mir.Jump (b, List.map qvalue values)
+      | Mir.Branch (c, b1, v1, b2, v2) ->
+          Mir.Branch (qvalue c, b1, List.map qvalue v1, b2, List.map qvalue v2)
+      | Mir.Switch (v, cases, default) -> Mir.Switch (qvalue v, cases, default)
+      | Mir.Return value -> Mir.Return (Option.map qvalue value)
+      | Mir.Resume_panic | Mir.Trap _ -> t.Mir.tdesc
+    in
+    { t with Mir.tdesc }
   in
   {
     Mir.mfns =
       List.map
         (fun (fn : Mir.fn) ->
-          if fn.Mir.fextern <> None || fn.Mir.fname = "decl" then fn
-          else
-            {
-              fn with
-              Mir.fname = qualify fn.Mir.fname;
-              fblocks =
-                List.map
-                  (fun (b : Mir.block) ->
-                    {
-                      b with
-                      Mir.binstrs = List.map rewrite_instr b.Mir.binstrs;
-                    })
-                  fn.Mir.fblocks;
-            })
+          {
+            fn with
+            Mir.fname =
+              (if fn.Mir.fextern <> None || fn.Mir.fname = "decl" then
+                 fn.Mir.fname
+               else qualify fn.Mir.fname);
+            fparams = List.map qvalue fn.Mir.fparams;
+            fret = q fn.Mir.fret;
+            fslots = List.map qslot fn.Mir.fslots;
+            fblocks =
+              List.map
+                (fun (b : Mir.block) ->
+                  {
+                    b with
+                    Mir.bparams = List.map qvalue b.Mir.bparams;
+                    binstrs = List.map rewrite_instr b.Mir.binstrs;
+                    bterm = rewrite_term b.Mir.bterm;
+                  })
+                fn.Mir.fblocks;
+          })
         m.Mir.mfns;
     mglobals =
       List.map
         (fun (g : Mir.global) ->
-          { g with Mir.gname = prefix ^ "." ^ g.Mir.gname })
+          {
+            g with
+            Mir.gname =
+              (if String.contains g.Mir.gname '.' then g.Mir.gname
+               else prefix ^ "." ^ g.Mir.gname);
+            gty = q g.Mir.gty;
+          })
         m.Mir.mglobals;
-    mdecls = m.Mir.mdecls;
+    mdecls =
+      List.map
+        (function
+          | Mir.Decl_struct (n, fields, layout) ->
+              Mir.Decl_struct
+                ( (if List.mem n type_names then Mir.decl_key [ prefix; n ]
+                   else n),
+                  qualify_fields prefix type_names fields,
+                  layout )
+          | Mir.Decl_enum (n, backing, is_error, variants) ->
+              Mir.Decl_enum
+                ( (if List.mem n type_names then Mir.decl_key [ prefix; n ]
+                   else n),
+                  Option.map q backing,
+                  is_error,
+                  List.map
+                    (fun (v : Hir.variant) ->
+                      {
+                        v with
+                        Hir.vpayload =
+                          qualify_fields prefix type_names v.Hir.vpayload;
+                      })
+                    variants )
+          | Mir.Decl_alias (n, ty) ->
+              Mir.Decl_alias
+                ( (if List.mem n type_names then Mir.decl_key [ prefix; n ]
+                   else n),
+                  q ty ))
+        m.Mir.mdecls;
     mlink_libs = m.Mir.mlink_libs;
   }
 
@@ -58,8 +228,7 @@ let dedup_by key xs =
         true))
     xs
 
-let merge_mir modules : Va_mir.Mir.module_ =
-  let module Mir = Va_mir.Mir in
+let merge_mir modules : Mir.module_ =
   Va_mir.Mir_specialize.specialize
     {
       Mir.mfns =

@@ -241,12 +241,21 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
     | Some joined -> (
         let path = String.split_on_char '.' joined in
         match List.rev path with
-        | variant :: enum_name :: _ ->
+        | variant :: _ :: _ ->
+            (* Origin joins the path with dots; a qualified enum decl
+               name joins canonical path and name with a separator.
+               Compare in joined form so same-name enums from
+               different files stay distinct. *)
+            let enum_joined =
+              String.sub joined 0
+                (String.length joined - String.length variant - 1)
+            in
             let is_variant =
               List.exists
                 (function
                   | Mir.Decl_enum (n, _, _, variants) ->
-                      n = enum_name
+                      String.map (fun c -> if c = '\x00' then '.' else c) n
+                      = enum_joined
                       && List.exists (fun v -> v.Hir.vname = variant) variants
                   | Mir.Decl_struct _ | Mir.Decl_alias _ -> false)
                 ctx.T.decls
@@ -384,7 +393,8 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                 let node = node_of recv in
                 S.line st
                   (Printf.sprintf "  call void @__va_backdrop_%s(ptr %s)"
-                     (if name = "close" then "close" else "cancel") node);
+                     (if name = "close" then "close" else "cancel")
+                     node);
                 st.S.aliases <-
                   (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases
             | [] ->

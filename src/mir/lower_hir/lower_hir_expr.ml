@@ -106,12 +106,8 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
                 let declared =
                   List.find_map
                     (function
-                      | Mir.Decl_struct (n, fs, _)
-                        when n
-                             =
-                             match List.rev named with
-                             | last :: _ -> last
-                             | [] -> "" ->
+                      | Mir.Decl_struct (n, fs, _) when n = Mir.decl_key named
+                        ->
                           Some fs
                       | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
                         ->
@@ -239,7 +235,12 @@ and lower_name _ops st e path =
                   (Mir.Convert (loaded, e.Hir.ety))
                   span)
       | None ->
-          if List.mem name st.B.fn_names then
+          if
+            match e.Hir.ety with
+            | Hir.Ty_module _ | Hir.Ty_type -> true
+            | _ -> false
+          then zero st e.Hir.ety span
+          else if List.mem name st.B.fn_names then
             B.emit_value st name e.Hir.ety Mir.Prov_static (Mir.Fn_ref path)
               span
           else if List.mem name st.B.global_names then
@@ -285,20 +286,28 @@ and addr_of_expr ops st (e : Hir.expr) : Mir.value option =
                  Mir.Prov_static (Mir.Global_ref [ name ]) span)
           else None)
   | Hir.Expr_field (base, field) -> (
-      let base_addr =
-        match base.Hir.ety with
-        | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ ->
-            Some (lower_expr ops st base)
-        | _ -> addr_of_expr ops st base
-      in
-      match base_addr with
-      | Some base_addr ->
+      match base.Hir.ety with
+      | Hir.Ty_module path ->
           Some
-            (B.emit_value st "field.addr" (Hir.Ty_pointer e.Hir.ety)
-               base_addr.Mir.vprov
-               (Mir.Field_addr (base_addr, field))
+            (B.emit_value st ("addr." ^ field) (Hir.Ty_pointer e.Hir.ety)
+               Mir.Prov_static
+               (Mir.Global_ref [ path; field ])
                span)
-      | None -> None)
+      | _ -> (
+          let base_addr =
+            match base.Hir.ety with
+            | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ ->
+                Some (lower_expr ops st base)
+            | _ -> addr_of_expr ops st base
+          in
+          match base_addr with
+          | Some base_addr ->
+              Some
+                (B.emit_value st "field.addr" (Hir.Ty_pointer e.Hir.ety)
+                   base_addr.Mir.vprov
+                   (Mir.Field_addr (base_addr, field))
+                   span)
+          | None -> None))
   | Hir.Expr_index (base, index) -> Some (index_addr ops st base index span)
   | Hir.Expr_unary (Va_syntax.Ast.Deref, operand) ->
       Some (lower_expr ops st operand)
@@ -461,9 +470,7 @@ and lower_field ops st e base field =
             span
       | _ ->
           let gv =
-            B.emit_value st field
-              (Hir.Ty_pointer e.Hir.ety)
-              Mir.Prov_static
+            B.emit_value st field (Hir.Ty_pointer e.Hir.ety) Mir.Prov_static
               (Mir.Global_ref [ path; field ])
               span
           in
@@ -486,12 +493,7 @@ and lower_field ops st e base field =
                 let declared =
                   List.find_map
                     (function
-                      | Mir.Decl_struct (n, fs, _)
-                        when n
-                             =
-                             match List.rev path with
-                             | last :: _ -> last
-                             | [] -> "" ->
+                      | Mir.Decl_struct (n, fs, _) when n = Mir.decl_key path ->
                           Some fs
                       | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
                         ->

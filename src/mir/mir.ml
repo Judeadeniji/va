@@ -151,8 +151,13 @@ let rec is_must_consume_ty = function
 (* Named types expand through module decls, cycle-guarded, so a struct
    or enum containing a handle/slice is seen by must-consume and spawn
    checks (D-CTL-9, D-CON-6). *)
+(* Declaration identity: qualified by canonical defining path, joined
+   with a separator that cannot appear in an identifier, so same-name
+   types from different files never share a declaration. *)
+let decl_key path = String.concat "\x00" path
+
 let decl_fields decls path =
-  let name = match List.rev path with n :: _ -> n | [] -> "" in
+  let name = decl_key path in
   List.find_map
     (function
       | Decl_struct (n, fields, _) when n = name ->

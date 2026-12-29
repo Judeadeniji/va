@@ -6,6 +6,9 @@ let target_of_config (config : Cli.config) =
   in
   { base with mode = config.mode; freestanding = config.freestanding }
 
+let canonical_path path =
+  try Unix.realpath path with Unix.Unix_error _ -> path
+
 let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
   if List.mem file visited then
     Error
@@ -60,7 +63,10 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
         in
         match
           Va_hir.lower_module_with_imports ~target
-            ~imports:(List.map (fun (lit, _, hir) -> (lit, hir)) imports)
+            ~imports:
+              (List.map
+                 (fun (lit, path, hir) -> (lit, canonical_path path, hir))
+                 imports)
             source
         with
         | Error diags ->
@@ -93,9 +99,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                     (Driver_diag.format_diagnostics ?config ~file ~source kept
                     ^ "\nerror: warnings promoted to errors by -Werror")
                 else
-                  let canonical path =
-                    try Unix.realpath path with Unix.Unix_error _ -> path
-                  in
+                  let canonical = canonical_path in
                   let dep_mirs =
                     List.concat_map
                       (fun (_, path, _, mirs, _) ->
@@ -106,6 +110,11 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                   in
                   (* Imported type declarations join the root module so MIR
                    and codegen see struct/enum layouts. *)
+                  (* Declarations are qualified by canonical defining
+                     path and deduplicated on that identity, so
+                     same-name types from different files both survive
+                     with their own layouts. Transitive declarations
+                     arrive already qualified in each dependency. *)
                   let dep_decls =
                     Driver_merge.dedup_by
                       (fun (item : Va_hir.Hir.item) ->
@@ -115,15 +124,30 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                         | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
                         | _ -> "")
                       (List.concat_map
-                         (fun (_, _, dep_hir, _, _) ->
-                           List.filter
+                         (fun (_, path, dep_hir, _, _) ->
+                           let type_names =
+                             List.filter_map
+                               (fun (m : Va_hir.Hir.member) ->
+                                 match m.Va_hir.Hir.mem_kind with
+                                 | Va_hir.Hir.Member_struct _
+                                 | Va_hir.Hir.Member_enum _
+                                 | Va_hir.Hir.Member_alias ->
+                                     Some m.Va_hir.Hir.mem_name
+                                 | Va_hir.Hir.Member_fn
+                                 | Va_hir.Hir.Member_binding _ ->
+                                     None)
+                               dep_hir.Va_hir.Hir.mexports
+                           in
+                           List.filter_map
                              (fun (item : Va_hir.Hir.item) ->
                                match item.Va_hir.Hir.idesc with
                                | Va_hir.Hir.Item_struct _
                                | Va_hir.Hir.Item_enum _
                                | Va_hir.Hir.Item_type_alias _ ->
-                                   true
-                               | _ -> false)
+                                   Some
+                                     (Driver_merge.qualify_decl_item
+                                        (canonical path) type_names item)
+                               | _ -> None)
                              dep_hir.Va_hir.Hir.mitems)
                          deps)
                   in
