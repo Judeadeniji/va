@@ -1283,6 +1283,7 @@ try {
     // no bare `const name` fallback.
     const matrixText = `const collections = @import("collections")
 const backdrop = @import("backdrop")
+const heap = @import("heap")
 
 enum Color { Red, Green }
 enum(error) ParseError { Empty, Bad }
@@ -1292,7 +1293,9 @@ struct Point { pub x: i32, pub y: i32 }
 fn make_pair(): [i32, str] { return [1, "x"] }
 fn fallible(): i32 | ParseError { return 3 }
 
-fn main(): i32 {
+fn run(): i32 | error {
+    var storage: [512]u8
+    var fixed = heap.fixed(storage[0..512])
     const i = 42
     const f = 1.5
     const b = true
@@ -1305,7 +1308,7 @@ fn main(): i32 {
     const sl = arr[0..2]
     const ptr = &p
     const tup = make_pair()
-    const pair = backdrop.with_cancel()
+    const pair = backdrop.with_cancel(fixed.allocator())?
     const nested = [tup, 9]
     const one = [7]
     const ann: [i32, str] = make_pair()
@@ -1328,6 +1331,7 @@ fn main(): i32 {
     }
     const m0 = tup.0
     const m1 = tup.1
+    pair.0.close()
     pair.1.close()
     return total + i + da + m0 + ann.0 + cap
 }
@@ -1347,7 +1351,7 @@ fn main(): i32 {
       return result?.contents?.value ?? "";
     }
     const matrixHovers = [
-      ["const pair", 7, "const pair: [backdrop.Backdrop, backdrop.CancelSource]"],
+      ["const pair", 7, "const pair: [backdrop.OwnedBackdrop, backdrop.CancelSource]"],
       ["const tup", 7, "const tup: [i32, str]"],
       ["const nested", 7, "const nested: [[i32, str], i32]"],
       ["const one", 7, "const one: [i32]"],
@@ -1379,7 +1383,7 @@ fn main(): i32 {
       ["ann.0", 4, "ann.0: i32"],
       ["arr[0..2]", 4, "arr[0..2]: []i32"],
       ["fn make_pair", 4, "fn make_pair(): [i32, str]"],
-      ["backdrop.with_cancel", 10, "fn with_cancel(): [Backdrop, CancelSource]"],
+      ["backdrop.with_cancel", 10, "fn with_cancel(alloc: mem.Allocator): [OwnedBackdrop, CancelSource] | mem.AllocError"],
     ];
     for (const [needle, offset, expected] of matrixHovers) {
       const hover = await matrixHover(needle, offset);
@@ -1388,7 +1392,7 @@ fn main(): i32 {
     }
     const pairHover = await matrixHover("const pair", 7);
     check("matrix pair hover is exact",
-      pairHover === "```va\nconst pair: [backdrop.Backdrop, backdrop.CancelSource]\n```",
+      pairHover === "```va\nconst pair: [backdrop.OwnedBackdrop, backdrop.CancelSource]\n```",
       JSON.stringify(pairHover));
     const tup0Hover = await matrixHover("tup.0", 4);
     check("matrix tup.0 hover is exact",
@@ -1404,7 +1408,7 @@ fn main(): i32 {
       if (!matrixHintMap.has(name)) matrixHintMap.set(name, hint.label);
     }
     for (const [name, label] of Object.entries({
-      pair: ": [backdrop.Backdrop, backdrop.CancelSource]",
+      pair: ": [backdrop.OwnedBackdrop, backdrop.CancelSource]",
       tup: ": [i32, str]",
       nested: ": [[i32, str], i32]",
       one: ": [i32]",
@@ -1441,7 +1445,7 @@ fn main(): i32 {
     const matrixItems = Array.isArray(matrixCompletion) ? matrixCompletion : matrixCompletion.items;
     check("matrix completion detail tuple and type value",
       matrixItems.some((i) => i.label === "pair" &&
-        i.detail === "const pair: [backdrop.Backdrop, backdrop.CancelSource]") &&
+        i.detail === "const pair: [backdrop.OwnedBackdrop, backdrop.CancelSource]") &&
         matrixItems.some((i) => i.label === "Ints" &&
           i.detail === "const Ints = collections.List(i32)") &&
         matrixItems.some((i) => i.label === "ok" && i.detail === "ok: i32"),

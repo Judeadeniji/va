@@ -796,10 +796,16 @@ on cancel or deadline. `file.close()` takes no backdrop: closing is
 cleanup. `File.fd` and
 `Child.pid` are private, read through `file.fd()` and `child.pid()`
 when FFI or logging needs the number, so safe code cannot forge a
-descriptor or a pid. `backdrop.Backdrop` and `backdrop.CancelSource`
-fields are private for the same reason; `child()`, `with_deadline`,
-`with_timeout`, `is_done()`, and `check()` are the backdrop methods,
-and `cancel()` and `close()` are the source methods. `os` and
+descriptor or a pid. `backdrop.Backdrop`, `backdrop.OwnedBackdrop`,
+and `backdrop.CancelSource` fields are private for the same reason;
+`child()`, `with_deadline`, `with_timeout`, `is_done()`, and
+`check()` are the view methods, `backdrop()`, `clone()`, and
+`close()` are the owned-handle methods, and `cancel()` and
+`close()` are the source methods. `backdrop.with_cancel(alloc)`
+allocates the node from `alloc` and returns the owned handle and
+source, or `mem.AllocError`; the node storage is retained until
+that allocator is torn down, and only the final owned close
+cancels (chapter 12 has the full ownership story). `os` and
 `thread` have no state to hide, so their functions stay plain. `os.arg(index)` and `os.env(name)` return `str | os.OsError`:
 `os.OsError.NotFound` means out of range or unset, and
 `os.OsError.InvalidUtf8`

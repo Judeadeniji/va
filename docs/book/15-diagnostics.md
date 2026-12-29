@@ -214,7 +214,7 @@ error[E0501]: `call` is never finished on the exit path. Finish this thread.Join
 
 A `JoinHandle` must be joined or detached exactly once on every path.
 Discarding it with `_ =` is rejected too. The same rule covers
-`CancelSource` and its `close()`.
+`OwnedBackdrop` and `CancelSource` and their `close()` methods.
 
 ### Non-exhaustive switch: E0316
 
@@ -432,7 +432,7 @@ let them decide.
 | `` `name` is not defined here `` (E0200) | Typo, or use before declaration. | Check the spelling (read the suggestion), declare it earlier. |
 | `expected i32, found str` (E0300) | Wrong type, or a missing conversion. | Fix the value, or convert explicitly with `T(x)` or `@int_cast(x)`. |
 | `points into the current function call` (E0510) | Returning a slice or pointer into the frame. | Return a copy, or allocate with an allocator that outlives the call. |
-| `never finished on the exit path` (E0501) | Dropped `JoinHandle` or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
+| `never finished on the exit path` (E0501) | Dropped `JoinHandle`, `OwnedBackdrop`, or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
 | `non-exhaustive switch` (E0316) | A case is missing. | Add the named case, or an `else` arm. |
 | `can finish without returning` (E0314) | A path falls off the end. | Add `return ...` on every path. |
 | `unknown intrinsic` (E0318) | Invented or misspelled `@name`. | The intrinsic set is closed; see appendix B. |

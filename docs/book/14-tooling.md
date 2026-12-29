@@ -491,7 +491,7 @@ the typechecker inferred as an inlay hint next to the name, and hover, completio
 carry the same resolved type, so `const scores = [10, 20, 12]` reads as `[3]i32` everywhere.
 Array lengths render when known, including a length written as a `comptime const`, and generic
 types render in source form such as `collections.List(i32)`, and tuple types render as written,
-so `const pair = backdrop.with_cancel()` reads as `[backdrop.Backdrop, backdrop.CancelSource]`
+so `const pair = backdrop.with_cancel(alloc)?` reads as `[backdrop.OwnedBackdrop, backdrop.CancelSource]`
 in hover, hints, completion, and symbols. Hovering a tuple index shows the member type, as in
 `pair.1: backdrop.CancelSource`, index and slice expressions hover the same way, and completion
 after a tuple receiver offers its indices with their types. A type-value binding spells the type

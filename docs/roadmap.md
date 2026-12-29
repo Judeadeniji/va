@@ -89,7 +89,7 @@ Implement the OS-independent stdlib packages in pure C/`libc`-free VA (`stdlib/`
 - **`collections` & `string` (D-STD-2, D-STD-3):** `Bytes`, `String`, `IntList`, `IdList`, and `StrMap` supporting `in_frame()`, `on_buf()`, and `init(alloc)`, plus UTF-8 validation and `bytes <-> str` conversions.
 - **`math` (D-CMP-3):** Integer overflow helpers and pure-VA / LLVM-intrinsic floating-point math (no `libm`).
 - **`io` & `fmt` (D-STD-10):** Unified `io.Reader` / `io.Writer` interfaces, `SliceReader`, `FixedWriter`, `BufReader`/`BufWriter`, `SwitchReader`/`SwitchWriter`, `MultiWriter`, `TeeReader`, `io.sink()`/`empty()`/`zero()`, and the full `fmt` engine (including pure-VA Ryū/Dragonbox float formatting and `{:?}` structural debug).
-- **`time` (pure subset) & `backdrop` (cancellation subset):** Proleptic Gregorian calendar math, UTC/fixed offsets, ISO-8601/RFC-3339 formatting/parsing, and allocator-free `backdrop.root()` / `child()` / `with_cancel()`.
+- **`time` (pure subset) & `backdrop` (cancellation subset):** Proleptic Gregorian calendar math, UTC/fixed offsets, ISO-8601/RFC-3339 formatting/parsing, and `backdrop.root()` / `child()` views plus allocator-backed `backdrop.with_cancel(alloc)` returning `[OwnedBackdrop, CancelSource] | mem.AllocError` (node quarantined in the allocator until teardown; only the final owned close cancels).
 - **Exit Gate:** Cross-compile and run a freestanding test binary exercising all Phase 5 packages with zero hosted OS imports.
 
 ## Phase 6: Hosted OS Layer, Concurrency & `backdrop`

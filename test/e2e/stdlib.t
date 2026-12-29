@@ -54,7 +54,7 @@ compiler-backed fmt print family keeps working alongside them.
 
 Per-package test blocks run through va test on each package entry:
 
-  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap io fmt collections math time string testing; do ../../src/main.exe test "$root/$p/index.va" || echo "FAIL $p"; done
+  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap backdrop io fmt collections math time string testing; do ../../src/main.exe test "$root/$p/index.va" || echo "FAIL $p"; done
   ok mem helpers
   1 passed, 0 failed
   ok fixed and arena allocators
@@ -64,6 +64,10 @@ Per-package test blocks run through va test on each package entry:
   ok debug allocator detects contract violations
   ok debug allocator churn keeps detection
   6 passed, 0 failed
+  ok backdrop cancel
+  ok owned backdrop clones close in any order
+  ok cancel source close cancels despite clones
+  3 passed, 0 failed
   ok io adapters
   1 passed, 0 failed
   ok fmt helpers

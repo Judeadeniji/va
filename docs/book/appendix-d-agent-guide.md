@@ -162,9 +162,17 @@ fmt.println("value {}", [42])?
 - Cancellation is explicit: blocking functions take a `backdrop.Backdrop` as
   their first parameter. There is no global cancellation state and no
   ambient context to look up.
-- A `CancelSource` is must-consume like a join handle: `close()` it exactly
-  once, typically `defer src.close()` right after creation. Forgetting is a
-  compile error, not a leak.
+- `backdrop.with_cancel(alloc)` returns
+  `[backdrop.OwnedBackdrop, backdrop.CancelSource] | mem.AllocError`.
+  Both handles are must-consume like a join handle: `close()` each
+  exactly once, typically deferring both closes right after
+  creation. Derive views with `owned.backdrop()`; `owned.clone()`
+  adds a reference and only the final owned close cancels, while
+  `src.cancel()` and `src.close()` cancel immediately. The source
+  and the view have no `clone()`. Node storage is quarantined in
+  `alloc` until allocator teardown, so the allocator must outlive
+  every handle, view, and watcher. Forgetting a close is a compile
+  error, not a leak.
 - Values are copied across threads, not moved. A type containing a mutable
   pointer or slice cannot be passed to `spawn` in safe code.
 

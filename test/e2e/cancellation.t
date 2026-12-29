@@ -1,8 +1,10 @@
-Cancellation A: backdrop-first io, canonical IoError |
+Cancellation: backdrop-first io, canonical IoError |
 BackdropError, Linux ppoll wake on cancel/deadline without touching
 inherited descriptor flags, partial progress, regular-file chunk
 limitation, cancellable sleep and process wait, and fmt.println
-staying uncancellable. Non-Linux targets are check-only here.
+staying uncancellable. OwnedBackdrop clones close in any order
+with only the final close cancelling. Non-Linux targets are
+check-only here.
 
   $ cat > stdin_deadline.va <<'EOF'
   > const fmt = @import("fmt")
@@ -25,13 +27,18 @@ staying uncancellable. Non-Linux targets are check-only here.
   > const fmt = @import("fmt")
   > const io = @import("io")
   > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
   > const thread = @import("thread")
   > const time = @import("time")
   > fn main(): void | error {
-  >     const pair = backdrop.with_cancel()
-  >     const bd = pair.0
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())?
+  >     const owned = pair.0
+  >     const bd = owned.backdrop()
   >     const src = pair.1
   >     defer src.close()
+  >     defer owned.close()
   >     thread.scope {
   >         const h = unsafe { thread.spawn(fn(): bool {
   >             var stdin = io.stdin()
@@ -147,6 +154,7 @@ with an already-expired deadline.
   $ cat > sleep_wait.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
   > const thread = @import("thread")
   > const time = @import("time")
   > const process = @import("process")
@@ -156,12 +164,16 @@ with an already-expired deadline.
   >     if @is_error(slept) {
   >         fmt.println("sleep deadline {}", [slept == backdrop.BackdropError.DeadlineExceeded])?
   >     }
-  >     const pair = backdrop.with_cancel()
-  >     const child_bd = pair.0.with_timeout(0)
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())?
+  >     const owned = pair.0
+  >     const child_bd = owned.backdrop().with_timeout(0)
   >     const src = pair.1
   >     src.cancel()
   >     const checked = child_bd.check()
   >     src.close()
+  >     owned.close()
   >     if @is_error(checked) {
   >         fmt.println("cancel wins {}", [checked == backdrop.BackdropError.Canceled])?
   >     }
@@ -195,15 +207,21 @@ backdrop writes nothing.
   > const io = @import("io")
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
   > const mem = @import("mem")
   > fn main(): void | error {
+  >     var storage: [1024]u8
+  >     var fixed = heap.fixed(storage[0..1024])
+  >     var alloc = fixed.allocator()
   >     const bd = backdrop.root()
   >     const path = "va-cancel-regular.txt"
   >     fs.write_file(bd, path, mem.bytes_from_str("hello regular"))?
-  >     const pair = backdrop.with_cancel()
-  >     const fired = pair.0
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const fired = owned.backdrop()
   >     const src = pair.1
   >     defer src.close()
+  >     defer owned.close()
   >     src.cancel()
   >     const file = fs.open(bd, path)?
   >     var buf: [16]u8
@@ -220,10 +238,12 @@ backdrop writes nothing.
   >     }
   >     fmt.println("println still prints")?
   >     var reader = file.reader()
-  >     const pair2 = backdrop.with_cancel()
-  >     const fired2 = pair2.0
+  >     const pair2 = backdrop.with_cancel(alloc)?
+  >     const owned2 = pair2.0
+  >     const fired2 = owned2.backdrop()
   >     const src2 = pair2.1
   >     defer src2.close()
+  >     defer owned2.close()
   >     src2.cancel()
   >     const per_call = reader.read(fired2, buf[0..16])
   >     if @is_error(per_call) {
@@ -258,17 +278,23 @@ and precheck without a hosted layer.
   $ cat > freestanding_bd.va <<'EOF'
   > const io = @import("io")
   > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
   > fn main(): i32 {
   >     var in_buf: [4]u8 = [104, 105, 33, 33]
   >     var sr = io.slice_reader(in_buf[0..4])
   >     var r = sr.reader()
   >     var got: [4]u8
-  >     const pair = backdrop.with_cancel()
-  >     const fired = pair.0
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())
+  >     if @is_error(pair) { return 3 }
+  >     const owned = pair.0
+  >     const fired = owned.backdrop()
   >     const src = pair.1
   >     src.cancel()
   >     const blocked = r.read_exact(fired, got[0..4])
   >     src.close()
+  >     owned.close()
   >     if !@is_error(blocked) { return 1 }
   >     const ok = r.read_exact(backdrop.root(), got[0..4])
   >     if @is_error(ok) { return 2 }
@@ -277,3 +303,101 @@ and precheck without a hosted layer.
   > EOF
   $ ../../src/main.exe check --freestanding freestanding_bd.va; echo freestanding=$?
   freestanding=0
+
+OwnedBackdrop: clones close in different orders and only the final
+close cancels, a clone stays usable after the other handle closes,
+CancelSource.close() cancels immediately despite live clones, and a
+too-small allocator is AllocError rather than a panic.
+
+  $ cat > owned_clone.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const mem = @import("mem")
+  > fn main(): void | error {
+  >     var storage: [2048]u8
+  >     var fixed = heap.fixed(storage[0..2048])
+  >     var alloc = fixed.allocator()
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const clone = owned.clone()
+  >     const bd = clone.backdrop()
+  >     owned.close()
+  >     const clone_live = !bd.is_done() && !clone.backdrop().is_done()
+  >     clone.close()
+  >     const final_cancels = bd.is_done()
+  >     src.close()
+  >     const pair2 = backdrop.with_cancel(alloc)?
+  >     const owned2 = pair2.0
+  >     const src2 = pair2.1
+  >     const clone2 = owned2.clone()
+  >     const bd2 = owned2.backdrop()
+  >     clone2.close()
+  >     const original_live = !bd2.is_done()
+  >     owned2.close()
+  >     const final_cancels2 = bd2.is_done()
+  >     src2.close()
+  >     const pair3 = backdrop.with_cancel(alloc)?
+  >     const owned3 = pair3.0
+  >     const src3 = pair3.1
+  >     const clone3 = owned3.clone()
+  >     const bd3 = clone3.backdrop()
+  >     src3.close()
+  >     const source_cancels = bd3.is_done()
+  >     owned3.close()
+  >     clone3.close()
+  >     var tiny_storage: [16]u8
+  >     var tiny = heap.fixed(tiny_storage[0..16])
+  >     const failed = backdrop.with_cancel(tiny.allocator())
+  >     const oom = failed == mem.AllocError.OutOfMemory
+  >     fmt.println("clone live {} final {} original live {} final2 {} source {} oom {}", [clone_live, final_cancels, original_live, final_cancels2, source_cancels, oom])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run owned_clone.va; echo exit=$?
+  clone live true final true original live true final2 true source true oom true
+  exit=0
+
+The final owned close wakes a blocked watcher; closing one clone
+while another is live does not. The cancel source is still live
+here: final owned closure cancels on its own.
+
+  $ cat > owned_wake.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > const time = @import("time")
+  > fn main(): void | error {
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     defer src.close()
+  >     const clone = owned.clone()
+  >     const bd = clone.backdrop()
+  >     thread.scope {
+  >         const h = unsafe { thread.spawn(fn(): bool {
+  >             const slept = thread.sleep(bd, time.Duration.from_seconds(5))
+  >             if @is_error(slept) { return slept == backdrop.BackdropError.Canceled }
+  >             return false
+  >         }) }
+  >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(100))
+  >         owned.close()
+  >         const still_live = !bd.is_done()
+  >         clone.close()
+  >         const joined = h.join()
+  >         if @is_error(joined) {
+  >             fmt.println("join panicked")?
+  >         } else {
+  >             fmt.println("still live {} woke cancelled {}", [still_live, joined])?
+  >         }
+  >     }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run owned_wake.va; echo exit=$?
+  still live true woke cancelled true
+  exit=0

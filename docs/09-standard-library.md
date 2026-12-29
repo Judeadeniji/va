@@ -39,7 +39,7 @@ this document is as much about what is *not* included.
 | `string` | UTF-8 validation, iteration, case, search |
 | `thread` | OS threads, lexically bounded `scope`, `Channel` |
 | `sync` | mutexes, rwlocks, condvars, atomics |
-| `backdrop` | cancellation and deadlines via `Backdrop` and `BackdropError` (D-CON-15) |
+| `backdrop` | cancellation and deadlines via `Backdrop` views, `OwnedBackdrop`, `CancelSource`, and `BackdropError` (D-CON-15) |
 | `testing` | test/benchmark framework, assertions, isolation, property helpers |
 | `debug` | stack traces, panic diagnostics |
 
@@ -213,7 +213,7 @@ and runs defer normally. Document that buffered output must be flushed before
 | `time` | `Instant`, `Duration`, hosted `Clock` (D-STD-8), plus full civil date/time (`Date`, `Time`, `DateTime`, `ZonedDateTime`), proleptic Gregorian calendar arithmetic, ISO-8601/RFC-3339 parsing and formatting, and IANA timezone support (`Tzdb` / `Zone`, `UTC`, fixed offsets, and OS/buffer-backed `tzdata` resolution). |
 | `thread` | OS threads (`spawn`, `join`), lexically bounded `thread.scope` (D-CON-8), `Channel`. No thread pool (D-CON-12). |
 | `sync` | `Mutex`, `RwLock`, `Condvar`, and atomic primitives (D-CON-3, D-CON-4, D-CON-5, D-STD-1). |
-| `backdrop` | Cancellation and deadlines via `Backdrop` and `BackdropError`; replaces `CancelToken` (D-CON-15). |
+| `backdrop` | Cancellation and deadlines via `Backdrop` views, `OwnedBackdrop`, `CancelSource`, and `BackdropError`; replaces `CancelToken` (D-CON-15). `with_cancel(alloc)` is the only constructor and returns `[OwnedBackdrop, CancelSource] \| mem.AllocError`. |
 | `testing` | Failing allocator for OOM fault injection exists today (`testing.failing`, decision 0083). Full framework (`test`/`bench` blocks, task and leak isolation, rich diff assertions, `expect_panic`, exhaustive `check_oom`, seeded PRNG/property helpers, lifecycle hooks, and `tmp_dir`) is designed, not built. |
 | `debug` | Stack-trace capture and panic diagnostic formatting (D-ERR-4). |
 
@@ -260,7 +260,7 @@ and runs defer normally. Document that buffered output must be flushed before
 
 **Standard package mechanism (closes Q-STD-2):** Standard library packages use VA's ordinary package/module resolution system (D-STD-1, D-MOD-*) loaded from a built-in toolchain package root, rather than compiler magic. Only compiler-provided `builtin` target constants, low-level compiler intrinsics, and raw syscall primitives use compiler-intrinsic backing.
 
-**Freestanding / `no_std` builds (closes Q-STD-3):** Because VA has no monolithic `std` root (D-STD-1) and no hidden global runtime/allocator, freestanding targets simply import OS-independent packages (`builtin`, `mem`, `heap.fixed`, `heap.arena`, `collections`, `string`, `math`, `io` interfaces/adapters/sinks, `fmt` writer/buffer/frame/allocator formatting, and pure `time` calendar/UTC/buffer-TZ APIs) and omit hosted packages. Compiling with a freestanding target disables hosted `_start` `args`/`env` initialization, switches panics to immediate termination (D-ERR-4), and rejects imports of hosted-only packages/symbols (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) at compile time. Cancellation is supported via `backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)`; `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
+**Freestanding / `no_std` builds (closes Q-STD-3):** Because VA has no monolithic `std` root (D-STD-1) and no hidden global runtime/allocator, freestanding targets simply import OS-independent packages (`builtin`, `mem`, `heap.fixed`, `heap.arena`, `collections`, `string`, `math`, `io` interfaces/adapters/sinks, `fmt` writer/buffer/frame/allocator formatting, and pure `time` calendar/UTC/buffer-TZ APIs) and omit hosted packages. Compiling with a freestanding target disables hosted `_start` `args`/`env` initialization, switches panics to immediate termination (D-ERR-4), and rejects imports of hosted-only packages/symbols (`os`, `fs`, `io.stdin`/`stdout`/`stderr`, `fmt` stdio helpers, `thread`, `time.Clock`, `heap.page`) at compile time. Cancellation is supported via `backdrop.root()`, `child()`, and `with_cancel(alloc)` (the node storage comes from the caller's allocator and is quarantined there until teardown; only the final `OwnedBackdrop` close cancels); `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
 
 **Portable interfaces vs. raw syscalls (closes Q-STD-5):** Public packages (`fs`, `os`, `io`, `time`, `thread`, `sync`, `heap.page`) expose portable, safe VA interfaces. Platform-specific raw syscalls and kernel bindings (D-CMP-3: Linux syscalls, macOS `libSystem`, Windows `ntdll`/`kernel32`) reside in a platform-gated low-level `sys` package behind `unsafe` boundaries (D-SAF-12), organized via `builtin` HIR pruning and `_<os>_<arch>.va` / `_unix.va` files.
 

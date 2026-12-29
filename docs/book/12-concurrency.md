@@ -567,25 +567,35 @@ false false
 ```
 
 `bd.child()` derives a child backdrop. Cancelling a parent cancels its children;
-cancelling a child does not affect the parent. To get a backdrop you can cancel, call
-`backdrop.with_cancel()`. It returns a pair: the backdrop to hand out, and a cancel
-source you keep. The source is a must-consume value, like a join handle. `src.cancel()`
-fires the signal but does not consume the source; `src.close()` finishes it. Cancel
-first, then close:
+cancelling a child does not affect the parent. A `Backdrop` is a non-owning view: it
+is copyable within its frame, it is what blocking functions take first, and it has no
+`clone()` because copying the view is already the cheap form of sharing.
+
+To get a backdrop you can cancel, call `backdrop.with_cancel(alloc)`. The node behind
+the backdrop is allocated from `alloc`, so the call can fail: it returns
+`[backdrop.OwnedBackdrop, backdrop.CancelSource] | mem.AllocError`. The first element
+is the owned handle, the second is the cancel source you keep. Derive the view to hand
+out with `owned.backdrop()`, per call or into a local. Both handles are must-consume
+values, like a join handle: close each exactly once. `src.cancel()` fires the signal
+but does not consume the source; `src.close()` finishes it and cancels immediately.
 
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const io = @import("io")
+const heap = @import("heap")
 
-fn main(): void | io.IoError {
-    const pair = backdrop.with_cancel()
-    const bd = pair.0
+fn main(): void | error {
+    var storage: [512]u8
+    var fixed = heap.fixed(storage[0..512])
+    const pair = backdrop.with_cancel(fixed.allocator())?
+    const owned = pair.0
     const src = pair.1
+    const bd = owned.backdrop()
     const before = bd.is_done()
     src.cancel()
     const after = bd.is_done()
     src.close()
+    owned.close()
     fmt.println("before {} after {}", [before, after])?
     return
 }
@@ -597,16 +607,72 @@ Output:
 before false after true
 ```
 
-Children derived before the cancel see it too: a child created with `bd.child()` before `src.cancel()` reports `is_done()` as true afterwards.
+Children derived before the cancel see it too: a child created with `bd.child()` before
+`src.cancel()` reports `is_done()` as true afterwards.
 
-Forgetting the source is the same must-consume error as forgetting a join handle, naming
-`backdrop.CancelSource`. If you do not need to cancel explicitly, `defer src.close()`
-right after creation is the tidy form: the source is finished on every exit path.
+Forgetting either handle is the same must-consume error as forgetting a join handle,
+naming `backdrop.OwnedBackdrop` or `backdrop.CancelSource`. If you do not need to
+cancel explicitly, defer both closes right after creation: each handle is then finished
+on every exit path, and the final owned close cancels.
 
 Note the shape of the cancel program: the results are captured in `const`s and printed
-after `src.close()`. That is not a style choice. A `?` between creating the source and
+after the closes. That is not a style choice. A `?` between creating a handle and
 closing it is an exit path that skips the close, and the must-consume check rejects it.
-Either close before any `?`, or defer the close immediately.
+Either close before any `?`, or defer the closes immediately.
+
+## Owned handles and clones
+
+`owned.clone()` makes another ownership reference to the same node. The count is
+atomic, each clone is must-consume and closed exactly once, and closing one clone
+leaves the others fully usable, including deriving views. Only the final owned close
+initiates cancellation. Explicit early cancellation is the source's job, not an owned
+close: `src.cancel()` and `src.close()` cancel immediately even while clones are live.
+The source has no `clone()`; there is one cancelling authority.
+
+```va
+const fmt = @import("fmt")
+const backdrop = @import("backdrop")
+const heap = @import("heap")
+
+fn main(): void | error {
+    var storage: [512]u8
+    var fixed = heap.fixed(storage[0..512])
+    const pair = backdrop.with_cancel(fixed.allocator())?
+    const owned = pair.0
+    const src = pair.1
+    const clone = owned.clone()
+    const bd = clone.backdrop()
+    owned.close()
+    const clone_live = !bd.is_done()
+    clone.close()
+    const final_cancels = bd.is_done()
+    src.close()
+    fmt.println("clone live {} final cancels {}", [clone_live, final_cancels])?
+    return
+}
+```
+
+Output:
+
+```text
+clone live true final cancels true
+```
+
+Closing the clone first and the original last behaves the same way: the original stays
+usable after the clone closes, and its close is the one that cancels.
+
+Logical closure is not memory reclamation. `close()` releases one ownership
+reference; the final close cancels and wakes watchers, and the operating system wake
+resource is released once the watchers drain. The node storage itself is quarantined:
+`close()` never frees it, and it is reclaimed only when the allocator that provided it
+is torn down. One retained node per `with_cancel(alloc)` call is the documented cost,
+and it is why a view copy used after the final close observes Canceled instead of
+dangling. The allocator obligations follow from that: the allocator must outlive every
+owned handle, cancel source, derived view, and watcher for the node, and unsafe
+allocator teardown (deinit, reset, or free) must not run while any of them is live.
+Moving a handle somewhere else does not extend the allocator's lifetime. This does not
+change VA's safety status: the no-UB promise for safe code is not met yet, and unsafe
+teardown that breaks the obligation above is undefined behavior at the unsafe site.
 
 ## Checking for cancellation
 
@@ -616,7 +682,7 @@ Code that runs for a long time checks its backdrop as it goes. The polling form 
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const io = @import("io")
+const heap = @import("heap")
 
 fn work(bd: backdrop.Backdrop): i32 {
     var total = 0
@@ -631,12 +697,15 @@ fn work(bd: backdrop.Backdrop): i32 {
     return total
 }
 
-fn main(): void | io.IoError {
-    const pair = backdrop.with_cancel()
-    const bd = pair.0
+fn main(): void | error {
+    var storage: [512]u8
+    var fixed = heap.fixed(storage[0..512])
+    const pair = backdrop.with_cancel(fixed.allocator())?
+    const owned = pair.0
     const src = pair.1
-    const done = work(bd)
+    const done = work(owned.backdrop())
     src.close()
+    owned.close()
     fmt.println("{}", [done])?
     return
 }
@@ -660,15 +729,19 @@ not cancelled, the error if cancelled. It pairs with `@is_error` today:
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
-const io = @import("io")
+const heap = @import("heap")
 
-fn main(): void | io.IoError {
-    const pair = backdrop.with_cancel()
-    const bd = pair.0
+fn main(): void | error {
+    var storage: [512]u8
+    var fixed = heap.fixed(storage[0..512])
+    const pair = backdrop.with_cancel(fixed.allocator())?
+    const owned = pair.0
     const src = pair.1
+    const bd = owned.backdrop()
     src.cancel()
     const r = bd.check()
     src.close()
+    owned.close()
     if @is_error(r) {
         fmt.println("cancelled")?
         return
@@ -711,10 +784,10 @@ Two limits to know. Joining a thread is not cancellable yet:
 `h.join()` consumes the handle, and handing the handle back on
 cancel needs an ownership shape the language does not have yet, so
 there is no `join(bd)` form. And cancelling from another thread in
-safe code is not available yet: a backdrop or cancel source cannot
-be moved or cloned into an unscoped spawn today, so cross-thread
-cancel currently needs the unsafe scoped-spawn capture shown in the
-test suite, or a deadline. On macOS, Windows, and WASI these
+safe code is not available yet: a backdrop view, an owned backdrop,
+or a cancel source cannot be moved or cloned into an unscoped spawn
+today, so cross-thread cancel currently needs the unsafe
+scoped-spawn capture shown in the test suite, or a deadline. On macOS, Windows, and WASI these
 signatures check but wake behaviour is unverified.
 
 ## Status: what is not here yet
@@ -747,10 +820,16 @@ Honest status, so you do not go looking for pieces that do not exist:
   the result or the panic.
 - Capturing locals in a closure handed to unscoped `thread.spawn`.
   Use `thread.scope` for borrowing, or give the child owned data.
-- Forgetting `src.close()` after `src.cancel()`. Cancel fires the
-  signal; close finishes the source. Both are required, in that
-  order, and a `?` in between breaks the must-consume check unless
-  the close is deferred.
+- Forgetting `src.close()` after `src.cancel()`, or forgetting
+  `owned.close()` altogether. Cancel fires the signal; the closes
+  finish the handles. A `?` between creation and a close breaks the
+  must-consume check unless the closes are deferred.
+- Expecting an owned `close()` to cancel while clones are live, or
+  to free the node. Only the final close cancels, explicit early
+  cancellation is `src.cancel()` or `src.close()`, and node storage
+  is retained until the allocator is torn down.
+- Tearing the allocator down while a handle, view, or watcher for
+  its node is still live. The allocator must outlive all of them.
 - Never checking the backdrop in a long loop. Cancellation is
   cooperative. A thread that never looks never stops.
 - Passing the backdrop as a later parameter, or not at all. First
@@ -768,18 +847,23 @@ Honest status, so you do not go looking for pieces that do not exist:
   no hidden pool and no async coloring.
 - `h.join()` returns `T | thread.PanicError`. A child panic becomes
   the error case; the parent keeps running.
-- Handles and cancel sources are must-consume: finish each exactly
-  once, with `join()` or `detach()` for handles and `close()` for
-  sources. Using one twice is an error.
+- Handles, owned backdrops, and cancel sources are must-consume:
+  finish each exactly once, with `join()` or `detach()` for handles
+  and `close()` for owned backdrops and sources. Using one twice
+  is an error.
 - Values are copied across threads. Capturing closures cannot escape
   into an unscoped spawn.
 - `thread.scope { ... }` joins its children before the block exits,
   which makes borrowing `const` pointer-free values and static `str`
   safe inside the scope.
-- `backdrop.root()` is never cancelled. `backdrop.with_cancel()`
-  returns a backdrop and a cancel source; cancel propagates to
-  children. Poll `bd.is_done()`, or test `bd.check()` with
-  `@is_error`. Blocking functions take the backdrop first.
+- `backdrop.root()` is never cancelled.
+  `backdrop.with_cancel(alloc)` returns an owned backdrop and a
+  cancel source, or `mem.AllocError`; derive views with
+  `owned.backdrop()`, clone the owned handle for another reference,
+  and remember only the final owned close cancels while the node
+  storage stays retained until the allocator is torn down. Cancel
+  propagates to children. Poll `bd.is_done()`, or test `bd.check()`
+  with `@is_error`. Blocking functions take the backdrop first.
 - Atomics, `parallel_chunks`, and the blocking `sync` primitives
   (mutex, rwlock, frozen, channels, once, semaphore, wait group,
   condvar) exist. Handles are must-consume and `share()` is the
@@ -797,4 +881,4 @@ Honest status, so you do not go looking for pieces that do not exist:
 3. Derive a child backdrop, cancel the parent, and confirm the child
    sees it. Then cancel only a child and confirm the parent does not.
 4. Try to drop a join handle, discard one with `_ =`, and join one
-   twice. Read all three diagnostics.
+   twice. Then forget an `OwnedBackdrop` close. Read the diagnostics.

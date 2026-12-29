@@ -1,6 +1,7 @@
 # D-CON-15 — Backdrop
 
-**Status:** Accepted (user-ratified 2026-12-21)
+**Status:** Accepted (user-ratified 2026-12-21; owned-handle split
+amended by user ruling 2026-12-29, see Amendment below)
 **Date:** 2026-12-21
 **Supersedes:** D-CON-10
 **Superseded by:** —
@@ -51,10 +52,9 @@ rules.
   background timer threads.
 - Stack-linked `Backdrop` values may cross into `thread.scope` children only;
   passing a stack-linked `Backdrop` to unscoped `thread.spawn` is a compile
-  error (unscoped `thread.spawn` requires `with_cancel(alloc):
-  (Backdrop, CancelSource) | AllocError`).
-- A frame-local `with_cancel()` takes its node from the caller's own stack—no
-  ambient "active frame" lookup.
+  error.
+- Superseded by the 2026-12-29 amendment below: there is no frame-local
+  stack-node `with_cancel()`; the allocator form is the only constructor.
 - Blocking primitives register an intrusive waiter node on the `Backdrop`;
   cancellation wakes waiters without allocation; deadlines use timed waits.
 - `bd.check(): void | BackdropError` (tags `.canceled` and
@@ -86,7 +86,7 @@ timed waits; each target's bring-up must verify the exact primitive.
 | `x86_64-windows-msvc` | Feasible. Windows provides `WaitOnAddress`/`WakeByAddressSingle` for wait/wake plus timed condition-variable or waitable-object waits, with a monotonic clock, without heap allocation or a timer thread. |
 | macOS (`libSystem` path, D-CMP-3; not a D-CMP-5 triple) | Feasible. `libSystem` timed waits and a monotonic clock support intrusive wakeups without allocation or a timer thread. |
 | FreeBSD (`builtin.os.freebsd`; not a D-CMP-5 triple) | Feasible in principle via `_umtx_op` or pthread timed waits; requires target bring-up. |
-| Freestanding | **Cancellation supported, deadlines not**: `backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)` are supported for cooperative cancellation. `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds. |
+| Freestanding | **Cancellation supported, deadlines not**: `backdrop.root()`, `child()`, and `with_cancel(alloc)` are supported for cooperative cancellation. `with_deadline` and `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds. |
 | `wasm32` (`builtin.arch`; not a D-CMP-5 triple) | **Not feasible natively**: no OS blocking wait or timer without host imports; not a supported v0.1 hosted target. |
 
 Any other hosted target with an OS timed wait and monotonic clock is feasible in
@@ -104,7 +104,7 @@ principle; targets lacking both are not.
 
 Both sub-questions are resolved per the ratified ruling:
 
-1. `--freestanding` targets support cancellation (`backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)`), while `with_deadline` / `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
+1. `--freestanding` targets support cancellation (`backdrop.root()`, `child()`, and `with_cancel(alloc)`), while `with_deadline` / `with_timeout` require a hosted monotonic clock (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding builds.
 2. Cancellation and deadlines ship together in `v0.1`; no fallback splitting is needed.
 
 ## Consequences
@@ -121,10 +121,53 @@ Both sub-questions are resolved per the ratified ruling:
   (`JoinHandle(T)` and `CancelSource` are the non-copyable, must-consume
   types in v0.1).
 - **Open target limit:** Freestanding targets support cooperative cancellation
-  via `backdrop.root()`, `child()`, stack `with_cancel()`, and `with_cancel(alloc)`,
-  but `with_deadline` and `with_timeout` require a hosted monotonic clock
+  via `backdrop.root()`, `child()`, and `with_cancel(alloc)`, but
+  `with_deadline` and `with_timeout` require a hosted monotonic clock
   (`time.Clock`, `D-STD-8` / `Q-STD-3`) and are unavailable in freestanding
   builds. `wasm32` remains unsupported for deadline-backed blocking waits.
+
+## Amendment: owned backdrop split (user ruling 2026-12-29)
+
+The no-argument frame form is replaced, not kept beside the allocator
+form. `backdrop.with_cancel(alloc: mem.Allocator)` returns
+`[backdrop.OwnedBackdrop, backdrop.CancelSource] | mem.AllocError`
+and is the only `with_cancel`. Calling the old form is a compile
+error whose diagnostic names the allocator form.
+
+- `Backdrop` is the non-owning, frame-bound, copyable view handed to
+  blocking operations. It has no `clone()`; copying the view is the
+  cheap form of sharing. Sources: `root()`, `child()`,
+  `with_deadline`, `with_timeout`, and `OwnedBackdrop.backdrop()`.
+- `OwnedBackdrop` is one ownership reference to the node:
+  must-consume, `clone()` adds a reference through an atomic
+  reference count, `backdrop()` borrows a view, and `close()` is
+  logical closure of one reference. Only the final close initiates
+  cancellation and wakes watchers.
+- `CancelSource` is the single cancelling authority: must-consume,
+  no `clone()`, `cancel()` does not consume, and `close()` consumes
+  and cancels immediately even while owned clones are live.
+- The node storage is allocated from the caller's allocator through
+  its raw allocation entry and initialized in place. Logical closure
+  is not memory reclamation: the node is quarantined, never freed by
+  `close()`, and reclaimed only at allocator teardown. One retained
+  node per `with_cancel(alloc)` call is the documented cost, and it
+  is why view copies after the final close observe Canceled instead
+  of dangling. The OS wake resource is released after watcher drain.
+- Allocator obligations: the allocator must outlive every owned
+  handle, cancel source, derived view, and watcher for the node;
+  unsafe allocator teardown must not run while any of them is live.
+  Moving a handle does not extend the allocator's lifetime. This
+  does not meet the no-UB promise for safe code, which remains not
+  met; breaking the teardown obligation is unsafe-code UB.
+- Child, deadline, timeout, and scope nodes keep their existing
+  runtime allocation and retention. The reference count field is
+  part of the node layout; unowned nodes carry a count of zero.
+- Held for later slices, not part of this amendment's first slice:
+  the safely-transferable internally synchronized category that
+  would let `OwnedBackdrop`/`CancelSource` cross into unscoped
+  spawn in safe code, and type-based sink rules that would reject
+  storing or returning a `Backdrop` view by type. Until those land,
+  safe cross-thread explicit cancel remains unavailable.
 
 ## References
 

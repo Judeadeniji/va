@@ -43,30 +43,72 @@ fn bad(): void {
     E0502: `handle` was already finished with, so this thread.JoinHandle(i32) cannot be used again
     |}]
 
-let%expect_test "must-consume cancel source" =
+let%expect_test "must-consume cancel source and owned backdrop" =
   show "leaked cancel source"
+    {|const backdrop = @import("backdrop")
+const mem = @import("mem")
+fn bad(alloc: mem.Allocator): void | mem.AllocError {
+    const pair = backdrop.with_cancel(alloc)?
+    const owned = pair.0
+    const src = pair.1
+    owned.close()
+}
+|};
+  show "leaked owned backdrop"
+    {|const backdrop = @import("backdrop")
+const mem = @import("mem")
+fn bad(alloc: mem.Allocator): void | mem.AllocError {
+    const pair = backdrop.with_cancel(alloc)?
+    const owned = pair.0
+    const src = pair.1
+    src.close()
+}
+|};
+  show "deferred closes and clone ok"
+    {|const backdrop = @import("backdrop")
+const mem = @import("mem")
+fn good(alloc: mem.Allocator): void | mem.AllocError {
+    const pair = backdrop.with_cancel(alloc)?
+    const owned = pair.0
+    const src = pair.1
+    defer src.close()
+    defer owned.close()
+    const clone = owned.clone()
+    defer clone.close()
+    const child = clone.backdrop().child()
+}
+|};
+  show "use after owned close"
+    {|const backdrop = @import("backdrop")
+const mem = @import("mem")
+fn bad(alloc: mem.Allocator): void | mem.AllocError {
+    const pair = backdrop.with_cancel(alloc)?
+    const owned = pair.0
+    const src = pair.1
+    owned.close()
+    const clone = owned.clone()
+    clone.close()
+    src.close()
+}
+|};
+  show "old no-argument with_cancel"
     {|const backdrop = @import("backdrop")
 fn bad(): void {
     const pair = backdrop.with_cancel()
-    const src = pair.1
-}
-|};
-  show "deferred close ok"
-    {|const backdrop = @import("backdrop")
-fn good(): void {
-    const pair = backdrop.with_cancel()
-    const bd = pair.0
-    const src = pair.1
-    defer src.close()
-    const child = bd.child()
 }
 |};
   [%expect
     {|
     leaked cancel source:
     E0501: `elem` is never finished on the exit path. Finish this backdrop.CancelSource exactly once, for example with `join()`, `detach()`, or `close()`
-    deferred close ok:
+    leaked owned backdrop:
+    E0501: `elem` is never finished on the exit path. Finish this backdrop.OwnedBackdrop exactly once, for example with `join()`, `detach()`, or `close()`
+    deferred closes and clone ok:
     ok
+    use after owned close:
+    E0502: `owned` was already finished with, so this backdrop.OwnedBackdrop cannot be used again
+    old no-argument with_cancel:
+    E0302: backdrop.with_cancel takes an allocator: write `backdrop.with_cancel(alloc)`, which returns `[backdrop.OwnedBackdrop, backdrop.CancelSource] | mem.AllocError`. The node storage comes from that allocator and is retained until the allocator is torn down; derive views with `owned.backdrop()` and close the owned handle exactly once
     |}]
 
 let%expect_test "unreachable code" =
