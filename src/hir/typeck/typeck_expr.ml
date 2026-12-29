@@ -202,28 +202,36 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       in
       (* Fold evaluable comptime blocks to literals (D-MET-1). *)
       match
-        Typeck_comptime.eval ~consts:ctx.comptime_consts ~fns:ctx.comptime_fns
-          { Ast.edesc = Ast.Expr_comptime block; espan = span }
+        if
+          Typeck_stmt_const.reads_runtime_local ctx env
+            { Ast.edesc = Ast.Expr_comptime block; espan = span }
+        then Error None
+        else
+          Typeck_comptime.eval_result ~consts:ctx.comptime_consts
+            ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns
+            ~layout:(Typeck_layout.layout_of_ast_ty ctx)
+            ~offset:(Typeck_layout.offset_of_ast_ty ctx)
+            { Ast.edesc = Ast.Expr_comptime block; espan = span }
       with
-      | Some (Typeck_comptime.VInt n) ->
+      | Ok (Typeck_comptime.VInt n) ->
           let ty =
             match expected with
             | Some (Hir.Ty_int _ as t) -> t
             | _ -> Hir.Ty_int Hir.I32
           in
           mk ty (Hir.Expr_literal (Hir.Lit_int, Int64.to_string n)) span
-      | Some (Typeck_comptime.VBool b) ->
+      | Ok (Typeck_comptime.VBool b) ->
           mk Hir.Ty_bool
             (Hir.Expr_literal (Hir.Lit_bool, string_of_bool b))
             span
-      | Some value -> (
+      | Ok value -> (
           match hir_of_comptime_value ~expected hb.Hir.bty value span with
           | Some e -> e
           | None ->
               error ctx "E0318" span
                 "comptime block result is not compile-time representable";
               mk hb.Hir.bty (Hir.Expr_comptime hb) span)
-      | None ->
+      | Error reason ->
           (* Deferred only when the block references a comptime parameter
              of the enclosing function, whose value is known at each
              specialized call site (D-MET-1). Anything else (runtime
@@ -372,8 +380,12 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           in
           if not references_comptime_param then
             error ctx "E0318" span
-              "comptime block is not compile-time evaluable: runtime values, \
-               mutable state, and extern calls cannot appear in comptime";
+              (match reason with
+              | Some msg -> "comptime block cannot be computed: " ^ msg
+              | None ->
+                  "comptime block is not compile-time evaluable: runtime \
+                   values, mutable state, and extern calls cannot appear in \
+                   comptime");
           mk hb.Hir.bty (Hir.Expr_comptime hb) span)
   | Ast.Expr_asm (lit, operands) ->
       if ctx.unsafe_depth = 0 then

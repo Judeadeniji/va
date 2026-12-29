@@ -453,10 +453,22 @@ and lower_binary ops st e op lhs rhs =
 and lower_field ops st e base field =
   let span = e.Hir.espan in
   match base.Hir.ety with
-  | Hir.Ty_module path ->
-      B.emit_value st field e.Hir.ety Mir.Prov_static
-        (Mir.Fn_ref [ path; field ])
-        span
+  | Hir.Ty_module path -> (
+      match e.Hir.ety with
+      | Hir.Ty_fn _ ->
+          B.emit_value st field e.Hir.ety Mir.Prov_static
+            (Mir.Fn_ref [ path; field ])
+            span
+      | _ ->
+          let gv =
+            B.emit_value st field
+              (Hir.Ty_pointer e.Hir.ety)
+              Mir.Prov_static
+              (Mir.Global_ref [ path; field ])
+              span
+          in
+          B.emit_value st field e.Hir.ety Mir.Prov_unknown (Mir.Load_ptr gv)
+            span)
   | (Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_str) when field = "len" ->
       let bv = lower_expr ops st base in
       B.emit_value st "len" e.Hir.ety Mir.Prov_unknown (Mir.Slice_len bv) span

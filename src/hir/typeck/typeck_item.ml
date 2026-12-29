@@ -100,9 +100,18 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
               error ctx "E0300" span "function without a body must be extern";
             (None, Option.value annotated_ret ~default:Hir.Ty_void)
         | Some body ->
+            let param_names =
+              List.concat_map
+                (fun (p : Ast.param) ->
+                  match p.pdesc with
+                  | Ast.Param_name id -> [ id.name ]
+                  | Ast.Param_pattern pat -> Typeck_stmt_const.pattern_names pat
+                  | Ast.Param_variadic -> [])
+                f.fsig.params
+            in
             let ctx' =
               {
-                ctx with
+                (Typeck_stmt_const.shadow_comptime ctx param_names) with
                 ret_ty = annotated_ret;
                 loops = [];
                 narrowing = [];
@@ -264,86 +273,120 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       mk Hir.Item_pruned
   | Ast.Item_invalid -> mk Hir.Item_invalid
 
+let import_aliases_of (items : Ast.item list) =
+  List.filter_map
+    (fun (item : Ast.item) ->
+      match item.idesc with
+      | Ast.Item_binding
+          {
+            bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+            binit =
+              Some
+                {
+                  Ast.edesc =
+                    Ast.Expr_intrinsic
+                      ( { Ast.name = "import"; _ },
+                        [ { Ast.edesc = Ast.Expr_literal lit; _ } ] );
+                  _;
+                };
+            _;
+          } -> (
+          match Typeck_fmt.decode_string_literal lit.ltext with
+          | Some path -> Some (id.name, path)
+          | None -> None)
+      | _ -> None)
+    items
+
+let comptime_fns_of (items : Ast.item list) =
+  List.filter_map
+    (fun (item : Ast.item) ->
+      match item.idesc with
+      | Ast.Item_fn { fname; fsig; fbody = Some body; _ } ->
+          Some (fname.name, fsig, body)
+      | _ -> None)
+    items
+
 let lower_file checker ~target ~name ?(user_modules = [])
     ?(imported_structs = []) ?(imported_enums = []) ?(imported_aliases = [])
     (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned = Builtin_prune.prune_file target file in
   let ctx0 =
-    make_ctx ~target ~builtin_aliases:aliases ~user_modules
+    make_ctx ~target ~builtin_aliases:aliases
       { structs = []; enums = []; aliases = [] }
   in
-  (* D-MET-1: collect comptime fns and evaluate comptime consts in order. *)
-  let comptime_fns =
+  (* Qualify imported nominal types by defining module and seed
+     cross-module comptime const values (["a.N"]). *)
+  let import_aliases = import_aliases_of pruned.fitems in
+  let imported =
+    Typeck_module_meta.process_imports ~user_modules ~imported_structs
+      ~imported_enums ~imported_aliases ~import_aliases
+  in
+  let local_layouts =
     List.filter_map
       (fun (item : Ast.item) ->
         match item.idesc with
-        | Ast.Item_fn { fname; fsig; fbody = Some body; _ } ->
-            Some (fname.name, fsig, body)
+        | Ast.Item_struct st ->
+            Some (st.sname.name, Typeck_attrs.layout_of_attrs item.iattrs)
         | _ -> None)
       pruned.fitems
   in
-  let comptime_consts =
-    List.fold_left
-      (fun acc (item : Ast.item) ->
-        match item.idesc with
-        | Ast.Item_binding
-            {
-              bkind = Ast.Bind_comptime_const;
-              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
-              binit = Some init;
-              _;
-            } -> (
-            match Typeck_comptime.eval ~consts:acc ~fns:comptime_fns init with
-            | Some v -> (id.name, v) :: acc
-            | None ->
-                error ctx0 "E0318" item.ispan
-                  "comptime const initializer is not compile-time evaluable";
-                acc)
-        | _ -> acc)
-      [] pruned.fitems
+  let ctx_base =
+    {
+      ctx0 with
+      user_modules = imported.user_modules;
+      imported_structs = imported.imported_structs;
+      imported_enums = imported.imported_enums;
+      imported_aliases = imported.imported_aliases;
+      import_aliases;
+      struct_layouts = local_layouts @ imported.struct_layouts;
+    }
   in
-  (* Item-level comptime-if over user constants (comptime const or plain
-     const with evaluable initializer), splicing the taken branch's
-     declarations before decl collection. *)
-  let if_consts =
-    List.fold_left
-      (fun acc (item : Ast.item) ->
-        match item.idesc with
-        | Ast.Item_binding
-            {
-              bkind = Ast.Bind_const;
-              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
-              binit = Some init;
-              _;
-            } -> (
-            match
-              Typeck_comptime.eval ~consts:(acc @ comptime_consts)
-                ~fns:comptime_fns init
-            with
-            | Some v -> (id.name, v) :: acc
-            | None -> acc)
-        | _ -> acc)
-      [] pruned.fitems
-    @ comptime_consts
+  let comptime_fns = comptime_fns_of pruned.fitems in
+  (* Preliminary declarations (scratch diagnostics) so comptime consts can
+     use @size_of/@align_of/@offset_of on local and imported types. *)
+  let prelim_decls =
+    Typeck_decls.collect_decls
+      {
+        ctx_base with
+        diags = ref [];
+        comptime_consts = imported.comptime_consts;
+      }
+      pruned
   in
+  let consts1, widths1, _, _ =
+    Typeck_stmt_const.eval_module_consts
+      { ctx_base with decls = prelim_decls }
+      comptime_fns imported.comptime_consts imported.comptime_widths
+      pruned.fitems
+  in
+  (* Item-level comptime-if over user constants, splicing the taken
+     branch's declarations before decl collection. *)
   let pruned =
     let rec splice_item (item : Ast.item) : Ast.item list =
       match item.idesc with
       | Ast.Item_comptime { Ast.edesc = Ast.Expr_if ife; _ } -> (
-          match
-            Typeck_comptime.eval ~consts:if_consts ~fns:comptime_fns ife.if_cond
-          with
-          | Some (Typeck_comptime.VBool true) -> decls_of_block ife.if_then
-          | Some (Typeck_comptime.VBool false) -> (
+          let ctx =
+            {
+              ctx_base with
+              decls = prelim_decls;
+              comptime_consts = consts1;
+              const_widths = widths1;
+              comptime_fns;
+            }
+          in
+          match Typeck_stmt_const.eval_const_init ctx ife.if_cond with
+          | Ok (Typeck_comptime.VBool true) -> decls_of_block ife.if_then
+          | Ok (Typeck_comptime.VBool false) -> (
               match ife.if_else with
               | None -> []
               | Some (Ast.Else_block b) -> decls_of_block b
               | Some (Ast.Else_if x) ->
                   splice_item { item with Ast.idesc = Ast.Item_comptime x })
-          | _ ->
+          | Ok _ | Error _ ->
               error ctx0 "E0318" item.ispan
-                "item-level comptime-if condition is not compile-time evaluable";
+                "item-level comptime-if condition is not compile-time \
+                 evaluable: it must be a bool known at compile time";
               [])
       | _ -> [ item ]
     and decls_of_block (b : Ast.block) =
@@ -354,7 +397,41 @@ let lower_file checker ~target ~name ?(user_modules = [])
     in
     { pruned with Ast.fitems = List.concat_map splice_item pruned.fitems }
   in
-  let decls = Typeck_decls.collect_decls ctx0 pruned in
+  let import_aliases = import_aliases_of pruned.fitems in
+  let imported =
+    Typeck_module_meta.process_imports ~user_modules ~imported_structs
+      ~imported_enums ~imported_aliases ~import_aliases
+  in
+  let ctx_base =
+    {
+      ctx_base with
+      user_modules = imported.user_modules;
+      imported_structs = imported.imported_structs;
+      imported_enums = imported.imported_enums;
+      imported_aliases = imported.imported_aliases;
+      import_aliases;
+    }
+  in
+  let comptime_fns = comptime_fns_of pruned.fitems in
+  let decls2 =
+    Typeck_decls.collect_decls
+      { ctx_base with diags = ref []; comptime_consts = consts1 }
+      pruned
+  in
+  (* Final module const evaluation: forward references resolve, cycles and
+     overflow are compile errors reported once here. *)
+  let comptime_consts, const_widths, comptime_failed, const_errors =
+    Typeck_stmt_const.eval_module_consts
+      { ctx_base with decls = decls2 }
+      comptime_fns imported.comptime_consts imported.comptime_widths
+      pruned.fitems
+  in
+  List.iter (fun (span, msg) -> error ctx0 "E0318" span msg) const_errors;
+  let decls =
+    Typeck_decls.collect_decls
+      { ctx_base with comptime_consts; const_widths }
+      pruned
+  in
   let comptime_params =
     List.filter_map
       (fun (item : Ast.item) ->
@@ -372,41 +449,15 @@ let lower_file checker ~target ~name ?(user_modules = [])
         | _ -> None)
       pruned.fitems
   in
-  let import_aliases =
-    List.filter_map
-      (fun (item : Ast.item) ->
-        match item.idesc with
-        | Ast.Item_binding
-            {
-              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
-              binit =
-                Some
-                  {
-                    Ast.edesc =
-                      Ast.Expr_intrinsic
-                        ( { Ast.name = "import"; _ },
-                          [ { Ast.edesc = Ast.Expr_literal lit; _ } ] );
-                    _;
-                  };
-              _;
-            } -> (
-            match Typeck_fmt.decode_string_literal lit.ltext with
-            | Some path -> Some (id.name, path)
-            | None -> None)
-        | _ -> None)
-      pruned.fitems
-  in
   let ctx =
     {
-      ctx0 with
+      ctx_base with
       decls;
       comptime_consts;
       comptime_fns;
       comptime_params;
-      imported_structs;
-      imported_enums;
-      imported_aliases;
-      import_aliases;
+      comptime_failed;
+      const_widths;
     }
   in
   (* Uniform return inference for all functions, private or public
@@ -470,5 +521,12 @@ let lower_file checker ~target ~name ?(user_modules = [])
   (* Module binding types inferred from initializers need a second pass
      once items are checked; check items in order with module env. *)
   let items = List.map (check_item checker ctx env) pruned.fitems in
+  let items =
+    match
+      Typeck_module_meta.metadata_item pruned comptime_consts const_widths
+    with
+    | Some meta -> items @ [ meta ]
+    | None -> items
+  in
   if has_errors ctx then Error (diagnostics ctx)
   else Ok { Hir.mname = name; mitems = items; mwarnings = diagnostics ctx }

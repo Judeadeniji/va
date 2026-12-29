@@ -28,3 +28,10 @@ val module_member_ty : string -> string -> Hir.ty option
 val builtin_member_ty : string -> Hir.ty option
 val method_ty : Typeck_state.ctx -> Hir.ty -> string -> Hir.ty option
 val zero_initializable : Hir.ty -> bool
+
+val normalize_module_id : string -> string
+(** Normalized import path used as the qualifier in imported nominal type
+    identity: ["./a"], ["a"], and ["a.va"] all become ["a"]. *)
+
+val module_id_of_alias : Typeck_state.ctx -> string -> string
+val imported_key : string -> string -> string

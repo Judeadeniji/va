@@ -10,9 +10,36 @@ type value =
 
 type fn_decl = string * Ast.fn_sig * Ast.block
 
+val eval_result :
+  consts:(string * value) list ->
+  ?const_widths:(string * string) list ->
+  fns:fn_decl list ->
+  ?layout:(Ast.ty -> (int * int) option) ->
+  ?offset:(Ast.ty -> string -> int option) ->
+  Ast.expr ->
+  (value, string option) result
+(** D-MET-1 compile-time evaluation with step limit. [Error (Some msg)] is a
+    specific failure (overflow, division by zero, shift out of range) with a
+    plain-language message; [Error None] means the expression is not
+    compile-time evaluable. [layout]/[offset] supply type layout for
+    [@size_of]/[@align_of]/[@offset_of]; without them only primitive types have
+    a known size. Cross-module comptime consts are looked up in [consts] under
+    ["alias.NAME"] keys. *)
+
 val eval :
-  consts:(string * value) list -> fns:fn_decl list -> Ast.expr -> value option
-(** D-MET-1 compile-time evaluation with step limit; [None] on failure. *)
+  consts:(string * value) list ->
+  ?const_widths:(string * string) list ->
+  fns:fn_decl list ->
+  ?layout:(Ast.ty -> (int * int) option) ->
+  ?offset:(Ast.ty -> string -> int option) ->
+  Ast.expr ->
+  value option
 
 val eval_int :
-  consts:(string * value) list -> fns:fn_decl list -> Ast.expr -> int64 option
+  consts:(string * value) list ->
+  ?const_widths:(string * string) list ->
+  fns:fn_decl list ->
+  ?layout:(Ast.ty -> (int * int) option) ->
+  ?offset:(Ast.ty -> string -> int option) ->
+  Ast.expr ->
+  int64 option

@@ -38,6 +38,10 @@ type ctx = {
   deprecated : (string * string) list;
   allowed_warnings : string list;
   direct_builtin_call : bool;
+  local_comptime : string list;
+  struct_layouts : (string * Hir.layout) list;
+  comptime_failed : string list;
+  const_widths : (string * string) list;
 }
 
 type checker = {
@@ -87,5 +91,10 @@ val narrowing_of :
 
 val narrowing_active : ctx -> Name_res.env -> string -> bool
 val mutated_names : Va_syntax.Ast.block -> string list
+val normalize_module_id : string -> string
+val module_id_of_alias : ctx -> string -> string
+val imported_key : string -> string -> string
+val imported_lookup : (string * 'a) list -> string -> string -> 'a option
+val imported_lookup_exact : (string * 'a) list -> string -> string -> 'a option
 val diagnostics : ctx -> Diagnostic.t list
 val has_errors : ctx -> bool

@@ -33,6 +33,10 @@ type ctx = {
   deprecated : (string * string) list;
   allowed_warnings : string list;
   direct_builtin_call : bool;
+  local_comptime : string list;
+  struct_layouts : (string * Hir.layout) list;
+  comptime_failed : string list;
+  const_widths : (string * string) list;
 }
 
 type checker = {
@@ -88,6 +92,10 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     deprecated = [];
     allowed_warnings = [];
     direct_builtin_call = false;
+    local_comptime = [];
+    struct_layouts = [];
+    comptime_failed = [];
+    const_widths = [];
   }
 
 let error ctx code span message =
@@ -323,7 +331,56 @@ let mutated_names (root : Va_syntax.Ast.block) : string list =
   block root;
   !acc
 
+(* Nominal identity of an imported type is module-qualified: [a.P] and
+   [b.P] are different types even with identical fields. The qualifier is
+   the normalized import path, so "./a", "a", and "a.va" agree. Local
+   types stay bare ([P]), which keeps single-file HIR unchanged. *)
+let normalize_module_id literal =
+  let rec strip_dot_slash s =
+    if String.starts_with ~prefix:"./" s then
+      strip_dot_slash (String.sub s 2 (String.length s - 2))
+    else s
+  in
+  let s = strip_dot_slash literal in
+  if String.ends_with ~suffix:".va" s then String.sub s 0 (String.length s - 3)
+  else s
+
+let module_id_of_alias ctx alias =
+  match List.assoc_opt alias ctx.import_aliases with
+  | Some literal -> normalize_module_id literal
+  | None -> alias
+
+(* Imported declarations are keyed by qualified identity; the separator
+   cannot appear in an identifier or import path segment written by a
+   user, so keys never collide with bare names. *)
+let imported_key module_id name = module_id ^ "\x00" ^ name
+
+let imported_lookup entries module_id name =
+  match List.assoc_opt (imported_key module_id name) entries with
+  | Some _ as found -> found
+  | None -> (
+      match List.assoc_opt name entries with
+      | Some _ as found -> found
+      | None ->
+          (* Fallback for declaration lists whose owner could not be
+             determined exactly (transitive duplicates): match by bare
+             type name so layout/field lookup still works. Identity is
+             carried by the type path itself, not by this lookup. *)
+          List.find_map
+            (fun (key, value) ->
+              match String.split_on_char '\x00' key with
+              | [ _; n ] when n = name -> Some value
+              | _ -> None)
+            entries)
+
 let diagnostics ctx = List.rev !(ctx.diags)
 
 let has_errors ctx =
   List.exists (fun d -> d.Diagnostic.severity = Diagnostic.Error) !(ctx.diags)
+
+(* Like [imported_lookup] but without the bare-name fallback, for cases
+   where returning another module's declaration would change meaning. *)
+let imported_lookup_exact entries module_id name =
+  match List.assoc_opt (imported_key module_id name) entries with
+  | Some _ as found -> found
+  | None -> List.assoc_opt name entries

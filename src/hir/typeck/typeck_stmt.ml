@@ -20,10 +20,8 @@ let register_alias ctx env ptr_name (init : Ast.expr) =
   let rec root (e : Ast.expr) =
     match e.Ast.edesc with
     | Ast.Expr_name [ id ] -> Some id.Ast.name
-    | Ast.Expr_field (r, field) -> (
-        match root r with
-        | Some base -> Some (base ^ "." ^ field.Ast.name)
-        | None -> None)
+    | Ast.Expr_field (r, field) ->
+        Option.map (fun base -> base ^ "." ^ field.Ast.name) (root r)
     | Ast.Expr_index (r, _) -> root r
     | _ -> None
   in
@@ -45,7 +43,9 @@ let register_alias ctx env ptr_name (init : Ast.expr) =
       | None -> ())
   | _ -> ()
 
-let check_binding checker ctx env (b : Ast.binding) span =
+open Typeck_stmt_const
+
+let check_binding_ctx checker ctx env (b : Ast.binding) span =
   (match (b.bpattern.Ast.pat_desc, b.binit) with
   | Ast.Pat_name id, Some init -> register_alias ctx env id.Ast.name init
   | _ -> ());
@@ -69,9 +69,76 @@ let check_binding checker ctx env (b : Ast.binding) span =
         error ctx "E0300" span "binding needs a type annotation or initializer";
         Hir.Ty_invalid
   in
+  (* Compile-time value tracking. A [comptime const] must evaluate at
+     compile time wherever it is declared; a plain [const] (or bare
+     binding) whose initializer happens to be compile-time evaluable is
+     also visible to comptime, array lengths, and comptime arguments.
+     Anything else shadows a comptime const of the same name. *)
+  let ctx' =
+    match (b.bkind, b.bpattern.Ast.pat_desc, b.binit) with
+    | Ast.Bind_comptime_const, Ast.Pat_name id, Some init -> (
+        if (not ctx.in_fn_body) && List.mem id.name ctx.comptime_failed then
+          (* Already reported while evaluating module consts. *)
+          ctx
+        else if reads_runtime_local ctx env init then (
+          error ctx "E0318" init.espan
+            ("comptime const `" ^ id.name
+           ^ "` must be known at compile time, but its initializer uses a \
+              runtime value. Use literals, other comptime consts, \
+              @size_of/@align_of/@offset_of, or a plain `const` for a runtime \
+              value");
+          add_comptime ctx id.name (Typeck_comptime.VInt 0L))
+        else
+          match eval_const_init ctx init with
+          | Ok value ->
+              check_const_range ctx span id.name annotated value;
+              add_comptime
+                ?width:
+                  (match annotated with
+                  | Some ty -> width_name_of_ty ty
+                  | None -> None)
+                ctx id.name value
+          | Error reason ->
+              if
+                List.exists
+                  (fun name -> List.mem name ctx.current_comptime_params)
+                  (Typeck_comptime_env.free_names init)
+              then
+                (* Depends on a comptime parameter: known at each
+                   specialized call site, not here. *)
+                shadow_comptime ctx [ id.name ]
+              else (
+                error ctx "E0318" init.espan
+                  (match reason with
+                  | Some msg ->
+                      "comptime const `" ^ id.name
+                      ^ "` cannot be computed at compile time: " ^ msg
+                  | None ->
+                      "comptime const `" ^ id.name
+                      ^ "` must be known at compile time, but its initializer \
+                         is not compile-time evaluable. Use literals, other \
+                         comptime consts, @size_of/@align_of/@offset_of, or a \
+                         plain `const` for a runtime value");
+                add_comptime ctx id.name (Typeck_comptime.VInt 0L)))
+    | Ast.Bind_comptime_const, _, _ ->
+        error ctx "E0318" span
+          "comptime const must bind a single name with an initializer, for \
+           example `comptime const N = 42`";
+        shadow_comptime ctx (pattern_names b.bpattern)
+    | (Ast.Bind_const | Ast.Bind_bare), _, Some init ->
+        comptime_ctx_of_init
+          ?width:
+            (match annotated with
+            | Some ty -> width_name_of_ty ty
+            | None -> None)
+          ctx env b.bpattern init
+    | Ast.Bind_var, _, _ | _, _, None ->
+        shadow_comptime ctx (pattern_names b.bpattern)
+  in
   let mutable_ = b.bkind = Ast.Bind_var in
   let env', hpat = check_pattern checker ctx env ty mutable_ b.bpattern in
-  ( env',
+  ( ctx',
+    env',
     {
       Hir.idesc =
         Hir.Item_binding
@@ -84,6 +151,10 @@ let check_binding checker ctx env (b : Ast.binding) span =
           };
       ispan = span;
     } )
+
+let check_binding checker ctx env b span =
+  let _, env', hitem = check_binding_ctx checker ctx env b span in
+  (env', hitem)
 
 let rec check_block checker ctx env ~expected (block : Ast.block) : Hir.block =
   let env = Name_res.push_scope env in
@@ -122,8 +193,8 @@ let rec check_block checker ctx env ~expected (block : Ast.block) : Hir.block =
   let rec go ctx env acc = function
     | [] -> (ctx, env, List.rev acc)
     | stmt :: rest ->
-        let env', hstmts = check_stmt checker ctx env stmt in
-        go (ctx_after_stmt ctx env stmt) env' (List.rev_append hstmts acc) rest
+        let ctx', env', hstmts = check_stmt_ctx checker ctx env stmt in
+        go (ctx_after_stmt ctx' env stmt) env' (List.rev_append hstmts acc) rest
   in
   let hstmts =
     match List.rev block.bstmts with
@@ -146,15 +217,17 @@ let rec check_block checker ctx env ~expected (block : Ast.block) : Hir.block =
   in
   { Hir.bstmts = hstmts; bty; bspan = block.bspan }
 
-and check_stmt checker ctx env (stmt : Ast.stmt) =
+and check_stmt_ctx checker ctx env (stmt : Ast.stmt) =
   let span = stmt.sspan in
   let one desc = { Hir.sdesc = desc; sspan = span } in
   match stmt.sdesc with
   | Ast.Stmt_decl item -> (
       match item.idesc with
       | Ast.Item_binding b ->
-          let env', hitem = check_binding checker ctx env b item.ispan in
-          (env', [ one (Hir.Stmt_decl hitem) ])
+          let ctx', env', hitem =
+            check_binding_ctx checker ctx env b item.ispan
+          in
+          (ctx', env', [ one (Hir.Stmt_decl hitem) ])
       | Ast.Item_fn f -> (
           (* A local named function is a closure binding: it captures
              locals by copy like [fn(...) { ... }] values do, so calls
@@ -165,7 +238,8 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
                 "a function without a body cannot be declared \
                  inside                  another function. Move it to the top \
                  level of the file";
-              ( env,
+              ( shadow_comptime ctx [ f.fname.name ],
+                env,
                 [
                   one (Hir.Stmt_decl Hir.{ idesc = Item_invalid; ispan = span });
                 ] )
@@ -186,7 +260,9 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
                   bvis = Ast.Private;
                 }
               in
-              let env', hitem = check_binding checker ctx env binding span in
+              let ctx', env', hitem =
+                check_binding_ctx checker ctx env binding span
+              in
               (match hitem.Hir.idesc with
               | Hir.Item_binding { binit = Some init; _ } -> (
                   match init.Hir.edesc with
@@ -199,7 +275,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
                             it needs recursion")
                   | _ -> ())
               | _ -> ());
-              (env', [ one (Hir.Stmt_decl hitem) ]))
+              (ctx', env', [ one (Hir.Stmt_decl hitem) ]))
       | Ast.Item_struct _ | Ast.Item_enum _ | Ast.Item_type_alias _
       | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid ->
           let hitem = checker.item ctx env item in
@@ -228,12 +304,12 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
             | Ast.Item_invalid ->
                 env
           in
-          (env', [ one (Hir.Stmt_decl hitem) ]))
+          (ctx, env', [ one (Hir.Stmt_decl hitem) ]))
   | Ast.Stmt_expr e ->
       let he = checker.expr ctx env ~expected:None e in
-      (env, [ one (Hir.Stmt_expr he) ])
+      (ctx, env, [ one (Hir.Stmt_expr he) ])
   | Ast.Stmt_assign (target, op, rhs) ->
-      check_assign checker ctx env target op rhs span
+      check_assign_ctx checker ctx env target op rhs span
   | Ast.Stmt_return e ->
       if ctx.in_defer then
         error ctx "E0315" span "return inside defer is an error";
@@ -248,7 +324,7 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
             error ctx "E0314" span
               ("missing return value of type " ^ Hir_pp.ty_to_string ret)
       | None, _ -> ());
-      (env, [ one (Hir.Stmt_return he) ])
+      (ctx, env, [ one (Hir.Stmt_return he) ])
   | Ast.Stmt_break (label, e) ->
       let label = Option.map (fun id -> id.Ast.name) label in
       if ctx.in_defer then
@@ -272,20 +348,20 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
       | None ->
           if not ctx.in_comptime then
             error ctx "E0315" span "break outside a loop (or unknown label)");
-      (env, [ one (Hir.Stmt_break (label, he)) ])
+      (ctx, env, [ one (Hir.Stmt_break (label, he)) ])
   | Ast.Stmt_continue label ->
       let label = Option.map (fun id -> id.Ast.name) label in
       if ctx.in_defer then
         error ctx "E0315" span "continue inside defer is an error";
       if not (List.exists (fun (l, _) -> l = label || label = None) ctx.loops)
       then error ctx "E0315" span "continue outside a loop (or unknown label)";
-      (env, [ one (Hir.Stmt_continue label) ])
+      (ctx, env, [ one (Hir.Stmt_continue label) ])
   | Ast.Stmt_defer e ->
       let he = checker.expr { ctx with in_defer = true } env ~expected:None e in
-      (env, [ one (Hir.Stmt_defer he) ])
+      (ctx, env, [ one (Hir.Stmt_defer he) ])
   | Ast.Stmt_errdefer e ->
       let he = checker.expr { ctx with in_defer = true } env ~expected:None e in
-      (env, [ one (Hir.Stmt_errdefer he) ])
+      (ctx, env, [ one (Hir.Stmt_errdefer he) ])
   | Ast.Stmt_for (label, pat, iterable, body) ->
       let label = Option.map (fun id -> id.Ast.name) label in
       let hiter = checker.expr ctx env ~expected:None iterable in
@@ -305,12 +381,20 @@ and check_stmt checker ctx env (stmt : Ast.stmt) =
       in
       let break_ty = ref None in
       List.iter (invalidate_narrowing_name ctx) (mutated_names body);
-      let ctx' = { ctx with loops = (label, break_ty) :: ctx.loops } in
+      let ctx' =
+        shadow_comptime
+          { ctx with loops = (label, break_ty) :: ctx.loops }
+          (pattern_names pat)
+      in
       let hbody = check_block checker ctx' body_env ~expected:None body in
-      (env, [ one (Hir.Stmt_for (label, hpat, hiter, hbody)) ])
-  | Ast.Stmt_invalid -> (env, [ one Hir.Stmt_invalid ])
+      (ctx, env, [ one (Hir.Stmt_for (label, hpat, hiter, hbody)) ])
+  | Ast.Stmt_invalid -> (ctx, env, [ one Hir.Stmt_invalid ])
 
-and check_assign checker ctx env target op rhs span =
+and check_stmt checker ctx env stmt =
+  let _, env', hstmts = check_stmt_ctx checker ctx env stmt in
+  (env', hstmts)
+
+and check_assign_ctx checker ctx env target op rhs span =
   let one desc = { Hir.sdesc = desc; sspan = span } in
   match target with
   | Ast.Target_pattern pat ->
@@ -318,7 +402,9 @@ and check_assign checker ctx env target op rhs span =
          statement start binds fresh names. *)
       let hrhs = checker.expr ctx env ~expected:None rhs in
       let env', hpat = check_pattern checker ctx env hrhs.ety false pat in
-      ( env',
+      let ctx' = comptime_ctx_of_init ctx env pat rhs in
+      ( ctx',
+        env',
         [
           one
             (Hir.Stmt_decl
@@ -344,7 +430,12 @@ and check_assign checker ctx env target op rhs span =
               register_alias ctx env id.name rhs;
               let hrhs = checker.expr ctx env ~expected:None rhs in
               let env' = define_local ctx env id.name hrhs.ety false id.nspan in
-              ( env',
+              let name_pat =
+                { Ast.pat_desc = Ast.Pat_name id; pat_span = id.nspan }
+              in
+              let ctx' = comptime_ctx_of_init ctx env name_pat rhs in
+              ( ctx',
+                env',
                 [
                   one
                     (Hir.Stmt_decl
@@ -381,8 +472,9 @@ and check_assign checker ctx env target op rhs span =
                 "assignment";
               invalidate_narrowing ctx env id.name;
               let hplace = checker.expr ctx env ~expected:None place in
-              (env, [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ])
-          )
+              ( ctx,
+                env,
+                [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ] ))
       | _ ->
           (* Mutation through a pre-narrowing alias is rejected while the
              target is narrowed (D-ERR-3). *)
@@ -478,4 +570,6 @@ and check_assign checker ctx env target op rhs span =
               error ctx "E0305" span "compound assignment needs a numeric place";
             Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety
               "compound assignment");
-          (env, [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ]))
+          ( ctx,
+            env,
+            [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ] ))

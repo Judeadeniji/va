@@ -93,3 +93,45 @@ uniform return inference (private and pub, mutual recursion).
   > EOF
   $ ../../src/main.exe run app/src/main.va; echo exit=$?
   exit=7
+  $ printf 'pub comptime const N = 41\n' > cta.va
+  $ cat > ctmain.va <<'EOF2'
+  > const a = @import("./cta")
+  > comptime const N = a.N + 1
+  > fn main(): i32 { N }
+  > EOF2
+  $ ../../src/main.exe run ctmain.va; echo exit=$?
+  exit=42
+  $ printf 'pub struct P { pub x: i32 }\npub fn make(): P { P { x: 42 } }\n' > na.va
+  $ printf 'pub struct P { x: i32 }\npub fn take(p: P): i32 { p.x }\n' > nb.va
+  $ cat > nmain.va <<'EOF2'
+  > const a = @import("./na")
+  > const b = @import("./nb")
+  > fn main(): i32 { b.take(a.make()) }
+  > EOF2
+  $ ../../src/main.exe run nmain.va 2>&1 | head -1
+  error[E0303]: argument type mismatch: expected nb.P, found na.P
+  $ printf 'const a = @import("./na")\npub fn take(p: a.P): i32 { p.x }\n' > nb2.va
+  $ cat > nmain2.va <<'EOF2'
+  > const a = @import("./na")
+  > const b = @import("./nb2")
+  > fn main(): i32 { b.take(a.make()) }
+  > EOF2
+  $ ../../src/main.exe run nmain2.va; echo exit=$?
+  exit=42
+  $ printf 'const b = @import("./cyb")\npub fn f(): i32 { b.g() }\n' > cya.va
+  $ printf 'const a = @import("./cya")\npub fn g(): i32 { 42 }\n' > cyb.va
+  $ cat > cymain.va <<'EOF2'
+  > const a = @import("./cya")
+  > fn main(): i32 { a.f() }
+  > EOF2
+  $ ../../src/main.exe run cymain.va 2>&1 | head -1
+  error[E0203]: these files import each other in a circle involving $TESTCASE_ROOT/cya.va. Break the circle by moving the shared code into a third file
+  $ mkdir -p amb
+  $ printf 'pub fn v(): i32 { 1 }\n' > amb.va
+  $ printf 'pub fn v(): i32 { 42 }\n' > amb/index.va
+  $ cat > ambmain.va <<'EOF2'
+  > const amb = @import("./amb")
+  > fn main(): i32 { amb.v() }
+  > EOF2
+  $ ../../src/main.exe run ambmain.va 2>&1 | head -1
+  error[E0202]: import "./amb" is ambiguous: both $TESTCASE_ROOT/amb.va and $TESTCASE_ROOT/amb/index.va exist. Remove or rename one of them, or import the file by its full path

@@ -56,6 +56,11 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
           } )
     | None -> (ctx, ctx)
   in
+  let then_ctx =
+    match ife.if_capture with
+    | Some id -> Typeck_stmt_const.shadow_comptime then_ctx [ id.name ]
+    | None -> then_ctx
+  in
   let hthen = checker.block then_ctx then_env ~expected ife.if_then in
   let helse, else_ty =
     match ife.if_else with
@@ -172,18 +177,26 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               in
               (arm_env, Some hpat, payload)
         in
+        let arm_ctx =
+          Typeck_stmt_const.shadow_comptime ctx
+            (List.map (fun (id : Ast.ident) -> id.name) arm.arm_payload
+            @
+            match arm.arm_pat with
+            | Some pat -> Typeck_stmt_const.pattern_names pat
+            | None -> [])
+        in
         let hguard =
           Option.map
             (fun (g : Ast.expr) ->
               let hg : Hir.expr =
-                check_expr ctx arm_env ~expected:(Some Hir.Ty_bool) g
+                check_expr arm_ctx arm_env ~expected:(Some Hir.Ty_bool) g
               in
               if hg.ety <> Hir.Ty_bool && hg.ety <> Hir.Ty_invalid then
                 error ctx "E0304" g.espan "switch guard must be bool";
               hg)
             arm.arm_guard
         in
-        let hbody = checker.block ctx arm_env ~expected arm.arm_body in
+        let hbody = checker.block arm_ctx arm_env ~expected arm.arm_body in
         {
           Hir.apat = hpat;
           aguard = hguard;
@@ -288,7 +301,11 @@ let check_while checker ctx env label (cond : Ast.expr) capture
   (* Back edge: assignments in the body invalidate outer narrowing for
      every iteration, including reads before the assignment. *)
   List.iter (invalidate_narrowing_name ctx) (mutated_names body);
-  let ctx' = { ctx with loops = (label, break_ty) :: ctx.loops } in
+  let ctx' =
+    Typeck_stmt_const.shadow_comptime
+      { ctx with loops = (label, break_ty) :: ctx.loops }
+      (match capture with Some id -> [ id.Ast.name ] | None -> [])
+  in
   let hbody = checker.block ctx' body_env ~expected:None body in
   let ty = Option.value !break_ty ~default:Hir.Ty_void in
   mk ty
@@ -335,7 +352,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
      describe the captured value's type inside the closure. *)
   let ctx' =
     {
-      ctx with
+      (Typeck_stmt_const.shadow_comptime ctx (List.map fst params)) with
       ret_ty = ret_expected;
       loops = [];
       narrowing = [];

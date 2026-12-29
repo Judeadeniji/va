@@ -49,6 +49,11 @@ let stdlib_modules =
   ]
 
 let is_stdlib_module name = List.mem name stdlib_modules
+let normalize_module_id = Typeck_state.normalize_module_id
+let module_id_of_alias = Typeck_state.module_id_of_alias
+let imported_key = Typeck_state.imported_key
+let imported_lookup = Typeck_state.imported_lookup
+let imported_lookup_exact = Typeck_state.imported_lookup_exact
 
 let stdlib_error_enums =
   [
@@ -61,25 +66,30 @@ let stdlib_error_enums =
 
 let struct_fields ctx = function
   | [ alias; name ] when List.mem_assoc alias ctx.import_aliases ->
-      List.assoc_opt name ctx.imported_structs
+      imported_lookup ctx.imported_structs (module_id_of_alias ctx alias) name
+  | [ module_id; name ] -> imported_lookup ctx.imported_structs module_id name
   | [ name ] -> (
       match List.find_opt (fun (n, _, _) -> n = name) ctx.decls.structs with
       | Some (_, fields, _) -> Some fields
-      | None -> List.assoc_opt name ctx.imported_structs)
+      | None -> imported_lookup ctx.imported_structs "" name)
   | _ -> None
+
+let imported_enum ctx module_id name =
+  let entries =
+    List.map
+      (fun (n, is_error, variants, _) -> (n, (is_error, variants)))
+      ctx.imported_enums
+  in
+  imported_lookup entries module_id name
 
 let enum_variants ctx = function
   | [ name ] -> (
       match List.find_opt (fun (n, _, _, _) -> n = name) ctx.decls.enums with
       | Some (_, is_error, variants, _) -> Some (is_error, variants)
-      | None ->
-          Option.map
-            (fun (_, is_error, variants, _) -> (is_error, variants))
-            (List.find_opt (fun (n, _, _, _) -> n = name) ctx.imported_enums))
+      | None -> imported_enum ctx "" name)
   | [ alias; name ] when List.mem_assoc alias ctx.import_aliases ->
-      Option.map
-        (fun (_, is_error, variants, _) -> (is_error, variants))
-        (List.find_opt (fun (n, _, _, _) -> n = name) ctx.imported_enums)
+      imported_enum ctx (module_id_of_alias ctx alias) name
+  | [ module_id; name ] -> imported_enum ctx module_id name
   | _ -> None
 
 let is_error_ty ctx = function
@@ -123,7 +133,11 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                     || List.exists
                          (fun (n, _, _, _) -> n = name)
                          ctx.decls.enums
-                    || List.mem_assoc name ctx.imported_structs
+                    || List.exists
+                         (fun (key, _) ->
+                           key = name
+                           || String.ends_with ~suffix:("\x00" ^ name) key)
+                         ctx.imported_structs
                   then Hir.Ty_named names
                   else (
                     error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
@@ -134,52 +148,67 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           Hir.Ty_invalid
       | [ alias; type_name ]
         when List.mem_assoc alias ctx.import_aliases
-             && not (is_stdlib_module alias) -> (
-          (* Imported type identity is the bare nominal type, matching
-             the defining module's own HIR. A local type with the same
-             name would collide, so that is an error rather than a
-             silent conflation. *)
-          let local_clash =
-            List.exists (fun (n, _, _) -> n = type_name) ctx.decls.structs
-            || List.exists (fun (n, _, _, _) -> n = type_name) ctx.decls.enums
+             && not (is_stdlib_module (module_id_of_alias ctx alias)) -> (
+          (* Module-qualified nominal identity: [a.P] is not [b.P] and
+             not a local [P], even when the fields happen to match. *)
+          let module_id = module_id_of_alias ctx alias in
+          let qualified = Hir.Ty_named [ module_id; type_name ] in
+          let literal =
+            Option.value
+              (List.assoc_opt alias ctx.import_aliases)
+              ~default:alias
           in
-          if local_clash then (
-            error ctx "E0201" ty.tspan
-              ("type `" ^ type_name
-             ^ "` is defined in this file and also imported from `" ^ alias
-             ^ "`, so the name is ambiguous. Rename one of them");
-            Hir.Ty_named [ type_name ])
-          else if List.mem_assoc type_name ctx.imported_structs then
-            Hir.Ty_named [ type_name ]
-          else
-            match
-              List.find_opt
-                (fun (n, _, _, _) -> n = type_name)
-                ctx.imported_enums
-            with
-            | Some (_, _, _, Hir.Private) ->
-                error ctx "E0202" ty.tspan
-                  ("type `" ^ type_name ^ "` is private to module `" ^ alias
-                 ^ "`. Mark it `pub` there if it should be shared");
-                Hir.Ty_named [ type_name ]
-            | Some _ -> Hir.Ty_named [ type_name ]
-            | None -> (
+          let member =
+            match List.assoc_opt literal ctx.user_modules with
+            | Some members ->
+                List.find_opt
+                  (fun (n, t, _) -> n = type_name && t = Hir.Ty_type)
+                  members
+            | None -> None
+          in
+          let private_error () =
+            error ctx "E0202" ty.tspan
+              ("type `" ^ type_name ^ "` is private to module `" ^ alias
+             ^ "`. Mark it `pub` there if it should be shared")
+          in
+          match member with
+          | Some (_, _, Hir.Private) ->
+              private_error ();
+              qualified
+          | Some _ -> (
+              (* A type alias resolves to its target; structs and enums
+                 keep their qualified nominal identity. *)
+              match
+                imported_lookup_exact
+                  (List.map (fun (n, t, v) -> (n, (t, v))) ctx.imported_aliases)
+                  module_id type_name
+              with
+              | Some (target_ty, _) -> target_ty
+              | None -> qualified)
+          | None -> (
+              if
+                (* No member table (hand-built contexts in tests): fall back
+                 to the imported declaration lists. *)
+                imported_lookup ctx.imported_structs module_id type_name <> None
+                || imported_enum ctx module_id type_name <> None
+              then qualified
+              else
                 match
-                  List.find_opt
-                    (fun (n, _, _) -> n = type_name)
-                    ctx.imported_aliases
+                  imported_lookup_exact
+                    (List.map
+                       (fun (n, t, v) -> (n, (t, v)))
+                       ctx.imported_aliases)
+                    module_id type_name
                 with
-                | Some (_, _, Hir.Private) ->
-                    error ctx "E0202" ty.tspan
-                      ("type `" ^ type_name ^ "` is private to module `" ^ alias
-                     ^ "`. Mark it `pub` there if it should be shared");
+                | Some (_, Hir.Private) ->
+                    private_error ();
                     Hir.Ty_invalid
-                | Some (_, target_ty, _) -> target_ty
+                | Some (target_ty, _) -> target_ty
                 | None ->
                     error ctx "E0320" ty.tspan
                       ("module `" ^ alias ^ "` has no type `" ^ type_name
                      ^ "`. Check the spelling, or define it in that module");
-                    Hir.Ty_named [ type_name ]))
+                    qualified))
       | _ -> Hir.Ty_named names)
   | Ast.Ty_error -> Hir.Ty_error
   | Ast.Ty_optional t -> Hir.Ty_optional (resolve_ty_seen ctx seen t)
@@ -196,11 +225,17 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
   | Ast.Ty_array (len, t) ->
       let n =
         match
-          Typeck_comptime.eval_int ~consts:ctx.comptime_consts
-            ~fns:ctx.comptime_fns len
+          Typeck_comptime.eval_result ~consts:ctx.comptime_consts
+            ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns len
         with
-        | Some v when v >= 0L && v <= 100000000L -> Some (Int64.to_int v)
-        | _ ->
+        | Ok (Typeck_comptime.VInt v) when v >= 0L && v <= 100000000L ->
+            Some (Int64.to_int v)
+        | Ok (Typeck_comptime.VInt v) ->
+            error ctx "E0318" len.espan
+              ("array length " ^ Int64.to_string v
+             ^ " is out of range: lengths must be between 0 and 100000000");
+            None
+        | Error reason ->
             (* Length from a comptime parameter is substituted when the
                function is specialized for each call-site value. *)
             let from_param =
@@ -211,7 +246,15 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
             in
             if not from_param then
               error ctx "E0318" len.espan
-                "array length must be a compile-time constant";
+                (match reason with
+                | Some msg -> "array length cannot be computed: " ^ msg
+                | None ->
+                    "array length must be a compile-time constant: use a \
+                     literal, a `comptime const`, or a comptime parameter");
+            None
+        | Ok _ ->
+            error ctx "E0318" len.espan
+              "array length must be a compile-time integer";
             None
       in
       Hir.Ty_array (n, resolve_ty_seen ctx seen t)
@@ -430,6 +473,12 @@ let rec assignable ctx src dst =
         List.exists
           (function Hir.Ty_literal t -> t = text | _ -> false)
           members
+        ||
+        match literal_base_ty text with
+        | Some base -> assignable ctx base dst
+        | None -> false)
+    | Hir.Ty_literal text, Hir.Ty_int width -> (
+        int_literal_fits text width
         ||
         match literal_base_ty text with
         | Some base -> assignable ctx base dst
