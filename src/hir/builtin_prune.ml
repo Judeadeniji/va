@@ -428,6 +428,12 @@ and keep_top_if target env (e : Ast.expr) : Ast.expr =
       }
   | _ -> prune_e target env e
 
+and block_has_non_decl (b : Ast.block) =
+  List.exists
+    (fun (s : Ast.stmt) ->
+      match s.sdesc with Ast.Stmt_decl _ -> false | _ -> true)
+    b.bstmts
+
 and prune_i target env (item : Ast.item) : Ast.item list =
   let prune = prune_e target env in
   let one desc = [ { item with Ast.idesc = desc } ] in
@@ -436,11 +442,49 @@ and prune_i target env (item : Ast.item) : Ast.item list =
       match e.edesc with
       | Ast.Expr_if ife when ife.if_capture = None && not env.E.in_comptime -> (
           match eval_cond target env Target_only 32 ife.if_cond with
-          | TTrue -> decls_of_block target env ife.if_then
+          | TTrue ->
+              if block_has_non_decl ife.if_then then
+                (* Keep the taken branch as a constant-true top-level
+                   [if] so the type checker rejects non-declaration
+                   statements plainly instead of pruning dropping
+                   them silently. The dead else branch is dropped. *)
+                one
+                  (Ast.Item_comptime
+                     ( vis,
+                       {
+                         e with
+                         Ast.edesc =
+                           Ast.Expr_if
+                             {
+                               ife with
+                               if_cond = bool_literal e.espan true;
+                               if_then = prune_b target env ife.if_then;
+                               if_else = None;
+                             };
+                       } ))
+              else decls_of_block target env ife.if_then
           | TFalse -> (
               match ife.if_else with
               | None -> []
-              | Some (Ast.Else_block b) -> decls_of_block target env b
+              | Some (Ast.Else_block b) ->
+                  if block_has_non_decl b then
+                    one
+                      (Ast.Item_comptime
+                         ( vis,
+                           {
+                             e with
+                             Ast.edesc =
+                               Ast.Expr_if
+                                 {
+                                   ife with
+                                   if_cond = bool_literal e.espan false;
+                                   if_then = { b with Ast.bstmts = [] };
+                                   if_else =
+                                     Some
+                                       (Ast.Else_block (prune_b target env b));
+                                 };
+                           } ))
+                  else decls_of_block target env b
               | Some (Ast.Else_if x) ->
                   prune_i target env
                     { item with Ast.idesc = Ast.Item_comptime (vis, x) })

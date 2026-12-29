@@ -133,6 +133,47 @@ M2 pruning: mixed conditions, checked dead branches, top-level if.
   windows exit=1
   error[E0202]: unknown import "./windows_impl.va" from pkg/main.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
 
+A non-declaration statement in a top-level `if` is an error in the
+taken branch, skipped in a target-proven dead branch, and still an
+error in a constant-dead branch:
+
+  $ cat > topstmt.va <<'EOF'
+  > const builtin = @import("builtin")
+  > if builtin.os == builtin.Os.linux {
+  >     missing_symbol_xyz
+  > }
+  > fn main(): i32 { return 42 }
+  > EOF
+  $ ../../src/main.exe check --target x86_64-linux topstmt.va >topstmt.out 2>&1; echo "linux exit=$?"; head -1 topstmt.out
+  linux exit=1
+  error[E0315]: only declarations may appear inside a top-level `if`: a function, type, constant, or import. Move this statement into a function
+  $ ../../src/main.exe check --target x86_64-windows topstmt.va; echo "windows exit=$?"
+  windows exit=0
+  $ cat > topstmt_else.va <<'EOF'
+  > const builtin = @import("builtin")
+  > if builtin.os == builtin.Os.windows {
+  >     fn answer(): i32 { return 1 }
+  > } else {
+  >     missing_symbol_xyz()
+  > }
+  > fn main(): i32 { return 42 }
+  > EOF
+  $ ../../src/main.exe check --target x86_64-linux topstmt_else.va >topstmt.out 2>&1; echo "linux exit=$?"; head -1 topstmt.out
+  linux exit=1
+  error[E0315]: only declarations may appear inside a top-level `if`: a function, type, constant, or import. Move this statement into a function
+  $ ../../src/main.exe check --target x86_64-windows topstmt_else.va; echo "windows exit=$?"
+  windows exit=0
+  $ cat > topstmt_const.va <<'EOF'
+  > comptime const flag: bool = false
+  > if flag {
+  >     missing_symbol_xyz
+  > }
+  > fn main(): i32 { return 42 }
+  > EOF
+  $ ../../src/main.exe check topstmt_const.va >topstmt.out 2>&1; echo "const exit=$?"; head -1 topstmt.out
+  const exit=1
+  error[E0315]: only declarations may appear inside a top-level `if`: a function, type, constant, or import. Move this statement into a function
+
 Freestanding rejects hosted imports and hosted members, naming them;
 pure code builds, exits with main's status, and links no hosted
 runtime implementation:

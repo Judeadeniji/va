@@ -328,9 +328,9 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
                  silently dropped. A target-proven dead branch is
                  skipped before this point, so it is not checked. *)
               error ctx0 "E0315" s.sspan
-                "only declarations may appear inside a top-level `if`, \
-                 for                  example a function, type, constant, or \
-                 import. Move this                  statement into a function";
+                "only declarations may appear inside a top-level `if`: a \
+                 function, type, constant, or import. Move this statement into \
+                 a function";
               [])
         b.bstmts
     in
