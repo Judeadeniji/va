@@ -198,18 +198,12 @@ let validate_sanitize (config : Cli.config) =
   List.iter
     (fun kind ->
       match kind with
-      | "address" | "leak" | "undefined" -> ()
-      | "thread" ->
-          prerr_endline
-            "error: --sanitize thread is not available: VA has no race \
-             detector yet, so the flag would check nothing. Use --sanitize \
-             address,leak for heap checks";
-          exit 2
+      | "address" | "leak" | "undefined" | "thread" -> ()
       | other ->
           prerr_endline
             ("error: unknown sanitizer `" ^ other
-           ^ "`. Known sanitizers: address, leak, undefined (comma-separated, \
-              for example --sanitize address,leak)");
+           ^ "`. Known sanitizers: address, leak, undefined, thread \
+              (comma-separated, for example --sanitize address,leak)");
           exit 2)
     (sanitize_set config)
 

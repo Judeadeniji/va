@@ -263,7 +263,7 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
           (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
         true
     | Some "thread.scope_exit" ->
-        S.line st "  call void @__va_scope_exit()";
+        S.line st "  call void @__va_scope_exit(ptr null)";
         st.S.aliases <-
           (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
         true

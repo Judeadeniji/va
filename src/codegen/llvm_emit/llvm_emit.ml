@@ -306,6 +306,7 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
       debug = debug_info;
       sanitize_access =
         List.mem "address" sanitize || List.mem "undefined" sanitize;
+      sanitize_thread = List.mem "thread" sanitize;
       dbg_next = 10;
       dbg_metas = [];
     }

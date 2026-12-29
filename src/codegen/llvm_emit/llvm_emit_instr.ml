@@ -67,6 +67,12 @@ let san_check st ptr_op ty =
     S.line st
       (Printf.sprintf "  call void @__va_san_check(ptr %s, i64 %d)" ptr_op size)
 
+let tsan_check st ptr_op is_write =
+  if st.S.env.sanitize_thread then
+    S.line st
+      (Printf.sprintf "  call void @__va_tsan_access(ptr %s, i32 %d)" ptr_op
+         (if is_write then 1 else 0))
+
 let emit_instr st (instr : Mir.instr) =
   st.S.cur_span <- instr.Mir.ispan;
   let ctx = st.S.env.ctx in
@@ -100,6 +106,7 @@ let emit_instr st (instr : Mir.instr) =
       (match result with
       | Some r -> san_check st (S.operand st p) r.Mir.vty
       | None -> ());
+      tsan_check st (S.operand st p) false;
       match result with
       | Some r when not (T.is_void r.Mir.vty) ->
           assign_typed st result
@@ -109,6 +116,7 @@ let emit_instr st (instr : Mir.instr) =
       | None -> ())
   | Mir.Store_ptr (p, v) ->
       san_check st (S.operand st p) v.Mir.vty;
+      tsan_check st (S.operand st p) true;
       S.line st
         (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx v.Mir.vty)
            (S.operand st v) (S.operand st p))

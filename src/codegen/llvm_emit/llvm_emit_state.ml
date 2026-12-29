@@ -11,6 +11,7 @@ type env = {
   mutable tramp_counter : int;
   debug : bool;
   sanitize_access : bool;
+  sanitize_thread : bool;
   mutable dbg_next : int;
   mutable dbg_metas : (int * string) list;
 }

@@ -69,6 +69,16 @@ entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 1, i64 1)
   ret void
 }
+define void @__va_futex_wait_timeout(ptr %addr, i32 %val, i64 %ns) {
+entry:
+  %ts = alloca { i64, i64 }
+  store i64 0, ptr %ts
+  %nsp = getelementptr { i64, i64 }, ptr %ts, i32 0, i32 1
+  store i64 %ns, ptr %nsp
+  %a = ptrtoint ptr %addr to i64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 0, i64 0, ptr %ts)
+  ret void
+}
 |}
     else if t.arch = Target.Aarch64 && t.os = Target.Linux then
       {|
@@ -97,6 +107,16 @@ entry:
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 98, i64 %a, i64 1, i64 1)
   ret void
 }
+define void @__va_futex_wait_timeout(ptr %addr, i32 %val, i64 %ns) {
+entry:
+  %ts = alloca { i64, i64 }
+  store i64 0, ptr %ts
+  %nsp = getelementptr { i64, i64 }, ptr %ts, i32 0, i32 1
+  store i64 %ns, ptr %nsp
+  %a = ptrtoint ptr %addr to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 98, i64 %a, i64 0, i64 0, ptr %ts)
+  ret void
+}
 |}
     else
       {|
@@ -109,6 +129,10 @@ entry:
   ret void
 }
 define void @__va_futex_wake(ptr %addr) {
+entry:
+  ret void
+}
+define void @__va_futex_wait_timeout(ptr %addr, i32 %val, i64 %ns) {
 entry:
   ret void
 }
@@ -418,7 +442,7 @@ entry:
   %active = icmp sgt i32 %depth, 0
   ret i1 %active
 }
-define void @__va_scope_exit() {
+define void @__va_scope_exit(ptr %bd) {
 entry:
   %depth = load i32, ptr @__va_scope_depth
   %prev = sub i32 %depth, 1
@@ -428,22 +452,72 @@ entry:
   %saved = load ptr, ptr %slot
   %head = load ptr, ptr @__va_scope_head
   store ptr %saved, ptr @__va_scope_head
-  br label %loop
+  br label %prescan
+prescan:
+  %scan = phi ptr [%head, %entry], [%scannext, %scancont]
+  %scanstop = icmp eq ptr %scan, %saved
+  br i1 %scanstop, label %loop, label %scanbody
+scanbody:
+  %scandonep = getelementptr i8, ptr %scan, i64 4
+  %scandone = load i32, ptr %scandonep
+  %isdone = icmp ne i32 %scandone, 0
+  %scanpanic = load i32, ptr %scan
+  %ispanic0 = icmp ne i32 %scanpanic, 0
+  %childpanicked = and i1 %isdone, %ispanic0
+  br i1 %childpanicked, label %scancancel, label %scancont
+scancancel:
+  call void @__va_backdrop_cancel(ptr %bd)
+  br label %scancont
+scancont:
+  %scannextp = getelementptr i8, ptr %scan, i64 40
+  %scannext = load ptr, ptr %scannextp
+  br label %prescan
 loop:
-  %cur = phi ptr [%head, %entry], [%next, %cont]
-  %panicked = phi ptr [null, %entry], [%panicked2, %cont]
+  %cur = phi ptr [%head, %prescan], [%next, %cont]
+  %panicked = phi ptr [null, %prescan], [%panicked2, %cont]
   %stop = icmp eq ptr %cur, %saved
   br i1 %stop, label %finish, label %join
 join:
   %nextp = getelementptr i8, ptr %cur, i64 40
   %next = load ptr, ptr %nextp
   %donep = getelementptr i8, ptr %cur, i64 4
-  call void @__va_futex_wait(ptr %donep, i32 0)
+  br label %pollwait
+pollwait:
+  %curdone = load i32, ptr %donep
+  %iscurdone = icmp ne i32 %curdone, 0
+  br i1 %iscurdone, label %joined, label %pollsleep
+pollsleep:
+  call void @__va_futex_wait_timeout(ptr %donep, i32 0, i64 2000000)
+  br label %pollscan
+pollscan:
+  %pscan = phi ptr [%head, %pollsleep], [%pscannext, %pollcont]
+  %pstop = icmp eq ptr %pscan, %saved
+  br i1 %pstop, label %pollwait, label %pollbody
+pollbody:
+  %pdonep = getelementptr i8, ptr %pscan, i64 4
+  %pdone = load i32, ptr %pdonep
+  %pisdone = icmp ne i32 %pdone, 0
+  %ppanic = load i32, ptr %pscan
+  %pispanic = icmp ne i32 %ppanic, 0
+  %pchildpanicked = and i1 %pisdone, %pispanic
+  br i1 %pchildpanicked, label %pollcancel, label %pollcont
+pollcancel:
+  call void @__va_backdrop_cancel(ptr %bd)
+  br label %pollcont
+pollcont:
+  %pscannextp = getelementptr i8, ptr %pscan, i64 40
+  %pscannext = load ptr, ptr %pscannextp
+  br label %pollscan
+joined:
+  call void @__va_tsan_join(ptr %cur)
   %panic = load i32, ptr %cur
   %ispanic = icmp ne i32 %panic, 0
   %first = icmp eq ptr %panicked, null
   %record = and i1 %ispanic, %first
   %panicked2 = select i1 %record, ptr %cur, ptr %panicked
+  br i1 %ispanic, label %siblingcancel, label %free
+siblingcancel:
+  call void @__va_backdrop_cancel(ptr %bd)
   br label %free
 free:
   %stackp = getelementptr i8, ptr %cur, i64 32

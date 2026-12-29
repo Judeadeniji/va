@@ -169,7 +169,8 @@ let sanitize_opt =
   Arg.opt (Arg.some Arg.string) None
     (Arg.info [ "sanitize" ] ~docv:"KIND"
        ~doc:
-         "enable sanitizer checks: address, leak, undefined (comma-separated)")
+         "enable sanitizer checks: address, leak, thread, undefined \
+          (comma-separated)")
 
 let debug_info_flag =
   Arg.flag (Arg.info [ "debug-info"; "g" ] ~doc:"emit DWARF debug info")
@@ -187,7 +188,9 @@ let dry_run_flag =
 let registry_opt =
   Arg.opt (Arg.some Arg.string) None
     (Arg.info [ "registry" ] ~docv:"DIR"
-       ~doc:"local registry directory (default: VA_REGISTRY environment variable or ./registry)")
+       ~doc:
+         "local registry directory (default: VA_REGISTRY environment variable \
+          or ./registry)")
 
 let ir_flag =
   Arg.flag

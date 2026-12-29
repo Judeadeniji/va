@@ -290,6 +290,7 @@ let emit ?(sanitize = []) (t : Target.t) =
       Llvm_emit_runtime_mem.alloc_fns ~sanitize t;
       Llvm_emit_runtime_mem.stack_guard_fns t;
       Llvm_emit_thread.emit t;
+      Llvm_emit_runtime_tsan.emit ~sanitize t;
       Printf.sprintf
         {|define internal void @__va_write_str(ptr %%p, i%d %%n) {
 entry:

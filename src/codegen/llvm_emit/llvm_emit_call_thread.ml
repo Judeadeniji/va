@@ -80,6 +80,7 @@ let emit_thread_call st (result : Mir.value) origin args =
       line (Printf.sprintf "define internal i32 @%s(ptr %%state) {" tramp);
       line "entry:";
       line "  store i32 0, ptr @__va_panic_flag";
+      line "  call void @__va_tsan_child(ptr %state)";
       line "  %alt_slot = getelementptr i8, ptr %state, i64 56";
       line "  %alt = load ptr, ptr %alt_slot";
       line "  call void @__va_install_child_guard(ptr %alt)";
@@ -165,6 +166,8 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack_base (slot 3));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls (slot 4));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt (slot 5));
+      S.line st
+        (Printf.sprintf "  call void @__va_tsan_spawn(ptr %s)" state);
       let tid = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = call i64 @__va_clone(ptr %s)" tid stack_top);
@@ -279,6 +282,8 @@ let emit_thread_call st (result : Mir.value) origin args =
          S.line st
            (Printf.sprintf "  call void @__va_futex_wait(ptr %s, i32 0)"
               done_slot);
+         S.line st
+           (Printf.sprintf "  call void @__va_tsan_join(ptr %s)" state);
          let payload =
            match result.Mir.vty with Hir.Ty_error_union (p, _) -> p | ty -> ty
          in
@@ -392,7 +397,8 @@ let emit_thread_call st (result : Mir.value) origin args =
         (Printf.sprintf "  call void @__va_backdrop_cancel(ptr %s)" bd_node);
       S.line st (Printf.sprintf "  br label %%%s" join_label);
       S.line st (join_label ^ ":");
-      S.line st "  call void @__va_scope_exit()";
+      S.line st
+        (Printf.sprintf "  call void @__va_scope_exit(ptr %s)" bd_node);
       let flag2 = S.fresh st in
       S.line st (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag2);
       let panicked2 = S.fresh st in
