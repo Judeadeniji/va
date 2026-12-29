@@ -362,9 +362,45 @@ Chapter 15 covers diagnostics in full. An unknown code exits 1 and suggests the 
 when there is one.
 
 `va lsp` runs the language server over stdio; editors launch it, you rarely run it by hand. It
-speaks standard LSP with full-document sync and advertises diagnostics, formatting, hover, go-to-
-definition, find references, rename, completion, and code actions. Point your editor's LSP client at
-`va lsp`.
+speaks standard LSP (UTF-16 positions, full-document sync) and advertises diagnostics, formatting,
+hover, go-to-definition, go-to-type-definition, find references, rename with prepare rename,
+completion, signature help, document and workspace symbols, document highlight, folding ranges,
+selection ranges, semantic tokens, and code actions (format, organize imports). Point your editor's
+LSP client at `va lsp`.
+
+Completion is more than a word list. After a dot it offers the members of an imported module, the
+fields and variants of a type, and the fields of a variable with a named type annotation. Inside
+`@import("...")` it offers standard library package names and sibling modules. Keywords complete
+as snippets with tab stops, and declarations carry their signature and doc comment. Ctrl-click (or
+go-to-definition) follows imports into the defining file, and hover shows the signature and doc
+comment from there too.
+
+Rename and references are lexer-based, so strings and comments never match, and they cover the
+defining file plus open files that import it, under each importer's own alias. Files that are not
+open are not searched, so review a rename across a large package before trusting it. Renaming
+standard library members is refused. There are no inlay hints yet: the compiler does not expose
+inferred types for local bindings to the server, so types appear on hover instead.
+
+### VS Code extension
+
+The repository ships a reference VS Code extension in `editors/vscode/`. It provides syntax
+highlighting, snippets, build, run, check, and test commands and tasks with a problem matcher that
+turns compiler diagnostics into editor problems, and a client for `va lsp`. It finds the `va`
+binary from the `va.server.path` setting, else a workspace build at `_build/default/src/main.exe`
+(so opening the VA repository itself just works), else `va` on your `PATH`. Settings cover the
+server path and arguments, tracing, format on save, check on save, and semantic highlighting.
+
+Install it from a packaged file with `code --install-extension va-lang-0.1.0.vsix`. To package it
+yourself, from `editors/vscode/`:
+
+```sh
+npm install
+npm run compile
+npx --yes @vscode/vsce package
+```
+
+Status note: the extension is not on the marketplace yet, and its publisher id is a placeholder.
+The `.vsix` install above is the supported route today.
 
 ## Packages, briefly
 
