@@ -2,7 +2,7 @@
 // Usage: node test/lsp-integration.mjs [path-to-va-binary]
 // Default binary: ../../_build/default/src/main.exe relative to this file.
 import { spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -3455,6 +3455,376 @@ fn main(): i32 {
       JSON.stringify(resolvedAfter));
   }
 
+
+  // ---- Formatting, tokens, sync, watched files ----
+  {
+    check("incremental sync advertised", caps.textDocumentSync.change === 2,
+      JSON.stringify(caps.textDocumentSync));
+    check("range formatting advertised",
+      caps.documentRangeFormattingProvider === true);
+    check("on-type formatting triggers are newline and closing brace",
+      caps.documentOnTypeFormattingProvider?.firstTriggerCharacter === "\n" &&
+        JSON.stringify(caps.documentOnTypeFormattingProvider?.moreTriggerCharacter) === '["}"]',
+      JSON.stringify(caps.documentOnTypeFormattingProvider));
+    check("semantic tokens range and delta advertised",
+      caps.semanticTokensProvider.range === true &&
+        caps.semanticTokensProvider.full?.delta === true,
+      JSON.stringify(caps.semanticTokensProvider));
+    // Diagnostics stay push-only: the server publishes on open,
+    // change, save, and watched-file events, so a pull provider
+    // would show every diagnostic twice in VS Code.
+    check("no pull diagnostics provider alongside publish",
+      caps.diagnosticProvider === undefined);
+
+    const applyEdits = (text, edits) => {
+      const lines = text.split("\n");
+      const offset = ({ line, character }) =>
+        lines.slice(0, line).reduce((n, l) => n + l.length + 1, 0) + character;
+      return [...edits]
+        .sort((a, b) => offset(b.range.start) - offset(a.range.start))
+        .reduce((acc, e) =>
+          acc.slice(0, offset(e.range.start)) + e.newText +
+          acc.slice(offset(e.range.end)), text);
+    };
+    const decodeTokens = (data) => {
+      const out = [];
+      let line = 0, character = 0;
+      for (let i = 0; i < data.length; i += 5) {
+        if (data[i] === 0) character += data[i + 1];
+        else { line += data[i]; character = data[i + 1]; }
+        out.push({ line, character, length: data[i + 2], type: data[i + 3], mods: data[i + 4] });
+      }
+      return out;
+    };
+    const latestDiag = (name) => [...notifications].reverse().find(
+      (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri(name));
+    async function waitDiag(name, predicate, what) {
+      for (let i = 0; i < 60; i++) {
+        const found = latestDiag(name);
+        if (found && predicate(found.params.diagnostics)) return found.params.diagnostics;
+        await sleep(100);
+      }
+      throw new Error(`timeout waiting for diagnostics: ${what} ${JSON.stringify(latestDiag(name))}`);
+    }
+    let version = 100;
+    const openDoc = async (name, text) => {
+      notify("textDocument/didOpen", {
+        textDocument: { uri: uri(name), languageId: "va", version: 1, text },
+      });
+      await sleep(200);
+    };
+    const changeDoc = async (name, changes, ver) => {
+      notify("textDocument/didChange", {
+        textDocument: { uri: uri(name), version: ver ?? ++version },
+        contentChanges: changes,
+      });
+      await sleep(200);
+    };
+    const fmtOptions = { tabSize: 4, insertSpaces: true };
+
+    // Range formatting formats the whole file and returns the one
+    // changed region when it intersects the selection.
+    const messy = "fn  a( ):i32{\nreturn 1\n}\n\nfn  b( ):i32{\nreturn 2\n}\n";
+    const tidy = "fn a(): i32 {\n    return 1\n}\n\nfn b(): i32 {\n    return 2\n}\n";
+    await openDoc("fmt.va", messy);
+    const fullEdits = await request("textDocument/formatting",
+      { textDocument: { uri: uri("fmt.va") }, options: fmtOptions });
+    check("full formatting produces the tidy text",
+      applyEdits(messy, fullEdits) === tidy, JSON.stringify(fullEdits));
+    const wholeRange = await request("textDocument/rangeFormatting", {
+      textDocument: { uri: uri("fmt.va") },
+      range: { start: pos(0, 0), end: pos(6, 1) }, options: fmtOptions,
+    });
+    check("range formatting over the whole file equals full formatting",
+      applyEdits(messy, wholeRange) === tidy, JSON.stringify(wholeRange));
+    const firstFn = await request("textDocument/rangeFormatting", {
+      textDocument: { uri: uri("fmt.va") },
+      range: { start: pos(0, 0), end: pos(2, 1) }, options: fmtOptions,
+    });
+    check("range formatting edit is confined to the changed lines",
+      firstFn.length === 1 && firstFn[0].range.start.line === 0 &&
+        firstFn[0].range.end.line === 6 &&
+        applyEdits(messy, firstFn) === tidy,
+      JSON.stringify(firstFn));
+    const halfTidy = "fn a(): i32 {\n    return 1\n}\n\nfn  b( ):i32{\nreturn 2\n}\n";
+    await changeDoc("fmt.va", [{ text: halfTidy }]);
+    const cleanSel = await request("textDocument/rangeFormatting", {
+      textDocument: { uri: uri("fmt.va") },
+      range: { start: pos(0, 0), end: pos(2, 1) }, options: fmtOptions,
+    });
+    check("range formatting leaves a clean selection alone",
+      cleanSel.length === 0, JSON.stringify(cleanSel));
+    const dirtySel = await request("textDocument/rangeFormatting", {
+      textDocument: { uri: uri("fmt.va") },
+      range: { start: pos(4, 0), end: pos(6, 1) }, options: fmtOptions,
+    });
+    check("range formatting fixes the selected function only",
+      applyEdits(halfTidy, dirtySel) === tidy &&
+        dirtySel[0].range.start.line === 4,
+      JSON.stringify(dirtySel));
+    await changeDoc("fmt.va", [{ text: tidy }]);
+    const idempotent = await request("textDocument/rangeFormatting", {
+      textDocument: { uri: uri("fmt.va") },
+      range: { start: pos(0, 0), end: pos(6, 1) }, options: fmtOptions,
+    });
+    check("range formatting is idempotent", idempotent.length === 0,
+      JSON.stringify(idempotent));
+
+    // On-type formatting: newline indent and closing-brace dedent.
+    await openDoc("ontype.va", "fn main(): i32 {\n\n}\n");
+    async function onType(text, line, character, ch, options = fmtOptions) {
+      await changeDoc("ontype.va", [{ text }]);
+      const edits = await request("textDocument/onTypeFormatting", {
+        textDocument: { uri: uri("ontype.va") },
+        position: pos(line, character), ch, options,
+      });
+      return { edits, applied: applyEdits(text, edits) };
+    }
+    let probe = await onType("fn main(): i32 {\n\n}\n", 1, 0, "\n");
+    check("on-type newline indents inside braces",
+      probe.applied === "fn main(): i32 {\n    \n}\n", JSON.stringify(probe));
+    probe = await onType("fn main(): i32 {\n}\n", 1, 0, "\n");
+    check("on-type newline splits a brace pair",
+      probe.applied === "fn main(): i32 {\n    \n}\n", JSON.stringify(probe));
+    probe = await onType(
+      "fn f(): i32 {\n    switch x {\n        case i32 =>\n\n    }\n}\n", 3, 0, "\n");
+    check("on-type newline indents a case arm body",
+      probe.applied ===
+        "fn f(): i32 {\n    switch x {\n        case i32 =>\n            \n    }\n}\n",
+      JSON.stringify(probe));
+    probe = await onType("fn main(): i32 {\n        }\n", 1, 9, "}");
+    check("on-type closing brace dedents its line",
+      probe.applied === "fn main(): i32 {\n}\n", JSON.stringify(probe));
+    probe = await onType("fn main(): i32 {\n}\n", 1, 1, "}");
+    check("on-type closing brace already dedented is a no-op",
+      probe.edits.length === 0, JSON.stringify(probe));
+    probe = await onType("fn main(): i32 { return 1 }\n", 0, 27, "}");
+    check("on-type closing brace after code is a no-op",
+      probe.edits.length === 0, JSON.stringify(probe));
+    probe = await onType("fn main(): i32 {\n    /* comment\n\n    */\n}\n", 2, 0, "\n");
+    check("on-type newline inside a block comment is a no-op",
+      probe.edits.length === 0, JSON.stringify(probe));
+    probe = await onType("fn main(): i32 {\n\n}\n", 1, 0, "\n",
+      { tabSize: 4, insertSpaces: false });
+    check("on-type newline honors tab indentation",
+      probe.applied === "fn main(): i32 {\n\t\n}\n", JSON.stringify(probe));
+    probe = await onType("fn main(): i32 {\n    return 1;\n}\n", 1, 13, ";");
+    check("on-type unsupported trigger is a no-op",
+      probe.edits.length === 0, JSON.stringify(probe));
+
+    // Semantic tokens: range subset, delta edits, modifiers.
+    const enumText = "enum Color { Red, Green }\n\nfn f(): Color { return Color.Red }\n";
+    await openDoc("tokens.va", enumText);
+    const semFull = await request("textDocument/semanticTokens/full",
+      { textDocument: { uri: uri("tokens.va") } });
+    check("semantic full carries a result id",
+      typeof semFull.resultId === "string" && semFull.data.length % 5 === 0,
+      JSON.stringify(semFull));
+    const decoded = decodeTokens(semFull.data);
+    const redDecl = decoded.find((t) => t.line === 0 && t.character === 13);
+    check("enum variant declaration is enumMember with declaration and readonly",
+      redDecl?.type === 9 && redDecl?.mods === 3, JSON.stringify(redDecl));
+    const redUse = decoded.find((t) => t.line === 2 && t.character === 29);
+    check("enum variant use is enumMember with readonly",
+      redUse?.type === 9 && redUse?.mods === 2, JSON.stringify(redUse));
+    const semRange = await request("textDocument/semanticTokens/range", {
+      textDocument: { uri: uri("tokens.va") },
+      range: { start: pos(2, 0), end: pos(2, 40) },
+    });
+    check("semantic range is exactly the full tokens on those lines",
+      JSON.stringify(decodeTokens(semRange.data)) ===
+        JSON.stringify(decoded.filter((t) => t.line === 2)),
+      JSON.stringify(semRange));
+    const semRangeEmpty = await request("textDocument/semanticTokens/range", {
+      textDocument: { uri: uri("tokens.va") },
+      range: { start: pos(1, 0), end: pos(1, 0) },
+    });
+    check("semantic range over a blank line is empty",
+      semRangeEmpty.data.length === 0, JSON.stringify(semRangeEmpty));
+    await changeDoc("tokens.va", [{
+      range: { start: pos(0, 18), end: pos(0, 23) }, text: "Blue",
+    }]);
+    const semDelta = await request("textDocument/semanticTokens/full/delta", {
+      textDocument: { uri: uri("tokens.va") },
+      previousResultId: semFull.resultId,
+    });
+    const appliedDelta = [...semFull.data];
+    for (const edit of semDelta.edits ?? []) {
+      appliedDelta.splice(edit.start, edit.deleteCount, ...(edit.data ?? []));
+    }
+    const semFullAfter = await request("textDocument/semanticTokens/full",
+      { textDocument: { uri: uri("tokens.va") } });
+    check("semantic delta applied to previous data equals new full data",
+      Array.isArray(semDelta.edits) &&
+        JSON.stringify(appliedDelta) === JSON.stringify(semFullAfter.data),
+      JSON.stringify(semDelta));
+    const semDeltaSame = await request("textDocument/semanticTokens/full/delta", {
+      textDocument: { uri: uri("tokens.va") },
+      previousResultId: semFullAfter.resultId,
+    });
+    check("semantic delta with no change has no edits",
+      Array.isArray(semDeltaSame.edits) && semDeltaSame.edits.length === 0,
+      JSON.stringify(semDeltaSame));
+    const semDeltaBogus = await request("textDocument/semanticTokens/full/delta", {
+      textDocument: { uri: uri("tokens.va") }, previousResultId: "bogus",
+    });
+    check("semantic delta with unknown id falls back to full data",
+      JSON.stringify(semDeltaBogus.data) === JSON.stringify(semFullAfter.data),
+      JSON.stringify(semDeltaBogus));
+    // Standard library members carry defaultLibrary; local imports do not.
+    const defsTokens = decodeTokens((await request(
+      "textDocument/semanticTokens/full",
+      { textDocument: { uri: uri("defs.va") } })).data);
+    const printlnIdx = defsText.indexOf("fmt.println") + 4;
+    const printlnLine = defsText.slice(0, printlnIdx).split("\n").length - 1;
+    const printlnChar = printlnIdx - (defsText.lastIndexOf("\n", printlnIdx) + 1);
+    const printlnTok = defsTokens.find(
+      (t) => t.line === printlnLine && t.character === printlnChar);
+    check("stdlib member token carries defaultLibrary",
+      (printlnTok?.mods & 4) === 4, JSON.stringify(printlnTok));
+    const mainTokens = decodeTokens((await request(
+      "textDocument/semanticTokens/full",
+      { textDocument: { uri: mainDoc.uri } })).data);
+    const addTok = mainTokens.find((t) => t.line === 4 && t.character === 25);
+    check("local import member token has no defaultLibrary",
+      addTok !== undefined && (addTok.mods & 4) === 0, JSON.stringify(addTok));
+
+    // Incremental sync: range edits, multi-edit, unicode, CRLF,
+    // boundaries, stale versions, diagnostics parity with full sync.
+    await openDoc("sync.va", "fn main(): i32 {\n    return 1\n}\n");
+    await changeDoc("sync.va", [{
+      range: { start: pos(1, 11), end: pos(1, 12) }, text: "missing_name",
+    }]);
+    let diags = await waitDiag("sync.va", (d) => d.length > 0,
+      "incremental edit breaks the file");
+    check("diagnostics after incremental edit", diags.length > 0);
+    await changeDoc("sync.va", [
+      { range: { start: pos(0, 0), end: pos(0, 0) }, text: "// header\n" },
+      { range: { start: pos(2, 11), end: pos(2, 23) }, text: "2" },
+    ]);
+    diags = await waitDiag("sync.va", (d) => d.length === 0,
+      "multi-edit fixes the file");
+    check("multi-edit change applies edits in order", diags.length === 0);
+    const syncFmt = await request("textDocument/formatting",
+      { textDocument: { uri: uri("sync.va") }, options: fmtOptions });
+    check("stored text after multi-edit is exact",
+      applyEdits("// header\nfn main(): i32 {\n    return 2\n}\n", syncFmt) ===
+        "// header\nfn main(): i32 {\n    return 2\n}\n",
+      JSON.stringify(syncFmt));
+    await changeDoc("sync.va",
+      [{ text: "fn main(): i32 {\n    // \u{1F600} ok\n    return 1\n}\n" }]);
+    await changeDoc("sync.va", [{
+      range: { start: pos(1, 10), end: pos(1, 12) }, text: "done",
+    }]);
+    const emojiFmt = await request("textDocument/formatting",
+      { textDocument: { uri: uri("sync.va") }, options: fmtOptions });
+    check("incremental edit after an emoji uses UTF-16 positions",
+      applyEdits("fn main(): i32 {\n    // \u{1F600} done\n    return 1\n}\n",
+        emojiFmt).includes("// \u{1F600} done"),
+      JSON.stringify(emojiFmt));
+    await changeDoc("sync.va",
+      [{ text: "fn main(): i32 {\r\n    return 1\r\n}\r\n" }]);
+    await changeDoc("sync.va", [{
+      range: { start: pos(1, 11), end: pos(1, 12) }, text: "3",
+    }]);
+    diags = await waitDiag("sync.va", (d) => d.length === 0, "CRLF edit");
+    check("incremental edit in a CRLF document", diags.length === 0);
+    await changeDoc("sync.va", [{ text: "fn main(): i32 {\n    return 1\n}\n" }]);
+    await changeDoc("sync.va", [
+      { range: { start: pos(2, 1), end: pos(2, 1) }, text: "\nfn other(): i32 {\n    return 4\n}\n" },
+      { range: { start: pos(0, 0), end: pos(1, 0) }, text: "" },
+    ]);
+    diags = await waitDiag("sync.va", (d) => d.length > 0,
+      "boundary edits leave a broken file");
+    check("boundary edits at EOF and across lines apply", diags.length > 0);
+    const brokenText = "    return 1\n}\nfn other(): i32 {\n    return 4\n}\n";
+    await openDoc("sync_full.va", brokenText);
+    const fullDiags = await waitDiag("sync_full.va", (d) => d.length > 0,
+      "full-sync copy diagnostics");
+    check("incremental diagnostics match full-sync diagnostics",
+      JSON.stringify(diags.map((d) => [d.code, d.message])) ===
+        JSON.stringify(fullDiags.map((d) => [d.code, d.message])),
+      `${JSON.stringify(diags)} vs ${JSON.stringify(fullDiags)}`);
+    await changeDoc("sync.va", [{ text: "fn main(): i32 {\n    return 9\n}\n" }]);
+    diags = await waitDiag("sync.va", (d) => d.length === 0, "reset sync doc");
+    const staleVersion = version - 5;
+    await changeDoc("sync.va",
+      [{ text: "fn main(): i32 {\n    return missing_name\n}\n" }], staleVersion);
+    await sleep(300);
+    check("stale-version change is dropped",
+      latestDiag("sync.va").params.diagnostics.length === 0,
+      JSON.stringify(latestDiag("sync.va")));
+    await changeDoc("sync.va", [{
+      range: { start: pos(1, 11), end: pos(1, 12) }, text: "8",
+    }], version);
+    const afterEqual = await request("textDocument/formatting",
+      { textDocument: { uri: uri("sync.va") }, options: fmtOptions });
+    check("equal-version change still applies",
+      applyEdits("fn main(): i32 {\n    return 8\n}\n", afterEqual) ===
+        "fn main(): i32 {\n    return 8\n}\n",
+      JSON.stringify(afterEqual));
+
+    // Watched files: external dependency edits refresh dependents.
+    writeFileSync(join(dir, "watch_helper.va"),
+      "pub fn value(): i32 { return 1 }\n");
+    const watchMain =
+      'const helper = @import("./watch_helper")\n\nfn main(): i32 {\n    return helper.value()\n}\n';
+    writeFileSync(join(dir, "watch_main.va"), watchMain);
+    await openDoc("watch_main.va", watchMain);
+    diags = await waitDiag("watch_main.va", (d) => d.length === 0,
+      "watch main starts clean");
+    check("watched dependency starts clean", diags.length === 0);
+    const watched = async (name, type) => {
+      notify("workspace/didChangeWatchedFiles",
+        { changes: [{ uri: uri(name), type }] });
+      await sleep(200);
+    };
+    writeFileSync(join(dir, "watch_helper.va"),
+      "pub fn value(): i32 { return missing_name }\n");
+    await watched("watch_helper.va", 2);
+    diags = await waitDiag("watch_main.va", (d) => d.length > 0,
+      "external break reaches dependent");
+    check("external dependency edit republishes dependent diagnostics",
+      diags.length > 0);
+    writeFileSync(join(dir, "watch_helper.va"),
+      "pub fn value(): i32 { return 1 }\n");
+    await watched("watch_helper.va", 2);
+    diags = await waitDiag("watch_main.va", (d) => d.length === 0,
+      "external fix clears dependent");
+    check("external dependency fix clears dependent diagnostics",
+      diags.length === 0);
+    rmSync(join(dir, "watch_helper.va"));
+    await watched("watch_helper.va", 3);
+    diags = await waitDiag("watch_main.va", (d) => d.length > 0,
+      "deleted dependency reaches dependent");
+    check("deleted dependency republishes dependent diagnostics",
+      diags.length > 0);
+    writeFileSync(join(dir, "watch_helper.va"),
+      "pub fn value(): i32 { return 1 }\n");
+    await watched("watch_helper.va", 1);
+    diags = await waitDiag("watch_main.va", (d) => d.length === 0,
+      "created dependency clears dependent");
+    check("created dependency clears dependent diagnostics",
+      diags.length === 0);
+    const publishesBefore = notifications.filter(
+      (n) => n.method === "textDocument/publishDiagnostics" &&
+        n.params.uri === uri("watch_main.va")).length;
+    writeFileSync(join(dir, "va.toml"), "");
+    await watched("va.toml", 2);
+    await sleep(300);
+    const publishesAfter = notifications.filter(
+      (n) => n.method === "textDocument/publishDiagnostics" &&
+        n.params.uri === uri("watch_main.va")).length;
+    check("manifest change republishes open documents",
+      publishesAfter > publishesBefore, `${publishesBefore} -> ${publishesAfter}`);
+    rmSync(join(dir, "va.toml"));
+    await watched("va.toml", 3);
+    check("no refresh requests without declared client support",
+      !notifications.some((n) => typeof n.method === "string" &&
+        n.method.endsWith("/refresh")),
+      JSON.stringify(notifications.filter((n) => n.method?.endsWith("/refresh"))));
+  }
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(300);
@@ -3474,6 +3844,7 @@ fn main(): i32 {
     let soloBuffer = Buffer.alloc(0);
     let soloId = 1;
     const soloPending = new Map();
+    const soloServerRequests = [];
     solo.stdout.on("data", (chunk) => {
       soloBuffer = Buffer.concat([soloBuffer, chunk]);
       for (;;) {
@@ -3488,6 +3859,11 @@ fn main(): i32 {
         if (msg.id !== undefined && soloPending.has(msg.id)) {
           soloPending.get(msg.id)(msg);
           soloPending.delete(msg.id);
+        } else if (msg.method) {
+          soloServerRequests.push(msg);
+          // Answer like VS Code does, so the server sees responses
+          // to its refresh requests and must carry on.
+          soloSend({ jsonrpc: "2.0", id: msg.id, result: null });
         }
       }
     });
@@ -3511,7 +3887,13 @@ fn main(): i32 {
         processId: process.pid,
         rootUri: null,
         workspaceFolders: [{ uri: pathToFileURL(repoRoot).href, name: "va" }],
-        capabilities: {},
+        capabilities: {
+          workspace: {
+            semanticTokens: { refreshSupport: true },
+            inlayHint: { refreshSupport: true },
+            codeLens: { refreshSupport: true },
+          },
+        },
       });
       soloNotify("initialized", {});
       soloNotify("textDocument/didOpen", {
@@ -3541,6 +3923,22 @@ fn main(): i32 {
       const soloSibling = await soloDefinition("helper.make_point()", 7);
       check("standalone binary sibling import still resolves",
         soloSibling?.uri === uri("defs_helper.va"), JSON.stringify(soloSibling));
+      soloNotify("workspace/didChangeWatchedFiles", {
+        changes: [{ uri: uri("va.toml"), type: 2 }],
+      });
+      await sleep(400);
+      const refreshMethods = soloServerRequests.map((m) => m.method);
+      check("watched manifest change requests semantic token refresh",
+        refreshMethods.includes("workspace/semanticTokens/refresh"),
+        JSON.stringify(refreshMethods));
+      check("watched manifest change requests inlay hint and code lens refresh",
+        refreshMethods.includes("workspace/inlayHint/refresh") &&
+          refreshMethods.includes("workspace/codeLens/refresh"),
+        JSON.stringify(refreshMethods));
+      const afterRefresh = await soloDefinition("helper.make_point()", 7);
+      check("server carries on after refresh responses",
+        afterRefresh?.uri === uri("defs_helper.va"),
+        JSON.stringify(afterRefresh));
       await soloRequest("shutdown", null);
       soloNotify("exit", null);
       await sleep(200);
