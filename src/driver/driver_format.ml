@@ -81,16 +81,16 @@ let format_source source =
         while !j < n && (s.[!j] = ' ' || s.[!j] = '\t') do
           incr j
         done;
-        if !j < n && Buffer.length buf > 0 then (
-          let next = s.[!j] in
-          let last = Buffer.nth buf (Buffer.length buf - 1) in
-          if
-            last <> ' '
-            && not
-                 (List.mem next [ ','; ')'; ']'; '.'; '?'; ':' ]
-                 || List.mem last [ '('; '['; '.'; '#'; '@' ])
-          then Buffer.add_char buf ' ';
-          i := !j))
+        (if !j < n && Buffer.length buf > 0 then
+           let next = s.[!j] in
+           let last = Buffer.nth buf (Buffer.length buf - 1) in
+           if
+             last <> ' '
+             && not
+                  (List.mem next [ ','; ')'; ']'; '.'; '?'; ':' ]
+                  || List.mem last [ '('; '['; '.'; '#'; '@' ])
+           then Buffer.add_char buf ' ');
+        i := !j)
       else if
         List.mem c [ '+'; '-'; '*'; '/'; '%'; '='; '<'; '>'; '&'; '|'; '^' ]
       then (
@@ -198,6 +198,11 @@ let format_source source =
         prev := c;
         incr i)
       else (
+        if
+          Buffer.length buf > 0
+          && Buffer.nth buf (Buffer.length buf - 1) = '}'
+          && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_')
+        then Buffer.add_char buf ' ';
         Buffer.add_char buf c;
         prev := c;
         incr i)
@@ -291,12 +296,27 @@ let format_source source =
   let depth = ref 0 in
   let paren_depth = ref 0 in
   let in_fence = ref false in
+  let in_block_comment = ref 0 in
+  let prev_continuation = ref false in
   let blank_run = ref 0 in
   let out =
     List.filter_map
       (fun line ->
         let trimmed = trim line in
-        if !in_fence then
+        if !in_block_comment > 0 then (
+          let rec scan i =
+            if i + 1 < String.length trimmed then
+              if trimmed.[i] = '/' && trimmed.[i + 1] = '*' then (
+                incr in_block_comment;
+                scan (i + 2))
+              else if trimmed.[i] = '*' && trimmed.[i + 1] = '/' then (
+                decr in_block_comment;
+                scan (i + 2))
+              else scan (i + 1)
+          in
+          scan 0;
+          Some line)
+        else if !in_fence then
           if String.length trimmed >= 3 && String.sub trimmed 0 3 = "```" then (
             in_fence := false;
             let indent = String.make (max 0 !depth * 4) ' ' in
@@ -309,6 +329,22 @@ let format_source source =
           blank_run := 0;
           if String.length trimmed >= 3 && String.sub trimmed 0 3 = "```" then
             in_fence := true;
+          List.iter
+            (fun (is_code, seg) ->
+              if not is_code then
+                let rec scan i =
+                  if i + 1 < String.length seg then
+                    if seg.[i] = '/' && seg.[i + 1] = '*' then (
+                      incr in_block_comment;
+                      scan (i + 2))
+                    else if seg.[i] = '*' && seg.[i + 1] = '/' then (
+                      decr in_block_comment;
+                      scan (i + 2))
+                    else scan (i + 1)
+                in
+                scan 0)
+            (segments trimmed);
+          if !in_block_comment < 0 then in_block_comment := 0;
           let dedent =
             if String.length trimmed > 0 && trimmed.[0] = '}' then 1 else 0
           in
@@ -317,9 +353,24 @@ let format_source source =
           in
           let indent =
             String.make
-              (max 0 (!depth - dedent + !paren_depth - paren_dedent) * 4)
+              ((max 0 (!depth - dedent + !paren_depth - paren_dedent) * 4)
+              + if !prev_continuation then 4 else 0)
               ' '
           in
+          let code_only =
+            segments trimmed
+            |> List.filter_map (fun (is_code, seg) ->
+                if is_code then Some seg else None)
+            |> String.concat "" |> trim
+          in
+          prev_continuation :=
+            !paren_depth = 0
+            && (match List.rev (segments trimmed) with
+              | (true, _) :: _ -> true
+              | _ -> false)
+            && List.exists
+                 (fun suffix -> String.ends_with ~suffix code_only)
+                 [ "+"; "-"; "*"; "/"; "%"; "&&"; "||"; "=" ];
           depth := max 0 (!depth + brace_delta trimmed);
           paren_depth :=
             max 0
