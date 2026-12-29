@@ -246,6 +246,7 @@ let libc_entry =
    entry:\n\
   \  %wide = sext i32 %argc to i64\n\
   \  %status = call i32 @__va_run_main(i64 %wide, ptr %argv, ptr %envp)\n\
+  \  %flush_status = call i32 @__va_host_stdout_flush()\n\
   \  ret i32 %status\n\
    }\n"
 
