@@ -18,8 +18,10 @@ val binding_tys_of_hir :
   * (Va_base.Span.t * string * Va_base.Span.t option) list
   * (int * int * string) list
   * (Va_base.Span.t * string) list
+  * (Va_base.Span.t * string) list
 (** Bindings, pattern types with their dependency spans, call argument
-    parameter-name hints, and closure return types keyed by body span. *)
+    parameter-name hints, closure return types keyed by body span, and member
+    expression types (tuple index and index) keyed by span. *)
 
 val fn_returns_of_hir :
   Va_hir.Hir.module_ ->

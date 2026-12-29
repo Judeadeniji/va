@@ -316,7 +316,14 @@ let member_items ~cache ~roots ~documents ~uri target text dot partial_end =
               Driver_lsp_item.builtin_item ~label:name ~kind:5
                 ~detail:(name ^ ": " ^ ty)
                 ~doc:"")
-            fields)
+            fields
+      | Some (Driver_lsp_infer.Tuple_indices indices) ->
+          List.map
+            (fun (index, ty) ->
+              Driver_lsp_item.builtin_item ~label:index ~kind:5
+                ~detail:(index ^ ": " ^ ty)
+                ~doc:"")
+            indices)
 
 (* Shorthand variants: [.Green] with no enum named. The expected type
    decides when the context supplies one; otherwise every visible

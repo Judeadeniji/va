@@ -27,6 +27,7 @@ let binding_tys_of_hir (hir : H.module_) =
   let pattern_tys = ref [] in
   let calls = ref [] in
   let closure_returns = ref [] in
+  let member_tys = ref [] in
   let add ?dep name span ty =
     match render_hir_ty ty with
     | Some rendered ->
@@ -60,6 +61,12 @@ let binding_tys_of_hir (hir : H.module_) =
     | _ -> None
   in
   let rec expr (e : H.expr) =
+    (match e.H.edesc with
+    | H.Expr_tuple_index _ | H.Expr_index _ | H.Expr_slice _ -> (
+        match render_hir_ty e.H.ety with
+        | Some rendered -> member_tys := (e.H.espan, rendered) :: !member_tys
+        | None -> ())
+    | _ -> ());
     match e.H.edesc with
     | H.Expr_literal _ | H.Expr_null | H.Expr_name _ | H.Expr_dot_shorthand _
     | H.Expr_type _ | H.Expr_unreachable | H.Expr_invalid ->
@@ -106,7 +113,15 @@ let binding_tys_of_hir (hir : H.module_) =
           (fun (arm : H.arm) ->
             Option.iter (pattern ~dep:scrutinee.H.espan) arm.H.apat;
             List.iter
-              (fun (name, _, ty) ->
+              (fun (_, name, ty) ->
+                (* A union switch payload ([case i32 => |ok|]) carries
+                   no payload type of its own in HIR; the case pattern
+                   type is the bound type. *)
+                let ty =
+                  match (render_hir_ty ty, arm.H.apat) with
+                  | None, Some pat -> pat.H.pty
+                  | _ -> ty
+                in
                 add ~dep:scrutinee.H.espan name arm.H.aspan ty)
               arm.H.apayload;
             Option.iter expr arm.H.aguard;
@@ -153,9 +168,20 @@ let binding_tys_of_hir (hir : H.module_) =
         List.iter param fparams;
         Option.iter block_ fbody
     | H.Item_binding { bpattern; binit; _ } ->
-        pattern
-          ?dep:(Option.map (fun (init : H.expr) -> init.H.espan) binit)
-          bpattern;
+        let dep = Option.map (fun (init : H.expr) -> init.H.espan) binit in
+        (match (bpattern.H.pdesc, binit) with
+        | H.Pat_name name, Some init when render_hir_ty init.H.ety <> None -> (
+            (* The initializer type is the declared type. The pattern
+               type can be lossy: a tuple member that is optional or
+               an error union is unwrapped in the pattern type, so
+               [const ot = opt_pair()] would read [[i32, str]] for a
+               [[?i32, str]] return. *)
+            add ?dep name bpattern.H.pspan init.H.ety;
+            match render_hir_ty bpattern.H.pty with
+            | Some rendered ->
+                pattern_tys := (bpattern.H.pspan, rendered, dep) :: !pattern_tys
+            | None -> ())
+        | _ -> pattern ?dep bpattern);
         Option.iter expr binit
     | H.Item_test { test_body; _ } -> block_ test_body
     | H.Item_struct _ | H.Item_enum _ | H.Item_type_alias _ | H.Item_pruned
@@ -166,7 +192,8 @@ let binding_tys_of_hir (hir : H.module_) =
   ( !acc,
     !pattern_tys,
     Driver_lsp_arg_hints.argument_hints_of_calls !calls,
-    !closure_returns )
+    !closure_returns,
+    !member_tys )
 
 (* Return types of functions without a written return type, keyed by
    name and the item span containing the name span. *)

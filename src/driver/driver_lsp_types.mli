@@ -67,3 +67,16 @@ val resolved_types :
   resolved
 (** The resolved types behind inlay hints, for code actions that write a type
     into the source or check that removing one changes nothing. *)
+
+val member_ty_at :
+  cache:Driver_lsp_diag.cache ->
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  Va_base.Span.t ->
+  string option
+(** Rendered type of the tuple-index or index expression with exactly this span,
+    for member hover. [None] when the typechecker produced no honest type for
+    it. *)

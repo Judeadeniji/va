@@ -30,6 +30,9 @@ type analysis = {
           parameter name is worth showing. *)
   closure_returns : (int * string) list;
       (** (body byte offset, rendered return type) for closures. *)
+  member_tys : (Span.t * string) list;
+      (** (expression span, rendered type) for tuple-index and index
+          expressions, for member hover. *)
 }
 
 (* Type-function instantiations lose their module in HIR naming
@@ -118,10 +121,11 @@ let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
         fn_returns = [];
         arg_hints = [];
         closure_returns = [];
+        member_tys = [];
       }
   | Some hir ->
       let qualify = make_qualifier ~roots ~documents ~uri target text in
-      let bindings, pattern_tys, arg_hints, closure_returns =
+      let bindings, pattern_tys, arg_hints, closure_returns, member_tys =
         binding_tys_of_hir hir
       in
       let annotated_fns =
@@ -159,6 +163,16 @@ let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
           List.map
             (fun (offset, rendered) -> (offset, qualify rendered))
             closure_returns;
+        member_tys =
+          member_tys
+          |> List.filter (fun (span, _) ->
+              not
+                (List.exists
+                   (fun region ->
+                     span.Span.start_off < region.Span.end_off
+                     && region.Span.start_off < span.Span.end_off)
+                   regions))
+          |> List.map (fun (span, rendered) -> (span, qualify rendered));
       }
 
 let text_of_uri ~documents uri =
@@ -193,6 +207,8 @@ let enrich_detail decl rendered =
   match decl.dkind with
   | KFn ->
       if decl.dannotated then decl.ddetail else decl.ddetail ^ ": " ^ rendered
+  | (KVar | KConst | KParam) when String.contains decl.ddetail '=' ->
+      decl.ddetail
   | KVar | KConst | KParam -> (
       (* Replace a written annotation with the resolved type, so
          [const fixed: [size]i32] reads [const fixed: [3]i32], and
@@ -233,6 +249,7 @@ let enrich_decls ?(recover = true) ~cache ~roots ~documents ~target decls =
                 fn_returns = [];
                 arg_hints = [];
                 closure_returns = [];
+                member_tys = [];
               }
         in
         Hashtbl.replace by_uri uri analysis;
@@ -477,3 +494,14 @@ let resolved_types ~cache ~roots ~documents ~uri target text =
     rfn_returns = analysis.fn_returns;
     rclosure_returns = analysis.closure_returns;
   }
+
+let member_ty_at ~cache ~roots ~documents ~uri target text span =
+  let analysis = analysis_of ~cache ~roots ~documents ~uri target text in
+  List.find_map
+    (fun (member_span, rendered) ->
+      if
+        member_span.Span.start_off = span.Span.start_off
+        && member_span.Span.end_off = span.Span.end_off
+      then Some rendered
+      else None)
+    analysis.member_tys

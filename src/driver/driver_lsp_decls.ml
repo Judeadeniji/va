@@ -72,6 +72,57 @@ let rec init_hint_of (e : A.expr) =
   | A.Expr_unary (_, inner) -> init_hint_of inner
   | _ -> None
 
+(* A type-value binding ([const Ints = collections.List(i32)]) has no
+   HIR binding type to enrich from: the typechecker turns it into a
+   type alias. Its detail spells the initializer, which is the type
+   it names. Only type-shaped initializers qualify, so an ordinary
+   capitalized value binding keeps its inferred type instead. *)
+let type_value_init (b : A.binding) (id : A.ident) =
+  let capitalized name =
+    String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z'
+  in
+  if not (capitalized id.name) then None
+  else
+    match b.binit with
+    | Some ({ A.edesc = A.Expr_type ty; _ } as init) ->
+        ignore init;
+        Some (render_ty ty)
+    | Some { A.edesc = A.Expr_call (callee, args); _ }
+      when args <> []
+           && List.for_all
+                (fun (arg : A.arg) ->
+                  match arg.arg_expr.edesc with
+                  | A.Expr_type _ -> true
+                  | A.Expr_name _ | A.Expr_field _ ->
+                      chain_of_expr arg.arg_expr <> None
+                  | _ -> false)
+                args -> (
+        match chain_of_expr callee with
+        | Some chain ->
+            Some
+              (String.concat "." chain ^ "("
+              ^ String.concat ", "
+                  (List.map
+                     (fun (arg : A.arg) ->
+                       match arg.arg_expr.edesc with
+                       | A.Expr_type ty -> render_ty ty
+                       | _ -> (
+                           match chain_of_expr arg.arg_expr with
+                           | Some chain -> String.concat "." chain
+                           | None -> "_"))
+                     args)
+              ^ ")")
+        | None -> None)
+    | Some init -> (
+        match chain_of_expr init with
+        | Some chain
+          when match List.rev chain with
+               | last :: _ -> capitalized last
+               | [] -> false ->
+            Some (String.concat "." chain)
+        | _ -> None)
+    | None -> None
+
 let binding_decls ~uri ~full ~doc (b : A.binding) =
   let kind_word, kind =
     match b.bkind with
@@ -114,6 +165,11 @@ let binding_decls ~uri ~full ~doc (b : A.binding) =
               (match (b.bpattern.pat_desc, b.bty) with
               | A.Pat_name _, Some t ->
                   kind_word ^ " " ^ id.name ^ ": " ^ render_ty t
+              | A.Pat_name _, None -> (
+                  match type_value_init b id with
+                  | Some rendered ->
+                      kind_word ^ " " ^ id.name ^ " = " ^ rendered
+                  | None -> kind_word ^ " " ^ id.name)
               | _ -> kind_word ^ " " ^ id.name)
             ~doc ~pub:(is_pub b.bvis) ~annotated:(b.bty <> None)
             ~params:closure_params ~param_spans:closure_param_spans

@@ -375,6 +375,9 @@ let tokens_of ~uri target text =
             | Some (ty, mods) ->
                 Some { sstart = start; sstop = stop; stype = ty; smods = mods }
             | None -> None)
+        | T.Literal T.Int when is_punct T.Dot (prev i) ->
+            (* A tuple index ([pair.0]) is a member, not a number. *)
+            Some { sstart = start; sstop = stop; stype = t_property; smods = 0 }
         | T.Keyword _ | T.Literal _ | T.Doc_comment _ | T.Attribute_open
         | T.Punct _ | T.Newline | T.Eof ->
             None)

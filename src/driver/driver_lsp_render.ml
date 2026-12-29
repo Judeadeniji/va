@@ -59,7 +59,7 @@ and render_ty (t : A.ty) =
   | A.Ty_array (length, inner) ->
       "[" ^ render_const_expr length ^ "]" ^ render_ty inner
   | A.Ty_tuple elems ->
-      "(" ^ String.concat ", " (List.map render_ty elems) ^ ")"
+      "[" ^ String.concat ", " (List.map render_ty elems) ^ "]"
   | A.Ty_union members -> String.concat " | " (List.map render_ty members)
   | A.Ty_literal lit -> lit.ltext
   | A.Ty_null -> "null"

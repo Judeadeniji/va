@@ -310,6 +310,8 @@ let member_fix ctx (d : Diagnostic.t) =
             last_segment_fix ctx d member (List.map fst fields)
         | Some (Driver_lsp_infer.Builtin_len _) ->
             last_segment_fix ctx d member [ "len" ]
+        | Some (Driver_lsp_infer.Tuple_indices indices) ->
+            last_segment_fix ctx d member (List.map fst indices)
         | None -> [])
     | _ -> []
   else []

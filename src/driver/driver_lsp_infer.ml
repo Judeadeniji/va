@@ -14,6 +14,7 @@ type members =
   | Decls of decl list * (string * string) list
   | Builtin_len of string
   | Record_fields of (string * string) list
+  | Tuple_indices of (string * string) list
 
 let substitute subst text =
   match subst with
@@ -308,6 +309,16 @@ let rec members_of_hir_ty ~roots ~documents ~uri target text ty =
                   (fun rendered -> (name, rendered))
                   (Driver_lsp_render.render_hir_ty field_ty))
               fields))
+  | H.Ty_tuple elems ->
+      Some
+        (Tuple_indices
+           (List.mapi
+              (fun i elem ->
+                ( string_of_int i,
+                  Option.value
+                    (Driver_lsp_render.render_hir_ty elem)
+                    ~default:"_" ))
+              elems))
   | H.Ty_join_handle inner -> (
       (* [thread.JoinHandle(T)] is a type function in the thread
          package; its methods complete like any generic's. *)
@@ -328,9 +339,8 @@ let rec members_of_hir_ty ~roots ~documents ~uri target text ty =
       | None -> None)
   | H.Ty_void | H.Ty_never | H.Ty_bool | H.Ty_int _ | H.Ty_float _ | H.Ty_char
   | H.Ty_optional _ | H.Ty_many_pointer _ | H.Ty_sentinel_pointer _
-  | H.Ty_tuple _ | H.Ty_range _ | H.Ty_fn _ | H.Ty_union _ | H.Ty_error_union _
-  | H.Ty_error | H.Ty_literal _ | H.Ty_null | H.Ty_module _ | H.Ty_type
-  | H.Ty_invalid ->
+  | H.Ty_range _ | H.Ty_fn _ | H.Ty_union _ | H.Ty_error_union _ | H.Ty_error
+  | H.Ty_literal _ | H.Ty_null | H.Ty_module _ | H.Ty_type | H.Ty_invalid ->
       (* Optional and error-union receivers are here on purpose: VA
          rejects [maybe.x] and [result.x], so completion offers
          nothing rather than members the compiler will refuse. The

@@ -20,6 +20,9 @@ type members =
           receiver. Carries the rendered receiver type. *)
   | Record_fields of (string * string) list
       (** Fields of an anonymous record type, as (name, rendered type). *)
+  | Tuple_indices of (string * string) list
+      (** Tuple elements, as (index label, rendered type): [pair.] offers [0]
+          and [1] with their member types. *)
 
 val receiver_members :
   cache:Driver_lsp_diag.cache ->

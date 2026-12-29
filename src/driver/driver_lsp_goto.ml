@@ -28,40 +28,173 @@ let definition_location ~roots ~documents ~uri (decl : decl) =
       | None -> decl_location ~documents decl)
   | _ -> decl_location ~documents decl
 
-let hover ~cache ~roots ~documents ~target ~uri text offset =
-  match Driver_lsp_intrinsics.at text offset with
-  | Some (intrinsic, start, stop) ->
-      Driver_lsp_intrinsics.hover_json text intrinsic start stop
-  | None -> (
+(* Member hover for tuple index and index expressions: [pair.0] and
+   [arr[0]] have no declaration to resolve to, so the hover is the
+   member type the typechecker gave the expression, labelled with
+   the source text. Only the index part triggers it; hovering the
+   receiver still resolves the receiver. *)
+let member_hover ~cache ~roots ~documents ~target ~uri text offset =
+  let file, _ = Va_syntax.Parser.parse_file_recover target text in
+  let best = ref None in
+  let consider (e : Va_syntax.Ast.expr) index_start =
+    if index_start <= offset && offset < e.espan.Span.end_off then
+      match !best with
+      | Some (span, _)
+        when span.Span.end_off - span.Span.start_off
+             <= e.espan.Span.end_off - e.espan.Span.start_off ->
+          ()
+      | _ -> best := Some (e.espan, index_start)
+  in
+  let module A = Va_syntax.Ast in
+  let rec expr (e : A.expr) =
+    match e.edesc with
+    | A.Expr_tuple_index (inner, _) ->
+        consider e (inner.espan.Span.end_off + 1);
+        expr inner
+    | A.Expr_index (inner, index) ->
+        consider e inner.espan.Span.end_off;
+        expr inner;
+        expr index
+    | A.Expr_literal _ | A.Expr_null | A.Expr_name _ | A.Expr_dot_shorthand _
+    | A.Expr_type _ | A.Expr_unreachable | A.Expr_invalid ->
+        ()
+    | A.Expr_unary (_, inner)
+    | A.Expr_propagate inner
+    | A.Expr_unwrap_optional inner
+    | A.Expr_field (inner, _) ->
+        expr inner
+    | A.Expr_binary (_, a, b) ->
+        expr a;
+        expr b
+    | A.Expr_range (a, b, _) ->
+        Option.iter expr a;
+        Option.iter expr b
+    | A.Expr_slice (a, lo, hi, _) ->
+        consider e a.espan.Span.end_off;
+        expr a;
+        Option.iter expr lo;
+        Option.iter expr hi
+    | A.Expr_call (callee, args) ->
+        expr callee;
+        List.iter (fun (arg : A.arg) -> expr arg.arg_expr) args
+    | A.Expr_list elems -> List.iter expr elems
+    | A.Expr_record (_, fields) -> List.iter (fun (_, v) -> expr v) fields
+    | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
+        block_ block
+    | A.Expr_if if_ -> (
+        expr if_.if_cond;
+        block_ if_.if_then;
+        match if_.if_else with
+        | None -> ()
+        | Some (A.Else_block block) -> block_ block
+        | Some (A.Else_if inner) -> expr inner)
+    | A.Expr_switch (scrutinee, arms) ->
+        expr scrutinee;
+        List.iter
+          (fun (arm : A.arm) ->
+            Option.iter expr arm.arm_guard;
+            block_ arm.arm_body)
+          arms
+    | A.Expr_while (_, cond, _, body) ->
+        expr cond;
+        block_ body
+    | A.Expr_closure (_, body) -> block_ body
+    | A.Expr_intrinsic (_, args) -> List.iter expr args
+    | A.Expr_asm (_, operands) -> List.iter (fun (v, _) -> expr v) operands
+  and block_ (block : A.block) = List.iter stmt block.bstmts
+  and stmt (stmt : A.stmt) =
+    match stmt.sdesc with
+    | A.Stmt_decl item -> item_ item
+    | A.Stmt_expr e | A.Stmt_defer e | A.Stmt_errdefer e -> expr e
+    | A.Stmt_assign (_, _, e) -> expr e
+    | A.Stmt_return e | A.Stmt_break (_, e) -> Option.iter expr e
+    | A.Stmt_continue _ | A.Stmt_invalid -> ()
+    | A.Stmt_for (_, _, iterable, body) ->
+        expr iterable;
+        block_ body
+  and item_ (item : A.item) =
+    match item.idesc with
+    | A.Item_fn f -> Option.iter block_ f.fbody
+    | A.Item_binding b -> Option.iter expr b.binit
+    | A.Item_test t -> block_ t.test_body
+    | A.Item_comptime (_, e) -> expr e
+    | A.Item_struct _ | A.Item_enum _ | A.Item_type_alias _ | A.Item_invalid ->
+        ()
+  in
+  List.iter item_ file.fitems;
+  match !best with
+  | None -> None
+  | Some (span, index_start) -> (
       match
-        Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset
+        Driver_lsp_types.member_ty_at ~cache ~roots ~documents ~uri target text
+          span
       with
-      | Some info -> (
-          match info.Driver_lsp_refs.decl with
-          | Some decl ->
-              let decl =
-                match
-                  Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
-                    [ decl ]
-                with
-                | enriched :: _ -> enriched
-                | [] -> decl
-              in
-              let value =
-                "```va\n"
-                ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
-                ^ "\n```"
-                ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
-              in
-              let start, stop = info.Driver_lsp_refs.word_span in
-              JObj
-                [
-                  ( "contents",
-                    JObj [ ("kind", JStr "markdown"); ("value", JStr value) ] );
-                  ("range", Driver_lsp_pos.range_json text start stop);
-                ]
-          | None -> JNull)
-      | None -> JNull)
+      | None -> None
+      | Some rendered ->
+          let label =
+            String.sub text span.Span.start_off
+              (span.Span.end_off - span.Span.start_off)
+            |> String.split_on_char '\n' |> List.map String.trim
+            |> String.concat " "
+          in
+          let label =
+            if String.length label > 60 then String.sub label 0 57 ^ "..."
+            else label
+          in
+          Some
+            (JObj
+               [
+                 ( "contents",
+                   JObj
+                     [
+                       ("kind", JStr "markdown");
+                       ( "value",
+                         JStr ("```va\n" ^ label ^ ": " ^ rendered ^ "\n```") );
+                     ] );
+                 ( "range",
+                   Driver_lsp_pos.range_json text index_start span.Span.end_off
+                 );
+               ]))
+
+let hover ~cache ~roots ~documents ~target ~uri text offset =
+  match member_hover ~cache ~roots ~documents ~target ~uri text offset with
+  | Some json -> json
+  | None -> (
+      match Driver_lsp_intrinsics.at text offset with
+      | Some (intrinsic, start, stop) ->
+          Driver_lsp_intrinsics.hover_json text intrinsic start stop
+      | None -> (
+          match
+            Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset
+          with
+          | Some info -> (
+              match info.Driver_lsp_refs.decl with
+              | Some decl ->
+                  let decl =
+                    match
+                      Driver_lsp_types.enrich_decls ~cache ~roots ~documents
+                        ~target [ decl ]
+                    with
+                    | enriched :: _ -> enriched
+                    | [] -> decl
+                  in
+                  let value =
+                    "```va\n"
+                    ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
+                    ^ "\n```"
+                    ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
+                  in
+                  let start, stop = info.Driver_lsp_refs.word_span in
+                  JObj
+                    [
+                      ( "contents",
+                        JObj
+                          [ ("kind", JStr "markdown"); ("value", JStr value) ]
+                      );
+                      ("range", Driver_lsp_pos.range_json text start stop);
+                    ]
+              | None -> JNull)
+          | None -> JNull))
 
 let definition ~roots ~documents ~target ~uri text offset =
   (* Intrinsics have no source declaration. Null is deliberate:
