@@ -36,6 +36,9 @@ val inlay_hints :
     1) after the name of every unannotated binding, for-loop variable, and
     destructuring parameter name whose inferred type is known, and [name:]
     parameter hints (kind 2) before call arguments whose parameter name is worth
-    showing. Annotated declarations, named arguments, rest and spread arguments,
-    method receivers, and arguments that already spell the parameter name never
-    get a hint. *)
+    showing. The first argument collected by a rest parameter is labelled
+    [...xs:] and a spread argument [xs:]; later rest elements stay unlabelled.
+    Annotated declarations, named arguments, method receivers, and arguments
+    that already spell the parameter name never get a hint, except that first
+    rest element, whose ellipsis adds information. A bare extern [...] and a
+    pattern rest parameter have no name to show. *)

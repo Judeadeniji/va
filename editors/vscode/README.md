@@ -30,12 +30,22 @@ client for the `va lsp` language server that ships with the VA toolchain.
   when known, including lengths written as a `comptime const`.
   Hints stay quiet where they would only repeat the code: named
   arguments, an argument that already spells the parameter name,
-  rest and spread arguments, method receivers, type arguments, the
-  `fmt` template argument, and an inferred `void` return get no
-  hint. Ordinary parameters require a written type in VA, so there
-  is nothing to infer there; destructuring parameter names do show
-  their type. `va.inlayHints.parameterNames` turns the call-site
-  names off on their own.
+  method receivers, type arguments, the `fmt` template argument, and
+  an inferred `void` return get no hint. Rest arguments are the
+  exception that proves the rule: the first argument collected by a
+  rest parameter is labelled with the parameter as written, so
+  `total(100, 1, 2, 3)` reads `total(base: 100, ...xs: 1, 2, 3)`,
+  and later elements stay unlabelled rather than repeating the name
+  on every value. A spread argument fills the whole rest parameter,
+  so it reads `total(base: 100, xs: ...ys)`, unless the spread
+  already spells the parameter name. A bare `...` on an `extern`
+  declaration and a destructuring rest parameter have no name to
+  show. Ordinary parameters, rest parameters included, require a
+  written type in VA, so there is nothing to infer there;
+  destructuring parameter names do show their type, and hover shows
+  a rest parameter with its element type (`...xs: i32`).
+  `va.inlayHints.parameterNames` turns the call-site names off on
+  their own.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.

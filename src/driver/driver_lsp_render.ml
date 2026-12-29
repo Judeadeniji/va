@@ -250,6 +250,13 @@ let rec render_hir_ty ty =
       let params =
         List.fold_right
           (fun (name, param_ty, rest) acc ->
+            (* A rest parameter binds a slice but is written with the
+               element type: [...xs: i32], not [...xs: []const i32]. *)
+            let param_ty =
+              match (rest, param_ty) with
+              | true, H.Ty_slice (elem, _) -> elem
+              | _ -> param_ty
+            in
             match (render_hir_ty param_ty, acc) with
             | Some rendered, Some parts ->
                 Some

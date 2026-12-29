@@ -415,12 +415,18 @@ Call arguments show the parameter name before each value, so `clamp(15, 0, 10)` 
 `clamp(value: 15, lo: 0, hi: 10)` with the names rendered by the editor, and a function or
 closure with no written return type shows the inferred one after its parameter list. Hints
 stay quiet where they would only repeat the code: named arguments, an argument that already
-spells the parameter name, rest and spread arguments, method receivers, type arguments, the
-`fmt` template argument, and an inferred `void` return get no hint. Ordinary parameters
-require a written type, so there is nothing to infer on the declaration side except
-destructuring parameter names, which do show their type. The call-site names have their own
-switch, `va.inlayHints.parameterNames`, on by default. Hover is the signature and the doc
-comment, nothing more.
+spells the parameter name, method receivers, type arguments, the `fmt` template argument,
+and an inferred `void` return get no hint. Rest arguments are labelled once, where the
+trailing values start being collected: `total(100, 1, 2, 3)` reads as
+`total(base: 100, ...xs: 1, 2, 3)`, with later elements unlabelled rather than repeating
+the name on every value. A spread argument fills the whole rest parameter, so it reads
+`total(base: 100, xs: ...ys)`, unless the spread already spells the parameter name. The
+bare `...` on an `extern` declaration has no name to show, so its extra arguments stay
+unlabelled. Ordinary parameters, rest parameters included, require a written type, so
+there is nothing to infer on the declaration side except destructuring parameter names,
+which do show their type, and hover shows a rest parameter with its element type, as in
+`...xs: i32`. The call-site names have their own switch, `va.inlayHints.parameterNames`,
+on by default. Hover is the signature and the doc comment, nothing more.
 
 ### VS Code extension
 

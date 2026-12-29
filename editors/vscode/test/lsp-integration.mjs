@@ -302,6 +302,51 @@ fn total(base: i32, ...xs: i32): i32 {
     return sum
 }
 
+fn only_rest(...values: str): i32 {
+    return i32(values.len)
+}
+
+fn sum_generic(T: type, ...xs: T): T {
+    return xs[0]
+}
+
+fn pattern_total(...Point { x, y }: helper.Point): i32 {
+    return x + y
+}
+
+fn add_all(self: *Counter, ...amounts: i32): i32 {
+    for amount in amounts { self.n += amount }
+    return self.n
+}
+
+fn apply_rest(f: fn(...nums: i32): i32): i32 {
+    return f(1, 2)
+}
+
+fn same_name_rest(): i32 {
+    const xs = 9
+    return total(100, xs, 2)
+}
+
+fn spread_same_name(): i32 {
+    const xs: []i32 = [1]
+    return total(100, ...xs)
+}
+
+extern "c" fn va_printf(format: [*:0]u8, ...): i32
+
+enum Tint { Crimson, Azure }
+
+enum(error) LoadError { Missing, Denied }
+
+fn tint_count(...tints: Tint): i32 {
+    return i32(tints.len)
+}
+
+fn error_count(...errors: LoadError): i32 {
+    return i32(errors.len)
+}
+
 fn apply(f: fn(amount: i32): i32, amount: i32): i32 {
     return f(amount)
 }
@@ -329,7 +374,22 @@ fn main(): i32 {
     const j = inc(6)
     const inc2 = fn(amount: i32) { return amount + 2 }
     const k = inc2(7)
-    return k + bumped + c + d + e + f + g + h + s + i + j + i32(xs.len)
+    const ys: []i32 = [7, 8]
+    const spread = total(100, ...ys)
+    const only = only_rest("x", "y")
+    const named_rest = total(base: 100, 4, 5)
+    const interleaved = total(4, base: 100, 5)
+    const generic_rest = sum_generic(i32, 3, 4)
+    const pattern_rest = pattern_total(p, p)
+    const method_rest = counter.add_all(10, 20)
+    const closure_rest = fn(...nums: i32): i32 { return nums[0] }
+    const closure_call = closure_rest(11, 22)
+    const applied_rest = apply_rest(closure_rest)
+    unsafe { _ = va_printf("hi", 1, 2) }
+    const qualified_tints = tint_count(Tint.Crimson, Tint.Azure)
+    const shorthand_tints = tint_count(.Crimson, .Azure)
+    const error_values = error_count(LoadError.Missing, .Denied)
+    return k + bumped + c + d + e + f + g + h + s + i + j + i32(xs.len) + spread + only + named_rest + interleaved + generic_rest + pattern_rest + method_rest + closure_call + applied_rest + same_name_rest() + spread_same_name() + qualified_tints + shorthand_tints + error_values
 }
 
 fn inferred_ret() {
@@ -997,7 +1057,7 @@ try {
     const argsDoc = { uri: uri("args.va") };
     const argsHints = await request("textDocument/inlayHint", {
       textDocument: argsDoc,
-      range: { start: pos(0, 0), end: pos(100, 0) },
+      range: { start: pos(0, 0), end: pos(200, 0) },
     });
     const argsLines = argsText.split("\n");
     const labelsOn = (needle, kind = 2) => {
@@ -1020,7 +1080,36 @@ try {
     expectLabels("imported function", "helper.add(10, 20)", ["a:", "b:"]);
     expectLabels("named arguments skipped", "helper.add(b: 30", []);
     expectLabels("local function", "clamp(15", ["value:", "lo:", "hi:"]);
-    expectLabels("rest arguments skipped", "total(100", ["base:"]);
+    expectLabels("first rest element labelled, later elements quiet",
+      "total(100, 1, 2, 3)", ["base:", "...xs:"]);
+    expectLabels("spread fills the rest parameter",
+      "total(100, ...ys)", ["base:", "xs:"]);
+    expectLabels("spread that spells the parameter name stays quiet",
+      "total(100, ...xs)", ["base:"]);
+    expectLabels("same-name first rest element still labelled",
+      "total(100, xs, 2)", ["base:", "...xs:"]);
+    expectLabels("rest-only function", 'only_rest("x"', ["...values:"]);
+    expectLabels("named fixed argument before rest elements",
+      "total(base: 100, 4, 5)", ["...xs:"]);
+    expectLabels("named fixed argument between rest elements",
+      "total(4, base: 100, 5)", ["...xs:"]);
+    expectLabels("generic rest, type argument unhinted",
+      "sum_generic(i32, 3, 4)", ["...xs:"]);
+    expectLabels("pattern rest parameter has no name to show",
+      "pattern_total(p, p)", []);
+    expectLabels("method rest, receiver skipped",
+      "counter.add_all(10, 20)", ["...amounts:"]);
+    expectLabels("closure rest call", "closure_rest(11, 22)", ["...nums:"]);
+    expectLabels("function-typed rest parameter call",
+      "return f(1, 2)", ["...nums:"]);
+    expectLabels("extern variadic arguments have no name to show",
+      'va_printf("hi"', ["format:"]);
+    expectLabels("qualified enum values in rest position",
+      "tint_count(Tint.Crimson", ["...tints:"]);
+    expectLabels("shorthand enum values in rest position",
+      "tint_count(.Crimson", ["...tints:"]);
+    expectLabels("error enum values in rest position",
+      "error_count(LoadError.Missing", ["...errors:"]);
     expectLabels("nested calls", "clamp(helper.add",
       ["value:", "a:", "b:", "lo:", "hi:"]);
     expectLabels("pattern parameter call", "area(p)", []);
@@ -1074,12 +1163,92 @@ try {
       rangedArgs.length > 0 &&
         rangedArgs.every((h) => h.position.line === clampLine),
       JSON.stringify(rangedArgs));
-    const applyLine = argsLines.findIndex((l) => l.includes("fn apply"));
+    const applyLine = argsLines.findIndex((l) => l.includes("fn apply("));
     const amountHover = await request("textDocument/hover",
       at(argsDoc, applyLine, argsLines[applyLine].lastIndexOf("amount: i32") + 2));
     check("parameter hover is just the signature",
       (amountHover?.contents?.value ?? "") === "```va\namount: i32\n```",
       JSON.stringify(amountHover));
+    // Variadic declaration side: the annotation is required and already
+    // written, so no type hint; hover renders the element type the way
+    // VA writes it, not the slice the name binds inside the body.
+    const totalDeclLine = argsLines.findIndex((l) => l.includes("fn total("));
+    check("annotated rest parameter gets no type hint",
+      !argsHints.some((h) => h.kind === 1 && h.position.line === totalDeclLine),
+      JSON.stringify(argsHints.filter((h) => h.position.line === totalDeclLine)));
+    const restHover = await request("textDocument/hover",
+      at(argsDoc, totalDeclLine, argsLines[totalDeclLine].indexOf("...xs") + 4));
+    check("rest parameter hover renders the element type",
+      (restHover?.contents?.value ?? "") === "```va\n...xs: i32\n```",
+      JSON.stringify(restHover));
+    const patternRestLine = argsLines.findIndex(
+      (l) => l.includes("fn pattern_total"));
+    const patternRestHints = argsHints
+      .filter((h) => h.kind === 1 && h.position.line === patternRestLine)
+      .sort((x, y) => x.position.character - y.position.character);
+    check("pattern rest parameter names get type hints",
+      JSON.stringify(patternRestHints.map((h) => h.label)) ===
+        JSON.stringify([": i32", ": i32"]) &&
+        argsLines[patternRestLine]
+          .slice(0, patternRestHints[0].position.character).endsWith("x") &&
+        argsLines[patternRestLine]
+          .slice(0, patternRestHints[1].position.character).endsWith("y"),
+      JSON.stringify(patternRestHints));
+    check("closure rest type hint renders the element type",
+      JSON.stringify(labelsOn("const closure_rest", 1)) ===
+        JSON.stringify([": fn(...nums: i32): i32"]),
+      JSON.stringify(labelsOn("const closure_rest", 1)));
+    const hintsAt = (needle) => {
+      const line = argsLines.findIndex((l) => l.includes(needle));
+      return argsHints
+        .filter((h) => h.kind === 2 && h.position.line === line)
+        .sort((x, y) => x.position.character - y.position.character)
+        .map((h) => [h.label, argsLines[line].slice(h.position.character)]);
+    };
+    check("rest hint positions sit before the argument values",
+      JSON.stringify(hintsAt("total(100, 1, 2, 3)")) ===
+        JSON.stringify([["base:", "100, 1, 2, 3)"], ["...xs:", "1, 2, 3)"]]) &&
+        JSON.stringify(hintsAt("total(100, ...ys)")) ===
+          JSON.stringify([["base:", "100, ...ys)"], ["xs:", "...ys)"]]) &&
+        JSON.stringify(hintsAt('only_rest("x"')) ===
+          JSON.stringify([["...values:", "\"x\", \"y\")"]]) &&
+        JSON.stringify(hintsAt("tint_count(.Crimson")) ===
+          JSON.stringify([["...tints:", ".Crimson, .Azure)"]]) &&
+        JSON.stringify(hintsAt("error_count(LoadError.Missing")) ===
+          JSON.stringify([["...errors:", "LoadError.Missing, .Denied)"]]),
+      JSON.stringify([
+        hintsAt("total(100, 1, 2, 3)"), hintsAt("total(100, ...ys)"),
+        hintsAt('only_rest("x"'), hintsAt("tint_count(.Crimson"),
+        hintsAt("error_count(LoadError.Missing"),
+      ]));
+    // Imported rest function, in its own pair of files.
+    const variadicHelperText =
+      "pub fn total_from(base: i32, ...xs: i32): i32 {\n" +
+      "    var sum = base\n    for x in xs { sum += x }\n    return sum\n}\n";
+    const variadicMainText =
+      'const variadic_helper = @import("./variadic_helper")\n\n' +
+      "fn main(): i32 {\n    return variadic_helper.total_from(100, 1, 2)\n}\n";
+    writeFileSync(join(dir, "variadic_helper.va"), variadicHelperText);
+    writeFileSync(join(dir, "variadic_main.va"), variadicMainText);
+    notify("textDocument/didOpen", {
+      textDocument: {
+        uri: uri("variadic_main.va"), languageId: "va", version: 1,
+        text: variadicMainText,
+      },
+    });
+    await sleep(300);
+    const importedHints = await request("textDocument/inlayHint", {
+      textDocument: { uri: uri("variadic_main.va") },
+      range: { start: pos(0, 0), end: pos(10, 0) },
+    });
+    const importedLine = variadicMainText.split("\n")[3];
+    check("imported rest function hints",
+      JSON.stringify(importedHints
+        .filter((h) => h.kind === 2)
+        .sort((x, y) => x.position.character - y.position.character)
+        .map((h) => [h.label, importedLine.slice(h.position.character)])) ===
+        JSON.stringify([["base:", "100, 1, 2)"], ["...xs:", "1, 2)"]]),
+      JSON.stringify(importedHints));
     const manifest = JSON.parse(
       readFileSync(join(here, "..", "package.json"), "utf8"));
     const clientSource = readFileSync(
