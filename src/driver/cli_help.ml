@@ -120,7 +120,7 @@ let commands =
       [ "va completions bash > ~/.local/share/bash-completion/completions/va" ]
       [] 1 1 "SHELL";
     info "Meta" "env" "Show compiler environment paths and target facts"
-      "va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>]"
+      "va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>] [--static]"
       [ "va env"; "va env --target wasm32-wasi" ]
       [
         "target";
@@ -171,8 +171,8 @@ let flag_docs =
     ("release-small", "--release-small  Optimized for size, safety checks kept");
     ("freestanding", "--freestanding  Build without a hosted runtime");
     ( "static",
-      "--static  Link libc statically (gnu/musl targets; plain error where no \
-       static libc is available)" );
+      "--static  Link libc statically (Linux gnu/musl targets; Linux none is \
+       already static)" );
     ( "sanitize",
       "--sanitize <address,leak,thread,undefined>  Enable sanitizer checks" );
     ("debug-info", "-g, --debug-info  Emit debug info");

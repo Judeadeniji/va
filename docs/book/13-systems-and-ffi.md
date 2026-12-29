@@ -586,7 +586,10 @@ va build --freestanding prog.va
 
 This is the mode for kernels, bootloaders, and embedded targets. The
 same flag exists on `va run`, though running a freestanding binary
-presumes you have somewhere freestanding to run it. This is enforced,
+presumes you have somewhere freestanding to run it. Because a
+freestanding build links no libc, combining `--freestanding` with a
+libc ABI such as `--target x86_64-linux-gnu` is an error; use an ABI
+of `none`, which is the default on every target. This is enforced,
 not advisory: importing a hosted package (`os`, `fs`, `thread`,
 `process`) in a freestanding build is error E0513 naming the import,
 and so is using a hosted member of an otherwise freestanding package,

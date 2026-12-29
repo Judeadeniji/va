@@ -142,12 +142,9 @@ let publish ~cwd ~dry_run ~registry =
                           else
                             Error
                               (Printf.sprintf
-                                 "error: could not publish %s %s to %s. \
-                                  The                                   \
-                                  version may already exist there (bump \
-                                  the                                   \
-                                  version in va.toml), or the registry \
-                                  is                                   \
+                                 "error: could not publish %s %s to %s. The \
+                                  version may already exist there (bump the \
+                                  version in va.toml), or the registry is \
                                   unreachable"
                                  name version url))
                         else if dry_run then

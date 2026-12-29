@@ -445,9 +445,9 @@ lib: /tmp/va-head/_build/default/lib/va
 std: /tmp/va-head/_build/default/lib/va/std
 cache: /home/hatch/.cache/va
 target: x86_64-linux-none
-arch: x86_64 (from host default (no manifest default))
-os: linux (from host default (no manifest default))
-abi: none (from host default (no manifest default))
+arch: x86_64 (from host default)
+os: linux (from host default)
+abi: none (from host default (no libc unless opted in))
 optimize: debug
 linkage: static, no libc, direct syscalls
 libc: not linked

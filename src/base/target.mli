@@ -31,7 +31,8 @@ val entry_symbol : t -> string
 val default_abi : os -> abi
 
 (** Selecting a C ABI is the libc opt-in: [Gnu]/[Musl] on Linux and [Msvc] on
-    Windows link that C library; [Abi_none] links no libc. *)
+    Windows link that C library; [Abi_none] links no libc, and a freestanding
+    target never links one. *)
 
 val uses_libc : t -> bool
 val valid_abi : os -> abi -> bool

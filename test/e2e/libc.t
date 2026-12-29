@@ -35,8 +35,11 @@ on OS match, OS default none on mismatch, explicit ABI wins.
   target: x86_64-linux-none
   abi: none (from host default (no libc unless opted in))
   $ printf '[package]\nname = "bad"\n\n[targets]\ndefault = "x86_64-linux"\n' > pkg/va.toml
-  $ cd pkg && ../../../src/main.exe env 2>&1 | grep -o 'must be a full triple'; cd ..
-  must be a full triple
+  $ cd pkg && ../../../src/main.exe env 2>&1 | grep '^error\[E0202\]: \[targets\] default `x86_64-linux` in va.toml must be a full triple including the ABI, for example default = "x86_64-linux-gnu" or "x86_64-linux-none"$'; cd ..
+  error[E0202]: [targets] default `x86_64-linux` in va.toml must be a full triple including the ABI, for example default = "x86_64-linux-gnu" or "x86_64-linux-none"
+  $ printf '[package]\nname = "bad"\n\n[targets]\nsupported = ["bad"]\n' > pkg/va.toml
+  $ cd pkg && ../../../src/main.exe env 2>&1 | grep '^error\[E0202\]: \[targets\] supported entry `bad` in va.toml is not a valid target triple, for example "x86_64-linux-gnu"$'; cd ..
+  error[E0202]: [targets] supported entry `bad` in va.toml is not a valid target triple, for example "x86_64-linux-gnu"
 
 Libc thread: spawned VA thread calls libc through extern, main joins.
 
@@ -74,6 +77,17 @@ Libc thread: spawned VA thread calls libc through extern, main joins.
   thread puts
   $ readelf -d thread_libc 2>&1 | grep -c NEEDED || true
   0
+  $ ../../src/main.exe build --freestanding --target x86_64-linux-gnu thread_libc.va 2>&1 | grep -o -- '--freestanding cannot be combined with the gnu ABI'
+  --freestanding cannot be combined with the gnu ABI
+  $ for t in x86_64-windows-none wasm32-wasi x86_64-freebsd-none x86_64-freestanding-none; do ../../src/main.exe env --target $t --static 2>&1 | grep -o -- '--static needs a statically linked libc' | head -1; done
+  --static needs a statically linked libc
+  --static needs a statically linked libc
+  --static needs a statically linked libc
+  --static needs a statically linked libc
+  $ ../../src/main.exe env --target x86_64-linux-none --static | grep '^libc:'
+  libc: not linked
+  $ ../../src/main.exe env --target x86_64-macos --static 2>&1 | grep -o -- '--static is not available on macOS' | head -1
+  --static is not available on macOS
   $ VA_SYSROOT=/nonexistent ../../src/main.exe build --target x86_64-linux-musl thread_libc.va 2>&1 | grep -o 'opts into musl libc, but [^,]*'
   opts into musl libc, but the C startup file crt1.o was not found
   $ ../../src/main.exe build -lc thread_libc.va 2>&1 | grep -o '\-lc asks to link libc, but target [^,]*'

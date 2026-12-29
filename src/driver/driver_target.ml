@@ -147,6 +147,19 @@ let resolve (config : Cli.config) =
              (Target.os_to_string target.os)
              (Target.arch_to_string target.arch)
              (Target.os_to_string target.os))
+      else if
+        config.freestanding
+        && Target.uses_libc { target with Target.freestanding = false }
+      then
+        Error
+          (Printf.sprintf
+             "error: --freestanding cannot be combined with the %s ABI: a \
+              freestanding build links no libc. Drop --freestanding for a \
+              hosted libc build, or use an ABI of none, for example --target \
+              %s-%s-none"
+             (Target.abi_to_string target.abi)
+             (Target.arch_to_string target.arch)
+             (Target.os_to_string target.os))
       else if config.link_static && target.os = Target.Macos then
         Error
           "error: --static is not available on macOS: libSystem is always \
@@ -160,6 +173,19 @@ let resolve (config : Cli.config) =
           "error: --static with the msvc ABI (static CRT) is not implemented \
            yet, and msvc linking is unverified without a Windows SDK. Drop \
            --static for the dynamic UCRT, or use abi none for kernel32 only"
+      else if
+        config.link_static
+        && (not (Target.uses_libc target))
+        && not (target.os = Target.Linux && target.abi = Target.Abi_none)
+      then
+        Error
+          (Printf.sprintf
+             "error: --static needs a statically linked libc, but target %s \
+              has ABI %s, which links no libc. Drop --static, or use a Linux \
+              gnu or musl target for a static libc build (Linux none is \
+              already static)"
+             (Target.target_name target)
+             (Target.abi_to_string target.abi))
       else Ok { target; arch_source; os_source; abi_source; manifest_path }
 
 let target_of_config config =

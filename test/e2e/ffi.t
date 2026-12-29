@@ -22,7 +22,7 @@ D-SYS intrinsics rotate/unaligned work.
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe run -lc libc_tls.va; echo $?
+  $ ../../src/main.exe run --target x86_64-linux-gnu libc_tls.va; echo $?
   0
   $ cat > floatcast.va <<'EOF'
   > fn main(): i32 {

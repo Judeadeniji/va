@@ -464,9 +464,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             | Hir.Ty_fn _, (Live _ | Maybe_live _) ->
                 report ctx
                   (diag "E0501" span
-                     "this closure captured a handle that must be \
-                      finished                       exactly once, so it \
-                      cannot be stored in a container.                       \
+                     "this closure captured a handle that must be finished \
+                      exactly once, so it cannot be stored in a container. \
                       Call it directly here instead")
             | _ -> ())
           vs;

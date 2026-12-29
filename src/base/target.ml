@@ -35,14 +35,16 @@ let default_abi = function
 
 (* Selecting a C ABI is the libc opt-in: gnu/musl link that libc on
    Linux, msvc links the UCRT on Windows. [Abi_none] links no libc on
-   every OS. *)
+   every OS, and a freestanding build never links one. *)
 let uses_libc (t : t) =
-  match (t.os, t.abi) with
-  | Linux, (Gnu | Musl) | Windows, Msvc -> true
-  | Linux, (Msvc | Abi_none)
-  | Windows, (Gnu | Musl | Abi_none)
-  | (Macos | Freebsd | Wasi | Freestanding), _ ->
-      false
+  if t.freestanding then false
+  else
+    match (t.os, t.abi) with
+    | Linux, (Gnu | Musl) | Windows, Msvc -> true
+    | Linux, (Msvc | Abi_none)
+    | Windows, (Gnu | Musl | Abi_none)
+    | (Macos | Freebsd | Wasi | Freestanding), _ ->
+        false
 
 let valid_abi os abi =
   match (os, abi) with
