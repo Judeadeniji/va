@@ -7,12 +7,7 @@ let read_source path =
   with Sys_error msg -> Error msg
 
 let fail config msg = Driver_style.fail_with config.Cli.color msg
-
-let target_of_config (config : Cli.config) =
-  let base =
-    match config.target with Some target -> target | None -> Target.default
-  in
-  { base with optimize = config.optimize; freestanding = config.freestanding }
+let target_of_config = Driver_target.target_of_config
 
 let doc config =
   match config.Cli.source with

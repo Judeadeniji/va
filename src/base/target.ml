@@ -12,6 +12,7 @@ type t = {
   ptr_bits : int;
   optimize : optimize;
   freestanding : bool;
+  link_static : bool;
 }
 
 let compiler_version = "0.1.0"
@@ -31,6 +32,48 @@ let entry_symbol (t : t) =
 
 let default_abi = function
   | Windows | Linux | Macos | Freebsd | Wasi | Freestanding -> Abi_none
+
+(* Selecting a C ABI is the libc opt-in: gnu/musl link that libc on
+   Linux, msvc links the UCRT on Windows. [Abi_none] links no libc on
+   every OS. *)
+let uses_libc (t : t) =
+  match (t.os, t.abi) with
+  | Linux, (Gnu | Musl) | Windows, Msvc -> true
+  | Linux, (Msvc | Abi_none)
+  | Windows, (Gnu | Musl | Abi_none)
+  | (Macos | Freebsd | Wasi | Freestanding), _ ->
+      false
+
+let valid_abi os abi =
+  match (os, abi) with
+  | Linux, (Gnu | Musl | Abi_none) | Windows, (Msvc | Abi_none) -> true
+  | Linux, Msvc | Windows, (Gnu | Musl) -> false
+  | (Macos | Freebsd | Wasi | Freestanding), Abi_none -> true
+  | (Macos | Freebsd | Wasi | Freestanding), (Gnu | Musl | Msvc) -> false
+
+(* Human linkage summary. [none] means no libc; it does not by itself
+   mean static: macOS and Windows still link their OS interface
+   dynamically. *)
+let linkage (t : t) =
+  match (t.os, t.abi) with
+  | Linux, Abi_none -> "static, no libc, direct syscalls"
+  | Linux, Gnu ->
+      if t.link_static then "static glibc (libc opt-in)"
+      else "dynamic glibc (libc opt-in)"
+  | Linux, Musl ->
+      if t.link_static then "static musl libc (libc opt-in)"
+      else "dynamic musl libc (libc opt-in)"
+  | Linux, Msvc -> "invalid: msvc is a Windows ABI"
+  | Macos, Abi_none -> "dynamic libSystem only (OS interface, no libc opt-in)"
+  | Windows, Abi_none -> "dynamic kernel32 only, no CRT"
+  | Windows, Msvc ->
+      "dynamic UCRT (CRT opt-in, unverified without a Windows SDK)"
+  | Windows, (Gnu | Musl) -> "invalid: gnu/musl are Linux ABIs"
+  | Freebsd, Abi_none -> "static, no libc, direct syscalls"
+  | Wasi, Abi_none -> "wasm module, no libc"
+  | Freestanding, Abi_none -> "freestanding, no libc, no hosted runtime"
+  | (Macos | Freebsd | Wasi | Freestanding), (Gnu | Musl | Msvc) ->
+      "invalid ABI for this OS"
 
 let triple (t : t) =
   let arch =
@@ -130,7 +173,23 @@ let make ~arch ~os ~abi =
     ptr_bits = ptr_bits arch;
     optimize = Debug;
     freestanding = false;
+    link_static = false;
   }
+
+(* Parse keeping whether the ABI was written: precedence needs to
+   tell [--target x86_64-linux] (ABI unspecified) apart from
+   [--target x86_64-linux-none] (ABI explicitly none). *)
+let parse_partial s =
+  match String.split_on_char '-' s with
+  | [ arch_s; os_s ] -> (
+      match (arch_of_string arch_s, os_of_string os_s) with
+      | Some arch, Some os -> Some (arch, os, None)
+      | _ -> None)
+  | [ arch_s; os_s; abi_s ] -> (
+      match (arch_of_string arch_s, os_of_string os_s, abi_of_string abi_s) with
+      | Some arch, Some os, Some abi -> Some (arch, os, Some abi)
+      | _ -> None)
+  | _ -> None
 
 let parse s =
   match String.split_on_char '-' s with
@@ -153,6 +212,7 @@ let default =
     ptr_bits = 64;
     optimize = Debug;
     freestanding = false;
+    link_static = false;
   }
 
 let show t =

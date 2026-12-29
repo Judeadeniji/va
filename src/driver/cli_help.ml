@@ -20,6 +20,7 @@ let compile_flags =
     "release-fast";
     "release-small";
     "freestanding";
+    "static";
     "sanitize";
     "debug-info";
     "lib";
@@ -121,7 +122,14 @@ let commands =
     info "Meta" "env" "Show compiler environment paths and target facts"
       "va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>]"
       [ "va env"; "va env --target wasm32-wasi" ]
-      [ "target"; "mode"; "release-safe"; "release-fast"; "release-small" ]
+      [
+        "target";
+        "mode";
+        "release-safe";
+        "release-fast";
+        "release-small";
+        "static";
+      ]
       0 0 "";
     info "Meta" "targets" "List supported targets with ABI and optimize"
       "va targets [--mode <MODE>]"
@@ -150,7 +158,8 @@ let flag_docs =
     ("quiet", "-q, --quiet  Suppress informational output and warnings");
     ( "target",
       "-t, --target <ARCH-OS[-ABI]>  Target, for example x86_64-linux, \
-       x86_64-linux-gnu, or wasm32-wasi (default: host; see `va targets`)" );
+       x86_64-linux-gnu, or wasm32-wasi (default: [targets] default in \
+       va.toml, else host with abi none; see `va targets`)" );
     ( "mode",
       "--mode <debug|release-safe|release-fast|release-small>  Build mode \
        (default: debug)" );
@@ -161,6 +170,9 @@ let flag_docs =
        dropped, undefined behavior is still never emitted" );
     ("release-small", "--release-small  Optimized for size, safety checks kept");
     ("freestanding", "--freestanding  Build without a hosted runtime");
+    ( "static",
+      "--static  Link libc statically (gnu/musl targets; plain error where no \
+       static libc is available)" );
     ( "sanitize",
       "--sanitize <address,leak,thread,undefined>  Enable sanitizer checks" );
     ("debug-info", "-g, --debug-info  Emit debug info");
@@ -245,7 +257,7 @@ let flag_group = function
   | "color" | "message-format" | "json" | "verbose" | "quiet" | "help"
   | "version" ->
       "General"
-  | "lib" | "output" -> "Link"
+  | "lib" | "output" | "static" -> "Link"
   | "filter" -> "Test"
   | "mir" | "llvm" | "llvm-ir" | "asm" | "builtin" -> "Dump"
   | "registry" | "dry-run" | "check" -> "Package"

@@ -16,6 +16,18 @@ let sanitize s =
 
 let fn_symbol name = if name = "main" then "main" else "va." ^ sanitize name
 
+(* With a Linux libc linked, the C runtime owns [main] and calls it
+   after libc startup; the VA entry moves to [va.main] and the shim
+   in Llvm_emit_start provides [main]. Without libc the VA function
+   keeps the plain [main] symbol. *)
+let fn_symbol_ctx ctx name =
+  if
+    name = "main"
+    && Va_base.Target.uses_libc ctx.target
+    && ctx.target.Va_base.Target.os = Va_base.Target.Linux
+  then "va.main"
+  else fn_symbol name
+
 let decl_name = function
   | Mir.Decl_struct (n, _, _) -> n
   | Mir.Decl_enum (n, _, _, _) -> n

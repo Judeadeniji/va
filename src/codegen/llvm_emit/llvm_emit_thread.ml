@@ -157,6 +157,81 @@ entry:
 }
 |}
   in
+  (* With a Linux libc linked, spawning goes through pthread_create
+     so the child gets a real libc TLS block: errno, stdio locks, and
+     the stack canary all work in spawned threads. The clone path
+     stays for no-libc builds, where VA sets up TLS itself. The
+     pthread is detached immediately; VA join/detach semantics live
+     in the state block and its futex word, as with clone. *)
+  let thread_fns =
+    if Target.uses_libc t && t.os = Target.Linux then
+      let renamed =
+        let needle = "define i64 @__va_clone(ptr %stack)" in
+        match String.index_opt thread_fns 'd' with
+        | _ -> (
+            let n = String.length needle and m = String.length thread_fns in
+            let rec find i =
+              if i + n > m then None
+              else if String.sub thread_fns i n = needle then Some i
+              else find (i + 1)
+            in
+            match find 0 with
+            | Some i ->
+                String.sub thread_fns 0 i
+                ^ "define i64 @__va_clone_raw(ptr %stack)"
+                ^ String.sub thread_fns (i + n) (m - i - n)
+            | None -> thread_fns)
+      in
+      renamed
+      ^ {|
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_detach(i64)
+
+define ptr @__va_pthread_entry(ptr %stack) {
+entry:
+  %tramp_slot = getelementptr i8, ptr %stack, i64 0
+  %tramp = load ptr, ptr %tramp_slot
+  %state_slot = getelementptr i8, ptr %stack, i64 8
+  %state = load ptr, ptr %state_slot
+  %code = call i32 %tramp(ptr %state)
+  %joined = icmp eq i32 %code, 0
+  br i1 %joined, label %done, label %detached
+detached:
+  %stack_base_slot = getelementptr i8, ptr %state, i64 32
+  %stack_base = load ptr, ptr %stack_base_slot
+  %tls_slot = getelementptr i8, ptr %state, i64 24
+  %tls = load ptr, ptr %tls_slot
+  %alt_slot = getelementptr i8, ptr %state, i64 56
+  %alt = load ptr, ptr %alt_slot
+  call void @__va_free_untracked(ptr %stack_base, i64 1052672)
+  call void @__va_free_untracked(ptr %tls, i64 131072)
+  call void @__va_free_untracked(ptr %alt, i64 8192)
+  call void @__va_free_untracked(ptr %state, i64 65536)
+  %panicked = icmp eq i32 %code, 2
+  br i1 %panicked, label %panic, label %done
+panic:
+  call void @__va_exit(i32 101)
+  br label %done
+done:
+  ret ptr null
+}
+
+define i64 @__va_clone(ptr %stack) {
+entry:
+  %tid_slot = alloca i64
+  %rc = call i32 @pthread_create(ptr %tid_slot, ptr null, ptr @__va_pthread_entry, ptr %stack)
+  %failed = icmp ne i32 %rc, 0
+  br i1 %failed, label %fail, label %ok
+fail:
+  ret i64 -1
+ok:
+  %tid = load i64, ptr %tid_slot
+  %ignored = call i32 @pthread_detach(i64 %tid)
+  ret i64 1
+}
+|}
+    else thread_fns
+  in
   String.concat ""
     [
       emit_errno t;

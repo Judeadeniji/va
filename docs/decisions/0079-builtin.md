@@ -130,11 +130,34 @@ Windows SDK, while VA still defines the entry symbol and links
 `/nodefaultlib` so no CRT startup is pulled in. The default Windows
 build is `none`: `va_start` entry, `kernel32` only, no CRT.
 
-Selecting `gnu` or `musl` currently records the C ABI fact and the
-LLVM triple but does not by itself link libc; `-lc` is still the
-explicit link request. That gap must not survive M3, because an ABI
-that silently means "no libc linked" is a hidden fact. The proposal
-to settle before M3 is below.
+Selecting `gnu` or `musl` is the libc opt-in and auto-links that libc
+from a sysroot (`VA_SYSROOT`, else the usual multiarch and musl
+prefixes), failing plainly with the searched directories when it
+cannot be found. There is no silent fallback to a no-libc link, and
+`-lc` under ABI `none` is an error naming the fix, so the ABI fact
+always reports what was actually linked. Linux `gnu`/`musl` links
+dynamically by default with `--static` as the opt-in; Linux `none`
+is static with direct syscalls; macOS `none` links `libSystem`
+dynamically as the OS interface only; Windows `none` links
+`kernel32` dynamically with no CRT; Windows `msvc` links the UCRT
+dynamically and remains unverified until tested with a Windows SDK.
+When libc is linked, the runtime uses libc startup (the C `main`
+entry, so CRT initialization, stdio flush, and exit handlers run)
+and pthread threading, so a spawned VA thread can call libc safely.
+
+The project default target is a full triple in `[targets] default`
+in `va.toml`; there is no separate `[target]` section. Precedence:
+`--target` with an explicit ABI wins; `--target` without an ABI
+takes the manifest ABI when the manifest OS matches the flag OS,
+else the OS default `none`; no flag takes the manifest default; no
+manifest default takes the host arch and OS with ABI `none`.
+`va env` prints the resolved triple and the source of each part.
+
+The runtime memory routines (`memcpy`, `memmove`, `memset`,
+`memcmp`, and the internal compare) carry the LLVM `nobuiltin`
+attribute so loop-idiom recognition cannot rewrite their byte loops
+into calls to themselves. They are weak definitions only when no
+libc is linked; with libc opted in, the libc symbols are used.
 
 macOS is the documented exception in form, not in principle. Raw
 syscalls are not a stable interface on macOS, so `libSystem` is the
@@ -163,7 +186,7 @@ tag in declaration order, `ptr_bits` as an integer, and the string
 facts as string literals. `va dump --builtin` prints the facts for
 the selected target and mode and needs no entry file. `va targets`
 lists targets with their ABI and the selected optimize value, and
-`va env` shows the selected target, ABI, and optimize value.
+`va env` shows the resolved target, the source of each part, linkage, and whether libc is linked.
 
 ## Findings recorded with M1
 

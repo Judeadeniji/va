@@ -40,4 +40,8 @@ val sanitize : string -> string
 val fn_symbol : string -> string
 (** LLVM symbol (without [@]) for a VA function name. *)
 
+val fn_symbol_ctx : ctx -> string -> string
+(** Like [fn_symbol], but a Linux libc target moves VA [main] to [va.main] so
+    the C runtime startup owns [main]. *)
+
 val datalayout : Va_base.Target.t -> string

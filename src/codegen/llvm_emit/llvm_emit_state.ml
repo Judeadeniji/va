@@ -264,18 +264,19 @@ let fn_target_symbol env path =
              | Some fn -> fn.Mir.fextern <> None
              | None -> false ->
           name
-      | [ name ] when List.mem_assoc name env.local_fns -> T.fn_symbol name
+      | [ name ] when List.mem_assoc name env.local_fns ->
+          T.fn_symbol_ctx env.ctx name
       | [ name ] -> "va.method." ^ T.sanitize name
       | _ -> (
           match List.assoc_opt joined env.local_fns with
-          | Some _ -> T.fn_symbol joined
+          | Some _ -> T.fn_symbol_ctx env.ctx joined
           | None ->
               if
                 List.exists
                   (fun seg ->
                     String.contains seg '.' || String.contains seg '/')
                   path
-              then T.fn_symbol joined
+              then T.fn_symbol_ctx env.ctx joined
               else "va.ext." ^ T.sanitize joined))
 
 let fn_thunk_symbol env path (v : Mir.value) =

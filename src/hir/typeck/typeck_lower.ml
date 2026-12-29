@@ -322,7 +322,16 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
         (fun (s : Ast.stmt) ->
           match s.sdesc with
           | Ast.Stmt_decl item -> splice_item ~dead item
-          | _ -> [])
+          | _ ->
+              (* Only declarations may appear in a top-level [if];
+                 anything else is rejected plainly instead of being
+                 silently dropped. A target-proven dead branch is
+                 skipped before this point, so it is not checked. *)
+              error ctx0 "E0315" s.sspan
+                "only declarations may appear inside a top-level `if`, \
+                 for                  example a function, type, constant, or \
+                 import. Move this                  statement into a function";
+              [])
         b.bstmts
     in
     expand_module_destructuring

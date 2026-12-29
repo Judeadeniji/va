@@ -513,7 +513,7 @@ let emit ?(sanitize = []) (t : Target.t) =
         bits;
       Printf.sprintf "@__va_panic_fn_len = internal %sglobal i%d 0\n" tls bits;
       "declare void @llvm.trap()\n"
-      ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) {\n"
+      ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) nobuiltin {\n"
       ^ "entry:\n  br label %loop\n"
       ^ "loop:\n  %i = phi i64 [0, %entry], [%next, %inc]\n"
       ^ "  %done = icmp uge i64 %i, %n\n  br i1 %done, label %eq, label %body\n"
@@ -530,7 +530,14 @@ let emit ?(sanitize = []) (t : Target.t) =
           (Option.map
              (fun sys -> (sys.asm, sys.constraints, sys.write_nr, sys.wide))
              (syscall3 t));
-      Llvm_emit_runtime_mem.weak_mem_fns;
+      (if Target.uses_libc t then
+         (* Libc provides the memory routines; declare the ones the
+            runtime itself calls. *)
+         "declare ptr @memcpy(ptr, ptr, i64)\n"
+         ^ "declare ptr @memmove(ptr, ptr, i64)\n"
+         ^ "declare ptr @memset(ptr, i32, i64)\n"
+         ^ "declare i32 @memcmp(ptr, ptr, i64)\n"
+       else Llvm_emit_runtime_mem.weak_mem_fns);
       Llvm_emit_runtime_mem.alloc_fns ~sanitize t;
       Llvm_emit_runtime_mem.stack_guard_fns t;
       (if t.freestanding || t.os = Target.Freestanding then
@@ -684,7 +691,7 @@ done:
   ret void
 }
 
-define void @__va_start(i64 %%argc, ptr %%argv, ptr %%envp) {
+define i32 @__va_run_main(i64 %%argc, ptr %%argv, ptr %%envp) {
 entry:
   store i64 %%argc, ptr @__va_argc
   store ptr %%argv, ptr @__va_argv
@@ -692,6 +699,12 @@ entry:
   %%color = call i1 @__va_color_enabled()
   %%status = call i32 @__va_main_entry()
   call void @__va_sanitize_leak_check()
+  ret i32 %%status
+}
+
+define void @__va_start(i64 %%argc, ptr %%argv, ptr %%envp) {
+entry:
+  %%status = call i32 @__va_run_main(i64 %%argc, ptr %%argv, ptr %%envp)
   call void @__va_flush_libc(i32 %%status)
   call void @__va_exit(i32 %%status)
   ret void

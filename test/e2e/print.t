@@ -27,7 +27,7 @@ Printing to stdout/stderr, default binary naming, diagnostic colors.
   >     return 0
   > }
   > EOF2
-  $ ../../src/main.exe run -lc puts.va
+  $ ../../src/main.exe run --target x86_64-linux-gnu puts.va
   hello from puts
   $ printf 'fn main(): i32 { x = 2\n return x }\n' > bad.va
   $ ../../src/main.exe check --color=always bad.va 2>&1 | head -1 | sed 's/\x1b/E/g'

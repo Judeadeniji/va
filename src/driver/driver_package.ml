@@ -23,6 +23,10 @@ type manifest = {
   mall_deps : dep list;
   (* every target's dependencies: the lockfile pins all of them *)
   mnative_libs : string list;
+  mdefault_target : string option;
+  (* [targets] default = "<arch>-<os>-<abi>" full triple *)
+  msupported_targets : string list;
+      (* [targets] supported = [...]; checked by the matrix (M3) *)
 }
 
 let read_file path =
@@ -176,6 +180,7 @@ type section =
   | Package
   | Deps of bool * string option
   | Native
+  | Targets
   | Unknown_section
 
 let classify_section (target : Va_base.Target.t) header errors =
@@ -184,8 +189,8 @@ let classify_section (target : Va_base.Target.t) header errors =
       Printf.sprintf
         "error[E0202]: unsupported section %s in va.toml, so nothing in it \
          would take effect. Supported sections are [package], [dependencies], \
-         [native], and target-specific dependencies like [target.'cfg(os = \
-         \"linux\")'.dependencies]"
+         [native], [targets], and target-specific dependencies like \
+         [target.'cfg(os = \"linux\")'.dependencies]"
         header
       :: !errors;
     Unknown_section
@@ -194,6 +199,7 @@ let classify_section (target : Va_base.Target.t) header errors =
   | "[package]" -> Package
   | "[dependencies]" -> Deps (true, None)
   | "[native]" -> Native
+  | "[targets]" -> Targets
   | _ ->
       let prefix = "[target." and suffix = ".dependencies]" in
       if
@@ -397,6 +403,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
   let name = ref None and version = ref None and edition = ref None in
   let deps = ref [] and all_deps = ref [] in
   let native_libs = ref [] and errors = ref [] in
+  let default_target = ref None and supported_targets = ref [] in
   List.iter
     (fun raw ->
       let line = String.trim raw in
@@ -443,6 +450,96 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                        [\"m\"]"
                       key
                     :: !errors
+            | Targets -> (
+                match key with
+                | "default" -> (
+                    match quoted_values value with
+                    | v :: _ -> (
+                        match String.split_on_char '-' v with
+                        | [ _; _; _ ] -> (
+                            match Va_base.Target.parse v with
+                            | Some t when Va_base.Target.valid_abi t.os t.abi ->
+                                if !default_target <> None then
+                                  errors :=
+                                    "error[E0202]: [targets] default is \
+                                     set                                      \
+                                     twice in va.toml. Keep one \
+                                     default                                      \
+                                     target triple" :: !errors
+                                else default_target := Some v
+                            | Some _ ->
+                                errors :=
+                                  Printf.sprintf
+                                    "error[E0202]: [targets] default `%s` \
+                                     in                                      \
+                                     va.toml names an ABI that does \
+                                     not                                      \
+                                     exist for that OS. Linux takes \
+                                     gnu,                                      \
+                                     musl, or none; Windows takes msvc \
+                                     or                                      \
+                                     none; other systems take none"
+                                    v
+                                  :: !errors
+                            | None ->
+                                errors :=
+                                  Printf.sprintf
+                                    "error[E0202]: [targets] default `%s` \
+                                     in                                      \
+                                     va.toml is not a target triple. \
+                                     Write                                      \
+                                     a full triple, for example default \
+                                     =                                      \
+                                     \"x86_64-linux-gnu\""
+                                    v
+                                  :: !errors)
+                        | _ ->
+                            errors :=
+                              Printf.sprintf
+                                "error[E0202]: [targets] default `%s` \
+                                 in                                  va.toml \
+                                 must be a full triple \
+                                 including                                  \
+                                 the ABI, for example default \
+                                 =                                  \
+                                 \"x86_64-linux-gnu\" \
+                                 or                                  \
+                                 \"x86_64-linux-none\""
+                                v
+                              :: !errors)
+                    | [] ->
+                        errors :=
+                          "error[E0202]: [targets] default in va.toml \
+                           needs                            a quoted full \
+                           triple, for example default \
+                           =                            \"x86_64-linux-gnu\""
+                          :: !errors)
+                | "supported" ->
+                    supported_targets := quoted_values value;
+                    List.iter
+                      (fun v ->
+                        match Va_base.Target.parse v with
+                        | Some t when Va_base.Target.valid_abi t.os t.abi -> ()
+                        | _ ->
+                            errors :=
+                              Printf.sprintf
+                                "error[E0202]: [targets] supported \
+                                 entry                                  `%s` \
+                                 in va.toml is not a valid \
+                                 target                                  \
+                                 triple, for example \"x86_64-linux-gnu\""
+                                v
+                              :: !errors)
+                      !supported_targets
+                | _ ->
+                    errors :=
+                      Printf.sprintf
+                        "error[E0202]: unknown key `%s` in [targets] \
+                         in                          va.toml. Supported keys \
+                         are default and supported,                          \
+                         for example default = \"x86_64-linux-gnu\""
+                        key
+                      :: !errors)
             | Package -> (
                 match (key, quoted_values value) with
                 | "name", v :: _ -> name := Some v
@@ -459,6 +556,8 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       mdeps = List.rev !deps;
       mall_deps = List.rev !all_deps;
       mnative_libs = !native_libs;
+      mdefault_target = !default_target;
+      msupported_targets = !supported_targets;
     },
     List.rev !errors )
 

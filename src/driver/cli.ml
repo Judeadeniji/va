@@ -25,6 +25,8 @@ type command =
 type config = {
   command : command;
   target : Va_base.Target.t option;
+  target_explicit_abi : bool;
+  link_static : bool;
   freestanding : bool;
   optimize : Va_base.Target.optimize;
   source : string option;
@@ -107,6 +109,8 @@ let default_config command =
   {
     command;
     target = None;
+    target_explicit_abi = false;
+    link_static = false;
     freestanding = false;
     optimize = Va_base.Target.Debug;
     source = None;
@@ -162,6 +166,7 @@ let bool_flags =
     "release-fast";
     "release-small";
     "freestanding";
+    "static";
     "debug-info";
     "check";
     "dry-run";
@@ -219,8 +224,20 @@ let apply_flag config name value =
   | "quiet" -> { config with quiet = true }
   | "target" -> (
       let value = need_value () in
-      match Va_base.Target.parse value with
-      | Some target -> { config with target = Some target }
+      match Va_base.Target.parse_partial value with
+      | Some (arch, os, abi) ->
+          let target =
+            Va_base.Target.make ~arch ~os
+              ~abi:
+                (match abi with
+                | Some abi -> abi
+                | None -> Va_base.Target.default_abi os)
+          in
+          {
+            config with
+            target = Some target;
+            target_explicit_abi = abi <> None;
+          }
       | None ->
           usage_error
             ("invalid --target value `" ^ value
@@ -244,6 +261,7 @@ let apply_flag config name value =
   | "release-fast" -> { config with optimize = Va_base.Target.Release_fast }
   | "release-small" -> { config with optimize = Va_base.Target.Release_small }
   | "freestanding" -> { config with freestanding = true }
+  | "static" -> { config with link_static = true }
   | "sanitize" -> { config with sanitize = Some (need_value ()) }
   | "debug-info" -> { config with debug_info = true }
   | "lib" -> { config with libs = config.libs @ [ need_value () ] }

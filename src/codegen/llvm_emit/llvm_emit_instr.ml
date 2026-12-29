@@ -391,7 +391,7 @@ let emit_instr st (instr : Mir.instr) =
           S.line st
             (Printf.sprintf
                "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0" agg
-               (T.fn_symbol name));
+               (T.fn_symbol_ctx st.S.env.S.ctx name));
           assign_typed st result
             (Printf.sprintf "insertvalue { ptr, ptr } %s, ptr %s, 1" agg env);
           ignore r

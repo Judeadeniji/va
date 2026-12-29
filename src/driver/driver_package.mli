@@ -17,6 +17,10 @@ type manifest = {
   mdeps : dep list;
   mall_deps : dep list;
   mnative_libs : string list;
+  mdefault_target : string option;
+  (* [targets] default = "<arch>-<os>-<abi>" full triple *)
+  msupported_targets : string list;
+      (* [targets] supported = [...]; checked by the matrix (M3) *)
 }
 
 val parse_manifest :

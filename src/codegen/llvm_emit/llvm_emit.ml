@@ -12,6 +12,7 @@ let main_wrapper ctx (m : Mir.module_) =
   | None -> ""
   | Some main ->
       let buf = Buffer.create 1024 in
+      let main_symbol = T.fn_symbol_ctx ctx "main" in
       Buffer.add_string buf
         "define i32 @__va_main_entry() {\n\
          entry:\n\
@@ -50,11 +51,12 @@ let main_wrapper ctx (m : Mir.module_) =
         m.Mir.mfns;
       (match main.Mir.fret with
       | Hir.Ty_void | Hir.Ty_never ->
-          Buffer.add_string buf "  call void @main()\n  ret i32 0\n"
+          Buffer.add_string buf
+            (Printf.sprintf "  call void @%s()\n  ret i32 0\n" main_symbol)
       | Hir.Ty_error_union _ ->
           Buffer.add_string buf
             (Printf.sprintf
-               "  %%result = call %s @main()\n\
+               "  %%result = call %s @%s()\n\
                \  %%tag = extractvalue %s %%result, 0\n\
                \  %%is.err = icmp ne i32 %%tag, 0\n\
                \  br i1 %%is.err, label %%main.err, label %%main.ok\n\
@@ -65,11 +67,13 @@ let main_wrapper ctx (m : Mir.module_) =
                 main.ok:\n\
                \  ret i32 0\n"
                (T.llvm_ty ctx main.Mir.fret)
+               main_symbol
                (T.llvm_ty ctx main.Mir.fret))
       | Hir.Ty_int _ ->
           Buffer.add_string buf
-            (Printf.sprintf "  %%result = call %s @main()\n"
-               (T.llvm_ty ctx main.Mir.fret));
+            (Printf.sprintf "  %%result = call %s @%s()\n"
+               (T.llvm_ty ctx main.Mir.fret)
+               main_symbol);
           if T.llvm_ty ctx main.Mir.fret = "i32" then
             Buffer.add_string buf "  ret i32 %result\n"
           else
@@ -84,8 +88,9 @@ let main_wrapper ctx (m : Mir.module_) =
       | Hir.Ty_union _ | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _
       | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
           Buffer.add_string buf
-            (Printf.sprintf "  call %s @main()\n  ret i32 0\n"
-               (T.llvm_ty ctx main.Mir.fret)));
+            (Printf.sprintf "  call %s @%s()\n  ret i32 0\n"
+               (T.llvm_ty ctx main.Mir.fret)
+               main_symbol));
       Buffer.add_string buf "}\n";
       Buffer.contents buf
 

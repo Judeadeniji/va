@@ -34,7 +34,7 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   x86_64-linux-musl (abi: musl, optimize: debug)
   $ ../../src/main.exe env --target x86_64-windows | grep -E '^(target|abi|optimize):'
   target: x86_64-windows-none
-  abi: none
+  abi: none (from OS default)
   optimize: debug
   $ cat > facts.va <<'EOF'
   > const fmt = @import("fmt")

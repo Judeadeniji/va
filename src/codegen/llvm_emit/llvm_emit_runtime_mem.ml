@@ -1,9 +1,12 @@
 open Va_base
 open Va_mir
 
+(* nobuiltin on every routine: without it LLVM loop-idiom recognition
+   may rewrite the byte loop into a call to the very function being
+   defined, recursing forever at higher optimize levels. *)
 let weak_mem_fns =
   {|
-define weak ptr @memcpy(ptr %dst, ptr %src, i64 %n) {
+define weak ptr @memcpy(ptr %dst, ptr %src, i64 %n) nobuiltin {
 entry:
   br label %loop
 loop:
@@ -21,7 +24,7 @@ done_exit:
   ret ptr %dst
 }
 
-define weak ptr @memmove(ptr %dst, ptr %src, i64 %n) {
+define weak ptr @memmove(ptr %dst, ptr %src, i64 %n) nobuiltin {
 entry:
   %fwd = icmp ule ptr %dst, %src
   br i1 %fwd, label %forward, label %backward
@@ -45,7 +48,7 @@ done_exit:
   ret ptr %dst
 }
 
-define weak ptr @memset(ptr %dst, i32 %v, i64 %n) {
+define weak ptr @memset(ptr %dst, i32 %v, i64 %n) nobuiltin {
 entry:
   %byte = trunc i32 %v to i8
   br label %loop
@@ -62,7 +65,7 @@ done_exit:
   ret ptr %dst
 }
 
-define weak i32 @memcmp(ptr %a, ptr %b, i64 %n) {
+define weak i32 @memcmp(ptr %a, ptr %b, i64 %n) nobuiltin {
 entry:
   %r = call i32 @__va_memcmp(ptr %a, ptr %b, i64 %n)
   ret i32 %r

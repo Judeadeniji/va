@@ -30,10 +30,11 @@ fn main(): i32 {
 }
 ```
 
-Run it with the C library linked explicitly:
+Run it with libc opted into through the ABI. Selecting `gnu` or
+`musl` is the opt-in, and the compiler links that libc itself:
 
 ```sh
-va run -lc prog.va
+va run --target x86_64-linux-gnu prog.va
 ```
 
 Output:
@@ -53,11 +54,14 @@ Three things to notice:
 - The call sits inside `unsafe`. Calling foreign code is one of the
   operations that requires it, because the compiler cannot check what
   the other side does with the pointers you hand it.
-- Linking is explicit. `-lc` links libc, the same flag convention as
-  a C compiler, and it is repeatable for more libraries. Without it,
-  the declaration still type-checks, but the link fails with an
-  undefined symbol error naming `puts`. VA links nothing behind your
-  back.
+- Linking is explicit, and the ABI is the switch. The default ABI is
+  `none`, which links no libc at all, so the declaration type-checks
+  but the link fails with an undefined symbol error naming `puts`.
+  Selecting a `gnu` or `musl` target opts into that libc and links it
+  automatically, so `builtin.abi` always reports what was actually
+  linked. Asking for `-lc` under ABI `none` is an error naming the
+  fix, for the same reason. Other libraries still link with `-l`,
+  repeatable, as with a C compiler.
 
 Leave out the `unsafe` block and the compiler stops you at the call
 site:
@@ -87,7 +91,7 @@ fn main(): void | io.IoError {
 }
 ```
 
-Run with `va run -lc prog.va`. Output:
+Run with `va run --target x86_64-linux-gnu prog.va`. Output:
 
 ```text
 5
@@ -311,6 +315,22 @@ Check the other target explicitly, for example
 `va check --target x86_64-windows prog.va`, to catch errors in the
 branch this target skipped.
 
+Top-level `if` is deliberately conservative about declarations that
+are dead for non-target reasons, such as a constant flag or an
+optimize check. The taken branch's declarations become part of the
+module. The dead branch's declarations are still type-checked, with
+errors reported and warnings suppressed, but nothing from them is
+exported or compiled, and their names shadow the taken names only
+while they are being checked. That means a dead declaration may not
+freely build on other dead declarations the way taken code does: in
+particular, a dead type is not registered the way a taken type is, so
+a dead function using a dead type of the same name as a taken type
+sees the taken one. Keep checked-dead declarations simple and
+self-contained, or make the condition a target fact when the branch
+is really per-platform. Only declarations may appear inside a
+top-level `if`; a statement there is an error, unless the branch is
+target-proven dead and skipped entirely.
+
 The same branch form works for the other constants:
 
 ```va
@@ -384,15 +404,53 @@ want a name.
 
 Targets are named architecture, operating system, and optionally ABI,
 such as `x86_64-linux`, `x86_64-linux-gnu`, `x86_64-windows-msvc`, or
-`wasm32-wasi`. The ABI is the C ABI your program opted into. The
-default is `none` on every operating system, Windows included: a
-default Windows build uses the `kernel32` OS interface and links no
-CRT, and selecting `msvc` is the explicit CRT opt-in. VA links no
-libc by default, and on Linux you ask for one explicitly with a
-`gnu` or `musl` target and a link flag. The
-canonical target name always shows the ABI, as in
-`x86_64-linux-none`. `va targets` lists the targets with their ABI,
-`va env` shows the selected one, and `va dump --builtin` prints every
+`wasm32-wasi`. The ABI is the C ABI your program opted into, and it
+is the libc switch: there is no separate flag that could disagree
+with it. The canonical target name always shows the ABI, as in
+`x86_64-linux-none`.
+
+What each ABI links:
+
+| Target | Links |
+| --- | --- |
+| Linux `none` | Nothing. Static, direct syscalls, no libc. |
+| Linux `gnu` / `musl` | That libc, dynamic by default. `--static` links it statically. |
+| macOS `none` | `libSystem`, dynamic, as the OS interface only. There is no fully static macOS binary and no libc opt-in. |
+| Windows `none` | `kernel32`, dynamic, no CRT. |
+| Windows `msvc` | The UCRT, dynamic. This is the explicit CRT opt-in, and it is unverified until tested with a Windows SDK. |
+
+`none` means no libc, not always static. Where the operating system
+requires its own library, that library is the OS interface, not a
+libc dependence of VA code.
+
+When libc is linked, the runtime uses it properly: the C startup code
+runs first and initializes libc, VA threads are pthreads so a spawned
+thread can call libc safely, and returning from `main` flushes stdio
+and runs exit handlers. If the selected libc cannot be found, the
+build fails plainly, naming the directories searched. Point
+`VA_SYSROOT` at a sysroot containing the libc development files, or
+install them. The compiler never silently falls back to a no-libc
+link, because then `builtin.abi` would be lying.
+
+A project can set its default target in `va.toml`. The default is a
+full triple including the ABI, because the ABI is never guessed:
+
+```toml
+[targets]
+default = "x86_64-linux-gnu"
+```
+
+Target selection, in order:
+
+1. `--target` with an explicit ABI wins outright.
+2. `--target` without an ABI takes the manifest ABI when the manifest
+   default is for the same OS, and the OS default `none` otherwise.
+3. No flag: the manifest `[targets] default`.
+4. No manifest default: the host architecture and OS, ABI `none`.
+
+`va env` prints the resolved triple and where each part came from, so
+there is never a guess about which target a build used. `va targets`
+lists the targets with their ABI, and `va dump --builtin` prints every
 fact for a target and mode without needing a source file:
 
 ```sh
@@ -550,8 +608,9 @@ exactly how that platform layer is written.
 Recall why this works at all: the runtime and standard library never
 depended on libc in the first place. The helpers a compiler normally
 borrows from C, such as `memcpy` and `memset`, are provided by the VA
-runtime itself. Linking libc with `-lc` is a choice you make per
-program, for the libraries you call, not a foundation VA stands on.
+runtime itself. Linking libc by selecting a `gnu`, `musl`, or `msvc`
+ABI is a choice you make per program, for the libraries you call, not
+a foundation VA stands on.
 
 ## The unsafe boundary, recapped
 
@@ -576,9 +635,10 @@ should accompany each one explaining why the operation is sound.
 
 - Calling an `extern` function outside `unsafe`. The diagnostic is
   E0400 and names the function; wrap the call, tightly.
-- Forgetting `-lc` and chasing the undefined symbol error. The
-  declaration is not the link. If the symbol lives in a library, name
-  the library.
+- Forgetting the ABI opt-in and chasing the undefined symbol error.
+  The declaration is not the link. If the symbol lives in libc, select
+  a `gnu` or `musl` target; if it lives in another library, name that
+  library with `-l`.
 - Passing a `str` where C wants `[*:0]u8`, or the reverse. They are
   different types on purpose. Convert explicitly at the boundary.
 - Sending a plain struct to C without `#[c]`. It may happen to match
@@ -595,8 +655,10 @@ should accompany each one explaining why the operation is sound.
 
 ## Summary
 
-- `extern "c" fn` declares a C function; calls require `unsafe` and
-  an explicit link flag such as `-lc`. Nothing links by default.
+- `extern "c" fn` declares a C function; calls require `unsafe`.
+  Nothing links by default: libc is opted into by selecting a `gnu`,
+  `musl`, or `msvc` ABI, which auto-links it, and other libraries link
+  with `-l`.
 - `[*:0]u8` is the null-terminated C string type, distinct from
   `str`. String literals convert at the call site.
 - `pub extern "c" fn` with a body exports to C. Calling it from VA
@@ -623,7 +685,8 @@ should accompany each one explaining why the operation is sound.
 
 1. Declare C's `abs` as `extern "c" fn abs(n: i32): i32`, call it
    inside `unsafe`, and print the result for a negative input. Build
-   with and without `-lc` and compare the failures.
+   with the default target and with `--target x86_64-linux-gnu`, and
+   compare the failures.
 2. Write a `#[c]` struct matching a C struct you know, and assert its
    size and field offsets with the layout intrinsics. Then remove the
    attribute and see whether anything changes on your target.

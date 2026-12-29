@@ -157,13 +157,16 @@ and lower_switch ops st e scrutinee arms =
     match known_scrutinee st scrutinee with
     | None -> None
     | Some value ->
+        (* A guarded arm whose label matches may or may not run, so
+           it stops the fold: picking a later arm would ignore the
+           guard. Only label-mismatched arms may be skipped. *)
         let rec pick = function
           | [] -> None
           | arm :: rest -> (
               match (arm_label arm, arm.Hir.aguard, arm.Hir.apayload) with
               | Some None, None, [] -> Some arm
               | Some (Some label), None, [] when label = value -> Some arm
-              | Some (Some _), _, _ -> pick rest
+              | Some (Some label), _, _ when label <> value -> pick rest
               | _ -> None)
         in
         pick arms
@@ -182,7 +185,23 @@ and lower_switch ops st e scrutinee arms =
       B.pop_scope st;
       if B.is_terminated st then value
       else Lower_hir_expr.coerce st value e.Hir.ety span
-  | None -> lower_switch_unfolded ops st e scrutinee arms
+  | None ->
+      (* Known scrutinee but no fold (a guard decides): arms whose
+         label cannot match are dead. They were type-checked already
+         (or skipped under the target-fact rule); drop them here so
+         no dead switch body reaches MIR or LLVM in any mode. *)
+      let arms =
+        match known_scrutinee st scrutinee with
+        | None -> arms
+        | Some value ->
+            List.filter
+              (fun arm ->
+                match arm_label arm with
+                | Some (Some label) -> label = value
+                | Some None | None -> true)
+              arms
+      in
+      lower_switch_unfolded ops st e scrutinee arms
 
 and lower_switch_unfolded ops st e scrutinee arms =
   let span = e.Hir.espan in

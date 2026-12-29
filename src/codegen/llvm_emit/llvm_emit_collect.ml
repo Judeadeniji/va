@@ -120,9 +120,13 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                    String.starts_with ~prefix:"__va_host_" last
                    || String.starts_with ~prefix:"__va_backdrop_" last
                    || last = "__va_now_ns"
-                   || last = "__va_captured_errno_value") ->
-          (* __va_* symbols are defined by the runtime in this module;
-             a declaration would redefine them. *)
+                   || last = "__va_captured_errno_value"
+                   || List.mem last [ "memcpy"; "memmove"; "memset"; "memcmp" ])
+        ->
+          (* __va_* symbols and the memory routines are declared or
+             defined by the runtime in this module (weak definitions
+             without libc, canonical declarations with it); a second
+             declaration would redefine them. *)
           let param_tys =
             List.map (fun (p : Mir.value) -> p.Mir.vty) fn.Mir.fparams
           in

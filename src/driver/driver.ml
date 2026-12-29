@@ -1,10 +1,6 @@
 open Va_base
 
-let target_of_config (config : Cli.config) =
-  let base =
-    match config.target with Some target -> target | None -> Target.default
-  in
-  { base with optimize = config.optimize; freestanding = config.freestanding }
+let target_of_config = Driver_target.target_of_config
 
 let canonical_path path =
   match Driver_modules.stdlib_identity_of_path path with
@@ -647,7 +643,7 @@ let run () =
       | Cli.Lint -> Driver_tooling.lint config
       | Cli.New -> Driver_tooling.new_package config
       | Cli.Init -> Driver_tooling.init_package config
-      | Cli.Env ->
+      | Cli.Env -> (
           let exe_dir = Filename.dirname Sys.argv.(0) in
           let lib =
             match Sys.getenv_opt "VA_LIB" with
@@ -666,11 +662,10 @@ let run () =
           Printf.printf "lib: %s\n" lib;
           Printf.printf "std: %s\n" (Filename.concat lib "std");
           Printf.printf "cache: %s\n" cache;
-          let target = target_of_config config in
-          Printf.printf "target: %s\n" (Va_base.Target.target_name target);
-          Printf.printf "abi: %s\n" (Va_base.Target.abi_to_string target.abi);
-          Printf.printf "optimize: %s\n"
-            (Va_base.Target.optimize_to_string target.optimize)
+          match Driver_target.resolve config with
+          | Error msg -> fail config msg
+          | Ok resolution ->
+              List.iter print_endline (Driver_target.describe resolution))
       | Cli.Targets ->
           (* Every arch/OS pair with its default ABI, plus the explicit
              libc and no-CRT variants a program can opt into. The

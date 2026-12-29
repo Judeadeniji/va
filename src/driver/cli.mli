@@ -32,6 +32,8 @@ type command =
 type config = {
   command : command;
   target : Va_base.Target.t option;
+  target_explicit_abi : bool;
+  link_static : bool;
   freestanding : bool;
   optimize : Va_base.Target.optimize;
   source : string option;

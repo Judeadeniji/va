@@ -19,6 +19,7 @@ type t = {
   ptr_bits : int;
   optimize : optimize;
   freestanding : bool;
+  link_static : bool;
 }
 
 val compiler_version : string
@@ -28,6 +29,18 @@ val all_abi : abi list
 val is_unix : os -> bool
 val entry_symbol : t -> string
 val default_abi : os -> abi
+
+(** Selecting a C ABI is the libc opt-in: [Gnu]/[Musl] on Linux and [Msvc] on
+    Windows link that C library; [Abi_none] links no libc. *)
+
+val uses_libc : t -> bool
+val valid_abi : os -> abi -> bool
+
+(** Human linkage summary for [va env]. [Abi_none] means no libc, not always
+    static: macOS links libSystem and Windows kernel32 dynamically as their OS
+    interfaces. *)
+
+val linkage : t -> string
 
 (** Canonical LLVM target triple for this target. *)
 
@@ -48,6 +61,11 @@ val make : arch:arch -> os:os -> abi:abi -> t
     non-freestanding target. *)
 
 val parse : string -> t option
+
+(** Like [parse], but reports whether the ABI was written, so target precedence
+    can tell an unspecified ABI from an explicit [none]. *)
+
+val parse_partial : string -> (arch * os * abi option) option
 val default : t
 val show : t -> string
 

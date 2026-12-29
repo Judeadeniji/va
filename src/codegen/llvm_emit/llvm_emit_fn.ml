@@ -129,7 +129,7 @@ let emit_fn env (fn : Mir.fn) =
   let symbol =
     match fn.Mir.fextern with
     | Some _ when fn.Mir.fhas_body -> "va.impl." ^ T.sanitize fn.Mir.fname
-    | Some _ | None -> T.fn_symbol fn.Mir.fname
+    | Some _ | None -> T.fn_symbol_ctx ctx fn.Mir.fname
   in
   let params =
     String.concat ", "

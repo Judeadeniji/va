@@ -37,8 +37,12 @@ Grouped help, subcommand help for every command, env/targets/version, emit flags
   std: X
   cache: X
   target: X
+  arch: X
+  os: X
   abi: X
   optimize: X
+  linkage: X
+  libc: X
   $ ../../src/main.exe targets | head -3
   x86_64-linux-none (abi: none, optimize: debug)
   x86_64-linux-gnu (abi: gnu, optimize: debug)

@@ -43,11 +43,12 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 
 | Option | Meaning |
 | --- | --- |
-| `-t`, `--target <ARCH-OS[-ABI]>` | Target, for example `x86_64-linux`, `x86_64-linux-gnu`, or `wasm32-wasi`. Default host. See `va targets`. Also on `lex`, `lsp`, and `env`. |
+| `-t`, `--target <ARCH-OS[-ABI]>` | Target, for example `x86_64-linux`, `x86_64-linux-gnu`, or `wasm32-wasi`. The ABI is the libc opt-in. Resolution: explicit ABI flag, then manifest ABI on OS match, then manifest `[targets] default`, then host with ABI `none`. See `va targets` and `va env`. Also on `lex`, `lsp`, and `env`. |
+| `--static` | Link libc statically (`gnu`/`musl` only; dynamic by default there). Linux `none` is already static. |
 | `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. The language fact is `builtin.optimize`; there is no `builtin.mode`. |
 | `--release-safe` | Optimized, all safety checks kept. |
 | `--release-fast` | Optimized for speed, costly checks dropped, no undefined behavior emitted. |
-| `--release-small` | Optimized for size, safety checks kept. Currently fails in the backend; see chapter 14. |
+| `--release-small` | Optimized for size, safety checks kept. |
 | `--freestanding` | Build without a hosted runtime. |
 | `--sanitize <address,leak,thread,undefined>` | Enable sanitizer checks. |
 | `-g`, `--debug-info` | Emit debug info. |
@@ -103,7 +104,7 @@ the current directory.
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
 | `completions` | `va completions <bash\|zsh\|fish>` | Print shell completions to stdout. Other shell names exit 2. | 0, 1, 2, 101 |
-| `env` | `va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>]` | Print version, lib path, std path, cache dir, and the selected target, ABI, and optimize value. | 0, 1, 2, 101 |
+| `env` | `va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>] [--static]` | Print version, lib path, std path, cache dir, the resolved target with the source of each part, linkage, and whether libc is linked. | 0, 1, 2, 101 |
 | `targets` | `va targets [--mode <MODE>]` | List supported targets with ABI and optimize, one per line. | 0, 1, 2, 101 |
 | `help` | `va help [COMMAND]` | Grouped help, or one command's help. Unknown command exits 2. | 0, 1, 2, 101 |
 | `version` | `va version` | Print the version. Same as `va -V` and `va --version`. | 0, 1, 2, 101 |
@@ -112,9 +113,14 @@ Supported targets: `x86_64`, `aarch64`, `riscv64`, `x86`, `arm`, and
 `wasm32`, each for `linux`, `macos`, `windows`, `freebsd`, `wasi`, and
 `freestanding`, written as `ARCH-OS` or `ARCH-OS-ABI` (for example
 `aarch64-linux`, `x86_64-linux-gnu`, `wasm32-wasi`). The ABI is `gnu`,
-`musl`, `msvc`, or `none`. The default is `none` on every OS,
-Windows included: VA links no libc by default, and `msvc` is the
-explicit CRT opt-in.
+`musl`, `msvc`, or `none`. Selecting `gnu`, `musl`, or `msvc` opts
+into that libc and auto-links it from a sysroot (`VA_SYSROOT` or the
+usual prefixes), failing plainly if it cannot be found. `none` links
+no libc: static with direct syscalls on Linux, dynamic `libSystem`
+as the OS interface on macOS, dynamic `kernel32` with no CRT on
+Windows. `msvc` links the UCRT and is unverified until tested with a
+Windows SDK. A project default goes in `va.toml` as a full triple:
+`[targets] default = "x86_64-linux-gnu"`.
 
 ## Exit codes, summarized
 
@@ -127,6 +133,10 @@ explicit CRT opt-in.
 | other | `va run` forwards the program's own exit code. |
 
 ## Environment variables
+
+`VA_SYSROOT` points at a sysroot containing the selected libc
+development files, used when a `gnu` or `musl` target auto-links
+libc. Without it, the usual multiarch and musl prefixes are searched.
 
 | Variable | Effect |
 | --- | --- |
