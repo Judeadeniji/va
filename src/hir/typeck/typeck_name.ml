@@ -469,7 +469,9 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
            carries the field's name, name it instead of suggesting the
            field be widened. *)
         let accessor_hint sname =
-          if sname = "Allocator" then
+          if (sname = "Duration" || sname = "Instant") && id.name = "ns" then
+            ". Use the `nanos()` accessor instead"
+          else if sname = "Allocator" then
             ". Build one with `mem.allocator_from_raw` inside `unsafe`, \
              dispatch raw through `mem.allocator_raw_alloc` and its siblings \
              inside `unsafe`, or use the `mem` helpers"

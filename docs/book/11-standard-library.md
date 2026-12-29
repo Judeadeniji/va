@@ -625,21 +625,28 @@ powf 0.25 rem 1.5 nan true inf true
 
 ## Time and text: `time` and `string`
 
-The `time` package is pure arithmetic. It converts between civil dates
-and day counts and does duration math, but it never reads a clock; reading
-the wall clock is a hosted operation and does not exist in the library
-yet. `time.Duration` is a nanosecond count built with `duration_nanos`,
-`duration_micros`, `duration_millis`, or `duration_seconds`, combined with
-`duration_add` and `duration_sub`, and read back with
-`duration_millis_total` and `duration_seconds_total`. `time.Instant` is a
-point in time as nanoseconds since an unspecified epoch; only differences
+The `time` package converts between civil dates and day counts, does
+duration math, and reads both clocks: `time.now_monotonic()` for
+measuring elapsed time, `time.now_wall()` for timestamps.
+`time.Duration` is opaque, built with `time.Duration.from_nanos(n)`,
+`from_micros`, `from_millis`, or `from_seconds`, combined with
+`add(other)` and `sub(other)`, and read back with `nanos()`,
+`micros()`, `millis()`, and `seconds()` totals. `time.Instant` is
+opaque too, a point in time on one clock's scale; only differences
 between instants from the same clock are meaningful, through
-`instant_add` and `instant_diff`. For dates, `days_from_civil(y, m, d)`
-and `civil_from_days(n)` convert both ways (day 0 is 1970-01-01),
-`date_add_days` and `date_diff_days` do date arithmetic, `is_leap` and
-`days_in_month` answer calendar questions, `weekday(date)` returns 0 for
-Sunday through 6 for Saturday, and `format_iso(buf, date)` writes
-`YYYY-MM-DD` into your buffer.
+`add(duration)` and `diff(other)`, with `nanos()` for the raw reading
+and `time.Instant.from_nanos(n)` for values from elsewhere. The unit
+constants are `time.NANOS_PER_MICRO`, `NANOS_PER_MILLI`, and
+`NANOS_PER_SECOND`. For dates, `time.days_from_civil(y, m, d)` and
+`time.Date.from_days(n)` convert both ways (day 0 is 1970-01-01),
+`add_days(n)` and `diff_days(other)` do date arithmetic, `is_leap` and
+`days_in_month` answer calendar questions, `weekday()` returns 0 for
+Sunday through 6 for Saturday, and `format_iso(buf)` writes
+`YYYY-MM-DD` into your buffer. `time.Date` is plain data, so its
+`year`, `month`, and `day` fields stay public. The `math` package is
+plain functions (`math.sqrt`, `math.gcd`, and friends) with
+`SCREAMING_CASE` constants `math.PI`, `math.TAU`, and `math.E`; there
+is no receiver to put them on.
 
 The `string` package is the checked boundary between bytes and text.
 `string.validate(bytes)` and `string.is_valid(bytes)` check UTF-8;
@@ -658,16 +665,16 @@ const time = @import("time")
 const string = @import("string")
 
 fn main(): void | error {
-    const date = time.civil_from_days(11016)
+    const date = time.Date.from_days(11016)
     var date_buf: [16]u8
-    fmt.println("date {} weekday {} leap {} dim {}", [time.format_iso(date_buf[0..16], date)?, time.weekday(date), time.is_leap(2000), time.days_in_month(2024, 2)])?
-    fmt.println("days {} diff {} plus {}", [time.days_from_civil(2000, 2, 29), time.date_diff_days(time.date_add_days(date, 1), date), time.format_iso(date_buf[0..16], time.date_add_days(date, 1))?])?
+    fmt.println("date {} weekday {} leap {} dim {}", [date.format_iso(date_buf[0..16])?, date.weekday(), time.is_leap(2000), time.days_in_month(2024, 2)])?
+    fmt.println("days {} diff {} plus {}", [time.days_from_civil(2000, 2, 29), date.add_days(1).diff_days(date), date.add_days(1).format_iso(date_buf[0..16])?])?
 
-    const d = time.duration_add(time.duration_seconds(2), time.duration_millis(500))
-    fmt.println("duration ms {} s {}", [time.duration_millis_total(d), time.duration_seconds_total(d)])?
-    const t0: time.Instant = { ns: 1000000000 }
-    const t1 = time.instant_add(t0, time.duration_seconds(2))
-    fmt.println("instant diff s {}", [time.duration_seconds_total(time.instant_diff(t1, t0))])?
+    const d = time.Duration.from_seconds(2).add(time.Duration.from_millis(500))
+    fmt.println("duration ms {} s {}", [d.millis(), d.seconds()])?
+    const t0 = time.Instant.from_nanos(1000000000)
+    const t1 = t0.add(time.Duration.from_seconds(2))
+    fmt.println("instant diff s {}", [t1.diff(t0).seconds()])?
 
     var buf: [32]u8
     fmt.println("upper {} lower {} count {}", [string.ascii_upper(buf[0..32], "va")?, string.ascii_lower(buf[0..32], "VA")?, string.char_count("hello")])?
@@ -742,7 +749,7 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     var storage: [0]str
     const code = process.run(bd, "/bin/true", storage[0..0])?
     const t0 = time.now_monotonic()
-    fmt.println("child {} clock {}", [code, time.now_monotonic().ns >= t0.ns])?
+    fmt.println("child {} clock {}", [code, time.now_monotonic().nanos() >= t0.nanos()])?
     return
 }
 ```

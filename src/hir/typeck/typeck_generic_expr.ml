@@ -217,6 +217,7 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
     | "String" -> Some "string"
     | "Duration" -> Some "duration"
     | "Instant" -> Some "instant"
+    | "Date" -> Some "date"
     | _ -> None
   in
   let assoc_call =
@@ -235,6 +236,7 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                "from_micros";
                "from_millis";
                "from_seconds";
+               "from_days";
              ] -> (
         let ctor_name type_name =
           assoc_prefix type_name

@@ -35,9 +35,9 @@ compiler-backed fmt print family keeps working alongside them.
   >     fmt.write_str(&w, "n=")?
   >     fmt.write_i64(&w, math.gcd(48, 36))?
   >     fmt.println("writer {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }])?
-  >     const date = time.civil_from_days(11016)
+  >     const date = time.Date.from_days(11016)
   >     var date_buf: [16]u8
-  >     fmt.println("date {} weekday {} upper {}", [time.format_iso(date_buf[0..16], date)?, time.weekday(date), string.ascii_upper(out_buf[0..64], "va")?])?
+  >     fmt.println("date {} weekday {} upper {}", [date.format_iso(date_buf[0..16])?, date.weekday(), string.ascii_upper(out_buf[0..64], "va")?])?
   >     fmt.println("sqrt ok {}", [math.sqrt(16.0)])?
   >     return
   > }
@@ -105,4 +105,22 @@ spellings and field reads are rejected, naming the method form.
   > EOF
   $ ../../src/main.exe check private_field.va 2>&1 | grep -o "len()" | head -1; ../../src/main.exe check private_field.va 2>/dev/null; echo exit=$?
   len()
+  exit=1
+
+Duration and Instant are opaque: the prefixed constructors and the
+ns field are rejected.
+
+  $ cat > prefixed_time.va <<'EOF'
+  > const time = @import("time")
+  > fn main(): i64 { return time.duration_seconds(2).nanos() }
+  > EOF
+  $ ../../src/main.exe check prefixed_time.va 2>&1 | grep -c "pub(package)"; ../../src/main.exe check prefixed_time.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > private_ns.va <<'EOF'
+  > const time = @import("time")
+  > fn main(): i64 { return time.Duration.from_seconds(2).ns }
+  > EOF
+  $ ../../src/main.exe check private_ns.va 2>&1 | grep -o "nanos()" | head -1; ../../src/main.exe check private_ns.va 2>/dev/null; echo exit=$?
+  nanos()
   exit=1

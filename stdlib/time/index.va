@@ -1,61 +1,104 @@
 /// Calendar and duration arithmetic, plus clock reads.
 ///
 /// Date and duration math is pure. `now_monotonic()` and
-/// `now_wall()` read the hosted clocks.
+/// `now_wall()` read the hosted clocks. `Duration` and `Instant`
+/// are opaque: build them with `Duration.from_seconds(2)` and
+/// friends, read them with `nanos()`, `millis()`, and `seconds()`,
+/// and combine them with receiver methods. There is no public
+/// nanosecond field to forge or to mix up between the two types.
 
 const mem = @import("mem")
 
 extern "c" fn __va_host_clock_ns(clock: i64): i64
 
+pub const NANOS_PER_MICRO: i64 = 1000
+pub const NANOS_PER_MILLI: i64 = 1000000
+pub const NANOS_PER_SECOND: i64 = 1000000000
+
+/// A span of time. The representation is private.
 pub struct Duration {
-    pub ns: i64
+    ns: i64
 }
 
-pub fn duration_nanos(ns: i64): Duration {
+/// `Duration.from_nanos(ns)`.
+pub(package) fn duration_from_nanos(ns: i64): Duration {
     return Duration { ns: ns }
 }
 
-pub fn duration_micros(us: i64): Duration {
-    return Duration { ns: us * 1000 }
+/// `Duration.from_micros(us)`.
+pub(package) fn duration_from_micros(us: i64): Duration {
+    return Duration { ns: us * NANOS_PER_MICRO }
 }
 
-pub fn duration_millis(ms: i64): Duration {
-    return Duration { ns: ms * 1000000 }
+/// `Duration.from_millis(ms)`.
+pub(package) fn duration_from_millis(ms: i64): Duration {
+    return Duration { ns: ms * NANOS_PER_MILLI }
 }
 
-pub fn duration_seconds(s: i64): Duration {
-    return Duration { ns: s * 1000000000 }
+/// `Duration.from_seconds(s)`.
+pub(package) fn duration_from_seconds(s: i64): Duration {
+    return Duration { ns: s * NANOS_PER_SECOND }
 }
 
-pub fn duration_add(a: Duration, b: Duration): Duration {
-    return Duration { ns: a.ns + b.ns }
+/// Total nanoseconds.
+pub(package) fn duration_nanos(self: Duration): i64 {
+    return self.ns
 }
 
-pub fn duration_sub(a: Duration, b: Duration): Duration {
-    return Duration { ns: a.ns - b.ns }
+/// Total whole microseconds, truncating toward zero.
+pub(package) fn duration_micros(self: Duration): i64 {
+    return self.ns / NANOS_PER_MICRO
 }
 
-pub fn duration_millis_total(d: Duration): i64 {
-    return d.ns / 1000000
+/// Total whole milliseconds, truncating toward zero.
+pub(package) fn duration_millis(self: Duration): i64 {
+    return self.ns / NANOS_PER_MILLI
 }
 
-pub fn duration_seconds_total(d: Duration): i64 {
-    return d.ns / 1000000000
+/// Total whole seconds, truncating toward zero.
+pub(package) fn duration_seconds(self: Duration): i64 {
+    return self.ns / NANOS_PER_SECOND
+}
+
+pub(package) fn duration_add(self: Duration, other: Duration): Duration {
+    return Duration { ns: self.ns + other.ns }
+}
+
+pub(package) fn duration_sub(self: Duration, other: Duration): Duration {
+    return Duration { ns: self.ns - other.ns }
+}
+
+pub(package) fn duration_is_zero(self: Duration): bool {
+    return self.ns == 0
 }
 
 /// A point in time as nanoseconds since an unspecified epoch.
 /// Only differences between instants from the same clock are
-/// meaningful.
+/// meaningful. The representation is private.
 pub struct Instant {
-    pub ns: i64
+    ns: i64
 }
 
-pub fn instant_add(t: Instant, d: Duration): Instant {
-    return Instant { ns: t.ns + d.ns }
+/// `Instant.from_nanos(ns)`: an instant at `ns` on the caller's
+/// clock scale, for tests and for values read from elsewhere.
+pub(package) fn instant_from_nanos(ns: i64): Instant {
+    return Instant { ns: ns }
 }
 
-pub fn instant_diff(a: Instant, b: Instant): Duration {
-    return Duration { ns: a.ns - b.ns }
+/// Nanoseconds since the clock's epoch. Only meaningful against
+/// instants from the same clock.
+pub(package) fn instant_nanos(self: Instant): i64 {
+    return self.ns
+}
+
+pub(package) fn instant_add(self: Instant, d: Duration): Instant {
+    return Instant { ns: self.ns + d.ns }
+}
+
+/// How long after `other` this instant is: `a.diff(b)` is
+/// positive when `a` is after `b`.
+pub(package) fn instant_diff(self: Instant, other: Instant): Duration {
+    return Duration { ns: self.ns - other.ns }
 }
 
 /// Monotonic clock reading. Never goes backwards; use it for
@@ -71,6 +114,8 @@ pub fn now_wall(): Instant {
     return Instant { ns: unsafe { __va_host_clock_ns(0) } }
 }
 
+/// A civil date. Plain data: the fields are the value, so they
+/// stay public.
 pub struct Date {
     pub year: i32,
     pub month: u8,
@@ -115,7 +160,9 @@ pub fn days_from_civil(year: i32, month: u8, day: u8): i64 {
     return era * 146097 + doe - 719468
 }
 
-pub fn civil_from_days(days: i64): Date {
+/// `Date.from_days(days)`: the civil date `days` after
+/// 1970-01-01.
+pub(package) fn date_from_days(days: i64): Date {
     const z = days + 719468
     const era = floor_div(z, 146097)
     const doe = z - era * 146097
@@ -129,22 +176,24 @@ pub fn civil_from_days(days: i64): Date {
     return Date { year: i32(y), month: u8(m), day: u8(d) }
 }
 
-pub fn date_to_days(date: Date): i64 {
-    return days_from_civil(date.year, date.month, date.day)
+/// Days since 1970-01-01.
+pub(package) fn date_to_days(self: Date): i64 {
+    return days_from_civil(self.year, self.month, self.day)
 }
 
-pub fn date_add_days(date: Date, days: i64): Date {
-    return civil_from_days(date_to_days(date) + days)
+pub(package) fn date_add_days(self: Date, days: i64): Date {
+    return date_from_days(self.to_days() + days)
 }
 
-/// Days from `b` to `a`: positive when `a` is after `b`.
-pub fn date_diff_days(a: Date, b: Date): i64 {
-    return date_to_days(a) - date_to_days(b)
+/// Days from `other` to this date: positive when this date is
+/// after `other`.
+pub(package) fn date_diff_days(self: Date, other: Date): i64 {
+    return self.to_days() - other.to_days()
 }
 
 /// Day of week, 0 for Sunday through 6 for Saturday.
-pub fn weekday(date: Date): u8 {
-    return u8(floor_mod(date_to_days(date) + 4, 7))
+pub(package) fn date_weekday(self: Date): u8 {
+    return u8(floor_mod(self.to_days() + 4, 7))
 }
 
 fn put_digits(buf: []u8, offset: usize, value: i64, width: usize): usize {
@@ -160,7 +209,8 @@ fn put_digits(buf: []u8, offset: usize, value: i64, width: usize): usize {
 
 /// Format as `YYYY-MM-DD` into `buf`. Years outside 0 to 9999
 /// still format with four digits, truncating higher digits.
-pub fn format_iso(buf: []u8, date: Date): str | mem.AllocError {
+pub(package) fn date_format_iso(self: Date, buf: []u8): str | mem.AllocError {
+    const date = self
     if buf.len < 10 { return mem.AllocError.OutOfMemory }
     var year = i64(date.year)
     if year < 0 { year = 0 }
@@ -175,28 +225,31 @@ pub fn format_iso(buf: []u8, date: Date): str | mem.AllocError {
 test "time calendar" {
     assert(days_from_civil(1970, 1, 1) == 0, "epoch")
     assert(days_from_civil(2000, 2, 29) == 11016, "leap day count")
-    const epoch = civil_from_days(0)
+    const epoch = Date.from_days(0)
     assert(epoch.year == 1970 && epoch.month == 1 && epoch.day == 1, "epoch civil")
-    const leap = civil_from_days(11016)
+    const leap = Date.from_days(11016)
     assert(leap.year == 2000 && leap.month == 2 && leap.day == 29, "leap civil")
     assert(is_leap(2000) && !is_leap(1900) && is_leap(2024), "is_leap")
     assert(days_in_month(2024, 2) == 29, "days_in_month")
-    assert(weekday(epoch) == 4, "epoch was Thursday")
-    const next = date_add_days(epoch, 1)
+    assert(epoch.weekday() == 4, "epoch was Thursday")
+    const next = epoch.add_days(1)
     assert(next.day == 2, "date_add_days")
-    assert(date_diff_days(next, epoch) == 1, "date_diff_days")
+    assert(next.diff_days(epoch) == 1, "date_diff_days")
     var buf: [16]u8
-    const text = format_iso(buf[0..16], leap)
+    const text = leap.format_iso(buf[0..16])
     if !@is_error(text) { assert(text == "2000-02-29", "format_iso") }
-    assert(duration_seconds_total(duration_add(duration_seconds(2), duration_millis(500))) == 2, "duration math")
+    assert(Duration.from_seconds(2).add(Duration.from_millis(500)).seconds() == 2, "duration math")
+    assert(Duration.from_millis(2500).millis() == 2500, "duration millis")
+    assert(Duration.from_nanos(1500).micros() == 1, "duration micros")
+    assert(Instant.from_nanos(3000000000).diff(Instant.from_nanos(1000000000)).seconds() == 2, "instant diff")
     const t0 = now_monotonic()
     const t1 = now_monotonic()
-    assert(t1.ns >= t0.ns, "monotonic does not go backwards")
-    assert(now_wall().ns > 1700000000000000000, "wall clock after 2023")
+    assert(t1.nanos() >= t0.nanos(), "monotonic does not go backwards")
+    assert(now_wall().nanos() > 1700000000000000000, "wall clock after 2023")
     var d: i64 = -100000
     while d <= 100000 {
-        const date = civil_from_days(d)
-        assert(date_to_days(date) == d, "round trip")
+        const date = Date.from_days(d)
+        assert(date.to_days() == d, "round trip")
         d = d + 9973
     }
 }

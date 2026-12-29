@@ -198,7 +198,7 @@ runtime implementation:
   error[E0513]: `fmt.println` needs a hosted runtime, so it cannot be used in a freestanding build. Drop `--freestanding`, or move this behind your platform layer
   $ cat > fs_time.va <<'EOF'
   > const time = @import("time")
-  > fn main(): i32 { return i32(time.now_wall().ns) }
+  > fn main(): i32 { return i32(time.now_wall().nanos()) }
   > EOF
   $ ../../src/main.exe check --freestanding fs_time.va >fs3.out 2>&1; echo "exit=$?"; head -1 fs3.out
   exit=1

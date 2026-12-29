@@ -29,7 +29,7 @@ pub enum(error) ThreadError {
 /// Sleep for `duration`, unless the backdrop finishes first.
 pub fn sleep(bd: backdrop.Backdrop, duration: time.Duration): void | ThreadError {
     if bd.is_done() { return ThreadError.Canceled }
-    var remaining = duration.ns
+    var remaining = duration.nanos()
     while remaining > 0 {
         const chunk = if remaining > 10000000 { i64(10000000) } else { remaining }
         const r = unsafe { __va_host_sleep_ns(chunk) }
@@ -62,7 +62,7 @@ pub fn current_id(): i64 {
 
 test "thread surface" {
     const bd = backdrop.root()
-    assert(!@is_error(sleep(bd, time.duration_millis(1))), "sleep ok")
+    assert(!@is_error(sleep(bd, time.Duration.from_millis(1))), "sleep ok")
     yield_now()
     assert(current_id() > 0, "tid positive")
     assert(worker_count() >= 1, "worker count at least one")
