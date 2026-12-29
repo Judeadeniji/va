@@ -434,6 +434,17 @@ Pulling updates the extension source and the compiler source, but not
 the built binary or the installed extension. Run `dune build`, reinstall
 the `.vsix` if the extension changed, then reload the window.
 
+### Clicking a code lens says a command is not found
+
+Errors like `command 'va.runTest' not found` or
+`command 'va.showReferences' not found` mean the window is running an
+older installed extension against a newer server: the server emits
+lenses naming commands the old client never registered. Reinstall the
+current package with `code --install-extension va-lang-0.1.1.vsix
+--force`, then reload the window (`Developer: Reload Window`). A
+same-version reinstall does not swap extension code in a running
+window, so the reload is not optional.
+
 ## Limitations
 
 These are honest limits of the current server and client, not TODOs dressed

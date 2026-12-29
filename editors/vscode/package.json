@@ -37,7 +37,11 @@
   },
   "activationEvents": [
     "onLanguage:va",
-    "workspaceContains:va.toml"
+    "workspaceContains:va.toml",
+    "onCommand:va.runFile",
+    "onCommand:va.runTest",
+    "onCommand:va.runBench",
+    "onCommand:va.showReferences"
   ],
   "main": "./out/extension.js",
   "icon": "images/icon.png",
@@ -50,7 +54,8 @@
     "test:lsp": "node test/lsp-integration.mjs",
     "test:grammar": "node test/grammar-check.mjs",
     "test:diagnostics": "node test/diagnostics-parity.mjs",
-    "test:client": "node test/client-logic.mjs"
+    "test:commands": "node test/commands-check.mjs",
+    "test:client": "node test/client-logic.mjs && node test/commands-check.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
