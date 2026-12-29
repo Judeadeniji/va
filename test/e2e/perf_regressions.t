@@ -267,3 +267,46 @@ lock contention (waiters sleep and wake, stats return to zero).
   $ ../../src/main.exe run --release-fast gpa_threads.va
   800040000
   0 0
+
+Synchronized println: four threads printing at once produce whole,
+unduplicated lines (the fmt lock sleeps and wakes correctly under
+contention).
+
+  $ cat > fmt_threads.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const thread = @import("thread")
+  > fn worker(id: i64): i64 {
+  >     for i in 0..500 {
+  >         const r = fmt.println("worker {} line {}", [id, i64(i)])
+  >         if @is_error(r) { return -1 }
+  >     }
+  >     return id
+  > }
+  > fn main(): void | error {
+  >     thread.scope {
+  >         const a = thread.spawn(fn(): i64 { return worker(0) })
+  >         const b = thread.spawn(fn(): i64 { return worker(1) })
+  >         const c = thread.spawn(fn(): i64 { return worker(2) })
+  >         const d = thread.spawn(fn(): i64 { return worker(3) })
+  >         const ra = a.join()
+  >         const rb = b.join()
+  >         const rc = c.join()
+  >         const rd = d.join()
+  >         var total: i64 = 0
+  >         if !@is_error(ra) { total += ra }
+  >         if !@is_error(rb) { total += rb }
+  >         if !@is_error(rc) { total += rc }
+  >         if !@is_error(rd) { total += rd }
+  >         fmt.println("total {}", [total])?
+  >     }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe build fmt_threads.va -o fmt_threads
+  $ ./fmt_threads > fmt_out.txt
+  $ wc -l < fmt_out.txt
+  2001
+  $ grep -cvE '^worker [0-3] line [0-9]+$|^total 6$' fmt_out.txt || true
+  0
+  $ sort fmt_out.txt | uniq -d | wc -l
+  0

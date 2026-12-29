@@ -232,18 +232,32 @@ done:
        && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
        && not t.freestanding
      in
+     (* Three-state futex lock, as in the host allocator lock: 0 free,
+        1 held with no waiters, 2 held with waiters. Unlock only pays
+        the futex wake syscall when a waiter actually exists; the
+        previous two-state version woke unconditionally, costing one
+        syscall per synchronized println. Without a futex the same
+        states still work as a spin lock. *)
      "@__va_fmt_lock_word = internal global i32 0\n"
-     ^ "define void @__va_fmt_lock() {\nentry:\n  br label %loop\nloop:\n"
-     ^ "  %old = atomicrmw xchg ptr @__va_fmt_lock_word, i32 1 acquire, align 4\n"
-     ^ "  %got = icmp eq i32 %old, 0\n"
-     ^ "  br i1 %got, label %out, label %wait\nwait:\n"
+     ^ "define void @__va_fmt_lock() {\nentry:\n"
+     ^ "  %pair = cmpxchg ptr @__va_fmt_lock_word, i32 0, i32 1 acquire \
+        monotonic, align 4\n"
+     ^ "  %got = extractvalue { i32, i1 } %pair, 1\n"
+     ^ "  br i1 %got, label %out, label %slow\nslow:\n"
+     ^ "  %old = atomicrmw xchg ptr @__va_fmt_lock_word, i32 2 acquire, align 4\n"
+     ^ "  %free = icmp eq i32 %old, 0\n"
+     ^ "  br i1 %free, label %out, label %wait\nwait:\n"
      ^ (if futex then
-          "  call void @__va_futex_wait(ptr @__va_fmt_lock_word, i32 1)\n"
+          "  call void @__va_futex_wait(ptr @__va_fmt_lock_word, i32 2)\n"
         else "")
-     ^ "  br label %loop\nout:\n  ret void\n}\n"
+     ^ "  br label %slow\nout:\n  ret void\n}\n"
      ^ "define void @__va_fmt_unlock() {\nentry:\n"
-     ^ "  store atomic i32 0, ptr @__va_fmt_lock_word release, align 4\n"
-     ^ (if futex then "  call void @__va_futex_wake(ptr @__va_fmt_lock_word)\n"
+     ^ "  %old = atomicrmw xchg ptr @__va_fmt_lock_word, i32 0 acq_rel, align 4\n"
+     ^ (if futex then
+          "  %waiters = icmp eq i32 %old, 2\n"
+          ^ "  br i1 %waiters, label %wake, label %out\nwake:\n"
+          ^ "  call void @__va_futex_wake(ptr @__va_fmt_lock_word)\n"
+          ^ "  br label %out\nout:\n"
         else "")
      ^ "  ret void\n}\n")
   ^ Printf.sprintf
