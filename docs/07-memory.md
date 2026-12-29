@@ -20,7 +20,7 @@ checks, no pointer arithmetic on `*T`) rather than proof. Escape analysis and
 compiler analysis for catching double frees and dangling pointers are deferred
 to post-v0 (user note: these are desired but not in scope for 1.0).
 
-**Exact guarantee (decision 0081, 2026-12-29).** Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. A debug allocator (planned) detects some of these mistakes during development; it does not prevent them or prove a program correct. VA does not
+**Exact guarantee (decision 0081, 2026-12-29).** Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. The `heap.debug` allocator detects some of these mistakes during development; it does not prevent them or prove a program correct. VA does not
 claim zero undefined behavior for safe code while heap ownership is manual
 and untracked.
 
@@ -138,11 +138,14 @@ accessors? (Proposal: it requires explicit unaligned accessors, because unaligne
 
 **Accepted (user-ratified 2026-12-21, amended).** `heap` ships four explicit allocators in `v0.1` — `page`, `arena`, `fixed`, and `debug` — all implementing VA's unified four-method `Allocator` interface (`alloc`, `resize`, `remap`, `free`) returning `T | AllocError` where fallible (D-MEM-2, D-MEM-10).
 
-**Stage note (2026-12-29, decision 0081).** Mem stage 1 ships `fixed` and
-`arena` only, with last-block resize and remap. `page`, `debug`, and a
-general-purpose allocator are stage 2; the user approved the
-general-purpose allocator for stage 2 on 2026-12-29, superseding the
-earlier post-v0.1 deferral below. None of the three exists yet.
+**Stage note (2026-12-29, decisions 0081 and 0083).** Mem stage 2
+shipped all five allocators: `fixed`, growing `arena`, `page`,
+`debug`, and the general-purpose `gpa` the user approved for stage 2,
+superseding the earlier post-v0.1 deferral below. `page` stores its
+mapping base in a header before the block (never recomputed from
+length and alignment), trims head/tail pages on Linux, and releases
+at the exact stored base on Windows. `debug` detects and reports;
+it does not prevent. Consumer migration is stage 3, not started.
 
 | Allocator | Purpose |
 | --- | --- |
@@ -155,7 +158,7 @@ earlier post-v0.1 deferral below. None of the three exists yet.
 
 **Separation from lexical frame regions (D-MEM-14).** Compiler-managed regions (D-MEM-14) are lexical/call frames (hardware stack + escape-checked frame bump-arenas) reclaimed in $O(1)$ on scope exit. `heap` allocators (`page`, `arena`, `fixed`, `debug`) are explicit runtime values used when data must outlive a frame and cannot simply be written into caller-owned memory.
 
-**General-purpose allocator in stage 2.** A multi-size-class general-purpose allocator (`heap.gpa`) was approved for mem stage 2 on 2026-12-29 (decision 0081), superseding the earlier post-v0.1 deferral. It does not exist yet.
+**General-purpose allocator in stage 2.** A multi-size-class general-purpose allocator (`heap.gpa`) was approved for mem stage 2 on 2026-12-29 (decision 0081), superseding the earlier post-v0.1 deferral, and shipped in stage 2 (decision 0083): size classes 16 B to 32 KiB over page chunks, locked, thread-safe.
 
 **Arenas are a first-class strategy, not an afterthought.** The vision
 commits to region-based memory for allocations that live until the end of a

@@ -53,11 +53,15 @@ compiler-backed fmt print family keeps working alongside them.
 
 Per-package test blocks run through va test on each package entry:
 
-  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap io fmt collections math time string; do ../../src/main.exe test "$root/$p/index.va" || echo "FAIL $p"; done
+  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap io fmt collections math time string testing; do ../../src/main.exe test "$root/$p/index.va" || echo "FAIL $p"; done
   ok mem helpers
   1 passed, 0 failed
   ok fixed and arena allocators
-  1 passed, 0 failed
+  ok arena grows, resets, and releases chunks
+  ok page allocator alignment, resize, remap, free
+  ok gpa size classes, stats, page path
+  ok debug allocator detects contract violations
+  5 passed, 0 failed
   ok io adapters
   1 passed, 0 failed
   ok fmt helpers
@@ -71,4 +75,6 @@ Per-package test blocks run through va test on each package entry:
   ok time calendar
   1 passed, 0 failed
   ok string helpers
+  1 passed, 0 failed
+  ok failing allocator injects out of memory
   1 passed, 0 failed

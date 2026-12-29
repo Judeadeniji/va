@@ -15,7 +15,7 @@ let hosted_members =
     ("fmt", [ "print"; "println"; "eprint"; "eprintln" ]);
     ("io", [ "stdin"; "stdout"; "stderr" ]);
     ("time", [ "now_monotonic"; "now_wall" ]);
-    ("heap", [ "page" ]);
+    ("heap", [ "page"; "page_size"; "gpa" ]);
     ("backdrop", [ "with_deadline"; "with_timeout" ]);
   ]
 

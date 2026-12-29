@@ -100,19 +100,19 @@ What works today:
   through its import binding, including re-exported generics, and methods,
   ordinary and generic, resolve with dot syntax across module boundaries,
   as chapters 6 and 9 show.
-- The freestanding standard library core: eight packages of ordinary VA
-  source (`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`,
-  `string`) with explicit allocators, growable `List(T)` and `Map(K, V)`
-  collections, stream adapters, and calendar and UTF-8 helpers, as
-  chapter 11 shows.
+- The standard library: fourteen packages of ordinary VA source
+  (`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`,
+  `testing`, and the hosted `fs`, `os`, `process`, `thread`,
+  `backdrop`) with explicit allocators including page, GPA, and debug,
+  growable `List(T)` and `Map(K, V)` collections, stream adapters, and
+  calendar and UTF-8 helpers, as chapter 11 shows.
 
 What does not exist yet:
 
-- The hosted standard library packages. The freestanding core exists, but
-  there is no `fs` for files, no `net`, no `sync` package with mutexes and
-  channels, no clock reading, and no page allocator that asks the operating
-  system for memory. `thread` and `backdrop` work as runtime-provided
-  packages. Chapter 11 lists exactly what is missing.
+- `net` and `sync`: no networking, and no mutex/channel package yet.
+  The hosted packages that exist run on Linux; other targets are
+  check-only until their platform layers land. Chapter 11 lists exactly
+  what is missing.
 - SIMD. Vector types and operations are planned, not implemented. Nothing in
   this book uses them.
 

@@ -344,6 +344,7 @@ let rec link ?(libs = []) (target : Target.t) ~obj ~output =
                          \  WriteFile\n\
                          \  VirtualAlloc\n\
                          \  VirtualFree\n\
+                         \  GetSystemInfo\n\
                          \  CreateThread\n\
                          \  WaitForSingleObject\n\
                          \  GetLastError\n") (fun () ->

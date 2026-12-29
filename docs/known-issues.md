@@ -51,3 +51,26 @@ files). New driver logic should go in focused sibling modules
 growing `driver.ml` further. Splitting it by responsibility
 (module loading, check matrix, build/run, dump) is tracked here
 instead of being folded into feature slices.
+
+## Array element struct-field assignment writes the wrong place
+
+Status: open, recorded 2026-12-29 (found during mem stage 2).
+
+`xs[0].a = 42` where `xs` is an array of structs does not update
+`xs[0].a`; the program below exits 1 instead of 42, with spurious
+unreachable warnings. Whole-element assignment
+(`xs[0] = Rec { a: 42, b: 0 }`) works, and field assignment through
+a slice element (`self.records[index].state = 1`) worked in the
+heap debug allocator tests, so the bug is specific to at least the
+array place path. Until fixed, assign whole elements or go through
+a slice.
+
+```va
+struct Rec { a: usize, b: usize }
+fn main(): i32 {
+    var xs: [2]Rec
+    xs[0].a = 42
+    if xs[0].a != 42 { return 1 }
+    return 42
+}
+```

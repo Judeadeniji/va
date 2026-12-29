@@ -26,6 +26,9 @@ type numbers = {
   getcwd : int;
   faccessat : int;
   sched_getaffinity : int;
+  mmap : int;
+  munmap : int;
+  mremap : int;
 }
 
 let numbers (t : Target.t) =
@@ -53,6 +56,9 @@ let numbers (t : Target.t) =
           getcwd = 79;
           faccessat = 269;
           sched_getaffinity = 204;
+          mmap = 9;
+          munmap = 11;
+          mremap = 25;
         }
   | Target.Aarch64, Target.Linux ->
       Some
@@ -77,6 +83,9 @@ let numbers (t : Target.t) =
           getcwd = 17;
           faccessat = 48;
           sched_getaffinity = 122;
+          mmap = 222;
+          munmap = 215;
+          mremap = 216;
         }
   | _ -> None
 
@@ -491,6 +500,231 @@ exec:
       (nr (fun x -> x.sched_getaffinity))
       (nr (fun x -> x.fork))
       (nr (fun x -> x.execve))
+  ^ (let vm =
+       match t.os with
+       | Target.Linux ->
+           Printf.sprintf
+             {|
+define i64 @__va_host_page_size() {
+entry:
+  %%envp = load ptr, ptr @__va_envp
+  %%isnull = icmp eq ptr %%envp, null
+  br i1 %%isnull, label %%fallback, label %%scan
+scan:
+  %%i = phi i64 [0, %%entry], [%%next_i, %%scan]
+  %%slot = getelementptr ptr, ptr %%envp, i64 %%i
+  %%entry_ptr = load ptr, ptr %%slot
+  %%done = icmp eq ptr %%entry_ptr, null
+  %%next_i = add i64 %%i, 1
+  br i1 %%done, label %%aux, label %%scan
+aux:
+  %%base = add i64 %%i, 1
+  br label %%aux_loop
+aux_loop:
+  %%j = phi i64 [%%base, %%aux], [%%next_j, %%aux_body]
+  %%key_slot = getelementptr ptr, ptr %%envp, i64 %%j
+  %%key = ptrtoint ptr %%key_slot to i64
+  %%key_val_slot = getelementptr i64, ptr %%envp, i64 %%j
+  %%key_val = load i64, ptr %%key_val_slot
+  %%is_end = icmp eq i64 %%key_val, 0
+  br i1 %%is_end, label %%fallback, label %%aux_body
+aux_body:
+  %%val_index = add i64 %%j, 1
+  %%val_slot = getelementptr i64, ptr %%envp, i64 %%val_index
+  %%val = load i64, ptr %%val_slot
+  %%is_pagesz = icmp eq i64 %%key_val, 6
+  %%next_j = add i64 %%j, 2
+  br i1 %%is_pagesz, label %%found, label %%aux_loop
+found:
+  %%bad = icmp sle i64 %%val, 0
+  %%result = select i1 %%bad, i64 4096, i64 %%val
+  ret i64 %%result
+fallback:
+  ret i64 4096
+}
+
+define ptr @__va_host_mmap(i64 %%len) {
+entry:
+  %%r = call i64 @__va_host_sys6(i64 %d, i64 0, i64 %%len, i64 3, i64 34, i64 -1, i64 0)
+  %%failed = icmp slt i64 %%r, 0
+  %%too_low = icmp sgt i64 %%r, -4096
+  %%is_err = and i1 %%failed, %%too_low
+  br i1 %%is_err, label %%err, label %%ok
+err:
+  ret ptr null
+ok:
+  %%p = inttoptr i64 %%r to ptr
+  ret ptr %%p
+}
+
+define i64 @__va_host_munmap(ptr %%p, i64 %%len) {
+entry:
+  %%addr = ptrtoint ptr %%p to i64
+  %%r = call i64 @__va_host_sys6(i64 %d, i64 %%addr, i64 %%len, i64 0, i64 0, i64 0, i64 0)
+  ret i64 %%r
+}
+
+define ptr @__va_host_mremap(ptr %%p, i64 %%old, i64 %%new) {
+entry:
+  %%addr = ptrtoint ptr %%p to i64
+  %%r = call i64 @__va_host_sys6(i64 %d, i64 %%addr, i64 %%old, i64 %%new, i64 1, i64 0, i64 0)
+  %%failed = icmp slt i64 %%r, 0
+  %%too_low = icmp sgt i64 %%r, -4096
+  %%is_err = and i1 %%failed, %%too_low
+  br i1 %%is_err, label %%err, label %%ok
+err:
+  ret ptr null
+ok:
+  %%q = inttoptr i64 %%r to ptr
+  ret ptr %%q
+}
+|}
+             (nr (fun x -> x.mmap))
+             (nr (fun x -> x.munmap))
+             (nr (fun x -> x.mremap))
+       | Target.Windows ->
+           {|
+declare ptr @VirtualAlloc(ptr, i64, i32, i32)
+declare i32 @VirtualFree(ptr, i64, i32)
+declare void @GetSystemInfo(ptr)
+
+define i64 @__va_host_page_size() {
+entry:
+  %info = alloca [64 x i8]
+  call void @GetSystemInfo(ptr %info)
+  %slot = getelementptr i8, ptr %info, i64 4
+  %size = load i32, ptr %slot
+  %wide = zext i32 %size to i64
+  %bad = icmp eq i64 %wide, 0
+  %result = select i1 %bad, i64 4096, i64 %wide
+  ret i64 %result
+}
+
+define ptr @__va_host_mmap(i64 %len) {
+entry:
+  %p = call ptr @VirtualAlloc(ptr null, i64 %len, i32 12288, i32 4)
+  ret ptr %p
+}
+
+define i64 @__va_host_munmap(ptr %p, i64 %len) {
+entry:
+  %ok = call i32 @VirtualFree(ptr %p, i64 0, i32 32768)
+  %failed = icmp eq i32 %ok, 0
+  %r = select i1 %failed, i64 -1, i64 0
+  ret i64 %r
+}
+
+define ptr @__va_host_mremap(ptr %p, i64 %old, i64 %new) {
+entry:
+  ret ptr null
+}
+|}
+       | Target.Macos | Target.Freebsd ->
+           Printf.sprintf
+             {|
+declare ptr @mmap(ptr, i64, i32, i32, i32, i64)
+declare i32 @munmap(ptr, i64)
+
+define i64 @__va_host_page_size() {
+entry:
+  ret i64 %d
+}
+
+define ptr @__va_host_mmap(i64 %%len) {
+entry:
+  %%p = call ptr @mmap(ptr null, i64 %%len, i32 3, i32 4098, i32 -1, i64 0)
+  %%addr = ptrtoint ptr %%p to i64
+  %%failed = icmp eq i64 %%addr, -1
+  br i1 %%failed, label %%err, label %%ok
+err:
+  ret ptr null
+ok:
+  ret ptr %%p
+}
+
+define i64 @__va_host_munmap(ptr %%p, i64 %%len) {
+entry:
+  %%r = call i32 @munmap(ptr %%p, i64 %%len)
+  %%wide = sext i32 %%r to i64
+  ret i64 %%wide
+}
+
+define ptr @__va_host_mremap(ptr %%p, i64 %%old, i64 %%new) {
+entry:
+  ret ptr null
+}
+|}
+             (if t.os = Target.Macos then 16384 else 4096)
+       | Target.Wasi | Target.Freestanding ->
+           Printf.sprintf
+             {|
+define i64 @__va_host_page_size() {
+entry:
+  ret i64 %d
+}
+
+define ptr @__va_host_mmap(i64 %%len) {
+entry:
+  ret ptr null
+}
+
+define i64 @__va_host_munmap(ptr %%p, i64 %%len) {
+entry:
+  ret i64 -38
+}
+
+define ptr @__va_host_mremap(ptr %%p, i64 %%old, i64 %%new) {
+entry:
+  ret ptr null
+}
+|}
+             (if t.os = Target.Wasi then 65536 else 4096)
+     in
+     let lock =
+       if t.os = Target.Linux && not t.freestanding then
+         {|
+define void @__va_host_lock(ptr %word) {
+entry:
+  br label %try
+try:
+  %old = atomicrmw xchg ptr %word, i32 1 acquire, align 4
+  %got = icmp eq i32 %old, 0
+  br i1 %got, label %done, label %wait
+wait:
+  call void @__va_futex_wait(ptr %word, i32 1)
+  br label %try
+done:
+  ret void
+}
+
+define void @__va_host_unlock(ptr %word) {
+entry:
+  store atomic i32 0, ptr %word release, align 4
+  call void @__va_futex_wake(ptr %word)
+  ret void
+}
+|}
+       else
+         {|
+define void @__va_host_lock(ptr %word) {
+entry:
+  br label %try
+try:
+  %old = atomicrmw xchg ptr %word, i32 1 acquire, align 4
+  %got = icmp eq i32 %old, 0
+  br i1 %got, label %done, label %try
+done:
+  ret void
+}
+
+define void @__va_host_unlock(ptr %word) {
+entry:
+  store atomic i32 0, ptr %word release, align 4
+  ret void
+}
+|}
+     in
+     vm ^ lock)
   ^ Printf.sprintf
       {|
 define { i32, i8 } @__va_fmt_writer_result(ptr %%state, ptr %%writer, i32 %%status) {
@@ -565,4 +799,26 @@ let emit_stubs (_t : Target.t) =
       stub "i64" "__va_host_cpu_count" "";
       stub "i64" "__va_host_spawn"
         "ptr %path, i64 %path_len, ptr %args, i64 %arg_count";
+      stub "i64" "__va_host_page_size" "";
+      stub "ptr" "__va_host_mmap" "i64 %len";
+      stub "i64" "__va_host_munmap" "ptr %p, i64 %len";
+      stub "ptr" "__va_host_mremap" "ptr %p, i64 %old, i64 %new";
     ]
+  ^ {|
+define void @__va_host_lock(ptr %word) {
+entry:
+  br label %try
+try:
+  %old = atomicrmw xchg ptr %word, i32 1 acquire, align 4
+  %got = icmp eq i32 %old, 0
+  br i1 %got, label %done, label %try
+done:
+  ret void
+}
+
+define void @__va_host_unlock(ptr %word) {
+entry:
+  store atomic i32 0, ptr %word release, align 4
+  ret void
+}
+|}

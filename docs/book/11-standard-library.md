@@ -6,7 +6,8 @@ and so on. There is no `std.` prefix and no prelude. If a program uses a
 package, the import line at the top says so, which is the same honesty rule
 the rest of the language follows: dependencies are visible in the source.
 
-Thirteen packages exist today. Eight are the freestanding core, and five
+Fourteen packages exist today. Nine are the freestanding core
+(including `testing`, whose failing allocator is below), and five
 are the hosted layer (`fs`, `os`, `process`, `thread`, `backdrop`) over
 raw operating system calls. None of them links against libc or libm,
 none of them allocates behind your back, and most of them work over
@@ -19,7 +20,8 @@ error value in the signature.
 | Package | What it provides |
 | --- | --- |
 | `mem` | The `Allocator` interface, allocation helpers, slice copy/fill/compare |
-| `heap` | Allocator implementations: fixed-buffer and arena |
+| `heap` | Allocators: fixed, growing arena, page, GPA, debug |
+| `testing` | Failing allocator for out-of-memory tests |
 | `collections` | `List(T)`, `Map(K, V)`, `String`, and `Bytes` type functions |
 | `io` | `Reader` and `Writer` interfaces, in-memory adapters, stream helpers |
 | `fmt` | The print family, plus formatting into buffers and writers |
@@ -51,24 +53,58 @@ which initialize: `mem.alloc_bytes` zeroes what it returns, and the typed
 helpers (`alloc_slice`, `create`, `dupe`, `grow_slice`, `resize_slice`,
 `remap_slice`, `free_slice`, `destroy`) manage element types for you.
 
-The `heap` package provides two allocators, and both are backed by memory
-you supply, because there is no global heap to fall back on:
+The `heap` package provides five allocators. There is still no global
+heap to fall back on: each one is a value you create and keep alive.
 
 - `heap.fixed(buf)` returns a `Fixed` allocator that bumps through a
   caller-provided byte buffer. Individual frees do nothing; `reset()`
   rewinds the whole buffer at once, invalidating everything allocated from
-  it. `used()` reports how many bytes have been handed out.
-- `heap.arena(backing, capacity)` takes one block of `capacity` bytes from
-  another allocator and bumps through that. `arena_reset()` rewinds it and
-  `arena_deinit()` returns the block to the backing allocator.
+  it. `used()` and `remaining()` report the split.
+- `heap.arena(backing, capacity)` bumps through chunks from another
+  allocator, growing by adding chunks (doubling up to 1 MiB) when one
+  fills, so `capacity` is a starting size, not a limit.
+  `arena_reset()` rewinds and keeps the chunks for reuse,
+  `arena_reset_free()` releases all but the first chunk, and
+  `arena_deinit()` returns every chunk to the backing allocator.
+  `arena_reserved()` reports bytes held.
+- `heap.page()` asks the operating system for whole pages, one mapping
+  per allocation, rounded up to a page multiple. It is stateless and
+  thread-safe, and alignment above the page size works: the mapping base
+  is stored in a header before the block, never recomputed from the
+  length and alignment you pass back. `heap.page_size()` reports the OS
+  page size. Hosted only; a freestanding build rejects it.
+- `heap.gpa()` is the general-purpose allocator: size-class free lists
+  from 16 bytes to 32 KiB carved out of page chunks, with larger or
+  over-aligned requests going straight to the page allocator. It is
+  locked and thread-safe, so one GPA can serve every thread in a
+  program. `gpa_stats()` reports live bytes, live allocations, and pages
+  held; `gpa_deinit()` returns its chunks and reports how many
+  allocations were still live.
+- `heap.debug(backing)` wraps another allocator and checks the contract
+  on the way back in: double free, foreign free, length or alignment
+  mismatch, resize or remap of a freed block, and canary corruption are
+  counted and named by `debug_violations()` and
+  `debug_last_violation()`, leaks are reported by `debug_deinit()`, and
+  poison fills make stale reads visible. It detects mistakes during
+  development; it does not prevent them, and a clean run is not proof.
 
-Ask either one for its interface value with a method call:
-`fixed.allocator()` for a `Fixed`, `arena.arena_allocator()` for an
-`Arena`. The interface value borrows the allocator state, so the `Fixed`
-or `Arena` binding must outlive every use of the `Allocator` you derived
-from it. In practice that means declaring the storage first, then the
-allocator, then the things that allocate, and tearing down in reverse
-order.
+Ask each one for its interface value with a method call:
+`fixed.allocator()`, `arena.arena_allocator()`, `state.gpa_allocator()`,
+`state.debug_allocator()`; `heap.page()` already returns one. The
+interface value borrows the allocator state, so the binding must outlive
+every use of the `Allocator` you derived from it. In practice that means
+declaring the storage first, then the allocator, then the things that
+allocate, and tearing down in reverse order. `fixed` and `arena` are
+single-threaded; `page` and `gpa` may be shared across threads; `debug`
+locks its bookkeeping and inherits its backing allocator's limits.
+
+For out-of-memory testing, `testing.failing(backing, n)` wraps an
+allocator and fails allocation `n` and every later one (a remap that has
+to move counts; in-place resize allocates nothing and is never failed).
+Run the code under test with `n = 0, 1, 2, ...` until it succeeds, with
+`heap.debug` underneath, and every failure path has to clean up after
+itself. That is the rest of the `testing` package for now; the wider
+framework is designed but not built.
 
 Allocation failure is `mem.AllocError`, an error set with two variants:
 `OutOfMemory` when the backing storage cannot satisfy the request, and
@@ -148,14 +184,49 @@ Things to notice:
   arithmetic helpers allocator authors need. `align_up` returns the value
   unchanged for a bad alignment rather than guessing.
 
-There is no page allocator, no debug allocator, and no general-purpose
-allocator yet: nothing in `heap`
-asks the operating system for memory. A program that needs more memory
-than a frame buffer holds must get that buffer from somewhere explicit,
-for example a large static array, an arena over one, or an FFI call
-(chapter 13). That is a real limitation of the current library, and it is
-better to know it now than to design around a `heap.page` that does not
-exist.
+A complete program over the page and GPA allocators, with the debug
+wrapper catching a double free:
+
+```va
+const fmt = @import("fmt")
+const mem = @import("mem")
+const heap = @import("heap")
+
+fn main(): void | error {
+    var pages = heap.page()
+    var state = heap.gpa()
+    var alloc = state.gpa_allocator()
+    var dbg = heap.debug(alloc)
+    var dalloc = dbg.debug_allocator()
+    var xs = mem.alloc_slice(i32, &dalloc, 4)?
+    xs[0] = 40
+    xs[3] = 2
+    fmt.println("sum {}", [xs[0] + xs[3]])?
+    mem.free_slice(i32, &dalloc, xs)
+    mem.free_slice(i32, &dalloc, xs)
+    fmt.println("violations {}", [dbg.debug_violations()])?
+    fmt.println("leaks {}", [dbg.debug_deinit()])?
+    fmt.println("gpa leaks {}", [state.gpa_deinit()])?
+    var big = mem.alloc_bytes(&pages, 100000, 16)?
+    unsafe { big[99999] = 1 }
+    unsafe { mem.free_bytes(&pages, big, 100000, 16) }
+    fmt.println("page size {}", [heap.page_size()])?
+    return
+}
+```
+
+```text
+sum 42
+violations 1
+leaks 0
+gpa leaks 0
+page size 4096
+```
+
+The page size line prints your operating system's page size. The double
+free is counted and refused, so the GPA underneath is not corrupted by
+the mistake being reported. That is the debug allocator's whole job:
+detection during development, not prevention in production.
 
 ## Collections: `List(T)`, `String`, and `Bytes`
 
@@ -665,9 +736,9 @@ Honest status, so you do not design around packages that do not exist:
   above.
 - No `sync` package: mutexes, channels, and atomics are designed but not
   written, as [Concurrency](12-concurrency.md) says.
-- No `testing` or `debug` package. Test and bench blocks are language and
-  tooling features (chapter 14), not a library import.
-- No page or debug allocator in `heap` yet.
+- No `debug` package, and `testing` is only the failing allocator so
+  far. Test and bench blocks are language and tooling features
+  (chapter 14).
 - No buffered reader or writer in `io`; streams are unbuffered.
 
 When a package you need is missing, the options are the ones this book
@@ -711,13 +782,16 @@ and explicit allocators, or cross to the operating system through FFI
 ## Summary
 
 - The library is VA source imported by short names, with no prelude and
-  no `std.` prefix. Thirteen packages exist: the freestanding `mem`,
-  `heap`, `collections`, `io`, `fmt`, `math`, `time`, and `string`, and
-  the hosted `fs`, `os`, `process`, `thread`, and `backdrop`.
-- Allocators are explicit values. `heap.fixed` bumps through your buffer,
-  `heap.arena` bumps through a block from a backing allocator, and
-  `mem.Allocator` is the interface containers take. Failure is
-  `mem.AllocError`, never null. There is no page allocator yet.
+  no `std.` prefix. Fourteen packages exist: the freestanding `mem`,
+  `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`, and
+  `testing`, and the hosted `fs`, `os`, `process`, `thread`, and
+  `backdrop`.
+- Allocators are explicit values: `heap.fixed` over your buffer,
+  `heap.arena` growing over a backing allocator, `heap.page` asking the
+  OS for pages, `heap.gpa` for general use across threads, and
+  `heap.debug` checking the contract during development.
+  `testing.failing` injects out-of-memory failures. Failure is
+  `mem.AllocError`, never null.
 - `collections.List(T)` and `collections.Map(K, V)` are type functions.
   Annotate the binding, choose buffer-backed or allocator-backed storage,
   and call `deinit`/`map_deinit` for allocator-backed storage. `String`
@@ -729,8 +803,9 @@ and explicit allocators, or cross to the operating system through FFI
 - `math` needs no libm and says its accuracy plainly. `time` does
   calendar and duration arithmetic and reads both clocks. `string` is
   the checked UTF-8 boundary between bytes and text.
-- Hosted `fs`, `os`, and `process` exist on Linux; `net`, `sync`,
-  `testing`, and `debug` do not exist yet.
+- Hosted `fs`, `os`, and `process` exist on Linux; `net`, `sync`, and
+  `debug` do not exist yet, and `testing` is only the failing
+  allocator.
 
 Next, [Concurrency](12-concurrency.md) covers threads, structured scopes,
 and cancellation. The allocator and container patterns from this chapter

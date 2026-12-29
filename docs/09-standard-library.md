@@ -202,7 +202,7 @@ and runs defer normally. Document that buffered output must be flushed before
 | --- | --- |
 | `builtin` | Importable compile-time target/build constants (`builtin.os`, `builtin.arch`, `builtin.endian`, `builtin.ptr_bits`, `builtin.abi`, `builtin.optimize`, `builtin.compiler_version`, `builtin.target_name`, `builtin.os.is_unix()`) backed by Level-2 HIR dead-branch pruning and `<stem>_<os>_<arch>.va` / `<stem>_unix.va` file filtering; works identically in hosted and freestanding builds. |
 | `mem` | Unified `Allocator` vtable (context plus `alloc`, `resize`, `remap`, `free`; raw fields behind `unsafe`) returning `T \| AllocError` where fallible (D-MEM-2, D-MEM-10, decision 0081). Typed alloc/create/destroy/dupe/grow/resize/remap/free, `zeroed`/`zero` for zero-valid types, checked alignment helpers, slice search, endian read/write, and safe byte reinterpretation for any-bit-pattern-valid, padding-free types. `copy` needs equal lengths and panics otherwise in every mode. |
-| `heap` | `fixed` and `arena` allocators exist today, with last-block resize and remap (D-MEM-7). `page`, `debug`, and the general-purpose allocator (`heap.gpa`, approved 2026-12-29) are mem stage 2 and do not exist yet. |
+| `heap` | `fixed`, growing `arena`, `page`, `debug`, and general-purpose `gpa` allocators (D-MEM-7, decisions 0081/0083). Page stores its mapping base in a header, trims on Linux, releases at the exact base on Windows; GPA is size-class, locked, thread-safe; debug detects contract violations and leaks. |
 | `collections` | Concrete `Bytes`, `String`, `IntList`, `IdList`, and `StrMap` with `in_frame()`, `on_buf()`, and `init(alloc)` storage modes, non-escaping views, and UTF-8-checked `bytes <-> str` conversions (D-STD-2, D-TYP-21). |
 | `string` | UTF-8 validation, code-point iteration, ASCII case mapping, and substring search (D-STD-3). |
 | `fmt` | Full formatting engine from day 1: `io.Writer` streaming (`write`/`writeln`), zero-alloc `buf_print`, frame-scoped `frame_print`, allocator-backed `alloc_print`, hosted stdio (`print`/`println`/`eprint`/`eprintln`), complete format specifier mini-language with compile-time validation, pure-VA float/int formatting, `Formattable`, and structural `{:?}`/`{:#?}` debug formatting. |
@@ -214,7 +214,7 @@ and runs defer normally. Document that buffered output must be flushed before
 | `thread` | OS threads (`spawn`, `join`), lexically bounded `thread.scope` (D-CON-8), `Channel`. No thread pool (D-CON-12). |
 | `sync` | `Mutex`, `RwLock`, `Condvar`, and atomic primitives (D-CON-3, D-CON-4, D-CON-5, D-STD-1). |
 | `backdrop` | Cancellation and deadlines via `Backdrop` and `BackdropError`; replaces `CancelToken` (D-CON-15). |
-| `testing` | Full built-in test and micro-benchmark framework (`test`/`bench` blocks, task and leak isolation, rich diff assertions, `expect_panic`, OOM fault injection, seeded PRNG/property helpers, lifecycle hooks, and `tmp_dir`). |
+| `testing` | Failing allocator for OOM fault injection exists today (`testing.failing`, decision 0083). Full framework (`test`/`bench` blocks, task and leak isolation, rich diff assertions, `expect_panic`, exhaustive `check_oom`, seeded PRNG/property helpers, lifecycle hooks, and `tmp_dir`) is designed, not built. |
 | `debug` | Stack-trace capture and panic diagnostic formatting (D-ERR-4). |
 
 **Compile-time target introspection, Level-2 HIR pruning, and file-level filtering (`builtin`, D-CMP-3, Q-STD-2, Q-STD-3):**
@@ -264,7 +264,7 @@ and runs defer normally. Document that buffered output must be flushed before
 
 **Portable interfaces vs. raw syscalls (closes Q-STD-5):** Public packages (`fs`, `os`, `io`, `time`, `thread`, `sync`, `heap.page`) expose portable, safe VA interfaces. Platform-specific raw syscalls and kernel bindings (D-CMP-3: Linux syscalls, macOS `libSystem`, Windows `ntdll`/`kernel32`) reside in a platform-gated low-level `sys` package behind `unsafe` boundaries (D-SAF-12), organized via `builtin` HIR pruning and `_<os>_<arch>.va` / `_unix.va` files.
 
-**Explicitly deferred post-v0.1:** General-purpose allocator (`heap.gpa`), generics (`Vec(T)`, `HashMap(K, V)`, `Deque(T)`), thread pools (D-CON-12), process spawning and OS signals (D-STD-9), networking (`net`), and full Unicode normalization/grapheme segmentation.
+**Explicitly deferred post-v0.1:** Generics (`Vec(T)`, `HashMap(K, V)`, `Deque(T)`), thread pools (D-CON-12), process spawning and OS signals (D-STD-9), networking (`net`), and full Unicode normalization/grapheme segmentation.
 
 **Why.** Reconciles D-STD-10 with all accepted stdlib, memory, concurrency, and `libc`-free backend decisions; provides `#ifdef`-free cross-platform compilation (`builtin` + Level-2 HIR pruning + `_<os>_<arch>.va` / `_unix.va` file filtering), universal `io.Reader`/`io.Writer`/sinks, full `fmt`, full date/calendar/timezone support (`time`), and a battery-included `testing`/`bench` suite from day 1 without generics or hidden global state; and cleanly settles package resolution, freestanding builds, and the `sys` syscall boundary.
 

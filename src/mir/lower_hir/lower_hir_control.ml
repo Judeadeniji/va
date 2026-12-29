@@ -33,7 +33,15 @@ let known_scrutinee st (e : Hir.expr) =
       | _ -> None)
   | Hir.Expr_name [ "builtin"; _type_name; variant ] -> Some variant
   | Hir.Expr_name path -> (
-      match List.rev path with last :: _ :: _ -> Some last | _ -> None)
+      (* Only a type-variant path is a known scrutinee; a module
+         member is a runtime value. *)
+      let capitalized name =
+        String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z'
+      in
+      match path with
+      | head :: second :: _ when capitalized head || capitalized second -> (
+          match List.rev path with last :: _ -> Some last | [] -> None)
+      | _ -> None)
   | _ -> None
 
 let arm_label (arm : Hir.arm) =

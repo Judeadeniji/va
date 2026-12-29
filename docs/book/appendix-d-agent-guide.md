@@ -176,8 +176,8 @@ fmt.println("value {}", [42])?
   by relative path: `@import("./helper")`. Only `pub` items cross modules.
 - The freestanding standard library core is real VA source under
   `stdlib/`: `mem`, `heap`, `io`, `fmt` helpers, `collections`
-  (`List(T)` and `Map(K, V)` type functions), `math`, `time`, and
-  `string`. Chapter 11 is the tour. Patterns that work:
+  (`List(T)` and `Map(K, V)` type functions), `math`, `time`, `string`,
+  and `testing` (failing allocator). Chapter 11 is the tour. Patterns that work:
   `var fixed = heap.fixed(storage[0..N])`, `var alloc =
   fixed.allocator()`, `var xs: collections.List(i32) =
   collections.list_init(i32, alloc)`, `xs.push(v)?`, `xs.deinit()`;
@@ -189,9 +189,13 @@ fmt.println("value {}", [42])?
   (`collections.List(i32)`, `collections.Map(str, i32)`). Unannotated,
   method calls do not resolve in the current compiler. Annotate
   `bytes_init` results as `collections.List(u8)`.
-- Allocators: `heap.fixed` and `heap.arena` only, both over memory you
-  supply. No page, debug, or general-purpose allocator yet, and no global
-  allocator. Allocation failure is `mem.AllocError`. Use the typed `mem`
+- Allocators: `heap.fixed` over your buffer, `heap.arena` growing over a
+  backing allocator, `heap.page()` for OS pages, `heap.gpa()` the locked
+  thread-safe general-purpose allocator, `heap.debug(backing)` for
+  contract detection, and `testing.failing(backing, n)` for OOM
+  injection. No global allocator. `fixed`/`arena`/`failing` are
+  single-threaded; `page`/`gpa` are thread-safe; freestanding builds
+  reject `page`/`page_size`/`gpa`. Allocation failure is `mem.AllocError`. Use the typed `mem`
   helpers (`alloc_slice`, `resize_slice`, `remap_slice`, `grow_slice`,
   `create`, `destroy`, `dupe`, `free_slice`); direct vtable field calls,
   raw byte helpers other than `alloc_bytes`, uninitialized forms, and

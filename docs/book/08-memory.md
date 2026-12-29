@@ -139,13 +139,15 @@ grows or shrinks and may move the buffer, and `free` releases one.
 Calling those fields directly requires `unsafe`, because the raw vtable
 hands out uninitialized memory. Safe code uses the `mem` package helpers,
 which initialize what they return, and the `heap` package provides the
-allocators themselves. Both heap allocators are backed by memory you
-supply: `heap.fixed(buf)` bumps through a caller-provided buffer and
-rewinds it whole with `reset()`, and `heap.arena(backing, capacity)`
-bumps through one block taken from another allocator. There is no global
-heap and, yet, no page allocator that asks the operating system for
-memory. This complete program allocates typed values through a fixed
-buffer:
+allocators themselves: `heap.fixed(buf)` bumps through a caller-provided
+buffer and rewinds it whole with `reset()`, `heap.arena(backing,
+capacity)` bumps through growing chunks from another allocator,
+`heap.page()` asks the operating system for whole pages, `heap.gpa()`
+is the thread-safe general-purpose allocator over those pages, and
+`heap.debug(backing)` wraps an allocator and detects contract
+violations during development. There is still no global heap: every
+allocator is a value you create, pass around, and tear down. This
+complete program allocates typed values through a fixed buffer:
 
 ```va
 const mem = @import("mem")
@@ -248,11 +250,11 @@ This program exits with code 42. The rules that matter:
   package; endian reads and writes panic on a too-short buffer, like
   bounds checks.
 
-> Status note: `heap.fixed` and `heap.arena` are the only allocators
-> today. A page allocator, a debug allocator that detects some ownership
-> mistakes during development, and a general-purpose allocator are
-> planned next; none of them exists yet, and nothing asks the operating
-> system for memory. Size your storage deliberately until then.
+> Choosing an allocator: `fixed` for caller-provided storage and
+> freestanding work, `arena` over `page` for phase-scoped allocation
+> that frees in bulk, `gpa` for general allocation shared across
+> threads, `page` directly for large blocks, and `debug` wrapped around
+> any of them while developing. Chapter 11 teaches each one.
 
 Most code should not allocate raw bytes. It should pass the allocator to
 something that manages storage, above all the collections in
@@ -466,7 +468,7 @@ const value = unsafe { *p }
 
 A codebase can be audited by grepping for `unsafe`, and each hit should answer one question in its comment: why is this sound? If the answer needs a paragraph, the block is probably too big or the design is hiding a slice, an optional, or a parameter that would make it safe. The intrinsics that bypass individual checks, such as unchecked indexing, are listed in [Appendix B: Intrinsics](appendix-b-intrinsics.md) and carry the same comment obligation.
 
-Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Resetting a fixed buffer or arena while a list still views its storage is use-after-free, even though every line looks safe. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. A debug allocator that detects some of these mistakes during development is planned but does not exist yet, and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
+Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Resetting a fixed buffer or arena while a list still views its storage is use-after-free, even though every line looks safe. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. The `heap.debug` allocator detects some of these mistakes during development (double free, foreign free, mismatched length or alignment, canary corruption, leaks), and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
 
 ## Common mistakes
 
@@ -476,7 +478,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 - **Reaching for a global to avoid a parameter.** The `unsafe` tax on every access is the language telling you the dependency belongs in the signature.
 - **Wrapping an `unsafe` block around a whole function.** It permits nothing extra beyond the listed operations, and it destroys the audit value. Shrink it to the dereference or the global access.
 - **Assuming `unsafe` disables checks.** Overflow, bounds, and escape analysis all still apply. If you want wrapping arithmetic, write `+%`; if you want unchecked indexing, use the named intrinsic and comment why.
-- **Designing around a page allocator that does not exist yet.** `heap.fixed` and `heap.arena` are real, but both are backed by memory you supply. Nothing asks the operating system for memory today, so size your storage deliberately.
+- **Sharing a single-threaded allocator across threads.** `heap.fixed` and `heap.arena` have no locking; sharing one across threads without synchronization of your own is a data race. `heap.page` and `heap.gpa` are the thread-safe pair.
 - **Using the old slice after a successful resize or remap.** The returned slice replaces it; the old value may point at moved or released memory. After a failed resize or remap, the original is still valid.
 - **Copying between different lengths.** `mem.copy` panics on unequal lengths in every mode. Slice the longer side down first.
 - **Zeroing a type whose zero bytes are not a value.** Pointers, function values, and enums with no zero variant are rejected at compile time. Use an `_init` form with an explicit value.
@@ -486,7 +488,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 - Memory is explicit: no garbage collector, no hidden allocator, no reference counting. Locals live in a per-call frame region that is reclaimed whole on return.
 - Arrays and structs copy by value. Slices `[]T` and strings `str` are pointer-plus-length views that alias their backing memory.
 - Passing views downward into a call is always fine. Letting a view of frame memory escape, by return, by store, or inside a closure, is a compile error (E0510). The fixes are returning a copy, writing into caller-provided memory, or allocating.
-- Allocators are explicit `mem.Allocator` values with a context pointer plus `alloc`, `resize`, `remap`, and `free`; calling the fields directly requires `unsafe`, and safe code uses the initializing `mem` helpers. Allocation failure is `mem.AllocError`, an error value. `heap.fixed` and `heap.arena` provide allocators over memory you supply, and the collections in chapter 11 grow through them. No page, debug, or general-purpose allocator exists yet.
+- Allocators are explicit `mem.Allocator` values with a context pointer plus `alloc`, `resize`, `remap`, and `free`; calling the fields directly requires `unsafe`, and safe code uses the initializing `mem` helpers. Allocation failure is `mem.AllocError`, an error value. `heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass.
 - `resize_slice` and `remap_slice` return `?[]T`: after success the old slice is dead, after failure the original is still valid. Empty allocations are dangling, never null. Overflow is `OutOfMemory`. `mem.copy` needs equal lengths and panics otherwise in every mode.
 - Closures capture copies and are passed downward. `fn[alloc]` is the intended escaping form and is not yet implemented.
 - `&x` is safe; `*p` needs `unsafe`. `*T` cannot be offset and is never null in safe code; absence is `?*T`.

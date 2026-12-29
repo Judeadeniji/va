@@ -42,9 +42,8 @@
 /// memory. Manual contract violations (double free, use after
 /// free, mismatched allocator, length, or alignment, reading
 /// uninitialized memory through an unsafe path, forged views) can
-/// still corrupt memory. A debug allocator that detects some of
-/// these is planned; it does not exist yet, and detection would
-/// not be proof.
+/// still corrupt memory. `heap.debug` detects some of these
+/// during development; detection is not prevention or proof.
 
 pub enum(error) AllocError { OutOfMemory, InvalidAlignment }
 
