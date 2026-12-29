@@ -178,15 +178,28 @@ pub fn copy_buf(dst: *Writer, src: *Reader, scratch: []u8): usize | IoError {
     return total
 }
 
+/// File descriptors ride in the reader/writer context pointer.
+/// Convert through the pointer-sized integer type, not i64, so
+/// this checks on 32-bit targets such as wasm32 as well.
+fn fd_from_ctx(ctx: *u8): i64 {
+    const addr: usize = unsafe { @ptr_cast(ctx) }
+    return i64(addr)
+}
+
+fn ctx_from_fd(fd: i64): *u8 {
+    const ctx: *u8 = unsafe { @ptr_cast(usize(fd)) }
+    return ctx
+}
+
 fn fd_read(ctx: *u8, buf: []u8): usize | IoError {
-    const fd: i64 = unsafe { @bit_cast(ctx) }
+    const fd = fd_from_ctx(ctx)
     const r = unsafe { __va_host_read(fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
     if r < 0 { return IoError.ReadFailed }
     return usize(r)
 }
 
 fn fd_write(ctx: *u8, data: []const u8): usize | IoError {
-    const fd: i64 = unsafe { @bit_cast(ctx) }
+    const fd = fd_from_ctx(ctx)
     const r = unsafe { __va_host_write(fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
     if r < 0 { return IoError.WriteFailed }
     return usize(r)
@@ -198,13 +211,13 @@ fn fd_flush(ctx: *u8): void | IoError {
 }
 
 fn fd_writer(fd: i64): Writer {
-    const ctx: *u8 = unsafe { @bit_cast(fd) }
+    const ctx = ctx_from_fd(fd)
     return Writer { ctx: ctx, write: fd_write, flush: fd_flush }
 }
 
 /// The process standard input as a `Reader`.
 pub fn stdin(): Reader {
-    const ctx: *u8 = unsafe { @bit_cast(i64(0)) }
+    const ctx = ctx_from_fd(0)
     return Reader { ctx: ctx, read: fd_read }
 }
 

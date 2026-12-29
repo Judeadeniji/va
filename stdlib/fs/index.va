@@ -218,15 +218,28 @@ pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | Fs
     return result
 }
 
+/// File descriptors ride in the reader/writer context pointer.
+/// Convert through the pointer-sized integer type, not i64, so
+/// this checks on 32-bit targets such as wasm32 as well.
+fn fd_from_ctx(ctx: *u8): i64 {
+    const addr: usize = unsafe { @ptr_cast(ctx) }
+    return i64(addr)
+}
+
+fn ctx_from_fd(fd: i64): *u8 {
+    const ctx: *u8 = unsafe { @ptr_cast(usize(fd)) }
+    return ctx
+}
+
 fn file_read(ctx: *u8, buf: []u8): usize | io.IoError {
-    const fd: i64 = unsafe { @bit_cast(ctx) }
+    const fd = fd_from_ctx(ctx)
     const r = unsafe { __va_host_read(fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
     if r < 0 { return io.IoError.ReadFailed }
     return usize(r)
 }
 
 fn file_write(ctx: *u8, data: []const u8): usize | io.IoError {
-    const fd: i64 = unsafe { @bit_cast(ctx) }
+    const fd = fd_from_ctx(ctx)
     const r = unsafe { __va_host_write(fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
     if r < 0 { return io.IoError.WriteFailed }
     return usize(r)
@@ -240,13 +253,13 @@ fn file_flush(ctx: *u8): void | io.IoError {
 /// The `io.Reader` view of this file. The file must stay open
 /// while the reader is in use.
 pub fn reader(self: File): io.Reader {
-    const ctx: *u8 = unsafe { @bit_cast(self.fd) }
+    const ctx = ctx_from_fd(self.fd)
     return io.Reader { ctx: ctx, read: file_read }
 }
 
 /// The `io.Writer` view of this file.
 pub fn writer(self: File): io.Writer {
-    const ctx: *u8 = unsafe { @bit_cast(self.fd) }
+    const ctx = ctx_from_fd(self.fd)
     return io.Writer { ctx: ctx, write: file_write, flush: file_flush }
 }
 
