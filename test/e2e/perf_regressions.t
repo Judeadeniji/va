@@ -430,3 +430,42 @@ code), and a corrupted entry is treated as a miss.
   $ ./cache_bin
   cache 43
   $ unset VA_CACHE_DIR
+
+Slice loops: compound assignment and negation follow the mode's
+overflow rule (wrap in release-fast, panic in release-safe), which is
+what lets the optimizer vectorize a reduction loop in release-fast.
+Bounds checks stay in both modes.
+
+  $ cat > wrap.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     var x: i64 = 9223372036854775807
+  >     x += 1
+  >     var y: i64 = -9223372036854775807 - 1
+  >     const z = -y
+  >     fmt.println("{} {}", [x, z])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast wrap.va
+  -9223372036854775808 -9223372036854775808
+  $ ../../src/main.exe run --release-safe wrap.va 2>&1 | head -1; true
+  thread 0 panicked: integer overflow at wrap.va:4:5
+
+  $ cat > oob_loop.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn sum(xs: []i64, n: i64): i64 {
+  >     var total: i64 = 0
+  >     for i in 0..n { total += xs[i] }
+  >     return total
+  > }
+  > fn main(): void | error {
+  >     var buf: [3]i64 = [10, 20, 30]
+  >     fmt.println("{}", [sum(buf[0..3], 5)])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast oob_loop.va 2>&1 | head -1; true
+  thread 0 panicked: index out of bounds at oob_loop.va:4:30
+  $ ../../src/main.exe run --release-safe oob_loop.va 2>&1 | head -1; true
+  thread 0 panicked: index out of bounds at oob_loop.va:4:30

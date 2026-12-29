@@ -249,7 +249,11 @@ and lower_assign ops st stmt target op rhs =
           | Va_syntax.Ast.Assign -> Va_syntax.Ast.Add
         in
         B.emit_value st "compound" current.Mir.vty Mir.Prov_unknown
-          (Mir.Binary (binop, current, rv, true))
+          (Mir.Binary
+             ( binop,
+               current,
+               rv,
+               Lower_hir_coerce.checked_binop st binop current.Mir.vty ))
           span
   in
   match target with

@@ -115,8 +115,13 @@ va build hello.va --mode release-safe -o hello-rs
 va build hello.va --release-fast -o hello-rf
 ```
 
-Dropping a check in `release-fast` never means undefined behavior is emitted; it means a bug that
-would have panicked can produce a wrong answer instead.
+In `release-fast`, plain integer arithmetic (including compound assignment
+such as `+=` and negation) wraps on overflow instead of panicking, the same
+way the explicit wrapping operators behave in every mode. Bounds checks are
+not dropped: indexing out of bounds panics in `release-fast` too, unless the
+compiler can prove the index is in range. Dropping a check in `release-fast`
+never means undefined behavior is emitted; it means a bug that would have
+panicked can produce a wrong answer instead.
 
 Only code reachable from `main`, global initializers, and exported `extern` definitions is
 emitted, in every mode: importing a package does not pull its unused functions into your binary
