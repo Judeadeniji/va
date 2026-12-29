@@ -1676,7 +1676,7 @@ test "gpa size classes, stats, page path" {
             assert(!@is_error(block), "gpa boundary alloc succeeds")
             if !@is_error(block) {
                 var owned = block
-                assert(mem.ptr_is_aligned(u8, mem.ptr_from_slice(u8, owned), 16), "gpa block is 16-aligned")
+                assert(mem.ptr_is_aligned(u8, unsafe { mem.ptr_from_slice(u8, owned) }, 16), "gpa block is 16-aligned")
                 assert(owned[0] == 0 && owned[want - 1] == 0, "gpa block is zeroed")
                 owned[0] = 1
                 owned[want - 1] = 2
