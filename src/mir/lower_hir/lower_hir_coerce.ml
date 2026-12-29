@@ -10,9 +10,59 @@ let const_int st n ty span =
     (Mir.Const (Hir.Lit_int, string_of_int n))
     span
 
-let is_error_ty = function
+(* Coercion must compose the way assignability does: a plain [T]
+   reaches [?T | E] by first becoming [?T], an array reaches
+   [?[]u8 | E] through the slice and the optional, and so on.
+   Treating any value that is not exactly the payload as an error
+   value mis-tags every such success as an error. *)
+
+let decl_of st path =
+  let key = Mir.decl_key path in
+  List.find_opt
+    (fun d ->
+      (match d with
+        | Mir.Decl_struct (n, _, _)
+        | Mir.Decl_enum (n, _, _, _)
+        | Mir.Decl_alias (n, _) ->
+            n)
+      = key)
+    st.B.decls
+
+let rec resolve_alias st ty =
+  match ty with
+  | Hir.Ty_named path -> (
+      match decl_of st path with
+      | Some (Mir.Decl_alias (_, inner)) -> resolve_alias st inner
+      | Some _ | None -> ty)
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
+  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
+  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
+      ty
+
+let stdlib_error_enums =
+  [
+    [ "io"; "IoError" ];
+    [ "mem"; "AllocError" ];
+    [ "fs"; "FsError" ];
+    [ "os"; "OsError" ];
+    [ "thread"; "PanicError" ];
+  ]
+
+(* Only an [enum(error)] is an error value. A struct or ordinary
+   enum that merely is not the payload is a success value on its
+   way to the payload type, never an error. *)
+let is_error_ty st = function
   | Hir.Ty_error -> true
-  | Hir.Ty_named _ -> true
+  | Hir.Ty_named path -> (
+      List.mem path stdlib_error_enums
+      ||
+      match decl_of st path with
+      | Some (Mir.Decl_enum (_, _, true, _)) -> true
+      | Some _ | None -> false)
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
@@ -22,15 +72,64 @@ let is_error_ty = function
   | Hir.Ty_invalid ->
       false
 
+(* Structural mirror of the typechecker's assignability, for the
+   shapes lowering can compose. Anything outside these shapes
+   falls through to a plain [Convert]. *)
+let rec coerces_to st src dst =
+  let src = resolve_alias st src in
+  let dst = resolve_alias st dst in
+  if src = dst then true
+  else
+    match (src, dst) with
+    | Hir.Ty_never, _ -> true
+    | Hir.Ty_null, Hir.Ty_optional _ -> true
+    | Hir.Ty_null, Hir.Ty_union members ->
+        List.exists (coerces_to st src) members
+    | Hir.Ty_optional inner, Hir.Ty_optional inner2 ->
+        coerces_to st inner inner2
+    | _, Hir.Ty_optional inner -> coerces_to st src inner
+    | _, Hir.Ty_union members -> List.exists (coerces_to st src) members
+    | Hir.Ty_union members, _ ->
+        List.for_all (fun m -> coerces_to st m dst) members
+    | Hir.Ty_error_union (success, set), Hir.Ty_error_union (success2, set2) ->
+        coerces_to st success success2
+        && (set2 = [] || List.for_all (fun e -> List.mem e set2) set)
+    | _, Hir.Ty_error_union (success, set) -> (
+        coerces_to st src success
+        || is_error_ty st src
+           &&
+           match src with
+           | Hir.Ty_error -> set = []
+           | Hir.Ty_named path -> set = [] || List.mem path set
+           | _ -> false)
+    | Hir.Ty_slice (elem, false), Hir.Ty_slice (elem2, true) -> elem = elem2
+    | Hir.Ty_array (_, elem), Hir.Ty_slice (elem2, _) -> elem = elem2
+    | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, true) -> true
+    | Hir.Ty_tuple xs, Hir.Ty_tuple ys when List.length xs = List.length ys ->
+        List.for_all2 (coerces_to st) xs ys
+    | Hir.Ty_named _, Hir.Ty_error -> is_error_ty st src
+    | _ -> false
+
 let rec coerce st v target span =
   if v.Mir.vty = target then v
   else
-    match (target, v.Mir.vty) with
+    match (resolve_alias st target, resolve_alias st v.Mir.vty) with
     | Hir.Ty_optional _, Hir.Ty_null ->
         B.emit_value st "none" target Mir.Prov_unknown (Mir.Make_optional None)
           span
     | Hir.Ty_optional inner, ty when ty = inner ->
         B.emit_value st "some" target v.Mir.vprov (Mir.Make_optional (Some v))
+          span
+    | Hir.Ty_optional inner, Hir.Ty_optional _ ->
+        (* Widening the element type (?[3]u8 to ?[]u8): presence
+           must survive, so this stays a [Convert] and codegen
+           selects on the present flag. *)
+        B.emit_value st "coerce" target v.Mir.vprov
+          (Mir.Convert (v, target))
+          span
+    | Hir.Ty_optional inner, ty when coerces_to st ty inner ->
+        let mv = coerce st v inner span in
+        B.emit_value st "some" target mv.Mir.vprov (Mir.Make_optional (Some mv))
           span
     | Hir.Ty_error_union (payload, _), ty when ty = payload ->
         B.emit_value st "ok" target v.Mir.vprov
@@ -40,7 +139,24 @@ let rec coerce st v target span =
         B.emit_value st "unwrap" target v.Mir.vprov (Mir.Unwrap_error v) span
     | inner, Hir.Ty_optional payload when inner = payload ->
         B.emit_value st "unwrap" target v.Mir.vprov (Mir.Unwrap_optional v) span
-    | Hir.Ty_error_union _, ty when is_error_ty ty ->
+    | Hir.Ty_error_union (payload, _), ty
+      when (match ty with Hir.Ty_error_union _ -> false | _ -> true)
+           && coerces_to st ty payload ->
+        (* Success value that still needs a step to become the
+           payload: [T] to [?T | E], an array to [?[]u8 | E],
+           [null] to [?T | E]. Convert to the payload first, then
+           tag success. Payload wins over the error reading, the
+           same order assignability uses. *)
+        let mv = coerce st v payload span in
+        B.emit_value st "ok" target mv.Mir.vprov
+          (Mir.Make_error_union (mv, false))
+          span
+    | Hir.Ty_error_union (_, set), ty
+      when is_error_ty st ty
+           ||
+           match ty with
+           | Hir.Ty_named path -> List.mem path set
+           | _ -> false ->
         B.emit_value st "err" target v.Mir.vprov
           (Mir.Make_error_union (v, true))
           span
@@ -79,19 +195,12 @@ let rec coerce st v target span =
         B.emit_value st "slice" target v.Mir.vprov
           (Mir.Make_slice (v, start, len))
           span
-    | Hir.Ty_union members, _ -> (
+    | Hir.Ty_union members, ty -> (
         (* A value that first needs a member conversion (an array
-           becoming the slice member, for example) converts to that
-           member first, so provenance and layout stay correct. *)
-        let member =
-          List.find_opt
-            (fun m ->
-              match (m, v.Mir.vty) with
-              | Hir.Ty_slice _, Hir.Ty_array _ -> true
-              | Hir.Ty_slice _, Hir.Ty_str -> true
-              | _ -> false)
-            members
-        in
+           becoming the slice member, a plain [T] becoming the
+           [?T] member) converts to that member first, so
+           provenance and layout stay correct. *)
+        let member = List.find_opt (fun m -> coerces_to st ty m) members in
         match member with
         | Some m ->
             let mv = coerce st v m span in

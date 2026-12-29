@@ -554,7 +554,9 @@ and lower_binary ops st e op lhs rhs =
       B.switch_to st join;
       join_param
   | (Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq), (Hir.Ty_optional _ | Hir.Ty_null)
-    ->
+    when lhs.Hir.ety = Hir.Ty_null || rhs.Hir.ety = Hir.Ty_null
+         || lhs.Hir.edesc = Hir.Expr_null
+         || rhs.Hir.edesc = Hir.Expr_null ->
       let lv = lower_expr ops st lhs in
       let rv = lower_expr ops st rhs in
       let v = if lhs.Hir.ety = Hir.Ty_null then rv else lv in
@@ -570,6 +572,21 @@ and lower_binary ops st e op lhs rhs =
   | _ ->
       let lv = lower_expr ops st lhs in
       let rv = lower_expr ops st rhs in
+      (* Equality operands meet at a common type: [?i32 | E]
+         compared with a plain [i32], or [str | E] with an error
+         variant, coerces the narrower side first. Without this
+         codegen reads one operand with the other's layout. *)
+      let lv, rv =
+        match op with
+        | Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq ->
+            if lv.Mir.vty = rv.Mir.vty then (lv, rv)
+            else if Lower_hir_coerce.coerces_to st rv.Mir.vty lv.Mir.vty then
+              (lv, coerce st rv lv.Mir.vty span)
+            else if Lower_hir_coerce.coerces_to st lv.Mir.vty rv.Mir.vty then
+              (coerce st lv rv.Mir.vty span, rv)
+            else (lv, rv)
+        | _ -> (lv, rv)
+      in
       B.emit_value st "bin" e.Hir.ety Mir.Prov_unknown
         (Mir.Binary (op, lv, rv, checked_binop st op lhs.Hir.ety))
         span

@@ -428,6 +428,33 @@ Reserve `.?` for places where `null` would mean a bug in your own logic, the sam
 
 > Status note: the intended fallback spelling is `maybe || fallback`, yielding the contained value or the fallback when the optional is `null`. At the time of writing that expression is broken: on `null` it panics with `unwrap of null optional` instead of yielding the fallback. Until it is fixed, write the binding form above, which says the same thing and works.
 
+## Absence and failure together
+
+Absence and failure compose: `?T | E` is a value, or `null`, or an error. Returning a plain `T` from such a function is a success carrying that value, returning `null` is a success carrying absence, and only returning an error variant is a failure:
+
+```va
+enum(error) LookupError { BadKey }
+
+fn lookup(n: i32): ?str | LookupError {
+    if n == 0 { return null }
+    if n == 1 { return "found" }
+    return LookupError.BadKey
+}
+
+fn main(): i32 {
+    const hit = lookup(1)
+    if @is_error(hit) { return 1 }
+    if hit == null { return 2 }
+    const miss = lookup(0)
+    if @is_error(miss) { return 3 }
+    if miss != null { return 4 }
+    if @is_error(lookup(2)) { return 42 }
+    return 5
+}
+```
+
+This program exits with code 42. Check `@is_error` first; where it is false, the value is a `?str` and the optional forms above apply.
+
 ## Common mistakes
 
 - **Reaching for exceptions.** There is no `try` or `catch` to reach for. If a call can fail, its type says so, and you either check it with `@is_error`, propagate it with `?`, or switch over it.

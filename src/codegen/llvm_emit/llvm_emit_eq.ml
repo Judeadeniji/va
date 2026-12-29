@@ -58,10 +58,16 @@ let rec leaf_eq st ty a b =
       let alen = extract_idx st ll a 1 in
       let blen = extract_idx st ll b 1 in
       let len_eq = leaf_eq st (Hir.Ty_int Hir.Usize) alen blen in
+      (* Compare zero bytes when lengths differ: the shorter side
+         may be an absent optional or an error payload with a null
+         pointer, which must never be read. *)
+      let cmp_len = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i64 %s, i64 0" cmp_len len_eq alen);
       let cmp = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = call i32 @__va_memcmp(ptr %s, ptr %s, i64 %s)"
-           cmp aptr bptr alen);
+           cmp aptr bptr cmp_len);
       let bytes_eq = S.fresh st in
       S.line st (Printf.sprintf "  %s = icmp eq i32 %s, 0" bytes_eq cmp);
       combine st [ len_eq; bytes_eq ]

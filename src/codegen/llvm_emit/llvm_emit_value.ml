@@ -23,9 +23,95 @@ let store_load st src_ty operand dst_ty =
   S.line st (Printf.sprintf "  %s = load %s, ptr %s" r dst_ty slot);
   r
 
+(* Conversion composes the way assignability does. A value that
+   is not exactly an error union's payload is not automatically
+   an error value: [T] reaching [?T | E] is a success that first
+   becomes [?T]. Only an [enum(error)] (or the universal [error])
+   tags the error side. *)
+let rec resolve_alias ctx ty =
+  match ty with
+  | Hir.Ty_named path -> (
+      match T.decl_of ctx path with
+      | Some (Mir.Decl_alias (_, inner)) -> resolve_alias ctx inner
+      | Some _ | None -> ty)
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
+  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
+  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
+      ty
+
+let is_error_src ctx = function
+  | Hir.Ty_error -> true
+  | Hir.Ty_named path -> (
+      List.mem path
+        [
+          [ "io"; "IoError" ];
+          [ "mem"; "AllocError" ];
+          [ "fs"; "FsError" ];
+          [ "os"; "OsError" ];
+          [ "thread"; "PanicError" ];
+        ]
+      ||
+      match T.decl_of ctx path with
+      | Some (Mir.Decl_enum (_, _, true, _)) -> true
+      | Some _ | None -> false)
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
+  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
+  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
+      false
+
+let rec coerces_to ctx src dst =
+  let src = resolve_alias ctx src in
+  let dst = resolve_alias ctx dst in
+  if src = dst then true
+  else
+    match (src, dst) with
+    | Hir.Ty_never, _ -> true
+    | Hir.Ty_null, Hir.Ty_optional _ -> true
+    | Hir.Ty_null, Hir.Ty_union members ->
+        List.exists (coerces_to ctx src) members
+    | Hir.Ty_optional inner, Hir.Ty_optional inner2 ->
+        coerces_to ctx inner inner2
+    | _, Hir.Ty_optional inner -> coerces_to ctx src inner
+    | _, Hir.Ty_union members -> List.exists (coerces_to ctx src) members
+    | Hir.Ty_union members, _ ->
+        List.for_all (fun m -> coerces_to ctx m dst) members
+    | Hir.Ty_error_union (success, set), Hir.Ty_error_union (success2, set2) ->
+        coerces_to ctx success success2
+        && (set2 = [] || List.for_all (fun e -> List.mem e set2) set)
+    | _, Hir.Ty_error_union (success, set) -> (
+        coerces_to ctx src success
+        || is_error_src ctx src
+           &&
+           match src with
+           | Hir.Ty_error -> set = []
+           | Hir.Ty_named path -> set = [] || List.mem path set
+           | _ -> false)
+    | Hir.Ty_slice (elem, false), Hir.Ty_slice (elem2, true) -> elem = elem2
+    | Hir.Ty_array (_, elem), Hir.Ty_slice (elem2, _) -> elem = elem2
+    | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, true) -> true
+    | Hir.Ty_tuple xs, Hir.Ty_tuple ys when List.length xs = List.length ys ->
+        List.for_all2 (coerces_to ctx) xs ys
+    | Hir.Ty_named _, Hir.Ty_error -> is_error_src ctx src
+    | _ -> false
+
+let select st cond ty a b =
+  let r = S.fresh st in
+  S.line st
+    (Printf.sprintf "  %s = select i1 %s, %s %s, %s %s" r cond ty a ty b);
+  r
+
 let rec convert st (v : Mir.value) operand target =
   let ctx = st.S.env.ctx in
-  let src = v.Mir.vty in
+  let src = resolve_alias ctx v.Mir.vty in
+  let target = resolve_alias ctx target in
   let src_ll = T.llvm_ty ctx src in
   let dst_ll = T.llvm_ty ctx target in
   if src_ll = dst_ll then operand
@@ -48,6 +134,23 @@ let rec convert st (v : Mir.value) operand target =
           (string_of_int n) 1
     | Hir.Ty_optional inner, _ when inner = target ->
         extract_idx st src_ll operand 1
+    | Hir.Ty_optional src_inner, Hir.Ty_optional inner ->
+        (* Element widening (?[3]u8 to ?[]u8): convert the element,
+           keep the present flag. Null stays null. *)
+        let present = extract_idx st src_ll operand 0 in
+        let elem = extract_idx st src_ll operand 1 in
+        let some =
+          if coerces_to ctx src_inner inner then
+            let converted =
+              convert st { v with Mir.vty = src_inner } elem inner
+            in
+            let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
+            match inner with
+            | Hir.Ty_void | Hir.Ty_never -> insert st dst_ll agg "i8" "0" 1
+            | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) converted 1
+          else "zeroinitializer"
+        in
+        select st present dst_ll some "zeroinitializer"
     | _, Hir.Ty_optional inner -> (
         let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
         let inner_op =
@@ -58,14 +161,45 @@ let rec convert st (v : Mir.value) operand target =
         | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) inner_op 1)
     | Hir.Ty_error_union (payload, _), _ when payload = target ->
         extract_idx st src_ll operand 1
+    | Hir.Ty_error_union (src_payload, _), Hir.Ty_error_union (payload, _) ->
+        (* Payload widening (i32 | E to ?i32 | E): convert the
+           payload, keep the tag. An error stays the same error. *)
+        let tag = extract_idx st src_ll operand 0 in
+        let elem = extract_idx st src_ll operand 1 in
+        (* Error propagation converts a whole union whose payload
+           types are unrelated ([*]u8 | E] returned as [str | E]
+           on the error path). The payload is never read there;
+           do not construct it. *)
+        let ok =
+          if coerces_to ctx src_payload payload then
+            let converted =
+              convert st { v with Mir.vty = src_payload } elem payload
+            in
+            match payload with
+            | Hir.Ty_void | Hir.Ty_never ->
+                insert st dst_ll "zeroinitializer" "i8" "0" 1
+            | _ ->
+                insert st dst_ll "zeroinitializer" (T.llvm_ty ctx payload)
+                  converted 1
+          else "zeroinitializer"
+        in
+        let err = insert st dst_ll "zeroinitializer" "i32" tag 0 in
+        let is_err = S.fresh st in
+        S.line st (Printf.sprintf "  %s = icmp ne i32 %s, 0" is_err tag);
+        select st is_err dst_ll err ok
     | _, Hir.Ty_error_union (payload, _) ->
-        if src = payload then
+        if coerces_to ctx src payload then
+          (* Success: convert to the payload first ([T] becomes
+             [?T]), then tag 0. *)
+          let converted =
+            if src = payload then operand else convert st v operand payload
+          in
           match payload with
           | Hir.Ty_void | Hir.Ty_never ->
               insert st dst_ll "zeroinitializer" "i8" "0" 1
           | _ ->
-              insert st dst_ll "zeroinitializer" (T.llvm_ty ctx payload) operand
-                1
+              insert st dst_ll "zeroinitializer" (T.llvm_ty ctx payload)
+                converted 1
         else
           (* Error value into union: tag = discriminant + 1. *)
           let tag = error_tag_of st v operand in
