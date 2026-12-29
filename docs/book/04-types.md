@@ -310,7 +310,8 @@ el
 ```
 
 `s[1]` is `101`, the byte value of `e`. For ASCII, bytes and characters coincide; with multi-byte characters, byte
-indexes can land mid-character, so real text processing iterates over code points with library helpers. Slicing is a
+indexes can land mid-character, so real text processing iterates over code points with the `string`
+package helpers (`char_count`, `decode`, `encode`) covered in [The standard library](11-standard-library.md). Slicing is a
 view of the same bytes, with no copying and no terminator. NUL-terminated C strings are a separate FFI concern.
 
 ## Tuples

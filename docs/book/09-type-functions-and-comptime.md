@@ -421,7 +421,7 @@ Output:
 - `@type_info(T)` returns a small struct with `size` and `align` fields, both `usize`. For `Point` above, `@type_info(Point).size` is 16 and `.align` is 8. It is compile-time only; there is no runtime reflection.
 
 These are the tools systems code uses to check layout assumptions at compile time
-instead of discovering them at runtime. Chapter 12 uses them alongside the C layout
+instead of discovering them at runtime. Chapter 13 uses them alongside the C layout
 attribute. The full intrinsic list, including casts and bit operations, is in [Appendix
 B](appendix-b-intrinsics.md).
 
@@ -541,10 +541,12 @@ where the other place expects it.
   types at compile time.
 - Type functions cross modules like other exported items: mark them
   `pub`, then call `helper.max(i32, ...)` or bind
-  `helper.List(i32)`. Generic methods keep dot syntax, private
-  templates stay private, and a public template body may use its own
-  module's private helpers. The same instantiation is the same type
-  however it is reached.
+  `helper.List(i32)`. Generic methods keep dot syntax, as ordinary
+  imported methods do, private templates stay private, and a public
+  template body may use its own module's private helpers. The same
+  instantiation is the same type however it is reached. The standard
+  library collections in chapter 11 are type functions used exactly
+  this way.
 
 ## Exercises
 

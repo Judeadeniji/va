@@ -1,0 +1,450 @@
+# Diagnostics
+
+Every error has a stable code, points at the exact source span, says what is
+wrong in plain language, and usually says what to write instead. This chapter
+shows the anatomy, the errors you will actually meet, the machine-readable
+form, and the line between diagnostics (compile time) and panics (run time).
+
+## Anatomy of a diagnostic
+
+Write `let`, which VA does not have:
+
+```va-fragment
+fn main(): i32 {
+    let x = 1
+    return x
+}
+```
+
+```text
+error[E0115]: `let` is not VA syntax. Write `const x = 42` for a value that never changes, or `var x = 42` if it changes
+  --> d.va:2:5
+  |
+2 |     let x = 1
+  |     ^^^
+```
+
+Every part earns its place:
+
+| Part | Here | Meaning |
+| --- | --- | --- |
+| Severity | `error` | `error`, `warning`, or a lint. Errors stop compilation. |
+| Code | `E0115` | Stable identifier. Searchable, linkable, never reused. |
+| Summary | `` `let` is not VA syntax. Write ... `` | What is wrong and what to write instead, in one or two sentences. |
+| Location | `d.va:2:5` | File, 1-based line, 1-based column. |
+| Snippet | `2 \|     let x = 1` | The source line, with its line number. |
+| Caret span | `^^^` | Exactly the offending characters, no more. |
+
+Codes are grouped by area: `E01xx` syntax, `E02xx` names and modules,
+`E03xx` types, `E04xx` safety rules such as `unsafe` requirements, `E05xx`
+flow and escape analysis. Warnings use `W` codes and lints `L` codes.
+`va explain CODE` prints the long explanation for any of them (below).
+
+Some diagnostics have no span. An unknown import, for example, is one line
+with no snippet, because there is no single token to blame:
+
+```text
+error[E0202]: unknown import "nosuchpkg" from casc.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+```
+
+Notice what did not happen: the code that used the missing module did not
+produce a second, cascading error. First error first, no cascades, is a
+design rule. When the compiler reports several errors, they are independent
+problems, in source order, and fixing the first one is always a reasonable
+move. The one exception to be aware of is raw syntax damage, where the
+parser may report a few follow-on errors while it resynchronizes; even then,
+fix the first and re-run before reading the rest.
+
+Names get suggestions when a close spelling exists:
+
+```text
+error[E0200]: `cont` is not defined here. Did you mean `count`?
+  --> typo.va:3:12
+  |
+3 |     return cont
+  |            ^^^^
+```
+
+## The errors you will meet first
+
+Each example is the real output of `va check` on the fragment shown. Read the summary first; it usually contains the fix.
+
+### Semicolons do not exist: E0101
+
+```va-fragment
+fn main(): i32 {
+    const x = 1;
+    return x
+}
+```
+
+```text
+error[E0101]: semicolons are not used in VA. End each statement with a newline instead
+  --> d.va:2:16
+  |
+2 |     const x = 1;
+  |                ^
+```
+
+Statements end at newlines. A line continues only when it is syntactically
+incomplete, for example inside unclosed brackets or after a binary operator.
+
+### Assigning to something undeclared: E0307
+
+```va-fragment
+fn main(): i32 {
+    x = 1
+    return 0
+}
+```
+
+```text
+error[E0307]: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes
+  --> d.va:2:5
+  |
+2 |     x = 1
+  |     ^
+```
+
+Bare assignment never declares. Every binding carries its keyword: `const`
+for a value that never changes, `var` for one that does, `comptime const`
+for a compile-time constant.
+
+### Reassigning a const: E0307
+
+```va-fragment
+fn main(): i32 {
+    const x = 1
+    x = 2
+    return x
+}
+```
+
+```text
+error[E0307]: cannot assign to `x` because it was declared with `const`. Declare it as `var x = ...` if it needs to change
+  --> d.va:3:5
+  |
+3 |     x = 2
+  |     ^^^^
+```
+
+Same code, different summary: the code names the family (you cannot assign
+to this), the summary names your exact case.
+
+### Unknown name: E0200
+
+```va-fragment
+fn main(): i32 {
+    return missing_name
+}
+```
+
+```text
+error[E0200]: `missing_name` is not defined here. Check the spelling, or declare it before this point
+  --> d.va:2:12
+  |
+2 |     return missing_name
+  |            ^^^^^^^^^^^^
+```
+
+### Type mismatch: E0300
+
+```va-fragment
+fn main(): i32 {
+    const x: i32 = "hello"
+    return x
+}
+```
+
+```text
+error[E0300]: binding: expected i32, found str. These are different types and VA does not convert between them automatically
+  --> d.va:2:20
+  |
+2 |     const x: i32 = "hello"
+  |                    ^^^^^^^
+```
+
+VA never converts between types implicitly, not even between integer widths.
+Convert explicitly, for example `i64(x)`, or with `@int_cast(x)` when the
+conversion can fail at run time (appendix B).
+
+### A frame value escaping: E0510
+
+```va-fragment
+fn bad(): []i32 {
+    var xs = [1, 2, 3]
+    return xs[0..2]
+}
+```
+
+```text
+error[E0510]: `xs` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+  --> d.va:3:5
+  |
+3 |     return xs[0..2]
+  |     ^^^^^^^^^^^^^^^
+```
+
+Slices and pointers into the current frame must not outlive the call. The
+compiler proves this statically; there is no borrow checker syntax to learn,
+and no dangling slice at run time.
+
+### A must-consume handle dropped: E0501
+
+```va-fragment
+const thread = @import("thread")
+
+fn work(): i32 {
+    return 42
+}
+
+fn main(): i32 {
+    const h = thread.spawn(work)
+    return 0
+}
+```
+
+```text
+error[E0501]: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
+  --> d.va:7:5
+  |
+7 |     return 0
+  |     ^^^^^^^^
+```
+
+A `JoinHandle` must be joined or detached exactly once on every path.
+Discarding it with `_ =` is rejected too. The same rule covers
+`CancelSource` and its `close()`.
+
+### Non-exhaustive switch: E0316
+
+```va-fragment
+enum Color { Red, Green, Blue }
+
+fn code(c: Color): i32 {
+    return switch c {
+        case Color.Red { 1 }
+        case Color.Green { 2 }
+    }
+}
+```
+
+```text
+error[E0316]: non-exhaustive switch over Color: missing Blue
+  --> d.va:3:12
+  |
+3 |     return switch c {
+  |            ^^^^^^^^^^
+```
+
+The diagnostic names the missing case. Add it, or add an `else` arm when a
+catch-all is really what you mean.
+
+### Missing return: E0314
+
+```va-fragment
+fn f(x: i32): i32 {
+    if x > 0 {
+        return x
+    }
+}
+```
+
+```text
+error[E0314]: `f` can finish without returning a value of type i32. Add `return ...` on every path that reaches the end.
+  --> d.va:1:4
+  |
+1 | fn f(x: i32): i32 {
+  |    ^
+```
+
+Function bodies never return their last expression implicitly. Every path
+through a value-returning function ends in an explicit `return`.
+
+## va explain
+
+Every code has a long explanation, available offline from the binary:
+
+```text
+$ va explain E0307
+E0307
+E0307: You cannot assign to this. Only `var` bindings, fields of mutable values, and elements of mutable slices can be assigned to.
+```
+
+Warnings and lints explain the same way (`va explain W0001`). An unknown
+code exits 1, with a suggestion when a near code exists. Codes are never
+renumbered or reused, so a code you learn today means the same thing in the
+next release, and a code in a search result or an old log stays meaningful.
+
+## Machine-readable diagnostics
+
+`--message-format=json` (or `--json`) emits one JSON object per diagnostic,
+schema version 1, with exact spans. Editors, CI annotators, and coding
+agents should consume this instead of scraping the human format:
+
+```text
+$ va check --message-format=json d.va
+{"schema":1,"severity":"error","code":"E0200","message":"`missing_name` is not defined here. Check the spelling, or declare it before this point","spans":[{"file":"d.va","is_primary":true,"start":28,"end":40,"line":2,"column":12,"end_line":2,"end_column":24,"label":null}],"children":[]}
+```
+
+The fields:
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | Schema version, currently `1`. |
+| `severity` | `error` or `warning`. |
+| `code` | The diagnostic code, for example `E0200`. |
+| `message` | The summary text, same as the human format. |
+| `spans` | List of spans. Each has `file`, `is_primary`, UTF-8 byte offsets `start` and `end` (half-open), and 1-based `line`, `column`, `end_line`, `end_column`, plus a `label` that may be `null`. |
+| `children` | Related notes and help items; empty when there are none. |
+
+Zero-span diagnostics emit `"spans":[]`. JSON never contains ANSI color
+escapes, even with `--color=always`. Diagnostics are ordered deterministically
+by file and position, so output is stable across runs and diffable in tests.
+
+## Error limits
+
+By default the compiler stops after 20 errors, because the twenty-first is
+usually a cascade of the first twenty. `--error-limit N` changes the cap and
+`--error-limit=0` means unlimited, which is what editors and agents collecting
+a full pass should use. When the limit cuts output short, the compiler says
+so:
+
+```text
+$ va check --error-limit 2 many.va
+error[E0200]: `missing0` is not defined here. Check the spelling, or declare it before this point
+  --> many.va:2:16
+  |
+2 |     const a0 = missing0
+  |                ^^^^^^^^
+error[E0200]: `missing1` is not defined here. Check the spelling, or declare it before this point
+  --> many.va:3:16
+  |
+3 |     const a1 = missing1
+  |                ^^^^^^^^
+error: aborting due to 5 errors; pass --error-limit=0 to show all
+```
+
+Warnings do not count toward the limit unless promoted to errors.
+
+## Warnings and warning policy
+
+Warnings flag probable bugs in code that still compiles. They exit 0. The
+three you will meet first:
+
+Unused import or parameter, `W0001`:
+
+```text
+warning[W0001]: unused import `fmt`
+  --> unimp.va:1:7
+  |
+1 | const fmt = @import("fmt")
+  |       ^^^
+```
+
+Using a deprecated declaration, `W0002` (declared with
+`#[deprecated("use new_fn instead")]` on the function):
+
+```text
+warning[W0002]: `old_fn` is deprecated: use new_fn instead. It still works, but new code should not use it
+  --> dep.va:7:12
+  |
+7 |     return old_fn() - 1
+  |            ^^^^^^
+```
+
+Unreachable code, `W0503`:
+
+```text
+warning[W0503]: unreachable code
+  --> p.va:3:12
+  |
+3 |     return 1
+  |            ^
+```
+
+Policy is controlled per invocation. `-Werror` promotes every warning to an
+error: the warnings print as usual, then a final line, and the exit code is
+1. That is the CI setting. `-Wno-unused` disables one warning family by
+name (`-Wno-deprecated` works the same way). For a single declaration,
+`#[allow(unused)]` above it suppresses that warning locally, which is better
+than a command-line flag nobody remembers adding.
+
+Lints are separate from warnings. `va lint` reports style and clarity issues
+with `L` codes, for example `L0001` for an unused local variable, in a
+one-line form (chapter 14). A warning means probable bug; a lint means
+probably not how you want to write it.
+
+## Panics are not diagnostics
+
+A diagnostic is a compile-time rejection: no program ran, exit code 1. A
+panic is a run-time failure in a program that compiled: explicit `panic(...)`,
+integer overflow in a checked mode, an out-of-bounds index, unwrapping a
+null optional. Panics exit with code 101 and print the message, the source
+location, and a backtrace:
+
+```va
+fn boom(): i32 {
+    panic("something broke")
+}
+
+fn main(): i32 {
+    return boom()
+}
+```
+
+```text
+$ va run pan.va
+thread 0 panicked: something broke at pan.va:2:5
+
+stack backtrace:
+   0: boom
+   1: main
+```
+
+Checked arithmetic panics the same way, with the operation named:
+
+```text
+thread 0 panicked: integer overflow at ovf.va:3:9
+
+stack backtrace:
+   0: main
+```
+
+Set `VA_BACKTRACE=0` to suppress the backtrace when only the message matters,
+for example in test output. `VA_BACKTRACE=1` and `VA_BACKTRACE=full` show it;
+showing it is also the default. A panic in one test fails that test without
+hiding the others (chapter 14), and a panic in a spawned thread is delivered
+to the joiner as an error value instead of taking the process down.
+
+Errors you expect belong in error unions, not panics. A panic means a bug:
+an invariant broke. If a caller can reasonably recover, return `T | E` and
+let them decide.
+
+## Common errors
+
+| Symptom | Likely cause | Fix |
+| --- | --- | --- |
+| `` `let` is not VA syntax `` (E0115) | Habit from Rust or JavaScript. | `const` if it never changes, `var` if it does. |
+| `semicolons are not used in VA` (E0101) | Habit from C-like languages. | Delete the semicolon; end the statement with a newline. |
+| `` `x` has not been declared `` (E0307) | Bare assignment used as declaration. | Declare with `const` or `var` first. |
+| `cannot assign to ... declared with const` (E0307) | Mutating an immutable binding. | Change the declaration to `var`, or shadow in a nested scope. |
+| `` `name` is not defined here `` (E0200) | Typo, or use before declaration. | Check the spelling (read the suggestion), declare it earlier. |
+| `expected i32, found str` (E0300) | Wrong type, or a missing conversion. | Fix the value, or convert explicitly with `T(x)` or `@int_cast(x)`. |
+| `points into the current function call` (E0510) | Returning a slice or pointer into the frame. | Return a copy, or allocate with an allocator that outlives the call. |
+| `never finished on the exit path` (E0501) | Dropped `JoinHandle` or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
+| `non-exhaustive switch` (E0316) | A case is missing. | Add the named case, or an `else` arm. |
+| `can finish without returning` (E0314) | A path falls off the end. | Add `return ...` on every path. |
+| `unknown intrinsic` (E0318) | Invented or misspelled `@name`. | The intrinsic set is closed; see appendix B. |
+| `requires an unsafe block` (E0400) | Raw pointer or unchecked operation in safe code. | Wrap the smallest possible region in `unsafe { ... }`, or use the checked operation. |
+| `unused import` (W0001) | Import left behind after a refactor. | Remove it, or rename with a leading underscore if intentional. |
+| Exit 101 with `integer overflow` | Checked arithmetic overflowed. | Widen the type, check the range, or use `@truncate` if wrapping is intended. |
+
+## A note on message design
+
+Diagnostic messages never cite internal design documents or decision
+identifiers. The design docs guide the compiler; they are not homework for
+the person reading an error at 2 a.m. A message names the problem, shows the
+span, and states the fix in terms of the code in front of you. If a message
+ever fails that test, that is a compiler bug worth reporting, with the code
+(`E0307` and friends) attached so it can be found again.

@@ -30,7 +30,7 @@ basics in the hello world program below, because even printing can fail.
 
 **Structured concurrency.** When a program starts concurrent work, that work has
 an owner and a scope, and the scope does not end until the work does. Threads
-are not fire and forget. Chapter 11 explains the model.
+are not fire and forget. Chapter 12 explains the model.
 
 **No hidden runtime.** What runs is what you wrote, plus a small amount of
 support code for things like panic reporting. There is no background thread
@@ -39,7 +39,7 @@ pool you did not start.
 **Zero undefined behavior in the safe subset, and no libc.** In safe VA code,
 integer overflow, out of bounds indexing, and similar hazards panic cleanly
 instead of corrupting memory. Unsafe operations exist but are fenced off and
-visible (chapter 12). The runtime does not depend on the C library; hosted
+visible (chapter 13). The runtime does not depend on the C library; hosted
 programs talk to the operating system directly, so VA also works freestanding.
 
 ## Building the compiler
@@ -132,7 +132,9 @@ These two lines are fragments of the program above. Importing a module is an
 ordinary binding: `@import` is a compiler intrinsic (built in operations are
 spelled with `@`) and returns the module as a value, which `const` binds
 permanently. Nothing is imported implicitly and there is no prelude in scope.
-Here `fmt` provides formatted printing and `io` the I/O error type.
+Here `fmt` provides formatted printing and `io` the I/O error type. Both are
+standard library packages, imported by short name; chapter 11 tours the
+library, and chapter 10 explains the import mechanism itself.
 
 ```va-fragment
 fn main(): void | io.IoError {

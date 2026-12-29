@@ -4,7 +4,7 @@ Dense rules for coding agents writing VA. If you remember nothing else,
 remember the table. Fragments below are not complete programs; the canonical
 program is complete and verified. When unsure, write the smallest version,
 run `va check`, and read the diagnostic: it states the fix in plain language
-(chapter 14). Never invent syntax or library APIs to fill a gap.
+(chapter 15). Never invent syntax or library APIs to fill a gap.
 
 ## Do and do not
 
@@ -105,7 +105,9 @@ fmt.println("value {}", [42])?
   to integers implicitly.
 - Methods are free functions with `self` first:
   `fn sum(self: *Point): i32`, called as `p.sum()`. No `impl` blocks, no
-  classes, no inheritance.
+  classes, no inheritance. Imported methods, ordinary and generic, keep
+  dot syntax across modules when marked `pub`; the qualified form
+  `account.funds(&a)` also works.
 - `pub` exports an item from its module; `pub(package)` limits it to the
   package. Types and values are separate namespaces.
 
@@ -172,16 +174,36 @@ fmt.println("value {}", [42])?
   keyword. Standard library packages use short paths (`"fmt"`, `"io"`,
   `"thread"`, `"backdrop"`); there is no `std.` prefix. Local files import
   by relative path: `@import("./helper")`. Only `pub` items cross modules.
-- Status note: the freestanding standard library core is real VA
-  source under `stdlib/`: `mem`, `heap`, `io`, `fmt` helpers,
-  `collections` (`List(T)` and `Map(K, V)` type functions), `math`,
-  `time`, and `string`. Printing through `fmt` and `io` works, and
-  `thread` spawn/join works. Hosted packages such as `fs` and `os`
-  are not written yet. Do not invent package APIs: if you have not
-  seen it in this book, in `stdlib/<pkg>/index.va`, or verified it
-  with `va check`, it probably does not exist. An unknown import is
-  one clear diagnostic (E0202), and an unknown member is E0203;
-  believe them and stop, do not guess a second spelling.
+- The freestanding standard library core is real VA source under
+  `stdlib/`: `mem`, `heap`, `io`, `fmt` helpers, `collections`
+  (`List(T)` and `Map(K, V)` type functions), `math`, `time`, and
+  `string`. Chapter 11 is the tour. Patterns that work:
+  `var fixed = heap.fixed(storage[0..N])`, `var alloc =
+  fixed.allocator()`, `var xs: collections.List(i32) =
+  collections.list_init(i32, alloc)`, `xs.push(v)?`, `xs.deinit()`;
+  `collections.list_on_buf(T, buf)` and
+  `collections.str_map_on_buf(V, entries)` for caller-provided storage;
+  `io.fixed_writer`/`io.slice_reader` with `fmt.write_str`/`write_i64`
+  and `io.write_all`/`read_exact`/`copy_buf`.
+- Annotate list and map bindings with the full type
+  (`collections.List(i32)`, `collections.Map(str, i32)`). Unannotated,
+  method calls do not resolve in the current compiler. Annotate
+  `bytes_init` results as `collections.List(u8)`.
+- Allocators: `heap.fixed` and `heap.arena` only, both over memory you
+  supply. No page allocator, no global allocator. Allocation failure is
+  `mem.AllocError`. Resetting a fixed buffer or arena invalidates
+  everything allocated from it.
+- Status notes: `collections.int_map_on_buf` fails to link, use
+  `map_on_buf`/`map_init` with hash and eq closures. `fmt.buf_print`
+  is not implemented, use `fmt.format_*` and `fmt.write_*` building
+  blocks. `io.stdout` works as a `fmt.write` target but not as a
+  standalone `Writer` value for `io.write_all`. Hosted packages such
+  as `fs`, `net`, and `sync` are not written yet; `thread` and
+  `backdrop` are runtime-provided. Do not invent package APIs: if you
+  have not seen it in this book, in `stdlib/<pkg>/index.va`, or
+  verified it with `va check`, it probably does not exist. An unknown
+  import is one clear diagnostic (E0202), and an unknown member is
+  E0203; believe them and stop, do not guess a second spelling.
 
 ## Tooling facts
 

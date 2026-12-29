@@ -35,7 +35,8 @@ least the first time. Chapter 1 gets the compiler running and prints your first
 output. Chapter 2 builds one small program end to end and introduces, briefly,
 most of the ideas the rest of the book then explains properly. Later chapters
 take one topic at a time: bindings, types, functions, data modeling, errors,
-memory, compile time programming, modules, concurrency, and systems work.
+memory, compile time programming, modules, the standard library,
+concurrency, and systems work.
 
 Each chapter follows the same rhythm. It starts with why the topic exists,
 states the rules, works through examples, shows common mistakes together with
@@ -90,17 +91,23 @@ What works today:
 - Formatted printing through the runtime: `fmt.println` and friends work, as
   chapter 1 shows, and errors from printing are ordinary error values you
   propagate with `?`.
-- Type functions across modules: a `pub` generic instantiates through its
-  import binding, including re-exported generics and generic methods, as
-  chapter 9 shows.
+- Type functions and methods across modules: a `pub` generic instantiates
+  through its import binding, including re-exported generics, and methods,
+  ordinary and generic, resolve with dot syntax across module boundaries,
+  as chapters 6 and 9 show.
+- The freestanding standard library core: eight packages of ordinary VA
+  source (`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`,
+  `string`) with explicit allocators, growable `List(T)` and `Map(K, V)`
+  collections, stream adapters, and calendar and UTF-8 helpers, as
+  chapter 11 shows.
 
 What does not exist yet:
 
-- The standard library packages. Beyond the small set of built in modules the
-  runtime provides (such as `fmt` and `io`), the library you would expect,
-  collections, networking, file formats, and so on, has not been written. When
-  this book needs a data structure, it builds one from arrays, slices, and
-  structs, and says so.
+- The hosted standard library packages. The freestanding core exists, but
+  there is no `fs` for files, no `net`, no `sync` package with mutexes and
+  channels, no clock reading, and no page allocator that asks the operating
+  system for memory. `thread` and `backdrop` work as runtime-provided
+  packages. Chapter 11 lists exactly what is missing.
 - SIMD. Vector types and operations are planned, not implemented. Nothing in
   this book uses them.
 
@@ -122,10 +129,11 @@ affect you, and never shows you an API that does not exist.
 8. [Memory](08-memory.md)
 9. [Type functions and comptime](09-type-functions-and-comptime.md)
 10. [Modules and packages](10-modules-and-packages.md)
-11. [Concurrency](11-concurrency.md)
-12. [Systems programming and FFI](12-systems-and-ffi.md)
-13. [Tooling](13-tooling.md)
-14. [Diagnostics](14-diagnostics.md)
+11. [The standard library](11-standard-library.md)
+12. [Concurrency](12-concurrency.md)
+13. [Systems programming and FFI](13-systems-and-ffi.md)
+14. [Tooling](14-tooling.md)
+15. [Diagnostics](15-diagnostics.md)
 
 Appendices:
 

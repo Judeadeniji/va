@@ -28,7 +28,10 @@ Imports are resolved at compile time, so the binding is a compile-time
 constant like any other `const`.
 
 Standard library packages use short top-level paths. It is
-`@import("fmt")`, `@import("thread")`, `@import("os")`. There is no
+`@import("fmt")`, `@import("collections")`, `@import("thread")`. The
+freestanding core packages are `mem`, `heap`, `collections`, `io`, `fmt`,
+`math`, `time`, and `string`, toured in chapter 11; `thread` and
+`backdrop` are runtime-provided. There is no
 `std.` prefix to type, and no wildcard import that dumps names into
 your file. Every name from another module is qualified by its import
 binding, so a reader can always tell where a name came from. There is
@@ -461,8 +464,11 @@ honor it yet, so use `VA_REGISTRY` as shown above.
 - Re-export a module with `pub const inner = @import("./inner")`.
   Diamond imports share one module instance. Type functions cross
   too, including through re-exports: `helper.max(i32, ...)`,
-  `helper.List(i32)`, and generic methods with dot syntax
-  (Chapter 9).
+  `helper.List(i32)`, and methods, ordinary and generic, with dot
+  syntax (Chapters 6 and 9).
+- Standard library packages import by short name with no `std.`
+  prefix. The freestanding core (`mem`, `heap`, `collections`, `io`,
+  `fmt`, `math`, `time`, `string`) is chapter 11.
 - `va new` and `va init` create packages. The manifest carries name,
   version, edition, and dependencies.
 - `va add NAME PATH`, `va remove NAME`, and `va update` manage

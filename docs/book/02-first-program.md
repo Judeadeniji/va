@@ -355,9 +355,11 @@ simply fails that test, and the remaining tests still run.
 
 The tests cover the happy path, the error path, and the arithmetic. Note also
 that the average uses a separate `valid` array rather than filtering `scores`:
-filtering needs a growable collection, and the standard library collections do
-not exist yet. Writing the valid scores out is the honest small program
-solution; chapter 8 builds the filtering version with explicit memory.
+filtering needs a growable collection. The standard library has one,
+`collections.List(T)`, but it needs an allocator and several ideas this
+chapter has not introduced yet. Writing the valid scores out is the honest
+small program solution for now; chapter 8 covers explicit memory and
+chapter 11 the collections built on it.
 
 ## Common mistakes
 

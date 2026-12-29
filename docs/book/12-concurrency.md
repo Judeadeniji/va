@@ -1,0 +1,501 @@
+# Concurrency
+
+VA's concurrency model fits in one sentence: threads are operating system threads, you
+spawn them explicitly, and you account for every one you spawn. There is no hidden
+thread pool, no background runtime, and no `async`/`await` coloring functions into two
+kinds. A function that blocks blocks its own thread, and every other thread carries on.
+That simplicity is deliberate. When a program misbehaves, the threads in it are the
+threads you wrote.
+
+This chapter covers spawning and joining threads, structured scopes, and cancellation
+with the `backdrop` package. Both are provided by the hosted runtime today,
+not yet by VA source packages in the standard library. Synchronization
+primitives and channels are designed but not yet written; the status note at
+the end says where that leaves you today.
+
+## Spawning a thread
+
+Import the `thread` package and call `thread.spawn` with a function. It returns a join
+handle:
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+
+fn work(): i32 {
+    return 42
+}
+
+fn main(): void | io.IoError {
+    const h = thread.spawn(work)
+    const result = h.join()
+    if @is_error(result) {
+        fmt.println("child panicked")?
+        return
+    }
+    fmt.println("{}", [result])?
+    return
+}
+```
+
+Output:
+
+```text
+42
+```
+
+`thread.spawn(work)` starts `work` on a new OS thread, one thread per spawn, a 1:1
+mapping. The handle `h` is a `thread.JoinHandle(i32)`, parameterized by the child's
+return type. `h.join()` waits for the child to finish and returns `i32 |
+thread.PanicError`: either the value the child returned, or an error if the child
+panicked. The `@is_error` check narrows the union, the same pattern as any error union
+from Chapter 4. In the branch where `@is_error(result)` is false, `result` is the plain
+`i32`.
+
+A non-capturing closure works as the spawned function too: `thread.spawn(fn(): i32 { return 42 })` behaves exactly like spawning a named function with that body.
+
+Status note: `thread.spawn` also accepts an argument tuple in the design, as in
+`thread.spawn(add_one, [41])`, but at the time of writing the argument is not delivered
+correctly to the child. Do not rely on it yet. Spawn a named function or a non-capturing
+closure, and pass data through the mechanisms in the rest of this chapter.
+
+## Panics stop at the thread boundary
+
+A panic in a child thread does not take down the parent. It unwinds the child, runs its
+deferred cleanup, and surfaces at `join()` as the error case:
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+
+fn boom(): i32 {
+    panic("child failed")
+}
+
+fn main(): void | io.IoError {
+    const h = thread.spawn(boom)
+    const result = h.join()
+    if @is_error(result) {
+        fmt.println("child panicked, parent alive")?
+        return
+    }
+    fmt.println("{}", [result])?
+    return
+}
+```
+
+Output:
+
+```text
+child panicked, parent alive
+```
+
+The parent decides what a child panic means: log it, retry, substitute a default, or
+fail. Nothing is silently swallowed, because `join()` forces you to look at the result
+union. A panic in the main thread, by contrast, ends the process with exit code 101.
+
+## Handles must be consumed
+
+A join handle is a must-consume value. Every path through your function must finish it
+exactly once, by joining it or detaching it. Dropping it on the floor is a compile
+error:
+
+```va-fragment
+const thread = @import("thread")
+
+fn work(): i32 {
+    return 42
+}
+
+fn main(): i32 {
+    const h = thread.spawn(work)
+    return 0
+}
+```
+
+```text
+error[E0501]: `call` is never finished on the exit path. Finish this
+thread.JoinHandle(i32) exactly once, for example with `join()`,
+`detach()`, or `close()`
+```
+
+Discarding the handle explicitly does not help. `_ = thread.spawn(work)` is rejected
+with the same diagnostic: a thread you cannot account for is exactly what the rule
+exists to prevent.
+
+`detach()` is the explicit fire-and-forget. The child keeps running independently, and
+you give up the right to its result and its panic:
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+
+fn work(): void {
+    return
+}
+
+fn main(): void | io.IoError {
+    const h = thread.spawn(work)
+    h.detach()
+    fmt.println("detached")?
+    return
+}
+```
+
+Output:
+
+```text
+detached
+```
+
+Detach sparingly. A detached thread that panics has nowhere to report to, and a detached
+thread still running at process exit is cut off mid-work. Joining is the default;
+detaching is a decision.
+
+Using a handle after finishing it is also an error. Join after detach, or join twice,
+and the compiler stops you:
+
+```text
+error[E0502]: `h` was already finished with, so this
+thread.JoinHandle(i32) cannot be used again
+```
+
+## What crosses between threads
+
+Values are copied between threads, not shared. A child gets its own copy of what it is
+given, so there is no data race to construct in safe code: two threads never hold
+mutable aliases to the same memory unless you go through `unsafe` (Chapter 13) or a
+synchronization primitive.
+
+The flip side is that a closure cannot capture your locals and carry them into an
+unscoped spawn. Your frame may return before the child runs, and the capture would
+dangle. The compiler rejects it:
+
+```va-fragment
+const thread = @import("thread")
+
+fn main(): i32 {
+    const x = 42
+    const h = thread.spawn(fn(): i32 { return x })
+    h.detach()
+    return 0
+}
+```
+
+```text
+error[E0510]: `closure` points into the current function call and
+cannot escape via unscoped thread.spawn capture, because it would
+dangle after the function returns. Return a copy, or allocate it
+somewhere that lives longer
+```
+
+This is the escape analysis from Chapter 5 doing its job across a thread boundary. The
+fix the diagnostic suggests is the real fix: give the child data it owns.
+
+## Structured concurrency with thread.scope
+
+Most spawns are not independent. A function fans work out to children and needs the
+results before it can continue. `thread.scope` is a block that makes that structure
+explicit: children spawned inside the scope are joined before the scope exits, so no
+child outlives the block that created it.
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+
+fn left(): i32 {
+    return 40
+}
+
+fn right(): i32 {
+    return 2
+}
+
+fn main(): void | io.IoError {
+    thread.scope {
+        const a = thread.spawn(left)
+        const b = thread.spawn(right)
+        const ra = a.join()
+        const rb = b.join()
+        if @is_error(ra) {
+            fmt.println("left panicked")?
+            return
+        }
+        if @is_error(rb) {
+            fmt.println("right panicked")?
+            return
+        }
+        fmt.println("{}", [ra + rb])?
+    }
+    return
+}
+```
+
+Output:
+
+```text
+42
+```
+
+Both children start before either is joined, so they run in parallel. The scope
+guarantees they are done when the block ends, on every exit path. That guarantee is what
+makes borrowing safe inside a scope: a child may read `const` bindings from the
+enclosing frame whose type contains no pointer or slice, and `str` values that refer to
+static data, because the frame is still alive while the child runs.
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+
+fn main(): void | io.IoError {
+    const base = 40
+    const label: str = "answer"
+    thread.scope {
+        const h = thread.spawn(fn(): i32 { return base + 2 })
+        const result = h.join()
+        if @is_error(result) {
+            fmt.println("panicked")?
+        } else {
+            fmt.println("{} {}", [label, result])?
+        }
+    }
+    return
+}
+```
+
+Output:
+
+```text
+answer 42
+```
+
+The same capturing closure that `thread.spawn` rejected outside a scope is accepted
+here, because the scope joins the child before `base` can go away. Anything mutable, or
+containing a pointer or slice, still crosses by copy or not at all in safe code. When in
+doubt, structure the fan-out as a scope: it is the form the compiler can reason about
+best.
+
+## Cancellation with backdrop
+
+Joining answers "wait until it finishes". The other question is "ask it to stop". VA's
+answer is the `backdrop` package. A backdrop is a cancellation signal that flows down a
+tree: a parent backdrop can be cancelled, and every child derived from it sees the
+cancellation. Blocking functions take a backdrop as their first parameter by convention,
+so cancellation is visible in every signature that can block, the same way an allocator
+is visible where memory is taken.
+
+The root backdrop is never cancelled. It is what `main` hands down when nothing above it
+can ask it to stop:
+
+```va
+const fmt = @import("fmt")
+const backdrop = @import("backdrop")
+
+fn main(): void | io.IoError {
+    const bd = backdrop.root()
+    const child = bd.child()
+    fmt.println("{} {}", [bd.is_done(), child.is_done()])?
+    return
+}
+```
+
+Output:
+
+```text
+false false
+```
+
+`bd.child()` derives a child backdrop. Cancelling a parent cancels its children;
+cancelling a child does not affect the parent. To get a backdrop you can cancel, call
+`backdrop.with_cancel()`. It returns a pair: the backdrop to hand out, and a cancel
+source you keep. The source is a must-consume value, like a join handle. `src.cancel()`
+fires the signal but does not consume the source; `src.close()` finishes it. Cancel
+first, then close:
+
+```va
+const fmt = @import("fmt")
+const backdrop = @import("backdrop")
+
+fn main(): void | io.IoError {
+    const pair = backdrop.with_cancel()
+    const bd = pair.0
+    const src = pair.1
+    const before = bd.is_done()
+    src.cancel()
+    const after = bd.is_done()
+    src.close()
+    fmt.println("before {} after {}", [before, after])?
+    return
+}
+```
+
+Output:
+
+```text
+before false after true
+```
+
+Children derived before the cancel see it too: a child created with `bd.child()` before `src.cancel()` reports `is_done()` as true afterwards.
+
+Forgetting the source is the same must-consume error as forgetting a join handle, naming
+`backdrop.CancelSource`. If you do not need to cancel explicitly, `defer src.close()`
+right after creation is the tidy form: the source is finished on every exit path.
+
+Note the shape of the cancel program: the results are captured in `const`s and printed
+after `src.close()`. That is not a style choice. A `?` between creating the source and
+closing it is an exit path that skips the close, and the must-consume check rejects it.
+Either close before any `?`, or defer the close immediately.
+
+## Checking for cancellation
+
+Code that runs for a long time checks its backdrop as it goes. The polling form is
+`bd.is_done()`, a plain boolean:
+
+```va
+const fmt = @import("fmt")
+const backdrop = @import("backdrop")
+
+fn work(bd: backdrop.Backdrop): i32 {
+    var total = 0
+    var i = 0
+    while i < 100 {
+        if bd.is_done() {
+            return total
+        }
+        total = total + 1
+        i = i + 1
+    }
+    return total
+}
+
+fn main(): void | io.IoError {
+    const pair = backdrop.with_cancel()
+    const bd = pair.0
+    const src = pair.1
+    const done = work(bd)
+    src.close()
+    fmt.println("{}", [done])?
+    return
+}
+```
+
+Output:
+
+```text
+100
+```
+
+`work` takes the backdrop as its first parameter, the convention for anything that can
+block or run long. It checks once per iteration and returns early with whatever it has
+if cancellation arrives. Checking is cooperative: nothing preempts a thread that never
+looks. Check at loop heads and before blocking calls, at a granularity that matches how
+quickly you need to stop.
+
+There is also `bd.check()`, which returns `void | backdrop.BackdropError`: success if
+not cancelled, the error if cancelled. It pairs with `@is_error` today:
+
+```va
+const fmt = @import("fmt")
+const backdrop = @import("backdrop")
+
+fn main(): void | io.IoError {
+    const pair = backdrop.with_cancel()
+    const bd = pair.0
+    const src = pair.1
+    src.cancel()
+    const r = bd.check()
+    src.close()
+    if @is_error(r) {
+        fmt.println("cancelled")?
+        return
+    }
+    fmt.println("not cancelled")?
+    return
+}
+```
+
+Output:
+
+```text
+cancelled
+```
+
+Status note: propagating `bd.check()` with postfix `?` does not work yet, because
+`BackdropError` is not yet a full error set the `?` operator accepts. Until that lands,
+test with `@is_error` as above, or poll `is_done()`.
+
+A backdrop can also carry a timeout. `bd.with_timeout(n)` derives a backdrop that becomes done on its own; the argument is an `i64` count of nanoseconds, and `backdrop.root().with_timeout(0)` is already done, so its `is_done()` is true immediately.
+
+`bd.with_deadline(n)` exists with the same `i64` shape, taking an absolute deadline
+rather than a duration. Its clock basis is not yet documented well enough to teach;
+prefer `with_timeout` for now.
+
+## Status: what is not here yet
+
+Honest status, so you do not go looking for pieces that do not exist:
+
+- The `sync` and channel libraries are not yet written. Mutexes,
+  condition variables, atomics, and message-passing channels are
+  designed, but there is no `sync.Mutex` to import today. Programs
+  that need shared mutable state between threads must structure the
+  work as fan-out and join, or drop to `unsafe` with full knowledge
+  of the risk.
+- There is no async runtime, no task pool, and no netpoller. Threads
+  are OS threads. Lightweight tasks, if they come, will live inside
+  an explicitly created executor with an explicit allocator, never a
+  hidden global scheduler.
+- The spawn argument tuple and `?` propagation of `bd.check()` are
+  the two rough edges noted above.
+
+
+## Common mistakes
+
+- Dropping a join handle, or discarding it with `_ =`. Join it or
+  detach it; the compiler insists, on every exit path.
+- Detaching by default. Detach only when you truly do not care about
+  the result or the panic.
+- Capturing locals in a closure handed to unscoped `thread.spawn`.
+  Use `thread.scope` for borrowing, or give the child owned data.
+- Forgetting `src.close()` after `src.cancel()`. Cancel fires the
+  signal; close finishes the source. Both are required, in that
+  order, and a `?` in between breaks the must-consume check unless
+  the close is deferred.
+- Never checking the backdrop in a long loop. Cancellation is
+  cooperative. A thread that never looks never stops.
+- Passing the backdrop as a later parameter, or not at all. First
+  parameter, by convention, in every function that can block.
+
+## Summary
+
+- `thread.spawn(f)` starts `f` on a new OS thread and returns a
+  `thread.JoinHandle(T)`. Threads are 1:1 with OS threads; there is
+  no hidden pool and no async coloring.
+- `h.join()` returns `T | thread.PanicError`. A child panic becomes
+  the error case; the parent keeps running.
+- Handles and cancel sources are must-consume: finish each exactly
+  once, with `join()` or `detach()` for handles and `close()` for
+  sources. Using one twice is an error.
+- Values are copied across threads. Capturing closures cannot escape
+  into an unscoped spawn.
+- `thread.scope { ... }` joins its children before the block exits,
+  which makes borrowing `const` pointer-free values and static `str`
+  safe inside the scope.
+- `backdrop.root()` is never cancelled. `backdrop.with_cancel()`
+  returns a backdrop and a cancel source; cancel propagates to
+  children. Poll `bd.is_done()`, or test `bd.check()` with
+  `@is_error`. Blocking functions take the backdrop first.
+- `sync` primitives and channels are designed but not yet written.
+
+## Exercises
+
+1. Spawn two children that compute different values, join both inside
+   a `thread.scope`, and print the sum. Then make one of them panic
+   and handle the error case.
+2. Write a `work` function that takes a backdrop first and counts
+   until cancelled. Cancel it from `main` and print how far it got.
+   You will need the cancel to happen while it runs; think about
+   which thread does what.
+3. Derive a child backdrop, cancel the parent, and confirm the child
+   sees it. Then cancel only a child and confirm the parent does not.
+4. Try to drop a join handle, discard one with `_ =`, and join one
+   twice. Read all three diagnostics.

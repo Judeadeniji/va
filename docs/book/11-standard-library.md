@@ -1,0 +1,681 @@
+# The standard library
+
+The standard library is ordinary VA source, shipped with the compiler and
+imported by short package names: `@import("mem")`, `@import("collections")`,
+and so on. There is no `std.` prefix and no prelude. If a program uses a
+package, the import line at the top says so, which is the same honesty rule
+the rest of the language follows: dependencies are visible in the source.
+
+Eight packages exist today. They are the freestanding core: none of them
+links against libc or libm, none of them allocates behind your back, and
+most of them work over memory you provide. That last point shapes every API
+in this chapter. A container either writes into a caller-provided buffer or
+grows through an explicit allocator you pass in. A formatter writes into
+your buffer or your writer. When something can fail, the failure is an
+error value in the signature.
+
+| Package | What it provides |
+| --- | --- |
+| `mem` | The `Allocator` interface, allocation helpers, slice copy/fill/compare |
+| `heap` | Allocator implementations: fixed-buffer and arena |
+| `collections` | `List(T)`, `Map(K, V)`, `String`, and `Bytes` type functions |
+| `io` | `Reader` and `Writer` interfaces, in-memory adapters, stream helpers |
+| `fmt` | The print family, plus formatting into buffers and writers |
+| `math` | Integer and float helpers with no libm dependency |
+| `time` | Duration and calendar arithmetic (it never reads a clock) |
+| `string` | UTF-8 validation, decoding, and text helpers |
+
+Two packages you have already met, `thread` and `backdrop`, are provided by
+the hosted runtime rather than by VA source packages; they are covered in
+[Concurrency](12-concurrency.md). Packages that do not exist yet are listed
+at the end of this chapter, so you do not go looking for them.
+
+## Allocators: `mem` and `heap`
+
+Chapter 8 introduced the allocator idea: a function that allocates takes a
+`mem.Allocator` parameter, so allocation is visible in the signature and
+the caller chooses where the memory comes from. Now the concrete pieces
+exist. `mem.Allocator` is an interface value in the style of chapter 6: a
+context pointer plus three function fields, `alloc`, `resize`, and `free`.
+You rarely call those fields directly. The helpers `mem.alloc_bytes` and
+`mem.free_bytes` wrap them, and `alloc_bytes` zeroes what it returns.
+
+The `heap` package provides two allocators, and both are backed by memory
+you supply, because there is no global heap to fall back on:
+
+- `heap.fixed(buf)` returns a `Fixed` allocator that bumps through a
+  caller-provided byte buffer. Individual frees do nothing; `reset()`
+  rewinds the whole buffer at once, invalidating everything allocated from
+  it. `used()` reports how many bytes have been handed out.
+- `heap.arena(backing, capacity)` takes one block of `capacity` bytes from
+  another allocator and bumps through that. `arena_reset()` rewinds it and
+  `arena_deinit()` returns the block to the backing allocator.
+
+Ask either one for its interface value with a method call:
+`fixed.allocator()` for a `Fixed`, `arena.arena_allocator()` for an
+`Arena`. The interface value borrows the allocator state, so the `Fixed`
+or `Arena` binding must outlive every use of the `Allocator` you derived
+from it. In practice that means declaring the storage first, then the
+allocator, then the things that allocate, and tearing down in reverse
+order.
+
+Allocation failure is `mem.AllocError`, an error set with two variants:
+`OutOfMemory` when the backing storage cannot satisfy the request, and
+`InvalidAlignment` when the alignment is not a power of two. It is never a
+null pointer and never a panic. This complete program allocates through a
+fixed buffer, checks both failure modes, and uses the `mem` slice helpers:
+
+```va
+const fmt = @import("fmt")
+const mem = @import("mem")
+const heap = @import("heap")
+
+fn main(): void | error {
+    var storage: [256]u8
+    var fixed = heap.fixed(storage[0..256])
+    var alloc = fixed.allocator()
+
+    var buf = mem.alloc_bytes(&alloc, 16, 8)?
+    unsafe { buf[0] = 42 }
+    fmt.println("byte {} used {}", [unsafe { buf[0] }, fixed.used()])?
+    mem.free_bytes(&alloc, buf, 16, 8)
+
+    const too_big = mem.alloc_bytes(&alloc, 10000, 8)
+    const bad_align = mem.alloc_bytes(&alloc, 4, 3)
+    fmt.println("oom {} badalign {}", [@is_error(too_big), @is_error(bad_align)])?
+
+    var dst: [4]i32
+    var src: [4]i32 = [40, 2, 0, 0]
+    const n = mem.copy(i32, dst[0..4], src[0..4])
+    mem.set(i32, dst[2..4], 7)
+    fmt.println("copy {} {} {} eql {}", [n, dst[0] + dst[1], dst[3], mem.eql(i32, src[0..2], dst[0..2])])?
+    fmt.println("align {} pow2 {}", [mem.align_up(13, 8), mem.is_power_of_two(8)])?
+
+    var arena = heap.arena(alloc, 128)?
+    var aalloc = arena.arena_allocator()
+    const block = mem.alloc_bytes(&aalloc, 32, 8)?
+    _ = block
+    arena.arena_reset()
+    arena.arena_deinit()
+
+    fixed.reset()
+    fmt.println("used after reset {}", [fixed.used()])?
+    return
+}
+```
+
+```text
+byte 42 used 16
+oom true badalign true
+copy 4 42 7 eql true
+align 16 pow2 true
+used after reset 0
+```
+
+Things to notice:
+
+- `mem.alloc_bytes(&alloc, len, align)` returns `[*]u8 | mem.AllocError`.
+  The many-item pointer is the raw form; indexing it is an `unsafe`
+  operation, as chapter 8 explained. Most code should not allocate raw
+  bytes at all. It should let a collection allocate, which is the next
+  section.
+- `mem.free_bytes` takes the length and alignment back. Freeing needs no
+  hidden bookkeeping in the allocation itself, but it does mean the caller
+  must remember what it asked for. With a `Fixed` allocator the free is a
+  no-op and `reset()` is the real reclamation; with other allocators the
+  length and alignment must match the allocation.
+- `mem.copy(T, dst, src)`, `mem.set(T, dst, value)`, and
+  `mem.eql(T, a, b)` are generic slice helpers. Like all type functions
+  (chapter 9), the element type is an explicit first argument:
+  `mem.copy(i32, ...)`. `copy` copies the shorter length and returns how
+  many elements it moved.
+- `mem.align_up(value, align)` and `mem.is_power_of_two(n)` are the small
+  arithmetic helpers allocator authors need. `align_up` returns the value
+  unchanged for a bad alignment rather than guessing.
+
+There is no page allocator and no debug allocator yet: nothing in `heap`
+asks the operating system for memory. A program that needs more memory
+than a frame buffer holds must get that buffer from somewhere explicit,
+for example a large static array, an arena over one, or an FFI call
+(chapter 13). That is a real limitation of the current library, and it is
+better to know it now than to design around a `heap.page` that does not
+exist.
+
+## Collections: `List(T)`, `String`, and `Bytes`
+
+`collections.List(T)` is a type function (chapter 9) that builds a
+growable list type for element type `T`. There are two ways to create one,
+and the choice is the storage story:
+
+- `collections.list_on_buf(T, buf)` writes into a caller-provided slice.
+  The list cannot grow past `buf.len`; a push that would overflow returns
+  `mem.AllocError.OutOfMemory` and changes nothing.
+- `collections.list_init(T, alloc)` starts empty and grows through an
+  explicit `mem.Allocator`, doubling capacity as needed. Call `deinit()`
+  to return the storage.
+
+One spelling rule matters immediately: **annotate the binding**.
+`var xs: collections.List(i32) = collections.list_init(i32, alloc)` is the
+form to write. Without the annotation, method calls on the result do not
+resolve in the current compiler, and you get an error saying it cannot
+tell the type argument for the method from the receiver. The annotation is
+load-bearing today, for lists and maps alike.
+
+The methods are what you would expect, with VA's error and optional
+discipline: `push(value)` and `append(values)` return
+`void | mem.AllocError`; `get(index)` returns `?T`, null when out of
+bounds, instead of panicking; `pop()` returns `?T`, null when empty;
+`set(index, value)` returns whether the index was in bounds; `view()`
+returns the live elements as a `[]T` slice; `clear()` drops the elements
+and keeps the storage; `is_empty()`, and the public fields `len` and
+`cap`, report the state. `items` is the backing slice, whose length is
+the capacity, not the element count, so prefer `view()` when you want the
+elements.
+
+```va
+const fmt = @import("fmt")
+const heap = @import("heap")
+const collections = @import("collections")
+
+fn main(): void | error {
+    var storage: [8192]u8
+    var fixed = heap.fixed(storage[0..8192])
+    var alloc = fixed.allocator()
+
+    var xs: collections.List(i32) = collections.list_init(i32, alloc)
+    var i: i32 = 0
+    while i < 20 {
+        xs.push(i)?
+        i = i + 1
+    }
+    xs.append([100, 200])?
+    fmt.println("len {} cap {} last {} empty {}", [xs.len, xs.cap, xs.get(21).?, xs.is_empty()])?
+    fmt.println("pop {} set {} get {}", [xs.pop().?, xs.set(0, 42), xs.get(0).?])?
+    fmt.println("view {} oob {}", [xs.view().len, xs.get(999) == null])?
+    xs.clear()
+    fmt.println("cleared {} cap {}", [xs.len, xs.cap])?
+    xs.deinit()
+
+    var buf: [2]i32
+    var ys: collections.List(i32) = collections.list_on_buf(i32, buf[0..2])
+    ys.push(40)?
+    ys.push(2)?
+    fmt.println("buf full push error {}", [@is_error(ys.push(3))])?
+    fmt.println("buf sum {}", [ys.get(0).? + ys.get(1).?])?
+    return
+}
+```
+
+```text
+len 22 cap 32 last 200 empty false
+pop 200 set true get 42
+view 21 oob true
+cleared 0 cap 32
+buf full push error true
+buf sum 42
+```
+
+Cleanup is explicit. An allocator-backed list holds storage until you
+call `deinit()`; a buffer-backed list's `deinit()` does nothing, because
+the caller still owns the buffer. There are no destructors, so forgetting
+`deinit()` leaks until the backing allocator is reset or the program ends.
+With a fixed or arena allocator that is often acceptable by design: reset
+the arena and every list built on it is reclaimed at once, which is the
+per-request arena pattern from chapter 8 made concrete.
+
+Two specializations cover the common byte and text cases.
+`collections.Bytes` is `List(u8)`, created with `bytes_on_buf(buf)` or
+`bytes_init(alloc)` (annotate the binding as `collections.List(u8)`, as
+above). `collections.String` is a growable UTF-8 string built on a byte
+list: `string_on_buf(buf)` or `string_init(alloc)` creates one,
+`push_str(s)` appends text, `as_str()` views the contents as a `str`,
+`string_len()` reports the byte length, and `string_deinit()` releases
+allocator-backed storage. Text appended with `push_str` is already valid
+UTF-8 because it starts as `str`, so `as_str()` needs no validation pass.
+
+```va
+const fmt = @import("fmt")
+const heap = @import("heap")
+const collections = @import("collections")
+
+fn main(): void | error {
+    var sbuf: [32]u8
+    var s = collections.string_on_buf(sbuf[0..32])
+    s.push_str("hello ")?
+    s.push_str("va")?
+    fmt.println("string {} len {}", [s.as_str(), s.string_len()])?
+
+    var storage: [1024]u8
+    var fixed = heap.fixed(storage[0..1024])
+    var alloc = fixed.allocator()
+    var owned = collections.string_init(alloc)
+    owned.push_str("owned")?
+    fmt.println("owned {}", [owned.as_str()])?
+    owned.string_deinit()
+
+    var bytes: collections.List(u8) = collections.bytes_init(alloc)
+    bytes.push(u8(65))?
+    fmt.println("bytes {} {}", [bytes.len, bytes.get(0).?])?
+    bytes.deinit()
+    return
+}
+```
+
+```text
+string hello va len 8
+owned owned
+bytes 1 65
+```
+
+## Collections: `Map(K, V)`
+
+`collections.Map(K, V)` is an open-addressing hash map, and it follows the
+same explicitness rule as everything else: there is no default hash for an
+arbitrary key type, so hash and equality functions are part of the map's
+construction. For the common cases there are ready-made constructors:
+
+- `collections.str_map_on_buf(V, entries)` for `str` keys over a
+  caller-provided entry buffer.
+- `collections.map_on_buf(K, V, entries, hash, eq)` and
+  `collections.map_init(K, V, alloc, hash, eq)` for any key type, over a
+  buffer or growing through an allocator.
+
+The entry buffer is an array of `collections.Entry(K, V)`, zeroed, with a
+length that should be a power of two for even probing. Annotate the
+binding, as with lists. `put(key, value)` inserts or replaces and returns
+`void | mem.AllocError`; `map_get(key)` returns `?V`, null when absent;
+`contains(key)` and `remove(key)` report presence; `len` and `cap` are
+public fields; `map_deinit()` returns allocator-backed storage. A
+buffer-backed map that fills up returns `OutOfMemory` from `put` rather
+than growing, so size the buffer for the job: the map grows or fails when
+the load would pass about seventy percent.
+
+```va
+const fmt = @import("fmt")
+const collections = @import("collections")
+
+fn main(): void | error {
+    var entries: [16]collections.Entry(str, i32)
+    var m: collections.Map(str, i32) = collections.str_map_on_buf(i32, entries[0..16])
+    m.put("answer", 42)?
+    m.put("answer", 43)?
+    m.put("other", 1)?
+    fmt.println("get {} len {} contains {} missing {}", [m.map_get("answer").?, m.len, m.contains("other"), m.map_get("nope") == null])?
+    fmt.println("remove {} contains {}", [m.remove("other"), m.contains("other")])?
+    return
+}
+```
+
+```text
+get 43 len 2 contains true missing true
+remove true contains false
+```
+
+Note the second `put` for `"answer"` replaced the value without growing
+`len`, and `map_get` of an absent key is null, which is why the
+`missing` comparison prints `true`.
+
+For other key types, supply the hash and equality as closure values. This
+complete program grows an `i64`-keyed map through an allocator:
+
+```va
+const fmt = @import("fmt")
+const heap = @import("heap")
+const collections = @import("collections")
+
+fn main(): void | error {
+    var storage: [16384]u8
+    var fixed = heap.fixed(storage[0..16384])
+    var alloc = fixed.allocator()
+    const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
+    const eq = fn(a: i64, b: i64): bool { return a == b }
+    var g: collections.Map(i64, i32) = collections.map_init(i64, i32, alloc, hash, eq)
+    var i: i64 = 0
+    while i < 100 {
+        g.put(i, i32(i * 2))?
+        i = i + 1
+    }
+    fmt.println("grown len {} cap {} get {}", [g.len, g.cap, g.map_get(21).?])?
+    g.map_deinit()
+    return
+}
+```
+
+```text
+grown len 100 cap 256 get 42
+```
+
+Status note: `collections.int_map_on_buf`, the ready-made `i64`-keyed
+buffer constructor, currently fails to link. Use `map_on_buf` or
+`map_init` with your own hash and equality closures, as above, until that
+is fixed.
+
+## Streams: `io` and `fmt`
+
+`io.Reader` and `io.Writer` are interface values in the chapter 6 style: a
+context pointer plus function fields. A `Reader` has one operation, read
+into a buffer, returning how many bytes arrived or an `io.IoError`. A
+`Writer` has write and flush. The error set is `io.IoError` with variants
+`WriteFailed`, `ReadFailed`, `UnexpectedEof`, and `NoSpaceLeft`.
+
+The adapters in the package work over caller-provided memory, with no
+hidden buffering:
+
+- `io.slice_reader(buf)` reads from a byte slice; `reader()` gives the
+  `Reader` view and `remaining()` reports what is left.
+- `io.fixed_writer(buf)` writes into a byte slice; `writer()` gives the
+  `Writer` view, `written()` returns the bytes so far, and
+  `reset_writer()` empties it. Writing past the end fills what fits and
+  returns `IoError.NoSpaceLeft`.
+- `io.sink()` is a writer that discards everything and always succeeds.
+  `io.empty()` is a reader already at end of input. `io.zero()` is a
+  reader that fills every buffer with zero bytes, forever.
+
+On top of those, `io.write_all(w, data)` retries short writes until all
+of `data` is out, `io.read_exact(r, buf)` reads until the buffer is full
+or returns `UnexpectedEof`, and `io.copy_buf(dst, src, scratch)` copies a
+stream through a scratch buffer you provide, returning the byte count.
+
+The `fmt` package has two layers. The print family you have used since
+chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, `fmt.eprintln`, and
+`fmt.write`/`fmt.writeln` to a writer, is provided by the compiler, which
+checks the format string against the argument array at compile time. Under
+it, the package source provides freestanding building blocks that allocate
+nothing: `fmt.format_i64(buf, value)`, `format_u64`, `format_usize`,
+`format_bool`, and `format_f64_fixed(buf, value, precision)` format one
+value into your buffer and return the written `str`, or
+`mem.AllocError.OutOfMemory` when the buffer is too small.
+`fmt.write_str`, `write_bytes`, `write_i64`, `write_u64`, and `write_bool`
+write one value to an `io.Writer`. Fixed-point float formatting is for
+display; it is not a shortest round-trip representation.
+
+```va
+const fmt = @import("fmt")
+const mem = @import("mem")
+const io = @import("io")
+
+fn main(): void | error {
+    var out_buf: [64]u8
+    var fw = io.fixed_writer(out_buf[0..64])
+    var w = fw.writer()
+    fmt.write_str(&w, "n=")?
+    fmt.write_i64(&w, 42)?
+    fmt.write_str(&w, " ")?
+    fmt.write_bool(&w, true)?
+    fmt.println("writer [{}]", [mem.str_from_bytes_unchecked(fw.written())])?
+
+    var in_buf: [5]u8 = [104, 101, 108, 108, 111]
+    var sr = io.slice_reader(in_buf[0..5])
+    var r = sr.reader()
+    var got: [5]u8
+    io.read_exact(&r, got[0..5])?
+    fmt.println("read {} remaining {}", [mem.str_from_bytes_unchecked(got[0..5]), sr.remaining()])?
+
+    var src_buf: [4]u8 = [1, 2, 3, 4]
+    var sr2 = io.slice_reader(src_buf[0..4])
+    var r2 = sr2.reader()
+    var dst_buf: [8]u8
+    var fw2 = io.fixed_writer(dst_buf[0..8])
+    var w2 = fw2.writer()
+    var scratch: [2]u8
+    const copied = io.copy_buf(&w2, &r2, scratch[0..2])?
+    fmt.println("copied {} written {}", [copied, fw2.written().len])?
+
+    var sink_w = io.sink()
+    io.write_all(&sink_w, [1, 2, 3])?
+    var empty_r = io.empty()
+    var one: [1]u8
+    fmt.println("eof error {}", [@is_error(io.read_exact(&empty_r, one[0..1]))])?
+
+    var tiny: [2]u8
+    var fw3 = io.fixed_writer(tiny[0..2])
+    var w3 = fw3.writer()
+    fmt.println("nospace {}", [@is_error(io.write_all(&w3, [1, 2, 3]))])?
+
+    var buf: [32]u8
+    fmt.println("fmt {} {} {} {}", [fmt.format_i64(buf[0..32], -42)?, fmt.format_u64(buf[0..32], 123456789)?, fmt.format_bool(buf[0..32], true)?, fmt.format_f64_fixed(buf[0..32], 3.14159, 2)?])?
+    return
+}
+```
+
+```text
+writer [n=42 true]
+read hello remaining 0
+copied 4 written 4
+eof error true
+nospace true
+fmt -42 123456789 true 3.14
+```
+
+`mem.str_from_bytes_unchecked(bytes)` views bytes as `str` without
+checking UTF-8. It is the right tool for bytes your own code just wrote as
+text, and the wrong tool for untrusted input; the `string` package below
+has the checked conversion. Its sibling `mem.bytes_from_str(s)` views
+text as bytes, aliasing the string.
+
+Two status notes on this layer. `fmt.buf_print`, formatting a whole format
+string into a buffer, is not implemented yet; the compiler says so with a
+clean diagnostic and points you at `fmt.println` or
+`fmt.write(io.stdout, ...)` for now. Use the `format_*` and `write_*`
+building blocks when you need text in a buffer. And `io.stdout` works as
+the target of `fmt.write`, but taking it as a standalone `Writer` value
+and calling `io.write_all` on it does not compile cleanly yet. Print
+through the `fmt` family; use explicit writers for in-memory streams.
+
+## Numbers: `math`
+
+The `math` package is freestanding: no libm, integer helpers exact, float
+helpers built from range reduction plus polynomial or Newton iteration.
+The float functions are accurate to about 1e-12 relative error over
+ordinary ranges. They are good engineering approximations, not correctly
+rounded replacements for a platform libm, and the book will not pretend
+otherwise.
+
+The generic helpers take the type explicitly, like every type function:
+`math.abs(i64, -5)`, `math.min(i32, 3, 7)`, `math.max`, and
+`math.clamp(T, x, lo, hi)`. Integer helpers include `gcd`, `pow_i64`, and
+three overflow policies for `i64` arithmetic, so the choice is in the
+name: `checked_add`/`checked_sub`/`checked_mul` return `?i64`, null on
+overflow; `wrapping_add` and friends wrap deliberately, like the `+%`
+operators from chapter 8; `saturating_add` and `saturating_sub` clamp at
+the limits. Constants `math.PI`, `math.TAU`, and `math.E` are `f64`.
+Float helpers include `floor`, `ceil`, `round`, `trunc`, `sqrt`, `exp`,
+`log`, `sin`, `cos`, `remainder`, `pow_f64(x, exp)` with an integer
+exponent, and the predicates `is_nan` and `is_inf`.
+
+```va
+const fmt = @import("fmt")
+const math = @import("math")
+
+fn main(): void | error {
+    fmt.println("abs {} min {} max {} clamp {}", [math.abs(i64, -5), math.min(i32, 3, 7), math.max(i32, 3, 7), math.clamp(i32, 99, 0, 42)])?
+    fmt.println("gcd {} pow {} checked {} overflow {}", [math.gcd(48, 36), math.pow_i64(2, 10), math.checked_mul(6, 7).?, math.checked_add(9223372036854775807, 1) == null])?
+    fmt.println("sat {} wrap {}", [math.saturating_add(9223372036854775807, 1), math.wrapping_add(9223372036854775807, 1)])?
+    fmt.println("floor {} ceil {} round {} sqrt {}", [math.floor(-1.5), math.ceil(-1.5), math.round(2.5), math.sqrt(16.0)])?
+    fmt.println("sin {} cos {} exp {} log {}", [math.sin(math.PI / 2.0), math.cos(math.PI), math.exp(1.0), math.log(math.E)])?
+    fmt.println("powf {} rem {} nan {} inf {}", [math.pow_f64(2.0, -2), math.remainder(7.5, 2.0), math.is_nan(0.0 / 0.0), math.is_inf(1.0 / 0.0)])?
+    return
+}
+```
+
+```text
+abs 5 min 3 max 7 clamp 42
+gcd 12 pow 1024 checked 42 overflow true
+sat 9223372036854775807 wrap -9223372036854775808
+floor -2 ceil -1 round 3 sqrt 4
+sin 1 cos -1 exp 2.718282
+powf 0.25 rem 1.5 nan true inf true
+```
+
+## Time and text: `time` and `string`
+
+The `time` package is pure arithmetic. It converts between civil dates
+and day counts and does duration math, but it never reads a clock; reading
+the wall clock is a hosted operation and does not exist in the library
+yet. `time.Duration` is a nanosecond count built with `duration_nanos`,
+`duration_micros`, `duration_millis`, or `duration_seconds`, combined with
+`duration_add` and `duration_sub`, and read back with
+`duration_millis_total` and `duration_seconds_total`. `time.Instant` is a
+point in time as nanoseconds since an unspecified epoch; only differences
+between instants from the same clock are meaningful, through
+`instant_add` and `instant_diff`. For dates, `days_from_civil(y, m, d)`
+and `civil_from_days(n)` convert both ways (day 0 is 1970-01-01),
+`date_add_days` and `date_diff_days` do date arithmetic, `is_leap` and
+`days_in_month` answer calendar questions, `weekday(date)` returns 0 for
+Sunday through 6 for Saturday, and `format_iso(buf, date)` writes
+`YYYY-MM-DD` into your buffer.
+
+The `string` package is the checked boundary between bytes and text.
+`string.validate(bytes)` and `string.is_valid(bytes)` check UTF-8;
+`string.from_bytes(bytes)` converts to `str` or returns
+`string.Utf8Error.InvalidUtf8`. `char_count(s)` counts code points, which
+is not the same as `s.len` counting bytes. `decode(s, i)` returns the
+code point at a byte offset and the next offset, as an optional tuple, or
+null at the end; `encode(buf, code)` writes a code point as UTF-8.
+`starts_with`, `ends_with`, and `index_of` (byte offset of the first
+occurrence, or null) cover searching, and `ascii_upper`/`ascii_lower`
+convert case into your buffer. Nothing in the package allocates.
+
+```va
+const fmt = @import("fmt")
+const time = @import("time")
+const string = @import("string")
+
+fn main(): void | error {
+    const date = time.civil_from_days(11016)
+    var date_buf: [16]u8
+    fmt.println("date {} weekday {} leap {} dim {}", [time.format_iso(date_buf[0..16], date)?, time.weekday(date), time.is_leap(2000), time.days_in_month(2024, 2)])?
+    fmt.println("days {} diff {} plus {}", [time.days_from_civil(2000, 2, 29), time.date_diff_days(time.date_add_days(date, 1), date), time.format_iso(date_buf[0..16], time.date_add_days(date, 1))?])?
+
+    const d = time.duration_add(time.duration_seconds(2), time.duration_millis(500))
+    fmt.println("duration ms {} s {}", [time.duration_millis_total(d), time.duration_seconds_total(d)])?
+    const t0: time.Instant = { ns: 1000000000 }
+    const t1 = time.instant_add(t0, time.duration_seconds(2))
+    fmt.println("instant diff s {}", [time.duration_seconds_total(time.instant_diff(t1, t0))])?
+
+    var buf: [32]u8
+    fmt.println("upper {} lower {} count {}", [string.ascii_upper(buf[0..32], "va")?, string.ascii_lower(buf[0..32], "VA")?, string.char_count("hello")])?
+    fmt.println("starts {} ends {} index {}", [string.starts_with("hello", "he"), string.ends_with("hello", "lo"), string.index_of("hello", "ll").?])?
+    fmt.println("valid {} invalid {} from {}", [string.is_valid([104, 105]), string.is_valid([0xFF]), string.from_bytes([104, 105])?])?
+    const decoded = string.decode("A", 0).?
+    fmt.println("decode {} next {}", [decoded.0, decoded.1])?
+    const n = string.encode(buf[0..32], 0x20AC)?
+    fmt.println("encode bytes {} valid {}", [n, string.is_valid(buf[0..n])])?
+    fmt.println("bad from_bytes {}", [@is_error(string.from_bytes([0xFF]))])?
+    return
+}
+```
+
+```text
+date 2000-02-29 weekday 2 leap true dim 29
+days 11016 diff 1 plus 2000-03-01
+duration ms 2500 s 2
+instant diff s 2
+upper VA lower va count 5
+starts true ends true index 2
+valid true invalid false from hi
+decode 65 next 1
+encode bytes 3 valid true
+bad from_bytes true
+```
+
+## What is not here yet
+
+Honest status, so you do not design around packages that do not exist:
+
+- No hosted packages as VA source: there is no `fs` for files, no `os`
+  package beyond the runtime-provided pieces chapter 13 covers (such as
+  `os.errno()`), no `net`, and no clock reading in `time`.
+- No `sync` package: mutexes, channels, and atomics are designed but not
+  written, as [Concurrency](12-concurrency.md) says.
+- No `testing` or `debug` package. Test and bench blocks are language and
+  tooling features (chapter 14), not a library import.
+- No page or debug allocator in `heap`, and no `fmt.buf_print`. Both are
+  noted where they belong above.
+- `thread` and `backdrop` work today, but as runtime-provided packages,
+  not as VA source under the library. Their surface is chapter 12.
+
+When a package you need is missing, the options are the ones this book
+has used throughout: build the small piece you need from slices, structs,
+and explicit allocators, or cross to the operating system through FFI
+(chapter 13) with the boundary visible in the source.
+
+## Common mistakes
+
+- **Forgetting the type annotation on a list or map binding.**
+  `var xs = collections.list_init(i32, alloc)` compiles, but `xs.push(42)`
+  then fails because the compiler cannot tell the type argument from the
+  receiver. Write `var xs: collections.List(i32) = ...`. Same for
+  `Map(K, V)` and for `bytes_init`, annotated as `collections.List(u8)`.
+- **Letting the allocator state die first.** The `Allocator` value borrows
+  the `Fixed` or `Arena` it came from, and containers borrow the
+  allocator. Declare storage, then allocator, then containers, and tear
+  down in reverse. Resetting a fixed buffer or arena invalidates
+  everything allocated from it, including lists still holding views into
+  it.
+- **Treating `OutOfMemory` as impossible.** With caller-provided storage
+  it is an ordinary outcome: a full buffer-backed list, a fixed writer
+  with no room, a format buffer one byte short. Propagate it with `?` or
+  handle it; do not unwrap past it.
+- **Reading `items` instead of `view()`.** A list's `items` slice has
+  capacity length, including uninitialized slots past `len`. Iterate
+  `view()` or index below `len`.
+- **Expecting a default hash.** `Map` construction takes hash and
+  equality explicitly, or uses the `str` constructor. There is no
+  hashing of arbitrary keys behind your back, and the entry buffer for
+  the buffer-backed forms must be zeroed and preferably a power of two
+  in length.
+- **Viewing untrusted bytes as text.** `mem.str_from_bytes_unchecked` is
+  for bytes your code produced. Bytes from outside go through
+  `string.from_bytes`, which validates UTF-8 and returns an error instead
+  of a lying `str`.
+- **Assuming float math is libm.** The `math` float helpers are accurate
+  to about 1e-12 relative error, not correctly rounded. Compare with a
+  tolerance, as the package's own tests do.
+
+## Summary
+
+- The library is VA source imported by short names, with no prelude and
+  no `std.` prefix. Eight freestanding packages exist: `mem`, `heap`,
+  `collections`, `io`, `fmt`, `math`, `time`, and `string`.
+- Allocators are explicit values. `heap.fixed` bumps through your buffer,
+  `heap.arena` bumps through a block from a backing allocator, and
+  `mem.Allocator` is the interface containers take. Failure is
+  `mem.AllocError`, never null. There is no page allocator yet.
+- `collections.List(T)` and `collections.Map(K, V)` are type functions.
+  Annotate the binding, choose buffer-backed or allocator-backed storage,
+  and call `deinit`/`map_deinit` for allocator-backed storage. `String`
+  and `Bytes` cover growable text and bytes.
+- `io.Reader` and `io.Writer` are explicit interface values with
+  in-memory adapters; `fmt` formats into buffers and writers under the
+  compiler-checked print family. `fmt.buf_print` and standalone
+  `io.stdout` values are not there yet.
+- `math` needs no libm and says its accuracy plainly. `time` does
+  calendar and duration arithmetic without reading a clock. `string` is
+  the checked UTF-8 boundary between bytes and text.
+- Hosted packages (`fs`, `net`, a full `os`), `sync`, `testing`, and
+  `debug` do not exist yet. `thread` and `backdrop` are runtime-provided
+  and covered in the next chapter.
+
+Next, [Concurrency](12-concurrency.md) covers threads, structured scopes,
+and cancellation. The allocator and container patterns from this chapter
+are the ones concurrent programs use to give each thread its own storage
+instead of sharing mutable state.
+
+## Exercises
+
+1. Build a word counter: split a fixed `str` on spaces by scanning bytes,
+   count occurrences in a `str_map_on_buf` map, and print the count for
+   one word. Size the entry buffer so `put` never fails, then shrink it
+   until it does and handle the error.
+2. Write a function that takes a `mem.Allocator` and returns a
+   `collections.List(i32)` of the first `n` squares. Call it with a fixed
+   allocator, print the list through `view()`, and `deinit` it. Then call
+   it with an arena and reclaim by resetting the arena instead.
+3. Format a line of text three ways: with `fmt.println`, with
+   `fmt.write_str` and `fmt.write_i64` into a fixed writer, and with
+   `fmt.format_i64` into a buffer. Confirm all three produce the same
+   bytes.
+4. Use `time` to print the weekday of your birthday and the number of
+   days between two dates you choose. Check the weekday against a
+   calendar you trust.

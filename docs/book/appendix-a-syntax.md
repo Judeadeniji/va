@@ -337,9 +337,9 @@ Each instantiation is checked on its own, and errors name the instantiation.
 The same instantiation is the same type everywhere, however it is reached.
 Methods can be generic too, with `self` after the type parameters. A `pub`
 type function instantiates from another module through its import binding:
-`helper.max(i32, ...)`, `helper.List(i32)`, and generic methods keep dot
-syntax. Private templates stay private, and a public template body may use
-its own module's private helpers.
+`helper.max(i32, ...)`, `helper.List(i32)`, and methods, ordinary and
+generic, keep dot syntax across modules. Private templates stay private,
+and a public template body may use its own module's private helpers.
 
 ## Imports
 
@@ -351,7 +351,10 @@ const helper = @import("./helper")  // sibling file, relative path
 
 `@import` is a compiler intrinsic returning a module namespace; bind it with
 `const`. There is no `import` keyword and no `std.` prefix. Only `pub` items
-are visible across modules.
+are visible across modules. Standard library packages that exist today:
+`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`
+(freestanding core, chapter 11), plus runtime-provided `thread` and
+`backdrop` (chapter 12).
 
 ## Attributes versus intrinsics
 
@@ -401,7 +404,7 @@ bench "add" {
 
 `test` is contextual, recognized only at item position, so `test` remains
 usable as an ordinary identifier elsewhere. Run them with `va test` and
-`va bench`, filter with `--filter TEXT` (chapter 13).
+`va bench`, filter with `--filter TEXT` (chapter 14).
 
 ## Comments
 
@@ -438,7 +441,7 @@ Not keywords, and not syntax: `let`, `union`, `import`, `loop`, `as`,
 `const`/`var`, `A | B`, `@import(...)`, `while true`, `T(x)`, a plain
 `struct` wrapper, zero-initialization or `?T` starting at `null`, error
 unions with `?`, and `const`. The compiler's diagnostic for the wrong
-spelling names the right one (chapter 14).
+spelling names the right one (chapter 15).
 
 ## Unsafe
 

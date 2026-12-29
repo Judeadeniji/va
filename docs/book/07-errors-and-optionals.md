@@ -256,7 +256,7 @@ error[E0310]: this value can be an error ((i32 | E)), and the last expression of
 
 ## Panics: when continuing is wrong
 
-`panic("message")` is for bugs and broken invariants: states the program was never supposed to reach, where returning an error would only invite the caller to carry on with corrupt assumptions. A panic unwinds to the top of the program (or to the boundary of the enclosing task, see [Concurrency](11-concurrency.md)), running `defer` blocks on the way out, prints a backtrace, and exits with code 101. There is no way to catch one, and a panic never unwinds across a foreign-function boundary (see [Systems and FFI](12-systems-and-ffi.md)); if a failure is recoverable, it belongs in an error union. `assert(cond, "message")` is the everyday spelling: if the condition is false, the program panics with your message.
+`panic("message")` is for bugs and broken invariants: states the program was never supposed to reach, where returning an error would only invite the caller to carry on with corrupt assumptions. A panic unwinds to the top of the program (or to the boundary of the enclosing task, see [Concurrency](12-concurrency.md)), running `defer` blocks on the way out, prints a backtrace, and exits with code 101. There is no way to catch one, and a panic never unwinds across a foreign-function boundary (see [Systems and FFI](13-systems-and-ffi.md)); if a failure is recoverable, it belongs in an error union. `assert(cond, "message")` is the everyday spelling: if the condition is false, the program panics with your message.
 
 ```va
 const fmt = @import("fmt")

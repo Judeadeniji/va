@@ -1,7 +1,7 @@
 # Appendix C: CLI reference
 
 Every command, its usage, its specific options, and its exit codes, taken
-from `va help <command>` on the current binary. Chapter 13 explains the
+from `va help <command>` on the current binary. Chapter 14 explains the
 commands; this appendix is for looking things up. If this appendix and
 `va help` disagree, `va help` wins.
 
@@ -47,7 +47,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 | `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. |
 | `--release-safe` | Optimized, all safety checks kept. |
 | `--release-fast` | Optimized for speed, costly checks dropped, no undefined behavior emitted. |
-| `--release-small` | Optimized for size, safety checks kept. Currently fails in the backend; see chapter 13. |
+| `--release-small` | Optimized for size, safety checks kept. Currently fails in the backend; see chapter 14. |
 | `--freestanding` | Build without a hosted runtime. |
 | `--sanitize <address,leak,thread,undefined>` | Enable sanitizer checks. |
 | `-g`, `--debug-info` | Emit debug info. |

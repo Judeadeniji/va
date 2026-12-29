@@ -131,36 +131,85 @@ error[E0510]: `data` points into the current function call and cannot escape via
 
 When data must outlive the call that creates it, and the caller cannot provide the storage, the memory comes from an allocator: a value the caller passes in. A function that allocates says so in its signature by taking a `mem.Allocator` parameter, so no function allocates behind its caller's back, and tests can substitute an allocator that fails on demand or tracks every byte.
 
-The allocator interface has three operations. This fragment shows their shapes; it is a fragment because, as the status note below explains, there is currently no allocator value to pass in:
+The allocator interface, `mem.Allocator`, is a struct of three function
+fields plus a context pointer, the interface-as-value pattern from
+[Structs, enums, and methods](06-structs-enums-methods.md): `alloc` hands
+out bytes, `resize` tries to grow or shrink a buffer in place, and `free`
+releases one. You rarely call the fields directly, because the `mem`
+package wraps them in helpers, and the `heap` package provides the
+allocators themselves. Both heap allocators are backed by memory you
+supply: `heap.fixed(buf)` bumps through a caller-provided buffer and
+rewinds it whole with `reset()`, and `heap.arena(backing, capacity)`
+bumps through one block taken from another allocator. There is no global
+heap and, yet, no page allocator that asks the operating system for
+memory. This complete program allocates through a fixed buffer:
 
-```va-fragment
+```va
+const fmt = @import("fmt")
 const mem = @import("mem")
+const heap = @import("heap")
 
-fn use_alloc(alloc: mem.Allocator): i32 {
-    const buf = alloc.alloc(16, 1)
-    if @is_error(buf) { return 1 }
-    const ok = alloc.resize(buf, 16, 32, 1)
-    if ok { alloc.free(buf, 32, 1) } else { alloc.free(buf, 16, 1) }
-    return 42
+fn main(): void | error {
+    var storage: [256]u8
+    var fixed = heap.fixed(storage[0..256])
+    var alloc = fixed.allocator()
+    var buf = mem.alloc_bytes(&alloc, 16, 8)?
+    unsafe { buf[0] = 42 }
+    fmt.println("byte {} used {}", [unsafe { buf[0] }, fixed.used()])?
+    const grown = alloc.resize(alloc.ctx, buf, 16, 32, 8)
+    fmt.println("resize {}", [grown])?
+    mem.free_bytes(&alloc, buf, 32, 8)
+    fixed.reset()
+    fmt.println("used after reset {}", [fixed.used()])?
+    return
 }
 ```
 
-- `alloc.alloc(len, align)` returns `[*]u8 | mem.AllocError`: a many-item pointer to `len` bytes, or an error. Allocation failure is an ordinary error value (see [Errors and optionals](07-errors-and-optionals.md)), never a null pointer and never a panic. Propagate it with `?` or handle it.
-- `alloc.resize(buf, old, new, align)` tries to grow or shrink a buffer in place and returns whether it succeeded.
-- `alloc.free(buf, len, align)` releases a buffer. The length and alignment are passed back explicitly, so freeing needs no hidden bookkeeping in the allocation itself.
-
-The cleanup idiom pairs allocation with `defer`, so the buffer is released on every exit path, and with `errdefer` when ownership transfers to the caller only on success. In fragment form:
-
-```va-fragment
-const buf = alloc.alloc(64, 8)?
-errdefer alloc.free(buf, 64, 8)
-// fill buf; on success the caller owns it and frees it,
-// on any error return the errdefer above releases it.
+```text
+byte 42 used 16
+resize true
+used after reset 0
 ```
 
-> Status note: the `mem.Allocator` type and the three method shapes above are known to the compiler's checker, but the standard library packages that would provide allocator values (a page allocator, an arena, a fixed-buffer allocator, a debug allocator) and the collections built on them are not written yet. There is no `heap.page` to import today, and calling the methods above does not yet produce a working program. Until those packages land, write code that works in frames and caller-provided buffers, and design allocating APIs around an explicit `mem.Allocator` parameter so they are ready when the allocators arrive.
+The rules that matter:
 
-That constraint is less limiting than it sounds. Frames plus caller-provided buffers cover parsers that borrow their input, formatters that write into a caller's buffer, and most fixed-size systems work. Allocation is for data whose lifetime is genuinely dynamic: collections that grow, results that outlive their producer, and per-request arenas.
+- `mem.alloc_bytes(&alloc, len, align)` returns
+  `[*]u8 | mem.AllocError`, zeroed. Allocation failure is an ordinary
+  error value (see [Errors and optionals](07-errors-and-optionals.md)):
+  `OutOfMemory` when the backing storage cannot satisfy the request,
+  `InvalidAlignment` when the alignment is not a power of two. Never a
+  null pointer, never a panic. Propagate it with `?` or handle it.
+- `alloc.resize(alloc.ctx, buf, old, new, align)` is the one operation
+  usually called through the field, with the context pointer passed
+  explicitly. It returns whether the buffer grew or shrank in place.
+- `mem.free_bytes(&alloc, buf, len, align)` releases a buffer. The length
+  and alignment are passed back explicitly, so freeing needs no hidden
+  bookkeeping in the allocation itself, but the caller must remember what
+  it asked for. With a fixed or arena allocator, individual frees do
+  nothing and `reset()` is the real reclamation, invalidating everything
+  allocated so far at once.
+- The `Allocator` value borrows the allocator state it came from.
+  Declare the storage first, then the `Fixed` or `Arena`, then the things
+  that allocate, and tear down in reverse order.
+
+Most code should not allocate raw bytes. It should pass the allocator to
+something that manages storage, above all the collections in
+[The standard library](11-standard-library.md): a
+`collections.List(i32)` created with `list_init(i32, alloc)` grows
+through the allocator and returns its storage with `deinit()`. The
+cleanup idiom is explicit: call `deinit()` when the container is done, or
+reset the arena or fixed buffer underneath it and reclaim everything at
+once. There are no destructors, so an allocator-backed container that is
+never deinited holds its storage until the backing allocator is reset.
+That is a design choice to make per program, not a leak to discover
+later: per-request arenas exist precisely so that nothing inside the
+request needs individual cleanup.
+
+Frames plus caller-provided buffers still cover a great deal: parsers
+that borrow their input, formatters that write into a caller's buffer,
+and most fixed-size systems work. Allocation is for data whose lifetime
+is genuinely dynamic: collections that grow, results that outlive their
+producer, and per-request arenas.
 
 ## Closures capture copies
 
@@ -227,7 +276,7 @@ fn main(): i32 {
 
 This program exits with code 42.
 
-> Status note: returning a capturing closure is currently rejected with the escape diagnostic above even when the return type is `fn[alloc]`. The allocated-environment form is designed but not yet implemented, for the same reason allocators are not: the standard library pieces it depends on are still to come. Until then, keep closures downward, or return a struct holding the state plus a plain function that takes it.
+> Status note: returning a capturing closure is currently rejected with the escape diagnostic above even when the return type is `fn[alloc]`. The allocated-environment form is designed but not yet implemented. Until then, keep closures downward, or return a struct holding the state plus a plain function that takes it.
 
 ## Pointers and `unsafe`
 
@@ -289,7 +338,7 @@ fn main(): i32 {
 error[E0400]: accessing mutable module global `g` requires an unsafe block
 ```
 
-The friction is the point. Prefer passing state as parameters, where the dependency is in the signature. When a global is genuinely right (a hardware register block, a process-wide counter), the `unsafe` blocks mark every access for reviewers, and [Concurrency](11-concurrency.md) covers what sharing one across threads requires.
+The friction is the point. Prefer passing state as parameters, where the dependency is in the signature. When a global is genuinely right (a hardware register block, a process-wide counter), the `unsafe` blocks mark every access for reviewers, and [Concurrency](12-concurrency.md) covers what sharing one across threads requires.
 
 ## Checked arithmetic and bounds
 
@@ -328,7 +377,7 @@ This program exits with code 42: the addition wraps to the most negative `i32`, 
 
 - Dereferencing raw pointers, `*p` and `*p = v`.
 - Reading and writing mutable module globals.
-- Calling foreign functions and the other systems operations covered in [Systems and FFI](12-systems-and-ffi.md).
+- Calling foreign functions and the other systems operations covered in [Systems and FFI](13-systems-and-ffi.md).
 
 Everything else keeps its checks. Overflow still panics inside `unsafe`, bounds are still checked inside `unsafe`, and escape analysis still rejects dangling frame views inside `unsafe`, as the global-stash fragment earlier showed. This fragment panics with `integer overflow`, exactly as it would without the block:
 
@@ -350,7 +399,7 @@ const value = unsafe { *p }
 
 A codebase can be audited by grepping for `unsafe`, and each hit should answer one question in its comment: why is this sound? If the answer needs a paragraph, the block is probably too big or the design is hiding a slice, an optional, or a parameter that would make it safe. The intrinsics that bypass individual checks, such as unchecked indexing, are listed in [Appendix B: Intrinsics](appendix-b-intrinsics.md) and carry the same comment obligation.
 
-What `unsafe` cannot protect you from, once allocators arrive, is use-after-free and double-free of heap memory: the language's answer there is structure (explicit allocators, `defer`, arenas that free in bulk) rather than proof, and the debug allocator in the planned standard library is meant to catch those mistakes during development. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
+What `unsafe` cannot protect you from is use-after-free and double-free of allocated memory: resetting a fixed buffer or arena while a list still views its storage, or freeing the same buffer twice through an allocator that tracks individual blocks. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof, and a debug allocator to catch those mistakes during development is planned but does not exist yet. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
 
 ## Common mistakes
 
@@ -360,21 +409,21 @@ What `unsafe` cannot protect you from, once allocators arrive, is use-after-free
 - **Reaching for a global to avoid a parameter.** The `unsafe` tax on every access is the language telling you the dependency belongs in the signature.
 - **Wrapping an `unsafe` block around a whole function.** It permits nothing extra beyond the listed operations, and it destroys the audit value. Shrink it to the dereference or the global access.
 - **Assuming `unsafe` disables checks.** Overflow, bounds, and escape analysis all still apply. If you want wrapping arithmetic, write `+%`; if you want unchecked indexing, use the named intrinsic and comment why.
-- **Designing around an allocator that does not exist yet.** The interface is fixed, the implementations are not written. Frames and caller-provided buffers are what runs today.
+- **Designing around a page allocator that does not exist yet.** `heap.fixed` and `heap.arena` are real, but both are backed by memory you supply. Nothing asks the operating system for memory today, so size your storage deliberately.
 
 ## Summary
 
 - Memory is explicit: no garbage collector, no hidden allocator, no reference counting. Locals live in a per-call frame region that is reclaimed whole on return.
 - Arrays and structs copy by value. Slices `[]T` and strings `str` are pointer-plus-length views that alias their backing memory.
 - Passing views downward into a call is always fine. Letting a view of frame memory escape, by return, by store, or inside a closure, is a compile error (E0510). The fixes are returning a copy, writing into caller-provided memory, or allocating.
-- Allocators are explicit `mem.Allocator` parameters with `alloc`, `resize`, and `free`; allocation failure is an error value. The allocator implementations and collections are not written yet, so frames and caller buffers carry today's programs.
+- Allocators are explicit `mem.Allocator` values with `alloc`, `resize`, and `free`; allocation failure is `mem.AllocError`, an error value. `heap.fixed` and `heap.arena` provide allocators over memory you supply, and the collections in chapter 11 grow through them. No page allocator exists yet.
 - Closures capture copies and are passed downward. `fn[alloc]` is the intended escaping form and is not yet implemented.
 - `&x` is safe; `*p` needs `unsafe`. `*T` cannot be offset and is never null in safe code; absence is `?*T`.
 - Mutable globals need `unsafe` for every read and write.
 - Overflow, bounds, division by zero, and null unwraps panic in safe and `unsafe` code alike. Wrapping arithmetic is spelled `+%`, `-%`, `*%`.
 - `unsafe` permits a short list of operations and turns off nothing else. Keep blocks small and comment why each is sound.
 
-Next, [Type functions and comptime](09-type-functions-and-comptime.md) covers computing types and values at compile time, which is how generic collections over an allocator will be built. Sharing memory between threads is in [Concurrency](11-concurrency.md), and talking to the operating system and C libraries is in [Systems and FFI](12-systems-and-ffi.md).
+Next, [Type functions and comptime](09-type-functions-and-comptime.md) covers computing types and values at compile time, which is how the generic collections over an allocator in chapter 11 are built. Sharing memory between threads is in [Concurrency](12-concurrency.md), and talking to the operating system and C libraries is in [Systems and FFI](13-systems-and-ffi.md).
 
 ## Exercises
 

@@ -86,10 +86,10 @@ And the fragment for a caller in another module:
 const account = @import("./account")
 
 var a = account.open("va", 42)
-fmt.println("{} {}", [a.name, account.funds(&a)])
+fmt.println("{} {}", [a.name, a.funds()])
 ```
 
-That prints `va 42`. Reading `a.balance` from the caller instead fails with `error[E0202]: field 'balance' of 'Account' is private, so it cannot be read here. Mark the field 'pub' if it should be shared` (backticks in the real message). Status note: calling an imported ordinary (non-generic) method with dot syntax, `a.funds()`, does not resolve in the current compiler; call it as `account.funds(&a)` across module boundaries for now. Within the defining module, dot syntax works as shown below. Generic methods are the exception: they resolve with dot syntax across modules, as [Type functions and comptime](09-type-functions-and-comptime.md) shows. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).
+That prints `va 42`. Reading `a.balance` from the caller instead fails with `error[E0202]: field 'balance' of 'Account' is private, so it cannot be read here. Mark the field 'pub' if it should be shared` (backticks in the real message). The method call is the interesting part: `a.funds()` resolves across the module boundary, because the receiver's type knows which module defined it. Ordinary and generic methods both keep dot syntax when imported, as [Type functions and comptime](09-type-functions-and-comptime.md) shows for the generic case, and the qualified spelling `account.funds(&a)` remains available when you want to name the module explicitly. Visibility still applies: the method must be `pub` to be callable from another module at all. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).
 
 ## Methods
 
@@ -164,7 +164,7 @@ log: ready
 
 `emit` knows nothing about consoles or prefixes. It takes a `Sink` value and calls the function inside it. The closure captures `prefix` by copy, as closures do (chapter 5), so the state an interface value needs travels inside its function fields.
 
-The cost of explicitness is a small adapter per implementation: you write the function and construct the value. The benefit is that there is no hidden control flow. When you read `sink.write(msg)`, the function being called is the one stored in `sink`, put there by code you can find. Nothing is matched structurally behind your back, and there is no vtable you did not build. Standard library interfaces such as readers and writers follow this same pattern; the allocator interface is the worked example in [Memory](08-memory.md).
+The cost of explicitness is a small adapter per implementation: you write the function and construct the value. The benefit is that there is no hidden control flow. When you read `sink.write(msg)`, the function being called is the one stored in `sink`, put there by code you can find. Nothing is matched structurally behind your back, and there is no vtable you did not build. Standard library interfaces follow this same pattern: `io.Reader`, `io.Writer`, and `mem.Allocator` are all structs of function fields with a context pointer, constructed explicitly by adapter functions. The allocator interface is the worked example in [Memory](08-memory.md), and the library chapter, [The standard library](11-standard-library.md), uses all three.
 
 ## Enums
 
