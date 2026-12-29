@@ -425,7 +425,40 @@ let mem_member ctx env (callee : Ast.expr) =
       | _ -> None)
   | _ -> None
 
+(* Raw vtable construction for io streams is gated like
+   [mem.allocator_from_raw]: a mismatched context and function set
+   is a contract violation only the unsafe site can assert away. *)
+let check_io_call ctx env callee span =
+  let head_is_io head =
+    strip_internal head = "io"
+    || List.assoc_opt head ctx.import_aliases = Some "io"
+    ||
+    match Name_res.lookup env head with
+    | Some sym -> sym.Name_res.sty = Hir.Ty_module "io"
+    | None -> false
+  in
+  let member =
+    match callee.Ast.edesc with
+    | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member)
+      when head_is_io head.name ->
+        Some member.name
+    | Ast.Expr_name [ head; member ] when head_is_io head.name ->
+        Some member.name
+    | _ -> None
+  in
+  match member with
+  | Some (("reader_from_raw" | "writer_from_raw") as name)
+    when ctx.unsafe_depth = 0 ->
+      error ctx "E0400" span
+        (Printf.sprintf
+           "`io.%s` requires an unsafe block: building a stream from raw parts \
+            asserts the context matches its functions, which the compiler \
+            cannot prove"
+           name)
+  | _ -> ()
+
 let check_call ctx env callee args span =
+  check_io_call ctx env callee span;
   match mem_member ctx env callee with
   | None -> ()
   | Some member -> (

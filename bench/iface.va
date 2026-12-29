@@ -5,7 +5,7 @@ fn main(): void | error {
   var sink = io.sink()
   var total: usize = 0
   for i in 0..1000000 {
-    io.write_all(&sink, [104, 101, 108, 108, 111])?
+    sink.write_all( [104, 101, 108, 108, 111])?
     total += 5
     _ = i
   }

@@ -51,6 +51,32 @@ let self_type (sig_ : A.fn_sig) =
       | _ -> None)
     sig_.params
 
+(* Method name of an owner-prefixed definition: strip the receiver
+   type in snake_case ([slice_reader_reader] on [SliceReader] is
+   [reader], [list_is_empty] on [List] is [is_empty]); fall back to
+   stripping the first segment. *)
+let method_name_of fname self_ty =
+  let snake =
+    let buf = Buffer.create (String.length self_ty + 4) in
+    String.iteri
+      (fun i c ->
+        if c >= 'A' && c <= 'Z' then (
+          if i > 0 then Buffer.add_char buf '_';
+          Buffer.add_char buf (Char.lowercase_ascii c))
+        else Buffer.add_char buf c)
+      self_ty;
+    Buffer.contents buf
+  in
+  let prefix = snake ^ "_" in
+  if String.starts_with ~prefix fname then
+    Some
+      (String.sub fname (String.length prefix)
+         (String.length fname - String.length prefix))
+  else if String.contains fname '_' then
+    let i = String.index fname '_' in
+    Some (String.sub fname (i + 1) (String.length fname - i - 1))
+  else None
+
 let rec chain_of_expr (e : A.expr) =
   match e.edesc with
   | A.Expr_name ids -> Some (List.map (fun (i : A.ident) -> i.name) ids)
@@ -251,11 +277,8 @@ let declarations ?(uri = "") target text =
               ?self:(self_type f.fsig)
               ?method_:
                 (match (f.fvis, self_type f.fsig) with
-                | A.Pub_package, Some _ when String.contains f.fname.name '_' ->
-                    let i = String.index f.fname.name '_' in
-                    Some
-                      (String.sub f.fname.name (i + 1)
-                         (String.length f.fname.name - i - 1))
+                | A.Pub_package, Some self_ty ->
+                    method_name_of f.fname.name self_ty
                 | _ -> None)
               ();
           ]

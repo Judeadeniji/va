@@ -184,7 +184,7 @@ fmt.println("value {}", [42])?
   `collections.List(T).on_buf(buf)` and
   `collections.Map(str, V).str_on_buf(entries)` for caller-provided storage;
   `io.fixed_writer`/`io.slice_reader` with `fmt.write_str`/`write_i64`
-  and `io.write_all`/`read_exact`/`copy_buf`.
+  and `w.write_all(data)`/`r.read_exact(buf)`/`dst.copy_from(src, scratch)`.
 - Annotate list and map bindings with the full type
   (`collections.List(i32)`, `collections.Map(str, i32)`). Unannotated,
   method calls do not resolve in the current compiler. Annotate
@@ -211,7 +211,7 @@ fmt.println("value {}", [42])?
   closures. `fmt.buf_print`
   is not implemented, use `fmt.format_*` and `fmt.write_*` building
   blocks. `io.stdout` works as a `fmt.write` target but not as a
-  standalone `Writer` value for `io.write_all`. Hosted packages such
+  standalone `Writer` value for `write_all`. Hosted packages such
   as `net` are not written yet; `sync` has atomics only, and
   `thread.spawn`/`thread.scope` are compiler forms. Do not invent package APIs: if you
   have not seen it in this book, in `stdlib/<pkg>/index.va`, or

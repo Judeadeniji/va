@@ -124,3 +124,36 @@ ns field are rejected.
   $ ../../src/main.exe check private_ns.va 2>&1 | grep -o "nanos()" | head -1; ../../src/main.exe check private_ns.va 2>/dev/null; echo exit=$?
   nanos()
   exit=1
+
+Stream, file, child, and backdrop fields are private, and raw
+stream construction requires unsafe.
+
+  $ cat > private_stream.va <<'EOF'
+  > const io = @import("io")
+  > fn main(): i32 {
+  >     var w = io.sink()
+  >     return i32(w.ctx)
+  > }
+  > EOF
+  $ ../../src/main.exe check private_stream.va 2>&1 | grep -c "is private"; ../../src/main.exe check private_stream.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > raw_stream.va <<'EOF'
+  > const io = @import("io")
+  > fn sink_write(ctx: *u8, data: []const u8): usize | io.IoError {
+  >     _ = ctx
+  >     return data.len
+  > }
+  > fn sink_flush(ctx: *u8): void | io.IoError {
+  >     _ = ctx
+  >     return
+  > }
+  > fn main(): i32 {
+  >     var w = io.writer_from_raw(unsafe { @ptr_cast(0) }, sink_write, sink_flush)
+  >     _ = w
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check raw_stream.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check raw_stream.va 2>/dev/null; echo exit=$?
+  1
+  exit=1

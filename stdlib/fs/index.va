@@ -34,8 +34,16 @@ pub enum(error) FsError {
     Other
 }
 
+/// An open file. The descriptor is private: read it with `fd()`
+/// for FFI, but a forged descriptor would read, write, or close
+/// someone else's file, so there is no public field or literal.
 pub struct File {
-    pub fd: i64
+    fd: i64
+}
+
+/// The operating system descriptor, for FFI interop.
+pub(package) fn file_fd(self: File): i64 {
+    return self.fd
 }
 
 fn map_error(code: i64): FsError {
@@ -92,7 +100,7 @@ pub fn open_rw(bd: backdrop.Backdrop, path: str): File | FsError {
     return open_flags(bd, path, O_RDWR)
 }
 
-pub fn close(self: File): void | FsError {
+pub(package) fn file_close(self: File): void | FsError {
     const r = unsafe { __va_host_close(self.fd) }
     if r < 0 { return map_error(r) }
     return
@@ -252,15 +260,15 @@ fn file_flush(ctx: *u8): void | io.IoError {
 
 /// The `io.Reader` view of this file. The file must stay open
 /// while the reader is in use.
-pub fn reader(self: File): io.Reader {
+pub(package) fn file_reader(self: File): io.Reader {
     const ctx = ctx_from_fd(self.fd)
-    return io.Reader { ctx: ctx, read: file_read }
+    return unsafe { io.reader_from_raw(ctx, file_read) }
 }
 
 /// The `io.Writer` view of this file.
-pub fn writer(self: File): io.Writer {
+pub(package) fn file_writer(self: File): io.Writer {
     const ctx = ctx_from_fd(self.fd)
-    return io.Writer { ctx: ctx, write: file_write, flush: file_flush }
+    return unsafe { io.writer_from_raw(ctx, file_write, file_flush) }
 }
 
 test "fs round trip" {

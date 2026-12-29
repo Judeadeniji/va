@@ -18,14 +18,18 @@ pub enum(error) BackdropError {
     DeadlineExceeded
 }
 
+/// A cancellation view. Fields are private: a forged node would
+/// cancel or close someone else's operation.
 pub struct Backdrop {
-    pub node: *u8,
-    pub reserved: *u8
+    node: *u8,
+    reserved: *u8
 }
 
+/// The owning end of a backdrop. Must be closed exactly once;
+/// the compiler tracks that consumption. Fields are private.
 pub struct CancelSource {
-    pub node: *u8,
-    pub reserved: *u8
+    node: *u8,
+    reserved: *u8
 }
 
 /// The root backdrop: never cancelled, no deadline.
@@ -41,41 +45,41 @@ pub fn with_cancel(): [Backdrop, CancelSource] {
     return [bd, src]
 }
 
-pub fn child(self: Backdrop): Backdrop {
+pub(package) fn backdrop_child(self: Backdrop): Backdrop {
     const node = unsafe { __va_backdrop_new(self.node, 0) }
     return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
 }
 
 /// A child that is done once monotonic time reaches `deadline_ns`.
-pub fn with_deadline(self: Backdrop, deadline_ns: i64): Backdrop {
+pub(package) fn backdrop_with_deadline(self: Backdrop, deadline_ns: i64): Backdrop {
     const node = unsafe { __va_backdrop_new(self.node, deadline_ns) }
     return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
 }
 
 /// A child that is done after `timeout_ns` nanoseconds.
-pub fn with_timeout(self: Backdrop, timeout_ns: i64): Backdrop {
+pub(package) fn backdrop_with_timeout(self: Backdrop, timeout_ns: i64): Backdrop {
     const now = unsafe { __va_now_ns() }
     return self.with_deadline(now + timeout_ns)
 }
 
-pub fn is_done(self: Backdrop): bool {
+pub(package) fn backdrop_is_done(self: Backdrop): bool {
     return unsafe { __va_backdrop_is_done(self.node) }
 }
 
 /// Ok while the backdrop is live; the error says why it finished.
-pub fn check(self: Backdrop): void | BackdropError {
+pub(package) fn backdrop_check(self: Backdrop): void | BackdropError {
     const kind = unsafe { __va_backdrop_done_kind(self.node) }
     if kind == 1 { return BackdropError.Canceled }
     if kind == 2 { return BackdropError.DeadlineExceeded }
     return
 }
 
-pub fn cancel(self: CancelSource): void {
+pub(package) fn cancel_source_cancel(self: CancelSource): void {
     unsafe { __va_backdrop_cancel(self.node) }
     return
 }
 
-pub fn close(self: CancelSource): void {
+pub(package) fn cancel_source_close(self: CancelSource): void {
     unsafe { __va_backdrop_close(self.node) }
     return
 }

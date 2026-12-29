@@ -451,9 +451,14 @@ closures, as above, until that is fixed.
 ## Streams: `io` and `fmt`
 
 `io.Reader` and `io.Writer` are interface values in the chapter 6 style: a
-context pointer plus function fields. A `Reader` has one operation, read
-into a buffer, returning how many bytes arrived or an `io.IoError`. A
-`Writer` has write and flush. The error set is `io.IoError` with variants
+context pointer plus function pointers, with private fields so safe
+code cannot forge one or call the raw vtable. A `Reader` has one
+operation, `read(buf)`, returning how many bytes arrived or an
+`io.IoError`. A `Writer` has `write(data)` and `flush()`. Custom
+streams build one with `io.reader_from_raw(ctx, read)` or
+`io.writer_from_raw(ctx, write, flush)` inside `unsafe`, asserting the
+context matches its functions, exactly like
+`mem.allocator_from_raw`. The error set is `io.IoError` with variants
 `WriteFailed`, `ReadFailed`, `UnexpectedEof`, and `NoSpaceLeft`.
 
 The adapters in the package work over caller-provided memory, with no
@@ -463,16 +468,18 @@ hidden buffering:
   `Reader` view and `remaining()` reports what is left.
 - `io.fixed_writer(buf)` writes into a byte slice; `writer()` gives the
   `Writer` view, `written()` returns the bytes so far, and
-  `reset_writer()` empties it. Writing past the end fills what fits and
+  `reset()` empties it. Writing past the end fills what fits and
   returns `IoError.NoSpaceLeft`.
 - `io.sink()` is a writer that discards everything and always succeeds.
   `io.empty()` is a reader already at end of input. `io.zero()` is a
   reader that fills every buffer with zero bytes, forever.
 
-On top of those, `io.write_all(w, data)` retries short writes until all
-of `data` is out, `io.read_exact(r, buf)` reads until the buffer is full
-or returns `UnexpectedEof`, and `io.copy_buf(dst, src, scratch)` copies a
+On top of those, `w.write_all(data)` retries short writes until all
+of `data` is out, `r.read_exact(buf)` reads until the buffer is full
+or returns `UnexpectedEof`, and `dst.copy_from(src, scratch)` copies a
 stream through a scratch buffer you provide, returning the byte count.
+The adapter state fields are private too; `remaining()`, `written()`,
+and `reset()` are the way in.
 
 The `fmt` package has two layers. The print family you have used since
 chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, `fmt.eprintln`, and
@@ -522,7 +529,7 @@ fn main(): void | error {
     var sr = io.slice_reader(in_buf[0..5])
     var r = sr.reader()
     var got: [5]u8
-    io.read_exact(&r, got[0..5])?
+    r.read_exact(got[0..5])?
     fmt.println("read {} remaining {}", [unsafe { mem.str_from_bytes_unchecked(got[0..5]) }, sr.remaining()])?
 
     var src_buf: [4]u8 = [1, 2, 3, 4]
@@ -532,19 +539,19 @@ fn main(): void | error {
     var fw2 = io.fixed_writer(dst_buf[0..8])
     var w2 = fw2.writer()
     var scratch: [2]u8
-    const copied = io.copy_buf(&w2, &r2, scratch[0..2])?
+    const copied = w2.copy_from(&r2, scratch[0..2])?
     fmt.println("copied {} written {}", [copied, fw2.written().len])?
 
     var sink_w = io.sink()
-    io.write_all(&sink_w, [1, 2, 3])?
+    sink_w.write_all([1, 2, 3])?
     var empty_r = io.empty()
     var one: [1]u8
-    fmt.println("eof error {}", [@is_error(io.read_exact(&empty_r, one[0..1]))])?
+    fmt.println("eof error {}", [@is_error(empty_r.read_exact(one[0..1]))])?
 
     var tiny: [2]u8
     var fw3 = io.fixed_writer(tiny[0..2])
     var w3 = fw3.writer()
-    fmt.println("nospace {}", [@is_error(io.write_all(&w3, [1, 2, 3]))])?
+    fmt.println("nospace {}", [@is_error(w3.write_all([1, 2, 3]))])?
 
     var buf: [32]u8
     fmt.println("fmt {} {} {} {}", [fmt.format_i64(buf[0..32], -42)?, fmt.format_u64(buf[0..32], 123456789)?, fmt.format_bool(buf[0..32], true)?, fmt.format_f64_fixed(buf[0..32], 3.14159, 2)?])?
@@ -706,9 +713,19 @@ bad from_bytes true
 
 Blocking operations take a `backdrop.Backdrop` as their first
 parameter, so cancellation is visible in every signature that can
-wait. `fs` opens, reads, writes, seeks, renames, and removes files,
-and a `File` adapts to `io.Reader` and `io.Writer` with `file.reader()`
-and `file.writer()`. `os.arg(index)` and `os.env(name)` return `str | os.OsError`:
+wait. That backdrop-first shape is why `fs.read(bd, file, buf)`,
+`fs.write(bd, file, data)`, `process.wait(bd, child)`, and
+`thread.sleep(bd, duration)` stay plain functions for now: the
+backdrop leads, not the receiver. `fs` opens, reads, writes, seeks,
+renames, and removes files, and a `File` adapts to `io.Reader` and
+`io.Writer` with `file.reader()` and `file.writer()`. `File.fd` and
+`Child.pid` are private, read through `file.fd()` and `child.pid()`
+when FFI or logging needs the number, so safe code cannot forge a
+descriptor or a pid. `backdrop.Backdrop` and `backdrop.CancelSource`
+fields are private for the same reason; `child()`, `with_deadline`,
+`with_timeout`, `is_done()`, and `check()` are the backdrop methods,
+and `cancel()` and `close()` are the source methods. `os` and
+`thread` have no state to hide, so their functions stay plain. `os.arg(index)` and `os.env(name)` return `str | os.OsError`:
 `os.OsError.NotFound` means out of range or unset, and
 `os.OsError.InvalidUtf8`
 means the platform bytes were not valid UTF-8, so invalid text

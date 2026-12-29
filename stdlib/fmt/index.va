@@ -117,12 +117,12 @@ pub fn format_f64_fixed(buf: []u8, value: f64, precision: usize): str | mem.Allo
 }
 
 pub fn write_str(w: *io.Writer, s: str): void | io.IoError {
-    io.write_all(w, mem.bytes_from_str(s))?
+    w.write_all(mem.bytes_from_str(s))?
     return
 }
 
 pub fn write_bytes(w: *io.Writer, data: []const u8): void | io.IoError {
-    io.write_all(w, data)?
+    w.write_all(data)?
     return
 }
 

@@ -24,8 +24,16 @@ struct RawArgs {
     pub len: usize
 }
 
+/// A spawned child. The pid is private: read it with `pid()`
+/// for logging or FFI, but a forged pid would signal or reap
+/// someone else's process.
 pub struct Child {
-    pub pid: i64
+    pid: i64
+}
+
+/// The operating system process id.
+pub(package) fn child_pid(self: Child): i64 {
+    return self.pid
 }
 
 fn map_error(code: i64): ProcessError {
@@ -58,7 +66,7 @@ pub fn wait(bd: backdrop.Backdrop, self: Child): i32 | ProcessError {
 
 /// Send signal `signal` to the child. 15 is SIGTERM, 9 is SIGKILL
 /// on Linux.
-pub fn kill(self: Child, signal: i32): void | ProcessError {
+pub(package) fn child_kill(self: Child, signal: i32): void | ProcessError {
     const r = unsafe { __va_host_kill(self.pid, i64(signal)) }
     if r < 0 { return map_error(r) }
     return
