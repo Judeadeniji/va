@@ -3503,7 +3503,8 @@ fn main(): i32 {
 
     // Semantic tokens: the error enum name is an enum declaration, and
     // no semantic token covers `enum` or `error`, so the grammar scopes
-    // (keyword.declaration.enum, storage.modifier.error) stay distinct.
+    // (keyword.declaration.enum, keyword.control.modifier.error) stay
+    // distinct in resolved theme colors, not only in scope names.
     const navTokens = await request("textDocument/semanticTokens/full",
       { textDocument: { uri: uri("nav_lib.va") } });
     const decoded = [];

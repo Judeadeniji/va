@@ -151,7 +151,7 @@ const scopes = {};
 scopes.comment = expectScope("doc comment", ex, "/// A small VA program that exercises the editor features:", "comment.line.documentation");
 scopes.namespaceDecl = expectScope("import alias declaration", ex, "fmt", "entity.name.namespace", { lineHas: "@import" });
 scopes.intrinsic = expectScope("intrinsic", ex, "@import", "entity.name.other.preprocessor.macro.intrinsic");
-scopes.modifier = expectScope("modifier", ex, "pub", "storage.modifier", { lineHas: "struct Point" });
+scopes.modifier = expectScope("modifier", ex, "pub", "keyword.control.modifier", { lineHas: "struct Point" });
 scopes.structDecl = expectScope("struct declaration", ex, "Point", "entity.name.type.struct", { lineHas: "struct Point" });
 scopes.fieldDecl = expectScope("field declaration", ex, "x", "variable.other.property", { lineHas: "pub x" });
 scopes.builtinType = expectScope("builtin type", ex, "i32", "support.type.builtin", { lineHas: "pub x" });
@@ -210,7 +210,7 @@ scopes.self = expectScope("self parameter", sy, "self", "variable.language");
 scopes.labelDecl = expectScope("label declaration", sy, "outer", "entity.name.label", { lineHas: ":outer for" });
 scopes.labelUse = expectScope("label use", sy, "outer", "entity.name.label", { lineHas: "continue :outer" });
 scopes.constantLanguage = expectScope("true literal", sy, "true", "constant.language");
-scopes.unsafe = expectScope("unsafe modifier", sy, "unsafe", "storage.modifier");
+scopes.unsafe = expectScope("unsafe modifier", sy, "unsafe", "keyword.control.modifier");
 
 // Categories a theme must be able to tell apart must not share one scope.
 const distinctPairs = [
@@ -264,7 +264,7 @@ coverage("enum snippet", enumTokens);
 scopes.enumName = expectScope("enum declaration name", enumTokens, "Color", "entity.name.type.enum", { lineHas: "enum Color" });
 scopes.errorEnumName = expectScope("error enum declaration name", enumTokens, "ParseError", "entity.name.type.enum.error", { lineHas: "enum(error)" });
 scopes.errorEnumKeyword = expectScope("error enum keyword", enumTokens, "enum", "keyword.declaration.enum", { lineHas: "enum(error)" });
-scopes.errorQualifier = expectScope("error qualifier is a modifier", enumTokens, "error", "storage.modifier.error", { lineHas: "enum(error)" });
+scopes.errorQualifier = expectScope("error qualifier is a control modifier", enumTokens, "error", "keyword.control.modifier.error", { lineHas: "enum(error)" });
 check("distinct scopes: enum keyword vs error qualifier vs error enum name",
   new Set([scopes.errorEnumKeyword, scopes.errorQualifier, scopes.errorEnumName]).size === 3,
   `${scopes.errorEnumKeyword} / ${scopes.errorQualifier} / ${scopes.errorEnumName}`);
@@ -298,15 +298,145 @@ const qualifiedSource = [
   "pub enum(error) IoError { Closed }",
 ].join("\n");
 const qualifiedTokens = tokenize(qualifiedSource);
-expectScope("pub qualifier", qualifiedTokens, "pub", "storage.modifier", { lineHas: "pub fn" });
+expectScope("pub qualifier", qualifiedTokens, "pub", "keyword.control.modifier", { lineHas: "pub fn" });
 expectScope("fn keyword after pub", qualifiedTokens, "fn", "keyword.declaration.function", { lineHas: "pub fn" });
 expectScope("function name after pub fn", qualifiedTokens, "open", "entity.name.function", { lineHas: "pub fn" });
-expectScope("comptime qualifier", qualifiedTokens, "comptime", "storage.modifier", { lineHas: "comptime const" });
+expectScope("comptime qualifier", qualifiedTokens, "comptime", "keyword.control.modifier", { lineHas: "comptime const" });
 expectScope("const keyword after comptime", qualifiedTokens, "const", "keyword.declaration", { lineHas: "comptime const" });
-expectScope("extern qualifier", qualifiedTokens, "extern", "storage.modifier", { lineHas: "extern" });
+expectScope("extern qualifier", qualifiedTokens, "extern", "keyword.control.modifier", { lineHas: "extern" });
 expectScope("attribute before struct", qualifiedTokens, "inline", "entity.name.function.decorator");
 expectScope("pub error enum name", qualifiedTokens, "IoError", "entity.name.type.enum.error", { lineHas: "IoError" });
-expectScope("pub error qualifier", qualifiedTokens, "error", "storage.modifier.error", { lineHas: "IoError" });
+expectScope("pub error qualifier", qualifiedTokens, "error", "keyword.control.modifier.error", { lineHas: "IoError" });
+
+
+// Theme color resolution. Distinct scopes are not distinct colors:
+// Dark+ and Light+ resolve both `keyword` and `storage` to the same
+// blue, which is how enum(error) shipped rendering one color while
+// every scope assertion passed. Resolve the actual foreground each
+// scope gets under the built-in themes and assert on colors.
+//
+// Fixtures are the relevant tokenColors rules from VS Code's
+// theme-defaults extension (dark_vs.json + dark_plus.json for Dark+,
+// light_vs.json + light_plus.json for Light+), in include order.
+const themes = {
+  "Dark+": [
+    ["keyword", "#569cd6"],
+    ["storage", "#569cd6"],
+    ["storage.type", "#569cd6"],
+    ["storage.modifier", "#569cd6"],
+    ["keyword.control", "#c586c0"],
+    ["entity.name.type", "#4ec9b0"],
+    ["entity.name.function", "#dcdcaa"],
+    ["support.type", "#4ec9b0"],
+    ["variable", "#9cdcfe"],
+    ["variable.other.property", "#9cdcfe"],
+    ["variable.other.constant", "#4fc1ff"],
+  ],
+  "Light+": [
+    ["keyword", "#0000ff"],
+    ["storage", "#0000ff"],
+    ["storage.type", "#0000ff"],
+    ["storage.modifier", "#0000ff"],
+    ["keyword.control", "#af00db"],
+    ["entity.name.type", "#267f99"],
+    ["entity.name.function", "#795e26"],
+    ["support.type", "#267f99"],
+    ["variable", "#001080"],
+    ["variable.other.property", "#001080"],
+    ["variable.other.constant", "#0070c1"],
+  ],
+};
+
+// VS Code picks the most specific matching selector (longest scope
+// prefix on a dot boundary); ties go to the later rule.
+function resolveColor(theme, scope) {
+  let best = null;
+  for (const [selector, foreground] of themes[theme]) {
+    if (scope === selector || scope.startsWith(selector + ".")) {
+      if (best === null || selector.length >= best.selector.length) {
+        best = { selector, foreground };
+      }
+    }
+  }
+  return best ? best.foreground : null;
+}
+
+function colorOf(theme, tokens, text, options) {
+  const scope = scopeOf(tokens, text, options);
+  return scope === null ? null : resolveColor(theme, scope);
+}
+
+function expectDistinctColors(label, entries) {
+  for (const theme of Object.keys(themes)) {
+    const colors = entries.map(([name, color]) => [name, color(theme)]);
+    const distinct = new Set(colors.map(([, c]) => c));
+    check(
+      `${label}: distinct ${theme} colors (` +
+        colors.map(([n, c]) => `${n}=${c}`).join(", ") + ")",
+      colors.every(([, c]) => c !== null) && distinct.size === colors.length,
+    );
+  }
+}
+
+// The semantic layer overrides TextMate for the enum name: the server
+// emits an `enum` token for IoError and package.json maps that type to
+// a TextMate scope for themes without semantic colors. Resolve that
+// mapped scope too, so the assertion covers both layers.
+const pkg = JSON.parse(readFileSync(join(extRoot, "package.json"), "utf8"));
+const semanticEnumScope =
+  pkg.contributes.semanticTokenScopes[0].scopes.enum[0];
+
+expectDistinctColors("enum(error) IoError", [
+  ["enum", (t) => colorOf(t, qualifiedTokens, "enum", { lineHas: "IoError" })],
+  ["error", (t) => colorOf(t, qualifiedTokens, "error", { lineHas: "IoError" })],
+  ["IoError (grammar)", (t) => colorOf(t, qualifiedTokens, "IoError", { lineHas: "IoError" })],
+]);
+for (const theme of Object.keys(themes)) {
+  const keyword = colorOf(theme, qualifiedTokens, "enum", { lineHas: "IoError" });
+  const qualifier = colorOf(theme, qualifiedTokens, "error", { lineHas: "IoError" });
+  const semanticName = resolveColor(theme, semanticEnumScope);
+  check(
+    `enum(error) IoError semantic name distinct in ${theme} ` +
+      `(enum=${keyword}, error=${qualifier}, IoError=${semanticName})`,
+    semanticName !== null && semanticName !== keyword && semanticName !== qualifier,
+  );
+}
+
+// Same class: qualifier, declaration keyword, and name in every
+// qualified declaration must resolve to three different colors.
+expectDistinctColors("pub fn open", [
+  ["pub", (t) => colorOf(t, qualifiedTokens, "pub", { lineHas: "pub fn" })],
+  ["fn", (t) => colorOf(t, qualifiedTokens, "fn", { lineHas: "pub fn" })],
+  ["open", (t) => colorOf(t, qualifiedTokens, "open", { lineHas: "pub fn" })],
+]);
+expectDistinctColors("comptime const LIMIT", [
+  ["comptime", (t) => colorOf(t, qualifiedTokens, "comptime", { lineHas: "comptime const" })],
+  ["const", (t) => colorOf(t, qualifiedTokens, "const", { lineHas: "comptime const" })],
+  ["LIMIT", (t) => colorOf(t, qualifiedTokens, "LIMIT", { lineHas: "comptime const" })],
+]);
+expectDistinctColors("extern fn puts", [
+  ["extern", (t) => colorOf(t, qualifiedTokens, "extern", { lineHas: "extern" })],
+  ["fn", (t) => colorOf(t, qualifiedTokens, "fn", { lineHas: "extern" })],
+  ["puts", (t) => colorOf(t, qualifiedTokens, "puts", { lineHas: "extern" })],
+]);
+expectDistinctColors("pub struct Box", [
+  ["pub", (t) => colorOf(t, qualifiedTokens, "pub", { lineHas: "pub struct" })],
+  ["struct", (t) => colorOf(t, qualifiedTokens, "struct", { lineHas: "pub struct" })],
+  ["Box", (t) => colorOf(t, qualifiedTokens, "Box", { lineHas: "pub struct" })],
+]);
+expectDistinctColors("enum Color", [
+  ["enum", (t) => colorOf(t, enumTokens, "enum", { lineHas: "enum Color" })],
+  ["Color", (t) => colorOf(t, enumTokens, "Color", { lineHas: "enum Color" })],
+]);
+for (const theme of Object.keys(themes)) {
+  const unsafe = colorOf(theme, sy, "unsafe");
+  const decl = colorOf(theme, ex, "fn", { lineHas: "fn add" });
+  check(
+    `unsafe qualifier distinct from declaration keyword in ${theme} ` +
+      `(unsafe=${unsafe}, fn=${decl})`,
+    unsafe !== null && decl !== null && unsafe !== decl,
+  );
+}
 
 check("example.va unscoped share under 2%", exampleBare < 2, `${exampleBare.toFixed(1)}%`);
 check("collections/index.va unscoped share under 2%", collectionsBare < 2, `${collectionsBare.toFixed(1)}%`);

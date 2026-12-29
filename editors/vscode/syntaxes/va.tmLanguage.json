@@ -191,7 +191,7 @@
           "beginCaptures": {
             "1": {"name": "keyword.declaration.enum.va"},
             "2": {"name": "punctuation.section.parens.begin.va"},
-            "3": {"name": "storage.modifier.error.va"},
+            "3": {"name": "keyword.control.modifier.error.va"},
             "4": {"name": "punctuation.section.parens.end.va"},
             "5": {"name": "entity.name.type.enum.error.va"},
             "6": {"name": "punctuation.separator.colon.va"},
@@ -219,7 +219,7 @@
           "captures": {
             "1": {"name": "keyword.declaration.enum.va"},
             "2": {"name": "punctuation.section.parens.begin.va"},
-            "3": {"name": "storage.modifier.error.va"},
+            "3": {"name": "keyword.control.modifier.error.va"},
             "4": {"name": "punctuation.section.parens.end.va"},
             "5": {"name": "entity.name.type.enum.error.va"}
           }
@@ -299,7 +299,7 @@
         {"include": "#char"},
         {
           "match": "(?:^|(?<=[{,]))[ \\t]*(pub[ \\t]+)?([A-Z][A-Za-z0-9_]*)(?=[ \\t]*(?:,|\\(|=|$))",
-          "captures": {"1": {"name": "storage.modifier.va"}, "2": {"name": "variable.other.enummember.va"}}
+          "captures": {"1": {"name": "keyword.control.modifier.va"}, "2": {"name": "variable.other.enummember.va"}}
         },
         {"include": "#keywords"},
         {"include": "#builtin-types"},
@@ -348,8 +348,8 @@
           "match": "\\b(return|if|else|switch|case|for|while|break|continue|defer|errdefer|in|is)\\b"
         },
         {"name": "keyword.declaration.va", "match": "\\b(fn|var|const|type|struct|enum)\\b"},
-        {"name": "storage.modifier.va", "match": "\\b(pub|comptime|extern|unsafe|asm)\\b"},
-        {"name": "storage.type.error.va", "match": "\\berror\\b"},
+        {"name": "keyword.control.modifier.va", "match": "\\b(pub|comptime|extern|unsafe|asm)\\b"},
+        {"name": "keyword.control.error.va", "match": "\\berror\\b"},
         {"name": "keyword.control.exception.va", "match": "\\bunreachable\\b"},
         {"name": "support.function.builtin.va", "match": "\\b(panic|assert)(?=\\s*\\()"}
       ]
