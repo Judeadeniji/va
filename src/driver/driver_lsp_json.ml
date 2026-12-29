@@ -48,6 +48,27 @@ let parse_json s =
               let hex = String.sub s (!i + 1) 4 in
               let code = int_of_string_opt ("0x" ^ hex) in
               (match code with
+              | Some c when c >= 0xD800 && c < 0xDC00 -> (
+                  (* High surrogate: combine with a following \uXXXX low
+                     surrogate, as UTF-16 clients send astral characters
+                     that way. A lone surrogate becomes U+FFFD. *)
+                  let combined =
+                    if !i + 10 < n && s.[!i + 5] = '\\' && s.[!i + 6] = 'u' then
+                      match
+                        int_of_string_opt ("0x" ^ String.sub s (!i + 7) 4)
+                      with
+                      | Some lo when lo >= 0xDC00 && lo < 0xE000 ->
+                          Some (0x10000 + ((c - 0xD800) lsl 10) + (lo - 0xDC00))
+                      | _ -> None
+                    else None
+                  in
+                  match combined with
+                  | Some cp ->
+                      Buffer.add_utf_8_uchar buf (Uchar.of_int cp);
+                      i := !i + 6
+                  | None -> Buffer.add_utf_8_uchar buf (Uchar.of_int 0xFFFD))
+              | Some c when c >= 0xDC00 && c < 0xE000 ->
+                  Buffer.add_utf_8_uchar buf (Uchar.of_int 0xFFFD)
               | Some c when c < 128 -> Buffer.add_char buf (Char.chr c)
               | Some c -> Buffer.add_utf_8_uchar buf (Uchar.of_int c)
               | None -> raise Json_fail);

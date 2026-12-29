@@ -1,0 +1,324 @@
+open Driver_lsp_json
+open Driver_lsp_decls
+module T = Va_syntax.Token
+
+(* LSP CompletionItemKind values. *)
+let completion_kind = function
+  | KFn -> 3
+  | KStruct -> 22
+  | KEnum -> 13
+  | KType -> 7
+  | KConst -> 21
+  | KVar -> 6
+  | KField -> 5
+  | KVariant -> 20
+  | KModule -> 9
+  | KParam -> 6
+  | KTest -> 3
+
+let item ?insert ?(snippet = false) ~label ~kind ~detail ?(doc = "") () =
+  JObj
+    ([
+       ("label", JStr label);
+       ("kind", JNum (float_of_int kind));
+       ("detail", JStr detail);
+     ]
+    @ (match insert with
+      | Some text ->
+          [ ("insertText", JStr text) ]
+          @ if snippet then [ ("insertTextFormat", JNum 2.0) ] else []
+      | None -> [])
+    @
+    if doc = "" then []
+    else
+      [
+        ( "documentation",
+          JObj [ ("kind", JStr "markdown"); ("value", JStr doc) ] );
+      ])
+
+let decl_item ?(method_ = false) (decl : decl) =
+  item ~label:decl.dname
+    ~kind:(if method_ then 2 else completion_kind decl.dkind)
+    ~detail:decl.ddetail ~doc:decl.ddoc ()
+
+let keyword_items =
+  let snippet label detail insert =
+    item ~label ~kind:15 ~detail ~insert ~snippet:true ()
+  in
+  let plain label = item ~label ~kind:14 ~detail:"keyword" () in
+  [
+    snippet "fn" "function declaration" "fn ${1:name}(${2}) {\n\t$0\n}";
+    snippet "if" "if expression" "if ${1:condition} {\n\t$0\n}";
+    snippet "else" "else branch" "else {\n\t$0\n}";
+    snippet "for" "for loop" "for ${1:item} in ${2:items} {\n\t$0\n}";
+    snippet "while" "while loop" "while ${1:condition} {\n\t$0\n}";
+    snippet "switch" "switch expression"
+      "switch ${1:value} {\n\tcase ${2:pattern} => {\n\t\t$0\n\t}\n}";
+    snippet "struct" "struct declaration"
+      "struct ${1:Name} {\n\t${2:field}: ${3:i32}\n}";
+    snippet "enum" "enum declaration" "enum ${1:Name} {\n\t${2:Variant}\n}";
+    snippet "test" "test block" "test \"${1:name}\" {\n\t$0\n}";
+    snippet "bench" "bench block" "bench \"${1:name}\" {\n\t$0\n}";
+    snippet "const" "immutable binding" "const ${1:name} = $0";
+    snippet "var" "mutable binding" "var ${1:name} = $0";
+    snippet "import" "import a module" "const ${1:name} = @import(\"$2\")";
+    snippet "defer" "deferred call" "defer $0";
+    snippet "errdefer" "deferred call on error" "errdefer $0";
+    snippet "unsafe" "unsafe block" "unsafe {\n\t$0\n}";
+    snippet "comptime" "comptime block" "comptime {\n\t$0\n}";
+    snippet "return" "return from function" "return $0";
+    plain "pub";
+    plain "type";
+    plain "break";
+    plain "continue";
+    plain "case";
+    plain "extern";
+    plain "true";
+    plain "false";
+    plain "null";
+  ]
+
+(* Is the cursor inside the string of an @import("...") call? Returns the
+   partial path typed so far. *)
+let import_partial text offset =
+  let needle = "@import" in
+  let rec find_last i acc =
+    if i + String.length needle > offset then acc
+    else if String.sub text i (String.length needle) = needle then
+      find_last (i + 1) (Some i)
+    else find_last (i + 1) acc
+  in
+  match find_last 0 None with
+  | None -> None
+  | Some start ->
+      let i = ref (start + String.length needle) in
+      while !i < offset && (text.[!i] = ' ' || text.[!i] = '\t') do
+        incr i
+      done;
+      if !i < offset && text.[!i] = '(' then (
+        incr i;
+        while !i < offset && (text.[!i] = ' ' || text.[!i] = '\t') do
+          incr i
+        done;
+        if !i < offset && text.[!i] = '"' then
+          let partial = String.sub text (!i + 1) (offset - !i - 1) in
+          if String.contains partial '"' || String.contains partial '\n' then
+            None
+          else Some partial
+        else None)
+      else None
+
+let import_items ~uri =
+  let stdlib =
+    List.map
+      (fun name ->
+        item ~label:name ~kind:9 ~detail:"standard library package" ())
+      Driver_modules.stdlib_names
+  in
+  let dir = Filename.dirname (path_of_uri uri) in
+  let current = Filename.basename (path_of_uri uri) in
+  let siblings =
+    try
+      Sys.readdir dir |> Array.to_list
+      |> List.filter_map (fun entry ->
+          let path = Filename.concat dir entry in
+          if
+            Filename.check_suffix entry ".va"
+            && entry <> current
+            && not (Sys.is_directory path)
+          then
+            Some
+              (item
+                 ~label:("./" ^ Filename.chop_suffix entry ".va")
+                 ~kind:17 ~detail:"local module" ())
+          else if
+            Sys.is_directory path
+            && Sys.file_exists (Filename.concat path "index.va")
+          then
+            Some (item ~label:("./" ^ entry) ~kind:19 ~detail:"local module" ())
+          else None)
+    with Sys_error _ -> []
+  in
+  stdlib @ siblings
+
+(* Receiver chain when the cursor is in member position: [alias.] or
+   [alias.part]. Returns the chain without the partial member. *)
+let member_receiver text offset =
+  let chain, _ = Driver_lsp_pos.chain_before text offset in
+  let before = max 0 (offset - 1) in
+  if offset > 0 && text.[before] = '.' then
+    (* Cursor right after the dot. When a member name already follows the
+       cursor it is part of the chain and not part of the receiver. *)
+    match Driver_lsp_pos.word_at text offset with
+    | Some (_, start, _) when start = offset -> (
+        match List.rev chain with
+        | _member :: receiver_rev ->
+            if receiver_rev = [] then None else Some (List.rev receiver_rev)
+        | [] -> None)
+    | _ -> if chain = [] then None else Some chain
+  else
+    match Driver_lsp_pos.word_at text offset with
+    | Some (_, start, _) when start >= 1 && text.[start - 1] = '.' -> (
+        match List.rev chain with
+        | _partial :: receiver_rev -> Some (List.rev receiver_rev)
+        | [] -> None)
+    | _ -> None
+
+let member_items ~documents ~uri target text receiver =
+  match receiver with
+  | [ alias ]
+    when List.exists
+           (fun (name, _, _) -> name = alias)
+           (import_bindings target text) ->
+      Driver_lsp_resolve.module_members ~documents ~uri target text alias
+      |> List.map decl_item
+  | _ -> (
+      match
+        Driver_lsp_resolve.resolve_chain ~documents ~uri target text receiver
+      with
+      | Some decl
+        when match decl.dkind with
+             | KStruct | KEnum | KType -> true
+             | _ -> false ->
+          Driver_lsp_resolve.members_of_type ~documents ~uri target text decl
+          |> List.map (fun member ->
+              decl_item ~method_:(member.dkind = KFn) member)
+      | Some decl -> (
+          match
+            Driver_lsp_resolve.type_decl_of ~documents ~uri target text decl
+          with
+          | Some type_decl ->
+              Driver_lsp_resolve.members_of_type ~documents ~uri target text
+                type_decl
+              |> List.map (fun member ->
+                  decl_item ~method_:(member.dkind = KFn) member)
+          | None -> [])
+      | None -> (
+          (* Receiver is a value whose declaration resolve_chain could not
+             type, or a field chain: try resolving the receiver as a type
+             path first, then give up honestly with no items. *)
+          match
+            Driver_lsp_resolve.resolve_type_path ~documents ~uri target text
+              receiver
+          with
+          | Some type_decl ->
+              Driver_lsp_resolve.members_of_type ~documents ~uri target text
+                type_decl
+              |> List.map (fun member ->
+                  decl_item ~method_:(member.dkind = KFn) member)
+          | None -> []))
+
+let general_items ~documents:_ ~uri target text =
+  let own = declarations ~uri target text in
+  let local = locals ~uri target text in
+  let seen = ref [] in
+  let dedupe decls =
+    List.filter
+      (fun decl ->
+        if List.mem decl.dname !seen then false
+        else (
+          seen := decl.dname :: !seen;
+          true))
+      decls
+  in
+  let decl_items = List.map decl_item (dedupe own) in
+  let local_items =
+    local
+    |> List.filter (fun d ->
+        d.dkind = KParam || d.dkind = KVar || d.dkind = KConst)
+    |> dedupe |> List.map decl_item
+  in
+  let type_items =
+    List.map
+      (fun name -> item ~label:name ~kind:7 ~detail:"builtin type" ())
+      builtin_types
+  in
+  decl_items @ local_items @ type_items @ keyword_items
+
+let completion ~documents ~uri target text offset =
+  match import_partial text offset with
+  | Some _ -> import_items ~uri
+  | None -> (
+      match member_receiver text offset with
+      | Some receiver -> member_items ~documents ~uri target text receiver
+      | None -> general_items ~documents ~uri target text)
+
+(* Signature help: find the unmatched open paren before the cursor over
+   the token stream, count top-level commas inside it, and resolve the
+   callee chain in front of it. *)
+let signature_help ~documents ~uri target text offset =
+  let toks =
+    Driver_lsp_scan.tokens target text
+    |> List.filter (fun (tok : T.t) -> tok.span.Va_base.Span.end_off <= offset)
+  in
+  let arr = Array.of_list toks in
+  let rec scan i depth commas =
+    if i < 0 then None
+    else
+      match arr.(i).T.kind with
+      | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
+          scan (i - 1) (depth + 1) commas
+      | T.Punct (T.LBracket | T.LBrace) ->
+          if depth > 0 then scan (i - 1) (depth - 1) commas
+          else scan (i - 1) depth commas
+      | T.Punct T.LParen ->
+          if depth = 0 then Some (i, commas)
+          else scan (i - 1) (depth - 1) commas
+      | T.Punct T.Comma when depth = 0 -> scan (i - 1) depth (commas + 1)
+      | _ -> scan (i - 1) depth commas
+  in
+  match scan (Array.length arr - 1) 0 0 with
+  | None -> JNull
+  | Some (open_idx, commas) -> (
+      (* Callee chain immediately before the open paren. *)
+      let rec chain i acc =
+        if i < 0 then acc
+        else
+          match arr.(i).T.kind with
+          | T.Ident ->
+              let acc = arr.(i).lexeme :: acc in
+              if i >= 2 && arr.(i - 1).T.kind = T.Punct T.Dot then
+                chain (i - 2) acc
+              else acc
+          | _ -> acc
+      in
+      let callee = chain (open_idx - 1) [] in
+      match
+        Driver_lsp_resolve.resolve_chain ~documents ~uri target text callee
+      with
+      | Some decl when decl.dkind = KFn ->
+          let active =
+            match decl.dparams with
+            | [] -> 0
+            | params -> min commas (List.length params - 1)
+          in
+          JObj
+            [
+              ( "signatures",
+                JArr
+                  [
+                    JObj
+                      ([
+                         ("label", JStr decl.ddetail);
+                         ( "parameters",
+                           JArr
+                             (List.map
+                                (fun param -> JObj [ ("label", JStr param) ])
+                                decl.dparams) );
+                       ]
+                      @
+                      if decl.ddoc = "" then []
+                      else
+                        [
+                          ( "documentation",
+                            JObj
+                              [
+                                ("kind", JStr "markdown");
+                                ("value", JStr decl.ddoc);
+                              ] );
+                        ]);
+                  ] );
+              ("activeSignature", JNum 0.0);
+              ("activeParameter", JNum (float_of_int active));
+            ]
+      | _ -> JNull)

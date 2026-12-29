@@ -1,95 +1,65 @@
 open Va_base
 open Driver_lsp_json
+open Driver_lsp_decls
+open Driver_lsp_resolve
 
-(* LSP server (D-TOO-6): JSON-RPC over stdio with diagnostics publishing,
-   formatting, hover, definition, references, and rename. Documents are
-   kept in memory; analysis reuses the parser and HIR lowering. *)
+(* Language server: JSON-RPC over stdio. Positions are UTF-16 code units
+   on the wire and UTF-8 byte offsets inside, converted only through
+   Driver_lsp_pos. Analysis reuses the parser and HIR lowering, so editor
+   diagnostics match the compiler. *)
 
-let offset_of_position text line character =
-  let n = String.length text in
-  let rec go i l =
-    if l = line then min n (i + character)
-    else if i >= n then n
-    else if text.[i] = '\n' then go (i + 1) (l + 1)
-    else go (i + 1) l
-  in
-  go 0 0
-
-let position_of_offset text offset =
-  let offset = min offset (String.length text) in
-  let line = ref 0 in
-  let line_start = ref 0 in
-  for i = 0 to offset - 1 do
-    if text.[i] = '\n' then (
-      incr line;
-      line_start := i + 1)
-  done;
-  (!line, offset - !line_start)
-
-let range_json text start_off end_off =
-  let sl, sc = position_of_offset text start_off in
-  let el, ec = position_of_offset text end_off in
+let capabilities =
   JObj
     [
-      ( "start",
+      ("positionEncoding", JStr "utf-16");
+      ( "textDocumentSync",
         JObj
           [
-            ("line", JNum (float_of_int sl));
-            ("character", JNum (float_of_int sc));
+            ("openClose", JBool true);
+            ("change", JNum 1.0);
+            ("save", JObj [ ("includeText", JBool false) ]);
           ] );
-      ( "end",
+      ("documentFormattingProvider", JBool true);
+      ("hoverProvider", JBool true);
+      ("definitionProvider", JBool true);
+      ("typeDefinitionProvider", JBool true);
+      ("referencesProvider", JBool true);
+      ("renameProvider", JObj [ ("prepareProvider", JBool true) ]);
+      ( "completionProvider",
         JObj
           [
-            ("line", JNum (float_of_int el));
-            ("character", JNum (float_of_int ec));
+            ("triggerCharacters", JArr [ JStr "."; JStr "\"" ]);
+            ("resolveProvider", JBool false);
+          ] );
+      ( "signatureHelpProvider",
+        JObj
+          [
+            ("triggerCharacters", JArr [ JStr "("; JStr "," ]);
+            ("retriggerCharacters", JArr [ JStr "," ]);
+          ] );
+      ("documentSymbolProvider", JBool true);
+      ("workspaceSymbolProvider", JBool true);
+      ("documentHighlightProvider", JBool true);
+      ("foldingRangeProvider", JBool true);
+      ("selectionRangeProvider", JBool true);
+      ( "semanticTokensProvider",
+        JObj
+          [
+            ("legend", Driver_lsp_semantic.legend_json);
+            ("full", JBool true);
+            ("range", JBool false);
+          ] );
+      ( "codeActionProvider",
+        JObj
+          [
+            ( "codeActionKinds",
+              JArr [ JStr "source.format"; JStr "source.organizeImports" ] );
           ] );
     ]
 
-let word_at text offset =
-  let n = String.length text in
-  let is_word c =
-    (c >= 'a' && c <= 'z')
-    || (c >= 'A' && c <= 'Z')
-    || (c >= '0' && c <= '9')
-    || c = '_'
-  in
-  let offset = min offset (max 0 (n - 1)) in
-  if n = 0 || not (is_word text.[offset]) then None
-  else
-    let start = ref offset in
-    while !start > 0 && is_word text.[!start - 1] do
-      decr start
-    done;
-    let stop = ref offset in
-    while !stop < n && is_word text.[!stop] do
-      incr stop
-    done;
-    Some (String.sub text !start (!stop - !start), !start, !stop)
-
-let occurrences text word =
-  let n = String.length text in
-  let m = String.length word in
-  let is_word c =
-    (c >= 'a' && c <= 'z')
-    || (c >= 'A' && c <= 'Z')
-    || (c >= '0' && c <= '9')
-    || c = '_'
-  in
-  let rec go i acc =
-    if i + m > n then List.rev acc
-    else if
-      String.sub text i m = word
-      && (i = 0 || not (is_word text.[i - 1]))
-      && (i + m >= n || not (is_word text.[i + m]))
-    then go (i + m) ((i, i + m) :: acc)
-    else go (i + 1) acc
-  in
-  go 0 []
-
-open Driver_lsp_decls
-
 let run ~target ~format_source =
   let documents = ref [] in
+  let shutdown = ref false in
   let read_message () =
     let rec headers len =
       match In_channel.input_line stdin with
@@ -105,6 +75,7 @@ let run ~target ~format_source =
     in
     match headers None with
     | None -> None
+    | Some len when len < 0 || len > 67_108_864 -> None
     | Some len ->
         let buf = Bytes.create len in
         (try In_channel.really_input stdin buf 0 len |> ignore
@@ -138,7 +109,8 @@ let run ~target ~format_source =
           JObj
             [
               ( "range",
-                range_json text d.span.Span.start_off d.span.Span.end_off );
+                Driver_lsp_pos.range_json text d.span.Span.start_off
+                  d.span.Span.end_off );
               ( "severity",
                 JNum
                   (match d.severity with
@@ -173,284 +145,408 @@ let run ~target ~format_source =
     let character =
       Option.value (Option.bind (field "character" pos) as_int) ~default:0
     in
-    (uri, text, offset_of_position text line character)
+    (uri, text, Driver_lsp_pos.offset_of_position text line character)
+  in
+  let location_json uri text start stop =
+    JObj
+      [
+        ("uri", JStr uri); ("range", Driver_lsp_pos.range_json text start stop);
+      ]
+  in
+  let decl_location (decl : decl) =
+    if decl.dspan = Span.dummy then None
+    else
+      match text_of_uri ~documents:!documents decl.duri with
+      | Some decl_text ->
+          Some
+            (location_json decl.duri decl_text decl.dspan.Span.start_off
+               decl.dspan.end_off)
+      | None -> None
+  in
+  let handle method_ id is_request params =
+    match method_ with
+    | "initialize" ->
+        respond id
+          (JObj
+             [
+               ("capabilities", capabilities);
+               ( "serverInfo",
+                 JObj [ ("name", JStr "va-lsp"); ("version", JStr "0.1.0") ] );
+             ])
+    | "initialized" | "$/cancelRequest" | "$/setTrace" -> ()
+    | "shutdown" ->
+        shutdown := true;
+        if is_request then respond id JNull
+    | "exit" -> raise Exit
+    | "textDocument/didOpen" | "textDocument/didChange" ->
+        let td = Option.value (field "textDocument" params) ~default:JNull in
+        let uri =
+          Option.value (Option.bind (field "uri" td) as_string) ~default:""
+        in
+        let text =
+          match Option.bind (field "text" td) as_string with
+          | Some t -> t
+          | None -> (
+              match field "contentChanges" params with
+              | Some (JArr (change :: _)) ->
+                  Option.value
+                    (Option.bind (field "text" change) as_string)
+                    ~default:""
+              | _ -> "")
+        in
+        documents := (uri, text) :: List.remove_assoc uri !documents;
+        publish_diagnostics uri text
+    | "textDocument/didSave" ->
+        let td = Option.value (field "textDocument" params) ~default:JNull in
+        let uri =
+          Option.value (Option.bind (field "uri" td) as_string) ~default:""
+        in
+        let text =
+          match Option.bind (field "text" params) as_string with
+          | Some t ->
+              documents := (uri, t) :: List.remove_assoc uri !documents;
+              t
+          | None -> Option.value (List.assoc_opt uri !documents) ~default:""
+        in
+        publish_diagnostics uri text
+    | "textDocument/didClose" ->
+        let td = Option.value (field "textDocument" params) ~default:JNull in
+        let uri =
+          Option.value (Option.bind (field "uri" td) as_string) ~default:""
+        in
+        documents := List.remove_assoc uri !documents;
+        send
+          (JObj
+             [
+               ("jsonrpc", JStr "2.0");
+               ("method", JStr "textDocument/publishDiagnostics");
+               ("params", JObj [ ("uri", JStr uri); ("diagnostics", JArr []) ]);
+             ])
+    | "textDocument/formatting" ->
+        let _uri, text, _ = doc_params params in
+        let formatted = format_source text in
+        respond id
+          (JArr
+             [
+               JObj
+                 [
+                   ( "range",
+                     Driver_lsp_pos.range_json text 0 (String.length text) );
+                   ("newText", JStr formatted);
+                 ];
+             ])
+    | "textDocument/hover" -> (
+        let uri, text, offset = doc_params params in
+        match
+          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
+            offset
+        with
+        | Some info -> (
+            match info.Driver_lsp_refs.decl with
+            | Some decl ->
+                let value =
+                  "```va\n" ^ decl.ddetail ^ "\n```"
+                  ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
+                in
+                let start, stop = info.Driver_lsp_refs.word_span in
+                respond id
+                  (JObj
+                     [
+                       ( "contents",
+                         JObj
+                           [ ("kind", JStr "markdown"); ("value", JStr value) ]
+                       );
+                       ("range", Driver_lsp_pos.range_json text start stop);
+                     ])
+            | None -> respond id JNull)
+        | None -> respond id JNull)
+    | "textDocument/definition" -> (
+        let uri, text, offset = doc_params params in
+        match
+          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
+            offset
+        with
+        | Some { decl = Some decl; _ } -> (
+            match decl_location decl with
+            | Some location -> respond id location
+            | None -> respond id JNull)
+        | _ -> respond id JNull)
+    | "textDocument/typeDefinition" -> (
+        let uri, text, offset = doc_params params in
+        match
+          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
+            offset
+        with
+        | Some { decl = Some decl; _ } -> (
+            match type_decl_of ~documents:!documents ~uri target text decl with
+            | Some type_decl -> (
+                match decl_location type_decl with
+                | Some location -> respond id location
+                | None -> respond id JNull)
+            | None -> respond id JNull)
+        | _ -> respond id JNull)
+    | "textDocument/references" -> (
+        let uri, text, offset = doc_params params in
+        let include_declaration =
+          match field "context" params with
+          | Some context -> (
+              match field "includeDeclaration" context with
+              | Some (JBool b) -> b
+              | _ -> true)
+          | None -> true
+        in
+        match
+          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
+            offset
+        with
+        | None -> respond id (JArr [])
+        | Some info ->
+            let occurrences =
+              Driver_lsp_refs.occurrences_of ~documents:!documents ~target uri
+                text info
+            in
+            let occurrences =
+              if include_declaration then occurrences
+              else
+                match info.Driver_lsp_refs.decl with
+                | Some decl ->
+                    List.filter
+                      (fun (doc_uri, _, (start, _)) ->
+                        not
+                          (doc_uri = decl.duri
+                          && start = decl.dspan.Span.start_off))
+                      occurrences
+                | None -> occurrences
+            in
+            respond id
+              (JArr
+                 (List.map
+                    (fun (doc_uri, doc_text, (start, stop)) ->
+                      location_json doc_uri doc_text start stop)
+                    occurrences)))
+    | "textDocument/prepareRename" -> (
+        let uri, text, offset = doc_params params in
+        match
+          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
+            offset
+        with
+        | Some info when Driver_lsp_refs.renameable info ->
+            let start, stop = info.Driver_lsp_refs.word_span in
+            respond id
+              (JObj
+                 [
+                   ("range", Driver_lsp_pos.range_json text start stop);
+                   ("placeholder", JStr info.Driver_lsp_refs.word);
+                 ])
+        | _ -> respond id JNull)
+    | "textDocument/rename" -> (
+        let uri, text, offset = doc_params params in
+        let new_name =
+          Option.value
+            (Option.bind (field "newName" params) as_string)
+            ~default:""
+        in
+        match
+          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
+            offset
+        with
+        | Some info when Driver_lsp_refs.renameable info && new_name <> "" ->
+            let by_uri =
+              Driver_lsp_refs.occurrences_of ~documents:!documents ~target uri
+                text info
+              |> List.fold_left
+                   (fun acc (doc_uri, doc_text, span) ->
+                     let edits =
+                       Option.value (List.assoc_opt doc_uri acc) ~default:[]
+                     in
+                     (doc_uri, (doc_text, span) :: edits)
+                     :: List.remove_assoc doc_uri acc)
+                   []
+            in
+            respond id
+              (JObj
+                 [
+                   ( "changes",
+                     JObj
+                       (List.map
+                          (fun (doc_uri, edits) ->
+                            ( doc_uri,
+                              JArr
+                                (List.map
+                                   (fun (doc_text, (start, stop)) ->
+                                     JObj
+                                       [
+                                         ( "range",
+                                           Driver_lsp_pos.range_json doc_text
+                                             start stop );
+                                         ("newText", JStr new_name);
+                                       ])
+                                   (List.rev edits)) ))
+                          by_uri) );
+                 ])
+        | _ -> respond id JNull)
+    | "textDocument/completion" ->
+        let uri, text, offset = doc_params params in
+        respond id
+          (JObj
+             [
+               ("isIncomplete", JBool false);
+               ( "items",
+                 JArr
+                   (Driver_lsp_complete.completion ~documents:!documents ~uri
+                      target text offset) );
+             ])
+    | "textDocument/signatureHelp" ->
+        let uri, text, offset = doc_params params in
+        respond id
+          (Driver_lsp_complete.signature_help ~documents:!documents ~uri target
+             text offset)
+    | "textDocument/documentSymbol" ->
+        let uri, text, _ = doc_params params in
+        respond id (JArr (Driver_lsp_symbols.document_symbols ~uri target text))
+    | "workspace/symbol" ->
+        let query =
+          Option.value
+            (Option.bind (field "query" params) as_string)
+            ~default:""
+        in
+        respond id
+          (JArr
+             (Driver_lsp_symbols.workspace_symbols ~documents:!documents target
+                query))
+    | "textDocument/documentHighlight" -> (
+        let uri, text, offset = doc_params params in
+        match Driver_lsp_pos.word_at text offset with
+        | None -> respond id (JArr [])
+        | Some (word, _, _) ->
+            respond id
+              (JArr
+                 (Driver_lsp_scan.occurrences target text word
+                 |> List.map (fun (start, stop) ->
+                     JObj
+                       [
+                         ("range", Driver_lsp_pos.range_json text start stop);
+                         ( "kind",
+                           JNum
+                             (float_of_int
+                                (Driver_lsp_scan.highlight_kind target text
+                                   start)) );
+                       ]))))
+    | "textDocument/foldingRange" ->
+        let _uri, text, _ = doc_params params in
+        respond id (JArr (Driver_lsp_scan.folding_ranges target text))
+    | "textDocument/selectionRange" ->
+        let _uri, text, _ = doc_params params in
+        let positions =
+          match field "positions" params with
+          | Some (JArr positions) -> positions
+          | _ -> []
+        in
+        respond id
+          (JArr
+             (List.map
+                (fun pos ->
+                  let line =
+                    Option.value
+                      (Option.bind (field "line" pos) as_int)
+                      ~default:0
+                  in
+                  let character =
+                    Option.value
+                      (Option.bind (field "character" pos) as_int)
+                      ~default:0
+                  in
+                  Driver_lsp_scan.selection_range target text
+                    (Driver_lsp_pos.offset_of_position text line character))
+                positions))
+    | "textDocument/semanticTokens/full" ->
+        let uri, text, _ = doc_params params in
+        respond id (Driver_lsp_semantic.full ~uri target text)
+    | "textDocument/codeAction" ->
+        let uri, text, _ = doc_params params in
+        let only =
+          match field "context" params with
+          | Some context -> (
+              match field "only" context with
+              | Some (JArr kinds) -> List.filter_map as_string kinds
+              | _ -> [])
+          | None -> []
+        in
+        let wanted kind =
+          only = []
+          || List.exists
+               (fun prefix ->
+                 kind = prefix || String.starts_with ~prefix:(prefix ^ ".") kind)
+               only
+        in
+        let formatted = format_source text in
+        let format_actions =
+          if formatted = text || not (wanted "source.format") then []
+          else
+            [
+              JObj
+                [
+                  ("title", JStr "Format document");
+                  ("kind", JStr "source.format");
+                  ( "edit",
+                    JObj
+                      [
+                        ( "changes",
+                          JObj
+                            [
+                              ( uri,
+                                JArr
+                                  [
+                                    JObj
+                                      [
+                                        ( "range",
+                                          Driver_lsp_pos.range_json text 0
+                                            (String.length text) );
+                                        ("newText", JStr formatted);
+                                      ];
+                                  ] );
+                            ] );
+                      ] );
+                ];
+            ]
+        in
+        let organize_actions =
+          if wanted "source.organizeImports" then
+            Driver_lsp_refs.organize_imports uri text
+          else []
+        in
+        respond id (JArr (format_actions @ organize_actions))
+    | _ ->
+        if is_request then
+          respond_error id (-32601) ("method not found: " ^ method_)
   in
   let rec loop () =
     match read_message () with
     | None -> ()
-    | Some msg -> (
-        match parse_json msg with
-        | None -> loop ()
-        | Some json ->
+    | Some msg ->
+        (match parse_json msg with
+        | None -> respond_error JNull (-32700) "parse error"
+        | Some json -> (
             let method_ =
               Option.value
                 (Option.bind (field "method" json) as_string)
                 ~default:""
             in
-            let id = Option.value (field "id" json) ~default:JNull in
+            let id_field = field "id" json in
+            let is_request = id_field <> None in
+            let id = Option.value id_field ~default:JNull in
             let params = Option.value (field "params" json) ~default:JNull in
-            (match method_ with
-            | "initialize" ->
-                respond id
-                  (JObj
-                     [
-                       ( "capabilities",
-                         JObj
-                           [
-                             ("textDocumentSync", JNum 1.0);
-                             ("documentFormattingProvider", JBool true);
-                             ("hoverProvider", JBool true);
-                             ("definitionProvider", JBool true);
-                             ("referencesProvider", JBool true);
-                             ("renameProvider", JBool true);
-                             ("completionProvider", JObj []);
-                             ("codeActionProvider", JBool true);
-                           ] );
-                       ( "serverInfo",
-                         JObj
-                           [
-                             ("name", JStr "va-lsp"); ("version", JStr "0.1.0");
-                           ] );
-                     ])
-            | "initialized" -> ()
-            | "shutdown" -> respond id JNull
-            | "exit" -> raise Exit
-            | "textDocument/didOpen" | "textDocument/didChange" ->
-                let td =
-                  Option.value (field "textDocument" params) ~default:JNull
-                in
-                let uri =
-                  Option.value
-                    (Option.bind (field "uri" td) as_string)
-                    ~default:""
-                in
-                let text =
-                  match Option.bind (field "text" td) as_string with
-                  | Some t -> t
-                  | None -> (
-                      match field "contentChanges" params with
-                      | Some (JArr (change :: _)) ->
-                          Option.value
-                            (Option.bind (field "text" change) as_string)
-                            ~default:""
-                      | _ -> "")
-                in
-                documents := (uri, text) :: List.remove_assoc uri !documents;
-                publish_diagnostics uri text
-            | "textDocument/didClose" ->
-                let td =
-                  Option.value (field "textDocument" params) ~default:JNull
-                in
-                let uri =
-                  Option.value
-                    (Option.bind (field "uri" td) as_string)
-                    ~default:""
-                in
-                documents := List.remove_assoc uri !documents;
-                send
-                  (JObj
-                     [
-                       ("jsonrpc", JStr "2.0");
-                       ("method", JStr "textDocument/publishDiagnostics");
-                       ( "params",
-                         JObj [ ("uri", JStr uri); ("diagnostics", JArr []) ] );
-                     ])
-            | "textDocument/formatting" ->
-                let uri, text, _ = doc_params params in
-                ignore uri;
-                let formatted = format_source text in
-                respond id
-                  (JArr
-                     [
-                       JObj
-                         [
-                           ("range", range_json text 0 (String.length text));
-                           ("newText", JStr formatted);
-                         ];
-                     ])
-            | "textDocument/hover" -> (
-                let _uri, text, offset = doc_params params in
-                match word_at text offset with
-                | None -> respond id JNull
-                | Some (word, start, stop) -> (
-                    match
-                      List.find_opt
-                        (fun d -> d.dname = word)
-                        (all_declarations ~documents:!documents ~uri:_uri target
-                           text)
-                    with
-                    | Some decl ->
-                        respond id
-                          (JObj
-                             [
-                               ( "contents",
-                                 JObj
-                                   [
-                                     ("kind", JStr "markdown");
-                                     ( "value",
-                                       JStr ("```va\n" ^ decl.ddetail ^ "\n```")
-                                     );
-                                   ] );
-                               ("range", range_json text start stop);
-                             ])
-                    | None -> respond id JNull))
-            | "textDocument/definition" -> (
-                let uri, text, offset = doc_params params in
-                match word_at text offset with
-                | None -> respond id JNull
-                | Some (word, _, _) -> (
-                    match
-                      List.find_opt
-                        (fun d -> d.dname = word)
-                        (all_declarations ~documents:!documents ~uri target text)
-                    with
-                    | Some decl ->
-                        let decl_text =
-                          if decl.duri = uri then text
-                          else
-                            Option.value
-                              (List.assoc_opt decl.duri !documents)
-                              ~default:
-                                (try
-                                   In_channel.with_open_bin
-                                     (path_of_uri decl.duri)
-                                     In_channel.input_all
-                                 with Sys_error _ -> text)
-                        in
-                        respond id
-                          (JObj
-                             [
-                               ("uri", JStr decl.duri);
-                               ( "range",
-                                 range_json decl_text decl.dspan.Span.start_off
-                                   decl.dspan.Span.end_off );
-                             ])
-                    | None -> respond id JNull))
-            | "textDocument/references" -> (
-                let uri, text, offset = doc_params params in
-                match word_at text offset with
-                | None -> respond id (JArr [])
-                | Some (word, _, _) ->
-                    respond id
-                      (JArr
-                         (List.map
-                            (fun (start, stop) ->
-                              JObj
-                                [
-                                  ("uri", JStr uri);
-                                  ("range", range_json text start stop);
-                                ])
-                            (occurrences text word))))
-            | "textDocument/rename" -> (
-                let uri, text, offset = doc_params params in
-                let new_name =
-                  Option.value
-                    (Option.bind (field "newName" params) as_string)
-                    ~default:""
-                in
-                match word_at text offset with
-                | None -> respond id JNull
-                | Some (word, _, _) ->
-                    respond id
-                      (JObj
-                         [
-                           ( "changes",
-                             JObj
-                               [
-                                 ( uri,
-                                   JArr
-                                     (List.map
-                                        (fun (start, stop) ->
-                                          JObj
-                                            [
-                                              ( "range",
-                                                range_json text start stop );
-                                              ("newText", JStr new_name);
-                                            ])
-                                        (occurrences text word)) );
-                               ] );
-                         ]))
-            | "textDocument/completion" ->
-                let uri, text, _offset = doc_params params in
-                let keywords =
-                  [
-                    "fn";
-                    "var";
-                    "const";
-                    "comptime";
-                    "if";
-                    "else";
-                    "while";
-                    "for";
-                    "switch";
-                    "return";
-                    "break";
-                    "continue";
-                    "defer";
-                    "errdefer";
-                    "struct";
-                    "enum";
-                    "type";
-                    "pub";
-                    "unsafe";
-                    "test";
-                    "bench";
-                    "true";
-                    "false";
-                    "null";
-                  ]
-                in
-                let decl_items =
-                  List.map
-                    (fun d ->
-                      JObj
-                        [ ("label", JStr d.dname); ("detail", JStr d.ddetail) ])
-                    (all_declarations ~documents:!documents ~uri target text)
-                in
-                let keyword_items =
-                  List.map
-                    (fun k ->
-                      JObj [ ("label", JStr k); ("detail", JStr "keyword") ])
-                    keywords
-                in
-                respond id (JArr (decl_items @ keyword_items))
-            | "textDocument/codeAction" ->
-                let uri, text, _offset = doc_params params in
-                let formatted = format_source text in
-                let actions =
-                  if formatted = text then []
-                  else
-                    [
-                      JObj
-                        [
-                          ("title", JStr "Format document");
-                          ("kind", JStr "source.format");
-                          ( "edit",
-                            JObj
-                              [
-                                ( "changes",
-                                  JObj
-                                    [
-                                      ( uri,
-                                        JArr
-                                          [
-                                            JObj
-                                              [
-                                                ( "range",
-                                                  range_json text 0
-                                                    (String.length text) );
-                                                ("newText", JStr formatted);
-                                              ];
-                                          ] );
-                                    ] );
-                              ] );
-                        ];
-                    ]
-                in
-                respond id (JArr actions)
-            | _ ->
-                if id <> JNull then
-                  respond_error id (-32601) ("method not found: " ^ method_));
-            loop ())
+            if !shutdown && method_ <> "exit" then
+              if is_request then
+                respond_error id (-32600) "server is shutting down; send exit"
+              else ()
+            else
+              try handle method_ id is_request params with
+              | Exit -> raise Exit
+              | exn ->
+                  if is_request then
+                    respond_error id (-32603)
+                      ("internal error: " ^ Printexc.to_string exn)));
+        loop ()
   in
   try loop () with Exit -> ()

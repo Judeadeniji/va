@@ -1,0 +1,87 @@
+open Va_base
+open Driver_lsp_json
+open Driver_lsp_decls
+
+(* LSP SymbolKind values. *)
+let symbol_kind = function
+  | KFn -> 12
+  | KStruct -> 23
+  | KEnum -> 10
+  | KType -> 5
+  | KConst -> 14
+  | KVar -> 13
+  | KField -> 8
+  | KVariant -> 22
+  | KModule -> 2
+  | KParam -> 13
+  | KTest -> 12
+
+let rec document_symbol text (decl : decl) =
+  JObj
+    ([
+       ("name", JStr decl.dname);
+       ("detail", JStr decl.ddetail);
+       ("kind", JNum (float_of_int (symbol_kind decl.dkind)));
+       ( "range",
+         Driver_lsp_pos.range_json text decl.dfull.Span.start_off
+           decl.dfull.end_off );
+       ( "selectionRange",
+         Driver_lsp_pos.range_json text decl.dspan.Span.start_off
+           decl.dspan.end_off );
+     ]
+    @
+    match decl.dchildren with
+    | [] -> []
+    | children ->
+        [ ("children", JArr (List.map (document_symbol text) children)) ])
+
+let document_symbols ~uri target text =
+  declarations ~uri target text |> List.map (document_symbol text)
+
+let contains_ci haystack needle =
+  let haystack = String.lowercase_ascii haystack in
+  let needle = String.lowercase_ascii needle in
+  let n = String.length haystack and m = String.length needle in
+  let rec go i =
+    i + m <= n && (String.sub haystack i m = needle || go (i + 1))
+  in
+  m = 0 || go 0
+
+let workspace_symbols ~documents target query =
+  let seen = ref [] in
+  let collect uri text decls =
+    decls
+    |> List.concat_map (fun decl -> decl :: decl.dchildren)
+    |> List.filter_map (fun (decl : decl) ->
+        let key = (decl.duri, decl.dname, decl.dspan.Span.start_off) in
+        if decl.dspan = Span.dummy || List.mem key !seen then None
+        else if not (contains_ci decl.dname query) then None
+        else (
+          seen := key :: !seen;
+          let decl_text =
+            if decl.duri = uri then text
+            else
+              Option.value
+                (Driver_lsp_resolve.text_of_uri ~documents decl.duri)
+                ~default:text
+          in
+          Some
+            (JObj
+               [
+                 ("name", JStr decl.dname);
+                 ("kind", JNum (float_of_int (symbol_kind decl.dkind)));
+                 ("detail", JStr decl.ddetail);
+                 ( "location",
+                   JObj
+                     [
+                       ("uri", JStr decl.duri);
+                       ( "range",
+                         Driver_lsp_pos.range_json decl_text
+                           decl.dspan.Span.start_off decl.dspan.end_off );
+                     ] );
+               ])))
+  in
+  documents
+  |> List.concat_map (fun (uri, text) ->
+      collect uri text
+        (Driver_lsp_resolve.all_declarations ~documents ~uri target text))
