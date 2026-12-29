@@ -1,0 +1,36 @@
+const fmt = @import("fmt")
+const heap = @import("heap")
+const collections = @import("collections")
+
+// Retained-memory cost of growth quarantine: a view taken before
+// growth stays valid because replaced buffers are retained until
+// deinit. Prints current capacity bytes and retained bytes at
+// each growth step for a List(i64), then the same for a String.
+fn main(): void | error {
+    var state = heap.gpa()
+    var alloc = state.allocator()
+    var xs: collections.List(i64) = collections.List(i64).init(alloc)
+    var last_cap: usize = 0
+    var i: i64 = 0
+    while i < 100000 {
+        xs.push(i)?
+        if xs.cap() != last_cap {
+            last_cap = xs.cap()
+            fmt.println("list len {} cap_bytes {} retained_bytes {}", [xs.len(), xs.cap() * 8, xs.retained_bytes()])?
+        }
+        i = i + 1
+    }
+    const stale = xs.view()
+    fmt.println("list final len {} cap_bytes {} retained_bytes {} stale_first {}", [xs.len(), xs.cap() * 8, xs.retained_bytes(), stale[0]])?
+    unsafe { xs.deinit() }
+    var s = collections.String.init(alloc)
+    var n: usize = 0
+    while n < 10000 {
+        s.push_str("0123456789")?
+        n = n + 1
+    }
+    fmt.println("string len {} cap_bytes {} retained_bytes {}", [s.len(), s.cap(), s.retained_bytes()])?
+    unsafe { s.deinit() }
+    unsafe { state.deinit() }
+    return
+}

@@ -103,6 +103,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
     match callee.edesc with
     | Ast.Expr_field (recv, id) -> (
         let hrecv = check_expr ctx env ~expected:None recv in
+        Typeck_mem_gate.check_invalidation_method ctx hrecv.ety id.name span;
         match hrecv.ety with
         | Hir.Ty_module _ -> None
         | recv_ty

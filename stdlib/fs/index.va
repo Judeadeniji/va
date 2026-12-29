@@ -207,14 +207,14 @@ pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collec
     while true {
         const n = read(bd, file, buf[0..4096])
         if @is_error(n) {
-            _ = file.close()
-            out.deinit()
+            _ = unsafe { file.close() }
+            unsafe { out.deinit() }
             return n
         }
         if n == 0 { break }
         out.append(buf[0..n])?
     }
-    _ = file.close()
+    _ = unsafe { file.close() }
     return out
 }
 
@@ -222,7 +222,7 @@ pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collec
 pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | FsError {
     const file = create(bd, path)?
     const result = write(bd, file, data)
-    _ = file.close()
+    _ = unsafe { file.close() }
     return result
 }
 
@@ -284,7 +284,7 @@ test "fs round trip" {
         assert(!@is_error(n), "read ok")
         if !@is_error(n) { assert(n == 8, "read count") }
         assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
-        assert(!@is_error(file.close()), "close")
+        assert(!@is_error(unsafe { file.close() }), "close")
     }
     assert(!@is_error(remove(bd, path)), "remove")
     assert(!exists(bd, path), "gone")

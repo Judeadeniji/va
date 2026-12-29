@@ -9,6 +9,12 @@
 /// `len()`, `cap()`, `view()`, and the other receiver methods.
 /// Call `deinit()` inside `unsafe` to return allocator-backed
 /// storage: it invalidates every view taken from the container.
+/// Growth never frees the old buffer: replaced buffers are
+/// quarantined, retained until `deinit()`, so a view taken before
+/// growth stays valid memory with stale contents instead of
+/// dangling. The cost is retained memory, about one extra current
+/// capacity for doubling growth; `retained_bytes()` reports the
+/// current plus quarantined storage.
 
 const mem = @import("mem")
 
@@ -17,21 +23,36 @@ pub fn List(T: type): type {
         items: []T,
         len: usize,
         cap: usize,
-        alloc: ?mem.Allocator
+        alloc: ?mem.Allocator,
+        retired: []RetiredList(T),
+        retired_len: usize,
+        retired_cap: usize
     }
+}
+
+/// One quarantined buffer replaced by growth.
+fn RetiredList(T: type): type {
+    return struct {
+        items: []T,
+        cap: usize
+    }
+}
+
+fn empty_retired_list(T: type): []RetiredList(T) {
+    return unsafe { mem.slice_from_ptr(RetiredList(T), unsafe { @ptr_cast(0) }, 0) }
 }
 
 /// `List(T).on_buf(buf)`: a list writing into `buf`. It cannot
 /// grow past `buf.len`.
 pub(package) fn list_on_buf(T: type, buf: []T): List(T) {
-    return { items: buf, len: 0, cap: buf.len, alloc: null }
+    return { items: buf, len: 0, cap: buf.len, alloc: null, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 
 /// `List(T).init(alloc)`: an empty list that grows through
 /// `alloc`.
 pub(package) fn list_init(T: type, alloc: mem.Allocator): List(T) {
     const empty: []T = unsafe { mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0) }
-    return { items: empty, len: 0, cap: 0, alloc: alloc }
+    return { items: empty, len: 0, cap: 0, alloc: alloc, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 
 pub(package) fn list_is_empty(T: type, self: List(T)): bool {
@@ -48,6 +69,36 @@ pub(package) fn list_cap(T: type, self: List(T)): usize {
     return self.cap
 }
 
+/// Bytes held by the current storage plus every quarantined
+/// buffer and the quarantine records. Buffer-backed lists report
+/// their buffer size.
+pub(package) fn list_retained_bytes(T: type, self: List(T)): usize {
+    var total = self.cap * @size_of(T)
+    var i: usize = 0
+    while i < self.retired_len {
+        total = total + self.retired[i].cap * @size_of(T)
+        i = i + 1
+    }
+    return total + self.retired_cap * @size_of(RetiredList(T))
+}
+
+fn list_reserve_retired(T: type, self: *List(T), alloc: mem.Allocator): void | mem.AllocError {
+    if self.retired_len < self.retired_cap { return }
+    var new_cap = self.retired_cap * 2
+    if new_cap < 4 { new_cap = 4 }
+    const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(RetiredList(T)), @align_of(RetiredList(T))) }?
+    var fresh: [*]RetiredList(T) = unsafe { @ptr_cast(raw) }
+    var fresh_slice = unsafe { mem.slice_from_ptr(RetiredList(T), fresh, new_cap) }
+    mem.copy(RetiredList(T), fresh_slice[0..self.retired_len], self.retired[0..self.retired_len])
+    if self.retired_cap > 0 {
+        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(RetiredList(T), self.retired)) }
+        unsafe { mem.allocator_raw_free(alloc, old_raw, self.retired_cap * @size_of(RetiredList(T)), @align_of(RetiredList(T))) }
+    }
+    self.retired = fresh_slice
+    self.retired_cap = new_cap
+    return
+}
+
 fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
     if needed <= self.cap { return }
     if self.alloc == null { return mem.AllocError.OutOfMemory }
@@ -55,13 +106,14 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
     var new_cap = self.cap * 2
     if new_cap < 4 { new_cap = 4 }
     while new_cap < needed { new_cap = new_cap * 2 }
+    if self.cap > 0 { list_reserve_retired(T, self, alloc)? }
     const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(T), @align_of(T)) }?
     var fresh: [*]T = unsafe { @ptr_cast(raw) }
     var fresh_slice = unsafe { mem.slice_from_ptr(T, fresh, new_cap) }
     mem.copy(T, fresh_slice[0..self.len], self.items[0..self.len])
     if self.cap > 0 {
-        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
-        unsafe { mem.allocator_raw_free(alloc, old_raw, self.cap * @size_of(T), @align_of(T)) }
+        self.retired[self.retired_len] = { items: self.items, cap: self.cap }
+        self.retired_len = self.retired_len + 1
     }
     self.items = fresh_slice
     self.cap = new_cap
@@ -120,13 +172,28 @@ pub(package) fn list_view(T: type, self: List(T)): []T {
 /// Return allocator-backed storage. A buffer-backed list does
 /// nothing here; the caller still owns the buffer.
 pub(package) fn list_deinit(T: type, self: *List(T)): void {
-    if self.cap > 0 && self.alloc != null {
+    if self.alloc != null {
         var alloc = self.alloc.?
-        const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
-        unsafe { mem.allocator_raw_free(alloc, raw, self.cap * @size_of(T), @align_of(T)) }
+        if self.cap > 0 {
+            const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
+            unsafe { mem.allocator_raw_free(alloc, raw, self.cap * @size_of(T), @align_of(T)) }
+        }
+        var i: usize = 0
+        while i < self.retired_len {
+            const old = self.retired[i]
+            const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, old.items)) }
+            unsafe { mem.allocator_raw_free(alloc, old_raw, old.cap * @size_of(T), @align_of(T)) }
+            i = i + 1
+        }
+        if self.retired_cap > 0 {
+            const rec_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(RetiredList(T), self.retired)) }
+            unsafe { mem.allocator_raw_free(alloc, rec_raw, self.retired_cap * @size_of(RetiredList(T)), @align_of(RetiredList(T))) }
+        }
     }
     self.len = 0
     self.cap = 0
+    self.retired_len = 0
+    self.retired_cap = 0
     return
 }
 
@@ -154,6 +221,10 @@ pub(package) fn string_on_buf(buf: []u8): String {
 
 pub(package) fn string_init(alloc: mem.Allocator): String {
     return String { bytes: list_init(u8, alloc) }
+}
+
+pub(package) fn string_retained_bytes(self: String): usize {
+    return self.bytes.retained_bytes()
 }
 
 pub(package) fn string_len(self: String): usize {
@@ -185,7 +256,7 @@ pub(package) fn string_push_str(self: *String, s: str): void | mem.AllocError {
 }
 
 pub(package) fn string_deinit(self: *String): void {
-    self.bytes.deinit()
+    unsafe { self.bytes.deinit() }
     return
 }
 
@@ -207,22 +278,37 @@ pub fn Map(K: type, V: type): type {
         cap: usize,
         alloc: ?mem.Allocator,
         hash: fn(k: K): u64,
-        eq: fn(a: K, b: K): bool
+        eq: fn(a: K, b: K): bool,
+        retired: []RetiredMap(K, V),
+        retired_len: usize,
+        retired_cap: usize
     }
+}
+
+/// One quarantined entry buffer replaced by growth.
+fn RetiredMap(K: type, V: type): type {
+    return struct {
+        entries: []Entry(K, V),
+        cap: usize
+    }
+}
+
+fn empty_retired_map(K: type, V: type): []RetiredMap(K, V) {
+    return unsafe { mem.slice_from_ptr(RetiredMap(K, V), unsafe { @ptr_cast(0) }, 0) }
 }
 
 /// `Map(K, V).on_buf(entries, hash, eq)`: a map writing into a
 /// caller-provided, zeroed entry buffer. The
 /// buffer length should be a power of two for even probing.
 pub(package) fn map_on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
-    return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq }
+    return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
 
 /// `Map(K, V).init(alloc, hash, eq)`: an empty map that grows
 /// through `alloc`.
 pub(package) fn map_init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     const empty: []Entry(K, V) = unsafe { mem.slice_from_ptr(Entry(K, V), unsafe { @ptr_cast(0) }, 0) }
-    return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq }
+    return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
 
 #[inline(always)]
@@ -262,11 +348,41 @@ fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K)
     return first_deleted
 }
 
+/// Bytes held by the current entry storage plus every
+/// quarantined buffer and the quarantine records.
+pub(package) fn map_retained_bytes(K: type, V: type, self: Map(K, V)): usize {
+    var total = self.cap * @size_of(Entry(K, V))
+    var i: usize = 0
+    while i < self.retired_len {
+        total = total + self.retired[i].cap * @size_of(Entry(K, V))
+        i = i + 1
+    }
+    return total + self.retired_cap * @size_of(RetiredMap(K, V))
+}
+
+fn map_reserve_retired(K: type, V: type, self: *Map(K, V), alloc: mem.Allocator): void | mem.AllocError {
+    if self.retired_len < self.retired_cap { return }
+    var new_cap = self.retired_cap * 2
+    if new_cap < 4 { new_cap = 4 }
+    const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(RetiredMap(K, V)), @align_of(RetiredMap(K, V))) }?
+    var fresh: [*]RetiredMap(K, V) = unsafe { @ptr_cast(raw) }
+    var fresh_slice = unsafe { mem.slice_from_ptr(RetiredMap(K, V), fresh, new_cap) }
+    mem.copy(RetiredMap(K, V), fresh_slice[0..self.retired_len], self.retired[0..self.retired_len])
+    if self.retired_cap > 0 {
+        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(RetiredMap(K, V), self.retired)) }
+        unsafe { mem.allocator_raw_free(alloc, old_raw, self.retired_cap * @size_of(RetiredMap(K, V)), @align_of(RetiredMap(K, V))) }
+    }
+    self.retired = fresh_slice
+    self.retired_cap = new_cap
+    return
+}
+
 fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     if self.alloc == null { return mem.AllocError.OutOfMemory }
     var alloc = self.alloc.?
     var new_cap = self.cap * 2
     if new_cap < 16 { new_cap = 16 }
+    if self.cap > 0 { map_reserve_retired(K, V, self, alloc)? }
     const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }?
     var fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
     var zero_entry: Entry(K, V)
@@ -288,8 +404,8 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
         i = i + 1
     }
     if old_cap > 0 {
-        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), old_entries)) }
-        unsafe { mem.allocator_raw_free(alloc, old_raw, old_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
+        self.retired[self.retired_len] = { entries: old_entries, cap: old_cap }
+        self.retired_len = self.retired_len + 1
     }
     return
 }
@@ -368,13 +484,28 @@ pub(package) fn map_remove(K: type, V: type, self: *Map(K, V), key: K): bool {
 }
 
 pub(package) fn map_deinit(K: type, V: type, self: *Map(K, V)): void {
-    if self.cap > 0 && self.alloc != null {
+    if self.alloc != null {
         var alloc = self.alloc.?
-        const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), self.entries)) }
-        unsafe { mem.allocator_raw_free(alloc, raw, self.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
+        if self.cap > 0 {
+            const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), self.entries)) }
+            unsafe { mem.allocator_raw_free(alloc, raw, self.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
+        }
+        var i: usize = 0
+        while i < self.retired_len {
+            const old = self.retired[i]
+            const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), old.entries)) }
+            unsafe { mem.allocator_raw_free(alloc, old_raw, old.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
+            i = i + 1
+        }
+        if self.retired_cap > 0 {
+            const rec_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(RetiredMap(K, V), self.retired)) }
+            unsafe { mem.allocator_raw_free(alloc, rec_raw, self.retired_cap * @size_of(RetiredMap(K, V)), @align_of(RetiredMap(K, V))) }
+        }
     }
     self.len = 0
     self.cap = 0
+    self.retired_len = 0
+    self.retired_cap = 0
     return
 }
 
@@ -467,3 +598,4 @@ test "map growth and string append" {
     assert(s.len() == 54, "string append len")
     assert(s.as_str() == "hello va hello va hello va hello va hello va hello va ", "string append contents")
 }
+

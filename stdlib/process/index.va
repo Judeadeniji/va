@@ -75,7 +75,7 @@ pub(package) fn child_kill(self: Child, signal: i32): void | ProcessError {
 /// Spawn and wait in one call.
 pub fn run(bd: backdrop.Backdrop, path: str, args: []str): i32 | ProcessError {
     const child = spawn(bd, path, args)?
-    return wait(bd, child)
+    return unsafe { wait(bd, child) }
 }
 
 test "process run" {

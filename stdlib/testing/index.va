@@ -139,12 +139,12 @@ test "failing allocator injects out of memory" {
     // In-place resize is not injected.
     if !@is_error(b) {
         var b_owned = b
-        var resized = mem.resize_slice(u8, alloc, b_owned, 32)
+        var resized = unsafe { mem.resize_slice(u8, alloc, b_owned, 32) }
         assert(resized != null, "resize last block not injected")
         if resized != null {
             // A moving remap counts as an allocation and fails,
             // leaving the original valid.
-            var moved = mem.remap_slice(u8, alloc, resized.?, 8192)
+            var moved = unsafe { mem.remap_slice(u8, alloc, resized.?, 8192) }
             assert(moved == null, "moving remap injected")
             assert(resized.?.len == 32, "original still valid")
         }

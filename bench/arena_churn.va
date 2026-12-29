@@ -13,7 +13,7 @@ fn main(): void | error {
     xs[0] = i64(i)
     xs[63] = 1
     total += xs[0] + xs[63]
-    if i % 1000 == 999 { arena.reset() }
+    if i % 1000 == 999 { unsafe { arena.reset() } }
   }
   fmt.println("{}", [total])?
   return

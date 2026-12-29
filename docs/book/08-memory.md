@@ -171,13 +171,13 @@ fn main(): i32 {
     var owned = xs
     owned[0] = 40
     owned[3] = 2
-    var grown = mem.resize_slice(i32, alloc, owned, 8)
+    var grown = unsafe { mem.resize_slice(i32, alloc, owned, 8) }
     if grown == null { return 2 }
     var ys = grown.?
     if ys[0] + ys[3] != 42 { return 3 }
     if ys[7] != 0 { return 4 }
-    mem.free_slice(i32, alloc, ys)
-    fixed.reset()
+    unsafe { mem.free_slice(i32, alloc, ys) }
+    unsafe { fixed.reset() }
     return 42
 }
 ```
@@ -204,6 +204,17 @@ This program exits with code 42. The rules that matter:
   The uninitialized forms, `mem.alloc_slice_uninit` and
   `mem.create_uninit`, require `unsafe`, and reading that memory before
   initializing it is on you.
+- Invalidation requires `unsafe`. Freeing (`mem.free_slice`,
+  `mem.destroy`, `mem.free_str`), a successful resize, remap, or
+  grow, resetting or deinitializing an allocator owner, and
+  deinitializing a container all release or move storage that
+  aliases may still point into, and the compiler cannot track
+  copies. The unsafe block asserts unique owning provenance, the
+  matching allocator, and no alias use afterwards; a wrong
+  assertion is undefined behavior at that site. Allocation and
+  container growth stay safe: growth quarantines the old buffer
+  until `deinit()`, at the retained-memory cost chapter 11
+  measures.
 - `mem.resize_slice` and `mem.remap_slice` return `?[]T`. Resize only
   succeeds in place; remap may move the block. After a successful resize,
   remap, or `mem.grow_slice`, the old slice value must not be used again:

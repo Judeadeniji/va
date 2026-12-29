@@ -15,7 +15,7 @@ and sequential spawn/join does not race child teardown.
   >     const view = xs.view()
   >     for i in 0..view.len { total += view[i] }
   >     fmt.println("{} {}", [xs.len(), total])?
-  >     xs.deinit()
+  >     unsafe { xs.deinit() }
   >     return
   > }
   > EOF
@@ -38,7 +38,7 @@ and sequential spawn/join does not race child teardown.
   >         xs[0] = i64(i)
   >         xs[63] = 1
   >         total += xs[0] + xs[63]
-  >         if i % 1000 == 999 { fixed.reset() }
+  >         if i % 1000 == 999 { unsafe { fixed.reset() } }
   >     }
   >     fmt.println("{}", [total])?
   >     return
@@ -234,7 +234,7 @@ lock contention (waiters sleep and wake, stats return to zero).
   >         ys[0] = i64(i)
   >         ys[63] = 1
   >         total += ys[0] + ys[63]
-  >         mem.free_slice(i64, alloc, ys)
+  >         unsafe { mem.free_slice(i64, alloc, ys) }
   >     }
   >     return total
   > }
@@ -356,7 +356,7 @@ an unused function does not appear in the IR at all.
   >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
   >     for i in 0..10 { xs.push(i32(i))? }
   >     fmt.println("list {} {}", [xs.len(), xs.get(9).?])?
-  >     xs.deinit()
+  >     unsafe { xs.deinit() }
   >     const add = fn(x: i64): i64 { return x + seed }
   >     thread.scope {
   >         const h = thread.spawn(spawn_target)

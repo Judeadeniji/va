@@ -17,6 +17,6 @@ fn main(): void | error {
     total += m.get(i64(i)).?
   }
   fmt.println("{} {}", [m.len(), total])?
-  m.deinit()
+  unsafe { m.deinit() }
   return
 }

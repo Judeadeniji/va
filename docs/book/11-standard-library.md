@@ -146,10 +146,10 @@ fn main(): void | error {
     var aalloc = arena.allocator()
     const block = mem.alloc_bytes(aalloc, 32, 8)?
     _ = block
-    arena.reset()
-    arena.deinit()
+    unsafe { arena.reset() }
+    unsafe { arena.deinit() }
 
-    fixed.reset()
+    unsafe { fixed.reset() }
     fmt.println("used after reset {}", [fixed.used()])?
     return
 }
@@ -170,9 +170,21 @@ Things to notice:
   operation, as chapter 8 explained. Most code should not allocate raw
   bytes at all. It should let a collection allocate, which is the next
   section.
-- `mem.free_bytes` takes the length and alignment back, and requires
-  `unsafe`, like the other raw byte helpers. Typed code should prefer
-  `mem.free_slice` and `mem.destroy`, which are safe. Freeing needs no
+- Allocation is safe; invalidation is not. `mem.free_slice`,
+  `mem.destroy`, `mem.free_str`, and the successful forms of
+  `mem.resize_slice`, `mem.remap_slice`, and `mem.grow_slice` (with
+  their `_init` variants) require `unsafe`, as do `reset()`,
+  `reset_free()`, and `deinit()` on the heap owners, `deinit()` on
+  `List`, `Map`, `Bytes`, and `String`, `file.close()`,
+  `process.wait`, and `child.kill(signal)`. The compiler cannot
+  track copies of a slice or a handle, so the `unsafe` block is
+  your assertion: this is the unique owning use, through the
+  matching allocator or handle, and no alias taken beforehand is
+  used afterwards. A wrong assertion is undefined behavior at the
+  unsafe site, and VA does not yet promise that safe code alone
+  cannot reach undefined behavior. `mem.free_bytes` takes the
+  length and alignment back and requires `unsafe` for the same
+  reason. Freeing needs no
   hidden bookkeeping in the allocation itself, but it does mean the caller
   must remember what it asked for. With a `Fixed` allocator the free is a
   no-op and `reset()` is the real reclamation; with other allocators the
@@ -207,11 +219,11 @@ fn main(): void | error {
     xs[0] = 40
     xs[3] = 2
     fmt.println("sum {}", [xs[0] + xs[3]])?
-    mem.free_slice(i32, dalloc, xs)
-    mem.free_slice(i32, dalloc, xs)
+    unsafe { mem.free_slice(i32, dalloc, xs) }
+    unsafe { mem.free_slice(i32, dalloc, xs) }
     fmt.println("violations {}", [dbg.violations()])?
-    fmt.println("leaks {}", [dbg.deinit()])?
-    fmt.println("gpa leaks {}", [state.deinit()])?
+    fmt.println("leaks {}", [unsafe { dbg.deinit() }])?
+    fmt.println("gpa leaks {}", [unsafe { state.deinit() }])?
     var big = mem.alloc_bytes(pages, 100000, 16)?
     unsafe { big[99999] = 1 }
     unsafe { mem.free_bytes(pages, big, 100000, 16) }
@@ -243,8 +255,8 @@ and the choice is the storage story:
   The list cannot grow past `buf.len`; a push that would overflow returns
   `mem.AllocError.OutOfMemory` and changes nothing.
 - `collections.List(T).init(alloc)` starts empty and grows through an
-  explicit `mem.Allocator`, doubling capacity as needed. Call `deinit()`
-  to return the storage.
+  explicit `mem.Allocator`, doubling capacity as needed. Call
+  `unsafe { xs.deinit() }` to return the storage.
 
 One spelling rule matters immediately: **annotate the binding**.
 `var xs: collections.List(i32) = collections.List(i32).init(alloc)` is the
@@ -286,7 +298,7 @@ fn main(): void | error {
     fmt.println("view {} oob {}", [xs.view().len, xs.get(999) == null])?
     xs.clear()
     fmt.println("cleared {} cap {}", [xs.len(), xs.cap()])?
-    xs.deinit()
+    unsafe { xs.deinit() }
 
     var buf: [2]i32
     var ys: collections.List(i32) = collections.List(i32).on_buf(buf[0..2])
@@ -308,9 +320,26 @@ buf sum 42
 ```
 
 Cleanup is explicit. An allocator-backed list holds storage until you
-call `deinit()`; a buffer-backed list's `deinit()` does nothing, because
-the caller still owns the buffer. There are no destructors, so forgetting
-`deinit()` leaks until the backing allocator is reset or the program ends.
+call `deinit()` inside `unsafe`; a buffer-backed list's `deinit()`
+does nothing, because the caller still owns the buffer. There are no
+destructors, so forgetting `deinit()` leaks until the backing
+allocator is reset or the program ends.
+
+Growth is the safe side of that split. When a `List`, `Map`,
+`Bytes`, or `String` grows, the old buffer is not freed: it is
+quarantined, retained until `deinit()`, so a `view()`, `as_str()`,
+or `entries()` taken before growth stays valid memory with stale
+contents instead of dangling. Writing through a stale view does
+not update the container. The cost is retained memory: with
+doubling growth the quarantined buffers add up to about one extra
+current capacity, so a list of 100,000 `i64` values holds
+1,048,576 bytes of current capacity and 2,097,504 bytes retained
+in total, and a 100,000-byte string holds 131,072 bytes of
+capacity and 262,512 bytes retained. `retained_bytes()` on each
+container reports current plus quarantined storage, records
+included, so the cost is visible rather than hidden. `deinit()`
+is the point where current and quarantined storage finally go
+back, which is why it needs the unsafe assertion.
 With a fixed or arena allocator that is often acceptable by design: reset
 the arena and every list built on it is reclaimed at once, which is the
 per-request arena pattern from chapter 8 made concrete.
@@ -345,12 +374,12 @@ fn main(): void | error {
     var owned = collections.String.init(alloc)
     owned.push_str("owned")?
     fmt.println("owned {}", [owned.as_str()])?
-    owned.deinit()
+    unsafe { owned.deinit() }
 
     var bytes: collections.List(u8) = collections.Bytes.init(alloc)
     bytes.push(u8(65))?
     fmt.println("bytes {} {}", [bytes.len(), bytes.get(0).?])?
-    bytes.deinit()
+    unsafe { bytes.deinit() }
     return
 }
 ```
@@ -433,7 +462,7 @@ fn main(): void | error {
         i = i + 1
     }
     fmt.println("grown len {} cap {} get {}", [g.len(), g.cap(), g.get(21).?])?
-    g.deinit()
+    unsafe { g.deinit() }
     return
 }
 ```
@@ -755,7 +784,7 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     var buf: [64]u8
     const file = fs.open(bd, "/tmp/va-book.txt")?
     const n = fs.read(bd, file, buf[0..64])?
-    _ = file.close()
+    _ = unsafe { file.close() }
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
     fmt.write(&out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?

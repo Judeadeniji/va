@@ -180,7 +180,7 @@ fmt.println("value {}", [42])?
   and `testing` (failing allocator). Chapter 11 is the tour. Patterns that work:
   `var fixed = heap.fixed(storage[0..N])`, `var alloc =
   fixed.allocator()`, `var xs: collections.List(i32) =
-  collections.List(i32).init(alloc)`, `xs.push(v)?`, `xs.deinit()`;
+  collections.List(i32).init(alloc)`, `xs.push(v)?`, `unsafe { xs.deinit() }`;
   `collections.List(T).on_buf(buf)` and
   `collections.Map(str, V).str_on_buf(entries)` for caller-provided storage;
   `io.fixed_writer`/`io.slice_reader` with `fmt.write_str`/`write_i64`

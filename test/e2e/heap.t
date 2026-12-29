@@ -22,7 +22,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >         xs[0] = u8(seed)
   >         xs[63] = 1
   >         total = total + i32(xs[0]) + i32(xs[63])
-  >         mem.free_slice(u8, a, xs)
+  >         unsafe { mem.free_slice(u8, a, xs) }
   >         i = i + 1
   >     }
   >     return total
@@ -55,8 +55,8 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >         block[15] = u64(i)
   >         i = i + 1
   >     }
-  >     ar.reset()
-  >     ar.deinit()
+  >     unsafe { ar.reset() }
+  >     unsafe { ar.deinit() }
   >     var state0 = mem.create_init(heap.Gpa, pages, heap.gpa())
   >     if @is_error(state0) { return 9 }
   >     var state = state0
@@ -87,11 +87,11 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     if @is_error(xs0) { return 11 }
   >     var xs = xs0
   >     xs[0] = 42
-  >     mem.free_slice(i32, dalloc, xs)
-  >     mem.free_slice(i32, dalloc, xs)
+  >     unsafe { mem.free_slice(i32, dalloc, xs) }
+  >     unsafe { mem.free_slice(i32, dalloc, xs) }
   >     if dbg.violations() != 1 { return 12 }
   >     if dbg.last_violation() != heap.DebugViolation.DoubleFree { return 13 }
-  >     if dbg.deinit() != 0 { return 14 }
+  >     if unsafe { dbg.deinit() } != 0 { return 14 }
   >     var failing = testing.failing(alloc, 1)
   >     var falloc = failing.allocator()
   >     var one0 = mem.alloc_slice(u8, falloc, 16)
@@ -99,11 +99,11 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     var one = one0
   >     var two = mem.alloc_slice(u8, falloc, 16)
   >     if !@is_error(two) { return 16 }
-  >     mem.free_slice(u8, falloc, one)
+  >     unsafe { mem.free_slice(u8, falloc, one) }
   >     var stats = state.stats()
   >     if stats.live_allocations != 0 { return 17 }
-  >     if state.deinit() != 0 { return 18 }
-  >     mem.destroy(heap.Gpa, pages, state)
+  >     if unsafe { state.deinit() } != 0 { return 18 }
+  >     unsafe { mem.destroy(heap.Gpa, pages, state) }
   >     return 42
   > }
   > EOF
@@ -181,8 +181,8 @@ the method form named:
   >     var owned = heap.arena(heap.page(), 128)
   >     if @is_error(owned) { return 1 }
   >     var arena = owned
-  >     arena.reset()
-  >     arena.deinit()
+  >     unsafe { arena.reset() }
+  >     unsafe { arena.deinit() }
   >     var failing = testing.failing(heap.page(), 0)
   >     _ = failing.allocator()
   >     return 42

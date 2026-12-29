@@ -517,7 +517,7 @@ pub fn alloc_slice_uninit(T: type, alloc: Allocator, n: usize): []T | AllocError
 
 fn resize_slice_impl(T: type, alloc: Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
     if new_n == 0 {
-        free_slice(T, alloc, items)
+        unsafe { free_slice(T, alloc, items) }
         return empty_slice(T)
     }
     if items.len == 0 { return null }
@@ -558,7 +558,7 @@ pub fn resize_slice_init(T: type, alloc: Allocator, items: []T, new_n: usize, va
 
 fn remap_slice_impl(T: type, alloc: Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
     if new_n == 0 {
-        free_slice(T, alloc, items)
+        unsafe { free_slice(T, alloc, items) }
         return empty_slice(T)
     }
     if items.len == 0 {
@@ -612,28 +612,28 @@ pub fn remap_slice_init(T: type, alloc: Allocator, items: []T, new_n: usize, val
 /// On failure the original slice is still valid and owned; after
 /// success the old slice must not be used again.
 pub fn grow_slice(T: type, alloc: Allocator, items: []T, new_n: usize): []T | AllocError {
-    const resized = resize_slice(T, alloc, items, new_n)
+    const resized = unsafe { resize_slice(T, alloc, items, new_n) }
     if resized != null { return resized.? }
-    const remapped = remap_slice(T, alloc, items, new_n)
+    const remapped = unsafe { remap_slice(T, alloc, items, new_n) }
     if remapped != null { return remapped.? }
     var fresh = alloc_slice(T, alloc, new_n)?
     const keep = if items.len < new_n { items.len } else { new_n }
     copy(T, fresh[0..keep], items[0..keep])
-    free_slice(T, alloc, items)
+    unsafe { free_slice(T, alloc, items) }
     return fresh
 }
 
 /// `grow_slice`, filling grown elements with `value` instead of
 /// zero. Works for any `T`.
 pub fn grow_slice_init(T: type, alloc: Allocator, items: []T, new_n: usize, value: T): []T | AllocError {
-    const resized = resize_slice_init(T, alloc, items, new_n, value)
+    const resized = unsafe { resize_slice_init(T, alloc, items, new_n, value) }
     if resized != null { return resized.? }
-    const remapped = remap_slice_init(T, alloc, items, new_n, value)
+    const remapped = unsafe { remap_slice_init(T, alloc, items, new_n, value) }
     if remapped != null { return remapped.? }
     var fresh = alloc_slice_init(T, alloc, new_n, value)?
     const keep = if items.len < new_n { items.len } else { new_n }
     copy(T, fresh[0..keep], items[0..keep])
-    free_slice(T, alloc, items)
+    unsafe { free_slice(T, alloc, items) }
     return fresh
 }
 

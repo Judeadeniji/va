@@ -382,6 +382,21 @@ let unsafe_mem_fns =
     "allocator_raw_remap";
     "allocator_raw_free";
     "ptr_from_slice";
+    (* Invalidation family: freeing, destroying, and successful
+       resize/remap/grow release or move the storage, so every
+       alias taken beforehand dies. The compiler cannot track
+       copies of a slice, so the unsafe block is the assertion
+       that this is the unique owning use and no alias is used
+       after. Allocation stays safe; only invalidation is gated. *)
+    "free_slice";
+    "destroy";
+    "free_str";
+    "resize_slice";
+    "resize_slice_init";
+    "remap_slice";
+    "remap_slice_init";
+    "grow_slice";
+    "grow_slice_init";
   ]
 
 let zero_valid_mem_fns =
@@ -457,17 +472,166 @@ let check_io_call ctx env callee span =
            name)
   | _ -> ()
 
+(* [process.wait] reaps the pid: a copied [Child] waited twice
+   can reap a reused pid, so it is gated like [close] and [kill].
+   Must-consume handles would need a non-copyable handle redesign;
+   until then the unsafe block is the assertion. [backdrop]
+   [CancelSource.close] and [thread] join are already must-consume
+   and stay safe, as do [sync] deinits, which are not in this
+   family. *)
+let check_process_wait ctx env callee span =
+  let head_is_process head =
+    strip_internal head = "process"
+    || List.assoc_opt head ctx.import_aliases = Some "process"
+    ||
+    match Name_res.lookup env head with
+    | Some sym -> sym.Name_res.sty = Hir.Ty_module "process"
+    | None -> false
+  in
+  let is_wait =
+    match callee.Ast.edesc with
+    | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member)
+      when head_is_process head.name ->
+        member.name = "wait"
+    | Ast.Expr_name [ head; member ] when head_is_process head.name ->
+        member.name = "wait"
+    | _ -> false
+  in
+  if is_wait && ctx.unsafe_depth = 0 then
+    error ctx "E0400" span
+      "`process.wait` requires an unsafe block: waiting reaps the child, so \
+       you are asserting this handle is the unique owning use and no copy is \
+       waited on or signalled afterwards"
+
+(* Invalidation methods, by owner type. Reset, deinit, close, and
+   kill release or reuse storage and handles that aliases may
+   still point into; the compiler cannot track copies, so the
+   unsafe block asserts unique owning provenance and no alias use
+   afterwards. A wrong assertion is undefined behavior at the
+   unsafe site. *)
+let invalidation_owners =
+  [
+    ("heap", "Fixed", [ "reset" ]);
+    ("heap", "Arena", [ "reset"; "reset_free"; "deinit" ]);
+    ("heap", "Gpa", [ "deinit" ]);
+    ("heap", "DebugAllocator", [ "deinit" ]);
+    ("collections", "List", [ "deinit" ]);
+    ("collections", "Map", [ "deinit" ]);
+    ("collections", "String", [ "deinit" ]);
+    ("fs", "File", [ "close" ]);
+    ("process", "Child", [ "kill" ]);
+  ]
+
+let check_invalidation_method ctx recv_ty method_name span =
+  if ctx.unsafe_depth > 0 then ()
+  else
+    let base_ty =
+      match recv_ty with
+      | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> inner
+      | t -> t
+    in
+    match base_ty with
+    | Hir.Ty_named path -> (
+        let last = match List.rev path with x :: _ -> x | [] -> "" in
+        let base =
+          match String.split_on_char '$' last with b :: _ -> b | [] -> last
+        in
+        let module_matches expected =
+          match path with
+          | [ _ ] ->
+              (* A bare name is an imported instantiation
+                 ([List$hash$i32]), an imported type, or a type
+                 defined in this module. Only the last is exempt:
+                 its own module is where the method is defined. *)
+              String.contains last '$'
+              || not (List.exists (fun (n, _, _) -> n = last) ctx.decls.structs)
+          | [ head; _ ] ->
+              let head = strip_internal head in
+              head = expected
+              || List.assoc_opt head ctx.import_aliases = Some expected
+              || T.canonical_of ctx head = expected
+          | _ -> false
+        in
+        match
+          List.find_opt
+            (fun (expected_module, owner, methods) ->
+              owner = base
+              && List.mem method_name methods
+              && module_matches expected_module)
+            invalidation_owners
+        with
+        | Some (_, owner, _) ->
+            error ctx "E0400" span
+              (Printf.sprintf
+                 "`%s.%s()` requires an unsafe block: it invalidates storage \
+                  or a handle that aliases may still point into, so you are \
+                  asserting this is the unique owning use and no alias taken \
+                  beforehand is used afterwards"
+                 owner method_name)
+        | None -> ())
+    | _ -> ()
+
+(* Generic container methods are rewritten to instantiated names
+   ([list_deinit$<collections hash>$i64]) before this gate runs, so
+   the receiver-type check in [check_invalidation_method] never
+   sees them. Gate the instantiated name instead. *)
+let check_container_deinit ctx callee span =
+  if ctx.unsafe_depth > 0 then ()
+  else
+    match callee.Ast.edesc with
+    | Ast.Expr_name [ id ] -> (
+        let collections_hash =
+          String.sub (Digest.to_hex (Digest.string "collections")) 0 8
+        in
+        match String.split_on_char '$' id.name with
+        | base :: hash :: _
+          when hash = collections_hash
+               && (base = "list_deinit" || base = "map_deinit") ->
+            let owner = if base = "list_deinit" then "List" else "Map" in
+            error ctx "E0400" span
+              (Printf.sprintf
+                 "`%s.deinit()` requires an unsafe block: it invalidates \
+                  storage or a handle that aliases may still point into, so \
+                  you are asserting this is the unique owning use and no alias \
+                  taken beforehand is used afterwards"
+                 owner)
+        | _ -> ())
+    | _ -> ()
+
 let check_call ctx env callee args span =
   check_io_call ctx env callee span;
+  check_process_wait ctx env callee span;
+  check_container_deinit ctx callee span;
   match mem_member ctx env callee with
   | None -> ()
   | Some member -> (
       if List.mem member unsafe_mem_fns && ctx.unsafe_depth = 0 then
         error ctx "E0400" span
-          (Printf.sprintf
-             "`mem.%s` requires an unsafe block: it can expose or release \
-              memory the compiler cannot prove initialized or owned"
-             member);
+          (if
+             List.mem member
+               [
+                 "free_slice";
+                 "destroy";
+                 "free_str";
+                 "resize_slice";
+                 "resize_slice_init";
+                 "remap_slice";
+                 "remap_slice_init";
+                 "grow_slice";
+                 "grow_slice_init";
+               ]
+           then
+             Printf.sprintf
+               "`mem.%s` requires an unsafe block: it invalidates the storage, \
+                so you are asserting this is the unique owning use, through \
+                the matching allocator, and no alias taken beforehand is used \
+                afterwards"
+               member
+           else
+             Printf.sprintf
+               "`mem.%s` requires an unsafe block: it can expose or release \
+                memory the compiler cannot prove initialized or owned"
+               member);
       let type_arg =
         match args with
         | { Ast.arg_expr = { Ast.edesc = Ast.Expr_type ast_ty; _ }; _ } :: _ ->

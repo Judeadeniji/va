@@ -16,7 +16,7 @@ fn main(): void | error {
     fs.write(bd, wf, buf)?
     _ = r
   }
-  _ = wf.close()
+  _ = unsafe { wf.close() }
   const rf = fs.open(bd, "va-bench-file.bin")?
   var total: usize = 0
   var checksum: u64 = 0
@@ -26,7 +26,7 @@ fn main(): void | error {
     checksum += u64(buf[0]) + u64(buf[65535])
     _ = r
   }
-  _ = rf.close()
+  _ = unsafe { rf.close() }
   _ = fs.remove(bd, "va-bench-file.bin")
   fmt.println("{} {}", [total, checksum])?
   return

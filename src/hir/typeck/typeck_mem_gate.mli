@@ -39,6 +39,12 @@ val check_call :
     rejects types that are not any-bits-valid (plus padding for
     [slice_as_bytes]). *)
 
+val check_invalidation_method :
+  ctx -> Hir.ty -> string -> Va_base.Span.t -> unit
+(** Invalidation methods ([reset]/[deinit]/[close]/[kill] on the allocator
+    owners, containers, [fs.File], and [process.Child]) require an unsafe block
+    asserting unique owning provenance. *)
+
 val check_allocator_field : ctx -> Hir.ty -> string -> Va_base.Span.t -> unit
 (** Direct vtable field access on [mem.Allocator] ([alloc], [resize], [remap],
     [free]) requires an unsafe block: the raw vtable hands out uninitialized

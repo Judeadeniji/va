@@ -12,7 +12,7 @@ fn main(): void | error {
     xs[0] = i64(i)
     xs[63] = 1
     total += xs[0] + xs[63]
-    mem.free_slice(i64, alloc, xs)
+    unsafe { mem.free_slice(i64, alloc, xs) }
   }
   fmt.println("{}", [total])?
   return

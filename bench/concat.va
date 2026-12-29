@@ -12,6 +12,6 @@ fn main(): void | error {
     _ = i
   }
   fmt.println("{}", [s.len()])?
-  s.deinit()
+  unsafe { s.deinit() }
   return
 }

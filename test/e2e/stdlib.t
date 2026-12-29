@@ -24,7 +24,7 @@ compiler-backed fmt print family keeps working alongside them.
   >         i = i + 1
   >     }
   >     fmt.println("list len {} cap {} last {}", [xs.len(), xs.cap(), xs.get(19).?])?
-  >     xs.deinit()
+  >     unsafe { xs.deinit() }
   >     var entries: [16]collections.Entry(str, i32)
   >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(entries[0..16])
   >     m.put("answer", 42)?
@@ -157,3 +157,72 @@ stream construction requires unsafe.
   $ ../../src/main.exe check raw_stream.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check raw_stream.va 2>/dev/null; echo exit=$?
   1
   exit=1
+
+Invalidation requires unsafe: freeing, container deinit, arena
+reset, and file close are rejected in safe code, and accepted
+inside `unsafe`. Growth quarantines old buffers, so a view taken
+before growth still reads its old contents afterwards.
+
+  $ cat > safe_free.va <<'EOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > fn main(): void | error {
+  >     var state = heap.gpa()
+  >     var alloc = state.allocator()
+  >     var xs = mem.alloc_slice(i64, alloc, 4)?
+  >     mem.free_slice(i64, alloc, xs)
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check safe_free.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check safe_free.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > safe_deinit.va <<'EOF'
+  > const heap = @import("heap")
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var state = heap.gpa()
+  >     var xs: collections.List(i64) = collections.List(i64).init(state.allocator())
+  >     xs.push(1)?
+  >     xs.deinit()
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check safe_deinit.va 2>&1 | grep -c "List.deinit()"; ../../src/main.exe check safe_deinit.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > quarantine.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const heap = @import("heap")
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var state = heap.gpa()
+  >     var alloc = state.allocator()
+  >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
+  >     var i: i64 = 0
+  >     while i < 4 {
+  >         xs.push(i)?
+  >         i = i + 1
+  >     }
+  >     const stale = xs.view()
+  >     while i < 1000 {
+  >         xs.push(i)?
+  >         i = i + 1
+  >     }
+  >     var s = collections.String.init(alloc)
+  >     s.push_str("hello")?
+  >     const stale_text = s.as_str()
+  >     var n: usize = 0
+  >     while n < 1000 {
+  >         s.push_str("0123456789")?
+  >         n = n + 1
+  >     }
+  >     fmt.println("{} {} {} {} {}", [stale.len, stale[3], stale_text, xs.cap(), xs.retained_bytes() > xs.cap() * 8])?
+  >     unsafe { xs.deinit() }
+  >     unsafe { s.deinit() }
+  >     unsafe { state.deinit() }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run quarantine.va
+  4 3 hello 1024 true
