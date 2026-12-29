@@ -7,76 +7,6 @@ open Driver_lsp_resolve
    UTF-8 byte offsets inside (Driver_lsp_pos). Analysis reuses the
    parser and HIR lowering, so editor diagnostics match the compiler. *)
 
-let capabilities =
-  JObj
-    [
-      ("positionEncoding", JStr "utf-16");
-      ( "textDocumentSync",
-        JObj
-          [
-            ("openClose", JBool true);
-            ("change", JNum 1.0);
-            ("save", JObj [ ("includeText", JBool false) ]);
-          ] );
-      ("documentFormattingProvider", JBool true);
-      ("hoverProvider", JBool true);
-      ("definitionProvider", JBool true);
-      ("typeDefinitionProvider", JBool true);
-      ("referencesProvider", JBool true);
-      ("renameProvider", JObj [ ("prepareProvider", JBool true) ]);
-      ( "completionProvider",
-        JObj
-          [
-            ( "triggerCharacters",
-              JArr
-                [
-                  JStr ".";
-                  JStr "\"";
-                  JStr "@";
-                  JStr "#";
-                  JStr "(";
-                  JStr ",";
-                  JStr "{";
-                ] );
-            ("resolveProvider", JBool true);
-          ] );
-      ( "signatureHelpProvider",
-        JObj
-          [
-            ("triggerCharacters", JArr [ JStr "("; JStr "," ]);
-            ("retriggerCharacters", JArr [ JStr "," ]);
-          ] );
-      ("documentSymbolProvider", JBool true);
-      ("inlayHintProvider", JBool true);
-      ("workspaceSymbolProvider", JBool true);
-      ("documentHighlightProvider", JBool true);
-      ("foldingRangeProvider", JBool true);
-      ("selectionRangeProvider", JBool true);
-      ( "semanticTokensProvider",
-        JObj
-          [
-            ("legend", Driver_lsp_semantic.legend_json);
-            ("full", JBool true);
-            ("range", JBool false);
-          ] );
-      ( "codeActionProvider",
-        JObj
-          [
-            ( "codeActionKinds",
-              JArr
-                [
-                  JStr "quickfix";
-                  JStr "refactor";
-                  JStr "refactor.extract";
-                  JStr "refactor.inline";
-                  JStr "source.fixAll";
-                  JStr "source.format";
-                  JStr "source.organizeImports";
-                ] );
-            ("resolveProvider", JBool false);
-          ] );
-    ]
-
 let run ~target ~format_source =
   let documents = ref [] in
   (* Workspace roots from initialize, for locating the standard
@@ -180,7 +110,7 @@ let run ~target ~format_source =
         respond id
           (JObj
              [
-               ("capabilities", capabilities);
+               ("capabilities", Driver_lsp_capabilities.capabilities);
                ( "serverInfo",
                  JObj [ ("name", JStr "va-lsp"); ("version", JStr "0.1.0") ] );
              ])
@@ -590,6 +520,37 @@ let run ~target ~format_source =
             ~roots:!roots ~documents:!documents ~uri target text ~range ~only
         in
         respond id (JArr (actions @ format_actions @ organize_actions))
+    | "textDocument/prepareCallHierarchy" ->
+        let uri, text, offset = doc_params params in
+        respond id
+          (Driver_lsp_calls.prepare ~roots:!roots ~documents:!documents ~target
+             uri text offset)
+    | "callHierarchy/incomingCalls" ->
+        respond id
+          (Driver_lsp_calls.incoming ~roots:!roots ~documents:!documents ~target
+             params)
+    | "callHierarchy/outgoingCalls" ->
+        respond id
+          (Driver_lsp_calls.outgoing ~roots:!roots ~documents:!documents ~target
+             params)
+    | "textDocument/declaration" ->
+        let uri, text, offset = doc_params params in
+        respond id
+          (Driver_lsp_nav.declaration ~roots:!roots ~documents:!documents
+             ~target uri text offset)
+    | "textDocument/implementation" ->
+        let uri, text, offset = doc_params params in
+        respond id
+          (Driver_lsp_nav.implementation ~roots:!roots ~documents:!documents
+             ~target uri text offset)
+    | "textDocument/documentLink" ->
+        let uri, text, _ = doc_params params in
+        respond id
+          (Driver_lsp_nav.document_links ~roots:!roots ~documents:!documents
+             ~target uri text)
+    | "documentLink/resolve" ->
+        (* Targets are computed inline, so resolve returns the link. *)
+        respond id params
     | _ ->
         if is_request then
           respond_error id (-32601) ("method not found: " ^ method_)

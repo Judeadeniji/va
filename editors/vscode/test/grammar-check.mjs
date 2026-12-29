@@ -263,7 +263,11 @@ const enumTokens = tokenize(enumSource);
 coverage("enum snippet", enumTokens);
 scopes.enumName = expectScope("enum declaration name", enumTokens, "Color", "entity.name.type.enum", { lineHas: "enum Color" });
 scopes.errorEnumName = expectScope("error enum declaration name", enumTokens, "ParseError", "entity.name.type.enum.error", { lineHas: "enum(error)" });
-expectScope("error marker", enumTokens, "(error)", "storage.type.error", { lineHas: "enum(error)" });
+scopes.errorEnumKeyword = expectScope("error enum keyword", enumTokens, "enum", "keyword.declaration.enum", { lineHas: "enum(error)" });
+scopes.errorQualifier = expectScope("error qualifier is a modifier", enumTokens, "error", "storage.modifier.error", { lineHas: "enum(error)" });
+check("distinct scopes: enum keyword vs error qualifier vs error enum name",
+  new Set([scopes.errorEnumKeyword, scopes.errorQualifier, scopes.errorEnumName]).size === 3,
+  `${scopes.errorEnumKeyword} / ${scopes.errorQualifier} / ${scopes.errorEnumName}`);
 expectScope("variant with discriminant", enumTokens, "Green", "variable.other.enummember", { lineHas: "Green = 5" });
 expectScope("discriminant value", enumTokens, "5", "constant.numeric", { lineHas: "Green = 5" });
 expectScope("payload variant declaration", enumTokens, "Circle", "variable.other.enummember", { lineHas: "Circle(radius" });
@@ -282,6 +286,27 @@ check("distinct scopes: enumName vs errorEnumName",
   scopes.enumName !== null && scopes.errorEnumName !== null &&
     scopes.enumName !== scopes.errorEnumName,
   `${scopes.enumName} vs ${scopes.errorEnumName}`);
+
+
+// Qualified declarations: qualifier, keyword, and name stay distinct.
+const qualifiedSource = [
+  "pub fn open(): void { return }",
+  "comptime const LIMIT: usize = 16",
+  'extern "c" fn puts(s: [*]u8): i32',
+  "#[inline]",
+  "pub struct Box { pub value: i32 }",
+  "pub enum(error) IoError { Closed }",
+].join("\n");
+const qualifiedTokens = tokenize(qualifiedSource);
+expectScope("pub qualifier", qualifiedTokens, "pub", "storage.modifier", { lineHas: "pub fn" });
+expectScope("fn keyword after pub", qualifiedTokens, "fn", "keyword.declaration.function", { lineHas: "pub fn" });
+expectScope("function name after pub fn", qualifiedTokens, "open", "entity.name.function", { lineHas: "pub fn" });
+expectScope("comptime qualifier", qualifiedTokens, "comptime", "storage.modifier", { lineHas: "comptime const" });
+expectScope("const keyword after comptime", qualifiedTokens, "const", "keyword.declaration", { lineHas: "comptime const" });
+expectScope("extern qualifier", qualifiedTokens, "extern", "storage.modifier", { lineHas: "extern" });
+expectScope("attribute before struct", qualifiedTokens, "inline", "entity.name.function.decorator");
+expectScope("pub error enum name", qualifiedTokens, "IoError", "entity.name.type.enum.error", { lineHas: "IoError" });
+expectScope("pub error qualifier", qualifiedTokens, "error", "storage.modifier.error", { lineHas: "IoError" });
 
 check("example.va unscoped share under 2%", exampleBare < 2, `${exampleBare.toFixed(1)}%`);
 check("collections/index.va unscoped share under 2%", collectionsBare < 2, `${collectionsBare.toFixed(1)}%`);

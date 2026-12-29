@@ -295,6 +295,7 @@ const REQUIRED_CAPABILITIES = [
   "completionProvider",
   "hoverProvider",
   "inlayHintProvider",
+  "callHierarchyProvider",
 ] as const;
 
 type RequiredCapability = (typeof REQUIRED_CAPABILITIES)[number];
@@ -306,6 +307,8 @@ const CAPABILITY_FEATURES: Record<RequiredCapability, string> = {
   hoverProvider: "hover",
   inlayHintProvider:
     "inlay hints (inferred types next to declarations, parameter names at calls)",
+  callHierarchyProvider:
+    "call hierarchy, go to declaration and implementation, and document links",
 };
 
 /** Missing any of these degrades the editor broadly, not one feature. */

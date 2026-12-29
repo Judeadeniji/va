@@ -17,8 +17,9 @@ client for the `va lsp` language server that ships with the VA toolchain.
   type definition, find references, rename with prepare rename, completion
   (see below), signature help (triggered by `(` and `,`),
   document symbols, workspace symbols, document highlight, folding ranges,
-  selection ranges, semantic tokens, inlay hints, and code actions
-  (quick fixes, refactors, and source actions, below).
+  selection ranges, semantic tokens, inlay hints, code actions
+  (quick fixes, refactors, and source actions, below), call hierarchy,
+  go to declaration and implementation, and document links.
 - Inferred types, from the typechecker rather than guesswork: an
   unannotated declaration shows its type next to the name as an inlay
   hint (`const scores: [3]i32` with the `: [3]i32` part rendered by
@@ -57,6 +58,30 @@ client for the `va lsp` language server that ships with the VA toolchain.
   same noise rules and the same `va.inlayHints.parameterNames`
   switch; `@import` gets no hint, since its string literal path
   needs no label.
+- Call hierarchy (right-click, Show Call Hierarchy) works across the
+  workspace, including callers in files that are not open: incoming
+  calls are verified against the declaration like references are, and
+  outgoing calls cover imported and standard library functions,
+  methods, generic templates, payload variant constructors such as
+  `Shape.Circle(radius: 1.0)`, and closure bindings. Recursion and
+  mutual recursion show up as ordinary edges. Intrinsics and
+  compiler-provided members such as `fmt.println` have no source
+  declaration, so they get no call hierarchy item rather than a fake
+  one. Go to declaration follows an alias to the original: a type
+  alias to the type it names, a binding that aliases a function to
+  that function, and an import alias or re-export to the imported
+  file. Go to implementation covers what VA has instead of
+  interfaces: a type alias to its concrete type, an enum to its
+  variants and a variant or error member back to its enum, a generic
+  or type-function instantiation such as `collections.List(i32)` to
+  its template, and a vtable-shaped struct such as `io.Writer` or
+  `mem.Allocator` to the functions that produce a value of it. An
+  ordinary function or struct has no implementation meaning and
+  returns nothing. Document links make `@import` paths clickable
+  (relative files, standard library packages, and manifest
+  dependencies), along with dotted names in backticks in doc comments
+  that resolve, such as `` `collections.List` ``, and URLs in
+  comments. A broken import gets no link.
 - Code actions in the lightbulb, the refactor menu, and the source
   action menu. Quick fixes cover the diagnostics with one honest
   mechanical fix: remove an unused import or function, rename an
@@ -408,6 +433,16 @@ up as features:
   be replaced with the real marketplace publisher before publishing.
 - One server process serves the whole window. Multi-root workspaces with a
   different `va` binary per folder are not supported yet.
+
+- Call hierarchy and implementation search the same workspace scope
+  as references. A call through a value the server cannot resolve to
+  a declaration (a callback parameter, a function stored in a field)
+  has no outgoing item, a call inside an anonymous closure is
+  attributed to the enclosing named function, and vtable providers
+  outside the workspace and the struct's own file are not listed, so
+  `mem.Allocator` does not list providers from other packages.
+  Document links in doc comments need a dotted name that resolves;
+  a bare name in backticks is not linked.
 
 ## License
 

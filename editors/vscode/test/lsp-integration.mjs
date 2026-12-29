@@ -2981,6 +2981,327 @@ fn main(): i32 {
   }
 
 
+  // ---- Call hierarchy, declaration, implementation, document links ----
+  {
+    for (const key of ["callHierarchyProvider", "declarationProvider",
+      "implementationProvider", "documentLinkProvider"]) {
+      check(`capability ${key}`, Boolean(caps[key]), JSON.stringify(caps[key]));
+    }
+    check("document links resolve inline",
+      caps.documentLinkProvider.resolveProvider === false,
+      JSON.stringify(caps.documentLinkProvider));
+
+    const navLib = [
+      "pub struct Point {",
+      "    pub x: i32,",
+      "    pub y: i32",
+      "}",
+      "",
+      "pub fn sum(self: *Point): i32 {",
+      "    return self.x + self.y",
+      "}",
+      "",
+      "pub fn helper(n: i32): i32 {",
+      "    if n <= 0 { return 0 }",
+      "    return helper(n - 1) + 1",
+      "}",
+      "",
+      "pub fn ping(n: i32): i32 {",
+      "    return pong(n)",
+      "}",
+      "",
+      "pub fn pong(n: i32): i32 {",
+      "    return ping(n)",
+      "}",
+      "",
+      "pub enum Shape {",
+      "    Circle(radius: f64),",
+      "    Unit",
+      "}",
+      "",
+      "pub enum(error) ParseError { Empty, TooBig }",
+      "",
+      "pub type PointAlias = Point",
+      "",
+      "pub fn twice(T: type, v: T): T {",
+      "    return v",
+      "}",
+      "",
+    ].join("\n");
+    const navMain = [
+      'const lib = @import("./nav_lib")',
+      'const mid = @import("./nav_mid")',
+      'const io = @import("io")',
+      'const collections = @import("collections")',
+      'const fmt = @import("fmt")',
+      'const broken = @import("./nav_missing")',
+      "",
+      "/// Runs `lib.helper` over a `collections.List`; see https://example.com/docs.",
+      "fn run(p: lib.Point): i32 {",
+      "    const add = fn(x: i32): i32 { return lib.helper(x) }",
+      "    const a = add(1)",
+      "    const b = p.sum()",
+      "    const c = lib.twice(i32, 3)",
+      "    const s = lib.Shape.Circle(radius: 2.0)",
+      '    fmt.println("{}", [a])',
+      "    const n = @size_of(i32)",
+      "    return a + b + c",
+      "}",
+      "",
+      "fn caller(): i32 {",
+      "    return run(lib.Point { x: 1, y: 2 })",
+      "}",
+      "",
+      "type LocalAlias = lib.Point",
+      "",
+      "fn alias_user(p: LocalAlias): i32 {",
+      "    return p.x",
+      "}",
+      "",
+      "const helper_alias = lib.helper",
+      "",
+      "fn use_alias(): i32 {",
+      "    return helper_alias(2)",
+      "}",
+      "",
+      "fn via_mid(): i32 {",
+      "    return mid.inner.helper(1)",
+      "}",
+      "",
+      "fn writer_user(w: io.Writer): void {",
+      "    return",
+      "}",
+      "",
+      "fn list_user(xs: collections.List(i32)): void {",
+      "    return",
+      "}",
+      "",
+      "const empty_error = lib.ParseError.Empty",
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "nav_lib.va"), navLib);
+    writeFileSync(join(dir, "nav_main.va"), navMain);
+    writeFileSync(join(dir, "nav_mid.va"), 'pub const inner = @import("./nav_lib")\n');
+    // Deliberately not opened: incoming calls must still find it.
+    writeFileSync(join(dir, "nav_unopened.va"),
+      'const lib = @import("./nav_lib")\n\nfn sneaky(): i32 {\n    return lib.helper(9)\n}\n');
+    for (const [name, text] of [["nav_lib.va", navLib], ["nav_main.va", navMain]]) {
+      notify("textDocument/didOpen", {
+        textDocument: { uri: uri(name), languageId: "va", version: 1, text },
+      });
+    }
+    await sleep(300);
+
+    const navPos = (text, needle, offsetInNeedle = 0) => {
+      const index = text.indexOf(needle) + offsetInNeedle;
+      const before = text.slice(0, index);
+      return {
+        line: before.split("\n").length - 1,
+        character: index - (before.lastIndexOf("\n") + 1),
+      };
+    };
+    const navAt = (file, text, needle, offsetInNeedle = 0) => ({
+      textDocument: { uri: uri(file) },
+      position: navPos(text, needle, offsetInNeedle),
+    });
+    const prepare = (file, text, needle, off = 0) =>
+      request("textDocument/prepareCallHierarchy", navAt(file, text, needle, off));
+    const incoming = (item) => request("callHierarchy/incomingCalls", { item });
+    const outgoing = (item) => request("callHierarchy/outgoingCalls", { item });
+    const names = (calls, key) => calls.map((c) => c[key].name).sort();
+
+    const helperItems = await prepare("nav_lib.va", navLib, "fn helper", 4);
+    check("prepare call hierarchy on function declaration",
+      helperItems?.length === 1 && helperItems[0].name === "helper"
+        && helperItems[0].kind === 12
+        && helperItems[0].detail === "fn helper(n: i32): i32"
+        && helperItems[0].uri === uri("nav_lib.va")
+        && JSON.stringify(helperItems[0].selectionRange)
+          === JSON.stringify({ start: { line: 9, character: 7 }, end: { line: 9, character: 13 } }),
+      JSON.stringify(helperItems));
+    const helperIncoming = await incoming(helperItems[0]);
+    check("incoming calls include recursion, closure, and unopened file",
+      JSON.stringify(names(helperIncoming, "from"))
+        === JSON.stringify(["add", "helper", "sneaky", "via_mid"]),
+      JSON.stringify(helperIncoming));
+    const sneaky = helperIncoming.find((c) => c.from.name === "sneaky");
+    check("incoming call from unopened file has exact range",
+      sneaky.from.uri === uri("nav_unopened.va")
+        && JSON.stringify(sneaky.fromRanges)
+          === JSON.stringify([{ start: { line: 3, character: 15 }, end: { line: 3, character: 21 } }]),
+      JSON.stringify(sneaky));
+    const helperOutgoing = await outgoing(helperItems[0]);
+    check("outgoing calls of recursive function is itself",
+      JSON.stringify(names(helperOutgoing, "to")) === JSON.stringify(["helper"])
+        && helperOutgoing[0].fromRanges.length === 1,
+      JSON.stringify(helperOutgoing));
+
+    const pingItems = await prepare("nav_lib.va", navLib, "fn ping", 4);
+    const pingOutgoing = await outgoing(pingItems[0]);
+    const pingIncoming = await incoming(pingItems[0]);
+    check("mutual recursion outgoing and incoming",
+      JSON.stringify(names(pingOutgoing, "to")) === JSON.stringify(["pong"])
+        && JSON.stringify(names(pingIncoming, "from")) === JSON.stringify(["pong"]),
+      JSON.stringify({ pingOutgoing, pingIncoming }));
+
+    const runItems = await prepare("nav_main.va", navMain, "fn run", 4);
+    const runOutgoing = await outgoing(runItems[0]);
+    check("outgoing calls cover closure, method, generic, variant constructor",
+      JSON.stringify(names(runOutgoing, "to"))
+        === JSON.stringify(["Circle", "add", "sum", "twice"]),
+      JSON.stringify(runOutgoing));
+    const sumCall = runOutgoing.find((c) => c.to.name === "sum");
+    check("method callee item is a method with exact call range",
+      sumCall.to.kind === 6 && sumCall.to.uri === uri("nav_lib.va")
+        && JSON.stringify(sumCall.fromRanges)
+          === JSON.stringify([{ start: { line: 11, character: 16 }, end: { line: 11, character: 19 } }]),
+      JSON.stringify(sumCall));
+    const circleCall = runOutgoing.find((c) => c.to.name === "Circle");
+    check("variant constructor callee item",
+      circleCall.to.kind === 22 && circleCall.to.detail.includes("Shape.Circle"),
+      JSON.stringify(circleCall));
+    check("intrinsic and synthetic fmt calls have no outgoing item",
+      !runOutgoing.some((c) => ["size_of", "println"].includes(c.to.name)),
+      JSON.stringify(runOutgoing.map((c) => c.to.name)));
+    const addCall = runOutgoing.find((c) => c.to.name === "add");
+    const addOutgoing = await outgoing(addCall.to);
+    check("expanding a closure item shows its own callees",
+      JSON.stringify(names(addOutgoing, "to")) === JSON.stringify(["helper"]),
+      JSON.stringify(addOutgoing));
+    const runIncoming = await incoming(runItems[0]);
+    check("incoming calls of run",
+      JSON.stringify(names(runIncoming, "from")) === JSON.stringify(["caller"]),
+      JSON.stringify(runIncoming));
+    check("prepare on intrinsic is null",
+      (await prepare("nav_main.va", navMain, "@size_of", 2)) === null);
+    check("prepare on struct is null",
+      (await prepare("nav_lib.va", navLib, "struct Point", 8)) === null);
+    const circleItems = await prepare("nav_main.va", navMain, "Shape.Circle", 7);
+    check("prepare on variant constructor use",
+      circleItems?.[0]?.name === "Circle" && circleItems[0].kind === 22,
+      JSON.stringify(circleItems));
+
+    // Declaration follows aliases and re-exports to the original.
+    const aliasDecl = await request("textDocument/declaration",
+      navAt("nav_main.va", navMain, "p: LocalAlias", 4));
+    check("declaration through type alias lands on concrete type",
+      aliasDecl?.uri === uri("nav_lib.va") && aliasDecl.range.start.line === 0,
+      JSON.stringify(aliasDecl));
+    const fnAliasDecl = await request("textDocument/declaration",
+      navAt("nav_main.va", navMain, "return helper_alias", 8));
+    check("declaration through function alias lands on original function",
+      fnAliasDecl?.uri === uri("nav_lib.va") && fnAliasDecl.range.start.line === 9,
+      JSON.stringify(fnAliasDecl));
+    const reexportDecl = await request("textDocument/declaration",
+      navAt("nav_main.va", navMain, "mid.inner.helper", 5));
+    check("declaration through re-export lands on imported file",
+      reexportDecl?.uri === uri("nav_lib.va") && reexportDecl.range.start.line === 0,
+      JSON.stringify(reexportDecl));
+    check("declaration on intrinsic is null",
+      (await request("textDocument/declaration",
+        navAt("nav_main.va", navMain, "@size_of", 2))) === null);
+
+    // Implementation: alias, enum and variant, error member, type
+    // function template, vtable providers, and honest nulls.
+    const aliasImpl = await request("textDocument/implementation",
+      navAt("nav_main.va", navMain, "p: LocalAlias", 4));
+    check("implementation of type alias is concrete type",
+      aliasImpl?.length === 1 && aliasImpl[0].uri === uri("nav_lib.va")
+        && aliasImpl[0].range.start.line === 0,
+      JSON.stringify(aliasImpl));
+    const shapeImpl = await request("textDocument/implementation",
+      navAt("nav_main.va", navMain, "lib.Shape.Circle", 5));
+    check("implementation of enum is its variants",
+      shapeImpl?.length === 2
+        && shapeImpl.every((l) => l.uri === uri("nav_lib.va"))
+        && shapeImpl.map((l) => l.range.start.line).join(",") === "23,24",
+      JSON.stringify(shapeImpl));
+    const circleImpl = await request("textDocument/implementation",
+      navAt("nav_main.va", navMain, "Shape.Circle", 7));
+    check("implementation of variant is its enum",
+      circleImpl?.length === 1 && circleImpl[0].range.start.line === 22,
+      JSON.stringify(circleImpl));
+    const errorImpl = await request("textDocument/implementation",
+      navAt("nav_main.va", navMain, "ParseError.Empty", 12));
+    check("implementation of error member is its error enum",
+      errorImpl?.length === 1 && errorImpl[0].uri === uri("nav_lib.va")
+        && errorImpl[0].range.start.line === 27,
+      JSON.stringify(errorImpl));
+    const listImpl = await request("textDocument/implementation",
+      navAt("nav_main.va", navMain, "collections.List", 13));
+    check("implementation of type function instantiation is its template",
+      listImpl?.length === 1
+        && listImpl[0].uri.endsWith("stdlib/collections/index.va"),
+      JSON.stringify(listImpl));
+    const writerImpl = await request("textDocument/implementation",
+      navAt("nav_main.va", navMain, "w: io.Writer", 6));
+    const ioText = writerImpl?.length
+      ? readFileSync(new URL(writerImpl[0].uri), "utf8").split("\n") : [];
+    check("implementation of io.Writer lists its providers",
+      writerImpl?.length >= 3
+        && writerImpl.every((l) => l.uri.endsWith("stdlib/io/index.va"))
+        && writerImpl.some((l) => ioText[l.range.start.line].includes("fn stdout")),
+      JSON.stringify(writerImpl));
+    check("implementation of ordinary function is null",
+      (await request("textDocument/implementation",
+        navAt("nav_lib.va", navLib, "fn helper", 4))) === null);
+    check("implementation of plain struct is null",
+      (await request("textDocument/implementation",
+        navAt("nav_lib.va", navLib, "struct Point", 8))) === null);
+
+
+    // Semantic tokens: the error enum name is an enum declaration, and
+    // no semantic token covers `enum` or `error`, so the grammar scopes
+    // (keyword.declaration.enum, storage.modifier.error) stay distinct.
+    const navTokens = await request("textDocument/semanticTokens/full",
+      { textDocument: { uri: uri("nav_lib.va") } });
+    const decoded = [];
+    let tokLine = 0, tokChar = 0;
+    for (let i = 0; i < navTokens.data.length; i += 5) {
+      const [dl, dc, len, type, mods] = navTokens.data.slice(i, i + 5);
+      tokLine += dl;
+      tokChar = dl === 0 ? tokChar + dc : dc;
+      decoded.push({ line: tokLine, character: tokChar, len, type, mods });
+    }
+    const parseErrorTok = decoded.find((t) => t.line === 27 && t.character === 16);
+    check("semantic token for error enum name is enum declaration",
+      parseErrorTok?.type === 3 && (parseErrorTok.mods & 1) === 1
+        && parseErrorTok.len === "ParseError".length,
+      JSON.stringify(parseErrorTok));
+    check("no semantic token flattens enum(error) keywords",
+      !decoded.some((t) => t.line === 27 && t.character < 16),
+      JSON.stringify(decoded.filter((t) => t.line === 27)));
+
+    // Document links: imports, doc-comment names, URLs, broken import.
+    const links = await request("textDocument/documentLink",
+      { textDocument: { uri: uri("nav_main.va") } });
+    const linkFor = (needle) => links.find((l) => l.tooltip === needle
+      || l.target === needle);
+    const libLink = links.find((l) => l.target === uri("nav_lib.va"));
+    check("document link for relative import with exact range",
+      JSON.stringify(libLink?.range)
+        === JSON.stringify({ start: { line: 0, character: 21 }, end: { line: 0, character: 30 } }),
+      JSON.stringify(links));
+    check("document link for stdlib import",
+      links.some((l) => l.target.endsWith("stdlib/io/index.va")
+        && l.tooltip === "io"),
+      JSON.stringify(links));
+    check("broken import gets no document link",
+      !links.some((l) => l.tooltip === "nav_missing"
+        || l.target.includes("nav_missing")),
+      JSON.stringify(links));
+    check("document link for doc-comment name",
+      links.some((l) => l.target === `${uri("nav_lib.va")}#10`
+        && l.tooltip === "fn helper(n: i32): i32"),
+      JSON.stringify(links));
+    check("document link for doc-comment stdlib name",
+      links.some((l) => l.target.includes("stdlib/collections/index.va#")),
+      JSON.stringify(links));
+    check("document link for URL in comment",
+      Boolean(linkFor("https://example.com/docs")),
+      JSON.stringify(links));
+  }
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(300);

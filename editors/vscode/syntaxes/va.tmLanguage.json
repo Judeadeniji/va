@@ -186,15 +186,17 @@
           "captures": {"1": {"name": "keyword.declaration.struct.va"}, "2": {"name": "entity.name.type.struct.va"}}
         },
         {
-          "begin": "\\b(enum)(\\s*\\(\\s*error\\s*\\))\\s+([A-Za-z_][A-Za-z0-9_]*)(?:(\\s*:\\s*)([A-Za-z_][A-Za-z0-9_]*))?\\s*(\\{)",
+          "begin": "\\b(enum)(\\s*\\(\\s*)(error)(\\s*\\))\\s+([A-Za-z_][A-Za-z0-9_]*)(?:(\\s*:\\s*)([A-Za-z_][A-Za-z0-9_]*))?\\s*(\\{)",
           "end": "\\}",
           "beginCaptures": {
             "1": {"name": "keyword.declaration.enum.va"},
-            "2": {"name": "storage.type.error.va"},
-            "3": {"name": "entity.name.type.enum.error.va"},
-            "4": {"name": "punctuation.separator.colon.va"},
-            "5": {"name": "entity.name.type.va"},
-            "6": {"name": "punctuation.section.block.begin.va"}
+            "2": {"name": "punctuation.section.parens.begin.va"},
+            "3": {"name": "storage.modifier.error.va"},
+            "4": {"name": "punctuation.section.parens.end.va"},
+            "5": {"name": "entity.name.type.enum.error.va"},
+            "6": {"name": "punctuation.separator.colon.va"},
+            "7": {"name": "entity.name.type.va"},
+            "8": {"name": "punctuation.section.block.begin.va"}
           },
           "endCaptures": {"0": {"name": "punctuation.section.block.end.va"}},
           "patterns": [{"include": "#enum-body"}]
@@ -213,11 +215,13 @@
           "patterns": [{"include": "#enum-body"}]
         },
         {
-          "match": "\\b(enum)(\\s*\\(\\s*error\\s*\\))\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(enum)(\\s*\\(\\s*)(error)(\\s*\\))\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": {"name": "keyword.declaration.enum.va"},
-            "2": {"name": "storage.type.error.va"},
-            "3": {"name": "entity.name.type.enum.error.va"}
+            "2": {"name": "punctuation.section.parens.begin.va"},
+            "3": {"name": "storage.modifier.error.va"},
+            "4": {"name": "punctuation.section.parens.end.va"},
+            "5": {"name": "entity.name.type.enum.error.va"}
           }
         },
         {

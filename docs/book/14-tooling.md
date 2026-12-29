@@ -467,6 +467,27 @@ Intrinsics show complete typed signatures in hover, completion, and signature he
 
 Code actions are the lightbulb fixes, the refactor menu, and the source action menu. A quick fix appears only where the diagnostic has one honest mechanical fix: remove an unused import or function, rename an unused constant or parameter with a leading underscore, correct a name, module member, field, variant, or type to the one near candidate, import the module that exports a missing name, add a missing module import, add the missing switch arms for an enum, error enum, or error union (payload bindings included, with an `unreachable` placeholder body that typechecks and says the arm is not written yet), add a placeholder `return unreachable`, remove a duplicate switch arm, or remove a statement after a diverging one. An optional switch gets an `else` arm for the null case, because `case null` does not parse in VA today. Refactors write the inferred type in as an annotation or return type, take a redundant annotation out only when the type stays the same without it, extract a selected expression into a `const` before its statement, and inline a single-use pure binding; each refactor is checked against the compiler on a copy of the file before it is offered, so an edit that would change a type is never shown. Source actions fix all safe problems (removing unused imports), format the document, and organize imports. There is no extract function yet: the editor cannot yet prove free-variable types, mutation, and control flow for a top-level function, so it does not guess.
 
+Navigation goes further than ctrl-click. Call hierarchy (Show Call Hierarchy in VS Code) lists
+incoming callers across the workspace, including files that are not open, verified against the
+declaration the same way references are, and outgoing callees from the body: imported and standard
+library functions, methods, generic templates, payload variant constructors such as
+`Shape.Circle(radius: 1.0)`, and closure bindings. Recursion and mutual recursion are ordinary
+edges, and a call inside a named closure belongs to that closure. Intrinsics and compiler-provided
+members such as `fmt.println` have no source declaration, so they get no item rather than a fake
+one, and a call through a value the server cannot resolve, such as a callback parameter, is left
+out. Go to declaration follows an alias to the original: a type alias to the type it names, a
+binding that aliases a function to that function, and an import alias or re-export to the imported
+file. VA has no interfaces, so go to implementation covers the shapes that exist instead: a type
+alias to its concrete type, an enum to its variants and a variant or error member back to its
+enum, a generic or type-function instantiation such as `collections.List(i32)` to its template,
+and a vtable-shaped struct such as `io.Writer` or `mem.Allocator` to the functions in the
+workspace and its own file that produce a value of it. An ordinary function or struct returns
+nothing there. Document links make `@import` paths clickable, relative files, standard library
+packages, and manifest dependencies alike, along with dotted names in backticks in doc comments
+that resolve, such as `` `collections.List` ``, and URLs in comments; a broken import gets no
+link. In highlighting, the `error` in `enum(error) IoError` is a modifier like `pub` or
+`comptime`, distinct from the `enum` keyword and from the type name.
+
 ### VS Code extension
 
 The repository ships a reference VS Code extension in `editors/vscode/`. It provides syntax
