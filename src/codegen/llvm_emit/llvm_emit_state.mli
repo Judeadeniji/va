@@ -11,6 +11,7 @@ type env = {
   pending_defs : Buffer.t;
   mutable tramp_counter : int;
   debug : bool;
+  sanitize_access : bool;
   mutable dbg_next : int;
   mutable dbg_metas : (int * string) list;
 }

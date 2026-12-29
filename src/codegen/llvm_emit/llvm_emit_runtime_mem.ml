@@ -260,6 +260,128 @@ done:
   in
   {|
 @__va_san_live = internal global i64 0
+@__va_san_bases = internal global [4096 x ptr] zeroinitializer
+@__va_san_sizes = internal global [4096 x i64] zeroinitializer
+@__va_san_lock = internal global i32 0
+@__va_san_msg_access = private unnamed_addr constant [66 x i8] c"sanitizer: invalid memory access: outside a live heap allocation\0A\00"
+define void @__va_san_lock_acquire() {
+entry:
+  br label %try
+try:
+  %old = atomicrmw xchg ptr @__va_san_lock, i32 1 acquire
+  %got = icmp eq i32 %old, 0
+  br i1 %got, label %done, label %try
+done:
+  ret void
+}
+define void @__va_san_lock_release() {
+entry:
+  store atomic i32 0, ptr @__va_san_lock release, align 4
+  ret void
+}
+define void @__va_san_register(ptr %user, i64 %size) {
+entry:
+  call void @__va_san_lock_acquire()
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %sannext]
+  %more = icmp slt i64 %i, 4096
+  br i1 %more, label %body, label %done
+body:
+  %bp = getelementptr [4096 x ptr], ptr @__va_san_bases, i64 0, i64 %i
+  %cur = load ptr, ptr %bp
+  %isnull = icmp eq ptr %cur, null
+  %sp0 = getelementptr [4096 x i64], ptr @__va_san_sizes, i64 0, i64 %i
+  %cursize = load i64, ptr %sp0
+  %isfreed = icmp eq i64 %cursize, -1
+  %free = or i1 %isnull, %isfreed
+  br i1 %free, label %put, label %sannext
+put:
+  store ptr %user, ptr %bp
+  %sp = getelementptr [4096 x i64], ptr @__va_san_sizes, i64 0, i64 %i
+  store i64 %size, ptr %sp
+  br label %done
+sannext:
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  call void @__va_san_lock_release()
+  ret void
+}
+define void @__va_san_unregister(ptr %user) {
+entry:
+  call void @__va_san_lock_acquire()
+  br label %loop
+loop:
+  %i = phi i64 [0, %entry], [%next, %sannext]
+  %more = icmp slt i64 %i, 4096
+  br i1 %more, label %body, label %done
+body:
+  %bp = getelementptr [4096 x ptr], ptr @__va_san_bases, i64 0, i64 %i
+  %cur = load ptr, ptr %bp
+  %match = icmp eq ptr %cur, %user
+  br i1 %match, label %clear, label %sannext
+clear:
+  %sp = getelementptr [4096 x i64], ptr @__va_san_sizes, i64 0, i64 %i
+  store i64 -1, ptr %sp
+  br label %done
+sannext:
+  %next = add i64 %i, 1
+  br label %loop
+done:
+  call void @__va_san_lock_release()
+  ret void
+}
+define void @__va_san_check(ptr %p, i64 %size) {
+entry:
+  %isnull = icmp eq ptr %p, null
+  br i1 %isnull, label %bad, label %scaninit
+scaninit:
+  call void @__va_san_lock_acquire()
+  %addr = ptrtoint ptr %p to i64
+  br label %loop
+loop:
+  %i = phi i64 [0, %scaninit], [%next, %sannext]
+  %more = icmp slt i64 %i, 4096
+  br i1 %more, label %body, label %found
+body:
+  %bp = getelementptr [4096 x ptr], ptr @__va_san_bases, i64 0, i64 %i
+  %base = load ptr, ptr %bp
+  %has = icmp ne ptr %base, null
+  br i1 %has, label %range, label %sannext
+range:
+  %baseaddr = ptrtoint ptr %base to i64
+  %sp = getelementptr [4096 x i64], ptr @__va_san_sizes, i64 0, i64 %i
+  %allocsize = load i64, ptr %sp
+  %offset = sub i64 %addr, %baseaddr
+  %live = icmp sge i64 %allocsize, 0
+  %inside = icmp sge i64 %offset, 0
+  %end = add i64 %offset, %size
+  %fits = icmp sle i64 %end, %allocsize
+  %ok0 = and i1 %inside, %fits
+  %ok = and i1 %live, %ok0
+  br i1 %ok, label %found, label %near
+near:
+  %nearlow = icmp sge i64 %offset, -64
+  %span = select i1 %live, i64 %allocsize, i64 4096
+  %nearhigh0 = add i64 %span, 64
+  %nearhigh = icmp sle i64 %offset, %nearhigh0
+  %isnear = and i1 %nearlow, %nearhigh
+  br i1 %isnear, label %badnear, label %sannext
+sannext:
+  %next = add i64 %i, 1
+  br label %loop
+found:
+  call void @__va_san_lock_release()
+  ret void
+badnear:
+  call void @__va_san_lock_release()
+  br label %bad
+bad:
+  call void @__va_write(ptr @__va_san_msg_access, i64 65)
+  call void @__va_exit(i32 101)
+  ret void
+}
 @__va_san_msg_leak = private unnamed_addr constant [54 x i8] c"sanitizer: memory leak: allocations were never freed\0A\00"
 @__va_san_msg_badfree = private unnamed_addr constant [56 x i8] c"sanitizer: invalid or double free of a heap allocation\0A\00"
 @__va_san_msg_overflow = private unnamed_addr constant [70 x i8] c"sanitizer: heap buffer overflow: wrote past the end of an allocation\0A\00"
@@ -286,6 +408,7 @@ rzbody:
   %next = add i64 %i, 1
   br label %rzloop
 count:
+  call void @__va_san_register(ptr %user, i64 %size)
   %live = load i64, ptr @__va_san_live
   %live2 = add i64 %live, 1
   store i64 %live2, ptr @__va_san_live
@@ -340,6 +463,7 @@ pbody:
   %jnext = add i64 %j, 1
   br label %ploop
 release:
+  call void @__va_san_unregister(ptr %p)
   store i64 0, ptr %raw
   %live = load i64, ptr @__va_san_live
   %live2 = sub i64 %live, 1
@@ -403,4 +527,18 @@ let alloc_fns ?(sanitize = []) (t : Target.t) =
     in
     renamed ^ sanitize_wrapper ~leak:(List.mem "leak" sanitize)
   else
-    raw ^ "define void @__va_sanitize_leak_check() {\nentry:\n  ret void\n}\n"
+    raw
+    ^ "@__va_san_msg_null = private unnamed_addr constant [54 x i8] \
+       c\"sanitizer: null pointer access is undefined behavior\\0A\\00\"\n\
+       define void @__va_san_check(ptr %p, i64 %size) {\n\
+       entry:\n\
+      \  %isnull = icmp eq ptr %p, null\n\
+      \  br i1 %isnull, label %bad, label %done\n\
+       bad:\n\
+      \  call void @__va_write(ptr @__va_san_msg_null, i64 53)\n\
+      \  call void @__va_exit(i32 101)\n\
+      \  br label %done\n\
+       done:\n\
+      \  ret void\n\
+       }\n"
+    ^ "define void @__va_sanitize_leak_check() {\nentry:\n  ret void\n}\n"

@@ -54,6 +54,19 @@ let base_ptr st (base : Mir.value) =
   | Hir.Ty_invalid ->
       op
 
+let san_check st ptr_op ty =
+  if st.S.env.sanitize_access then
+    let size =
+      match ty with
+      | Hir.Ty_bool -> 1
+      | Hir.Ty_int Hir.I8 | Hir.Ty_int Hir.U8 | Hir.Ty_char -> 1
+      | Hir.Ty_int Hir.I16 | Hir.Ty_int Hir.U16 -> 2
+      | Hir.Ty_int Hir.I32 | Hir.Ty_int Hir.U32 | Hir.Ty_float _ -> 4
+      | _ -> 8
+    in
+    S.line st
+      (Printf.sprintf "  call void @__va_san_check(ptr %s, i64 %d)" ptr_op size)
+
 let emit_instr st (instr : Mir.instr) =
   st.S.cur_span <- instr.Mir.ispan;
   let ctx = st.S.env.ctx in
@@ -84,6 +97,9 @@ let emit_instr st (instr : Mir.instr) =
            (T.llvm_ty ctx slot.Mir.sty)
            op (slot_name slot))
   | Mir.Load_ptr p -> (
+      (match result with
+      | Some r -> san_check st (S.operand st p) r.Mir.vty
+      | None -> ());
       match result with
       | Some r when not (T.is_void r.Mir.vty) ->
           assign_typed st result
@@ -92,6 +108,7 @@ let emit_instr st (instr : Mir.instr) =
       | Some r -> assign st result (T.zero ctx r.Mir.vty)
       | None -> ())
   | Mir.Store_ptr (p, v) ->
+      san_check st (S.operand st p) v.Mir.vty;
       S.line st
         (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx v.Mir.vty)
            (S.operand st v) (S.operand st p))

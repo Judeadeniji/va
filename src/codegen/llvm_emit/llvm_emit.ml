@@ -304,6 +304,8 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
       pending_defs = Buffer.create 4096;
       tramp_counter = 0;
       debug = debug_info;
+      sanitize_access =
+        List.mem "address" sanitize || List.mem "undefined" sanitize;
       dbg_next = 10;
       dbg_metas = [];
     }
