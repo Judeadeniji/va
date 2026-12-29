@@ -38,8 +38,10 @@ Every change in `src/` and `stdlib/` must uphold these ratified `v0.1` invariant
    - **NEVER** emit LLVM `unreachable`, `poison`, `undef`, `nsw`, `nuw`, or `fast-math` flags from MIR-to-LLVM lowering.
    - Lower `unreachable` (`D-CTL-8`), integer overflow in safe/checked modes, slice bounds checks, and null-optional unwraps to explicit runtime panic traps (`@llvm.trap` or VA panic runtime calls).
    - Every emitted `.ll` file must pass `opt -passes=verify`.
-3. **Zero Undefined Behavior in Safe VA Code (`D-SAF-12`, `D-CON-6`):**
-   - Safe VA code cannot exhibit memory corruption, dangling frame slices, uninitialized reads, or data races.
+3. **Zero Undefined Behavior in Safe VA Code (`D-SAF-12`, `D-CON-6`): the promise, not yet fully met.**
+   - The goal is that safe VA code cannot exhibit memory corruption, dangling frame slices, uninitialized reads, or data races. That is not true today, and no doc, book chapter, or diagnostic may claim it is until it is.
+   - What holds today (decision 0081): compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, mismatched allocator/length/alignment, using a slice after a successful resize or remap, and forged views can corrupt memory or crash from safe-looking code. The debug allocator detects some of these; it prevents nothing.
+   - Closing the gap is required work, not optional polish: keep fixing until the promise holds, and update this invariant only when the fix is verified, not when it is planned.
    - Unsafe operations (raw pointer dereference `D-TYP-8`, `extern` FFI calls, mutable module globals, unchecked `bytes <-> str` conversions, unsynchronized cross-thread shared mutable state) must be gated behind `unsafe` blocks.
 4. **Zero Hidden Allocations & Zero Hidden Runtime (`D-MEM-7`, `D-MEM-14`, `D-CON-1`, `D-CON-12`):**
    - Never introduce a global default allocator, hidden background thread pool, or implicit heap allocation.
