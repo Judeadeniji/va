@@ -180,7 +180,7 @@ let shorthand_at ~roots ~documents ~uri target text offset =
     when start >= 2
          && text.[start - 1] = '.'
          && (not (Driver_lsp_pos.is_word_char text.[start - 2]))
-         && text.[start - 2] <> '.' ->
+         && text.[start - 2] <> '.' -> (
       let annotated_type =
         let line_start, _ = Driver_lsp_pos.line_bounds text start in
         let prefix = String.sub text line_start (start - 1 - line_start) in
@@ -219,13 +219,23 @@ let shorthand_at ~roots ~documents ~uri target text offset =
             in
             if path = [] then None else Some path
       in
-      let expected =
-        match Driver_lsp_field_at.field_name_at target text offset with
-        | Some (Driver_lsp_field_at.Shorthand (Some path)) -> Some path
-        | _ -> annotated_type
+      let from_expected =
+        Driver_lsp_expected.expected_enums_at ~roots ~documents ~uri target text
+          start
+        |> List.concat_map (fun enum -> enum.dchildren)
+        |> List.find_opt (fun variant ->
+            variant.dkind = KVariant && variant.dname = word)
       in
-      shorthand_variant ~roots ~documents ~uri target text ~expected word
-      |> Option.map plain
+      match from_expected with
+      | Some variant -> Some (plain variant)
+      | None ->
+          let expected =
+            match Driver_lsp_field_at.field_name_at target text offset with
+            | Some (Driver_lsp_field_at.Shorthand (Some path)) -> Some path
+            | _ -> annotated_type
+          in
+          shorthand_variant ~roots ~documents ~uri target text ~expected word
+          |> Option.map plain)
   | _ -> None
 
 (* Member of a receiver expression: [make_point().x], [xs[0].x],

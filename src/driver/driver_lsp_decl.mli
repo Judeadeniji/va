@@ -33,9 +33,11 @@ type decl = {
   ddetail : string;  (** Signature or declaration form, one line. *)
   dnote : string;
       (** One plain sentence under the signature in hover, for facts the
-          signature alone does not carry: a variant's parent enum and
-          discriminant, an enum's variant list. Empty when there is nothing to
-          add. *)
+          signature alone does not carry. Empty when there is nothing to add. *)
+  dhover : string;
+      (** Hover form when it differs from [ddetail], for example a variant's
+          [Green: Color = 5] against its qualified detail [Color.Green]. Empty
+          means hover shows [ddetail]. *)
   ddoc : string;  (** Doc comment text with markers stripped, or empty. *)
   duri : string;
   dkind : kind;
@@ -76,6 +78,7 @@ val make :
   full:Va_base.Span.t ->
   detail:string ->
   ?note:string ->
+  ?hover:string ->
   ?doc:string ->
   ?pub:bool ->
   ?params:string list ->

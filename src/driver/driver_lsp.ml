@@ -27,8 +27,18 @@ let capabilities =
       ( "completionProvider",
         JObj
           [
-            ("triggerCharacters", JArr [ JStr "."; JStr "\""; JStr "@" ]);
-            ("resolveProvider", JBool false);
+            ( "triggerCharacters",
+              JArr
+                [
+                  JStr ".";
+                  JStr "\"";
+                  JStr "@";
+                  JStr "#";
+                  JStr "(";
+                  JStr ",";
+                  JStr "{";
+                ] );
+            ("resolveProvider", JBool true);
           ] );
       ( "signatureHelpProvider",
         JObj
@@ -252,7 +262,9 @@ let run ~target ~format_source =
                       | [] -> decl
                     in
                     let value =
-                      "```va\n" ^ decl.ddetail ^ "\n```"
+                      "```va\n"
+                      ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
+                      ^ "\n```"
                       ^ (if decl.dnote = "" then "" else "\n\n" ^ decl.dnote)
                       ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
                     in
@@ -367,6 +379,11 @@ let run ~target ~format_source =
                       ~roots:!roots ~documents:!documents ~uri target text
                       offset) );
              ])
+    | "completionItem/resolve" ->
+        respond id
+          (Driver_lsp_complete.resolve_item
+             ~cache:(Driver_lsp_publish.cache publisher)
+             ~roots:!roots ~documents:!documents ~target params)
     | "textDocument/signatureHelp" ->
         let uri, text, offset = doc_params params in
         respond id

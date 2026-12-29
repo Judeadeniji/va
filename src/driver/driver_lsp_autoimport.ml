@@ -1,0 +1,145 @@
+open Driver_lsp_json
+open Driver_lsp_decls
+open Driver_lsp_resolve
+
+(* Where a new import binding goes: on its own line after the last
+   existing import, else at the top of the file. The edit is a pure
+   insertion at a line start. *)
+let import_edit text alias literal =
+  let lines = String.split_on_char '\n' text in
+  let last_import =
+    lines
+    |> List.mapi (fun index line -> (index, line))
+    |> List.filter (fun (_, line) ->
+        let trimmed = String.trim line in
+        String.starts_with ~prefix:"const " trimmed
+        && String.contains trimmed '@'
+        &&
+        let needle = "@import(" in
+        let rec contains i =
+          i + String.length needle <= String.length trimmed
+          && (String.sub trimmed i (String.length needle) = needle
+             || contains (i + 1))
+        in
+        contains 0)
+    |> List.rev
+    |> function
+    | (index, _) :: _ -> Some (index + 1)
+    | [] -> None
+  in
+  let line = Option.value last_import ~default:0 in
+  let binding = "const " ^ alias ^ " = @import(\"" ^ literal ^ "\")\n" in
+  JObj
+    [
+      ( "range",
+        JObj
+          [
+            ( "start",
+              JObj
+                [ ("line", JNum (float_of_int line)); ("character", JNum 0.0) ]
+            );
+            ( "end",
+              JObj
+                [ ("line", JNum (float_of_int line)); ("character", JNum 0.0) ]
+            );
+          ] );
+      ("newText", JStr binding);
+    ]
+
+let sanitize_alias name =
+  let mapped =
+    String.map (fun c -> if Driver_lsp_pos.is_word_char c then c else '_') name
+  in
+  if mapped = "" || (mapped.[0] >= '0' && mapped.[0] <= '9') then
+    "mod_" ^ mapped
+  else mapped
+
+(* Workspace modules the document could import: sibling files and
+   subdirectories with an [index.va], the same set import-path
+   completion offers, plus files under the workspace roots in the
+   document's own directory tree. The literal is relative to the
+   document, as VA imports are. *)
+let workspace_modules ~uri =
+  let dir = Filename.dirname (path_of_uri uri) in
+  let current = Filename.basename (path_of_uri uri) in
+  let rec walk depth dir prefix =
+    if depth > 3 then []
+    else
+      try
+        Sys.readdir dir |> Array.to_list
+        |> List.concat_map (fun entry ->
+            if
+              String.starts_with ~prefix:"." entry
+              || entry = "_build" || entry = "node_modules"
+            then []
+            else
+              let path = Filename.concat dir entry in
+              if
+                Filename.check_suffix entry ".va" && not (Sys.is_directory path)
+              then
+                if prefix = "" && entry = current then []
+                else
+                  [
+                    ( "./" ^ prefix ^ Filename.chop_suffix entry ".va",
+                      Filename.chop_suffix entry ".va" );
+                  ]
+              else if Sys.is_directory path then
+                if Sys.file_exists (Filename.concat path "index.va") then
+                  [ ("./" ^ prefix ^ entry, entry) ]
+                else walk (depth + 1) path (prefix ^ entry ^ "/")
+              else [])
+      with Sys_error _ -> []
+  in
+  walk 0 dir ""
+
+let items ~roots ~documents ~uri target text =
+  let bindings = import_bindings target text in
+  let imported_literals = List.map (fun (_, literal, _) -> literal) bindings in
+  let taken =
+    List.map (fun decl -> decl.dname) (declarations ~uri target text)
+    @ List.map (fun decl -> decl.dname) (locals ~uri target text)
+  in
+  let alias_for base =
+    let base = sanitize_alias base in
+    if List.mem base taken then base ^ "_pkg" else base
+  in
+  let module_items literal base =
+    let members = members_of_literal ~roots ~documents ~uri target literal in
+    match
+      List.find_opt (fun (_, imported, _) -> imported = literal) bindings
+    with
+    | Some (alias, _, _) ->
+        (* Already imported, perhaps under another name: offer the
+           qualified form under the alias in scope, with no edit. *)
+        List.map
+          (fun decl ->
+            Driver_lsp_item.decl_item decl
+              ~label:(alias ^ "." ^ decl.dname)
+              ~insert:(alias ^ "." ^ decl.dname)
+              ~filter:decl.dname
+              ~detail:(decl.ddetail ^ "  (" ^ literal ^ ")")
+              ~sort:("y" ^ decl.dname))
+          members
+    | None ->
+        let alias = alias_for base in
+        let edit = import_edit text alias literal in
+        List.map
+          (fun decl ->
+            Driver_lsp_item.decl_item decl ~label:decl.dname
+              ~insert:(alias ^ "." ^ decl.dname)
+              ~detail:(decl.ddetail ^ "  (import " ^ literal ^ ")")
+              ~sort:("z" ^ decl.dname) ~edits:[ edit ])
+          members
+  in
+  let stdlib =
+    Driver_modules.stdlib_names
+    |> List.concat_map (fun literal -> module_items literal literal)
+  in
+  let workspace =
+    workspace_modules ~uri
+    |> List.filter (fun (literal, _) ->
+        (not (List.mem literal imported_literals))
+        || List.exists (fun (_, imported, _) -> imported = literal) bindings)
+    |> List.concat_map (fun (literal, base) -> module_items literal base)
+  in
+  stdlib @ workspace

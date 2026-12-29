@@ -14,3 +14,11 @@ val render_hir_ty : Va_hir.Hir.ty -> string option
 (** Render a resolved type: [[3]i32], [collections.List(i32)], [?i32],
     [i32 | ParseError]. [None] for invalid and module types, which have no
     honest display form. *)
+
+val demangle : string -> string
+(** A canonical type-name segment in source form: [List$i32] renders
+    [List(i32)], dropping any module-identity hash segment. *)
+
+val display_segment : string -> string
+(** One canonical path segment in display form: a file path segment renders as
+    its module name. *)

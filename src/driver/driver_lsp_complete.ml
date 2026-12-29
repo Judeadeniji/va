@@ -1,51 +1,21 @@
 open Driver_lsp_json
 open Driver_lsp_decls
 module T = Va_syntax.Token
+module A = Va_syntax.Ast
 
-(* LSP CompletionItemKind values. *)
-let completion_kind = function
-  | KFn -> 3
-  | KStruct -> 22
-  | KEnum -> 13
-  | KType -> 7
-  | KConst -> 21
-  | KVar -> 6
-  | KField -> 5
-  | KVariant -> 20
-  | KModule -> 9
-  | KParam -> 6
-  | KTest -> 3
-
-let item ?insert ?(snippet = false) ~label ~kind ~detail ?(doc = "") () =
-  JObj
-    ([
-       ("label", JStr label);
-       ("kind", JNum (float_of_int kind));
-       ("detail", JStr detail);
-     ]
-    @ (match insert with
-      | Some text ->
-          [ ("insertText", JStr text) ]
-          @ if snippet then [ ("insertTextFormat", JNum 2.0) ] else []
-      | None -> [])
-    @
-    if doc = "" then []
-    else
-      [
-        ( "documentation",
-          JObj [ ("kind", JStr "markdown"); ("value", JStr doc) ] );
-      ])
-
-let decl_item ?(method_ = false) (decl : decl) =
-  item ~label:decl.dname
-    ~kind:(if method_ then 2 else completion_kind decl.dkind)
-    ~detail:decl.ddetail ~doc:decl.ddoc ()
+(* Completion contexts, in the order they are recognized: import
+   paths, intrinsics, attributes, switch cases, members after a dot,
+   shorthand variants, named arguments and record fields, type
+   positions, and the general list (declarations, locals, builtin
+   types, keywords, auto-imports). Items are lean; documentation
+   arrives through completionItem/resolve. *)
 
 let keyword_items =
-  let snippet label detail insert =
-    item ~label ~kind:15 ~detail ~insert ~snippet:true ()
+  let snippet ?filter label detail insert =
+    Driver_lsp_item.item ~label ~kind:15 ~detail ~insert ~snippet:true ?filter
+      ()
   in
-  let plain label = item ~label ~kind:14 ~detail:"keyword" () in
+  let plain label = Driver_lsp_item.item ~label ~kind:14 ~detail:"keyword" () in
   [
     snippet "fn" "function declaration" "fn ${1:name}(${2}) {\n\t$0\n}";
     snippet "if" "if expression" "if ${1:condition} {\n\t$0\n}";
@@ -57,6 +27,8 @@ let keyword_items =
     snippet "struct" "struct declaration"
       "struct ${1:Name} {\n\t${2:field}: ${3:i32}\n}";
     snippet "enum" "enum declaration" "enum ${1:Name} {\n\t${2:Variant}\n}";
+    snippet ~filter:"enumerror enum(error)" "enum(error)"
+      "error enum declaration" "enum(error) ${1:Name}Error {\n\t${2:Variant}\n}";
     snippet "test" "test block" "test \"${1:name}\" {\n\t$0\n}";
     snippet "bench" "bench block" "bench \"${1:name}\" {\n\t$0\n}";
     snippet "const" "immutable binding" "const ${1:name} = $0";
@@ -78,8 +50,7 @@ let keyword_items =
     plain "null";
   ]
 
-(* Is the cursor inside the string of an @import("...") call? Returns the
-   partial path typed so far. *)
+(* Is the cursor inside the string of an @import("...") call? *)
 let import_partial text offset =
   let needle = "@import" in
   let rec find_last i acc =
@@ -112,7 +83,8 @@ let import_items ~uri =
   let stdlib =
     List.map
       (fun name ->
-        item ~label:name ~kind:9 ~detail:"standard library package" ())
+        Driver_lsp_item.item ~label:name ~kind:9
+          ~detail:"standard library package" ())
       Driver_modules.stdlib_names
   in
   let dir = Filename.dirname (path_of_uri uri) in
@@ -128,29 +100,20 @@ let import_items ~uri =
             && not (Sys.is_directory path)
           then
             Some
-              (item
+              (Driver_lsp_item.item
                  ~label:("./" ^ Filename.chop_suffix entry ".va")
                  ~kind:17 ~detail:"local module" ())
           else if
             Sys.is_directory path
             && Sys.file_exists (Filename.concat path "index.va")
           then
-            Some (item ~label:("./" ^ entry) ~kind:19 ~detail:"local module" ())
+            Some
+              (Driver_lsp_item.item ~label:("./" ^ entry) ~kind:19
+                 ~detail:"local module" ())
           else None)
     with Sys_error _ -> []
   in
   stdlib @ siblings
-
-(* Intrinsic completion: the cursor is right after [@] or after a
-   partial intrinsic name. Items insert the name and a parenthesized
-   argument snippet; the [@] the user typed stays. *)
-let intrinsic_items =
-  List.map
-    (fun (intrinsic : Driver_lsp_intrinsics.t) ->
-      item ~label:intrinsic.name ~kind:3 ~detail:intrinsic.signature
-        ~doc:(Driver_lsp_intrinsics.hover_markdown intrinsic)
-        ~insert:intrinsic.snippet ~snippet:true ())
-    Driver_lsp_intrinsics.all
 
 let at_intrinsic text offset =
   let start = ref offset in
@@ -159,7 +122,6 @@ let at_intrinsic text offset =
   done;
   if !start = 0 || text.[!start - 1] <> '@' then false
   else
-    (* Not inside a string or a line comment on this line. *)
     let line_start, _ = Driver_lsp_pos.line_bounds text offset in
     let prefix = String.sub text line_start (!start - 1 - line_start) in
     let quotes =
@@ -175,77 +137,36 @@ let at_intrinsic text offset =
     in
     not (has_comment 0)
 
-(* Receiver chain when the cursor is in member position: [alias.] or
-   [alias.part]. Returns the chain without the partial member. *)
-let member_receiver text offset =
-  let chain, _ = Driver_lsp_pos.chain_before text offset in
-  let before = max 0 (offset - 1) in
-  if offset > 0 && text.[before] = '.' then
-    (* Cursor right after the dot. When a member name already follows the
-       cursor it is part of the chain and not part of the receiver. *)
-    match Driver_lsp_pos.word_at text offset with
-    | Some (_, start, _) when start = offset -> (
-        match List.rev chain with
-        | _member :: receiver_rev ->
-            if receiver_rev = [] then None else Some (List.rev receiver_rev)
-        | [] -> None)
-    | _ -> if chain = [] then None else Some chain
-  else
-    match Driver_lsp_pos.word_at text offset with
-    | Some (_, start, _) when start >= 1 && text.[start - 1] = '.' -> (
-        match List.rev chain with
-        | _partial :: receiver_rev -> Some (List.rev receiver_rev)
-        | [] -> None)
-    | _ -> None
-
-let member_items ~cache ?(roots = []) ~documents ~uri target text offset
-    receiver =
-  let items decls =
-    Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target decls
-    |> List.map (fun member -> decl_item ~method_:(member.dkind = KFn) member)
+(* Attributes the compiler implements. Recognized but unimplemented
+   attributes (#[blocking], #[repr], ...) are left out: completing
+   them would insert code the compiler refuses. *)
+let attribute_items =
+  let snippet label detail insert =
+    Driver_lsp_item.item ~label ~kind:15 ~detail ~insert ~snippet:true ()
   in
-  match receiver with
-  | [ alias ]
-    when List.exists
-           (fun (name, _, _) -> name = alias)
-           (import_bindings target text) ->
-      Driver_lsp_resolve.module_members ~roots ~documents ~uri target text alias
-      |> items
-  | _ -> (
-      match
-        Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents ~uri
-          target text receiver
-      with
-      | Some decl
-        when match decl.dkind with
-             | KStruct | KEnum | KType -> true
-             | _ -> false ->
-          Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target text
-            decl
-          |> items
-      | Some decl -> (
-          match
-            Driver_lsp_resolve.type_decl_of ~roots ~documents ~uri target text
-              decl
-          with
-          | Some type_decl ->
-              Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
-                text type_decl
-              |> items
-          | None -> [])
-      | None -> (
-          (* Receiver is a value whose declaration resolve_chain could not
-             type, or a field chain: try resolving the receiver as a type
-             path first, then give up honestly with no items. *)
-          match
-            Driver_lsp_resolve.resolve_type_path ~roots ~documents ~uri target
-              text receiver
-          with
-          | Some type_decl ->
-              Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
-                text type_decl
-              |> items
-          | None -> []))
+  [
+    snippet "inline" "inline this function" "inline";
+    snippet "cold" "mark this function cold" "cold";
+    snippet "deprecated" "warn at call sites" "deprecated(\"$1\")";
+    snippet "allow" "silence one warning here" "allow($1)";
+    snippet "c" "C layout for this struct" "c";
+    snippet "packed" "packed layout for this struct" "packed";
+    snippet "align" "alignment for this struct" "align($1)";
+    snippet "callconv" "calling convention" "callconv(\"$1\")";
+    snippet "link" "link a library" "link(\"$1\")";
+    snippet "tag" "tag this test" "tag(\"$1\")";
+  ]
+
+let at_attribute text offset =
+  let line_start, _ = Driver_lsp_pos.line_bounds text offset in
+  let prefix = String.sub text line_start (offset - line_start) in
+  let rec find i =
+    if i + 1 >= String.length prefix then false
+    else if prefix.[i] = '#' && prefix.[i + 1] = '[' then
+      not (String.contains (String.sub prefix i (String.length prefix - i)) ']')
+    else find (i + 1)
+  in
+  find 0
 
 let general_items ~cache ?(roots = []) ~documents ~uri target text =
   let own = declarations ~uri target text in
@@ -263,239 +184,320 @@ let general_items ~cache ?(roots = []) ~documents ~uri target text =
   let enrich decls =
     Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target decls
   in
-  let decl_items = List.map decl_item (enrich (dedupe own)) in
+  let decl_items = List.map Driver_lsp_item.decl_item (enrich (dedupe own)) in
   let local_items =
     local
     |> List.filter (fun d ->
         d.dkind = KParam || d.dkind = KVar || d.dkind = KConst)
-    |> dedupe |> enrich |> List.map decl_item
+    |> dedupe |> enrich
+    |> List.map Driver_lsp_item.decl_item
   in
   let type_items =
     List.map
-      (fun name -> item ~label:name ~kind:7 ~detail:"builtin type" ())
+      (fun name ->
+        Driver_lsp_item.item ~label:name ~kind:7 ~detail:"builtin type" ())
       builtin_types
   in
   decl_items @ local_items @ type_items @ keyword_items
+  @ Driver_lsp_autoimport.items ~roots ~documents ~uri target text
+
+(* The dot the cursor is completing after, and the partial word after
+   it: [point.|], [point.x|], [.Gre|]. [None] when the cursor is not
+   after a dot. A range or spread dot ([1..], [...xs]) is not a
+   member dot. *)
+let dot_context text offset =
+  let partial_start, partial_end =
+    match Driver_lsp_pos.word_at text offset with
+    | Some (_, start, stop) when start <= offset && offset <= stop ->
+        (start, stop)
+    | _ -> (offset, offset)
+  in
+  if partial_start = 0 || text.[partial_start - 1] <> '.' then None
+  else
+    let dot = partial_start - 1 in
+    if dot > 0 && text.[dot - 1] = '.' then None
+    else if
+      partial_end < String.length text
+      && text.[partial_end] = '.'
+      && partial_start = partial_end
+    then None
+    else Some (dot, partial_start, partial_end)
+
+(* Start of the receiver expression ending at [receiver_end]: a name
+   chain, a bracketed expression ([make()], [xs[0]], [Point { .. }],
+   [(p)]), or a string literal. *)
+let receiver_span target text receiver_end =
+  let chain, chain_start = Driver_lsp_pos.chain_before text receiver_end in
+  if chain <> [] then Some (chain_start, Some chain)
+  else if receiver_end = 0 then None
+  else
+    match text.[receiver_end - 1] with
+    | ')' | ']' | '}' ->
+        let toks =
+          Driver_lsp_scan.tokens target text
+          |> List.filter (fun (tok : T.t) ->
+              tok.span.Va_base.Span.end_off <= receiver_end)
+          |> Array.of_list
+        in
+        let rec match_open i depth =
+          if i < 0 then None
+          else
+            match toks.(i).T.kind with
+            | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
+                match_open (i - 1) (depth + 1)
+            | T.Punct (T.LParen | T.LBracket | T.LBrace) ->
+                if depth = 0 then Some toks.(i).T.span.Va_base.Span.start_off
+                else match_open (i - 1) (depth - 1)
+            | _ -> match_open (i - 1) depth
+        in
+        let last = Array.length toks - 1 in
+        if last < 1 then None
+        else
+          Option.map
+            (fun open_start ->
+              (* A call or record receiver starts at its callee or
+                 type name, before the bracket: [make_point().],
+                 [Point { x: 1 }.]. *)
+              let before_chain, before_start =
+                Driver_lsp_pos.chain_before text open_start
+              in
+              if before_chain <> [] then (before_start, None)
+              else (open_start, None))
+            (match_open (last - 1) 0)
+    | '"' ->
+        let rec find_open i =
+          if i < 0 || text.[i] = '\n' then None
+          else if text.[i] = '"' then Some i
+          else find_open (i - 1)
+        in
+        Option.map (fun start -> (start, None)) (find_open (receiver_end - 2))
+    | _ -> None
+
+let member_items ~cache ~roots ~documents ~uri target text dot partial_end =
+  (* [maybe.?.] unwraps the optional first; the receiver for typing
+     is the whole [maybe.?], the chain is [maybe]. *)
+  let receiver_end = dot in
+  let chain_hint =
+    if dot >= 2 && text.[dot - 1] = '?' && text.[dot - 2] = '.' then
+      let chain, start = Driver_lsp_pos.chain_before text (dot - 2) in
+      if chain = [] then None else Some (start, Some chain)
+    else receiver_span target text receiver_end
+  in
+  match chain_hint with
+  | None -> []
+  | Some (receiver_start, chain) -> (
+      match
+        Driver_lsp_infer.receiver_members ~cache ~roots ~documents ~uri target
+          text ~receiver_start ~receiver_end ~partial_end ~chain
+      with
+      | None -> []
+      | Some (Driver_lsp_infer.Decls (members, subst)) ->
+          let members =
+            Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
+              members
+          in
+          List.map
+            (fun member ->
+              let detail = Driver_lsp_infer.substitute subst member.ddetail in
+              Driver_lsp_item.decl_item member ~method_:(member.dkind = KFn)
+                ~detail)
+            members
+      | Some (Driver_lsp_infer.Builtin_len receiver_ty) ->
+          [
+            Driver_lsp_item.builtin_item ~label:"len" ~kind:5
+              ~detail:"len: usize"
+              ~doc:
+                ("Length of this `" ^ receiver_ty
+               ^ "` in elements (bytes for `str`).");
+          ]
+      | Some (Driver_lsp_infer.Record_fields fields) ->
+          List.map
+            (fun (name, ty) ->
+              Driver_lsp_item.builtin_item ~label:name ~kind:5
+                ~detail:(name ^ ": " ^ ty)
+                ~doc:"")
+            fields)
+
+(* Shorthand variants: [.Green] with no enum named. The expected type
+   decides when the context supplies one; otherwise every visible
+   enum's variants are offered with their qualified detail, so the
+   choice is visible instead of guessed. *)
+let shorthand_items ~roots ~documents ~uri target text dot =
+  let expected =
+    Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri target text
+      (dot + 1)
+  in
+  let enums =
+    match expected with
+    | [] -> Driver_lsp_infer.visible_enums ~roots ~documents ~uri target text
+    | _ -> expected
+  in
+  enums
+  |> List.concat_map (fun enum ->
+      enum.dchildren
+      |> List.filter (fun decl -> decl.dkind = KVariant)
+      |> List.map (fun variant ->
+          Driver_lsp_item.decl_item variant
+            ~sort:((if expected = [] then "b" else "a") ^ variant.dname)))
+  |> List.sort_uniq (fun a b ->
+      compare
+        (field "detail" a, field "label" a)
+        (field "detail" b, field "label" b))
+
+let type_items ~cache ~roots ~documents ~uri target text =
+  general_items ~cache ~roots ~documents ~uri target text
+  |> List.filter (fun item ->
+      match field "kind" item with
+      | Some (JNum kind) -> kind = 7.0 || kind = 13.0 || kind = 22.0
+      | _ -> false)
+
+let in_literal_or_comment target text offset =
+  Driver_lsp_scan.tokens target text
+  |> List.exists (fun (tok : T.t) ->
+      tok.span.Va_base.Span.start_off < offset
+      && offset < tok.span.end_off
+      &&
+      match tok.kind with
+      | T.Literal _ | T.Doc_comment _ -> true
+      | T.Eof | T.Ident | T.Keyword _ | T.Attribute_open | T.Intrinsic
+      | T.Newline | T.Punct _ ->
+          false)
 
 let completion ~cache ?(roots = []) ~documents ~uri target text offset =
   match import_partial text offset with
   | Some _ -> import_items ~uri
+  | None when in_literal_or_comment target text offset -> []
   | None -> (
-      if at_intrinsic text offset then intrinsic_items
+      if at_intrinsic text offset then
+        List.map Driver_lsp_item.intrinsic_item Driver_lsp_intrinsics.all
+      else if at_attribute text offset then attribute_items
       else
-        match member_receiver text offset with
-        | Some receiver ->
-            member_items ~cache ~roots ~documents ~uri target text offset
-              receiver
-        | None -> general_items ~cache ~roots ~documents ~uri target text)
-
-(* Signature help: find the unmatched open paren before the cursor over
-   the token stream, count top-level commas inside it, and resolve the
-   callee chain in front of it. *)
-let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
-  let toks =
-    Driver_lsp_scan.tokens target text
-    |> List.filter (fun (tok : T.t) -> tok.span.Va_base.Span.end_off <= offset)
-  in
-  let arr = Array.of_list toks in
-  let rec scan i depth commas =
-    if i < 0 then None
-    else
-      match arr.(i).T.kind with
-      | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
-          scan (i - 1) (depth + 1) commas
-      | T.Punct (T.LBracket | T.LBrace) ->
-          if depth > 0 then scan (i - 1) (depth - 1) commas
-          else scan (i - 1) depth commas
-      | T.Punct T.LParen ->
-          if depth = 0 then Some (i, commas)
-          else scan (i - 1) (depth - 1) commas
-      | T.Punct T.Comma when depth = 0 -> scan (i - 1) depth (commas + 1)
-      | _ -> scan (i - 1) depth commas
-  in
-  match scan (Array.length arr - 1) 0 0 with
-  | None -> JNull
-  | Some (open_idx, commas) -> (
-      (* Callee chain immediately before the open paren. *)
-      let rec chain i acc =
-        if i < 0 then acc
-        else
-          match arr.(i).T.kind with
-          | T.Ident ->
-              let acc = arr.(i).lexeme :: acc in
-              if i >= 2 && arr.(i - 1).T.kind = T.Punct T.Dot then
-                chain (i - 2) acc
-              else acc
-          | _ -> acc
-      in
-      let callee = chain (open_idx - 1) [] in
-      let intrinsic =
-        if open_idx >= 1 then
-          match arr.(open_idx - 1).T.kind with
-          | T.Intrinsic ->
-              let lexeme = arr.(open_idx - 1).T.lexeme in
-              let name =
-                if String.length lexeme > 0 && lexeme.[0] = '@' then
-                  String.sub lexeme 1 (String.length lexeme - 1)
-                else lexeme
-              in
-              Driver_lsp_intrinsics.find name
-          | _ -> None
-        else None
-      in
-      match intrinsic with
-      | Some intrinsic ->
-          let active =
-            match intrinsic.params with
-            | [] -> 0
-            | params -> min commas (List.length params - 1)
-          in
-          JObj
-            [
-              ( "signatures",
-                JArr
-                  [
-                    JObj
-                      [
-                        ("label", JStr intrinsic.signature);
-                        ( "parameters",
-                          JArr
-                            (List.map
-                               (fun param -> JObj [ ("label", JStr param) ])
-                               intrinsic.params) );
-                        ( "documentation",
-                          JObj
-                            [
-                              ("kind", JStr "markdown");
-                              ( "value",
-                                JStr
-                                  (Driver_lsp_intrinsics.hover_markdown
-                                     intrinsic) );
-                            ] );
-                      ];
-                  ] );
-              ("activeSignature", JNum 0.0);
-              ("activeParameter", JNum (float_of_int active));
-            ]
-      | None -> (
-          (* A variant payload constructor is a call like any other:
-             [Shape.Circle(radius: 1.0)] resolves through the chain,
-             and the shorthand [.Circle(radius: 1.0)] through the
-             expected type or the one enum declaring it. *)
-          let shorthand_callee =
-            match callee with
-            | [ word ]
-              when open_idx >= 3
-                   && arr.(open_idx - 2).T.kind = T.Punct T.Dot
-                   &&
-                   match arr.(open_idx - 3).T.kind with
-                   | T.Ident -> false
-                   | _ -> true ->
-                let expected =
-                  match
-                    Driver_lsp_field_at.field_name_at target text
-                      arr.(open_idx - 1).T.span.Va_base.Span.start_off
-                  with
-                  | Some (Driver_lsp_field_at.Shorthand expected) -> expected
-                  | _ -> None
-                in
-                Driver_lsp_at.shorthand_variant ~roots ~documents ~uri target
-                  text ~expected word
-            | _ -> None
-          in
-          let resolved =
-            match shorthand_callee with
-            | Some _ as found -> found
-            | None ->
-                Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents
-                  ~uri target text callee
-          in
-          match resolved with
-          | Some decl when decl.dkind = KFn || decl.dparams <> [] ->
-              let decl =
-                match
-                  Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
-                    [ decl ]
-                with
-                | enriched :: _ -> enriched
-                | [] -> decl
-              in
-              (* Named arguments may be written in any order, so the
-                 argument the cursor is in names its own parameter:
-                 [Shape.Rect(h: 2.0, w: |)] highlights [w]. The
-                 comma count is the fallback for positional calls. *)
-              let named_active =
-                let rec segment_start i depth =
-                  if i <= open_idx then open_idx + 1
-                  else
-                    match arr.(i).T.kind with
-                    | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
-                        segment_start (i - 1) (depth + 1)
-                    | T.Punct (T.LParen | T.LBracket | T.LBrace) ->
-                        if depth > 0 then segment_start (i - 1) (depth - 1)
-                        else i + 1
-                    | T.Punct T.Comma when depth = 0 -> i + 1
-                    | _ -> segment_start (i - 1) depth
-                in
-                let first = segment_start (Array.length arr - 1) 0 in
+        match
+          Driver_lsp_complete_ctx.case_items ~roots ~documents ~uri target text
+            offset
+        with
+        | Some items -> items
+        | None -> (
+            match dot_context text offset with
+            | Some (dot, _partial_start, partial_end) ->
+                let receiver_char = if dot = 0 then ' ' else text.[dot - 1] in
                 if
-                  first + 1 < Array.length arr
-                  && arr.(first).T.kind = T.Ident
-                  && arr.(first + 1).T.kind = T.Punct T.Colon
+                  Driver_lsp_pos.is_word_char receiver_char
+                  || List.mem receiver_char [ ')'; ']'; '}'; '"'; '?' ]
                 then
-                  let name = arr.(first).T.lexeme in
-                  let param_name param =
-                    match String.index_opt param ':' with
-                    | Some colon -> String.trim (String.sub param 0 colon)
-                    | None -> param
+                  member_items ~cache ~roots ~documents ~uri target text dot
+                    partial_end
+                else shorthand_items ~roots ~documents ~uri target text dot
+            | None ->
+                let fields =
+                  Driver_lsp_complete_ctx.field_items ~roots ~documents ~uri
+                    target text offset
+                in
+                if fields <> [] then
+                  fields
+                  @ general_items ~cache ~roots ~documents ~uri target text
+                else if
+                  Driver_lsp_complete_ctx.in_type_position target text offset
+                then type_items ~cache ~roots ~documents ~uri target text
+                else general_items ~cache ~roots ~documents ~uri target text))
+
+(* completionItem/resolve: the initial list carries only a reference;
+   highlighting an item re-reads its declaration and adds the
+   documentation (hover form plus doc comment) and the enriched
+   detail. An item whose reference no longer resolves comes back
+   unchanged rather than with invented documentation. *)
+let resolve_item ~cache ~roots ~documents ~target item =
+  let data = field "data" item in
+  let data_field name =
+    Option.bind data (fun data -> Option.bind (field name data) as_string)
+  in
+  let with_documentation detail documentation =
+    let fields =
+      match item with
+      | JObj fields ->
+          List.filter
+            (fun (name, _) -> name <> "detail" && name <> "documentation")
+            fields
+      | _ -> []
+    in
+    JObj
+      (fields
+      @ [ ("detail", JStr detail) ]
+      @
+      if documentation = "" then []
+      else
+        [
+          ( "documentation",
+            JObj [ ("kind", JStr "markdown"); ("value", JStr documentation) ] );
+        ])
+  in
+  let documentation_of decl =
+    let hover = if decl.dhover <> "" then decl.dhover else decl.ddetail in
+    "```va\n" ^ hover ^ "\n```"
+    ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
+  in
+  match data_field "va" with
+  | Some "intrinsic" -> (
+      match Option.bind (data_field "name") Driver_lsp_intrinsics.find with
+      | Some intrinsic ->
+          with_documentation intrinsic.signature
+            (Driver_lsp_intrinsics.hover_markdown intrinsic)
+      | None -> item)
+  | Some ("builtin" | "synthetic") ->
+      let detail = Option.value (data_field "detail") ~default:"" in
+      let doc = Option.value (data_field "doc") ~default:"" in
+      let note = Option.value (data_field "note") ~default:"" in
+      let documentation =
+        (if detail = "" then "" else "```va\n" ^ detail ^ "\n```")
+        ^ (if note = "" then "" else "\n\n" ^ note)
+        ^ if doc = "" then "" else "\n\n" ^ doc
+      in
+      with_documentation detail documentation
+  | Some "decl" -> (
+      match (data_field "uri", data_field "name") with
+      | Some decl_uri, Some name -> (
+          let start =
+            Option.bind data (fun data ->
+                Option.bind (field "start" data) as_int)
+          in
+          match Driver_lsp_resolve.text_of_uri ~documents decl_uri with
+          | None -> item
+          | Some decl_text -> (
+              let rec with_children decls =
+                List.concat_map (fun d -> d :: with_children d.dchildren) decls
+              in
+              let candidates =
+                with_children (declarations ~uri:decl_uri target decl_text)
+                @ locals ~uri:decl_uri target decl_text
+              in
+              let decl =
+                candidates
+                |> List.filter (fun decl ->
+                    decl.dname = name
+                    &&
+                    match start with
+                    | Some start -> decl.dspan.Va_base.Span.start_off = start
+                    | None -> true)
+                |> function
+                | first :: _ -> Some first
+                | [] -> None
+              in
+              match decl with
+              | None -> item
+              | Some decl ->
+                  let decl =
+                    match
+                      Driver_lsp_types.enrich_decls ~cache ~roots ~documents
+                        ~target [ decl ]
+                    with
+                    | enriched :: _ -> enriched
+                    | [] -> decl
                   in
-                  List.find_index
-                    (fun param -> param_name param = name)
-                    decl.dparams
-                else None
-              in
-              let active =
-                match named_active with
-                | Some index -> index
-                | None -> (
-                    match decl.dparams with
-                    | [] -> 0
-                    | params -> min commas (List.length params - 1))
-              in
-              JObj
-                [
-                  ( "signatures",
-                    JArr
-                      [
-                        JObj
-                          ([
-                             ("label", JStr decl.ddetail);
-                             ( "parameters",
-                               JArr
-                                 (List.map
-                                    (fun param ->
-                                      JObj [ ("label", JStr param) ])
-                                    decl.dparams) );
-                           ]
-                          @
-                          let documentation =
-                            match (decl.dnote, decl.ddoc) with
-                            | "", doc -> doc
-                            | note, "" -> note
-                            | note, doc -> note ^ "\n\n" ^ doc
-                          in
-                          if documentation = "" then []
-                          else
-                            [
-                              ( "documentation",
-                                JObj
-                                  [
-                                    ("kind", JStr "markdown");
-                                    ("value", JStr documentation);
-                                  ] );
-                            ]);
-                      ] );
-                  ("activeSignature", JNum 0.0);
-                  ("activeParameter", JNum (float_of_int active));
-                ]
-          | _ -> JNull))
+                  let detail =
+                    Option.value (data_field "detail") ~default:decl.ddetail
+                  in
+                  with_documentation detail (documentation_of decl)))
+      | _ -> item)
+  | _ -> item
+
+let signature_help = Driver_lsp_sighelp.signature_help

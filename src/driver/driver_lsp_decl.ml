@@ -83,9 +83,11 @@ type decl = {
   ddetail : string;
   dnote : string;
       (** One plain sentence under the signature in hover, for facts the
-          signature alone does not carry: a variant's parent enum and
-          discriminant, an enum's variant list. Empty when there is nothing to
-          add. *)
+          signature alone does not carry. Empty when there is nothing to add. *)
+  dhover : string;
+      (** Hover form when it differs from [ddetail], for example a variant's
+          [Green: Color = 5] against its qualified detail [Color.Green]. Empty
+          means hover shows [ddetail]. *)
   ddoc : string;
   duri : string;
   dkind : kind;
@@ -111,9 +113,9 @@ type decl = {
           exempt: it may call itself. *)
 }
 
-let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(doc = "")
-    ?(pub = false) ?(params = []) ?(children = []) ?ty ?import ?self ?parent
-    ?init ?(param_spans = []) ?(synthetic = false) ?(annotated = false)
+let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
+    ?(doc = "") ?(pub = false) ?(params = []) ?(children = []) ?ty ?import ?self
+    ?parent ?init ?(param_spans = []) ?(synthetic = false) ?(annotated = false)
     ?init_span () =
   {
     dname = name;
@@ -121,6 +123,7 @@ let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(doc = "")
     dfull = full;
     ddetail = detail;
     dnote = note;
+    dhover = hover;
     ddoc = doc;
     duri = uri;
     dkind = kind;
