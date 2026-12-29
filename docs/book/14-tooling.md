@@ -105,9 +105,7 @@ va build hello.va --release-fast -o hello-rf
 ```
 
 Dropping a check in `release-fast` never means undefined behavior is emitted; it means a bug that
-would have panicked can produce a wrong answer instead. Status note: `--release-small` currently
-fails in the backend with an `llc` optimization level error. The CLI accepts it; do not rely on it
-yet.
+would have panicked can produce a wrong answer instead.
 
 ### Targets, freestanding, sanitizers, debug info, libraries
 
@@ -115,7 +113,8 @@ Compile commands accept these options:
 
 | Option | Meaning |
 | --- | --- |
-| `-t`, `--target <ARCH-OS>` | Target triple. Default is the host. See `va targets`. |
+| `-t`, `--target <ARCH-OS[-ABI]>` | Target triple. The ABI is the libc opt-in: `gnu`/`musl`/`msvc` auto-link that libc, `none` links no libc. Default resolution is described below. See `va targets`. |
+| `--static` | Link libc statically. Only for `gnu`/`musl` targets, which are dynamic by default. Linux `none` is already static. |
 | `--freestanding` | Build without a hosted runtime. |
 | `--sanitize <address,leak,thread,undefined>` | Enable sanitizer checks. |
 | `-g`, `--debug-info` | Emit debug info for `gdb` and `lldb`. |
@@ -128,6 +127,8 @@ va build hello.va -t x86_64-linux -o hello-t
 va build hello.va -g -o hello-g
 va build hello.va --sanitize address -o hello-san
 va build hello.va -l m -o hello-lm
+va build hello.va -t x86_64-linux-gnu -o hello-gnu
+va build hello.va -t x86_64-linux-musl --static -o hello-musl
 va check -Werror unimp.va
 va check -Wno-unused unimp.va
 ```
@@ -368,6 +369,15 @@ completion, signature help, document and workspace symbols, document highlight, 
 selection ranges, semantic tokens, and code actions (format, organize imports). Point your editor's
 LSP client at `va lsp`.
 
+Editor diagnostics come from the same module loading as `va check`: relative imports, manifest
+dependencies, and real standard library sources are loaded transitively, so a member expression
+that the compiler resolves does not report a missing member in the editor, at any depth. If a
+dependency itself is broken, the importing file shows one diagnostic on the import naming the
+cause, rather than a cascade of missing-member errors, and fixing the dependency clears the
+importer without touching it. Open buffers win over disk, so diagnostics can differ from
+`va check` until you save. Warning policy flags and manifest or lockfile validation remain
+`va check` concerns.
+
 Completion is more than a word list. After a dot it offers the members of an imported module, the
 fields and variants of a type, and the fields of a variable with a named type annotation. Inside
 `@import("...")` it offers standard library package names and sibling modules. Typing `@` offers
@@ -434,10 +444,22 @@ version: 0.1.0
 lib: /tmp/va-head/_build/default/lib/va
 std: /tmp/va-head/_build/default/lib/va/std
 cache: /home/hatch/.cache/va
-target: x86_64-linux
+target: x86_64-linux-none
+arch: x86_64 (from host default (no manifest default))
+os: linux (from host default (no manifest default))
+abi: none (from host default (no manifest default))
+optimize: debug
+linkage: static, no libc, direct syscalls
+libc: not linked
 ```
 
 Your paths will differ. This is the first thing to paste into a bug report.
+The target lines show the resolved triple and where each part came
+from. Resolution order: `--target` with an explicit ABI wins; a
+`--target` without an ABI takes the manifest ABI when the manifest
+default is for the same OS, else the OS default `none`; with no flag,
+the manifest `[targets] default` in `va.toml` (a full triple, ABI
+included); with no manifest default, the host with ABI `none`.
 
 `va targets` lists supported target triples, one per line: `x86_64`, `aarch64`, `riscv64`, `x86`,
 `arm`, and `wasm32` across `linux`, `macos`, `windows`, `freebsd`, and `freestanding`. Pass one to
