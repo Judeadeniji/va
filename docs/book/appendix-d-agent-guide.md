@@ -155,10 +155,8 @@ fmt.println("value {}", [42])?
   `join()` or `detach()` exactly once on every path, or E0501. `join()`
   returns the value or a panic error; handle it like any error union with
   `@is_error`.
-- Status note: spawn with arguments is currently broken. Passing an
-  argument, `thread.spawn(work, 42)`, compiles but the child does not
-  receive it correctly. Spawn zero-argument functions and pass data another
-  way until this is fixed.
+- `thread.spawn(work, [42])` delivers the argument tuple to the
+  child by copy or move under the capture rules below.
 - Cancellation is explicit: blocking functions take a `backdrop.Backdrop` as
   their first parameter. There is no global cancellation state and no
   ambient context to look up.
@@ -171,10 +169,21 @@ fmt.println("value {}", [42])?
   `src.cancel()` and `src.close()` cancel immediately. The source
   and the view have no `clone()`. Node storage is quarantined in
   `alloc` until allocator teardown, so the allocator must outlive
-  every handle, view, and watcher. Forgetting a close is a compile
-  error, not a leak.
-- Values are copied across threads, not moved. A type containing a mutable
-  pointer or slice cannot be passed to `spawn` in safe code.
+  every handle, view, and watcher in every thread; moving a handle
+  does not extend the allocator's lifetime, and unsafe teardown
+  while any is live is undefined behavior at the unsafe site. The
+  no-UB promise for safe code is not met yet. Forgetting a close
+  is a compile error, not a leak.
+- Both backdrop handles are `#[synchronized]` standard library
+  types, compiler-validated over their complete safe interface,
+  and move across unscoped spawn, scope, and channels in safe
+  code. Capture consumes them; clone the owned handle first to
+  keep one. The `Backdrop` view is frame-bound: unscoped capture
+  and channel payloads containing a view are rejected. A user
+  type cannot claim `#[synchronized]` in this version.
+- Values cross threads by copy or move. A type containing a mutable
+  pointer or slice cannot be passed to `spawn` in safe code,
+  unless it is a synchronized type above.
 
 ## Imports and the standard library
 

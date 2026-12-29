@@ -162,12 +162,30 @@ error whose diagnostic names the allocator form.
 - Child, deadline, timeout, and scope nodes keep their existing
   runtime allocation and retention. The reference count field is
   part of the node layout; unowned nodes carry a count of zero.
-- Held for later slices, not part of this amendment's first slice:
-  the safely-transferable internally synchronized category that
-  would let `OwnedBackdrop`/`CancelSource` cross into unscoped
-  spawn in safe code, and type-based sink rules that would reject
-  storing or returning a `Backdrop` view by type. Until those land,
-  safe cross-thread explicit cancel remains unavailable.
+- Second slice landed: the safely-transferable internally
+  synchronized category. `OwnedBackdrop` and `CancelSource` are
+  declared `#[synchronized]`, a standard-library-only attribute in
+  this version, rejected plainly on user types. The compiler
+  validates the complete safe interface at the declaration (all
+  fields private, no method returning a pointer, slice, or
+  reference into internal state, every public or package method
+  classified internally synchronized or touching no shared state;
+  an unclassifiable method fails the declaration and is named, with
+  no grandfathering). Membership is never inferred from shape.
+  Members move by unscoped capture, spawn argument, scope capture,
+  and channel send in safe code; capture consumes must-consume
+  handles, and the capture environment is copied into the spawn so
+  a detached child never reads a returned parent frame. The
+  `Backdrop` view is not a member: unscoped capture and channel
+  payloads containing a view are rejected. Concurrent cancel is
+  idempotent, concurrent clone closes in any order are safe,
+  registration against final closure is ordered (blocked watchers
+  wake, late registration fails Canceled), and the wake descriptor
+  is written under the node lock so it cannot be closed and reused
+  mid-wake. Still held: general type-based sink rules that would
+  reject storing or returning a `Backdrop` view by type in every
+  position, and opening `#[synchronized]` to user types, which
+  needs its own ruling.
 
 ## References
 

@@ -63,10 +63,35 @@ from Chapter 4. In the branch where `@is_error(result)` is false, `result` is th
 
 A non-capturing closure works as the spawned function too: `thread.spawn(fn(): i32 { return 42 })` behaves exactly like spawning a named function with that body.
 
-Status note: `thread.spawn` also accepts an argument tuple in the design, as in
-`thread.spawn(add_one, [41])`, but at the time of writing the argument is not delivered
-correctly to the child. Do not rely on it yet. Spawn a named function or a non-capturing
-closure, and pass data through the mechanisms in the rest of this chapter.
+`thread.spawn` also accepts an argument tuple for a named function, delivered to the
+child by copy or move under the same rules as captures:
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+const io = @import("io")
+
+fn add_one(n: i32): i32 {
+    return n + 1
+}
+
+fn main(): void | io.IoError {
+    const h = thread.spawn(add_one, [41])
+    const result = h.join()
+    if @is_error(result) {
+        fmt.println("child panicked")?
+        return
+    }
+    fmt.println("{}", [result])?
+    return
+}
+```
+
+Output:
+
+```text
+42
+```
 
 ## Panics stop at the thread boundary
 
@@ -178,30 +203,17 @@ given, so there is no data race to construct in safe code: two threads never hol
 mutable aliases to the same memory unless you go through `unsafe` (Chapter 13) or a
 synchronization primitive.
 
-The flip side is that a closure cannot capture your locals and carry them into an
-unscoped spawn. Your frame may return before the child runs, and the capture would
-dangle. The compiler rejects it:
+A closure may capture values into an unscoped spawn when every capture moves by copy:
+scalars, aggregates of scalars, and synchronized handles (below). The capture
+environment is copied into the spawn, so your frame may return before the child runs.
+Capturing a must-consume handle consumes it, exactly like passing it as an argument:
+clone first if you need to keep one.
 
-```va-fragment
-const thread = @import("thread")
-
-fn main(): i32 {
-    const x = 42
-    const h = thread.spawn(fn(): i32 { return x })
-    h.detach()
-    return 0
-}
-```
-
-```text
-error[E0510]: `closure` points into the current function call and
-cannot escape via unscoped thread.spawn capture, because it would
-dangle after the function returns. Return a copy, or allocate it
-somewhere that lives longer
-```
-
-This is the escape analysis from Chapter 5 doing its job across a thread boundary. The
-fix the diagnostic suggests is the real fix: give the child data it owns.
+What still cannot cross unscoped is anything that points into your frame or into
+mutable storage another thread could write: a `var`, a slice, a pointer, or a
+frame-bound view such as `backdrop.Backdrop`. The compiler rejects those at the spawn
+site and names the field or binding that cannot cross. Inside `thread.scope` the frame
+outlives the child, so borrowing captures are allowed there under the rules below.
 
 ## Structured concurrency with thread.scope
 
@@ -282,11 +294,10 @@ Output:
 answer 42
 ```
 
-The same capturing closure that `thread.spawn` rejected outside a scope is accepted
-here, because the scope joins the child before `base` can go away. Anything mutable, or
-containing a pointer or slice, still crosses by copy or not at all in safe code. When in
-doubt, structure the fan-out as a scope: it is the form the compiler can reason about
-best.
+Borrowing captures like `base` and `label` are accepted here because the scope joins
+the child before they can go away. Anything mutable, or containing a pointer or slice,
+still crosses by copy or not at all in safe code. When in doubt, structure the fan-out
+as a scope: it is the form the compiler can reason about best.
 
 ## What may cross to another thread
 
@@ -306,6 +317,25 @@ once, or is internally synchronized. In practice:
   stops a parent write racing a child read.
 - Allocator thread-safety lives in the type: concrete thread-safe
   allocator types cross, the erased `mem.Allocator` does not.
+- Internally synchronized standard library types cross by move:
+  `backdrop.OwnedBackdrop` and `backdrop.CancelSource` are the
+  current members. They are declared `#[synchronized]` in the
+  standard library, and the compiler validates the complete safe
+  interface at the declaration: every field private, no method
+  returning a pointer, slice, or reference into internal state, and
+  every public method either internally synchronized or touching
+  no shared state. A method the compiler cannot classify fails the
+  declaration and is named, so adding a method that exposes
+  internals loses transferability loudly in the same build.
+  Membership is never inferred from a type's shape, and in this
+  version a user type cannot claim `#[synchronized]`: the attribute
+  is standard-library-only and is rejected plainly elsewhere.
+  Clone an `OwnedBackdrop` before capture if the parent keeps one;
+  `CancelSource` has no clone, so moving it moves the one
+  cancelling authority. Both also move through channels. The
+  `Backdrop` view is not a member: it stays frame-bound, cannot be
+  captured into an unscoped spawn, and cannot be stored in a
+  channel. Send an `OwnedBackdrop` and derive the view per call.
 - A function type does not show what the function captures, so a
   function value may cross only when the compiler knows its
   captures: a named function, or a closure literal whose captures
@@ -322,8 +352,8 @@ through a synchronized type, or wrap the spawn in `unsafe` if you
 have arranged the synchronization yourself. Races through `unsafe`
 or FFI are undefined behavior. Atomics, mutexes that own their
 data, frozen read-only values, and channels are the synchronized
-types, covered next. The no-UB promise is not fully met yet; the
-status note at the end says where the remaining gaps are.
+types, covered next. The no-UB promise is not met yet; the status
+note at the end says where the remaining gaps are.
 
 ## Atomics
 
@@ -674,6 +704,55 @@ Moving a handle somewhere else does not extend the allocator's lifetime. This do
 change VA's safety status: the no-UB promise for safe code is not met yet, and unsafe
 teardown that breaks the obligation above is undefined behavior at the unsafe site.
 
+Because both handles are synchronized types, cancelling from another thread is safe
+code. Move the source into the child, or clone the owned handle into it, and keep the
+view in the thread that blocks:
+
+```va
+const fmt = @import("fmt")
+const backdrop = @import("backdrop")
+const heap = @import("heap")
+const thread = @import("thread")
+const time = @import("time")
+
+fn main(): void | error {
+    var alloc = heap.page()
+    const pair = backdrop.with_cancel(alloc)?
+    const owned = pair.0
+    const src = pair.1
+    const bd = owned.backdrop()
+    const h = thread.spawn(fn(): void {
+        _ = thread.sleep(backdrop.root(), time.Duration.from_millis(50))
+        src.cancel()
+        src.close()
+        return
+    })
+    const slept = thread.sleep(bd, time.Duration.from_seconds(5))
+    const cancelled = @is_error(slept) && slept == backdrop.BackdropError.Canceled
+    _ = h.join()
+    owned.close()
+    fmt.println("cancelled {}", [cancelled])?
+    return
+}
+```
+
+Output:
+
+```text
+cancelled true
+```
+
+Capturing `src` consumed it: using `src` again in the parent is the same
+already-finished error as closing twice. Concurrent `cancel()` calls are idempotent,
+concurrent closes of clones in any order are safe, and only the final owned close
+cancels on its own. Registration against closure is ordered too: a watcher blocked
+when the final close lands wakes with `Canceled`, and a blocking call started after
+closure fails `Canceled` at once instead of waiting. Moving a handle to another
+thread does not move the allocator obligation with it: the allocator must still
+outlive every handle, view, and watcher in every thread, and unsafe teardown while
+any is live is undefined behavior at the unsafe site. The no-UB promise for safe code
+is not met yet.
+
 ## Checking for cancellation
 
 Code that runs for a long time checks its backdrop as it goes. The polling form is
@@ -780,14 +859,10 @@ deadline. A regular file moves in chunks and one in-flight chunk
 cannot be cancelled. Cancelling `process.wait` stops waiting; it
 never kills the child.
 
-Two limits to know. Joining a thread is not cancellable yet:
+One limit to know. Joining a thread is not cancellable yet:
 `h.join()` consumes the handle, and handing the handle back on
 cancel needs an ownership shape the language does not have yet, so
-there is no `join(bd)` form. And cancelling from another thread in
-safe code is not available yet: a backdrop view, an owned backdrop,
-or a cancel source cannot be moved or cloned into an unscoped spawn
-today, so cross-thread cancel currently needs the unsafe
-scoped-spawn capture shown in the test suite, or a deadline. On macOS, Windows, and WASI these
+there is no `join(bd)` form. On macOS, Windows, and WASI these
 signatures check but wake behaviour is unverified.
 
 ## Status: what is not here yet
@@ -807,9 +882,11 @@ Honest status, so you do not go looking for pieces that do not exist:
   `os.cpu_count()`), spawning that many children inside
   `thread.scope` and letting the scope join them. You own the
   workers, their storage, and their lifetime.
-- Join cancellation and safe cross-thread explicit cancel are not
-  here yet, for the ownership reasons above. The spawn argument
-  tuple is the other rough edge noted above.
+- Join cancellation is not here yet, for the ownership reason
+  above. `#[synchronized]` is standard-library-only in this
+  version: user types cannot claim internally synchronized
+  transfer yet, and opening the attribute needs its own design
+  ruling. The no-UB promise for safe code is not met yet.
 
 
 ## Common mistakes
@@ -818,8 +895,14 @@ Honest status, so you do not go looking for pieces that do not exist:
   detach it; the compiler insists, on every exit path.
 - Detaching by default. Detach only when you truly do not care about
   the result or the panic.
-- Capturing locals in a closure handed to unscoped `thread.spawn`.
-  Use `thread.scope` for borrowing, or give the child owned data.
+- Capturing a view, slice, pointer, or `var` in a closure handed
+  to unscoped `thread.spawn`. Move a synchronized handle or plain
+  data instead, or use `thread.scope` for borrowing. Capturing a
+  `backdrop.Backdrop` view unscoped is rejected; capture a clone
+  of the owned handle and derive the view inside the child.
+- Using a cancel source after capturing it into a child. Capture
+  consumes it. Clone the owned handle first if both sides need
+  one, and remember the source itself has no clone.
 - Forgetting `src.close()` after `src.cancel()`, or forgetting
   `owned.close()` altogether. Cancel fires the signal; the closes
   finish the handles. A `?` between creation and a close breaks the
@@ -851,8 +934,10 @@ Honest status, so you do not go looking for pieces that do not exist:
   finish each exactly once, with `join()` or `detach()` for handles
   and `close()` for owned backdrops and sources. Using one twice
   is an error.
-- Values are copied across threads. Capturing closures cannot escape
-  into an unscoped spawn.
+- Values are copied or moved across threads. Unscoped captures
+  must move by copy: scalars and synchronized handles cross,
+  views, slices, pointers, and `var` bindings do not. Capture
+  consumes must-consume handles.
 - `thread.scope { ... }` joins its children before the block exits,
   which makes borrowing `const` pointer-free values and static `str`
   safe inside the scope.
@@ -861,9 +946,14 @@ Honest status, so you do not go looking for pieces that do not exist:
   cancel source, or `mem.AllocError`; derive views with
   `owned.backdrop()`, clone the owned handle for another reference,
   and remember only the final owned close cancels while the node
-  storage stays retained until the allocator is torn down. Cancel
-  propagates to children. Poll `bd.is_done()`, or test `bd.check()`
-  with `@is_error`. Blocking functions take the backdrop first.
+  storage stays retained until the allocator is torn down, and
+  the allocator must outlive every handle, view, and watcher in
+  every thread. Both handles are `#[synchronized]` standard
+  library types and move across threads and channels in safe
+  code; the view does not. Cancel propagates to children. Poll
+  `bd.is_done()`, or test `bd.check()` with `@is_error`. Blocking
+  functions take the backdrop first. The no-UB promise for safe
+  code is not met yet.
 - Atomics, `parallel_chunks`, and the blocking `sync` primitives
   (mutex, rwlock, frozen, channels, once, semaphore, wait group,
   condvar) exist. Handles are must-consume and `share()` is the
