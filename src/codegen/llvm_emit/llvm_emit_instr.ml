@@ -188,7 +188,10 @@ let emit_instr st (instr : Mir.instr) =
   | Mir.Intrinsic (name, ty_arg, field, args) ->
       Ops.intrinsic st result name ty_arg field args unwind
   | Mir.Convert (v, target) ->
-      assign st result (V.convert st v (S.operand st v) target)
+      assign st result
+        (if T.is_float v.Mir.vty && T.int_bits ctx target <> None then
+           V.convert_checked_int st v (S.operand st v) target unwind
+         else V.convert st v (S.operand st v) target)
   | Mir.Aggregate (kind, values) -> (
       match result with
       | Some r ->

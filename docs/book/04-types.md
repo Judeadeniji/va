@@ -102,7 +102,7 @@ Output:
 -42 44
 ```
 
-Float to integer casts truncate toward zero for both signs. Integer to float casts produce the nearest representable
+Float to integer casts truncate toward zero for both signs and panic on NaN, infinity, or a value outside the target integer range. Integer to float casts produce the nearest representable
 float, an approximation for very large integers. Narrowing integer casts keep the low bits, so `u8(300)` is `44`.
 The cast is right there in the source, greppable and reviewable, which is the whole point.
 

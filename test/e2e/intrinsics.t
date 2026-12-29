@@ -196,3 +196,31 @@ Safe @bit_cast cannot forge invalid values or expose padding.
   > EOF
   $ ../../src/main.exe run bitcast_unsafe.va; echo "exit=$?"
   exit=42
+
+Plain float-to-integer casts panic instead of emitting poison.
+
+  $ cat > float_cast_ok.va <<'EOF'
+  > fn main(): i32 { return i32(42.9) }
+  > EOF
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode float_cast_ok.va; echo "$mode exit=$?"; done
+  debug exit=42
+  release-safe exit=42
+  release-fast exit=42
+  release-small exit=42
+  $ for expr in 'i32(1e30)' 'i32(-1e30)' 'i32(u32(-1.0))' 'i32(0.0 / 0.0)'; do printf 'fn main(): i32 { return %s }\n' "$expr" > float_cast_bad.va; for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode float_cast_bad.va >/dev/null 2>&1; echo "$expr $mode exit=$?"; done; done
+  i32(1e30) debug exit=101
+  i32(1e30) release-safe exit=101
+  i32(1e30) release-fast exit=101
+  i32(1e30) release-small exit=101
+  i32(-1e30) debug exit=101
+  i32(-1e30) release-safe exit=101
+  i32(-1e30) release-fast exit=101
+  i32(-1e30) release-small exit=101
+  i32(u32(-1.0)) debug exit=101
+  i32(u32(-1.0)) release-safe exit=101
+  i32(u32(-1.0)) release-fast exit=101
+  i32(u32(-1.0)) release-small exit=101
+  i32(0.0 / 0.0) debug exit=101
+  i32(0.0 / 0.0) release-safe exit=101
+  i32(0.0 / 0.0) release-fast exit=101
+  i32(0.0 / 0.0) release-small exit=101
