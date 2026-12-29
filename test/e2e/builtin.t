@@ -288,7 +288,7 @@ and importing under another name does not unlock the bare name.
   $ ../../src/main.exe run alias.va
   alias ok
 
-Enum formatting: {} prints the backing integer; @name_of prints
+Enum formatting: {} prints the backing integer; @variant_of prints
 the variant name, for builtin enums, payload enums, and error
 enums alike.
 
@@ -299,10 +299,10 @@ enums alike.
   > enum Color { Red Green }
   > enum Shape { Circle(radius: f64) Empty }
   > enum(error) Problem { Missing, Broken }
-  > comptime const green: str = @name_of(Color.Green)
+  > comptime const green: str = @variant_of(Color.Green)
   > fn main(): void | io.IoError {
-  >     fmt.println("os={} name={} abi={}", [builtin.os, @name_of(builtin.os), @name_of(builtin.abi)])?
-  >     fmt.println("{} {} {} {}", [Color.Green, green, @name_of(Shape.Circle(1.5)), @name_of(Problem.Missing)])?
+  >     fmt.println("os={} name={} abi={}", [builtin.os, @variant_of(builtin.os), @variant_of(builtin.abi)])?
+  >     fmt.println("{} {} {} {}", [Color.Green, green, @variant_of(Shape.Circle(1.5)), @variant_of(Problem.Missing)])?
   >     return
   > }
   > EOF

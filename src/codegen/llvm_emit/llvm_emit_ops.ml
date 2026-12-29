@@ -215,7 +215,7 @@ let intrinsic st result name ty_arg field args unwind =
   let ctx = st.S.env.ctx in
   let bits = T.ptr_bits ctx in
   match (name, args, result) with
-  | "name_of", a :: names, Some _ when names <> [] ->
+  | "variant_of", a :: names, Some _ when names <> [] ->
       (* Args after the enum value are the variant name strings in
          tag order, plus a fallback last. Select by tag. *)
       let tag = S.fresh st in

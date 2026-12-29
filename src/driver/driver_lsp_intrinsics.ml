@@ -113,12 +113,18 @@ let all =
         "Test whether an error union value (T | E) holds an error. Inside the \
          branch where it is false, x narrows to the success type T."
       ~snippet:"is_error($1)" ();
-    make ~name:"name_of" ~signature:"@name_of(value: enum): str"
+    make ~name:"name_of" ~signature:"@name_of(decl): str"
+      ~doc:
+        "Compile-time name of a declaration as a str: the last identifier as \
+         written, for types, functions, consts, fields, variants, bindings, \
+         and module members. The operand is not evaluated."
+      ~snippet:"name_of($1)" ();
+    make ~name:"variant_of" ~signature:"@variant_of(value: enum): str"
       ~doc:
         "Variant name of an enum or error-enum value as a str, for example \
-         @name_of(color) is \"Green\" when color is Color.Green. Formatting an \
-         enum with {} prints its backing integer instead."
-      ~snippet:"name_of($1)" ();
+         @variant_of(color) is \"Green\" when color is Color.Green. Formatting \
+         an enum with {} prints its backing integer instead."
+      ~snippet:"variant_of($1)" ();
     make ~name:"int_cast" ~signature:"@int_cast(x: numeric): T"
       ~doc:
         "Checked numeric conversion to the target type T. T is not written at \

@@ -50,7 +50,8 @@ expected type, the annotation or return type, and is required there.
 | `@volatile_load` | `@volatile_load(p: *T): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
 | `@volatile_store` | `@volatile_store(p: *T, value: T): void` | Store that the compiler must not cache, merge, or elide. | no, see note |
 | `@is_error` | `@is_error(x: T | E): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
-| `@name_of` | `@name_of(value: enum): str` | Variant name of an enum value (error enums and `builtin` enums included). | no |
+| `@name_of` | `@name_of(decl): str` | Compile-time name of a declaration as a str. | no |
+| `@variant_of` | `@variant_of(value: enum): str` | Variant name of an enum value (error enums and `builtin` enums included). | no |
 | `@unchecked_index` | `@unchecked_index(xs: []T, i: integer): T` | Index a slice with no bounds check. Out of range is on you. | yes |
 
 Status notes, verified against the current compiler:

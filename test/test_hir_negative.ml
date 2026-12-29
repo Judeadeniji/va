@@ -502,11 +502,11 @@ fn main(): void | i.IoError {
     return
 }
 |};
-  show "name_of needs an enum" {|fn f(): str { return @name_of(42) }
+  show "variant_of needs an enum" {|fn f(): str { return @variant_of(42) }
 |};
   show "name_of arity"
     {|enum Color { Red, Green }
-fn f(): str { return @name_of() }
+fn f(): str { return @variant_of() }
 |};
   [%expect
     {|
@@ -559,8 +559,8 @@ fn f(): str { return @name_of() }
     E0200: `fmt` is not defined here. Import it first: `const fmt = @import("fmt")`
     imported alias resolves:
     ok
-    name_of needs an enum:
-    E0318: @name_of takes an enum value and returns its variant name as a str, for example `@name_of(color)`. Got i32
+    variant_of needs an enum:
+    E0318: @variant_of takes an enum value and returns its variant name as a str, for example `@variant_of(color)`. Got i32
     name_of arity:
-    E0318: @name_of takes 1 argument(s), got 0
+    E0318: @variant_of takes 1 argument(s), got 0
     |}]

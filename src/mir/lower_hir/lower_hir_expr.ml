@@ -172,7 +172,7 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
       let values = List.map (lower_expr ops st) args in
       let values =
         match (name, ty_arg) with
-        | "name_of", Some (Hir.Ty_named path) ->
+        | "variant_of", Some (Hir.Ty_named path) ->
             (* Variant names ride along as string constants, plus a
                fallback for a tag no variant has (only reachable
                through unsafe bit tricks). Codegen selects by tag. *)
@@ -212,7 +212,7 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
            names are static strings. *)
         match (name, values) with
         | "ptr_cast", v :: _ -> v.Mir.vprov
-        | "name_of", _ -> Mir.Prov_static
+        | "variant_of", _ -> Mir.Prov_static
         | _ -> Mir.Prov_unknown
       in
       B.emit_value st "intrinsic" e.Hir.ety prov

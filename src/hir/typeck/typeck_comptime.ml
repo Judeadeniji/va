@@ -443,7 +443,7 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
             | Some n -> IInt (Int64.of_int n, Some "usize")
             | None -> raise Fail)
         | None -> raise Fail)
-    | "name_of", [ arg ] -> (
+    | "variant_of", [ arg ] -> (
         match eval_expr env arg with
         | IRecord (Some path, _) -> (
             match List.rev (String.split_on_char '.' path) with
