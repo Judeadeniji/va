@@ -98,10 +98,7 @@ let emit_instr st (instr : Mir.instr) =
            (slot_name slot))
   | Mir.Store (slot, v) ->
       let op = V.convert st v (S.operand st v) slot.Mir.sty in
-      S.line st
-        (Printf.sprintf "  store %s %s, ptr %s"
-           (T.llvm_ty ctx slot.Mir.sty)
-           op (slot_name slot))
+      S.emit_store st slot.Mir.sty op (slot_name slot)
   | Mir.Load_ptr p -> (
       (match result with
       | Some r -> san_check st (S.operand st p) r.Mir.vty
@@ -117,9 +114,7 @@ let emit_instr st (instr : Mir.instr) =
   | Mir.Store_ptr (p, v) ->
       san_check st (S.operand st p) v.Mir.vty;
       tsan_check st (S.operand st p) true;
-      S.line st
-        (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx v.Mir.vty)
-           (S.operand st v) (S.operand st p))
+      S.emit_store st v.Mir.vty (S.operand st v) (S.operand st p)
   | Mir.Field_addr (base, field) -> (
       let pointee = elem_ty base.Mir.vty in
       match T.field_index ctx pointee field with

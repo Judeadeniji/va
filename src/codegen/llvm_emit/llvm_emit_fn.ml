@@ -171,10 +171,8 @@ let emit_fn env (fn : Mir.fn) =
               S.line st
                 (Printf.sprintf "  %s = alloca %s" (slot_name slot)
                    (T.llvm_ty ctx slot.Mir.sty));
-              S.line st
-                (Printf.sprintf "  store %s %s, ptr %s"
-                   (T.llvm_ty ctx slot.Mir.sty)
-                   (T.zero ctx slot.Mir.sty) (slot_name slot));
+              S.emit_store st slot.Mir.sty (T.zero ctx slot.Mir.sty)
+                (slot_name slot);
               match dbg_subprogram with
               | Some scope ->
                   let line_no, _ = S.line_col_of env slot.Mir.sspan in

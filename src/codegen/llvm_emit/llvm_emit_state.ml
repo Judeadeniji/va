@@ -101,6 +101,19 @@ let operand st (v : Mir.value) =
 let ty st t = T.llvm_ty st.env.ctx t
 let zero st t = T.zero st.env.ctx t
 
+(* Storing a large zero aggregate as one [store ... zeroinitializer]
+   makes llc expand it element by element and crash (SIGBUS) at
+   64 KiB and above. Zeroing through the memset intrinsic is the same
+   semantics with a bounded instruction stream. *)
+let emit_store st t operand ptr =
+  let size, _ = T.size_align st.env.ctx t in
+  if operand = "zeroinitializer" && size > 4096 then
+    line st
+      (Printf.sprintf
+         "  call void @llvm.memset.p0.i%d(ptr %s, i8 0, i%d %d, i1 false)"
+         (T.ptr_bits st.env.ctx) ptr (T.ptr_bits st.env.ctx) size)
+  else line st (Printf.sprintf "  store %s %s, ptr %s" (ty st t) operand ptr)
+
 let string_global st s =
   match List.assoc_opt s st.env.strings with
   | Some name -> ("@" ^ name, String.length s)

@@ -65,18 +65,52 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       Typeck_ops.check_binary ctx env ~expected op a b span
         ~check_expr:(check checker)
   | Ast.Expr_range (a, b, incl) ->
-      let ea = Option.map (check checker ctx env ~expected:None) a in
+      let expected_elem =
+        match expected with Some (Hir.Ty_range t) -> Some t | _ -> None
+      in
+      let ea = Option.map (check checker ctx env ~expected:expected_elem) a in
       let eb =
         Option.map
           (check checker ctx env
-             ~expected:(Option.map (fun (x : Hir.expr) -> x.ety) ea))
+             ~expected:
+               (match expected_elem with
+               | Some _ as e -> e
+               | None -> Option.map (fun (x : Hir.expr) -> x.ety) ea))
           b
+      in
+      (* A literal endpoint adapts to the other endpoint's type, as in
+         binary operations: [0..view.len] is a [usize] range, not an
+         [i32] range carrying a [usize] end. Concrete endpoints of
+         different types are an error, never a silent mismatch in the
+         emitted pair. *)
+      let ea =
+        match (ea, eb) with
+        | Some x, Some y -> Some (Typeck_ops_bits.adapt_literal ctx x y.ety)
+        | _ -> ea
+      in
+      let eb =
+        match (ea, eb) with
+        | Some x, Some y -> Some (Typeck_ops_bits.adapt_literal ctx y x.ety)
+        | _ -> eb
       in
       let elem =
         match (ea, eb) with
-        | Some x, _ -> x.ety
+        | Some x, Some y ->
+            if
+              x.ety <> Hir.Ty_invalid && y.ety <> Hir.Ty_invalid
+              && not (T.ty_equal x.ety y.ety)
+            then
+              error ctx "E0305" span
+                ("range endpoints have different types: "
+               ^ Hir_pp.ty_to_string x.ety ^ " and " ^ Hir_pp.ty_to_string y.ety
+               ^ "; both ends of a range must share a type, convert one \
+                  explicitly, for example `" ^ Hir_pp.ty_to_string x.ety
+               ^ "(value)`");
+            x.ety
+        | Some x, None -> x.ety
         | None, Some y -> y.ety
-        | None, None -> Hir.Ty_int Hir.I32
+        | None, None -> (
+            match expected_elem with Some t -> t | None -> Hir.Ty_int Hir.I32)
       in
       mk (Hir.Ty_range elem) (Hir.Expr_range (ea, eb, incl)) span
   | Ast.Expr_call (callee, args) ->

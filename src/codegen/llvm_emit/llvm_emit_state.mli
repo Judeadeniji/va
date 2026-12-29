@@ -40,6 +40,12 @@ val fresh_label : state -> string -> string
 val operand : state -> Mir.value -> string
 val ty : state -> Mir.ty -> string
 val zero : state -> Mir.ty -> string
+
+val emit_store : state -> Mir.ty -> string -> string -> unit
+(** [emit_store st ty operand ptr]: store [operand] of type [ty] at [ptr]. A
+    large zero aggregate goes through [llvm.memset] instead of one giant
+    [store ... zeroinitializer], which crashes llc. *)
+
 val string_global : state -> string -> string * int
 
 val fn_name_args : state -> string
