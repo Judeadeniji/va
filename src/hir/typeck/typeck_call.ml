@@ -249,7 +249,30 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             (* A function-typed field is called as a value, not a method. *)
             None
         | recv_ty -> (
-            match T.method_ty ctx recv_ty id.name with
+            (* A real imported method wins over the compiler surface
+               table (backdrop/thread packages now define theirs). *)
+            let has_cross_module_method =
+              List.exists
+                (fun (_module_id, members) ->
+                  List.exists
+                    (fun (m : Hir.member) ->
+                      match (m.mem_kind, m.mem_ty, m.mem_vis) with
+                      | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
+                        when m.mem_name = id.name -> (
+                          match fn_ty.Hir.params with
+                          | (Some "self", self_ty, _) :: _ ->
+                              T.assignable ctx recv_ty self_ty
+                              || self_ty = Hir.Ty_pointer recv_ty
+                              || recv_ty = Hir.Ty_pointer self_ty
+                          | _ -> false)
+                      | _ -> false)
+                    members)
+                ctx.user_modules
+            in
+            match
+              if has_cross_module_method then None
+              else T.method_ty ctx recv_ty id.name
+            with
             | Some (Hir.Ty_fn fn_ty) ->
                 let hargs =
                   {

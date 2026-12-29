@@ -464,6 +464,12 @@ let intrinsic st result name ty_arg field args unwind =
       insert "i1" "true" "1, 0, 3, 0";
       insert (T.llvm_ty ctx alloc.Mir.vty) (S.operand st alloc) "1, 0, 3, 1";
       assign st result !step
+  | "fmt_writer_result", [ state; writer; status ], Some r ->
+      assign_typed st result
+        (Printf.sprintf
+           "call %s @__va_fmt_writer_result(ptr %s, ptr %s, i32 %s)"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st writer)
+           (S.operand st status))
   | "fmt_result", [ status ], Some r ->
       let ll = T.llvm_ty ctx r.Mir.vty in
       assign_typed st result

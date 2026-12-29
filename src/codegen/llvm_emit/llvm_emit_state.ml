@@ -250,24 +250,33 @@ let fn_target_symbol env path =
     | _ -> path
   in
   let joined = String.concat "." path in
-  match path with
-  | [ name ]
-    when match List.assoc_opt name env.local_fns with
-         | Some fn -> fn.Mir.fextern <> None
-         | None -> false ->
-      name
-  | [ name ] when List.mem_assoc name env.local_fns -> T.fn_symbol name
-  | [ name ] -> "va.method." ^ T.sanitize name
+  match List.rev path with
+  | last :: _
+    when String.starts_with ~prefix:"__va_host_" last
+         || String.starts_with ~prefix:"__va_backdrop_" last
+         || last = "__va_now_ns"
+         || last = "__va_captured_errno_value" ->
+      last
   | _ -> (
-      match List.assoc_opt joined env.local_fns with
-      | Some _ -> T.fn_symbol joined
-      | None ->
-          if
-            List.exists
-              (fun seg -> String.contains seg '.' || String.contains seg '/')
-              path
-          then T.fn_symbol joined
-          else "va.ext." ^ T.sanitize joined)
+      match path with
+      | [ name ]
+        when match List.assoc_opt name env.local_fns with
+             | Some fn -> fn.Mir.fextern <> None
+             | None -> false ->
+          name
+      | [ name ] when List.mem_assoc name env.local_fns -> T.fn_symbol name
+      | [ name ] -> "va.method." ^ T.sanitize name
+      | _ -> (
+          match List.assoc_opt joined env.local_fns with
+          | Some _ -> T.fn_symbol joined
+          | None ->
+              if
+                List.exists
+                  (fun seg ->
+                    String.contains seg '.' || String.contains seg '/')
+                  path
+              then T.fn_symbol joined
+              else "va.ext." ^ T.sanitize joined))
 
 let fn_thunk_symbol env path (v : Mir.value) =
   let target = fn_target_symbol env path in

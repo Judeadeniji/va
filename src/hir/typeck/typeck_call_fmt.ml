@@ -146,11 +146,22 @@ let check_fmt checker ctx env member args span ~check_expr =
             | _ -> None
           in
           match writer_name with
-          | Some ("io.stdout" | "io.stderr" | "io.sink()") -> ()
-          | _ ->
-              error ctx "E0310" writer.Ast.arg_span
-                "fmt.write currently supports `io.stdout`, `io.stderr`, and \
-                 `io.sink()` as the writer")
+          | Some
+              ( "io.stdout" | "io.stderr" | "io.sink()" | "io.stdout()"
+              | "io.stderr()" ) ->
+              ()
+          | _ -> (
+              (* Any `io.Writer` value or `&writer` works: the
+                 formatted text goes through its write function. *)
+              match (List.hd hargs).Hir.aexpr.ety with
+              | Hir.Ty_named [ "io"; "Writer" ]
+              | Hir.Ty_pointer (Hir.Ty_named [ "io"; "Writer" ]) ->
+                  ()
+              | _ ->
+                  error ctx "E0310" writer.Ast.arg_span
+                    "fmt.write needs an `io.Writer` as its first argument, for \
+                     example `fmt.write(io.stdout(), \"hi {}\", [name])` or \
+                     `fmt.write(&writer, \"hi {}\", [name])`"))
       | [] -> ())
   | _ -> ());
   (match template_arg with

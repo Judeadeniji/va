@@ -1,11 +1,11 @@
-/// Pure calendar and duration arithmetic.
+/// Calendar and duration arithmetic, plus clock reads.
 ///
-/// This package is freestanding: it converts between civil dates
-/// and day counts and does duration math, but it never reads a
-/// clock. Reading the wall clock is a hosted operation and lives
-/// with the hosted packages, not here.
+/// Date and duration math is pure. `now_monotonic()` and
+/// `now_wall()` read the hosted clocks.
 
 const mem = @import("mem")
+
+extern "c" fn __va_host_clock_ns(clock: i64): i64
 
 pub struct Duration {
     pub ns: i64
@@ -56,6 +56,19 @@ pub fn instant_add(t: Instant, d: Duration): Instant {
 
 pub fn instant_diff(a: Instant, b: Instant): Duration {
     return Duration { ns: a.ns - b.ns }
+}
+
+/// Monotonic clock reading. Never goes backwards; use it for
+/// measuring elapsed time and deadlines.
+pub fn now_monotonic(): Instant {
+    return Instant { ns: unsafe { __va_host_clock_ns(1) } }
+}
+
+/// Wall clock reading, nanoseconds since the Unix epoch. It can
+/// jump when the system clock is adjusted; use it for timestamps,
+/// not for measuring durations.
+pub fn now_wall(): Instant {
+    return Instant { ns: unsafe { __va_host_clock_ns(0) } }
 }
 
 pub struct Date {
@@ -176,6 +189,10 @@ test "time calendar" {
     const text = format_iso(buf[0..16], leap)
     if !@is_error(text) { assert(text == "2000-02-29", "format_iso") }
     assert(duration_seconds_total(duration_add(duration_seconds(2), duration_millis(500))) == 2, "duration math")
+    const t0 = now_monotonic()
+    const t1 = now_monotonic()
+    assert(t1.ns >= t0.ns, "monotonic does not go backwards")
+    assert(now_wall().ns > 1700000000000000000, "wall clock after 2023")
     var d: i64 = -100000
     while d <= 100000 {
         const date = civil_from_days(d)

@@ -1,0 +1,68 @@
+/// OS threads and structured concurrency.
+///
+/// `spawn` and `scope` are compiler forms: `thread.spawn(f)` starts
+/// a 1:1 OS thread and returns a must-consume `JoinHandle(T)`;
+/// `handle.join()` returns `T | PanicError`, so a child panic is a
+/// value. `thread.scope { ... }` joins every child at block exit.
+/// This package adds the hosted surface around them: sleeping,
+/// yielding, and thread identity. Sleeping takes a backdrop first,
+/// like every blocking operation.
+
+const backdrop = @import("backdrop")
+const time = @import("time")
+const os = @import("os")
+
+extern "c" fn __va_host_sleep_ns(ns: i64): i64
+extern "c" fn __va_host_yield(): i64
+extern "c" fn __va_host_gettid(): i64
+
+pub enum(error) PanicError {
+    Panicked
+}
+
+pub enum(error) ThreadError {
+    Interrupted,
+    Canceled
+}
+
+/// Sleep for `duration`, unless the backdrop finishes first.
+pub fn sleep(bd: backdrop.Backdrop, duration: time.Duration): void | ThreadError {
+    if bd.is_done() { return ThreadError.Canceled }
+    var remaining = duration.ns
+    while remaining > 0 {
+        const chunk = if remaining > 10000000 { i64(10000000) } else { remaining }
+        const r = unsafe { __va_host_sleep_ns(chunk) }
+        if r < 0 { return ThreadError.Interrupted }
+        remaining = remaining - chunk
+        if bd.is_done() { return ThreadError.Canceled }
+    }
+    return
+}
+
+/// How many worker threads make sense for CPU-bound work: the
+/// number of CPUs this process may run on. VA has no thread pool
+/// by design; size your own scoped workers with this, for example
+/// spawning `worker_count()` children inside `thread.scope` and
+/// joining them all at block exit.
+pub fn worker_count(): usize {
+    return os.cpu_count()
+}
+
+/// Offer the CPU to another runnable thread.
+pub fn yield_now(): void {
+    _ = unsafe { __va_host_yield() }
+    return
+}
+
+/// The operating system id of the current thread.
+pub fn current_id(): i64 {
+    return unsafe { __va_host_gettid() }
+}
+
+test "thread surface" {
+    const bd = backdrop.root()
+    assert(!@is_error(sleep(bd, time.duration_millis(1))), "sleep ok")
+    yield_now()
+    assert(current_id() > 0, "tid positive")
+    assert(worker_count() >= 1, "worker count at least one")
+}

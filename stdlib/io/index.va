@@ -2,9 +2,13 @@
 ///
 /// `Reader` and `Writer` are explicit vtables: a context pointer
 /// plus function fields. There is no hidden buffering or global
-/// stream state. `io.stdout`, `io.stderr`, and `io.stdin` are
-/// provided by the hosted runtime; everything in this file is
-/// freestanding and works over caller-provided buffers.
+/// stream state. The adapters work over caller-provided buffers;
+/// `stdin()`, `stdout()`, and `stderr()` are the hosted streams.
+
+const mem = @import("mem")
+
+extern "c" fn __va_host_read(fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_write(fd: i64, buf: [*]u8, len: i64): i64
 
 pub enum(error) IoError {
     WriteFailed,
@@ -172,6 +176,47 @@ pub fn copy_buf(dst: *Writer, src: *Reader, scratch: []u8): usize | IoError {
         total = total + n
     }
     return total
+}
+
+fn fd_read(ctx: *u8, buf: []u8): usize | IoError {
+    const fd: i64 = unsafe { @bit_cast(ctx) }
+    const r = unsafe { __va_host_read(fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
+    if r < 0 { return IoError.ReadFailed }
+    return usize(r)
+}
+
+fn fd_write(ctx: *u8, data: []u8): usize | IoError {
+    const fd: i64 = unsafe { @bit_cast(ctx) }
+    const r = unsafe { __va_host_write(fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
+    if r < 0 { return IoError.WriteFailed }
+    return usize(r)
+}
+
+fn fd_flush(ctx: *u8): void | IoError {
+    _ = ctx
+    return
+}
+
+fn fd_writer(fd: i64): Writer {
+    const ctx: *u8 = unsafe { @bit_cast(fd) }
+    return Writer { ctx: ctx, write: fd_write, flush: fd_flush }
+}
+
+/// The process standard input as a `Reader`.
+pub fn stdin(): Reader {
+    const ctx: *u8 = unsafe { @bit_cast(i64(0)) }
+    return Reader { ctx: ctx, read: fd_read }
+}
+
+/// The process standard output as a `Writer`. Unbuffered: every
+/// write goes straight to the operating system.
+pub fn stdout(): Writer {
+    return fd_writer(1)
+}
+
+/// The process standard error as a `Writer`.
+pub fn stderr(): Writer {
+    return fd_writer(2)
 }
 
 test "io adapters" {

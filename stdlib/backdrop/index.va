@@ -1,0 +1,94 @@
+/// Cancellation and deadlines.
+///
+/// A `Backdrop` is handed to blocking operations as their first
+/// parameter. `with_cancel()` returns the backdrop to hand out and
+/// the `CancelSource` you keep: `cancel()` fires the signal,
+/// `close()` finishes the source exactly once. Children derived
+/// before a cancel see it too.
+
+extern "c" fn __va_backdrop_new(parent: *u8, deadline: i64): *u8
+extern "c" fn __va_backdrop_cancel(node: *u8): void
+extern "c" fn __va_backdrop_close(node: *u8): void
+extern "c" fn __va_backdrop_is_done(node: *u8): bool
+extern "c" fn __va_backdrop_done_kind(node: *u8): i32
+extern "c" fn __va_now_ns(): i64
+
+pub enum(error) BackdropError {
+    Canceled,
+    DeadlineExceeded
+}
+
+pub struct Backdrop {
+    pub node: *u8,
+    pub reserved: *u8
+}
+
+pub struct CancelSource {
+    pub node: *u8,
+    pub reserved: *u8
+}
+
+/// The root backdrop: never cancelled, no deadline.
+pub fn root(): Backdrop {
+    return Backdrop { node: unsafe { @ptr_cast(0) }, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// A backdrop plus the source that cancels it.
+pub fn with_cancel(): [Backdrop, CancelSource] {
+    const node = unsafe { __va_backdrop_new(@ptr_cast(0), 0) }
+    const bd = Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
+    const src = CancelSource { node: node, reserved: unsafe { @ptr_cast(0) } }
+    return [bd, src]
+}
+
+pub fn child(self: Backdrop): Backdrop {
+    const node = unsafe { __va_backdrop_new(self.node, 0) }
+    return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// A child that is done once monotonic time reaches `deadline_ns`.
+pub fn with_deadline(self: Backdrop, deadline_ns: i64): Backdrop {
+    const node = unsafe { __va_backdrop_new(self.node, deadline_ns) }
+    return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// A child that is done after `timeout_ns` nanoseconds.
+pub fn with_timeout(self: Backdrop, timeout_ns: i64): Backdrop {
+    const now = unsafe { __va_now_ns() }
+    return self.with_deadline(now + timeout_ns)
+}
+
+pub fn is_done(self: Backdrop): bool {
+    return unsafe { __va_backdrop_is_done(self.node) }
+}
+
+/// Ok while the backdrop is live; the error says why it finished.
+pub fn check(self: Backdrop): void | BackdropError {
+    const kind = unsafe { __va_backdrop_done_kind(self.node) }
+    if kind == 1 { return BackdropError.Canceled }
+    if kind == 2 { return BackdropError.DeadlineExceeded }
+    return
+}
+
+pub fn cancel(self: CancelSource): void {
+    unsafe { __va_backdrop_cancel(self.node) }
+    return
+}
+
+pub fn close(self: CancelSource): void {
+    unsafe { __va_backdrop_close(self.node) }
+    return
+}
+
+test "backdrop cancel" {
+    const pair = with_cancel()
+    const bd = pair.0
+    const src = pair.1
+    assert(!bd.is_done(), "live before cancel")
+    assert(!@is_error(bd.check()), "check ok before cancel")
+    src.cancel()
+    assert(bd.is_done(), "done after cancel")
+    assert(@is_error(bd.check()), "check errors after cancel")
+    src.close()
+    assert(!root().is_done(), "root never done")
+}

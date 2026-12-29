@@ -111,7 +111,18 @@ let collect_declarations ctx (m : Mir.module_) local_names =
   List.iter
     (fun (fn : Mir.fn) ->
       match fn.Mir.fextern with
-      | Some _ when not fn.Mir.fhas_body ->
+      | Some _
+        when (not fn.Mir.fhas_body)
+             && not
+                  (let last =
+                     List.hd (List.rev (String.split_on_char '.' fn.Mir.fname))
+                   in
+                   String.starts_with ~prefix:"__va_host_" last
+                   || String.starts_with ~prefix:"__va_backdrop_" last
+                   || last = "__va_now_ns"
+                   || last = "__va_captured_errno_value") ->
+          (* __va_* symbols are defined by the runtime in this module;
+             a declaration would redefine them. *)
           let param_tys =
             List.map (fun (p : Mir.value) -> p.Mir.vty) fn.Mir.fparams
           in
@@ -166,9 +177,15 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                       in
                       if
                         (not (List.mem joined local_names))
+                        && (not
+                              (List.mem joined
+                                 [ "panic"; "assert"; "debug_assert" ]))
                         && not
-                             (List.mem joined
-                                [ "panic"; "assert"; "debug_assert" ])
+                             (String.starts_with ~prefix:"__va_host_" target
+                             || String.starts_with ~prefix:"__va_backdrop_"
+                                  target
+                             || target = "__va_now_ns"
+                             || target = "__va_captured_errno_value")
                       then add target (signature_decl ctx target callee);
                       match desc with
                       | Mir.Fn_value _ ->

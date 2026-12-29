@@ -210,19 +210,69 @@ let lower_fmt ops st (e : Hir.expr) callee args =
       (Mir.Addr_of slot) span
   in
   let alloc_value = ref None in
+  let writer_value = ref None in
   let target, template_arg, rest, initial_status =
     match member with
     | "write" | "writeln" -> (
         match plain with
-        | writer :: template :: rest ->
-            let fd =
+        | writer :: template :: rest -> (
+            let named_fd =
               match writer.Hir.aexpr.Hir.edesc with
-              | Hir.Expr_name [ "io"; "stderr" ] -> 2
-              | Hir.Expr_name [ "io"; "sink" ] -> -1
-              | Hir.Expr_call (_, _, _) -> -1
-              | _ -> 1
+              | Hir.Expr_name [ "io"; "stderr" ] -> Some 2
+              | Hir.Expr_name [ "io"; "stdout" ] -> Some 1
+              | Hir.Expr_call
+                  (_, { Hir.edesc = Hir.Expr_name [ "io"; "sink" ]; _ }, _) ->
+                  Some (-1)
+              | Hir.Expr_call
+                  (_, { Hir.edesc = Hir.Expr_name [ "io"; "stdout" ]; _ }, _) ->
+                  Some 1
+              | Hir.Expr_call
+                  (_, { Hir.edesc = Hir.Expr_name [ "io"; "stderr" ]; _ }, _) ->
+                  Some 2
+              | _ -> None
             in
-            (Fd fd, Some template, rest, const_int st 0 span)
+            match named_fd with
+            | Some fd -> (Fd fd, Some template, rest, const_int st 0 span)
+            | None ->
+                (* General writer: format into a frame buffer, then
+                   hand the bytes to the writer vtable once. *)
+                let writer_v = ops.B.expr st writer.Hir.aexpr in
+                let writer_addr =
+                  match writer_v.Mir.vty with
+                  | Hir.Ty_pointer _ -> writer_v
+                  | _ ->
+                      let slot =
+                        B.new_slot st "fmt.writer" writer_v.Mir.vty span
+                      in
+                      B.emit st (Mir.Store (slot, writer_v)) span;
+                      B.emit_value st "fmt.writer.addr"
+                        (Hir.Ty_pointer writer_v.Mir.vty) Mir.Prov_unknown
+                        (Mir.Addr_of slot) span
+                in
+                writer_value := Some writer_addr;
+                let state = make_state () in
+                let frame_slot =
+                  B.new_slot st "fmt.frame"
+                    (Hir.Ty_array (Some 8192, Hir.Ty_int Hir.U8))
+                    span
+                in
+                let frame_addr =
+                  B.emit_value st "fmt.frame.addr"
+                    (Hir.Ty_pointer (Hir.Ty_int Hir.U8))
+                    (Mir.Prov_frame ("fmt.frame", st.B.depth))
+                    (Mir.Addr_of frame_slot) span
+                in
+                let len =
+                  B.emit_value st "fmt.frame.len" (Hir.Ty_int Hir.Usize)
+                    Mir.Prov_unknown
+                    (Mir.Const (Hir.Lit_int, "8192"))
+                    span
+                in
+                let status =
+                  intrinsic st "fmt_buf_begin_ptr" [ state; frame_addr; len ]
+                    span
+                in
+                (Buf state, Some template, rest, status))
         | _ -> (Fd 1, None, plain, const_int st 0 span))
     | "eprint" | "eprintln" -> (
         match plain with
@@ -329,6 +379,15 @@ let lower_fmt ops st (e : Hir.expr) callee args =
       intrinsic_ty st "fmt_frame_result" e.Hir.ety
         (Mir.Prov_frame ("fmt.frame", st.B.depth))
         [ state; !status ] span
+  | ("write" | "writeln"), Buf state -> (
+      match !writer_value with
+      | Some writer ->
+          intrinsic_ty st "fmt_writer_result" e.Hir.ety Mir.Prov_unknown
+            [ state; writer; !status ] span
+      | None ->
+          B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
+            (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
+            span)
   | "alloc_print", Buf state ->
       let alloc_v =
         match !alloc_value with Some v -> v | None -> const_int st 0 span

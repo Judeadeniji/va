@@ -247,6 +247,7 @@ let stdlib_names =
     "fs";
     "math";
     "os";
+    "process";
     "time";
     "thread";
     "sync";
@@ -260,8 +261,8 @@ let stdlib_names =
    [stdlib/<pkg>/index.va] in the toolchain root. Their canonical
    module identity is the package name itself, so nominal types are
    [mem.Allocator], [io.Writer], and so on everywhere. Packages
-   without a source tree yet (builtin, thread, backdrop, fs, os,
-   sync, testing, debug, sys) stay compiler-backed. *)
+   without a source tree yet (builtin, sync, testing, debug, sys)
+   stay compiler-backed. *)
 let stdlib_root () =
   let candidates =
     (match Sys.getenv_opt "VA_STDLIB_DIR" with
