@@ -13,11 +13,13 @@ client for the `va lsp` language server that ships with the VA toolchain.
   operator set, including error union `T | E`, optional `?T`, slice `[]T`,
   pointer `*T` and `[*]T`, wrapping `+%` and saturating `+|` arithmetic.
 - Language server features, provided by `va lsp` over stdio: diagnostics,
-  formatting (the canonical `va fmt` rules), hover, go to definition, go to
+  formatting (the canonical `va fmt` rules, for the document, a selection,
+  and on type: indent on Enter and closing-brace dedent), hover, go to definition, go to
   type definition, find references, rename with prepare rename, completion
   (see below), signature help (triggered by `(` and `,`),
   document symbols, workspace symbols, document highlight, folding ranges,
-  selection ranges, semantic tokens, inlay hints, code actions
+  selection ranges, semantic tokens (full, delta, and visible range),
+  inlay hints, code actions
   (quick fixes, refactors, and source actions, below), call hierarchy,
   go to declaration and implementation, document links, and code lenses
   (below).
@@ -408,6 +410,20 @@ the `.vsix` if the extension changed, then reload the window.
 These are honest limits of the current server and client, not TODOs dressed
 up as features:
 
+- Range formatting is whole-file formatting with the changed region
+  applied: the VA formatter has no partial mode, so Format Selection
+  returns the one changed region when it intersects the selection
+  (which can extend past a small selection), and nothing when the
+  selection is already formatted. On-type formatting only indents on
+  Enter (bracket depth, case arm bodies, brace pairs) and dedents a
+  closing brace typed at the start of a line; it does not reflow
+  continuation lines. Diagnostics are push-only, with no pull
+  provider, because the server already publishes on open, edit, save,
+  and watched-file changes and a pull would double-report in VS Code.
+  Semantic tokens mark constants, import aliases, and enum variants
+  readonly and standard library members defaultLibrary; there is no
+  deprecated modifier yet, because declaration records do not carry
+  deprecation.
 - Code lens reference counts use the same verified workspace search as
   references and rename, with the same limits below, and a use the
   server cannot resolve is not counted. Struct and payload fields get

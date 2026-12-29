@@ -297,6 +297,8 @@ const REQUIRED_CAPABILITIES = [
   "inlayHintProvider",
   "callHierarchyProvider",
   "codeLensProvider",
+  "documentRangeFormattingProvider",
+  "documentOnTypeFormattingProvider",
 ] as const;
 
 type RequiredCapability = (typeof REQUIRED_CAPABILITIES)[number];
@@ -312,6 +314,9 @@ const CAPABILITY_FEATURES: Record<RequiredCapability, string> = {
     "call hierarchy, go to declaration and implementation, and document links",
   codeLensProvider:
     "code lenses (Run above main and test blocks, reference counts)",
+  documentRangeFormattingProvider: "range formatting (Format Selection)",
+  documentOnTypeFormattingProvider:
+    "on-type formatting (indent on Enter and closing brace)",
 };
 
 /** Missing any of these degrades the editor broadly, not one feature. */
@@ -342,6 +347,15 @@ async function checkServerCapabilities(binary: string): Promise<void> {
   if (!codeActionKinds.includes("quickfix")) {
     missing.push("codeActionProvider (quickfix)");
   }
+  const semanticTokens = capabilities?.semanticTokensProvider;
+  if (
+    semanticTokens &&
+    (semanticTokens.range !== true ||
+      typeof semanticTokens.full !== "object" ||
+      semanticTokens.full.delta !== true)
+  ) {
+    missing.push("semanticTokensProvider (range and delta)");
+  }
   const summary = REQUIRED_CAPABILITIES.map(
     (name) => `${name}: ${capabilities?.[name] ? "yes" : "no"}`,
   ).join(", ");
@@ -356,7 +370,9 @@ async function checkServerCapabilities(binary: string): Promise<void> {
   const affected = missing.map(
     (name) =>
       CAPABILITY_FEATURES[name as RequiredCapability] ??
-      "quick fixes and refactors",
+      (name.startsWith("semanticTokensProvider")
+        ? "semantic highlighting for the visible range and delta updates"
+        : "quick fixes and refactors"),
   );
   const coreMissing = missing.some((name) =>
     CORE_CAPABILITIES.includes(name as RequiredCapability),
@@ -453,9 +469,14 @@ async function startServer(): Promise<void> {
         ),
       },
       synchronize: {
+        // The server handles workspace/didChangeWatchedFiles:
+        // external edits to a dependency republish its open
+        // importers, and a manifest or lockfile change republishes
+        // everything, since resolution itself may have moved.
         fileEvents: [
           vscode.workspace.createFileSystemWatcher("**/*.va"),
           vscode.workspace.createFileSystemWatcher("**/va.toml"),
+          vscode.workspace.createFileSystemWatcher("**/va.lock"),
         ],
       },
       middleware: {
@@ -463,7 +484,7 @@ async function startServer(): Promise<void> {
         // client, so it takes effect immediately without a restart.
         // When disabled we return no tokens and TextMate highlighting
         // remains. When enabled we pass through to the server, which
-        // advertises semanticTokens/full.
+        // advertises semantic tokens (full, delta, and range).
         provideDocumentSemanticTokens: (document, token, next) => {
           const enabled = vscode.workspace
             .getConfiguration("va", document.uri)
@@ -472,6 +493,19 @@ async function startServer(): Promise<void> {
             return null;
           }
           return next(document, token);
+        },
+        // Range tokens bypass the full-document middleware above,
+        // so the same toggle has to gate them here or turning
+        // semantic highlighting off would leave the visible range
+        // colored.
+        provideDocumentRangeSemanticTokens: (document, range, token, next) => {
+          const enabled = vscode.workspace
+            .getConfiguration("va", document.uri)
+            .get<boolean>("semanticHighlighting.enabled", true);
+          if (!enabled) {
+            return null;
+          }
+          return next(document, range, token);
         },
         // Code lenses come from our own provider (registered in
         // activate), which applies the va.codeLens settings and can

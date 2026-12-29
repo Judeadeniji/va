@@ -363,11 +363,12 @@ Chapter 15 covers diagnostics in full. An unknown code exits 1 and suggests the 
 when there is one.
 
 `va lsp` runs the language server over stdio; editors launch it, you rarely run it by hand. It
-speaks standard LSP (UTF-16 positions, full-document sync) and advertises diagnostics, formatting,
-hover, go-to-definition, go-to-type-definition, find references, rename with prepare rename,
-completion, signature help, document and workspace symbols, document highlight, folding ranges,
-selection ranges, semantic tokens, inlay hints, and code actions (quick fixes, refactors, and source actions). Point your editor's
-LSP client at `va lsp`.
+speaks standard LSP (UTF-16 positions, incremental document sync) and advertises diagnostics,
+formatting, hover, go-to-definition, go-to-type-definition, find references, rename with prepare
+rename, completion, signature help, document and workspace symbols, document highlight, folding
+ranges, selection ranges, semantic tokens, inlay hints, code actions (quick fixes, refactors, and
+source actions), call hierarchy, go to declaration and implementation, document links, and code
+lenses. Point your editor's LSP client at `va lsp`.
 
 Editor diagnostics come from the same module loading as `va check`: relative imports, manifest
 dependencies, and real standard library sources are loaded transitively, so a member expression
@@ -502,6 +503,27 @@ locals, and parameters get no lens. The VS Code client controls lenses with
 `va.codeLens.enabled`, `va.codeLens.run`, `va.codeLens.test`, and `va.codeLens.references`,
 all on by default and applied immediately, and VS Code's own `editor.codeLens` setting
 applies on top.
+
+Formatting works on a selection and as you type, within honest limits. The formatter itself is
+whole-file only, so Format Selection formats the whole document and applies the one changed
+region when it intersects your selection: the result is exactly what formatting the file would
+produce, the edit stays inside the lines that actually changed (which can extend past a small
+selection when one changed region spans it), and a selection with no changes inside it is left
+alone. On-type formatting covers two triggers: Enter indents the new line to the bracket depth
+there, one extra level for a `case ... =>` arm body and one less when the line starts with a
+closing bracket, and Enter between a brace pair opens the middle line; typing `}` at the start
+of a line dedents it. It does nothing inside a block comment, and it does not try to reflow
+continuation lines the way the full formatter would. Semantic tokens answer full, delta, and
+visible-range requests, so highlighting a large file does not resend every token on each edit;
+constants, import aliases, and enum variants carry the readonly modifier, and standard library
+members carry defaultLibrary. Document sync is incremental: the editor sends range edits, which
+the server applies in order, so a keystroke no longer resends the file. The server also watches
+the workspace through the client: editing a dependency in another tool, or deleting or creating
+one, republishes the diagnostics of open files that import it, and a `va.toml` or `va.lock`
+change republishes everything and asks the editor to refresh highlighting, inlay hints, and code
+lenses, since resolution itself may have moved. Diagnostics stay push-only: the server publishes
+them on open, edit, save, and watched-file changes, and deliberately offers no pull diagnostics,
+because an editor that also pulled would show every diagnostic twice.
 
 ### VS Code extension
 
