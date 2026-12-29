@@ -506,6 +506,115 @@ writeFileSync(join(dir, "ws", "ignored.va"), wsIgnored);
 writeFileSync(join(dir, "ws", "_build", "stale.va"), wsIgnored);
 writeFileSync(join(dir, "ws", ".gitignore"), "ignored.va\n");
 
+
+// Enum and error-enum fixture: payload and unit variants, explicit
+// discriminants, a backing type, shorthand uses, switch patterns with
+// payload bindings, error unions, and imported enums. The scratch
+// file holds shorthand payload constructors, which the editor must
+// still resolve while the user is typing them.
+const enumsHelper = `/// A shade.
+pub enum Shade {
+    /// Dark shade.
+    Dark,
+    Light
+}
+
+pub enum(error) LoadError { Missing, Denied }
+`;
+const enumsText = `const helper = @import("./enums_helper")
+const thread = @import("thread")
+
+/// Colors.
+enum Color {
+    Red,
+    /// The green one.
+    Green = 5,
+    Blue
+}
+
+enum Mood { Green, Calm }
+
+enum Shape {
+    /// A circle.
+    Circle(radius: f64),
+    Rect(w: f64, h: f64),
+    Unit
+}
+
+enum Backed : u8 { Low = 1, High = 9 }
+
+enum(error) ParseError { Empty, TooBig }
+
+fn pick(): Color { return .Green }
+
+fn take(c: Color): i32 { return i32(c) }
+
+fn parse(n: i32): i32 | ParseError {
+    if n == 0 { return ParseError.Empty }
+    return n
+}
+
+fn joined(): i32 | thread.PanicError { return 1 }
+
+fn main(): i32 {
+    const a = Color.Green
+    const b: Color = .Blue
+    const err: ParseError = .TooBig
+    const s = Shape.Circle(radius: 2.0)
+    const rect = Shape.Rect(h: 2.0, w: 1.0)
+    const u = Shape.Unit
+    const shade = helper.Shade.Dark
+    const load = helper.LoadError.Missing
+    const result = parse(0)
+    const j = joined()
+    var total = take(.Red)
+    switch s {
+        case Shape.Circle => |radius| { total += i32(radius) }
+        case Shape.Rect => |w, h| { total += i32(w + h) }
+        case Shape.Unit { total += 0 }
+    }
+    switch a {
+        case Color.Red { total += 1 }
+        case Color.Green { total += 2 }
+        case Color.Blue { total += 3 }
+    }
+    const maybe: ?Color = Color.Green
+    if (maybe) |present| { total += i32(present) }
+    switch total {
+        case n if n > 0 { total += n }
+        else { total += 1 }
+    }
+    if @is_error(result) {
+        switch result {
+            case ParseError.Empty { total += 10 }
+            case ParseError.TooBig { total += 20 }
+        }
+    }
+    const rect_total = switch rect {
+        case Shape.Rect => |rw, rh| { i32(rw + rh) }
+        case Shape.Circle => |rr| { i32(rr) }
+        case Shape.Unit { 0 }
+    }
+    return total + rect_total + i32(b) + i32(err) + i32(u) + i32(shade) + i32(load)
+}
+`;
+const enumsScratch = `enum Shape {
+    Circle(radius: f64),
+    Rect(w: f64, h: f64),
+    Unit
+}
+
+fn make(): Shape { return .Circle(radius: 1.0) }
+
+fn probe(): i32 {
+    const member = Shape.
+    return 0
+}
+`;
+writeFileSync(join(dir, "enums_helper.va"), enumsHelper);
+writeFileSync(join(dir, "enums.va"), enumsText);
+writeFileSync(join(dir, "enums_scratch.va"), enumsScratch);
+
 const uri = (name) => pathToFileURL(join(dir, name)).href;
 
 const server = spawn(vaBin, ["lsp"], { stdio: ["pipe", "pipe", "pipe"] });
@@ -599,7 +708,7 @@ try {
   check("prepareRename advertised", caps.renameProvider.prepareProvider === true);
   notify("initialized", {});
 
-  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText], ["ws/lib.va", wsLib], ["ws/main.va", wsMain]]) {
+  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText], ["ws/lib.va", wsLib], ["ws/main.va", wsMain], ["enums_helper.va", enumsHelper], ["enums.va", enumsText], ["enums_scratch.va", enumsScratch]]) {
     notify("textDocument/didOpen", {
       textDocument: { uri: uri(name), languageId: "va", version: 1, text },
     });
@@ -1449,6 +1558,423 @@ try {
       { newName: "say" });
     check("rename refuses stdlib member", !renamedStdlib,
       JSON.stringify(renamedStdlib));
+  }
+
+
+  // ---- Enums and error enums ----
+  // Exact hover text, hints, tokens, symbols, and edits for variant
+  // declarations and uses: qualified, shorthand, pattern, payload,
+  // unit, error member, and imported.
+  {
+    const enumTexts = {
+      "enums.va": enumsText, "enums_helper.va": enumsHelper,
+      "enums_scratch.va": enumsScratch,
+    };
+    const enumPos = (file, needle, offset, occurrence = 1) => {
+      const text = enumTexts[file];
+      let idx = -1;
+      for (let i = 0; i < occurrence; i += 1) idx = text.indexOf(needle, idx + 1);
+      if (idx < 0) throw new Error(`enum fixture needle not found: ${file} ${needle}`);
+      idx += offset;
+      const before = text.slice(0, idx);
+      return {
+        line: before.split("\n").length - 1,
+        character: idx - (before.lastIndexOf("\n") + 1),
+      };
+    };
+    const enumRequest = (method, file, needle, offset, extra = {}, occurrence = 1) => {
+      const position = enumPos(file, needle, offset, occurrence);
+      return request(method, at({ uri: uri(file) },
+        position.line, position.character, extra));
+    };
+    const hoverValue = async (file, needle, offset, occurrence = 1) => {
+      const result = await enumRequest(
+        "textDocument/hover", file, needle, offset, {}, occurrence);
+      return result?.contents?.value ?? null;
+    };
+    const greenHover =
+      "```va\nColor.Green\n```\n\nVariant of `enum Color`. Discriminant 5.\n\nThe green one.";
+    check("enum variant hover at declaration",
+      (await hoverValue("enums.va", "Green = 5", 2)) === greenHover);
+    check("enum variant hover at qualified use",
+      (await hoverValue("enums.va", "Color.Green", 8)) === greenHover);
+    check("enum variant hover at switch pattern",
+      (await hoverValue("enums.va", "case Color.Green", 12)) === greenHover);
+    check("enum variant hover at shorthand return, ambiguous name",
+      (await hoverValue("enums.va", "return .Green", 9)) === greenHover);
+    check("enum variant hover at shorthand binding counts discriminant on",
+      (await hoverValue("enums.va", ".Blue", 2)) ===
+        "```va\nColor.Blue\n```\n\nVariant of `enum Color`. Discriminant 6.");
+    check("enum variant hover at shorthand argument",
+      (await hoverValue("enums.va", "take(.Red)", 7)) ===
+        "```va\nColor.Red\n```\n\nVariant of `enum Color`. Discriminant 0.");
+    const circleHover =
+      "```va\nShape.Circle(radius: f64)\n```\n\nVariant of `enum Shape`. Discriminant 0.\n\nA circle.";
+    check("payload variant hover at declaration",
+      (await hoverValue("enums.va", "Circle(radius", 2)) === circleHover);
+    check("payload variant hover at constructor call",
+      (await hoverValue("enums.va", "Shape.Circle(radius: 2.0)", 8)) === circleHover);
+    check("payload variant hover at switch pattern",
+      (await hoverValue("enums.va", "case Shape.Circle", 12)) === circleHover);
+    check("payload variant hover at shorthand constructor",
+      (await hoverValue("enums_scratch.va", ".Circle(radius", 3)) ===
+        "```va\nShape.Circle(radius: f64)\n```\n\nVariant of `enum Shape`. Discriminant 0.");
+    check("unit variant hover",
+      (await hoverValue("enums.va", "Shape.Unit", 8)) ===
+        "```va\nShape.Unit\n```\n\nVariant of `enum Shape`. Discriminant 2.");
+    check("payload field hover at declaration",
+      (await hoverValue("enums.va", "Circle(radius", 9)) ===
+        "```va\nradius: f64\n```\n\nPayload field of `Shape.Circle`.");
+    check("payload field hover at named argument",
+      (await hoverValue("enums.va", "Shape.Circle(radius: 2.0)", 15)) ===
+        "```va\nradius: f64\n```\n\nPayload field of `Shape.Circle`.");
+    check("payload field hover at shorthand named argument",
+      (await hoverValue("enums_scratch.va", ".Circle(radius", 10)) ===
+        "```va\nradius: f64\n```\n\nPayload field of `Shape.Circle`.");
+    check("error enum member hover at qualified use",
+      (await hoverValue("enums.va", "case ParseError.TooBig", 17)) ===
+        "```va\nParseError.TooBig\n```\n\nVariant of `enum(error) ParseError`. Discriminant 1.");
+    check("error enum member hover at shorthand binding",
+      (await hoverValue("enums.va", ".TooBig", 3)) ===
+        "```va\nParseError.TooBig\n```\n\nVariant of `enum(error) ParseError`. Discriminant 1.");
+    check("imported enum variant hover",
+      (await hoverValue("enums.va", "helper.Shade.Dark", 15)) ===
+        "```va\nShade.Dark\n```\n\nVariant of `enum Shade`. Discriminant 0.\n\nDark shade.");
+    check("imported error enum member hover",
+      (await hoverValue("enums.va", "helper.LoadError.Missing", 20)) ===
+        "```va\nLoadError.Missing\n```\n\nVariant of `enum(error) LoadError`. Discriminant 0.");
+    check("enum hover lists variants",
+      (await hoverValue("enums.va", "enum Color", 7)) ===
+        "```va\nenum Color\n```\n\nVariants: `Red`, `Green`, `Blue`.\n\nColors.");
+    check("error enum hover says enum(error) and lists variants",
+      (await hoverValue("enums.va", "ParseError { Empty", 3)) ===
+        "```va\nenum(error) ParseError\n```\n\nVariants: `Empty`, `TooBig`.");
+    check("backed enum hover shows backing type",
+      (await hoverValue("enums.va", "enum Backed", 7)) ===
+        "```va\nenum Backed : u8\n```\n\nVariants: `Low`, `High`.");
+    const radiusBindingHover = await hoverValue("enums.va", "|radius|", 3);
+    check("payload binding hover shows payload type",
+      radiusBindingHover === "```va\nradius: f64\n```",
+      JSON.stringify(radiusBindingHover));
+    check("error union binding hover",
+      (await hoverValue("enums.va", "const result", 8)) ===
+        "```va\nconst result: i32 | ParseError\n```");
+    check("stdlib error union binding hover",
+      (await hoverValue("enums.va", "const j", 7)) ===
+        "```va\nconst j: i32 | thread.PanicError\n```");
+
+    // Inlay hints: payload bindings, shorthand and qualified variant
+    // bindings, and error-union bindings.
+    const enumHints = await request("textDocument/inlayHint", {
+      textDocument: { uri: uri("enums.va") },
+      range: { start: pos(0, 0), end: pos(200, 0) },
+    });
+    const hintAt = (needle, offset) => {
+      const position = enumPos("enums.va", needle, offset);
+      return enumHints.find((h) => h.kind === 1 &&
+        h.position.line === position.line &&
+        h.position.character === position.character)?.label;
+    };
+    check("inlay hint for payload binding radius",
+      hintAt("|radius|", 7) === ": f64", JSON.stringify(enumHints));
+    check("inlay hint for payload binding w",
+      hintAt("|w, h|", 2) === ": f64", JSON.stringify(enumHints));
+    check("inlay hint for payload binding h",
+      hintAt("|w, h|", 5) === ": f64", JSON.stringify(enumHints));
+    check("inlay hint for qualified variant binding",
+      hintAt("const a", 7) === ": Color", JSON.stringify(enumHints));
+    check("inlay hint for payload constructor binding",
+      hintAt("const s", 7) === ": Shape", JSON.stringify(enumHints));
+    check("inlay hint for error union binding",
+      hintAt("const result", 12) === ": i32 | ParseError",
+      JSON.stringify(enumHints));
+    check("inlay hint for stdlib error union binding",
+      hintAt("const j", 7) === ": i32 | thread.PanicError",
+      JSON.stringify(enumHints));
+    check("inlay hint for optional capture of enum",
+      hintAt("|present|", 8) === ": Color", JSON.stringify(enumHints));
+    check("inlay hint for switch pattern binding",
+      hintAt("case n if", 6) === ": i32", JSON.stringify(enumHints));
+    check("parameter hint for shorthand enum argument",
+      enumHints.some((h) => h.kind === 2 && h.label === "c:" &&
+        h.position.line === enumPos("enums.va", "take(.Red)", 5).line),
+      JSON.stringify(enumHints));
+
+    // Definition and type definition.
+    const defAt = async (method, file, needle, offset) => {
+      const result = await enumRequest(method, file, needle, offset);
+      return Array.isArray(result) ? result[0] : result;
+    };
+    const shorthandDef = await defAt(
+      "textDocument/definition", "enums.va", ".Blue", 2);
+    check("definition from shorthand variant",
+      shorthandDef?.uri === uri("enums.va") &&
+        shorthandDef.range.start.line === enumPos("enums.va", "Blue\n", 0).line,
+      JSON.stringify(shorthandDef));
+    const patternDef = await defAt(
+      "textDocument/definition", "enums.va", "case Shape.Circle", 12);
+    check("definition from switch pattern variant",
+      patternDef?.uri === uri("enums.va") &&
+        patternDef.range.start.line === enumPos("enums.va", "Circle(radius", 0).line,
+      JSON.stringify(patternDef));
+    const importedDef = await defAt(
+      "textDocument/definition", "enums.va", "helper.Shade.Dark", 15);
+    check("definition from imported variant",
+      importedDef?.uri === uri("enums_helper.va") &&
+        importedDef.range.start.line === enumPos("enums_helper.va", "Dark,", 0).line,
+      JSON.stringify(importedDef));
+    const shorthandFieldDef = await defAt(
+      "textDocument/definition", "enums_scratch.va", ".Circle(radius", 10);
+    check("definition from shorthand payload field",
+      shorthandFieldDef?.uri === uri("enums_scratch.va") &&
+        shorthandFieldDef.range.start.line ===
+          enumPos("enums_scratch.va", "Circle(radius", 7).line,
+      JSON.stringify(shorthandFieldDef));
+    const variantTypeDef = await defAt(
+      "textDocument/typeDefinition", "enums.va", "Color.Green", 8);
+    check("type definition from variant use",
+      variantTypeDef?.uri === uri("enums.va") &&
+        variantTypeDef.range.start.line === enumPos("enums.va", "enum Color", 5).line,
+      JSON.stringify(variantTypeDef));
+    const errorTypeDef = await defAt(
+      "textDocument/typeDefinition", "enums.va", "case ParseError.TooBig", 17);
+    check("type definition from error enum member",
+      errorTypeDef?.uri === uri("enums.va") &&
+        errorTypeDef.range.start.line ===
+          enumPos("enums.va", "ParseError { Empty", 0).line,
+      JSON.stringify(errorTypeDef));
+    const importedTypeDef = await defAt(
+      "textDocument/typeDefinition", "enums.va", "helper.Shade.Dark", 15);
+    check("type definition from imported variant",
+      importedTypeDef?.uri === uri("enums_helper.va") &&
+        importedTypeDef.range.start.line ===
+          enumPos("enums_helper.va", "enum Shade", 5).line,
+      JSON.stringify(importedTypeDef));
+
+    // References and rename, exact edits.
+    const enumRange = (file, needle, offset, length) => {
+      const position = enumPos(file, needle, offset);
+      return {
+        start: position,
+        end: { line: position.line, character: position.character + length },
+      };
+    };
+    const sortJson = (arr) =>
+      [...arr].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const checkEnumLocs = (name, got, want) =>
+      check(name,
+        JSON.stringify(sortJson(got)) === JSON.stringify(sortJson(want)),
+        `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+    const checkEnumEdits = (name, got, want) => {
+      const normalize = (changes) => Object.fromEntries(
+        Object.entries(changes ?? {}).sort(([a], [b]) => a.localeCompare(b))
+          .map(([u, edits]) => [u, sortJson(edits)]));
+      check(name,
+        JSON.stringify(normalize(got?.changes)) ===
+          JSON.stringify(normalize(want)),
+        `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+    };
+    const enumLoc = (file, needle, offset, length) =>
+      ({ uri: uri(file), range: enumRange(file, needle, offset, length) });
+    const enumEdit = (file, needle, offset, length, newText) =>
+      ({ range: enumRange(file, needle, offset, length), newText });
+    checkEnumLocs("references variant Green cover shorthand, qualified, pattern",
+      await enumRequest("textDocument/references", "enums.va", "Green = 5", 2,
+        { context: { includeDeclaration: true } }),
+      [
+        enumLoc("enums.va", "Green = 5", 0, 5),
+        enumLoc("enums.va", "return .Green", 8, 5),
+        enumLoc("enums.va", "Color.Green", 6, 5),
+        enumLoc("enums.va", "case Color.Green", 11, 5),
+        enumLoc("enums.va", "?Color = Color.Green", 15, 5),
+      ]);
+    checkEnumEdits("rename variant Green edits shorthand, qualified, pattern",
+      await enumRequest("textDocument/rename", "enums.va", "Green = 5", 2,
+        { newName: "Emerald" }),
+      {
+        [uri("enums.va")]: [
+          enumEdit("enums.va", "Green = 5", 0, 5, "Emerald"),
+          enumEdit("enums.va", "return .Green", 8, 5, "Emerald"),
+          enumEdit("enums.va", "Color.Green", 6, 5, "Emerald"),
+          enumEdit("enums.va", "case Color.Green", 11, 5, "Emerald"),
+          enumEdit("enums.va", "?Color = Color.Green", 15, 5, "Emerald"),
+        ],
+      });
+    checkEnumEdits("rename error member TooBig edits shorthand and pattern",
+      await enumRequest("textDocument/rename", "enums.va", "Empty, TooBig", 9,
+        { newName: "Huge" }),
+      {
+        [uri("enums.va")]: [
+          enumEdit("enums.va", "Empty, TooBig", 7, 6, "Huge"),
+          enumEdit("enums.va", ".TooBig", 1, 6, "Huge"),
+          enumEdit("enums.va", "case ParseError.TooBig", 16, 6, "Huge"),
+        ],
+      });
+    checkEnumEdits("rename error enum ParseError edits union annotations",
+      await enumRequest("textDocument/rename", "enums.va",
+        "ParseError { Empty", 3, { newName: "ParseFailure" }),
+      {
+        [uri("enums.va")]: [
+          enumEdit("enums.va", "ParseError { Empty", 0, 10, "ParseFailure"),
+          enumEdit("enums.va", "i32 | ParseError", 6, 10, "ParseFailure"),
+          enumEdit("enums.va", "return ParseError.Empty", 7, 10, "ParseFailure"),
+          enumEdit("enums.va", "err: ParseError", 5, 10, "ParseFailure"),
+          enumEdit("enums.va", "case ParseError.Empty", 5, 10, "ParseFailure"),
+          enumEdit("enums.va", "case ParseError.TooBig", 5, 10, "ParseFailure"),
+        ],
+      });
+    checkEnumEdits("rename payload field radius edits qualified and shorthand",
+      await enumRequest("textDocument/rename", "enums.va", "Circle(radius", 9,
+        { newName: "r" }),
+      {
+        [uri("enums.va")]: [
+          enumEdit("enums.va", "Circle(radius", 7, 6, "r"),
+          enumEdit("enums.va", "Shape.Circle(radius: 2.0)", 13, 6, "r"),
+        ],
+      });
+
+    // Signature help for payload constructors.
+    const sigQualified = await enumRequest(
+      "textDocument/signatureHelp", "enums.va", "Shape.Rect(h: 2.0", 16);
+    check("signature help for payload constructor, named first argument",
+      sigQualified?.signatures?.[0]?.label === "Shape.Rect(w: f64, h: f64)" &&
+        JSON.stringify(sigQualified.signatures[0].parameters.map((p) => p.label)) ===
+          JSON.stringify(["w: f64", "h: f64"]) &&
+        sigQualified.activeParameter === 1,
+      JSON.stringify(sigQualified));
+    const sigNamedSecond = await enumRequest(
+      "textDocument/signatureHelp", "enums.va", "w: 1.0", 3);
+    check("signature help active parameter follows written name",
+      sigNamedSecond?.activeParameter === 0, JSON.stringify(sigNamedSecond));
+    const sigShorthand = await enumRequest(
+      "textDocument/signatureHelp", "enums_scratch.va", ".Circle(radius: 1.0", 17);
+    check("signature help for shorthand payload constructor",
+      sigShorthand?.signatures?.[0]?.label === "Shape.Circle(radius: f64)" &&
+        sigShorthand.activeParameter === 0,
+      JSON.stringify(sigShorthand));
+
+    // Completion detail for variants and error enums.
+    const memberPos = enumPos("enums_scratch.va", "const member = Shape.", 21);
+    const memberCompletion = await request("textDocument/completion",
+      at({ uri: uri("enums_scratch.va") }, memberPos.line, memberPos.character));
+    const memberItems = Array.isArray(memberCompletion)
+      ? memberCompletion : memberCompletion.items;
+    check("member completion lists variants with qualified detail",
+      memberItems.some((i) => i.label === "Circle" && i.kind === 20 &&
+        i.detail === "Shape.Circle(radius: f64)") &&
+        memberItems.some((i) => i.label === "Unit" && i.detail === "Shape.Unit"),
+      JSON.stringify(memberItems));
+
+    // Document and workspace symbols.
+    const enumSymbols = await request("textDocument/documentSymbol",
+      { textDocument: { uri: uri("enums.va") } });
+    const colorSym = enumSymbols.find((s) => s.name === "Color");
+    check("document symbol enum with variant children",
+      colorSym?.kind === 10 && colorSym.detail === "enum Color" &&
+        JSON.stringify(colorSym.children.map((c) => [c.name, c.kind, c.detail])) ===
+          JSON.stringify([
+            ["Red", 22, "Color.Red"],
+            ["Green", 22, "Color.Green"],
+            ["Blue", 22, "Color.Blue"],
+          ]),
+      JSON.stringify(colorSym));
+    const shapeSym = enumSymbols.find((s) => s.name === "Shape");
+    check("document symbol payload variant with field children",
+      shapeSym?.children?.[0]?.detail === "Shape.Circle(radius: f64)" &&
+        JSON.stringify(shapeSym.children[0].children.map((c) => [c.name, c.kind, c.detail])) ===
+          JSON.stringify([["radius", 8, "radius: f64"]]),
+      JSON.stringify(shapeSym));
+    const parseSym = enumSymbols.find((s) => s.name === "ParseError");
+    check("document symbol error enum with member children",
+      parseSym?.kind === 10 && parseSym.detail === "enum(error) ParseError" &&
+        JSON.stringify(parseSym.children.map((c) => [c.name, c.kind, c.detail])) ===
+          JSON.stringify([
+            ["Empty", 22, "ParseError.Empty"],
+            ["TooBig", 22, "ParseError.TooBig"],
+          ]),
+      JSON.stringify(parseSym));
+    const backedSym = enumSymbols.find((s) => s.name === "Backed");
+    check("document symbol backed enum detail",
+      backedSym?.detail === "enum Backed : u8", JSON.stringify(backedSym));
+    const greenSymbols = await request("workspace/symbol", { query: "Green" });
+    check("workspace symbol variant carries container and qualified detail",
+      greenSymbols.some((s) => s.name === "Green" && s.kind === 22 &&
+        s.detail === "Color.Green" && s.containerName === "Color" &&
+        s.location.uri === uri("enums.va")),
+      JSON.stringify(greenSymbols));
+    const parseSymbols = await request("workspace/symbol", { query: "ParseError" });
+    check("workspace symbol error enum detail",
+      parseSymbols.some((s) => s.name === "ParseError" && s.kind === 10 &&
+        s.detail === "enum(error) ParseError" &&
+        s.location.uri === uri("enums.va")),
+      JSON.stringify(parseSymbols));
+
+    // Semantic tokens: enum type, variant, error enum, shorthand.
+    const legend = caps.semanticTokensProvider.legend;
+    const decodeTokens = async (file) => {
+      const result = await request("textDocument/semanticTokens/full",
+        { textDocument: { uri: uri(file) } });
+      const lines = enumTexts[file].split("\n");
+      const out = [];
+      let line = 0;
+      let character = 0;
+      for (let i = 0; i < result.data.length; i += 5) {
+        const [dl, dc, length, type, mods] = result.data.slice(i, i + 5);
+        line += dl;
+        character = dl === 0 ? character + dc : dc;
+        out.push({
+          line, character,
+          text: lines[line].slice(character, character + length),
+          type: legend.tokenTypes[type],
+          mods: legend.tokenModifiers.filter((_, bit) => mods & (1 << bit)),
+        });
+      }
+      return out;
+    };
+    const enumTokens = await decodeTokens("enums.va");
+    const tokenAt = (tokens, file, needle, offset) => {
+      const position = enumPos(file, needle, offset);
+      return tokens.find((t) => t.line === position.line &&
+        t.character === position.character);
+    };
+    const declGreen = tokenAt(enumTokens, "enums.va", "Green = 5", 0);
+    check("semantic token variant declaration",
+      declGreen?.type === "enumMember" &&
+        declGreen.mods.includes("declaration"), JSON.stringify(declGreen));
+    const shorthandBlue = tokenAt(enumTokens, "enums.va", ".Blue", 1);
+    check("semantic token shorthand variant",
+      shorthandBlue?.type === "enumMember", JSON.stringify(shorthandBlue));
+    const errorDecl = tokenAt(enumTokens, "enums.va", "ParseError { Empty", 0);
+    check("semantic token error enum declaration",
+      errorDecl?.type === "enum" && errorDecl.mods.includes("declaration"),
+      JSON.stringify(errorDecl));
+    const panicToken = tokenAt(enumTokens, "enums.va", "thread.PanicError", 7);
+    check("semantic token stdlib error enum in union",
+      panicToken?.type === "enum", JSON.stringify(panicToken));
+    const radiusDecl = tokenAt(enumTokens, "enums.va", "Circle(radius", 7);
+    check("semantic token payload field declaration",
+      radiusDecl?.type === "property", JSON.stringify(radiusDecl));
+    const radiusBinding = tokenAt(enumTokens, "enums.va", "|radius|", 1);
+    check("semantic token payload binding",
+      radiusBinding?.type === "variable" &&
+        radiusBinding.mods.includes("declaration"),
+      JSON.stringify(radiusBinding));
+    const scratchTokens = await decodeTokens("enums_scratch.va");
+    const shorthandCircle = tokenAt(scratchTokens, "enums_scratch.va", ".Circle", 1);
+    check("semantic token shorthand payload constructor is enum member",
+      shorthandCircle?.type === "enumMember", JSON.stringify(shorthandCircle));
+
+    // Snippets for enum and error enum declarations.
+    const snippets = JSON.parse(
+      readFileSync(join(here, "../snippets/va.json"), "utf8"));
+    check("enum snippet",
+      snippets.Enum?.prefix === "enum" &&
+        snippets.Enum.body.join("\n").includes("enum ${1:Name}"),
+      JSON.stringify(snippets.Enum));
+    check("error enum snippet",
+      snippets["Error enum"]?.prefix === "enumerror" &&
+        snippets["Error enum"].body.join("\n").includes("enum(error)"),
+      JSON.stringify(snippets["Error enum"]));
   }
 
   await request("shutdown", null);

@@ -236,6 +236,53 @@ for (const [a, b] of distinctPairs) {
   );
 }
 
+
+// Enums and error enums: declaration, payload, discriminant, backing
+// type, qualified and shorthand uses, patterns, and error unions.
+const enumSource = [
+  "enum Color { Red, Green = 5, Blue }",
+  "enum Shape {",
+  "    Circle(radius: f64),",
+  "    Rect(w: f64, h: f64),",
+  "    Unit",
+  "}",
+  "enum Backed : u8 { Low = 1, High = 9 }",
+  "enum(error) ParseError { Empty, TooBig }",
+  "fn pick(): Color { return .Green }",
+  "fn make(): Shape { return .Circle(radius: 1.0) }",
+  "fn parse(n: i32): i32 | ParseError { return ParseError.Empty }",
+  "fn describe(s: Shape): i32 {",
+  "    return switch s {",
+  "        case Shape.Circle => |radius| { i32(radius) }",
+  "        case Shape.Unit { 0 }",
+  "        else { 1 }",
+  "    }",
+  "}",
+].join("\n");
+const enumTokens = tokenize(enumSource);
+coverage("enum snippet", enumTokens);
+scopes.enumName = expectScope("enum declaration name", enumTokens, "Color", "entity.name.type.enum", { lineHas: "enum Color" });
+scopes.errorEnumName = expectScope("error enum declaration name", enumTokens, "ParseError", "entity.name.type.enum.error", { lineHas: "enum(error)" });
+expectScope("error marker", enumTokens, "(error)", "storage.type.error", { lineHas: "enum(error)" });
+expectScope("variant with discriminant", enumTokens, "Green", "variable.other.enummember", { lineHas: "Green = 5" });
+expectScope("discriminant value", enumTokens, "5", "constant.numeric", { lineHas: "Green = 5" });
+expectScope("payload variant declaration", enumTokens, "Circle", "variable.other.enummember", { lineHas: "Circle(radius" });
+expectScope("payload field declaration", enumTokens, "radius", "variable.other.property", { lineHas: "Circle(radius" });
+expectScope("backed enum variant", enumTokens, "Low", "variable.other.enummember", { lineHas: "enum Backed" });
+expectScope("backing type", enumTokens, "u8", "entity.name.type", { lineHas: "enum Backed" });
+expectScope("error variant declaration", enumTokens, "Empty", "variable.other.enummember", { lineHas: "enum(error)" });
+expectScope("shorthand variant use", enumTokens, "Green", "variable.other.enummember", { lineHas: "return .Green" });
+expectScope("shorthand payload constructor", enumTokens, "Circle", "variable.other.enummember", { lineHas: "return .Circle" });
+expectScope("shorthand payload field", enumTokens, "radius", "variable.other.property", { lineHas: "return .Circle" });
+expectScope("error union member type", enumTokens, "ParseError", "entity.name.type", { lineHas: "i32 | ParseError" });
+expectScope("error member use", enumTokens, "Empty", "variable.other.enummember", { lineHas: "return ParseError.Empty" });
+expectScope("pattern variant", enumTokens, "Circle", "variable.other.enummember", { lineHas: "case Shape.Circle" });
+expectScope("pattern payload binding", enumTokens, "radius", "variable.other", { lineHas: "|radius|" });
+check("distinct scopes: enumName vs errorEnumName",
+  scopes.enumName !== null && scopes.errorEnumName !== null &&
+    scopes.enumName !== scopes.errorEnumName,
+  `${scopes.enumName} vs ${scopes.errorEnumName}`);
+
 check("example.va unscoped share under 2%", exampleBare < 2, `${exampleBare.toFixed(1)}%`);
 check("collections/index.va unscoped share under 2%", collectionsBare < 2, `${collectionsBare.toFixed(1)}%`);
 
