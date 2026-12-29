@@ -324,7 +324,7 @@ let entry_path config ~command ~allow_lib =
            ^ "`entry` in va.toml)");
           exit 2)
 
-let dump_ir config =
+let dump config =
   let target = target_of_config config in
   let file = entry_path config ~command:"dump" ~allow_lib:true in
   let source =
@@ -332,17 +332,75 @@ let dump_ir config =
     | Ok source -> source
     | Error msg -> fail config msg
   in
-  match load_hir ~config ~target ~visited:[] ~file source with
-  | Error msg -> fail config msg
-  | Ok (_hir, mirs, _imports) ->
-      let mir = Driver_merge.merge_mir mirs in
-      if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
-        print_string
-          (Va_codegen.emit_module ~source:(file, source)
-             ~debug_info:
-               (config.Cli.debug_info || config.Cli.mode = Target.Debug)
-             ~target mir)
-      else print_endline (Va_mir.Mir_pp.module_to_string mir)
+  match config.Cli.output with
+  | Some output
+    when (if Filename.is_relative output then
+            Filename.concat (Sys.getcwd ()) output
+          else output)
+         =
+         if Filename.is_relative file then Filename.concat (Sys.getcwd ()) file
+         else file ->
+      fail config
+        ("output `" ^ output ^ "` would overwrite the source file `" ^ file
+       ^ "`. Choose a different -o name")
+  | _ -> (
+      match load_hir ~config ~target ~visited:[] ~file source with
+      | Error msg -> fail config msg
+      | Ok (_hir, mirs, _imports) ->
+          let mir = Driver_merge.merge_mir mirs in
+          (* Heading goes to stderr and only when color is enabled (a tty
+             or --color=always), so stdout stays plain for piping. *)
+          let heading label =
+            let on = Driver_style.enabled config.Cli.color Unix.stderr in
+            if on && not config.Cli.quiet then
+              prerr_endline (Driver_style.accent on label ^ " " ^ file)
+          in
+          let deliver label contents =
+            heading label;
+            match config.Cli.output with
+            | None -> print_string contents
+            | Some output -> (
+                try
+                  Out_channel.with_open_bin output (fun oc ->
+                      Out_channel.output_string oc contents)
+                with Sys_error msg -> fail config msg)
+          in
+          if not (config.Cli.dump_llvm || config.Cli.dump_asm) then
+            deliver "MIR for" (Va_mir.Mir_pp.module_to_string mir ^ "\n")
+          else
+            let ir =
+              Va_codegen.emit_module ~source:(file, source)
+                ~debug_info:
+                  (config.Cli.debug_info || config.Cli.mode = Target.Debug)
+                ~sanitize:(sanitize_set config) ~target mir
+            in
+            (match Va_codegen.check_llvm_ir ir with
+            | Error msg -> fail config msg
+            | Ok () -> ());
+            if config.Cli.dump_asm then
+              match config.Cli.output with
+              | Some output -> (
+                  heading "Assembly for";
+                  match Llvm_toolchain.emit_asm ~target ~llvm_ir:ir ~output with
+                  | Error msg -> fail config msg
+                  | Ok () -> ())
+              | None ->
+                  let output = Filename.temp_file "va-dump" ".s" in
+                  Fun.protect
+                    ~finally:(fun () ->
+                      try Sys.remove output with Sys_error _ -> ())
+                    (fun () ->
+                      match
+                        Llvm_toolchain.emit_asm ~target ~llvm_ir:ir ~output
+                      with
+                      | Error msg -> fail config msg
+                      | Ok () -> (
+                          match read_source output with
+                          | Error msg -> fail config msg
+                          | Ok asm -> deliver "Assembly for" asm))
+            else
+              deliver "LLVM IR for"
+                (if String.ends_with ~suffix:"\n" ir then ir else ir ^ "\n"))
 
 let lex_source config path =
   match read_source path with
@@ -402,56 +460,19 @@ let build (config : Cli.config) =
     with
     | Error _ as err -> err
     | Ok (llvm_ir, link_libs) -> (
-        let stem =
-          let base = Filename.basename output in
-          let dir = Filename.dirname output in
-          let stem =
-            match String.rindex_opt base '.' with
-            | Some i when i > 0 -> String.sub base 0 i
-            | _ -> base
-          in
-          if dir = "." then stem else Filename.concat dir stem
-        in
-        let write path contents =
-          try
-            Out_channel.with_open_bin path (fun oc ->
-                Out_channel.output_string oc contents);
+        match
+          Llvm_toolchain.build
+            ~libs:(config.Cli.libs @ link_libs)
+            ~target ~llvm_ir ~output
+        with
+        | Ok () ->
+            if config.Cli.verbose then
+              prerr_endline
+                (Driver_style.success on "Finished"
+                ^ " " ^ output
+                ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started));
             Ok ()
-          with Sys_error msg -> Error msg
-        in
-        let ( let* ) = Result.bind in
-        let* () =
-          if config.Cli.emit_llvm_ir then write (stem ^ ".ll") llvm_ir
-          else Ok ()
-        in
-        let* () =
-          if config.Cli.emit_asm then
-            Llvm_toolchain.emit_asm ~target ~llvm_ir ~output:(stem ^ ".s")
-          else Ok ()
-        in
-        let* () =
-          if config.Cli.emit_docs then
-            write (stem ^ ".md")
-              ("# " ^ Filename.basename stem ^ "\n\nAPI documentation for `"
-             ^ file ^ "`. Run `va doc " ^ file ^ "` for the full listing.\n")
-          else Ok ()
-        in
-        if not config.Cli.emit_bin then Ok ()
-        else
-          match
-            Llvm_toolchain.build
-              ~libs:(config.Cli.libs @ link_libs)
-              ~target ~llvm_ir ~output
-          with
-          | Ok () ->
-              if config.Cli.verbose then
-                prerr_endline
-                  (Driver_style.success on "Finished"
-                  ^ " " ^ output
-                  ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started)
-                  );
-              Ok ()
-          | Error _ as err -> err)
+        | Error _ as err -> err)
 
 (* An explicit --color choice reaches the program too, so its panic
    output matches the driver's: always forces color on, never forces
@@ -565,8 +586,10 @@ let run () =
   | Cli.Help | Cli.Version -> exit 0
   | Cli.Invalid_cli -> exit 2 (* D-RUN-3 usage error *)
   | Cli.Config config -> (
-      if config.dump_ir && config.command <> Cli.Dump_ir then
-        fail config "--ir is only valid with va dump";
+      if
+        (config.dump_mir || config.dump_llvm || config.dump_asm)
+        && config.command <> Cli.Dump
+      then fail config "--mir/--llvm/--asm are only valid with va dump";
       match config.command with
       | Cli.Build -> (
           match build config with Ok () -> () | Error msg -> fail config msg)
@@ -579,7 +602,7 @@ let run () =
               exit
                 (run_program ~args:config.Cli.run_args ~color:config.Cli.color
                    (output_path config ~target ~file)))
-      | Cli.Dump_ir -> dump_ir config
+      | Cli.Dump -> dump config
       | Cli.Lex -> (
           match config.source with
           | None ->

@@ -45,12 +45,12 @@ let commands =
     info "Compile" "build" "Compile a program to an executable"
       "va build [ENTRY] [options]"
       [ "va build"; "va build main.va -o app"; "va build --release-fast" ]
-      (compile_flags @ [ "output"; "emit" ])
+      (compile_flags @ [ "output" ])
       0 1 "ENTRY";
     info "Compile" "run" "Compile and run a program"
       "va run [ENTRY] [options] [-- ARGS...]"
       [ "va run"; "va run main.va -- --port 8080" ]
-      (compile_flags @ [ "output"; "emit" ])
+      (compile_flags @ [ "output" ])
       0 1 "ENTRY";
     info "Compile" "check" "Type-check without building"
       "va check [ENTRY] [options]"
@@ -85,9 +85,16 @@ let commands =
       [ "va init"; "va init myapp" ]
       [] 0 1 "NAME";
     info "Source tools" "dump" "Print the intermediate representation"
-      "va dump [ENTRY] [--ir]"
-      [ "va dump main.va"; "va dump --ir main.va" ]
-      (compile_flags @ [ "ir" ]) 0 1 "ENTRY";
+      "va dump [ENTRY] [--mir | --llvm | --asm] [-o FILE]"
+      [
+        "va dump main.va";
+        "va dump --mir main.va";
+        "va dump --llvm -o main.ll main.va";
+        "va dump --llvm main.va";
+        "va dump --asm main.va";
+      ]
+      (compile_flags @ [ "mir"; "llvm"; "llvm-ir"; "asm"; "output" ])
+      0 1 "ENTRY";
     info "Source tools" "lex" "Print the token stream" "va lex <FILE>"
       [ "va lex main.va" ] [ "target" ] 1 1 "FILE";
     info "Source tools" "explain" "Explain a diagnostic code"
@@ -124,12 +131,18 @@ let find name = List.find_opt (fun c -> c.name = name) commands
 
 let flag_docs =
   [
-    ("color", "--color <auto|on|off|always|never>  Color output (default: auto; on = always, off = never)");
-    ("message-format", "--message-format <human|json>  Diagnostic/output format (default: human)");
+    ( "color",
+      "--color <auto|on|off|always|never>  Color output (default: auto; on = \
+       always, off = never)" );
+    ( "message-format",
+      "--message-format <human|json>  Diagnostic/output format (default: human)"
+    );
     ("json", "--json  Shorthand for --message-format=json");
     ("verbose", "-v, --verbose  Show progress and timing");
     ("quiet", "-q, --quiet  Suppress informational output and warnings");
-    ("target", "-t, --target <ARCH-OS>  Target triple (default: host; see `va targets`)");
+    ( "target",
+      "-t, --target <ARCH-OS>  Target triple (default: host; see `va targets`)"
+    );
     ( "mode",
       "--mode <debug|release-safe|release-fast|release-small>  Build mode \
        (default: debug)" );
@@ -145,19 +158,20 @@ let flag_docs =
     ("debug-info", "-g, --debug-info  Emit debug info");
     ("lib", "-l <LIB>  Link against a library (repeatable)");
     ("warn", "-W<WARN>  Warning policy, for example -Werror or -Wno-unused");
-    ("error-limit", "--error-limit <N>  Stop after N errors (default: 20; 0 = all)");
+    ( "error-limit",
+      "--error-limit <N>  Stop after N errors (default: 20; 0 = all)" );
     ( "output",
-      "-o, --output <FILE>  Output executable path (default: entry file stem, \
-       plus .exe on Windows or .wasm for wasm)" );
+      "-o, --output <FILE>  Output path (build/run default: entry file stem, \
+       plus .exe on Windows or .wasm for wasm; dump default: stdout)" );
     ("filter", "--filter <TEXT>  Only run tests/benches matching TEXT");
     ("check", "--check  Verify only; exit 1 if anything would change");
     ("dry-run", "--dry-run  Show what would happen; write nothing");
     ("registry", "--registry <DIR>  Registry directory");
-    ("ir", "--ir  Dump LLVM IR instead of MIR (default: MIR)");
-    ( "emit",
-      "--emit-bin/--no-emit-bin  Write the executable (default: on); \
-       --emit-asm, --emit-llvm-ir, --emit-docs write <stem>.s, <stem>.ll, \
-       <stem>.md (default: off), each with a --no-emit-* twin" );
+    ("mir", "--mir  Dump MIR (the default; -o writes a file)");
+    ( "llvm",
+      "--llvm, --llvm-ir  Dump LLVM IR (default: stdout; -o writes a file)" );
+    ("llvm-ir", "--llvm-ir  Alias for --llvm");
+    ("asm", "--asm  Dump assembly (default: stdout; -o writes a file)");
     ("help", "-h, --help  Show help");
     ("version", "-V, --version  Show the version");
   ]
@@ -222,7 +236,7 @@ let flag_group = function
       "General"
   | "lib" | "output" -> "Link"
   | "filter" -> "Test"
-  | "emit" | "ir" -> "Emit"
+  | "mir" | "llvm" | "llvm-ir" | "asm" -> "Dump"
   | "registry" | "dry-run" | "check" -> "Package"
   | _ -> "Compile"
 
@@ -276,7 +290,7 @@ let render_main ~color =
   String.concat "\n" lines ^ "\n"
 
 let render_command ~color (c : command_info) =
-  let groups = [ "General"; "Compile"; "Link"; "Emit"; "Test"; "Package" ] in
+  let groups = [ "General"; "Compile"; "Link"; "Dump"; "Test"; "Package" ] in
   let option_lines =
     List.concat_map
       (fun group ->

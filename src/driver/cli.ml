@@ -1,7 +1,7 @@
 type command =
   | Build
   | Run
-  | Dump_ir
+  | Dump
   | Lex
   | Check
   | Explain
@@ -28,7 +28,9 @@ type config = {
   freestanding : bool;
   mode : Va_base.Target.mode;
   source : string option;
-  dump_ir : bool;
+  dump_mir : bool;
+  dump_llvm : bool;
+  dump_asm : bool;
   message_format : [ `Human | `Json ];
   error_limit : int;
   filter : string option;
@@ -44,10 +46,6 @@ type config = {
   registry : string option;
   verbose : bool;
   quiet : bool;
-  emit_bin : bool;
-  emit_asm : bool;
-  emit_llvm_ir : bool;
-  emit_docs : bool;
   run_args : string list;
 }
 
@@ -58,7 +56,7 @@ let version = "0.1.0"
 let command_name = function
   | Build -> "build"
   | Run -> "run"
-  | Dump_ir -> "dump"
+  | Dump -> "dump"
   | Lex -> "lex"
   | Check -> "check"
   | Explain -> "explain"
@@ -82,7 +80,7 @@ let command_name = function
 let command_of_name = function
   | "build" -> Some Build
   | "run" -> Some Run
-  | "dump" -> Some Dump_ir
+  | "dump" -> Some Dump
   | "lex" -> Some Lex
   | "check" -> Some Check
   | "explain" -> Some Explain
@@ -111,7 +109,9 @@ let default_config command =
     freestanding = false;
     mode = Va_base.Target.Debug;
     source = None;
-    dump_ir = false;
+    dump_mir = false;
+    dump_llvm = false;
+    dump_asm = false;
     message_format = `Human;
     error_limit = 20;
     filter = None;
@@ -127,10 +127,6 @@ let default_config command =
     registry = None;
     verbose = false;
     quiet = false;
-    emit_bin = true;
-    emit_asm = false;
-    emit_llvm_ir = false;
-    emit_docs = false;
     run_args = [];
   }
 
@@ -167,15 +163,9 @@ let bool_flags =
     "debug-info";
     "check";
     "dry-run";
-    "ir";
-    "emit-bin";
-    "no-emit-bin";
-    "emit-asm";
-    "no-emit-asm";
-    "emit-llvm-ir";
-    "no-emit-llvm-ir";
-    "emit-docs";
-    "no-emit-docs";
+    "mir";
+    "llvm";
+    "asm";
     "help";
     "version";
   ]
@@ -188,6 +178,7 @@ let canonical_flag = function
   | "v" -> Some "verbose"
   | "q" -> Some "quiet"
   | "h" -> Some "help"
+  | "llvm-ir" -> Some "llvm"
   | "V" -> Some "version"
   | name when List.mem name value_flags || List.mem name bool_flags -> Some name
   | _ -> None
@@ -265,15 +256,18 @@ let apply_flag config name value =
   | "check" -> { config with check_only = true }
   | "dry-run" -> { config with dry_run = true }
   | "registry" -> { config with registry = Some (need_value ()) }
-  | "ir" -> { config with dump_ir = true }
-  | "emit-bin" -> { config with emit_bin = true }
-  | "no-emit-bin" -> { config with emit_bin = false }
-  | "emit-asm" -> { config with emit_asm = true }
-  | "no-emit-asm" -> { config with emit_asm = false }
-  | "emit-llvm-ir" -> { config with emit_llvm_ir = true }
-  | "no-emit-llvm-ir" -> { config with emit_llvm_ir = false }
-  | "emit-docs" -> { config with emit_docs = true }
-  | "no-emit-docs" -> { config with emit_docs = false }
+  | "mir" ->
+      if config.dump_llvm || config.dump_asm then
+        usage_error "choose only one of --mir, --llvm, or --asm for `va dump`"
+      else { config with dump_mir = true }
+  | "llvm" ->
+      if config.dump_mir || config.dump_asm then
+        usage_error "choose only one of --mir, --llvm, or --asm for `va dump`"
+      else { config with dump_llvm = true }
+  | "asm" ->
+      if config.dump_mir || config.dump_llvm then
+        usage_error "choose only one of --mir, --llvm, or --asm for `va dump`"
+      else { config with dump_asm = true }
   | "help" | "version" -> config
   | _ -> usage_error ("unknown option --" ^ name)
 
@@ -418,6 +412,22 @@ let parse args =
                   in
                   match canonical_flag name with
                   | None ->
+                      let removed =
+                        match name with
+                        | "ir" -> Some "Use `va dump --mir` instead"
+                        | "emit-llvm-ir" | "no-emit-llvm-ir" ->
+                            Some "Use `va dump --llvm` instead"
+                        | "emit-asm" | "no-emit-asm" ->
+                            Some "Use `va dump --asm` instead"
+                        | "emit-docs" | "no-emit-docs" ->
+                            Some "Use `va doc` instead"
+                        | "emit-bin" | "no-emit-bin" ->
+                            Some
+                              "Use `va build` for an executable, or `va \
+                               dump`                                for MIR, \
+                               LLVM IR, or assembly"
+                        | _ -> None
+                      in
                       let suggestion =
                         Cli_help.suggest name Cli_help.all_flags
                       in
@@ -425,19 +435,16 @@ let parse args =
                         ("unknown option --" ^ name ^ " for `va "
                        ^ command_name command ^ "`"
                         ^
-                        match suggestion with
-                        | Some s -> ". Did you mean --" ^ s ^ "?"
-                        | None -> "")
+                        match removed with
+                        | Some hint -> ". " ^ hint
+                        | None -> (
+                            match suggestion with
+                            | Some s -> ". Did you mean --" ^ s ^ "?"
+                            | None -> ""))
                   | Some canonical ->
                       if
                         (not (List.mem canonical info.flags))
                         && canonical <> "json"
-                        && not
-                             (List.mem "emit" info.flags
-                              && String.starts_with ~prefix:"emit-" canonical
-                             || List.mem "emit" info.flags
-                                && String.starts_with ~prefix:"no-emit-"
-                                     canonical)
                       then
                         usage_error
                           ("option --" ^ canonical ^ " does not apply to `va "

@@ -48,9 +48,8 @@ Grouped help, subcommand help for every command, env/targets/version, emit flags
   error: unknown command `biuld`. Did you mean `build`?
   Try `va help` for the list of commands.
   $ printf 'fn main(): i32 {\n return 42\n}\n' > prog.va
-  $ ../../src/main.exe build --emit-asm --emit-llvm-ir --emit-docs --no-emit-bin prog.va && ls prog.ll prog.md prog.s
+  $ ../../src/main.exe dump --llvm -o prog.ll prog.va && ../../src/main.exe dump --asm -o prog.s prog.va && ls prog.ll prog.s
   prog.ll
-  prog.md
   prog.s
   $ ../../src/main.exe build --color=on prog.va && ./prog; echo exit=$?
   exit=42

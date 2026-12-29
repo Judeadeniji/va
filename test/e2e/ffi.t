@@ -6,7 +6,7 @@ D-SYS intrinsics rotate/unaligned work.
   > extern "C" fn va_missing(x: i32): i32
   > fn main(): i32 { return unsafe { va_missing(1) } }
   > EOF
-  $ VA_DUMP_LLVM=1 ../../src/main.exe dump ffi.va | grep va_missing
+  $ ../../src/main.exe dump --llvm ffi.va | grep va_missing
   @__va_str_14 = private unnamed_addr constant [11 x i8] c"va_missing\00"
   declare i32 @va_missing(i32)
     %t1 = insertvalue { ptr, ptr } zeroinitializer, ptr @va_missing, 0

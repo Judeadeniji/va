@@ -1,20 +1,56 @@
-Driver CLI: va dump --ir spelling (docs) and va dump SOURCE both work,
---ir is rejected for other commands, missing files and bad programs
+Driver CLI: va dump --mir spelling and va dump SOURCE both work,
+--mir is rejected for other commands, missing files and bad programs
 exit nonzero with diagnostics.
 
   $ cat > main.va <<'EOF'
   > fn main(): i32 { return 42 }
   > EOF
-  $ ../../src/main.exe dump --ir main.va
+  $ ../../src/main.exe dump --mir main.va
   fn main(): i32 {
   bb0 entry:
     %v0: i32 = const 42
     return %v0
   }
-  $ ../../src/main.exe dump main.va --ir | head -1
+  $ ../../src/main.exe dump main.va --mir | head -1
   fn main(): i32 {
-  $ ../../src/main.exe build --ir main.va; echo "exit=$?"
-  error: option --ir does not apply to `va build`. Try `va help build`
+  $ ../../src/main.exe build --mir main.va; echo "exit=$?"
+  error: option --mir does not apply to `va build`. Try `va help build`
+  Try `va help` for the list of commands.
+  exit=2
+  $ ../../src/main.exe dump --llvm main.va | grep -cE '^define .*@main\('
+  1
+  $ ../../src/main.exe dump --llvm-ir main.va | grep -cE '^define .*@main\('
+  1
+  $ ../../src/main.exe dump --asm main.va | grep -cE '^main:'
+  1
+  $ ../../src/main.exe dump --llvm --asm main.va; echo "exit=$?"
+  error: choose only one of --mir, --llvm, or --asm for `va dump`
+  Try `va help` for the list of commands.
+  exit=2
+  $ ../../src/main.exe build --llvm main.va; echo "exit=$?"
+  error: option --llvm does not apply to `va build`. Try `va help build`
+  Try `va help` for the list of commands.
+  exit=2
+  $ ../../src/main.exe help dump | grep -E -- '--llvm|--asm'
+    va dump [ENTRY] [--mir | --llvm | --asm] [-o FILE]
+    va dump --llvm -o main.ll main.va
+    va dump --llvm main.va
+    va dump --asm main.va
+    --llvm, --llvm-ir  Dump LLVM IR (default: stdout; -o writes a file)
+    --llvm-ir  Alias for --llvm
+    --asm  Dump assembly (default: stdout; -o writes a file)
+  $ ../../src/main.exe dump --llvm -o main.ll main.va && grep -cE '^define .*@main\(' main.ll
+  1
+  $ ../../src/main.exe dump --asm -o main.s main.va && grep -c '^main:' main.s
+  1
+  $ ../../src/main.exe dump --mir -o main.mir main.va && head -1 main.mir
+  fn main(): i32 {
+  $ ../../src/main.exe build --emit-llvm-ir main.va; echo "exit=$?"
+  error: unknown option --emit-llvm-ir for `va build`. Use `va dump --llvm` instead
+  Try `va help` for the list of commands.
+  exit=2
+  $ ../../src/main.exe dump --ir main.va; echo "exit=$?"
+  error: unknown option --ir for `va dump`. Use `va dump --mir` instead
   Try `va help` for the list of commands.
   exit=2
   $ ../../src/main.exe run missing.va; echo "exit=$?"

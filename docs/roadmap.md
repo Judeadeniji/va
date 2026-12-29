@@ -11,7 +11,7 @@ v0.1 self-hosted standard library and testing/bench execution.
 | 0 | Driver & Walking Skeleton | D-CMP-3 (libc-free `.ll` → `opt -passes=verify` → `lld`), Q-STD-3 (`--freestanding`) | `va build` compiles a stub `main` to a native ELF/Mach-O/PE binary that exits 42. |
 | 1 | Lexer, Parser & AST | `#[]` attributes vs. `@` intrinsics, D-FUN-5 rest params, D-TYP-21 (no v0 generics) | Round-trip AST snapshot tests pass across all v0.1 syntax forms and error recovery cases. |
 | 2 | Name Resolution & Typed HIR | D-STD-10 Level-2 `builtin` branch pruning, D-SAF-12 `unsafe` gating, D-CON-2 `JoinHandle(T)` | Dead platform branches referencing missing syscalls compile cleanly; invalid `fmt` specs fail at HIR. |
-| 3 | VA SSA MIR & Static Passes | D-CMP-2 UB-free MIR, D-CTL-9 flow analysis, D-MEM-9 must-consume handles, D-MEM-14 escape check | `va dump --ir` emits canonical SSA; unconsumed `JoinHandle`/`CancelSource` and frame escapes are rejected. |
+| 3 | VA SSA MIR & Static Passes | D-CMP-2 UB-free MIR, D-CTL-9 flow analysis, D-MEM-9 must-consume handles, D-MEM-14 escape check | `va dump --mir` emits canonical SSA; unconsumed `JoinHandle`/`CancelSource` and frame escapes are rejected. |
 | 4 | LLVM 23.1.x Lowering & Runtime | D-CMP-3 (no `poison`/`undef`/`nsw`/`nuw`/`fast-math`), D-ERR-13 / D-RUN-4 task panic unwind | Every generated `.ll` passes `opt -passes=verify`; traps and `defer` LIFO unwinds exit 101 with backtraces. |
 | 5 | Freestanding Stdlib Core | D-STD-2 (collections), D-MEM-7/13, D-STD-10 (`io` vtables, pure-VA `fmt`, pure `time`) | Freestanding test suite passes with zero OS calls and zero `libc`/`libm` symbols. |
 | 6 | Hosted OS, `thread` & `backdrop` | D-CON-1 1:1 OS threads, D-CON-8 `thread.scope`, D-CON-15 backdrop, D-CON-6 race-free safe APIs | Multi-threaded `thread.scope` + backdrop cancellation/deadline tests pass on Linux, macOS, and Windows. |
@@ -23,7 +23,7 @@ v0.1 self-hosted standard library and testing/bench execution.
 
 Build the CLI shell and backend harness first so every subsequent compiler pass emits real machine code from day one.
 
-- **CLI & Build Graph (`src/driver/`):** Implement `va build`, `va run`, `va test`, and `va dump --ir`, accepting `--target <arch>-<os>`, `--freestanding`, and `--mode debug|release_safe|release_fast`.
+- **CLI & Build Graph (`src/driver/`):** Implement `va build`, `va run`, `va test`, and `va dump --mir`, accepting `--target <arch>-<os>`, `--freestanding`, and `--mode debug|release_safe|release_fast`.
 - **Package & File Discovery (D-STD-1, D-MOD-9, D-STD-10):** Resolve short-path stdlib packages from the toolchain root and filter source files by target suffix (`<stem>_<os>.va`, `<stem>_<arch>.va`, `<stem>_<os>_<arch>.va`, `<stem>_unix.va`, `<stem>_unix_<arch>.va`) before lexing.
 - **LLVM 23.1.x & `lld` Harness (D-CMP-3):** Wire textual `.ll` emission → `opt -passes=verify` → `llc` / LLVM codegen → `lld`, plus a minimal C-free `_start` entry stub (exit syscall on Linux/macOS, `ExitProcess` on Windows).
 - **Exit Gate:** Compile a hardcoded AST/MIR stub into a native executable with zero libc linkage and verify exit status 42.
@@ -60,7 +60,7 @@ Lower Typed HIR into VA's custom SSA Mid-level IR (`src/mir/`), where all contro
 
 - **SSA MIR Construction & Printer:**
   - Lower expressions and structured control flow into explicit basic blocks with block parameters (or explicit phi nodes), typed SSA temporaries, and explicit load/store instructions.
-  - Implement `va dump --ir` for deterministic textual MIR inspection and golden tests.
+  - Implement `va dump --mir` for deterministic textual MIR inspection and golden tests.
 - **Static Verification Passes on MIR:**
   - **Flow Analysis (D-CTL-9):** Check definite variable initialization on all paths, flag unreachable code (D-CTL-7), and enforce compile-time must-consume linearity on `thread.JoinHandle(T)` (`.join()` or `.detach()` per D-CON-2) and `backdrop.CancelSource` (`defer src.close()` per D-CON-15).
   - **Frame Escape & Scope Analysis (D-MEM-14, D-CON-8, D-CON-15):** Track lexical/call-frame provenance across pointers, slices (`collections` `.view()` / `.as_str()`), and stack-linked Backdrop nodes (`with_deadline`, `with_timeout`, `child`). Reject any return, heap store, or unscoped `thread.spawn` capture that outlives its frame.

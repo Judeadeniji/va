@@ -479,7 +479,7 @@ Package add/update/lockfile:
 Debug info, sanitizer diagnostic, Windows link:
 
   $ printf 'fn helper(x: i32): i32 { const y = x + 1\n return y }\nfn main(): i32 { return helper(41) }\n' > dbg.va
-  $ VA_DUMP_LLVM=1 ../../src/main.exe dump dbg.va > dbg.ll
+  $ ../../src/main.exe dump --llvm dbg.va > dbg.ll
   $ grep -c DISubprogram dbg.ll; true
   2
   $ grep -c DILocalVariable dbg.ll; true

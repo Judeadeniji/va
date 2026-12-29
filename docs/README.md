@@ -300,7 +300,7 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | Generics direction: `comptime` type parameters; v0 has built-in containers only, evaluator is pre-1.0 | [02](02-types.md) D-TYP-22 |
 | 2026-12-21 | Panic unwinds only to the task boundary, is observed at `join`, and has no `recover()` (direction only) | [D-ERR-13](decisions/0062-D-ERR-13-panics-unwind-to-task-boundary.md) |
 | 2026-12-21 | Panics unwind only to the enclosing task boundary, defer LIFO, `join()` returns T or E panic tag, exit 101 at main/unjoined boundary, no `recover()` | [D-RUN-4](17-runtime.md) |
-| 2026-12-21 | Custom SSA-based MIR between typed HIR and LLVM 23.1.x textual `.ll`, deterministic `va dump --ir`; QBE rejected, direct HIR→LLVM rejected | [D-CMP-2](12-compilation.md) |
+| 2026-12-21 | Custom SSA-based MIR between typed HIR and LLVM 23.1.x textual `.ll`, deterministic `va dump --mir`; QBE rejected, direct HIR→LLVM rejected | [D-CMP-2](12-compilation.md) |
 | 2026-12-21 | Backend: standalone C/`libc`-free LLVM 23.1.x, textual `.ll` + `lld`, native backend a 1.x goal (amended) | [D-CMP-3](decisions/0002-D-CMP-3-backend.md) |
 | 2026-12-21 | Governance: `0.x` Project Lead (BDFL), unified `docs/decisions/` lifecycle, normative change gate (amended) | [D-ECO-9](decisions/0024-D-ECO-9-governance.md) |
 | 2026-12-21 | Memory: compiler-managed lexical/call-frame regions (stack + escape-checked frame bump-arenas) with compile-time escape analysis; rewritten from manual `Region.init` draft | [D-MEM-14](decisions/0031-D-MEM-14-explicit-lexical-regions.md) |

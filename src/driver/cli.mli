@@ -8,7 +8,7 @@
 type command =
   | Build
   | Run
-  | Dump_ir
+  | Dump
   | Lex
   | Check
   | Explain
@@ -35,7 +35,9 @@ type config = {
   freestanding : bool;
   mode : Va_base.Target.mode;
   source : string option;
-  dump_ir : bool;
+  dump_mir : bool;
+  dump_llvm : bool;
+  dump_asm : bool;
   message_format : [ `Human | `Json ];
   error_limit : int;
   filter : string option;
@@ -51,10 +53,6 @@ type config = {
   registry : string option;
   verbose : bool;
   quiet : bool;
-  emit_bin : bool;
-  emit_asm : bool;
-  emit_llvm_ir : bool;
-  emit_docs : bool;
   run_args : string list;
 }
 

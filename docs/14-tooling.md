@@ -73,11 +73,13 @@ did-you-mean suggestion, and exits 2. Build modes are documented in help
 with their safety semantics: `debug` (default, all checks),
 `release-safe` (optimized, checks kept), `release-fast` (optimized for
 speed, costly checks dropped), `release-small` (optimized for size,
-checks kept). Emit flags: `--emit-bin` (default on) with
-`--no-emit-bin`, plus `--emit-asm`, `--emit-llvm-ir`, and `--emit-docs`
-(default off, each with a `--no-emit-*` twin) writing `<stem>.s`,
-`<stem>.ll`, and `<stem>.md`. `va dump` still prints MIR, or LLVM IR
-with `--ir`.
+checks kept). Dump is the one mechanism for compiler output other than
+the executable: `va dump` prints MIR by default (or with `--mir`), LLVM
+IR with `--llvm` (alias `--llvm-ir`), and assembly with `--asm`, each
+to stdout or to a file with `-o FILE`; choose only one. There are no
+`--emit-*` build flags; using one is an error pointing at the `va dump`
+equivalent, and documentation is `va doc`. Dump headings go to stderr
+and only when color is enabled, so piped stdout stays plain.
 
 **Why.** `check` separate from `build` is what editors and CI need. `explain`
 is what makes error codes useful rather than decorative.

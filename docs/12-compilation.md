@@ -15,7 +15,7 @@ the document that most directly constrains the OCaml implementation.
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** The compiler is split into separate stages:
 source → lex → parse → resolve → typecheck → lower → optimize → codegen → link.
 Each stage is a separate OCaml module with a stable input/output type, so that
-`va check` can stop after typecheck and `va dump --ir` can stop after lower.
+`va check` can stop after typecheck and `va dump --mir` can stop after lower.
 
 **Why.** Staged compilation enables incremental checks, IR dumping, and
 modular optimization without forcing the full pipeline on every invocation.
@@ -29,7 +29,7 @@ better tooling and separate compilation guarantees.
 
 **Decisions:**  
 - VA lowers typed HIR into a custom, UB-free **SSA-based Mid-level IR (MIR)** with explicit basic blocks, typed values, explicit `defer`/unwind control-flow edges, and no implicit memory model beyond explicit loads and stores—before lowering MIR to LLVM 23.1.x textual `.ll` (`D-CMP-3`).  
-- A deterministic textual dump is exposed for compiler tests and `va dump --ir`.  
+- A deterministic textual dump is exposed for compiler tests and `va dump --mir`.  
 
 **The rules it pins:**  
 - **Custom SSA MIR between HIR and LLVM (`D-CMP-3`):**  
@@ -38,11 +38,11 @@ better tooling and separate compilation guarantees.
 - **High-level semantic & safety passes hosted on MIR (`D-CTL-9` / `D-MEM-14` / `D-ERR-13` / `D-SAF-12`):**  
   - `D-CTL-9` flow analysis, `D-MEM-14` lexical/call-frame escape verification, `D-ERR-13` `defer` LIFO unwinding edge insertion, and runtime safety-check lowering (`D-SAF-12`) run on VA MIR before target code generation.  
   - MIR represents `unreachable` (`D-CTL-8`) and checked arithmetic/bounds operations as explicit trap-capable operations rather than LLVM UB flags, ensuring MIR→LLVM lowering never emits LLVM `unreachable`, `poison`, `undef`, `nsw`, `nuw`, or `fast-math` (`D-CMP-3`).  
-- **Deterministic textual dump (`va dump --ir`):**  
-  - MIR has a canonical, human-readable textual format emitted by `va dump --ir` and used for golden compiler/optimizer snapshot tests independent of LLVM IR formatting changes.  
+- **Deterministic textual dump (`va dump --mir`):**  
+  - MIR has a canonical, human-readable textual format emitted by `va dump --mir` and used for golden compiler/optimizer snapshot tests independent of LLVM IR formatting changes.  
 
 **Options considered:**  
-- **Option A (Selected — Amended):** Custom VA SSA MIR feeding LLVM 23.1.x textual `.ll` (`D-CMP-3`) with `va dump --ir`.  
+- **Option A (Selected — Amended):** Custom VA SSA MIR feeding LLVM 23.1.x textual `.ll` (`D-CMP-3`) with `va dump --mir`.  
 - **Option B:** Use QBE as the intermediate representation for `v0.1` *(Rejected — we use LLVM 23.1.x, not QBE, per `D-CMP-3`)*.  
 - **Option C:** Lower HIR directly to LLVM IR with no custom MIR *(Rejected — entangles `D-CTL-9` flow analysis, `D-MEM-14` escape checking, `defer` unwind edge construction, and `D-CMP-3` UB-free lowering with LLVM IR generation)*.  
 
