@@ -1596,7 +1596,7 @@ try {
       return result?.contents?.value ?? null;
     };
     const greenHover =
-      "```va\nColor.Green\n```\n\nVariant of `enum Color`. Discriminant 5.\n\nThe green one.";
+      "```va\nGreen: Color = 5\n```\n\nThe green one.";
     check("enum variant hover at declaration",
       (await hoverValue("enums.va", "Green = 5", 2)) === greenHover);
     check("enum variant hover at qualified use",
@@ -1607,12 +1607,12 @@ try {
       (await hoverValue("enums.va", "return .Green", 9)) === greenHover);
     check("enum variant hover at shorthand binding counts discriminant on",
       (await hoverValue("enums.va", ".Blue", 2)) ===
-        "```va\nColor.Blue\n```\n\nVariant of `enum Color`. Discriminant 6.");
+        "```va\nBlue: Color = 6\n```");
     check("enum variant hover at shorthand argument",
       (await hoverValue("enums.va", "take(.Red)", 7)) ===
-        "```va\nColor.Red\n```\n\nVariant of `enum Color`. Discriminant 0.");
+        "```va\nRed: Color = 0\n```");
     const circleHover =
-      "```va\nShape.Circle(radius: f64)\n```\n\nVariant of `enum Shape`. Discriminant 0.\n\nA circle.";
+      "```va\nCircle(radius: f64): Shape = 0\n```\n\nA circle.";
     check("payload variant hover at declaration",
       (await hoverValue("enums.va", "Circle(radius", 2)) === circleHover);
     check("payload variant hover at constructor call",
@@ -1621,40 +1621,40 @@ try {
       (await hoverValue("enums.va", "case Shape.Circle", 12)) === circleHover);
     check("payload variant hover at shorthand constructor",
       (await hoverValue("enums_scratch.va", ".Circle(radius", 3)) ===
-        "```va\nShape.Circle(radius: f64)\n```\n\nVariant of `enum Shape`. Discriminant 0.");
+        "```va\nCircle(radius: f64): Shape = 0\n```");
     check("unit variant hover",
       (await hoverValue("enums.va", "Shape.Unit", 8)) ===
-        "```va\nShape.Unit\n```\n\nVariant of `enum Shape`. Discriminant 2.");
+        "```va\nUnit: Shape = 2\n```");
     check("payload field hover at declaration",
       (await hoverValue("enums.va", "Circle(radius", 9)) ===
-        "```va\nradius: f64\n```\n\nPayload field of `Shape.Circle`.");
+        "```va\nradius: f64\n```");
     check("payload field hover at named argument",
       (await hoverValue("enums.va", "Shape.Circle(radius: 2.0)", 15)) ===
-        "```va\nradius: f64\n```\n\nPayload field of `Shape.Circle`.");
+        "```va\nradius: f64\n```");
     check("payload field hover at shorthand named argument",
       (await hoverValue("enums_scratch.va", ".Circle(radius", 10)) ===
-        "```va\nradius: f64\n```\n\nPayload field of `Shape.Circle`.");
+        "```va\nradius: f64\n```");
     check("error enum member hover at qualified use",
       (await hoverValue("enums.va", "case ParseError.TooBig", 17)) ===
-        "```va\nParseError.TooBig\n```\n\nVariant of `enum(error) ParseError`. Discriminant 1.");
+        "```va\nTooBig: ParseError = 1\n```");
     check("error enum member hover at shorthand binding",
       (await hoverValue("enums.va", ".TooBig", 3)) ===
-        "```va\nParseError.TooBig\n```\n\nVariant of `enum(error) ParseError`. Discriminant 1.");
+        "```va\nTooBig: ParseError = 1\n```");
     check("imported enum variant hover",
       (await hoverValue("enums.va", "helper.Shade.Dark", 15)) ===
-        "```va\nShade.Dark\n```\n\nVariant of `enum Shade`. Discriminant 0.\n\nDark shade.");
+        "```va\nDark: Shade = 0\n```\n\nDark shade.");
     check("imported error enum member hover",
       (await hoverValue("enums.va", "helper.LoadError.Missing", 20)) ===
-        "```va\nLoadError.Missing\n```\n\nVariant of `enum(error) LoadError`. Discriminant 0.");
+        "```va\nMissing: LoadError = 0\n```");
     check("enum hover lists variants",
       (await hoverValue("enums.va", "enum Color", 7)) ===
-        "```va\nenum Color\n```\n\nVariants: `Red`, `Green`, `Blue`.\n\nColors.");
+        "```va\nenum Color\n```\n\nColors.");
     check("error enum hover says enum(error) and lists variants",
       (await hoverValue("enums.va", "ParseError { Empty", 3)) ===
-        "```va\nenum(error) ParseError\n```\n\nVariants: `Empty`, `TooBig`.");
+        "```va\nenum(error) ParseError\n```");
     check("backed enum hover shows backing type",
       (await hoverValue("enums.va", "enum Backed", 7)) ===
-        "```va\nenum Backed : u8\n```\n\nVariants: `Low`, `High`.");
+        "```va\nenum Backed : u8\n```");
     const radiusBindingHover = await hoverValue("enums.va", "|radius|", 3);
     check("payload binding hover shows payload type",
       radiusBindingHover === "```va\nradius: f64\n```",
@@ -2358,6 +2358,12 @@ fn main(): i32 {
       findItem(qualifiedItems, "Circle")?.insertText === "Circle(radius: $1)"
         && findItem(qualifiedItems, "Unit")?.detail === "Shape.Unit",
       JSON.stringify(qualifiedItems));
+    const resolvedCircle = await request("completionItem/resolve",
+      findItem(qualifiedItems, "Circle"));
+    check("variant resolve documentation matches hover format",
+      resolvedCircle.documentation?.value ===
+        "```va\nCircle(radius: f64): Shape = 0\n```",
+      JSON.stringify(resolvedCircle));
     const keywordItems2 = await completionAt("comp_auto.va", "const x = list_", 10);
     check("enum(error) keyword completion item",
       findItem(keywordItems2, "enum(error)")?.insertText.includes("enum(error)")
@@ -2482,10 +2488,10 @@ fn main(): i32 {
     };
     check("ambiguous shorthand hover in argument uses parameter type",
       (await hoverAtComp("comp_shorthand.va", "take(.Green)", 8)) ===
-        "```va\nColor.Green\n```\n\nVariant of `enum Color`. Discriminant 5.");
+        "```va\nGreen: Color = 5\n```");
     check("ambiguous shorthand hover in assignment uses target type",
       (await hoverAtComp("comp_shorthand.va", "c = .Green", 7)) ===
-        "```va\nColor.Green\n```\n\nVariant of `enum Color`. Discriminant 5.");
+        "```va\nGreen: Color = 5\n```");
   }
 
   await request("shutdown", null);

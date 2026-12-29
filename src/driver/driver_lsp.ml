@@ -265,7 +265,6 @@ let run ~target ~format_source =
                       "```va\n"
                       ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
                       ^ "\n```"
-                      ^ (if decl.dnote = "" then "" else "\n\n" ^ decl.dnote)
                       ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
                     in
                     let start, stop = info.Driver_lsp_refs.word_span in

@@ -407,20 +407,21 @@ so ctrl-click on one does nothing and hover is the documentation.
 
 Enums and error enums get the same treatment as functions. Hovering a variant, whether at
 its declaration, a qualified use such as `Color.Green`, a shorthand use such as `.Green`, a
-switch pattern, or a payload constructor such as `Shape.Circle(radius: 1.0)`, shows the
-qualified signature (`Shape.Circle(radius: f64)`), the parent `enum` or `enum(error)`, the
-discriminant VA assigns, and the variant's doc comment. Discriminants count from 0 in
+switch pattern, or a payload constructor such as `Shape.Circle(radius: 1.0)`, shows one terse
+line in binding style plus the value VA assigns: `Green: Color = 5` for a unit variant,
+`Circle(radius: f64): Shape = 0` for a payload variant, `Empty: ParseError = 0` for an error
+member, with the doc comment below when there is one and nothing else. Values count from 0 in
 declaration order, and count on from a written value such as `Green = 5`, so the next variant
-is 6. Hovering the enum itself lists its variants, and an error enum reads
-`enum(error) ParseError`, with its backing type when one is written, as in
-`enum Backed : u8`. Signature help covers payload constructors, shorthand included, and the
+is 6. Hovering the enum itself shows `enum Color`, or `enum(error) ParseError` for an error
+enum, with its backing type when one is written, as in `enum Backed : u8`, plus its doc
+comment. Field hover is the same terse style: `radius: f64` and the doc comment. Signature help covers payload constructors, shorthand included, and the
 highlighted field follows the name you wrote, since named fields may be written in any
 order. Document symbols nest variants under their enum, and workspace symbol search finds a
 variant by name with its enum as the container. Go to type definition from a variant lands
-on its enum. A shorthand variant resolves from the expected type a binding annotation or
-return type supplies, or when exactly one visible enum declares that variant; a shorthand in
-an argument or assignment position where two visible enums declare the same variant name is
-left unresolved rather than guessed.
+on its enum. A shorthand variant resolves from the expected type a binding annotation,
+return type, assignment target, argument parameter, record field, or comparison supplies, or
+when exactly one visible enum declares that variant; where none of those names an enum and
+two visible enums declare the same variant name, it is left unresolved rather than guessed.
 
 Rename and references search the whole workspace, including files that are not open: the
 workspace folders, the package containing the file (found through its `va.toml`, including path

@@ -48,11 +48,13 @@ client for the `va lsp` language server that ships with the VA toolchain.
 - Enums and error enums are first-class in the editor. Hovering a
   variant, at its declaration, a qualified use (`Color.Green`), a
   shorthand use (`.Green`), a switch pattern, or a payload constructor
-  (`Shape.Circle(radius: 1.0)`), shows the qualified signature
-  (`Shape.Circle(radius: f64)`), the parent `enum` or `enum(error)`,
-  the discriminant VA assigns, and the variant's doc comment. Hovering
-  the enum itself lists its variants, and an error enum reads
-  `enum(error) ParseError`, backing type included when written.
+  (`Shape.Circle(radius: 1.0)`), shows one terse line, the binding
+  style plus the value VA assigns (`Green: Color = 5`,
+  `Circle(radius: f64): Shape = 0`, `Empty: ParseError = 0`), with the
+  doc comment below when there is one and nothing else. Hovering the
+  enum itself shows `enum Color`, or `enum(error) ParseError` for an
+  error enum, backing type included when written, plus its doc
+  comment.
   Payload bindings in a switch show their payload type as an inlay
   hint (`case Shape.Circle => |radius: f64|` with the type rendered by
   the editor), signature help covers payload constructors including

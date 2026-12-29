@@ -1,16 +1,16 @@
 (** Enum, error-enum, variant, and field declarations for the language server. A
     variant's detail is its qualified signature, [Color.Green] or
-    [Shape.Circle(radius: f64)], and its note names the parent enum or error
-    enum and the discriminant VA assigns. *)
+    [Shape.Circle(radius: f64)], for symbols and completion; its hover form is
+    terse binding style plus the assigned value, [Green: Color = 5]. *)
 
 val field_decl :
   uri:string ->
   parent_pub:bool ->
   ?parent:string ->
-  ?note:string ->
   Va_syntax.Ast.field ->
   Driver_lsp_decl.decl
-(** A struct field, or a variant payload field when [note] says so. *)
+(** A struct field or a variant payload field. Hover is the field's [name: type]
+    and its doc comment, nothing else. *)
 
 val enum_decl :
   uri:string ->

@@ -4,23 +4,20 @@ open Driver_lsp_decl
 (* Enum, error-enum, variant, and field declarations for hover,
    symbols, completion, and signature help. A variant's detail is its
    qualified signature, [Color.Green] or [Shape.Circle(radius: f64)],
-   so hover at a declaration, a qualified use, a shorthand use, and a
-   switch pattern all read the same. The note under it names the
-   parent and the discriminant VA assigns: declaration order from 0,
-   unless a variant writes its own value, in which case following
-   variants count on from there. Error-enum variants carry no payload
-   in VA, so their signature is the qualified name alone. *)
+   for symbols and completion. Its hover form is terse binding style
+   plus the value VA assigns, [Green: Color = 5] or
+   [Circle(radius: f64): Shape = 0], the same at a declaration, a
+   qualified use, a shorthand use, and a switch pattern, with the doc
+   comment below and nothing else. Discriminants count from 0 in
+   declaration order, unless a variant writes its own value, in which
+   case following variants count on from there; a value the editor
+   cannot compute is left out rather than guessed. Error-enum
+   variants carry no payload in VA. *)
 
-let field_decl ~uri ~parent_pub ?parent ?note (f : A.field) =
-  let note =
-    match (note, parent) with
-    | Some note, _ -> note
-    | None, Some parent -> "Field of `" ^ parent ^ "`."
-    | None, None -> ""
-  in
+let field_decl ~uri ~parent_pub ?parent (f : A.field) =
   make ~uri ~kind:KField ~name:f.fname.name ~span:f.fname.nspan ~full:f.fspan
     ~detail:(f.fname.name ^ ": " ^ render_ty f.fty)
-    ~note ~doc:(clean_doc f.fdocs)
+    ~doc:(clean_doc f.fdocs)
     ~pub:(parent_pub && is_pub f.fvis)
     ~annotated:true ?ty:(type_path f.fty) ?parent ()
 
@@ -44,7 +41,7 @@ let literal_value (e : A.expr) =
       Option.map (fun n -> -n) (parse lit.ltext)
   | _ -> None
 
-let variant_decl ~uri ~parent_pub ~parent ~error ~discriminant (v : A.variant) =
+let variant_decl ~uri ~parent_pub ~parent ~discriminant (v : A.variant) =
   let qualified = parent ^ "." ^ v.vname.name in
   let params = payload_params v in
   let detail =
@@ -52,19 +49,17 @@ let variant_decl ~uri ~parent_pub ~parent ~error ~discriminant (v : A.variant) =
     | [] -> qualified
     | _ -> qualified ^ "(" ^ String.concat ", " params ^ ")"
   in
-  let parent_form =
-    if error then "enum(error) " ^ parent else "enum " ^ parent
+  let hover =
+    (match params with
+      | [] -> v.vname.name
+      | _ -> v.vname.name ^ "(" ^ String.concat ", " params ^ ")")
+    ^ ": " ^ parent
+    ^ match discriminant with Some value -> " = " ^ value | None -> ""
   in
   make ~uri ~kind:KVariant ~name:v.vname.name ~span:v.vname.nspan ~full:v.vspan
-    ~detail
-    ~note:
-      ("Variant of `" ^ parent_form ^ "`. Discriminant " ^ discriminant ^ ".")
-    ~doc:(clean_doc v.vdocs) ~pub:parent_pub ~params
+    ~detail ~hover ~doc:(clean_doc v.vdocs) ~pub:parent_pub ~params
     ~children:
-      (List.map
-         (field_decl ~uri ~parent_pub ~parent:qualified
-            ~note:("Payload field of `" ^ qualified ^ "`."))
-         v.vpayload)
+      (List.map (field_decl ~uri ~parent_pub ~parent:qualified) v.vpayload)
     ~ty:[ parent ] ~parent ()
 
 let enum_decl ~uri ~doc ~full ~name ~vis ~backing ~error ~variants =
@@ -82,33 +77,21 @@ let enum_decl ~uri ~doc ~full ~name ~vis ~backing ~error ~variants =
             match v.vdiscriminant with
             | Some expr -> (
                 match literal_value expr with
-                | Some value -> (string_of_int value, Some (value + 1))
-                | None ->
-                    ("`" ^ Driver_lsp_render.render_const_expr expr ^ "`", None)
+                | Some value -> (Some (string_of_int value), Some (value + 1))
+                | None -> (Some (Driver_lsp_render.render_const_expr expr), None)
                 )
             | None -> (
                 match next with
-                | Some value -> (string_of_int value, Some (value + 1))
-                | None -> ("counted from the written value above", None))
+                | Some value -> (Some (string_of_int value), Some (value + 1))
+                | None -> (None, None))
           in
           ( next,
-            variant_decl ~uri ~parent_pub:pub ~parent:name.A.name ~error
-              ~discriminant v
+            variant_decl ~uri ~parent_pub:pub ~parent:name.A.name ~discriminant
+              v
             :: acc ))
         (Some 0, []) variants
     in
     List.rev children
   in
-  let note =
-    match variants with
-    | [] -> ""
-    | _ ->
-        "Variants: "
-        ^ String.concat ", "
-            (List.map
-               (fun (v : A.variant) -> "`" ^ v.vname.name ^ "`")
-               variants)
-        ^ "."
-  in
-  make ~uri ~kind:KEnum ~name:name.A.name ~span:name.A.nspan ~full ~detail ~note
-    ~doc ~pub ~children ()
+  make ~uri ~kind:KEnum ~name:name.A.name ~span:name.A.nspan ~full ~detail ~doc
+    ~pub ~children ()
