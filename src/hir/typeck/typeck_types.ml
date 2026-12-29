@@ -215,10 +215,10 @@ let is_error_ty ctx = function
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
 (* Canonical [module; name] path for a written nominal path, following
@@ -576,6 +576,33 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
   | Ast.Ty_applied (path, args) -> (
       let names = List.map (fun (id : Ast.ident) -> id.name) path in
       match (names, args) with
+      | [ "vec" ], [ lane_ty; count_ty ] -> (
+          let lane = resolve_ty_seen ctx seen lane_ty in
+          let count =
+            match count_ty.Ast.tdesc with
+            | Ast.Ty_literal lit -> int_of_string_opt lit.Ast.ltext
+            | _ -> None
+          in
+          let lane_ok =
+            match lane with
+            | Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_bool -> true
+            | _ -> false
+          in
+          match count with
+          | Some n when n >= 2 && n <= 64 && n land (n - 1) = 0 && lane_ok ->
+              Hir.Ty_vec (lane, n)
+          | Some n when not (n >= 2 && n <= 64 && n land (n - 1) = 0) ->
+              error ctx "E0317" ty.tspan
+                (Printf.sprintf
+                   "vector lane count must be a power of two between 2 and 64, \
+                    got %d"
+                   n);
+              Hir.Ty_invalid
+          | _ ->
+              error ctx "E0317" ty.tspan
+                "vec lane type must be a numeric scalar or bool, and the lane \
+                 count a comptime integer, for example vec(i32, 4)";
+              Hir.Ty_invalid)
       | [ "\x00thread"; "JoinHandle" ], [ arg ] ->
           Hir.Ty_join_handle (resolve_ty_seen ctx seen arg)
       | [ alias; "JoinHandle" ], [ arg ]
@@ -730,6 +757,7 @@ and ty_equal a b =
       s1 = s2 && ty_equal x y
   | Hir.Ty_slice (x, c1), Hir.Ty_slice (y, c2) -> c1 = c2 && ty_equal x y
   | Hir.Ty_array (n1, x), Hir.Ty_array (n2, y) -> n1 = n2 && ty_equal x y
+  | Hir.Ty_vec (x, n1), Hir.Ty_vec (y, n2) -> n1 = n2 && ty_equal x y
   | Hir.Ty_tuple xs, Hir.Ty_tuple ys ->
       List.length xs = List.length ys && List.for_all2 ty_equal xs ys
   | Hir.Ty_record xs, Hir.Ty_record ys ->
@@ -768,6 +796,7 @@ let rec has_invalid (t : Hir.ty) : bool =
   | Hir.Ty_sentinel_pointer (_, x)
   | Hir.Ty_slice (x, _)
   | Hir.Ty_array (_, x)
+  | Hir.Ty_vec (x, _)
   | Hir.Ty_range x
   | Hir.Ty_join_handle x ->
       has_invalid x
@@ -934,7 +963,7 @@ let rec zero_initializable = function
       false
   | Hir.Ty_optional _ | Hir.Ty_void | Hir.Ty_bool | Hir.Ty_int _
   | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_literal _
-  | Hir.Ty_null | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_invalid ->
       true

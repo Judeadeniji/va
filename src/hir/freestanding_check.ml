@@ -96,6 +96,7 @@ let check (file : Ast.file) : Diagnostic.t list =
         Option.iter walk_expr lo;
         Option.iter walk_expr hi
     | Ast.Expr_list items -> List.iter walk_expr items
+    | Ast.Expr_vec (_, lanes) -> List.iter walk_expr lanes
     | Ast.Expr_record (_, fields) ->
         List.iter (fun (_, v) -> walk_expr v) fields
     | Ast.Expr_block block

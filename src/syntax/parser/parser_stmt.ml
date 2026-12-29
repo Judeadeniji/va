@@ -16,6 +16,9 @@ let assign_op st =
   | Token.Punct Token.Caret_eq -> Some Ast.Assign_bit_xor
   | Token.Punct Token.Shl_eq -> Some Ast.Assign_shl
   | Token.Punct Token.Shr_eq -> Some Ast.Assign_shr
+  | Token.Punct Token.Plus_pipe_eq -> Some Ast.Assign_add_sat
+  | Token.Punct Token.Minus_pipe_eq -> Some Ast.Assign_sub_sat
+  | Token.Punct Token.Star_pipe_eq -> Some Ast.Assign_mul_sat
   | _ -> None
 
 let valid_target expr =
@@ -27,8 +30,8 @@ let valid_target expr =
   | Ast.Expr_literal _ | Ast.Expr_null | Ast.Expr_dot_shorthand _
   | Ast.Expr_unary _ | Ast.Expr_binary _ | Ast.Expr_range _ | Ast.Expr_call _
   | Ast.Expr_slice _ | Ast.Expr_propagate _ | Ast.Expr_unwrap_optional _
-  | Ast.Expr_list _ | Ast.Expr_record _ | Ast.Expr_block _ | Ast.Expr_if _
-  | Ast.Expr_switch _ | Ast.Expr_while _ | Ast.Expr_closure _
+  | Ast.Expr_list _ | Ast.Expr_vec _ | Ast.Expr_record _ | Ast.Expr_block _
+  | Ast.Expr_if _ | Ast.Expr_switch _ | Ast.Expr_while _ | Ast.Expr_closure _
   | Ast.Expr_intrinsic _ | Ast.Expr_type _ | Ast.Expr_unsafe _
   | Ast.Expr_comptime _ | Ast.Expr_asm _ | Ast.Expr_unreachable
   | Ast.Expr_invalid ->

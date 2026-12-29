@@ -192,6 +192,7 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
             | None -> raise Fail)
         | _ -> raise Fail)
     | Ast.Expr_list elems -> IArray (List.map (eval_expr env) elems)
+    | Ast.Expr_vec (_, elems) -> IArray (List.map (eval_expr env) elems)
     | Ast.Expr_record (name, fields) ->
         IRecord
           ( Option.map

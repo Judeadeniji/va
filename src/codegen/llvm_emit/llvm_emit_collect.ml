@@ -93,10 +93,10 @@ let signature_decl ctx symbol (callee : Mir.value) =
     | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
     | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
     | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-    | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _
-    | Hir.Ty_record _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-    | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-    | Hir.Ty_type | Hir.Ty_invalid ->
+    | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _
+    | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_union _ | Hir.Ty_error_union _
+    | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+    | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
         ([], callee.Mir.vty, false)
   in
   Printf.sprintf "declare %s @%s(%s%s)\n"
@@ -413,12 +413,30 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                       | Mir.Fn_ref _ -> ()
                       | _ -> ())
                   | Some _ | None -> ())
-              | Mir.Binary (op, a, _, _) when T.int_bits ctx a.Mir.vty <> None
-                -> (
+              | Mir.Binary (op, a, _, _)
+                when T.int_bits ctx a.Mir.vty <> None
+                     ||
+                     match a.Mir.vty with
+                     | Hir.Ty_vec (Hir.Ty_int _, _) -> true
+                     | _ -> false -> (
                   let ll = T.llvm_ty ctx a.Mir.vty in
+                  let mask_ll =
+                    match a.Mir.vty with
+                    | Hir.Ty_vec (_, n) -> Printf.sprintf "<%d x i1>" n
+                    | _ -> "i1"
+                  in
+                  (match a.Mir.vty with
+                  | Hir.Ty_vec (_, n) ->
+                      let intr =
+                        Printf.sprintf "llvm.vector.reduce.or.v%di1" n
+                      in
+                      add intr
+                        (Printf.sprintf "declare i1 @%s(<%d x i1>)\n" intr n)
+                  | _ -> ());
                   let prefix = if T.is_signed_int a.Mir.vty then "s" else "u" in
                   match op with
-                  | Va_syntax.Ast.Add | Va_syntax.Ast.Sub | Va_syntax.Ast.Mul ->
+                  | Va_syntax.Ast.Add | Va_syntax.Ast.Sub | Va_syntax.Ast.Mul
+                  | Va_syntax.Ast.Mul_sat ->
                       let name =
                         match op with
                         | Va_syntax.Ast.Add -> "add"
@@ -427,21 +445,20 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                       in
                       let intr =
                         Printf.sprintf "llvm.%s%s.with.overflow.%s" prefix name
-                          ll
+                          (T.mangled ctx a.Mir.vty)
                       in
                       add intr
-                        (Printf.sprintf "declare { %s, i1 } @%s(%s, %s)\n" ll
-                           intr ll ll)
-                  | Va_syntax.Ast.Add_sat | Va_syntax.Ast.Sub_sat
-                  | Va_syntax.Ast.Mul_sat ->
+                        (Printf.sprintf "declare { %s, %s } @%s(%s, %s)\n" ll
+                           mask_ll intr ll ll)
+                  | Va_syntax.Ast.Add_sat | Va_syntax.Ast.Sub_sat ->
                       let name =
                         match op with
                         | Va_syntax.Ast.Add_sat -> "add"
-                        | Va_syntax.Ast.Sub_sat -> "sub"
-                        | _ -> "mul"
+                        | _ -> "sub"
                       in
                       let intr =
-                        Printf.sprintf "llvm.%s%s.sat.%s" prefix name ll
+                        Printf.sprintf "llvm.%s%s.sat.%s" prefix name
+                          (T.mangled ctx a.Mir.vty)
                       in
                       add intr
                         (Printf.sprintf "declare %s @%s(%s, %s)\n" ll intr ll ll)

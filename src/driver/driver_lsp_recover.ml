@@ -47,7 +47,7 @@ let regions_of target text =
         expr a;
         Option.iter expr lo;
         Option.iter expr hi
-    | A.Expr_list elems -> List.iter expr elems
+    | A.Expr_list elems | A.Expr_vec (_, elems) -> List.iter expr elems
     | A.Expr_record (_, fields) -> List.iter (fun (_, v) -> expr v) fields
     | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
         block_ block

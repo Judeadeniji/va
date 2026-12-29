@@ -8,10 +8,10 @@ let is_void_like = function
   | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_char
   | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
 let rec expr_diverges (e : Hir.expr) =

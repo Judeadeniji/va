@@ -187,7 +187,8 @@ let collect_decls ctx (file : Ast.file) : decls =
                         v.vpayload)
                     variants
               | None -> None))
-    | Hir.Ty_optional inner | Hir.Ty_array (_, inner) -> contains stack inner
+    | Hir.Ty_optional inner | Hir.Ty_array (_, inner) | Hir.Ty_vec (inner, _) ->
+        contains stack inner
     | Hir.Ty_tuple elems -> List.find_map (contains stack) elems
     | Hir.Ty_range t -> contains stack t
     | Hir.Ty_record fields ->

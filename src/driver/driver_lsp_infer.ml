@@ -296,7 +296,7 @@ let rec members_of_hir_ty ~roots ~documents ~uri target text ty =
   | H.Ty_pointer inner ->
       members_of_hir_ty ~roots ~documents ~uri target text inner
   | H.Ty_str -> Some (Builtin_len "str")
-  | H.Ty_slice _ | H.Ty_array _ ->
+  | H.Ty_slice _ | H.Ty_array _ | H.Ty_vec _ ->
       Option.map
         (fun rendered -> Builtin_len rendered)
         (Driver_lsp_render.render_hir_ty ty)

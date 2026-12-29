@@ -174,7 +174,8 @@ let rec is_must_consume_ty ty =
     match ty with
     | Hir.Ty_join_handle _ -> true
     | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
-    | Hir.Ty_optional t | Hir.Ty_array (_, t) -> is_must_consume_ty t
+    | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
+        is_must_consume_ty t
     | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists is_must_consume_ty ts
     | Hir.Ty_range t -> is_must_consume_ty t
     | Hir.Ty_record fields ->
@@ -223,6 +224,7 @@ let rec ty_contains decls seen pred ty =
           | None -> false)
     | Hir.Ty_optional t
     | Hir.Ty_array (_, t)
+    | Hir.Ty_vec (t, _)
     | Hir.Ty_range t
     | Hir.Ty_error_union (t, _) ->
         ty_contains decls seen pred t
@@ -265,10 +267,11 @@ let is_backdrop_ty = function
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-  | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _
-  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
-  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
-  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _
+  | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+  | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
       false
 
 let trap_kind_to_string = function

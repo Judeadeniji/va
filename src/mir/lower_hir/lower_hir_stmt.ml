@@ -246,6 +246,9 @@ and lower_assign ops st stmt target op rhs =
           | Va_syntax.Ast.Assign_bit_xor -> Va_syntax.Ast.Bit_xor
           | Va_syntax.Ast.Assign_shl -> Va_syntax.Ast.Shl
           | Va_syntax.Ast.Assign_shr -> Va_syntax.Ast.Shr
+          | Va_syntax.Ast.Assign_add_sat -> Va_syntax.Ast.Add_sat
+          | Va_syntax.Ast.Assign_sub_sat -> Va_syntax.Ast.Sub_sat
+          | Va_syntax.Ast.Assign_mul_sat -> Va_syntax.Ast.Mul_sat
           | Va_syntax.Ast.Assign -> Va_syntax.Ast.Add
         in
         B.emit_value st "compound" current.Mir.vty Mir.Prov_unknown
@@ -294,6 +297,37 @@ and lower_assign ops st stmt target op rhs =
                   (Mir.Store_ptr (addr, E.coerce st value expr.Hir.ety span))
                   span
               else ignore (ops.B.expr st rhs))
+      | Hir.Expr_index (base, index)
+        when match base.Hir.ety with Hir.Ty_vec _ -> true | _ -> false -> (
+          match E.addr_of_expr ops st base with
+          | Some addr ->
+              let vec_v =
+                B.emit_value st "vec" base.Hir.ety Mir.Prov_unknown
+                  (Mir.Load_ptr addr) span
+              in
+              let iv = ops.B.expr st index in
+              let n =
+                match base.Hir.ety with Hir.Ty_vec (_, n) -> n | _ -> 0
+              in
+              let len =
+                B.emit_value st "len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+                  (Mir.Const (Hir.Lit_int, string_of_int n))
+                  span
+              in
+              B.emit st (Mir.Bounds_check (iv, len)) span;
+              let current =
+                B.emit_value st "lane" expr.Hir.ety Mir.Prov_unknown
+                  (Mir.Intrinsic ("vec_extract", None, None, [ vec_v; iv ]))
+                  span
+              in
+              let value = compound current in
+              let updated =
+                B.emit_value st "vec" base.Hir.ety Mir.Prov_unknown
+                  (Mir.Intrinsic ("vec_insert", None, None, [ vec_v; iv; value ]))
+                  span
+              in
+              B.emit st (Mir.Store_ptr (addr, updated)) span
+          | None -> ignore (ops.B.expr st rhs))
       | _ -> (
           match E.addr_of_expr ops st expr with
           | Some addr ->

@@ -64,6 +64,13 @@ let rec size_align ctx seen ty =
       | Some (s, a) -> Some (n * align_up s a, a)
       | None -> None)
   | Hir.Ty_array (None, _) -> Some (2 * ptr, ptr)
+  | Hir.Ty_vec (Hir.Ty_bool, n) -> Some ((n + 7) / 8, 1)
+  | Hir.Ty_vec (lane, n) -> (
+      match size_align ctx seen lane with
+      | Some (s, _) ->
+          let size = n * s in
+          Some (size, min size 64)
+      | None -> None)
   | Hir.Ty_tuple elems ->
       if all_known elems then Some (struct_size elems) else None
   | Hir.Ty_range t ->

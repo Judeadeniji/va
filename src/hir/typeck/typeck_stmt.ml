@@ -724,7 +724,12 @@ and check_assign_ctx checker ctx env target op rhs span =
           else (
             if
               hplace.ety <> Hir.Ty_invalid
-              && not (T.is_numeric hplace.ety || T.is_int hplace.ety)
+              && not
+                   (T.is_numeric hplace.ety || T.is_int hplace.ety
+                   ||
+                   match hplace.ety with
+                   | Hir.Ty_vec (lane, _) -> T.is_numeric lane
+                   | _ -> false)
             then
               error ctx "E0305" span "compound assignment needs a numeric place";
             Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety

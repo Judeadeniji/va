@@ -419,31 +419,69 @@ and parse_primary ps st =
 
 and parse_name_or_record ps st =
   let first = S.expect_ident st "a name" in
-  (* A dotted path followed by record fields is a struct literal; otherwise
+  if first.Ast.name = "vec" && S.at_punct st Token.LParen then
+    (* vec(T, N) { lanes } literal, or vec(T, N) as a type value. *)
+    let ty =
+      let open_tok = S.advance st in
+      let lane = ps.S.p_type st in
+      S.skip_newlines st;
+      ignore (S.expect_punct st Token.Comma "`,` in vec(T, N)");
+      S.skip_newlines st;
+      let count = ps.S.p_type st in
+      S.skip_newlines st;
+      let close = S.peek st in
+      ignore (S.expect_punct st Token.RParen "`)` after vec(T, N)");
+      let vec_id = first in
+      {
+        Ast.tdesc = Ast.Ty_applied ([ vec_id ], [ lane; count ]);
+        tspan = S.span_join first.Ast.nspan close.Token.span;
+      }
+      |> fun ty ->
+      ignore open_tok;
+      ty
+    in
+    if S.at_punct st Token.LBrace then (
+      ignore (S.advance st);
+      let rec lanes acc =
+        S.skip_newlines st;
+        if S.at_punct st Token.RBrace then
+          let close = S.advance st in
+          (List.rev acc, close.Token.span)
+        else
+          let e = parse_expr ps st 0 in
+          S.skip_newlines st;
+          ignore (S.eat_punct st Token.Comma);
+          lanes (e :: acc)
+      in
+      let lanes, close = lanes [] in
+      mk (Ast.Expr_vec (ty, lanes)) (S.span_join first.Ast.nspan close))
+    else mk (Ast.Expr_type ty) ty.Ast.tspan
+  else
+    (* A dotted path followed by record fields is a struct literal; otherwise
      the path is a name and postfix parsing handles field access. Only
      consume the path here when a record literal follows. *)
-  let rec scan_path n =
-    match (S.peek_n_kind st n, S.peek_n_kind st (n + 1)) with
-    | Token.Punct Token.Dot, Token.Ident -> scan_path (n + 2)
-    | Token.Punct Token.LBrace, _ ->
-        record_like st n
-        || (not (S.no_block_call st))
-           && S.peek_n_kind st (n + 1) = Token.Punct Token.RBrace
-    | _ -> false
-  in
-  if scan_path 0 then
-    let rec path acc =
-      if S.at_punct st Token.Dot then
-        match S.peek2_kind st with
-        | Token.Ident ->
-            ignore (S.advance st);
-            path (S.expect_ident st "a name after `.`" :: acc)
-        | _ -> List.rev acc
-      else List.rev acc
+    let rec scan_path n =
+      match (S.peek_n_kind st n, S.peek_n_kind st (n + 1)) with
+      | Token.Punct Token.Dot, Token.Ident -> scan_path (n + 2)
+      | Token.Punct Token.LBrace, _ ->
+          record_like st n
+          || (not (S.no_block_call st))
+             && S.peek_n_kind st (n + 1) = Token.Punct Token.RBrace
+      | _ -> false
     in
-    let path = path [ first ] in
-    parse_record ps st (Some path)
-  else mk (Ast.Expr_name [ first ]) first.Ast.nspan
+    if scan_path 0 then
+      let rec path acc =
+        if S.at_punct st Token.Dot then
+          match S.peek2_kind st with
+          | Token.Ident ->
+              ignore (S.advance st);
+              path (S.expect_ident st "a name after `.`" :: acc)
+          | _ -> List.rev acc
+        else List.rev acc
+      in
+      let path = path [ first ] in
+      parse_record ps st (Some path)
+    else mk (Ast.Expr_name [ first ]) first.Ast.nspan
 
 and parse_record ps st path =
   let open_tok = S.advance st in

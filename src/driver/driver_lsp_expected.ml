@@ -290,6 +290,8 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
             | _ -> None
           in
           List.concat_map (expr ~expected:elem_expected ~ret) elems
+      | A.Expr_vec (lane_ty, elems) ->
+          List.concat_map (expr ~expected:(Some lane_ty) ~ret) elems
       | A.Expr_binary ((op : A.binop), a, b) -> (
           match op with
           | A.Eq | A.Not_eq | A.Lt | A.Le | A.Gt | A.Ge -> (

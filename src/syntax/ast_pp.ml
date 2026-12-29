@@ -167,6 +167,9 @@ and expr e =
   | Ast.Expr_propagate inner -> paren "propagate" [ expr inner ]
   | Ast.Expr_unwrap_optional inner -> paren "unwrap-optional" [ expr inner ]
   | Ast.Expr_list elems -> paren "list" (List.map expr elems)
+  | Ast.Expr_vec (elem_ty, lanes) ->
+      paren "vec"
+        (ty elem_ty :: string_of_int (List.length lanes) :: List.map expr lanes)
   | Ast.Expr_record (path_opt, fields) ->
       paren "record"
         ((match path_opt with Some ids -> [ path ids ] | None -> [])
@@ -278,6 +281,9 @@ and assign_op = function
   | Ast.Assign_bit_xor -> "^="
   | Ast.Assign_shl -> "<<="
   | Ast.Assign_shr -> ">>="
+  | Ast.Assign_add_sat -> "+|="
+  | Ast.Assign_sub_sat -> "-|="
+  | Ast.Assign_mul_sat -> "*|="
 
 and binding_kind = function
   | Ast.Bind_const -> "const"

@@ -29,49 +29,131 @@ let checked_arith st result op a b checked unwind =
   let plain name =
     assign_typed st result (Printf.sprintf "%s %s %s, %s" name ll aop bop)
   in
+  let vec_n = match ty with Hir.Ty_vec (_, n) -> Some n | _ -> None in
+  let mask_ll =
+    match vec_n with Some n -> Printf.sprintf "<%d x i1>" n | None -> "i1"
+  in
+  let reduce_mask mask =
+    match vec_n with
+    | None -> mask
+    | Some n ->
+        let r = S.fresh st in
+        S.line st
+          (Printf.sprintf
+             "  %s = call i1 @llvm.vector.reduce.or.v%di1(<%d x i1> %s)" r n n
+             mask);
+        r
+  in
+  let splat_const text =
+    match (ty, vec_n) with
+    | Hir.Ty_vec (lane, n), Some _ ->
+        "<"
+        ^ String.concat ", "
+            (List.init n (fun _ -> T.llvm_ty ctx lane ^ " " ^ text))
+        ^ ">"
+    | _ -> text
+  in
   let overflow name =
     if not checked then plain name
     else
       let intr =
         Printf.sprintf "llvm.%s%s.with.overflow.%s"
           (if signed then "s" else "u")
-          name ll
+          name (T.mangled ctx ty)
       in
       let pair = S.fresh st in
       S.line st
-        (Printf.sprintf "  %s = call { %s, i1 } @%s(%s %s, %s %s)" pair ll intr
-           ll aop ll bop);
+        (Printf.sprintf "  %s = call { %s, %s } @%s(%s %s, %s %s)" pair ll
+           mask_ll intr ll aop ll bop);
       let ov = S.fresh st in
       S.line st
-        (Printf.sprintf "  %s = extractvalue { %s, i1 } %s, 1" ov ll pair);
-      S.branch_on st ov unwind "integer overflow";
+        (Printf.sprintf "  %s = extractvalue { %s, %s } %s, 1" ov ll mask_ll
+           pair);
+      S.branch_on st (reduce_mask ov) unwind "integer overflow";
       assign_typed st result
-        (Printf.sprintf "extractvalue { %s, i1 } %s, 0" ll pair)
+        (Printf.sprintf "extractvalue { %s, %s } %s, 0" ll mask_ll pair)
   in
   let saturating name =
-    let intr =
-      Printf.sprintf "llvm.%s%s.sat.%s" (if signed then "s" else "u") name ll
-    in
-    assign_typed st result
-      (Printf.sprintf "call %s @%s(%s %s, %s %s)" ll intr ll aop ll bop)
+    if name = "mul" then (
+      (* LLVM has no saturating-multiply intrinsic; clamp on overflow. *)
+      let intr =
+        Printf.sprintf "llvm.%s%s.with.overflow.%s"
+          (if signed then "s" else "u")
+          "mul" (T.mangled ctx ty)
+      in
+      let pair = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = call { %s, %s } @%s(%s %s, %s %s)" pair ll
+           mask_ll intr ll aop ll bop);
+      let prod = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { %s, %s } %s, 0" prod ll mask_ll
+           pair);
+      let ov = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue { %s, %s } %s, 1" ov ll mask_ll
+           pair);
+      let lane_ty = match ty with Hir.Ty_vec (lane, _) -> lane | _ -> ty in
+      let bits = Option.value (T.int_bits ctx lane_ty) ~default:64 in
+      let max_v, min_v =
+        if signed then
+          if bits >= 64 then ("9223372036854775807", "-9223372036854775808")
+          else
+            ( string_of_int ((1 lsl (bits - 1)) - 1),
+              string_of_int (-(1 lsl (bits - 1))) )
+        else if bits >= 64 then ("-1", "0")
+        else (string_of_int ((1 lsl bits) - 1), "0")
+      in
+      let clamp =
+        if signed then (
+          let sign = S.fresh st in
+          S.line st (Printf.sprintf "  %s = xor %s %s, %s" sign ll aop bop);
+          let neg = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = icmp slt %s %s, %s" neg ll sign
+               (splat_const "0"));
+          let r = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = select %s %s, %s %s, %s %s" r mask_ll neg ll
+               (splat_const min_v) ll (splat_const max_v));
+          r)
+        else splat_const max_v
+      in
+      assign_typed st result
+        (Printf.sprintf "select %s %s, %s %s, %s %s" mask_ll ov ll clamp ll prod))
+    else
+      let intr =
+        Printf.sprintf "llvm.%s%s.sat.%s"
+          (if signed then "s" else "u")
+          name (T.mangled ctx ty)
+      in
+      assign_typed st result
+        (Printf.sprintf "call %s @%s(%s %s, %s %s)" ll intr ll aop ll bop)
   in
   let div_rem is_div =
     let zero_c = S.fresh st in
-    S.line st (Printf.sprintf "  %s = icmp eq %s %s, 0" zero_c ll bop);
-    S.branch_on st zero_c unwind "division by zero";
+    S.line st
+      (Printf.sprintf "  %s = icmp eq %s %s, %s" zero_c ll bop (splat_const "0"));
+    S.branch_on st (reduce_mask zero_c) unwind "division by zero";
     if signed then (
-      let bits = Option.value (T.int_bits ctx ty) ~default:64 in
+      let lane_ty = match ty with Hir.Ty_vec (lane, _) -> lane | _ -> ty in
+      let bits = Option.value (T.int_bits ctx lane_ty) ~default:64 in
       let min_v =
         if bits >= 64 then "-9223372036854775808"
         else string_of_int (-(1 lsl (bits - 1)))
       in
       let is_min = S.fresh st in
-      S.line st (Printf.sprintf "  %s = icmp eq %s %s, %s" is_min ll aop min_v);
+      S.line st
+        (Printf.sprintf "  %s = icmp eq %s %s, %s" is_min ll aop
+           (splat_const min_v));
       let is_neg1 = S.fresh st in
-      S.line st (Printf.sprintf "  %s = icmp eq %s %s, -1" is_neg1 ll bop);
+      S.line st
+        (Printf.sprintf "  %s = icmp eq %s %s, %s" is_neg1 ll bop
+           (splat_const "-1"));
       let bad = S.fresh st in
-      S.line st (Printf.sprintf "  %s = and i1 %s, %s" bad is_min is_neg1);
-      S.branch_on st bad unwind "integer overflow");
+      S.line st
+        (Printf.sprintf "  %s = and %s %s, %s" bad mask_ll is_min is_neg1);
+      S.branch_on st (reduce_mask bad) unwind "integer overflow");
     plain
       (match (is_div, signed) with
       | true, true -> "sdiv"
@@ -81,12 +163,34 @@ let checked_arith st result op a b checked unwind =
   in
   let shift is_left =
     (* Count traps in all modes (D-SAF-2). *)
-    let bits = Option.value (T.int_bits ctx ty) ~default:64 in
+    let lane_ty = match ty with Hir.Ty_vec (lane, _) -> lane | _ -> ty in
+    let bits = Option.value (T.int_bits ctx lane_ty) ~default:64 in
     let b_ll = T.llvm_ty ctx b.Mir.vty in
-    let count = if b_ll = ll then bop else V.convert st b bop ty in
+    let count =
+      if b_ll = ll then bop
+      else
+        match ty with
+        | Hir.Ty_vec (lane, n) ->
+            let scalar = V.convert st b bop lane in
+            let ins = S.fresh st in
+            S.line st
+              (Printf.sprintf
+                 "  %s = insertelement %s zeroinitializer, %s %s, i32 0" ins ll
+                 (T.llvm_ty ctx lane) scalar);
+            let r = S.fresh st in
+            S.line st
+              (Printf.sprintf
+                 "  %s = shufflevector %s %s, %s zeroinitializer, <%d x i32> \
+                  zeroinitializer"
+                 r ll ins ll n);
+            r
+        | _ -> V.convert st b bop ty
+    in
     let too_big = S.fresh st in
-    S.line st (Printf.sprintf "  %s = icmp uge %s %s, %d" too_big ll count bits);
-    S.branch_on st too_big unwind "shift count out of range";
+    S.line st
+      (Printf.sprintf "  %s = icmp uge %s %s, %s" too_big ll count
+         (splat_const (string_of_int bits)));
+    S.branch_on st (reduce_mask too_big) unwind "shift count out of range";
     assign_typed st result
       (Printf.sprintf "%s %s %s, %s"
          (if is_left then "shl" else if signed then "ashr" else "lshr")
@@ -149,6 +253,7 @@ let binary st result op a b checked unwind =
              ll aop bop)
       else if
         T.int_bits ctx a.Mir.vty <> None
+        || (match a.Mir.vty with Hir.Ty_vec _ -> true | _ -> false)
         || ll = "ptr"
         || (String.length ll > 1 && ll.[0] = 'i')
       then
@@ -323,6 +428,37 @@ let intrinsic st result name ty_arg field args unwind =
     r
   in
   match (name, args, result) with
+  | "splat", [ a ], Some r -> (
+      match r.Mir.vty with
+      | Hir.Ty_vec (lane, n) ->
+          let ll = T.llvm_ty ctx r.Mir.vty in
+          let scalar = V.convert st a (S.operand st a) lane in
+          let ins = S.fresh st in
+          S.line st
+            (Printf.sprintf
+               "  %s = insertelement %s zeroinitializer, %s %s, i32 0" ins ll
+               (T.llvm_ty ctx lane) scalar);
+          assign_typed st result
+            (Printf.sprintf
+               "shufflevector %s %s, %s zeroinitializer, <%d x i32> \
+                zeroinitializer"
+               ll ins ll n)
+      | _ -> assign st result (S.operand st a))
+  | "vec_extract", [ v; i ], Some _ ->
+      let idx = V.convert st i (S.operand st i) (Hir.Ty_int Hir.I32) in
+      assign_typed st result
+        (Printf.sprintf "extractelement %s %s, i32 %s" (T.llvm_ty ctx v.Mir.vty)
+           (S.operand st v) idx)
+  | "vec_insert", [ v; i; x ], Some r ->
+      let idx = V.convert st i (S.operand st i) (Hir.Ty_int Hir.I32) in
+      let lane =
+        match r.Mir.vty with Hir.Ty_vec (lane, _) -> lane | _ -> x.Mir.vty
+      in
+      let scalar = V.convert st x (S.operand st x) lane in
+      assign_typed st result
+        (Printf.sprintf "insertelement %s %s, %s %s, i32 %s"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st v) (T.llvm_ty ctx lane)
+           scalar idx)
   | "frozen_size", [ a ], Some _ ->
       let desc =
         match ty_arg with

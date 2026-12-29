@@ -142,7 +142,7 @@ let rec pure_expr (e : A.expr) =
       | A.Eq | A.Not_eq | A.Lt | A.Le | A.Gt | A.Ge ->
           pure_expr a && pure_expr b)
   | A.Expr_field (inner, _) | A.Expr_tuple_index (inner, _) -> pure_expr inner
-  | A.Expr_list elems -> List.for_all pure_expr elems
+  | A.Expr_list elems | A.Expr_vec (_, elems) -> List.for_all pure_expr elems
   | A.Expr_record (_, fields) -> List.for_all (fun (_, v) -> pure_expr v) fields
   | A.Expr_range (a, b, _) ->
       Option.fold ~none:true ~some:pure_expr a
@@ -200,7 +200,7 @@ let extract_candidates file =
         inner a;
         Option.iter inner lo;
         Option.iter inner hi
-    | A.Expr_list elems -> List.iter inner elems
+    | A.Expr_list elems | A.Expr_vec (_, elems) -> List.iter inner elems
     | A.Expr_record (_, fields) -> List.iter (fun (_, v) -> inner v) fields
     | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
         block_ block

@@ -182,6 +182,8 @@ let rec prune_e target env (e : Ast.expr) : Ast.expr =
     | Ast.Expr_propagate x -> Ast.Expr_propagate (prune x)
     | Ast.Expr_unwrap_optional x -> Ast.Expr_unwrap_optional (prune x)
     | Ast.Expr_list xs -> Ast.Expr_list (List.map prune xs)
+    | Ast.Expr_vec (elem_ty, lanes) ->
+        Ast.Expr_vec (elem_ty, List.map prune lanes)
     | Ast.Expr_record (name, fs) ->
         Ast.Expr_record (name, List.map (fun (id, x) -> (id, prune x)) fs)
     | Ast.Expr_block b -> Ast.Expr_block (prune_b target env b)

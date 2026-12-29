@@ -312,6 +312,7 @@ let mutated_names (root : Va_syntax.Ast.block) : string list =
         Option.iter expr lo;
         Option.iter expr hi
     | Ast.Expr_list es -> List.iter expr es
+    | Ast.Expr_vec (_, es) -> List.iter expr es
     | Ast.Expr_record (_, fields) -> List.iter (fun (_, e) -> expr e) fields
     | Ast.Expr_block b | Ast.Expr_unsafe b | Ast.Expr_comptime b -> block b
     | Ast.Expr_if ife -> (

@@ -175,10 +175,10 @@ let write_value_pre st target ety v spec span =
       let i = Lower_hir_coerce.coerce st v (Hir.Ty_int Hir.I64) span in
       intrinsic st (prefix ^ "i64") (fd_v :: i :: spec_args) span
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_optional _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       write_text st target "<value>" span
 
 let write_value ops st target (expr : Hir.expr) spec span =

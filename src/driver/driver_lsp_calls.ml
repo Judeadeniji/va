@@ -134,7 +134,7 @@ let regions ~uri target text =
         walk_expr a;
         Option.iter walk_expr lo;
         Option.iter walk_expr hi
-    | A.Expr_list elems -> List.iter walk_expr elems
+    | A.Expr_list elems | A.Expr_vec (_, elems) -> List.iter walk_expr elems
     | A.Expr_record (_, fields) -> List.iter (fun (_, v) -> walk_expr v) fields
     | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
         walk_block block
@@ -405,7 +405,7 @@ let body_of ~uri target text (decl : decl) =
         walk_expr a;
         Option.iter walk_expr lo;
         Option.iter walk_expr hi
-    | A.Expr_list elems -> List.iter walk_expr elems
+    | A.Expr_list elems | A.Expr_vec (_, elems) -> List.iter walk_expr elems
     | A.Expr_record (_, fields) -> List.iter (fun (_, v) -> walk_expr v) fields
     | A.Expr_intrinsic (_, args) -> List.iter walk_expr args
     | A.Expr_asm (_, operands) -> List.iter (fun (v, _) -> walk_expr v) operands
@@ -523,7 +523,8 @@ let outgoing ~roots ~documents ~target params =
                     walk_expr a;
                     Option.iter walk_expr lo;
                     Option.iter walk_expr hi
-                | A.Expr_list elems -> List.iter walk_expr elems
+                | A.Expr_list elems | A.Expr_vec (_, elems) ->
+                    List.iter walk_expr elems
                 | A.Expr_record (_, fields) ->
                     List.iter (fun (_, v) -> walk_expr v) fields
                 | A.Expr_block block

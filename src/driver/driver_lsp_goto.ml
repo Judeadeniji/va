@@ -77,7 +77,7 @@ let member_hover ~cache ~roots ~documents ~target ~uri text offset =
     | A.Expr_call (callee, args) ->
         expr callee;
         List.iter (fun (arg : A.arg) -> expr arg.arg_expr) args
-    | A.Expr_list elems -> List.iter expr elems
+    | A.Expr_list elems | A.Expr_vec (_, elems) -> List.iter expr elems
     | A.Expr_record (_, fields) -> List.iter (fun (_, v) -> expr v) fields
     | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
         block_ block

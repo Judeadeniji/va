@@ -239,6 +239,9 @@ let analyze target text =
         Option.iter (expr (venv, tenv)) lo;
         Option.iter (expr (venv, tenv)) hi
     | A.Expr_list elems -> List.iter (expr (venv, tenv)) elems
+    | A.Expr_vec (lane_ty, elems) ->
+        ty (venv, tenv) lane_ty;
+        List.iter (expr (venv, tenv)) elems
     | A.Expr_record (ids, fields) ->
         Option.iter (path_use (venv, tenv)) ids;
         List.iter

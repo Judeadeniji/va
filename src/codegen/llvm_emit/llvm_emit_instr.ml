@@ -17,6 +17,7 @@ let slot_name (s : Mir.slot) =
 let elem_ty = function
   | Hir.Ty_slice (elem, _) -> elem
   | Hir.Ty_array (_, elem) -> elem
+  | Hir.Ty_vec (elem, _) -> elem
   | Hir.Ty_pointer elem -> elem
   | Hir.Ty_many_pointer elem -> elem
   | Hir.Ty_sentinel_pointer (_, elem) -> elem
@@ -47,9 +48,9 @@ let base_ptr st (base : Mir.value) =
       slot
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_pointer _
-  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_tuple _
-  | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
-  | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_vec _
+  | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _
+  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
   | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
   | Hir.Ty_invalid ->
       op
@@ -152,17 +153,54 @@ let emit_instr st (instr : Mir.instr) =
             assign_typed st result (Printf.sprintf "fneg %s %s" ll aop)
           else if T.is_signed_int a.Mir.vty then (
             (* Checked negation: INT_MIN traps (D-SAF-2). *)
-            let bits_n = Option.value (T.int_bits ctx a.Mir.vty) ~default:64 in
+            let lane_ty =
+              match a.Mir.vty with
+              | Hir.Ty_vec (lane, _) -> lane
+              | _ -> a.Mir.vty
+            in
+            let bits_n = Option.value (T.int_bits ctx lane_ty) ~default:64 in
             let min_v =
               if bits_n >= 64 then "-9223372036854775808"
               else string_of_int (-(1 lsl (bits_n - 1)))
             in
+            let min_const =
+              match a.Mir.vty with
+              | Hir.Ty_vec (lane, n) ->
+                  "<"
+                  ^ String.concat ", "
+                      (List.init n (fun _ -> T.llvm_ty ctx lane ^ " " ^ min_v))
+                  ^ ">"
+              | _ -> min_v
+            in
             let bad = S.fresh st in
             S.line st
-              (Printf.sprintf "  %s = icmp eq %s %s, %s" bad ll aop min_v);
+              (Printf.sprintf "  %s = icmp eq %s %s, %s" bad ll aop min_const);
+            let bad =
+              match a.Mir.vty with
+              | Hir.Ty_vec (_, n) ->
+                  let r = S.fresh st in
+                  S.line st
+                    (Printf.sprintf
+                       "  %s = call i1 @llvm.vector.reduce.or.v%di1(<%d x i1> \
+                        %s)"
+                       r n n bad);
+                  r
+              | _ -> bad
+            in
             S.branch_on st bad unwind "integer overflow";
-            assign_typed st result (Printf.sprintf "sub %s 0, %s" ll aop))
-          else assign_typed st result (Printf.sprintf "sub %s 0, %s" ll aop)
+            assign_typed st result
+              (Printf.sprintf "sub %s %s, %s" ll
+                 (match a.Mir.vty with
+                 | Hir.Ty_vec _ -> "zeroinitializer"
+                 | _ -> "0")
+                 aop))
+          else
+            assign_typed st result
+              (Printf.sprintf "sub %s %s, %s" ll
+                 (match a.Mir.vty with
+                 | Hir.Ty_vec _ -> "zeroinitializer"
+                 | _ -> "0")
+                 aop)
       | Ast.Not | Ast.Bit_not ->
           assign_typed st result (Printf.sprintf "xor %s %s, -1" ll aop)
       | Ast.Addr | Ast.Deref -> assign st result aop)
@@ -297,10 +335,10 @@ let emit_instr st (instr : Mir.instr) =
       | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
       | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_pointer _
       | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-      | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-      | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-      | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-      | Hir.Ty_type | Hir.Ty_invalid ->
+      | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+      | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+      | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+      | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
           assign_typed st result
             (Printf.sprintf "icmp eq ptr %s, null" (S.operand st v)))
   | Mir.Make_slice (base, start, len) -> (
@@ -309,7 +347,7 @@ let emit_instr st (instr : Mir.instr) =
           let elem = elem_ty r.Mir.vty in
           let ptr =
             match base.Mir.vty with
-            | Hir.Ty_array _
+            | (Hir.Ty_array _ | Hir.Ty_vec _)
               when String.starts_with ~prefix:"init." st.S.fn.Mir.fname ->
                 st.S.env.S.tramp_counter <- st.S.env.S.tramp_counter + 1;
                 let gname =

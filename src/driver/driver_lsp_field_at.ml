@@ -139,7 +139,8 @@ let field_name_at target text offset =
             Option.bind lo (expr ~expected:None);
             Option.bind hi (expr ~expected:None);
           ]
-    | A.Expr_list elems -> first_some (List.map (expr ~expected:None) elems)
+    | A.Expr_list elems | A.Expr_vec (_, elems) ->
+        first_some (List.map (expr ~expected:None) elems)
     | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
         block_expr ~ret:expected block
     | A.Expr_if if_ ->

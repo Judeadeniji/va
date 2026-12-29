@@ -13,10 +13,10 @@ let ext_attr = function
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_char
   | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       ""
 
 let scalar_ll ctx = function Hir.Ty_bool -> "i8" | ty -> T.llvm_ty ctx ty
@@ -57,9 +57,9 @@ let rec members ctx ty offset =
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
   | Hir.Ty_array (None, _)
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_vec _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       [ (offset, ty) ]
 
 and fields_members ctx fields offset =
@@ -94,9 +94,9 @@ let is_aggregate ctx ty =
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
   | Hir.Ty_array (None, _)
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_vec _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
 let is_sse = function Hir.Ty_float _ -> true | _ -> false

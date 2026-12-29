@@ -111,7 +111,7 @@ pub fn allocator_raw_free(alloc: Allocator, buf: [*]u8, len: usize, align: usize
 /// the alignment of `usize`, and at least 16 for the widest scalar
 /// types. Allocators that serve typed allocations should honor
 /// alignments up to this value.
-pub const max_align: usize = 16
+pub const max_align: usize = 64
 
 /// An allocator whose thread-safety class is in the type: it may be
 /// shared across threads and freed from a different thread than the

@@ -55,18 +55,29 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
     match op with
     | Ast.Neg ->
         if T.is_numeric hx.ety then hx.ety
+        else if
+          match hx.ety with
+          | Hir.Ty_vec (lane, _) -> T.is_numeric lane
+          | _ -> false
+        then hx.ety
         else (
           error ctx "E0305" span
             ("unary `-` on non-numeric type " ^ Hir_pp.ty_to_string hx.ety);
           Hir.Ty_invalid)
     | Ast.Not ->
         if hx.ety = Hir.Ty_bool then Hir.Ty_bool
+        else if
+          match hx.ety with Hir.Ty_vec (Hir.Ty_bool, _) -> true | _ -> false
+        then hx.ety
         else (
           error ctx "E0305" span
             ("`!` on non-bool type " ^ Hir_pp.ty_to_string hx.ety);
           Hir.Ty_invalid)
     | Ast.Bit_not ->
         if T.is_int hx.ety then hx.ety
+        else if
+          match hx.ety with Hir.Ty_vec (lane, _) -> T.is_int lane | _ -> false
+        then hx.ety
         else (
           error ctx "E0305" span
             ("`~` on non-integer type " ^ Hir_pp.ty_to_string hx.ety);
@@ -84,6 +95,16 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
                unsafe                block, because VA has no read-only \
                pointer type yet. Take a                slice instead, which \
                keeps the constness as `[]const T`"
+        | _ -> ());
+        (match x.Ast.edesc with
+        | Ast.Expr_index (base, _) -> (
+            let hb = check_expr ctx env ~expected:None base in
+            match hb.ety with
+            | Hir.Ty_vec _ ->
+                error ctx "E0305" span
+                  "a vector lane has no address. Read it with v[i] or store \
+                   the vector to a slice"
+            | _ -> ())
         | _ -> ());
         Hir.Ty_pointer hx.ety
     | Ast.Deref -> (
@@ -156,84 +177,167 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
     let ha = adapt_literal ctx ha hb.ety in
     let hb = adapt_literal ctx hb ha.ety in
     let same_numeric = T.is_numeric ha.ety && T.ty_equal ha.ety hb.ety in
+    let vec_ty =
+      match (ha.ety, hb.ety) with
+      | Hir.Ty_vec (lane, n), Hir.Ty_vec (lane2, n2) ->
+          if not (T.ty_equal lane lane2 && n = n2) then (
+            error ctx "E0305" span
+              ("vector operands must share a type, got "
+             ^ Hir_pp.ty_to_string ha.ety ^ " and " ^ Hir_pp.ty_to_string hb.ety
+              );
+            Some Hir.Ty_invalid)
+          else
+            Some
+              (match op with
+              | Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Rem ->
+                  if T.is_numeric lane then ha.ety
+                  else (
+                    error ctx "E0305" span
+                      "arithmetic on mask lanes; use &, |, ^ on vec(bool, N)";
+                    Hir.Ty_invalid)
+              | Ast.Add_wrap | Ast.Sub_wrap | Ast.Mul_wrap | Ast.Add_sat
+              | Ast.Sub_sat | Ast.Mul_sat ->
+                  if T.is_int lane then ha.ety
+                  else (
+                    error ctx "E0305" span
+                      "wrapping/saturating arithmetic is integer-only";
+                    Hir.Ty_invalid)
+              | Ast.Shl | Ast.Shr ->
+                  if T.is_int lane then ha.ety
+                  else (
+                    error ctx "E0305" span "shifts require integer lanes";
+                    Hir.Ty_invalid)
+              | Ast.Bit_and | Ast.Bit_xor | Ast.Bit_or ->
+                  if T.is_int lane || lane = Hir.Ty_bool then ha.ety
+                  else (
+                    error ctx "E0305" span "bitwise operation on float lanes";
+                    Hir.Ty_invalid)
+              | Ast.And | Ast.Or ->
+                  if lane = Hir.Ty_bool then ha.ety
+                  else (
+                    error ctx "E0305" span
+                      "`&&`/`||` on vectors require vec(bool, N) masks";
+                    Hir.Ty_invalid)
+              | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge ->
+                  if T.is_numeric lane || lane = Hir.Ty_bool then
+                    Hir.Ty_vec (Hir.Ty_bool, n)
+                  else Hir.Ty_invalid
+              | Ast.Is_type -> Hir.Ty_bool)
+      | Hir.Ty_vec (lane, n), scalar
+        when (op = Ast.Shl || op = Ast.Shr) && T.is_int lane && T.is_int scalar
+        ->
+          Some ha.ety
+      | Hir.Ty_vec _, scalar ->
+          let verb =
+            match op with
+            | Ast.Add -> "add"
+            | Ast.Sub -> "subtract"
+            | Ast.Mul -> "multiply"
+            | Ast.Div -> "divide"
+            | _ -> "combine"
+          in
+          error ctx "E0305" span
+            (Printf.sprintf
+               "cannot %s %s to %s. Broadcast the scalar first: v + @splat(%s, \
+                1)"
+               verb
+               (Hir_pp.ty_to_string scalar)
+               (Hir_pp.ty_to_string ha.ety)
+               (Hir_pp.ty_to_string ha.ety));
+          Some Hir.Ty_invalid
+      | scalar, Hir.Ty_vec _ ->
+          error ctx "E0305" span
+            (Printf.sprintf
+               "cannot combine %s with %s. Broadcast the scalar first with \
+                @splat(%s, x)"
+               (Hir_pp.ty_to_string scalar)
+               (Hir_pp.ty_to_string hb.ety)
+               (Hir_pp.ty_to_string hb.ety));
+          Some Hir.Ty_invalid
+      | _ -> None
+    in
     let ty =
       if ha.ety = Hir.Ty_invalid || hb.ety = Hir.Ty_invalid then Hir.Ty_invalid
       else
-        match op with
-        | Ast.And ->
-            if ha.ety = Hir.Ty_bool && hb.ety = Hir.Ty_bool then Hir.Ty_bool
-            else (
-              error ctx "E0305" span "`&&` requires bool operands";
-              Hir.Ty_invalid)
-        | Ast.Or -> (
-            match ha.ety with
-            | Hir.Ty_bool ->
-                if hb.ety = Hir.Ty_bool then Hir.Ty_bool
+        match vec_ty with
+        | Some t -> t
+        | None -> (
+            match op with
+            | Ast.And ->
+                if ha.ety = Hir.Ty_bool && hb.ety = Hir.Ty_bool then Hir.Ty_bool
                 else (
-                  error ctx "E0305" span "`||` requires bool operands";
+                  error ctx "E0305" span "`&&` requires bool operands";
                   Hir.Ty_invalid)
-            | Hir.Ty_optional inner ->
-                check_assignable ctx b.espan hb.ety inner "optional fallback";
-                inner
-            | _ ->
-                error ctx "E0305" span
-                  ("`||` on " ^ Hir_pp.ty_to_string ha.ety
-                 ^ "; expected bool or ?T");
-                Hir.Ty_invalid)
-        | Ast.Eq | Ast.Not_eq ->
-            if
-              T.assignable ctx ha.ety hb.ety
-              || T.assignable ctx hb.ety ha.ety
-              || ha.ety = Hir.Ty_null || hb.ety = Hir.Ty_null
-            then Hir.Ty_bool
-            else (
-              error ctx "E0305" span
-                ("cannot compare " ^ Hir_pp.ty_to_string ha.ety ^ " with "
-               ^ Hir_pp.ty_to_string hb.ety);
-              Hir.Ty_invalid)
-        | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge ->
-            if
-              same_numeric
-              || (ha.ety = Hir.Ty_str && hb.ety = Hir.Ty_str)
-              || (ha.ety = Hir.Ty_char && hb.ety = Hir.Ty_char)
-            then Hir.Ty_bool
-            else (
-              error ctx "E0305" span
-                ("ordered comparison of " ^ Hir_pp.ty_to_string ha.ety ^ " and "
-               ^ Hir_pp.ty_to_string hb.ety);
-              Hir.Ty_invalid)
-        | Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Rem ->
-            if same_numeric then ha.ety
-            else (
-              error ctx "E0305" span
-                ("arithmetic on " ^ Hir_pp.ty_to_string ha.ety ^ " and "
-               ^ Hir_pp.ty_to_string hb.ety
-               ^ "; operands must share a numeric type, no implicit conversion"
-                );
-              Hir.Ty_invalid)
-        | Ast.Add_wrap | Ast.Sub_wrap | Ast.Mul_wrap | Ast.Add_sat | Ast.Sub_sat
-        | Ast.Mul_sat ->
-            if T.is_int ha.ety && T.ty_equal ha.ety hb.ety then ha.ety
-            else (
-              error ctx "E0305" span
-                "wrapping/saturating arithmetic is integer-only";
-              Hir.Ty_invalid)
-        | Ast.Shl | Ast.Shr ->
-            if T.is_int ha.ety && T.is_int hb.ety then ha.ety
-            else (
-              error ctx "E0305" span "shifts require integer operands";
-              Hir.Ty_invalid)
-        | Ast.Is_type -> Hir.Ty_bool
-        | Ast.Bit_and | Ast.Bit_xor | Ast.Bit_or ->
-            if
-              (T.is_int ha.ety && T.ty_equal ha.ety hb.ety)
-              || (ha.ety = Hir.Ty_bool && hb.ety = Hir.Ty_bool)
-            then ha.ety
-            else (
-              error ctx "E0305" span
-                ("bitwise operation on " ^ Hir_pp.ty_to_string ha.ety ^ " and "
-               ^ Hir_pp.ty_to_string hb.ety);
-              Hir.Ty_invalid)
+            | Ast.Or -> (
+                match ha.ety with
+                | Hir.Ty_bool ->
+                    if hb.ety = Hir.Ty_bool then Hir.Ty_bool
+                    else (
+                      error ctx "E0305" span "`||` requires bool operands";
+                      Hir.Ty_invalid)
+                | Hir.Ty_optional inner ->
+                    check_assignable ctx b.espan hb.ety inner
+                      "optional fallback";
+                    inner
+                | _ ->
+                    error ctx "E0305" span
+                      ("`||` on " ^ Hir_pp.ty_to_string ha.ety
+                     ^ "; expected bool or ?T");
+                    Hir.Ty_invalid)
+            | Ast.Eq | Ast.Not_eq ->
+                if
+                  T.assignable ctx ha.ety hb.ety
+                  || T.assignable ctx hb.ety ha.ety
+                  || ha.ety = Hir.Ty_null || hb.ety = Hir.Ty_null
+                then Hir.Ty_bool
+                else (
+                  error ctx "E0305" span
+                    ("cannot compare " ^ Hir_pp.ty_to_string ha.ety ^ " with "
+                   ^ Hir_pp.ty_to_string hb.ety);
+                  Hir.Ty_invalid)
+            | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge ->
+                if
+                  same_numeric
+                  || (ha.ety = Hir.Ty_str && hb.ety = Hir.Ty_str)
+                  || (ha.ety = Hir.Ty_char && hb.ety = Hir.Ty_char)
+                then Hir.Ty_bool
+                else (
+                  error ctx "E0305" span
+                    ("ordered comparison of " ^ Hir_pp.ty_to_string ha.ety
+                   ^ " and " ^ Hir_pp.ty_to_string hb.ety);
+                  Hir.Ty_invalid)
+            | Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Rem ->
+                if same_numeric then ha.ety
+                else (
+                  error ctx "E0305" span
+                    ("arithmetic on " ^ Hir_pp.ty_to_string ha.ety ^ " and "
+                   ^ Hir_pp.ty_to_string hb.ety
+                   ^ "; operands must share a numeric type, no implicit \
+                      conversion");
+                  Hir.Ty_invalid)
+            | Ast.Add_wrap | Ast.Sub_wrap | Ast.Mul_wrap | Ast.Add_sat
+            | Ast.Sub_sat | Ast.Mul_sat ->
+                if T.is_int ha.ety && T.ty_equal ha.ety hb.ety then ha.ety
+                else (
+                  error ctx "E0305" span
+                    "wrapping/saturating arithmetic is integer-only";
+                  Hir.Ty_invalid)
+            | Ast.Shl | Ast.Shr ->
+                if T.is_int ha.ety && T.is_int hb.ety then ha.ety
+                else (
+                  error ctx "E0305" span "shifts require integer operands";
+                  Hir.Ty_invalid)
+            | Ast.Is_type -> Hir.Ty_bool
+            | Ast.Bit_and | Ast.Bit_xor | Ast.Bit_or ->
+                if
+                  (T.is_int ha.ety && T.ty_equal ha.ety hb.ety)
+                  || (ha.ety = Hir.Ty_bool && hb.ety = Hir.Ty_bool)
+                then ha.ety
+                else (
+                  error ctx "E0305" span
+                    ("bitwise operation on " ^ Hir_pp.ty_to_string ha.ety
+                   ^ " and " ^ Hir_pp.ty_to_string hb.ety);
+                  Hir.Ty_invalid))
     in
     mk ty (Hir.Expr_binary (op, ha, hb)) span
 
@@ -506,7 +610,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 2;
             (None, None, []))
-    | "drop_value" | "frozen_size" | "frozen_copy" -> (
+    | "splat" | "drop_value" | "frozen_size" | "frozen_copy" -> (
         match args with
         | [ a; v ] -> (
             match type_arg_of a with
@@ -740,6 +844,16 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span "@drop_value requires an unsafe block";
         Hir.Ty_void
+    | "splat" -> (
+        match (ty_arg, hargs) with
+        | Some (Hir.Ty_vec (lane, _) as vty), [ arg ] ->
+            check_assignable ctx arg.espan arg.ety lane "@splat lane";
+            vty
+        | _ ->
+            error ctx "E0318" span
+              "@splat takes a vector type and a lane value, for example \
+               @splat(vec(i32, 4), 7)";
+            Hir.Ty_invalid)
     | "frozen_size" -> Hir.Ty_int Hir.I64
     | "frozen_copy" -> Hir.Ty_void
     | "volatile_load" -> (

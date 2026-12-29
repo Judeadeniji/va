@@ -107,6 +107,7 @@ let rec zero_valid_seen ctx seen ty =
   | Hir.Ty_str | Hir.Ty_slice _ -> Valid
   | Hir.Ty_optional _ -> Valid
   | Hir.Ty_array (_, elem) -> zero_valid_seen ctx seen elem
+  | Hir.Ty_vec (elem, _) -> zero_valid_seen ctx seen elem
   | Hir.Ty_tuple elems ->
       all_verdicts (List.map (zero_valid_seen ctx seen) elems)
   | Hir.Ty_range elem -> zero_valid_seen ctx seen elem
@@ -207,6 +208,8 @@ let rec any_bits_seen ctx seen ty =
   match ty with
   | Hir.Ty_int _ | Hir.Ty_float _ -> Valid
   | Hir.Ty_array (_, elem) -> any_bits_seen ctx seen elem
+  | Hir.Ty_vec (Hir.Ty_bool, _) -> Valid
+  | Hir.Ty_vec (elem, _) -> any_bits_seen ctx seen elem
   | Hir.Ty_tuple elems -> all_verdicts (List.map (any_bits_seen ctx seen) elems)
   | Hir.Ty_range elem -> any_bits_seen ctx seen elem
   | Hir.Ty_record fields -> record_verdicts (any_bits_seen ctx seen) fields
@@ -284,6 +287,7 @@ let rec no_padding_seen ctx seen ty =
   in
   match ty with
   | Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_bool | Hir.Ty_char -> Valid
+  | Hir.Ty_vec _ -> Valid
   | Hir.Ty_array (Some _, elem) -> (
       match (size_of ty, size_of elem) with
       | Some _, Some elem_size -> (

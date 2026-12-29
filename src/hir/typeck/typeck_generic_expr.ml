@@ -62,6 +62,7 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
   | Ast.Expr_propagate a -> mk (Ast.Expr_propagate (go a))
   | Ast.Expr_unwrap_optional a -> mk (Ast.Expr_unwrap_optional (go a))
   | Ast.Expr_list elems -> mk (Ast.Expr_list (List.map go elems))
+  | Ast.Expr_vec (ty, elems) -> mk (Ast.Expr_vec (ty, List.map go elems))
   | Ast.Expr_record (path, fields) ->
       let path =
         match path with

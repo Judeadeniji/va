@@ -41,6 +41,9 @@ let unused_warnings_of_file (file : Va_syntax.Ast.file) =
         walk_block body
     | Ast.Expr_closure (_, body) -> walk_block body
     | Ast.Expr_list elems -> List.iter walk_expr elems
+    | Ast.Expr_vec (lane_ty, elems) ->
+        walk_ty lane_ty;
+        List.iter walk_expr elems
     | Ast.Expr_record (_, fields) ->
         List.iter (fun (_, e) -> walk_expr e) fields
     | Ast.Expr_field (base, field) ->

@@ -83,6 +83,13 @@ let rec size_align ~ptr_bits ~named_fields seen ty =
       | Some (s, a) -> Some (mul_sat (Int64.of_int n) (align_up s a), a)
       | None -> None)
   | Hir.Ty_array (None, _) -> Some (Int64.mul 2L ptr, ptr)
+  | Hir.Ty_vec (Hir.Ty_bool, n) -> Some (Int64.of_int ((n + 7) / 8), 1L)
+  | Hir.Ty_vec (lane, n) -> (
+      match size_align ~ptr_bits ~named_fields seen lane with
+      | Some (s, _) ->
+          let size = mul_sat (Int64.of_int n) s in
+          Some (size, min size 64L)
+      | None -> None)
   | Hir.Ty_tuple elems -> struct_size elems
   | Hir.Ty_range t -> struct_size [ t; t ]
   | Hir.Ty_record fields -> struct_size (List.map (fun (_, t, _) -> t) fields)

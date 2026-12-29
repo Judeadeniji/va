@@ -230,6 +230,10 @@ let rec render_hir_ty ty =
         ^ (match length with Some n -> string_of_int n | None -> "_")
         ^ "]")
         inner
+  | H.Ty_vec (inner, lanes) ->
+      Option.map
+        (fun rendered -> "vec(" ^ rendered ^ ", " ^ string_of_int lanes ^ ")")
+        (render_hir_ty inner)
   | H.Ty_tuple elems ->
       Option.map (fun parts -> "[" ^ String.concat ", " parts ^ "]") (all elems)
   | H.Ty_range inner ->

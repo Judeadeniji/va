@@ -158,7 +158,7 @@ let rec c_representable ctx seen ty =
                   variants
             | None -> true))
   | Hir.Ty_fn _ -> true
-  | Hir.Ty_str | Hir.Ty_slice _
+  | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_vec _
   | Hir.Ty_array (None, _)
   | Hir.Ty_range _ | Hir.Ty_union _ | Hir.Ty_error_union _
   | Hir.Ty_join_handle _ | Hir.Ty_optional _ | Hir.Ty_literal _ | Hir.Ty_null

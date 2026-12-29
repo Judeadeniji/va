@@ -18,6 +18,7 @@ let rec qualify_ty prefix type_names ty =
   | Hir.Ty_sentinel_pointer (s, t) -> Hir.Ty_sentinel_pointer (s, q t)
   | Hir.Ty_slice (t, c) -> Hir.Ty_slice (q t, c)
   | Hir.Ty_array (n, t) -> Hir.Ty_array (n, q t)
+  | Hir.Ty_vec (t, n) -> Hir.Ty_vec (q t, n)
   | Hir.Ty_tuple ts -> Hir.Ty_tuple (List.map q ts)
   | Hir.Ty_range t -> Hir.Ty_range (q t)
   | Hir.Ty_record fields ->

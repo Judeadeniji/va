@@ -92,7 +92,7 @@ let rec init_hint_of (e : A.expr) =
       Option.map (fun chain -> Init_call chain) (chain_of_expr callee)
   | A.Expr_name _ | A.Expr_field _ ->
       Option.map (fun chain -> Init_name chain) (chain_of_expr e)
-  | A.Expr_list (first :: _) ->
+  | A.Expr_list (first :: _) | A.Expr_vec (_, first :: _) ->
       Option.map (fun hint -> Init_list hint) (init_hint_of first)
   | A.Expr_unwrap_optional inner | A.Expr_propagate inner -> init_hint_of inner
   | A.Expr_unary (_, inner) -> init_hint_of inner
@@ -409,7 +409,8 @@ let locals ?(uri = "") target text =
         expr_locals ~full a
         @ Option.fold ~none:[] ~some:(expr_locals ~full) lo
         @ Option.fold ~none:[] ~some:(expr_locals ~full) hi
-    | A.Expr_list elems -> List.concat_map (expr_locals ~full) elems
+    | A.Expr_list elems | A.Expr_vec (_, elems) ->
+        List.concat_map (expr_locals ~full) elems
     | A.Expr_record (_, fields) ->
         List.concat_map (fun (_, v) -> expr_locals ~full v) fields
     | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->

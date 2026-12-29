@@ -184,9 +184,9 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                       | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str
                       | Hir.Ty_optional _ | Hir.Ty_pointer _
                       | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-                      | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _
-                      | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _
-                      | Hir.Ty_union _ | Hir.Ty_error_union _
+                      | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_vec _
+                      | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+                      | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
                       | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
                       | Hir.Ty_module _ | Hir.Ty_type ->
                           false)

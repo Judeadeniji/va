@@ -69,7 +69,8 @@ let rec mentions_atomic64 = function
   | Hir.Ty_optional t
   | Hir.Ty_range t
   | Hir.Ty_slice (t, _)
-  | Hir.Ty_array (_, t) ->
+  | Hir.Ty_array (_, t)
+  | Hir.Ty_vec (t, _) ->
       mentions_atomic64 t
   | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists mentions_atomic64 ts
   | Hir.Ty_record fields ->

@@ -170,6 +170,7 @@ and expr_desc =
   | Expr_propagate of expr  (** Postfix [?] error propagation (D-ERR-3). *)
   | Expr_unwrap_optional of expr  (** [x.?] assert-present (D-TYP-9). *)
   | Expr_list of expr list
+  | Expr_vec of ty * expr list
       (** [[1, 2, 3]] array literal or [[7, "a"]] tuple literal; the expected
           type decides (D-TYP-10). *)
   | Expr_record of ident list option * (ident * expr) list
@@ -250,6 +251,9 @@ and assign_op =
   | Assign_bit_xor
   | Assign_shl
   | Assign_shr
+  | Assign_add_sat
+  | Assign_sub_sat
+  | Assign_mul_sat
 
 and binding_kind =
   | Bind_const  (** [const name = expr], runtime immutable (D-SYN-5). *)

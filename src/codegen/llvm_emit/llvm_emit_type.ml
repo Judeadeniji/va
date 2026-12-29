@@ -46,10 +46,10 @@ let rec resolve_alias ctx ty =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       ty
 
 let struct_fields ctx ty =
@@ -73,10 +73,10 @@ let struct_fields ctx ty =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_fn _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
       None
 
 let builtin_variant_names = Hir.builtin_variant_names
@@ -100,10 +100,10 @@ let enum_variants ctx ty =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       None
 
 let variant_index ctx ty path =
@@ -156,10 +156,10 @@ let field_index ctx ty field =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-  | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_record _ | Hir.Ty_fn _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid -> (
+  | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid -> (
       match struct_fields ctx ty with
       | Some fields ->
           let rec go i = function
@@ -193,13 +193,15 @@ let int_bits ctx ty =
   | Hir.Ty_error -> Some 32
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_float _ | Hir.Ty_str | Hir.Ty_named _
   | Hir.Ty_optional _ | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
-  | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _
-  | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
-  | Hir.Ty_error_union _ | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
-  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_vec _
+  | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _
+  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
       None
 
-let is_signed_int = function
+let rec is_signed_int = function
+  | Hir.Ty_vec (lane, _) -> is_signed_int lane
   | Hir.Ty_int (Hir.I8 | Hir.I16 | Hir.I32 | Hir.I64 | Hir.Isize) -> true
   | Hir.Ty_int (Hir.U8 | Hir.U16 | Hir.U32 | Hir.U64 | Hir.Usize)
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_float _ | Hir.Ty_char
@@ -211,7 +213,8 @@ let is_signed_int = function
   | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
-let is_float = function
+let rec is_float = function
+  | Hir.Ty_vec (lane, _) -> is_float lane
   | Hir.Ty_float _ -> true
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_char
   | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_pointer _
@@ -227,10 +230,10 @@ let is_void = function
   | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str
   | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
 let align_up n a = if a <= 1 then n else (n + a - 1) / a * a
@@ -287,6 +290,11 @@ let rec size_align ctx ty =
       let s, a = size_align ctx elem in
       (n * align_up s a, a)
   | Hir.Ty_array (None, _) -> (2 * ptr, ptr)
+  | Hir.Ty_vec (Hir.Ty_bool, n) -> ((n + 7) / 8, 1)
+  | Hir.Ty_vec (lane, n) ->
+      let s, _ = size_align ctx lane in
+      let size = n * s in
+      (size, min size 64)
   | Hir.Ty_tuple elems -> struct_size ctx elems
   | Hir.Ty_range t -> struct_size ctx [ t; t ]
   | Hir.Ty_record fields ->
@@ -406,6 +414,7 @@ let rec llvm_ty ctx ty =
   | Hir.Ty_array (Some n, elem) ->
       Printf.sprintf "[%d x %s]" n (llvm_ty ctx elem)
   | Hir.Ty_array (None, _) -> Printf.sprintf "{ ptr, i%d }" ptr
+  | Hir.Ty_vec (lane, n) -> Printf.sprintf "<%d x %s>" n (llvm_ty ctx lane)
   | Hir.Ty_tuple elems ->
       "{ " ^ String.concat ", " (List.map (llvm_ty ctx) elems) ^ " }"
   | Hir.Ty_range t ->
@@ -480,9 +489,9 @@ let zero ctx ty =
       | `Bool | `Int -> "0")
   | Hir.Ty_optional _ when is_niche_optional ctx ty -> "null"
   | Hir.Ty_fn _ | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_optional _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
-  | Hir.Ty_named _ ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_named _ ->
       "zeroinitializer"
 
 let datalayout (t : Va_base.Target.t) =
@@ -526,3 +535,8 @@ let field_offset ctx ty field =
 let frozen_desc_name ty =
   "__va_frozen_desc_"
   ^ String.sub (Digest.to_hex (Digest.string (Hir_pp.ty_to_string ty))) 0 16
+
+let mangled ctx ty =
+  match resolve_alias ctx ty with
+  | Hir.Ty_vec (lane, n) -> Printf.sprintf "v%d%s" n (llvm_ty ctx lane)
+  | _ -> llvm_ty ctx ty

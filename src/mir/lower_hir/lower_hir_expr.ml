@@ -59,10 +59,20 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
       B.emit_value st "elem" e.Hir.ety bv.Mir.vprov
         (Mir.Extract (bv, string_of_int index))
         span
-  | Hir.Expr_index (base, index) ->
-      let addr = index_addr ops st base index span in
-      B.emit_value st "load" e.Hir.ety (prov_of_base ops st base)
-        (Mir.Load_ptr addr) span
+  | Hir.Expr_index (base, index) -> (
+      match base.Hir.ety with
+      | Hir.Ty_vec (_, n) ->
+          let bv = lower_expr ops st base in
+          let iv = lower_expr ops st index in
+          let len = const_int st n (Hir.Ty_int Hir.Usize) span in
+          B.emit st (Mir.Bounds_check (iv, len)) span;
+          B.emit_value st "lane" e.Hir.ety Mir.Prov_unknown
+            (Mir.Intrinsic ("vec_extract", None, None, [ bv; iv ]))
+            span
+      | _ ->
+          let addr = index_addr ops st base index span in
+          B.emit_value st "load" e.Hir.ety (prov_of_base ops st base)
+            (Mir.Load_ptr addr) span)
   | Hir.Expr_slice (base, lo, hi, inclusive) ->
       lower_slice ops st e base lo hi inclusive
   | Hir.Expr_propagate inner -> lower_propagate ops st e inner
@@ -498,7 +508,7 @@ and lower_binary ops st e op lhs rhs =
   | Va_syntax.Ast.Is_type, _ ->
       let lv = lower_expr ops st lhs in
       Lower_hir_coerce.union_member_test st lv rhs.Hir.ety span
-  | Va_syntax.Ast.And, _ ->
+  | Va_syntax.Ast.And, Hir.Ty_bool ->
       let lv = lower_expr ops st lhs in
       let rhs_block = B.new_block st "and.rhs" [] in
       let join_param =
@@ -539,7 +549,7 @@ and lower_binary ops st e op lhs rhs =
       B.jump_to st join [ coerce st rv e.Hir.ety span ] span;
       B.switch_to st join;
       join_param
-  | Va_syntax.Ast.Or, _ ->
+  | Va_syntax.Ast.Or, Hir.Ty_bool ->
       let lv = lower_expr ops st lhs in
       let rhs_block = B.new_block st "or.rhs" [] in
       let join_param =

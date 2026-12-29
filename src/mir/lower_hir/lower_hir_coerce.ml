@@ -37,10 +37,10 @@ let rec resolve_alias st ty =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       ty
 
 let stdlib_error_enums =
@@ -68,10 +68,10 @@ let is_error_ty st = function
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
 (* Structural mirror of the typechecker's assignability, for the
@@ -226,6 +226,8 @@ let checked_binop st op ty =
       match (ty, st.B.target.Target.optimize) with
       | Hir.Ty_int _, Target.Release_fast -> false
       | Hir.Ty_int _, _ -> true
+      | Hir.Ty_vec (Hir.Ty_int _, _), Target.Release_fast -> false
+      | Hir.Ty_vec (Hir.Ty_int _, _), _ -> true
       | _ -> false)
   | Add_wrap | Sub_wrap | Mul_wrap | Add_sat | Sub_sat | Mul_sat | Bit_and
   | Bit_xor | Bit_or | Eq | Not_eq | Lt | Le | Gt | Ge | And | Or | Is_type ->
@@ -234,6 +236,7 @@ let checked_binop st op ty =
 let elem_ty_of = function
   | Hir.Ty_slice (elem, _) -> elem
   | Hir.Ty_array (_, elem) -> elem
+  | Hir.Ty_vec (elem, _) -> elem
   | Hir.Ty_pointer elem -> elem
   | Hir.Ty_many_pointer elem -> elem
   | Hir.Ty_sentinel_pointer (_, elem) -> elem

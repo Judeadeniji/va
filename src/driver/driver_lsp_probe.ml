@@ -276,7 +276,7 @@ let probe_receiver_ty ~cache ~roots ~documents ~uri target text ~receiver_start
                  A member-bearing type wins that tie. *)
               let score = function
                 | H.Ty_named _ | H.Ty_record _ | H.Ty_str | H.Ty_slice _
-                | H.Ty_array _ | H.Ty_pointer _ | H.Ty_optional _
+                | H.Ty_array _ | H.Ty_vec _ | H.Ty_pointer _ | H.Ty_optional _
                 | H.Ty_error_union _ | H.Ty_join_handle _ ->
                     1
                 | _ -> 0

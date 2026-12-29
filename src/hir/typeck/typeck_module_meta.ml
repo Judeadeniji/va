@@ -161,6 +161,7 @@ let rec qualify_ty module_id type_names ty =
   | Hir.Ty_sentinel_pointer (s, t) -> Hir.Ty_sentinel_pointer (s, qualify t)
   | Hir.Ty_slice (t, c) -> Hir.Ty_slice (qualify t, c)
   | Hir.Ty_array (n, t) -> Hir.Ty_array (n, qualify t)
+  | Hir.Ty_vec (t, n) -> Hir.Ty_vec (qualify t, n)
   | Hir.Ty_tuple ts -> Hir.Ty_tuple (List.map qualify ts)
   | Hir.Ty_range t -> Hir.Ty_range (qualify t)
   | Hir.Ty_record fields ->

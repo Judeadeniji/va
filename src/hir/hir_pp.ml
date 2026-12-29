@@ -76,6 +76,7 @@ let rec ty_to_string = function
       "["
       ^ (match n with Some n -> string_of_int n | None -> "?")
       ^ "]" ^ ty_to_string t
+  | Ty_vec (t, n) -> "vec(" ^ ty_to_string t ^ ", " ^ string_of_int n ^ ")"
   | Ty_tuple ts -> "[" ^ String.concat ", " (List.map ty_to_string ts) ^ "]"
   | Ty_range t -> "range(" ^ ty_to_string t ^ ")"
   | Ty_record fs ->
@@ -157,6 +158,9 @@ let assign_op = function
   | Va_syntax.Ast.Assign_bit_xor -> "^="
   | Va_syntax.Ast.Assign_shl -> "<<="
   | Va_syntax.Ast.Assign_shr -> ">>="
+  | Va_syntax.Ast.Assign_add_sat -> "+|="
+  | Va_syntax.Ast.Assign_sub_sat -> "-|="
+  | Va_syntax.Ast.Assign_mul_sat -> "*|="
 
 let call_kind = function
   | Call_normal -> "call"
@@ -204,6 +208,8 @@ let rec ty_to_string_qualified ty =
       "["
       ^ (match n with Some n -> string_of_int n | None -> "?")
       ^ "]" ^ ty_to_string_qualified t
+  | Ty_vec (t, n) ->
+      "vec(" ^ ty_to_string_qualified t ^ ", " ^ string_of_int n ^ ")"
   | Ty_tuple ts ->
       "(" ^ String.concat ", " (List.map ty_to_string_qualified ts) ^ ")"
   | _ -> ty_to_string ty

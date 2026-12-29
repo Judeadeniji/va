@@ -27,6 +27,7 @@ type ty =
   | Ty_sentinel_pointer of string option * ty
   | Ty_slice of ty * bool
   | Ty_array of int option * ty
+  | Ty_vec of ty * int
   | Ty_tuple of ty list
   | Ty_range of ty
   | Ty_record of (string * ty * bool) list

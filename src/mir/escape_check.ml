@@ -136,7 +136,7 @@ let rec may_ref = function
   | Hir.Ty_sentinel_pointer _ | Hir.Ty_named _ | Hir.Ty_join_handle _
   | Hir.Ty_fn _ ->
       true
-  | Hir.Ty_optional t | Hir.Ty_array (_, t) -> may_ref t
+  | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) -> may_ref t
   | Hir.Ty_tuple ts -> List.exists may_ref ts
   | Hir.Ty_range t -> may_ref t
   | Hir.Ty_record fields -> List.exists (fun (_, t, _) -> may_ref t) fields

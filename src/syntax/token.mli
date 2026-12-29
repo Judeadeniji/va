@@ -88,6 +88,9 @@ type punct =
   | Plus_pipe
   | Minus_pipe
   | Star_pipe
+  | Plus_pipe_eq
+  | Minus_pipe_eq
+  | Star_pipe_eq
 
 type kind =
   | Eof

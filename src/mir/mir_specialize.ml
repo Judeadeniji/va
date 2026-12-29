@@ -22,6 +22,7 @@ let rec subst_ty n (ty : Hir.ty) : Hir.ty =
   match ty with
   | Hir.Ty_array (None, elem) -> Hir.Ty_array (Some n, subst_ty n elem)
   | Hir.Ty_array (Some m, elem) -> Hir.Ty_array (Some m, subst_ty n elem)
+  | Hir.Ty_vec (elem, lanes) -> Hir.Ty_vec (subst_ty n elem, lanes)
   | Hir.Ty_slice (elem, c) -> Hir.Ty_slice (subst_ty n elem, c)
   | Hir.Ty_optional t -> Hir.Ty_optional (subst_ty n t)
   | Hir.Ty_pointer t -> Hir.Ty_pointer (subst_ty n t)

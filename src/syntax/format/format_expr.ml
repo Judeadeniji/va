@@ -66,8 +66,8 @@ let expr_bp (e : Ast.expr) =
   | Ast.Expr_dot_shorthand _ | Ast.Expr_call _ | Ast.Expr_field _
   | Ast.Expr_tuple_index _ | Ast.Expr_index _ | Ast.Expr_slice _
   | Ast.Expr_propagate _ | Ast.Expr_unwrap_optional _ | Ast.Expr_list _
-  | Ast.Expr_record _ | Ast.Expr_intrinsic _ | Ast.Expr_type _ | Ast.Expr_asm _
-  | Ast.Expr_unreachable | Ast.Expr_invalid ->
+  | Ast.Expr_vec _ | Ast.Expr_record _ | Ast.Expr_intrinsic _ | Ast.Expr_type _
+  | Ast.Expr_asm _ | Ast.Expr_unreachable | Ast.Expr_invalid ->
       120
 
 (* Header contexts: block-call sugar off for the whole subtree,
@@ -149,6 +149,20 @@ and expr_desc p st ~ctx (e : Ast.expr) =
                build = (fun () -> expr p st ~ctx:0 elem);
              })
            elems)
+  | Ast.Expr_vec (elem_ty, lanes) ->
+      D.text "vec("
+      ^^ p.T.ty st ~ctx:T.Ty_top elem_ty
+      ^^ D.text (", " ^ string_of_int (List.length lanes) ^ ") ")
+      ^^ T.comma_list st ~open_:"{" ~close:"}" ~pad:true ~first_inline:true
+           ~after_off:e.Ast.espan.Span.start_off ~close_char:'}'
+           (List.map
+              (fun lane ->
+                {
+                  T.start = lane.Ast.espan.Span.start_off;
+                  end_ = lane.Ast.espan.Span.end_off;
+                  build = (fun () -> expr p st ~ctx:0 lane);
+                })
+              lanes)
   | Ast.Expr_record (path, []) -> (
       match path with
       | Some idents -> Format_type.path idents ^^ D.text " {}"
@@ -410,8 +424,9 @@ and inlineable (stmt : Ast.stmt) =
       | Ast.Expr_range _ | Ast.Expr_call _ | Ast.Expr_field _
       | Ast.Expr_tuple_index _ | Ast.Expr_index _ | Ast.Expr_slice _
       | Ast.Expr_propagate _ | Ast.Expr_unwrap_optional _ | Ast.Expr_list _
-      | Ast.Expr_record _ | Ast.Expr_intrinsic _ | Ast.Expr_type _
-      | Ast.Expr_asm _ | Ast.Expr_unreachable | Ast.Expr_invalid ->
+      | Ast.Expr_vec _ | Ast.Expr_record _ | Ast.Expr_intrinsic _
+      | Ast.Expr_type _ | Ast.Expr_asm _ | Ast.Expr_unreachable
+      | Ast.Expr_invalid ->
           true)
   | Ast.Stmt_assign _ | Ast.Stmt_return _ | Ast.Stmt_break _
   | Ast.Stmt_continue _ | Ast.Stmt_defer _ | Ast.Stmt_errdefer _ ->
@@ -485,6 +500,9 @@ and assign_op_text = function
   | Ast.Assign_bit_xor -> "^="
   | Ast.Assign_shl -> "<<="
   | Ast.Assign_shr -> ">>="
+  | Ast.Assign_add_sat -> "+|="
+  | Ast.Assign_sub_sat -> "-|="
+  | Ast.Assign_mul_sat -> "*|="
 
 and stmt_elem p st (statement : Ast.stmt) =
   let start =

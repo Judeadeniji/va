@@ -37,10 +37,10 @@ let rec resolve_alias ctx ty =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
-  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
-  | Hir.Ty_type | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       ty
 
 let is_error_src ctx = function
@@ -63,10 +63,10 @@ let is_error_src ctx = function
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
 let rec coerces_to ctx src dst =
@@ -245,8 +245,8 @@ let rec convert st (v : Mir.value) operand target =
           | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
           | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _
           | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
-          | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _
-          | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+          | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _
+          | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
           | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
           | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
           | Hir.Ty_invalid ->
@@ -333,10 +333,10 @@ and error_tag_of st (v : Mir.value) operand =
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
+  | Hir.Ty_array _ | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _
+  | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
       "0"
 
 and scalar_convert st (v : Mir.value) operand target src_ll dst_ll =
@@ -434,8 +434,20 @@ let convert_checked_int st (v : Mir.value) operand target unwind =
 let build_aggregate st ty kind values operands =
   let ctx = st.S.env.ctx in
   let ll = T.llvm_ty ctx ty in
-  match kind with
-  | Mir.Agg_tuple | Mir.Agg_array ->
+  match (kind, ty) with
+  | _, Hir.Ty_vec (lane, _) ->
+      List.fold_left
+        (fun (agg, idx) ((v : Mir.value), op) ->
+          let converted = convert st v op lane in
+          let r = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = insertelement %s %s, %s %s, i32 %d" r ll agg
+               (T.llvm_ty ctx lane) converted idx);
+          (r, idx + 1))
+        ("zeroinitializer", 0)
+        (List.combine values operands)
+      |> fst
+  | Mir.Agg_tuple, _ | Mir.Agg_array, _ ->
       let elem_tys =
         match ty with
         | Hir.Ty_tuple elems -> elems
@@ -455,7 +467,7 @@ let build_aggregate st ty kind values operands =
         ("zeroinitializer", 0)
         (List.combine values operands)
       |> fst
-  | Mir.Agg_record (_, field_names) ->
+  | Mir.Agg_record (_, field_names), _ ->
       let fields = Option.value (T.struct_fields ctx ty) ~default:[] in
       List.fold_left2
         (fun agg name (v, op) ->
@@ -471,7 +483,7 @@ let build_aggregate st ty kind values operands =
           | None -> agg)
         "zeroinitializer" field_names
         (List.combine values operands)
-  | Mir.Agg_variant path -> (
+  | Mir.Agg_variant path, _ -> (
       let idx = T.variant_index ctx ty path in
       let agg = insert st ll "zeroinitializer" "i32" (string_of_int idx) 0 in
       match operands with
@@ -604,8 +616,8 @@ let extract st (base : Mir.value) operand field result_ty =
           | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
           | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_pointer _
           | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _
-          | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _
-          | Hir.Ty_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+          | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+          | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error | Hir.Ty_join_handle _
           | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
           | Hir.Ty_invalid ->
               T.zero ctx result_ty))

@@ -116,6 +116,7 @@ let rec classify ctx ~in_scope ~seen ty : string option =
   | Hir.Ty_optional inner | Hir.Ty_range inner ->
       classify ctx ~in_scope ~seen inner
   | Hir.Ty_array (_, inner) -> classify ctx ~in_scope ~seen inner
+  | Hir.Ty_vec (inner, _) -> classify ctx ~in_scope ~seen inner
   | Hir.Ty_tuple members | Hir.Ty_union members ->
       List.find_map (classify ctx ~in_scope ~seen) members
   | Hir.Ty_record fields ->
@@ -337,6 +338,7 @@ let rec payload_classify ctx kind ~seen ty : string option =
   | Hir.Ty_optional inner | Hir.Ty_range inner ->
       payload_classify ctx kind ~seen inner
   | Hir.Ty_array (_, inner) -> payload_classify ctx kind ~seen inner
+  | Hir.Ty_vec (inner, _) -> payload_classify ctx kind ~seen inner
   | Hir.Ty_tuple members | Hir.Ty_union members ->
       List.find_map (payload_classify ctx kind ~seen) members
   | Hir.Ty_record fields ->

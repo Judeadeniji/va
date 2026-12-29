@@ -146,6 +146,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         match hx.ety with
         | Hir.Ty_slice (elem, _) -> elem
         | Hir.Ty_array (_, elem) -> elem
+        | Hir.Ty_vec (elem, _) -> elem
         | Hir.Ty_str -> Hir.Ty_int Hir.U8
         | Hir.Ty_many_pointer elem | Hir.Ty_sentinel_pointer (_, elem) ->
             if ctx.unsafe_depth = 0 then
@@ -231,6 +232,19 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
   | Ast.Expr_list elems ->
       Typeck_ops.check_list ctx env ~expected elems span
         ~check_expr:(check checker)
+  | Ast.Expr_vec (ty, lanes) -> (
+      match T.resolve_ty ctx ty with
+      | Hir.Ty_vec (lane, n) as vty ->
+          if List.length lanes <> n then
+            error ctx "E0317" span
+              (Printf.sprintf
+                 "vector literal for %s needs exactly %d lanes, got %d"
+                 (Hir_pp.ty_to_string vty) n (List.length lanes));
+          let hlanes =
+            List.map (check checker ctx env ~expected:(Some lane)) lanes
+          in
+          mk vty (Hir.Expr_list hlanes) span
+      | _ -> mk Hir.Ty_invalid Hir.Expr_invalid span)
   | Ast.Expr_record (name, fields) ->
       Typeck_ops.check_record ctx env ~expected name fields span
         ~check_expr:(check checker)
@@ -410,6 +424,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
                 ->
                   walk_block bound blk
               | Ast.Expr_list elems -> List.iter (walk_expr bound) elems
+              | Ast.Expr_vec (_, elems) -> List.iter (walk_expr bound) elems
               | Ast.Expr_record (_, fields) ->
                   List.iter (fun (_, e) -> walk_expr bound e) fields
               | Ast.Expr_asm (_, operands) ->
