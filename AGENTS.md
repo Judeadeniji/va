@@ -163,3 +163,16 @@ Never rely solely on slow end-to-end binary execution to test compiler features.
 2. **Minimal, Focused Diffs:** Keep edits scoped to the requested task. Do not reformat unrelated files or refactor passing modules opportunistically.
 3. **Verify Before Reporting:** Run `dune build` / `dune runtest` (for code) or the manual docs checks above, and include exact pass/fail results in your final response.
 4. **Never Auto-Commit:** Leave changes uncommitted in the working tree (unless explicitly instructed to commit) and summarize modified files clearly.
+
+---
+
+## 8. The VA Book Stays Current
+
+`docs/book/` is the user and agent guide to VA as it works today. It is part of the codebase, not an afterthought (user rule, 2026-12-29: update the book when we modify the codebase).
+
+- Any change to language syntax or semantics, the typechecker, codegen behavior, diagnostics, the CLI, tooling, or the standard library must update the affected book chapters in the same slice, before that slice is reported done. A slice that changes user-visible behavior and leaves the book describing the old behavior is not finished.
+- New features get taught, not just mentioned: motivation, rules, a worked example, common mistakes, and the relevant appendix entries (syntax, intrinsics, CLI, agent guide) updated to match.
+- Removed or changed behavior gets removed or changed everywhere it appears, including status notes. When a limitation the book status-notes is fixed, delete the note and teach the working form. When a change introduces a limitation or known bug, status-note it honestly at the point of use.
+- Every complete program in the book (```` ```va ```` blocks) must compile and run against the current compiler with the output shown. Fragments use ```` ```va-fragment ```` and are introduced as fragments in prose. Re-verify the examples in every chapter you touch, and re-verify the whole book after changes that could invalidate examples elsewhere (syntax, stdlib signatures, CLI output, diagnostic wording).
+- Book voice: plain teaching prose, no internal decision IDs, no em dashes. Document the compiler as it behaves; where spec and compiler disagree, document the compiler, status-note the gap, and flag the disagreement to the user.
+- Purely internal refactors with no user-visible effect need no book change, but say so in the slice report rather than skipping silently.
