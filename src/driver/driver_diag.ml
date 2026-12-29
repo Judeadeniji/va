@@ -49,10 +49,10 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
   let body = String.concat "\n" (List.map render shown) in
   if truncated then
     body ^ "\n"
-    ^ Driver_style.error use_color
-        (Printf.sprintf
-           "aborting due to %d errors; pass --error-limit=0 to show all"
-           (List.length errors))
+    ^ Driver_style.error use_color "error:"
+    ^ Printf.sprintf
+        " aborting due to %d errors; pass --error-limit=0 to show all"
+        (List.length errors)
   else body
 
 let warning_name_of_code = function

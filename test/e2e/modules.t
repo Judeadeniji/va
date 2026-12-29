@@ -2,24 +2,24 @@ User modules: @import relative file and directory index.va, private
 members rejected, cycles rejected. Comptime const array lengths and
 uniform return inference (private and pub, mutual recursion).
 
-  $ printf 'pub fn answer(): i32 { 42 }\n' > helper.va
+  $ printf 'pub fn answer(): i32 { return 42 }\n' > helper.va
   $ cat > main.va <<'EOF'
   > const helper = @import("helper.va")
-  > fn main(): i32 { helper.answer() }
+  > fn main(): i32 { return helper.answer() }
   > EOF
   $ ../../src/main.exe run main.va; echo exit=$?
   exit=42
   $ mkdir -p pkg
-  $ printf 'pub fn answer(): i32 { 41 }\nfn secret(): i32 { 1 }\n' > pkg/index.va
+  $ printf 'pub fn answer(): i32 { return 41 }\nfn secret(): i32 { return 1 }\n' > pkg/index.va
   $ cat > main2.va <<'EOF'
   > const pkg = @import("pkg")
-  > fn main(): i32 { pkg.answer() + 1 }
+  > fn main(): i32 { return pkg.answer() + 1 }
   > EOF
   $ ../../src/main.exe run main2.va; echo exit=$?
   exit=42
   $ cat > main3.va <<'EOF'
   > const pkg = @import("pkg")
-  > fn main(): i32 { pkg.secret() }
+  > fn main(): i32 { return pkg.secret() }
   > EOF
   $ ../../src/main.exe run main3.va 2>&1 | head -1
   error[E0202]: `secret` is private to module `pkg`, so it cannot be used here. Mark it `pub` in that module if it should be shared
@@ -27,25 +27,25 @@ uniform return inference (private and pub, mutual recursion).
   > comptime const N: usize = 3
   > fn main(): i32 {
   >     var a: [N]i32 = [1, 2, 3]
-  >     a[2]
+  >     return a[2]
   > }
   > EOF
   $ ../../src/main.exe run arrlen.va; echo exit=$?
   exit=3
   $ cat > infer.va <<'EOF'
-  > pub fn f() { 42 }
-  > fn even(n: i32) { if n == 0 { true } else { odd(n - 1) } }
-  > fn odd(n: i32) { if n == 0 { false } else { even(n - 1) } }
-  > fn main(): i32 { if even(10) { f() } else { 0 } }
+  > pub fn f() { return 42 }
+  > fn even(n: i32) { return if n == 0 { true } else { odd(n - 1) } }
+  > fn odd(n: i32) { return if n == 0 { false } else { even(n - 1) } }
+  > fn main(): i32 { return if even(10) { f() } else { 0 } }
   > EOF
   $ ../../src/main.exe run infer.va; echo exit=$?
   exit=42
   $ cat > ns.va <<'EOF'
   > struct Foo { x: i32 }
-  > fn Foo(): i32 { 42 }
+  > fn Foo(): i32 { return 42 }
   > fn main(): i32 {
   >     var f: Foo = Foo { x: 1 }
-  >     Foo() + f.x - 1
+  >     return Foo() + f.x - 1
   > }
   > EOF
   $ ../../src/main.exe run ns.va; echo exit=$?
@@ -55,13 +55,13 @@ uniform return inference (private and pub, mutual recursion).
   >     pub x: i32
   >     y: i32
   > }
-  > pub fn make(): Point { Point { x: 1, y: 41 } }
+  > pub fn make(): Point { return Point { x: 1, y: 41 } }
   > EOF
   $ cat > usepoint.va <<'EOF'
   > const point = @import("point.va")
   > fn main(): i32 {
   >     var p = point.make()
-  >     p.x + p.y
+  >     return p.x + p.y
   > }
   > EOF
   $ ../../src/main.exe run usepoint.va 2>&1 | head -1
@@ -69,18 +69,18 @@ uniform return inference (private and pub, mutual recursion).
   $ printf 'pub const helper = @import("helper.va")\n' > reexport.va
   $ cat > main4.va <<'EOF'
   > const re = @import("reexport.va")
-  > fn main(): i32 { re.helper.answer() }
+  > fn main(): i32 { return re.helper.answer() }
   > EOF
   $ ../../src/main.exe run main4.va; echo exit=$?
   exit=42
   $ cat > badimport.va <<'EOF'
   > const nope = @import("does/not/exist")
-  > fn main(): i32 { 0 }
+  > fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check badimport.va 2>&1 | head -1
   error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
   $ mkdir -p dep/src app/src
-  $ printf 'pub fn value(): i32 { 7 }\n' > dep/src/lib.va
+  $ printf 'pub fn value(): i32 { return 7 }\n' > dep/src/lib.va
   $ cat > app/va.toml <<'EOF'
   > name = "app"
   > version = "0.1.0"
@@ -89,7 +89,7 @@ uniform return inference (private and pub, mutual recursion).
   > EOF
   $ cat > app/src/main.va <<'EOF'
   > const dep = @import("dep")
-  > fn main(): i32 { dep.value() }
+  > fn main(): i32 { return dep.value() }
   > EOF
   $ ../../src/main.exe run app/src/main.va; echo exit=$?
   exit=7
@@ -97,47 +97,47 @@ uniform return inference (private and pub, mutual recursion).
   $ cat > ctmain.va <<'EOF2'
   > const a = @import("./cta")
   > comptime const N = a.N + 1
-  > fn main(): i32 { N }
+  > fn main(): i32 { return N }
   > EOF2
   $ ../../src/main.exe run ctmain.va; echo exit=$?
   exit=42
-  $ printf 'pub struct P { pub x: i32 }\npub fn make(): P { P { x: 42 } }\n' > na.va
-  $ printf 'pub struct P { x: i32 }\npub fn take(p: P): i32 { p.x }\n' > nb.va
+  $ printf 'pub struct P { pub x: i32 }\npub fn make(): P { return P { x: 42 } }\n' > na.va
+  $ printf 'pub struct P { x: i32 }\npub fn take(p: P): i32 { return p.x }\n' > nb.va
   $ cat > nmain.va <<'EOF2'
   > const a = @import("./na")
   > const b = @import("./nb")
-  > fn main(): i32 { b.take(a.make()) }
+  > fn main(): i32 { return b.take(a.make()) }
   > EOF2
   $ ../../src/main.exe run nmain.va 2>&1 | head -1
   error[E0303]: argument type mismatch: expected nb.P, found na.P
-  $ printf 'const a = @import("./na")\npub fn take(p: a.P): i32 { p.x }\n' > nb2.va
+  $ printf 'const a = @import("./na")\npub fn take(p: a.P): i32 { return p.x }\n' > nb2.va
   $ cat > nmain2.va <<'EOF2'
   > const a = @import("./na")
   > const b = @import("./nb2")
-  > fn main(): i32 { b.take(a.make()) }
+  > fn main(): i32 { return b.take(a.make()) }
   > EOF2
   $ ../../src/main.exe run nmain2.va; echo exit=$?
   exit=42
-  $ printf 'const b = @import("./cyb")\npub fn f(): i32 { b.g() }\n' > cya.va
-  $ printf 'const a = @import("./cya")\npub fn g(): i32 { 42 }\n' > cyb.va
+  $ printf 'const b = @import("./cyb")\npub fn f(): i32 { return b.g() }\n' > cya.va
+  $ printf 'const a = @import("./cya")\npub fn g(): i32 { return 42 }\n' > cyb.va
   $ cat > cymain.va <<'EOF2'
   > const a = @import("./cya")
-  > fn main(): i32 { a.f() }
+  > fn main(): i32 { return a.f() }
   > EOF2
   $ ../../src/main.exe run cymain.va 2>&1 | head -1
   error[E0203]: these files import each other in a circle involving $TESTCASE_ROOT/cya.va. Break the circle by moving the shared code into a third file
   $ mkdir -p amb
-  $ printf 'pub fn v(): i32 { 1 }\n' > amb.va
-  $ printf 'pub fn v(): i32 { 42 }\n' > amb/index.va
+  $ printf 'pub fn v(): i32 { return 1 }\n' > amb.va
+  $ printf 'pub fn v(): i32 { return 42 }\n' > amb/index.va
   $ cat > ambmain.va <<'EOF2'
   > const amb = @import("./amb")
-  > fn main(): i32 { amb.v() }
+  > fn main(): i32 { return amb.v() }
   > EOF2
   $ ../../src/main.exe run ambmain.va 2>&1 | head -1
   error[E0202]: import "./amb" is ambiguous: both $TESTCASE_ROOT/amb.va and $TESTCASE_ROOT/amb/index.va exist. Remove or rename one of them, or import the file by its full path
   $ mkdir -p sa sb
-  $ printf 'pub struct P { pub x: i32 }\npub fn make(): P { P { x: 40 } }\n' > sa/p.va
-  $ printf 'pub struct P { pub x: i64, pub y: i64 }\npub fn make(): P { P { x: 1, y: 2 } }\n' > sb/p.va
+  $ printf 'pub struct P { pub x: i32 }\npub fn make(): P { return P { x: 40 } }\n' > sa/p.va
+  $ printf 'pub struct P { pub x: i64, pub y: i64 }\npub fn make(): P { return P { x: 1, y: 2 } }\n' > sb/p.va
   $ cat > smain.va <<'EOF2'
   > const a = @import("sa/p")
   > const b = @import("sb/p")
@@ -180,12 +180,12 @@ the defining module; private members stay private through the chain:
   >     if c == top.m.b.Color.Green {
   >         return p.x + 2
   >     }
-  >     p.x
+  >     return p.x
   > }
   > EOF2
   $ ../../src/main.exe run dmain.va; echo exit=$?
   exit=42
-  $ printf 'const top = @import("./dmid2")\nfn main(): i32 { top.m.b.secret }\n' > dpriv.va
+  $ printf 'const top = @import("./dmid2")\nfn main(): i32 { return top.m.b.secret }\n' > dpriv.va
   $ ../../src/main.exe check dpriv.va 2>&1 | grep -c 'is private'; true
   1
 
@@ -195,7 +195,7 @@ re-exports and aliases, and same-name imported types can nest:
 
   $ printf 'struct Hidden { pub x: i32 }\npub struct P { pub x: i32 }\npub enum PubColor { Red, Green }\npub type C = PubColor\npub comptime const N: usize = 3\n' > alib.va
   $ printf 'pub const lib = @import("alib")\n' > amid.va
-  $ printf 'const mid = @import("amid")\nfn main(): i32 { var h: mid.lib.Hidden = mid.lib.Hidden { x: 42 }\n    h.x }\n' > apriv.va
+  $ printf 'const mid = @import("amid")\nfn main(): i32 { var h: mid.lib.Hidden = mid.lib.Hidden { x: 42 }\n    return h.x }\n' > apriv.va
   $ ../../src/main.exe check apriv.va 2>&1 | grep -c 'is private'; true
   2
   $ cat > amain.va <<'EOF2'
@@ -208,17 +208,17 @@ re-exports and aliases, and same-name imported types can nest:
   >         case lib.C.Green { return a[0] + a[1] + a[2] }
   >         case lib.C.Red { return 1 }
   >     }
-  >     0
+  >     return 0
   > }
   > EOF2
   $ ../../src/main.exe run amain.va 2>/dev/null; echo exit=$?
   exit=42
   $ mkdir -p aa ab
   $ printf 'pub struct P { pub x: i32 }\n' > aa/p.va
-  $ printf 'const a = @import("../aa/p")\npub struct P { pub inner: a.P, pub y: i32 }\npub fn make(): P { P { inner: a.P { x: 40 }, y: 2 } }\n' > ab/p.va
-  $ printf 'const b = @import("ab/p")\nfn main(): i32 { const v = b.make()\n    v.inner.x + v.y }\n' > anmain.va
+  $ printf 'const a = @import("../aa/p")\npub struct P { pub inner: a.P, pub y: i32 }\npub fn make(): P { return P { inner: a.P { x: 40 }, y: 2 } }\n' > ab/p.va
+  $ printf 'const b = @import("ab/p")\nfn main(): i32 { const v = b.make()\n    return v.inner.x + v.y }\n' > anmain.va
   $ ../../src/main.exe run anmain.va; echo exit=$?
   exit=42
-  $ printf 'fn main(): i32 { const r = {}\n    42 }\n' > aempty.va
+  $ printf 'fn main(): i32 { const r = {}\n    return 42 }\n' > aempty.va
   $ ../../src/main.exe run aempty.va; echo exit=$?
   exit=42

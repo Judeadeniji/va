@@ -67,11 +67,12 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
                 \        __va_case_%d()\n\
                 \        i = i + 1\n\
                 \    }\n\
-                \    0\n\
+                \    return 0\n\
                  }\n"
                 idx
             else
-              Printf.sprintf "\nfn main(): i32 { __va_case_%d()\n    0\n}\n" idx
+              Printf.sprintf
+                "\nfn main(): i32 { __va_case_%d()\n    return 0\n}\n" idx
           in
           match
             compile_source ~config ~file:path ~target (renamed ^ main_src)
@@ -82,7 +83,7 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
                 (Driver_style.error color_out "FAIL")
                 name msg
           | Ok (ir, link_libs) -> (
-              let output = default_output () in
+              let output = default_output ~target ~file:path in
               match
                 Llvm_toolchain.build ~libs:link_libs ~target ~llvm_ir:ir ~output
               with

@@ -1,9 +1,9 @@
 let%expect_test "mir arithmetic and if join" =
   Test_harness.print_mir
-    {|fn add(a: i32, b: i32): i32 { a + b * 2 }
+    {|fn add(a: i32, b: i32): i32 { return a + b * 2 }
 fn main(): i32 {
     const x = add(1, 2)
-    if x > 0 { x } else { 0 }
+    return if x > 0 { x } else { 0 }
 }
 |};
   [%expect
@@ -49,7 +49,7 @@ let%expect_test "mir switch payloads" =
   Test_harness.print_mir
     {|enum Shape { Circle(radius: f64), Empty }
 fn score(s: Shape): f64 {
-    switch s {
+    return switch s {
         case Shape.Circle => |radius| { radius }
         case Shape.Empty { 0.0 }
     }
@@ -90,7 +90,7 @@ let%expect_test "mir loops" =
     for x in xs { total += x }
     var i: i32 = 0
     while i < 3 { i += 1 }
-    total + i
+    return total + i
 }
 |};
   [%expect
@@ -161,7 +161,7 @@ let%expect_test "mir defer on return and fallthrough" =
 fn work(ok: bool): i32 {
     defer cleanup()
     if ok { return 1 }
-    2
+    return 2
 }
 |};
   [%expect
@@ -181,9 +181,9 @@ fn work(ok: bool): i32 {
     bb1 if.join:
       %v6: void = zero void
       %v7: i32 = const 2
-      %v9: (fn (): void) = fn_ref cleanup
-      %v10: void = call %v9()
-      jump bb5(%v7)
+      %v8: (fn (): void) = fn_ref cleanup
+      %v9: void = call %v8()
+      return %v7
     bb2 if.then:
       %v2: i32 = const 1
       %v3: (fn (): void) = fn_ref cleanup
@@ -191,11 +191,6 @@ fn work(ok: bool): i32 {
       return %v2
     bb3 if.else:
       jump bb1()
-    bb4 dead:
-      %v5: never = zero never
-      jump bb1()
-    bb5 block.exit(%v8: i32):
-      return %v8
     }
     |}]
 
@@ -203,11 +198,11 @@ let%expect_test "mir errdefer and propagate" =
   Test_harness.print_mir
     {|enum(error) FileError { NotFound }
 fn cleanup(): void {}
-fn load(ok: bool): i32 | FileError { if ok { 7 } else { FileError.NotFound } }
+fn load(ok: bool): i32 | FileError { return if ok { 7 } else { FileError.NotFound } }
 fn work(): i32 | FileError {
     errdefer cleanup()
     const x = load(true)?
-    x
+    return x
 }
 |};
   [%expect
@@ -225,7 +220,8 @@ fn work(): i32 | FileError {
       %v2: bool = load %ok.0
       branch %v2, bb2(), bb3()
     bb1 if.join(%v1: (i32 | FileError)):
-      return %v1
+      %v7: bool = is_error %v1
+      branch %v7, bb4(), bb5()
     bb2 if.then:
       %v3: i32 = const 7
       %v4: (i32 | FileError) = make_error_union %v3, ok
@@ -234,6 +230,10 @@ fn work(): i32 | FileError {
       %v5: FileError = aggregate variant FileError.NotFound ()
       %v6: (i32 | FileError) = make_error_union %v5, error
       jump bb1(%v6)
+    bb4 return.err:
+      return %v1
+    bb5 return.ok:
+      return %v1
     }
 
     fn work(): (i32 | FileError) {
@@ -252,18 +252,15 @@ fn work(): i32 | FileError {
       alloca %x.0: i32
       store %x.0, %v6
       %v7: i32 = load %x.0
-      %v9: (i32 | FileError) = make_error_union %v7, ok
-      %v10: bool = is_error %v9
-      branch %v10, bb4(), bb5()
-    bb3 block.exit(%v8: i32):
-      %v13: (i32 | FileError) = make_error_union %v8, ok
-      return %v13
-    bb4 block.err:
-      %v11: (fn (): void) = fn_ref cleanup
-      %v12: void = call %v11()
-      jump bb3(%v7)
-    bb5 block.ok:
-      jump bb3(%v7)
+      %v8: (i32 | FileError) = make_error_union %v7, ok
+      %v9: bool = is_error %v8
+      branch %v9, bb3(), bb4()
+    bb3 return.err:
+      %v10: (fn (): void) = fn_ref cleanup
+      %v11: void = call %v10()
+      return %v8
+    bb4 return.ok:
+      return %v8
     }
     |}]
 
@@ -271,7 +268,7 @@ let%expect_test "mir optional slice index traps" =
   Test_harness.print_mir
     {|fn first(xs: []i32, maybe: ?i32): i32 {
     const y = maybe.?
-    xs[0] + y
+    return xs[0] + y
 }
 |};
   [%expect

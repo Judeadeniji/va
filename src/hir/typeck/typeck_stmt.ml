@@ -45,16 +45,48 @@ let register_alias ctx env ptr_name (init : Ast.expr) =
 open Typeck_stmt_const
 
 let check_binding_ctx checker ctx env (b : Ast.binding) span =
+  (* Declarations destructure products only: a pattern that can fail to
+     match belongs in a switch, where every case is handled. *)
+  let rec check_irrefutable (pat : Ast.pattern) =
+    match pat.Ast.pat_desc with
+    | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_invalid -> ()
+    | Ast.Pat_tuple pats -> List.iter check_irrefutable pats
+    | Ast.Pat_record (_, fields) ->
+        List.iter (fun (_, sub) -> Option.iter check_irrefutable sub) fields
+    | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _ ->
+        error ctx "E0316" pat.Ast.pat_span
+          "this pattern can fail to match, so it cannot be used in a \
+           declaration. Destructure with names or `_`, or use `switch` to \
+           handle each case"
+  in
+  check_irrefutable b.bpattern;
   (match (b.bpattern.Ast.pat_desc, b.binit) with
   | Ast.Pat_name id, Some init -> register_alias ctx env id.Ast.name init
   | _ -> ());
   let annotated = Option.map (T.resolve_ty ctx) b.bty in
-  let hinit = Option.map (checker.expr ctx env ~expected:annotated) b.binit in
+  (* A tuple pattern against a list literal expects a tuple, not an
+     array: [const [a, b] = [20, 22]] destructures a pair. *)
+  let expected =
+    match (annotated, b.bpattern.Ast.pat_desc, b.binit) with
+    | None, Ast.Pat_tuple pats, Some { Ast.edesc = Ast.Expr_list elems; _ }
+      when List.length pats = List.length elems ->
+        let rec hole (pat : Ast.pattern) : Hir.ty =
+          match pat.Ast.pat_desc with
+          | Ast.Pat_tuple sub -> Hir.Ty_tuple (List.map hole sub)
+          | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_record _
+          | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _
+          | Ast.Pat_invalid ->
+              Hir.Ty_invalid
+        in
+        Some (Hir.Ty_tuple (List.map hole pats))
+    | _ -> annotated
+  in
+  let hinit = Option.map (checker.expr ctx env ~expected) b.binit in
   let ty =
     match (annotated, hinit) with
     | Some t, Some init ->
         Typeck_expr.check_assignable ctx init.espan init.ety t "binding";
-        t
+        if T.has_invalid t then init.ety else t
     | Some t, None ->
         if b.bkind <> Ast.Bind_var then
           error ctx "E0300" span "immutable binding requires an initializer";
@@ -119,10 +151,30 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
                          comptime consts, @size_of/@align_of/@offset_of, or a \
                          plain `const` for a runtime value");
                 add_comptime ctx id.name (Typeck_comptime.VInt 0L)))
+    | Ast.Bind_comptime_const, (Ast.Pat_tuple _ | Ast.Pat_record _), Some init
+      -> (
+        match eval_const_init ctx init with
+        | Ok value -> (
+            match const_pattern_values b.bpattern value with
+            | Some values ->
+                List.fold_left
+                  (fun ctx (name, v) -> add_comptime ctx name v)
+                  ctx values
+            | None ->
+                error ctx "E0318" span
+                  "this comptime const pattern does not match its initializer. \
+                   Check the pattern against the value";
+                shadow_comptime ctx (pattern_names b.bpattern))
+        | Error _ ->
+            error ctx "E0318" init.espan
+              "comptime const must be known at compile time, but its \
+               initializer is not compile-time evaluable. Use literals or \
+               other comptime consts, or a plain `const` for a runtime value";
+            shadow_comptime ctx (pattern_names b.bpattern))
     | Ast.Bind_comptime_const, _, _ ->
         error ctx "E0318" span
-          "comptime const must bind a single name with an initializer, for \
-           example `comptime const N = 42`";
+          "comptime const must bind a name or destructure a tuple or struct \
+           with an initializer, for example `comptime const N = 42`";
         shadow_comptime ctx (pattern_names b.bpattern)
     | Ast.Bind_const, _, Some init ->
         comptime_ctx_of_init
@@ -322,15 +374,21 @@ and check_stmt_ctx checker ctx env (stmt : Ast.stmt) =
       if ctx.in_defer then
         error ctx "E0315" span "return inside defer is an error";
       let he = Option.map (checker.expr ctx env ~expected:ctx.ret_ty) e in
+      ctx.returns :=
+        ((match he with Some value -> value.ety | None -> Hir.Ty_void), span)
+        :: !(ctx.returns);
       (match (ctx.ret_ty, he) with
       | Some ret, Some value ->
           Typeck_expr.check_assignable ctx value.espan value.ety ret
             "return value"
-      | Some Hir.Ty_void, None -> ()
       | Some ret, None ->
-          if ret <> Hir.Ty_void then
+          if not (Typeck_return.is_void_like ret) then
             error ctx "E0314" span
-              ("missing return value of type " ^ Hir_pp.ty_to_string ret)
+              ("missing return value: this function returns "
+             ^ Hir_pp.ty_to_string ret
+             ^ ", so `return` needs a value, for example `return ...` \
+                with                 a " ^ Hir_pp.ty_to_string ret ^ " after it"
+              )
       | None, _ -> ());
       (ctx, env, [ one (Hir.Stmt_return he) ])
   | Ast.Stmt_break (label, e) ->
@@ -528,19 +586,33 @@ and check_assign_ctx checker ctx env target op rhs span =
                       changing `" ^ target ^ "`")
               | _ -> ())
           | _ -> ());
-          let hplace = checker.expr ctx env ~expected:None place in
+          let hplace =
+            match place.edesc with
+            | Ast.Expr_name [ id ] when Name_res.lookup env id.name = None ->
+                (* The declared-first diagnostic below replaces the
+                   generic not-defined error for this name. *)
+                checker.expr
+                  { ctx with diags = ref [] }
+                  env ~expected:None place
+            | _ -> checker.expr ctx env ~expected:None place
+          in
           (* D-VAL-1/D-TYP-6: compound assignment and index assignment
              require mutable access at the binding level. Parameters carry
              the caller's mutable access for slice elements. *)
           (match place.edesc with
           | Ast.Expr_name [ id ] -> (
               match Name_res.lookup env id.name with
+              | None ->
+                  error ctx "E0307" id.nspan
+                    ("`" ^ id.name ^ "` has not been declared. Write `var "
+                   ^ id.name ^ " = ...` first if it needs to change, or `const "
+                   ^ id.name ^ " = ...` for a value that never changes")
               | Some sym when not sym.smutable ->
                   error ctx "E0307" span
                     ("cannot assign to `" ^ id.name
                    ^ "` because it is immutable. Declare it as `var " ^ id.name
                    ^ " = ...` if it needs to change")
-              | _ -> ())
+              | Some _ -> ())
           | Ast.Expr_index (recv, _) -> (
               let hrecv = checker.expr ctx env ~expected:None recv in
               (match hrecv.ety with
@@ -601,7 +673,10 @@ and check_assign_ctx checker ctx env target op rhs span =
             Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety
               "assignment"
           else (
-            if not (T.is_numeric hplace.ety || T.is_int hplace.ety) then
+            if
+              hplace.ety <> Hir.Ty_invalid
+              && not (T.is_numeric hplace.ety || T.is_int hplace.ety)
+            then
               error ctx "E0305" span "compound assignment needs a numeric place";
             Typeck_expr.check_assignable ctx rhs.espan hrhs.ety hplace.ety
               "compound assignment");

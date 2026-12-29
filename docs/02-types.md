@@ -632,8 +632,8 @@ instantiate generics is a pre-1.0 milestone, not part of v0.
   is a direction record only: no generics exist in v0 (D-TYP-21), and final
   surface details stay for a future decision.
   Amended 2026-12-21: see D-TYP-22 (schedule and direction).
-- **Q-TYP-2** (Closed 2026-12-19; amended 2026-12-19 by inference clarification) Unit type is `void`. Never type is `never` (matching TypeScript/JavaScript); `never` is the type of `return`, `panic`, `unreachable`, and calls to never‑returning functions. The type of `return` in expression position is `never`. The compiler **may infer types including return types**; explicit annotations are recommended (linter suggests them) but not required syntactically.
-- **Q-TYP-3** (Closed 2026-12-19) Local inference only: variable bindings may infer from their initializer (`count = 42` → `i32`), function return types may be inferred locally, but **function parameters must be annotated** and there is **no inference across function boundaries**. Callers match declared parameter types exactly; changing one function's implementation never changes another function's inferred types.
+- **Q-TYP-2** (Closed 2026-12-19; amended 2026-12-19 by inference clarification) Unit type is `void`, and `void` is also a unit value, so `return void` is allowed. Never type is `never` (matching TypeScript/JavaScript); `never` is the type of `return`, `panic`, `unreachable`, and calls to never‑returning functions. The type of `return` in expression position is `never`. The compiler **may infer types including return types**; a return type is inferred from the function's explicit `return` expressions only, and a function with no `return` expressions is `void` (D-CTL-5, amended 2026-12-29). Explicit annotations are recommended (linter suggests them) but not required syntactically.
+- **Q-TYP-3** (Closed 2026-12-19) Local inference only: variable bindings may infer from their initializer (`const count = 42` gives `i32`), function return types may be inferred locally from explicit `return` expressions only, but **function parameters must be annotated** and there is **no inference across function boundaries**. Callers match declared parameter types exactly; changing one function's implementation never changes another function's inferred types.
 - **Q-TYP-4** (Closed 2026-12-19) Slices (`[]T`) and arrays (`[N]T`) are
   distinct types. Array size `N` is part of the type and arrays pass by value;
   slices are pointer+length fat pointers and pass cheaply. Array→slice is an
@@ -654,7 +654,7 @@ instantiate generics is a pre-1.0 milestone, not part of v0.
   are nominal by default, so `struct UserId { raw: u64 }` is the wrapper; no
   `distinct` keyword or attribute is needed.
 - **Q-TYP-12** (Closed 2026-12-19) Unions of records or payload enums are not allowed as TypeScript-style discriminated unions in v0; those cases are directed to a declared `enum`. Only unions of literal types, tag-only enums, and `null` are supported (D-TYP-16). Error unions `T | error` and `T | ErrorEnum` are a separate built-in form (D-ERR-7, D-ERR-8), not general unions.
-- **Q-TYP-13** (Closed 2026-12-19) Conversion position has separate type and value namespaces: `T(x)` is always parsed as a conversion when `T` resolves to a type, even if a value with the same name exists in scope. To call a value that shadows a type name, bind it first (`f = my_fn`) then call `f(x)`.
+- **Q-TYP-13** (Closed 2026-12-19) Conversion position has separate type and value namespaces: `T(x)` is always parsed as a conversion when `T` resolves to a type, even if a value with the same name exists in scope. To call a value that shadows a type name, bind it first (`const f = my_fn`) then call `f(x)`.
 - **Q-TYP-14** (Proposed 2026-12-21) Which containers are built in for v0
   (slices, optionals, list, map)? (Proposal: slices and optionals are compiler
   built-ins; growable `list` and `map` are std library containers, concrete in

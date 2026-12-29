@@ -4,24 +4,24 @@ let show label source =
 
 let%expect_test "unsafe isolation" =
   show "deref"
-    {|fn bad(p: *i32): i32 { *p }
-fn good(p: *i32): i32 { unsafe { *p } }
+    {|fn bad(p: *i32): i32 { return *p }
+fn good(p: *i32): i32 { return unsafe { *p } }
 |};
   show "extern call"
     {|extern "c" fn puts(s: [*:0]u8): i32
-fn bad(s: [*:0]u8): i32 { puts(s) }
-fn good(s: [*:0]u8): i32 { unsafe { puts(s) } }
+fn bad(s: [*:0]u8): i32 { return puts(s) }
+fn good(s: [*:0]u8): i32 { return unsafe { puts(s) } }
 |};
   show "mutable global"
     {|var counter: i32 = 0
-fn bad(): i32 { counter }
-fn good(): i32 { unsafe { counter } }
+fn bad(): i32 { return counter }
+fn good(): i32 { return unsafe { counter } }
 |};
   show "ptr cast and bytes to str"
-    {|fn bad_cast(p: *i32): *u8 { @ptr_cast(p) }
-fn good_cast(p: *i32): *u8 { unsafe { @ptr_cast(p) } }
-fn bad_str(b: []u8): str { str(b) }
-fn good_str(b: []u8): str { unsafe { str(b) } }
+    {|fn bad_cast(p: *i32): *u8 { return @ptr_cast(p) }
+fn good_cast(p: *i32): *u8 { return unsafe { @ptr_cast(p) } }
+fn bad_str(b: []u8): str { return str(b) }
+fn good_str(b: []u8): str { return unsafe { str(b) } }
 |};
   show "asm"
     {|fn bad(): void { asm("nop") }
@@ -46,27 +46,27 @@ let%expect_test "fmt validation failures" =
   show "arity"
     {|const fmt = @import("fmt")
 const io = @import("io")
-fn bad(): void | io.IoError { fmt.println("{} {}") }
+fn bad(): void | io.IoError { return fmt.println("{} {}") }
 |};
   show "index"
     {|const fmt = @import("fmt")
 const io = @import("io")
-fn bad(): void | io.IoError { fmt.println("{2}", [1]) }
+fn bad(): void | io.IoError { return fmt.println("{2}", [1]) }
 |};
   show "named"
     {|const fmt = @import("fmt")
 const io = @import("io")
-fn bad(): void | io.IoError { fmt.println("{missing}") }
+fn bad(): void | io.IoError { return fmt.println("{missing}") }
 |};
   show "specifier"
     {|const fmt = @import("fmt")
 const io = @import("io")
-fn bad(): void | io.IoError { fmt.println("{0:d}", ["x"]) }
+fn bad(): void | io.IoError { return fmt.println("{0:d}", ["x"]) }
 |};
   show "unused"
     {|const fmt = @import("fmt")
 const io = @import("io")
-fn bad(): void | io.IoError { fmt.println("{0}", [1, 2]) }
+fn bad(): void | io.IoError { return fmt.println("{0}", [1, 2]) }
 |};
   [%expect
     {|
@@ -85,20 +85,20 @@ fn bad(): void | io.IoError { fmt.println("{0}", [1, 2]) }
 let%expect_test "error propagation failures" =
   show "return type"
     {|enum(error) FileError { NotFound }
-fn load(): i32 | FileError { FileError.NotFound }
-fn bad(): i32 { load()? }
+fn load(): i32 | FileError { return FileError.NotFound }
+fn bad(): i32 { return load()? }
 |};
   show "error set"
     {|enum(error) FileError { NotFound }
 enum(error) OtherError { Broken }
-fn load(): i32 | FileError { FileError.NotFound }
-fn bad(): i32 | OtherError { load()? }
+fn load(): i32 | FileError { return FileError.NotFound }
+fn bad(): i32 | OtherError { return load()? }
 |};
   show "non error union"
     {|enum(error) FileError { NotFound }
 fn bad(): i32 | FileError {
     const x = 1
-    x?
+    return x?
 }
 |};
   [%expect
@@ -119,7 +119,7 @@ let%expect_test "slice mutability and join handle misuse" =
   show "join arity"
     {|const thread = @import("thread")
 fn bad(h: thread.JoinHandle(i32)): i32 | thread.PanicError {
-    h.join(1)?
+    return h.join(1)?
 }
 |};
   show "join unknown method"
@@ -134,20 +134,20 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
 |};
   show "applied user type" {|fn bad(x: Box(i32)): void {}
 |};
-  show "str to mutable bytes" {|fn bad(s: str): []u8 { []u8(s) }
+  show "str to mutable bytes" {|fn bad(s: str): []u8 { return []u8(s) }
 |};
   show "immutable slice index write"
     {|fn bad(): i32 {
     const b: []u8 = [1, 2, 3]
     b[0] = 9
-    i32(b[0])
+    return i32(b[0])
 }
 |};
   show "compound assign immutable"
     {|fn bad(): i32 {
     const x = 1
     x += 2
-    x
+    return x
 }
 |};
   [%expect
@@ -175,25 +175,25 @@ let%expect_test "scope and type failures" =
     {|fn bad(): i32 {
     const x = 1
     const x: i32 = 2
-    x
+    return x
 }
 |};
   show "immutable assignment"
     {|fn bad(): i32 {
     const x = 1
     x = 2
-    x
+    return x
 }
 |};
   show "unresolved and unknown field"
     {|struct Point { x: i32 }
-fn bad(p: Point): i32 { p.z + missing }
+fn bad(p: Point): i32 { return p.z + missing }
 |};
   show "condition and literal range"
     {|fn bad(): i32 {
-    if 1 { 2 } else { 3 }
+    return if 1 { 2 } else { 3 }
 }
-fn small(): u8 { 256 }
+fn small(): u8 { return 256 }
 |};
   show "generics rejected at parse" {|struct Box<T> { value: T }
 |};
@@ -216,34 +216,34 @@ fn small(): u8 { 256 }
 let%expect_test "narrowing invalidation" =
   show "assign in narrowed branch"
     {|enum(error) E { Bad }
-fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn load(ok: bool): i32 | E { return if ok { 7 } else { E.Bad } }
 fn bad(): i32 {
     var x: i32 | E = load(true)
-    if @is_error(x) { 1 } else { x = load(false)
+    return if @is_error(x) { 1 } else { x = load(false)
         x + 1 }
 }
 |};
   show "valid narrowing"
     {|enum(error) E { Bad }
-fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn load(ok: bool): i32 | E { return if ok { 7 } else { E.Bad } }
 fn good(): i32 {
     const x = load(true)
-    if @is_error(x) { 1 } else { x + 1 }
+    return if @is_error(x) { 1 } else { x + 1 }
 }
 |};
   show "address of narrowed"
     {|enum(error) E { Bad }
-fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn load(ok: bool): i32 | E { return if ok { 7 } else { E.Bad } }
 fn poison(p: *(i32 | E)): void { unsafe { *p = load(false) } }
 fn bad(): i32 {
     var x: i32 | E = load(true)
-    if @is_error(x) { 1 } else { poison(&x)
+    return if @is_error(x) { 1 } else { poison(&x)
         x + 1 }
 }
 |};
   show "loop back edge"
     {|enum(error) E { Bad }
-fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
+fn load(ok: bool): i32 | E { return if ok { 7 } else { E.Bad } }
 fn bad(): i32 {
     var x: i32 | E = load(true)
     var i: i32 = 0
@@ -255,7 +255,7 @@ fn bad(): i32 {
             x = load(false)
         }
     }
-    out
+    return out
 }
 |};
   [%expect
@@ -267,14 +267,14 @@ fn bad(): i32 {
     address of narrowed:
     E0305: arithmetic on (i32 | E) and i32; operands must share a numeric type, no implicit conversion
     loop back edge:
-    E0300: assignment: expected i32, found (i32 | E). VA does not convert types automatically; convert explicitly, for example `i32(value)`, if that is what you meant
+    E0300: assignment: expected i32, found (i32 | E). These are different types and VA does not convert between them automatically
     |}]
 
 let%expect_test "switch guards and compound assignment" =
   show "guarded arm not exhaustive"
     {|enum Color { Red, Green }
 fn f(c: Color, flag: bool): i32 {
-    switch c {
+    return switch c {
         case Color.Red if flag { 1 }
         case Color.Green { 2 }
     }
@@ -283,7 +283,7 @@ fn f(c: Color, flag: bool): i32 {
   show "guard plus catchall ok"
     {|enum Color { Red, Green }
 fn f(c: Color, flag: bool): i32 {
-    switch c {
+    return switch c {
         case Color.Red if flag { 1 }
         case _ { 2 }
     }
@@ -291,7 +291,7 @@ fn f(c: Color, flag: bool): i32 {
 |};
   show "bool guarded arm"
     {|fn f(b: bool, flag: bool): i32 {
-    switch b {
+    return switch b {
         case true if flag { 1 }
         case false { 2 }
     }
@@ -301,17 +301,17 @@ fn f(c: Color, flag: bool): i32 {
     {|fn f(): i32 {
     var x: i32 = 1
     x += "a"
-    x
+    return x
 }
 |};
   show "bracket tuple default"
     {|fn f(): i32 {
     const x = [1, "a"]
     const y = [7]
-    x.0 + y.0
+    return x.0 + y.0
 }
 |};
-  show "str to mutable slice" {|fn f(s: str): []u8 { s }
+  show "str to mutable slice" {|fn f(s: str): []u8 { return s }
 |};
   [%expect
     {|
@@ -322,11 +322,11 @@ fn f(c: Color, flag: bool): i32 {
     bool guarded arm:
     E0316: non-exhaustive switch over bool
     compound assign str:
-    E0300: compound assignment: expected i32, found str. VA does not convert types automatically; convert explicitly, for example `i32(value)`, if that is what you meant
+    E0300: compound assignment: expected i32, found str. These are different types and VA does not convert between them automatically
     bracket tuple default:
     ok
     str to mutable slice:
-    E0300: function body: expected []u8, found str. VA does not convert types automatically; convert explicitly, for example `[]u8(value)`, if that is what you meant
+    E0300: return value: expected []u8, found str. These are different types and VA does not convert between them automatically
     |}]
 
 let%expect_test "record order and literal union switch" =
@@ -334,14 +334,14 @@ let%expect_test "record order and literal union switch" =
     {|fn f(): i32 {
     const r = {b: 2, a: 1}
     const s: {a: i32, b: i32} = r
-    s.a * 10 + s.b
+    return s.a * 10 + s.b
 }
 |};
   show "literal union exhaustive"
-    {|fn f(x: 1 | 2): i32 { switch x { case 1 { 10 } case 2 { 20 } } }
+    {|fn f(x: 1 | 2): i32 { return switch x { case 1 { 10 } case 2 { 20 } } }
 |};
   show "literal union missing"
-    {|fn f(x: 1 | 2): i32 { switch x { case 1 { 10 } } }
+    {|fn f(x: 1 | 2): i32 { return switch x { case 1 { 10 } } }
 |};
   [%expect
     {|
@@ -356,22 +356,22 @@ let%expect_test "record order and literal union switch" =
 let%expect_test "comptime breadth" =
   show "comptime string const"
     {|comptime const S = "hello"
-fn f(): usize { S.len }
+fn f(): usize { return S.len }
 |};
   show "comptime array and record"
     {|struct P { x: i32, y: i32 }
 comptime const Q = P { x: 3, y: 4 }
 comptime const XS = [10, 20, 30]
-fn f(): i32 { Q.x + XS[1] }
+fn f(): i32 { return Q.x + XS[1] }
 |};
   show "comptime param non-const arg"
-    {|fn f(comptime n: i32): i32 { n + 1 }
+    {|fn f(comptime n: i32): i32 { return n + 1 }
 fn g(): i32 { var x: i32 = 5
-    f(x) }
+    return f(x) }
 |};
   show "compiler version"
     {|const builtin = @import("builtin")
-fn f(): usize { builtin.compiler_version.len }
+fn f(): usize { return builtin.compiler_version.len }
 |};
   [%expect
     {|
@@ -388,44 +388,44 @@ fn f(): usize { builtin.compiler_version.len }
 let%expect_test "bare assignment is reassignment only" =
   show "undeclared" {|fn bad(): i32 {
     x = 2
-    x
+    return x
 }
 |};
   show "const reassignment"
     {|fn bad(): i32 {
     const x = 2
     x = 3
-    x
+    return x
 }
 |};
   show "comptime const reassignment"
     {|fn bad(): i32 {
     comptime const x = 2
     x = 3
-    x
+    return x
 }
 |};
   show "var reassignment ok"
     {|fn good(): i32 {
     var x = 2
     x = 3
-    x
+    return x
 }
 |};
   show "pattern reassignment ok"
-    {|fn pair(): [i32, i32] { [3, 2] }
+    {|fn pair(): [i32, i32] { return [3, 2] }
 fn good(): i32 {
     var x = 2
     var y = 3
     [x, y] = pair()
-    x * 10 + y
+    return x * 10 + y
 }
 |};
   show "pattern undeclared"
-    {|fn pair(): [i32, i32] { [3, 2] }
+    {|fn pair(): [i32, i32] { return [3, 2] }
 fn bad(): i32 {
     [x, y] = pair()
-    x + y
+    return x + y
 }
 |};
   [%expect

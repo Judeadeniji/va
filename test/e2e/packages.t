@@ -9,9 +9,9 @@ the resolved version and a SHA-256 tree hash:
   $ mkdir -p reg/lib/0.0.4/src reg/lib/1.9.0/src reg/lib/2.0.0/src app/src
   $ for v in 0.2.9 0.3.0 0.0.3 0.0.4 1.9.0 2.0.0; do
   >   printf 'name = "lib"\nversion = "%s"\n' $v > reg/lib/$v/va.toml
-  >   printf 'pub fn value(): i32 { 1 }\n' > reg/lib/$v/src/lib.va
+  >   printf 'pub fn value(): i32 { return 1 }\n' > reg/lib/$v/src/lib.va
   > done
-  $ printf 'const lib = @import("lib")\nfn main(): i32 { lib.value() }\n' > app/src/main.va
+  $ printf 'const lib = @import("lib")\nfn main(): i32 { return lib.value() }\n' > app/src/main.va
   $ for req in '^0.2.3' '^0.0.3' '^1.2.3' '0.2.3'; do
   >   printf 'name = "app"\nversion = "0.1.0"\n[dependencies]\nlib = "%s"\n' "$req" > app/va.toml
   >   (cd app && VA_REGISTRY=$OLDPWD/reg ../../../src/main.exe update > /dev/null)
@@ -29,10 +29,10 @@ ignored for other targets, and never silently dropped:
 
   $ mkdir -p dep/src app2/src
   $ printf 'name = "dep"\nversion = "0.1.0"\n' > dep/va.toml
-  $ printf 'const inner = @import("inner.va")\npub(package) fn secret(): i32 { 1 }\npub fn value(): i32 { inner.helper() }\n' > dep/src/lib.va
-  $ printf 'pub(package) fn helper(): i32 { 41 }\n' > dep/src/inner.va
-  $ printf 'const dep = @import("dep")\nconst util = @import("util.va")\nfn main(): i32 { dep.value() + util.one() }\n' > app2/src/main.va
-  $ printf 'pub(package) fn one(): i32 { 1 }\n' > app2/src/util.va
+  $ printf 'const inner = @import("inner.va")\npub(package) fn secret(): i32 { return 1 }\npub fn value(): i32 { return inner.helper() }\n' > dep/src/lib.va
+  $ printf 'pub(package) fn helper(): i32 { return 41 }\n' > dep/src/inner.va
+  $ printf 'const dep = @import("dep")\nconst util = @import("util.va")\nfn main(): i32 { return dep.value() + util.one() }\n' > app2/src/main.va
+  $ printf 'pub(package) fn one(): i32 { return 1 }\n' > app2/src/util.va
   $ cat > app2/va.toml <<'EOF'
   > name = "app2"
   > version = "0.1.0"
@@ -58,14 +58,14 @@ ignored for other targets, and never silently dropped:
 pub(package) members work inside their package and are rejected from
 other packages; relative imports cannot leave the package root:
 
-  $ printf 'const dep = @import("dep")\nfn main(): i32 { dep.secret() }\n' > app2/src/main.va
+  $ printf 'const dep = @import("dep")\nfn main(): i32 { return dep.secret() }\n' > app2/src/main.va
   $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'pub(package).*only be used inside its own package'; true
   1
-  $ printf 'pub fn value(): i32 { 99 }\n' > outside.va
-  $ printf 'const outside = @import("../../outside.va")\nfn main(): i32 { outside.value() }\n' > app2/src/main.va
+  $ printf 'pub fn value(): i32 { return 99 }\n' > outside.va
+  $ printf 'const outside = @import("../../outside.va")\nfn main(): i32 { return outside.value() }\n' > app2/src/main.va
   $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'leaves the package'; true
   1
-  $ printf 'const util = @import("../src/util.va")\nfn main(): i32 { util.one() }\n' > app2/src/main.va
+  $ printf 'const util = @import("../src/util.va")\nfn main(): i32 { return util.one() }\n' > app2/src/main.va
   $ ../../src/main.exe check app2/src/main.va; echo $?
   0
 
@@ -75,9 +75,9 @@ resolved commit and is verified on check:
   $ export GIT_CEILING_DIRECTORIES=$PWD
   $ mkdir -p gitlib/src app3/src
   $ printf 'name = "gitlib"\nversion = "0.1.0"\n' > gitlib/va.toml
-  $ printf 'pub fn value(): i32 { 7 }\n' > gitlib/src/lib.va
+  $ printf 'pub fn value(): i32 { return 7 }\n' > gitlib/src/lib.va
   $ (cd gitlib && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init && git tag v0.1.0)
-  $ printf 'const gitlib = @import("gitlib")\nfn main(): i32 { gitlib.value() }\n' > app3/src/main.va
+  $ printf 'const gitlib = @import("gitlib")\nfn main(): i32 { return gitlib.value() }\n' > app3/src/main.va
   $ printf 'name = "app3"\nversion = "0.1.0"\n[dependencies]\ngitlib = { git = "%s/gitlib" }\n' "$PWD" > app3/va.toml
   $ (cd app3 && ../../../src/main.exe update 2>&1 | grep -c 'no pinned revision'); true
   1
@@ -87,7 +87,7 @@ resolved commit and is verified on check:
   1
   $ ../../src/main.exe check app3/src/main.va; echo $?
   0
-  $ printf 'pub fn value(): i32 { 8 }\n' > app3/.va-deps/gitlib/src/lib.va
+  $ printf 'pub fn value(): i32 { return 8 }\n' > app3/.va-deps/gitlib/src/lib.va
   $ ../../src/main.exe check app3/src/main.va 2>&1 | grep -c 'va.lock is stale'; true
   1
 
@@ -96,10 +96,10 @@ before unpacking, and the verified archive hash lands in va.lock:
 
   $ mkdir -p tarlib/src app4/src
   $ printf 'name = "tarlib"\nversion = "0.2.0"\n' > tarlib/va.toml
-  $ printf 'pub fn value(): i32 { 9 }\n' > tarlib/src/lib.va
+  $ printf 'pub fn value(): i32 { return 9 }\n' > tarlib/src/lib.va
   $ tar -czf tarlib.tar.gz tarlib
   $ SHA=$(sha256sum tarlib.tar.gz | cut -d' ' -f1)
-  $ printf 'const tarlib = @import("tarlib")\nfn main(): i32 { tarlib.value() }\n' > app4/src/main.va
+  $ printf 'const tarlib = @import("tarlib")\nfn main(): i32 { return tarlib.value() }\n' > app4/src/main.va
   $ printf 'name = "app4"\nversion = "0.1.0"\n[dependencies]\ntarlib = { url = "file://%s/tarlib.tar.gz" }\n' "$PWD" > app4/va.toml
   $ (cd app4 && ../../../src/main.exe update 2>&1 | grep -c 'has no sha256'); true
   1

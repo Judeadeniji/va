@@ -44,7 +44,7 @@ type decl = { dname : string; dspan : Span.t; ddetail : string; duri : string }
 
 let declarations ?(uri = "") target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
-  List.filter_map
+  List.concat_map
     (fun (item : Va_syntax.Ast.item) ->
       let docs =
         String.concat "\n"
@@ -55,7 +55,7 @@ let declarations ?(uri = "") target text =
       in
       match item.idesc with
       | Va_syntax.Ast.Item_fn f ->
-          Some
+          [
             {
               dname = f.fname.name;
               dspan = f.fname.nspan;
@@ -67,49 +67,80 @@ let declarations ?(uri = "") target text =
                      | Some t -> ": " ^ render_ty t
                      | None -> ""));
               duri = uri;
-            }
+            };
+          ]
       | Va_syntax.Ast.Item_struct s ->
-          Some
+          [
             {
               dname = s.sname.name;
               dspan = s.sname.nspan;
               ddetail = with_docs ("struct " ^ s.sname.name);
               duri = uri;
-            }
+            };
+          ]
       | Va_syntax.Ast.Item_enum e ->
-          Some
+          [
             {
               dname = e.ename.name;
               dspan = e.ename.nspan;
               ddetail = with_docs ("enum " ^ e.ename.name);
               duri = uri;
-            }
+            };
+          ]
       | Va_syntax.Ast.Item_type_alias a ->
-          Some
+          [
             {
               dname = a.tname.name;
               dspan = a.tname.nspan;
               ddetail = with_docs ("type " ^ a.tname.name);
               duri = uri;
-            }
+            };
+          ]
       | Va_syntax.Ast.Item_binding b -> (
-          match b.bpattern.pat_desc with
-          | Va_syntax.Ast.Pat_name id ->
-              Some
-                {
-                  dname = id.name;
-                  dspan = id.nspan;
-                  ddetail =
-                    with_docs
-                      (match b.bty with
-                      | Some t -> id.name ^ ": " ^ render_ty t
-                      | None -> "binding " ^ id.name);
-                  duri = uri;
-                }
-          | _ -> None)
+          let kind =
+            match b.bkind with
+            | Va_syntax.Ast.Bind_const -> "const"
+            | Va_syntax.Ast.Bind_comptime_const -> "comptime const"
+            | Va_syntax.Ast.Bind_var -> "var"
+          in
+          let rec names (pat : Va_syntax.Ast.pattern) =
+            match pat.pat_desc with
+            | Va_syntax.Ast.Pat_name id -> [ id ]
+            | Va_syntax.Ast.Pat_tuple pats -> List.concat_map names pats
+            | Va_syntax.Ast.Pat_record (_, fields) ->
+                List.concat_map
+                  (fun (field, sub) ->
+                    match sub with None -> [ field ] | Some p -> names p)
+                  fields
+            | Va_syntax.Ast.Pat_wildcard | Va_syntax.Ast.Pat_literal _
+            | Va_syntax.Ast.Pat_range _ | Va_syntax.Ast.Pat_path _
+            | Va_syntax.Ast.Pat_invalid ->
+                []
+          in
+          (* One declaration per bound name, destructuring included.
+             The detail spells the declaration form: [const name: T],
+             [var name: T], [comptime const name: T]; without an
+             annotation the type is inferred, so just [const name]. *)
+          match names b.bpattern with
+          | [] -> []
+          | ids ->
+              List.map
+                (fun (id : Va_syntax.Ast.ident) ->
+                  {
+                    dname = id.name;
+                    dspan = id.nspan;
+                    ddetail =
+                      with_docs
+                        (match (b.bpattern.pat_desc, b.bty) with
+                        | Va_syntax.Ast.Pat_name _, Some t ->
+                            kind ^ " " ^ id.name ^ ": " ^ render_ty t
+                        | _ -> kind ^ " " ^ id.name);
+                    duri = uri;
+                  })
+                ids)
       | Va_syntax.Ast.Item_test _ | Va_syntax.Ast.Item_comptime _
       | Va_syntax.Ast.Item_invalid ->
-          None)
+          [])
     file.fitems
 
 (* Cross-file diagnostics: resolve @import literals relative to the

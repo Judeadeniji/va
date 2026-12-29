@@ -26,6 +26,8 @@ type command =
   | Update
   | Publish
   | Completions
+  | Env
+  | Targets
 
 type config = {
   command : command;
@@ -49,11 +51,16 @@ type config = {
   registry : string option;
   verbose : bool;
   quiet : bool;
+  emit_bin : bool;
+  emit_asm : bool;
+  emit_llvm_ir : bool;
+  emit_docs : bool;
   run_args : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
 
+val version : string
 val show : config -> string
 val command_name : command -> string
 

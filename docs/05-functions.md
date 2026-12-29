@@ -39,6 +39,20 @@
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Single-step auto-ref / auto-deref between `T` and `*T`; no multi-hop deref chains; no implicit dynamic dispatch.
 
+## Returns
+
+Returning a value takes an explicit `return` (D-CTL-5, amended 2026-12-29;
+see [decisions/0070](decisions/0070-explicit-return.md)). The last
+expression of a function or closure body is not returned automatically.
+The return type annotation may be omitted, in which case the compiler
+infers it from the explicit `return` expressions only; a function with no
+`return` expressions is `void`. Bare `return` works in `void` and
+`void | E` functions, and `return void` also works because `void` is a
+unit value. Tuple returns (D-FUN-1) are returned the same way, with one
+`return` of the tuple value. Value-yielding `if`, `switch`, and block
+expressions keep their implicit value, so `return if c { 1 } else { 2 }`
+needs no `return` inside the arms.
+
 ## Open questions
 
 - **Q-FUN-1** (Deferred) Generic functions — out of scope in v0 per D-TYP-21. Reopens with Q-TYP-1.

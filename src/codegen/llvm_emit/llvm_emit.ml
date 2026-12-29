@@ -57,8 +57,13 @@ let main_wrapper ctx (m : Mir.module_) =
                "  %%result = call %s @main()\n\
                \  %%tag = extractvalue %s %%result, 0\n\
                \  %%is.err = icmp ne i32 %%tag, 0\n\
-               \  %%code = select i1 %%is.err, i32 1, i32 0\n\
-               \  ret i32 %%code\n"
+               \  br i1 %%is.err, label %%main.err, label %%main.ok\n\
+                main.err:\n\
+               \  call void @__va_color_label(ptr @__va_str_main_error, i64 6, \
+                i64 30)\n\
+               \  ret i32 1\n\
+                main.ok:\n\
+               \  ret i32 0\n"
                (T.llvm_ty ctx main.Mir.fret)
                (T.llvm_ty ctx main.Mir.fret))
       | Hir.Ty_int _ ->

@@ -19,12 +19,12 @@ let%expect_test "unit: if/else if/else statement" =
     |}]
 
 let%expect_test "unit: if expression" =
-  print_kinds {|label = if flag { "yes" } else { "no" }
+  print_kinds {|const label = if flag { "yes" } else { "no" }
 |};
   [%expect
     {|
-    ident("label") =("=") if("if") ident("flag") {("{") string("\"yes\"") }("}") else("else") {("{") string("\"no\"") }("}")
-    newline("\n") eof("")
+    const("const") ident("label") =("=") if("if") ident("flag") {("{") string("\"yes\"") }("}") else("else") {("{")
+    string("\"no\"") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: optional if binding" =
@@ -226,17 +226,17 @@ let%expect_test "unit: return statement" =
 
 let%expect_test "unit: defer and errdefer statements" =
   print_kinds
-    {|file = fs.open(path)?
+    {|const file = fs.open(path)?
 defer file.close()
-buf = alloc.allocate(size)?
+const buf = alloc.allocate(size)?
 errdefer alloc.free(buf)
 |};
   [%expect
     {|
-    ident("file") =("=") ident("fs") .(".") ident("open") (("(") ident("path") )(")") ?("?") newline("\n") defer("defer")
-    ident("file") .(".") ident("close") (("(") )(")") newline("\n") ident("buf") =("=") ident("alloc") .(".")
-    ident("allocate") (("(") ident("size") )(")") ?("?") newline("\n") errdefer("errdefer") ident("alloc") .(".")
-    ident("free") (("(") ident("buf") )(")") newline("\n") eof("")
+    const("const") ident("file") =("=") ident("fs") .(".") ident("open") (("(") ident("path") )(")") ?("?") newline("\n")
+    defer("defer") ident("file") .(".") ident("close") (("(") )(")") newline("\n") const("const") ident("buf") =("=")
+    ident("alloc") .(".") ident("allocate") (("(") ident("size") )(")") ?("?") newline("\n") errdefer("errdefer")
+    ident("alloc") .(".") ident("free") (("(") ident("buf") )(")") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: unreachable and panic statements" =
@@ -257,7 +257,7 @@ if broken {
 
 let%expect_test "unit: assignment and compound assignment" =
   print_kinds
-    {|value = 1
+    {|var value = 1
 value += 1
 value -= 1
 value *= 2
@@ -271,16 +271,17 @@ bits >>= 1
 |};
   [%expect
     {|
-    ident("value") =("=") int("1") newline("\n") ident("value") +=("+=") int("1") newline("\n") ident("value") -=("-=")
-    int("1") newline("\n") ident("value") *=("*=") int("2") newline("\n") ident("value") /=("/=") int("2") newline("\n")
-    ident("value") %=("%=") int("7") newline("\n") ident("bits") &=("&=") int("0xFF") newline("\n") ident("bits") |=("|=")
-    int("0x0F") newline("\n") ident("bits") ^=("^=") int("0x33") newline("\n") ident("bits") <<=("<<=") int("1")
-    newline("\n") ident("bits") >>=(">>=") int("1") newline("\n") eof("")
+    var("var") ident("value") =("=") int("1") newline("\n") ident("value") +=("+=") int("1") newline("\n") ident("value")
+    -=("-=") int("1") newline("\n") ident("value") *=("*=") int("2") newline("\n") ident("value") /=("/=") int("2")
+    newline("\n") ident("value") %=("%=") int("7") newline("\n") ident("bits") &=("&=") int("0xFF") newline("\n")
+    ident("bits") |=("|=") int("0x0F") newline("\n") ident("bits") ^=("^=") int("0x33") newline("\n") ident("bits")
+    <<=("<<=") int("1") newline("\n") ident("bits") >>=(">>=") int("1") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: wrapping and saturating assignment" =
   print_kinds
-    {|value = value +% 1
+    {|var value = 0
+value = value +% 1
 value = value -% 1
 value = value *% 2
 value = value +| 1
@@ -289,10 +290,11 @@ value = value *| 2
 |};
   [%expect
     {|
-    ident("value") =("=") ident("value") +%("+%") int("1") newline("\n") ident("value") =("=") ident("value") -%("-%")
-    int("1") newline("\n") ident("value") =("=") ident("value") *%("*%") int("2") newline("\n") ident("value") =("=")
-    ident("value") +|("+|") int("1") newline("\n") ident("value") =("=") ident("value") -|("-|") int("1") newline("\n")
-    ident("value") =("=") ident("value") *|("*|") int("2") newline("\n") eof("")
+    var("var") ident("value") =("=") int("0") newline("\n") ident("value") =("=") ident("value") +%("+%") int("1")
+    newline("\n") ident("value") =("=") ident("value") -%("-%") int("1") newline("\n") ident("value") =("=") ident("value")
+    *%("*%") int("2") newline("\n") ident("value") =("=") ident("value") +|("+|") int("1") newline("\n") ident("value")
+    =("=") ident("value") -|("-|") int("1") newline("\n") ident("value") =("=") ident("value") *|("*|") int("2")
+    newline("\n") eof("")
     |}]
 
 let%expect_test "unit: destructuring assignment" =
@@ -388,7 +390,7 @@ let%expect_test "unit: error checking and narrowing" =
 let%expect_test "unit: thread scope and spawn calls" =
   print_kinds
     {|thread.scope {
-    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    handle = thread.spawn(fn(x: i32): i32 { return x }, [42])
     result = handle.join()?
     handle.detach()
 }
@@ -396,7 +398,8 @@ let%expect_test "unit: thread scope and spawn calls" =
   [%expect
     {|
     ident("thread") .(".") ident("scope") {("{") newline("\n") ident("handle") =("=") ident("thread") .(".") ident("spawn")
-    (("(") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") ,(",") [("[")
-    int("42") ]("]") )(")") newline("\n") ident("result") =("=") ident("handle") .(".") ident("join") (("(") )(")") ?("?")
-    newline("\n") ident("handle") .(".") ident("detach") (("(") )(")") newline("\n") }("}") newline("\n") eof("")
+    (("(") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") return("return") ident("x")
+    }("}") ,(",") [("[") int("42") ]("]") )(")") newline("\n") ident("result") =("=") ident("handle") .(".") ident("join")
+    (("(") )(")") ?("?") newline("\n") ident("handle") .(".") ident("detach") (("(") )(")") newline("\n") }("}")
+    newline("\n") eof("")
     |}]

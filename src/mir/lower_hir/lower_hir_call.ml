@@ -119,6 +119,25 @@ let rec lower_call ~addr_of_expr ops st e kind callee args =
         | _ -> zero st e.Hir.ety span)
     | Hir.Call_method -> (
         match callee.Hir.edesc with
+        | Hir.Expr_field
+            ( ({
+                 Hir.edesc =
+                   Hir.Expr_field
+                     ({ Hir.edesc = Hir.Expr_name [ "io" ]; _ }, stream);
+                 _;
+               } as receiver),
+              method_name )
+          when List.mem stream [ "stdout"; "stderr" ]
+               && List.mem method_name [ "write"; "flush" ] -> (
+            ignore receiver;
+            let fd = if stream = "stderr" then 2 else 1 in
+            let rest_args = match args with _ :: rest -> rest | [] -> [] in
+            match
+              Lower_hir_fmt.lower_writer_method ops st e ~fd ~method_name
+                rest_args
+            with
+            | Some v -> v
+            | None -> zero st e.Hir.ety span)
         | Hir.Expr_field (receiver, method_name) ->
             (* Receiver adjustment (D-FUN-6): auto-ref for *T self,
              auto-deref for value self on a pointer receiver. *)
@@ -186,7 +205,8 @@ let rec lower_call ~addr_of_expr ops st e kind callee args =
               (Mir.Call (fn_ref, values, Mir.Call_method))
               span
         | _ -> lower_plain_call ~addr_of_expr ops st e kind callee args)
-    | Hir.Call_normal | Hir.Call_extern | Hir.Call_fmt ->
+    | Hir.Call_fmt -> Lower_hir_fmt.lower_fmt ops st e callee args
+    | Hir.Call_normal | Hir.Call_extern ->
         lower_plain_call ~addr_of_expr ops st e kind callee args
 
 and lower_plain_call ~addr_of_expr ops st e kind callee args =

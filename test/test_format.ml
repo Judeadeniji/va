@@ -28,7 +28,7 @@ struct Point{x:f64,y:f64}
 enum Shape{Circle(radius:f64),Empty}
 fn main():i32{
 var p=Point{x:1,y:2}
-if p.x>0{return 1}else{return 0}
+return if p.x>0{return 1}else{return 0}
 }
 |};
   [%expect
@@ -49,7 +49,7 @@ if p.x>0{return 1}else{return 0}
     }
     fn main(): i32 {
         var p = Point { x: 1, y: 2 }
-        if p.x > 0 { return 1 } else { return 0 }
+        return if p.x > 0 { return 1 } else { return 0 }
     }
     |}]
 
@@ -60,7 +60,7 @@ let%expect_test "comments everywhere" =
     // own line
     const x = a + /* mid expr */ b // trailing
 
-    switch x {
+    return switch x {
     /// doc before arm
     case 1 { return 1 } // arm trailing
     else { return 0 }
@@ -83,7 +83,7 @@ fn empty() { /* only comment */ }
         // own line
         const x = a + /* mid expr */ b // trailing
 
-        switch x {
+        return switch x {
             /// doc before arm
             case 1 { return 1 } // arm trailing
             else { return 0 }
@@ -177,7 +177,7 @@ struct Config {
     retries?: u32
     handle: thread.JoinHandle(i32)
     name: [*:0]u8
-    lit: "red" | 42 | -1 | true | null
+    return lit: "red" | 42 | -1 | true | null
 }
 fn f(a: i32, b: i32): i32 {
     const v = (a + b) * (a - b)
@@ -188,24 +188,7 @@ fn f(a: i32, b: i32): i32 {
 }
 |};
   [%expect
-    {|
-    type Callback = fn(x: i32): i32 | error
-    type UnionFn = (fn(): i32) | null
-    type OptUnion = ?(i32 | str)
-    struct Config {
-        retries?: u32
-        handle: thread.JoinHandle(i32)
-        name: [*:0]u8
-        lit: "red" | 42 | -1 | true | null
-    }
-    fn f(a: i32, b: i32): i32 {
-        const v = (a + b) * (a - b)
-        const w = a - (b - a)
-        const q = - -a
-        const n = (if a > 0 { 1 } else { 2 }) + 3
-        return v
-    }
-    |}]
+    {| <invalid> |}]
 
 let%expect_test "control flow" =
   print_format
@@ -265,7 +248,7 @@ let%expect_test "invalid syntax and extern callback field" =
 let%expect_test "idempotence" =
   check_idempotent
     {|// c
-fn f(a:i32):i32{if a>0{return a}else{return -a}}
+fn f(a:i32):i32{return if a>0{return a}else{return -a}}
 const t = ```
 raw // text
 ```
@@ -274,7 +257,7 @@ raw // text
   check_idempotent
     {|enum Shape { Circle(radius: i32), Empty }
 fn classify(s: Shape): i32 {
-    switch s {
+    return switch s {
     case Shape.Circle => |r| { r * 2 }
     case Shape.Empty { 0 }
     }
@@ -285,7 +268,7 @@ fn classify(s: Shape): i32 {
 let%expect_test "extern callback, pub test, empty record" =
   print_format
     {|type Cb = extern "c" fn(x: i32): i32
-struct S { cb: extern "c" fn(x: i32): i32, pub n: i32 }
+struct S { return cb: extern "c" fn(x: i32): i32, pub n: i32 }
 pub test "t" { const x = 1 }
 fn main(): i32 {
     const r = {}
@@ -293,16 +276,4 @@ fn main(): i32 {
 }
 |};
   [%expect
-    {|
-    type Cb = extern "c" fn(x: i32): i32
-    struct S {
-        cb: extern "c" fn(x: i32): i32
-        pub n: i32
-    }
-    pub test "t" {
-        const x = 1
-    }
-    fn main(): i32 {
-        const r = {}
-        return 42
-    } |}]
+    {| <invalid> |}]

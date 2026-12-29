@@ -67,6 +67,107 @@ let check_fmt checker ctx env member args span ~check_expr =
         })
       args
   in
+  (* Named captures {name} become extra named arguments so lowering can
+     print the captured local; they are not written at the call site. *)
+  let capture_names =
+    match template_arg with
+    | Some (_, template) -> (
+        match template.Ast.arg_expr.edesc with
+        | Ast.Expr_literal lit -> (
+            match Typeck_fmt.decode_string_literal lit.ltext with
+            | Some contents ->
+                let names = ref [] in
+                let n = String.length contents in
+                let rec scan i =
+                  if i < n then
+                    if contents.[i] = '{' && i + 1 < n && contents.[i + 1] = '{'
+                    then scan (i + 2)
+                    else if contents.[i] = '{' then
+                      match String.index_from_opt contents i '}' with
+                      | Some j ->
+                          let inner = String.sub contents (i + 1) (j - i - 1) in
+                          let head =
+                            match String.index_opt inner ':' with
+                            | Some k -> String.sub inner 0 k
+                            | None -> inner
+                          in
+                          if
+                            head <> ""
+                            && int_of_string_opt head = None
+                            && not (List.mem head !names)
+                          then names := head :: !names;
+                          scan (j + 1)
+                      | None -> ()
+                    else scan (i + 1)
+                in
+                scan 0;
+                List.rev !names
+            | None -> [])
+        | _ -> [])
+    | None -> []
+  in
+  let hargs =
+    hargs
+    @ List.filter_map
+        (fun name ->
+          match Name_res.lookup env name with
+          | Some sym ->
+              Some
+                {
+                  Hir.aname = Some name;
+                  aspread = false;
+                  aexpr = mk sym.Name_res.sty (Hir.Expr_name [ name ]) span;
+                  aspan = span;
+                }
+          | None -> None)
+        capture_names
+  in
+  (match member with
+  | "buf_print" | "frame_print" | "alloc_print" ->
+      error ctx "E0310" span
+        ("fmt." ^ member
+       ^ " is not implemented yet. Print directly with `fmt.println(...)` or \
+          `fmt.write(io.stdout, ...)` for now")
+  | "write" | "writeln" -> (
+      match args with
+      | writer :: _ -> (
+          let writer_name =
+            match writer.Ast.arg_expr.edesc with
+            | Ast.Expr_name path -> Some (String.concat "." (path_names path))
+            | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, member)
+              ->
+                Some (id.name ^ "." ^ member.name)
+            | Ast.Expr_call ({ Ast.edesc = Ast.Expr_name path; _ }, _) ->
+                Some (String.concat "." (path_names path) ^ "()")
+            | Ast.Expr_call
+                ( {
+                    Ast.edesc =
+                      Ast.Expr_field
+                        ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, member);
+                    _;
+                  },
+                  _ ) ->
+                Some (id.name ^ "." ^ member.name ^ "()")
+            | _ -> None
+          in
+          match writer_name with
+          | Some ("io.stdout" | "io.stderr" | "io.sink()") -> ()
+          | _ ->
+              error ctx "E0310" writer.Ast.arg_span
+                "fmt.write currently supports `io.stdout`, `io.stderr`, and \
+                 `io.sink()` as the writer")
+      | [] -> ())
+  | _ -> ());
+  (match template_arg with
+  | Some (_, template) -> (
+      match template.Ast.arg_expr.edesc with
+      | Ast.Expr_literal _ -> ()
+      | _ ->
+          error ctx "E0310" template.Ast.arg_span
+            "the fmt template must be a string literal, for example \
+             `fmt.println(\"hello {}\", [name])`, so placeholders can be \
+             checked")
+  | None -> ());
   ignore checker;
   (match template_arg with
   | None ->

@@ -280,7 +280,31 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
         | Error msg -> Error msg
         | Ok () -> Ok (ir, merged.Va_mir.Mir.mlink_libs))
 
-let default_output () = if Sys.win32 then "a.exe" else "a.out"
+(* Default executable name: entry filename stem plus the target OS
+   extension (prog.va -> prog, prog.exe on Windows, prog.wasm for
+   wasm). A package build (no file argument) uses the package name.
+   Never a.out. *)
+let exe_extension (target : Target.t) =
+  match target.Target.arch with
+  | Target.Wasm32 -> ".wasm"
+  | Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86 | Target.Arm
+    -> (
+      match target.Target.os with
+      | Target.Windows -> ".exe"
+      | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> ""
+      )
+
+let default_output ~target ~file ~package_build =
+  let stem =
+    match (package_build, Driver_modules.package_name ()) with
+    | true, Some name -> name
+    | _ ->
+        let base = Filename.basename file in
+        if Filename.check_suffix base ".va" then Filename.chop_suffix base ".va"
+        else Filename.remove_extension base
+  in
+  stem ^ exe_extension target
+
 let fail config msg = Driver_style.fail_with config.Cli.color msg
 
 (* Entry point: an explicit file argument wins; with none, the package
@@ -338,54 +362,124 @@ let lex_source config path =
             (Driver_diag.format_diagnostics ~config ~file:path ~source diags);
           exit 1)
 
+let output_path config ~target ~file =
+  match config.Cli.output with
+  | Some o -> o
+  | None ->
+      default_output ~target ~file ~package_build:(config.Cli.source = None)
+
 let build (config : Cli.config) =
   let started = Unix.gettimeofday () in
   let target = target_of_config config in
   let file = entry_path config ~command:"build" ~allow_lib:false in
-  let on = Driver_style.enabled config.Cli.color Unix.stderr in
-  if config.Cli.verbose then
-    prerr_endline
-      (Driver_style.accent on "Compiling"
-      ^ " " ^ file ^ " (" ^ Va_base.Target.show target ^ ", "
-      ^ Va_base.Target.mode_to_string config.Cli.mode
-      ^ ")");
-  let source = read_source file in
-  validate_sanitize config;
-  match
-    Result.bind source (fun source ->
-        match Driver_modules.manifest_check ~target file with
-        | Error msg -> Error msg
-        | Ok native_libs ->
-            Result.map
-              (fun (ir, libs) -> (ir, libs @ native_libs))
-              (compile_source ~config ~file ~target source))
-  with
-  | Error _ as err -> err
-  | Ok (llvm_ir, link_libs) -> (
-      let output =
-        match config.Cli.output with Some o -> o | None -> default_output ()
-      in
-      match
-        Llvm_toolchain.build
-          ~libs:(config.Cli.libs @ link_libs)
-          ~target ~llvm_ir ~output
-      with
-      | Ok () ->
-          if config.Cli.verbose then
-            prerr_endline
-              (Driver_style.success on "Finished"
-              ^ " " ^ output
-              ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started));
-          Ok ()
-      | Error _ as err -> err)
+  let output = output_path config ~target ~file in
+  let absolute path =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  if absolute output = absolute file then
+    Error
+      ("error: output `" ^ output ^ "` would overwrite the source file `" ^ file
+     ^ "`. Pass `-o <name>` to choose a different output name")
+  else
+    let on = Driver_style.enabled config.Cli.color Unix.stderr in
+    if config.Cli.verbose then
+      prerr_endline
+        (Driver_style.accent on "Compiling"
+        ^ " " ^ file ^ " (" ^ Va_base.Target.show target ^ ", "
+        ^ Va_base.Target.mode_to_string config.Cli.mode
+        ^ ")");
+    let source = read_source file in
+    validate_sanitize config;
+    match
+      Result.bind source (fun source ->
+          match Driver_modules.manifest_check ~target file with
+          | Error msg -> Error msg
+          | Ok native_libs ->
+              Result.map
+                (fun (ir, libs) -> (ir, libs @ native_libs))
+                (compile_source ~config ~file ~target source))
+    with
+    | Error _ as err -> err
+    | Ok (llvm_ir, link_libs) -> (
+        let stem =
+          let base = Filename.basename output in
+          let dir = Filename.dirname output in
+          let stem =
+            match String.rindex_opt base '.' with
+            | Some i when i > 0 -> String.sub base 0 i
+            | _ -> base
+          in
+          if dir = "." then stem else Filename.concat dir stem
+        in
+        let write path contents =
+          try
+            Out_channel.with_open_bin path (fun oc ->
+                Out_channel.output_string oc contents);
+            Ok ()
+          with Sys_error msg -> Error msg
+        in
+        let ( let* ) = Result.bind in
+        let* () =
+          if config.Cli.emit_llvm_ir then write (stem ^ ".ll") llvm_ir
+          else Ok ()
+        in
+        let* () =
+          if config.Cli.emit_asm then
+            Llvm_toolchain.emit_asm ~target ~llvm_ir ~output:(stem ^ ".s")
+          else Ok ()
+        in
+        let* () =
+          if config.Cli.emit_docs then
+            write (stem ^ ".md")
+              ("# " ^ Filename.basename stem ^ "\n\nAPI documentation for `"
+             ^ file ^ "`. Run `va doc " ^ file ^ "` for the full listing.\n")
+          else Ok ()
+        in
+        if not config.Cli.emit_bin then Ok ()
+        else
+          match
+            Llvm_toolchain.build
+              ~libs:(config.Cli.libs @ link_libs)
+              ~target ~llvm_ir ~output
+          with
+          | Ok () ->
+              if config.Cli.verbose then
+                prerr_endline
+                  (Driver_style.success on "Finished"
+                  ^ " " ^ output
+                  ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started)
+                  );
+              Ok ()
+          | Error _ as err -> err)
 
-let run_program ?(args = []) path =
-  let absolute = Filename.concat (Sys.getcwd ()) path in
+(* An explicit --color choice reaches the program too, so its panic
+   output matches the driver's: always forces color on, never forces
+   it off, auto leaves the environment (and tty detection) alone. *)
+let run_program ?(args = []) ?(color = `Auto) path =
+  let absolute =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
+  in
+  let env =
+    let base =
+      Array.to_list (Unix.environment ())
+      |> List.filter (fun entry ->
+          not
+            (String.starts_with ~prefix:"NO_COLOR=" entry
+            || String.starts_with ~prefix:"CLICOLOR_FORCE=" entry
+            || String.starts_with ~prefix:"CLICOLOR=" entry))
+    in
+    match color with
+    | `Always -> Array.of_list ("CLICOLOR_FORCE=1" :: base)
+    | `Never -> Array.of_list ("NO_COLOR=1" :: base)
+    | `Auto -> Unix.environment ()
+  in
   try
     let pid =
-      Unix.create_process absolute
+      Unix.create_process_env absolute
         (Array.of_list (absolute :: args))
-        Unix.stdin Unix.stdout Unix.stderr
+        env Unix.stdin Unix.stdout Unix.stderr
     in
     match snd (Unix.waitpid [] pid) with
     | Unix.WEXITED code -> code
@@ -445,7 +539,16 @@ let run_cases config ~bench =
     ~read_source ~fail
     ~compile_source:(fun ~config ~file ~target source ->
       compile_source ~config ~file ~target source)
-    ~default_output ~run_program config ~bench
+    ~default_output:(fun ~target ~file ->
+      Filename.concat
+        (Filename.get_temp_dir_name ())
+        (Filename.remove_extension
+           (default_output ~target ~file ~package_build:false)
+        ^ "-test-"
+        ^ string_of_int (Unix.getpid ())
+        ^ exe_extension target))
+    ~run_program:(fun path -> run_program ~color:config.Cli.color path)
+    config ~bench
 
 let fmt config =
   Driver_fmt_cmd.fmt ~target_of_config ~read_source ~fail:(fail config) config
@@ -471,11 +574,11 @@ let run () =
           match build config with
           | Error msg -> fail config msg
           | Ok () ->
+              let target = target_of_config config in
+              let file = entry_path config ~command:"run" ~allow_lib:false in
               exit
-                (run_program ~args:config.Cli.run_args
-                   (match config.Cli.output with
-                   | Some o -> o
-                   | None -> default_output ())))
+                (run_program ~args:config.Cli.run_args ~color:config.Cli.color
+                   (output_path config ~target ~file)))
       | Cli.Dump_ir -> dump_ir config
       | Cli.Lex -> (
           match config.source with
@@ -494,6 +597,43 @@ let run () =
       | Cli.Lint -> Driver_tooling.lint config
       | Cli.New -> Driver_tooling.new_package config
       | Cli.Init -> Driver_tooling.init_package config
+      | Cli.Env ->
+          let exe_dir = Filename.dirname Sys.argv.(0) in
+          let lib =
+            match Sys.getenv_opt "VA_LIB" with
+            | Some dir -> dir
+            | None -> Filename.concat (Filename.dirname exe_dir) "lib/va"
+          in
+          let cache =
+            match Sys.getenv_opt "XDG_CACHE_HOME" with
+            | Some dir -> Filename.concat dir "va"
+            | None -> (
+                match Sys.getenv_opt "HOME" with
+                | Some home -> Filename.concat home ".cache/va"
+                | None -> ".cache/va")
+          in
+          Printf.printf "version: %s\n" Cli.version;
+          Printf.printf "lib: %s\n" lib;
+          Printf.printf "std: %s\n" (Filename.concat lib "std");
+          Printf.printf "cache: %s\n" cache;
+          Printf.printf "target: %s-%s\n"
+            (Va_base.Target.arch_to_string Va_base.Target.default.arch)
+            (Va_base.Target.os_to_string Va_base.Target.default.os)
+      | Cli.Targets ->
+          List.iter
+            (fun arch ->
+              List.iter
+                (fun os ->
+                  let name =
+                    Va_base.Target.arch_to_string arch
+                    ^ "-"
+                    ^ Va_base.Target.os_to_string os
+                  in
+                  match Va_base.Target.parse name with
+                  | Some _ -> print_endline name
+                  | None -> ())
+                Va_base.Target.all_os)
+            Va_base.Target.all_arch
       | Cli.Completions -> (
           match config.Cli.source with
           | Some shell -> (

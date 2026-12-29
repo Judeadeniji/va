@@ -23,7 +23,10 @@ only when the core is stable and fully built.
    not support tuple indexing.
 6. **Return inference.** Uniform for all functions, private or public. No
    annotation requirement based on visibility; explicit annotation is
-   allowed and checked. Mutual recursion resolves by fixpoint.
+   allowed and checked. Mutual recursion resolves by fixpoint. Amended
+   2026-12-29 (decisions/0070): there is no implicit return, so inference
+   reads the explicit `return` expressions only, and a function with no
+   `return` expressions is `void`.
 7. **Errdefer on panic.** Errdefer does not run on panic; only defer runs
    during panic unwinding.
 8. **Defer capture.** Variables read but not assigned in a defer body are

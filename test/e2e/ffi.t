@@ -4,7 +4,7 @@ D-SYS intrinsics rotate/unaligned work.
 
   $ cat > ffi.va <<'EOF'
   > extern "C" fn va_missing(x: i32): i32
-  > fn main(): i32 { unsafe { va_missing(1) } }
+  > fn main(): i32 { return unsafe { va_missing(1) } }
   > EOF
   $ VA_DUMP_LLVM=1 ../../src/main.exe dump ffi.va | grep va_missing
   @__va_str_14 = private unnamed_addr constant [11 x i8] c"va_missing\00"
@@ -16,7 +16,7 @@ D-SYS intrinsics rotate/unaligned work.
   > fn main(): i32 {
   >     const x: f64 = 1.0 / 0.0
   >     const y: i32 = @int_cast(x)
-  >     y
+  >     return y
   > }
   > EOF
   $ ../../src/main.exe run floatcast.va; echo exit=$?
@@ -28,7 +28,7 @@ D-SYS intrinsics rotate/unaligned work.
   $ cat > rotate.va <<'EOF'
   > fn main(): i32 {
   >     const x: u32 = @rotate_left(1, 4)
-  >     i32(x)
+  >     return i32(x)
   > }
   > EOF
   $ ../../src/main.exe run rotate.va; echo exit=$?
@@ -37,7 +37,7 @@ D-SYS intrinsics rotate/unaligned work.
   > fn main(): i32 {
   >     var total: i32 = 0
   >     for i in 1..5 { total = total + i }
-  >     total + 32
+  >     return total + 32
   > }
   > EOF
   $ ../../src/main.exe run range.va; echo exit=$?
@@ -50,7 +50,7 @@ D-SYS intrinsics rotate/unaligned work.
   >         defer { total = total + i }
   >         i = i + 1
   >     }
-  >     total
+  >     return total
   > }
   > EOF
   $ ../../src/main.exe run defer.va; echo exit=$?

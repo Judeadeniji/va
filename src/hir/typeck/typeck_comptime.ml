@@ -67,6 +67,7 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
                   match char_literal_value lit.ltext with
                   | Some n -> IInt (n, Some "char")
                   | None -> raise Fail)))
+    | Ast.Expr_name [ id ] when id.name = "void" -> IRecord (Some "void", [])
     | Ast.Expr_name [ id ] -> (
         match env_lookup env id.name with
         | Some v -> v
@@ -154,7 +155,15 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
                 in
                 let env' = make_env () in
                 bind_call_args env' sig_ evaluated;
-                let result = try eval_block env' body with Return v -> v in
+                let result =
+                  try
+                    ignore (eval_block env' body);
+                    (* No implicit return: falling off the end is void.
+                       A value-returning function that does this already
+                       drew a missing-return diagnostic when checked. *)
+                    IRecord (Some "void", [])
+                  with Return v -> v
+                in
                 tag_width (width_of_ast_ty sig_.ret) result
             | None -> raise Fail)
         | _ -> raise Fail)
@@ -490,7 +499,12 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
                   let cur =
                     match env_lookup env id.name with
                     | Some v -> v
-                    | None -> IInt (0L, None)
+                    | None ->
+                        fail_msg
+                          ("`" ^ id.name
+                         ^ "` has not been declared. Write `const " ^ id.name
+                         ^ " = ...` for a value that never changes, or `var "
+                         ^ id.name ^ " = ...` if it changes")
                   in
                   let rhs = eval_expr env e in
                   let next =
@@ -522,7 +536,8 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
                   in
                   env_assign env id.name next
               | Ast.Stmt_return (Some e) -> raise (Return (eval_expr env e))
-              | Ast.Stmt_return None -> raise Fail
+              | Ast.Stmt_return None ->
+                  raise (Return (IRecord (Some "void", [])))
               | Ast.Stmt_break (_, Some e) ->
                   raise (Break (Some (eval_expr env e)))
               | Ast.Stmt_break (_, None) -> raise (Break None)

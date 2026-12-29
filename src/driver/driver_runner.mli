@@ -10,7 +10,7 @@ val run_cases :
     target:Va_base.Target.t ->
     string ->
     (string * string list, string) result) ->
-  default_output:(unit -> string) ->
+  default_output:(target:Va_base.Target.t -> file:string -> string) ->
   run_program:(string -> int) ->
   Cli.config ->
   bench:bool ->

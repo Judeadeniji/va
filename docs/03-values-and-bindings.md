@@ -113,7 +113,7 @@ cycles, and a cycle is a compile error.)
 scope is an error. Shadowing a `const` with a `var` (or vice versa) in an
 inner scope is allowed.
 
-**Why.** Allowing inner shadowing makes `x: T = x + 1` work and keeps closures
+**Why.** Allowing inner shadowing makes `const x: T = x + 1` work and keeps closures
 convenient. Forbidding same-scope shadowing catches copy-paste bugs like two
 `const buf = ...` lines in one function body. A bare `name = expr` in an
 inner scope reassigns the visible `var`; shadow it with a fresh `const` or

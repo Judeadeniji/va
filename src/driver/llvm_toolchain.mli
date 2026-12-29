@@ -9,3 +9,6 @@ val build :
   llvm_ir:string ->
   output:string ->
   (unit, string) result
+
+val emit_asm :
+  target:Target.t -> llvm_ir:string -> output:string -> (unit, string) result

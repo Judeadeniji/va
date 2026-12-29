@@ -211,10 +211,23 @@ let check_list ctx env ~expected elems span ~check_expr =
             check_assignable ctx e.espan e.ety elem "list element")
           helems;
         t
-    | Some (Hir.Ty_tuple ts as t) ->
+    | Some (Hir.Ty_tuple ts) ->
         if List.length ts <> List.length elems then
           error ctx "E0300" span "tuple literal arity mismatch";
-        t
+        (* Fill [Ty_invalid] holes in a partial tuple expectation
+           (destructuring a list literal) from the inferred elements. *)
+        let rec refine expected actual =
+          match (expected, actual) with
+          | Hir.Ty_invalid, t -> t
+          | Hir.Ty_tuple xs, Hir.Ty_tuple ys
+            when List.length xs = List.length ys ->
+              Hir.Ty_tuple (List.map2 refine xs ys)
+          | t, _ -> t
+        in
+        if List.length ts = List.length helems then
+          Hir.Ty_tuple
+            (List.map2 (fun t (e : Hir.expr) -> refine t e.ety) ts helems)
+        else Hir.Ty_tuple ts
     | _ -> (
         (* D-TYP-10: without an expected type, a heterogeneous bracket
            literal and a single-element bracket are tuples; a homogeneous

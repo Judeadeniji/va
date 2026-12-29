@@ -225,8 +225,9 @@ let module_env checker ctx (file : Ast.file) =
           | Ast.Pat_name id ->
               let ty =
                 match b.bty with
-                | Some t -> T.resolve_ty ctx t
-                | None -> (
+                | Some t when not (T.has_invalid (T.resolve_ty ctx t)) ->
+                    T.resolve_ty ctx t
+                | _ -> (
                     match b.binit with
                     | Some init -> (
                         match init.edesc with
@@ -244,7 +245,8 @@ let module_env checker ctx (file : Ast.file) =
                             in
                             (checker.expr scratch
                                (Name_res.with_module (List.rev !symbols))
-                               ~expected:None init)
+                               ~expected:(Option.map (T.resolve_ty ctx) b.bty)
+                               init)
                               .ety)
                     | None -> Hir.Ty_invalid)
               in

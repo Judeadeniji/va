@@ -114,7 +114,11 @@ Rules:
 - `switch` over a declared error enum must be exhaustive because the set is
   closed (D-ERR-8). `switch` over the universal `error` type needs a catch-all
   arm because the set is open.
-- No error is propagated, swallowed, or converted implicitly.
+- No error is propagated, swallowed, or converted implicitly. In
+  particular, an error-union value written as the last expression of a
+  function body is not returned automatically (D-CTL-5): leaving it there
+  to be discarded is a compile error, so write `return` in front of it,
+  propagate with `?`, or handle it with `switch`.
 
 **Open sub-questions.** Does `?` work inside `defer`? (Proposal: no; see
 Q-ERR-1.)
@@ -197,6 +201,10 @@ fn parse_int(s: str): i32 | ParseError { ... }
 - The union itself does not allocate. Opt-in error context is separate
   (D-ERR-6).
 - Postfix `?` propagation and `@is_error(x)` narrowing work unchanged (D-ERR-3).
+- `void | E` is the fallible form of a function that returns nothing on
+  success. Bare `return`, `return void`, and falling off the end all
+  return the `void` success value; only an explicit error return or `?`
+  propagation returns an error (D-CTL-5).
 
 **Why.** `T | error` replaces `!T` with the same `|` union syntax used by
 D-TYP-16, and makes `error` an ordinary type that can appear anywhere a type

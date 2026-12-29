@@ -130,8 +130,12 @@ pat-field = ident , [ ":" , pattern ] ;
 (* Statements *)
 
 block = "{" , { newline | stmt } , "}" ;
-  (* Blocks are expressions (Q-SYN-2); the final expression statement,
-     when present, is the block value. *)
+  (* Blocks are expressions; the final expression statement, when
+     present, is the block value. A function body is the exception: its
+     last expression is not returned implicitly, `return` is required
+     to return a value (user ruling 2026-12-29). Bare `return` and
+     `return void` return the void success value of a `void` or
+     `void | error` function. *)
 
 stmt
   = declaration

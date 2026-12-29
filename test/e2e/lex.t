@@ -56,5 +56,5 @@ Build accepts a source path (Phase 4).
 
   $ ../../src/main.exe build sample.va; echo "exit=$?"
   exit=0
-  $ ./a.out; echo "run_exit=$?"
+  $ ./sample; echo "run_exit=$?"
   run_exit=42

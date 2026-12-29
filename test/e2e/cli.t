@@ -31,10 +31,124 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   $ ../../src/main.exe version
   va 0.1.0
   $ ../../src/main.exe bogus; echo exit=$?
+  va — the VA compiler
+  
+  Usage:
+    va <command> [arguments] [options]
+    va [ENTRY]            build the package entry (or ENTRY)
+  
+  Project:
+    new            Create a new package
+    init           Initialize a package in this directory
+  
+  Compile:
+    build          Compile a program to an executable
+    run            Compile and run a program
+    check          Type-check without building
+    test           Run test blocks
+    bench          Run bench blocks
+  
+  Source tools:
+    fmt            Format VA source
+    fix            Format, then report lint warnings
+    lint           Report lint warnings
+    doc            Generate API documentation
+    dump           Print the intermediate representation
+    lex            Print the token stream
+    explain        Explain a diagnostic code
+    lsp            Run the language server over stdio
+  
+  Packages:
+    add            Add a path dependency
+    remove         Remove a dependency
+    update         Resolve and lock dependencies
+    publish        Publish this package to a registry
+  
+  Meta:
+    completions    Print shell completions
+    env            Show compiler environment paths
+    targets        List supported target triples
+    help           Show help
+    version        Show the version
+  
+  Examples:
+    va new myapp && cd myapp && va run
+    va build --release-fast -o app
+    va check -Werror
+    va explain E0307
+  
+  Build modes:
+    debug (default)   no optimization, all safety checks
+    release-safe      optimized, all safety checks kept
+    release-fast      optimized for speed, costly checks dropped
+    release-small     optimized for size, safety checks kept
+  
+  Run va help <command> for command options. va -V shows the version.
+  
+  Exit codes:
+    0 success · 1 compile/test failure · 2 usage error · 101 panic
+    `va run` exits with the program's own exit code.
   error: unknown command `bogus`
   Try `va help` for the list of commands.
   exit=2
   $ ../../src/main.exe buld; echo exit=$?
+  va — the VA compiler
+  
+  Usage:
+    va <command> [arguments] [options]
+    va [ENTRY]            build the package entry (or ENTRY)
+  
+  Project:
+    new            Create a new package
+    init           Initialize a package in this directory
+  
+  Compile:
+    build          Compile a program to an executable
+    run            Compile and run a program
+    check          Type-check without building
+    test           Run test blocks
+    bench          Run bench blocks
+  
+  Source tools:
+    fmt            Format VA source
+    fix            Format, then report lint warnings
+    lint           Report lint warnings
+    doc            Generate API documentation
+    dump           Print the intermediate representation
+    lex            Print the token stream
+    explain        Explain a diagnostic code
+    lsp            Run the language server over stdio
+  
+  Packages:
+    add            Add a path dependency
+    remove         Remove a dependency
+    update         Resolve and lock dependencies
+    publish        Publish this package to a registry
+  
+  Meta:
+    completions    Print shell completions
+    env            Show compiler environment paths
+    targets        List supported target triples
+    help           Show help
+    version        Show the version
+  
+  Examples:
+    va new myapp && cd myapp && va run
+    va build --release-fast -o app
+    va check -Werror
+    va explain E0307
+  
+  Build modes:
+    debug (default)   no optimization, all safety checks
+    release-safe      optimized, all safety checks kept
+    release-fast      optimized for speed, costly checks dropped
+    release-small     optimized for size, safety checks kept
+  
+  Run va help <command> for command options. va -V shows the version.
+  
+  Exit codes:
+    0 success · 1 compile/test failure · 2 usage error · 101 panic
+    `va run` exits with the program's own exit code.
   error: unknown command `buld`. Did you mean `build`?
   Try `va help` for the list of commands.
   exit=2

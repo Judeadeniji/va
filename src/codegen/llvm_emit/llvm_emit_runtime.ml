@@ -225,6 +225,225 @@ entry:
 |}
             bits)
 
+(* Is stderr a terminal? ioctl(2, TCGETS/TIOCGETA) on Unix,
+   GetConsoleMode on Windows; never on freestanding/wasm. *)
+let isatty_fn (t : Target.t) =
+  let open Target in
+  match t.os with
+  | Windows ->
+      {|
+declare i32 @GetConsoleMode(ptr, ptr)
+
+define internal i1 @__va_stderr_isatty() {
+entry:
+  %h = call ptr @GetStdHandle(i32 -12)
+  %mode = alloca i32
+  %ok = call i32 @GetConsoleMode(ptr %h, ptr %mode)
+  %is = icmp ne i32 %ok, 0
+  ret i1 %is
+}
+|}
+  | Linux | Macos | Freebsd -> (
+      let ioctl =
+        match (t.arch, t.os) with
+        | X86_64, Linux -> Some (16, 21505)
+        | Aarch64, Linux | Riscv64, Linux -> Some (29, 21505)
+        | (X86 | Arm), Linux -> Some (54, 21505)
+        | _, Macos -> Some (0x2000036, 2151961613)
+        | _, Freebsd -> Some (54, 2151961613)
+        | _ -> None
+      in
+      match (syscall3 t, ioctl) with
+      | Some sys, Some (nr, request) when sys.wide ->
+          Printf.sprintf
+            {|
+define internal i1 @__va_stderr_isatty() {
+entry:
+  %%buf = alloca [64 x i8]
+  %%r = call i64 asm sideeffect %S, %S(i64 %d, i64 2, i64 %d, ptr %%buf)
+  %%is = icmp eq i64 %%r, 0
+  ret i1 %%is
+}
+|}
+            sys.asm sys.constraints nr request
+      | Some sys, Some (nr, request) ->
+          Printf.sprintf
+            {|
+define internal i1 @__va_stderr_isatty() {
+entry:
+  %%buf = alloca [64 x i8]
+  %%r = call i32 asm sideeffect %S, %S(i32 %d, i32 2, i32 %d, ptr %%buf)
+  %%is = icmp eq i32 %%r, 0
+  ret i1 %%is
+}
+|}
+            sys.asm sys.constraints nr request
+      | _ ->
+          {|
+define internal i1 @__va_stderr_isatty() {
+entry:
+  ret i1 false
+}
+|}
+      )
+  | Freestanding ->
+      {|
+define internal i1 @__va_stderr_isatty() {
+entry:
+  ret i1 false
+}
+|}
+
+(* Panic color policy mirrors the driver's --color=auto: NO_COLOR
+   (non-empty) wins, then CLICOLOR_FORCE (non-empty, not "0"), then
+   CLICOLOR=0, then a missing/empty/dumb TERM, else stderr is a tty.
+   The answer is cached; __va_start computes it before main so the
+   stack-overflow handler only reads the cache. *)
+let color_fns (t : Target.t) =
+  isatty_fn t
+  ^ {|
+define internal ptr @__va_env_value(ptr %name, i64 %len) {
+entry:
+  %envp = load ptr, ptr @__va_envp
+  %isnull = icmp eq ptr %envp, null
+  br i1 %isnull, label %missing, label %scan
+missing:
+  ret ptr null
+scan:
+  br label %loop
+loop:
+  %i = phi i64 [0, %scan], [%next, %cont]
+  %slot = getelementptr ptr, ptr %envp, i64 %i
+  %enventry = load ptr, ptr %slot
+  %done = icmp eq ptr %enventry, null
+  br i1 %done, label %missing2, label %check
+missing2:
+  ret ptr null
+check:
+  %cmp = call i32 @__va_memcmp(ptr %enventry, ptr %name, i64 %len)
+  %match = icmp eq i32 %cmp, 0
+  br i1 %match, label %found, label %cont
+cont:
+  %next = add i64 %i, 1
+  br label %loop
+found:
+  %val = getelementptr i8, ptr %enventry, i64 %len
+  ret ptr %val
+}
+
+define internal i1 @__va_color_enabled() {
+entry:
+  %cache = load i32, ptr @__va_color_cache
+  %known = icmp ne i32 %cache, -1
+  br i1 %known, label %cached, label %no_color
+cached:
+  %on = icmp eq i32 %cache, 1
+  ret i1 %on
+no_color:
+  %nc = call ptr @__va_env_value(ptr @__va_str_env_no_color, i64 9)
+  %ncnull = icmp eq ptr %nc, null
+  br i1 %ncnull, label %force, label %nc_check
+nc_check:
+  %nc0 = load i8, ptr %nc
+  %ncempty = icmp eq i8 %nc0, 0
+  br i1 %ncempty, label %force, label %color_off
+force:
+  %fc = call ptr @__va_env_value(ptr @__va_str_env_clicolor_force, i64 15)
+  %fcnull = icmp eq ptr %fc, null
+  br i1 %fcnull, label %clicolor, label %fc_check
+fc_check:
+  %fc0 = load i8, ptr %fc
+  %fcempty = icmp eq i8 %fc0, 0
+  br i1 %fcempty, label %clicolor, label %fc_zero
+fc_zero:
+  %fc1p = getelementptr i8, ptr %fc, i64 1
+  %fc1 = load i8, ptr %fc1p
+  %fcis0 = icmp eq i8 %fc0, 48
+  %fcend = icmp eq i8 %fc1, 0
+  %fciszero = and i1 %fcis0, %fcend
+  br i1 %fciszero, label %clicolor, label %color_on
+clicolor:
+  %cc = call ptr @__va_env_value(ptr @__va_str_env_clicolor, i64 9)
+  %ccnull = icmp eq ptr %cc, null
+  br i1 %ccnull, label %term, label %cc_check
+cc_check:
+  %cc0 = load i8, ptr %cc
+  %cc1p = getelementptr i8, ptr %cc, i64 1
+  %cc1 = load i8, ptr %cc1p
+  %ccis0 = icmp eq i8 %cc0, 48
+  %ccend = icmp eq i8 %cc1, 0
+  %cciszero = and i1 %ccis0, %ccend
+  br i1 %cciszero, label %color_off, label %term
+term:
+  %tm = call ptr @__va_env_value(ptr @__va_str_env_term, i64 5)
+  %tmnull = icmp eq ptr %tm, null
+  br i1 %tmnull, label %color_off, label %tm_check
+tm_check:
+  %tm0 = load i8, ptr %tm
+  %tmempty = icmp eq i8 %tm0, 0
+  br i1 %tmempty, label %color_off, label %tm_dumb
+tm_dumb:
+  %dumbcmp = call i32 @__va_memcmp(ptr %tm, ptr @__va_str_dumb, i64 5)
+  %isdumb = icmp eq i32 %dumbcmp, 0
+  br i1 %isdumb, label %color_off, label %tty
+tty:
+  %istty = call i1 @__va_stderr_isatty()
+  br i1 %istty, label %color_on, label %color_off
+color_on:
+  store i32 1, ptr @__va_color_cache
+  ret i1 true
+color_off:
+  store i32 0, ptr @__va_color_cache
+  ret i1 false
+}
+
+define internal void @__va_color_write(ptr %code, i64 %len) {
+entry:
+  %on = call i1 @__va_color_enabled()
+  br i1 %on, label %go, label %done
+go:
+  call void @__va_write(ptr %code, i64 %len)
+  br label %done
+done:
+  ret void
+}
+
+define void @__va_color_red() {
+entry:
+  call void @__va_color_write(ptr @__va_str_color_red, i64 7)
+  ret void
+}
+
+define void @__va_color_bold() {
+entry:
+  call void @__va_color_write(ptr @__va_str_color_bold, i64 4)
+  ret void
+}
+
+define void @__va_color_dim() {
+entry:
+  call void @__va_color_write(ptr @__va_str_color_dim, i64 4)
+  ret void
+}
+
+define void @__va_color_reset() {
+entry:
+  call void @__va_color_write(ptr @__va_str_color_reset, i64 4)
+  ret void
+}
+
+define void @__va_color_label(ptr %text, i64 %label_len, i64 %total_len) {
+entry:
+  call void @__va_color_red()
+  call void @__va_write(ptr %text, i64 %label_len)
+  call void @__va_color_reset()
+  %rest = getelementptr i8, ptr %text, i64 %label_len
+  %rest_len = sub i64 %total_len, %label_len
+  call void @__va_write(ptr %rest, i64 %rest_len)
+  ret void
+}
+|}
+
 let emit ?(sanitize = []) (t : Target.t) =
   let bits = t.ptr_bits in
   let tls =
@@ -245,12 +464,28 @@ let emit ?(sanitize = []) (t : Target.t) =
     [
       str_global "__va_str_panic_prefix" "thread 0 panicked: ";
       str_global "__va_str_newline" "\n";
+      str_global "__va_str_main_error" "error: main returned an error\n";
       str_global "__va_str_backtrace" "\nstack backtrace:\n";
       str_global "__va_str_frame_prefix" "   ";
       str_global "__va_str_colon" ": ";
       str_global "__va_str_at" " at ";
       str_global "__va_str_assert" "assertion failed";
       str_global "__va_str_backtrace_env" "VA_BACKTRACE=";
+      str_global "__va_str_color_red" "\027[1;31m";
+      str_global "__va_str_color_bold" "\027[1m";
+      str_global "__va_str_color_dim" "\027[2m";
+      str_global "__va_str_color_reset" "\027[0m";
+      str_global "__va_str_env_no_color" "NO_COLOR=";
+      str_global "__va_str_env_clicolor_force" "CLICOLOR_FORCE=";
+      str_global "__va_str_env_clicolor" "CLICOLOR=";
+      str_global "__va_str_env_term" "TERM=";
+      str_global "__va_str_dumb" "dumb\000";
+      str_global "__va_str_true" "true";
+      str_global "__va_str_false" "false";
+      str_global "__va_str_nan" "NaN";
+      str_global "__va_str_inf" "inf";
+      str_global "__va_str_ninf" "-inf";
+      "@__va_color_cache = internal global i32 -1\n";
       Printf.sprintf "@__va_panic_flag = internal %sglobal i32 0\n" tls;
       Printf.sprintf "@__va_panic_msg = internal %sglobal ptr null\n" tls;
       Printf.sprintf "@__va_panic_msg_len = internal %sglobal i%d 0\n" tls bits;
@@ -260,6 +495,7 @@ let emit ?(sanitize = []) (t : Target.t) =
       "@__va_argc = internal global i64 0\n";
       "@__va_argv = internal global ptr null\n";
       "@__va_envp = internal global ptr null\n";
+      "@__va_libc_fs = internal global i64 0\n";
       Printf.sprintf "@__va_frame_depth = internal %sglobal i32 0\n" tls;
       Printf.sprintf
         "@__va_frames = internal %sglobal [128 x ptr] zeroinitializer\n" tls;
@@ -286,6 +522,12 @@ let emit ?(sanitize = []) (t : Target.t) =
       ^ "inc:\n  %next = add i64 %i, 1\n  br label %loop\n"
       ^ "eq:\n  ret i32 0\nne:\n  ret i32 1\n}\n";
       write_exit_fns t;
+      color_fns t;
+      Llvm_emit_runtime_fmt.emit t
+        ~syscall:
+          (Option.map
+             (fun sys -> (sys.asm, sys.constraints, sys.write_nr, sys.wide))
+             (syscall3 t));
       Llvm_emit_runtime_mem.weak_mem_fns;
       Llvm_emit_runtime_mem.alloc_fns ~sanitize t;
       Llvm_emit_runtime_mem.stack_guard_fns t;
@@ -440,8 +682,10 @@ entry:
   store i64 %%argc, ptr @__va_argc
   store ptr %%argv, ptr @__va_argv
   store ptr %%envp, ptr @__va_envp
+  %%color = call i1 @__va_color_enabled()
   %%status = call i32 @__va_main_entry()
   call void @__va_sanitize_leak_check()
+  call void @__va_flush_libc(i32 %%status)
   call void @__va_exit(i32 %%status)
   ret void
 }
@@ -452,7 +696,9 @@ entry:
       ^ Printf.sprintf
           {|define void @__va_panic_print() {
 entry:
+  call void @__va_color_red()
   call void @__va_write(ptr @__va_str_panic_prefix, i%d 19)
+  call void @__va_color_reset()
   %%msg = load ptr, ptr @__va_panic_msg
   %%msglen = load i%d, ptr @__va_panic_msg_len
   call void @__va_write_str(ptr %%msg, i%d %%msglen)
@@ -471,7 +717,9 @@ afterloc:
   %%show = icmp ne i32 %%mode, 0
   br i1 %%show, label %%bt, label %%done_exit
 bt:
+  call void @__va_color_dim()
   call void @__va_write(ptr @__va_str_backtrace, i%d 18)
+  call void @__va_color_reset()
   %%depth = load i32, ptr @__va_snap_depth
   %%limit = select i1 %%fullmode, i32 %%depth, i32 32
   br label %%loop
@@ -485,9 +733,11 @@ body:
   %%rev = sub i32 %%depth, 1
   %%idx32 = sub i32 %%rev, %%i
   %%idx = sext i32 %%idx32 to i64
+  call void @__va_color_dim()
   call void @__va_write(ptr @__va_str_frame_prefix, i%d 3)
   call void @__va_write_u32(i32 %%i)
   call void @__va_write(ptr @__va_str_colon, i%d 2)
+  call void @__va_color_reset()
   %%slot = getelementptr [128 x ptr], ptr @__va_snap_frames, i64 0, i64 %%idx
   %%name = load ptr, ptr %%slot
   %%lslot = getelementptr [128 x i%d], ptr @__va_snap_lens, i64 0, i64 %%idx

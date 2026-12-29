@@ -32,7 +32,8 @@ let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
           prerr_endline
             (Driver_style.warning
                (Driver_style.enabled config.Cli.color Unix.stderr)
-               "stdin is not formatted");
+               "warning:"
+            ^ " stdin is not formatted");
           exit 1))
       else print_string formatted
   | Some path when Sys.is_directory path ->
@@ -67,7 +68,8 @@ let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
             prerr_endline
               (Driver_style.warning
                  (Driver_style.enabled config.Cli.color Unix.stderr)
-                 (file ^ " is not formatted")))
+                 "warning:"
+              ^ " " ^ file ^ " is not formatted"))
           (List.rev !unformatted);
         exit 1)
   | Some path -> (
@@ -83,7 +85,8 @@ let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
               prerr_endline
                 (Driver_style.warning
                    (Driver_style.enabled config.Cli.color Unix.stderr)
-                   (path ^ " is not formatted"));
+                   "warning:"
+                ^ " " ^ path ^ " is not formatted");
               exit 1))
           else
             Out_channel.with_open_bin path (fun oc ->

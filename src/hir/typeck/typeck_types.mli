@@ -14,6 +14,7 @@ val resolve_field : Typeck_state.ctx -> Va_syntax.Ast.field -> Hir.field
 val resolve_param : Typeck_state.ctx -> Va_syntax.Ast.param -> Hir.param
 val fn_ty_of_sig : Typeck_state.ctx -> Va_syntax.Ast.fn_sig -> Hir.fn_ty
 val ty_equal : Hir.ty -> Hir.ty -> bool
+val has_invalid : Hir.ty -> bool
 val assignable : Typeck_state.ctx -> Hir.ty -> Hir.ty -> bool
 val unify : Typeck_state.ctx -> Hir.ty -> Hir.ty -> Hir.ty option
 val is_int : Hir.ty -> bool

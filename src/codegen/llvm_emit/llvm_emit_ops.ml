@@ -321,6 +321,51 @@ let intrinsic st result name ty_arg field args unwind =
            ll bits size);
       assign_typed st result
         (Printf.sprintf "insertvalue %s %s, i%d %d, 1" ll step1 bits align)
+  | "fmt_str", [ fd; v ], Some _ ->
+      let ll = T.llvm_ty ctx v.Mir.vty in
+      let ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 0" ptr ll (S.operand st v));
+      let len = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 1" len ll (S.operand st v));
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_str(i32 %s, ptr %s, i%d %s)"
+           (S.operand st fd) ptr bits len)
+  | ("fmt_i64" | "fmt_u64"), fd :: v :: spec, Some _ ->
+      let vll = if name = "fmt_i64" then "i64" else "i64" in
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_%s(i32 %s, %s %s, %s)" name
+           (S.operand st fd) vll (S.operand st v)
+           (String.concat ", "
+              (List.map (fun a -> "i32 " ^ S.operand st a) spec)))
+  | "fmt_f64", [ fd; v; precision ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_f64(i32 %s, double %s, i32 %s)"
+           (S.operand st fd) (S.operand st v) (S.operand st precision))
+  | "fmt_bool", [ fd; v ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_bool(i32 %s, i1 %s)"
+           (S.operand st fd) (S.operand st v))
+  | "fmt_char", [ fd; v ], Some _ ->
+      assign_typed st result
+        (Printf.sprintf "call i32 @__va_fmt_char(i32 %s, i32 %s)"
+           (S.operand st fd)
+           (V.convert st v (S.operand st v) (Hir.Ty_int Hir.I32)))
+  | "fmt_result", [ status ], Some r ->
+      let ll = T.llvm_ty ctx r.Mir.vty in
+      assign_typed st result
+        (Printf.sprintf "insertvalue %s zeroinitializer, i32 %s, 0" ll
+           (S.operand st status))
+  | "fmt_result_usize", [ status; len ], Some r ->
+      let ll = T.llvm_ty ctx r.Mir.vty in
+      let step = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = insertvalue %s zeroinitializer, i32 %s, 0" step
+           ll (S.operand st status));
+      assign_typed st result
+        (Printf.sprintf "insertvalue %s %s, i%d %s, 1" ll step bits
+           (S.operand st len))
   | _ -> (
       match result with
       | Some r -> assign st result (T.zero ctx r.Mir.vty)

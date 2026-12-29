@@ -62,9 +62,15 @@ let env_lookup env name =
 let env_bind env name value =
   env.entries := (name, value, !(env.depth)) :: !(env.entries)
 
+(* Assignment only updates an existing binding: bare [x = 2] is
+   reassignment, never a declaration, at compile time too. *)
 let env_assign env name value =
   let rec go = function
-    | [] -> [ (name, value, !(env.depth)) ]
+    | [] ->
+        fail_msg
+          ("`" ^ name ^ "` has not been declared. Write `const " ^ name
+         ^ " = ...` for a value that never changes, or `var " ^ name
+         ^ " = ...` if it changes")
     | (n, _, d) :: rest when n = name -> (n, value, d) :: rest
     | entry :: rest -> entry :: go rest
   in

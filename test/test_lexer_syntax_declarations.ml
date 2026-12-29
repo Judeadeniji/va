@@ -57,17 +57,17 @@ fn point_sum(Point { x, y }: Point): f64 {
 
 let%expect_test "unit: destructuring bindings" =
   print_kinds
-    {|[a, b] = pair
-Point { x, y } = p
+    {|const [a, b] = pair
+const Point { x, y } = p
 var [c, d] = pair
 var Point { x, y } = p
 |};
   [%expect
     {|
-    [("[") ident("a") ,(",") ident("b") ]("]") =("=") ident("pair") newline("\n") ident("Point") {("{") ident("x") ,(",")
-    ident("y") }("}") =("=") ident("p") newline("\n") var("var") [("[") ident("c") ,(",") ident("d") ]("]") =("=")
-    ident("pair") newline("\n") var("var") ident("Point") {("{") ident("x") ,(",") ident("y") }("}") =("=") ident("p")
-    newline("\n") eof("")
+    const("const") [("[") ident("a") ,(",") ident("b") ]("]") =("=") ident("pair") newline("\n") const("const")
+    ident("Point") {("{") ident("x") ,(",") ident("y") }("}") =("=") ident("p") newline("\n") var("var") [("[") ident("c")
+    ,(",") ident("d") ]("]") =("=") ident("pair") newline("\n") var("var") ident("Point") {("{") ident("x") ,(",")
+    ident("y") }("}") =("=") ident("p") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: function declaration with colon return" =
@@ -76,7 +76,7 @@ let%expect_test "unit: function declaration with colon return" =
     return a + b
 }
 fn inferred(x: i32) {
-    x
+    return x
 }
 fn no_return(): void {}
 |};
@@ -84,39 +84,41 @@ fn no_return(): void {}
     {|
     fn("fn") ident("add") (("(") ident("a") :(":") ident("i32") ,(",") ident("b") :(":") ident("i32") )(")") :(":")
     ident("i32") {("{") newline("\n") return("return") ident("a") +("+") ident("b") newline("\n") }("}") newline("\n")
-    fn("fn") ident("inferred") (("(") ident("x") :(":") ident("i32") )(")") {("{") newline("\n") ident("x") newline("\n")
-    }("}") newline("\n") fn("fn") ident("no_return") (("(") )(")") :(":") ident("void") {("{") }("}") newline("\n") eof("")
+    fn("fn") ident("inferred") (("(") ident("x") :(":") ident("i32") )(")") {("{") newline("\n") return("return") ident("x")
+    newline("\n") }("}") newline("\n") fn("fn") ident("no_return") (("(") )(")") :(":") ident("void") {("{") }("}")
+    newline("\n") eof("")
     |}]
 
 let%expect_test "unit: function declaration with tuple return type" =
   print_kinds
     {|fn add(a: i32, b: i32): i32 {
-    a + b
+    return a + b
 }
 fn tuple_result(): (i32, str) {
-    [1, "one"]
+    return [1, "one"]
 }
 |};
   [%expect
     {|
     fn("fn") ident("add") (("(") ident("a") :(":") ident("i32") ,(",") ident("b") :(":") ident("i32") )(")") :(":")
-    ident("i32") {("{") newline("\n") ident("a") +("+") ident("b") newline("\n") }("}") newline("\n") fn("fn")
-    ident("tuple_result") (("(") )(")") :(":") (("(") ident("i32") ,(",") ident("str") )(")") {("{") newline("\n") [("[")
-    int("1") ,(",") string("\"one\"") ]("]") newline("\n") }("}") newline("\n") eof("")
+    ident("i32") {("{") newline("\n") return("return") ident("a") +("+") ident("b") newline("\n") }("}") newline("\n")
+    fn("fn") ident("tuple_result") (("(") )(")") :(":") (("(") ident("i32") ,(",") ident("str") )(")") {("{") newline("\n")
+    return("return") [("[") int("1") ,(",") string("\"one\"") ]("]") newline("\n") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: function visibility" =
   print_kinds
-    {|pub fn exported(x: i32): i32 { x }
-pub(package) fn package_visible(x: i32): i32 { x }
-fn private_fn(x: i32): i32 { x }
+    {|pub fn exported(x: i32): i32 { return x }
+pub(package) fn package_visible(x: i32): i32 { return x }
+fn private_fn(x: i32): i32 { return x }
 |};
   [%expect
     {|
-    pub("pub") fn("fn") ident("exported") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x")
-    }("}") newline("\n") pub("pub") (("(") ident("package") )(")") fn("fn") ident("package_visible") (("(") ident("x")
-    :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") newline("\n") fn("fn") ident("private_fn")
-    (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") newline("\n") eof("")
+    pub("pub") fn("fn") ident("exported") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{")
+    return("return") ident("x") }("}") newline("\n") pub("pub") (("(") ident("package") )(")") fn("fn")
+    ident("package_visible") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") return("return")
+    ident("x") }("}") newline("\n") fn("fn") ident("private_fn") (("(") ident("x") :(":") ident("i32") )(")") :(":")
+    ident("i32") {("{") return("return") ident("x") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: function rest parameter" =

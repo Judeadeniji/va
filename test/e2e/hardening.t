@@ -5,13 +5,13 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
   > fn main(): i32 {
   >     const x: u64 = 18446744073709551615
   >     const y: i64 = -9223372036854775808
-  >     if x > 9223372036854775807 && y < 0 { 42 } else { 0 }
+  >     return if x > 9223372036854775807 && y < 0 { 42 } else { 0 }
   > }
   > EOF
   $ ../../src/main.exe run lits.va; echo "exit=$?"
   exit=42
   $ echo 'struct Node { next: Node, v: i32 }
-  > fn main(): i32 { 42 }' > rec.va
+  > fn main(): i32 { return 42 }' > rec.va
   $ ../../src/main.exe run rec.va; echo "exit=$?"
   error[E0320]: struct `Node` contains itself by value through `Node` has infinite size; use a pointer or slice
     --> rec.va:1:8
@@ -23,30 +23,30 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
   > struct Node { next: ?*Node, v: i32 }
   > fn main(): i32 {
   >     var n = Node { next: null, v: 42 }
-  >     n.v
+  >     return n.v
   > }
   > EOF
   $ ../../src/main.exe run node.va; echo "exit=$?"
   exit=42
   $ echo 'fn main(): i32 { }' > void.va
   $ ../../src/main.exe run void.va; echo "exit=$?"
-  error[E0300]: function body: expected i32, found void. VA does not convert types automatically; convert explicitly, for example `i32(value)`, if that is what you meant
-    --> void.va:1:16
+  error[E0314]: `main` can finish without returning a value of type i32. Add `return ...` on every path that reaches the end.
+    --> void.va:1:4
     |
   1 | fn main(): i32 { }
-    |                ^^^
+    |    ^^^^
   exit=1
-  $ echo 'fn main(x: i32): str { "hi" }' > sig.va
+  $ echo 'fn main(x: i32): str { return "hi" }' > sig.va
   $ ../../src/main.exe run sig.va; echo "exit=$?"
-  error[E0300]: `main` must take no arguments and return nothing, `i32`, or `void | error`. For example: `fn main(): i32 { 0 }`
+  error[E0300]: `main` must take no arguments and return nothing, `i32`, or `void | error` for an error type. For example: `fn main(): i32 { return 0 }`
     --> sig.va:1:1
     |
-  1 | fn main(x: i32): str { "hi" }
-    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  1 | fn main(x: i32): str { return "hi" }
+    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   exit=1
   $ cat > slice.va <<'EOF'
-  > fn f(xs: []i32): i32 { xs[0] + xs[1] }
-  > fn main(): i32 { f([40, 2]) }
+  > fn f(xs: []i32): i32 { return xs[0] + xs[1] }
+  > fn main(): i32 { return f([40, 2]) }
   > EOF
   $ ../../src/main.exe run slice.va; echo "exit=$?"
   exit=42
@@ -58,7 +58,7 @@ Array and slice aliasing through places:
   >     buf[0] = 40
   >     var s = buf[0..3]
   >     s[1] = 2
-  >     buf[0] + buf[1] }
+  >     return buf[0] + buf[1] }
   > VAEOF
   $ ../../src/main.exe run alias.va; echo $?
   42
@@ -67,17 +67,17 @@ Narrowing payloads and captures:
 
   $ cat > narrow.va <<'VAEOF'
   > enum(error) E { Bad }
-  > fn f(): i32 | E { 42 }
+  > fn f(): i32 | E { return 42 }
   > fn main(): i32 { const v = f()
-  >     if @is_error(v) { 0 } else { v }
+  >     return if @is_error(v) { 0 } else { v }
   > }
   > VAEOF
   $ ../../src/main.exe run narrow.va; echo $?
   42
   $ cat > capture.va <<'VAEOF'
   > enum(error) E { Bad }
-  > fn f(): i32 | E { 42 }
-  > fn main(): i32 { if (f()) |ok| { ok } else { 0 } }
+  > fn f(): i32 | E { return 42 }
+  > fn main(): i32 { return if (f()) |ok| { ok } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run capture.va; echo $?
   42
@@ -87,10 +87,10 @@ Pointer receiver methods mutate:
   $ cat > method.va <<'VAEOF'
   > struct P { x: i32 }
   > fn inc(self: *P): void { self.x = self.x + 1 }
-  > fn get(self: *P): i32 { self.x }
+  > fn get(self: *P): i32 { return self.x }
   > fn main(): i32 { var p = P { x: 41 }
   >     p.inc()
-  >     p.get() }
+  >     return p.get() }
   > VAEOF
   $ ../../src/main.exe run method.va; echo $?
   42
@@ -101,8 +101,8 @@ Escape analysis crosses blocks and derived slices:
   > fn bad(c: bool): []i32 { var buf: [3]i32 = [1, 2, 3]
   >     const s = buf[0..2]
   >     if c { }
-  >     s }
-  > fn main(): i32 { bad(true)[0] }
+  >     return s }
+  > fn main(): i32 { return bad(true)[0] }
   > VAEOF
   $ ../../src/main.exe run escape.va 2>&1 | grep -c E0510; true
   1
@@ -113,7 +113,7 @@ Global field assignment stores:
   > struct G { a: i32 }
   > var g = G { a: 1 }
   > fn main(): i32 { unsafe { g.a = 42 }
-  >     unsafe { g.a } }
+  >     return unsafe { g.a } }
   > VAEOF
   $ ../../src/main.exe run global.va; echo $?
   42
@@ -127,9 +127,9 @@ Unreachable warning surfaces in debug:
 Closure captures by copy:
 
   $ cat > closure.va <<'VAEOF'
-  > fn apply(f: fn(x: i32): i32): i32 { f(2) }
+  > fn apply(f: fn(x: i32): i32): i32 { return f(2) }
   > fn main(): i32 { var base = 40
-  >     apply(fn(x: i32): i32 { x + base }) }
+  >     return apply(fn(x: i32): i32 { return x + base }) }
   > VAEOF
   $ ../../src/main.exe run closure.va; echo $?
   42
@@ -137,8 +137,8 @@ Closure captures by copy:
 Destructuring parameters:
 
   $ cat > destructure.va <<'VAEOF'
-  > fn sum([a, b]: (i32, i32)): i32 { a + b }
-  > fn main(): i32 { sum([40, 2]) }
+  > fn sum([a, b]: (i32, i32)): i32 { return a + b }
+  > fn main(): i32 { return sum([40, 2]) }
   > VAEOF
   $ ../../src/main.exe run destructure.va; echo $?
   42
@@ -149,7 +149,7 @@ Inline asm operands and clobbers:
   > fn main(): i32 { var x: i32 = 40
   >     var y: i32 = 2
   >     var r: i32 = unsafe { asm("add $1, $0", [x] : outputs, [y] : inputs, "memory" : clobbers) }
-  >     r }
+  >     return r }
   > VAEOF
   $ ../../src/main.exe run asm.va; echo $?
   42
@@ -159,7 +159,7 @@ Switch payload fields, guard bindings, errdefer on error exit:
   $ cat > switch.va <<'VAEOF'
   > enum Shape { Rect(w: i32, h: i32), Empty }
   > fn main(): i32 { const s = Shape.Rect(w: 4, h: 2)
-  >     switch s {
+  >     return switch s {
   >     case Shape.Rect => |a, b| { a * 10 + b }
   >     case Shape.Empty { 0 }
   >     } }
@@ -171,9 +171,9 @@ Switch payload fields, guard bindings, errdefer on error exit:
   > var g: i32 = 0
   > fn f(): i32 | E { errdefer unsafe { g = g * 10 + 1 }
   >     defer unsafe { g = g * 10 + 2 }
-  >     E.Bad }
+  >     return E.Bad }
   > fn main(): i32 { const v = f()
-  >     if @is_error(v) { unsafe { g } } else { 0 } }
+  >     return if @is_error(v) { unsafe { g } } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run errdefer.va; echo $?
   21
@@ -181,8 +181,8 @@ Switch payload fields, guard bindings, errdefer on error exit:
 Rest parameters, for over arrays, annotated block binding:
 
   $ cat > rest.va <<'VAEOF'
-  > fn sum(...xs: i32): i32 { xs[0] + xs[1] }
-  > fn main(): i32 { sum(40, 2) }
+  > fn sum(...xs: i32): i32 { return xs[0] + xs[1] }
+  > fn main(): i32 { return sum(40, 2) }
   > VAEOF
   $ ../../src/main.exe run rest.va; echo $?
   42
@@ -190,14 +190,14 @@ Rest parameters, for over arrays, annotated block binding:
   > fn main(): i32 { const x = 41
   >     var y: i32 = { const x: i32 = 42
   >         x }
-  >     y }
+  >     return y }
   > VAEOF
   $ ../../src/main.exe run shadow.va; echo $?
   42
 
 Missing main, float literals, NaN, equality contents:
 
-  $ printf 'fn f(): i32 { 42 }\n' > nomain.va
+  $ printf 'fn f(): i32 { return 42 }\n' > nomain.va
   $ ../../src/main.exe run -Wno-unused nomain.va; echo $?
   error[E0300]: no `main` function
   1
@@ -205,7 +205,7 @@ Missing main, float literals, NaN, equality contents:
   > enum E { A(n: i32), B }
   > fn main(): i32 { const s = "hello world"
   >     const x = 0.0 / 0.0
-  >     if s[0..5] == "hello" && E.A(n: 1) != E.A(n: 2) && x != x && 1.0e30 > 1.0 { 42 } else { 0 } }
+  >     return if s[0..5] == "hello" && E.A(n: 1) != E.A(n: 2) && x != x && 1.0e30 > 1.0 { 42 } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run eq.va; echo $?
   42
@@ -247,7 +247,7 @@ Alias mutation while narrowed rejected:
   >     const p = &v
   >     if @is_error(v) { return 1 }
   >     unsafe { *p = E.Bad }
-  >     v + 1
+  >     return v + 1
   > }
   > VAEOF
   $ ../../src/main.exe run alias.va 2>&1 | grep -c "mutation through alias"; true
@@ -259,12 +259,12 @@ Closure use-then-shadow capture and unique closure symbols:
   > fn a(): i32 { const x = 10
   >     const f = fn(): i32 { const y = x + 1
   >         const x: i32 = 100
-  >         y + x }
-  >     f() }
+  >         return y + x }
+  >     return f() }
   > fn b(): i32 { const x = 20
-  >     const g = fn(): i32 { x + 1 }
-  >     g() }
-  > fn main(): i32 { if a() + b() == 132 { 42 } else { 0 } }
+  >     const g = fn(): i32 { return x + 1 }
+  >     return g() }
+  > fn main(): i32 { return if a() + b() == 132 { 42 } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run clo.va; echo $?
   42
@@ -273,7 +273,7 @@ Attributes validated, packed/align layout, link libs collected:
 
   $ cat > attr.va <<'VAEOF'
   > #[bogus]
-  > fn main(): i32 { 42 }
+  > fn main(): i32 { return 42 }
   > VAEOF
   $ ../../src/main.exe run attr.va 2>&1 | grep -c "unknown attribute"; true
   1
@@ -290,7 +290,7 @@ Attributes validated, packed/align layout, link libs collected:
   >     if @align_of(A) != 16 { return 2 }
   >     if @size_of(A) != 16 { return 3 }
   >     unsafe { if i32(sqrt(1764.0)) != 42 { return 4 } }
-  >     p.b + i32(p.a)
+  >     return p.b + i32(p.a)
   > }
   > VAEOF
   $ ../../src/main.exe run layout.va; echo $?
@@ -303,13 +303,13 @@ Real OS threads: spawn/join, panic propagation, detach:
   > var g: i32 = 0
   > fn main(): i32 {
   >     const h = thread.spawn(fn(x: i32): i32 { unsafe { g = 7 }
-  >         x + 1 }, [41])
+  >         return x + 1 }, [41])
   >     const before = unsafe { g }
   >     const r = h.join()
   >     if @is_error(r) { return 1 }
   >     if before != 0 { return 2 }
   >     if unsafe { g } != 7 { return 3 }
-  >     r
+  >     return r
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thr.va; echo $?
@@ -318,9 +318,9 @@ Real OS threads: spawn/join, panic propagation, detach:
   > const thread = @import("thread")
   > fn main(): i32 {
   >     const h = thread.spawn(fn(x: i32): i32 { panic("boom")
-  >         x }, [42])
+  >         return x }, [42])
   >     const r = h.join()
-  >     if @is_error(r) { 42 } else { 1 }
+  >     return if @is_error(r) { 42 } else { 1 }
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrpanic.va; echo $?
@@ -329,9 +329,9 @@ Real OS threads: spawn/join, panic propagation, detach:
   > const thread = @import("thread")
   > fn main(): i32 {
   >     const h = thread.spawn(fn(x: i32): i32 { while true { }
-  >         x }, [42])
+  >         return x }, [42])
   >     h.detach()
-  >     42
+  >     return 42
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrdetach.va; echo $?
@@ -343,21 +343,21 @@ Diamond imports deduplicated, imported type identity, dump loads imports:
   $ cat > d.va <<'VAEOF'
   > pub var count: i32 = 0
   > pub struct S { pub x: i32 }
-  > pub fn make(): S { S { x: 42 } }
-  > pub fn bump(): i32 { unsafe { count = count + 1
+  > pub fn make(): S { return S { x: 42 } }
+  > pub fn bump(): i32 { return unsafe { count = count + 1
   >     count } }
   > VAEOF
-  $ printf 'const d = @import("./d.va")\npub fn via_b(): i32 { d.bump() }\n' > b.va
-  $ printf 'const d = @import("d.va")\npub fn via_c(): i32 { d.bump() }\n' > c.va
+  $ printf 'const d = @import("./d.va")\npub fn via_b(): i32 { return d.bump() }\n' > b.va
+  $ printf 'const d = @import("d.va")\npub fn via_c(): i32 { return d.bump() }\n' > c.va
   $ cat > main.va <<'VAEOF'
   > const b = @import("./b.va")
   > const c = @import("./c.va")
   > const d = @import("./d.va")
-  > fn take(s: d.S): i32 { s.x }
+  > fn take(s: d.S): i32 { return s.x }
   > fn main(): i32 { const x = b.via_b()
   >     const y = c.via_c()
   >     if x * 10 + y != 12 { return 1 }
-  >     take(d.make()) }
+  >     return take(d.make()) }
   > VAEOF
   $ ../../../src/main.exe run main.va; echo $?
   42
@@ -371,16 +371,16 @@ Comptime floats, block enforcement, comptime-if, test exclusion:
   > comptime const X = 1.5
   > const FLAG = true
   > comptime if FLAG {
-  >     fn helper(): i32 { 42 }
+  >     fn helper(): i32 { return 42 }
   > } else {
-  >     fn helper(): i32 { 1 }
+  >     fn helper(): i32 { return 1 }
   > }
-  > fn pow2(comptime x: i32): i32 { x * x }
-  > fn mid(comptime x: i32): i32 { pow2(x) + 18 }
+  > fn pow2(comptime x: i32): i32 { return x * x }
+  > fn mid(comptime x: i32): i32 { return pow2(x) + 18 }
   > fn main(): i32 {
   >     if X + X != 3.0 { return 1 }
   >     if mid(5) - 1 != 42 { return 2 }
-  >     helper()
+  >     return helper()
   > }
   > test "bad" {
   >     const x: i32 = "nope"
@@ -389,8 +389,8 @@ Comptime floats, block enforcement, comptime-if, test exclusion:
   $ ../../src/main.exe run ct.va; echo $?
   42
   $ cat > ctbad.va <<'VAEOF'
-  > fn f(y: i32): i32 { comptime { y + 1 } }
-  > fn main(): i32 { f(41) }
+  > fn f(y: i32): i32 { return comptime { y + 1 } }
+  > fn main(): i32 { return f(41) }
   > VAEOF
   $ ../../src/main.exe run ctbad.va 2>&1 | grep -c "not compile-time evaluable"; true
   1
@@ -403,9 +403,9 @@ Formatter trivia/spacing and invalid syntax:
   >  // } comment brace
   > const y=x+1
   > if y>0{return y}
-  > 0
+  > return 0
   > }
-  > fn main():i32{f(41)}
+  > fn main():i32{return f(41)}
   > VAEOF
   $ ../../src/main.exe fmt fmt.va && cat fmt.va
   fn f(x: i32): i32 {
@@ -413,12 +413,12 @@ Formatter trivia/spacing and invalid syntax:
       // } comment brace
       const y = x + 1
       if y > 0 { return y }
-      0
+      return 0
   }
   fn main(): i32 {
-      f(41)
+      return f(41)
   }
-  $ printf 'fn main(: i32 { 42 }\n' > badfmt.va
+  $ printf 'fn main(: i32 { return 42 }\n' > badfmt.va
   $ ../../src/main.exe fmt badfmt.va 2>/dev/null; echo $?
   1
 
@@ -426,8 +426,8 @@ Unused warnings and warning policy:
 
   $ cat > unused.va <<'VAEOF'
   > const LIMIT = 10
-  > fn helper(unused_param: i32): i32 { 42 }
-  > fn main(): i32 { 42 }
+  > fn helper(unused_param: i32): i32 { return 42 }
+  > fn main(): i32 { return 42 }
   > VAEOF
   $ ../../src/main.exe check unused.va 2>&1 | grep -c "warning\[W0001\]"; true
   3
@@ -441,14 +441,14 @@ Out-parameter must-consume transfer:
   $ cat > outparam.va <<'VAEOF'
   > const thread = @import("thread")
   > fn produce(out: *thread.JoinHandle(i32)): void {
-  >     unsafe { *out = thread.spawn(fn(): i32 { 42 }) }
+  >     unsafe { *out = thread.spawn(fn(): i32 { return 42 }) }
   > }
   > fn main(): i32 {
-  >     var h = thread.spawn(fn(): i32 { 1 })
+  >     var h = thread.spawn(fn(): i32 { return 1 })
   >     const r0 = h.join()
   >     produce(&h)
   >     const r = h.join()
-  >     if (@is_error(r)) { 0 } else { r }
+  >     return if (@is_error(r)) { 0 } else { r }
   > }
   > VAEOF
   $ ../../src/main.exe run outparam.va; echo $?
@@ -461,16 +461,16 @@ Package add/update/lockfile:
 
   $ mkdir -p pkgapp/src pkglib/src
   $ printf 'name = "pkglib"\nversion = "1.2.0"\nedition = "2026"\n[dependencies]\n' > pkglib/va.toml
-  $ printf 'pub fn answer(): i32 { 42 }\n' > pkglib/src/lib.va
+  $ printf 'pub fn answer(): i32 { return 42 }\n' > pkglib/src/lib.va
   $ printf 'name = "pkgapp"\nversion = "0.1.0"\nedition = "2026"\n[dependencies]\n' > pkgapp/va.toml
-  $ printf 'const pkglib = @import("pkglib")\nfn main(): i32 { pkglib.answer() }\n' > pkgapp/src/main.va
+  $ printf 'const pkglib = @import("pkglib")\nfn main(): i32 { return pkglib.answer() }\n' > pkgapp/src/main.va
   $ (cd pkgapp && ../../../src/main.exe add pkglib ../pkglib)
   added pkglib = { path = "../pkglib" }
   $ grep -c pkglib pkgapp/va.lock; true
   1
   $ (cd pkgapp && ../../../src/main.exe run src/main.va); echo $?
   42
-  $ printf 'pub fn answer(): i32 { 41 }\n' > pkglib/src/lib.va
+  $ printf 'pub fn answer(): i32 { return 41 }\n' > pkglib/src/lib.va
   $ (cd pkgapp && ../../../src/main.exe check src/main.va 2>&1 | grep -c stale); true
   1
   $ (cd pkgapp && ../../../src/main.exe update > /dev/null && ../../../src/main.exe remove pkglib)
@@ -478,7 +478,7 @@ Package add/update/lockfile:
 
 Debug info, sanitizer diagnostic, Windows link:
 
-  $ printf 'fn helper(x: i32): i32 { const y = x + 1\n y }\nfn main(): i32 { helper(41) }\n' > dbg.va
+  $ printf 'fn helper(x: i32): i32 { const y = x + 1\n return y }\nfn main(): i32 { return helper(41) }\n' > dbg.va
   $ VA_DUMP_LLVM=1 ../../src/main.exe dump dbg.va > dbg.ll
   $ grep -c DISubprogram dbg.ll; true
   2

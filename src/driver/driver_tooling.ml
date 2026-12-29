@@ -208,7 +208,10 @@ let new_package config =
         (Filename.concat (Filename.concat name "src") "main.va")
         (fun oc ->
           Out_channel.output_string oc
-            "fn main(): i32 {\n    const answer = 42\n    answer - 42\n}\n");
+            "fn main(): i32 {\n\
+            \    const answer = 42\n\
+            \    return answer - 42\n\
+             }\n");
       let on = Driver_style.enabled config.Cli.color Unix.stdout in
       Printf.printf "%s %s\n"
         (Driver_style.success on "created package")
@@ -241,7 +244,7 @@ let init_package config =
   if not (Sys.file_exists main_path) then
     Out_channel.with_open_bin main_path (fun oc ->
         Out_channel.output_string oc
-          "fn main(): i32 {\n    const answer = 42\n    answer - 42\n}\n");
+          "fn main(): i32 {\n    const answer = 42\n    return answer - 42\n}\n");
   let on = Driver_style.enabled config.Cli.color Unix.stdout in
   Printf.printf "%s %s\n"
     (Driver_style.success on "initialized package")

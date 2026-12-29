@@ -15,11 +15,11 @@ va test / va bench / va fmt runner mechanics (D-TOO-3).
   $ ../../src/main.exe bench cases.va | sed 's/: .*ms\/iter.*/: T ms\/iter/'
   bench loop: T ms/iter
   1 passed, 0 failed
-  $ printf 'fn main(): i32 {\n42\n}\n' > ugly.va
+  $ printf 'fn main(): i32 {\nreturn 42\n}\n' > ugly.va
   $ ../../src/main.exe --check fmt ugly.va; echo exit=$?
-  ugly.va is not formatted
+  warning: ugly.va is not formatted
   exit=1
   $ ../../src/main.exe fmt ugly.va && cat ugly.va
   fn main(): i32 {
-      42
+      return 42
   }

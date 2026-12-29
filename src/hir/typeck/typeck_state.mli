@@ -18,6 +18,7 @@ type ctx = {
   decls : decls;
   unsafe_depth : int;
   ret_ty : Hir.ty option;
+  returns : (Hir.ty * Va_base.Span.t) list ref;
   in_defer : bool;
   in_comptime : bool;
   loops : (string option * Hir.ty option ref) list;

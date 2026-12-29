@@ -92,9 +92,10 @@ let render_human ?(color = false) ~file ~source d =
     if color then "\027[" ^ code ^ "m" ^ text ^ "\027[0m" else text
   in
   let sev = paint (severity_code d.severity) (severity_string d.severity) in
-  let headline =
-    Printf.sprintf "%s[%s]: %s" sev (paint "1" d.code) (paint "1" d.message)
-  in
+  (* Only the severity label and caret carry the severity color; the
+     message and snippet stay in the default color, gutter and code are
+     muted, notes use a muted accent. *)
+  let headline = Printf.sprintf "%s[%s]: %s" sev (paint "2" d.code) d.message in
   if d.span.Span.file_id < 0 then headline
   else
     let line, col, line_start = line_col source d.span.Span.start_off in
@@ -124,14 +125,14 @@ let render_human ?(color = false) ~file ~source d =
       | Some label -> " " ^ paint (severity_code d.severity) label
       | None -> ""
     in
-    let gutter_text text = paint "1;34" text in
+    let gutter_text text = paint "2" text in
     let secondary_lines =
       List.concat_map
         (fun (span, label) ->
           if span.Span.file_id < 0 then
             [
               Printf.sprintf "%s %s %s: %s" pad (gutter_text "=")
-                (paint "1;36" "note") label;
+                (paint "36" "note") label;
             ]
           else
             let sline, scol, _ = line_col source span.Span.start_off in
@@ -139,7 +140,7 @@ let render_human ?(color = false) ~file ~source d =
               Printf.sprintf "%s %s %s:%d:%d" pad (gutter_text "-->") file sline
                 scol;
               Printf.sprintf "%s %s %s: %s" pad (gutter_text "=")
-                (paint "1;36" "note") label;
+                (paint "36" "note") label;
             ])
         d.secondary
     in

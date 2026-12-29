@@ -6,20 +6,20 @@ let%expect_test "frame escape" =
   show "return address of local"
     {|fn bad(): *i32 {
     var x: i32 = 1
-    &x
+    return &x
 }
 |};
   show "return frame slice"
     {|fn bad(): []i32 {
     var buf: [4]i32 = [1, 2, 3, 4]
-    buf[0..2]
+    return buf[0..2]
 }
 |};
   show "downward pass ok"
-    {|fn read(p: *i32): i32 { unsafe { *p } }
+    {|fn read(p: *i32): i32 { return unsafe { *p } }
 fn good(): i32 {
     var x: i32 = 1
-    read(&x)
+    return read(&x)
 }
 |};
   [%expect
@@ -38,7 +38,7 @@ let%expect_test "backdrop escape" =
 const thread = @import("thread")
 fn bad(): void {
     const bd = backdrop.root().child()
-    const handle = thread.spawn(fn(x: i32): i32 { x }, [bd])
+    const handle = thread.spawn(fn(x: i32): i32 { return x }, [bd])
     handle.detach()
 }
 |};
@@ -47,7 +47,7 @@ fn bad(): void {
 const thread = @import("thread")
 fn good(): void {
     const bd = backdrop.root()
-    const handle = thread.spawn(fn(x: i32): i32 { x }, [bd])
+    const handle = thread.spawn(fn(x: i32): i32 { return x }, [bd])
     handle.detach()
 }
 |};
@@ -62,17 +62,17 @@ fn good(): void {
 let%expect_test "coercion and alias escape" =
   show "array coercion return"
     {|fn bad(): []i32 { var buf: [4]i32 = [1, 2, 3, 4]
-    buf }
+    return buf }
 |};
   show "list literal slice return"
     {|fn bad(): []i32 { var a: i32 = 1
     var s: []i32 = [a, 2, 3]
-    s }
+    return s }
 |};
   show "struct field coercion return"
     {|struct Box { xs: []i32 }
 fn bad(): Box { var buf: [4]i32 = [1, 2, 3, 4]
-    Box { xs: buf } }
+    return Box { xs: buf } }
 |};
   show "pointer alias store"
     {|fn bad(): []i32 {
@@ -80,14 +80,14 @@ fn bad(): Box { var buf: [4]i32 = [1, 2, 3, 4]
     var s: []i32 = [9]
     var p: *[]i32 = &s
     unsafe { *p = buf[0..2] }
-    s
+    return s
 }
 |};
   show "spawn alias bypass"
     {|const thread = @import("thread")
 fn bad(xs: []i32): void {
     const spawn_fn = thread.spawn
-    const handle = spawn_fn(fn(ys: []i32): i32 { ys[0] }, [xs])
+    const handle = spawn_fn(fn(ys: []i32): i32 { return ys[0] }, [xs])
     handle.detach()
 }
 |};
@@ -95,14 +95,14 @@ fn bad(xs: []i32): void {
     {|const thread = @import("thread")
 struct SBox { xs: []i32 }
 fn bad(box: SBox): void {
-    const handle = thread.spawn(fn(b: SBox): i32 { b.xs[0] }, [box])
+    const handle = thread.spawn(fn(b: SBox): i32 { return b.xs[0] }, [box])
     handle.detach()
 }
 |};
   show "local coercion ok"
     {|fn good(): i32 { var buf: [4]i32 = [1, 2, 3, 4]
     const s: []i32 = buf
-    s[0] + s[1] }
+    return s[0] + s[1] }
 |};
   [%expect
     {|

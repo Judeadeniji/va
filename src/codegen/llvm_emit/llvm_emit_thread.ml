@@ -222,7 +222,9 @@ entry:
   %hasmsg = icmp ne i64 %msglen, 0
   br i1 %hasmsg, label %fromstate, label %fromtls
 fromstate:
+  call void @__va_color_red()
   call void @__va_write(ptr @__va_str_panic_prefix, i64 19)
+  call void @__va_color_reset()
   %msgdst = getelementptr i8, ptr %state, i64 4096
   call void @__va_write_str(ptr %msgdst, i64 %msglen)
   %loclenp = getelementptr i8, ptr %state, i64 2072
@@ -235,6 +237,7 @@ printloc:
   call void @__va_write_str(ptr %locdst, i64 %loclen)
   br label %newline
 newline:
+  call void @__va_color_reset()
   call void @__va_write(ptr @__va_str_newline, i64 1)
   ret void
 fromtls:
@@ -280,7 +283,8 @@ entry:
   %isnull = icmp eq ptr %p, null
   br i1 %isnull, label %oom, label %done
 oom:
-  call void @__va_write(ptr @__va_str_oom, i64 33)
+  call void @__va_color_label(ptr @__va_str_oom, i64 19, i64 32)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   br label %done
 done:
@@ -292,7 +296,8 @@ entry:
   %isnull = icmp eq ptr %node, null
   br i1 %isnull, label %oom, label %init
 oom:
-  call void @__va_write(ptr @__va_str_oom, i64 33)
+  call void @__va_color_label(ptr @__va_str_oom, i64 19, i64 32)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   br label %done
 init:

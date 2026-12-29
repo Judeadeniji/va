@@ -77,7 +77,8 @@ entry:
 define void @__va_tsan_race() {
 entry:
   call void @__va_tsan_lock_release()
-  call void @__va_write(ptr @__va_tsan_msg, i64 97)
+  call void @__va_color_label(ptr @__va_tsan_msg, i64 11, i64 96)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   ret void
 }

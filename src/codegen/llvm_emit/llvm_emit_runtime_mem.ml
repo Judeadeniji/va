@@ -80,7 +80,8 @@ let stack_guard_fns (t : Target.t) =
 
 define internal void @__va_segv_handler(i32 %sig) noreturn {
 entry:
-  call void @__va_write(ptr @__va_str_stack_overflow, i64 80)
+  call void @__va_color_label(ptr @__va_str_stack_overflow, i64 19, i64 79)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   ret void
 }
@@ -136,7 +137,8 @@ entry:
 
 define internal void @__va_segv_handler(i32 %sig) noreturn {
 entry:
-  call void @__va_write(ptr @__va_str_stack_overflow, i64 80)
+  call void @__va_color_label(ptr @__va_str_stack_overflow, i64 19, i64 79)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   ret void
 }
@@ -250,7 +252,8 @@ entry:
   %any = icmp sgt i64 %live, 0
   br i1 %any, label %report, label %done
 report:
-  call void @__va_write(ptr @__va_san_msg_leak, i64 53)
+  call void @__va_color_label(ptr @__va_san_msg_leak, i64 11, i64 52)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   br label %done
 done:
@@ -379,7 +382,8 @@ badnear:
   call void @__va_san_lock_release()
   br label %bad
 bad:
-  call void @__va_write(ptr @__va_san_msg_access, i64 65)
+  call void @__va_color_label(ptr @__va_san_msg_access, i64 11, i64 64)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   ret void
 }
@@ -428,7 +432,8 @@ check:
   %ok = icmp eq i64 %magic, 1447908946
   br i1 %ok, label %rzcheck, label %badfree
 badfree:
-  call void @__va_write(ptr @__va_san_msg_badfree, i64 55)
+  call void @__va_color_label(ptr @__va_san_msg_badfree, i64 11, i64 54)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   br label %done
 rzcheck:
@@ -449,7 +454,8 @@ rznext:
   %next = add i64 %i, 1
   br label %rzloop
 overflow:
-  call void @__va_write(ptr @__va_san_msg_overflow, i64 69)
+  call void @__va_color_label(ptr @__va_san_msg_overflow, i64 11, i64 68)
+  call void @__va_write(ptr @__va_str_newline, i64 1)
   call void @__va_exit(i32 101)
   br label %done
 overwrite:
@@ -527,7 +533,16 @@ let alloc_fns ?(sanitize = []) (t : Target.t) =
         "@__va_free(" "@__va_free_raw("
     in
     renamed
-    ^ "define ptr @__va_alloc_untracked(i64 %size) {\nentry:\n  %p = call ptr @__va_alloc_raw(i64 %size)\n  ret ptr %p\n}\ndefine void @__va_free_untracked(ptr %p, i64 %size) {\nentry:\n  call void @__va_free_raw(ptr %p, i64 %size)\n  ret void\n}\n"
+    ^ "define ptr @__va_alloc_untracked(i64 %size) {\n\
+       entry:\n\
+      \  %p = call ptr @__va_alloc_raw(i64 %size)\n\
+      \  ret ptr %p\n\
+       }\n\
+       define void @__va_free_untracked(ptr %p, i64 %size) {\n\
+       entry:\n\
+      \  call void @__va_free_raw(ptr %p, i64 %size)\n\
+      \  ret void\n\
+       }\n"
     ^ sanitize_wrapper ~leak:(List.mem "leak" sanitize)
   else
     raw
@@ -538,11 +553,21 @@ let alloc_fns ?(sanitize = []) (t : Target.t) =
       \  %isnull = icmp eq ptr %p, null\n\
       \  br i1 %isnull, label %bad, label %done\n\
        bad:\n\
-      \  call void @__va_write(ptr @__va_san_msg_null, i64 53)\n\
+      \  call void @__va_color_label(ptr @__va_san_msg_null, i64 11, i64 52)\n\
+      \  call void @__va_write(ptr @__va_str_newline, i64 1)\n\
       \  call void @__va_exit(i32 101)\n\
       \  br label %done\n\
        done:\n\
       \  ret void\n\
        }\n"
-    ^ "define ptr @__va_alloc_untracked(i64 %size) {\nentry:\n  %p = call ptr @__va_alloc(i64 %size)\n  ret ptr %p\n}\ndefine void @__va_free_untracked(ptr %p, i64 %size) {\nentry:\n  call void @__va_free(ptr %p, i64 %size)\n  ret void\n}\n"
+    ^ "define ptr @__va_alloc_untracked(i64 %size) {\n\
+       entry:\n\
+      \  %p = call ptr @__va_alloc(i64 %size)\n\
+      \  ret ptr %p\n\
+       }\n\
+       define void @__va_free_untracked(ptr %p, i64 %size) {\n\
+       entry:\n\
+      \  call void @__va_free(ptr %p, i64 %size)\n\
+      \  ret void\n\
+       }\n"
     ^ "define void @__va_sanitize_leak_check() {\nentry:\n  ret void\n}\n"

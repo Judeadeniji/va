@@ -147,6 +147,7 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
                         EXPORTS\n\
                        \  ExitProcess\n\
                        \  GetStdHandle\n\
+                       \  GetConsoleMode\n\
                        \  WriteFile\n\
                        \  VirtualAlloc\n\
                        \  VirtualFree\n\
@@ -204,3 +205,20 @@ let build ~libs ~(target : Target.t) ~llvm_ir ~output =
                              verified_ll;
                            ])
                         (fun () -> link ~libs target ~obj ~output))))))
+
+let emit_asm ~target ~llvm_ir ~output =
+  with_temp_file ".ll" (fun ll ->
+      match write_file ll llvm_ir with
+      | Error _ as e -> e
+      | Ok () -> (
+          match run_command "opt" [ "-passes=verify"; ll; "-o"; ll ] with
+          | Error _ as e -> e
+          | Ok () ->
+              run_command "llc"
+                [
+                  "-mtriple=" ^ Target.triple target;
+                  "-filetype=asm";
+                  ll;
+                  "-o";
+                  output;
+                ]))

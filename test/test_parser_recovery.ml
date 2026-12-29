@@ -5,7 +5,8 @@ let%expect_test "generics are rejected with a clear diagnostic" =
   Test_harness.print_parse_errors "fn id<T>(x: T): T { x }\n";
   Test_harness.print_parse_errors "struct Box<T> { value: T }\n";
   Test_harness.print_parse_errors "type Pair = Map<str, i32>\n";
-  Test_harness.print_parse_errors "fn max(comptime T: type, a: T): T { a }\n";
+  Test_harness.print_parse_errors
+    "fn max(comptime T: type, a: T): T { return a }\n";
   [%expect
     {|
     E0110: generic types like `Box<T>` are not supported: a function cannot take type parameters
@@ -30,11 +31,11 @@ let%expect_test "multiple errors, later items still parse" =
     {|fn broken(: i32 {
     x =
 }
-fn good(): i32 { 42 }
+fn good(): i32 { return 42 }
 struct Also {
     field i32
 }
-fn also_good(): i32 { 1 }
+fn also_good(): i32 { return 1 }
 |}
   in
   Test_harness.print_parse_errors source;
@@ -53,13 +54,13 @@ fn also_good(): i32 { 1 }
     E0108: expected `:` after field name, found identifier `i32`
     (fn private broken (sig (param <missing> (ty-name i32)) (ret)) (block))
     (item-invalid)
-    (fn private good (sig (ret (ty-name i32))) (block (expr-stmt (literal 42))))
+    (fn private good (sig (ret (ty-name i32))) (block (return (literal 42))))
     (struct private Also (field field (ty-name i32)))
-    (fn private also_good (sig (ret (ty-name i32))) (block (expr-stmt (literal 1))))
+    (fn private also_good (sig (ret (ty-name i32))) (block (return (literal 1))))
     |}]
 
 let%expect_test "non-associative operators" =
-  Test_harness.print_parse_errors "fn f(): bool { a < b < c }\n";
+  Test_harness.print_parse_errors "fn f(): bool { return a < b < c }\n";
   Test_harness.print_parse_errors "fn f(): void { x = 0..n..m }\n";
   [%expect
     {|
@@ -80,7 +81,7 @@ let%expect_test "statement termination and top level" =
     |}]
 
 let%expect_test "missing pieces" =
-  Test_harness.print_parse_errors "fn f(x i32): i32 { x }\n";
+  Test_harness.print_parse_errors "fn f(x i32): i32 { return x }\n";
   Test_harness.print_parse_errors "struct S { x: }\n";
   Test_harness.print_parse_errors "fn f(): void { if true x = 1 }\n";
   Test_harness.print_parse_errors "var x\n";

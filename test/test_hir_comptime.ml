@@ -6,27 +6,27 @@ let show label source =
    array literal length mismatch. *)
 let%expect_test "comptime const values" =
   show "local comptime const as comptime arg and array length"
-    {|fn f(comptime n: i32): i32 { n }
+    {|fn f(comptime n: i32): i32 { return n }
 fn main(): i32 {
     comptime const N = 4
     var a: [N]u8 = [0, 0, 0, 0]
-    f(N) + i32(a.len)
+    return f(N) + i32(a.len)
 }
 |};
   show "local comptime const runtime initializer"
     {|fn main(): i32 {
     var x: i32 = 1
     comptime const N = x + 41
-    N
+    return N
 }
 |};
   show "local plain const visible in comptime"
-    {|fn f(comptime n: i32): i32 { n }
+    {|fn f(comptime n: i32): i32 { return n }
 fn main(): i32 {
     const N = 4
     comptime const M = N
     var a: [M]u8 = [0, 0, 0, 0]
-    f(M) + i32(a.len)
+    return f(M) + i32(a.len)
 }
 |};
   show "forward comptime const reference"
@@ -34,20 +34,20 @@ fn main(): i32 {
 comptime const B = 4
 fn main(): i32 {
     var a: [A]u8 = [0, 0, 0, 0]
-    i32(a.len)
+    return i32(a.len)
 }
 |};
   show "comptime const cycle"
     {|comptime const A = B + 1
 comptime const B = A + 1
-fn main(): i32 { A }
+fn main(): i32 { return A }
 |};
   show "named arguments bind by name in comptime calls"
-    {|fn sub(a: i32, b: i32): i32 { a - b }
+    {|fn sub(a: i32, b: i32): i32 { return a - b }
 comptime const N = sub(b: 8, a: 12)
 fn main(): i32 {
     var a: [N]u8 = [0, 0, 0, 0]
-    i32(a.len)
+    return i32(a.len)
 }
 |};
   show "string escapes decoded in comptime"
@@ -55,7 +55,7 @@ fn main(): i32 {
 comptime const N = S.len
 fn main(): i32 {
     var a: [N]u8 = [0, 0, 0, 0, 0]
-    i32(a.len)
+    return i32(a.len)
 }
 |};
   show "nested block bindings do not leak in comptime"
@@ -69,7 +69,7 @@ fn main(): i32 {
         x
     }
     var a: [N]u8 = [0, 0, 0, 0]
-    i32(a.len)
+    return i32(a.len)
 }
 |};
   [%expect
@@ -108,7 +108,7 @@ fn main(): i32 {
     var c: [O]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
     var d: [ES]u8 = [0, 0, 0, 0]
     var e: [AS]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    i32(a.len + b.len + c.len + d.len + e.len)
+    return i32(a.len + b.len + c.len + d.len + e.len)
 }
 |};
   show "comptime block size_of"
@@ -116,7 +116,7 @@ fn main(): i32 {
 fn main(): i32 {
     const N = comptime { @size_of(P) }
     var a: [N]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    i32(a.len)
+    return i32(a.len)
 }
 |};
   [%expect
@@ -130,25 +130,26 @@ fn main(): i32 {
 let%expect_test "comptime overflow is a compile error" =
   show "typed i32 overflow"
     {|comptime const N: i32 = 2147483647 + 1
-fn main(): i32 { N }
+fn main(): i32 { return N }
 |};
   show "shift too large"
     {|comptime const N = 1 << 100
-fn main(): i32 { i32(N) }
+fn main(): i32 { return i32(N) }
 |};
   show "u8 width overflow"
     {|comptime const N = u8(200) + u8(100)
-fn main(): i32 { i32(N) }
+fn main(): i32 { return i32(N) }
 |};
   show "u8 wrapping arithmetic wraps at width"
     {|comptime const N = u8(200) +% u8(100)
 fn main(): i32 {
     var a: [N]u8 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    i32(a.len)
+    return i32(a.len)
 }
 |};
-  show "division by zero" {|comptime const N = 1 / 0
-fn main(): i32 { N }
+  show "division by zero"
+    {|comptime const N = 1 / 0
+fn main(): i32 { return N }
 |};
   [%expect
     {|

@@ -571,6 +571,31 @@ and ty_equal a b =
 
 and int_literal_value = Typeck_literal.int_literal_value
 
+(* A partial annotation (tuple destructuring of a list literal) carries
+   [Ty_invalid] holes that inference fills in. *)
+let rec has_invalid (t : Hir.ty) : bool =
+  match t with
+  | Hir.Ty_invalid -> true
+  | Hir.Ty_optional x
+  | Hir.Ty_pointer x
+  | Hir.Ty_many_pointer x
+  | Hir.Ty_sentinel_pointer (_, x)
+  | Hir.Ty_slice (x, _)
+  | Hir.Ty_array (_, x)
+  | Hir.Ty_range x
+  | Hir.Ty_join_handle x ->
+      has_invalid x
+  | Hir.Ty_tuple xs | Hir.Ty_union xs -> List.exists has_invalid xs
+  | Hir.Ty_record fields -> List.exists (fun (_, t, _) -> has_invalid t) fields
+  | Hir.Ty_fn f ->
+      has_invalid f.Hir.ret
+      || List.exists (fun (_, t, _) -> has_invalid t) f.Hir.params
+  | Hir.Ty_error_union (x, _) -> has_invalid x
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_error | Hir.Ty_literal _
+  | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type ->
+      false
+
 let int_literal_fits = Typeck_literal.int_literal_fits
 let literal_base_ty = Typeck_literal.literal_base_ty
 let is_int = function Hir.Ty_int _ -> true | _ -> false
@@ -632,6 +657,8 @@ let rec assignable ctx src dst =
         ty_equal elem elem2
     | Hir.Ty_array (_, elem), Hir.Ty_slice (elem2, _) -> ty_equal elem elem2
     | Hir.Ty_str, Hir.Ty_slice (Hir.Ty_int Hir.U8, true) -> true
+    | Hir.Ty_tuple xs, Hir.Ty_tuple ys when List.length xs = List.length ys ->
+        List.for_all2 (assignable ctx) xs ys
     | Hir.Ty_named path, Hir.Ty_error -> is_error_ty ctx (Hir.Ty_named path)
     | _ -> false
 

@@ -44,14 +44,40 @@ va update                   update the lockfile
 va publish [--dry-run]      publish to a registry
 va explain <code>           explain a diagnostic code
 va completions <shell>      print bash/zsh/fish completions
+va env                      version, lib/std path, cache dir, host target
+va targets                  list supported target triples
+va version                  print the version
 va lsp                      start the language server on stdio
 va -V / va --version        print the version
 ```
 
 Global flags: `-v/--verbose` (progress and timing), `-q/--quiet`
-(suppress informational output and warnings), `--color=auto|always|never`,
+(suppress informational output and warnings), `--color=auto|on|off|always|never` (on = always, off = never),
 `--json` (shorthand for `--message-format=json` on check/test/bench/doc/lint),
 `--message-format=human|json`.
+
+**Default output name (user ruling 2026-12-29).** The default output
+binary is never `a.out`. Building a single entry file names the output
+after the entry filename stem plus the target executable extension:
+`prog.va` builds to `prog` on Linux and macOS, `prog.exe` on Windows,
+and `prog.wasm` for a wasm target. Building a package names the output
+after the package name plus the same extension. `-o <file>` (also
+`--output <file>`) overrides the default name and path.
+
+Help is grouped by intent (Project, Compile, Source tools, Packages,
+Meta). Every command has subcommand help (`va help <command>`,
+`va <command> -h`, `va <command> --help`) with grouped options, defaults
+marked, examples, supported file types, and exit codes. An unknown
+command prints the grouped help, then a one-line error with a
+did-you-mean suggestion, and exits 2. Build modes are documented in help
+with their safety semantics: `debug` (default, all checks),
+`release-safe` (optimized, checks kept), `release-fast` (optimized for
+speed, costly checks dropped), `release-small` (optimized for size,
+checks kept). Emit flags: `--emit-bin` (default on) with
+`--no-emit-bin`, plus `--emit-asm`, `--emit-llvm-ir`, and `--emit-docs`
+(default off, each with a `--no-emit-*` twin) writing `<stem>.s`,
+`<stem>.ll`, and `<stem>.md`. `va dump` still prints MIR, or LLVM IR
+with `--ir`.
 
 **Why.** `check` separate from `build` is what editors and CI need. `explain`
 is what makes error codes useful rather than decorative.

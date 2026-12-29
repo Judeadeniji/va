@@ -1,0 +1,485 @@
+(* Hosted fmt/io runtime: fd writes plus value formatting for the
+   fmt.print family. Status 0 is success, 1 is an IoError. fd -1 is
+   io.sink(). No libc: raw write syscall / WriteFile, like __va_write. *)
+open Va_base
+
+let emit (t : Target.t) ~(syscall : (string * string * int * bool) option) =
+  let bits = t.ptr_bits in
+  let write_fd =
+    match t.os with
+    | Target.Windows ->
+        Printf.sprintf
+          {|
+define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+entry:
+  %%sink = icmp slt i32 %%fd, 0
+  br i1 %%sink, label %%ok, label %%check
+check:
+  %%empty = icmp eq i%d %%n, 0
+  br i1 %%empty, label %%ok, label %%go
+go:
+  %%iserr = icmp eq i32 %%fd, 2
+  %%handle_id = select i1 %%iserr, i32 -12, i32 -11
+  %%h = call ptr @GetStdHandle(i32 %%handle_id)
+  br label %%loop
+loop:
+  %%off = phi i%d [0, %%go], [%%next_off, %%advance]
+  %%remaining = sub i%d %%n, %%off
+  %%done = icmp eq i%d %%remaining, 0
+  br i1 %%done, label %%ok, label %%write
+write:
+  %%cur = getelementptr i8, ptr %%p, i%d %%off
+  %%chunk64 = icmp ugt i%d %%remaining, 1073741824
+  %%chunk = select i1 %%chunk64, i%d 1073741824, i%d %%remaining
+  %%chunk32 = trunc i%d %%chunk to i32
+  %%written = alloca i32
+  %%okcall = call i32 @WriteFile(ptr %%h, ptr %%cur, i32 %%chunk32, ptr %%written, ptr null)
+  %%failed = icmp eq i32 %%okcall, 0
+  br i1 %%failed, label %%err, label %%advance
+advance:
+  %%w32 = load i32, ptr %%written
+  %%w = sext i32 %%w32 to i%d
+  %%zero_w = icmp eq i%d %%w, 0
+  %%next_off = add i%d %%off, %%w
+  br i1 %%zero_w, label %%err, label %%loop
+ok:
+  ret i32 0
+err:
+  ret i32 1
+}
+|}
+          bits bits bits bits bits bits bits bits bits bits bits bits bits
+    | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> (
+        match syscall with
+        | Some (asm, constraints, write_nr, true) ->
+            Printf.sprintf
+              {|
+define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+entry:
+  %%sink = icmp slt i32 %%fd, 0
+  br i1 %%sink, label %%ok, label %%check
+check:
+  %%empty = icmp eq i%d %%n, 0
+  br i1 %%empty, label %%ok, label %%go
+go:
+  %%fd64 = sext i32 %%fd to i64
+  br label %%loop
+loop:
+  %%off = phi i64 [0, %%go], [%%next_off, %%advance], [%%off, %%write]
+  %%remaining = sub i64 %%n, %%off
+  %%done = icmp eq i64 %%remaining, 0
+  br i1 %%done, label %%ok, label %%write
+write:
+  %%cur = getelementptr i8, ptr %%p, i64 %%off
+  %%written = call i64 asm sideeffect %S, %S(i64 %d, i64 %%fd64, ptr %%cur, i64 %%remaining)
+  %%intr = icmp eq i64 %%written, -4
+  br i1 %%intr, label %%loop, label %%check_w
+check_w:
+  %%bad = icmp sle i64 %%written, 0
+  br i1 %%bad, label %%err, label %%advance
+advance:
+  %%next_off = add i64 %%off, %%written
+  br label %%loop
+ok:
+  ret i32 0
+err:
+  ret i32 1
+}
+|}
+              bits bits asm constraints write_nr
+        | Some (asm, constraints, write_nr, false) ->
+            Printf.sprintf
+              {|
+define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+entry:
+  %%sink = icmp slt i32 %%fd, 0
+  br i1 %%sink, label %%ok, label %%check
+check:
+  %%empty = icmp eq i%d %%n, 0
+  br i1 %%empty, label %%ok, label %%go
+go:
+  br label %%loop
+loop:
+  %%off = phi i32 [0, %%go], [%%next_off, %%advance], [%%off, %%write]
+  %%remaining = sub i32 %%n, %%off
+  %%done = icmp eq i32 %%remaining, 0
+  br i1 %%done, label %%ok, label %%write
+write:
+  %%cur = getelementptr i8, ptr %%p, i32 %%off
+  %%written = call i32 asm sideeffect %S, %S(i32 %d, i32 %%fd, ptr %%cur, i32 %%remaining)
+  %%intr = icmp eq i32 %%written, -4
+  br i1 %%intr, label %%loop, label %%check_w
+check_w:
+  %%bad = icmp sle i32 %%written, 0
+  br i1 %%bad, label %%err, label %%advance
+advance:
+  %%next_off = add i32 %%off, %%written
+  br label %%loop
+ok:
+  ret i32 0
+err:
+  ret i32 1
+}
+|}
+              bits bits asm constraints write_nr
+        | None ->
+            Printf.sprintf
+              {|
+define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
+entry:
+  %%sink = icmp slt i32 %%fd, 0
+  br i1 %%sink, label %%ok, label %%err
+ok:
+  ret i32 0
+err:
+  ret i32 1
+}
+|}
+              bits)
+  in
+  let flush_libc =
+    match (t.arch, t.os) with
+    | Target.X86_64, Target.Linux ->
+        {|
+declare extern_weak void @ex|} ^ "it"
+        ^ {|(i32)
+
+define void @__va_flush_libc(i32 %status) {
+entry:
+  %present = icmp ne ptr @ex|}
+        ^ "it"
+        ^ {|, null
+  br i1 %present, label %check_fs, label %done
+check_fs:
+  %saved = load i64, ptr @__va_libc_fs
+  %has_fs = icmp ne i64 %saved, 0
+  br i1 %has_fs, label %restore, label %go
+restore:
+  %ignored = call i64 asm sideeffect "mov $$158, %eax\0A\09mov $$4098, %edi\0A\09syscall", "={rax},{rsi},~{rdi},~{rcx},~{r11},~{memory}"(i64 %saved)
+  br label %go
+go:
+  call void @ex|}
+        ^ "it" ^ {|(i32 %status)
+  br label %done
+done:
+  ret void
+}
+|}
+    | _ -> (
+        match t.os with
+        | Target.Windows | Target.Freestanding ->
+            {|
+define void @__va_flush_libc(i32 %status) {
+entry:
+  ret void
+}
+|}
+        | Target.Linux | Target.Macos | Target.Freebsd ->
+            {|
+declare extern_weak void @ex|} ^ "it"
+            ^ {|(i32)
+
+define void @__va_flush_libc(i32 %status) {
+entry:
+  %present = icmp ne ptr @ex|}
+            ^ "it"
+            ^ {|, null
+  br i1 %present, label %go, label %done
+go:
+  call void @ex|}
+            ^ "it" ^ {|(i32 %status)
+  br label %done
+done:
+  ret void
+}
+|})
+  in
+  (match t.os with
+    | Target.Windows ->
+        "@_fltused = global i32 0\n"
+        ^ "define void @__chkstk() {\nentry:\n  ret void\n}\n"
+    | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> "")
+  ^ write_fd ^ flush_libc
+  ^ Printf.sprintf
+      {|
+define i32 @__va_fmt_str(i32 %%fd, ptr %%p, i%d %%n) {
+entry:
+  %%isnull = icmp eq ptr %%p, null
+  br i1 %%isnull, label %%empty, label %%go
+empty:
+  ret i32 0
+go:
+  %%status = call i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_pad(i32 %%fd, i32 %%count, i8 %%ch) {
+entry:
+  %%buf = alloca [64 x i8]
+  br label %%loop
+loop:
+  %%i = phi i32 [0, %%entry], [%%next_i, %%body]
+  %%done = icmp sge i32 %%i, %%count
+  br i1 %%done, label %%write, label %%body
+body:
+  %%slot = getelementptr [64 x i8], ptr %%buf, i64 0, i32 %%i
+  store i8 %%ch, ptr %%slot
+  %%next_i = add i32 %%i, 1
+  br label %%loop
+write:
+  %%clamped = icmp sgt i32 %%count, 64
+  %%n32 = select i1 %%clamped, i32 64, i32 %%count
+  %%n = sext i32 %%n32 to i%d
+  %%status = call i32 @__va_write_fd(i32 %%fd, ptr %%buf, i%d %%n)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_uint_core(i32 %%fd, i64 %%val, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero, i32 %%sign) {
+entry:
+  %%buf = alloca [64 x i8]
+  %%base64 = sext i32 %%base to i64
+  %%upper_flag = icmp ne i32 %%upper, 0
+  br label %%digits
+digits:
+  %%v = phi i64 [%%val, %%entry], [%%quot, %%digit]
+  %%pos = phi i32 [64, %%entry], [%%next_pos, %%digit]
+  %%rem = urem i64 %%v, %%base64
+  %%quot = udiv i64 %%v, %%base64
+  %%rem32 = trunc i64 %%rem to i32
+  %%is_alpha = icmp uge i32 %%rem32, 10
+  %%digit_num = add i32 %%rem32, 48
+  %%alpha_base = select i1 %%upper_flag, i32 55, i32 87
+  br label %%digit
+digit:
+  %%digit_alpha = add i32 %%rem32, %%alpha_base
+  %%digit_val = select i1 %%is_alpha, i32 %%digit_alpha, i32 %%digit_num
+  %%digit8 = trunc i32 %%digit_val to i8
+  %%next_pos = sub i32 %%pos, 1
+  %%slot = getelementptr [64 x i8], ptr %%buf, i64 0, i32 %%next_pos
+  store i8 %%digit8, ptr %%slot
+  %%more = icmp ne i64 %%quot, 0
+  br i1 %%more, label %%digits, label %%pad
+pad:
+  %%digit_count = sub i32 64, %%next_pos
+  %%total = add i32 %%digit_count, %%sign
+  %%pad_count = sub i32 %%width, %%total
+  %%need_pad = icmp sgt i32 %%pad_count, 0
+  %%zero_flag = icmp ne i32 %%zero, 0
+  %%space_pad = and i1 %%need_pad, %%zero_flag
+  %%do_space = icmp eq i1 %%space_pad, false
+  br i1 %%need_pad, label %%pad_kind, label %%sign_out
+pad_kind:
+  br i1 %%zero_flag, label %%sign_out, label %%spaces
+spaces:
+  %%s1 = call i32 @__va_fmt_pad(i32 %%fd, i32 %%pad_count, i8 32)
+  br label %%sign_out
+sign_out:
+  %%status1 = phi i32 [0, %%pad], [0, %%pad_kind], [%%s1, %%spaces]
+  %%has_sign = icmp ne i32 %%sign, 0
+  br i1 %%has_sign, label %%minus, label %%zeros
+minus:
+  %%minus_buf = alloca i8
+  store i8 45, ptr %%minus_buf
+  %%s2 = call i32 @__va_write_fd(i32 %%fd, ptr %%minus_buf, i%d 1)
+  br label %%zeros
+zeros:
+  %%status2 = phi i32 [%%status1, %%sign_out], [%%s2, %%minus]
+  br i1 %%need_pad, label %%zero_kind, label %%digits_out
+zero_kind:
+  br i1 %%zero_flag, label %%zero_pad, label %%digits_out
+zero_pad:
+  %%s3 = call i32 @__va_fmt_pad(i32 %%fd, i32 %%pad_count, i8 48)
+  br label %%digits_out
+digits_out:
+  %%status3 = phi i32 [%%status2, %%zeros], [%%status2, %%zero_kind], [%%s3, %%zero_pad]
+  %%start = getelementptr [64 x i8], ptr %%buf, i64 0, i32 %%next_pos
+  %%count = sext i32 %%digit_count to i%d
+  %%s4 = call i32 @__va_write_fd(i32 %%fd, ptr %%start, i%d %%count)
+  %%status = or i32 %%status3, %%s4
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_u64(i32 %%fd, i64 %%val, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero) {
+entry:
+  %%status = call i32 @__va_fmt_uint_core(i32 %%fd, i64 %%val, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero, i32 0)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_i64(i32 %%fd, i64 %%val, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero) {
+entry:
+  %%neg = icmp slt i64 %%val, 0
+  %%mag = sub i64 0, %%val
+  %%abs_val = select i1 %%neg, i64 %%mag, i64 %%val
+  %%sign = select i1 %%neg, i32 1, i32 0
+  %%status = call i32 @__va_fmt_uint_core(i32 %%fd, i64 %%abs_val, i32 %%base, i32 %%upper, i32 %%width, i32 %%zero, i32 %%sign)
+  ret i32 %%status
+}
+
+define i32 @__va_fmt_bool(i32 %%fd, i1 %%val) {
+entry:
+  br i1 %%val, label %%yes, label %%no
+yes:
+  %%s1 = call i32 @__va_write_fd(i32 %%fd, ptr @__va_str_true, i%d 4)
+  ret i32 %%s1
+no:
+  %%s2 = call i32 @__va_write_fd(i32 %%fd, ptr @__va_str_false, i%d 5)
+  ret i32 %%s2
+}
+
+define i32 @__va_fmt_char(i32 %%fd, i32 %%cp) {
+entry:
+  %%buf = alloca [4 x i8]
+  %%valid = icmp ule i32 %%cp, 1114111
+  %%cp2 = select i1 %%valid, i32 %%cp, i32 63
+  %%one = icmp ult i32 %%cp2, 128
+  br i1 %%one, label %%b1, label %%check2
+b1:
+  %%c1 = trunc i32 %%cp2 to i8
+  %%slot1 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 0
+  store i8 %%c1, ptr %%slot1
+  %%s1 = call i32 @__va_write_fd(i32 %%fd, ptr %%buf, i%d 1)
+  ret i32 %%s1
+check2:
+  %%two = icmp ult i32 %%cp2, 2048
+  br i1 %%two, label %%b2, label %%check3
+b2:
+  %%hi2 = lshr i32 %%cp2, 6
+  %%lead2 = or i32 %%hi2, 192
+  %%lead2_8 = trunc i32 %%lead2 to i8
+  %%slot20 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 0
+  store i8 %%lead2_8, ptr %%slot20
+  %%lo2 = and i32 %%cp2, 63
+  %%cont2 = or i32 %%lo2, 128
+  %%cont2_8 = trunc i32 %%cont2 to i8
+  %%slot21 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 1
+  store i8 %%cont2_8, ptr %%slot21
+  %%s2 = call i32 @__va_write_fd(i32 %%fd, ptr %%buf, i%d 2)
+  ret i32 %%s2
+check3:
+  %%three = icmp ult i32 %%cp2, 65536
+  br i1 %%three, label %%b3, label %%b4
+b3:
+  %%hi3 = lshr i32 %%cp2, 12
+  %%lead3 = or i32 %%hi3, 224
+  %%lead3_8 = trunc i32 %%lead3 to i8
+  %%slot30 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 0
+  store i8 %%lead3_8, ptr %%slot30
+  %%mid3 = lshr i32 %%cp2, 6
+  %%mid3m = and i32 %%mid3, 63
+  %%cont30 = or i32 %%mid3m, 128
+  %%cont30_8 = trunc i32 %%cont30 to i8
+  %%slot31 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 1
+  store i8 %%cont30_8, ptr %%slot31
+  %%lo3 = and i32 %%cp2, 63
+  %%cont31 = or i32 %%lo3, 128
+  %%cont31_8 = trunc i32 %%cont31 to i8
+  %%slot32 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 2
+  store i8 %%cont31_8, ptr %%slot32
+  %%s3 = call i32 @__va_write_fd(i32 %%fd, ptr %%buf, i%d 3)
+  ret i32 %%s3
+b4:
+  %%hi4 = lshr i32 %%cp2, 18
+  %%lead4 = or i32 %%hi4, 240
+  %%lead4_8 = trunc i32 %%lead4 to i8
+  %%slot40 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 0
+  store i8 %%lead4_8, ptr %%slot40
+  %%mid4 = lshr i32 %%cp2, 12
+  %%mid4m = and i32 %%mid4, 63
+  %%cont40 = or i32 %%mid4m, 128
+  %%cont40_8 = trunc i32 %%cont40 to i8
+  %%slot41 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 1
+  store i8 %%cont40_8, ptr %%slot41
+  %%mid42 = lshr i32 %%cp2, 6
+  %%mid42m = and i32 %%mid42, 63
+  %%cont41 = or i32 %%mid42m, 128
+  %%cont41_8 = trunc i32 %%cont41 to i8
+  %%slot42 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 2
+  store i8 %%cont41_8, ptr %%slot42
+  %%lo4 = and i32 %%cp2, 63
+  %%cont42 = or i32 %%lo4, 128
+  %%cont42_8 = trunc i32 %%cont42 to i8
+  %%slot43 = getelementptr [4 x i8], ptr %%buf, i64 0, i64 3
+  store i8 %%cont42_8, ptr %%slot43
+  %%s4 = call i32 @__va_write_fd(i32 %%fd, ptr %%buf, i%d 4)
+  ret i32 %%s4
+}
+
+define i32 @__va_fmt_f64(i32 %%fd, double %%val, i32 %%precision) {
+entry:
+  %%is_nan = fcmp uno double %%val, 0.000000e+00
+  br i1 %%is_nan, label %%nan, label %%check_inf
+nan:
+  %%sn = call i32 @__va_write_fd(i32 %%fd, ptr @__va_str_nan, i%d 3)
+  ret i32 %%sn
+check_inf:
+  %%is_inf = fcmp oeq double %%val, 0x7FF0000000000000
+  %%is_ninf = fcmp oeq double %%val, 0xFFF0000000000000
+  %%any_inf = or i1 %%is_inf, %%is_ninf
+  br i1 %%any_inf, label %%inf, label %%finite
+inf:
+  br i1 %%is_ninf, label %%ninf, label %%pinf
+pinf:
+  %%si = call i32 @__va_write_fd(i32 %%fd, ptr @__va_str_inf, i%d 3)
+  ret i32 %%si
+ninf:
+  %%sni = call i32 @__va_write_fd(i32 %%fd, ptr @__va_str_ninf, i%d 4)
+  ret i32 %%sni
+finite:
+  %%neg = fcmp olt double %%val, 0.000000e+00
+  %%abs_val = select i1 %%neg, double 0.000000e+00, double %%val
+  %%abs2 = fsub double %%abs_val, %%val
+  %%magnitude = select i1 %%neg, double %%abs2, double %%val
+  %%prec_default = icmp slt i32 %%precision, 0
+  %%prec = select i1 %%prec_default, i32 6, i32 %%precision
+  %%prec_clamped = icmp sgt i32 %%prec, 15
+  %%prec2 = select i1 %%prec_clamped, i32 15, i32 %%prec
+  br label %%scale
+scale:
+  %%i = phi i32 [0, %%finite], [%%next_i, %%scale_body]
+  %%factor = phi double [1.000000e+00, %%finite], [%%next_factor, %%scale_body]
+  %%scale_done = icmp sge i32 %%i, %%prec2
+  br i1 %%scale_done, label %%round, label %%scale_body
+scale_body:
+  %%next_factor = fmul double %%factor, 1.000000e+01
+  %%next_i = add i32 %%i, 1
+  br label %%scale
+round:
+  %%scaled = fmul double %%magnitude, %%factor
+  %%rounded = fadd double %%scaled, 5.000000e-01
+  %%total = fptoui double %%rounded to i64
+  %%factor_i = fptoui double %%factor to i64
+  %%int_part = udiv i64 %%total, %%factor_i
+  %%frac_part = urem i64 %%total, %%factor_i
+  br label %%trim
+trim:
+  %%t_prec = phi i32 [%%prec2, %%round], [%%t_prec_next, %%trim_body]
+  %%t_frac = phi i64 [%%frac_part, %%round], [%%t_frac_next, %%trim_body]
+  %%t_rem = urem i64 %%t_frac, 10
+  %%t_zero = icmp eq i64 %%t_rem, 0
+  %%t_more = icmp sgt i32 %%t_prec, 0
+  %%t_go = and i1 %%prec_default, %%t_zero
+  %%t_go2 = and i1 %%t_go, %%t_more
+  br i1 %%t_go2, label %%trim_body, label %%print_int
+trim_body:
+  %%t_frac_next = udiv i64 %%t_frac, 10
+  %%t_prec_next = sub i32 %%t_prec, 1
+  br label %%trim
+print_int:
+  %%sign = select i1 %%neg, i32 1, i32 0
+  %%s_int = call i32 @__va_fmt_uint_core(i32 %%fd, i64 %%int_part, i32 10, i32 0, i32 0, i32 0, i32 %%sign)
+  %%no_frac = icmp eq i32 %%t_prec, 0
+  br i1 %%no_frac, label %%done, label %%frac
+frac:
+  %%dot_buf = alloca i8
+  store i8 46, ptr %%dot_buf
+  %%s_dot = call i32 @__va_write_fd(i32 %%fd, ptr %%dot_buf, i%d 1)
+  %%s_frac = call i32 @__va_fmt_uint_core(i32 %%fd, i64 %%t_frac, i32 10, i32 0, i32 %%t_prec, i32 1, i32 0)
+  %%status = or i32 %%s_int, %%s_dot
+  %%status2 = or i32 %%status, %%s_frac
+  ret i32 %%status2
+done:
+  ret i32 %%s_int
+}
+|}
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits

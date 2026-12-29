@@ -19,6 +19,8 @@ type command =
   | Update
   | Publish
   | Completions
+  | Env
+  | Targets
 
 type config = {
   command : command;
@@ -42,6 +44,10 @@ type config = {
   registry : string option;
   verbose : bool;
   quiet : bool;
+  emit_bin : bool;
+  emit_asm : bool;
+  emit_llvm_ir : bool;
+  emit_docs : bool;
   run_args : string list;
 }
 
@@ -70,6 +76,8 @@ let command_name = function
   | Update -> "update"
   | Publish -> "publish"
   | Completions -> "completions"
+  | Env -> "env"
+  | Targets -> "targets"
 
 let command_of_name = function
   | "build" -> Some Build
@@ -92,6 +100,8 @@ let command_of_name = function
   | "update" -> Some Update
   | "publish" -> Some Publish
   | "completions" -> Some Completions
+  | "env" -> Some Env
+  | "targets" -> Some Targets
   | _ -> None
 
 let default_config command =
@@ -117,6 +127,10 @@ let default_config command =
     registry = None;
     verbose = false;
     quiet = false;
+    emit_bin = true;
+    emit_asm = false;
+    emit_llvm_ir = false;
+    emit_docs = false;
     run_args = [];
   }
 
@@ -154,6 +168,14 @@ let bool_flags =
     "check";
     "dry-run";
     "ir";
+    "emit-bin";
+    "no-emit-bin";
+    "emit-asm";
+    "no-emit-asm";
+    "emit-llvm-ir";
+    "no-emit-llvm-ir";
+    "emit-docs";
+    "no-emit-docs";
     "help";
     "version";
   ]
@@ -184,12 +206,12 @@ let apply_flag config name value =
   | "color" -> (
       match need_value () with
       | "auto" -> { config with color = `Auto }
-      | "always" -> { config with color = `Always }
-      | "never" -> { config with color = `Never }
+      | "always" | "on" -> { config with color = `Always }
+      | "never" | "off" -> { config with color = `Never }
       | other ->
           usage_error
             ("invalid --color value `" ^ other
-           ^ "`: expected auto, always, or never"))
+           ^ "`: expected auto, on, off, always, or never"))
   | "message-format" -> (
       match need_value () with
       | "human" -> { config with message_format = `Human }
@@ -244,6 +266,14 @@ let apply_flag config name value =
   | "dry-run" -> { config with dry_run = true }
   | "registry" -> { config with registry = Some (need_value ()) }
   | "ir" -> { config with dump_ir = true }
+  | "emit-bin" -> { config with emit_bin = true }
+  | "no-emit-bin" -> { config with emit_bin = false }
+  | "emit-asm" -> { config with emit_asm = true }
+  | "no-emit-asm" -> { config with emit_asm = false }
+  | "emit-llvm-ir" -> { config with emit_llvm_ir = true }
+  | "no-emit-llvm-ir" -> { config with emit_llvm_ir = false }
+  | "emit-docs" -> { config with emit_docs = true }
+  | "no-emit-docs" -> { config with emit_docs = false }
   | "help" | "version" -> config
   | _ -> usage_error ("unknown option --" ^ name)
 
@@ -251,10 +281,10 @@ let color_of_args args =
   (* Pre-scan so help/errors honor --color wherever it appears. *)
   let rec go = function
     | [] -> `Auto
-    | "--color=always" :: _ -> `Always
-    | "--color=never" :: _ -> `Never
-    | "--color" :: "always" :: _ -> `Always
-    | "--color" :: "never" :: _ -> `Never
+    | ("--color=always" | "--color=on") :: _ -> `Always
+    | ("--color=never" | "--color=off") :: _ -> `Never
+    | "--color" :: ("always" | "on") :: _ -> `Always
+    | "--color" :: ("never" | "off") :: _ -> `Never
     | _ :: rest -> go rest
   in
   go args
@@ -315,6 +345,12 @@ let parse args =
     | [ ("-V" | "--version" | "version") ] ->
         Printf.printf "va %s\n" version;
         Version
+    | "help" :: ("-h" | "--help") :: _ ->
+        print_help color_choice (Some "help");
+        Help
+    | "version" :: ("-h" | "--help") :: _ ->
+        print_help color_choice (Some "version");
+        Help
     | "help" :: topic :: _ ->
         print_help color_choice (Some topic);
         Help
@@ -343,6 +379,8 @@ let parse args =
                      (fun (c : Cli_help.command_info) -> c.name)
                      Cli_help.commands)
               in
+              print_help color_choice None;
+              flush stdout;
               usage_error
                 ("unknown command `" ^ first ^ "`"
                 ^
@@ -394,6 +432,12 @@ let parse args =
                       if
                         (not (List.mem canonical info.flags))
                         && canonical <> "json"
+                        && not
+                             (List.mem "emit" info.flags
+                              && String.starts_with ~prefix:"emit-" canonical
+                             || List.mem "emit" info.flags
+                                && String.starts_with ~prefix:"no-emit-"
+                                     canonical)
                       then
                         usage_error
                           ("option --" ^ canonical ^ " does not apply to `va "

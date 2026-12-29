@@ -179,7 +179,7 @@ Decisions defined inline in the numbered documents:
 | D-CTL-2 | `switch` | Accepted (2026-12-19) | [04-control-flow.md](04-control-flow.md) |
 | D-CTL-3 | Two loop forms | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [04-control-flow.md](04-control-flow.md) |
 | D-CTL-4 | `break` and `continue` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [04-control-flow.md](04-control-flow.md) |
-| D-CTL-5 | `return` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [04-control-flow.md](04-control-flow.md) |
+| D-CTL-5 | `return` | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20); implicit return removed 2026-12-29 (decisions/0070) | [04-control-flow.md](04-control-flow.md) |
 | D-CTL-6 | `defer` and `errdefer` | Accepted (2026-12-19) | [04-control-flow.md](04-control-flow.md) |
 | D-CTL-7 | Unreachable code | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20; amended 2026-12-21 by D-CTL-9) | [04-control-flow.md](04-control-flow.md) |
 | D-FUN-1 | Tuple returns | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [05-functions.md](05-functions.md) |
@@ -321,6 +321,7 @@ Everything else is **Proposed**. The following decisions remain **Accepted**:
 | 2026-12-21 | Backdrop is part of v0.1; type `Backdrop` in package `backdrop`, error type `BackdropError`; replaces `CancelToken` entirely; stack-linked backdrop chain, intrusive waiter nodes, deadline timed waits, `check()`/`is_done()`, `defer src.close()` enforcement, concrete example channels | [D-CON-15](decisions/0064-D-CON-15-backdrop.md) |
 | 2026-12-21 | Flow analysis (HIR/MIR): must-consume checking for non-copyable values (`JoinHandle(T)` first), unreachable-code detection, definite initialization; compiler-defined non-copyable types only in v0.1 | [D-CTL-9](decisions/0063-D-CTL-9-flow-analysis.md) |
 | 2026-12-21 | Digest decisions other than the holdouts still marked Proposed (user-ratified 2026-12-21; originally accepted 2026-12-20) | all numbered docs and `decisions/` |
+| 2026-12-29 | Explicit return only: a function body's last expression is not returned; return type inferred from explicit returns, no returns means `void`; `if`/`switch`/block expressions keep their implicit value | [D-CTL-5](04-control-flow.md), [decisions/0070](decisions/0070-explicit-return.md) |
 
 ## Known gaps in the outline
 

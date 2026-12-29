@@ -20,11 +20,34 @@ let literal_kind = function
 let check_assignable ctx span src dst what =
   if not (T.assignable ctx src dst) then
     let expected_s, found_s = Hir_pp.mismatch_pair dst src in
-    error ctx "E0300" span
-      (what ^ ": expected " ^ expected_s ^ ", found " ^ found_s
-     ^ ". VA does not convert types automatically; convert explicitly, for \
-        example `" ^ Hir_pp.ty_to_string dst
-     ^ "(value)`, if that is what you meant")
+    let message =
+      match (src, dst) with
+      | Hir.Ty_error_union _, Hir.Ty_void ->
+          what ^ ": this value can be an error (" ^ found_s
+          ^ "), so it cannot be used where `void` is expected. Handle the \
+             error with `switch`, propagate it with `?` from a function that \
+             returns `" ^ found_s ^ "`, or change the return type to `"
+          ^ found_s ^ "`"
+      | Hir.Ty_void, _ ->
+          what ^ ": expected " ^ expected_s
+          ^ ", found `void`. `void` means no value; return a real " ^ expected_s
+          ^ " value, or change the declared type to `void`"
+      | _, Hir.Ty_void ->
+          what ^ ": expected `void` (no value), found " ^ found_s
+          ^ ". If the value is not needed, drop it; otherwise change the \
+             declared type to `" ^ found_s ^ "`"
+      | ( (Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_char),
+          (Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_char) ) ->
+          what ^ ": expected " ^ expected_s ^ ", found " ^ found_s
+          ^ ". VA does not convert types automatically; convert explicitly, \
+             for example `" ^ Hir_pp.ty_to_string dst
+          ^ "(value)`, if that is what you meant"
+      | _ ->
+          what ^ ": expected " ^ expected_s ^ ", found " ^ found_s
+          ^ ". These are different types and VA does not convert between them \
+             automatically"
+    in
+    error ctx "E0300" span message
 
 let path_names path = List.map (fun (id : Ast.ident) -> id.name) path
 

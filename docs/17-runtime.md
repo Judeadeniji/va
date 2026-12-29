@@ -12,17 +12,28 @@ environment. The design goal is that there is almost nothing here.
 
 ### D-RUN-1 — `main`
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).**
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20;
+amended 2026-12-29 for explicit return, decisions/0070).**
 
 ```
 fn main(): void { ... }
-fn main(): void | error { ... }  // errors from main print and exit 1
-fn main(): i32 { ... }       // explicit exit code
+fn main(): void | error { ... }  // or void | SomeErrorEnum
+fn main(): i32 { ... }           // explicit exit code
 ```
 
 `main` takes no arguments; arguments come from `std.os.args()`. The compiler
-accepts exactly these three signatures and rejects anything else with a clear
-message. `main` is public.
+accepts exactly these three signature shapes (`void`, `i32`, and
+`void | E` where `E` is `error` or a declared error enum) and rejects
+anything else with a clear message. `main` is public.
+
+Return behavior follows D-CTL-5. A `void` main may fall off the end or use
+bare `return`, and the process exits 0. An `i32` main must `return` its
+exit code on every path; falling off the end is the missing-return compile
+error, since the last expression is never returned automatically. In a
+`void | E` main, bare `return`, `return void`, and falling off the end all
+return the `void` success value and exit 0. Returning an error (including
+one propagated with `?`) prints `error: main returned an error` and exits
+with code 1.
 
 **Why.** Arguments as a global function call keeps `main`'s signature free to
 encode the exit-code and error behavior, which is what callers actually care

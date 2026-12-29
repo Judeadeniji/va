@@ -597,7 +597,7 @@ let manifest_check ?target file =
    with no file argument: an `entry = "..."` key in va.toml's [package]
    section wins, then the conventional src/main.va (src/lib.va for
    check/test/bench on libraries). *)
-let manifest_entry manifest_path =
+let manifest_value key manifest_path =
   match read_source manifest_path with
   | None -> None
   | Some text ->
@@ -609,13 +609,15 @@ let manifest_entry manifest_path =
           if String.starts_with ~prefix:"[" line then section := line
           else if !section = "" || !section = "[package]" then
             match String.split_on_char '=' line with
-            | key :: rest when String.trim key = "entry" -> (
+            | k :: rest when String.trim k = key -> (
                 match String.split_on_char '"' (String.concat "=" rest) with
                 | _ :: v :: _ -> found := Some v
                 | _ -> ())
             | _ -> ())
         (String.split_on_char '\n' text);
       !found
+
+let manifest_entry manifest_path = manifest_value "entry" manifest_path
 
 let find_package_root () =
   let rec go dir depth =
@@ -626,6 +628,11 @@ let find_package_root () =
       if parent = dir then None else go parent (depth + 1)
   in
   go (Sys.getcwd ()) 0
+
+let package_name () =
+  match find_package_root () with
+  | None -> None
+  | Some root -> manifest_value "name" (Filename.concat root "va.toml")
 
 let resolve_entry ~allow_lib =
   let root = Option.value (find_package_root ()) ~default:(Sys.getcwd ()) in

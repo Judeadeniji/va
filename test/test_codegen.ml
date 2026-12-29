@@ -23,7 +23,7 @@ let check name source needles =
   print_newline ()
 
 let%expect_test "codegen checked arithmetic and panic runtime" =
-  check "overflow" "fn main(): i32 { var x: i32 = 2147483647\n x + 1 }"
+  check "overflow" "fn main(): i32 { var x: i32 = 2147483647\n return x + 1 }"
     [
       "llvm.sadd.with.overflow.i32";
       "@__va_panic_set";
@@ -39,24 +39,24 @@ let%expect_test "codegen slices structs enums error unions" =
   check "slice"
     "fn main(): i32 { var xs: [3]i32 = [10, 20, 30]\n\
     \ var s: []i32 = xs[0..3]\n\
-    \ s[1] }"
+     return  s[1] }"
     [ "{ ptr, i64 }"; "index out of bounds" ];
   check "enum"
     {|enum Shape { Circle(radius: i32), Empty }
 fn area(s: Shape): i32 {
- switch s {
+ return switch s {
   case Shape.Circle => |radius| { radius * 2 }
   case Shape.Empty { 0 }
  }
 }
-fn main(): i32 { area(Shape.Circle(radius: 3)) }|}
+fn main(): i32 { return area(Shape.Circle(radius: 3)) }|}
     [ "{ i32, [4 x i8] }"; "define i32 @va.area" ];
   check "error-union"
     {|enum(error) FileError { NotFound, Denied }
-fn read_it(): i32 | FileError { FileError.NotFound }
+fn read_it(): i32 | FileError { return FileError.NotFound }
 fn work(): i32 | FileError { var v = read_it()?
- v }
-fn main(): i32 { 42 }|}
+ return v }
+fn main(): i32 { return 42 }|}
     [ "{ i32, i32 }"; "define { i32, i32 } @va.work" ];
   [%expect
     {|
@@ -71,13 +71,13 @@ fn mark(n: i32): void { unsafe { log = log * 10 + n } }
 fn boom(): i32 {
  defer mark(1)
  defer mark(2)
- panic("deep")
+ return panic("deep")
 }
-fn main(): i32 { boom() }|}
+fn main(): i32 { return boom() }|}
     [ "@va.boom"; "@__va_panic_flag" ];
   check "extern"
-    {|extern "C" fn va_add(a: i32, b: i32): i32 { a + b }
-fn main(): i32 { unsafe { va_add(20, 22) } - 42 }|}
+    {|extern "C" fn va_add(a: i32, b: i32): i32 { return a + b }
+fn main(): i32 { return unsafe { va_add(20, 22) } - 42 }|}
     [ "define i32 @va_add(i32 %a0, i32 %a1)"; "@va.impl.va_add" ];
   [%expect
     {|
@@ -90,7 +90,7 @@ let%expect_test "codegen release-fast still bounds checks" =
   in
   let ll =
     Test_harness.llvm_ir_of_string ~target
-      "fn main(): i32 { var xs: [3]i32 = [10, 20, 30]\n xs[5] }"
+      "fn main(): i32 { var xs: [3]i32 = [10, 20, 30]\n return xs[5] }"
   in
   Printf.printf "bounds=%b ub_free=%b\n"
     (contains ~needle:"index out of bounds" ll)
@@ -107,7 +107,7 @@ extern "c" fn take_big(b: Big): i32
 extern "c" fn small(x: i8, flag: bool): i8
 extern "c" fn puts(s: [*:0]u8): i32
 fn main(): i32 {
-    unsafe { take_pair(Pair { a: 1, b: 2 }) + take_big(make_big()) + i32(small(1, true)) + puts("hi") }
+    return unsafe { take_pair(Pair { a: 1, b: 2 }) + take_big(make_big()) + i32(small(1, true)) + puts("hi") }
 }|}
     [
       "declare i32 @take_pair(i64)";
@@ -118,8 +118,8 @@ fn main(): i32 {
     ];
   check "abi-thunk"
     {|struct Pair { a: i32, b: i32 }
-extern "C" fn va_pair(p: Pair): Pair { Pair { a: p.b, b: p.a } }
-fn main(): i32 { unsafe { va_pair(Pair { a: 1, b: 2 }).a } }|}
+extern "C" fn va_pair(p: Pair): Pair { return Pair { a: p.b, b: p.a } }
+fn main(): i32 { return unsafe { va_pair(Pair { a: 1, b: 2 }).a } }|}
     [ "define i64 @va_pair(i64" ];
   [%expect
     {|

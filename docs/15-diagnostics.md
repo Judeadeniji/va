@@ -18,15 +18,15 @@ a product surface with a budget, not as debug output.
 
 ```
 error[E0308]: mismatched types
-  --> src/main.va:12:18
+  --> src/main.va:12:24
    |
-12 |     count: u32 = total
-   |                  ^^^^^ expected `u32`, found `i64`
+12 |     const count: u32 = total
+   |                        ^^^^^ expected `u32`, found `i64`
    |
 help: convert explicitly with `@int_cast(x)`
    |
-12 |     count: u32 = @int_cast(total)
-   |                ++++++++++++++
+12 |     const count: u32 = @int_cast(total)
+   |                        ++++++++++++++
 ```
 
 **Human Format Rules.**

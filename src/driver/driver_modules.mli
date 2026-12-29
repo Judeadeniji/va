@@ -27,5 +27,8 @@ val manifest_check :
 
 val resolve_entry : allow_lib:bool -> string option
 
+val package_name : unit -> string option
+(** [name] from the [package] section of the nearest va.toml, if any. *)
+
 val package_identity : string -> string
 (** Canonical package root of a file, for pub(package) checks. *)

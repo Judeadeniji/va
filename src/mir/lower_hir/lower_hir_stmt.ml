@@ -106,18 +106,15 @@ let rec lower_block ops st (block : Hir.block) : Mir.value =
               let join = B.new_block st "block.exit" [ join_param ] in
               (if not (B.is_terminated st) then
                  let coerced = E.coerce st v block.Hir.bty last.Hir.sspan in
-                 match (block.Hir.bty, st.B.ret_ty) with
-                 | Hir.Ty_error_union _, _ | _, Hir.Ty_error_union _ ->
-                     (* errdefer runs when the block value is an error
-                       (D-CTL-6), including final-expression exits.
-                       The final value may still need coercion to the
-                       function return error union. *)
-                     let check_v =
-                       match st.B.ret_ty with
-                       | Hir.Ty_error_union _ ->
-                           E.coerce st v st.B.ret_ty last.Hir.sspan
-                       | _ -> coerced
-                     in
+                 match block.Hir.bty with
+                 | Hir.Ty_error_union _ ->
+                     (* errdefer runs when the block value is an error,
+                       including final-expression exits of a value block.
+                       A function body block yields void: its last
+                       expression is a discarded statement, not a return,
+                       so it does not trigger errdefer here; explicit
+                       `return` handles that. *)
+                     let check_v = coerced in
                      let is_err =
                        B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown
                          (Mir.Is_error check_v) last.Hir.sspan
@@ -162,7 +159,11 @@ and finish_block ops st block defer_count_at_entry =
       (Mir.Jump (join.B.bid, []))
       block.Hir.bspan;
     B.switch_to st join);
-  zero st block.Hir.bty block.Hir.bspan
+  if B.is_terminated st then
+    (* Do not emit into a fresh dead block after `return`: the value is
+       never used, and the dead block drew unreachable-code warnings. *)
+    B.fresh_value st "block" block.Hir.bty block.Hir.bspan Mir.Prov_unknown
+  else zero st block.Hir.bty block.Hir.bspan
 
 and lower_stmt ops st (stmt : Hir.stmt) =
   B.ensure_open st stmt.Hir.sspan;
@@ -308,7 +309,12 @@ and lower_return ops st stmt expr =
     | Some e ->
         let v = ops.B.expr st e in
         Some (E.coerce st v st.B.ret_ty span)
-    | None -> None
+    | None -> (
+        (* Bare `return` in a `void | E` function returns the void
+           success value; in a plain `void` function there is no value. *)
+        match st.B.ret_ty with
+        | Hir.Ty_void | Hir.Ty_never -> None
+        | ret -> Some (E.coerce st (zero st Hir.Ty_void span) ret span))
   in
   let entries = B.defer_snapshot st in
   match (value, st.B.ret_ty) with

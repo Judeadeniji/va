@@ -7,7 +7,7 @@ va fmt: AST formatter, --check, invalid input untouched (D-SYN-8).
   > }
   > EOF
   $ ../../src/main.exe --check fmt ugly.va; echo exit=$?
-  ugly.va is not formatted
+  warning: ugly.va is not formatted
   exit=1
   $ ../../src/main.exe fmt ugly.va && cat ugly.va
   // greeting

@@ -13,7 +13,7 @@ design is inseparable from the error model.
 
 ### D-CTL-1 — `if` / `else`
 
-**Status: Accepted (2026-12-19).** `if` is an expression, not just a statement. Blocks are expressions per Q-SYN-2.
+**Status: Accepted (2026-12-19).** `if` is an expression, not just a statement. Blocks are expressions per Q-SYN-2, with one exception: a function or closure body is a statement block, and its last expression is not returned (D-CTL-5, amended 2026-12-29).
 
 ```
 if condition { ... }
@@ -146,17 +146,58 @@ which is one of the most common readability complaints in C-family code.
 
 ### D-CTL-5 — `return`
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `return` for functions returning nothing, `return expr`
-otherwise. The return type annotation may be omitted — the compiler infers it
-(including `void` for functions that produce nothing, `never` for functions
-that never return); explicit annotations are recommended style (linter
-suggests them). A function body's final expression is its value (blocks are
-expressions, Q-SYN-2), so `return` is needed only for early exit. `return`
-inside `defer` is an error.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20;
+amended by user ruling 2026-12-29, see
+[decisions/0070](decisions/0070-explicit-return.md)).** Returning a value
+from a function or closure always takes an explicit `return`, as in
+TypeScript. The last expression of a function body is not returned
+automatically: it is an ordinary expression statement, and its value is
+discarded. This is the one exception to blocks being expressions
+(Q-SYN-2). Value-yielding control flow keeps its implicit value: the arms
+of an `if` or `switch` expression, and a block expression used as a value,
+still produce their last expression's value with no `return` inside them.
+Writing `return if c { 1 } else { 2 }` returns the `if` expression's value.
 
-**Why.** Expression-oriented bodies remove the "declare result, assign, return"
-boilerplate. Forbidding `return` in `defer` prevents a genuinely confusing
-control-flow jump during cleanup. Inferring return types keeps signatures
+```
+fn add(a: i32, b: i32): i32 {
+    return a + b
+}
+```
+
+Rules:
+
+- `return expr` returns `expr`. Every path through a function whose
+  annotated return type is not `void` (and not `void | E`, see below) must
+  end in `return expr`, `panic`, `unreachable`, or an endless loop. A path
+  that can fall off the end is a compile error (missing return), and the
+  diagnostic says the last expression is not returned automatically.
+- Bare `return` exits a `void` function early. Falling off the end of a
+  `void` function is also fine.
+- `void` is the unit type and also a unit value, so `return void` is
+  allowed wherever a `void` success value is expected.
+- In a `void | E` function (an error union whose success type is `void`),
+  bare `return`, `return void`, and falling off the end all return the
+  `void` success value. Only `return some_error` (or `?` propagation)
+  returns an error.
+- The return type annotation may be omitted. The compiler then infers the
+  return type from the function's explicit `return` expressions only,
+  uniformly for private and public functions. A function with no `return`
+  expressions is `void`. Explicit annotations are recommended style (the
+  linter suggests them) and are checked against every `return`.
+- An error-union value left as the last expression of a function body,
+  where it would be silently discarded instead of returned, is a compile
+  error. Propagate it with `?`, handle it with `switch`, or write `return`
+  in front of it.
+- `return` inside `defer` or `errdefer` is an error.
+
+**Why.** One spelling for leaving a function with a value keeps exit paths
+visible and grep-able, and matches the TypeScript surface the rest of the
+syntax borrows from. It also removes a silent failure mode: under implicit
+return, adding a statement after the final expression quietly changed what
+a function returned, and a fallible call written as the last expression
+looked propagated when its error was in fact dropped. Forbidding `return`
+in `defer` prevents a genuinely confusing control-flow jump during
+cleanup. Inferring return types from explicit returns keeps signatures
 concise while explicit annotations remain the recommended style.
 
 ## Defer
@@ -232,7 +273,7 @@ warning that fires reliably trains people to trust the compiler.
 
 ## Open questions
 
-- **Q-CTL-1** (Closed 2026-12-19 by D-CTL-1 / Q-SYN-2) Is `if` an expression? Yes — blocks are expressions, `if` blocks produce values.
+- **Q-CTL-1** (Closed 2026-12-19 by D-CTL-1 / Q-SYN-2; amended 2026-12-29) Is `if` an expression? Yes: `if`, `switch`, and block expressions produce values from their arms. A function or closure body is the exception: it is a statement block and returns only through explicit `return` (D-CTL-5).
 - **Q-CTL-2** (Closed 2026-12-20 by user verdict) Is there a `goto`, or labeled blocks as a substitute? **No `goto`; labeled blocks for early exit from nested scopes.**
 - **Q-CTL-3** (Closed 2026-12-20 by user verdict) Does `switch` support string values? **Yes** — compiled to length-then-bytes comparison.
 - **Q-CTL-4** (Closed 2026-12-19 by Q-TYP-2; amended 2026-12-20) Is there a `noreturn`/`unreachable` marker? Yes — `never` is the never type. Functions that never return are declared `: never`; `never` is also the type of `return`, `panic`, and `unreachable` in expression position. `unreachable` is a statement that resolves to `never`; it marks code that cannot be executed and is not undefined behavior if reached. **D-CTL-8** (2026-12-20) specifies the build-mode-protected checked trap for `unreachable`; its panic clause is superseded by D-ERR-13, so reaching `unreachable` is an ordinary panic that unwinds to the task boundary with `defer` running. Amended 2026-12-21: see D-ERR-13.

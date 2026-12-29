@@ -114,6 +114,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
               {
                 (Typeck_stmt_const.shadow_comptime ctx param_names) with
                 ret_ty = annotated_ret;
+                returns = ref [];
                 loops = [];
                 narrowing = [];
                 in_fn_body = true;
@@ -133,32 +134,70 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                     f.fsig.params;
               }
             in
-            let hb = checker.block ctx' body_env ~expected:annotated_ret body in
+            let hb = checker.block ctx' body_env ~expected:None body in
             let ret =
-              match annotated_ret with
-              | Some t ->
-                  Typeck_expr.check_assignable ctx body.bspan hb.Hir.bty t
-                    "function body";
-                  t
-              | None -> hb.Hir.bty
+              Typeck_return.finish ctx
+                ~name:("`" ^ f.fname.name ^ "`")
+                ~span:f.fname.nspan ~annotated:annotated_ret
+                ~returns:(List.rev !(ctx'.returns)) ~body:hb
             in
-            (Some hb, ret)
+            (Some { hb with Hir.bty = Hir.Ty_void }, ret)
       in
       Typeck_attrs.validate_extern ctx span item f.fextern
         (List.map (fun (p : Hir.param) -> p.Hir.pty) hparams)
         ret;
       (* D-RUN-1: exactly three main signatures. *)
       (if f.fname.name = "main" then
+         let known_named path =
+           T.is_error_ty ctx (Hir.Ty_named path)
+           || List.exists
+                (fun (n, _, _) -> n = String.concat "." path)
+                ctx.decls.structs
+           || List.exists
+                (fun (n, _, _, _) -> String.concat "." path = n)
+                ctx.decls.enums
+           || List.mem path [ [ "io"; "IoError" ]; [ "mem"; "AllocError" ] ]
+           || List.exists
+                (fun (key, _, _, _) -> key = String.concat "\x00" path)
+                ctx.imported_enums
+           || List.exists
+                (fun (key, _) -> key = String.concat "\x00" path)
+                ctx.imported_structs
+         in
          let ret_ok =
            match ret with
            | Hir.Ty_void | Hir.Ty_int Hir.I32 -> true
            | Hir.Ty_error_union (Hir.Ty_void, _) -> true
+           | Hir.Ty_union members ->
+               (* void | <error type>, including a name that already drew
+                  an unknown-type diagnostic: do not cascade a second
+                  main-signature error on top of it. *)
+               List.mem Hir.Ty_void members
+               && List.for_all
+                    (function
+                      | Hir.Ty_void | Hir.Ty_error | Hir.Ty_invalid -> true
+                      | Hir.Ty_named path ->
+                          T.is_error_ty ctx (Hir.Ty_named path)
+                          || not (known_named path)
+                      | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
+                      | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_str
+                      | Hir.Ty_optional _ | Hir.Ty_pointer _
+                      | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+                      | Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_tuple _
+                      | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _
+                      | Hir.Ty_union _ | Hir.Ty_error_union _
+                      | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null
+                      | Hir.Ty_module _ | Hir.Ty_type ->
+                          false)
+                    members
+           | Hir.Ty_invalid -> true
            | _ -> false
          in
          if hparams <> [] || variadic || not ret_ok then
            error ctx "E0300" span
              "`main` must take no arguments and return nothing, `i32`, or \
-              `void | error`. For example: `fn main(): i32 { 0 }`");
+              `void | error` for an error type. For example: `fn main(): i32 { \
+              return 0 }`");
       mk
         (Hir.Item_fn
            {
@@ -307,9 +346,154 @@ let comptime_fns_of (items : Ast.item list) =
       | _ -> None)
     items
 
+(* Module-level destructuring ([const [a, b] = pair],
+   [var Point { x, y } = p]) desugars into a private temporary holding
+   the initializer (evaluated once) plus one ordinary module binding
+   per destructured name, so module_env, exports, and MIR globals all
+   see plain names. Refutable patterns are left alone for check_binding
+   to diagnose. *)
+let expand_module_destructuring (file : Ast.file) : Ast.file =
+  let rec extractions (src : Ast.expr) (pat : Ast.pattern) :
+      (Ast.ident * Ast.expr) list option =
+    match pat.pat_desc with
+    | Ast.Pat_wildcard -> Some []
+    | Ast.Pat_name id -> Some [ (id, src) ]
+    | Ast.Pat_tuple pats ->
+        let parts =
+          List.mapi
+            (fun i (p : Ast.pattern) ->
+              extractions
+                {
+                  Ast.edesc = Ast.Expr_tuple_index (src, string_of_int i);
+                  espan = p.pat_span;
+                }
+                p)
+            pats
+        in
+        if List.exists Option.is_none parts then None
+        else Some (List.concat_map Option.get parts)
+    | Ast.Pat_record (_, fields) ->
+        let parts =
+          List.map
+            (fun (field, sub) ->
+              let field_expr : Ast.expr =
+                { Ast.edesc = Ast.Expr_field (src, field); espan = field.nspan }
+              in
+              match sub with
+              | None -> Some [ (field, field_expr) ]
+              | Some p -> extractions field_expr p)
+            fields
+        in
+        if List.exists Option.is_none parts then None
+        else Some (List.concat_map Option.get parts)
+    | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _ | Ast.Pat_invalid ->
+        None
+  in
+  let expand_item (item : Ast.item) : Ast.item list =
+    match item.idesc with
+    | Ast.Item_binding
+        ({ bpattern; binit = Some init; bkind; bty; bvis } as binding)
+      when match bpattern.pat_desc with
+           | Ast.Pat_tuple _ | Ast.Pat_record _ -> true
+           | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_literal _
+           | Ast.Pat_range _ | Ast.Pat_path _ | Ast.Pat_invalid ->
+               false -> (
+        let temp : Ast.ident =
+          {
+            Ast.name =
+              "destr$" ^ string_of_int bpattern.pat_span.Va_base.Span.start_off;
+            nspan = bpattern.pat_span;
+          }
+        in
+        let temp_expr : Ast.expr =
+          { Ast.edesc = Ast.Expr_name [ temp ]; espan = bpattern.pat_span }
+        in
+        match extractions temp_expr bpattern with
+        | None -> [ item ]
+        | Some names ->
+            let temp_kind =
+              match bkind with
+              | Ast.Bind_comptime_const -> Ast.Bind_comptime_const
+              | Ast.Bind_const | Ast.Bind_var -> Ast.Bind_const
+            in
+            let temp_bty =
+              match (bty, bpattern.pat_desc, init.Ast.edesc) with
+              | None, Ast.Pat_tuple pats, Ast.Expr_list elems
+                when List.length pats = List.length elems ->
+                  let rec hole (pat : Ast.pattern) : Ast.ty =
+                    {
+                      Ast.tdesc =
+                        (match pat.Ast.pat_desc with
+                        | Ast.Pat_tuple sub -> Ast.Ty_tuple (List.map hole sub)
+                        | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_record _
+                        | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _
+                        | Ast.Pat_invalid ->
+                            Ast.Ty_invalid);
+                      tspan = pat.Ast.pat_span;
+                    }
+                  in
+                  Some
+                    {
+                      Ast.tdesc = Ast.Ty_tuple (List.map hole pats);
+                      tspan = bpattern.pat_span;
+                    }
+              | _ -> bty
+            in
+            let temp_item : Ast.item =
+              {
+                item with
+                Ast.idesc =
+                  Ast.Item_binding
+                    {
+                      Ast.bkind = temp_kind;
+                      bpattern =
+                        {
+                          Ast.pat_desc = Ast.Pat_name temp;
+                          pat_span = bpattern.pat_span;
+                        };
+                      bty = temp_bty;
+                      binit = Some init;
+                      bvis = Ast.Private;
+                    };
+              }
+            in
+            let name_items =
+              List.map
+                (fun (id, expr) : Ast.item ->
+                  {
+                    Ast.idesc =
+                      Ast.Item_binding
+                        {
+                          Ast.bkind;
+                          bpattern =
+                            {
+                              Ast.pat_desc = Ast.Pat_name id;
+                              pat_span = id.nspan;
+                            };
+                          bty = None;
+                          binit = Some expr;
+                          bvis;
+                        };
+                    ispan = id.nspan;
+                    iattrs = [];
+                    idocs = [];
+                  })
+                names
+            in
+            ignore binding;
+            temp_item :: name_items)
+    | Ast.Item_fn _ | Ast.Item_struct _ | Ast.Item_enum _
+    | Ast.Item_type_alias _ | Ast.Item_binding _ | Ast.Item_test _
+    | Ast.Item_comptime _ | Ast.Item_invalid ->
+        [ item ]
+  in
+  { file with Ast.fitems = List.concat_map expand_item file.fitems }
+
 let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
-  let pruned = Builtin_prune.prune_file target file in
+  let pruned =
+    expand_module_destructuring (Builtin_prune.prune_file target file)
+  in
   let ctx0 =
     make_ctx ~target ~builtin_aliases:aliases
       { structs = []; enums = []; aliases = [] }
@@ -397,7 +581,8 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
           match s.sdesc with Ast.Stmt_decl item -> splice_item item | _ -> [])
         b.bstmts
     in
-    { pruned with Ast.fitems = List.concat_map splice_item pruned.fitems }
+    expand_module_destructuring
+      { pruned with Ast.fitems = List.concat_map splice_item pruned.fitems }
   in
   let import_aliases = import_aliases_of pruned.fitems in
   let imported =

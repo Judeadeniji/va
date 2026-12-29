@@ -38,9 +38,15 @@ let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
   | Some block ->
       let result = lower_block ops st block in
       if not (B.is_terminated st) then
+        (* Falling off the end: void and `void | E` functions return the
+           void success value. Internal init functions yield their
+           initializer. A value function reaching here already drew a
+           missing-return diagnostic when checked. *)
         let value =
           match ret with
           | Hir.Ty_void | Hir.Ty_never -> None
+          | Hir.Ty_error_union (Hir.Ty_void, _) ->
+              Some (E.coerce st (zero st Hir.Ty_void span) ret span)
           | _ -> Some (E.coerce st result ret span)
         in
         B.terminate st (Mir.Return value) span

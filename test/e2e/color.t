@@ -1,6 +1,6 @@
 Colored output: ANSI with --color=always, none with never/NO_COLOR/pipe/JSON.
 
-  $ printf 'fn main(): i32 { x = 2\n x }\n' > bad.va
+  $ printf 'fn main(): i32 { x = 2\n return x }\n' > bad.va
   $ ../../src/main.exe check --color=always bad.va 2>&1 | grep -c "$(printf '\033')" || true
   5
   $ ../../src/main.exe check --color=never bad.va 2>&1 | grep -c "$(printf '\033')" || true
@@ -14,10 +14,10 @@ Colored output: ANSI with --color=always, none with never/NO_COLOR/pipe/JSON.
   $ ../../src/main.exe check --message-format=json --color=always bad.va 2>&1 | grep -c "$(printf '\033')" || true
   0
   $ ../../src/main.exe check --color=always bad.va 2>&1 | head -1 | sed 's/\x1b/E/g'
-  E[1;31merrorE[0m[E[1mE0307E[0m]: E[1m`x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changesE[0m
-  $ printf 'fn helper(): i32 { 1 }\nfn main(): i32 { 0 }\n' > warn.va
+  E[1;31merrorE[0m[E[2mE0307E[0m]: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes
+  $ printf 'fn helper(): i32 { return 1 }\nfn main(): i32 { return 0 }\n' > warn.va
   $ ../../src/main.exe check --color=always warn.va 2>&1 | head -1 | sed 's/\x1b/E/g'
-  E[1;33mwarningE[0m[E[1mW0001E[0m]: E[1munused function `helper`E[0m
+  E[1;33mwarningE[0m[E[2mW0001E[0m]: unused function `helper`
   $ ../../src/main.exe check -Werror warn.va 2>&1 | grep -c W0001
   1
   $ ../../src/main.exe check -q warn.va 2>&1; echo exit=$?

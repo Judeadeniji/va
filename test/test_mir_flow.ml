@@ -6,27 +6,27 @@ let%expect_test "must-consume join handle" =
   show "leaked handle"
     {|const thread = @import("thread")
 fn bad(): void {
-    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { return x }, [42])
 }
 |};
   show "conditional consume"
     {|const thread = @import("thread")
 fn bad(flag: bool): void {
-    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { return x }, [42])
     if flag { handle.detach() }
 }
 |};
   show "joined handle ok"
     {|const thread = @import("thread")
 fn good(): i32 | thread.PanicError {
-    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
-    handle.join()?
+    const handle = thread.spawn(fn(x: i32): i32 { return x }, [42])
+    return handle.join()?
 }
 |};
   show "use after detach"
     {|const thread = @import("thread")
 fn bad(): void {
-    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { return x }, [42])
     handle.detach()
     handle.detach()
 }
@@ -82,7 +82,7 @@ let%expect_test "unreachable code" =
 fn bad(): i32 {
     return 1
     cleanup()
-    2
+    return 2
 }
 |};
   [%expect {|
@@ -95,7 +95,7 @@ let%expect_test "must-consume named containers and globals" =
     {|const thread = @import("thread")
 struct Box { h: thread.JoinHandle(i32) }
 fn bad(): void {
-    var box = Box { h: thread.spawn(fn(x: i32): i32 { x }, [42]) }
+    var box = Box { h: thread.spawn(fn(x: i32): i32 { return x }, [42]) }
 }
 |};
   show "param struct handle leak"
@@ -107,14 +107,14 @@ fn bad(box: Box): void {}
     {|const thread = @import("thread")
 var g: ?thread.JoinHandle(i32) = null
 fn bad(): void {
-    unsafe { g = thread.spawn(fn(x: i32): i32 { x }, [42]) }
+    unsafe { g = thread.spawn(fn(x: i32): i32 { return x }, [42]) }
 }
 |};
   show "struct handle detached ok"
     {|const thread = @import("thread")
 struct Box { h: thread.JoinHandle(i32) }
 fn good(): void {
-    var box = Box { h: thread.spawn(fn(x: i32): i32 { x }, [42]) }
+    var box = Box { h: thread.spawn(fn(x: i32): i32 { return x }, [42]) }
     box.h.detach()
 }
 |};

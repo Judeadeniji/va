@@ -77,7 +77,7 @@ blocks.**
  * @type {u64}         (on bindings, fields, and type declarations)
  * @deprecated          use load_config instead
  * @example
- *     c = load_config("va.toml")?
+ *     const c = load_config("va.toml")?
  */
 ```
 
@@ -382,14 +382,18 @@ There is no `import` production: `@import("path")` is a compiler intrinsic
 is the `enum(error)` error enum (D-ERR-8). A bare `name = expr` statement is
 assignment to an existing `var` only; it never declares a name.
 Statement boundaries are newlines, per D-SYN-2; the grammar file will express
-the continuation rule as a line-joining pre-pass in the lexer.
+the continuation rule as a line-joining pre-pass in the lexer. The `block`
+after a function signature is a statement block: its last expression is not
+returned, and a value leaves the function only through `return` (D-CTL-5).
+Block, `if`, and `switch` expressions in value position keep their implicit
+value.
 
 ## Open questions
 
 - **Q-SYN-1** (Closed) Semicolons or newline termination — resolved in
   D-SYN-2: newlines, no semicolons. The remaining edge case is whether a
   trailing `,` continues a line inside a multi-line call; D-SYN-2 says it does.
-- **Q-SYN-2** (Closed 2026-12-19) Yes: blocks are expressions. If `if` and `switch` yield values, the grammar and the formatter both change. This is now ratified.
+- **Q-SYN-2** (Closed 2026-12-19; amended 2026-12-29) Yes: blocks are expressions, and `if` and `switch` yield values from their arms. The exception is a function or closure body, which is a statement block: its last expression is not returned, and returning a value takes an explicit `return` (D-CTL-5).
 - **Q-SYN-3** (Closed) Generic syntax — resolved in D-TYP-21: there are no
   generics in v0, so `<` is only comparison. If generics return, this question
   reopens.
@@ -400,8 +404,9 @@ require an explicit main entry point for executable builds; disallow top-level e
 column width target; 100 characters as the canonical `va fmt` target width.
 - **Q-SYN-7** (Closed 2026-12-19) Are binding keywords required? Yes:
   `const` marks runtime immutable bindings, `comptime const` marks true
-  compile-time constants, and `var` marks mutable runtime bindings. Immutable
-  runtime bindings are bare (no binding keyword). `val` was rejected. The old
+  compile-time constants, and `var` marks mutable runtime bindings. Every
+  declaration carries its keyword; a bare `name = expr` only reassigns an
+  existing `var` (amended 2026-12-29, decisions/0069). `val` was rejected. The old
   `let`/`var` question is superseded because `let` was removed from the
   keyword set.
 

@@ -76,7 +76,11 @@ let rec check_name ctx env path span =
                  ^ "` requires an unsafe block");
               mk sym.sty (Hir.Expr_name names) span
           | None ->
-              if List.mem name ctx.builtin_aliases || name = "builtin" then
+              if name = "void" then
+                (* `void` is the unit type, and also its only value, so
+                   `return void` works like a bare `return`. *)
+                mk Hir.Ty_void Hir.Expr_null span
+              else if List.mem name ctx.builtin_aliases || name = "builtin" then
                 mk (Hir.Ty_module "builtin") (Hir.Expr_name names) span
               else if T.is_stdlib_module name then
                 mk (Hir.Ty_module name) (Hir.Expr_name names) span

@@ -4,23 +4,24 @@
 
 let seeds =
   [
-    "fn main(): i32 { 42 }";
-    "fn add(a: i32, b: i32): i32 { a + b }\nfn main(): i32 { add(40, 2) }";
+    "fn main(): i32 { return 42 }";
+    "fn add(a: i32, b: i32): i32 { return a + b }\n\
+     fn main(): i32 { add(40, 2) }";
     "struct P { x: i32, y: i32 }\n\
      fn main(): i32 { var p = P { x: 40, y: 2 }\n\
-    \    p.x + p.y }";
+     return     p.x + p.y }";
     "enum Shape { Rect(w: i32, h: i32), Empty }\n\
-     fn main(): i32 { switch Shape.Rect(w: 40, h: 2) {\n\
+     fn main(): i32 { return switch Shape.Rect(w: 40, h: 2) {\n\
     \    case Shape.Rect => |w, h| { w + h }\n\
     \    case Shape.Empty { 0 }\n\
     \    } }";
     "fn main(): i32 { var total: i32 = 0\n\
     \    for i in 0..5 { total = total + i }\n\
-    \    total }";
+     return     total }";
     "enum(error) E { Bad }\n\
-     fn f(): i32 | E { 42 }\n\
+     fn f(): i32 | E { return 42 }\n\
      fn main(): i32 { v = f()\n\
-    \    if @is_error(v) { 0 } else { v } }";
+     return     if @is_error(v) { 0 } else { v } }";
   ]
 
 let run_pipeline source =
@@ -59,12 +60,12 @@ let%expect_test "fuzz corpus never crashes" =
       "fn";
       "fn main(";
       "{{{{";
-      "fn main(): i32 { @@@ }";
+      "fn main(): i32 { return @@@ }";
       "\x00\x01\x02 binary \xff\xfe";
-      "struct S { next: S } fn main(): i32 { var s: S\n    42 }";
+      "struct S { next: S } fn main(): i32 { var s: S\n    return 42 }";
       String.make 500 'x';
-      "fn main(): i32 { " ^ String.make 200 '(' ^ "42" ^ String.make 200 ')'
-      ^ " }";
+      "fn main(): i32 { return " ^ String.make 200 '(' ^ "42"
+      ^ String.make 200 ')' ^ " }";
     ]
   in
   let count = ref 0 in

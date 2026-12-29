@@ -1,6 +1,7 @@
 (** Command metadata and help text for the [va] CLI. *)
 
 type command_info = {
+  group : string;
   name : string;
   summary : string;
   usage : string;

@@ -358,19 +358,18 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
     {
       (Typeck_stmt_const.shadow_comptime ctx (List.map fst params)) with
       ret_ty = ret_expected;
+      returns = ref [];
       loops = [];
       narrowing = [];
       in_fn_body = true;
     }
   in
-  let hbody = checker.block ctx' body_env ~expected:ret_expected body in
+  let hbody = checker.block ctx' body_env ~expected:None body in
   let ret =
-    match ret_expected with
-    | Some t ->
-        check_assignable ctx body.bspan hbody.Hir.bty t "closure body";
-        t
-    | None -> hbody.Hir.bty
+    Typeck_return.finish ctx ~name:"this closure" ~span ~annotated:ret_expected
+      ~returns:(List.rev !(ctx'.returns)) ~body:hbody
   in
+  let hbody = { hbody with Hir.bty = Hir.Ty_void } in
   let closure_ty = { fn_ty with Hir.ret } in
   (* Capture analysis (D-FUN-2): scope-aware free-name walk. A name
      referenced before a shadowing binding is a capture; branch-local

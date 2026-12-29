@@ -117,6 +117,7 @@ let unix_entry (sys : syscall) =
       "define void @_start() {\n\
        entry:\n\
       \  %%status = call i32 @__va_main_entry()\n\
+      \  call void @__va_flush_libc(i32 %%status)\n\
       \  %%code = sext i32 %%status to i64\n\
       \  %%ignored = call i64 asm sideeffect %S, %S(i64 %d, i64 %%code)\n\
       \  ret void\n\
@@ -127,6 +128,7 @@ let unix_entry (sys : syscall) =
       "define void @_start() {\n\
        entry:\n\
       \  %%status = call i32 @__va_main_entry()\n\
+      \  call void @__va_flush_libc(i32 %%status)\n\
       \  %%ignored = call i32 asm sideeffect %S, %S(i32 %d, i32 %%status)\n\
       \  ret void\n\
        }\n"
@@ -160,11 +162,12 @@ let capture_entry (t : Target.t) =
          entry:\n\
         \  call void asm sideeffect \"mov (%rsp), %rdi\\0A\\09lea 8(%rsp), \
          %rsi\\0A\\09lea 16(%rsp,%rdi,8), %rdx\\0A\\09push %rdi\\0A\\09push \
-         %rsi\\0A\\09push %rdx\\0A\\09lea __va_tls_main+65536(%rip), \
-         %rsi\\0A\\09mov $$4098, %edi\\0A\\09mov $$158, \
-         %eax\\0A\\09syscall\\0A\\09mov %rsi, %fs:0\\0A\\09pop %rdx\\0A\\09pop \
-         %rsi\\0A\\09pop %rdi\\0A\\09and $$-16, %rsp\\0A\\09call \
-         __va_start\\0A\\09ud2\", \
+         %rsi\\0A\\09push %rdx\\0A\\09mov $$158, %eax\\0A\\09mov $$4099, \
+         %edi\\0A\\09lea __va_libc_fs(%rip), %rsi\\0A\\09syscall\\0A\\09lea \
+         __va_tls_main+65536(%rip), %rsi\\0A\\09mov $$4098, %edi\\0A\\09mov \
+         $$158, %eax\\0A\\09syscall\\0A\\09mov %rsi, %fs:0\\0A\\09pop \
+         %rdx\\0A\\09pop %rsi\\0A\\09pop %rdi\\0A\\09and $$-16, \
+         %rsp\\0A\\09call __va_start\\0A\\09ud2\", \
          \"~{memory},~{dirflag},~{fpsr},~{flags},~{rax},~{rcx},~{r11}\"()\n\
         \  ret void\n\
          }\n"

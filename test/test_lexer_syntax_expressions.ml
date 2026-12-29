@@ -7,9 +7,9 @@ let%expect_test "unit: array literal" =
     {| ident("xs") =("=") [("[") int("1") ,(",") int("2") ,(",") int("3") ]("]") eof("") |}]
 
 let%expect_test "unit: tuple literal" =
-  print_kinds {|pair = [7, "a"]|};
+  print_kinds {|const pair = [7, "a"]|};
   [%expect
-    {| ident("pair") =("=") [("[") int("7") ,(",") string("\"a\"") ]("]") eof("") |}]
+    {| const("const") ident("pair") =("=") [("[") int("7") ,(",") string("\"a\"") ]("]") eof("") |}]
 
 let%expect_test "unit: record literal" =
   print_kinds "r = { w: 3.0, h: 4.0 }";
@@ -26,26 +26,28 @@ let%expect_test "unit: struct literal" =
 
 let%expect_test "unit: enum variant access" =
   print_kinds
-    {|color = Color.Red
-shape = Shape.Circle(radius: 2.0)
-failed = FileError.FileNotFound
+    {|const color = Color.Red
+const shape = Shape.Circle(radius: 2.0)
+const failed = FileError.FileNotFound
 |};
   [%expect
     {|
-    ident("color") =("=") ident("Color") .(".") ident("Red") newline("\n") ident("shape") =("=") ident("Shape") .(".")
-    ident("Circle") (("(") ident("radius") :(":") float("2.0") )(")") newline("\n") ident("failed") =("=")
-    ident("FileError") .(".") ident("FileNotFound") newline("\n") eof("")
+    const("const") ident("color") =("=") ident("Color") .(".") ident("Red") newline("\n") const("const") ident("shape")
+    =("=") ident("Shape") .(".") ident("Circle") (("(") ident("radius") :(":") float("2.0") )(")") newline("\n")
+    const("const") ident("failed") =("=") ident("FileError") .(".") ident("FileNotFound") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: dot shorthand enum value" =
-  print_kinds {|platform = .linux
-mode = .release_safe
-err = .UnexpectedEof
+  print_kinds
+    {|const platform = .linux
+const mode = .release_safe
+const err = .UnexpectedEof
 |};
   [%expect
     {|
-    ident("platform") =("=") .(".") ident("linux") newline("\n") ident("mode") =("=") .(".") ident("release_safe")
-    newline("\n") ident("err") =("=") .(".") ident("UnexpectedEof") newline("\n") eof("")
+    const("const") ident("platform") =("=") .(".") ident("linux") newline("\n") const("const") ident("mode") =("=") .(".")
+    ident("release_safe") newline("\n") const("const") ident("err") =("=") .(".") ident("UnexpectedEof") newline("\n")
+    eof("")
     |}]
 
 let%expect_test "unit: member access and calls" =
@@ -58,24 +60,24 @@ let%expect_test "unit: member access and calls" =
 
 let%expect_test "unit: indexing and tuple fields" =
   print_kinds
-    {|head = items[0]
-tail = items[1..]
-middle = items[1..3]
-inclusive = items[1..=3]
-first = pair.0
-second = pair.1
+    {|const head = items[0]
+const tail = items[1..]
+const middle = items[1..3]
+const inclusive = items[1..=3]
+const first = pair.0
+const second = pair.1
 |};
   [%expect
     {|
-    ident("head") =("=") ident("items") [("[") int("0") ]("]") newline("\n") ident("tail") =("=") ident("items") [("[")
-    int("1") ..("..") ]("]") newline("\n") ident("middle") =("=") ident("items") [("[") int("1") ..("..") int("3") ]("]")
-    newline("\n") ident("inclusive") =("=") ident("items") [("[") int("1") ..=("..=") int("3") ]("]") newline("\n")
-    ident("first") =("=") ident("pair") .(".") int("0") newline("\n") ident("second") =("=") ident("pair") .(".") int("1")
-    newline("\n") eof("")
+    const("const") ident("head") =("=") ident("items") [("[") int("0") ]("]") newline("\n") const("const") ident("tail")
+    =("=") ident("items") [("[") int("1") ..("..") ]("]") newline("\n") const("const") ident("middle") =("=") ident("items")
+    [("[") int("1") ..("..") int("3") ]("]") newline("\n") const("const") ident("inclusive") =("=") ident("items") [("[")
+    int("1") ..=("..=") int("3") ]("]") newline("\n") const("const") ident("first") =("=") ident("pair") .(".") int("0")
+    newline("\n") const("const") ident("second") =("=") ident("pair") .(".") int("1") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: call arguments and trailing comma" =
-  print_kinds {|result = compute(
+  print_kinds {|const result = compute(
     1,
     "two",
     [3, 4],
@@ -83,17 +85,18 @@ let%expect_test "unit: call arguments and trailing comma" =
 |};
   [%expect
     {|
-    ident("result") =("=") ident("compute") (("(") newline("\n") int("1") ,(",") newline("\n") string("\"two\"") ,(",")
-    newline("\n") [("[") int("3") ,(",") int("4") ]("]") ,(",") newline("\n") )(")") newline("\n") eof("")
+    const("const") ident("result") =("=") ident("compute") (("(") newline("\n") int("1") ,(",") newline("\n")
+    string("\"two\"") ,(",") newline("\n") [("[") int("3") ,(",") int("4") ]("]") ,(",") newline("\n") )(")") newline("\n")
+    eof("")
     |}]
 
 let%expect_test "unit: line continuation" =
   print_kinds
-    {|total = first +
+    {|const total = first +
     second
-called = object.
+const called = object.
     method()
-wrapped = calculate(
+const wrapped = calculate(
     1,
     2,
 )
@@ -106,11 +109,12 @@ fn split(x: i32):
 |};
   [%expect
     {|
-    ident("total") =("=") ident("first") +("+") newline("\n") ident("second") newline("\n") ident("called") =("=")
-    ident("object") .(".") newline("\n") ident("method") (("(") )(")") newline("\n") ident("wrapped") =("=")
-    ident("calculate") (("(") newline("\n") int("1") ,(",") newline("\n") int("2") ,(",") newline("\n") )(")") newline("\n")
-    ident("value") =("=") newline("\n") int("1") newline("\n") fn("fn") ident("split") (("(") ident("x") :(":") ident("i32")
-    )(")") :(":") newline("\n") ident("i32") {("{") newline("\n") ident("x") newline("\n") }("}") newline("\n") eof("")
+    const("const") ident("total") =("=") ident("first") +("+") newline("\n") ident("second") newline("\n") const("const")
+    ident("called") =("=") ident("object") .(".") newline("\n") ident("method") (("(") )(")") newline("\n") const("const")
+    ident("wrapped") =("=") ident("calculate") (("(") newline("\n") int("1") ,(",") newline("\n") int("2") ,(",")
+    newline("\n") )(")") newline("\n") ident("value") =("=") newline("\n") int("1") newline("\n") fn("fn") ident("split")
+    (("(") ident("x") :(":") ident("i32") )(")") :(":") newline("\n") ident("i32") {("{") newline("\n") ident("x")
+    newline("\n") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: spread call argument" =
@@ -119,23 +123,24 @@ let%expect_test "unit: spread call argument" =
     {| ident("sum") =("=") ident("add_all") (("(") ...("...") ident("values") )(")") eof("") |}]
 
 let%expect_test "unit: postfix error propagation" =
-  print_kinds {|file = fs.open(path)?
-data = fs.read_file(path)??
+  print_kinds {|const file = fs.open(path)?
+const data = fs.read_file(path)??
 |};
   [%expect
     {|
-    ident("file") =("=") ident("fs") .(".") ident("open") (("(") ident("path") )(")") ?("?") newline("\n") ident("data")
-    =("=") ident("fs") .(".") ident("read_file") (("(") ident("path") )(")") ?("?") ?("?") newline("\n") eof("")
+    const("const") ident("file") =("=") ident("fs") .(".") ident("open") (("(") ident("path") )(")") ?("?") newline("\n")
+    const("const") ident("data") =("=") ident("fs") .(".") ident("read_file") (("(") ident("path") )(")") ?("?") ?("?")
+    newline("\n") eof("")
     |}]
 
 let%expect_test "unit: postfix optional unwrap" =
-  print_kinds {|value = maybe.?
-nested = maybe.?.?
+  print_kinds {|const value = maybe.?
+const nested = maybe.?.?
 |};
   [%expect
     {|
-    ident("value") =("=") ident("maybe") .?(".?") newline("\n") ident("nested") =("=") ident("maybe") .?(".?") .?(".?")
-    newline("\n") eof("")
+    const("const") ident("value") =("=") ident("maybe") .?(".?") newline("\n") const("const") ident("nested") =("=")
+    ident("maybe") .?(".?") .?(".?") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: fallback operator" =
@@ -143,83 +148,87 @@ let%expect_test "unit: fallback operator" =
   [%expect {| ident("value") =("=") ident("maybe") ||("||") int("0") eof("") |}]
 
 let%expect_test "unit: explicit conversion" =
-  print_kinds {|byte = u8(x)
-float_value = f64(count)
-slice = []u8(buffer)
+  print_kinds
+    {|const byte = u8(x)
+const float_value = f64(count)
+const slice = []u8(buffer)
 |};
   [%expect
     {|
-    ident("byte") =("=") ident("u8") (("(") ident("x") )(")") newline("\n") ident("float_value") =("=") ident("f64") (("(")
-    ident("count") )(")") newline("\n") ident("slice") =("=") [("[") ]("]") ident("u8") (("(") ident("buffer") )(")")
-    newline("\n") eof("")
+    const("const") ident("byte") =("=") ident("u8") (("(") ident("x") )(")") newline("\n") const("const")
+    ident("float_value") =("=") ident("f64") (("(") ident("count") )(")") newline("\n") const("const") ident("slice") =("=")
+    [("[") ]("]") ident("u8") (("(") ident("buffer") )(")") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: unary expressions" =
   print_kinds
-    {|negated = -x
-inverted = ~bits
-not_flag = !flag
-address = &value
-deref = *ptr
+    {|const negated = -x
+const inverted = ~bits
+const not_flag = !flag
+const address = &value
+const deref = *ptr
 |};
   [%expect
     {|
-    ident("negated") =("=") -("-") ident("x") newline("\n") ident("inverted") =("=") ~("~") ident("bits") newline("\n")
-    ident("not_flag") =("=") !("!") ident("flag") newline("\n") ident("address") =("=") &("&") ident("value") newline("\n")
-    ident("deref") =("=") *("*") ident("ptr") newline("\n") eof("")
+    const("const") ident("negated") =("=") -("-") ident("x") newline("\n") const("const") ident("inverted") =("=") ~("~")
+    ident("bits") newline("\n") const("const") ident("not_flag") =("=") !("!") ident("flag") newline("\n") const("const")
+    ident("address") =("=") &("&") ident("value") newline("\n") const("const") ident("deref") =("=") *("*") ident("ptr")
+    newline("\n") eof("")
     |}]
 
 let%expect_test "unit: binary expressions" =
   print_kinds
-    {|result = a + b * c - d / e % f
-mask = flags & 0xFF
-combined = left | right ^ extra
-shifted = value << 2 >> 1
-ordered = a < b && c >= d || e != f
+    {|const result = a + b * c - d / e % f
+const mask = flags & 0xFF
+const combined = left | right ^ extra
+const shifted = value << 2 >> 1
+const ordered = a < b && c >= d || e != f
 |};
   [%expect
     {|
-    ident("result") =("=") ident("a") +("+") ident("b") *("*") ident("c") -("-") ident("d") /("/") ident("e") %("%")
-    ident("f") newline("\n") ident("mask") =("=") ident("flags") &("&") int("0xFF") newline("\n") ident("combined") =("=")
-    ident("left") |("|") ident("right") ^("^") ident("extra") newline("\n") ident("shifted") =("=") ident("value") <<("<<")
-    int("2") >>(">>") int("1") newline("\n") ident("ordered") =("=") ident("a") <("<") ident("b") &&("&&") ident("c")
-    >=(">=") ident("d") ||("||") ident("e") !=("!=") ident("f") newline("\n") eof("")
+    const("const") ident("result") =("=") ident("a") +("+") ident("b") *("*") ident("c") -("-") ident("d") /("/") ident("e")
+    %("%") ident("f") newline("\n") const("const") ident("mask") =("=") ident("flags") &("&") int("0xFF") newline("\n")
+    const("const") ident("combined") =("=") ident("left") |("|") ident("right") ^("^") ident("extra") newline("\n")
+    const("const") ident("shifted") =("=") ident("value") <<("<<") int("2") >>(">>") int("1") newline("\n") const("const")
+    ident("ordered") =("=") ident("a") <("<") ident("b") &&("&&") ident("c") >=(">=") ident("d") ||("||") ident("e")
+    !=("!=") ident("f") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: range expressions" =
-  print_kinds {|exclusive = 0..n
-inclusive = 0..=n
+  print_kinds {|const exclusive = 0..n
+const inclusive = 0..=n
 |};
   [%expect
     {|
-    ident("exclusive") =("=") int("0") ..("..") ident("n") newline("\n") ident("inclusive") =("=") int("0") ..=("..=")
-    ident("n") newline("\n") eof("")
+    const("const") ident("exclusive") =("=") int("0") ..("..") ident("n") newline("\n") const("const") ident("inclusive")
+    =("=") int("0") ..=("..=") ident("n") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: closure expressions" =
   print_kinds
-    {|f = fn(x: i32): i32 { x + 1 }
-g = fn(x: i32) { x * 2 }
-h = fn() { 42 }
+    {|const f = fn(x: i32): i32 { return x + 1 }
+const g = fn(x: i32) { return x * 2 }
+const h = fn() { return 42 }
 |};
   [%expect
     {|
-    ident("f") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") +("+")
-    int("1") }("}") newline("\n") ident("g") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") {("{") ident("x")
-    *("*") int("2") }("}") newline("\n") ident("h") =("=") fn("fn") (("(") )(")") {("{") int("42") }("}") newline("\n")
-    eof("")
+    const("const") ident("f") =("=") fn("fn") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{")
+    return("return") ident("x") +("+") int("1") }("}") newline("\n") const("const") ident("g") =("=") fn("fn") (("(")
+    ident("x") :(":") ident("i32") )(")") {("{") return("return") ident("x") *("*") int("2") }("}") newline("\n")
+    const("const") ident("h") =("=") fn("fn") (("(") )(")") {("{") return("return") int("42") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: allocator closure capture" =
   print_kinds
-    {|f = fn[alloc](x: i32): i32 { x }
-f_with_buffer = fn[scratch](x: i32): i32 { x }
+    {|const f = fn[alloc](x: i32): i32 { return x }
+const f_with_buffer = fn[scratch](x: i32): i32 { return x }
 |};
   [%expect
     {|
-    ident("f") =("=") fn("fn") [("[") ident("alloc") ]("]") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32")
-    {("{") ident("x") }("}") newline("\n") ident("f_with_buffer") =("=") fn("fn") [("[") ident("scratch") ]("]") (("(")
-    ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{") ident("x") }("}") newline("\n") eof("")
+    const("const") ident("f") =("=") fn("fn") [("[") ident("alloc") ]("]") (("(") ident("x") :(":") ident("i32") )(")")
+    :(":") ident("i32") {("{") return("return") ident("x") }("}") newline("\n") const("const") ident("f_with_buffer") =("=")
+    fn("fn") [("[") ident("scratch") ]("]") (("(") ident("x") :(":") ident("i32") )(")") :(":") ident("i32") {("{")
+    return("return") ident("x") }("}") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: error context expression" =
@@ -234,59 +243,61 @@ let%expect_test "unit: error context expression" =
 
 let%expect_test "unit: intrinsic expressions" =
   print_kinds
-    {|size = @size_of(u32)
-align = @align_of(u32)
-offset = @offset_of(Buffer, len)
-narrowed = @int_cast(value)
-truncated = @truncate(value)
-bits = @bit_cast(value)
-ptr = @ptr_cast(raw)
-failed = @is_error(result)
-info = @type_info(u32)
+    {|const size = @size_of(u32)
+const align = @align_of(u32)
+const offset = @offset_of(Buffer, len)
+const narrowed = @int_cast(value)
+const truncated = @truncate(value)
+const bits = @bit_cast(value)
+const ptr = @ptr_cast(raw)
+const failed = @is_error(result)
+const info = @type_info(u32)
 |};
   [%expect
     {|
-    ident("size") =("=") intrinsic("@size_of") (("(") ident("u32") )(")") newline("\n") ident("align") =("=")
-    intrinsic("@align_of") (("(") ident("u32") )(")") newline("\n") ident("offset") =("=") intrinsic("@offset_of") (("(")
-    ident("Buffer") ,(",") ident("len") )(")") newline("\n") ident("narrowed") =("=") intrinsic("@int_cast") (("(")
-    ident("value") )(")") newline("\n") ident("truncated") =("=") intrinsic("@truncate") (("(") ident("value") )(")")
-    newline("\n") ident("bits") =("=") intrinsic("@bit_cast") (("(") ident("value") )(")") newline("\n") ident("ptr") =("=")
-    intrinsic("@ptr_cast") (("(") ident("raw") )(")") newline("\n") ident("failed") =("=") intrinsic("@is_error") (("(")
-    ident("result") )(")") newline("\n") ident("info") =("=") intrinsic("@type_info") (("(") ident("u32") )(")")
-    newline("\n") eof("")
+    const("const") ident("size") =("=") intrinsic("@size_of") (("(") ident("u32") )(")") newline("\n") const("const")
+    ident("align") =("=") intrinsic("@align_of") (("(") ident("u32") )(")") newline("\n") const("const") ident("offset")
+    =("=") intrinsic("@offset_of") (("(") ident("Buffer") ,(",") ident("len") )(")") newline("\n") const("const")
+    ident("narrowed") =("=") intrinsic("@int_cast") (("(") ident("value") )(")") newline("\n") const("const")
+    ident("truncated") =("=") intrinsic("@truncate") (("(") ident("value") )(")") newline("\n") const("const") ident("bits")
+    =("=") intrinsic("@bit_cast") (("(") ident("value") )(")") newline("\n") const("const") ident("ptr") =("=")
+    intrinsic("@ptr_cast") (("(") ident("raw") )(")") newline("\n") const("const") ident("failed") =("=")
+    intrinsic("@is_error") (("(") ident("result") )(")") newline("\n") const("const") ident("info") =("=")
+    intrinsic("@type_info") (("(") ident("u32") )(")") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: block expression" =
-  print_kinds {|value = {
-    a = 1
-    b = 2
+  print_kinds {|const value = {
+    const a = 1
+    const b = 2
     a + b
 }
 |};
   [%expect
     {|
-    ident("value") =("=") {("{") newline("\n") ident("a") =("=") int("1") newline("\n") ident("b") =("=") int("2")
-    newline("\n") ident("a") +("+") ident("b") newline("\n") }("}") newline("\n") eof("")
+    const("const") ident("value") =("=") {("{") newline("\n") const("const") ident("a") =("=") int("1") newline("\n")
+    const("const") ident("b") =("=") int("2") newline("\n") ident("a") +("+") ident("b") newline("\n") }("}") newline("\n")
+    eof("")
     |}]
 
 let%expect_test "unit: subscript and slicing with expression bounds" =
   print_kinds
-    {|item = items[index]
-segment = items[start..end]
-inclusive = items[start..=end]
+    {|const item = items[index]
+const segment = items[start..end]
+const inclusive = items[start..=end]
 |};
   [%expect
     {|
-    ident("item") =("=") ident("items") [("[") ident("index") ]("]") newline("\n") ident("segment") =("=") ident("items")
-    [("[") ident("start") ..("..") ident("end") ]("]") newline("\n") ident("inclusive") =("=") ident("items") [("[")
-    ident("start") ..=("..=") ident("end") ]("]") newline("\n") eof("")
+    const("const") ident("item") =("=") ident("items") [("[") ident("index") ]("]") newline("\n") const("const")
+    ident("segment") =("=") ident("items") [("[") ident("start") ..("..") ident("end") ]("]") newline("\n") const("const")
+    ident("inclusive") =("=") ident("items") [("[") ident("start") ..=("..=") ident("end") ]("]") newline("\n") eof("")
     |}]
 
 let%expect_test "unit: chained postfix operators" =
-  print_kinds {|value = get_pair().0?.field[1].?
+  print_kinds {|const value = get_pair().0?.field[1].?
 |};
   [%expect
     {|
-    ident("value") =("=") ident("get_pair") (("(") )(")") .(".") int("0") ?("?") .(".") ident("field") [("[") int("1")
-    ]("]") .?(".?") newline("\n") eof("")
+    const("const") ident("value") =("=") ident("get_pair") (("(") )(")") .(".") int("0") ?("?") .(".") ident("field") [("[")
+    int("1") ]("]") .?(".?") newline("\n") eof("")
     |}]

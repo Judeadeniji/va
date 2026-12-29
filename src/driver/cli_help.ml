@@ -1,4 +1,5 @@
 type command_info = {
+  group : string;
   name : string;
   summary : string;
   usage : string;
@@ -26,8 +27,9 @@ let compile_flags =
     "error-limit";
   ]
 
-let info name summary usage examples flags min_args max_args arg_name =
+let info group name summary usage examples flags min_args max_args arg_name =
   {
+    group;
     name;
     summary;
     usage;
@@ -40,104 +42,122 @@ let info name summary usage examples flags min_args max_args arg_name =
 
 let commands =
   [
-    info "build" "Compile a program to an executable"
+    info "Compile" "build" "Compile a program to an executable"
       "va build [ENTRY] [options]"
       [ "va build"; "va build main.va -o app"; "va build --release-fast" ]
-      (compile_flags @ [ "output" ])
+      (compile_flags @ [ "output"; "emit" ])
       0 1 "ENTRY";
-    info "run" "Compile and run a program"
+    info "Compile" "run" "Compile and run a program"
       "va run [ENTRY] [options] [-- ARGS...]"
       [ "va run"; "va run main.va -- --port 8080" ]
-      (compile_flags @ [ "output" ])
+      (compile_flags @ [ "output"; "emit" ])
       0 1 "ENTRY";
-    info "check" "Type-check without building" "va check [ENTRY] [options]"
+    info "Compile" "check" "Type-check without building"
+      "va check [ENTRY] [options]"
       [ "va check"; "va check main.va -Werror" ]
       compile_flags 0 1 "ENTRY";
-    info "test" "Run test blocks" "va test [ENTRY] [options]"
+    info "Compile" "test" "Run test blocks" "va test [ENTRY] [options]"
       [ "va test"; "va test --filter parser" ]
       (compile_flags @ [ "filter" ])
       0 1 "ENTRY";
-    info "bench" "Run bench blocks" "va bench [ENTRY] [options]"
+    info "Compile" "bench" "Run bench blocks" "va bench [ENTRY] [options]"
       [ "va bench"; "va bench --filter sort" ]
       (compile_flags @ [ "filter" ])
       0 1 "ENTRY";
-    info "fmt" "Format VA source" "va fmt <FILE|DIR|-> [--check]"
+    info "Source tools" "fmt" "Format VA source" "va fmt <FILE|DIR|-> [--check]"
       [ "va fmt main.va"; "va fmt src --check"; "va fmt - < main.va" ]
       [ "check" ] 1 1 "FILE";
-    info "fix" "Format, then report lint warnings" "va fix <FILE> [--dry-run]"
+    info "Source tools" "fix" "Format, then report lint warnings"
+      "va fix <FILE> [--dry-run]"
       [ "va fix main.va"; "va fix main.va --dry-run" ]
       [ "check"; "dry-run" ] 1 1 "FILE";
-    info "lint" "Report lint warnings" "va lint <FILE> [--check]"
+    info "Source tools" "lint" "Report lint warnings" "va lint <FILE> [--check]"
       [ "va lint main.va" ] [ "check" ] 1 1 "FILE";
-    info "doc" "Generate API documentation"
+    info "Source tools" "doc" "Generate API documentation"
       "va doc <FILE> [--message-format=json]"
       [ "va doc main.va"; "va doc --message-format=json main.va" ]
       [] 1 1 "FILE";
-    info "new" "Create a new package" "va new <NAME>"
+    info "Project" "new" "Create a new package" "va new <NAME>"
       [ "va new myapp"; "cd myapp && va run" ]
       [] 1 1 "NAME";
-    info "init" "Initialize a package in this directory" "va init [NAME]"
+    info "Project" "init" "Initialize a package in this directory"
+      "va init [NAME]"
       [ "va init"; "va init myapp" ]
       [] 0 1 "NAME";
-    info "dump" "Print the intermediate representation" "va dump [ENTRY] [--ir]"
+    info "Source tools" "dump" "Print the intermediate representation"
+      "va dump [ENTRY] [--ir]"
       [ "va dump main.va"; "va dump --ir main.va" ]
       (compile_flags @ [ "ir" ]) 0 1 "ENTRY";
-    info "lex" "Print the token stream" "va lex <FILE>" [ "va lex main.va" ]
-      [ "target" ] 1 1 "FILE";
-    info "explain" "Explain a diagnostic code" "va explain <CODE>"
-      [ "va explain E0307" ] [] 1 1 "CODE";
-    info "lsp" "Run the language server over stdio" "va lsp" [ "va lsp" ]
-      [ "target" ] 0 0 "";
-    info "add" "Add a path dependency" "va add <NAME> <PATH>"
+    info "Source tools" "lex" "Print the token stream" "va lex <FILE>"
+      [ "va lex main.va" ] [ "target" ] 1 1 "FILE";
+    info "Source tools" "explain" "Explain a diagnostic code"
+      "va explain <CODE>" [ "va explain E0307" ] [] 1 1 "CODE";
+    info "Source tools" "lsp" "Run the language server over stdio" "va lsp"
+      [ "va lsp" ] [ "target" ] 0 0 "";
+    info "Packages" "add" "Add a path dependency" "va add <NAME> <PATH>"
       [ "va add mylib ../mylib" ]
       [] 2 2 "NAME PATH";
-    info "remove" "Remove a dependency" "va remove <NAME>" [ "va remove mylib" ]
-      [] 1 1 "NAME";
-    info "update" "Resolve and lock dependencies" "va update [--registry DIR]"
-      [ "va update" ] [ "registry" ] 0 0 "";
-    info "publish" "Publish this package to a registry"
+    info "Packages" "remove" "Remove a dependency" "va remove <NAME>"
+      [ "va remove mylib" ] [] 1 1 "NAME";
+    info "Packages" "update" "Resolve and lock dependencies"
+      "va update [--registry DIR]" [ "va update" ] [ "registry" ] 0 0 "";
+    info "Packages" "publish" "Publish this package to a registry"
       "va publish [--dry-run] [--registry DIR]"
       [ "va publish --dry-run"; "va publish --registry ./registry" ]
       [ "dry-run"; "registry" ] 0 0 "";
-    info "completions" "Print shell completions"
+    info "Meta" "completions" "Print shell completions"
       "va completions <bash|zsh|fish>"
       [ "va completions bash > ~/.local/share/bash-completion/completions/va" ]
       [] 1 1 "SHELL";
-    info "help" "Show help" "va help [COMMAND]"
+    info "Meta" "env" "Show compiler environment paths" "va env" [ "va env" ] []
+      0 0 "";
+    info "Meta" "targets" "List supported target triples" "va targets"
+      [ "va targets" ] [] 0 0 "";
+    info "Meta" "help" "Show help" "va help [COMMAND]"
       [ "va help"; "va help build" ]
       [] 0 1 "COMMAND";
-    info "version" "Show the version" "va version" [ "va version"; "va -V" ] []
-      0 0 "";
+    info "Meta" "version" "Show the version" "va version"
+      [ "va version"; "va -V" ] [] 0 0 "";
   ]
 
 let find name = List.find_opt (fun c -> c.name = name) commands
 
 let flag_docs =
   [
-    ("color", "--color <auto|always|never>  Color output (default: auto)");
-    ("message-format", "--message-format <human|json>  Diagnostic/output format");
+    ("color", "--color <auto|on|off|always|never>  Color output (default: auto; on = always, off = never)");
+    ("message-format", "--message-format <human|json>  Diagnostic/output format (default: human)");
     ("json", "--json  Shorthand for --message-format=json");
     ("verbose", "-v, --verbose  Show progress and timing");
     ("quiet", "-q, --quiet  Suppress informational output and warnings");
-    ("target", "-t, --target <ARCH-OS>  Target, for example x86_64-linux");
+    ("target", "-t, --target <ARCH-OS>  Target triple (default: host; see `va targets`)");
     ( "mode",
-      "--mode <debug|release-safe|release-fast|release-small>  Build mode" );
-    ("release-safe", "--release-safe  Checked release build");
-    ("release-fast", "--release-fast  Fast release build");
-    ("release-small", "--release-small  Small release build");
+      "--mode <debug|release-safe|release-fast|release-small>  Build mode \
+       (default: debug)" );
+    ( "release-safe",
+      "--release-safe  Optimized, all safety checks kept (overflow, bounds)" );
+    ( "release-fast",
+      "--release-fast  Optimized for speed; safety checks that cost speed are \
+       dropped, undefined behavior is still never emitted" );
+    ("release-small", "--release-small  Optimized for size, safety checks kept");
     ("freestanding", "--freestanding  Build without a hosted runtime");
     ( "sanitize",
       "--sanitize <address,leak,thread,undefined>  Enable sanitizer checks" );
     ("debug-info", "-g, --debug-info  Emit debug info");
     ("lib", "-l <LIB>  Link against a library (repeatable)");
     ("warn", "-W<WARN>  Warning policy, for example -Werror or -Wno-unused");
-    ("error-limit", "--error-limit <N>  Stop after N errors (0 = all)");
-    ("output", "-o, --output <FILE>  Output executable path");
+    ("error-limit", "--error-limit <N>  Stop after N errors (default: 20; 0 = all)");
+    ( "output",
+      "-o, --output <FILE>  Output executable path (default: entry file stem, \
+       plus .exe on Windows or .wasm for wasm)" );
     ("filter", "--filter <TEXT>  Only run tests/benches matching TEXT");
     ("check", "--check  Verify only; exit 1 if anything would change");
     ("dry-run", "--dry-run  Show what would happen; write nothing");
     ("registry", "--registry <DIR>  Registry directory");
-    ("ir", "--ir  Dump the intermediate representation");
+    ("ir", "--ir  Dump LLVM IR instead of MIR (default: MIR)");
+    ( "emit",
+      "--emit-bin/--no-emit-bin  Write the executable (default: on); \
+       --emit-asm, --emit-llvm-ir, --emit-docs write <stem>.s, <stem>.ll, \
+       <stem>.md (default: off), each with a --no-emit-* twin" );
     ("help", "-h, --help  Show help");
     ("version", "-V, --version  Show the version");
   ]
@@ -171,8 +191,55 @@ let suggest word candidates =
 
 let heading color text = Driver_style.bold color text
 let cmd_name color text = Driver_style.accent color text
+let group_order = [ "Project"; "Compile"; "Source tools"; "Packages"; "Meta" ]
+
+let exit_codes (c : command_info) =
+  match c.name with
+  | "run" ->
+      "0 program success · program's own code on exit · 1 compile failure · 2 \
+       usage error · 101 panic"
+  | "test" | "bench" ->
+      "0 all passed · 1 failures or compile failure · 2 usage error"
+  | "fmt" | "fix" | "lint" ->
+      "0 clean · 1 not formatted / warnings with --check · 2 usage error"
+  | _ -> "0 success · 1 compile failure · 2 usage error · 101 panic"
+
+let file_types (c : command_info) =
+  match c.name with
+  | "build" | "run" | "check" | "test" | "bench" | "dump" ->
+      Some
+        "ENTRY is a .va source file; omitted, the package entry is used\n\
+        \  (va.toml `entry`, else src/main.va; check/test/bench/dump also \
+         accept src/lib.va)"
+  | "fmt" ->
+      Some "FILE is a .va source file, a directory of .va files, or - for stdin"
+  | "fix" | "lint" | "doc" | "lex" -> Some "FILE is a .va source file"
+  | _ -> None
+
+let flag_group = function
+  | "color" | "message-format" | "json" | "verbose" | "quiet" | "help"
+  | "version" ->
+      "General"
+  | "lib" | "output" -> "Link"
+  | "filter" -> "Test"
+  | "emit" | "ir" -> "Emit"
+  | "registry" | "dry-run" | "check" -> "Package"
+  | _ -> "Compile"
 
 let render_main ~color =
+  let grouped =
+    List.concat_map
+      (fun group ->
+        [ ""; heading color (group ^ ":") ]
+        @ List.filter_map
+            (fun c ->
+              if c.group = group then
+                Some
+                  (Printf.sprintf "  %-14s %s" (cmd_name color c.name) c.summary)
+              else None)
+            commands)
+      group_order
+  in
   let lines =
     [
       heading color "va" ^ " — the VA compiler";
@@ -180,12 +247,8 @@ let render_main ~color =
       heading color "Usage:";
       "  va <command> [arguments] [options]";
       "  va [ENTRY]            build the package entry (or ENTRY)";
-      "";
-      heading color "Commands:";
     ]
-    @ List.map
-        (fun c -> Printf.sprintf "  %-14s %s" (cmd_name color c.name) c.summary)
-        commands
+    @ grouped
     @ [
         "";
         heading color "Examples:";
@@ -193,6 +256,12 @@ let render_main ~color =
         "  va build --release-fast -o app";
         "  va check -Werror";
         "  va explain E0307";
+        "";
+        heading color "Build modes:";
+        "  debug (default)   no optimization, all safety checks";
+        "  release-safe      optimized, all safety checks kept";
+        "  release-fast      optimized for speed, costly checks dropped";
+        "  release-small     optimized for size, safety checks kept";
         "";
         "Run "
         ^ cmd_name color "va help <command>"
@@ -207,10 +276,20 @@ let render_main ~color =
   String.concat "\n" lines ^ "\n"
 
 let render_command ~color (c : command_info) =
-  let flag_lines =
-    List.filter_map
-      (fun name -> Option.map (fun doc -> "  " ^ doc) (flag_doc name))
-      (c.flags @ [ "help" ])
+  let groups = [ "General"; "Compile"; "Link"; "Emit"; "Test"; "Package" ] in
+  let option_lines =
+    List.concat_map
+      (fun group ->
+        let docs =
+          List.filter_map
+            (fun name ->
+              if flag_group name = group then
+                Option.map (fun doc -> "  " ^ doc) (flag_doc name)
+              else None)
+            (c.flags @ [ "help" ])
+        in
+        if docs = [] then [] else (heading color (group ^ ":") :: docs) @ [ "" ])
+      groups
   in
   let lines =
     [
@@ -222,9 +301,14 @@ let render_command ~color (c : command_info) =
       heading color "Examples:";
     ]
     @ List.map (fun e -> "  " ^ e) c.examples
+    @ (match file_types c with
+      | Some text -> [ ""; heading color "Files:"; "  " ^ text ]
+      | None -> [])
     @ [ ""; heading color "Options:" ]
-    @ flag_lines
+    @ option_lines
     @ [
+        heading color "Exit codes:";
+        "  " ^ exit_codes c;
         "";
         "Global options may appear before or after the command, for example";
         "  va --color=always " ^ c.name;
