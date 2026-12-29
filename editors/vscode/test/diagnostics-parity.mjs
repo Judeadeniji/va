@@ -1,0 +1,603 @@
+// Diagnostics parity test: the language server must not report errors
+// that `va check` does not, and must still report real ones. This is
+// the regression test for the false-positive class where stdlib and
+// transitive imports were not loaded for diagnostics, so member
+// expressions at any depth reported missing members in the editor
+// while the compiler was clean.
+//
+// Usage: node test/diagnostics-parity.mjs [path-to-va-binary]
+// Default binary: ../../_build/default/src/main.exe relative to this file.
+import { spawn, execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "..", "..", "..");
+const vaBin = process.argv[2]
+  ? resolve(process.argv[2])
+  : join(repo, "_build", "default", "src", "main.exe");
+if (!existsSync(vaBin)) {
+  console.error(`va binary not found at ${vaBin}; run dune build first`);
+  process.exit(1);
+}
+
+let checks = 0;
+let failures = 0;
+function check(name, condition, detail = "") {
+  checks += 1;
+  if (condition) {
+    console.log(`ok - ${name}`);
+  } else {
+    failures += 1;
+    console.log(`FAIL - ${name}${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+function vaCheck(entry, cwd) {
+  try {
+    execFileSync(vaBin, ["check", "--color", "off", entry], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, VA_STDLIB_DIR: process.env.VA_STDLIB_DIR ?? "" },
+    });
+    return { exit: 0, output: "" };
+  } catch (error) {
+    return {
+      exit: error.status ?? 1,
+      output: `${error.stdout ?? ""}${error.stderr ?? ""}`,
+    };
+  }
+}
+
+class LspClient {
+  constructor(binary, cwd) {
+    const env = { ...process.env };
+    delete env.VA_STDLIB_DIR;
+    this.proc = spawn(binary, ["lsp"], { cwd, env });
+    this.buffer = Buffer.alloc(0);
+    this.nextId = 1;
+    this.pending = new Map();
+    this.published = []; // {uri, diagnostics} in arrival order
+    this.proc.stdout.on("data", (chunk) => this.onData(chunk));
+    this.proc.stderr.on("data", () => {});
+  }
+
+  onData(chunk) {
+    this.buffer = Buffer.concat([this.buffer, chunk]);
+    for (;;) {
+      const headerEnd = this.buffer.indexOf("\r\n\r\n");
+      if (headerEnd < 0) return;
+      const header = this.buffer.subarray(0, headerEnd).toString("utf8");
+      const match = /Content-Length: (\d+)/.exec(header);
+      if (!match) throw new Error(`bad LSP header: ${header}`);
+      const length = Number(match[1]);
+      const start = headerEnd + 4;
+      if (this.buffer.length < start + length) return;
+      const body = this.buffer.subarray(start, start + length).toString("utf8");
+      this.buffer = this.buffer.subarray(start + length);
+      const message = JSON.parse(body);
+      if (message.method === "textDocument/publishDiagnostics") {
+        this.published.push(message.params);
+      } else if (message.id !== undefined && this.pending.has(message.id)) {
+        this.pending.get(message.id)(message);
+        this.pending.delete(message.id);
+      }
+    }
+  }
+
+  send(message) {
+    const body = JSON.stringify(message);
+    this.proc.stdin.write(
+      `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+    );
+  }
+
+  async request(method, params) {
+    const id = this.nextId++;
+    const response = new Promise((resolvePromise) =>
+      this.pending.set(id, resolvePromise),
+    );
+    this.send({ jsonrpc: "2.0", id, method, params });
+    return response;
+  }
+
+  notify(method, params) {
+    this.send({ jsonrpc: "2.0", method, params });
+  }
+
+  async initialize(root) {
+    const rootUri = pathToFileURL(root).href;
+    await this.request("initialize", {
+      processId: process.pid,
+      rootUri,
+      workspaceFolders: [{ uri: rootUri, name: "ws" }],
+      capabilities: {},
+    });
+    this.notify("initialized", {});
+  }
+
+  open(path) {
+    const uri = pathToFileURL(path).href;
+    this.notify("textDocument/didOpen", {
+      textDocument: {
+        uri,
+        languageId: "va",
+        version: 1,
+        text: readFileSync(path, "utf8"),
+      },
+    });
+    return uri;
+  }
+
+  change(path, text, version) {
+    const uri = pathToFileURL(path).href;
+    this.notify("textDocument/didChange", {
+      textDocument: { uri, version },
+      contentChanges: [{ text }],
+    });
+    return uri;
+  }
+
+  // Wait until at least `count` publishes for `uri` have arrived and
+  // return the latest diagnostics for it.
+  async diagnosticsFor(uri, count = 1, timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const mine = this.published.filter((p) => p.uri === uri);
+      if (mine.length >= count) return mine[mine.length - 1].diagnostics;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `timed out waiting for diagnostics for ${uri} (got ${mine.length})`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  // Wait until the latest diagnostics for `uri` satisfy `predicate`.
+  async waitForDiagnostics(uri, predicate, timeoutMs = 30000) {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const mine = this.published.filter((p) => p.uri === uri);
+      const latest = mine[mine.length - 1]?.diagnostics;
+      if (latest !== undefined && predicate(latest)) return latest;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `timed out waiting for expected diagnostics for ${uri}; latest ${JSON.stringify(latest)}`,
+        );
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+
+  async close() {
+    try {
+      await this.request("shutdown", null);
+      this.notify("exit", null);
+    } catch {
+      // Server already gone; the checks above are what matter.
+    }
+    this.proc.kill();
+  }
+}
+
+async function lspDiagnostics(binary, root, entry, cwd) {
+  const client = new LspClient(binary, cwd);
+  try {
+    await client.initialize(root);
+    const uri = client.open(entry);
+    return await client.diagnosticsFor(uri);
+  } finally {
+    await client.close();
+  }
+}
+
+const scratch = mkdtempSync(join(tmpdir(), "va-diag-parity-"));
+
+// Synthetic cases: files are written under scratch/<name>/, entry is
+// the file both `va check` and the server analyze.
+const cases = [
+  {
+    name: "collections nested members",
+    files: {
+      "main.va": `const collections = @import("collections")
+const heap = @import("heap")
+fn main(): i32 {
+    var storage: [8192]u8
+    var fixed = heap.fixed(storage[0..8192])
+    var alloc = fixed.allocator()
+    var xs: collections.List(i32) = collections.list_init(i32, alloc)
+    _ = xs.push(40)
+    _ = xs.push(2)
+    const n = xs.len
+    const first = xs.items[0]
+    xs.deinit()
+    return i32(n) + first
+}
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "fmt print family and real fmt members",
+    files: {
+      "main.va": `const fmt = @import("fmt")
+const io = @import("io")
+fn main(): void | error {
+    fmt.print("a {}", [1])?
+    fmt.println("b {}", [2])?
+    var w = io.stdout()
+    fmt.write(&w, "e {}", [5])?
+    var buf: [32]u8
+    const text = fmt.format_i64(buf[0..32], 42)?
+    fmt.println("{}", [text.len])?
+    return
+}
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "builtin facts and nested variants",
+    files: {
+      "main.va": `const builtin = @import("builtin")
+fn main(): i32 {
+    var total: i32 = 0
+    if builtin.os == builtin.Os.linux { total += 1 }
+    if builtin.arch == builtin.Arch.x86_64 { total += 1 }
+    if builtin.endian == builtin.Endian.little { total += 1 }
+    total += i32(builtin.ptr_bits)
+    total += i32(builtin.compiler_version.len)
+    if builtin.os.is_unix() { total += 1 }
+    return total
+}
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "diamond imports share a transitive type",
+    files: {
+      "shared.va": "pub struct Box { pub v: i32 }\n",
+      "a.va": `const shared = @import("./shared")
+pub fn make(): shared.Box { return shared.Box { v: 1 } }
+pub fn take(x: shared.Box): i32 { return x.v }
+`,
+      "b.va": `const shared = @import("./shared")
+pub fn make(): shared.Box { return shared.Box { v: 2 } }
+`,
+      "main.va": `const a = @import("./a")
+const b = @import("./b")
+fn main(): i32 {
+    const from_a = a.make()
+    const from_b = b.make()
+    return from_a.v + from_b.v + a.take(from_b)
+}
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "re-exported module members at depth",
+    files: {
+      "inner.va": `pub struct Point { pub x: i32 }
+pub fn answer(): i32 { return 42 }
+`,
+      "middle.va": 'pub const inner = @import("./inner")\n',
+      "main.va": `const middle = @import("./middle")
+fn main(): i32 { return middle.inner.answer() + middle.inner.Point { x: 1 }.x }
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "transitive stdlib type through a sibling",
+    files: {
+      "helper.va": `const collections = @import("collections")
+pub fn make(buf: []i32): collections.List(i32) { return collections.list_on_buf(i32, buf) }
+`,
+      "main.va": `const helper = @import("./helper")
+fn main(): i32 {
+    var buf: [4]i32
+    var xs = helper.make(buf[0..4])
+    return i32(xs.len) + xs.items[0]
+}
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "manifest path dependency",
+    files: {
+      "app/va.toml": `name = "app"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+greeter = { path = "../greeter" }
+`,
+      "app/src/main.va": `const greeter = @import("greeter")
+fn main(): i32 { return greeter.answer() + greeter.Point { x: 1 }.x }
+`,
+      "greeter/va.toml": `name = "greeter"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+`,
+      "greeter/src/lib.va": `pub struct Point { pub x: i32 }
+pub fn answer(): i32 { return 42 }
+`,
+    },
+    entry: "app/src/main.va",
+    expect: "clean",
+  },
+  {
+    name: "deep local member chain",
+    files: {
+      "main.va": `struct D { pub v: i32 }
+struct C { pub d: D }
+struct B { pub c: C }
+struct A { pub b: B }
+fn main(): i32 {
+    const a = A { b: B { c: C { d: D { v: 42 } } } }
+    return a.b.c.d.v
+}
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "typo member at depth still errors once",
+    files: {
+      "main.va": `struct D { pub v: i32 }
+struct C { pub d: D }
+struct B { pub c: C }
+struct A { pub b: B }
+fn main(): i32 {
+    const a = A { b: B { c: C { d: D { v: 42 } } } }
+    return a.b.c.d.typo
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "has no field",
+    lspCount: 1,
+  },
+  {
+    name: "typo stdlib member still errors once",
+    files: {
+      "main.va": `const collections = @import("collections")
+fn main(): i32 {
+    var buf: [4]i32
+    var xs = collections.list_on_buf(i32, buf[0..4])
+    return i32(xs.typo)
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    includes: "typo",
+    lspCount: 1,
+  },
+  {
+    name: "unknown import errors once, no cascade",
+    files: {
+      "main.va": `const nope = @import("nope")
+fn main(): i32 { return nope.answer() }
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0202",
+    includes: 'unknown import "nope"',
+    lspCount: 1,
+  },
+  {
+    name: "broken dependency is one edge diagnostic",
+    files: {
+      "helper.va": "pub fn answer(): i32 { return nosuch.thing }\n",
+      "main.va": `const helper = @import("./helper")
+fn main(): i32 { return helper.answer() }
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    includes: 'import "./helper" could not be loaded',
+    lspCount: 1,
+  },
+  {
+    name: "import cycle is reported once",
+    files: {
+      "a.va": `const main_mod = @import("./main")
+pub fn value(): i32 { return 1 }
+`,
+      "main.va": `const a = @import("./a")
+fn main(): i32 { return a.value() }
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "import each other in a circle",
+    lspCount: 1,
+  },
+  {
+    name: "local file shadowing stdlib is ambiguous",
+    files: {
+      "fmt.va": "pub fn answer(): i32 { return 42 }\n",
+      "main.va": `const fmt = @import("fmt")
+fn main(): i32 { return fmt.answer() }
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0202",
+    includes: "shadows the standard library",
+    lspCount: 1,
+  },
+  {
+    name: "unused warning matches va check",
+    files: {
+      "main.va": `const unused_value = 1
+fn main(): i32 { return 0 }
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0001",
+    lspCount: 1,
+  },
+];
+
+for (const testCase of cases) {
+  const dir = join(scratch, testCase.name.replaceAll(/[^a-z0-9]+/gi, "-"));
+  for (const [rel, content] of Object.entries(testCase.files)) {
+    const path = join(dir, rel);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+  }
+  const entry = join(dir, testCase.entry);
+  const checked = vaCheck(entry, dir);
+  const diagnostics = await lspDiagnostics(vaBin, dir, entry, dir);
+  const errors = diagnostics.filter((d) => d.severity === 1);
+  if (testCase.expect === "clean") {
+    check(
+      `${testCase.name}: va check clean`,
+      checked.exit === 0,
+      checked.output.trim().split("\n")[0],
+    );
+    check(
+      `${testCase.name}: LSP clean`,
+      diagnostics.length === 0,
+      diagnostics.map((d) => `${d.code} ${d.message}`).join("; "),
+    );
+  } else if (testCase.expect === "warning") {
+    check(
+      `${testCase.name}: LSP warning parity`,
+      diagnostics.length === testCase.lspCount &&
+        diagnostics[0].code === testCase.code &&
+        diagnostics[0].severity === 2,
+      JSON.stringify(diagnostics),
+    );
+  } else {
+    check(
+      `${testCase.name}: va check errors`,
+      checked.exit !== 0,
+      `exit ${checked.exit}`,
+    );
+    check(
+      `${testCase.name}: LSP one clear error`,
+      errors.length === testCase.lspCount &&
+        (testCase.code === undefined || errors[0].code === testCase.code) &&
+        errors[0].message.includes(testCase.includes),
+      errors.map((d) => `${d.code} ${d.message}`).join("; "),
+    );
+  }
+}
+
+// Corpus: every standard library package and the extension example
+// must be clean in both, with the repo as workspace root.
+const corpus = readdirSync(join(repo, "stdlib"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map((entry) => join(repo, "stdlib", entry.name, "index.va"))
+  .filter((path) => existsSync(path));
+corpus.push(join(here, "..", "examples", "example.va"));
+for (const entry of corpus) {
+  const checked = vaCheck(entry, repo);
+  const diagnostics = await lspDiagnostics(vaBin, repo, entry, repo);
+  check(
+    `corpus ${entry.slice(repo.length + 1)}: parity clean`,
+    checked.exit === 0 && diagnostics.length === 0,
+    `check exit ${checked.exit}; LSP ${diagnostics
+      .map((d) => `${d.code} ${d.message}`)
+      .join("; ")}`,
+  );
+}
+
+// Standalone copied binary, project outside the repo, workspace root
+// at the repo: stdlib must be found through the roots, the same way
+// ctrl-click finds it.
+{
+  const dir = join(scratch, "standalone");
+  mkdirSync(join(dir, "bin"), { recursive: true });
+  mkdirSync(join(dir, "proj"), { recursive: true });
+  const copied = join(dir, "bin", "va");
+  copyFileSync(vaBin, copied);
+  chmodSync(copied, 0o755);
+  const entry = join(dir, "proj", "main.va");
+  writeFileSync(entry, cases[0].files["main.va"]);
+  const diagnostics = await lspDiagnostics(copied, repo, entry, join(dir, "proj"));
+  check(
+    "standalone binary with repo workspace root: LSP clean",
+    diagnostics.length === 0,
+    diagnostics.map((d) => `${d.code} ${d.message}`).join("; "),
+  );
+}
+
+// Editing a dependency republishes its importers: break the helper,
+// the importer gains one edge diagnostic; fix it, the importer clears
+// without being touched.
+{
+  const dir = join(scratch, "republish");
+  mkdirSync(dir, { recursive: true });
+  const helper = join(dir, "helper.va");
+  const main = join(dir, "main.va");
+  const goodHelper = "pub fn answer(): i32 { return 42 }\n";
+  writeFileSync(helper, goodHelper);
+  writeFileSync(
+    main,
+    'const helper = @import("./helper")\nfn main(): i32 { return helper.answer() }\n',
+  );
+  const client = new LspClient(vaBin, dir);
+  try {
+    await client.initialize(dir);
+    const mainUri = client.open(main);
+    const helperUri = client.open(helper);
+    const initial = await client.diagnosticsFor(mainUri, 1);
+    check("republish: importer starts clean", initial.length === 0);
+    await client.diagnosticsFor(helperUri, 1);
+    client.change(helper, "pub fn answer(): i32 { return nosuch.thing }\n", 2);
+    const broken = await client.waitForDiagnostics(
+      mainUri,
+      (d) => d.length === 1,
+    );
+    check(
+      "republish: importer sees broken dependency",
+      broken.length === 1 &&
+        broken[0].message.includes('import "./helper" could not be loaded'),
+      JSON.stringify(broken),
+    );
+    client.change(helper, goodHelper, 3);
+    const fixed = await client.waitForDiagnostics(
+      mainUri,
+      (d) => d.length === 0,
+    );
+    check("republish: importer clears when dependency is fixed", fixed.length === 0);
+  } finally {
+    await client.close();
+  }
+}
+
+console.log(`\n${checks - failures}/${checks} diagnostics parity checks passed`);
+process.exit(failures === 0 ? 0 : 1);

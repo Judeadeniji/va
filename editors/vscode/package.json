@@ -32,7 +32,8 @@
     "typecheck": "tsc --noEmit -p ./",
     "package": "npx --yes @vscode/vsce package",
     "test:lsp": "node test/lsp-integration.mjs",
-    "test:grammar": "node test/grammar-check.mjs"
+    "test:grammar": "node test/grammar-check.mjs",
+    "test:diagnostics": "node test/diagnostics-parity.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

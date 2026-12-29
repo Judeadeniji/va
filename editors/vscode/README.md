@@ -29,7 +29,11 @@ client for the `va lsp` language server that ships with the VA toolchain.
 
 The extension does not reimplement any language feature in the client.
 Everything semantic comes from the server, so what the editor shows matches
-what the compiler does.
+what the compiler does. Diagnostics load the same import graph as
+`va check`, including standard library sources and manifest dependencies,
+so member expressions resolve in the editor exactly as they do in the
+compiler. A broken dependency reports one diagnostic on the import in the
+importing file, and fixing it clears the importer automatically.
 
 ## Requirements
 
@@ -78,7 +82,7 @@ dune build
 Then install the extension from a packaged `.vsix` file:
 
 ```sh
-code --install-extension va-lang-0.1.0.vsix
+code --install-extension --force va-lang-0.1.1.vsix
 ```
 
 Then reload the VS Code window (`Developer: Reload Window` from the
@@ -118,7 +122,7 @@ From source, in this directory:
 npm install
 npm run compile
 npx --yes @vscode/vsce package
-code --install-extension va-lang-0.1.0.vsix
+code --install-extension --force va-lang-0.1.1.vsix
 ```
 
 For development, open this folder in VS Code and press F5 to launch an
@@ -133,7 +137,13 @@ and code actions over JSON-RPC:
 ```sh
 npm run compile
 npm run test:lsp
+npm run test:diagnostics
 ```
+
+The diagnostics test compares `va check` against the diagnostics the
+server publishes, for every standard library package and for synthetic
+projects with nested member expressions, diamond and re-exported imports,
+and manifest dependencies.
 
 ## Commands
 

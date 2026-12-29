@@ -2,6 +2,8 @@
 
 ## 0.1.1
 
+- Diagnostics parity: the server now loads the same import graph as `va check` (standard library sources, manifest dependencies, transitive imports), so member expressions no longer report missing members or unresolved types that the compiler accepts. A broken dependency is one diagnostic on the import instead of a cascade, and fixing a dependency republishes its importers. Reinstalling this same version needs `code --install-extension --force va-lang-0.1.1.vsix`, and the server binary must be rebuilt with `dune build` after pulling.
+
 - Ctrl-click fixed and widened: imported functions and standard library members (including `fmt.println`) jump to their source, import aliases open the imported file, paths with spaces work, and locals, parameters, fields, enum variants, and inferred receivers resolve scope-aware.
 - Highlighting reworked: plain identifiers, parameters, fields, constants, and types are no longer left uncolored, keywords split by role, and semantic tokens no longer flatten strings, comments, and operators.
 - Intrinsics are first-class: distinct highlighting, completion after `@` for all 22 intrinsics with signatures and unsafe notes, hover documentation, and signature help. Ctrl-click on an intrinsic deliberately does nothing, since there is no source definition; hover is the documentation.
