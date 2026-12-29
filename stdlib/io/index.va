@@ -349,13 +349,9 @@ test "io adapters" {
     // In-memory adapters precheck: a fired backdrop fails even a
     // sink write, and partial fixed-writer progress returns its
     // count before NoSpaceLeft.
-    const pair = backdrop.with_cancel()
-    const fired = pair.0
-    const src = pair.1
-    src.cancel()
+    const fired = backdrop.root().with_timeout(0)
     assert(@is_error(sink_w.write_all(fired, [1])), "sink precheck")
     assert(@is_error(zero_r.read_exact(fired, zeros[0..1])), "zero precheck")
-    src.close()
     var tiny_buf: [2]u8
     var tiny = fixed_writer(tiny_buf[0..2])
     var tiny_w = tiny.writer()

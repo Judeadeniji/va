@@ -265,9 +265,35 @@ let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
        ^ "` is stronger than the success ordering `" ^ success
        ^ "`. Weaken the failure ordering or strengthen the success ordering")
   | _ -> ());
-  if !remaining <> [] then
-    error ctx "E0302" span
-      ("too few arguments: expected "
-      ^ string_of_int (List.length fixed)
-      ^ ", got " ^ string_of_int total_args);
+  if !remaining <> [] then begin
+    (* The old no-argument with_cancel() form: name the allocator
+       form instead of a bare arity count. Recognized by its exact
+       signature shape, the only one of its kind. *)
+    let is_with_cancel =
+      match (fixed, fn_ty.Hir.ret) with
+      | ( [ (_, Hir.Ty_named [ "mem"; "Allocator" ], _) ],
+          Hir.Ty_error_union
+            ( Hir.Ty_tuple
+                [
+                  Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ];
+                  Hir.Ty_named [ "backdrop"; "CancelSource" ];
+                ],
+              [ [ "mem"; "AllocError" ] ] ) ) ->
+          total_args = 0
+      | _ -> false
+    in
+    if is_with_cancel then
+      error ctx "E0302" span
+        "backdrop.with_cancel takes an allocator: write \
+         `backdrop.with_cancel(alloc)`, which returns \
+         `[backdrop.OwnedBackdrop, backdrop.CancelSource] | mem.AllocError`. \
+         The node storage comes from that allocator and is retained until the \
+         allocator is torn down; derive views with `owned.backdrop()` and \
+         close the owned handle exactly once"
+    else
+      error ctx "E0302" span
+        ("too few arguments: expected "
+        ^ string_of_int (List.length fixed)
+        ^ ", got " ^ string_of_int total_args)
+  end;
   hargs

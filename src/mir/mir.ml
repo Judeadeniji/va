@@ -173,7 +173,7 @@ let rec is_must_consume_ty ty =
   else
     match ty with
     | Hir.Ty_join_handle _ -> true
-    | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
+    | Hir.Ty_named [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ] -> true
     | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
         is_must_consume_ty t
     | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists is_must_consume_ty ts

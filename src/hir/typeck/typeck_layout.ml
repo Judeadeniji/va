@@ -215,7 +215,9 @@ and named_size_align ctx seen path =
                 | [ "io"; "Writer" ] ->
                     let ptr = ctx.target.Va_base.Target.ptr_bits / 8 in
                     Some (5 * ptr, ptr)
-                | [ "backdrop"; "Backdrop" ] | [ "backdrop"; "CancelSource" ] ->
+                | [
+                 "backdrop"; ("Backdrop" | "CancelSource" | "OwnedBackdrop");
+                ] ->
                     let ptr = ctx.target.Va_base.Target.ptr_bits / 8 in
                     Some (2 * ptr, ptr)
                 | _ -> None)))

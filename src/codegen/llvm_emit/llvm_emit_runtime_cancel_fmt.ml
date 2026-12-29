@@ -128,6 +128,8 @@ init:
   store i32 0, ptr %lp
   %cp = getelementptr i8, ptr %node, i64 40
   store i64 0, ptr %cp
+  %rp = getelementptr i8, ptr %node, i64 48
+  store i64 0, ptr %rp
   br label %done
 done:
   %result = phi ptr [null, %entry], [%node, %init]

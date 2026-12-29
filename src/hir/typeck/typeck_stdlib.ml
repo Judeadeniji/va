@@ -122,22 +122,26 @@ let module_member_ty module_name member =
   | "backdrop", "Backdrop" -> Some (Hir.Ty_named [ "backdrop"; "Backdrop" ])
   | "backdrop", "CancelSource" ->
       Some (Hir.Ty_named [ "backdrop"; "CancelSource" ])
+  | "backdrop", "OwnedBackdrop" ->
+      Some (Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ])
   | "backdrop", "BackdropError" ->
       Some (Hir.Ty_named [ "backdrop"; "BackdropError" ])
   | "backdrop", "root" ->
       Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
   | "backdrop", "with_cancel" ->
-      (* Frame-local form (D-CON-15): stack node, no allocation. The
-         with_cancel(alloc) root-owned form returning
-         (Backdrop, CancelSource) | AllocError is not yet in the
-         surface table; flagged in phase3-design.md. *)
+      (* Allocator-backed owned form: the node storage comes from
+         the caller's allocator and is quarantined there until
+         teardown; only the final OwnedBackdrop close cancels. *)
       Some
-        (fn_ty []
-           (Hir.Ty_tuple
-              [
-                Hir.Ty_named [ "backdrop"; "Backdrop" ];
-                Hir.Ty_named [ "backdrop"; "CancelSource" ];
-              ]))
+        (fn_ty
+           [ param "alloc" (Hir.Ty_named [ "mem"; "Allocator" ]) ]
+           (Hir.Ty_error_union
+              ( Hir.Ty_tuple
+                  [
+                    Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ];
+                    Hir.Ty_named [ "backdrop"; "CancelSource" ];
+                  ],
+                [ [ "mem"; "AllocError" ] ] )))
   | _ -> None
 
 let method_ty ~struct_fields ctx ty name =
@@ -162,6 +166,12 @@ let method_ty ~struct_fields ctx ty name =
   | Hir.Ty_named [ "backdrop"; "Backdrop" ], "is_done" ->
       Some (fn_ty [] Hir.Ty_bool)
   | Hir.Ty_named [ "backdrop"; "CancelSource" ], ("close" | "cancel") ->
+      Some (fn_ty [] Hir.Ty_void)
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ], "clone" ->
+      Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]))
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ], "backdrop" ->
+      Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ], "close" ->
       Some (fn_ty [] Hir.Ty_void)
   | Hir.Ty_slice _, "len" -> Some usize
   | Hir.Ty_array (Some n, _), "len" ->

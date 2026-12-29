@@ -367,10 +367,19 @@ let rec payload_classify ctx kind ~seen ty : string option =
         match kind with
         | Transferable -> None
         | Crossable | Deep_copyable -> bad "it contains a sync handle"
-      else if is_named ctx path [ [ "backdrop"; "CancelSource" ] ] then
+      else if
+        is_named ctx path
+          [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ]
+      then
         match kind with
         | Transferable -> None
-        | Crossable | Deep_copyable -> bad "it contains a CancelSource"
+        | Crossable | Deep_copyable ->
+            bad
+              ("it contains a "
+              ^
+              if is_named ctx path [ [ "backdrop"; "OwnedBackdrop" ] ] then
+                "OwnedBackdrop"
+              else "CancelSource")
       else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
         match kind with
         | Transferable -> None

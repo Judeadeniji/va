@@ -928,13 +928,17 @@ joined:
 }
 |};
       (* Backdrop cancellation nodes: {state i64, parent ptr,
-         deadline_ns i64, wake_fd i64, lock i32, watchers i64}.
-         Root is a null node (never cancelled). child/with_cancel
-         allocate a node linked to the parent; is_done walks the
-         parent chain. Node memory is retained after close so view
-         copies observe Canceled instead of dangling; the wake
-         descriptor is released after watcher drain (see the
-         cancellation runtime). *)
+         deadline_ns i64, wake_fd i64, lock i32, watchers i64,
+         refs i64 at offset 48}. Root is a null node (never
+         cancelled). child/deadline/scope nodes are allocated here
+         and linked to the parent with a zero ownership count;
+         owned nodes from with_cancel(alloc) are initialized in
+         place in caller-allocator storage by __va_backdrop_init
+         with a count of one. is_done walks the parent chain. Node
+         memory is retained after close so view copies observe
+         Canceled instead of dangling; the wake descriptor is
+         released after watcher drain (see the cancellation
+         runtime). *)
       {|
 define ptr @__va_alloc_checked(i64 %size) {
 entry:
@@ -971,6 +975,8 @@ init:
   store i32 0, ptr %lp
   %cp = getelementptr i8, ptr %node, i64 40
   store i64 0, ptr %cp
+  %rp = getelementptr i8, ptr %node, i64 48
+  store i64 0, ptr %rp
   br label %done
 done:
   %result = phi ptr [null, %oom], [%node, %init]

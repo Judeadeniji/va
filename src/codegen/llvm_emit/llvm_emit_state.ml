@@ -229,13 +229,7 @@ let is_magic_fn path (v : Mir.value) =
   let joined = String.concat "." path in
   if
     List.mem joined
-      [
-        "thread.spawn";
-        "thread.scope";
-        "backdrop.root";
-        "backdrop.with_cancel";
-        "os.errno";
-      ]
+      [ "thread.spawn"; "thread.scope"; "backdrop.root"; "os.errno" ]
   then true
   else
     match path with
@@ -249,6 +243,9 @@ let is_magic_fn path (v : Mir.value) =
         let cancel_source =
           Va_hir.Hir.Ty_named [ "backdrop"; "CancelSource" ]
         in
+        let owned_backdrop =
+          Va_hir.Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
+        in
         match name with
         | "join" | "detach" -> (
             match first with
@@ -257,7 +254,11 @@ let is_magic_fn path (v : Mir.value) =
             | Some _ -> false)
         | "child" | "is_done" | "check" | "with_deadline" | "with_timeout" ->
             first = None || first = Some backdrop
-        | "cancel" | "close" -> first = None || first = Some cancel_source
+        | "cancel" -> first = None || first = Some cancel_source
+        | "close" ->
+            first = None || first = Some cancel_source
+            || first = Some owned_backdrop
+        | "clone" | "backdrop" -> first = None || first = Some owned_backdrop
         | _ -> false)
     | _ -> false
 

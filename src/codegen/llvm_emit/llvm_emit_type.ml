@@ -376,7 +376,8 @@ and named_unknown_size ctx path =
   | [ "mem"; "Allocator" ] -> (9 * ptr, ptr)
   | [ "io"; "Reader" ] -> (3 * ptr, ptr)
   | [ "io"; "Writer" ] -> (5 * ptr, ptr)
-  | [ "backdrop"; "Backdrop" ] | [ "backdrop"; "CancelSource" ] -> (2 * ptr, ptr)
+  | [ "backdrop"; ("Backdrop" | "CancelSource" | "OwnedBackdrop") ] ->
+      (2 * ptr, ptr)
   | _ -> (2 * ptr, ptr)
 
 let rec llvm_ty ctx ty =
@@ -465,7 +466,8 @@ let rec llvm_ty ctx ty =
           | [ "io"; "Reader" ]
           | [ "io"; "Writer" ]
           | [ "backdrop"; "Backdrop" ]
-          | [ "backdrop"; "CancelSource" ] ->
+          | [ "backdrop"; "CancelSource" ]
+          | [ "backdrop"; "OwnedBackdrop" ] ->
               "{ ptr, ptr }"
           | _ -> Printf.sprintf "{ ptr, i%d }" ptr))
   | Hir.Ty_literal _ as t -> (

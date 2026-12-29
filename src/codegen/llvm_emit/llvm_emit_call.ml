@@ -285,13 +285,19 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
         Llvm_emit_call_thread.emit_thread_call st result (Option.get origin)
           args
     | Some
-        ( "backdrop.root" | "backdrop.with_cancel" | "child" | "is_done"
-        | "check" | "cancel" | "close" | "with_deadline" | "with_timeout" )
+        ( "backdrop.root" | "child" | "is_done" | "check" | "cancel" | "close"
+        | "clone" | "backdrop" | "with_deadline" | "with_timeout" )
       when match args with
            | recv :: _ ->
                recv.Mir.vty = Hir.Ty_named [ "backdrop"; "Backdrop" ]
                || recv.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
+               || recv.Mir.vty = Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
            | [] -> true ->
+        (* Surface-table backdrop methods (no loaded package). The
+           real package defines these as ordinary functions, and
+           [backdrop.with_cancel(alloc)] is always an ordinary call:
+           the node storage comes from the caller's allocator, so
+           there is no compiler shortcut for it. *)
         let name = Option.get origin in
         let node_of recv =
           let op = S.operand st recv in
@@ -311,23 +317,25 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
         (match name with
         | "backdrop.root" ->
             st.S.aliases <- (result.Mir.vid, "zeroinitializer") :: st.S.aliases
-        | "backdrop.with_cancel" ->
-            let node = S.fresh st in
-            S.line st
-              (Printf.sprintf
-                 "  %s = call ptr @__va_backdrop_new(ptr null, i64 0)" node);
-            let bd = wrap node in
-            let pair_ty = T.llvm_ty ctx result.Mir.vty in
-            let a = S.fresh st in
-            S.line st
-              (Printf.sprintf
-                 "  %s = insertvalue %s zeroinitializer, { ptr, ptr } %s, 0" a
-                 pair_ty bd);
-            let b = S.fresh st in
-            S.line st
-              (Printf.sprintf "  %s = insertvalue %s %s, { ptr, ptr } %s, 1" b
-                 pair_ty a bd);
-            st.S.aliases <- (result.Mir.vid, b) :: st.S.aliases
+        | "clone" -> (
+            match args with
+            | recv :: _ ->
+                let node = node_of recv in
+                S.line st
+                  (Printf.sprintf "  call void @__va_backdrop_retain(ptr %s)"
+                     node);
+                st.S.aliases <- (result.Mir.vid, wrap node) :: st.S.aliases
+            | [] ->
+                st.S.aliases <-
+                  (result.Mir.vid, "zeroinitializer") :: st.S.aliases)
+        | "backdrop" -> (
+            match args with
+            | recv :: _ ->
+                let node = node_of recv in
+                st.S.aliases <- (result.Mir.vid, wrap node) :: st.S.aliases
+            | [] ->
+                st.S.aliases <-
+                  (result.Mir.vid, "zeroinitializer") :: st.S.aliases)
         | "child" | "with_deadline" | "with_timeout" -> (
             match args with
             | recv :: rest ->
@@ -397,9 +405,18 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             match args with
             | recv :: _ ->
                 let node = node_of recv in
+                (* OwnedBackdrop.close() releases one reference and
+                   only the final release cancels; CancelSource
+                   close() cancels immediately. *)
+                let entry =
+                  if name = "cancel" then "cancel"
+                  else if
+                    recv.Mir.vty = Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
+                  then "release"
+                  else "close"
+                in
                 S.line st
-                  (Printf.sprintf "  call void @__va_backdrop_%s(ptr %s)"
-                     (if name = "close" then "close" else "cancel")
+                  (Printf.sprintf "  call void @__va_backdrop_%s(ptr %s)" entry
                      node);
                 st.S.aliases <-
                   (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases

@@ -317,8 +317,10 @@ let binary st result op a b checked unwind =
       else checked_arith st result op a b checked unwind
 
 (* Drop a transferable value (decision 0088): sync handles decref and
-   free at zero, JoinHandle detaches, CancelSource closes, aggregates
-   recurse. Other values need no drop. *)
+   free at zero, JoinHandle detaches, CancelSource closes,
+   OwnedBackdrop releases one ownership reference (only the final
+   release cancels), aggregates recurse. Other values need no
+   drop. *)
 let rec emit_drop st ty op =
   let ctx = st.S.env.ctx in
   let extract idx field_ty =
@@ -352,6 +354,10 @@ let rec emit_drop st ty op =
   | Hir.Ty_named [ "backdrop"; "CancelSource" ] ->
       let node = extract 0 ty in
       S.line st (Printf.sprintf "  call void @__va_backdrop_close(ptr %s)" node)
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ] ->
+      let node = extract 0 ty in
+      S.line st
+        (Printf.sprintf "  call void @__va_backdrop_release(ptr %s)" node)
   | Hir.Ty_join_handle _ ->
       let state = extract 0 ty in
       S.line st (Printf.sprintf "  call void @__va_detach_state(ptr %s)" state)

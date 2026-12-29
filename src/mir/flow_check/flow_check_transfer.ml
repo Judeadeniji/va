@@ -143,7 +143,7 @@ let is_bare_must_consume ty =
   ||
   match ty with
   | Hir.Ty_join_handle _ -> true
-  | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
+  | Hir.Ty_named [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ] -> true
   | _ -> false
 
 (* Sync method calls borrow their receiver (and the condvar argument
@@ -399,10 +399,19 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                         pass                         the handle itself instead")
               | _ -> ());
               (* cancel() only signals; close() is what finishes a
-                 CancelSource, so cancel does not consume it. *)
+                 CancelSource, so cancel does not consume it.
+                 Likewise OwnedBackdrop.clone() and .backdrop()
+                 borrow the handle: the receiver stays live and its
+                 close() is still owed, while the clone result is a
+                 fresh must-consume value. *)
               if
                 (last = "cancel" || last = "cancel_source_cancel")
                 && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
+                || (last = "clone"
+                   || last = "owned_backdrop_clone"
+                   || last = "backdrop"
+                   || last = "owned_backdrop_backdrop")
+                   && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
                 ||
                 match sync_method_base path with
                 | Some base
