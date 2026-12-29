@@ -151,15 +151,19 @@ let result_prov ctx st instr result =
         join_prov result.Mir.vprov (value_prov st v)
       else result.Mir.vprov
   | Mir.Aggregate (_, vs) ->
-      List.fold_left
-        (fun acc v -> join_prov acc (value_prov st v))
-        result.Mir.vprov vs
+      if not (may_ref result.Mir.vty) then result.Mir.vprov
+      else
+        List.fold_left
+          (fun acc v -> join_prov acc (value_prov st v))
+          result.Mir.vprov vs
   | Mir.Make_optional (Some v)
   | Mir.Make_error_union (v, _)
   | Mir.Unwrap_error v
   | Mir.Unwrap_optional v
   | Mir.Convert (v, _) ->
-      join_prov result.Mir.vprov (value_prov st v)
+      if may_ref result.Mir.vty then
+        join_prov result.Mir.vprov (value_prov st v)
+      else result.Mir.vprov
   | Mir.Closure (_, captures) ->
       List.fold_left
         (fun acc capture ->

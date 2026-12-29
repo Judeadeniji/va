@@ -406,11 +406,17 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                  ^ "`, so it cannot be used here. Mark it `pub` in that module \
                     if it should be shared");
                 Hir.Ty_invalid
-            | None ->
-                error ctx "E0202" span
-                  ("module `" ^ module_name ^ "` has no member `" ^ id.name
-                 ^ "`");
-                Hir.Ty_invalid)
+            | None -> (
+                (* Hosted/compiler-backed members of a stdlib package
+                   (io.stdout, fmt.println) live in the surface table
+                   alongside the real package sources. *)
+                match T.module_member_ty module_name id.name with
+                | Some t -> t
+                | None ->
+                    error ctx "E0202" span
+                      ("module `" ^ module_name ^ "` has no member `" ^ id.name
+                     ^ "`");
+                    Hir.Ty_invalid))
         | None -> (
             match T.module_member_ty module_name id.name with
             | Some t ->

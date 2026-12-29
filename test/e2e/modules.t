@@ -257,3 +257,32 @@ generic methods, diamond identity, private template rejection:
   > EOF2
   $ ../../src/main.exe check genpriv.va 2>&1 | head -1
   error[E0202]: `secret` is private to module `./genlib`, so it cannot be used here. Mark it `pub` in that module if it should be shared
+
+Cross-module concrete methods: value and pointer self resolve in the
+defining module; private methods stay private:
+
+  $ cat > counter.va <<'EOF2'
+  > pub struct Counter { pub n: i32 }
+  > pub fn make(start: i32): Counter { return Counter { n: start } }
+  > pub fn value(self: Counter): i32 { return self.n }
+  > pub fn bump(self: *Counter, by: i32): void { self.n = self.n + by
+  >     return }
+  > fn hidden(self: Counter): i32 { return self.n }
+  > EOF2
+  $ cat > cmain.va <<'EOF2'
+  > const counter = @import("./counter")
+  > fn main(): i32 {
+  >     var c = counter.make(40)
+  >     c.bump(2)
+  >     return c.value()
+  > }
+  > EOF2
+  $ ../../src/main.exe run cmain.va; echo exit=$?
+  exit=42
+  $ cat > cpriv.va <<'EOF2'
+  > const counter = @import("./counter")
+  > fn main(): i32 { var c = counter.make(42)
+  >     return c.hidden() }
+  > EOF2
+  $ ../../src/main.exe check cpriv.va 2>&1 | head -1
+  error[E0203]: type counter.Counter has no field `hidden`

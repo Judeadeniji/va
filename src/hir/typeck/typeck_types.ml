@@ -270,6 +270,15 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                   else (
                     error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
                     Hir.Ty_named names)))
+      | head :: (_ :: _ as _rest)
+        when String.length head > 0 && head.[0] = '\x00' -> (
+          (* Internal defining-module reference from a template body:
+             identity is the canonical module, without the marker. *)
+          match resolve_named_path_checked ctx ty.tspan names with
+          | Some path -> Hir.Ty_named path
+          | None ->
+              Hir.Ty_named
+                (String.sub head 1 (String.length head - 1) :: List.tl names))
       | alias :: (_ :: _ :: _ as _rest)
         when List.mem_assoc alias ctx.import_aliases -> (
           (* Re-exported type: [mid.lib2.Color] follows member kinds to
@@ -715,6 +724,22 @@ let rec unify ctx a b =
         Some (Hir.Ty_error_union (success, []))
     | Hir.Ty_error, t -> Some (Hir.Ty_error_union (t, []))
     | t, Hir.Ty_error -> Some (Hir.Ty_error_union (t, []))
+    | Hir.Ty_named p1, Hir.Ty_named p2
+      when is_error_ty ctx (Hir.Ty_named p1)
+           && is_error_ty ctx (Hir.Ty_named p2) ->
+        Some (Hir.Ty_error_union (Hir.Ty_never, [ p1; p2 ]))
+    | Hir.Ty_error_union (success, set), Hir.Ty_named path
+      when is_error_ty ctx (Hir.Ty_named path) ->
+        Some
+          (Hir.Ty_error_union
+             ( success,
+               if set = [] || List.mem path set then set else set @ [ path ] ))
+    | Hir.Ty_named path, Hir.Ty_error_union (success, set)
+      when is_error_ty ctx (Hir.Ty_named path) ->
+        Some
+          (Hir.Ty_error_union
+             ( success,
+               if set = [] || List.mem path set then set else set @ [ path ] ))
     | Hir.Ty_named path, t
       when is_error_ty ctx (Hir.Ty_named path)
            &&

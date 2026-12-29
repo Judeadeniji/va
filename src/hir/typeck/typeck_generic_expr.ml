@@ -38,7 +38,23 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
   | Ast.Expr_binary (op, a, b) -> mk (Ast.Expr_binary (op, go a, go b))
   | Ast.Expr_range (lo, hi, incl) ->
       mk (Ast.Expr_range (Option.map go lo, Option.map go hi, incl))
-  | Ast.Expr_field (recv, field) -> mk (Ast.Expr_field (go recv, field))
+  | Ast.Expr_field (recv, field) -> (
+      (* A dotted path rooted at a module alias or a defining-module
+         member, such as [mem.AllocError.OutOfMemory] inside a
+         template body, must be qualified as a whole so it resolves
+         in the importer. Field access on a local value is untouched. *)
+      match path_of_expr e with
+      | Some (head :: _ as names)
+        when (not (List.mem_assoc head locals))
+             &&
+             match st.env with
+             | Some t -> t.tmodule <> st.current_module
+             | None -> false ->
+          let qualified = qualify_path st names in
+          if qualified <> names then
+            mk (Ast.Expr_name (List.map (fun n -> ident n e.espan) qualified))
+          else mk (Ast.Expr_field (go recv, field))
+      | _ -> mk (Ast.Expr_field (go recv, field)))
   | Ast.Expr_tuple_index (recv, idx) -> mk (Ast.Expr_tuple_index (go recv, idx))
   | Ast.Expr_index (recv, idx) -> mk (Ast.Expr_index (go recv, go idx))
   | Ast.Expr_slice (recv, lo, hi, incl) ->
@@ -327,11 +343,37 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
               | None -> None)
           | _ -> None)
       | None -> None)
-  | Ast.Expr_field (recv2, field) ->
-      (* xs.items.len style receivers: only the head local type is
-         known here, field types are resolved by the checker. *)
-      ignore (recv2, field);
-      None
+  | Ast.Expr_field (recv2, field) -> (
+      (* Field receiver such as [self.bytes.push(x)]: resolve the
+         field type from the struct registry when the base type is
+         known, so generic methods on fields infer their type
+         arguments. *)
+      match receiver_ty ops st locals recv2 with
+      | None -> None
+      | Some base_ty -> (
+          let rec unwrap (ty : Ast.ty) =
+            match ty.tdesc with
+            | Ast.Ty_pointer inner -> unwrap inner
+            | Ast.Ty_name [ id ] -> (
+                match List.assoc_opt id.name st.aliases with
+                | Some aliased -> unwrap aliased
+                | None -> ty)
+            | _ -> ty
+          in
+          match (unwrap base_ty).tdesc with
+          | Ast.Ty_name path -> (
+              let name =
+                match List.rev path with last :: _ -> last.Ast.name | [] -> ""
+              in
+              match List.assoc_opt name st.structs with
+              | Some fields ->
+                  Option.map
+                    (fun (f : Ast.field) -> f.fty)
+                    (List.find_opt
+                       (fun (f : Ast.field) -> f.fname.name = field.name)
+                       fields)
+              | None -> None)
+          | _ -> None))
   | _ -> None
 
 and infer_method ops st depth subst locals (t : template) recv args span :

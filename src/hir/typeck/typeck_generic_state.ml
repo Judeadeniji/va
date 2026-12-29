@@ -210,24 +210,32 @@ let qualify_path st names =
         else best)
       None st.alias_paths
   in
-  match alias_match with
-  | Some (n, canonical) -> canonical :: drop n names
+  (* Inside a foreign template body, the defining module's imports
+     win over the importer's aliases: [mem] there means the mem the
+     template author imported, with trusted visibility. *)
+  let env_qualified =
+    match st.env with
+    | None -> None
+    | Some t when t.tmodule = st.current_module -> None
+    | Some t -> (
+        match names with
+        | [ name ] -> (
+            match t.tmodule with
+            | Some canonical when List.mem name t.tenv_members ->
+                Some [ internal_segment canonical; name ]
+            | _ -> None)
+        | head :: rest -> (
+            match List.assoc_opt head t.tenv_imports with
+            | Some canonical -> Some (internal_segment canonical :: rest)
+            | None -> None)
+        | [] -> None)
+  in
+  match env_qualified with
+  | Some qualified -> qualified
   | None -> (
-      match st.env with
-      | None -> names
-      | Some t when t.tmodule = st.current_module -> names
-      | Some t -> (
-          match names with
-          | [ name ] -> (
-              match t.tmodule with
-              | Some canonical when List.mem name t.tenv_members ->
-                  [ internal_segment canonical; name ]
-              | _ -> names)
-          | head :: rest -> (
-              match List.assoc_opt head t.tenv_imports with
-              | Some canonical -> internal_segment canonical :: rest
-              | None -> names)
-          | [] -> names))
+      match alias_match with
+      | Some (n, canonical) -> canonical :: drop n names
+      | None -> names)
 
 (* ---- compile-time value materialization ---- *)
 

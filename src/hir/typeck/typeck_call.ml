@@ -303,7 +303,53 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                                  span)
                         | _ -> None)
                     | _ -> None)
-                | None -> None)))
+                | None -> (
+                    (* Cross-module method: a pub free function in an
+                       imported module whose first parameter is [self]
+                       of the receiver type. Identity is the defining
+                       module, carried in the field name for MIR. *)
+                    let candidates =
+                      List.concat_map
+                        (fun (module_id, members) ->
+                          List.filter_map
+                            (fun (m : Hir.member) ->
+                              match (m.mem_kind, m.mem_ty, m.mem_vis) with
+                              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
+                                when m.mem_name = id.name -> (
+                                  match fn_ty.Hir.params with
+                                  | (Some "self", self_ty, _) :: _
+                                    when T.assignable ctx recv_ty self_ty
+                                         || self_ty = Hir.Ty_pointer recv_ty
+                                         || recv_ty = Hir.Ty_pointer self_ty ->
+                                      Some (module_id, fn_ty)
+                                  | _ -> None)
+                              | _ -> None)
+                            members)
+                        ctx.user_modules
+                    in
+                    match candidates with
+                    | (module_id, fn_ty) :: _ ->
+                        let hargs =
+                          check_args_against ctx env span fn_ty args ~check_expr
+                            ~skip_first:true
+                        in
+                        Some
+                          (Typeck_call_fmt.mk fn_ty.Hir.ret
+                             (Hir.Expr_call
+                                ( Hir.Call_method,
+                                  Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
+                                    (Hir.Expr_field
+                                       (hrecv, module_id ^ "\x00" ^ id.name))
+                                    callee.espan,
+                                  {
+                                    Hir.aname = None;
+                                    aspread = false;
+                                    aexpr = hrecv;
+                                    aspan = recv.espan;
+                                  }
+                                  :: hargs ))
+                             span)
+                    | [] -> None))))
     | _ -> None
   in
   match method_attempt with

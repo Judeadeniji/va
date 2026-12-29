@@ -68,13 +68,14 @@ let finish ctx ~name ~span ~annotated ~returns ~body =
             match T.unify ctx existing ty with
             | Some unified -> Some unified
             | None ->
-                error ctx "E0320" rspan
-                  ("this return gives " ^ Hir_pp.ty_to_string ty ^ ", but "
-                 ^ name ^ " already returns "
-                  ^ Hir_pp.ty_to_string existing
-                  ^ " on another path. Make the returns agree, or write the \
-                     return type on " ^ name
-                  ^ " so the mismatch is checked against it");
+                if annotated = None then
+                  error ctx "E0320" rspan
+                    ("this return gives " ^ Hir_pp.ty_to_string ty ^ ", but "
+                   ^ name ^ " already returns "
+                    ^ Hir_pp.ty_to_string existing
+                    ^ " on another path. Make the returns agree, or write the \
+                       return type on " ^ name
+                    ^ " so the mismatch is checked against it");
                 Some existing))
       None returns
   in

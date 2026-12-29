@@ -192,9 +192,14 @@ let rec lower_call ~addr_of_expr ops st e kind callee args =
                   coerce_args st span params (rv :: (ordered @ extras))
               | _ -> rv :: (ordered @ extras)
             in
+            let fn_path =
+              match String.split_on_char '\x00' method_name with
+              | [ module_id; name ] -> [ module_id; name ]
+              | _ -> [ method_name ]
+            in
             let fn_ref =
               B.emit_value st method_name callee.Hir.ety Mir.Prov_static
-                (Mir.Fn_ref [ method_name ]) span
+                (Mir.Fn_ref fn_path) span
             in
             let prov =
               if Mir.is_backdrop_ty e.Hir.ety then
