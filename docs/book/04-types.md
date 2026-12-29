@@ -222,6 +222,13 @@ An array type is `[N]T`: a fixed number `N` of elements of type `T`, stored toge
 of the type, so `[3]i32` and `[4]i32` differ. Indexing is from zero and bounds checked. A bracket literal gets its
 meaning from the expected type; without an annotation, same-typed values infer an array of matching length.
 
+`N` is a compile-time constant and must be 0 or more; a negative length is a compile error whatever the element type.
+There is no fixed limit on the number of elements. The limit is total size: an array type is rejected only when its
+size in bytes exceeds the maximum object size, the largest `isize` value for the target. So `[100000001]u8` is a
+valid type, and so is `[100000000]u64`, while an array whose bytes would overflow that bound is rejected with an
+error naming the element count, the element size, and the maximum. In practice you will run out of memory long
+before you reach the bound; it exists so size arithmetic can never wrap.
+
 A slice type is `[]T`: a view over a run of elements, a pointer plus a length. It does not own its elements and must
 not outlive its backing storage, which the compiler checks ([Memory](08-memory.md) has the full story). Treat a slice
 as a window you look through, not a container you keep. An array converts to a slice implicitly, and `xs[lo..hi]`

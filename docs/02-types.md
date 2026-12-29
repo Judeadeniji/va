@@ -401,6 +401,8 @@ pointer, and the cast is visible.
 
 The "size" column is a descriptive layout note per compilation, not a fixed ABI guarantee: pointer and length widths depend on the target architecture.
 
+Array length `N` is a compile-time constant and must be 0 or more. There is no fixed element-count limit: an array type is rejected only when its total size, `N` times the element stride, exceeds the maximum object size, `isize` max bytes for the target pointer width (decision 0082). Nested arrays multiply through the same bound.
+
 Mutability is governed by binding rules (`var`/`const`), not by a `const` type parameter. A slice view does not elevate an immutable `[N]T` to mutable; writing through a slice requires mutable access at the binding level.
 
 `[N]T` coerces to `[]T` only while the backing storage remains live (see [16 Safety](16-safety.md)); a slice must not outlive its backing storage, and dangling slices are rejected by scope/escape analysis in v0.
