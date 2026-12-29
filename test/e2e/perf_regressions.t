@@ -214,3 +214,56 @@ backtrace, closures still capture, and frame slices still work.
   102 50
   $ ../../src/main.exe run --release-small closure_frame.va
   102 50
+
+Allocator churn: a GPA shared across threads stays correct under
+lock contention (waiters sleep and wake, stats return to zero).
+
+  $ cat > gpa_threads.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > var state: heap.Gpa
+  > fn work(): i64 {
+  >     var total: i64 = 0
+  >     for i in 0..20000 {
+  >         var alloc = unsafe { state.gpa_allocator() }
+  >         var xs = mem.alloc_slice(i64, &alloc, 64)
+  >         if @is_error(xs) { return -1 }
+  >         var ys = xs
+  >         ys[0] = i64(i)
+  >         ys[63] = 1
+  >         total += ys[0] + ys[63]
+  >         mem.free_slice(i64, &alloc, ys)
+  >     }
+  >     return total
+  > }
+  > fn main(): void | error {
+  >     unsafe { state = heap.gpa() }
+  >     thread.scope {
+  >         const a = thread.spawn(work)
+  >         const b = thread.spawn(work)
+  >         const c = thread.spawn(work)
+  >         const d = thread.spawn(work)
+  >         const ra = a.join()
+  >         const rb = b.join()
+  >         const rc = c.join()
+  >         const rd = d.join()
+  >         var total: i64 = 0
+  >         if !@is_error(ra) { total += ra }
+  >         if !@is_error(rb) { total += rb }
+  >         if !@is_error(rc) { total += rc }
+  >         if !@is_error(rd) { total += rd }
+  >         fmt.println("{}", [total])?
+  >     }
+  >     const stats = unsafe { state.gpa_stats() }
+  >     fmt.println("{} {}", [stats.live_allocations, stats.live_bytes])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run gpa_threads.va
+  800040000
+  0 0
+  $ ../../src/main.exe run --release-fast gpa_threads.va
+  800040000
+  0 0

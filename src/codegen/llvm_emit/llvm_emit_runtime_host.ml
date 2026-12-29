@@ -680,27 +680,39 @@ entry:
 |}
              (if t.os = Target.Wasi then 65536 else 4096)
      in
+     (* Three-state futex lock on Linux: 0 free, 1 held with no
+        waiters, 2 held with waiters. Unlock only pays the futex
+        wake syscall when a waiter actually exists; the previous
+        two-state version woke unconditionally, costing one
+        syscall per unlock (two per GPA alloc/free pair). *)
      let lock =
        if t.os = Target.Linux && not t.freestanding then
          {|
 define void @__va_host_lock(ptr %word) {
 entry:
-  br label %try
-try:
-  %old = atomicrmw xchg ptr %word, i32 1 acquire, align 4
-  %got = icmp eq i32 %old, 0
-  br i1 %got, label %done, label %wait
+  %pair = cmpxchg ptr %word, i32 0, i32 1 acquire monotonic, align 4
+  %got = extractvalue { i32, i1 } %pair, 1
+  br i1 %got, label %done, label %slow
+slow:
+  %old = atomicrmw xchg ptr %word, i32 2 acquire, align 4
+  %free = icmp eq i32 %old, 0
+  br i1 %free, label %done, label %wait
 wait:
-  call void @__va_futex_wait(ptr %word, i32 1)
-  br label %try
+  call void @__va_futex_wait(ptr %word, i32 2)
+  br label %slow
 done:
   ret void
 }
 
 define void @__va_host_unlock(ptr %word) {
 entry:
-  store atomic i32 0, ptr %word release, align 4
+  %old = atomicrmw xchg ptr %word, i32 0 acq_rel, align 4
+  %waiters = icmp eq i32 %old, 2
+  br i1 %waiters, label %wake, label %done
+wake:
   call void @__va_futex_wake(ptr %word)
+  br label %done
+done:
   ret void
 }
 |}
