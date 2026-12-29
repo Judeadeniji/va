@@ -202,6 +202,7 @@ let fn_symbol ctx (item : Ast.item) =
           skind =
             (if f.fextern <> None then Name_res.Extern_fn
              else Name_res.Module_fn);
+          sdecl = Name_res.Decl_other;
           svis = visibility f.fvis;
           sspan = f.fname.nspan;
         }
@@ -258,6 +259,11 @@ let module_env checker ctx (file : Ast.file) =
                        || match ty with Hir.Ty_module _ -> true | _ -> false
                      then Name_res.Import
                      else Name_res.Module_binding);
+                  sdecl =
+                    (match b.bkind with
+                    | Ast.Bind_const -> Name_res.Decl_const
+                    | Ast.Bind_comptime_const -> Name_res.Decl_comptime_const
+                    | Ast.Bind_var -> Name_res.Decl_var);
                   svis = visibility b.bvis;
                   sspan = id.nspan;
                 }

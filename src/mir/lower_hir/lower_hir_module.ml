@@ -122,7 +122,7 @@ and make_ops ~bind_pattern ~lower_block () : B.ops =
                         Hir.idesc =
                           Hir.Item_binding
                             {
-                              bkind = Hir.Bind_bare;
+                              bkind = Hir.Bind_const;
                               bpattern =
                                 {
                                   Hir.pty = cty;

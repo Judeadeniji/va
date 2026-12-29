@@ -170,10 +170,11 @@ in is comptime extern asm unsafe error
 
 - `let` is removed. `const` is a **runtime immutable** binding by default:
   its value is stored at run time and cannot be reassigned (except by shadowing
-  in a nested scope). `comptime const` declares a true compile‑time constant —
-  its initializer must be computable at compile time. Immutable runtime bindings
-  are bare (`name = expr` or `name: T = expr`, D-VAL-1); `var` marks mutable
-  runtime bindings. There is no `val` keyword.
+  in a nested scope). `comptime const` declares a true compile-time constant —
+  its initializer must be computable at compile time. Immutable runtime
+  bindings use `const` (`const name = expr` or `const name: T = expr`); `var`
+  marks mutable runtime bindings. A bare `name = expr` only reassigns an
+  existing `var`; it never declares. There is no `val` keyword.
 - `union` is removed. Union types follow TypeScript and are written with `|`
   (D-TYP-16). There is no untagged `union` type keyword; C-style untagged
   storage is Q-TYP-12 / Q-SYS-7.
@@ -197,8 +198,8 @@ in is comptime extern asm unsafe error
   D-ERR-8, and D-ERR-3, accepted).
 
 `error` is included in the frozen list because the error-value design uses it as syntax; it was omitted from the earlier draft list. `errdefer` is included alongside `defer` to match the cleanup pair in D-CTL-6. `orelse` was removed by amendment (2026-12-20) in favor of `||`. `const` is a **runtime immutable** binding by default; `comptime const`
-is a true compile-time constant. Runtime bindings add no new keyword: bare
-bindings are immutable and `var` is mutable (D-VAL-1).
+is a true compile-time constant. Every declaration carries its keyword:
+`const` is immutable and `var` is mutable.
 
 **Why.** ASCII identifiers keep the lexer trivial and avoid normalisation
 questions (NFC vs NFD) that have bitten other languages. Reserving keywords
@@ -210,10 +211,9 @@ keyword with a grammar form that is either clearer (`T(x)`, `A | B`,
 **Alternatives.** Contextual keywords (Rust, Swift) allow nicer field names at
 the cost of parser complexity; only `test` and `package` are contextual here.
 Unicode identifiers (most modern languages) are a real accessibility question
-and are deferred, not rejected. Keeping `let` alongside bare bindings and `var`
+and are deferred, not rejected. Keeping `let` alongside `const` and `var`
 was rejected as an extra keyword for the same role. A `val` keyword for
-immutable runtime bindings was also rejected: bare bindings are already
-immutable by default (D-VAL-1).
+immutable runtime bindings was also rejected: `const` already fills it.
 
 ### D-SYN-6 — Operators and precedence
 
@@ -268,7 +268,7 @@ marking mutable runtime bindings.
 
 ```
 const count: u32 = 0      // runtime immutable binding (D-VAL-1)
-greeting = "hello"        // immutable runtime binding, inferred type
+const greeting = "hello"  // immutable runtime binding, inferred type
 var total: i32 = 0        // mutable runtime binding
 fn add(a: i32, b: i32): i32 { ... }
 struct Point { x: f64, y: f64 }
@@ -283,14 +283,14 @@ Rules:
   type, and no `name Type`.
 - A function's return type follows the parameter list after a colon:
   `fn f(x: i32): i32`.
-- `const` declares a **runtime immutable** binding (D-VAL-1). `comptime const`
-  declares a true compile-time constant (D-VAL-2). Immutable runtime
-  bindings are bare: `name: T = expr` or `name = expr`; mutable runtime
-  bindings use `var` (D-VAL-1). There is no `val` keyword.
+- `const` declares a **runtime immutable** binding. `comptime const`
+  declares a true compile-time constant (D-VAL-2). Mutable runtime bindings
+  use `var`. A bare `name = expr` is reassignment of an existing `var` only,
+  never a declaration. There is no `val` keyword.
 - A binding without an annotation takes its type from the initializer. A
   mutable binding without an initializer requires an annotation and is
-  zero-initialized: `var x: i32` (D-VAL-5). Bare immutable bindings, `const`,
-  and `comptime const` require an initializer.
+  zero-initialized: `var x: i32` (D-VAL-5). `const` and `comptime const`
+  require an initializer.
 - Type declarations (`struct`, `enum`, `enum(error)`, `type`) do not take a
   binding keyword.
 
@@ -298,13 +298,13 @@ Rules:
 describe values. It also keeps the left margin readable when names are long,
 and it is what the TypeScript and Zig users we are borrowing from expect.
 `const` marks runtime immutable values, `comptime const` marks compile-time
-constants (D-VAL-1, D-VAL-2), and `var` is the one runtime keyword, marking
-mutability rather than duplicating the default.
+constants (D-VAL-2), and `var` marks mutability. Every declaration spells
+out which it is, so a bare `name = expr` unambiguously means reassignment.
 
 **Alternatives.** TypeScript's `const x: number = 1` is a runtime immutable
 binding, not a compile-time constant; VA separates those meanings (D-VAL-2).
 TypeScript's `let` was removed by D-SYN-5. A `val` keyword was rejected as a
-second keyword for the immutable default (D-VAL-1). C's `int x` and Go's
+second keyword for the immutable default. C's `int x` and Go's
 `var x int` are rejected: both put the type before the name, which does not
 scale to long or nested types.
 
@@ -366,10 +366,9 @@ Until that file exists, the skeleton is:
 file        := item*
 item        := decl
 decl        := fn_decl | struct_decl | enum_decl | enum_error_decl | type_decl
-             | const_decl | bind_decl | var_decl | extern_decl
+             | const_decl | var_decl | extern_decl
 fn_decl     := "pub"? "fn" ident "(" params? ")" (":" type)? block
-const_decl  := "const" ident (":" type)? "=" expr
-bind_decl   := ident (":" type)? "=" expr
+const_decl  := "comptime"? "const" ident (":" type)? "=" expr
 var_decl    := "var" ident (":" type)? ("=" expr)?
 enum_error_decl := "enum" "(" "error" ")" ident "{" ident ("," ident)* "}"
 block       := "{" stmt* "}"
@@ -378,10 +377,10 @@ stmt        := decl | expr_stmt | "return" expr? | ...
 
 There is no `import` production: `@import("path")` is a compiler intrinsic
 (D-MOD-2), so `const io = @import("std/io")` is an ordinary
-`const_decl` (a compile-time constant). `bind_decl` is the bare immutable
-runtime binding (D-VAL-1); `var_decl` is the mutable form, and `enum_error_decl`
-is the `enum(error)` error enum (D-ERR-8). `bind_decl` and assignment share `name
-= expr`; whether the name is already visible decides which it is (D-VAL-1).
+`const_decl` (a runtime immutable binding, or a compile-time constant with
+`comptime`). `var_decl` is the mutable form, and `enum_error_decl`
+is the `enum(error)` error enum (D-ERR-8). A bare `name = expr` statement is
+assignment to an existing `var` only; it never declares a name.
 Statement boundaries are newlines, per D-SYN-2; the grammar file will express
 the continuation rule as a line-joining pre-pass in the lexer.
 

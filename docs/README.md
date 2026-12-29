@@ -168,7 +168,7 @@ Decisions defined inline in the numbered documents:
 | D-TYP-12 | Casting rules | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [02-types.md](02-types.md) |
 | D-TYP-21 | No generics in v0 | Accepted (2026-12-19) | [02-types.md](02-types.md) |
 | D-TYP-22 | Generics via `comptime` type parameters (direction) | Accepted (user-ratified 2026-12-21; direction only) | [02-types.md](02-types.md) |
-| D-VAL-1 | Binding forms | Accepted (2026-12-19) | [03-values-and-bindings.md](03-values-and-bindings.md) |
+| D-VAL-1 | Binding forms | Accepted (2026-12-19); bare-binding part superseded 2026-12-29 (decisions/0069) | [03-values-and-bindings.md](03-values-and-bindings.md) |
 | D-VAL-2 | Constants and `comptime const` | Accepted (2026-12-19) | [03-values-and-bindings.md](03-values-and-bindings.md) |
 | D-VAL-3 | Scope rules | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [03-values-and-bindings.md](03-values-and-bindings.md) |
 | D-VAL-4 | Shadowing | Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20) | [03-values-and-bindings.md](03-values-and-bindings.md) |

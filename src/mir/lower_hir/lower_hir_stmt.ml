@@ -36,6 +36,47 @@ let rec bind_pattern ops st (pat : Hir.pattern) value =
         fields
   | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_invalid -> ()
 
+(* Bare pattern assignment stores into existing slots/globals; it never
+   creates a binding. *)
+let rec assign_pattern ops st (pat : Hir.pattern) value =
+  let span = pat.Hir.pspan in
+  match pat.Hir.pdesc with
+  | Hir.Pat_name name -> (
+      match B.lookup st name with
+      | Some slot ->
+          B.emit st (Mir.Store (slot, E.coerce st value slot.Mir.sty span)) span
+      | None ->
+          if List.mem name st.B.global_names then
+            let addr =
+              B.emit_value st name (Hir.Ty_pointer pat.Hir.pty) Mir.Prov_static
+                (Mir.Global_ref [ name ]) span
+            in
+            B.emit st
+              (Mir.Store_ptr (addr, E.coerce st value pat.Hir.pty span))
+              span)
+  | Hir.Pat_wildcard -> ()
+  | Hir.Pat_tuple pats ->
+      List.iteri
+        (fun i (sub : Hir.pattern) ->
+          let elem =
+            B.emit_value st "elem" sub.Hir.pty value.Mir.vprov
+              (Mir.Extract (value, string_of_int i))
+              span
+          in
+          assign_pattern ops st sub elem)
+        pats
+  | Hir.Pat_record (_, fields) ->
+      List.iter
+        (fun (field, (sub : Hir.pattern)) ->
+          let elem =
+            B.emit_value st field sub.Hir.pty value.Mir.vprov
+              (Mir.Extract (value, field))
+              span
+          in
+          assign_pattern ops st sub elem)
+        fields
+  | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ | Hir.Pat_invalid -> ()
+
 let defers_above st count =
   let entries = B.defer_snapshot st in
   let total = List.length entries in
@@ -209,7 +250,7 @@ and lower_assign ops st stmt target op rhs =
   match target with
   | Hir.Target_pattern pat ->
       let value = ops.B.expr st rhs in
-      bind_pattern ops st pat value
+      assign_pattern ops st pat value
   | Hir.Target_expr expr -> (
       match expr.Hir.edesc with
       | Hir.Expr_name [ name ] -> (

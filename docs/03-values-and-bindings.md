@@ -12,41 +12,47 @@ in [08 Modules](08-modules-and-packages.md).
 
 ### D-VAL-1 — Binding forms
 
-**Status: Accepted (2026-12-19).** `const` is a **runtime immutable**
-binding by default: its value is stored at run time and cannot be reassigned
-(except by shadowing in a nested scope). `comptime const` declares a true
-compile‑time constant — its initializer must be computable at compile time,
-and it may be used wherever a compile-time value is required (array lengths,
-enum backing values, `comptime if`). There is no `val` keyword. Immutable
-runtime bindings are bare (`name = expr` or `name: T = expr`); `var` marks
-mutable runtime bindings.
+**Status: Accepted (2026-12-19); amended 2026-12-29 by user ruling (see
+docs/decisions/0069).** `const` is a **runtime immutable** binding: its value
+is stored at run time and cannot be reassigned (except by shadowing in a
+nested scope). `comptime const` declares a true compile-time constant — its
+initializer must be computable at compile time, and it may be used wherever a
+compile-time value is required (array lengths, enum backing values,
+`comptime if`). `var` marks mutable runtime bindings. A bare `name = expr`
+only reassigns an existing `var`; it never declares. There is no `val`
+keyword.
 
 ```
-name: T = expr           // immutable runtime binding, explicit type
-name = expr              // immutable runtime binding, type inferred
+const name: T = expr     // immutable runtime binding, explicit type
+const name = expr        // immutable runtime binding, type inferred
+comptime const name = expr // compile-time constant
 var name: T = expr       // mutable runtime binding, explicit type
 var name = expr          // mutable runtime binding, type inferred
 var name: T              // mutable binding, zero-initialized (D-VAL-5)
+name = expr              // reassignment; name must already be a var
 ```
 
 The annotation is `name: Type`, after the colon, as in D-SYN-8 and in
 TypeScript and Zig. Every runtime binding is initialized at its point of
 declaration, either explicitly, by zero-initialization, or by starting as a
-`null` optional (D-VAL-5). `const` is separate and lives in D-VAL-2.
+`null` optional (D-VAL-5).
 
-**Disambiguation.** At the start of a block, `name = expr` is a binding when
-`name` is not visible in an enclosing scope, and an assignment when it is
-visible. Assignment to a bare binding is an error because it is immutable. To
-shadow a visible name with an immutable binding, give the annotation:
-`name: T = expr`. Same-scope redeclaration is always an error (D-VAL-4).
+**Disambiguation.** There is none: `const`/`comptime const`/`var` declare,
+and a bare `name = expr` reassigns. Assigning to an undeclared name is an
+error that shows the `const`/`var` spellings; assigning to a `const` or
+`comptime const` is an error naming the declaration and suggesting `var`.
+Shadowing a visible name in an inner scope uses a fresh `const` or `var`
+declaration. Same-scope redeclaration is always an error (D-VAL-4).
+Parameters, `for` patterns, switch payload bindings, and local function
+declarations bind by position and take no keyword; they are immutable.
 
-**Why.** `const` means a value known at compile time. At runtime there is one
-keyword, `var`, and it always means mutable; a binding without it cannot be
-reassigned. Adding a second runtime-binding keyword for the default case would
-be a word to learn and read for no difference in semantics.
+**Why.** Every declaration spells out whether the value may change, and a
+bare assignment can only mean one thing. The earlier bare-binding form made
+`name = expr` mean declaration or assignment depending on visibility, which
+hid both intent and mistakes.
 
-**Alternatives.** A `val` keyword alongside `var`: rejected (2026-12-19) as a
-second runtime-binding keyword for the immutable default. `let`/`var`
+**Alternatives.** Bare immutable bindings (the original D-VAL-1): superseded
+2026-12-29. A `val` keyword alongside `var`: rejected. `let`/`var`
 (TypeScript): `let` was removed by D-SYN-5. `let mut` (Rust), `:=` vs `=`
 (Go, Odin): rejected because mutability becomes punctuation or two decisions.
 
@@ -68,8 +74,8 @@ and the value is baked into the binary. Taking the address of a `comptime const`
 is valid; taking the address of a plain `const` is an error because its
 address is not emitted.
 
-`const` is not a runtime immutable variable. Runtime immutable bindings use
-the form in D-VAL-1; mutable bindings use `var`.
+Plain `const` is the runtime immutable binding; `comptime const` is the
+compile-time constant; mutable bindings use `var`.
 
 **Why.** A constant should be a value the compiler knows, not a runtime
 variable with a promise attached. Separating compile-time constants from
@@ -104,14 +110,14 @@ cycles, and a cycle is a compile error.)
 ### D-VAL-4 — Shadowing
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Shadowing is allowed in an inner scope. Shadowing in the *same*
-scope is an error. Shadowing a bare immutable binding with a `var` (or vice
-versa) is allowed.
+scope is an error. Shadowing a `const` with a `var` (or vice versa) in an
+inner scope is allowed.
 
 **Why.** Allowing inner shadowing makes `x: T = x + 1` work and keeps closures
 convenient. Forbidding same-scope shadowing catches copy-paste bugs like two
-`buf = ...` lines in one function body. A bare `name = expr` in an inner scope
-is an assignment when `name` is already visible; use an annotation to shadow
-with an immutable binding (D-VAL-1).
+`const buf = ...` lines in one function body. A bare `name = expr` in an
+inner scope reassigns the visible `var`; shadow it with a fresh `const` or
+`var` declaration instead.
 
 **Alternatives.** Forbid all shadowing (Go's linter culture). Rejected: it
 forces invented names like `x2`, which hide intent.
@@ -125,10 +131,9 @@ no uninitialized state and no `@undefined()` marker.
 
 - A `var` binding without an initializer is zero-initialized to its type's
   all-zero value: `0`, `false`, zeroed aggregate fields, or `null` for an
-  optional. Bare immutable bindings (without `const`) always require an
-initializer. `const` (plain) always requires an initializer (the value exists
-at run time). `comptime const` always requires a compile-time computable
-initializer.
+  optional. `const` always requires an initializer (the value exists at run
+  time). `comptime const` always requires a compile-time computable
+  initializer.
 - Zero-initialization is permitted only when the all-zero value is valid for
   the type. A non-nullable pointer, a non-zero enum tag, or another type with
   no valid all-zero value must be initialized explicitly, or declared as an
@@ -149,16 +154,18 @@ defined default for value types.
 ### D-VAL-6 — Assignment and destructuring
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Assignment is a statement. Compound assignment (`+=`, `<<=`, and
-friends) exists. Destructuring is allowed in bare immutable bindings, `var`,
-`for`, and function parameters:
+friends) exists. Destructuring declarations use `const` or `var`;
+destructuring also appears in `for` and function parameters. A bare pattern
+only reassigns existing `var` names:
 
 ```
-[a, b] = pair
-Point { x, y } = p
+const [a, b] = pair
+const Point { x, y } = p
+[a, b] = pair   // reassigns existing var a and b
 ```
 
 Destructuring an enum requires a `switch` (see
-[04 Control flow](04-control-flow.md)); bare bindings and `var` only destructure
+[04 Control flow](04-control-flow.md)); `const`/`var` only destructure
 products.
 
 **Why.** Products are total, so destructuring them cannot fail. Sums are
@@ -185,11 +192,11 @@ one function, if the compiler can tell.)
   resource must register cleanup explicitly:
 
   ```va
-  f = fs.open(path)?
+  const f = fs.open(path)?
   defer f.close()
   ```
-- **Q-VAL-2** (Closed 2026-12-20 by D-VAL-8) Are bindings allowed to be pattern-matched in bare bindings and
-  `var`, or is that `switch` only? (Proposal: products bare/`var`, sums in
+- **Q-VAL-2** (Closed 2026-12-20 by D-VAL-8) Are bindings allowed to be pattern-matched in `const`/`var`
+  declarations, or is that `switch` only? (Products in `const`/`var`, sums in
   `switch`.)
 - **Q-VAL-3** (Closed 2026-12-19 by D-VAL-5) There is no uninitialized storage.
   Every binding is zero-initialized or starts as an optional `null`; types with
@@ -198,9 +205,10 @@ one function, if the compiler can tell.)
   persistent storage inside functions? No — only compile-time `const`
   declarations are allowed inside functions; persistent mutable state is
   explicit at module scope.
-- **Q-VAL-5** (Closed 2026-12-19 by D-VAL-1) No `val` keyword: immutable runtime
-  bindings are bare (`name = expr`), mutable bindings use `var`, and `const` is
-  compile-time only.
+- **Q-VAL-5** (Closed 2026-12-19; amended 2026-12-29) No `val` keyword:
+  immutable runtime bindings use `const`, compile-time constants use
+  `comptime const`, mutable bindings use `var`, and a bare `name = expr`
+  only reassigns an existing `var`.
 
 ## Cross-references
 

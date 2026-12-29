@@ -242,7 +242,7 @@ let registry =
        in this spot." );
     ( "E0109",
       "A declaration or statement was expected here, for example `fn main() { \
-       ... }` or `x = 42`." );
+       ... }` or `const x = 42`." );
     ( "E0110",
       "Generic types like `Box<T>` are not supported. Write a concrete type \
        instead, for example `Box` with an `i32` field." );

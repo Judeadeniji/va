@@ -2,7 +2,7 @@ open Typeck_state
 module Ast = Va_syntax.Ast
 module T = Typeck_types
 
-let define_local ctx env name ty mutable_ span =
+let define_local_kind ctx env name ty mutable_ decl span =
   check_import_shadow ctx name span;
   (* A fresh binding shadows any narrowed outer binding of the same name. *)
   let env', dup =
@@ -12,6 +12,7 @@ let define_local ctx env name ty mutable_ span =
         sty = ty;
         smutable = mutable_;
         skind = Name_res.Local;
+        sdecl = decl;
         svis = Hir.Private;
         sspan = span;
       }
@@ -20,7 +21,11 @@ let define_local ctx env name ty mutable_ span =
     error ctx "E0201" span ("redeclaration of `" ^ name ^ "` in the same scope");
   env'
 
-let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
+let define_local ctx env name ty mutable_ span =
+  define_local_kind ctx env name ty mutable_ Name_res.Decl_pattern span
+
+let rec check_pattern_kind checker ctx env ty mutable_ decl (pat : Ast.pattern)
+    =
   let span = pat.pat_span in
   let mk_pat pdesc = { Hir.pty = ty; pdesc; pspan = span } in
   match pat.pat_desc with
@@ -28,7 +33,7 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
   | Ast.Pat_name id ->
       (* A name matching an enum variant in switch position is handled by
          Pat_path; here it always binds (D-VAL-8 irrefutable bindings). *)
-      ( define_local ctx env id.name ty mutable_ id.nspan,
+      ( define_local_kind ctx env id.name ty mutable_ decl id.nspan,
         mk_pat (Hir.Pat_name id.name) )
   | Ast.Pat_tuple pats -> (
       match ty with
@@ -36,7 +41,9 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
           let env', hpats =
             List.fold_left2
               (fun (env, acc) elem p ->
-                let env', hp = check_pattern checker ctx env elem mutable_ p in
+                let env', hp =
+                  check_pattern_kind checker ctx env elem mutable_ decl p
+                in
                 (env', hp :: acc))
               (env, []) elems pats
           in
@@ -75,8 +82,8 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
                           }
                     in
                     let env', hp =
-                      check_pattern checker ctx env field.Hir.fty mutable_
-                        sub_pat
+                      check_pattern_kind checker ctx env field.Hir.fty mutable_
+                        decl sub_pat
                     in
                     (env', (id.Ast.name, hp) :: acc)
                 | None ->
@@ -171,3 +178,6 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
           (env', mk_pat (Hir.Pat_path (enum_path @ [ variant ])))
       | [] -> (env, mk_pat Hir.Pat_invalid))
   | Ast.Pat_invalid -> (env, mk_pat Hir.Pat_invalid)
+
+let check_pattern checker ctx env ty mutable_ pat =
+  check_pattern_kind checker ctx env ty mutable_ Name_res.Decl_pattern pat

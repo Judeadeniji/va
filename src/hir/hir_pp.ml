@@ -350,7 +350,6 @@ and vis_to_string = function
   | Pub_package -> "pub(package) "
 
 and binding_kind = function
-  | Bind_bare -> "bind"
   | Bind_const -> "const"
   | Bind_comptime_const -> "comptime-const"
   | Bind_var -> "var"

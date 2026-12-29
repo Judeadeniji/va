@@ -53,7 +53,6 @@ let item_end (item : Ast.item) =
 let binding p st (binding : Ast.binding) =
   let kind =
     match binding.Ast.bkind with
-    | Ast.Bind_bare -> D.empty
     | Ast.Bind_const -> D.text "const "
     | Ast.Bind_comptime_const -> D.text "comptime const "
     | Ast.Bind_var -> D.text "var "
@@ -70,8 +69,7 @@ let binding p st (binding : Ast.binding) =
   | None -> (
       match binding.Ast.bkind with
       | Ast.Bind_var -> D.empty
-      | Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const ->
-          raise T.Unrepresentable)
+      | Ast.Bind_const | Ast.Bind_comptime_const -> raise T.Unrepresentable)
 
 let variant p st (variant : Ast.variant) =
   Format_type.docs_attrs p st ~upto:variant.Ast.vspan.Span.start_off

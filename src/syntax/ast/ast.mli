@@ -219,9 +219,9 @@ and stmt_desc =
   | Stmt_decl of item  (** A declaration in statement position. *)
   | Stmt_expr of expr
   | Stmt_assign of assign_target * assign_op * expr
-      (** Assignment is a statement, not an expression (D-SYN-6). A bare
-          [name = expr] also lands here: whether it binds or assigns depends on
-          name visibility (D-VAL-1) and is decided in HIR. *)
+      (** Assignment is a statement, not an expression. A bare [name = expr]
+          only reassigns an existing mutable binding; declarations require
+          [const], [comptime const], or [var]. *)
   | Stmt_return of expr option
   | Stmt_break of ident option * expr option  (** [break], [break :outer v]. *)
   | Stmt_continue of ident option
@@ -249,7 +249,6 @@ and assign_op =
   | Assign_shr
 
 and binding_kind =
-  | Bind_bare  (** [name = expr] / [name: T = expr], immutable (D-VAL-1). *)
   | Bind_const  (** [const name = expr], runtime immutable (D-SYN-5). *)
   | Bind_comptime_const  (** [comptime const name = expr] (D-VAL-2). *)
   | Bind_var

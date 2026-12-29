@@ -3,8 +3,8 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
 
   $ cat > lits.va <<'EOF'
   > fn main(): i32 {
-  >     x: u64 = 18446744073709551615
-  >     y: i64 = -9223372036854775808
+  >     const x: u64 = 18446744073709551615
+  >     const y: i64 = -9223372036854775808
   >     if x > 9223372036854775807 && y < 0 { 42 } else { 0 }
   > }
   > EOF
@@ -68,7 +68,7 @@ Narrowing payloads and captures:
   $ cat > narrow.va <<'VAEOF'
   > enum(error) E { Bad }
   > fn f(): i32 | E { 42 }
-  > fn main(): i32 { v = f()
+  > fn main(): i32 { const v = f()
   >     if @is_error(v) { 0 } else { v }
   > }
   > VAEOF
@@ -99,7 +99,7 @@ Escape analysis crosses blocks and derived slices:
 
   $ cat > escape.va <<'VAEOF'
   > fn bad(c: bool): []i32 { var buf: [3]i32 = [1, 2, 3]
-  >     s = buf[0..2]
+  >     const s = buf[0..2]
   >     if c { }
   >     s }
   > fn main(): i32 { bad(true)[0] }
@@ -158,7 +158,7 @@ Switch payload fields, guard bindings, errdefer on error exit:
 
   $ cat > switch.va <<'VAEOF'
   > enum Shape { Rect(w: i32, h: i32), Empty }
-  > fn main(): i32 { s = Shape.Rect(w: 4, h: 2)
+  > fn main(): i32 { const s = Shape.Rect(w: 4, h: 2)
   >     switch s {
   >     case Shape.Rect => |a, b| { a * 10 + b }
   >     case Shape.Empty { 0 }
@@ -172,7 +172,7 @@ Switch payload fields, guard bindings, errdefer on error exit:
   > fn f(): i32 | E { errdefer unsafe { g = g * 10 + 1 }
   >     defer unsafe { g = g * 10 + 2 }
   >     E.Bad }
-  > fn main(): i32 { v = f()
+  > fn main(): i32 { const v = f()
   >     if @is_error(v) { unsafe { g } } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run errdefer.va; echo $?
@@ -187,8 +187,8 @@ Rest parameters, for over arrays, annotated block binding:
   $ ../../src/main.exe run rest.va; echo $?
   42
   $ cat > shadow.va <<'VAEOF'
-  > fn main(): i32 { x = 41
-  >     var y: i32 = { x: i32 = 42
+  > fn main(): i32 { const x = 41
+  >     var y: i32 = { const x: i32 = 42
   >         x }
   >     y }
   > VAEOF
@@ -203,8 +203,8 @@ Missing main, float literals, NaN, equality contents:
   1
   $ cat > eq.va <<'VAEOF'
   > enum E { A(n: i32), B }
-  > fn main(): i32 { s = "hello world"
-  >     x = 0.0 / 0.0
+  > fn main(): i32 { const s = "hello world"
+  >     const x = 0.0 / 0.0
   >     if s[0..5] == "hello" && E.A(n: 1) != E.A(n: 2) && x != x && 1.0e30 > 1.0 { 42 } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run eq.va; echo $?
@@ -244,7 +244,7 @@ Alias mutation while narrowed rejected:
   > enum(error) E { Bad }
   > fn main(): i32 {
   >     var v: i32 | E = 41
-  >     p = &v
+  >     const p = &v
   >     if @is_error(v) { return 1 }
   >     unsafe { *p = E.Bad }
   >     v + 1
@@ -256,13 +256,13 @@ Alias mutation while narrowed rejected:
 Closure use-then-shadow capture and unique closure symbols:
 
   $ cat > clo.va <<'VAEOF'
-  > fn a(): i32 { x = 10
-  >     f = fn(): i32 { y = x + 1
-  >         x: i32 = 100
+  > fn a(): i32 { const x = 10
+  >     const f = fn(): i32 { const y = x + 1
+  >         const x: i32 = 100
   >         y + x }
   >     f() }
-  > fn b(): i32 { x = 20
-  >     g = fn(): i32 { x + 1 }
+  > fn b(): i32 { const x = 20
+  >     const g = fn(): i32 { x + 1 }
   >     g() }
   > fn main(): i32 { if a() + b() == 132 { 42 } else { 0 } }
   > VAEOF
@@ -302,10 +302,10 @@ Real OS threads: spawn/join, panic propagation, detach:
   > const thread = @import("thread")
   > var g: i32 = 0
   > fn main(): i32 {
-  >     h = thread.spawn(fn(x: i32): i32 { unsafe { g = 7 }
+  >     const h = thread.spawn(fn(x: i32): i32 { unsafe { g = 7 }
   >         x + 1 }, [41])
-  >     before = unsafe { g }
-  >     r = h.join()
+  >     const before = unsafe { g }
+  >     const r = h.join()
   >     if @is_error(r) { return 1 }
   >     if before != 0 { return 2 }
   >     if unsafe { g } != 7 { return 3 }
@@ -317,9 +317,9 @@ Real OS threads: spawn/join, panic propagation, detach:
   $ cat > thrpanic.va <<'VAEOF'
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     h = thread.spawn(fn(x: i32): i32 { panic("boom")
+  >     const h = thread.spawn(fn(x: i32): i32 { panic("boom")
   >         x }, [42])
-  >     r = h.join()
+  >     const r = h.join()
   >     if @is_error(r) { 42 } else { 1 }
   > }
   > VAEOF
@@ -328,7 +328,7 @@ Real OS threads: spawn/join, panic propagation, detach:
   $ cat > thrdetach.va <<'VAEOF'
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     h = thread.spawn(fn(x: i32): i32 { while true { }
+  >     const h = thread.spawn(fn(x: i32): i32 { while true { }
   >         x }, [42])
   >     h.detach()
   >     42
@@ -354,8 +354,8 @@ Diamond imports deduplicated, imported type identity, dump loads imports:
   > const c = @import("./c.va")
   > const d = @import("./d.va")
   > fn take(s: d.S): i32 { s.x }
-  > fn main(): i32 { x = b.via_b()
-  >     y = c.via_c()
+  > fn main(): i32 { const x = b.via_b()
+  >     const y = c.via_c()
   >     if x * 10 + y != 12 { return 1 }
   >     take(d.make()) }
   > VAEOF
@@ -383,7 +383,7 @@ Comptime floats, block enforcement, comptime-if, test exclusion:
   >     helper()
   > }
   > test "bad" {
-  >     x: i32 = "nope"
+  >     const x: i32 = "nope"
   > }
   > VAEOF
   $ ../../src/main.exe run ct.va; echo $?
@@ -399,9 +399,9 @@ Formatter trivia/spacing and invalid syntax:
 
   $ cat > fmt.va <<'VAEOF'
   > fn f( x:i32 ):i32{
-  > s="{ not a brace }"
+  > const s="{ not a brace }"
   >  // } comment brace
-  > y=x+1
+  > const y=x+1
   > if y>0{return y}
   > 0
   > }
@@ -409,9 +409,9 @@ Formatter trivia/spacing and invalid syntax:
   > VAEOF
   $ ../../src/main.exe fmt fmt.va && cat fmt.va
   fn f(x: i32): i32 {
-      s = "{ not a brace }"
+      const s = "{ not a brace }"
       // } comment brace
-      y = x + 1
+      const y = x + 1
       if y > 0 { return y }
       0
   }
@@ -445,9 +445,9 @@ Out-parameter must-consume transfer:
   > }
   > fn main(): i32 {
   >     var h = thread.spawn(fn(): i32 { 1 })
-  >     r0 = h.join()
+  >     const r0 = h.join()
   >     produce(&h)
-  >     r = h.join()
+  >     const r = h.join()
   >     if (@is_error(r)) { 0 } else { r }
   > }
   > VAEOF
@@ -478,7 +478,7 @@ Package add/update/lockfile:
 
 Debug info, sanitizer diagnostic, Windows link:
 
-  $ printf 'fn helper(x: i32): i32 { y = x + 1\n y }\nfn main(): i32 { helper(41) }\n' > dbg.va
+  $ printf 'fn helper(x: i32): i32 { const y = x + 1\n y }\nfn main(): i32 { helper(41) }\n' > dbg.va
   $ VA_DUMP_LLVM=1 ../../src/main.exe dump dbg.va > dbg.ll
   $ grep -c DISubprogram dbg.ll; true
   2

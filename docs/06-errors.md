@@ -86,9 +86,9 @@ The call-site forms are postfix `?` to propagate and the `@is_error(x)` intrinsi
 to check with type narrowing:
 
 ```
-f = fs.open(path)?          // propagate on error; yields the file
+const f = fs.open(path)?          // propagate on error; yields the file
 
-result = fs.open(path)
+const result = fs.open(path)
 if @is_error(result) {
     // result is narrowed to its closed error set
     switch result {

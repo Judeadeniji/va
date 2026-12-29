@@ -53,7 +53,7 @@ let at_decl st =
           | Token.Literal (Token.String | Token.Raw_string) -> true
           | _ -> false)
       | _ -> (
-          (* Annotated bare binding: [name: T = expr]. *)
+          (* Annotated declaration without a keyword (rejected in item parsing): [name: T = expr]. *)
           match S.peek2_kind st with
           | Token.Punct Token.Colon -> true
           | _ -> false))

@@ -13,6 +13,6 @@
   created package demo
   $ ls demo/src
   main.va
-  $ printf 'const thread = @import("thread")\nfn main(): i32 {\n    handle = thread.spawn(fn(x: i32): i32 { x + 1 }, [41])\n    r = handle.join()\n    if @is_error(r) { 1 } else { r }\n}\n' > spawn.va
+  $ printf 'const thread = @import("thread")\nfn main(): i32 {\n    const handle = thread.spawn(fn(x: i32): i32 { x + 1 }, [41])\n    const r = handle.join()\n    if @is_error(r) { 1 } else { r }\n}\n' > spawn.va
   $ ../../src/main.exe run spawn.va
   [42]

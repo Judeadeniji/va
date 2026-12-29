@@ -20,7 +20,7 @@ let%expect_test "removed keywords get migration hints" =
   Test_harness.print_parse_errors "fn f(): void {\n    loop {\n    }\n}\n";
   [%expect
     {|
-    E0115: `let` is not VA syntax. Write `x = 42` for a value that never changes, or `var x = 42` if it changes
+    E0115: `let` is not VA syntax. Write `const x = 42` for a value that never changes, or `var x = 42` if it changes
     E0115: `import` is not VA syntax. Write `const name = @import("path")`
     E0115: `loop` is not VA syntax. Write `while true { ... }`
     |}]
@@ -74,7 +74,8 @@ let%expect_test "statement termination and top level" =
   [%expect
     {|
     E0112: expected end of line after statement (statements end at newlines; there are no semicolons), found identifier `y`
-    ok
+    E0120: declarations need `const` or `var`: write `const x = ...` for a value that never changes, or `var x = ...` if it changes. Bare `x = ...` only reassigns an existing `var`
+    E0120: declarations need `const` or `var`: write `const y = ...` for a value that never changes, or `var y = ...` if it changes. Bare `y = ...` only reassigns an existing `var`
     E0113: statements cannot live at the top level of a file. Put this inside a function, for example `fn main() { ... }`
     |}]
 
@@ -143,6 +144,7 @@ let%expect_test "garbage does not crash" =
     E0108: expected `{`, found end of file
     E0103: unterminated string literal
     E0108: expected an enum name, found `{`
+    E0120: declarations need `const` or `var`: write `const x = ...` for a value that never changes, or `var x = ...` if it changes. Bare `x = ...` only reassigns an existing `var`
     E0109: expected an expression, found `=`
     E0112: expected end of line after declaration, found `=`
     |}]

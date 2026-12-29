@@ -12,7 +12,7 @@ arity and operand misuse are diagnostics, never silent zeroes.
   exit=42
   $ cat > info.va <<'EOF'
   > fn main(): i32 {
-  >     info = @type_info(i64)
+  >     const info = @type_info(i64)
   >     i32(info.size) + i32(info.align) + 26
   > }
   > EOF
@@ -20,9 +20,9 @@ arity and operand misuse are diagnostics, never silent zeroes.
   exit=42
   $ cat > casts.va <<'EOF'
   > fn main(): i32 {
-  >     x: u8 = @truncate(i32(300))
-  >     y: i32 = @int_cast(x)
-  >     z: u32 = @bit_cast(y)
+  >     const x: u8 = @truncate(i32(300))
+  >     const y: i32 = @int_cast(x)
+  >     const z: u32 = @bit_cast(y)
   >     i32(z) - 2
   > }
   > EOF
@@ -45,14 +45,14 @@ arity and operand misuse are diagnostics, never silent zeroes.
   > EOF
   $ ../../src/main.exe run volatile.va; echo "exit=$?"
   exit=42
-  $ echo 'fn main(): i32 { x: i32 = @int_cast(1, 2)
+  $ echo 'fn main(): i32 { const x: i32 = @int_cast(1, 2)
   >     x }' > arity.va
   $ ../../src/main.exe run arity.va; echo "exit=$?"
   error[E0318]: @int_cast takes 1 argument(s), got 2
-    --> arity.va:1:27
+    --> arity.va:1:33
     |
-  1 | fn main(): i32 { x: i32 = @int_cast(1, 2)
-    |                           ^^^^^^^^^^^^^^^
+  1 | fn main(): i32 { const x: i32 = @int_cast(1, 2)
+    |                                 ^^^^^^^^^^^^^^^
   exit=1
   $ echo 'struct P { a: i32 }
   > fn main(): i32 { i32(@offset_of(P, z)) }' > offset.va

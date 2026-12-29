@@ -4,8 +4,8 @@
 let%expect_test "bindings" =
   Test_harness.print_file
     {|const count: u32 = 0
-greeting = "hello"
-name: i32 = 42
+const greeting = "hello"
+const name: i32 = 42
 var total: i32 = 0
 var inferred = 1
 var zeroed: u32
@@ -15,8 +15,8 @@ const mem = @import("mem")
   [%expect
     {|
     (const private (pat-name count) (ty-name u32) (literal 0))
-    (bind private (pat-name greeting) (literal "hello"))
-    (bind private (pat-name name) (ty-name i32) (literal 42))
+    (const private (pat-name greeting) (literal "hello"))
+    (const private (pat-name name) (ty-name i32) (literal 42))
     (var private (pat-name total) (ty-name i32) (literal 0))
     (var private (pat-name inferred) (literal 1))
     (var private (pat-name zeroed) (ty-name u32))
@@ -118,7 +118,7 @@ test "addition works" {
     assert(1 + 1 == 2, "math is broken")
 }
 bench "loop" {
-    x = 1 + 1
+    const x = 1 + 1
 }
 #[thread_local]
 var counter: u32 = 0
@@ -130,7 +130,7 @@ var counter: u32 = 0
     (fn private printf (extern "c") (sig (param fmt (ty-sentinel-pointer (literal 0) (ty-name u8))) (param ...) (ret (ty-name i32))))
     (item (attr inline (name always)) (fn private fast (sig (ret (ty-name void))) (block)))
     (item (attr tag (literal "fast")) (test "addition works" (block (expr-stmt (call (name assert) (arg (binary == (binary + (literal 1) (literal 1)) (literal 2))) (arg (literal "math is broken")))))))
-    (bench "loop" (block (assign (name x) = (binary + (literal 1) (literal 1)))))
+    (bench "loop" (block (decl (const private (pat-name x) (binary + (literal 1) (literal 1))))))
     (item (attr thread_local) (var private (pat-name counter) (ty-name u32) (literal 0)))
     |}]
 

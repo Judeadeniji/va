@@ -6,27 +6,27 @@ let%expect_test "must-consume join handle" =
   show "leaked handle"
     {|const thread = @import("thread")
 fn bad(): void {
-    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
 }
 |};
   show "conditional consume"
     {|const thread = @import("thread")
 fn bad(flag: bool): void {
-    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
     if flag { handle.detach() }
 }
 |};
   show "joined handle ok"
     {|const thread = @import("thread")
 fn good(): i32 | thread.PanicError {
-    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
     handle.join()?
 }
 |};
   show "use after detach"
     {|const thread = @import("thread")
 fn bad(): void {
-    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
     handle.detach()
     handle.detach()
 }
@@ -47,18 +47,18 @@ let%expect_test "must-consume cancel source" =
   show "leaked cancel source"
     {|const backdrop = @import("backdrop")
 fn bad(): void {
-    pair = backdrop.with_cancel()
-    src = pair.1
+    const pair = backdrop.with_cancel()
+    const src = pair.1
 }
 |};
   show "deferred close ok"
     {|const backdrop = @import("backdrop")
 fn good(): void {
-    pair = backdrop.with_cancel()
-    bd = pair.0
-    src = pair.1
+    const pair = backdrop.with_cancel()
+    const bd = pair.0
+    const src = pair.1
     defer src.close()
-    child = bd.child()
+    const child = bd.child()
 }
 |};
   [%expect

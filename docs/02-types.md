@@ -494,18 +494,18 @@ compiler treats them identically.)
 
 **Status: Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Anonymous products share the array bracket
 syntax:
-- Type syntax: `[i32, str]`, literal `[7, "a"]`, destructuring `[a, b] = pair`.
+- Type syntax: `[i32, str]`, literal `[7, "a"]`, destructuring `const [a, b] = pair`.
 - The expected type decides whether a bracket literal is an array (`[N]T`) or
   a tuple; without an expected type, `[7, "a"]` defaults to a tuple literal.
   A single-element bracket `[x]` is treated as a 1-tuple (not `[]T`), since
   `[]T` requires a size annotation and `void` is a separate unit type.
 - Access by index: `.0`, `.1`; `.k` with `k` out of bounds is a compile-time
   error.
-- Destructuring in bare bindings, `var` bindings, and function parameters.
+- Destructuring in `const`/`var` bindings and function parameters; a bare pattern (`[a, b] = pair`) only reassigns existing `var` names.
 - Tuples are values, not references; they have no methods and cannot be extended.
 - Copyability follows element copyability: all fields must be copyable for
   the tuple to be copyable; otherwise the binding is move-only.
-- `[a, b] = pair` cannot outlive or alias invalidated backing storage; the
+- `const [a, b] = pair` cannot outlive or alias invalidated backing storage; the
   destructured values are copied/moved as appropriate at the bind point.
 
 **Why.** Tuples carry multiple return values without forcing a named struct for

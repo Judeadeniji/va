@@ -38,6 +38,7 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
                sty = ty;
                smutable = false;
                skind = Name_res.Local;
+               sdecl = Name_res.Decl_pattern;
                svis = Hir.Private;
                sspan = id.nspan;
              })
@@ -165,6 +166,7 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
                           sty = ty;
                           smutable = false;
                           skind = Name_res.Local;
+                          sdecl = Name_res.Decl_pattern;
                           svis = Hir.Private;
                           sspan = id.nspan;
                         }
@@ -282,6 +284,7 @@ let check_while checker ctx env label (cond : Ast.expr) capture
                sty = inner;
                smutable = false;
                skind = Name_res.Local;
+               sdecl = Name_res.Decl_pattern;
                svis = Hir.Private;
                sspan = id.nspan;
              })
@@ -335,6 +338,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
                sty = ty;
                smutable = false;
                skind = Name_res.Param;
+               sdecl = Name_res.Decl_param;
                svis = Hir.Private;
                sspan = span;
              }))

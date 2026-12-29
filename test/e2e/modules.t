@@ -142,8 +142,8 @@ uniform return inference (private and pub, mutual recursion).
   > const a = @import("sa/p")
   > const b = @import("sb/p")
   > fn main(): i32 {
-  >     pa = a.make()
-  >     pb = b.make()
+  >     const pa = a.make()
+  >     const pb = b.make()
   >     return pa.x + i32(pb.y)
   > }
   > EOF2
@@ -203,7 +203,7 @@ re-exports and aliases, and same-name imported types can nest:
   > const lib = @import("alib")
   > fn main(): i32 {
   >     var a: [mid.lib.N]i32 = [40, 1, 1]
-  >     c = mid.lib.PubColor.Green
+  >     const c = mid.lib.PubColor.Green
   >     switch c {
   >         case lib.C.Green { return a[0] + a[1] + a[2] }
   >         case lib.C.Red { return 1 }
@@ -216,9 +216,9 @@ re-exports and aliases, and same-name imported types can nest:
   $ mkdir -p aa ab
   $ printf 'pub struct P { pub x: i32 }\n' > aa/p.va
   $ printf 'const a = @import("../aa/p")\npub struct P { pub inner: a.P, pub y: i32 }\npub fn make(): P { P { inner: a.P { x: 40 }, y: 2 } }\n' > ab/p.va
-  $ printf 'const b = @import("ab/p")\nfn main(): i32 { v = b.make()\n    v.inner.x + v.y }\n' > anmain.va
+  $ printf 'const b = @import("ab/p")\nfn main(): i32 { const v = b.make()\n    v.inner.x + v.y }\n' > anmain.va
   $ ../../src/main.exe run anmain.va; echo exit=$?
   exit=42
-  $ printf 'fn main(): i32 { r = {}\n    42 }\n' > aempty.va
+  $ printf 'fn main(): i32 { const r = {}\n    42 }\n' > aempty.va
   $ ../../src/main.exe run aempty.va; echo exit=$?
   exit=42

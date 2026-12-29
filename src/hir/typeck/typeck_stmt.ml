@@ -6,7 +6,6 @@ let define_local = Typeck_pattern.define_local
 let check_pattern = Typeck_pattern.check_pattern
 
 let binding_kind = function
-  | Ast.Bind_bare -> Hir.Bind_bare
   | Ast.Bind_const -> Hir.Bind_const
   | Ast.Bind_comptime_const -> Hir.Bind_comptime_const
   | Ast.Bind_var -> Hir.Bind_var
@@ -125,7 +124,7 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
           "comptime const must bind a single name with an initializer, for \
            example `comptime const N = 42`";
         shadow_comptime ctx (pattern_names b.bpattern)
-    | (Ast.Bind_const | Ast.Bind_bare), _, Some init ->
+    | Ast.Bind_const, _, Some init ->
         comptime_ctx_of_init
           ?width:
             (match annotated with
@@ -136,7 +135,16 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
         shadow_comptime ctx (pattern_names b.bpattern)
   in
   let mutable_ = b.bkind = Ast.Bind_var in
-  let env', hpat = check_pattern checker ctx env ty mutable_ b.bpattern in
+  let decl =
+    match b.bkind with
+    | Ast.Bind_const -> Name_res.Decl_const
+    | Ast.Bind_comptime_const -> Name_res.Decl_comptime_const
+    | Ast.Bind_var -> Name_res.Decl_var
+  in
+  let env', hpat =
+    Typeck_pattern.check_pattern_kind checker ctx env ty mutable_ decl
+      b.bpattern
+  in
   ( ctx',
     env',
     {
@@ -249,7 +257,7 @@ and check_stmt_ctx checker ctx env (stmt : Ast.stmt) =
               in
               let binding : Ast.binding =
                 {
-                  Ast.bkind = Ast.Bind_bare;
+                  Ast.bkind = Ast.Bind_const;
                   bpattern =
                     {
                       Ast.pat_desc = Ast.Pat_name f.fname;
@@ -398,71 +406,96 @@ and check_assign_ctx checker ctx env target op rhs span =
   let one desc = { Hir.sdesc = desc; sspan = span } in
   match target with
   | Ast.Target_pattern pat ->
-      (* Destructuring binding or assignment (D-VAL-6): bare pattern at
-         statement start binds fresh names. *)
+      (* Bare pattern assignment only reassigns existing [var] names.
+         Declarations write [const [a, b] = ...] or [var [a, b] = ...]. *)
       let hrhs = checker.expr ctx env ~expected:None rhs in
-      let env', hpat = check_pattern checker ctx env hrhs.ety false pat in
-      let ctx' = comptime_ctx_of_init ctx env pat rhs in
-      ( ctx',
-        env',
-        [
-          one
-            (Hir.Stmt_decl
-               {
-                 Hir.idesc =
-                   Hir.Item_binding
-                     {
-                       bkind = Hir.Bind_bare;
-                       bpattern = hpat;
-                       bty = hrhs.ety;
-                       binit = Some hrhs;
-                       bvis = Hir.Private;
-                     };
-                 ispan = span;
-               });
-        ] )
+      let _, hpat =
+        check_pattern checker ctx (Name_res.push_scope env) hrhs.ety true pat
+      in
+      let rec validate env (hp : Hir.pattern) =
+        match hp.Hir.pdesc with
+        | Hir.Pat_name name -> (
+            match Name_res.lookup env name with
+            | None ->
+                error ctx "E0307" hp.Hir.pspan
+                  ("`" ^ name ^ "` has not been declared. Write `const " ^ name
+                 ^ " = ...` for a value that never changes, or `var " ^ name
+                 ^ " = ...` if it changes; a bare pattern only reassigns \
+                    existing `var` names");
+                define_local ctx env name hp.Hir.pty true hp.Hir.pspan
+            | Some sym ->
+                if not sym.smutable then
+                  error ctx "E0307" hp.Hir.pspan
+                    (match sym.sdecl with
+                    | Name_res.Decl_const ->
+                        "cannot assign to `" ^ name
+                        ^ "` because it was declared with `const`. Declare it \
+                           as `var " ^ name ^ " = ...` if it needs to change"
+                    | Name_res.Decl_comptime_const ->
+                        "cannot assign to `" ^ name
+                        ^ "` because it was declared with `comptime const`. \
+                           Declare it as `var " ^ name
+                        ^ " = ...` if it needs to change"
+                    | Name_res.Decl_var | Name_res.Decl_param
+                    | Name_res.Decl_pattern | Name_res.Decl_other ->
+                        "cannot assign to `" ^ name
+                        ^ "` because it is immutable. Declare it as `var "
+                        ^ name ^ " = ...` if it needs to change");
+                if sym.skind = Name_res.Module_binding && ctx.unsafe_depth = 0
+                then
+                  error ctx "E0400" hp.Hir.pspan
+                    "writing a mutable module global requires an unsafe block";
+                Typeck_expr.check_assignable ctx hp.Hir.pspan hp.Hir.pty sym.sty
+                  "assignment";
+                invalidate_narrowing ctx env name;
+                env)
+        | Hir.Pat_wildcard -> env
+        | Hir.Pat_tuple pats -> List.fold_left validate env pats
+        | Hir.Pat_record (_, fields) ->
+            List.fold_left (fun env (_, sub) -> validate env sub) env fields
+        | Hir.Pat_invalid -> env
+        | Hir.Pat_literal _ | Hir.Pat_range _ | Hir.Pat_path _ ->
+            error ctx "E0307" hp.Hir.pspan
+              "this pattern cannot be assigned to. A bare pattern only \
+               reassigns existing `var` names; use `const` or `var` to declare \
+               new names";
+            env
+      in
+      let env' = validate env hpat in
+      (ctx, env', [ one (Hir.Stmt_assign (Hir.Target_pattern hpat, op, hrhs)) ])
   | Ast.Target_expr place -> (
       match place.edesc with
       | Ast.Expr_name [ id ] when op = Ast.Assign -> (
           match Name_res.lookup env id.name with
           | None ->
-              (* Bare binding (D-VAL-1). *)
-              register_alias ctx env id.name rhs;
+              error ctx "E0307" id.nspan
+                ("`" ^ id.name ^ "` has not been declared. Write `const "
+               ^ id.name ^ " = ...` for a value that never changes, or `var "
+               ^ id.name ^ " = ...` if it changes");
               let hrhs = checker.expr ctx env ~expected:None rhs in
-              let env' = define_local ctx env id.name hrhs.ety false id.nspan in
-              let name_pat =
-                { Ast.pat_desc = Ast.Pat_name id; pat_span = id.nspan }
-              in
-              let ctx' = comptime_ctx_of_init ctx env name_pat rhs in
-              ( ctx',
+              let env' = define_local ctx env id.name hrhs.ety true id.nspan in
+              let hplace = checker.expr ctx env' ~expected:None place in
+              ( ctx,
                 env',
-                [
-                  one
-                    (Hir.Stmt_decl
-                       {
-                         Hir.idesc =
-                           Hir.Item_binding
-                             {
-                               bkind = Hir.Bind_bare;
-                               bpattern =
-                                 {
-                                   Hir.pty = hrhs.ety;
-                                   pdesc = Hir.Pat_name id.name;
-                                   pspan = id.nspan;
-                                 };
-                               bty = hrhs.ety;
-                               binit = Some hrhs;
-                               bvis = Hir.Private;
-                             };
-                         ispan = span;
-                       });
-                ] )
+                [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ] )
           | Some sym ->
               if not sym.smutable then
                 error ctx "E0307" span
-                  ("cannot assign to `" ^ id.name
-                 ^ "` because it was declared without `var`. Declare it as \
-                    `var " ^ id.name ^ " = ...` if it needs to change");
+                  (match sym.sdecl with
+                  | Name_res.Decl_const ->
+                      "cannot assign to `" ^ id.name
+                      ^ "` because it was declared with `const`. Declare it as \
+                         `var " ^ id.name ^ " = ...` if it needs to change"
+                  | Name_res.Decl_comptime_const ->
+                      "cannot assign to `" ^ id.name
+                      ^ "` because it was declared with `comptime const`. \
+                         Declare it as `var " ^ id.name
+                      ^ " = ...` if it needs to change"
+                  | Name_res.Decl_var | Name_res.Decl_param
+                  | Name_res.Decl_pattern | Name_res.Decl_other ->
+                      "cannot assign to `" ^ id.name
+                      ^ "` because it is immutable. Declare it as `var "
+                      ^ id.name ^ " = ...` if it needs to change");
               if sym.skind = Name_res.Module_binding && ctx.unsafe_depth = 0
               then
                 error ctx "E0400" span
@@ -504,7 +537,9 @@ and check_assign_ctx checker ctx env target op rhs span =
               match Name_res.lookup env id.name with
               | Some sym when not sym.smutable ->
                   error ctx "E0307" span
-                    ("assignment to immutable binding `" ^ id.name ^ "`")
+                    ("cannot assign to `" ^ id.name
+                   ^ "` because it is immutable. Declare it as `var " ^ id.name
+                   ^ " = ...` if it needs to change")
               | _ -> ())
           | Ast.Expr_index (recv, _) -> (
               let hrecv = checker.expr ctx env ~expected:None recv in

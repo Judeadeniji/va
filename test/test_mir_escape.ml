@@ -37,8 +37,8 @@ let%expect_test "backdrop escape" =
     {|const backdrop = @import("backdrop")
 const thread = @import("thread")
 fn bad(): void {
-    bd = backdrop.root().child()
-    handle = thread.spawn(fn(x: i32): i32 { x }, [bd])
+    const bd = backdrop.root().child()
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [bd])
     handle.detach()
 }
 |};
@@ -46,8 +46,8 @@ fn bad(): void {
     {|const backdrop = @import("backdrop")
 const thread = @import("thread")
 fn good(): void {
-    bd = backdrop.root()
-    handle = thread.spawn(fn(x: i32): i32 { x }, [bd])
+    const bd = backdrop.root()
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [bd])
     handle.detach()
 }
 |};
@@ -86,8 +86,8 @@ fn bad(): Box { var buf: [4]i32 = [1, 2, 3, 4]
   show "spawn alias bypass"
     {|const thread = @import("thread")
 fn bad(xs: []i32): void {
-    spawn_fn = thread.spawn
-    handle = spawn_fn(fn(ys: []i32): i32 { ys[0] }, [xs])
+    const spawn_fn = thread.spawn
+    const handle = spawn_fn(fn(ys: []i32): i32 { ys[0] }, [xs])
     handle.detach()
 }
 |};
@@ -95,13 +95,13 @@ fn bad(xs: []i32): void {
     {|const thread = @import("thread")
 struct SBox { xs: []i32 }
 fn bad(box: SBox): void {
-    handle = thread.spawn(fn(b: SBox): i32 { b.xs[0] }, [box])
+    const handle = thread.spawn(fn(b: SBox): i32 { b.xs[0] }, [box])
     handle.detach()
 }
 |};
   show "local coercion ok"
     {|fn good(): i32 { var buf: [4]i32 = [1, 2, 3, 4]
-    s: []i32 = buf
+    const s: []i32 = buf
     s[0] + s[1] }
 |};
   [%expect

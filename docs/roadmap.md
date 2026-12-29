@@ -121,7 +121,13 @@ ratified; it sequences work against decisions that **are** ratified. When a
 phase's exit gate conflicts with a later decision, the decision wins and this
 document is updated to match.
 
-## Implementation status (2026-12-29, core slice 7)
+## Implementation status (2026-12-29, core slice 7; binding/CLI slice after)
+
+Binding syntax changed by user ruling 2026-12-29: a bare `x = 2` only
+reassigns an existing `var`; declarations use `const`, `comptime const`,
+or `var` (docs/decisions/0069). Colored output and CLI user experience
+(help with no arguments, per-command help, completions) were reworked in
+the same slice.
 
 Phases 0 to 4 are implemented and green (203 expect tests, 12 cram files).
 Phase 5 (freestanding stdlib) and the stdlib parts of phases 6 and 7 remain

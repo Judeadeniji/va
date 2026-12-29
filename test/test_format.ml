@@ -58,7 +58,7 @@ let%expect_test "comments everywhere" =
     {|fn f( /* before param */ a: i32, // after param
     b: i32 /* before close */ ): i32 {
     // own line
-    x = a + /* mid expr */ b // trailing
+    const x = a + /* mid expr */ b // trailing
 
     switch x {
     /// doc before arm
@@ -81,7 +81,7 @@ fn empty() { /* only comment */ }
         b: i32, /* before close */
     ): i32 {
         // own line
-        x = a + /* mid expr */ b // trailing
+        const x = a + /* mid expr */ b // trailing
 
         switch x {
             /// doc before arm
@@ -106,9 +106,9 @@ let%expect_test "wrapping at 100 columns" =
     return alpha
 }
 fn main(): i32 {
-    result = configure(first_argument_value, second_argument_value, third_argument_value, fourth_value, fifth)
-    total = some_long_variable_name + another_long_variable_name + yet_another_long_name + final_long_variable_name_here
-    rec = SomeRecord { first_field: first_value, second_field: second_value, third_field: third_value_here }
+    const result = configure(first_argument_value, second_argument_value, third_argument_value, fourth_value, fifth)
+    const total = some_long_variable_name + another_long_variable_name + yet_another_long_name + final_long_variable_name_here
+    const rec = SomeRecord { first_field: first_value, second_field: second_value, third_field: third_value_here }
     return result
 }
 |};
@@ -126,16 +126,16 @@ fn main(): i32 {
         return alpha
     }
     fn main(): i32 {
-        result = configure(
+        const result = configure(
             first_argument_value,
             second_argument_value,
             third_argument_value,
             fourth_value,
             fifth,
         )
-        total = some_long_variable_name + another_long_variable_name + yet_another_long_name +
+        const total = some_long_variable_name + another_long_variable_name + yet_another_long_name +
             final_long_variable_name_here
-        rec = SomeRecord { first_field: first_value,
+        const rec = SomeRecord { first_field: first_value,
             second_field: second_value,
             third_field: third_value_here,
         }
@@ -180,10 +180,10 @@ struct Config {
     lit: "red" | 42 | -1 | true | null
 }
 fn f(a: i32, b: i32): i32 {
-    v = (a + b) * (a - b)
-    w = a - (b - a)
-    q = - -a
-    n = (if a > 0 { 1 } else { 2 }) + 3
+    const v = (a + b) * (a - b)
+    const w = a - (b - a)
+    const q = - -a
+    const n = (if a > 0 { 1 } else { 2 }) + 3
     return v
 }
 |};
@@ -199,10 +199,10 @@ fn f(a: i32, b: i32): i32 {
         lit: "red" | 42 | -1 | true | null
     }
     fn f(a: i32, b: i32): i32 {
-        v = (a + b) * (a - b)
-        w = a - (b - a)
-        q = - -a
-        n = (if a > 0 { 1 } else { 2 }) + 3
+        const v = (a + b) * (a - b)
+        const w = a - (b - a)
+        const q = - -a
+        const n = (if a > 0 { 1 } else { 2 }) + 3
         return v
     }
     |}]
@@ -215,13 +215,13 @@ let%expect_test "control flow" =
         if i == 3 { continue :outer }
         total += i
     }
-    maybe: ?i32 = 41
+    const maybe: ?i32 = 41
     if (maybe) |v| { total += v }
     thread.scope {
         work()
     }
     defer cleanup()
-    v = may_fail()?
+    const v = may_fail()?
     return total
 }
 |};
@@ -233,11 +233,11 @@ let%expect_test "control flow" =
             if i == 3 { continue :outer }
             total += i
         }
-        maybe: ?i32 = 41
+        const maybe: ?i32 = 41
         if (maybe) |v| { total += v }
         thread.scope { work() }
         defer cleanup()
-        v = may_fail()?
+        const v = may_fail()?
         return total
     }
     |}]
@@ -286,9 +286,9 @@ let%expect_test "extern callback, pub test, empty record" =
   print_format
     {|type Cb = extern "c" fn(x: i32): i32
 struct S { cb: extern "c" fn(x: i32): i32, pub n: i32 }
-pub test "t" { x = 1 }
+pub test "t" { const x = 1 }
 fn main(): i32 {
-    r = {}
+    const r = {}
     return 42
 }
 |};
@@ -300,9 +300,9 @@ fn main(): i32 {
         pub n: i32
     }
     pub test "t" {
-        x = 1
+        const x = 1
     }
     fn main(): i32 {
-        r = {}
+        const r = {}
         return 42
     } |}]

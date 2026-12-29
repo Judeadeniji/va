@@ -2,7 +2,7 @@ let%expect_test "mir arithmetic and if join" =
   Test_harness.print_mir
     {|fn add(a: i32, b: i32): i32 { a + b * 2 }
 fn main(): i32 {
-    x = add(1, 2)
+    const x = add(1, 2)
     if x > 0 { x } else { 0 }
 }
 |};
@@ -206,7 +206,7 @@ fn cleanup(): void {}
 fn load(ok: bool): i32 | FileError { if ok { 7 } else { FileError.NotFound } }
 fn work(): i32 | FileError {
     errdefer cleanup()
-    x = load(true)?
+    const x = load(true)?
     x
 }
 |};
@@ -270,7 +270,7 @@ fn work(): i32 | FileError {
 let%expect_test "mir optional slice index traps" =
   Test_harness.print_mir
     {|fn first(xs: []i32, maybe: ?i32): i32 {
-    y = maybe.?
+    const y = maybe.?
     xs[0] + y
 }
 |};

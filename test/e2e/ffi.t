@@ -14,20 +14,20 @@ D-SYS intrinsics rotate/unaligned work.
   ld.lld: error: undefined symbol: va_missing
   $ cat > floatcast.va <<'EOF'
   > fn main(): i32 {
-  >     x: f64 = 1.0 / 0.0
-  >     y: i32 = @int_cast(x)
+  >     const x: f64 = 1.0 / 0.0
+  >     const y: i32 = @int_cast(x)
   >     y
   > }
   > EOF
   $ ../../src/main.exe run floatcast.va; echo exit=$?
-  thread 0 panicked: float cast out of range at floatcast.va:3:14
+  thread 0 panicked: float cast out of range at floatcast.va:3:20
   
   stack backtrace:
      0: main
   exit=101
   $ cat > rotate.va <<'EOF'
   > fn main(): i32 {
-  >     x: u32 = @rotate_left(1, 4)
+  >     const x: u32 = @rotate_left(1, 4)
   >     i32(x)
   > }
   > EOF

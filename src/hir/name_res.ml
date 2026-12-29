@@ -9,11 +9,20 @@ type symbol_kind =
   | Import
   | Builtin_value
 
+type decl_kind =
+  | Decl_const
+  | Decl_comptime_const
+  | Decl_var
+  | Decl_param
+  | Decl_pattern
+  | Decl_other
+
 type symbol = {
   sname : string;
   sty : Hir.ty;
   smutable : bool;
   skind : symbol_kind;
+  sdecl : decl_kind;
   svis : Hir.visibility;
   sspan : Span.t;
 }

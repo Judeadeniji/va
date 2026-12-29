@@ -277,7 +277,6 @@ and assign_op = function
   | Ast.Assign_shr -> ">>="
 
 and binding_kind = function
-  | Ast.Bind_bare -> "bind"
   | Ast.Bind_const -> "const"
   | Ast.Bind_comptime_const -> "comptime-const"
   | Ast.Bind_var -> "var"

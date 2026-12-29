@@ -141,7 +141,7 @@ and stmt_desc =
   | Stmt_invalid
 
 and assign_target = Target_expr of expr | Target_pattern of pattern
-and binding_kind = Bind_bare | Bind_const | Bind_comptime_const | Bind_var
+and binding_kind = Bind_const | Bind_comptime_const | Bind_var
 and visibility = Private | Pub | Pub_package
 
 and param = {

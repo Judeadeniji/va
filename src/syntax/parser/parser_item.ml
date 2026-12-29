@@ -64,11 +64,11 @@ let parse_binding ps st kind vis =
         "a `var` binding without an initializer requires a type annotation and \
          is zero-initialised: `var x: i32`"
   | Ast.Bind_var, _, _ -> ()
-  | (Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const), _, None ->
+  | (Ast.Bind_const | Ast.Bind_comptime_const), _, None ->
       S.error st ~code:"E0120" start
         "immutable bindings require an initializer; only `var name: T` may \
          omit one"
-  | (Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const), _, Some _ -> ());
+  | (Ast.Bind_const | Ast.Bind_comptime_const), _, Some _ -> ());
   let end_span =
     match binit with
     | Some e -> e.Ast.espan
@@ -77,6 +77,25 @@ let parse_binding ps st kind vis =
   in
   ( { Ast.bkind = kind; bpattern; bty; binit; bvis = vis },
     S.span_join start end_span )
+
+(* Bare [name = expr] is reassignment only, never a declaration. Parse the
+   rest as a [const] binding for recovery so later names still resolve. *)
+let parse_bare_declaration ps st vis tok =
+  let name = tok.Token.lexeme in
+  S.error st ~code:"E0120" tok.Token.span
+    (Printf.sprintf
+       "declarations need `const` or `var`: write `const %s = ...` for a value \
+        that never changes, or `var %s = ...` if it changes. Bare `%s = ...` \
+        only reassigns an existing `var`"
+       name name name);
+  parse_binding ps st Ast.Bind_const vis
+
+let parse_bare_pattern_declaration ps st vis tok =
+  S.error st ~code:"E0120" tok.Token.span
+    "destructuring declarations need `const` or `var`: write `const [a, b] = \
+     ...` for values that never change, or `var [a, b] = ...` if they change. \
+     A bare pattern only reassigns existing `var` names";
+  parse_binding ps st Ast.Bind_const vis
 
 let rec parse_item ps st =
   let docs, attrs = collect_docs_attrs ps st in
@@ -255,8 +274,8 @@ let rec parse_item ps st =
         body.Ast.bspan
   | Token.Ident when Option.is_some (S.removed_keyword tok.Token.lexeme) -> (
       match S.peek2_kind st with
-      | Token.Punct (Token.Eq | Token.Colon | Token.Dot | Token.LParen) ->
-          let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
+      | Token.Punct (Token.Eq | Token.Colon) ->
+          let binding, end_span = parse_bare_declaration ps st vis tok in
           finish (Ast.Item_binding binding) end_span
       | _ ->
           let hint =
@@ -271,12 +290,14 @@ let rec parse_item ps st =
   | Token.Ident -> (
       match S.peek2_kind st with
       | Token.Punct (Token.Eq | Token.Colon) ->
-          let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
+          let binding, end_span = parse_bare_declaration ps st vis tok in
           finish (Ast.Item_binding binding) end_span
       | Token.Punct Token.LBrace ->
-          (* Destructuring binding [Point { x, y } = p] at item level, or a
-             struct literal statement, which is not a declaration. *)
-          let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
+          (* Destructuring [Point { x, y } = p] at item level needs
+             [const]/[var]; bare patterns only reassign. *)
+          let binding, end_span =
+            parse_bare_pattern_declaration ps st vis tok
+          in
           finish (Ast.Item_binding binding) end_span
       | _ ->
           S.error st ~code:"E0113" tok.Token.span
@@ -286,7 +307,7 @@ let rec parse_item ps st =
           S.synchronise st;
           finish Ast.Item_invalid tok.Token.span)
   | Token.Punct Token.LBracket ->
-      let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
+      let binding, end_span = parse_bare_pattern_declaration ps st vis tok in
       finish (Ast.Item_binding binding) end_span
   | Token.Eof -> finish Ast.Item_invalid tok.Token.span
   | Token.Punct Token.LParen when S.peek2_kind st = Token.Punct Token.Star ->

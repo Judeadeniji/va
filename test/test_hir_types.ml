@@ -18,7 +18,7 @@ fn load(ok: bool): i32 | FileError {
 }
 fn total(xs: []i32): usize { xs.len }
 fn main(): i32 {
-    p = Point { x: 6, y: 7 }
+    const p = Point { x: 6, y: 7 }
     area(p)
 }
 |};
@@ -32,7 +32,7 @@ fn main(): i32 {
     (fn maybe (flag: bool): ?i32 (block: ?i32 (: (if (: (name flag) bool) (block: i32 (: (literal 42) i32)) (else (block: ?i32 (: null ?i32)))) ?i32)))
     (fn load (ok: bool): (i32 | FileError) (block: (i32 | FileError) (: (if (: (name ok) bool) (block: i32 (: (literal 7) i32)) (else (block: FileError (: (name FileError.NotFound) FileError)))) (i32 | FileError))))
     (fn total (xs: []i32): usize (block: usize (: (field (: (name xs) []i32) len) usize)))
-    (fn main (): i32 (block: i32 (bind p: Point = (: (record Point (x (: (literal 6) i32)) (y (: (literal 7) i32))) Point)) (: (call (: (name area) (fn (p: Point): i32)) (: (name p) Point)) i32))))
+    (fn main (): i32 (block: i32 (const p: Point = (: (record Point (x (: (literal 6) i32)) (y (: (literal 7) i32))) Point)) (: (call (: (name area) (fn (p: Point): i32)) (: (name p) Point)) i32))))
     |}]
 
 let%expect_test "switch payloads and optional capture" =
@@ -92,7 +92,7 @@ fn detach(h: thread.JoinHandle(i32)): void {
     h.detach()
 }
 fn spawn_value(): i32 | thread.PanicError {
-    handle = thread.spawn(fn(x: i32): i32 { x }, [42])
+    const handle = thread.spawn(fn(x: i32): i32 { x }, [42])
     handle.join()?
 }
 |};
@@ -110,7 +110,7 @@ fn spawn_value(): i32 | thread.PanicError {
     (fn render (count: i32): str (block: str (: (fmt-call (: (name fmt.frame_print) (fn ( ...): str)) (: (literal "count={count}") str)) str)))
     (fn consume (h: thread.JoinHandle(i32)): (i32 | thread.PanicError) (block: i32 (: (propagate (: (method-call (: (field (: (name h) thread.JoinHandle(i32)) join) (fn (): (i32 | thread.PanicError))) (: (name h) thread.JoinHandle(i32))) (i32 | thread.PanicError))) i32)))
     (fn detach (h: thread.JoinHandle(i32)): void (block: void (: (method-call (: (field (: (name h) thread.JoinHandle(i32)) detach) (fn (): void)) (: (name h) thread.JoinHandle(i32))) void)))
-    (fn spawn_value (): (i32 | thread.PanicError) (block: i32 (bind handle: thread.JoinHandle(i32) = (: (call (: (field (: (name thread) (module thread)) spawn) (fn (f: (fn (x: i32): i32) args: (i32)): thread.JoinHandle(i32))) (: (closure (fn (x: i32): i32) (x: i32) (block: i32 (: (name x) i32))) (fn (x: i32): i32)) (: (list (: (literal 42) i32)) (i32))) thread.JoinHandle(i32))) (: (propagate (: (method-call (: (field (: (name handle) thread.JoinHandle(i32)) join) (fn (): (i32 | thread.PanicError))) (: (name handle) thread.JoinHandle(i32))) (i32 | thread.PanicError))) i32))))
+    (fn spawn_value (): (i32 | thread.PanicError) (block: i32 (const handle: thread.JoinHandle(i32) = (: (call (: (field (: (name thread) (module thread)) spawn) (fn (f: (fn (x: i32): i32) args: (i32)): thread.JoinHandle(i32))) (: (closure (fn (x: i32): i32) (x: i32) (block: i32 (: (name x) i32))) (fn (x: i32): i32)) (: (list (: (literal 42) i32)) (i32))) thread.JoinHandle(i32))) (: (propagate (: (method-call (: (field (: (name handle) thread.JoinHandle(i32)) join) (fn (): (i32 | thread.PanicError))) (: (name handle) thread.JoinHandle(i32))) (i32 | thread.PanicError))) i32))))
     |}]
 
 let%expect_test "methods conversions rest and shadowing" =
@@ -123,9 +123,9 @@ fn count(...xs: i32): usize { xs.len }
 fn count_values(xs: []i32): usize { count(...xs) }
 fn count_literal(): usize { count(1, 2, 3) }
 fn shadow(x: i32): i32 {
-    y = x + 1
+    const y = x + 1
     {
-        y: i32 = y + 1
+        const y: i32 = y + 1
         y
     }
 }
@@ -143,6 +143,6 @@ fn set_first(xs: []u8): void {
     (fn count (...xs: []const i32): usize (block: usize (: (field (: (name xs) []const i32) len) usize)))
     (fn count_values (xs: []i32): usize (block: usize (: (call (: (name count) (fn (...xs: []const i32): usize)) ...(: (name xs) []i32)) usize)))
     (fn count_literal (): usize (block: usize (: (call (: (name count) (fn (...xs: []const i32): usize)) (: (literal 1) i32) (: (literal 2) i32) (: (literal 3) i32)) usize)))
-    (fn shadow (x: i32): i32 (block: i32 (bind y: i32 = (: (binary + (: (name x) i32) (: (literal 1) i32)) i32)) (: (block: i32 (bind y: i32 = (: (binary + (: (name y) i32) (: (literal 1) i32)) i32)) (: (name y) i32)) i32)))
+    (fn shadow (x: i32): i32 (block: i32 (const y: i32 = (: (binary + (: (name x) i32) (: (literal 1) i32)) i32)) (: (block: i32 (const y: i32 = (: (binary + (: (name y) i32) (: (literal 1) i32)) i32)) (: (name y) i32)) i32)))
     (fn set_first (xs: []u8): void (block: void (assign = (: (index (: (name xs) []u8) (: (literal 0) usize)) u8) (: (literal 65) u8)))))
     |}]

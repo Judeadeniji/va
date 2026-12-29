@@ -166,10 +166,10 @@ concise while explicit annotations remain the recommended style.
 **Status: Accepted (2026-12-19); `errdefer` added by the same decision.**
 
 ```
-file = fs.open(path)?
+const file = fs.open(path)?
 defer file.close()
 
-buf = alloc.allocate(size)?
+const buf = alloc.allocate(size)?
 errdefer alloc.free(buf)
 ```
 

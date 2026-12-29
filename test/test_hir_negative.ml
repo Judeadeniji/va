@@ -97,7 +97,7 @@ fn bad(): i32 | OtherError { load()? }
   show "non error union"
     {|enum(error) FileError { NotFound }
 fn bad(): i32 | FileError {
-    x = 1
+    const x = 1
     x?
 }
 |};
@@ -138,14 +138,14 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
 |};
   show "immutable slice index write"
     {|fn bad(): i32 {
-    b: []u8 = [1, 2, 3]
+    const b: []u8 = [1, 2, 3]
     b[0] = 9
     i32(b[0])
 }
 |};
   show "compound assign immutable"
     {|fn bad(): i32 {
-    x = 1
+    const x = 1
     x += 2
     x
 }
@@ -167,19 +167,20 @@ fn bad(h: thread.JoinHandle(i32, str)): void {}
     immutable slice index write:
     E0307: index assignment through immutable binding `b` requires a var binding
     compound assign immutable:
-    E0307: assignment to immutable binding `x`
+    E0307: cannot assign to `x` because it is immutable. Declare it as `var x = ...` if it needs to change
     |}]
 
 let%expect_test "scope and type failures" =
   show "same scope redeclaration"
     {|fn bad(): i32 {
-    x = 1
-    x: i32 = 2
+    const x = 1
+    const x: i32 = 2
     x
 }
 |};
-  show "immutable assignment" {|fn bad(): i32 {
-    x = 1
+  show "immutable assignment"
+    {|fn bad(): i32 {
+    const x = 1
     x = 2
     x
 }
@@ -201,7 +202,7 @@ fn small(): u8 { 256 }
     same scope redeclaration:
     E0201: redeclaration of `x` in the same scope
     immutable assignment:
-    E0307: cannot assign to `x` because it was declared without `var`. Declare it as `var x = ...` if it needs to change
+    E0307: cannot assign to `x` because it was declared with `const`. Declare it as `var x = ...` if it needs to change
     unresolved and unknown field:
     E0203: type Point has no field `z`
     E0200: `missing` is not defined here. Check the spelling, or declare it before this point
@@ -226,7 +227,7 @@ fn bad(): i32 {
     {|enum(error) E { Bad }
 fn load(ok: bool): i32 | E { if ok { 7 } else { E.Bad } }
 fn good(): i32 {
-    x = load(true)
+    const x = load(true)
     if @is_error(x) { 1 } else { x + 1 }
 }
 |};
@@ -305,8 +306,8 @@ fn f(c: Color, flag: bool): i32 {
 |};
   show "bracket tuple default"
     {|fn f(): i32 {
-    x = [1, "a"]
-    y = [7]
+    const x = [1, "a"]
+    const y = [7]
     x.0 + y.0
 }
 |};
@@ -331,8 +332,8 @@ fn f(c: Color, flag: bool): i32 {
 let%expect_test "record order and literal union switch" =
   show "record field order identity"
     {|fn f(): i32 {
-    r = {b: 2, a: 1}
-    s: {a: i32, b: i32} = r
+    const r = {b: 2, a: 1}
+    const s: {a: i32, b: i32} = r
     s.a * 10 + s.b
 }
 |};
@@ -382,4 +383,64 @@ fn f(): usize { builtin.compiler_version.len }
     E0318: argument for comptime parameter `n` must be compile-time evaluable
     compiler version:
     ok
+    |}]
+
+let%expect_test "bare assignment is reassignment only" =
+  show "undeclared" {|fn bad(): i32 {
+    x = 2
+    x
+}
+|};
+  show "const reassignment"
+    {|fn bad(): i32 {
+    const x = 2
+    x = 3
+    x
+}
+|};
+  show "comptime const reassignment"
+    {|fn bad(): i32 {
+    comptime const x = 2
+    x = 3
+    x
+}
+|};
+  show "var reassignment ok"
+    {|fn good(): i32 {
+    var x = 2
+    x = 3
+    x
+}
+|};
+  show "pattern reassignment ok"
+    {|fn pair(): [i32, i32] { [3, 2] }
+fn good(): i32 {
+    var x = 2
+    var y = 3
+    [x, y] = pair()
+    x * 10 + y
+}
+|};
+  show "pattern undeclared"
+    {|fn pair(): [i32, i32] { [3, 2] }
+fn bad(): i32 {
+    [x, y] = pair()
+    x + y
+}
+|};
+  [%expect
+    {|
+    undeclared:
+    E0307: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes
+    const reassignment:
+    E0307: cannot assign to `x` because it was declared with `const`. Declare it as `var x = ...` if it needs to change
+    comptime const reassignment:
+    E0307: cannot assign to `x` because it was declared with `comptime const`. Declare it as `var x = ...` if it needs to change
+    var reassignment ok:
+    ok
+    pattern reassignment ok:
+    ok
+    pattern undeclared:
+    E0307: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes; a bare pattern only reassigns existing `var` names
+    E0307: `y` has not been declared. Write `const y = ...` for a value that never changes, or `var y = ...` if it changes; a bare pattern only reassigns existing `var` names
     |}]

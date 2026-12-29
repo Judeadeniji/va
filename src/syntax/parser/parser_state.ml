@@ -169,11 +169,12 @@ let synchronise st =
 let removed_keyword = function
   | "let" ->
       Some
-        "`let` is not VA syntax. Write `x = 42` for a value that never \
+        "`let` is not VA syntax. Write `const x = 42` for a value that never \
          changes, or `var x = 42` if it changes"
   | "val" ->
       Some
-        "`val` is not VA syntax. Write `x = 42` for a value that never changes"
+        "`val` is not VA syntax. Write `const x = 42` for a value that never \
+         changes"
   | "union" ->
       Some
         "`union` is not VA syntax. Write union types with `|`, for example \

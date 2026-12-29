@@ -78,6 +78,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                        sty = hp.Hir.pty;
                        smutable = false;
                        skind = Name_res.Param;
+                       sdecl = Name_res.Decl_param;
                        svis = Hir.Private;
                        sspan = id.nspan;
                      })

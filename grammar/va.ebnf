@@ -55,13 +55,14 @@ type-decl = "type" , ident , "=" , type ;
 binding-decl
   = "const" , binding
   | "comptime" , "const" , binding
-  | "var" , binding
-  | binding ;
-  (* Bare binding is immutable (D-VAL-1); "const" is a runtime immutable
-     binding and "comptime const" a compile-time constant (D-SYN-5).
-     Only "var name: T" may omit the initializer (D-VAL-5). At statement
-     level a bare "name = expr" is bind-or-assign, decided by name
-     visibility in HIR (D-VAL-1); the parser emits one node. *)
+  | "var" , binding ;
+  (* Declarations always carry a keyword: "const" is a runtime immutable
+     binding, "comptime const" a compile-time constant, and "var" mutable.
+     Only "var name: T" may omit the initializer. A bare "name = expr"
+     statement is reassignment of an existing "var" only, never a
+     declaration; likewise a bare pattern only reassigns existing "var"
+     names. Parameters, for-loop patterns, switch payloads, and local
+     function declarations bind by position and need no keyword. *)
 
 binding = pattern , [ ":" , type ] , [ "=" , expr ] ;
 
