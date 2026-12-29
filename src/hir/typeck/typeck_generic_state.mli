@@ -2,6 +2,12 @@ module Ast = Va_syntax.Ast
 
 type template = {
   tname : string;
+  tkey : string;
+  tdisplay : string;
+  tmodule : string option;
+  tenv_members : string list;
+  tenv_imports : (string * string) list;
+  tvis : Ast.visibility;
   titem : Ast.item;
   tsig : Ast.fn_sig;
   tbody : Ast.block;
@@ -11,6 +17,10 @@ type template = {
 
 type state = {
   templates : template list;
+  imported_paths : (string list * template) list;
+  alias_paths : (string list * string) list;
+  current_module : string option;
+  mutable env : template option;
   consts : (string * Typeck_comptime.value) list;
   layout : Ast.ty -> (int * int) option;
   offset : Ast.ty -> string -> int option;
@@ -80,6 +90,11 @@ val value_nodes : Typeck_comptime.value -> int
 val ty_has_pointer : Ast.ty -> bool
 val expr_of_value : Va_base.Span.t -> Typeck_comptime.value -> Ast.expr
 val template_of : state -> string -> template option
+val template_of_key : state -> string -> template option
+val template_of_path : state -> string list -> template option
+val mangled_template : template -> Ast.ty list -> string
+val display_template : template -> Ast.ty list -> string
+val qualify_path : state -> string list -> string list
 val check_cap : state -> Va_base.Span.t -> string -> bool
 val is_materializable_ret : state -> Ast.ty -> bool
 val encode_ty : Ast.ty -> string

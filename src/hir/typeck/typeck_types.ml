@@ -149,7 +149,25 @@ let is_error_ty ctx = function
    other-package [pub(package)] re-export or type cannot be reached
    through a chain. [None] when the path does not resolve. *)
 let resolve_named_path_checked ctx span = function
-  | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
+  | head :: [ type_name ] when String.length head > 0 && head.[0] = '\x00' -> (
+      (* Internal defining-module reference from a template body. *)
+      let canonical = String.sub head 1 (String.length head - 1) in
+      match List.assoc_opt canonical ctx.user_modules with
+      | Some members -> (
+          match
+            List.find_opt
+              (fun (m : Hir.member) -> m.mem_name = type_name)
+              members
+          with
+          | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
+              match mem_ty with
+              | Hir.Ty_named p -> Some p
+              | _ -> Some [ canonical; type_name ])
+          | _ -> Some [ canonical; type_name ])
+      | None -> Some [ canonical; type_name ])
+  | alias :: (_ :: _ as rest)
+    when List.mem_assoc alias ctx.import_aliases
+         || List.mem_assoc alias ctx.user_modules ->
       let vis_error member vis literal =
         match vis with
         | Hir.Private ->

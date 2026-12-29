@@ -5,10 +5,18 @@ let rec transform_ty ops st depth (subst : subst) (ty : Ast.ty) : Ast.ty =
   let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
   match ty.tdesc with
   | Ast.Ty_name [ id ] -> (
-      match List.assoc_opt id.name subst with Some arg -> arg | None -> ty)
-  | Ast.Ty_name _ | Ast.Ty_error | Ast.Ty_literal _ | Ast.Ty_null
-  | Ast.Ty_invalid ->
-      ty
+      match List.assoc_opt id.name subst with
+      | Some arg -> arg
+      | None ->
+          let names = qualify_path st [ id.name ] in
+          if names = [ id.name ] then ty
+          else mk (Ast.Ty_name (List.map (fun n -> ident n ty.tspan) names)))
+  | Ast.Ty_name path ->
+      let names = List.map (fun i -> i.Ast.name) path in
+      let qualified = qualify_path st names in
+      if qualified = names then ty
+      else mk (Ast.Ty_name (List.map (fun n -> ident n ty.tspan) qualified))
+  | Ast.Ty_error | Ast.Ty_literal _ | Ast.Ty_null | Ast.Ty_invalid -> ty
   | Ast.Ty_optional t ->
       mk (Ast.Ty_optional (transform_ty ops st depth subst t))
   | Ast.Ty_pointer t -> mk (Ast.Ty_pointer (transform_ty ops st depth subst t))
@@ -33,19 +41,20 @@ let rec transform_ty ops st depth (subst : subst) (ty : Ast.ty) : Ast.ty =
       mk (Ast.Ty_union (List.map (transform_ty ops st depth subst) ts))
   | Ast.Ty_applied (path, args) -> (
       let args = List.map (transform_ty ops st depth subst) args in
-      match path with
-      | [ id ] -> (
-          match template_of st id.name with
-          | Some t when t.tret_type ->
-              ops.instantiate_type st depth t args ty.tspan
-          | Some _ ->
-              error st ty.tspan
-                ("`" ^ id.name
-               ^ "` is a function, not a type function: it does not return \
-                  `type`, so `" ^ id.name ^ "(...)` cannot be used as a type");
-              ty
-          | None -> mk (Ast.Ty_applied (path, args)))
-      | _ -> mk (Ast.Ty_applied (path, args)))
+      let names = List.map (fun i -> i.Ast.name) path in
+      match template_of_path st names with
+      | Some t when t.tret_type -> ops.instantiate_type st depth t args ty.tspan
+      | Some t ->
+          error st ty.tspan
+            ("`" ^ t.tdisplay
+           ^ "` is a function, not a type function: it does not return `type`, \
+              so `" ^ t.tdisplay ^ "(...)` cannot be used as a type");
+          ty
+      | None ->
+          let qualified = qualify_path st names in
+          mk
+            (Ast.Ty_applied
+               (List.map (fun n -> ident n ty.tspan) qualified, args)))
 
 and transform_field ops st depth subst (f : Ast.field) : Ast.field =
   { f with Ast.fty = transform_ty ops st depth subst f.fty }
@@ -84,8 +93,14 @@ and transform_pattern ops st depth subst (pat : Ast.pattern) : Ast.pattern =
           | [ id ] -> (
               match List.assoc_opt id.name st.aliases with
               | Some { Ast.tdesc = Ast.Ty_name [ target ]; _ } -> [ target ]
-              | _ -> path)
-          | _ -> path
+              | _ ->
+                  List.map
+                    (fun n -> ident n pat.pat_span)
+                    (qualify_path st [ id.name ]))
+          | _ ->
+              List.map
+                (fun n -> ident n pat.pat_span)
+                (qualify_path st (List.map (fun i -> i.Ast.name) path))
         in
         Ast.Pat_record
           ( path,
@@ -97,8 +112,12 @@ and transform_pattern ops st depth subst (pat : Ast.pattern) : Ast.pattern =
         Ast.Pat_range
           (ops.expr st depth subst [] lo, ops.expr st depth subst [] hi, incl)
     | Ast.Pat_type ty -> Ast.Pat_type (transform_ty ops st depth subst ty)
-    | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_literal _ | Ast.Pat_path _
-    | Ast.Pat_invalid ->
+    | Ast.Pat_path path ->
+        Ast.Pat_path
+          (List.map
+             (fun n -> ident n pat.pat_span)
+             (qualify_path st (List.map (fun i -> i.Ast.name) path)))
+    | Ast.Pat_wildcard | Ast.Pat_name _ | Ast.Pat_literal _ | Ast.Pat_invalid ->
         pat.pat_desc
   in
   { pat with Ast.pat_desc = desc }

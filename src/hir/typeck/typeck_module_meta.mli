@@ -13,6 +13,8 @@ type imported = {
 val exports_of_items :
   reexport_of:(string -> string option) ->
   reexport_literal:(string -> string option) ->
+  ?templates:Va_syntax.Ast.item list ->
+  ?template_env:Hir.template_env ->
   Hir.item list ->
   (string * Typeck_comptime.value) list ->
   (string * string) list ->
@@ -27,3 +29,12 @@ val process_imports :
 (** Qualify imported nominal types by canonical defining path and seed
     cross-module comptime const values under ["alias.NAME"] keys, following
     re-export chains. *)
+
+val imported_templates :
+  user_modules:(string * string * bool * Hir.member list) list ->
+  import_aliases:(string * string) list ->
+  (string list * Typeck_generic_state.template) list
+  * (string list * string) list
+(** Access paths to imported type-function templates (direct, re-exported, and
+    internal private helpers) plus written module paths mapped to canonical
+    module identities. *)

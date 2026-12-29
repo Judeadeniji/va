@@ -74,7 +74,7 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
             deps
         in
         match
-          Va_hir.lower_module_with_imports ~target
+          Va_hir.lower_module_with_imports ~target ~name:(canonical_path file)
             ~imports:
               (List.map
                  (fun (lit, path, hir) ->
@@ -152,7 +152,8 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                                  | Va_hir.Hir.Member_alias ->
                                      Some m.Va_hir.Hir.mem_name
                                  | Va_hir.Hir.Member_fn
-                                 | Va_hir.Hir.Member_binding _ ->
+                                 | Va_hir.Hir.Member_binding _
+                                 | Va_hir.Hir.Member_template _ ->
                                      None)
                                dep_hir.Va_hir.Hir.mexports
                            in

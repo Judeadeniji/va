@@ -1,6 +1,13 @@
 open Typeck_generic_state
 module Ast = Va_syntax.Ast
 
+let rec path_of_expr (e : Ast.expr) : string list option =
+  match e.edesc with
+  | Ast.Expr_name path -> Some (List.map (fun i -> i.Ast.name) path)
+  | Ast.Expr_field (recv, field) ->
+      Option.map (fun p -> p @ [ field.name ]) (path_of_expr recv)
+  | _ -> None
+
 let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
     Ast.expr =
   let mk desc = { Ast.edesc = desc; espan = e.espan } in
@@ -12,8 +19,21 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
   | Ast.Expr_name [ id ] -> (
       match List.assoc_opt id.name subst with
       | Some ty -> mk (Ast.Expr_type ty)
-      | None -> e)
-  | Ast.Expr_name _ -> e
+      | None ->
+          if List.mem_assoc id.name locals then e
+          else
+            let names = qualify_path st [ id.name ] in
+            if names = [ id.name ] then e
+            else mk (Ast.Expr_name (List.map (fun n -> ident n e.espan) names)))
+  | Ast.Expr_name path ->
+      let names = List.map (fun i -> i.Ast.name) path in
+      let qualified =
+        match names with
+        | head :: _ when List.mem_assoc head locals -> names
+        | _ -> qualify_path st names
+      in
+      if qualified = names then e
+      else mk (Ast.Expr_name (List.map (fun n -> ident n e.espan) qualified))
   | Ast.Expr_unary (op, a) -> mk (Ast.Expr_unary (op, go a))
   | Ast.Expr_binary (op, a, b) -> mk (Ast.Expr_binary (op, go a, go b))
   | Ast.Expr_range (lo, hi, incl) ->
@@ -32,8 +52,17 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
         | Some [ id ] -> (
             match List.assoc_opt id.name st.aliases with
             | Some { Ast.tdesc = Ast.Ty_name [ target ]; _ } -> Some [ target ]
-            | _ -> path)
-        | _ -> path
+            | _ ->
+                Some
+                  (List.map
+                     (fun n -> ident n e.espan)
+                     (qualify_path st [ id.name ])))
+        | Some p ->
+            Some
+              (List.map
+                 (fun n -> ident n e.espan)
+                 (qualify_path st (List.map (fun i -> i.Ast.name) p)))
+        | None -> None
       in
       mk (Ast.Expr_record (path, List.map (fun (id, v) -> (id, go v)) fields))
   | Ast.Expr_block b -> mk (Ast.Expr_block (ops.block st depth subst locals b))
@@ -117,78 +146,171 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
   let go_args args =
     List.map (fun (a : Ast.arg) -> { a with Ast.arg_expr = go a.arg_expr }) args
   in
-  match callee.edesc with
-  | Ast.Expr_name [ id ] -> (
-      match List.assoc_opt id.name subst with
-      | Some ty ->
-          (* Conversion through a type parameter: T(value). *)
+  let call_template t =
+    if t.tret_type then (
+      error st e.espan
+        ("`" ^ t.tdisplay
+       ^ "` returns a type, so it cannot be called for a value. Bind it first, \
+          for example `const IntList = " ^ t.tdisplay
+       ^ "(i32)`, then use `IntList` as a type");
+      mk (Ast.Expr_call (go callee, go_args args)))
+    else
+      match ops.type_args st depth subst t args e.espan with
+      | Some targs ->
+          let name = ops.instantiate_fn st depth t targs e.espan in
           mk
             (Ast.Expr_call
-               ( { Ast.edesc = Ast.Expr_type ty; espan = callee.espan },
-                 go_args args ))
+               ( {
+                   Ast.edesc = Ast.Expr_name [ ident name callee.espan ];
+                   espan = callee.espan;
+                 },
+                 go_args (ops.value_args t args) ))
+      | None -> mk Ast.Expr_unreachable
+  in
+  match callee.edesc with
+  | Ast.Expr_name [ id ] when List.mem_assoc id.name subst ->
+      let ty = List.assoc id.name subst in
+      mk
+        (Ast.Expr_call
+           ({ Ast.edesc = Ast.Expr_type ty; espan = callee.espan }, go_args args))
+  | _ -> (
+      (* Qualified template call: m.max(i32, ...), re.helper.max(...),
+         or a bare template from this module or the defining module of
+         the template being instantiated. *)
+      let path_template =
+        match path_of_expr callee with
+        | Some path
+          when not
+                 (match path with
+                 | head :: _ -> List.mem_assoc head locals
+                 | [] -> false) ->
+            template_of_path st path
+        | _ -> None
+      in
+      match path_template with
+      | Some t -> call_template t
       | None -> (
-          match template_of st id.name with
-          | Some t when t.tret_type ->
-              error st e.espan
-                ("`" ^ id.name
-               ^ "` returns a type, so it cannot be called for a value. Bind \
-                  it first, for example `const IntList = " ^ id.name
-               ^ "(i32)`, then use `IntList` as a type");
-              mk (Ast.Expr_call (callee, go_args args))
-          | Some t -> (
-              match ops.type_args st depth subst t args e.espan with
-              | Some targs ->
+          match callee.edesc with
+          | Ast.Expr_field (recv, method_id) -> (
+              let recv_is_module =
+                match path_of_expr recv with
+                | Some path -> (
+                    List.mem_assoc path st.alias_paths
+                    ||
+                    match st.env with
+                    | Some t ->
+                        List.mem_assoc
+                          (match path with [ a ] -> a | _ -> "")
+                          t.tenv_imports
+                    | None -> false)
+                | None -> false
+              in
+              let candidates =
+                if recv_is_module then []
+                else
+                  List.filter
+                    (fun t ->
+                      t.tname = method_id.name && (not t.tret_type)
+                      && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
+                         || t.tmodule = st.current_module
+                         ||
+                         match st.env with
+                         | Some env_t -> env_t.tmodule = t.tmodule
+                         | None -> false))
+                    st.templates
+              in
+              let rec try_candidates = function
+                | [] -> None
+                | t :: rest -> (
+                    let diags_before = st.diags in
+                    match
+                      infer_method ops st depth subst locals t recv args e.espan
+                    with
+                    | Some result -> Some (t, result)
+                    | None ->
+                        if rest = [] then None
+                        else (
+                          st.diags <- diags_before;
+                          try_candidates rest))
+              in
+              match try_candidates candidates with
+              | Some (t, (targs, extra_args)) ->
                   let name = ops.instantiate_fn st depth t targs e.espan in
+                  let self_is_pointer =
+                    List.exists
+                      (fun (p : Ast.param) ->
+                        match (p.pdesc, p.pty) with
+                        | ( Ast.Param_name id,
+                            Some { Ast.tdesc = Ast.Ty_pointer _; _ } )
+                          when id.name = "self" ->
+                            true
+                        | _ -> false)
+                      t.tsig.params
+                  in
+                  let recv_expr =
+                    let base = go recv in
+                    if
+                      self_is_pointer
+                      &&
+                      match receiver_ty ops st locals recv with
+                      | Some { Ast.tdesc = Ast.Ty_pointer _; _ } -> false
+                      | _ -> true
+                    then
+                      {
+                        Ast.edesc = Ast.Expr_unary (Ast.Addr, base);
+                        espan = recv.espan;
+                      }
+                    else base
+                  in
+                  let recv_arg : Ast.arg =
+                    {
+                      Ast.arg_name = None;
+                      arg_spread = false;
+                      arg_expr = recv_expr;
+                      arg_span = recv.espan;
+                    }
+                  in
                   mk
                     (Ast.Expr_call
                        ( {
                            Ast.edesc = Ast.Expr_name [ ident name callee.espan ];
                            espan = callee.espan;
                          },
-                         go_args (ops.value_args t args) ))
-              | None -> mk Ast.Expr_unreachable)
-          | None -> mk (Ast.Expr_call (go callee, go_args args))))
-  | Ast.Expr_field (recv, method_id) -> (
-      match template_of st method_id.name with
-      | Some t when not t.tret_type -> (
-          match infer_method ops st depth subst locals t recv args e.espan with
-          | Some (targs, extra_args) ->
-              let name = ops.instantiate_fn st depth t targs e.espan in
-              let recv_arg : Ast.arg =
-                {
-                  Ast.arg_name = None;
-                  arg_spread = false;
-                  arg_expr = go recv;
-                  arg_span = recv.espan;
-                }
-              in
+                         recv_arg :: go_args extra_args ))
+              | None -> mk (Ast.Expr_call (go callee, go_args args)))
+          | Ast.Expr_type ty ->
               mk
                 (Ast.Expr_call
                    ( {
-                       Ast.edesc = Ast.Expr_name [ ident name callee.espan ];
+                       Ast.edesc = Ast.Expr_type (ops.ty st depth subst ty);
                        espan = callee.espan;
                      },
-                     recv_arg :: go_args extra_args ))
-          | None -> mk (Ast.Expr_call (go callee, go_args args)))
-      | _ -> mk (Ast.Expr_call (go callee, go_args args)))
-  | Ast.Expr_type ty ->
-      mk
-        (Ast.Expr_call
-           ( {
-               Ast.edesc = Ast.Expr_type (ops.ty st depth subst ty);
-               espan = callee.espan;
-             },
-             go_args args ))
-  | _ -> mk (Ast.Expr_call (go callee, go_args args))
+                     go_args args ))
+          | _ -> mk (Ast.Expr_call (go callee, go_args args))))
 
 and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
   match recv.edesc with
-  | Ast.Expr_name [ id ] -> List.assoc_opt id.name locals
-  | Ast.Expr_record (Some [ id ], _) -> Some (ty_name id.name recv.espan)
+  | Ast.Expr_name [ id ] -> (
+      match List.assoc_opt id.name locals with
+      | Some _ as ty -> ty
+      | None -> (
+          match List.assoc_opt id.name st.aliases with
+          | Some _ as ty -> ty
+          | None -> None))
+  | Ast.Expr_record (Some path, _) ->
+      Some
+        {
+          Ast.tdesc =
+            Ast.Ty_name
+              (List.map
+                 (fun n -> ident n recv.espan)
+                 (qualify_path st (List.map (fun i -> i.Ast.name) path)));
+          tspan = recv.espan;
+        }
   | Ast.Expr_call (callee, args) -> (
-      match callee.edesc with
-      | Ast.Expr_name [ id ] -> (
-          match template_of st id.name with
+      match path_of_expr callee with
+      | Some path -> (
+          match template_of_path st path with
           | Some t when not t.tret_type -> (
               match ops.type_args st 0 [] t args recv.espan with
               | Some targs ->
@@ -197,10 +319,19 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
                       (fun (pname, _) arg -> (pname, arg))
                       t.ttype_params targs
                   in
-                  Option.map (ops.ty st 0 subst) t.tsig.ret
+                  let saved = st.env in
+                  st.env <- Some t;
+                  let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
+                  st.env <- saved;
+                  result
               | None -> None)
           | _ -> None)
-      | _ -> None)
+      | None -> None)
+  | Ast.Expr_field (recv2, field) ->
+      (* xs.items.len style receivers: only the head local type is
+         known here, field types are resolved by the checker. *)
+      ignore (recv2, field);
+      None
   | _ -> None
 
 and infer_method ops st depth subst locals (t : template) recv args span :
@@ -287,16 +418,30 @@ and infer_method ops st depth subst locals (t : template) recv args span :
                 bindings := (id.name, actual) :: !bindings;
                 true
             | Ast.Ty_applied (path, pargs) -> (
+                let saved = st.env in
+                st.env <- Some t;
+                let pat_key =
+                  Option.map
+                    (fun u -> u.tkey)
+                    (template_of_path st (List.map (fun i -> i.Ast.name) path))
+                in
+                st.env <- saved;
                 match actual.tdesc with
                 | Ast.Ty_applied (apath, aargs)
-                  when List.map (fun i -> i.Ast.name) path
-                       = List.map (fun i -> i.Ast.name) apath
-                       && List.length pargs = List.length aargs ->
+                  when List.length pargs = List.length aargs
+                       && (pat_key
+                           = Option.map
+                               (fun u -> u.tkey)
+                               (template_of_path st
+                                  (List.map (fun i -> i.Ast.name) apath))
+                          || List.map (fun i -> i.Ast.name) path
+                             = List.map (fun i -> i.Ast.name) apath) ->
                     List.for_all2 match_ty pargs aargs
                 | Ast.Ty_name [ id ] -> (
                     match List.assoc_opt id.name st.struct_insts with
-                    | Some (tname, targs)
-                      when [ tname ] = List.map (fun i -> i.Ast.name) path
+                    | Some (tkey, targs)
+                      when (pat_key = Some tkey
+                           || [ tkey ] = List.map (fun i -> i.Ast.name) path)
                            && List.length pargs = List.length targs ->
                         List.for_all2 match_ty pargs targs
                     | _ -> false)
@@ -312,7 +457,7 @@ and infer_method ops st depth subst locals (t : template) recv args span :
             | Ast.Ty_pointer p -> (
                 match actual.tdesc with
                 | Ast.Ty_pointer a -> match_ty p a
-                | _ -> false)
+                | _ -> match_ty p actual)
             | _ -> encode_ty pat = encode_ty actual
           in
           let matched =

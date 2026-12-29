@@ -9,7 +9,8 @@ module Mir = Va_mir.Mir
 let rec qualify_ty prefix type_names ty =
   let q = qualify_ty prefix type_names in
   match ty with
-  | Hir.Ty_named [ name ] when List.mem name type_names ->
+  | Hir.Ty_named [ name ]
+    when List.mem name type_names && not (String.contains name '$') ->
       Hir.Ty_named [ prefix; name ]
   | Hir.Ty_optional t -> Hir.Ty_optional (q t)
   | Hir.Ty_pointer t -> Hir.Ty_pointer (q t)
@@ -52,6 +53,11 @@ let qualify_fields prefix type_names fields =
 (* Qualify a dependency's HIR type declarations for merging into an
    importer: names become canonical-path keys and field types follow. *)
 let qualify_decl_item prefix type_names (item : Hir.item) : Hir.item =
+  (* Generated instantiations (names with [$]) already carry canonical
+     identity from their defining module; never re-qualify them. *)
+  let type_names =
+    List.filter (fun n -> not (String.contains n '$')) type_names
+  in
   let q = qualify_ty prefix type_names in
   let idesc =
     match item.Hir.idesc with
@@ -93,7 +99,8 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
         | Mir.Decl_struct (n, _, _)
         | Mir.Decl_enum (n, _, _, _)
         | Mir.Decl_alias (n, _) ->
-            if String.contains n '\x00' then None else Some n)
+            if String.contains n '\x00' || String.contains n '$' then None
+            else Some n)
       m.Mir.mdecls
   in
   let q = qualify_ty prefix type_names in

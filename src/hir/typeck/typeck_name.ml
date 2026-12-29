@@ -132,7 +132,13 @@ let rec check_name ctx env path span =
                 (fun acc id -> field_of ctx acc id span)
                 recv (List.tl path))
       | None -> (
-          if List.mem head ctx.builtin_aliases || head = "builtin" then
+          if List.mem_assoc head ctx.user_modules then
+            check_module_path ctx head (List.tl names) names span
+          else if String.length head > 0 && head.[0] = '\x00' then
+            (* Internal defining-module reference from a template body:
+               trusted, visibility was checked at the template. *)
+            check_module_path ctx head (List.tl names) names span
+          else if List.mem head ctx.builtin_aliases || head = "builtin" then
             check_module_path ctx "builtin" (List.tl names) names span
           else if T.is_stdlib_module head then
             check_module_path ctx head (List.tl names) names span
@@ -180,6 +186,11 @@ let rec check_name ctx env path span =
   | [] -> invalid span
 
 and check_module_path ctx module_name rest names span =
+  let trusted = String.length module_name > 0 && module_name.[0] = '\x00' in
+  let module_name =
+    if trusted then String.sub module_name 1 (String.length module_name - 1)
+    else module_name
+  in
   match rest with
   | [ member ] -> (
       match List.assoc_opt module_name ctx.user_modules with
@@ -187,13 +198,15 @@ and check_module_path ctx module_name rest names span =
           match
             List.find_opt (fun (m : Hir.member) -> m.mem_name = member) members
           with
-          | Some { Hir.mem_ty = _; mem_vis = Hir.Pub; _ }
-          | Some { Hir.mem_ty = _; mem_vis = Hir.Pub_package; _ } ->
+          | Some { Hir.mem_vis; _ }
+            when trusted || mem_vis = Hir.Pub || mem_vis = Hir.Pub_package ->
               (* Module-field shape: MIR lowering loads the member global
                  (or references the function) from this form. *)
               field_of ctx
-                (mk (Hir.Ty_module module_name) (Hir.Expr_name [ module_name ])
-                   span)
+                (mk
+                   (Hir.Ty_module
+                      (if trusted then "\x00" ^ module_name else module_name))
+                   (Hir.Expr_name [ module_name ]) span)
                 { Ast.name = member; nspan = span }
                 span
           | Some _ ->
@@ -348,6 +361,14 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
   let ty =
     match recv.ety with
     | Hir.Ty_module module_name -> (
+        let trusted =
+          String.length module_name > 0 && module_name.[0] = '\x00'
+        in
+        let module_name =
+          if trusted then
+            String.sub module_name 1 (String.length module_name - 1)
+          else module_name
+        in
         match List.assoc_opt module_name ctx.user_modules with
         | Some members -> (
             match
@@ -355,7 +376,22 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 (fun (m : Hir.member) -> m.mem_name = id.name)
                 members
             with
+            | Some { Hir.mem_kind = Hir.Member_template _; mem_vis; _ }
+              when (not trusted) && mem_vis = Hir.Private ->
+                error ctx "E0202" span
+                  ("`" ^ id.name ^ "` is private to module `" ^ module_name
+                 ^ "`, so it cannot be used here. Mark it `pub` in that module \
+                    if it should be shared");
+                Hir.Ty_invalid
+            | Some { Hir.mem_kind = Hir.Member_template _; _ } ->
+                error ctx "E0322" span
+                  ("`" ^ id.name
+                 ^ "` is a type function: it needs a type argument, for \
+                    example `" ^ module_name ^ "." ^ id.name
+                 ^ "(i32, ...)`. It cannot be used as a plain value");
+                Hir.Ty_invalid
             | Some { Hir.mem_ty = t; mem_vis = Hir.Pub; _ } -> t
+            | Some { Hir.mem_ty = t; _ } when trusted -> t
             | Some { Hir.mem_ty = t; mem_vis = Hir.Pub_package; _ } ->
                 if T.is_same_package ctx module_name then t
                 else (

@@ -226,8 +226,18 @@ type const_value =
 (* What an exported name is. Bindings carry their kind, initializer, and
    evaluated const value (when compile-time known); nominal types carry
    their declaration so identity/layout never travel through side lists. *)
+type template_env = {
+  tenv_members : string list;
+  tenv_imports : (string * string) list;
+}
+(** Defining-module environment of a type-function template: member names its
+    body may reference bare, and its import aliases mapped to canonical module
+    identities, so instantiation in an importer can qualify references back to
+    the defining module. *)
+
 type member_kind =
   | Member_fn
+  | Member_template of Va_syntax.Ast.item * template_env
   | Member_binding of {
       bkind : binding_kind;
       binit : expr option;

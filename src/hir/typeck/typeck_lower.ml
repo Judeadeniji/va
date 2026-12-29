@@ -276,6 +276,40 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
     expand_module_destructuring
       { pruned with Ast.fitems = List.concat_map splice_item pruned.fitems }
   in
+  (* Templates defined here are exported with their defining-module
+     environment so importers can instantiate them; imported templates
+     (direct, re-exported, private helpers) join the same expansion. *)
+  let own_templates = pruned.fitems in
+  let own_template_env =
+    let member_names =
+      List.filter_map
+        (fun (item : Ast.item) ->
+          match item.idesc with
+          | Ast.Item_fn f -> Some f.fname.name
+          | Ast.Item_struct st -> Some st.sname.name
+          | Ast.Item_enum e -> Some e.ename.name
+          | Ast.Item_type_alias a -> Some a.tname.name
+          | Ast.Item_binding b -> (
+              match b.bpattern.pat_desc with
+              | Ast.Pat_name id -> Some id.name
+              | _ -> None)
+          | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid -> None)
+        pruned.fitems
+    in
+    {
+      Hir.tenv_members = member_names;
+      tenv_imports =
+        List.filter_map
+          (fun (alias, literal) ->
+            Option.map
+              (fun canonical -> (alias, canonical))
+              (List.assoc_opt literal ctx_base.module_ids))
+          import_aliases;
+    }
+  in
+  let imported_template_paths, alias_paths =
+    Typeck_module_meta.imported_templates ~user_modules ~import_aliases
+  in
   (* Type functions: monomorphize templates and materialize compile-time
      aggregate values before declaration collection, so generated types
      and functions are ordinary declarations from here on. *)
@@ -292,6 +326,8 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
     Typeck_generic.expand ~consts:consts1
       ~layout:(Typeck_layout.layout_of_ast_ty layout_ctx)
       ~offset:(Typeck_layout.offset_of_ast_ty layout_ctx)
+      ~imported:imported_template_paths ~alias_paths
+      ?current_module:(if name = "main" then None else Some name)
       pruned
   in
   let pruned = generic.Typeck_generic.file in
@@ -470,7 +506,8 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let mexports =
     Typeck_module_meta.exports_of_items ~reexport_of
       ~reexport_literal:(fun literal -> List.assoc_opt literal ctx.module_ids)
-      items comptime_consts const_widths
+      ~templates:own_templates ~template_env:own_template_env items
+      comptime_consts const_widths
   in
   if has_errors ctx then Error (diagnostics ctx)
   else

@@ -31,95 +31,120 @@ let rec value_of_const = function
 (* Exports of a freshly checked module. [reexport_of] maps a binding
    initializer that is just an imported module name to that module's
    canonical path, so re-export chains resolve in importers. *)
-let exports_of_items ~reexport_of ~reexport_literal items comptime_consts
-    const_widths =
-  List.filter_map
-    (fun (item : Hir.item) ->
-      match item.Hir.idesc with
-      | Hir.Item_fn { fname; fparams; fret; fvariadic; fvis; _ } ->
-          Some
-            {
-              Hir.mem_name = fname;
-              mem_ty =
-                Hir.Ty_fn
-                  {
-                    Hir.params =
-                      List.map
-                        (fun (p : Hir.param) ->
-                          (p.Hir.pname, p.Hir.pty, p.Hir.prest))
-                        fparams;
-                    ret = fret;
-                    variadic = fvariadic;
-                    comptime_params =
-                      List.filter_map
-                        (fun (p : Hir.param) ->
-                          if p.Hir.pcomptime then p.Hir.pname else None)
-                        fparams;
-                  };
-              mem_vis = fvis;
-              mem_kind = Hir.Member_fn;
-            }
-      | Hir.Item_binding { bkind; bpattern; bty; binit; bvis } -> (
-          match bpattern.Hir.pdesc with
-          | Hir.Pat_name name ->
-              let breexport =
-                match binit with
-                | Some { Hir.edesc = Hir.Expr_name [ alias ]; _ } ->
-                    reexport_of alias
-                | Some
+let exports_of_items ~reexport_of ~reexport_literal ?(templates = [])
+    ?(template_env = { Hir.tenv_members = []; tenv_imports = [] }) items
+    comptime_consts const_widths =
+  let template_members =
+    List.filter_map
+      (fun (item : Va_syntax.Ast.item) ->
+        match item.idesc with
+        | Va_syntax.Ast.Item_fn f
+          when Typeck_generic_state.type_params_of f.fsig <> [] ->
+            Some
+              {
+                Hir.mem_name = f.fname.name;
+                mem_ty =
+                  (if Typeck_generic_state.ret_is_type f.fsig then Hir.Ty_type
+                   else Hir.Ty_invalid);
+                mem_vis =
+                  (match f.fvis with
+                  | Va_syntax.Ast.Private -> Hir.Private
+                  | Va_syntax.Ast.Pub -> Hir.Pub
+                  | Va_syntax.Ast.Pub_package -> Hir.Pub_package);
+                mem_kind = Hir.Member_template (item, template_env);
+              }
+        | _ -> None)
+      templates
+  in
+  template_members
+  @ List.filter_map
+      (fun (item : Hir.item) ->
+        match item.Hir.idesc with
+        | Hir.Item_fn { fname; fparams; fret; fvariadic; fvis; _ } ->
+            Some
+              {
+                Hir.mem_name = fname;
+                mem_ty =
+                  Hir.Ty_fn
                     {
-                      Hir.edesc = Hir.Expr_intrinsic ("import", _, _, _);
-                      ety = Hir.Ty_module literal;
-                      _;
-                    } ->
-                    (* [pub const m = @import("./x")] re-exports directly. *)
-                    reexport_literal literal
-                | _ -> None
-              in
-              let bconst =
-                match List.assoc_opt name comptime_consts with
-                | Some value ->
-                    Some (const_of_value value, List.assoc_opt name const_widths)
-                | None -> None
-              in
-              Some
-                {
-                  Hir.mem_name = name;
-                  mem_ty =
-                    (match breexport with
-                    | Some canonical -> Hir.Ty_module canonical
-                    | None -> bty);
-                  mem_vis = bvis;
-                  mem_kind =
-                    Hir.Member_binding { bkind; binit; bconst; breexport };
-                }
-          | _ -> None)
-      | Hir.Item_struct { sname; svis; sfields; slayout } ->
-          Some
-            {
-              Hir.mem_name = sname;
-              mem_ty = Hir.Ty_type;
-              mem_vis = svis;
-              mem_kind = Hir.Member_struct (sfields, slayout);
-            }
-      | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
-          Some
-            {
-              Hir.mem_name = ename;
-              mem_ty = Hir.Ty_type;
-              mem_vis = evis;
-              mem_kind = Hir.Member_enum (eerror, evariants);
-            }
-      | Hir.Item_type_alias { tname; tvis; tty } ->
-          Some
-            {
-              Hir.mem_name = tname;
-              mem_ty = tty;
-              mem_vis = tvis;
-              mem_kind = Hir.Member_alias;
-            }
-      | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid -> None)
-    items
+                      Hir.params =
+                        List.map
+                          (fun (p : Hir.param) ->
+                            (p.Hir.pname, p.Hir.pty, p.Hir.prest))
+                          fparams;
+                      ret = fret;
+                      variadic = fvariadic;
+                      comptime_params =
+                        List.filter_map
+                          (fun (p : Hir.param) ->
+                            if p.Hir.pcomptime then p.Hir.pname else None)
+                          fparams;
+                    };
+                mem_vis = fvis;
+                mem_kind = Hir.Member_fn;
+              }
+        | Hir.Item_binding { bkind; bpattern; bty; binit; bvis } -> (
+            match bpattern.Hir.pdesc with
+            | Hir.Pat_name name ->
+                let breexport =
+                  match binit with
+                  | Some { Hir.edesc = Hir.Expr_name [ alias ]; _ } ->
+                      reexport_of alias
+                  | Some
+                      {
+                        Hir.edesc = Hir.Expr_intrinsic ("import", _, _, _);
+                        ety = Hir.Ty_module literal;
+                        _;
+                      } ->
+                      (* [pub const m = @import("./x")] re-exports directly. *)
+                      reexport_literal literal
+                  | _ -> None
+                in
+                let bconst =
+                  match List.assoc_opt name comptime_consts with
+                  | Some value ->
+                      Some
+                        (const_of_value value, List.assoc_opt name const_widths)
+                  | None -> None
+                in
+                Some
+                  {
+                    Hir.mem_name = name;
+                    mem_ty =
+                      (match breexport with
+                      | Some canonical -> Hir.Ty_module canonical
+                      | None -> bty);
+                    mem_vis = bvis;
+                    mem_kind =
+                      Hir.Member_binding { bkind; binit; bconst; breexport };
+                  }
+            | _ -> None)
+        | Hir.Item_struct { sname; svis; sfields; slayout } ->
+            Some
+              {
+                Hir.mem_name = sname;
+                mem_ty = Hir.Ty_type;
+                mem_vis = svis;
+                mem_kind = Hir.Member_struct (sfields, slayout);
+              }
+        | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
+            Some
+              {
+                Hir.mem_name = ename;
+                mem_ty = Hir.Ty_type;
+                mem_vis = evis;
+                mem_kind = Hir.Member_enum (eerror, evariants);
+              }
+        | Hir.Item_type_alias { tname; tvis; tty } ->
+            Some
+              {
+                Hir.mem_name = tname;
+                mem_ty = tty;
+                mem_vis = tvis;
+                mem_kind = Hir.Member_alias;
+              }
+        | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid -> None)
+      items
 
 (* Qualify bare nominal types belonging to [module_id] inside a type
    coming from that module. Types already qualified (imported by that
@@ -127,7 +152,8 @@ let exports_of_items ~reexport_of ~reexport_literal items comptime_consts
 let rec qualify_ty module_id type_names ty =
   let qualify = qualify_ty module_id type_names in
   match ty with
-  | Hir.Ty_named [ name ] when List.mem name type_names ->
+  | Hir.Ty_named [ name ]
+    when List.mem name type_names && not (String.contains name '$') ->
       Hir.Ty_named [ module_id; name ]
   | Hir.Ty_optional t -> Hir.Ty_optional (qualify t)
   | Hir.Ty_pointer t -> Hir.Ty_pointer (qualify t)
@@ -195,7 +221,8 @@ let process_imports ~user_modules ~import_aliases =
               match m.Hir.mem_kind with
               | Hir.Member_struct _ | Hir.Member_enum _ | Hir.Member_alias ->
                   Some m.Hir.mem_name
-              | Hir.Member_fn | Hir.Member_binding _ -> None)
+              | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_template _ ->
+                  None)
             members
         in
         let members =
@@ -218,7 +245,8 @@ let process_imports ~user_modules ~import_aliases =
                                   v.Hir.vpayload;
                             })
                           variants )
-                | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_alias ->
+                | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_alias
+                | Hir.Member_template _ ->
                     m.Hir.mem_kind
               in
               {
@@ -330,7 +358,7 @@ let process_imports ~user_modules ~import_aliases =
               in
               here @ chained
           | Hir.Member_fn | Hir.Member_struct _ | Hir.Member_enum _
-          | Hir.Member_alias ->
+          | Hir.Member_alias | Hir.Member_template _ ->
               [])
         members
   in
@@ -361,3 +389,115 @@ let process_imports ~user_modules ~import_aliases =
         (fun (name, _, width) -> Option.map (fun w -> (name, w)) width)
         comptime_entries;
   }
+
+(* Type-function templates reachable from this module's imports.
+   Returns access paths for visible templates (direct and through
+   re-export chains, so diamond imports resolve to one identity) plus
+   internal paths for every template, including private helpers a
+   public template body may call, and alias paths mapping written
+   module paths to canonical identities. *)
+let imported_templates ~user_modules ~import_aliases =
+  let module Ast = Va_syntax.Ast in
+  let modules =
+    List.fold_left
+      (fun acc (literal, canonical, same_package, members) ->
+        if List.exists (fun (_, c, _, _) -> c = canonical) acc then acc
+        else (literal, canonical, same_package, members) :: acc)
+      [] user_modules
+  in
+  let members_of canonical =
+    List.find_map
+      (fun (_, c, _, members) -> if c = canonical then Some members else None)
+      modules
+  in
+  let same_package_of canonical =
+    List.exists (fun (_, c, same, _) -> c = canonical && same) modules
+  in
+  let template_of canonical display (m : Hir.member) =
+    match m.Hir.mem_kind with
+    | Hir.Member_template (item, env) -> (
+        match item.Ast.idesc with
+        | Ast.Item_fn f -> (
+            match f.fbody with
+            | Some body ->
+                Some
+                  {
+                    Typeck_generic_state.tname = m.mem_name;
+                    tkey = canonical ^ "\x00" ^ m.mem_name;
+                    tdisplay = display;
+                    tmodule = Some canonical;
+                    tenv_members = env.tenv_members;
+                    tenv_imports = env.tenv_imports;
+                    tvis = f.fvis;
+                    titem = item;
+                    tsig = f.fsig;
+                    tbody = body;
+                    ttype_params = Typeck_generic_state.type_params_of f.fsig;
+                    tret_type = Typeck_generic_state.ret_is_type f.fsig;
+                  }
+            | None -> None)
+        | _ -> None)
+    | _ -> None
+  in
+  let visible vis canonical =
+    match vis with
+    | Hir.Pub -> true
+    | Hir.Pub_package -> same_package_of canonical
+    | Hir.Private -> false
+  in
+  let rec walk prefix canonical depth =
+    if depth > 16 then ([], [])
+    else
+      match members_of canonical with
+      | None -> ([], [])
+      | Some members ->
+          List.fold_left
+            (fun (paths, aliases) (m : Hir.member) ->
+              match m.mem_kind with
+              | Hir.Member_template _ ->
+                  if visible m.mem_vis canonical then
+                    match
+                      template_of canonical
+                        (String.concat "." (prefix @ [ m.mem_name ]))
+                        m
+                    with
+                    | Some t -> ((prefix @ [ m.mem_name ], t) :: paths, aliases)
+                    | None -> (paths, aliases)
+                  else (paths, aliases)
+              | Hir.Member_binding { breexport = Some target; _ } ->
+                  if visible m.mem_vis canonical then
+                    let sub_paths, sub_aliases =
+                      walk (prefix @ [ m.mem_name ]) target (depth + 1)
+                    in
+                    ( sub_paths @ paths,
+                      ((prefix @ [ m.mem_name ], target) :: sub_aliases)
+                      @ aliases )
+                  else (paths, aliases)
+              | _ -> (paths, aliases))
+            ([], []) members
+  in
+  let visible_paths, alias_paths =
+    List.fold_left
+      (fun (paths, aliases) (alias, literal) ->
+        match
+          List.find_opt (fun (lit, _, _, _) -> lit = literal) user_modules
+        with
+        | Some (_, canonical, _, _) ->
+            let sub_paths, sub_aliases = walk [ alias ] canonical 0 in
+            ( sub_paths @ paths,
+              (([ alias ], canonical) :: sub_aliases) @ aliases )
+        | None -> (paths, aliases))
+      ([], []) import_aliases
+  in
+  let internal_paths =
+    List.concat_map
+      (fun (_, canonical, _, members) ->
+        List.filter_map
+          (fun (m : Hir.member) ->
+            match template_of canonical m.mem_name m with
+            | Some t -> Some ([ "\x00" ^ canonical; m.mem_name ], t)
+            | None -> None)
+          members)
+      modules
+  in
+  (visible_paths @ internal_paths, alias_paths)

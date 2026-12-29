@@ -197,7 +197,7 @@ re-exports and aliases, and same-name imported types can nest:
   $ printf 'pub const lib = @import("alib")\n' > amid.va
   $ printf 'const mid = @import("amid")\nfn main(): i32 { var h: mid.lib.Hidden = mid.lib.Hidden { x: 42 }\n    return h.x }\n' > apriv.va
   $ ../../src/main.exe check apriv.va 2>&1 | grep -c 'is private'; true
-  2
+  1
   $ cat > amain.va <<'EOF2'
   > const mid = @import("amid")
   > const lib = @import("alib")
@@ -222,3 +222,38 @@ re-exports and aliases, and same-name imported types can nest:
   $ printf 'fn main(): i32 { const r = {}\n    return 42 }\n' > aempty.va
   $ ../../src/main.exe run aempty.va; echo exit=$?
   exit=42
+
+Cross-module type functions: qualified calls, re-exported generics,
+generic methods, diamond identity, private template rejection:
+
+  $ cat > genlib.va <<'EOF2'
+  > fn secret(T: type, a: T): T { return a }
+  > pub fn max(T: type, a: T, b: T): T {
+  >     if a > b { return a }
+  >     return b
+  > }
+  > pub fn List(T: type): type {
+  >     return struct { pub items: []T, pub len: usize }
+  > }
+  > pub fn total(T: type, self: List(T)): usize { return secret(usize, self.len) }
+  > pub fn take(xs: List(i32)): usize { return xs.total() }
+  > EOF2
+  $ printf 'pub const lib = @import("./genlib")\n' > genre.va
+  $ cat > genmain.va <<'EOF2'
+  > const g = @import("./genlib")
+  > const re = @import("./genre")
+  > const IntList = re.lib.List(i32)
+  > fn main(): i32 {
+  >     var xs: IntList = { items: [40, 2], len: 2 }
+  >     var ys: g.List(i32) = { items: [1], len: 1 }
+  >     return g.max(i32, 40, 2) + i32(xs.total() + ys.total() + g.take(xs) + re.lib.take(ys)) - 4
+  > }
+  > EOF2
+  $ ../../src/main.exe run genmain.va; echo exit=$?
+  exit=42
+  $ cat > genpriv.va <<'EOF2'
+  > const g = @import("./genlib")
+  > fn main(): i32 { return g.secret(i32, 42) }
+  > EOF2
+  $ ../../src/main.exe check genpriv.va 2>&1 | head -1
+  error[E0202]: `secret` is private to module `./genlib`, so it cannot be used here. Mark it `pub` in that module if it should be shared

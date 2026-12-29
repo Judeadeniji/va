@@ -1,6 +1,18 @@
 open Typeck_generic_state
 module Ast = Va_syntax.Ast
 
+let template_of_callee st (callee : Ast.expr) =
+  let rec path_of (e : Ast.expr) =
+    match e.edesc with
+    | Ast.Expr_name path -> Some (List.map (fun i -> i.Ast.name) path)
+    | Ast.Expr_field (recv, field) ->
+        Option.map (fun p -> p @ [ field.name ]) (path_of recv)
+    | _ -> None
+  in
+  match path_of callee with
+  | Some path -> template_of_path st path
+  | None -> None
+
 let rec transform_block ops st depth subst (locals : locals) (b : Ast.block) :
     Ast.block =
   let rec go locals acc = function
@@ -87,38 +99,31 @@ and type_binding_item ops st depth subst (binding : Ast.binding) span :
   | Some init -> (
       match init.edesc with
       | Ast.Expr_call (callee, args) -> (
-          match callee.edesc with
-          | Ast.Expr_name [ id ] -> (
-              match template_of st id.name with
-              | Some t when t.tret_type -> (
-                  match binding.bpattern.pat_desc with
-                  | Ast.Pat_name name_id -> (
-                      match ops.type_args st depth subst t args init.espan with
-                      | Some targs ->
-                          let ty =
-                            ops.instantiate_type st depth t targs init.espan
-                          in
-                          st.aliases <- (name_id.name, ty) :: st.aliases;
-                          Some
-                            {
-                              Ast.idesc =
-                                Ast.Item_type_alias
-                                  {
-                                    tname = name_id;
-                                    tvis = binding.bvis;
-                                    tty = ty;
-                                  };
-                              ispan = span;
-                              iattrs = [];
-                              idocs = [];
-                            }
-                      | None -> None)
-                  | _ ->
-                      error st span
-                        "a type function result must be bound to one name, for \
-                         example `const IntList = List(i32)`";
-                      None)
-              | _ -> None)
+          match template_of_callee st callee with
+          | Some t when t.tret_type -> (
+              match binding.bpattern.pat_desc with
+              | Ast.Pat_name name_id -> (
+                  match ops.type_args st depth subst t args init.espan with
+                  | Some targs ->
+                      let ty =
+                        ops.instantiate_type st depth t targs init.espan
+                      in
+                      st.aliases <- (name_id.name, ty) :: st.aliases;
+                      Some
+                        {
+                          Ast.idesc =
+                            Ast.Item_type_alias
+                              { tname = name_id; tvis = binding.bvis; tty = ty };
+                          ispan = span;
+                          iattrs = [];
+                          idocs = [];
+                        }
+                  | None -> None)
+              | _ ->
+                  error st span
+                    "a type function result must be bound to one name, for \
+                     example `const IntList = List(i32)`";
+                  None)
           | _ -> None)
       | _ -> None)
   | None -> None
@@ -133,38 +138,33 @@ and transform_binding ops st depth subst locals (binding : Ast.binding) span :
       (* const IntList = List(i32): a type binding, not a value. *)
       match init.edesc with
       | Ast.Expr_call (callee, args) -> (
-          match callee.edesc with
-          | Ast.Expr_name [ id ] -> (
-              match template_of st id.name with
-              | Some t when t.tret_type -> (
-                  match binding.bpattern.pat_desc with
-                  | Ast.Pat_name name_id -> (
-                      match ops.type_args st depth subst t args init.espan with
-                      | Some targs ->
-                          let ty =
-                            ops.instantiate_type st depth t targs init.espan
-                          in
-                          st.aliases <- (name_id.name, ty) :: st.aliases;
-                          ( {
-                              binding with
-                              Ast.bty = Some ty;
-                              binit =
-                                Some
-                                  {
-                                    Ast.edesc = Ast.Expr_type ty;
-                                    espan = init.espan;
-                                  };
-                            },
-                            [] )
-                      | None -> (binding, []))
-                  | _ ->
-                      error st span
-                        "a type function result must be bound to one name, for \
-                         example `const IntList = List(i32)`";
-                      (binding, []))
+          match template_of_callee st callee with
+          | Some t when t.tret_type -> (
+              match binding.bpattern.pat_desc with
+              | Ast.Pat_name name_id -> (
+                  match ops.type_args st depth subst t args init.espan with
+                  | Some targs ->
+                      let ty =
+                        ops.instantiate_type st depth t targs init.espan
+                      in
+                      st.aliases <- (name_id.name, ty) :: st.aliases;
+                      ( {
+                          binding with
+                          Ast.bty = Some ty;
+                          binit =
+                            Some
+                              {
+                                Ast.edesc = Ast.Expr_type ty;
+                                espan = init.espan;
+                              };
+                        },
+                        [] )
+                  | None -> (binding, []))
               | _ ->
-                  transform_value_binding ops st depth subst locals binding init
-              )
+                  error st span
+                    "a type function result must be bound to one name, for \
+                     example `const IntList = List(i32)`";
+                  (binding, []))
           | _ -> transform_value_binding ops st depth subst locals binding init)
       | _ -> transform_value_binding ops st depth subst locals binding init)
 
@@ -218,31 +218,34 @@ and transform_value_binding ops st depth subst locals (binding : Ast.binding)
     let ret_ty =
       match init.edesc with
       | Ast.Expr_call (callee, args) -> (
-          match callee.edesc with
-          | Ast.Expr_name [ id ] -> (
-              match template_of st id.name with
-              | Some t -> (
-                  match ops.type_args st depth subst t args init.espan with
-                  | Some targs ->
-                      let subst2 =
-                        List.map2
-                          (fun (pname, _) arg -> (pname, arg))
-                          t.ttype_params targs
-                      in
-                      Option.map (ops.ty st depth subst2) t.tsig.ret
-                  | None -> None)
-              | None ->
+          match template_of_callee st callee with
+          | Some t -> (
+              match ops.type_args st depth subst t args init.espan with
+              | Some targs ->
+                  let subst2 =
+                    List.map2
+                      (fun (pname, _) arg -> (pname, arg))
+                      t.ttype_params targs
+                  in
+                  let saved = st.env in
+                  st.env <- Some t;
+                  let result = Option.map (ops.ty st depth subst2) t.tsig.ret in
+                  st.env <- saved;
+                  result
+              | None -> None)
+          | None -> (
+              match callee.edesc with
+              | Ast.Expr_name [ id ] ->
                   List.find_map
                     (fun (name, sig_, _) ->
                       if name = id.name then sig_.Ast.ret else None)
-                    st.fn_decls)
-          | _ -> None)
+                    st.fn_decls
+              | _ -> None))
       | _ -> None
     in
     let generic_call =
       match init.edesc with
-      | Ast.Expr_call ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, _) ->
-          template_of st id.name <> None
+      | Ast.Expr_call (callee, _) -> template_of_callee st callee <> None
       | _ -> false
     in
     match ret_ty with

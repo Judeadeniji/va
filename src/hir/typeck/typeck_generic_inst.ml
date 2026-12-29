@@ -36,30 +36,35 @@ let rec ty_of_type_arg ops st depth subst (e : Ast.expr) : Ast.ty option =
             Option.map (fun p -> p @ [ field ]) (path_of recv)
         | _ -> None
       in
-      match (callee.edesc, path_of_callee) with
-      | Ast.Expr_name [ id ], _ -> (
-          match template_of st id.name with
+      match path_of_callee with
+      | Some path -> (
+          match template_of_path st (List.map (fun i -> i.Ast.name) path) with
           | Some t when t.tret_type -> (
               match type_args_of_call ops st depth subst t args e.espan with
               | Some targs ->
                   Some (instantiate_type ops st depth t targs e.espan)
               | None -> None)
-          | _ -> None)
-      | _, Some path ->
-          let targs =
-            List.map
-              (fun (a : Ast.arg) ->
-                ty_of_type_arg ops st depth subst a.arg_expr)
-              args
-          in
-          if List.exists Option.is_none targs then None
-          else
-            Some
-              {
-                Ast.tdesc = Ast.Ty_applied (path, List.filter_map Fun.id targs);
-                tspan = e.espan;
-              }
-      | _, None -> None)
+          | _ ->
+              let targs =
+                List.map
+                  (fun (a : Ast.arg) ->
+                    ty_of_type_arg ops st depth subst a.arg_expr)
+                  args
+              in
+              if List.exists Option.is_none targs then None
+              else
+                Some
+                  {
+                    Ast.tdesc =
+                      Ast.Ty_applied
+                        ( List.map
+                            (fun n -> ident n e.espan)
+                            (qualify_path st
+                               (List.map (fun i -> i.Ast.name) path)),
+                          List.filter_map Fun.id targs );
+                    tspan = e.espan;
+                  })
+      | None -> None)
   | _ -> None
 
 and type_args_of_call ops st depth subst (t : template) (args : Ast.arg list)
@@ -114,21 +119,23 @@ and value_args_of_call (t : template) (args : Ast.arg list) : Ast.arg list =
 
 and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
     string =
-  let key = "fn:" ^ display t.tname targs in
+  let key =
+    "fn:" ^ t.tkey ^ ":" ^ String.concat "$" (List.map encode_ty targs)
+  in
   match List.assoc_opt key st.cache with
   | Some name -> name
   | None ->
-      let name = mangled t.tname targs in
+      let name = mangled_template t targs in
       st.cache <- (key, name) :: st.cache;
       st.instantiations <-
-        (name, display t.tname targs, span) :: st.instantiations;
+        (name, display_template t targs, span) :: st.instantiations;
       if depth > max_depth then
         error st span
           ("type function instantiation is nested too deeply at `"
-         ^ display t.tname targs
+         ^ display_template t targs
          ^ "`. This usually means a generic function calls itself with a \
             bigger type each time")
-      else if check_cap st span (display t.tname targs) then (
+      else if check_cap st span (display_template t targs) then (
         st.count <- st.count + 1;
         let subst =
           List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
@@ -141,6 +148,8 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
               | _ -> true)
             t.tsig.params
         in
+        let saved_env = st.env in
+        st.env <- Some t;
         let sig_ = ops.sig_ st (depth + 1) subst { t.tsig with Ast.params } in
         let locals =
           List.filter_map
@@ -151,6 +160,7 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
             sig_.params
         in
         let body = ops.block st (depth + 1) subst locals t.tbody in
+        st.env <- saved_env;
         let item : Ast.item =
           {
             t.titem with
@@ -171,19 +181,21 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
 
 and instantiate_type ops st depth (t : template) (targs : Ast.ty list) span :
     Ast.ty =
-  let key = "ty:" ^ display t.tname targs in
+  let key =
+    "ty:" ^ t.tkey ^ ":" ^ String.concat "$" (List.map encode_ty targs)
+  in
   match List.assoc_opt key st.cache with
   | Some name -> ty_name name span
   | None ->
       if depth > max_depth then (
         error st span
           ("type function instantiation is nested too deeply at `"
-         ^ display t.tname targs
+         ^ display_template t targs
          ^ "`. This usually means a type function keeps creating bigger types, \
             for example by containing itself with a bigger type argument each \
             time");
         ty_name "i32" span)
-      else if not (check_cap st span (display t.tname targs)) then
+      else if not (check_cap st span (display_template t targs)) then
         ty_name "i32" span
       else (
         st.count <- st.count + 1;
@@ -232,14 +244,14 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
     match e.edesc with
     | Ast.Expr_type ({ Ast.tdesc = Ast.Ty_record fields; _ } as _ty) ->
         (* Nominal struct identity is the instantiation. *)
-        let name = mangled t.tname (List.map snd subst) in
+        let name = mangled_template t (List.map snd subst) in
         if List.mem_assoc name st.structs then Some (ty_name name span)
         else (
           st.structs <- (name, fields) :: st.structs;
           st.struct_insts <-
-            (name, (t.tname, List.map snd subst)) :: st.struct_insts;
+            (name, (t.tkey, List.map snd subst)) :: st.struct_insts;
           st.instantiations <-
-            (name, display t.tname (List.map snd subst), span)
+            (name, display_template t (List.map snd subst), span)
             :: st.instantiations;
           let fields = List.map (ops.field st (depth + 1) subst) fields in
           st.structs <-
@@ -269,9 +281,19 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
             | Some ty -> Some ty
             | None -> Some (ty_name id.name e.espan)))
     | Ast.Expr_call (callee, args) -> (
-        match callee.edesc with
-        | Ast.Expr_name [ id ] -> (
-            match template_of st id.name with
+        let callee_path =
+          let rec go (e : Ast.expr) =
+            match e.edesc with
+            | Ast.Expr_name path -> Some (List.map (fun i -> i.Ast.name) path)
+            | Ast.Expr_field (recv, field) ->
+                Option.map (fun p -> p @ [ field.name ]) (go recv)
+            | _ -> None
+          in
+          go callee
+        in
+        match callee_path with
+        | Some path -> (
+            match template_of_path st path with
             | Some t2 when t2.tret_type -> (
                 match type_args_of_call ops st depth subst t2 args e.espan with
                 | Some targs ->
@@ -299,7 +321,11 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
     | Ast.Expr_comptime b -> eval_block env b
     | _ -> None
   in
-  match eval_block [] t.tbody with
+  let saved_env = st.env in
+  st.env <- Some t;
+  let evaluated = eval_block [] t.tbody in
+  st.env <- saved_env;
+  match evaluated with
   | Some ty -> Some ty
   | None ->
       error st span

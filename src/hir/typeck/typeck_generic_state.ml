@@ -3,6 +3,14 @@ module D = Va_base.Diagnostic
 
 type template = {
   tname : string;
+  tkey : string;
+  (* Identity: bare name locally, canonical module ^ "\x00" ^ name when
+     imported, so diamond imports share one instantiation. *)
+  tdisplay : string;
+  tmodule : string option;
+  tenv_members : string list;
+  tenv_imports : (string * string) list;
+  tvis : Ast.visibility;
   titem : Ast.item;
   tsig : Ast.fn_sig;
   tbody : Ast.block;
@@ -12,6 +20,10 @@ type template = {
 
 type state = {
   templates : template list;
+  imported_paths : (string list * template) list;
+  alias_paths : (string list * string) list;
+  current_module : string option;
+  mutable env : template option;
   consts : (string * Typeck_comptime.value) list;
   layout : Ast.ty -> (int * int) option;
   offset : Ast.ty -> string -> int option;
@@ -51,9 +63,27 @@ let ident name span : Ast.ident = { Ast.name; nspan = span }
 let ty_name name span : Ast.ty =
   { Ast.tdesc = Ast.Ty_name [ ident name span ]; tspan = span }
 
+let pretty_segment name =
+  if (String.length name > 0 && name.[0] = '\x00') || String.contains name '/'
+  then
+    let canonical =
+      if String.length name > 0 && name.[0] = '\x00' then
+        String.sub name 1 (String.length name - 1)
+      else name
+    in
+    match List.rev (String.split_on_char '/' canonical) with
+    | "index.va" :: dir :: _ -> dir
+    | file :: _ ->
+        if String.ends_with ~suffix:".va" file then
+          String.sub file 0 (String.length file - 3)
+        else file
+    | [] -> canonical
+  else name
+
 let rec pretty_ty (ty : Ast.ty) : string =
   match ty.tdesc with
-  | Ast.Ty_name path -> String.concat "." (List.map (fun i -> i.Ast.name) path)
+  | Ast.Ty_name path ->
+      String.concat "." (List.map (fun i -> pretty_segment i.Ast.name) path)
   | Ast.Ty_error -> "error"
   | Ast.Ty_optional t -> "?" ^ pretty_ty t
   | Ast.Ty_pointer t -> "*" ^ pretty_ty t
@@ -77,15 +107,32 @@ let rec pretty_ty (ty : Ast.ty) : string =
   | Ast.Ty_literal lit -> lit.ltext
   | Ast.Ty_null -> "null"
   | Ast.Ty_applied (path, args) ->
-      String.concat "." (List.map (fun i -> i.Ast.name) path)
+      String.concat "." (List.map (fun i -> pretty_segment i.Ast.name) path)
       ^ "("
       ^ String.concat ", " (List.map pretty_ty args)
       ^ ")"
   | Ast.Ty_invalid -> "_"
 
+let encode_segment name =
+  let clean =
+    String.map
+      (fun c ->
+        if
+          (c >= 'a' && c <= 'z')
+          || (c >= 'A' && c <= 'Z')
+          || (c >= '0' && c <= '9')
+          || c = '_'
+        then c
+        else '_')
+      name
+  in
+  if clean = name then name
+  else clean ^ "_h" ^ String.sub (Digest.to_hex (Digest.string name)) 0 8
+
 let rec encode_ty (ty : Ast.ty) : string =
   match ty.tdesc with
-  | Ast.Ty_name path -> String.concat "_" (List.map (fun i -> i.Ast.name) path)
+  | Ast.Ty_name path ->
+      String.concat "_" (List.map (fun i -> encode_segment i.Ast.name) path)
   | Ast.Ty_error -> "error"
   | Ast.Ty_optional t -> "opt_" ^ encode_ty t
   | Ast.Ty_pointer t -> "ptr_" ^ encode_ty t
@@ -118,7 +165,7 @@ let rec encode_ty (ty : Ast.ty) : string =
           lit.ltext
   | Ast.Ty_null -> "null"
   | Ast.Ty_applied (path, args) ->
-      String.concat "_" (List.map (fun i -> i.Ast.name) path)
+      String.concat "_" (List.map (fun i -> encode_segment i.Ast.name) path)
       ^ "_"
       ^ String.concat "_" (List.map encode_ty args)
   | Ast.Ty_invalid -> "invalid"
@@ -127,6 +174,60 @@ let mangled name args = name ^ "$" ^ String.concat "$" (List.map encode_ty args)
 
 let display name args =
   name ^ "(" ^ String.concat ", " (List.map pretty_ty args) ^ ")"
+
+let mangled_template t args =
+  match t.tmodule with
+  | None -> mangled t.tname args
+  | Some canonical ->
+      let hash = String.sub (Digest.to_hex (Digest.string canonical)) 0 8 in
+      t.tname ^ "$" ^ hash ^ "$" ^ String.concat "$" (List.map encode_ty args)
+
+let display_template t args = display t.tdisplay args
+let internal_segment canonical = "\x00" ^ canonical
+
+(* Rewrite a name path written inside a template body so it resolves in
+   the importer: bare defining-module members and the defining
+   module's import aliases become internal canonical paths. The
+   leading NUL cannot be written by users, so visibility checks treat
+   these as trusted defining-module references. *)
+let qualify_path st names =
+  let rec take n xs =
+    if n <= 0 then []
+    else match xs with [] -> [] | x :: rest -> x :: take (n - 1) rest
+  in
+  let rec drop n xs =
+    if n <= 0 then xs
+    else match xs with [] -> [] | _ :: rest -> drop (n - 1) rest
+  in
+  let alias_match =
+    List.fold_left
+      (fun best (prefix, canonical) ->
+        let n = List.length prefix in
+        if n > 0 && n < List.length names && take n names = prefix then
+          match best with
+          | Some (m, _) when m >= n -> best
+          | _ -> Some (n, canonical)
+        else best)
+      None st.alias_paths
+  in
+  match alias_match with
+  | Some (n, canonical) -> canonical :: drop n names
+  | None -> (
+      match st.env with
+      | None -> names
+      | Some t when t.tmodule = st.current_module -> names
+      | Some t -> (
+          match names with
+          | [ name ] -> (
+              match t.tmodule with
+              | Some canonical when List.mem name t.tenv_members ->
+                  [ internal_segment canonical; name ]
+              | _ -> names)
+          | head :: rest -> (
+              match List.assoc_opt head t.tenv_imports with
+              | Some canonical -> internal_segment canonical :: rest
+              | None -> names)
+          | [] -> names))
 
 (* ---- compile-time value materialization ---- *)
 
@@ -224,7 +325,47 @@ type ops = {
   type_arg : state -> int -> subst -> Ast.expr -> Ast.ty option;
 }
 
-let template_of st name = List.find_opt (fun t -> t.tname = name) st.templates
+let template_of st name =
+  List.find_opt
+    (fun t -> t.tname = name && t.tmodule = st.current_module)
+    st.templates
+
+let template_of_key st key = List.find_opt (fun t -> t.tkey = key) st.templates
+
+let template_of_path st names =
+  match names with
+  | [ name ] -> (
+      match template_of st name with
+      | Some _ as t -> t
+      | None -> (
+          match st.env with
+          | Some t -> (
+              match t.tmodule with
+              | Some canonical -> template_of_key st (canonical ^ "\x00" ^ name)
+              | None -> None)
+          | None -> None))
+  | head :: rest -> (
+      let by_key canonical =
+        match rest with
+        | [ name ] -> template_of_key st (canonical ^ "\x00" ^ name)
+        | _ -> None
+      in
+      if String.length head > 0 && head.[0] = '\x00' then
+        by_key (String.sub head 1 (String.length head - 1))
+      else
+        (* Exact visible access path (direct or re-exported). A path
+           that merely resolves through an alias to a private template
+           is not returned, so the checker reports it as private. *)
+        match List.assoc_opt names st.imported_paths with
+        | Some _ as t -> t
+        | None -> (
+            match st.env with
+            | Some t -> (
+                match List.assoc_opt head t.tenv_imports with
+                | Some canonical -> by_key canonical
+                | None -> None)
+            | None -> None))
+  | [] -> None
 
 let check_cap st span name =
   if st.count >= max_instantiations then (

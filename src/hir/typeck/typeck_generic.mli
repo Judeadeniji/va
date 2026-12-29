@@ -25,5 +25,8 @@ val expand :
   consts:(string * Typeck_comptime.value) list ->
   layout:(Va_syntax.Ast.ty -> (int * int) option) ->
   offset:(Va_syntax.Ast.ty -> string -> int option) ->
+  ?imported:(string list * Typeck_generic_state.template) list ->
+  ?alias_paths:(string list * string) list ->
+  ?current_module:string ->
   Va_syntax.Ast.file ->
   result

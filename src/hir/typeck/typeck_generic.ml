@@ -40,7 +40,8 @@ let rec ops : ops =
       (fun st d subst e -> Typeck_generic_inst.ty_of_type_arg ops st d subst e);
   }
 
-let expand ~consts ~layout ~offset (file : Ast.file) : result =
+let expand ~consts ~layout ~offset ?(imported = []) ?(alias_paths = [])
+    ?current_module (file : Ast.file) : result =
   let templates =
     List.filter_map
       (fun (item : Ast.item) ->
@@ -51,6 +52,15 @@ let expand ~consts ~layout ~offset (file : Ast.file) : result =
                 Some
                   {
                     tname = f.fname.name;
+                    tkey =
+                      (match current_module with
+                      | Some canonical -> canonical ^ "\x00" ^ f.fname.name
+                      | None -> f.fname.name);
+                    tdisplay = f.fname.name;
+                    tmodule = current_module;
+                    tenv_members = [];
+                    tenv_imports = [];
+                    tvis = f.fvis;
                     titem = item;
                     tsig = f.fsig;
                     tbody = body;
@@ -61,12 +71,22 @@ let expand ~consts ~layout ~offset (file : Ast.file) : result =
         | _ -> None)
       file.fitems
   in
-  if templates = [] then
+  let imported_templates =
+    List.fold_left
+      (fun acc (_, t) ->
+        if List.exists (fun u -> u.tkey = t.tkey) acc then acc else t :: acc)
+      [] imported
+  in
+  if templates = [] && imported = [] then
     (* Still materialize const calls with only compile-time arguments
        when they return aggregates, so the boundary is uniform. *)
     let st =
       {
         templates = [];
+        imported_paths = [];
+        alias_paths;
+        current_module;
+        env = None;
         consts;
         layout;
         offset;
@@ -100,7 +120,11 @@ let expand ~consts ~layout ~offset (file : Ast.file) : result =
   else
     let st =
       {
-        templates;
+        templates = templates @ imported_templates;
+        imported_paths = imported;
+        alias_paths;
+        current_module;
+        env = None;
         consts;
         layout;
         offset;
