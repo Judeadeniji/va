@@ -31,7 +31,14 @@ client for the `va lsp` language server that ships with the VA toolchain.
   parameter name before each value (`clamp(value: 15, lo: 0, hi: 10)`
   with the names rendered by the editor). Hover, completion, and
   symbols carry the same resolved types. Array lengths always render
-  when known, including lengths written as a `comptime const`.
+  when known, including lengths written as a `comptime const`. Tuple
+  types render as written (`[i32, str]`), hovering a tuple index or
+  an index expression shows the member type (`pair.0:
+  backdrop.Backdrop`, `arr[0]: i32`), completion after a tuple
+  receiver offers its indices with their types, and a type-value
+  binding spells the type it names (`const Ints =
+  collections.List(i32)`). Union switch payload bindings show the
+  case type (`ok: i32`, `err: ParseError`).
   Hints stay quiet where they would only repeat the code: named
   arguments, an argument that already spells the parameter name,
   method receivers, type arguments, the `fmt` template argument, and

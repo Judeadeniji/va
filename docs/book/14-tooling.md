@@ -442,7 +442,13 @@ Inferred types are visible without writing them. An unannotated `var`, `const`, 
 the typechecker inferred as an inlay hint next to the name, and hover, completion, and symbols
 carry the same resolved type, so `const scores = [10, 20, 12]` reads as `[3]i32` everywhere.
 Array lengths render when known, including a length written as a `comptime const`, and generic
-types render in source form such as `collections.List(i32)`. Annotated declarations get no
+types render in source form such as `collections.List(i32)`, and tuple types render as written,
+so `const pair = backdrop.with_cancel()` reads as `[backdrop.Backdrop, backdrop.CancelSource]`
+in hover, hints, completion, and symbols. Hovering a tuple index shows the member type, as in
+`pair.1: backdrop.CancelSource`, index and slice expressions hover the same way, and completion
+after a tuple receiver offers its indices with their types. A type-value binding spells the type
+it names, `const Ints = collections.List(i32)`, and a union switch payload binding shows the case
+type, `ok: i32` or `err: ParseError`. Annotated declarations get no
 hint, since the type is already written. The types come from the compiler rather than from
 guessing at initializers, and that stays true in a file with a type error: the server recovers
 the types it can still prove, so an error in one function keeps the hints and hover types in
