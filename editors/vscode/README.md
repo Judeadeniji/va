@@ -19,7 +19,8 @@ client for the `va lsp` language server that ships with the VA toolchain.
   document symbols, workspace symbols, document highlight, folding ranges,
   selection ranges, semantic tokens, inlay hints, code actions
   (quick fixes, refactors, and source actions, below), call hierarchy,
-  go to declaration and implementation, and document links.
+  go to declaration and implementation, document links, and code lenses
+  (below).
 - Inferred types, from the typechecker rather than guesswork: an
   unannotated declaration shows its type next to the name as an inlay
   hint (`const scores: [3]i32` with the `: [3]i32` part rendered by
@@ -104,6 +105,22 @@ client for the `va lsp` language server that ships with the VA toolchain.
   function is not offered yet: the editor cannot yet prove
   free-variable types, mutation, and control flow for a top-level
   function, so it does not guess.
+- Code lenses sit above declarations. `Run` above `fn main` (including
+  `pub fn main`) runs that file as a task, saving it first if it has
+  unsaved changes. `Run test` and `Run bench` above `test` and `bench`
+  blocks run that block by name filter (`va test --filter` matches a
+  substring of the name, or a tag); when the filter would also pull in
+  other blocks, the lens says so, for example
+  `Run 2 tests matching "addition works"`, instead of pretending to run
+  one. Functions, structs, enums, error enums, variants, error members,
+  type aliases, and constants show a reference count, computed lazily
+  when the lens is shown rather than by scanning the workspace when the
+  file opens, using the same verified search as find references; the
+  declaration itself is not counted, and clicking opens the references
+  view. `main` gets the Run lens and no count. Settings:
+  `va.codeLens.enabled`, `va.codeLens.run`, `va.codeLens.test` (test and
+  bench lenses), and `va.codeLens.references`, all on by default and
+  applied immediately; VS Code's own `editor.codeLens` must also be on.
 - Enums and error enums are first-class in the editor. Hovering a
   variant, at its declaration, a qualified use (`Color.Green`), a
   shorthand use (`.Green`), a switch pattern, or a payload constructor
@@ -143,7 +160,7 @@ client for the `va lsp` language server that ships with the VA toolchain.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.
-- Commands and tasks for the compiler: build, run, check, and test, with a
+- Commands and tasks for the compiler: build, run, check, test, and bench, with a
   problem matcher that turns compiler diagnostics into editor problems.
 - A status bar item showing the language server state. Click it to open the
   VA output channel.
@@ -327,6 +344,10 @@ as on the command line.
 | `va.semanticHighlighting.enabled` | `true` | Use semantic tokens from the server on top of TextMate highlighting. Enforced in the client, so it applies immediately with no restart. |
 | `va.inlayHints.enabled` | `true` | Show inlay hints: inferred types next to declarations and after parameter lists, and parameter names before call arguments. No restart needed. VS Code's own `editor.inlayHints.enabled` setting must also be on. |
 | `va.inlayHints.parameterNames` | `true` | Show the parameter name before each call argument. Turn off to keep only the inferred-type hints. No restart needed. |
+| `va.codeLens.enabled` | `true` | Show code lenses above declarations. No restart needed. VS Code's own `editor.codeLens` setting must also be on. |
+| `va.codeLens.run` | `true` | Show the Run lens above `fn main`. No restart needed. |
+| `va.codeLens.test` | `true` | Show Run test and Run bench lenses above `test` and `bench` blocks. No restart needed. |
+| `va.codeLens.references` | `true` | Show reference-count lenses above declarations. No restart needed. |
 
 Changing `va.server.path` or `va.server.args` restarts the server
 automatically.
@@ -387,6 +408,13 @@ the `.vsix` if the extension changed, then reload the window.
 These are honest limits of the current server and client, not TODOs dressed
 up as features:
 
+- Code lens reference counts use the same verified workspace search as
+  references and rename, with the same limits below, and a use the
+  server cannot resolve is not counted. Struct and payload fields get
+  no lens, and neither do locals or parameters. A test or bench block
+  the command line runner cannot see (it collects blocks written as
+  `test "name" {` at the start of a line) gets no Run lens rather than
+  one that would run nothing.
 - References and rename search the workspace, not just open files: the
   workspace folders, the package containing the file (its `va.toml` and
   path dependencies), and open buffers. Importers are covered under

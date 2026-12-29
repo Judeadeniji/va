@@ -488,10 +488,25 @@ that resolve, such as `` `collections.List` ``, and URLs in comments; a broken i
 link. In highlighting, the `error` in `enum(error) IoError` is a modifier like `pub` or
 `comptime`, distinct from the `enum` keyword and from the type name.
 
+Code lenses sit above declarations in the editor. `Run` above `fn main` runs that file,
+saving it first when it has unsaved changes. `Run test` and `Run bench` above test and bench
+blocks run that block through the name filter described earlier: `--filter` matches a
+substring of the name or a tag, so when a filter would also pull in other blocks the lens
+says how many it runs, such as `Run 2 tests matching "addition works"`, rather than claiming
+to run one, and a block the runner cannot see gets no lens. Functions, structs, enums, error
+enums, variants, error members, type aliases, and constants show a reference count from the
+same verified workspace search as find references, with the declaration itself not counted;
+the count is computed when the lens is shown, not by scanning the workspace when the file
+opens, and clicking it opens the references view. `main` gets Run and no count, and fields,
+locals, and parameters get no lens. The VS Code client controls lenses with
+`va.codeLens.enabled`, `va.codeLens.run`, `va.codeLens.test`, and `va.codeLens.references`,
+all on by default and applied immediately, and VS Code's own `editor.codeLens` setting
+applies on top.
+
 ### VS Code extension
 
 The repository ships a reference VS Code extension in `editors/vscode/`. It provides syntax
-highlighting, snippets, build, run, check, and test commands and tasks with a problem matcher that
+highlighting, snippets, build, run, check, test, and bench commands and tasks with a problem matcher that
 turns compiler diagnostics into editor problems, and a client for `va lsp`. It finds the `va`
 binary from the `va.server.path` setting, else a build at `_build/default/src/main.exe` in a
 workspace folder or any folder above it (so opening the VA repository, or a subfolder of it, just
@@ -499,7 +514,7 @@ works), else `va` on your `PATH`. The packaged extension does not bundle a serve
 VA, rebuild with `dune build` so the binary matches, or the extension warns that the server is
 stale. The status bar shows the server state and its tooltip names the binary in use; the VA
 output channel logs discovery and capabilities. Settings cover the server path and arguments,
-tracing, format on save, check on save, and semantic highlighting.
+tracing, format on save, check on save, semantic highlighting, inlay hints, and code lenses.
 
 Install it from a packaged file with `code --install-extension va-lang-0.1.1.vsix`, then reload
 the window. To package it

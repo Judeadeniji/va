@@ -135,6 +135,31 @@
         "command": "va.sourceAction",
         "title": "VA: Source Action",
         "category": "VA"
+      },
+      {
+        "command": "va.bench",
+        "title": "VA: Bench",
+        "category": "VA"
+      },
+      {
+        "command": "va.runFile",
+        "title": "VA: Run File",
+        "category": "VA"
+      },
+      {
+        "command": "va.runTest",
+        "title": "VA: Run Test",
+        "category": "VA"
+      },
+      {
+        "command": "va.runBench",
+        "title": "VA: Run Bench",
+        "category": "VA"
+      },
+      {
+        "command": "va.showReferences",
+        "title": "VA: Show References",
+        "category": "VA"
       }
     ],
     "menus": {
@@ -158,6 +183,11 @@
           "command": "va.test",
           "when": "editorLangId == va",
           "group": "navigation@4"
+        },
+        {
+          "command": "va.bench",
+          "when": "editorLangId == va",
+          "group": "navigation@5"
         },
         {
           "command": "va.formatDocument",
@@ -200,12 +230,33 @@
           "command": "va.test",
           "when": "resourceExtname == .va",
           "group": "navigation@4"
+        },
+        {
+          "command": "va.bench",
+          "when": "resourceExtname == .va",
+          "group": "navigation@5"
         }
       ],
       "commandPalette": [
         {
           "command": "va.formatDocument",
           "when": "editorLangId == va"
+        },
+        {
+          "command": "va.runFile",
+          "when": "false"
+        },
+        {
+          "command": "va.runTest",
+          "when": "false"
+        },
+        {
+          "command": "va.runBench",
+          "when": "false"
+        },
+        {
+          "command": "va.showReferences",
+          "when": "false"
         }
       ]
     },
@@ -269,6 +320,30 @@
           "default": true,
           "scope": "language-overridable",
           "description": "Show the parameter name before each call argument, for example add(a: 1, b: 2) with the names rendered by the editor. Turn this off to keep only the inferred-type hints. No restart needed."
+        },
+        "va.codeLens.enabled": {
+          "type": "boolean",
+          "default": true,
+          "scope": "language-overridable",
+          "description": "Show code lenses above declarations: Run above main and test or bench blocks, and reference counts. No restart needed. VS Code's own editor.codeLens setting must also be on."
+        },
+        "va.codeLens.run": {
+          "type": "boolean",
+          "default": true,
+          "scope": "language-overridable",
+          "description": "Show the Run lens above fn main. No restart needed."
+        },
+        "va.codeLens.test": {
+          "type": "boolean",
+          "default": true,
+          "scope": "language-overridable",
+          "description": "Show Run test and Run bench lenses above test and bench blocks. A lens runs that block by name filter; when the filter would also match other blocks, the lens title says how many it runs. No restart needed."
+        },
+        "va.codeLens.references": {
+          "type": "boolean",
+          "default": true,
+          "scope": "language-overridable",
+          "description": "Show reference-count lenses above functions, types, enums, variants, error members, and constants. Clicking one opens the references view. No restart needed."
         }
       }
     },
@@ -338,9 +413,10 @@
               "build",
               "check",
               "test",
+              "bench",
               "run"
             ],
-            "description": "The va subcommand to run: va build, va check, va test, or va run."
+            "description": "The va subcommand to run: va build, va check, va test, va bench, or va run."
           },
           "file": {
             "type": "string",

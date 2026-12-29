@@ -11,7 +11,7 @@ import {
   Trace,
 } from "vscode-languageclient/node";
 
-type VaTaskKind = "build" | "check" | "test" | "run";
+type VaTaskKind = "build" | "check" | "test" | "bench" | "run";
 
 interface VaTaskDefinition extends vscode.TaskDefinition {
   type: "va";
@@ -296,6 +296,7 @@ const REQUIRED_CAPABILITIES = [
   "hoverProvider",
   "inlayHintProvider",
   "callHierarchyProvider",
+  "codeLensProvider",
 ] as const;
 
 type RequiredCapability = (typeof REQUIRED_CAPABILITIES)[number];
@@ -309,6 +310,8 @@ const CAPABILITY_FEATURES: Record<RequiredCapability, string> = {
     "inlay hints (inferred types next to declarations, parameter names at calls)",
   callHierarchyProvider:
     "call hierarchy, go to declaration and implementation, and document links",
+  codeLensProvider:
+    "code lenses (Run above main and test blocks, reference counts)",
 };
 
 /** Missing any of these degrades the editor broadly, not one feature. */
@@ -470,6 +473,11 @@ async function startServer(): Promise<void> {
           }
           return next(document, token);
         },
+        // Code lenses come from our own provider (registered in
+        // activate), which applies the va.codeLens settings and can
+        // refresh live when they change. The language client's own
+        // provider would duplicate every lens, so it returns none.
+        provideCodeLenses: () => [],
         // Same pattern for inlay hints: read the settings for this
         // document at request time, so toggling them takes effect
         // without a restart. When va.inlayHints.enabled is off we
@@ -618,6 +626,7 @@ function makeTask(
   file: string | undefined,
   extraArgs: string[],
   folder: vscode.WorkspaceFolder | undefined,
+  label?: string,
 ): vscode.Task | undefined {
   const { binary, problem, problemKind, searched } = discoverServer();
   if (!binary) {
@@ -641,7 +650,7 @@ function makeTask(
   const task = new vscode.Task(
     definition,
     folder ?? vscode.TaskScope.Workspace,
-    `va ${kind}`,
+    label ?? `va ${kind}`,
     "va",
     execution,
     ["$va"],
@@ -653,21 +662,26 @@ function makeTask(
   };
   if (kind === "build" || kind === "check") {
     task.group = vscode.TaskGroup.Build;
-  } else if (kind === "test") {
+  } else if (kind === "test" || kind === "bench") {
     task.group = vscode.TaskGroup.Test;
   }
   task.detail = `${binary} ${args.join(" ")}`;
   return task;
 }
 
-async function runVaTask(kind: VaTaskKind, uri?: vscode.Uri): Promise<void> {
+async function runVaTask(
+  kind: VaTaskKind,
+  uri?: vscode.Uri,
+  extraArgs: string[] = [],
+  label?: string,
+): Promise<void> {
   const fileUri =
     uri && uri.scheme === "file" ? uri : activeVaFile();
   const folder = workspaceFolderFor(fileUri);
   // With no VA file in focus, omit the entry file so va uses the package
   // entry from va.toml, else src/main.va. That matches the CLI exactly.
   const file = fileUri?.fsPath;
-  const task = makeTask(kind, file, [], folder);
+  const task = makeTask(kind, file, extraArgs, folder, label);
   if (task) {
     await vscode.tasks.executeTask(task);
   }
@@ -676,7 +690,7 @@ async function runVaTask(kind: VaTaskKind, uri?: vscode.Uri): Promise<void> {
 class VaTaskProvider implements vscode.TaskProvider {
   provideTasks(): vscode.ProviderResult<vscode.Task[]> {
     const folder = workspaceFolderFor(activeVaFile());
-    const kinds: VaTaskKind[] = ["build", "check", "test", "run"];
+    const kinds: VaTaskKind[] = ["build", "check", "test", "bench", "run"];
     const tasks: vscode.Task[] = [];
     for (const kind of kinds) {
       const task = makeTask(kind, undefined, [], folder);
@@ -690,7 +704,7 @@ class VaTaskProvider implements vscode.TaskProvider {
   resolveTask(task: vscode.Task): vscode.ProviderResult<vscode.Task> {
     const definition = task.definition as VaTaskDefinition;
     const kind = definition.task;
-    if (!kind || !["build", "check", "test", "run"].includes(kind)) {
+    if (!kind || !["build", "check", "test", "bench", "run"].includes(kind)) {
       return undefined;
     }
     const folder =
@@ -757,6 +771,200 @@ async function showVersion(): Promise<void> {
   }
 }
 
+// ---- Code lenses ----
+//
+// The server computes lenses (Run above main, Run test or bench above
+// those blocks, reference counts above declarations, resolved lazily
+// so opening a file does not scan the workspace). This provider owns
+// presentation policy: the va.codeLens settings filter by lens kind,
+// and changing them refreshes lenses immediately through the emitter
+// below. VS Code's own editor.codeLens setting still applies on top:
+// with it off, VS Code shows no lenses from any provider.
+
+interface ProtocolRange {
+  start: { line: number; character: number };
+  end: { line: number; character: number };
+}
+
+interface ProtocolCodeLens {
+  range: ProtocolRange;
+  command?: { title: string; command: string; arguments?: unknown[] };
+  data?: { vaLens?: string; uri?: string; name?: string; start?: number };
+}
+
+type VaCodeLens = vscode.CodeLens & { data?: ProtocolCodeLens["data"] };
+
+const codeLensChanged = new vscode.EventEmitter<void>();
+
+function lensKindEnabled(
+  kind: string | undefined,
+  document: vscode.TextDocument,
+): boolean {
+  const config = vscode.workspace.getConfiguration("va", document.uri);
+  if (!config.get<boolean>("codeLens.enabled", true)) {
+    return false;
+  }
+  switch (kind) {
+    case "run":
+      return config.get<boolean>("codeLens.run", true);
+    case "test":
+    case "bench":
+      return config.get<boolean>("codeLens.test", true);
+    case "references":
+      return config.get<boolean>("codeLens.references", true);
+    default:
+      return true;
+  }
+}
+
+function toVsCodeLens(lens: ProtocolCodeLens): VaCodeLens {
+  const range = new vscode.Range(
+    lens.range.start.line,
+    lens.range.start.character,
+    lens.range.end.line,
+    lens.range.end.character,
+  );
+  const result = new vscode.CodeLens(
+    range,
+    lens.command
+      ? {
+          title: lens.command.title,
+          command: lens.command.command,
+          arguments: lens.command.arguments,
+        }
+      : undefined,
+  ) as VaCodeLens;
+  result.data = lens.data;
+  return result;
+}
+
+class VaCodeLensProvider implements vscode.CodeLensProvider {
+  readonly onDidChangeCodeLenses = codeLensChanged.event;
+
+  async provideCodeLenses(
+    document: vscode.TextDocument,
+  ): Promise<vscode.CodeLens[]> {
+    if (!client?.initializeResult?.capabilities?.codeLensProvider) {
+      return [];
+    }
+    try {
+      const lenses = await client.sendRequest<ProtocolCodeLens[] | null>(
+        "textDocument/codeLens",
+        { textDocument: { uri: document.uri.toString() } },
+      );
+      return (lenses ?? [])
+        .filter((lens) => lensKindEnabled(lens.data?.vaLens, document))
+        .map(toVsCodeLens);
+    } catch {
+      return [];
+    }
+  }
+
+  async resolveCodeLens(
+    lens: vscode.CodeLens,
+  ): Promise<vscode.CodeLens> {
+    if (!client || lens.command) {
+      return lens;
+    }
+    try {
+      const resolved = await client.sendRequest<ProtocolCodeLens>(
+        "codeLens/resolve",
+        {
+          range: {
+            start: {
+              line: lens.range.start.line,
+              character: lens.range.start.character,
+            },
+            end: {
+              line: lens.range.end.line,
+              character: lens.range.end.character,
+            },
+          },
+          data: (lens as VaCodeLens).data,
+        },
+      );
+      return toVsCodeLens(resolved);
+    } catch {
+      return lens;
+    }
+  }
+}
+
+/** Save the file a lens points at first, so the task runs what is on screen. */
+async function saveIfDirty(uri: vscode.Uri): Promise<void> {
+  const document = vscode.workspace.textDocuments.find(
+    (doc) => doc.uri.toString() === uri.toString(),
+  );
+  if (document?.isDirty) {
+    await document.save();
+  }
+}
+
+function lensFileUri(raw: unknown): vscode.Uri | undefined {
+  if (typeof raw === "string" && raw) {
+    return vscode.Uri.parse(raw);
+  }
+  if (raw instanceof vscode.Uri) {
+    return raw;
+  }
+  return activeVaFile();
+}
+
+async function runLensTask(
+  kind: VaTaskKind,
+  rawUri: unknown,
+  filter?: unknown,
+): Promise<void> {
+  const uri = lensFileUri(rawUri);
+  if (uri) {
+    await saveIfDirty(uri);
+  }
+  const name = typeof filter === "string" && filter ? filter : undefined;
+  const extraArgs = name ? ["--filter", name] : [];
+  const label = name ? `va ${kind} "${name}"` : undefined;
+  await runVaTask(kind, uri, extraArgs, label);
+}
+
+interface ReferenceLocation {
+  uri: string;
+  range: ProtocolRange;
+}
+
+async function showReferences(
+  rawUri: unknown,
+  rawPosition: unknown,
+  rawLocations: unknown,
+): Promise<void> {
+  const uri = lensFileUri(rawUri);
+  if (!uri) {
+    return;
+  }
+  const position = rawPosition as { line?: number; character?: number };
+  const locations = (Array.isArray(rawLocations) ? rawLocations : [])
+    .filter(
+      (loc): loc is ReferenceLocation =>
+        typeof loc?.uri === "string" && Boolean(loc?.range),
+    )
+    .map(
+      (loc) =>
+        new vscode.Location(
+          vscode.Uri.parse(loc.uri),
+          new vscode.Range(
+            loc.range.start.line,
+            loc.range.start.character,
+            loc.range.end.line,
+            loc.range.end.character,
+          ),
+        ),
+    );
+  await vscode.commands.executeCommand(
+    "editor.action.showReferences",
+    uri,
+    new vscode.Position(position?.line ?? 0, position?.character ?? 0),
+    locations,
+  );
+}
+
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
   output = vscode.window.createOutputChannel("VA");
   statusBar = vscode.window.createStatusBarItem(
@@ -781,6 +989,29 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ),
     vscode.commands.registerCommand("va.test", (uri?: vscode.Uri) =>
       runVaTask("test", uri),
+    ),
+    vscode.commands.registerCommand("va.bench", (uri?: vscode.Uri) =>
+      runVaTask("bench", uri),
+    ),
+    vscode.commands.registerCommand("va.runFile", (uri?: unknown) =>
+      runLensTask("run", uri),
+    ),
+    vscode.commands.registerCommand(
+      "va.runTest",
+      (uri?: unknown, filter?: unknown) => runLensTask("test", uri, filter),
+    ),
+    vscode.commands.registerCommand(
+      "va.runBench",
+      (uri?: unknown, filter?: unknown) => runLensTask("bench", uri, filter),
+    ),
+    vscode.commands.registerCommand(
+      "va.showReferences",
+      (uri?: unknown, position?: unknown, locations?: unknown) =>
+        showReferences(uri, position, locations),
+    ),
+    vscode.languages.registerCodeLensProvider(
+      { scheme: "file", language: "va" },
+      new VaCodeLensProvider(),
     ),
     vscode.commands.registerCommand("va.formatDocument", async () => {
       // Formatting is provided by the language server (va fmt rules).
@@ -862,6 +1093,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
           "Server configuration changed, restarting the VA language server.",
         );
         await restartServer();
+      }
+      if (
+        event.affectsConfiguration("va.codeLens") ||
+        event.affectsConfiguration("editor.codeLens")
+      ) {
+        codeLensChanged.fire();
       }
       // va.format.onSave, va.check.onSave,
       // va.semanticHighlighting.enabled, and va.inlayHints.enabled are
