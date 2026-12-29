@@ -37,6 +37,7 @@ expected type, the annotation or return type, and is required there.
 | `@int_cast` | `@int_cast(x: numeric): T` | Checked integer conversion. Panics if the value does not fit in T. | no |
 | `@truncate` | `@truncate(x: integer): T` | Keep the low bits, discard the rest. Never panics. | no |
 | `@bit_cast` | `@bit_cast(x: U): T` | Reinterpret the bits of x as T. Same size required. Safe only when both types are valid for every bit pattern and have no padding; otherwise requires `unsafe`. | conditional |
+| `@splat` | `@splat(vec(T, N), x: T): vec(T, N)` | Vector with every lane equal to x. | no |
 | `@ptr_cast` | `@ptr_cast(p: *U or integer): *T or integer` | Reinterpret a pointer as pointing to a different type. | yes |
 | `@align_cast` | `@align_cast(p: *U): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
 | `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer. | no |

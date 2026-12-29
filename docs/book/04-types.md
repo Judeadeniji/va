@@ -295,6 +295,49 @@ count can disagree with it (see [Functions and control flow](05-functions-and-co
 `.len` directly on an array currently hits a compiler code generation bug, so the examples avoid it; taking a slice
 first gives a `.len` that works today.
 
+## Vectors
+
+`vec(T, N)` is a fixed-size vector of `N` lanes, where `T` is a numeric
+scalar or `bool` and `N` is a power of two from 2 to 64. Vectors are
+values: copying one copies every lane, and there is no address of a
+single lane. Build one with a literal or by splatting one value into
+every lane, index lanes with bounds checks, and combine vectors
+elementwise. There is no implicit scalar broadcast: `v + 1` is an
+error that names `@splat`.
+
+```va
+fn main(): i32 {
+    const a = vec(i32, 4) { 1, 2, 3, 4 }
+    const b = @splat(vec(i32, 4), 10)
+    const c = a + b
+    var e = a
+    e[1] = 20
+    if c[0] != 11 || c[3] != 14 || e[1] != 20 { return 1 }
+    return 42
+}
+```
+
+This exits with status 42. Arithmetic follows the scalar overflow
+rules lane by lane: in debug and release-safe builds any lane that
+overflows panics, division by a zero lane panics, and out-of-range
+shift counts panic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
+every mode, and saturating operators (`+|`, `-|`, `*|`, including
+compound forms like `v -|= w`) clamp integer lanes and never panic.
+Comparisons produce a mask, `vec(bool, N)`, and `&&`/`||` on masks
+are elementwise with no short-circuit.
+
+A mask is packed bits in memory: `vec(bool, 16)` is 2 bytes with
+alignment 1, lane `i` is bit `i % 8` of byte `i / 8`, and
+`@bit_cast` to a same-size integer or byte array exposes exactly
+that layout on every target. A numeric vector's size is `N` times
+the lane size and its alignment is that size up to 64 bytes, the
+same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned.
+Allocators honor alignments up to `mem.max_align`, which is 64.
+
+Status note: safe slice loads and stores, shuffle, select, and
+reductions are not implemented yet. Elementwise operations,
+literals, splat, indexing, masks, and `@bit_cast` work today.
+
 ## Strings are not byte slices
 
 `str` has a `.len`, can be indexed, and can be sliced, but it is its own type, an immutable UTF-8 slice, not

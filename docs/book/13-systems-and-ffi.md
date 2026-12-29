@@ -661,9 +661,10 @@ with a comment explaining the contract, and prefer an intrinsic from
 such as `@clz` and `@pop_count` map to single instructions without
 leaving the language.
 
-Status note: SIMD types and intrinsics are planned, sequenced after
-the standard library is stable. Until they land, inline assembly is
-the SIMD path.
+Status note: vector types and elementwise operations work today
+(chapter 4). Safe slice loads and stores, shuffle, select, and
+reductions are not implemented yet; inline assembly remains the
+path for those.
 
 ## Volatile access
 
@@ -798,7 +799,7 @@ should accompany each one explaining why the operation is sound.
   pruned, and they also work as ordinary runtime values. There is no
   `builtin.mode`; the `--mode` flag keeps its name.
 - `asm("...")` is inline assembly inside `unsafe`, with side effects
-  assumed and no `volatile` keyword. SIMD is planned; asm is the path
+  assumed and no `volatile` keyword. Vectors cover elementwise work; asm is the path
   until then.
 - `@volatile_load` and `@volatile_store` are the volatile accesses.
 - `--freestanding` builds without a hosted runtime. The runtime and
