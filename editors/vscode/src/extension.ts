@@ -280,12 +280,14 @@ async function reportMissingServer(
 }
 
 /**
- * Capabilities a current va server always advertises. A binary built
- * before the LSP feature work (or a wrong binary found by discovery)
- * starts fine and answers initialize, but without these, ctrl-click,
- * hover, completion, inlay hints, and semantic highlighting silently
- * do nothing and the editor falls back to plain TextMate colors. Check
- * after start and say so out loud instead of failing silently.
+ * Capabilities a current va server always advertises, each with the
+ * feature it gates. A binary built before the LSP feature work (or a
+ * wrong binary found by discovery) starts fine and answers
+ * initialize, but the gated features silently do nothing. Check after
+ * start and say so out loud instead of failing silently, naming only
+ * the features the missing capabilities actually gate: a server
+ * missing only inlayHintProvider still does ctrl-click, hover,
+ * completion, and semantic highlighting fine.
  */
 const REQUIRED_CAPABILITIES = [
   "definitionProvider",
@@ -294,6 +296,31 @@ const REQUIRED_CAPABILITIES = [
   "hoverProvider",
   "inlayHintProvider",
 ] as const;
+
+type RequiredCapability = (typeof REQUIRED_CAPABILITIES)[number];
+
+const CAPABILITY_FEATURES: Record<RequiredCapability, string> = {
+  definitionProvider: "go to definition (ctrl-click)",
+  semanticTokensProvider: "semantic highlighting",
+  completionProvider: "completion",
+  hoverProvider: "hover",
+  inlayHintProvider: "inlay hints (inferred types next to declarations)",
+};
+
+/** Missing any of these degrades the editor broadly, not one feature. */
+const CORE_CAPABILITIES: readonly RequiredCapability[] = [
+  "definitionProvider",
+  "semanticTokensProvider",
+  "completionProvider",
+  "hoverProvider",
+];
+
+function joinFeatures(features: string[]): string {
+  if (features.length <= 1) {
+    return features.join("");
+  }
+  return `${features.slice(0, -1).join(", ")} and ${features[features.length - 1]}`;
+}
 
 async function checkServerCapabilities(binary: string): Promise<void> {
   const capabilities = client?.initializeResult?.capabilities;
@@ -311,15 +338,29 @@ async function checkServerCapabilities(binary: string): Promise<void> {
   }
 
   staleMissingCapabilities = [...missing];
+  const affected = missing.map((name) => CAPABILITY_FEATURES[name]);
+  const coreMissing = missing.some((name) =>
+    CORE_CAPABILITIES.includes(name),
+  );
+  const working = REQUIRED_CAPABILITIES.filter(
+    (name) => !missing.includes(name),
+  ).map((name) => CAPABILITY_FEATURES[name]);
   const message =
-    `The VA language server at ${binary} is too old: it did not ` +
-    `advertise ${missing.join(", ")}. Go to definition (ctrl-click), ` +
-    `hover, completion, inlay hints, and semantic highlighting will ` +
-    `not work, and ` +
-    `highlighting falls back to basic syntax colors. Pull the latest ` +
-    `VA, run "dune build" in the VA repository, then run ` +
-    `"VA: Restart Language Server". Or set va.server.path to a ` +
-    `current va binary.`;
+    `The VA language server at ${binary} is older than this ` +
+    `extension: it did not advertise ${missing.join(", ")}, so ` +
+    `${joinFeatures(affected)} will not work. ` +
+    (coreMissing
+      ? `Highlighting falls back to basic syntax colors where ` +
+        `semantic highlighting is missing. `
+      : working.length > 0
+        ? `Everything else (${joinFeatures(working)}) still works. `
+        : ``) +
+    `Pull the latest VA and run "dune build" in the VA repository. ` +
+    `If ${binary} is a copy outside the repository (for example ` +
+    `~/.local/bin/va), dune build alone does not update it: replace ` +
+    `or symlink it to the fresh _build/default/src/main.exe, or set ` +
+    `va.server.path to that file. Then run ` +
+    `"VA: Restart Language Server".`;
   output.appendLine(message);
   setStatus(
     "stale",

@@ -66,12 +66,16 @@ the extension working poorly, so check the status bar first whenever
 language features seem missing.
 
 A binary that is too old is the other trap. An old `va` still starts as a
-server, but without the newer capabilities ctrl-click and semantic
-highlighting quietly do nothing and most code renders in one basic color.
-The extension checks the capabilities the server advertises on startup:
-if any of go to definition, semantic tokens, completion, or hover is
-missing, it shows a warning that the server is too old and the status bar
-shows `VA stale`. The fix is to rebuild `va`, as described under Install.
+server, but features it does not advertise quietly do nothing. The
+extension checks the capabilities the server advertises on startup and
+warns, naming only the features the missing capabilities actually gate:
+a server missing only inlay hints still does ctrl-click, hover,
+completion, and semantic highlighting, and the warning says so. The
+status bar shows `VA stale`. The fix is to rebuild `va`, as described
+under Install. If the binary in use is a copy outside the repository,
+for example `~/.local/bin/va` on your PATH, `dune build` alone does not
+update it: replace or symlink that copy to the fresh
+`_build/default/src/main.exe`, or set `va.server.path` to that file.
 
 ## Install
 
@@ -236,7 +240,10 @@ for ctrl-click to jump with. Work through this in order:
    discovery searched.
 3. Rebuild the server: pull the latest VA and run `dune build` in the
    repository root, so `_build/default/src/main.exe` is current. A
-   `.vsix` install does not update the binary for you.
+   `.vsix` install does not update the binary for you, and neither does
+   `dune build` update a copy on your PATH such as `~/.local/bin/va`:
+   replace or symlink that copy to `_build/default/src/main.exe`, or
+   set `va.server.path` to it.
 4. Run `VA: Restart Language Server`. It re-runs discovery, so it finds
    the freshly built binary even if you opened a subfolder of the
    repository. If the status bar still does not show a check mark,
