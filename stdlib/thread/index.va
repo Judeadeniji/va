@@ -6,7 +6,10 @@
 /// value. `thread.scope { ... }` joins every child at block exit.
 /// This package adds the hosted surface around them: sleeping,
 /// yielding, and thread identity. Sleeping takes a backdrop first,
-/// like every blocking operation.
+/// like every blocking operation, and wakes on cancel or deadline.
+/// Joining is not cancellable yet: `join()` consumes the handle, and
+/// handing it back on cancel needs an ownership shape the language
+/// does not have yet.
 
 const backdrop = @import("backdrop")
 const mem = @import("mem")
@@ -14,6 +17,7 @@ const time = @import("time")
 const os = @import("os")
 
 extern "c" fn __va_host_sleep_ns(ns: i64): i64
+extern "c" fn __va_host_sleep_bd(node: *u8, ns: i64): i64
 extern "c" fn __va_host_yield(): i64
 extern "c" fn __va_host_gettid(): i64
 
@@ -22,21 +26,18 @@ pub enum(error) PanicError {
 }
 
 pub enum(error) ThreadError {
-    Interrupted,
-    Canceled
+    Interrupted
 }
 
 /// Sleep for `duration`, unless the backdrop finishes first.
-pub fn sleep(bd: backdrop.Backdrop, duration: time.Duration): void | ThreadError {
-    if bd.is_done() { return ThreadError.Canceled }
-    var remaining = duration.nanos()
-    while remaining > 0 {
-        const chunk = if remaining > 10000000 { i64(10000000) } else { remaining }
-        const r = unsafe { __va_host_sleep_ns(chunk) }
-        if r < 0 { return ThreadError.Interrupted }
-        remaining = remaining - chunk
-        if bd.is_done() { return ThreadError.Canceled }
-    }
+/// Cancellation is the canonical `backdrop.BackdropError` beside
+/// `ThreadError`; a signal does not end the sleep early, the
+/// remaining time is slept after it.
+pub fn sleep(bd: backdrop.Backdrop, duration: time.Duration): void | ThreadError | backdrop.BackdropError {
+    const r = unsafe { __va_host_sleep_bd(bd.raw_node(), duration.nanos()) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return ThreadError.Interrupted }
     return
 }
 

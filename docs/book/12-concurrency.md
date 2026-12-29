@@ -684,15 +684,38 @@ Output:
 cancelled
 ```
 
-Status note: propagating `bd.check()` with postfix `?` does not work yet, because
-`BackdropError` is not yet a full error set the `?` operator accepts. Until that lands,
-test with `@is_error` as above, or poll `is_done()`.
+`bd.check()?` also propagates with postfix `?` in a function whose
+error union includes `backdrop.BackdropError`, which is the form the
+standard library uses internally.
 
 A backdrop can also carry a timeout. `bd.with_timeout(n)` derives a backdrop that becomes done on its own; the argument is an `i64` count of nanoseconds, and `backdrop.root().with_timeout(0)` is already done, so its `is_done()` is true immediately.
 
-`bd.with_deadline(n)` exists with the same `i64` shape, taking an absolute deadline
-rather than a duration. Its clock basis is not yet documented well enough to teach;
-prefer `with_timeout` for now.
+`bd.with_deadline(n)` exists with the same `i64` shape, taking an
+absolute deadline on the monotonic clock, the same clock
+`time.now_monotonic()` reads, rather than a duration.
+
+## What cancellation wakes
+
+On Linux, cancellation and deadlines wake the blocking operations
+that wait in the standard library: pipe, socket, and terminal reads
+and writes through `io` and `fs`, `thread.sleep`, and
+`process.wait`. The wait never changes an inherited descriptor's
+flags, so other processes sharing standard input or output observe
+no change. Partial progress returns its count, and the next call
+reports the backdrop error. Explicit cancel wins a tie with a
+deadline. A regular file moves in chunks and one in-flight chunk
+cannot be cancelled. Cancelling `process.wait` stops waiting; it
+never kills the child.
+
+Two limits to know. Joining a thread is not cancellable yet:
+`h.join()` consumes the handle, and handing the handle back on
+cancel needs an ownership shape the language does not have yet, so
+there is no `join(bd)` form. And cancelling from another thread in
+safe code is not available yet: a backdrop or cancel source cannot
+be moved or cloned into an unscoped spawn today, so cross-thread
+cancel currently needs the unsafe scoped-spawn capture shown in the
+test suite, or a deadline. On macOS, Windows, and WASI these
+signatures check but wake behaviour is unverified.
 
 ## Status: what is not here yet
 
@@ -711,8 +734,9 @@ Honest status, so you do not go looking for pieces that do not exist:
   `os.cpu_count()`), spawning that many children inside
   `thread.scope` and letting the scope join them. You own the
   workers, their storage, and their lifetime.
-- The spawn argument tuple and `?` propagation of `bd.check()` are
-  the two rough edges noted above.
+- Join cancellation and safe cross-thread explicit cancel are not
+  here yet, for the ownership reasons above. The spawn argument
+  tuple is the other rough edge noted above.
 
 
 ## Common mistakes

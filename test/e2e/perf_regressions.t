@@ -340,6 +340,7 @@ an unused function does not appear in the IR at all.
   > const heap = @import("heap")
   > const collections = @import("collections")
   > const thread = @import("thread")
+  > const backdrop = @import("backdrop")
   > const seed: i64 = compute_seed()
   > fn compute_seed(): i64 { return 40 }
   > fn unused_marker_fn(x: i64): i64 { return x * 3 + 1 }
@@ -349,7 +350,7 @@ an unused function does not appear in the IR at all.
   >     var out_buf: [64]u8
   >     var fw = io.fixed_writer(out_buf[0..64])
   >     var w = fw.writer()
-  >     fmt.write_str(&w, "via-vtable")?
+  >     fmt.write_str(backdrop.root(), &w, "via-vtable")?
   >     fmt.println("{} {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }, unsafe { va_exported_add(41) }])?
   >     var gpa_state = heap.gpa()
   >     var alloc = gpa_state.allocator()

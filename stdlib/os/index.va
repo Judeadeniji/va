@@ -23,7 +23,6 @@ pub enum(error) OsError {
     InvalidUtf8,
     NotFound,
     InvalidPath,
-    Canceled,
     Other
 }
 
@@ -82,9 +81,10 @@ pub fn pid(): i64 {
 /// Current working directory written into `buf`, or
 /// `OsError.InvalidUtf8` when the platform bytes are not valid
 /// UTF-8.
-pub fn cwd(bd: backdrop.Backdrop, buf: []u8): str | OsError {
-    if bd.is_done() { return OsError.Canceled }
+pub fn cwd(bd: backdrop.Backdrop, buf: []u8): str | OsError | backdrop.BackdropError {
+    bd.check()?
     const r = unsafe { __va_host_cwd(mem.ptr_from_slice(u8, buf), i64(buf.len)) }
+    bd.check()?
     if r < 0 { return OsError.Other }
     if !string.is_valid(buf[0..usize(r)]) { return OsError.InvalidUtf8 }
     return unsafe { mem.str_from_bytes_unchecked(buf[0..usize(r)]) }

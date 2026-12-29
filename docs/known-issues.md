@@ -79,3 +79,22 @@ fn main(): i32 {
     return 42
 }
 ```
+
+## Cancellation wake is Linux-only and verified only there
+
+Status: open, recorded 2026-12-29.
+
+Backdrop cancellation and deadlines wake blocked pipe, socket, and
+terminal reads and writes, `thread.sleep`, and `process.wait` on
+Linux, without changing inherited descriptor flags. On macOS the
+kqueue terminal path is not implemented and is unverified; Windows
+and WASI wake behaviour is likewise unverified, and a blocked call
+there may not wake until it completes on its own. Freestanding
+targets support backdrop checks and in-memory adapters only. A
+regular-file chunk already in flight, an fsync, and a hung network
+filesystem block in the kernel cannot be cancelled anywhere. Join
+cancellation and safe cross-thread explicit cancel wait on the
+backdrop ownership split design; neither is implemented. The no-UB
+promise for safe code is not met: safe VA code can still double-free
+and use freed memory through the aliasing the compiler does not yet
+rule out.

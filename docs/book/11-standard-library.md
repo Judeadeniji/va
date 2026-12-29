@@ -482,13 +482,33 @@ closures, as above, until that is fixed.
 `io.Reader` and `io.Writer` are interface values in the chapter 6 style: a
 context pointer plus function pointers, with private fields so safe
 code cannot forge one or call the raw vtable. A `Reader` has one
-operation, `read(buf)`, returning how many bytes arrived or an
-`io.IoError`. A `Writer` has `write(data)` and `flush()`. Custom
-streams build one with `io.reader_from_raw(ctx, read)` or
+operation, `read(bd, buf)`, returning how many bytes arrived. A
+`Writer` has `write(bd, data)` and `flush(bd)`. The backdrop leads,
+as in every blocking signature, and the error union is canonical:
+`io.IoError | backdrop.BackdropError`. Cancellation is never an
+`IoError` variant; `BackdropError.Canceled` and
+`BackdropError.DeadlineExceeded` say which signal fired, and explicit
+cancel wins when both have fired. Custom streams build one with
+`io.reader_from_raw(ctx, read)` or
 `io.writer_from_raw(ctx, write, flush)` inside `unsafe`, asserting the
 context matches its functions, exactly like
-`mem.allocator_from_raw`. The error set is `io.IoError` with variants
-`WriteFailed`, `ReadFailed`, `UnexpectedEof`, and `NoSpaceLeft`.
+`mem.allocator_from_raw`; the raw functions take the backdrop first
+too. The `io.IoError` variants are `WriteFailed`, `ReadFailed`,
+`UnexpectedEof`, and `NoSpaceLeft`.
+
+Partial progress is reported, not hidden: a read or write that moved
+some bytes returns that count, and the next call reports the backdrop
+error. On Linux, a pipe, socket, or terminal read or write waits for
+readiness and the cancel signal together, so cancelling wakes it
+promptly. It never changes the descriptor's flags: an inherited
+standard stream keeps the exact file status flags other processes
+sharing it observe. A regular file moves in chunks, and one chunk
+already in flight cannot be cancelled; the backdrop is checked
+between chunks. The in-memory adapters check the backdrop before
+touching memory, so a fired backdrop fails even a sink write. There
+is no buffered reader or writer yet: no `BufReader`, no `BufWriter`,
+so there are no buffered bytes to reason about beyond the stdout
+buffer below.
 
 The adapters in the package work over caller-provided memory, with no
 hidden buffering:
@@ -498,30 +518,42 @@ hidden buffering:
 - `io.fixed_writer(buf)` writes into a byte slice; `writer()` gives the
   `Writer` view, `written()` returns the bytes so far, and
   `reset()` empties it. Writing past the end fills what fits and
-  returns `IoError.NoSpaceLeft`.
+  returns that count; the next write returns `IoError.NoSpaceLeft`.
 - `io.sink()` is a writer that discards everything and always succeeds.
   `io.empty()` is a reader already at end of input. `io.zero()` is a
   reader that fills every buffer with zero bytes, forever.
 
-On top of those, `w.write_all(data)` retries short writes until all
-of `data` is out, `r.read_exact(buf)` reads until the buffer is full
-or returns `UnexpectedEof`, and `dst.copy_from(src, scratch)` copies a
+On top of those, `w.write_all(bd, data)` retries short writes until
+all of `data` is out, `r.read_exact(bd, buf)` reads until the buffer
+is full or returns `UnexpectedEof`, and
+`dst.copy_from(bd, src, scratch)` copies a
 stream through a scratch buffer you provide, returning the byte count.
 The adapter state fields are private too; `remaining()`, `written()`,
 and `reset()` are the way in.
 
 The `fmt` package has two layers. The print family you have used since
-chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, `fmt.eprintln`, and
-`fmt.write`/`fmt.writeln` to a writer, is provided by the compiler, which
-checks the format string against the argument array at compile time. Each
+chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, and
+`fmt.eprintln`, is provided by the compiler, which checks the format
+string against the argument array at compile time. The print family
+uses the root backdrop internally and is not cancellable: a cancelled
+backdrop elsewhere in your program does not stop `fmt.println`. When
+output must respect cancellation, use
+`fmt.write(bd, writer, template, args)` or `fmt.writeln`, which take
+the backdrop first and return
+`void | io.IoError | backdrop.BackdropError`; a fired backdrop writes
+nothing. Each
 print call formats into a frame buffer first, so a `println` reaches
 the stream as one piece, not one write per piece of the line.
 Stdout is buffered: line-buffered when it is a terminal (a newline
 pushes the line out), block-buffered otherwise (bytes go out in
 8192-byte blocks). The buffer is flushed for you on normal exit, on
 error return from `main`, and before a panic message prints, so
-output is not lost on those paths. Call `io.flush_stdout()`, or the
-`flush` on the `io.stdout()` writer, when bytes must be visible now.
+output is not lost on those paths. Call `io.flush_stdout(bd)`, or
+`flush(bd)` on the `io.stdout()` writer, when bytes must be visible
+now. A cancelled stdout flush keeps the unwritten suffix buffered for
+a later flush, so bytes are neither lost nor duplicated. While a
+cancellable stdout write or flush waits, it holds the stdout lock, so
+a concurrent `fmt.println` can wait behind it.
 Stderr is never buffered, and writing to stderr first flushes stdout, so the two streams stay in program order. One ordering warning: a raw fd write that
 bypasses `fmt` and `io.stdout()` (for example a direct `os` syscall
 to fd 1) can overtake bytes still sitting in the stdout buffer, so
@@ -535,30 +567,33 @@ nothing: `fmt.format_i64(buf, value)`, `format_u64`, `format_usize`,
 `format_bool`, and `format_f64_fixed(buf, value, precision)` format one
 value into your buffer and return the written `str`, or
 `mem.AllocError.OutOfMemory` when the buffer is too small.
-`fmt.write_str`, `write_bytes`, `write_i64`, `write_u64`, and `write_bool`
-write one value to an `io.Writer`. Fixed-point float formatting is for
+`fmt.write_str(bd, w, s)`, `write_bytes`, `write_i64`, `write_u64`,
+and `write_bool` write one value to an `io.Writer`, backdrop first,
+returning the same canonical error union. Fixed-point float formatting is for
 display; it is not a shortest round-trip representation.
 
 ```va
 const fmt = @import("fmt")
 const mem = @import("mem")
 const io = @import("io")
+const backdrop = @import("backdrop")
 
 fn main(): void | error {
+    const bd = backdrop.root()
     var out_buf: [64]u8
     var fw = io.fixed_writer(out_buf[0..64])
     var w = fw.writer()
-    fmt.write_str(&w, "n=")?
-    fmt.write_i64(&w, 42)?
-    fmt.write_str(&w, " ")?
-    fmt.write_bool(&w, true)?
+    fmt.write_str(bd, &w, "n=")?
+    fmt.write_i64(bd, &w, 42)?
+    fmt.write_str(bd, &w, " ")?
+    fmt.write_bool(bd, &w, true)?
     fmt.println("writer [{}]", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }])?
 
     var in_buf: [5]u8 = [104, 101, 108, 108, 111]
     var sr = io.slice_reader(in_buf[0..5])
     var r = sr.reader()
     var got: [5]u8
-    r.read_exact(got[0..5])?
+    r.read_exact(bd, got[0..5])?
     fmt.println("read {} remaining {}", [unsafe { mem.str_from_bytes_unchecked(got[0..5]) }, sr.remaining()])?
 
     var src_buf: [4]u8 = [1, 2, 3, 4]
@@ -568,19 +603,19 @@ fn main(): void | error {
     var fw2 = io.fixed_writer(dst_buf[0..8])
     var w2 = fw2.writer()
     var scratch: [2]u8
-    const copied = w2.copy_from(&r2, scratch[0..2])?
+    const copied = w2.copy_from(bd, &r2, scratch[0..2])?
     fmt.println("copied {} written {}", [copied, fw2.written().len])?
 
     var sink_w = io.sink()
-    sink_w.write_all([1, 2, 3])?
+    sink_w.write_all(bd, [1, 2, 3])?
     var empty_r = io.empty()
     var one: [1]u8
-    fmt.println("eof error {}", [@is_error(empty_r.read_exact(one[0..1]))])?
+    fmt.println("eof error {}", [@is_error(empty_r.read_exact(bd, one[0..1]))])?
 
     var tiny: [2]u8
     var fw3 = io.fixed_writer(tiny[0..2])
     var w3 = fw3.writer()
-    fmt.println("nospace {}", [@is_error(w3.write_all([1, 2, 3]))])?
+    fmt.println("nospace {}", [@is_error(w3.write_all(bd, [1, 2, 3]))])?
 
     var buf: [32]u8
     fmt.println("fmt {} {} {} {}", [fmt.format_i64(buf[0..32], -42)?, fmt.format_u64(buf[0..32], 123456789)?, fmt.format_bool(buf[0..32], true)?, fmt.format_f64_fixed(buf[0..32], 3.14159, 2)?])?
@@ -611,8 +646,8 @@ past 8192 bytes is truncated, so prefer `buf_print` when the size
 matters. `fmt.alloc_print(alloc, template, ...)` grows through your
 allocator and returns a `collections.String`. And `io.stdout()`,
 `io.stderr()`, and `io.stdin()` return real `Writer` and `Reader`
-values: `fmt.write` accepts any `io.Writer`, by value or by `&writer`,
-not just the standard streams.
+values: `fmt.write(bd, writer, ...)` accepts any `io.Writer`, by
+value or by `&writer`, not just the standard streams.
 
 ## Numbers: `math`
 
@@ -745,9 +780,20 @@ parameter, so cancellation is visible in every signature that can
 wait. That backdrop-first shape is why `fs.read(bd, file, buf)`,
 `fs.write(bd, file, data)`, `process.wait(bd, child)`, and
 `thread.sleep(bd, duration)` stay plain functions for now: the
-backdrop leads, not the receiver. `fs` opens, reads, writes, seeks,
-renames, and removes files, and a `File` adapts to `io.Reader` and
-`io.Writer` with `file.reader()` and `file.writer()`. `File.fd` and
+backdrop leads, not the receiver. Cancellation rides beside each
+package error set as `backdrop.BackdropError`: there is no
+`FsError.Canceled`, `ProcessError.Canceled`, or `OsError.Canceled`.
+`fs` opens, reads, writes, seeks, renames, and removes files, and a
+`File` adapts to `io.Reader` and `io.Writer` with `file.reader()`
+and `file.writer()`; the backdrop is passed per call and never
+stored in the adapter. Metadata operations check the backdrop
+before and after, because a block inside the kernel, such as a hung
+network filesystem, cannot be cancelled. `fs.exists(bd, path)`
+returns `bool | backdrop.BackdropError`. Cancelling
+`process.wait(bd, child)` stops waiting and never kills the child,
+which stays waitable afterwards. `thread.sleep(bd, duration)` wakes
+on cancel or deadline. `file.close()` takes no backdrop: closing is
+cleanup. `File.fd` and
 `Child.pid` are private, read through `file.fd()` and `child.pid()`
 when FFI or logging needs the number, so safe code cannot forge a
 descriptor or a pid. `backdrop.Backdrop` and `backdrop.CancelSource`
@@ -778,7 +824,7 @@ const io = @import("io")
 const fmt = @import("fmt")
 const mem = @import("mem")
 
-fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocError {
+fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocError | backdrop.BackdropError {
     const bd = backdrop.root()
     fs.write_file(bd, "/tmp/va-book.txt", mem.bytes_from_str("hello files"))?
     var buf: [64]u8
@@ -787,7 +833,7 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     _ = unsafe { file.close() }
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
-    fmt.write(&out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?
+    fmt.write(bd, &out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?
     var text_buf: [64]u8
     const n2 = 42
     fmt.println("{}", [fmt.buf_print(text_buf[0..64], "buf {n2}")?])?
@@ -808,9 +854,14 @@ child 0 clock true
 ```
 
 Status note: the hosted layer is implemented on Linux (x86_64 and
-aarch64) over raw syscalls. On other targets the hosted calls return
-errors until their platform layer lands. There is no `net` package:
-networking is deferred by design, not merely unwritten.
+aarch64) over raw syscalls, including cancellation wake for pipes,
+sockets, terminals, sleep, and process wait. On macOS, Windows, and
+WASI the signatures check, but cancellation wake behaviour is
+unverified: a blocked read, write, or wait there may not wake until
+it completes on its own. Freestanding targets get backdrop checks and
+the in-memory adapters, with hosted calls returning errors. There is
+no `net` package: networking is deferred by design, not merely
+unwritten.
 
 ## What is not here yet
 

@@ -12,6 +12,7 @@ compiler-backed fmt print family keeps working alongside them.
   > const math = @import("math")
   > const time = @import("time")
   > const string = @import("string")
+  > const backdrop = @import("backdrop")
   > fn main(): void | error {
   >     fmt.println("hello {}", [42])?
   >     var storage: [4096]u8
@@ -32,8 +33,8 @@ compiler-backed fmt print family keeps working alongside them.
   >     var out_buf: [64]u8
   >     var fw = io.fixed_writer(out_buf[0..64])
   >     var w = fw.writer()
-  >     fmt.write_str(&w, "n=")?
-  >     fmt.write_i64(&w, math.gcd(48, 36))?
+  >     fmt.write_str(backdrop.root(), &w, "n=")?
+  >     fmt.write_i64(backdrop.root(), &w, math.gcd(48, 36))?
   >     fmt.println("writer {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }])?
   >     const date = time.Date.from_days(11016)
   >     var date_buf: [16]u8
@@ -140,11 +141,14 @@ stream construction requires unsafe.
   exit=1
   $ cat > raw_stream.va <<'EOF'
   > const io = @import("io")
-  > fn sink_write(ctx: *u8, data: []const u8): usize | io.IoError {
+  > const backdrop = @import("backdrop")
+  > fn sink_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | io.IoError | backdrop.BackdropError {
+  >     _ = bd
   >     _ = ctx
   >     return data.len
   > }
-  > fn sink_flush(ctx: *u8): void | io.IoError {
+  > fn sink_flush(bd: backdrop.Backdrop, ctx: *u8): void | io.IoError | backdrop.BackdropError {
+  >     _ = bd
   >     _ = ctx
   >     return
   > }

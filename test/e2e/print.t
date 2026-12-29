@@ -72,9 +72,10 @@ Buffered stdout flushes on exit, error return, and panic:
   $ cat > buf_err.va <<'EOF2'
   > const fmt = @import("fmt")
   > const io = @import("io")
-  > fn main(): void | io.IoError {
+  > const backdrop = @import("backdrop")
+  > fn main(): void | error {
   >     fmt.print("before error", [])?
-  >     io.flush_stdout()?
+  >     io.flush_stdout(backdrop.root())?
   >     return io.IoError.WriteFailed
   > }
   > EOF2

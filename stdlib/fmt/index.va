@@ -10,6 +10,7 @@
 
 const mem = @import("mem")
 const io = @import("io")
+const backdrop = @import("backdrop")
 
 fn digits_u64(buf: []u8, value: u64): usize | mem.AllocError {
     var rev: [20]u8
@@ -116,34 +117,34 @@ pub fn format_f64_fixed(buf: []u8, value: f64, precision: usize): str | mem.Allo
     return unsafe { mem.str_from_bytes_unchecked(buf[0..offset]) }
 }
 
-pub fn write_str(w: *io.Writer, s: str): void | io.IoError {
-    w.write_all(mem.bytes_from_str(s))?
+pub fn write_str(bd: backdrop.Backdrop, w: *io.Writer, s: str): void | io.IoError | backdrop.BackdropError {
+    w.write_all(bd, mem.bytes_from_str(s))?
     return
 }
 
-pub fn write_bytes(w: *io.Writer, data: []const u8): void | io.IoError {
-    w.write_all(data)?
+pub fn write_bytes(bd: backdrop.Backdrop, w: *io.Writer, data: []const u8): void | io.IoError | backdrop.BackdropError {
+    w.write_all(bd, data)?
     return
 }
 
-pub fn write_i64(w: *io.Writer, value: i64): void | io.IoError {
+pub fn write_i64(bd: backdrop.Backdrop, w: *io.Writer, value: i64): void | io.IoError | backdrop.BackdropError {
     var buf: [24]u8
     const text = format_i64(buf[0..24], value)
     if @is_error(text) { return io.IoError.WriteFailed }
-    write_str(w, text)?
+    write_str(bd, w, text)?
     return
 }
 
-pub fn write_u64(w: *io.Writer, value: u64): void | io.IoError {
+pub fn write_u64(bd: backdrop.Backdrop, w: *io.Writer, value: u64): void | io.IoError | backdrop.BackdropError {
     var buf: [24]u8
     const text = format_u64(buf[0..24], value)
     if @is_error(text) { return io.IoError.WriteFailed }
-    write_str(w, text)?
+    write_str(bd, w, text)?
     return
 }
 
-pub fn write_bool(w: *io.Writer, value: bool): void | io.IoError {
-    write_str(w, if value { "true" } else { "false" })?
+pub fn write_bool(bd: backdrop.Backdrop, w: *io.Writer, value: bool): void | io.IoError | backdrop.BackdropError {
+    write_str(bd, w, if value { "true" } else { "false" })?
     return
 }
 
@@ -162,7 +163,7 @@ test "fmt helpers" {
     var out_buf: [16]u8
     var fw = io.fixed_writer(out_buf[0..16])
     var w = fw.writer()
-    assert(!@is_error(write_str(&w, "n=")), "write_str")
-    assert(!@is_error(write_i64(&w, 42)), "write_i64")
+    assert(!@is_error(write_str(backdrop.root(), &w, "n=")), "write_str")
+    assert(!@is_error(write_i64(backdrop.root(), &w, 42)), "write_i64")
     assert(unsafe { mem.str_from_bytes_unchecked(fw.written()) } == "n=42", "writer text")
 }
