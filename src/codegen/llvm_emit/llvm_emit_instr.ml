@@ -397,22 +397,32 @@ let emit_instr st (instr : Mir.instr) =
           ignore r
       | None -> ())
   | Mir.Asm (template, operands, clobbers) -> (
-      (* {0} placeholders become LLVM $0; outputs first (=r), then
-         inputs (r), then ~{clobber} (D-SYS-2). *)
+      (* {0} placeholders become LLVM $0, outputs first then inputs.
+         Outputs are tied read-write operands: each output is an "=r"
+         result plus a tied input carrying its initial value, so
+         `add {0}, {1}` reads and writes {0}. Intel syntax on x86
+         via inteldialect (D-SYS-2). *)
       let template =
         let buf = Buffer.create (String.length template) in
         let i = ref 0 in
         while !i < String.length template do
-          if
-            template.[!i] = '{'
-            && !i + 2 < String.length template
-            && template.[!i + 2] = '}'
-            && template.[!i + 1] >= '0'
-            && template.[!i + 1] <= '9'
-          then (
-            Buffer.add_char buf '$';
-            Buffer.add_char buf template.[!i + 1];
-            i := !i + 3)
+          if template.[!i] = '{' then (
+            let j = ref (!i + 1) in
+            while
+              !j < String.length template
+              && template.[!j] >= '0'
+              && template.[!j] <= '9'
+            do
+              incr j
+            done;
+            if !j > !i + 1 && !j < String.length template && template.[!j] = '}'
+            then (
+              Buffer.add_char buf '$';
+              Buffer.add_string buf (String.sub template (!i + 1) (!j - !i - 1));
+              i := !j + 1)
+            else (
+              Buffer.add_char buf template.[!i];
+              incr i))
           else (
             Buffer.add_char buf template.[!i];
             incr i)
@@ -421,12 +431,10 @@ let emit_instr st (instr : Mir.instr) =
       in
       let outputs = List.filter (fun (_, role) -> role = "outputs") operands in
       let inputs = List.filter (fun (_, role) -> role <> "outputs") operands in
-      let ordered = outputs @ inputs in
       let constraints =
         String.concat ","
-          (List.map
-             (fun (_, role) -> if role = "outputs" then "=r" else "r")
-             ordered
+          (List.map (fun _ -> "=r") outputs
+          @ List.map (fun _ -> "r") inputs
           @ List.mapi (fun i _ -> string_of_int i) outputs
           @ List.map (fun c -> "~{" ^ c ^ "}") clobbers)
       in
@@ -435,22 +443,61 @@ let emit_instr st (instr : Mir.instr) =
           (List.map
              (fun ((v : Mir.value), _) ->
                Printf.sprintf "%s %s" (T.llvm_ty ctx v.Mir.vty) (S.operand st v))
-             ordered)
+             (inputs @ outputs))
+      in
+      (* LLVM IR string escaping: %S would emit \n, which the IR
+         parser does not turn back into a newline in asm templates. *)
+      let template =
+        let buf = Buffer.create (String.length template + 16) in
+        String.iter
+          (fun c ->
+            match c with
+            | '\n' -> Buffer.add_string buf "\\0A"
+            | '\t' -> Buffer.add_string buf "\\09"
+            | '"' -> Buffer.add_string buf "\\22"
+            | '\\' -> Buffer.add_string buf "\\5C"
+            | c -> Buffer.add_char buf c)
+          template;
+        Buffer.contents buf
+      in
+      let dialect =
+        match ctx.target.arch with
+        | Va_base.Target.X86_64 | Va_base.Target.X86 -> " inteldialect"
+        | _ -> ""
+      in
+      let result_ty =
+        match outputs with
+        | [] -> "void"
+        | [ (v, _) ] -> T.llvm_ty ctx v.Mir.vty
+        | many ->
+            "{ "
+            ^ String.concat ", "
+                (List.map
+                   (fun ((v : Mir.value), _) -> T.llvm_ty ctx v.Mir.vty)
+                   many)
+            ^ " }"
       in
       match result with
-      | Some r when not (T.is_void r.Mir.vty) ->
+      | Some r when outputs <> [] ->
           assign_typed st result
-            (Printf.sprintf "call %s asm sideeffect %S, %S(%s)"
-               (T.llvm_ty ctx r.Mir.vty) template constraints arg_text)
+            (Printf.sprintf "call %s asm sideeffect%s \"%s\", %S(%s)" result_ty
+               dialect template constraints arg_text);
+          ignore r
       | Some r ->
           S.line st
-            (Printf.sprintf "  call void asm sideeffect %S, %S(%s)" template
-               constraints arg_text);
+            (Printf.sprintf "  call void asm sideeffect%s \"%s\", %S(%s)"
+               dialect template constraints arg_text);
           assign st result (T.zero ctx r.Mir.vty)
       | None ->
-          S.line st
-            (Printf.sprintf "  call void asm sideeffect %S, %S(%s)" template
-               constraints arg_text))
+          if outputs = [] then
+            S.line st
+              (Printf.sprintf "  call void asm sideeffect%s \"%s\", %S(%s)"
+                 dialect template constraints arg_text)
+          else
+            S.line st
+              (Printf.sprintf
+                 "  %%asm.discard = call %s asm sideeffect%s \"%s\", %S(%s)"
+                 result_ty dialect template constraints arg_text))
   | Mir.Global_ref path ->
       assign st result ("@va.global." ^ T.sanitize (String.concat "." path))
   | (Mir.Fn_ref path | Mir.Fn_value path) as desc -> (

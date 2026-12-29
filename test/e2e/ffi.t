@@ -55,3 +55,47 @@ D-SYS intrinsics rotate/unaligned work.
   > EOF
   $ ../../src/main.exe run defer.va; echo exit=$?
   exit=3
+
+Inline asm is Intel syntax on x86; outputs are tied read-write
+operands written back into their variables, inputs and clobbers are
+declared, and the expression form yields the output value:
+
+  $ cat > asm_add.va <<'EOF'
+  > fn main(): i32 {
+  >     var x: i64 = 10
+  >     var y: i64 = 32
+  >     unsafe {
+  >         asm("add {0}, {1}", [x] : outputs, [y] : inputs, "memory" : clobbers)
+  >     }
+  >     return i32(x)
+  > }
+  > EOF
+  $ ../../src/main.exe run asm_add.va; echo exit=$?
+  exit=42
+  $ cat > asm_mov.va <<'EOF'
+  > fn main(): i32 {
+  >     var x: i64 = 0
+  >     unsafe { asm("mov {0}, 42", [x] : outputs) }
+  >     return i32(x)
+  > }
+  > EOF
+  $ ../../src/main.exe run asm_mov.va; echo exit=$?
+  exit=42
+  $ cat > asm_expr.va <<'EOF'
+  > fn main(): i32 {
+  >     var x: i64 = 5
+  >     const doubled = unsafe { asm("add {0}, {0}", [x] : outputs) }
+  >     return i32(doubled + x)
+  > }
+  > EOF
+  $ ../../src/main.exe run asm_expr.va; echo exit=$?
+  exit=20
+  $ cat > asm_att.va <<'EOF'
+  > fn main(): i32 {
+  >     unsafe { asm("mov $42, %eax") }
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check asm_att.va >att.out 2>&1; echo "exit=$?"; grep -c "AT&T syntax" att.out
+  exit=1
+  1

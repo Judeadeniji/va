@@ -148,7 +148,7 @@ Inline asm operands and clobbers:
   $ cat > asm.va <<'VAEOF'
   > fn main(): i32 { var x: i32 = 40
   >     var y: i32 = 2
-  >     var r: i32 = unsafe { asm("add $1, $0", [x] : outputs, [y] : inputs, "memory" : clobbers) }
+  >     var r: i32 = unsafe { asm("add {0}, {1}", [x] : outputs, [y] : inputs, "memory" : clobbers) }
   >     return r }
   > VAEOF
   $ ../../src/main.exe run asm.va; echo $?

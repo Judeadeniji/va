@@ -440,9 +440,42 @@ error[E0400]: asm requires an unsafe block
 ```
 
 Operands and clobbers are declared explicitly in the full form, so the
-compiler knows what the block reads, writes, and destroys. Keep asm
-blocks tiny, wrap them in a named function with a comment explaining
-the contract, and prefer an intrinsic from
+compiler knows what the block reads, writes, and destroys. Outputs
+come first in placeholder numbering, then inputs: `{0}` is the first
+output, `{1}` the first input when there is one output. An output is
+a tied read-write operand: the template reads its current value and
+the result is written back into the variable, which must be a plain
+variable name. All operands share one type, because they share
+registers in the template; literal inputs adopt the output type.
+
+```va
+fn main(): i32 {
+    var x: i64 = 10
+    var y: i64 = 32
+    unsafe {
+        asm("add {0}, {1}", [x] : outputs, [y] : inputs, "memory" : clobbers)
+    }
+    return i32(x)
+}
+```
+
+This exits with status 42. Used as an expression, an asm block yields
+its single output value (a tuple for several outputs, nothing for
+none), and the write-back still happens:
+
+```va
+fn main(): i32 {
+    var x: i64 = 5
+    const doubled = unsafe { asm("add {0}, {0}", [x] : outputs) }
+    return i32(doubled + x)
+}
+```
+
+This exits with status 20: both `doubled` and `x` are 10 after the
+block. AT&T syntax is refused with a migration diagnostic, because
+Intel syntax is the documented form on x86: write `mov eax, 42`, not
+`mov $42, %eax`. Keep asm blocks tiny, wrap them in a named function
+with a comment explaining the contract, and prefer an intrinsic from
 [Appendix B](appendix-b-intrinsics.md) when one exists. Bit operations
 such as `@clz` and `@pop_count` map to single instructions without
 leaving the language.

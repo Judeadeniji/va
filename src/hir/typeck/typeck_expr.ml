@@ -405,6 +405,27 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
           (Typeck_fmt.decode_string_literal lit.ltext)
           ~default:lit.ltext
       in
+      (* Intel syntax on x86 (D-SYS-2): AT&T templates get a plain
+         migration diagnostic instead of an LLVM crash. *)
+      (match ctx.target.arch with
+      | Va_base.Target.X86_64 | Va_base.Target.X86 ->
+          let att = ref false in
+          String.iteri
+            (fun i c ->
+              if c = '%' && i + 1 < String.length template then (
+                let n = template.[i + 1] in
+                if (n >= 'a' && n <= 'z') || (n >= 'A' && n <= 'Z') then
+                  att := true;
+                if c = '$' && i + 1 < String.length template then
+                  let n = template.[i + 1] in
+                  if n >= '0' && n <= '9' then att := true))
+            template;
+          if !att then
+            error ctx "E0318" span
+              "this asm template looks like AT&T syntax, but VA uses \
+               Intel                syntax on x86: write `mov eax, 42`, not \
+               `mov $42, %eax`,                and `add {0}, {1}` for operands"
+      | _ -> ());
       let hops =
         List.concat_map
           (fun (x, id) ->
@@ -414,15 +435,57 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
             match x.Ast.edesc with
             | Ast.Expr_list elems ->
                 List.map
-                  (fun e -> (check checker ctx env ~expected:None e, role))
+                  (fun e ->
+                    (if role = "outputs" then
+                       match e.Ast.edesc with
+                       | Ast.Expr_name [ _ ] -> ()
+                       | _ ->
+                           error ctx "E0318" e.Ast.espan
+                             "an asm output must be a variable name, \
+                              because                              the result \
+                              is written back into it; bind \
+                              a                              temporary `var` \
+                              first");
+                    (check checker ctx env ~expected:None e, role))
                   elems
             | _ -> [ (check checker ctx env ~expected:None x, role) ])
           operands
       in
-      mk
-        (Option.value expected ~default:Hir.Ty_void)
-        (Hir.Expr_asm (template, hops))
-        span
+      let hops =
+        match List.find_opt (fun (_, role) -> role = "outputs") hops with
+        | None -> hops
+        | Some (first, _) ->
+            List.map
+              (fun (e, role) ->
+                if role = "inputs" then (
+                  match e.Hir.edesc with
+                  | Hir.Expr_literal _ ->
+                      ({ e with Hir.ety = first.Hir.ety }, role)
+                  | _ ->
+                      if e.Hir.ety <> first.Hir.ety then
+                        error ctx "E0318" e.Hir.espan
+                          "asm operands must all have the same type, because \
+                           they share registers in the template; convert \
+                           explicitly, for example `i64(value)`";
+                      (e, role))
+                else (e, role))
+              hops
+      in
+      (* Expression mapping: no outputs is void, one output is that
+         value, several outputs are a tuple in declaration order. *)
+      let output_tys =
+        List.filter_map
+          (fun (e, role) -> if role = "outputs" then Some e.Hir.ety else None)
+          hops
+      in
+      let result_ty =
+        match output_tys with
+        | [] -> Hir.Ty_void
+        | [ ty ] -> ty
+        | tys -> Hir.Ty_tuple tys
+      in
+      ignore expected;
+      mk result_ty (Hir.Expr_asm (template, hops)) span
   | Ast.Expr_unreachable -> mk Hir.Ty_never Hir.Expr_unreachable span
   | Ast.Expr_invalid -> invalid span
 

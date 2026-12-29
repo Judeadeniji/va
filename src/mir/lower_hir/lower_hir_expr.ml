@@ -197,9 +197,40 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
             else (clobbers, (lower_expr ops st oe, role) :: values))
           ([], []) operands
       in
-      B.emit_value st "asm" e.Hir.ety Mir.Prov_unknown
-        (Mir.Asm (template, List.rev values, List.rev clobbers))
-        span
+      let values = List.rev values in
+      let result =
+        B.emit_value st "asm" e.Hir.ety Mir.Prov_unknown
+          (Mir.Asm (template, values, List.rev clobbers))
+          span
+      in
+      (* Outputs write back into their variables (tied read-write
+         operands); the asm value itself is the single output or a
+         tuple of outputs, for expression position. *)
+      let outputs =
+        List.filter_map
+          (fun (oe, role) ->
+            if role = "outputs" then
+              match oe.Hir.edesc with
+              | Hir.Expr_name [ name ] -> Some (name, oe.Hir.ety)
+              | _ -> None
+            else None)
+          operands
+      in
+      List.iteri
+        (fun i (name, ty) ->
+          match B.lookup st name with
+          | None -> ()
+          | Some slot ->
+              let value =
+                if List.length outputs = 1 then result
+                else
+                  B.emit_value st "asm.out" ty Mir.Prov_unknown
+                    (Mir.Extract (result, string_of_int i))
+                    span
+              in
+              B.emit st (Mir.Store (slot, value)) span)
+        outputs;
+      result
   | Hir.Expr_unreachable ->
       B.cleanup_then ops st ~error:false ~entries:(B.defer_snapshot st)
         (Mir.Trap Mir.Trap_unreachable) span;
