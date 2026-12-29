@@ -1,0 +1,33 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const backdrop = @import("backdrop")
+const fs = @import("fs")
+const mem = @import("mem")
+const heap = @import("heap")
+fn main(): void | error {
+  const bd = backdrop.root()
+  var state = heap.gpa()
+  var alloc = state.gpa_allocator()
+  var buf = mem.alloc_slice(u8, &alloc, 65536)?
+  for i in 0..65536 { buf[i] = u8(i % 251) }
+  const wf = fs.create(bd, "va-bench-file.bin")?
+  for r in 0..1024 {
+    fs.write(bd, wf, buf)?
+    _ = r
+  }
+  _ = wf.close()
+  const rf = fs.open(bd, "va-bench-file.bin")?
+  var total: usize = 0
+  var checksum: u64 = 0
+  for r in 0..1024 {
+    const n = fs.read(bd, rf, buf)?
+    total += n
+    checksum += u64(buf[0]) + u64(buf[65535])
+    _ = r
+  }
+  _ = rf.close()
+  _ = fs.remove(bd, "va-bench-file.bin")
+  fmt.println("{} {}", [total, checksum])?
+  return
+}

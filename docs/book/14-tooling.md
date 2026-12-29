@@ -341,7 +341,11 @@ bench add: 0.000 ms/iter (1000 iters)
 1 passed, 0 failed
 ```
 
-The bench timing is a sample; your number will differ. `--filter TEXT` runs only tests or benches whose name contains the text:
+The bench timing is a sample; your number will differ. Contributors measuring the compiler and
+standard library themselves use the suite in the repository's `bench/` directory
+(`python3 bench/run.py`, documented in `bench/README.md`): runtime, compile-time, I/O, and editor
+diagnostics benchmarks against C baselines, run sequentially with medians. It is not part of the
+test suite, because a full run takes minutes. `--filter TEXT` runs only tests or benches whose name contains the text:
 
 ```text
 $ va test calc.va --filter zero

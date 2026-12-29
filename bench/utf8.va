@@ -1,0 +1,20 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const mem = @import("mem")
+const heap = @import("heap")
+const string = @import("string")
+fn main(): void | error {
+  var state = heap.gpa()
+  var alloc = state.gpa_allocator()
+  var buf = mem.alloc_slice(u8, &alloc, 65536)?
+  const pat = mem.bytes_from_str("hello va, this is plain ascii text. ")
+  for i in 0..65536 { buf[i] = pat[usize(i) % pat.len] }
+  var ok: i64 = 0
+  for r in 0..2000 {
+    if string.is_valid(buf) { ok += 1 }
+    _ = r
+  }
+  fmt.println("{}", [ok])?
+  return
+}

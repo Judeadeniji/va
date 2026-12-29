@@ -1,0 +1,16 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn maybe(x: i64): ?i64 {
+  if x % 7 == 0 { return null }
+  return x + 1
+}
+fn main(): void | io.IoError {
+  var total: i64 = 0
+  for i in 0..100000000 {
+    const v = maybe(i64(i % 1000))
+    if v != null { total += v.? }
+  }
+  fmt.println("{}", [total])?
+  return
+}

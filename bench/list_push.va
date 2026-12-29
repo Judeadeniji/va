@@ -1,0 +1,19 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const heap = @import("heap")
+const collections = @import("collections")
+fn main(): void | error {
+  var state = heap.gpa()
+  var alloc = state.gpa_allocator()
+  var xs: collections.List(i64) = collections.list_init(i64, alloc)
+  for i in 0..10000000 {
+    xs.push(i64(i))?
+  }
+  var total: i64 = 0
+  const view = xs.view()
+  for i in 0..view.len { total += view[i] }
+  fmt.println("{} {}", [xs.len, total])?
+  xs.deinit()
+  return
+}

@@ -1,0 +1,11 @@
+const io = @import("io")
+const fmt = @import("fmt")
+const mem = @import("mem")
+fn main(): void | io.IoError {
+  var dst: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
+  for r in 0..10 {
+    mem.set(u8, dst[0..8], u8(r % 251))
+  }
+  fmt.println("{} {}", [dst[0], dst[7]])?
+  return
+}

@@ -21,3 +21,7 @@ __pycache__/
 *.pyc
 
 fuzz[0-9]*
+
+!bench/**/*.md
+bench/bin/
+bench/va-bench-file*.bin

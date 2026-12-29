@@ -1,0 +1,22 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const heap = @import("heap")
+const collections = @import("collections")
+fn main(): void | error {
+  var state = heap.gpa()
+  var alloc = state.gpa_allocator()
+  const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
+  const eq = fn(a: i64, b: i64): bool { return a == b }
+  var m: collections.Map(i64, i64) = collections.map_init(i64, i64, alloc, hash, eq)
+  for i in 0..1000000 {
+    m.put(i64(i), i64(i) * 2)?
+  }
+  var total: i64 = 0
+  for i in 0..1000000 {
+    total += m.map_get(i64(i)).?
+  }
+  fmt.println("{} {}", [m.len, total])?
+  m.map_deinit()
+  return
+}

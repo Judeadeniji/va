@@ -1,0 +1,11 @@
+const io = @import("io")
+const fmt = @import("fmt")
+const m0 = @import("./mod0")
+const m1 = @import("./mod1")
+const m2 = @import("./mod2")
+const m3 = @import("./mod3")
+const m4 = @import("./mod4")
+fn main(): void | io.IoError {
+  fmt.println("{}", [m0.f0(1) + m1.f0(1) + m2.f0(1) + m3.f0(1) + m4.f0(1)])?
+  return
+}

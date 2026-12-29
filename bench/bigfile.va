@@ -1,0 +1,5606 @@
+const io = @import("io")
+const fmt = @import("fmt")
+fn g0(x: i64): i64 {
+  const y = x * 2 + 0
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g1(x: i64): i64 {
+  const y = x * 2 + 1
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g2(x: i64): i64 {
+  const y = x * 2 + 2
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g3(x: i64): i64 {
+  const y = x * 2 + 3
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g4(x: i64): i64 {
+  const y = x * 2 + 4
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g5(x: i64): i64 {
+  const y = x * 2 + 5
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g6(x: i64): i64 {
+  const y = x * 2 + 6
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g7(x: i64): i64 {
+  const y = x * 2 + 7
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g8(x: i64): i64 {
+  const y = x * 2 + 8
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g9(x: i64): i64 {
+  const y = x * 2 + 9
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g10(x: i64): i64 {
+  const y = x * 2 + 10
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g11(x: i64): i64 {
+  const y = x * 2 + 11
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g12(x: i64): i64 {
+  const y = x * 2 + 12
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g13(x: i64): i64 {
+  const y = x * 2 + 13
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g14(x: i64): i64 {
+  const y = x * 2 + 14
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g15(x: i64): i64 {
+  const y = x * 2 + 15
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g16(x: i64): i64 {
+  const y = x * 2 + 16
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g17(x: i64): i64 {
+  const y = x * 2 + 17
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g18(x: i64): i64 {
+  const y = x * 2 + 18
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g19(x: i64): i64 {
+  const y = x * 2 + 19
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g20(x: i64): i64 {
+  const y = x * 2 + 20
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g21(x: i64): i64 {
+  const y = x * 2 + 21
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g22(x: i64): i64 {
+  const y = x * 2 + 22
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g23(x: i64): i64 {
+  const y = x * 2 + 23
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g24(x: i64): i64 {
+  const y = x * 2 + 24
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g25(x: i64): i64 {
+  const y = x * 2 + 25
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g26(x: i64): i64 {
+  const y = x * 2 + 26
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g27(x: i64): i64 {
+  const y = x * 2 + 27
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g28(x: i64): i64 {
+  const y = x * 2 + 28
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g29(x: i64): i64 {
+  const y = x * 2 + 29
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g30(x: i64): i64 {
+  const y = x * 2 + 30
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g31(x: i64): i64 {
+  const y = x * 2 + 31
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g32(x: i64): i64 {
+  const y = x * 2 + 32
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g33(x: i64): i64 {
+  const y = x * 2 + 33
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g34(x: i64): i64 {
+  const y = x * 2 + 34
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g35(x: i64): i64 {
+  const y = x * 2 + 35
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g36(x: i64): i64 {
+  const y = x * 2 + 36
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g37(x: i64): i64 {
+  const y = x * 2 + 37
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g38(x: i64): i64 {
+  const y = x * 2 + 38
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g39(x: i64): i64 {
+  const y = x * 2 + 39
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g40(x: i64): i64 {
+  const y = x * 2 + 40
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g41(x: i64): i64 {
+  const y = x * 2 + 41
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g42(x: i64): i64 {
+  const y = x * 2 + 42
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g43(x: i64): i64 {
+  const y = x * 2 + 43
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g44(x: i64): i64 {
+  const y = x * 2 + 44
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g45(x: i64): i64 {
+  const y = x * 2 + 45
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g46(x: i64): i64 {
+  const y = x * 2 + 46
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g47(x: i64): i64 {
+  const y = x * 2 + 47
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g48(x: i64): i64 {
+  const y = x * 2 + 48
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g49(x: i64): i64 {
+  const y = x * 2 + 49
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g50(x: i64): i64 {
+  const y = x * 2 + 50
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g51(x: i64): i64 {
+  const y = x * 2 + 51
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g52(x: i64): i64 {
+  const y = x * 2 + 52
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g53(x: i64): i64 {
+  const y = x * 2 + 53
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g54(x: i64): i64 {
+  const y = x * 2 + 54
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g55(x: i64): i64 {
+  const y = x * 2 + 55
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g56(x: i64): i64 {
+  const y = x * 2 + 56
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g57(x: i64): i64 {
+  const y = x * 2 + 57
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g58(x: i64): i64 {
+  const y = x * 2 + 58
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g59(x: i64): i64 {
+  const y = x * 2 + 59
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g60(x: i64): i64 {
+  const y = x * 2 + 60
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g61(x: i64): i64 {
+  const y = x * 2 + 61
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g62(x: i64): i64 {
+  const y = x * 2 + 62
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g63(x: i64): i64 {
+  const y = x * 2 + 63
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g64(x: i64): i64 {
+  const y = x * 2 + 64
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g65(x: i64): i64 {
+  const y = x * 2 + 65
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g66(x: i64): i64 {
+  const y = x * 2 + 66
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g67(x: i64): i64 {
+  const y = x * 2 + 67
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g68(x: i64): i64 {
+  const y = x * 2 + 68
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g69(x: i64): i64 {
+  const y = x * 2 + 69
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g70(x: i64): i64 {
+  const y = x * 2 + 70
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g71(x: i64): i64 {
+  const y = x * 2 + 71
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g72(x: i64): i64 {
+  const y = x * 2 + 72
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g73(x: i64): i64 {
+  const y = x * 2 + 73
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g74(x: i64): i64 {
+  const y = x * 2 + 74
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g75(x: i64): i64 {
+  const y = x * 2 + 75
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g76(x: i64): i64 {
+  const y = x * 2 + 76
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g77(x: i64): i64 {
+  const y = x * 2 + 77
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g78(x: i64): i64 {
+  const y = x * 2 + 78
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g79(x: i64): i64 {
+  const y = x * 2 + 79
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g80(x: i64): i64 {
+  const y = x * 2 + 80
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g81(x: i64): i64 {
+  const y = x * 2 + 81
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g82(x: i64): i64 {
+  const y = x * 2 + 82
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g83(x: i64): i64 {
+  const y = x * 2 + 83
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g84(x: i64): i64 {
+  const y = x * 2 + 84
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g85(x: i64): i64 {
+  const y = x * 2 + 85
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g86(x: i64): i64 {
+  const y = x * 2 + 86
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g87(x: i64): i64 {
+  const y = x * 2 + 87
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g88(x: i64): i64 {
+  const y = x * 2 + 88
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g89(x: i64): i64 {
+  const y = x * 2 + 89
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g90(x: i64): i64 {
+  const y = x * 2 + 90
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g91(x: i64): i64 {
+  const y = x * 2 + 91
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g92(x: i64): i64 {
+  const y = x * 2 + 92
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g93(x: i64): i64 {
+  const y = x * 2 + 93
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g94(x: i64): i64 {
+  const y = x * 2 + 94
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g95(x: i64): i64 {
+  const y = x * 2 + 95
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g96(x: i64): i64 {
+  const y = x * 2 + 96
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g97(x: i64): i64 {
+  const y = x * 2 + 97
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g98(x: i64): i64 {
+  const y = x * 2 + 98
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g99(x: i64): i64 {
+  const y = x * 2 + 99
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g100(x: i64): i64 {
+  const y = x * 2 + 100
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g101(x: i64): i64 {
+  const y = x * 2 + 101
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g102(x: i64): i64 {
+  const y = x * 2 + 102
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g103(x: i64): i64 {
+  const y = x * 2 + 103
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g104(x: i64): i64 {
+  const y = x * 2 + 104
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g105(x: i64): i64 {
+  const y = x * 2 + 105
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g106(x: i64): i64 {
+  const y = x * 2 + 106
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g107(x: i64): i64 {
+  const y = x * 2 + 107
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g108(x: i64): i64 {
+  const y = x * 2 + 108
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g109(x: i64): i64 {
+  const y = x * 2 + 109
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g110(x: i64): i64 {
+  const y = x * 2 + 110
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g111(x: i64): i64 {
+  const y = x * 2 + 111
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g112(x: i64): i64 {
+  const y = x * 2 + 112
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g113(x: i64): i64 {
+  const y = x * 2 + 113
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g114(x: i64): i64 {
+  const y = x * 2 + 114
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g115(x: i64): i64 {
+  const y = x * 2 + 115
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g116(x: i64): i64 {
+  const y = x * 2 + 116
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g117(x: i64): i64 {
+  const y = x * 2 + 117
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g118(x: i64): i64 {
+  const y = x * 2 + 118
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g119(x: i64): i64 {
+  const y = x * 2 + 119
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g120(x: i64): i64 {
+  const y = x * 2 + 120
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g121(x: i64): i64 {
+  const y = x * 2 + 121
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g122(x: i64): i64 {
+  const y = x * 2 + 122
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g123(x: i64): i64 {
+  const y = x * 2 + 123
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g124(x: i64): i64 {
+  const y = x * 2 + 124
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g125(x: i64): i64 {
+  const y = x * 2 + 125
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g126(x: i64): i64 {
+  const y = x * 2 + 126
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g127(x: i64): i64 {
+  const y = x * 2 + 127
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g128(x: i64): i64 {
+  const y = x * 2 + 128
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g129(x: i64): i64 {
+  const y = x * 2 + 129
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g130(x: i64): i64 {
+  const y = x * 2 + 130
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g131(x: i64): i64 {
+  const y = x * 2 + 131
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g132(x: i64): i64 {
+  const y = x * 2 + 132
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g133(x: i64): i64 {
+  const y = x * 2 + 133
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g134(x: i64): i64 {
+  const y = x * 2 + 134
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g135(x: i64): i64 {
+  const y = x * 2 + 135
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g136(x: i64): i64 {
+  const y = x * 2 + 136
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g137(x: i64): i64 {
+  const y = x * 2 + 137
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g138(x: i64): i64 {
+  const y = x * 2 + 138
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g139(x: i64): i64 {
+  const y = x * 2 + 139
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g140(x: i64): i64 {
+  const y = x * 2 + 140
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g141(x: i64): i64 {
+  const y = x * 2 + 141
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g142(x: i64): i64 {
+  const y = x * 2 + 142
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g143(x: i64): i64 {
+  const y = x * 2 + 143
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g144(x: i64): i64 {
+  const y = x * 2 + 144
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g145(x: i64): i64 {
+  const y = x * 2 + 145
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g146(x: i64): i64 {
+  const y = x * 2 + 146
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g147(x: i64): i64 {
+  const y = x * 2 + 147
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g148(x: i64): i64 {
+  const y = x * 2 + 148
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g149(x: i64): i64 {
+  const y = x * 2 + 149
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g150(x: i64): i64 {
+  const y = x * 2 + 150
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g151(x: i64): i64 {
+  const y = x * 2 + 151
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g152(x: i64): i64 {
+  const y = x * 2 + 152
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g153(x: i64): i64 {
+  const y = x * 2 + 153
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g154(x: i64): i64 {
+  const y = x * 2 + 154
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g155(x: i64): i64 {
+  const y = x * 2 + 155
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g156(x: i64): i64 {
+  const y = x * 2 + 156
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g157(x: i64): i64 {
+  const y = x * 2 + 157
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g158(x: i64): i64 {
+  const y = x * 2 + 158
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g159(x: i64): i64 {
+  const y = x * 2 + 159
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g160(x: i64): i64 {
+  const y = x * 2 + 160
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g161(x: i64): i64 {
+  const y = x * 2 + 161
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g162(x: i64): i64 {
+  const y = x * 2 + 162
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g163(x: i64): i64 {
+  const y = x * 2 + 163
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g164(x: i64): i64 {
+  const y = x * 2 + 164
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g165(x: i64): i64 {
+  const y = x * 2 + 165
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g166(x: i64): i64 {
+  const y = x * 2 + 166
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g167(x: i64): i64 {
+  const y = x * 2 + 167
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g168(x: i64): i64 {
+  const y = x * 2 + 168
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g169(x: i64): i64 {
+  const y = x * 2 + 169
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g170(x: i64): i64 {
+  const y = x * 2 + 170
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g171(x: i64): i64 {
+  const y = x * 2 + 171
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g172(x: i64): i64 {
+  const y = x * 2 + 172
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g173(x: i64): i64 {
+  const y = x * 2 + 173
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g174(x: i64): i64 {
+  const y = x * 2 + 174
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g175(x: i64): i64 {
+  const y = x * 2 + 175
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g176(x: i64): i64 {
+  const y = x * 2 + 176
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g177(x: i64): i64 {
+  const y = x * 2 + 177
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g178(x: i64): i64 {
+  const y = x * 2 + 178
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g179(x: i64): i64 {
+  const y = x * 2 + 179
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g180(x: i64): i64 {
+  const y = x * 2 + 180
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g181(x: i64): i64 {
+  const y = x * 2 + 181
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g182(x: i64): i64 {
+  const y = x * 2 + 182
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g183(x: i64): i64 {
+  const y = x * 2 + 183
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g184(x: i64): i64 {
+  const y = x * 2 + 184
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g185(x: i64): i64 {
+  const y = x * 2 + 185
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g186(x: i64): i64 {
+  const y = x * 2 + 186
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g187(x: i64): i64 {
+  const y = x * 2 + 187
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g188(x: i64): i64 {
+  const y = x * 2 + 188
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g189(x: i64): i64 {
+  const y = x * 2 + 189
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g190(x: i64): i64 {
+  const y = x * 2 + 190
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g191(x: i64): i64 {
+  const y = x * 2 + 191
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g192(x: i64): i64 {
+  const y = x * 2 + 192
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g193(x: i64): i64 {
+  const y = x * 2 + 193
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g194(x: i64): i64 {
+  const y = x * 2 + 194
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g195(x: i64): i64 {
+  const y = x * 2 + 195
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g196(x: i64): i64 {
+  const y = x * 2 + 196
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g197(x: i64): i64 {
+  const y = x * 2 + 197
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g198(x: i64): i64 {
+  const y = x * 2 + 198
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g199(x: i64): i64 {
+  const y = x * 2 + 199
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g200(x: i64): i64 {
+  const y = x * 2 + 200
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g201(x: i64): i64 {
+  const y = x * 2 + 201
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g202(x: i64): i64 {
+  const y = x * 2 + 202
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g203(x: i64): i64 {
+  const y = x * 2 + 203
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g204(x: i64): i64 {
+  const y = x * 2 + 204
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g205(x: i64): i64 {
+  const y = x * 2 + 205
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g206(x: i64): i64 {
+  const y = x * 2 + 206
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g207(x: i64): i64 {
+  const y = x * 2 + 207
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g208(x: i64): i64 {
+  const y = x * 2 + 208
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g209(x: i64): i64 {
+  const y = x * 2 + 209
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g210(x: i64): i64 {
+  const y = x * 2 + 210
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g211(x: i64): i64 {
+  const y = x * 2 + 211
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g212(x: i64): i64 {
+  const y = x * 2 + 212
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g213(x: i64): i64 {
+  const y = x * 2 + 213
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g214(x: i64): i64 {
+  const y = x * 2 + 214
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g215(x: i64): i64 {
+  const y = x * 2 + 215
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g216(x: i64): i64 {
+  const y = x * 2 + 216
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g217(x: i64): i64 {
+  const y = x * 2 + 217
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g218(x: i64): i64 {
+  const y = x * 2 + 218
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g219(x: i64): i64 {
+  const y = x * 2 + 219
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g220(x: i64): i64 {
+  const y = x * 2 + 220
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g221(x: i64): i64 {
+  const y = x * 2 + 221
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g222(x: i64): i64 {
+  const y = x * 2 + 222
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g223(x: i64): i64 {
+  const y = x * 2 + 223
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g224(x: i64): i64 {
+  const y = x * 2 + 224
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g225(x: i64): i64 {
+  const y = x * 2 + 225
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g226(x: i64): i64 {
+  const y = x * 2 + 226
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g227(x: i64): i64 {
+  const y = x * 2 + 227
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g228(x: i64): i64 {
+  const y = x * 2 + 228
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g229(x: i64): i64 {
+  const y = x * 2 + 229
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g230(x: i64): i64 {
+  const y = x * 2 + 230
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g231(x: i64): i64 {
+  const y = x * 2 + 231
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g232(x: i64): i64 {
+  const y = x * 2 + 232
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g233(x: i64): i64 {
+  const y = x * 2 + 233
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g234(x: i64): i64 {
+  const y = x * 2 + 234
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g235(x: i64): i64 {
+  const y = x * 2 + 235
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g236(x: i64): i64 {
+  const y = x * 2 + 236
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g237(x: i64): i64 {
+  const y = x * 2 + 237
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g238(x: i64): i64 {
+  const y = x * 2 + 238
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g239(x: i64): i64 {
+  const y = x * 2 + 239
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g240(x: i64): i64 {
+  const y = x * 2 + 240
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g241(x: i64): i64 {
+  const y = x * 2 + 241
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g242(x: i64): i64 {
+  const y = x * 2 + 242
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g243(x: i64): i64 {
+  const y = x * 2 + 243
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g244(x: i64): i64 {
+  const y = x * 2 + 244
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g245(x: i64): i64 {
+  const y = x * 2 + 245
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g246(x: i64): i64 {
+  const y = x * 2 + 246
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g247(x: i64): i64 {
+  const y = x * 2 + 247
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g248(x: i64): i64 {
+  const y = x * 2 + 248
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g249(x: i64): i64 {
+  const y = x * 2 + 249
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g250(x: i64): i64 {
+  const y = x * 2 + 250
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g251(x: i64): i64 {
+  const y = x * 2 + 251
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g252(x: i64): i64 {
+  const y = x * 2 + 252
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g253(x: i64): i64 {
+  const y = x * 2 + 253
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g254(x: i64): i64 {
+  const y = x * 2 + 254
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g255(x: i64): i64 {
+  const y = x * 2 + 255
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g256(x: i64): i64 {
+  const y = x * 2 + 256
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g257(x: i64): i64 {
+  const y = x * 2 + 257
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g258(x: i64): i64 {
+  const y = x * 2 + 258
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g259(x: i64): i64 {
+  const y = x * 2 + 259
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g260(x: i64): i64 {
+  const y = x * 2 + 260
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g261(x: i64): i64 {
+  const y = x * 2 + 261
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g262(x: i64): i64 {
+  const y = x * 2 + 262
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g263(x: i64): i64 {
+  const y = x * 2 + 263
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g264(x: i64): i64 {
+  const y = x * 2 + 264
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g265(x: i64): i64 {
+  const y = x * 2 + 265
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g266(x: i64): i64 {
+  const y = x * 2 + 266
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g267(x: i64): i64 {
+  const y = x * 2 + 267
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g268(x: i64): i64 {
+  const y = x * 2 + 268
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g269(x: i64): i64 {
+  const y = x * 2 + 269
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g270(x: i64): i64 {
+  const y = x * 2 + 270
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g271(x: i64): i64 {
+  const y = x * 2 + 271
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g272(x: i64): i64 {
+  const y = x * 2 + 272
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g273(x: i64): i64 {
+  const y = x * 2 + 273
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g274(x: i64): i64 {
+  const y = x * 2 + 274
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g275(x: i64): i64 {
+  const y = x * 2 + 275
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g276(x: i64): i64 {
+  const y = x * 2 + 276
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g277(x: i64): i64 {
+  const y = x * 2 + 277
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g278(x: i64): i64 {
+  const y = x * 2 + 278
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g279(x: i64): i64 {
+  const y = x * 2 + 279
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g280(x: i64): i64 {
+  const y = x * 2 + 280
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g281(x: i64): i64 {
+  const y = x * 2 + 281
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g282(x: i64): i64 {
+  const y = x * 2 + 282
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g283(x: i64): i64 {
+  const y = x * 2 + 283
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g284(x: i64): i64 {
+  const y = x * 2 + 284
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g285(x: i64): i64 {
+  const y = x * 2 + 285
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g286(x: i64): i64 {
+  const y = x * 2 + 286
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g287(x: i64): i64 {
+  const y = x * 2 + 287
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g288(x: i64): i64 {
+  const y = x * 2 + 288
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g289(x: i64): i64 {
+  const y = x * 2 + 289
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g290(x: i64): i64 {
+  const y = x * 2 + 290
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g291(x: i64): i64 {
+  const y = x * 2 + 291
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g292(x: i64): i64 {
+  const y = x * 2 + 292
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g293(x: i64): i64 {
+  const y = x * 2 + 293
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g294(x: i64): i64 {
+  const y = x * 2 + 294
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g295(x: i64): i64 {
+  const y = x * 2 + 295
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g296(x: i64): i64 {
+  const y = x * 2 + 296
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g297(x: i64): i64 {
+  const y = x * 2 + 297
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g298(x: i64): i64 {
+  const y = x * 2 + 298
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g299(x: i64): i64 {
+  const y = x * 2 + 299
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g300(x: i64): i64 {
+  const y = x * 2 + 300
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g301(x: i64): i64 {
+  const y = x * 2 + 301
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g302(x: i64): i64 {
+  const y = x * 2 + 302
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g303(x: i64): i64 {
+  const y = x * 2 + 303
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g304(x: i64): i64 {
+  const y = x * 2 + 304
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g305(x: i64): i64 {
+  const y = x * 2 + 305
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g306(x: i64): i64 {
+  const y = x * 2 + 306
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g307(x: i64): i64 {
+  const y = x * 2 + 307
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g308(x: i64): i64 {
+  const y = x * 2 + 308
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g309(x: i64): i64 {
+  const y = x * 2 + 309
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g310(x: i64): i64 {
+  const y = x * 2 + 310
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g311(x: i64): i64 {
+  const y = x * 2 + 311
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g312(x: i64): i64 {
+  const y = x * 2 + 312
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g313(x: i64): i64 {
+  const y = x * 2 + 313
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g314(x: i64): i64 {
+  const y = x * 2 + 314
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g315(x: i64): i64 {
+  const y = x * 2 + 315
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g316(x: i64): i64 {
+  const y = x * 2 + 316
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g317(x: i64): i64 {
+  const y = x * 2 + 317
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g318(x: i64): i64 {
+  const y = x * 2 + 318
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g319(x: i64): i64 {
+  const y = x * 2 + 319
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g320(x: i64): i64 {
+  const y = x * 2 + 320
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g321(x: i64): i64 {
+  const y = x * 2 + 321
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g322(x: i64): i64 {
+  const y = x * 2 + 322
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g323(x: i64): i64 {
+  const y = x * 2 + 323
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g324(x: i64): i64 {
+  const y = x * 2 + 324
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g325(x: i64): i64 {
+  const y = x * 2 + 325
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g326(x: i64): i64 {
+  const y = x * 2 + 326
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g327(x: i64): i64 {
+  const y = x * 2 + 327
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g328(x: i64): i64 {
+  const y = x * 2 + 328
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g329(x: i64): i64 {
+  const y = x * 2 + 329
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g330(x: i64): i64 {
+  const y = x * 2 + 330
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g331(x: i64): i64 {
+  const y = x * 2 + 331
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g332(x: i64): i64 {
+  const y = x * 2 + 332
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g333(x: i64): i64 {
+  const y = x * 2 + 333
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g334(x: i64): i64 {
+  const y = x * 2 + 334
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g335(x: i64): i64 {
+  const y = x * 2 + 335
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g336(x: i64): i64 {
+  const y = x * 2 + 336
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g337(x: i64): i64 {
+  const y = x * 2 + 337
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g338(x: i64): i64 {
+  const y = x * 2 + 338
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g339(x: i64): i64 {
+  const y = x * 2 + 339
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g340(x: i64): i64 {
+  const y = x * 2 + 340
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g341(x: i64): i64 {
+  const y = x * 2 + 341
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g342(x: i64): i64 {
+  const y = x * 2 + 342
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g343(x: i64): i64 {
+  const y = x * 2 + 343
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g344(x: i64): i64 {
+  const y = x * 2 + 344
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g345(x: i64): i64 {
+  const y = x * 2 + 345
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g346(x: i64): i64 {
+  const y = x * 2 + 346
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g347(x: i64): i64 {
+  const y = x * 2 + 347
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g348(x: i64): i64 {
+  const y = x * 2 + 348
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g349(x: i64): i64 {
+  const y = x * 2 + 349
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g350(x: i64): i64 {
+  const y = x * 2 + 350
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g351(x: i64): i64 {
+  const y = x * 2 + 351
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g352(x: i64): i64 {
+  const y = x * 2 + 352
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g353(x: i64): i64 {
+  const y = x * 2 + 353
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g354(x: i64): i64 {
+  const y = x * 2 + 354
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g355(x: i64): i64 {
+  const y = x * 2 + 355
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g356(x: i64): i64 {
+  const y = x * 2 + 356
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g357(x: i64): i64 {
+  const y = x * 2 + 357
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g358(x: i64): i64 {
+  const y = x * 2 + 358
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g359(x: i64): i64 {
+  const y = x * 2 + 359
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g360(x: i64): i64 {
+  const y = x * 2 + 360
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g361(x: i64): i64 {
+  const y = x * 2 + 361
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g362(x: i64): i64 {
+  const y = x * 2 + 362
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g363(x: i64): i64 {
+  const y = x * 2 + 363
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g364(x: i64): i64 {
+  const y = x * 2 + 364
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g365(x: i64): i64 {
+  const y = x * 2 + 365
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g366(x: i64): i64 {
+  const y = x * 2 + 366
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g367(x: i64): i64 {
+  const y = x * 2 + 367
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g368(x: i64): i64 {
+  const y = x * 2 + 368
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g369(x: i64): i64 {
+  const y = x * 2 + 369
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g370(x: i64): i64 {
+  const y = x * 2 + 370
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g371(x: i64): i64 {
+  const y = x * 2 + 371
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g372(x: i64): i64 {
+  const y = x * 2 + 372
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g373(x: i64): i64 {
+  const y = x * 2 + 373
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g374(x: i64): i64 {
+  const y = x * 2 + 374
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g375(x: i64): i64 {
+  const y = x * 2 + 375
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g376(x: i64): i64 {
+  const y = x * 2 + 376
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g377(x: i64): i64 {
+  const y = x * 2 + 377
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g378(x: i64): i64 {
+  const y = x * 2 + 378
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g379(x: i64): i64 {
+  const y = x * 2 + 379
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g380(x: i64): i64 {
+  const y = x * 2 + 380
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g381(x: i64): i64 {
+  const y = x * 2 + 381
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g382(x: i64): i64 {
+  const y = x * 2 + 382
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g383(x: i64): i64 {
+  const y = x * 2 + 383
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g384(x: i64): i64 {
+  const y = x * 2 + 384
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g385(x: i64): i64 {
+  const y = x * 2 + 385
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g386(x: i64): i64 {
+  const y = x * 2 + 386
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g387(x: i64): i64 {
+  const y = x * 2 + 387
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g388(x: i64): i64 {
+  const y = x * 2 + 388
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g389(x: i64): i64 {
+  const y = x * 2 + 389
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g390(x: i64): i64 {
+  const y = x * 2 + 390
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g391(x: i64): i64 {
+  const y = x * 2 + 391
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g392(x: i64): i64 {
+  const y = x * 2 + 392
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g393(x: i64): i64 {
+  const y = x * 2 + 393
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g394(x: i64): i64 {
+  const y = x * 2 + 394
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g395(x: i64): i64 {
+  const y = x * 2 + 395
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g396(x: i64): i64 {
+  const y = x * 2 + 396
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g397(x: i64): i64 {
+  const y = x * 2 + 397
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g398(x: i64): i64 {
+  const y = x * 2 + 398
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g399(x: i64): i64 {
+  const y = x * 2 + 399
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g400(x: i64): i64 {
+  const y = x * 2 + 400
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g401(x: i64): i64 {
+  const y = x * 2 + 401
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g402(x: i64): i64 {
+  const y = x * 2 + 402
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g403(x: i64): i64 {
+  const y = x * 2 + 403
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g404(x: i64): i64 {
+  const y = x * 2 + 404
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g405(x: i64): i64 {
+  const y = x * 2 + 405
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g406(x: i64): i64 {
+  const y = x * 2 + 406
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g407(x: i64): i64 {
+  const y = x * 2 + 407
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g408(x: i64): i64 {
+  const y = x * 2 + 408
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g409(x: i64): i64 {
+  const y = x * 2 + 409
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g410(x: i64): i64 {
+  const y = x * 2 + 410
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g411(x: i64): i64 {
+  const y = x * 2 + 411
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g412(x: i64): i64 {
+  const y = x * 2 + 412
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g413(x: i64): i64 {
+  const y = x * 2 + 413
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g414(x: i64): i64 {
+  const y = x * 2 + 414
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g415(x: i64): i64 {
+  const y = x * 2 + 415
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g416(x: i64): i64 {
+  const y = x * 2 + 416
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g417(x: i64): i64 {
+  const y = x * 2 + 417
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g418(x: i64): i64 {
+  const y = x * 2 + 418
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g419(x: i64): i64 {
+  const y = x * 2 + 419
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g420(x: i64): i64 {
+  const y = x * 2 + 420
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g421(x: i64): i64 {
+  const y = x * 2 + 421
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g422(x: i64): i64 {
+  const y = x * 2 + 422
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g423(x: i64): i64 {
+  const y = x * 2 + 423
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g424(x: i64): i64 {
+  const y = x * 2 + 424
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g425(x: i64): i64 {
+  const y = x * 2 + 425
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g426(x: i64): i64 {
+  const y = x * 2 + 426
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g427(x: i64): i64 {
+  const y = x * 2 + 427
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g428(x: i64): i64 {
+  const y = x * 2 + 428
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g429(x: i64): i64 {
+  const y = x * 2 + 429
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g430(x: i64): i64 {
+  const y = x * 2 + 430
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g431(x: i64): i64 {
+  const y = x * 2 + 431
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g432(x: i64): i64 {
+  const y = x * 2 + 432
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g433(x: i64): i64 {
+  const y = x * 2 + 433
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g434(x: i64): i64 {
+  const y = x * 2 + 434
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g435(x: i64): i64 {
+  const y = x * 2 + 435
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g436(x: i64): i64 {
+  const y = x * 2 + 436
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g437(x: i64): i64 {
+  const y = x * 2 + 437
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g438(x: i64): i64 {
+  const y = x * 2 + 438
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g439(x: i64): i64 {
+  const y = x * 2 + 439
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g440(x: i64): i64 {
+  const y = x * 2 + 440
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g441(x: i64): i64 {
+  const y = x * 2 + 441
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g442(x: i64): i64 {
+  const y = x * 2 + 442
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g443(x: i64): i64 {
+  const y = x * 2 + 443
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g444(x: i64): i64 {
+  const y = x * 2 + 444
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g445(x: i64): i64 {
+  const y = x * 2 + 445
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g446(x: i64): i64 {
+  const y = x * 2 + 446
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g447(x: i64): i64 {
+  const y = x * 2 + 447
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g448(x: i64): i64 {
+  const y = x * 2 + 448
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g449(x: i64): i64 {
+  const y = x * 2 + 449
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g450(x: i64): i64 {
+  const y = x * 2 + 450
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g451(x: i64): i64 {
+  const y = x * 2 + 451
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g452(x: i64): i64 {
+  const y = x * 2 + 452
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g453(x: i64): i64 {
+  const y = x * 2 + 453
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g454(x: i64): i64 {
+  const y = x * 2 + 454
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g455(x: i64): i64 {
+  const y = x * 2 + 455
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g456(x: i64): i64 {
+  const y = x * 2 + 456
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g457(x: i64): i64 {
+  const y = x * 2 + 457
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g458(x: i64): i64 {
+  const y = x * 2 + 458
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g459(x: i64): i64 {
+  const y = x * 2 + 459
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g460(x: i64): i64 {
+  const y = x * 2 + 460
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g461(x: i64): i64 {
+  const y = x * 2 + 461
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g462(x: i64): i64 {
+  const y = x * 2 + 462
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g463(x: i64): i64 {
+  const y = x * 2 + 463
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g464(x: i64): i64 {
+  const y = x * 2 + 464
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g465(x: i64): i64 {
+  const y = x * 2 + 465
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g466(x: i64): i64 {
+  const y = x * 2 + 466
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g467(x: i64): i64 {
+  const y = x * 2 + 467
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g468(x: i64): i64 {
+  const y = x * 2 + 468
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g469(x: i64): i64 {
+  const y = x * 2 + 469
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g470(x: i64): i64 {
+  const y = x * 2 + 470
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g471(x: i64): i64 {
+  const y = x * 2 + 471
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g472(x: i64): i64 {
+  const y = x * 2 + 472
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g473(x: i64): i64 {
+  const y = x * 2 + 473
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g474(x: i64): i64 {
+  const y = x * 2 + 474
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g475(x: i64): i64 {
+  const y = x * 2 + 475
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g476(x: i64): i64 {
+  const y = x * 2 + 476
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g477(x: i64): i64 {
+  const y = x * 2 + 477
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g478(x: i64): i64 {
+  const y = x * 2 + 478
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g479(x: i64): i64 {
+  const y = x * 2 + 479
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g480(x: i64): i64 {
+  const y = x * 2 + 480
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g481(x: i64): i64 {
+  const y = x * 2 + 481
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g482(x: i64): i64 {
+  const y = x * 2 + 482
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g483(x: i64): i64 {
+  const y = x * 2 + 483
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g484(x: i64): i64 {
+  const y = x * 2 + 484
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g485(x: i64): i64 {
+  const y = x * 2 + 485
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g486(x: i64): i64 {
+  const y = x * 2 + 486
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g487(x: i64): i64 {
+  const y = x * 2 + 487
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g488(x: i64): i64 {
+  const y = x * 2 + 488
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g489(x: i64): i64 {
+  const y = x * 2 + 489
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g490(x: i64): i64 {
+  const y = x * 2 + 490
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g491(x: i64): i64 {
+  const y = x * 2 + 491
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g492(x: i64): i64 {
+  const y = x * 2 + 492
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g493(x: i64): i64 {
+  const y = x * 2 + 493
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g494(x: i64): i64 {
+  const y = x * 2 + 494
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g495(x: i64): i64 {
+  const y = x * 2 + 495
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g496(x: i64): i64 {
+  const y = x * 2 + 496
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g497(x: i64): i64 {
+  const y = x * 2 + 497
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g498(x: i64): i64 {
+  const y = x * 2 + 498
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g499(x: i64): i64 {
+  const y = x * 2 + 499
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g500(x: i64): i64 {
+  const y = x * 2 + 500
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g501(x: i64): i64 {
+  const y = x * 2 + 501
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g502(x: i64): i64 {
+  const y = x * 2 + 502
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g503(x: i64): i64 {
+  const y = x * 2 + 503
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g504(x: i64): i64 {
+  const y = x * 2 + 504
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g505(x: i64): i64 {
+  const y = x * 2 + 505
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g506(x: i64): i64 {
+  const y = x * 2 + 506
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g507(x: i64): i64 {
+  const y = x * 2 + 507
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g508(x: i64): i64 {
+  const y = x * 2 + 508
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g509(x: i64): i64 {
+  const y = x * 2 + 509
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g510(x: i64): i64 {
+  const y = x * 2 + 510
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g511(x: i64): i64 {
+  const y = x * 2 + 511
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g512(x: i64): i64 {
+  const y = x * 2 + 512
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g513(x: i64): i64 {
+  const y = x * 2 + 513
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g514(x: i64): i64 {
+  const y = x * 2 + 514
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g515(x: i64): i64 {
+  const y = x * 2 + 515
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g516(x: i64): i64 {
+  const y = x * 2 + 516
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g517(x: i64): i64 {
+  const y = x * 2 + 517
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g518(x: i64): i64 {
+  const y = x * 2 + 518
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g519(x: i64): i64 {
+  const y = x * 2 + 519
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g520(x: i64): i64 {
+  const y = x * 2 + 520
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g521(x: i64): i64 {
+  const y = x * 2 + 521
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g522(x: i64): i64 {
+  const y = x * 2 + 522
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g523(x: i64): i64 {
+  const y = x * 2 + 523
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g524(x: i64): i64 {
+  const y = x * 2 + 524
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g525(x: i64): i64 {
+  const y = x * 2 + 525
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g526(x: i64): i64 {
+  const y = x * 2 + 526
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g527(x: i64): i64 {
+  const y = x * 2 + 527
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g528(x: i64): i64 {
+  const y = x * 2 + 528
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g529(x: i64): i64 {
+  const y = x * 2 + 529
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g530(x: i64): i64 {
+  const y = x * 2 + 530
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g531(x: i64): i64 {
+  const y = x * 2 + 531
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g532(x: i64): i64 {
+  const y = x * 2 + 532
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g533(x: i64): i64 {
+  const y = x * 2 + 533
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g534(x: i64): i64 {
+  const y = x * 2 + 534
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g535(x: i64): i64 {
+  const y = x * 2 + 535
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g536(x: i64): i64 {
+  const y = x * 2 + 536
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g537(x: i64): i64 {
+  const y = x * 2 + 537
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g538(x: i64): i64 {
+  const y = x * 2 + 538
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g539(x: i64): i64 {
+  const y = x * 2 + 539
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g540(x: i64): i64 {
+  const y = x * 2 + 540
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g541(x: i64): i64 {
+  const y = x * 2 + 541
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g542(x: i64): i64 {
+  const y = x * 2 + 542
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g543(x: i64): i64 {
+  const y = x * 2 + 543
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g544(x: i64): i64 {
+  const y = x * 2 + 544
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g545(x: i64): i64 {
+  const y = x * 2 + 545
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g546(x: i64): i64 {
+  const y = x * 2 + 546
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g547(x: i64): i64 {
+  const y = x * 2 + 547
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g548(x: i64): i64 {
+  const y = x * 2 + 548
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g549(x: i64): i64 {
+  const y = x * 2 + 549
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g550(x: i64): i64 {
+  const y = x * 2 + 550
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g551(x: i64): i64 {
+  const y = x * 2 + 551
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g552(x: i64): i64 {
+  const y = x * 2 + 552
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g553(x: i64): i64 {
+  const y = x * 2 + 553
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g554(x: i64): i64 {
+  const y = x * 2 + 554
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g555(x: i64): i64 {
+  const y = x * 2 + 555
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g556(x: i64): i64 {
+  const y = x * 2 + 556
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g557(x: i64): i64 {
+  const y = x * 2 + 557
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g558(x: i64): i64 {
+  const y = x * 2 + 558
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g559(x: i64): i64 {
+  const y = x * 2 + 559
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g560(x: i64): i64 {
+  const y = x * 2 + 560
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g561(x: i64): i64 {
+  const y = x * 2 + 561
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g562(x: i64): i64 {
+  const y = x * 2 + 562
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g563(x: i64): i64 {
+  const y = x * 2 + 563
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g564(x: i64): i64 {
+  const y = x * 2 + 564
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g565(x: i64): i64 {
+  const y = x * 2 + 565
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g566(x: i64): i64 {
+  const y = x * 2 + 566
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g567(x: i64): i64 {
+  const y = x * 2 + 567
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g568(x: i64): i64 {
+  const y = x * 2 + 568
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g569(x: i64): i64 {
+  const y = x * 2 + 569
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g570(x: i64): i64 {
+  const y = x * 2 + 570
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g571(x: i64): i64 {
+  const y = x * 2 + 571
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g572(x: i64): i64 {
+  const y = x * 2 + 572
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g573(x: i64): i64 {
+  const y = x * 2 + 573
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g574(x: i64): i64 {
+  const y = x * 2 + 574
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g575(x: i64): i64 {
+  const y = x * 2 + 575
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g576(x: i64): i64 {
+  const y = x * 2 + 576
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g577(x: i64): i64 {
+  const y = x * 2 + 577
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g578(x: i64): i64 {
+  const y = x * 2 + 578
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g579(x: i64): i64 {
+  const y = x * 2 + 579
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g580(x: i64): i64 {
+  const y = x * 2 + 580
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g581(x: i64): i64 {
+  const y = x * 2 + 581
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g582(x: i64): i64 {
+  const y = x * 2 + 582
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g583(x: i64): i64 {
+  const y = x * 2 + 583
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g584(x: i64): i64 {
+  const y = x * 2 + 584
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g585(x: i64): i64 {
+  const y = x * 2 + 585
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g586(x: i64): i64 {
+  const y = x * 2 + 586
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g587(x: i64): i64 {
+  const y = x * 2 + 587
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g588(x: i64): i64 {
+  const y = x * 2 + 588
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g589(x: i64): i64 {
+  const y = x * 2 + 589
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g590(x: i64): i64 {
+  const y = x * 2 + 590
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g591(x: i64): i64 {
+  const y = x * 2 + 591
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g592(x: i64): i64 {
+  const y = x * 2 + 592
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g593(x: i64): i64 {
+  const y = x * 2 + 593
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g594(x: i64): i64 {
+  const y = x * 2 + 594
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g595(x: i64): i64 {
+  const y = x * 2 + 595
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g596(x: i64): i64 {
+  const y = x * 2 + 596
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g597(x: i64): i64 {
+  const y = x * 2 + 597
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g598(x: i64): i64 {
+  const y = x * 2 + 598
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g599(x: i64): i64 {
+  const y = x * 2 + 599
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g600(x: i64): i64 {
+  const y = x * 2 + 600
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g601(x: i64): i64 {
+  const y = x * 2 + 601
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g602(x: i64): i64 {
+  const y = x * 2 + 602
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g603(x: i64): i64 {
+  const y = x * 2 + 603
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g604(x: i64): i64 {
+  const y = x * 2 + 604
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g605(x: i64): i64 {
+  const y = x * 2 + 605
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g606(x: i64): i64 {
+  const y = x * 2 + 606
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g607(x: i64): i64 {
+  const y = x * 2 + 607
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g608(x: i64): i64 {
+  const y = x * 2 + 608
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g609(x: i64): i64 {
+  const y = x * 2 + 609
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g610(x: i64): i64 {
+  const y = x * 2 + 610
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g611(x: i64): i64 {
+  const y = x * 2 + 611
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g612(x: i64): i64 {
+  const y = x * 2 + 612
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g613(x: i64): i64 {
+  const y = x * 2 + 613
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g614(x: i64): i64 {
+  const y = x * 2 + 614
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g615(x: i64): i64 {
+  const y = x * 2 + 615
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g616(x: i64): i64 {
+  const y = x * 2 + 616
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g617(x: i64): i64 {
+  const y = x * 2 + 617
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g618(x: i64): i64 {
+  const y = x * 2 + 618
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g619(x: i64): i64 {
+  const y = x * 2 + 619
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g620(x: i64): i64 {
+  const y = x * 2 + 620
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g621(x: i64): i64 {
+  const y = x * 2 + 621
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g622(x: i64): i64 {
+  const y = x * 2 + 622
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g623(x: i64): i64 {
+  const y = x * 2 + 623
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g624(x: i64): i64 {
+  const y = x * 2 + 624
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g625(x: i64): i64 {
+  const y = x * 2 + 625
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g626(x: i64): i64 {
+  const y = x * 2 + 626
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g627(x: i64): i64 {
+  const y = x * 2 + 627
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g628(x: i64): i64 {
+  const y = x * 2 + 628
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g629(x: i64): i64 {
+  const y = x * 2 + 629
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g630(x: i64): i64 {
+  const y = x * 2 + 630
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g631(x: i64): i64 {
+  const y = x * 2 + 631
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g632(x: i64): i64 {
+  const y = x * 2 + 632
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g633(x: i64): i64 {
+  const y = x * 2 + 633
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g634(x: i64): i64 {
+  const y = x * 2 + 634
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g635(x: i64): i64 {
+  const y = x * 2 + 635
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g636(x: i64): i64 {
+  const y = x * 2 + 636
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g637(x: i64): i64 {
+  const y = x * 2 + 637
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g638(x: i64): i64 {
+  const y = x * 2 + 638
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g639(x: i64): i64 {
+  const y = x * 2 + 639
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g640(x: i64): i64 {
+  const y = x * 2 + 640
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g641(x: i64): i64 {
+  const y = x * 2 + 641
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g642(x: i64): i64 {
+  const y = x * 2 + 642
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g643(x: i64): i64 {
+  const y = x * 2 + 643
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g644(x: i64): i64 {
+  const y = x * 2 + 644
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g645(x: i64): i64 {
+  const y = x * 2 + 645
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g646(x: i64): i64 {
+  const y = x * 2 + 646
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g647(x: i64): i64 {
+  const y = x * 2 + 647
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g648(x: i64): i64 {
+  const y = x * 2 + 648
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g649(x: i64): i64 {
+  const y = x * 2 + 649
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g650(x: i64): i64 {
+  const y = x * 2 + 650
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g651(x: i64): i64 {
+  const y = x * 2 + 651
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g652(x: i64): i64 {
+  const y = x * 2 + 652
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g653(x: i64): i64 {
+  const y = x * 2 + 653
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g654(x: i64): i64 {
+  const y = x * 2 + 654
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g655(x: i64): i64 {
+  const y = x * 2 + 655
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g656(x: i64): i64 {
+  const y = x * 2 + 656
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g657(x: i64): i64 {
+  const y = x * 2 + 657
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g658(x: i64): i64 {
+  const y = x * 2 + 658
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g659(x: i64): i64 {
+  const y = x * 2 + 659
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g660(x: i64): i64 {
+  const y = x * 2 + 660
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g661(x: i64): i64 {
+  const y = x * 2 + 661
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g662(x: i64): i64 {
+  const y = x * 2 + 662
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g663(x: i64): i64 {
+  const y = x * 2 + 663
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g664(x: i64): i64 {
+  const y = x * 2 + 664
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g665(x: i64): i64 {
+  const y = x * 2 + 665
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g666(x: i64): i64 {
+  const y = x * 2 + 666
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g667(x: i64): i64 {
+  const y = x * 2 + 667
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g668(x: i64): i64 {
+  const y = x * 2 + 668
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g669(x: i64): i64 {
+  const y = x * 2 + 669
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g670(x: i64): i64 {
+  const y = x * 2 + 670
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g671(x: i64): i64 {
+  const y = x * 2 + 671
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g672(x: i64): i64 {
+  const y = x * 2 + 672
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g673(x: i64): i64 {
+  const y = x * 2 + 673
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g674(x: i64): i64 {
+  const y = x * 2 + 674
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g675(x: i64): i64 {
+  const y = x * 2 + 675
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g676(x: i64): i64 {
+  const y = x * 2 + 676
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g677(x: i64): i64 {
+  const y = x * 2 + 677
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g678(x: i64): i64 {
+  const y = x * 2 + 678
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g679(x: i64): i64 {
+  const y = x * 2 + 679
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g680(x: i64): i64 {
+  const y = x * 2 + 680
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g681(x: i64): i64 {
+  const y = x * 2 + 681
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g682(x: i64): i64 {
+  const y = x * 2 + 682
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g683(x: i64): i64 {
+  const y = x * 2 + 683
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g684(x: i64): i64 {
+  const y = x * 2 + 684
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g685(x: i64): i64 {
+  const y = x * 2 + 685
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g686(x: i64): i64 {
+  const y = x * 2 + 686
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g687(x: i64): i64 {
+  const y = x * 2 + 687
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g688(x: i64): i64 {
+  const y = x * 2 + 688
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g689(x: i64): i64 {
+  const y = x * 2 + 689
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g690(x: i64): i64 {
+  const y = x * 2 + 690
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g691(x: i64): i64 {
+  const y = x * 2 + 691
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g692(x: i64): i64 {
+  const y = x * 2 + 692
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g693(x: i64): i64 {
+  const y = x * 2 + 693
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g694(x: i64): i64 {
+  const y = x * 2 + 694
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g695(x: i64): i64 {
+  const y = x * 2 + 695
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g696(x: i64): i64 {
+  const y = x * 2 + 696
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g697(x: i64): i64 {
+  const y = x * 2 + 697
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g698(x: i64): i64 {
+  const y = x * 2 + 698
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g699(x: i64): i64 {
+  const y = x * 2 + 699
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g700(x: i64): i64 {
+  const y = x * 2 + 700
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g701(x: i64): i64 {
+  const y = x * 2 + 701
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g702(x: i64): i64 {
+  const y = x * 2 + 702
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g703(x: i64): i64 {
+  const y = x * 2 + 703
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g704(x: i64): i64 {
+  const y = x * 2 + 704
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g705(x: i64): i64 {
+  const y = x * 2 + 705
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g706(x: i64): i64 {
+  const y = x * 2 + 706
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g707(x: i64): i64 {
+  const y = x * 2 + 707
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g708(x: i64): i64 {
+  const y = x * 2 + 708
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g709(x: i64): i64 {
+  const y = x * 2 + 709
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g710(x: i64): i64 {
+  const y = x * 2 + 710
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g711(x: i64): i64 {
+  const y = x * 2 + 711
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g712(x: i64): i64 {
+  const y = x * 2 + 712
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g713(x: i64): i64 {
+  const y = x * 2 + 713
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g714(x: i64): i64 {
+  const y = x * 2 + 714
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g715(x: i64): i64 {
+  const y = x * 2 + 715
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g716(x: i64): i64 {
+  const y = x * 2 + 716
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g717(x: i64): i64 {
+  const y = x * 2 + 717
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g718(x: i64): i64 {
+  const y = x * 2 + 718
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g719(x: i64): i64 {
+  const y = x * 2 + 719
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g720(x: i64): i64 {
+  const y = x * 2 + 720
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g721(x: i64): i64 {
+  const y = x * 2 + 721
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g722(x: i64): i64 {
+  const y = x * 2 + 722
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g723(x: i64): i64 {
+  const y = x * 2 + 723
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g724(x: i64): i64 {
+  const y = x * 2 + 724
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g725(x: i64): i64 {
+  const y = x * 2 + 725
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g726(x: i64): i64 {
+  const y = x * 2 + 726
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g727(x: i64): i64 {
+  const y = x * 2 + 727
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g728(x: i64): i64 {
+  const y = x * 2 + 728
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g729(x: i64): i64 {
+  const y = x * 2 + 729
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g730(x: i64): i64 {
+  const y = x * 2 + 730
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g731(x: i64): i64 {
+  const y = x * 2 + 731
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g732(x: i64): i64 {
+  const y = x * 2 + 732
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g733(x: i64): i64 {
+  const y = x * 2 + 733
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g734(x: i64): i64 {
+  const y = x * 2 + 734
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g735(x: i64): i64 {
+  const y = x * 2 + 735
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g736(x: i64): i64 {
+  const y = x * 2 + 736
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g737(x: i64): i64 {
+  const y = x * 2 + 737
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g738(x: i64): i64 {
+  const y = x * 2 + 738
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g739(x: i64): i64 {
+  const y = x * 2 + 739
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g740(x: i64): i64 {
+  const y = x * 2 + 740
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g741(x: i64): i64 {
+  const y = x * 2 + 741
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g742(x: i64): i64 {
+  const y = x * 2 + 742
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g743(x: i64): i64 {
+  const y = x * 2 + 743
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g744(x: i64): i64 {
+  const y = x * 2 + 744
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g745(x: i64): i64 {
+  const y = x * 2 + 745
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g746(x: i64): i64 {
+  const y = x * 2 + 746
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g747(x: i64): i64 {
+  const y = x * 2 + 747
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g748(x: i64): i64 {
+  const y = x * 2 + 748
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g749(x: i64): i64 {
+  const y = x * 2 + 749
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g750(x: i64): i64 {
+  const y = x * 2 + 750
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g751(x: i64): i64 {
+  const y = x * 2 + 751
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g752(x: i64): i64 {
+  const y = x * 2 + 752
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g753(x: i64): i64 {
+  const y = x * 2 + 753
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g754(x: i64): i64 {
+  const y = x * 2 + 754
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g755(x: i64): i64 {
+  const y = x * 2 + 755
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g756(x: i64): i64 {
+  const y = x * 2 + 756
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g757(x: i64): i64 {
+  const y = x * 2 + 757
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g758(x: i64): i64 {
+  const y = x * 2 + 758
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g759(x: i64): i64 {
+  const y = x * 2 + 759
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g760(x: i64): i64 {
+  const y = x * 2 + 760
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g761(x: i64): i64 {
+  const y = x * 2 + 761
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g762(x: i64): i64 {
+  const y = x * 2 + 762
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g763(x: i64): i64 {
+  const y = x * 2 + 763
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g764(x: i64): i64 {
+  const y = x * 2 + 764
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g765(x: i64): i64 {
+  const y = x * 2 + 765
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g766(x: i64): i64 {
+  const y = x * 2 + 766
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g767(x: i64): i64 {
+  const y = x * 2 + 767
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g768(x: i64): i64 {
+  const y = x * 2 + 768
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g769(x: i64): i64 {
+  const y = x * 2 + 769
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g770(x: i64): i64 {
+  const y = x * 2 + 770
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g771(x: i64): i64 {
+  const y = x * 2 + 771
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g772(x: i64): i64 {
+  const y = x * 2 + 772
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g773(x: i64): i64 {
+  const y = x * 2 + 773
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g774(x: i64): i64 {
+  const y = x * 2 + 774
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g775(x: i64): i64 {
+  const y = x * 2 + 775
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g776(x: i64): i64 {
+  const y = x * 2 + 776
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g777(x: i64): i64 {
+  const y = x * 2 + 777
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g778(x: i64): i64 {
+  const y = x * 2 + 778
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g779(x: i64): i64 {
+  const y = x * 2 + 779
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g780(x: i64): i64 {
+  const y = x * 2 + 780
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g781(x: i64): i64 {
+  const y = x * 2 + 781
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g782(x: i64): i64 {
+  const y = x * 2 + 782
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g783(x: i64): i64 {
+  const y = x * 2 + 783
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g784(x: i64): i64 {
+  const y = x * 2 + 784
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g785(x: i64): i64 {
+  const y = x * 2 + 785
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g786(x: i64): i64 {
+  const y = x * 2 + 786
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g787(x: i64): i64 {
+  const y = x * 2 + 787
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g788(x: i64): i64 {
+  const y = x * 2 + 788
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g789(x: i64): i64 {
+  const y = x * 2 + 789
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g790(x: i64): i64 {
+  const y = x * 2 + 790
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g791(x: i64): i64 {
+  const y = x * 2 + 791
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g792(x: i64): i64 {
+  const y = x * 2 + 792
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g793(x: i64): i64 {
+  const y = x * 2 + 793
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g794(x: i64): i64 {
+  const y = x * 2 + 794
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g795(x: i64): i64 {
+  const y = x * 2 + 795
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g796(x: i64): i64 {
+  const y = x * 2 + 796
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g797(x: i64): i64 {
+  const y = x * 2 + 797
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g798(x: i64): i64 {
+  const y = x * 2 + 798
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn g799(x: i64): i64 {
+  const y = x * 2 + 799
+  if y > 100 {
+    return y - 1
+  }
+  return y
+}
+fn main(): void | io.IoError {
+  fmt.println("{}", [g0(1) + g799(2)])?
+  return
+}

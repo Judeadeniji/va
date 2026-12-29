@@ -1,0 +1,18 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+struct Big { f0: u64, f1: u64, f2: u64, f3: u64, f4: u64, f5: u64, f6: u64, f7: u64 }
+fn make(x: u64): Big {
+  return Big { f0: x +% 0, f1: x +% 1, f2: x +% 2, f3: x +% 3, f4: x +% 4, f5: x +% 5, f6: x +% 6, f7: x +% 7 }
+}
+fn total(s: Big): u64 {
+  return s.f0 +% s.f1 +% s.f2 +% s.f3 +% s.f4 +% s.f5 +% s.f6 +% s.f7
+}
+fn main(): void | io.IoError {
+  var acc: u64 = 0
+  for i in 0..20000000 {
+    acc = acc +% total(make(acc +% u64(i)))
+  }
+  fmt.println("{}", [acc])?
+  return
+}

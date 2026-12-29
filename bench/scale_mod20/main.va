@@ -1,0 +1,26 @@
+const io = @import("io")
+const fmt = @import("fmt")
+const m0 = @import("./mod0")
+const m1 = @import("./mod1")
+const m2 = @import("./mod2")
+const m3 = @import("./mod3")
+const m4 = @import("./mod4")
+const m5 = @import("./mod5")
+const m6 = @import("./mod6")
+const m7 = @import("./mod7")
+const m8 = @import("./mod8")
+const m9 = @import("./mod9")
+const m10 = @import("./mod10")
+const m11 = @import("./mod11")
+const m12 = @import("./mod12")
+const m13 = @import("./mod13")
+const m14 = @import("./mod14")
+const m15 = @import("./mod15")
+const m16 = @import("./mod16")
+const m17 = @import("./mod17")
+const m18 = @import("./mod18")
+const m19 = @import("./mod19")
+fn main(): void | io.IoError {
+  fmt.println("{}", [m0.f0(1) + m1.f0(1) + m2.f0(1) + m3.f0(1) + m4.f0(1) + m5.f0(1) + m6.f0(1) + m7.f0(1) + m8.f0(1) + m9.f0(1) + m10.f0(1) + m11.f0(1) + m12.f0(1) + m13.f0(1) + m14.f0(1) + m15.f0(1) + m16.f0(1) + m17.f0(1) + m18.f0(1) + m19.f0(1)])?
+  return
+}

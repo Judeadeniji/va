@@ -1,0 +1,9 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn main(): void | io.IoError {
+  for i in 0..100000 {
+    fmt.println("line {}", [i])?
+  }
+  return
+}

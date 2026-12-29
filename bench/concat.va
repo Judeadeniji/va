@@ -1,0 +1,17 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const heap = @import("heap")
+const collections = @import("collections")
+fn main(): void | error {
+  var state = heap.gpa()
+  var alloc = state.gpa_allocator()
+  var s = collections.string_init(alloc)
+  for i in 0..100000 {
+    s.push_str("hello va ")?
+    _ = i
+  }
+  fmt.println("{}", [s.string_len()])?
+  s.string_deinit()
+  return
+}

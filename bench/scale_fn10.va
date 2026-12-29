@@ -1,0 +1,36 @@
+const io = @import("io")
+const fmt = @import("fmt")
+fn f0(x: i64): i64 {
+  return x + 0
+}
+fn f1(x: i64): i64 {
+  return x + 1
+}
+fn f2(x: i64): i64 {
+  return x + 2
+}
+fn f3(x: i64): i64 {
+  return x + 3
+}
+fn f4(x: i64): i64 {
+  return x + 4
+}
+fn f5(x: i64): i64 {
+  return x + 5
+}
+fn f6(x: i64): i64 {
+  return x + 6
+}
+fn f7(x: i64): i64 {
+  return x + 7
+}
+fn f8(x: i64): i64 {
+  return x + 8
+}
+fn f9(x: i64): i64 {
+  return x + 9
+}
+fn main(): void | io.IoError {
+  fmt.println("{}", [f0(1) + f1(1) + f2(1) + f3(1) + f4(1) + f5(1) + f6(1) + f7(1) + f8(1) + f9(1)])?
+  return
+}

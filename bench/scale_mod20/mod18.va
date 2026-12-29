@@ -1,0 +1,60 @@
+pub fn f0(x: i64): i64 {
+  return x + 1800
+}
+pub fn f1(x: i64): i64 {
+  return x + 1801
+}
+pub fn f2(x: i64): i64 {
+  return x + 1802
+}
+pub fn f3(x: i64): i64 {
+  return x + 1803
+}
+pub fn f4(x: i64): i64 {
+  return x + 1804
+}
+pub fn f5(x: i64): i64 {
+  return x + 1805
+}
+pub fn f6(x: i64): i64 {
+  return x + 1806
+}
+pub fn f7(x: i64): i64 {
+  return x + 1807
+}
+pub fn f8(x: i64): i64 {
+  return x + 1808
+}
+pub fn f9(x: i64): i64 {
+  return x + 1809
+}
+pub fn f10(x: i64): i64 {
+  return x + 1810
+}
+pub fn f11(x: i64): i64 {
+  return x + 1811
+}
+pub fn f12(x: i64): i64 {
+  return x + 1812
+}
+pub fn f13(x: i64): i64 {
+  return x + 1813
+}
+pub fn f14(x: i64): i64 {
+  return x + 1814
+}
+pub fn f15(x: i64): i64 {
+  return x + 1815
+}
+pub fn f16(x: i64): i64 {
+  return x + 1816
+}
+pub fn f17(x: i64): i64 {
+  return x + 1817
+}
+pub fn f18(x: i64): i64 {
+  return x + 1818
+}
+pub fn f19(x: i64): i64 {
+  return x + 1819
+}

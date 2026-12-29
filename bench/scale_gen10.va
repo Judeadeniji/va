@@ -1,0 +1,30 @@
+const io = @import("io")
+const fmt = @import("fmt")
+struct S0 { v: i64, w: i64 }
+struct S1 { v: i64, w: i64 }
+struct S2 { v: i64, w: i64 }
+struct S3 { v: i64, w: i64 }
+struct S4 { v: i64, w: i64 }
+struct S5 { v: i64, w: i64 }
+struct S6 { v: i64, w: i64 }
+struct S7 { v: i64, w: i64 }
+struct S8 { v: i64, w: i64 }
+struct S9 { v: i64, w: i64 }
+fn id(T: type, x: T): T {
+  return x
+}
+fn main(): void | io.IoError {
+  var total: i64 = 0
+  total += id(S0, S0 { v: 0, w: 1 }).v
+  total += id(S1, S1 { v: 1, w: 1 }).v
+  total += id(S2, S2 { v: 2, w: 1 }).v
+  total += id(S3, S3 { v: 3, w: 1 }).v
+  total += id(S4, S4 { v: 4, w: 1 }).v
+  total += id(S5, S5 { v: 5, w: 1 }).v
+  total += id(S6, S6 { v: 6, w: 1 }).v
+  total += id(S7, S7 { v: 7, w: 1 }).v
+  total += id(S8, S8 { v: 8, w: 1 }).v
+  total += id(S9, S9 { v: 9, w: 1 }).v
+  fmt.println("{}", [total])?
+  return
+}

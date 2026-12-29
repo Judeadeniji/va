@@ -1,0 +1,18 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const thread = @import("thread")
+fn work(): i32 { return 42 }
+fn main(): void | io.IoError {
+  var total: i64 = 0
+  for i in 0..1000 {
+    thread.scope {
+      const h = thread.spawn(work)
+      const r = h.join()
+      if !@is_error(r) { total += i64(r) }
+    }
+    _ = i
+  }
+  fmt.println("{}", [total])?
+  return
+}

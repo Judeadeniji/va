@@ -1,0 +1,13 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const math = @import("math")
+fn main(): void | io.IoError {
+  var acc: f64 = 0.0
+  for i in 0..2000000 {
+    const x = f64(i % 1000) * 0.001 + 0.5
+    acc += math.sin(x) + math.cos(x) + math.exp(x * 0.1) + math.log(x + 1.0) + math.sqrt(x)
+  }
+  fmt.println("{}", [acc])?
+  return
+}

@@ -1,0 +1,15 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+struct Acc { v: u64 }
+fn bump(self: Acc, i: u64): Acc {
+  return Acc { v: (self.v ^ (self.v << 13)) +% i }
+}
+fn main(): void | io.IoError {
+  var a = Acc { v: 12345 }
+  for i in 0..100000000 {
+    a = a.bump(u64(i))
+  }
+  fmt.println("{}", [a.v])?
+  return
+}

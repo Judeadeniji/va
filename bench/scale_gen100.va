@@ -1,0 +1,210 @@
+const io = @import("io")
+const fmt = @import("fmt")
+struct S0 { v: i64, w: i64 }
+struct S1 { v: i64, w: i64 }
+struct S2 { v: i64, w: i64 }
+struct S3 { v: i64, w: i64 }
+struct S4 { v: i64, w: i64 }
+struct S5 { v: i64, w: i64 }
+struct S6 { v: i64, w: i64 }
+struct S7 { v: i64, w: i64 }
+struct S8 { v: i64, w: i64 }
+struct S9 { v: i64, w: i64 }
+struct S10 { v: i64, w: i64 }
+struct S11 { v: i64, w: i64 }
+struct S12 { v: i64, w: i64 }
+struct S13 { v: i64, w: i64 }
+struct S14 { v: i64, w: i64 }
+struct S15 { v: i64, w: i64 }
+struct S16 { v: i64, w: i64 }
+struct S17 { v: i64, w: i64 }
+struct S18 { v: i64, w: i64 }
+struct S19 { v: i64, w: i64 }
+struct S20 { v: i64, w: i64 }
+struct S21 { v: i64, w: i64 }
+struct S22 { v: i64, w: i64 }
+struct S23 { v: i64, w: i64 }
+struct S24 { v: i64, w: i64 }
+struct S25 { v: i64, w: i64 }
+struct S26 { v: i64, w: i64 }
+struct S27 { v: i64, w: i64 }
+struct S28 { v: i64, w: i64 }
+struct S29 { v: i64, w: i64 }
+struct S30 { v: i64, w: i64 }
+struct S31 { v: i64, w: i64 }
+struct S32 { v: i64, w: i64 }
+struct S33 { v: i64, w: i64 }
+struct S34 { v: i64, w: i64 }
+struct S35 { v: i64, w: i64 }
+struct S36 { v: i64, w: i64 }
+struct S37 { v: i64, w: i64 }
+struct S38 { v: i64, w: i64 }
+struct S39 { v: i64, w: i64 }
+struct S40 { v: i64, w: i64 }
+struct S41 { v: i64, w: i64 }
+struct S42 { v: i64, w: i64 }
+struct S43 { v: i64, w: i64 }
+struct S44 { v: i64, w: i64 }
+struct S45 { v: i64, w: i64 }
+struct S46 { v: i64, w: i64 }
+struct S47 { v: i64, w: i64 }
+struct S48 { v: i64, w: i64 }
+struct S49 { v: i64, w: i64 }
+struct S50 { v: i64, w: i64 }
+struct S51 { v: i64, w: i64 }
+struct S52 { v: i64, w: i64 }
+struct S53 { v: i64, w: i64 }
+struct S54 { v: i64, w: i64 }
+struct S55 { v: i64, w: i64 }
+struct S56 { v: i64, w: i64 }
+struct S57 { v: i64, w: i64 }
+struct S58 { v: i64, w: i64 }
+struct S59 { v: i64, w: i64 }
+struct S60 { v: i64, w: i64 }
+struct S61 { v: i64, w: i64 }
+struct S62 { v: i64, w: i64 }
+struct S63 { v: i64, w: i64 }
+struct S64 { v: i64, w: i64 }
+struct S65 { v: i64, w: i64 }
+struct S66 { v: i64, w: i64 }
+struct S67 { v: i64, w: i64 }
+struct S68 { v: i64, w: i64 }
+struct S69 { v: i64, w: i64 }
+struct S70 { v: i64, w: i64 }
+struct S71 { v: i64, w: i64 }
+struct S72 { v: i64, w: i64 }
+struct S73 { v: i64, w: i64 }
+struct S74 { v: i64, w: i64 }
+struct S75 { v: i64, w: i64 }
+struct S76 { v: i64, w: i64 }
+struct S77 { v: i64, w: i64 }
+struct S78 { v: i64, w: i64 }
+struct S79 { v: i64, w: i64 }
+struct S80 { v: i64, w: i64 }
+struct S81 { v: i64, w: i64 }
+struct S82 { v: i64, w: i64 }
+struct S83 { v: i64, w: i64 }
+struct S84 { v: i64, w: i64 }
+struct S85 { v: i64, w: i64 }
+struct S86 { v: i64, w: i64 }
+struct S87 { v: i64, w: i64 }
+struct S88 { v: i64, w: i64 }
+struct S89 { v: i64, w: i64 }
+struct S90 { v: i64, w: i64 }
+struct S91 { v: i64, w: i64 }
+struct S92 { v: i64, w: i64 }
+struct S93 { v: i64, w: i64 }
+struct S94 { v: i64, w: i64 }
+struct S95 { v: i64, w: i64 }
+struct S96 { v: i64, w: i64 }
+struct S97 { v: i64, w: i64 }
+struct S98 { v: i64, w: i64 }
+struct S99 { v: i64, w: i64 }
+fn id(T: type, x: T): T {
+  return x
+}
+fn main(): void | io.IoError {
+  var total: i64 = 0
+  total += id(S0, S0 { v: 0, w: 1 }).v
+  total += id(S1, S1 { v: 1, w: 1 }).v
+  total += id(S2, S2 { v: 2, w: 1 }).v
+  total += id(S3, S3 { v: 3, w: 1 }).v
+  total += id(S4, S4 { v: 4, w: 1 }).v
+  total += id(S5, S5 { v: 5, w: 1 }).v
+  total += id(S6, S6 { v: 6, w: 1 }).v
+  total += id(S7, S7 { v: 7, w: 1 }).v
+  total += id(S8, S8 { v: 8, w: 1 }).v
+  total += id(S9, S9 { v: 9, w: 1 }).v
+  total += id(S10, S10 { v: 10, w: 1 }).v
+  total += id(S11, S11 { v: 11, w: 1 }).v
+  total += id(S12, S12 { v: 12, w: 1 }).v
+  total += id(S13, S13 { v: 13, w: 1 }).v
+  total += id(S14, S14 { v: 14, w: 1 }).v
+  total += id(S15, S15 { v: 15, w: 1 }).v
+  total += id(S16, S16 { v: 16, w: 1 }).v
+  total += id(S17, S17 { v: 17, w: 1 }).v
+  total += id(S18, S18 { v: 18, w: 1 }).v
+  total += id(S19, S19 { v: 19, w: 1 }).v
+  total += id(S20, S20 { v: 20, w: 1 }).v
+  total += id(S21, S21 { v: 21, w: 1 }).v
+  total += id(S22, S22 { v: 22, w: 1 }).v
+  total += id(S23, S23 { v: 23, w: 1 }).v
+  total += id(S24, S24 { v: 24, w: 1 }).v
+  total += id(S25, S25 { v: 25, w: 1 }).v
+  total += id(S26, S26 { v: 26, w: 1 }).v
+  total += id(S27, S27 { v: 27, w: 1 }).v
+  total += id(S28, S28 { v: 28, w: 1 }).v
+  total += id(S29, S29 { v: 29, w: 1 }).v
+  total += id(S30, S30 { v: 30, w: 1 }).v
+  total += id(S31, S31 { v: 31, w: 1 }).v
+  total += id(S32, S32 { v: 32, w: 1 }).v
+  total += id(S33, S33 { v: 33, w: 1 }).v
+  total += id(S34, S34 { v: 34, w: 1 }).v
+  total += id(S35, S35 { v: 35, w: 1 }).v
+  total += id(S36, S36 { v: 36, w: 1 }).v
+  total += id(S37, S37 { v: 37, w: 1 }).v
+  total += id(S38, S38 { v: 38, w: 1 }).v
+  total += id(S39, S39 { v: 39, w: 1 }).v
+  total += id(S40, S40 { v: 40, w: 1 }).v
+  total += id(S41, S41 { v: 41, w: 1 }).v
+  total += id(S42, S42 { v: 42, w: 1 }).v
+  total += id(S43, S43 { v: 43, w: 1 }).v
+  total += id(S44, S44 { v: 44, w: 1 }).v
+  total += id(S45, S45 { v: 45, w: 1 }).v
+  total += id(S46, S46 { v: 46, w: 1 }).v
+  total += id(S47, S47 { v: 47, w: 1 }).v
+  total += id(S48, S48 { v: 48, w: 1 }).v
+  total += id(S49, S49 { v: 49, w: 1 }).v
+  total += id(S50, S50 { v: 50, w: 1 }).v
+  total += id(S51, S51 { v: 51, w: 1 }).v
+  total += id(S52, S52 { v: 52, w: 1 }).v
+  total += id(S53, S53 { v: 53, w: 1 }).v
+  total += id(S54, S54 { v: 54, w: 1 }).v
+  total += id(S55, S55 { v: 55, w: 1 }).v
+  total += id(S56, S56 { v: 56, w: 1 }).v
+  total += id(S57, S57 { v: 57, w: 1 }).v
+  total += id(S58, S58 { v: 58, w: 1 }).v
+  total += id(S59, S59 { v: 59, w: 1 }).v
+  total += id(S60, S60 { v: 60, w: 1 }).v
+  total += id(S61, S61 { v: 61, w: 1 }).v
+  total += id(S62, S62 { v: 62, w: 1 }).v
+  total += id(S63, S63 { v: 63, w: 1 }).v
+  total += id(S64, S64 { v: 64, w: 1 }).v
+  total += id(S65, S65 { v: 65, w: 1 }).v
+  total += id(S66, S66 { v: 66, w: 1 }).v
+  total += id(S67, S67 { v: 67, w: 1 }).v
+  total += id(S68, S68 { v: 68, w: 1 }).v
+  total += id(S69, S69 { v: 69, w: 1 }).v
+  total += id(S70, S70 { v: 70, w: 1 }).v
+  total += id(S71, S71 { v: 71, w: 1 }).v
+  total += id(S72, S72 { v: 72, w: 1 }).v
+  total += id(S73, S73 { v: 73, w: 1 }).v
+  total += id(S74, S74 { v: 74, w: 1 }).v
+  total += id(S75, S75 { v: 75, w: 1 }).v
+  total += id(S76, S76 { v: 76, w: 1 }).v
+  total += id(S77, S77 { v: 77, w: 1 }).v
+  total += id(S78, S78 { v: 78, w: 1 }).v
+  total += id(S79, S79 { v: 79, w: 1 }).v
+  total += id(S80, S80 { v: 80, w: 1 }).v
+  total += id(S81, S81 { v: 81, w: 1 }).v
+  total += id(S82, S82 { v: 82, w: 1 }).v
+  total += id(S83, S83 { v: 83, w: 1 }).v
+  total += id(S84, S84 { v: 84, w: 1 }).v
+  total += id(S85, S85 { v: 85, w: 1 }).v
+  total += id(S86, S86 { v: 86, w: 1 }).v
+  total += id(S87, S87 { v: 87, w: 1 }).v
+  total += id(S88, S88 { v: 88, w: 1 }).v
+  total += id(S89, S89 { v: 89, w: 1 }).v
+  total += id(S90, S90 { v: 90, w: 1 }).v
+  total += id(S91, S91 { v: 91, w: 1 }).v
+  total += id(S92, S92 { v: 92, w: 1 }).v
+  total += id(S93, S93 { v: 93, w: 1 }).v
+  total += id(S94, S94 { v: 94, w: 1 }).v
+  total += id(S95, S95 { v: 95, w: 1 }).v
+  total += id(S96, S96 { v: 96, w: 1 }).v
+  total += id(S97, S97 { v: 97, w: 1 }).v
+  total += id(S98, S98 { v: 98, w: 1 }).v
+  total += id(S99, S99 { v: 99, w: 1 }).v
+  fmt.println("{}", [total])?
+  return
+}

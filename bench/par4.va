@@ -1,0 +1,66 @@
+const io = @import("io")
+const fmt = @import("fmt")
+const thread = @import("thread")
+
+fn work0(): u64 {
+  var x: u64 = 88172645463325252
+  for i in 0..50000000 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    _ = i
+  }
+  return x
+}
+
+fn work1(): u64 {
+  var x: u64 = 88172645463325253
+  for i in 0..50000000 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    _ = i
+  }
+  return x
+}
+
+fn work2(): u64 {
+  var x: u64 = 88172645463325254
+  for i in 0..50000000 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    _ = i
+  }
+  return x
+}
+
+fn work3(): u64 {
+  var x: u64 = 88172645463325255
+  for i in 0..50000000 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    _ = i
+  }
+  return x
+}
+fn main(): void | io.IoError {
+  var total: u64 = 0
+  thread.scope {
+    const h0 = thread.spawn(work0)
+    const h1 = thread.spawn(work1)
+    const h2 = thread.spawn(work2)
+    const h3 = thread.spawn(work3)
+    const r0 = h0.join()
+    if !@is_error(r0) { total ^= r0 }
+    const r1 = h1.join()
+    if !@is_error(r1) { total ^= r1 }
+    const r2 = h2.join()
+    if !@is_error(r2) { total ^= r2 }
+    const r3 = h3.join()
+    if !@is_error(r3) { total ^= r3 }
+  }
+  fmt.println("{}", [total])?
+  return
+}

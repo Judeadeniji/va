@@ -1,0 +1,14 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn step(x: u64, i: u64): u64 {
+  return (x ^ (x << 13)) +% i
+}
+fn main(): void | io.IoError {
+  var x: u64 = 12345
+  for i in 0..100000000 {
+    x = step(x, u64(i))
+  }
+  fmt.println("{}", [x])?
+  return
+}

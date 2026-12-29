@@ -1,0 +1,7 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn main(): void | io.IoError {
+  fmt.println("hello {}", [42])?
+  return
+}

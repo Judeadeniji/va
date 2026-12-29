@@ -1,0 +1,20 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+const mem = @import("mem")
+const heap = @import("heap")
+fn main(): void | error {
+  var storage: [1048576]u8
+  var fixed = heap.fixed(storage[0..1048576])
+  var alloc = fixed.allocator()
+  var total: i64 = 0
+  for i in 0..500000 {
+    var xs = mem.alloc_slice(i64, &alloc, 64)?
+    xs[0] = i64(i)
+    xs[63] = 1
+    total += xs[0] + xs[63]
+    if i % 1000 == 999 { fixed.reset() }
+  }
+  fmt.println("{}", [total])?
+  return
+}

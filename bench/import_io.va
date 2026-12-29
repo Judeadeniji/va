@@ -1,0 +1,5 @@
+const pkg = @import("io")
+fn main(): i32 {
+  _ = pkg
+  return 42
+}

@@ -1,0 +1,16 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn work(x: u64, out: *u64): u64 {
+  defer { unsafe { *out = *out +% 1 } }
+  return (x ^ (x << 13)) +% 7
+}
+fn main(): void | io.IoError {
+  var x: u64 = 12345
+  var count: u64 = 0
+  for i in 0..50000000 {
+    x = work(x +% u64(i), &count)
+  }
+  fmt.println("{} {}", [x, count])?
+  return
+}

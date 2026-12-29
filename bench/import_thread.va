@@ -1,0 +1,5 @@
+const pkg = @import("thread")
+fn main(): i32 {
+  _ = pkg
+  return 42
+}

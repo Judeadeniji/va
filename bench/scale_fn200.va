@@ -1,0 +1,606 @@
+const io = @import("io")
+const fmt = @import("fmt")
+fn f0(x: i64): i64 {
+  return x + 0
+}
+fn f1(x: i64): i64 {
+  return x + 1
+}
+fn f2(x: i64): i64 {
+  return x + 2
+}
+fn f3(x: i64): i64 {
+  return x + 3
+}
+fn f4(x: i64): i64 {
+  return x + 4
+}
+fn f5(x: i64): i64 {
+  return x + 5
+}
+fn f6(x: i64): i64 {
+  return x + 6
+}
+fn f7(x: i64): i64 {
+  return x + 7
+}
+fn f8(x: i64): i64 {
+  return x + 8
+}
+fn f9(x: i64): i64 {
+  return x + 9
+}
+fn f10(x: i64): i64 {
+  return x + 10
+}
+fn f11(x: i64): i64 {
+  return x + 11
+}
+fn f12(x: i64): i64 {
+  return x + 12
+}
+fn f13(x: i64): i64 {
+  return x + 13
+}
+fn f14(x: i64): i64 {
+  return x + 14
+}
+fn f15(x: i64): i64 {
+  return x + 15
+}
+fn f16(x: i64): i64 {
+  return x + 16
+}
+fn f17(x: i64): i64 {
+  return x + 17
+}
+fn f18(x: i64): i64 {
+  return x + 18
+}
+fn f19(x: i64): i64 {
+  return x + 19
+}
+fn f20(x: i64): i64 {
+  return x + 20
+}
+fn f21(x: i64): i64 {
+  return x + 21
+}
+fn f22(x: i64): i64 {
+  return x + 22
+}
+fn f23(x: i64): i64 {
+  return x + 23
+}
+fn f24(x: i64): i64 {
+  return x + 24
+}
+fn f25(x: i64): i64 {
+  return x + 25
+}
+fn f26(x: i64): i64 {
+  return x + 26
+}
+fn f27(x: i64): i64 {
+  return x + 27
+}
+fn f28(x: i64): i64 {
+  return x + 28
+}
+fn f29(x: i64): i64 {
+  return x + 29
+}
+fn f30(x: i64): i64 {
+  return x + 30
+}
+fn f31(x: i64): i64 {
+  return x + 31
+}
+fn f32(x: i64): i64 {
+  return x + 32
+}
+fn f33(x: i64): i64 {
+  return x + 33
+}
+fn f34(x: i64): i64 {
+  return x + 34
+}
+fn f35(x: i64): i64 {
+  return x + 35
+}
+fn f36(x: i64): i64 {
+  return x + 36
+}
+fn f37(x: i64): i64 {
+  return x + 37
+}
+fn f38(x: i64): i64 {
+  return x + 38
+}
+fn f39(x: i64): i64 {
+  return x + 39
+}
+fn f40(x: i64): i64 {
+  return x + 40
+}
+fn f41(x: i64): i64 {
+  return x + 41
+}
+fn f42(x: i64): i64 {
+  return x + 42
+}
+fn f43(x: i64): i64 {
+  return x + 43
+}
+fn f44(x: i64): i64 {
+  return x + 44
+}
+fn f45(x: i64): i64 {
+  return x + 45
+}
+fn f46(x: i64): i64 {
+  return x + 46
+}
+fn f47(x: i64): i64 {
+  return x + 47
+}
+fn f48(x: i64): i64 {
+  return x + 48
+}
+fn f49(x: i64): i64 {
+  return x + 49
+}
+fn f50(x: i64): i64 {
+  return x + 50
+}
+fn f51(x: i64): i64 {
+  return x + 51
+}
+fn f52(x: i64): i64 {
+  return x + 52
+}
+fn f53(x: i64): i64 {
+  return x + 53
+}
+fn f54(x: i64): i64 {
+  return x + 54
+}
+fn f55(x: i64): i64 {
+  return x + 55
+}
+fn f56(x: i64): i64 {
+  return x + 56
+}
+fn f57(x: i64): i64 {
+  return x + 57
+}
+fn f58(x: i64): i64 {
+  return x + 58
+}
+fn f59(x: i64): i64 {
+  return x + 59
+}
+fn f60(x: i64): i64 {
+  return x + 60
+}
+fn f61(x: i64): i64 {
+  return x + 61
+}
+fn f62(x: i64): i64 {
+  return x + 62
+}
+fn f63(x: i64): i64 {
+  return x + 63
+}
+fn f64(x: i64): i64 {
+  return x + 64
+}
+fn f65(x: i64): i64 {
+  return x + 65
+}
+fn f66(x: i64): i64 {
+  return x + 66
+}
+fn f67(x: i64): i64 {
+  return x + 67
+}
+fn f68(x: i64): i64 {
+  return x + 68
+}
+fn f69(x: i64): i64 {
+  return x + 69
+}
+fn f70(x: i64): i64 {
+  return x + 70
+}
+fn f71(x: i64): i64 {
+  return x + 71
+}
+fn f72(x: i64): i64 {
+  return x + 72
+}
+fn f73(x: i64): i64 {
+  return x + 73
+}
+fn f74(x: i64): i64 {
+  return x + 74
+}
+fn f75(x: i64): i64 {
+  return x + 75
+}
+fn f76(x: i64): i64 {
+  return x + 76
+}
+fn f77(x: i64): i64 {
+  return x + 77
+}
+fn f78(x: i64): i64 {
+  return x + 78
+}
+fn f79(x: i64): i64 {
+  return x + 79
+}
+fn f80(x: i64): i64 {
+  return x + 80
+}
+fn f81(x: i64): i64 {
+  return x + 81
+}
+fn f82(x: i64): i64 {
+  return x + 82
+}
+fn f83(x: i64): i64 {
+  return x + 83
+}
+fn f84(x: i64): i64 {
+  return x + 84
+}
+fn f85(x: i64): i64 {
+  return x + 85
+}
+fn f86(x: i64): i64 {
+  return x + 86
+}
+fn f87(x: i64): i64 {
+  return x + 87
+}
+fn f88(x: i64): i64 {
+  return x + 88
+}
+fn f89(x: i64): i64 {
+  return x + 89
+}
+fn f90(x: i64): i64 {
+  return x + 90
+}
+fn f91(x: i64): i64 {
+  return x + 91
+}
+fn f92(x: i64): i64 {
+  return x + 92
+}
+fn f93(x: i64): i64 {
+  return x + 93
+}
+fn f94(x: i64): i64 {
+  return x + 94
+}
+fn f95(x: i64): i64 {
+  return x + 95
+}
+fn f96(x: i64): i64 {
+  return x + 96
+}
+fn f97(x: i64): i64 {
+  return x + 97
+}
+fn f98(x: i64): i64 {
+  return x + 98
+}
+fn f99(x: i64): i64 {
+  return x + 99
+}
+fn f100(x: i64): i64 {
+  return x + 100
+}
+fn f101(x: i64): i64 {
+  return x + 101
+}
+fn f102(x: i64): i64 {
+  return x + 102
+}
+fn f103(x: i64): i64 {
+  return x + 103
+}
+fn f104(x: i64): i64 {
+  return x + 104
+}
+fn f105(x: i64): i64 {
+  return x + 105
+}
+fn f106(x: i64): i64 {
+  return x + 106
+}
+fn f107(x: i64): i64 {
+  return x + 107
+}
+fn f108(x: i64): i64 {
+  return x + 108
+}
+fn f109(x: i64): i64 {
+  return x + 109
+}
+fn f110(x: i64): i64 {
+  return x + 110
+}
+fn f111(x: i64): i64 {
+  return x + 111
+}
+fn f112(x: i64): i64 {
+  return x + 112
+}
+fn f113(x: i64): i64 {
+  return x + 113
+}
+fn f114(x: i64): i64 {
+  return x + 114
+}
+fn f115(x: i64): i64 {
+  return x + 115
+}
+fn f116(x: i64): i64 {
+  return x + 116
+}
+fn f117(x: i64): i64 {
+  return x + 117
+}
+fn f118(x: i64): i64 {
+  return x + 118
+}
+fn f119(x: i64): i64 {
+  return x + 119
+}
+fn f120(x: i64): i64 {
+  return x + 120
+}
+fn f121(x: i64): i64 {
+  return x + 121
+}
+fn f122(x: i64): i64 {
+  return x + 122
+}
+fn f123(x: i64): i64 {
+  return x + 123
+}
+fn f124(x: i64): i64 {
+  return x + 124
+}
+fn f125(x: i64): i64 {
+  return x + 125
+}
+fn f126(x: i64): i64 {
+  return x + 126
+}
+fn f127(x: i64): i64 {
+  return x + 127
+}
+fn f128(x: i64): i64 {
+  return x + 128
+}
+fn f129(x: i64): i64 {
+  return x + 129
+}
+fn f130(x: i64): i64 {
+  return x + 130
+}
+fn f131(x: i64): i64 {
+  return x + 131
+}
+fn f132(x: i64): i64 {
+  return x + 132
+}
+fn f133(x: i64): i64 {
+  return x + 133
+}
+fn f134(x: i64): i64 {
+  return x + 134
+}
+fn f135(x: i64): i64 {
+  return x + 135
+}
+fn f136(x: i64): i64 {
+  return x + 136
+}
+fn f137(x: i64): i64 {
+  return x + 137
+}
+fn f138(x: i64): i64 {
+  return x + 138
+}
+fn f139(x: i64): i64 {
+  return x + 139
+}
+fn f140(x: i64): i64 {
+  return x + 140
+}
+fn f141(x: i64): i64 {
+  return x + 141
+}
+fn f142(x: i64): i64 {
+  return x + 142
+}
+fn f143(x: i64): i64 {
+  return x + 143
+}
+fn f144(x: i64): i64 {
+  return x + 144
+}
+fn f145(x: i64): i64 {
+  return x + 145
+}
+fn f146(x: i64): i64 {
+  return x + 146
+}
+fn f147(x: i64): i64 {
+  return x + 147
+}
+fn f148(x: i64): i64 {
+  return x + 148
+}
+fn f149(x: i64): i64 {
+  return x + 149
+}
+fn f150(x: i64): i64 {
+  return x + 150
+}
+fn f151(x: i64): i64 {
+  return x + 151
+}
+fn f152(x: i64): i64 {
+  return x + 152
+}
+fn f153(x: i64): i64 {
+  return x + 153
+}
+fn f154(x: i64): i64 {
+  return x + 154
+}
+fn f155(x: i64): i64 {
+  return x + 155
+}
+fn f156(x: i64): i64 {
+  return x + 156
+}
+fn f157(x: i64): i64 {
+  return x + 157
+}
+fn f158(x: i64): i64 {
+  return x + 158
+}
+fn f159(x: i64): i64 {
+  return x + 159
+}
+fn f160(x: i64): i64 {
+  return x + 160
+}
+fn f161(x: i64): i64 {
+  return x + 161
+}
+fn f162(x: i64): i64 {
+  return x + 162
+}
+fn f163(x: i64): i64 {
+  return x + 163
+}
+fn f164(x: i64): i64 {
+  return x + 164
+}
+fn f165(x: i64): i64 {
+  return x + 165
+}
+fn f166(x: i64): i64 {
+  return x + 166
+}
+fn f167(x: i64): i64 {
+  return x + 167
+}
+fn f168(x: i64): i64 {
+  return x + 168
+}
+fn f169(x: i64): i64 {
+  return x + 169
+}
+fn f170(x: i64): i64 {
+  return x + 170
+}
+fn f171(x: i64): i64 {
+  return x + 171
+}
+fn f172(x: i64): i64 {
+  return x + 172
+}
+fn f173(x: i64): i64 {
+  return x + 173
+}
+fn f174(x: i64): i64 {
+  return x + 174
+}
+fn f175(x: i64): i64 {
+  return x + 175
+}
+fn f176(x: i64): i64 {
+  return x + 176
+}
+fn f177(x: i64): i64 {
+  return x + 177
+}
+fn f178(x: i64): i64 {
+  return x + 178
+}
+fn f179(x: i64): i64 {
+  return x + 179
+}
+fn f180(x: i64): i64 {
+  return x + 180
+}
+fn f181(x: i64): i64 {
+  return x + 181
+}
+fn f182(x: i64): i64 {
+  return x + 182
+}
+fn f183(x: i64): i64 {
+  return x + 183
+}
+fn f184(x: i64): i64 {
+  return x + 184
+}
+fn f185(x: i64): i64 {
+  return x + 185
+}
+fn f186(x: i64): i64 {
+  return x + 186
+}
+fn f187(x: i64): i64 {
+  return x + 187
+}
+fn f188(x: i64): i64 {
+  return x + 188
+}
+fn f189(x: i64): i64 {
+  return x + 189
+}
+fn f190(x: i64): i64 {
+  return x + 190
+}
+fn f191(x: i64): i64 {
+  return x + 191
+}
+fn f192(x: i64): i64 {
+  return x + 192
+}
+fn f193(x: i64): i64 {
+  return x + 193
+}
+fn f194(x: i64): i64 {
+  return x + 194
+}
+fn f195(x: i64): i64 {
+  return x + 195
+}
+fn f196(x: i64): i64 {
+  return x + 196
+}
+fn f197(x: i64): i64 {
+  return x + 197
+}
+fn f198(x: i64): i64 {
+  return x + 198
+}
+fn f199(x: i64): i64 {
+  return x + 199
+}
+fn main(): void | io.IoError {
+  fmt.println("{}", [f0(1) + f1(1) + f2(1) + f3(1) + f4(1) + f5(1) + f6(1) + f7(1) + f8(1) + f9(1) + f10(1) + f11(1) + f12(1) + f13(1) + f14(1) + f15(1) + f16(1) + f17(1) + f18(1) + f19(1) + f20(1) + f21(1) + f22(1) + f23(1) + f24(1) + f25(1) + f26(1) + f27(1) + f28(1) + f29(1) + f30(1) + f31(1) + f32(1) + f33(1) + f34(1) + f35(1) + f36(1) + f37(1) + f38(1) + f39(1) + f40(1) + f41(1) + f42(1) + f43(1) + f44(1) + f45(1) + f46(1) + f47(1) + f48(1) + f49(1)])?
+  return
+}

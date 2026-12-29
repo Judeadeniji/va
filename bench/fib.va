@@ -1,0 +1,11 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn fib(n: i64): i64 {
+  if n < 2 { return n }
+  return fib(n - 1) + fib(n - 2)
+}
+fn main(): void | io.IoError {
+  fmt.println("{}", [fib(35)])?
+  return
+}

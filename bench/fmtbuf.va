@@ -1,0 +1,13 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn main(): void | error {
+  var buf: [64]u8
+  var total: usize = 0
+  for i in 0..1000000 {
+    const s = fmt.buf_print(buf[0..64], "value {i} ok")?
+    total += s.len
+  }
+  fmt.println("{}", [total])?
+  return
+}

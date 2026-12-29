@@ -1,0 +1,12 @@
+const io = @import("io")
+const fmt = @import("fmt")
+
+fn cfib(n: i64): i64 {
+  if n < 2 { return n }
+  return cfib(n - 1) + cfib(n - 2)
+}
+comptime const ANSWER = cfib(20)
+fn main(): void | io.IoError {
+  fmt.println("{}", [ANSWER])?
+  return
+}
