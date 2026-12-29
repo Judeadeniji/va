@@ -76,7 +76,7 @@ let rec ty_to_string = function
       "["
       ^ (match n with Some n -> string_of_int n | None -> "?")
       ^ "]" ^ ty_to_string t
-  | Ty_tuple ts -> "(" ^ join (List.map ty_to_string ts) ^ ")"
+  | Ty_tuple ts -> "[" ^ String.concat ", " (List.map ty_to_string ts) ^ "]"
   | Ty_range t -> "range(" ^ ty_to_string t ^ ")"
   | Ty_record fs ->
       "{"

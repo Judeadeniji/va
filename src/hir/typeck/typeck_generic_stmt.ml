@@ -289,7 +289,7 @@ and transform_value_binding ops st depth subst locals (binding : Ast.binding)
     | Some ty when not (is_materializable_ret st ty) ->
         ({ binding with Ast.binit = Some transformed }, [])
     | None -> ({ binding with Ast.binit = Some transformed }, [])
-    | Some _ -> (
+    | Some ty -> (
         match
           Typeck_comptime.eval_result ~consts:st.consts ~fns:st.fn_decls
             ~layout:(ops.layout st) ~offset:st.offset ~type_pred:st.type_pred
@@ -313,7 +313,14 @@ and transform_value_binding ops st depth subst locals (binding : Ast.binding)
               drop_new_instantiation ();
               ( {
                   binding with
-                  Ast.binit = Some (expr_of_value init.espan value);
+                  (* Keep the call's return type on the binding: a
+                     materialized list literal alone would re-infer as
+                     an array and lose tuple/optional member types. *)
+                  Ast.bty =
+                    (match binding.Ast.bty with
+                    | Some _ as t -> t
+                    | None -> Some ty);
+                  Ast.binit = Some (expr_of_value st init.espan (Some ty) value);
                 },
                 [] ))
         | Error _ ->

@@ -91,7 +91,10 @@ val mangled : string -> Ast.ty list -> string
 val display : string -> Ast.ty list -> string
 val value_nodes : Typeck_comptime.value -> int
 val ty_has_pointer : Ast.ty -> bool
-val expr_of_value : Va_base.Span.t -> Typeck_comptime.value -> Ast.expr
+
+val expr_of_value :
+  state -> Va_base.Span.t -> Ast.ty option -> Typeck_comptime.value -> Ast.expr
+
 val template_of : state -> string -> template option
 val template_of_key : state -> string -> template option
 val template_of_path : state -> string list -> template option

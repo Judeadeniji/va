@@ -316,18 +316,129 @@ let lit_expr kind text span : Ast.expr =
     espan = span;
   }
 
-let rec expr_of_value span (v : Typeck_comptime.value) : Ast.expr =
+(* Materialize a compile-time value as a literal expression. The
+   expected type guides the ambiguous cases: the evaluator represents
+   [null], [void], and enum variants as empty records, and only the
+   type tells a variant ([E.Bad] in an error union) from an empty
+   struct literal. Without this, a const tuple containing an optional
+   or error member materialized as a record literal named [null] or
+   [E.Bad] and failed checking as an unknown struct. *)
+let rec expr_of_value st span (ty : Ast.ty option) (v : Typeck_comptime.value) :
+    Ast.expr =
+  let name_expr path =
+    {
+      Ast.edesc = Ast.Expr_name (List.map (fun p -> ident p span) path);
+      espan = span;
+    }
+  in
   match v with
   | VInt n -> lit_expr Ast.Lit_int (Int64.to_string n) span
   | VFloat f -> lit_expr Ast.Lit_float (Printf.sprintf "%.17g" f) span
   | VBool b -> lit_expr Ast.Lit_bool (string_of_bool b) span
   | VStr s -> lit_expr Ast.Lit_string (Printf.sprintf "%S" s) span
   | VArray elems ->
+      let elem_tys =
+        match ty with
+        | Some { Ast.tdesc = Ast.Ty_tuple ts; _ }
+          when List.length ts = List.length elems ->
+            List.map Option.some ts
+        | Some { Ast.tdesc = Ast.Ty_array (_, t) | Ast.Ty_slice (_, t); _ } ->
+            List.map (fun _ -> Some t) elems
+        | Some { Ast.tdesc = Ast.Ty_optional t; _ } ->
+            List.map (fun _ -> Some t) elems
+        | _ -> List.map (fun _ -> None) elems
+      in
       {
-        Ast.edesc = Ast.Expr_list (List.map (expr_of_value span) elems);
+        Ast.edesc =
+          Ast.Expr_list
+            (List.map2 (fun t e -> expr_of_value st span t e) elem_tys elems);
         espan = span;
       }
+  | VRecord (Some "null", []) -> { Ast.edesc = Ast.Expr_null; espan = span }
+  | VRecord (Some "void", []) -> name_expr [ "void" ]
+  | VRecord (name, []) ->
+      let path =
+        match name with Some n -> String.split_on_char '.' n | None -> []
+      in
+      let last = match List.rev path with x :: _ -> x | [] -> "" in
+      let is_empty_struct =
+        match List.assoc_opt last st.structs with
+        | Some [] -> true
+        | _ -> (
+            match ty with
+            | Some { Ast.tdesc = Ast.Ty_name ids; _ } -> (
+                (match List.rev ids with
+                  | id :: _ -> id.Ast.name = last
+                  | [] -> false)
+                && (not (List.mem_assoc last st.structs))
+                && List.length path = 1
+                &&
+                match ty with
+                | Some { Ast.tdesc = Ast.Ty_union _; _ } -> false
+                | _ -> true)
+            | _ -> false)
+      in
+      if name = None || is_empty_struct then
+        {
+          Ast.edesc =
+            Ast.Expr_record
+              ( Option.map
+                  (fun n ->
+                    List.map
+                      (fun p -> ident p span)
+                      (String.split_on_char '.' n))
+                  name,
+                [] );
+          espan = span;
+        }
+      else if List.length path = 1 then
+        (* Dot-shorthand variant: qualify with the enum type name from
+           the expected type when it is known. *)
+        let enum_name =
+          match ty with
+          | Some { Ast.tdesc = Ast.Ty_name [ id ]; _ } -> Some id.Ast.name
+          | Some { Ast.tdesc = Ast.Ty_union members; _ } ->
+              List.find_map
+                (function
+                  | { Ast.tdesc = Ast.Ty_name [ id ]; _ } -> Some id.Ast.name
+                  | _ -> None)
+                members
+          | Some
+              {
+                Ast.tdesc =
+                  Ast.Ty_optional { Ast.tdesc = Ast.Ty_name [ id ]; _ };
+                _;
+              } ->
+              Some id.Ast.name
+          | _ -> None
+        in
+        match enum_name with
+        | Some e when e <> last -> name_expr [ e; last ]
+        | _ -> name_expr path
+      else name_expr path
   | VRecord (name, fields) ->
+      let field_ty fname =
+        let from_fields fs =
+          List.find_map
+            (fun (f : Ast.field) ->
+              if f.Ast.fname.Ast.name = fname then Some f.Ast.fty else None)
+            fs
+        in
+        match ty with
+        | Some { Ast.tdesc = Ast.Ty_record fs; _ } -> from_fields fs
+        | _ -> (
+            match name with
+            | Some n -> (
+                let last =
+                  match List.rev (String.split_on_char '.' n) with
+                  | x :: _ -> x
+                  | [] -> n
+                in
+                match List.assoc_opt last st.structs with
+                | Some fs -> from_fields fs
+                | None -> None)
+            | None -> None)
+      in
       {
         Ast.edesc =
           Ast.Expr_record
@@ -336,7 +447,8 @@ let rec expr_of_value span (v : Typeck_comptime.value) : Ast.expr =
                   List.map (fun p -> ident p span) (String.split_on_char '.' n))
                 name,
               List.map
-                (fun (fname, fv) -> (ident fname span, expr_of_value span fv))
+                (fun (fname, fv) ->
+                  (ident fname span, expr_of_value st span (field_ty fname) fv))
                 fields );
         espan = span;
       }
