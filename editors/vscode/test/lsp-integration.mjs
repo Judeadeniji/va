@@ -1231,9 +1231,13 @@ try {
       check(`inlay hint ${name} ${label}`, hintMap.get(name) === label,
         `got ${hintMap.get(name)} from ${JSON.stringify([...hintMap])}`);
     }
-    for (const name of ["fixed", "sized", "annotated", "buf", "fmt", "collections", "helper"]) {
+    for (const name of ["fixed", "sized", "annotated", "buf"]) {
       check(`no inlay hint for ${name}`, !hintMap.has(name),
         JSON.stringify([...hintMap]));
+    }
+    for (const name of ["fmt", "collections", "helper"]) {
+      check(`import inlay hint ${name}`, hintMap.get(name) === ": module",
+        `got ${hintMap.get(name)}`);
     }
     const ranged = await hintRequest(7, 9);
     check("inlay hints respect requested range",
@@ -1453,6 +1457,42 @@ fn main(): i32 {
     }
     check("tuple index semantic token is property", tupleIndexProperty,
       JSON.stringify(semData.slice(0, 50)));
+    const pointHover = await matrixHover("struct Point", 8);
+    check("struct hover shows shape",
+      pointHover === "```va\nstruct Point {\n    pub x: i32,\n    pub y: i32,\n}\n```",
+      JSON.stringify(pointHover));
+    const pointUseHover = await matrixHover("const p = Point", 11);
+    check("struct constructor hover shows shape",
+      pointUseHover.includes("struct Point {") &&
+        pointUseHover.includes("pub x: i32"),
+      JSON.stringify(pointUseHover));
+    const shapeHover = await matrixHover("enum Shape", 6);
+    check("enum hover lists variants with payloads",
+      shapeHover.includes("enum Shape {") &&
+        shapeHover.includes("Circle(radius: f64)") &&
+        shapeHover.includes("Unit"),
+      JSON.stringify(shapeHover));
+    const parseHover = await matrixHover("enum(error) ParseError", 13);
+    check("error enum hover lists variants",
+      parseHover.includes("enum(error) ParseError {") &&
+        parseHover.includes("Empty") && parseHover.includes("Bad"),
+      JSON.stringify(parseHover));
+    check("import inlay hint stdlib",
+      matrixHintMap.get("collections") === ": module",
+      JSON.stringify([...matrixHintMap]));
+    check("import inlay hint backdrop",
+      matrixHintMap.get("backdrop") === ": module",
+      JSON.stringify([...matrixHintMap]));
+    const importHover = await matrixHover("const collections", 7);
+    check("import binding hover shows module and members",
+      importHover.includes('const collections = @import("collections")') &&
+        importHover.includes("List"),
+      JSON.stringify(importHover));
+    const helperHover = await typeHover("const helper", 7);
+    check("relative import binding hover shows members",
+      helperHover.includes('const helper = @import("./helper")') &&
+        helperHover.includes("Point"),
+      JSON.stringify(helperHover));
     const bogusText = "fn main(): i32 {\n    const bogus = missing_name\n    const also = missing_fn(1)\n    return 0\n}\n\nfn bad(x) {\n    return x\n}\n";
     writeFileSync(join(dir, "bogus.va"), bogusText);
     notify("textDocument/didOpen", {
@@ -1956,13 +1996,13 @@ fn main(): i32 {
         "```va\nMissing: LoadError = 0\n```");
     check("enum hover lists variants",
       (await hoverValue("enums.va", "enum Color", 7)) ===
-        "```va\nenum Color\n```\n\nColors.");
+        "```va\nenum Color {\n    Red,\n    Green,\n    Blue,\n}\n```\n\nColors.");
     check("error enum hover says enum(error) and lists variants",
       (await hoverValue("enums.va", "ParseError { Empty", 3)) ===
-        "```va\nenum(error) ParseError\n```");
+        "```va\nenum(error) ParseError {\n    Empty,\n    TooBig,\n}\n```");
     check("backed enum hover shows backing type",
       (await hoverValue("enums.va", "enum Backed", 7)) ===
-        "```va\nenum Backed : u8\n```");
+        "```va\nenum Backed : u8 {\n    Low,\n    High,\n}\n```");
     const radiusBindingHover = await hoverValue("enums.va", "|radius|", 3);
     check("payload binding hover shows payload type",
       radiusBindingHover === "```va\nradius: f64\n```",
