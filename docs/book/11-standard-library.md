@@ -31,7 +31,8 @@ error value in the signature.
 | `fs` | Hosted files: open, read, write, seek, rename, remove |
 | `os` | Arguments, environment, `cpu_count()`, `errno()`, exit |
 | `process` | Spawn child processes, wait, signal |
-| `thread` | Thread surface: `sleep`, `yield_now`, `worker_count()` |
+| `thread` | Thread surface: `sleep`, `yield_now`, `worker_count()`, `parallel_chunks` |
+| `sync` | Concrete atomic types and `fence` (mutexes and channels not yet written) |
 | `backdrop` | Cancellation and deadlines |
 
 `thread.spawn` and `thread.scope` remain compiler forms, covered in
@@ -466,7 +467,10 @@ stream through a scratch buffer you provide, returning the byte count.
 The `fmt` package has two layers. The print family you have used since
 chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, `fmt.eprintln`, and
 `fmt.write`/`fmt.writeln` to a writer, is provided by the compiler, which
-checks the format string against the argument array at compile time. Under
+checks the format string against the argument array at compile time. Each
+`fmt.println` and `fmt.eprintln` call is synchronized as one unit, so lines
+from concurrent threads do not interleave; `fmt.print` and general writer
+output are not synchronized for you. Under
 it, the package source provides freestanding building blocks that allocate
 nothing: `fmt.format_i64(buf, value)`, `format_u64`, `format_usize`,
 `format_bool`, and `format_f64_fixed(buf, value, precision)` format one
@@ -738,8 +742,9 @@ Honest status, so you do not design around packages that do not exist:
 
 - No `net` package, and no hosted layer beyond Linux yet, as noted
   above.
-- No `sync` package: mutexes, channels, and atomics are designed but not
-  written, as [Concurrency](12-concurrency.md) says.
+- The `sync` package has atomics only so far: mutexes, frozen values,
+  and channels are designed but not written, as
+  [Concurrency](12-concurrency.md) says.
 - No `debug` package, and `testing` is only the failing allocator so
   far. Test and bench blocks are language and tooling features
   (chapter 14).

@@ -10,3 +10,14 @@ val check_spawn :
     value has unknown captures and is rejected), extra argument values, and the
     join result type. No-op inside [unsafe], where the programmer asserts the
     synchronization. *)
+
+val check_parallel :
+  Typeck_state.ctx ->
+  Name_res.env ->
+  Va_base.Span.t ->
+  Hir.fn_ty ->
+  Hir.expr list ->
+  unit
+(** Check a [thread.parallel_chunks] call: element types classify as crossable
+    and the worker is a named function or a closure literal with classified
+    captures. *)

@@ -344,6 +344,9 @@ let intrinsic st result name ty_arg field args unwind =
            ll bits size);
       assign_typed st result
         (Printf.sprintf "insertvalue %s %s, i%d %d, 1" ll step1 bits align)
+  | ("fmt_lock" | "fmt_unlock"), [], Some _ ->
+      S.line st (Printf.sprintf "  call void @__va_%s()" name);
+      assign st result "0"
   | "fmt_str", [ fd; v ], Some _ ->
       let ll = T.llvm_ty ctx v.Mir.vty in
       let ptr = S.fresh st in

@@ -140,8 +140,7 @@ let write_text st target text span =
     | Fd fd -> intrinsic st "fmt_str" [ const_int st fd span; lit ] span
     | Buf state -> intrinsic st "fmt_buf_str" [ state; lit ] span
 
-let write_value ops st target (expr : Hir.expr) spec span =
-  let v = ops.B.expr st expr in
+let write_value_pre st target ety v spec span =
   let base, upper, width, zero, precision = spec_params spec in
   let fd_v =
     match target with Fd fd -> const_int st fd span | Buf state -> state
@@ -150,7 +149,7 @@ let write_value ops st target (expr : Hir.expr) spec span =
   let spec_args =
     List.map (fun n -> const_int st n span) [ base; upper; width; zero ]
   in
-  match expr.Hir.ety with
+  match ety with
   | Hir.Ty_str | Hir.Ty_slice (Hir.Ty_int Hir.U8, _) ->
       intrinsic st (prefix ^ "str") [ fd_v; v ] span
   | Hir.Ty_bool -> intrinsic st (prefix ^ "bool") [ fd_v; v ] span
@@ -160,7 +159,7 @@ let write_value ops st target (expr : Hir.expr) spec span =
       intrinsic st (prefix ^ "f64")
         [ fd_v; f; const_int st precision span ]
         span
-  | Hir.Ty_int _ when is_signed expr.Hir.ety ->
+  | Hir.Ty_int _ when is_signed ety ->
       let i = Lower_hir_coerce.coerce st v (Hir.Ty_int Hir.I64) span in
       intrinsic st (prefix ^ "i64") (fd_v :: i :: spec_args) span
   | Hir.Ty_int _ ->
@@ -181,6 +180,10 @@ let write_value ops st target (expr : Hir.expr) spec span =
   | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
   | Hir.Ty_type | Hir.Ty_invalid ->
       write_text st target "<value>" span
+
+let write_value ops st target (expr : Hir.expr) spec span =
+  let v = ops.B.expr st expr in
+  write_value_pre st target expr.Hir.ety v spec span
 
 let combine_status st span a b =
   B.emit_value st "fmt.status" (Hir.Ty_int Hir.I32) Mir.Prov_unknown
@@ -345,6 +348,28 @@ let lower_fmt ops st (e : Hir.expr) callee args =
         decode_literal text
     | _ -> ""
   in
+  (* Each println/eprintln call is one synchronized unit: lines from
+     concurrent threads do not interleave. Arguments are evaluated
+     before the lock is taken, so a nested println in an argument
+     cannot deadlock and user code never runs under the lock; the
+     lock covers only the formatted writes and the newline. *)
+  let sync_line = List.mem member [ "println"; "eprintln" ] in
+  let pre_positional =
+    if sync_line then
+      List.map (fun expr -> (expr.Hir.ety, ops.B.expr st expr)) positional
+    else []
+  in
+  let pre_captures =
+    if sync_line then
+      List.filter_map
+        (fun a ->
+          Option.map
+            (fun name -> (name, a.Hir.aexpr.Hir.ety, ops.B.expr st a.Hir.aexpr))
+            a.Hir.aname)
+        captures
+    else []
+  in
+  if sync_line then ignore (intrinsic st "fmt_lock" [] span);
   let status = ref initial_status in
   let add s = status := combine_status st span !status s in
   let next_pos = ref 0 in
@@ -361,16 +386,28 @@ let lower_fmt ops st (e : Hir.expr) callee args =
                 incr next_pos;
                 i
           in
-          match List.nth_opt positional idx with
-          | Some expr -> add (write_value ops st target expr spec span)
-          | None -> add (write_text st target "{}" span))
+          if sync_line then
+            match List.nth_opt pre_positional idx with
+            | Some (ety, v) -> add (write_value_pre st target ety v spec span)
+            | None -> add (write_text st target "{}" span)
+          else
+            match List.nth_opt positional idx with
+            | Some expr -> add (write_value ops st target expr spec span)
+            | None -> add (write_text st target "{}" span))
       | Named (name, spec) -> (
-          match List.find_opt (fun a -> a.Hir.aname = Some name) captures with
-          | Some a -> add (write_value ops st target a.Hir.aexpr spec span)
-          | None -> add (write_text st target ("{" ^ name ^ "}") span)))
+          if sync_line then
+            match List.find_opt (fun (n, _, _) -> n = name) pre_captures with
+            | Some (_, ety, v) ->
+                add (write_value_pre st target ety v spec span)
+            | None -> add (write_text st target ("{" ^ name ^ "}") span)
+          else
+            match List.find_opt (fun a -> a.Hir.aname = Some name) captures with
+            | Some a -> add (write_value ops st target a.Hir.aexpr spec span)
+            | None -> add (write_text st target ("{" ^ name ^ "}") span)))
     (segments_of template);
   if List.mem member [ "println"; "eprintln"; "writeln" ] then
     add (write_text st target "\n" span);
+  if sync_line then ignore (intrinsic st "fmt_unlock" [] span);
   match (member, target) with
   | "buf_print", Buf state ->
       intrinsic_ty st "fmt_buf_result" e.Hir.ety Mir.Prov_unknown

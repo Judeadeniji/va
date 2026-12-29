@@ -530,6 +530,7 @@ let emit ?(sanitize = []) (t : Target.t) =
           (Option.map
              (fun sys -> (sys.asm, sys.constraints, sys.write_nr, sys.wide))
              (syscall3 t));
+      Llvm_emit_runtime_atomic.emit ();
       (if Target.uses_libc t then
          (* Libc provides the memory routines; declare the ones the
             runtime itself calls. *)

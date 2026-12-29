@@ -209,8 +209,8 @@ fmt.println("value {}", [42])?
   is not implemented, use `fmt.format_*` and `fmt.write_*` building
   blocks. `io.stdout` works as a `fmt.write` target but not as a
   standalone `Writer` value for `io.write_all`. Hosted packages such
-  as `fs`, `net`, and `sync` are not written yet; `thread` and
-  `backdrop` are runtime-provided. Do not invent package APIs: if you
+  as `net` are not written yet; `sync` has atomics only, and
+  `thread.spawn`/`thread.scope` are compiler forms. Do not invent package APIs: if you
   have not seen it in this book, in `stdlib/<pkg>/index.va`, or
   verified it with `va check`, it probably does not exist. An unknown
   import is one clear diagnostic (E0202), and an unknown member is

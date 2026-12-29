@@ -227,6 +227,25 @@ done:
     | Target.Freestanding ->
         "")
   ^ write_fd ^ flush_libc
+  ^ (let futex =
+       t.os = Target.Linux
+       && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
+       && not t.freestanding
+     in
+     "@__va_fmt_lock_word = internal global i32 0\n"
+     ^ "define void @__va_fmt_lock() {\nentry:\n  br label %loop\nloop:\n"
+     ^ "  %old = atomicrmw xchg ptr @__va_fmt_lock_word, i32 1 acquire, align 4\n"
+     ^ "  %got = icmp eq i32 %old, 0\n"
+     ^ "  br i1 %got, label %out, label %wait\nwait:\n"
+     ^ (if futex then
+          "  call void @__va_futex_wait(ptr @__va_fmt_lock_word, i32 1)\n"
+        else "")
+     ^ "  br label %loop\nout:\n  ret void\n}\n"
+     ^ "define void @__va_fmt_unlock() {\nentry:\n"
+     ^ "  store atomic i32 0, ptr @__va_fmt_lock_word release, align 4\n"
+     ^ (if futex then "  call void @__va_futex_wake(ptr @__va_fmt_lock_word)\n"
+        else "")
+     ^ "  ret void\n}\n")
   ^ Printf.sprintf
       {|
 define i32 @__va_fmt_str(i32 %%fd, ptr %%p, i%d %%n) {

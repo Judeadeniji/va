@@ -3,165 +3,7 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
-let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
-    ~skip_first =
-  let params =
-    if skip_first then
-      match fn_ty.Hir.params with _ :: rest -> rest | [] -> []
-    else fn_ty.Hir.params
-  in
-  let fixed, rest =
-    List.partition (fun (_, _, is_rest) -> not is_rest) params
-  in
-  let rest_elem =
-    match rest with
-    | [ (_, Hir.Ty_slice (elem, _), _) ] -> Some elem
-    | _ -> None
-  in
-  let total_args = List.length args in
-  (* Bind first, check in written order: D-SYN-9 evaluates arguments left
-     to right as written, while named arguments bind by parameter name.
-     HIR keeps written order; MIR reorders values into parameter order. *)
-  let consumed = ref [] in
-  List.iter
-    (fun (a : Ast.arg) ->
-      match a.arg_name with
-      | Some id -> (
-          let name = id.Ast.name in
-          if List.mem name !consumed then
-            error ctx "E0302" a.arg_span
-              ("duplicate named argument `" ^ name ^ "`");
-          match
-            List.find_opt (fun (pname, _, _) -> pname = Some name) fixed
-          with
-          | Some _ -> consumed := name :: !consumed
-          | None ->
-              error ctx "E0302" a.arg_span ("no parameter named `" ^ name ^ "`")
-          )
-      | None -> ())
-    args;
-  let remaining =
-    ref
-      (List.filter
-         (fun (pname, _, _) ->
-           match pname with
-           | Some n -> not (List.mem n !consumed)
-           | None -> true)
-         fixed)
-  in
-  let positional_args =
-    List.filter (fun (a : Ast.arg) -> a.arg_name = None) args
-  in
-  let too_many_reported = ref false in
-  let check_one (a : Ast.arg) expected =
-    let he : Hir.expr = check_expr ctx env ~expected a.arg_expr in
-    (match expected with
-    | Some t ->
-        if not (T.assignable ctx he.ety t) then
-          let expected_s, found_s = Hir_pp.mismatch_pair t he.ety in
-          error ctx "E0303" a.arg_span
-            ("argument type mismatch: expected " ^ expected_s ^ ", found "
-           ^ found_s)
-    | None -> ());
-    {
-      Hir.aname = Option.map (fun id -> id.Ast.name) a.arg_name;
-      aspread = a.arg_spread;
-      aexpr = he;
-      aspan = a.arg_span;
-    }
-  in
-  (* Passing an address (or a known pointer alias) to a call may mutate
-     the target, so any earlier check on it no longer holds. *)
-  List.iter
-    (fun (a : Ast.arg) ->
-      let rec root (e : Ast.expr) =
-        match e.Ast.edesc with
-        | Ast.Expr_name [ id ] -> Some id.Ast.name
-        | Ast.Expr_field (r, _) | Ast.Expr_index (r, _) -> root r
-        | _ -> None
-      in
-      match a.arg_expr.Ast.edesc with
-      | Ast.Expr_unary (Ast.Addr, operand) -> (
-          match root operand with
-          | Some name -> invalidate_narrowing ctx env name
-          | None -> ())
-      | Ast.Expr_name [ id ] -> (
-          match
-            List.find_opt
-              (fun (ptr, _, _, _) -> ptr = id.Ast.name)
-              !(ctx.aliases)
-          with
-          | Some (_, target, _, _) ->
-              let root_name =
-                match String.index_opt target '.' with
-                | Some i -> String.sub target 0 i
-                | None -> target
-              in
-              invalidate_narrowing ctx env root_name
-          | None -> ())
-      | _ -> ())
-    args;
-  let hargs =
-    List.map
-      (fun (a : Ast.arg) ->
-        match a.arg_name with
-        | Some id -> (
-            match
-              List.find_opt
-                (fun (pname, _, _) -> pname = Some id.Ast.name)
-                fixed
-            with
-            | Some (_, ty, _) -> check_one a (Some ty)
-            | None -> check_one a None)
-        | None -> (
-            match !remaining with
-            | (_, ty, _) :: prest ->
-                remaining := prest;
-                if a.arg_spread then
-                  error ctx "E0302" a.arg_span
-                    "spread argument only allowed for a rest parameter";
-                check_one a (Some ty)
-            | [] -> (
-                match rest_elem with
-                | Some elem ->
-                    if a.arg_spread then (
-                      if positional_args <> args then
-                        error ctx "E0302" a.arg_span
-                          "spread must be the only rest argument";
-                      let he = check_expr ctx env ~expected:None a.arg_expr in
-                      (match he.ety with
-                      | Hir.Ty_slice (e, _) | Hir.Ty_array (_, e) ->
-                          if not (T.assignable ctx e elem) then
-                            error ctx "E0303" a.arg_span
-                              "spread slice element type mismatch"
-                      | t ->
-                          error ctx "E0303" a.arg_span
-                            ("spread of non-slice type " ^ Hir_pp.ty_to_string t));
-                      {
-                        Hir.aname = None;
-                        aspread = true;
-                        aexpr = he;
-                        aspan = a.arg_span;
-                      })
-                    else check_one a (Some elem)
-                | None ->
-                    if fn_ty.Hir.variadic then check_one a None
-                    else (
-                      if not !too_many_reported then (
-                        too_many_reported := true;
-                        error ctx "E0302" span
-                          ("too many arguments: expected "
-                          ^ string_of_int (List.length fixed)
-                          ^ ", got " ^ string_of_int total_args));
-                      check_one a None))))
-      args
-  in
-  if !remaining <> [] then
-    error ctx "E0302" span
-      ("too few arguments: expected "
-      ^ string_of_int (List.length fixed)
-      ^ ", got " ^ string_of_int total_args);
-  hargs
+let check_args_against = Typeck_call_args.check_against
 
 let rec check checker ctx env ~expected (callee : Ast.expr) args span
     ~check_expr =
@@ -350,6 +192,34 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                        imported module whose first parameter is [self]
                        of the receiver type. Identity is the defining
                        module, carried in the field name for MIR. *)
+                    let name_matches mname =
+                      mname = id.name
+                      ||
+                      (* Concrete sync atomic types share method names
+                         ([load], [fetch_add], ...) that VA free
+                         functions cannot overload, so their defining
+                         functions are prefixed by type
+                         ([atomic_i64_load]) and selected here by the
+                         receiver type. *)
+                      (match
+                         match recv_ty with
+                         | Hir.Ty_pointer inner -> inner
+                         | other -> other
+                       with
+                        | Hir.Ty_named path ->
+                            List.mem "sync" path
+                            && List.exists
+                                 (fun n ->
+                                   String.length n > 6
+                                   && String.sub n 0 6 = "Atomic")
+                                 path
+                        | _ -> false)
+                      && String.length mname > String.length id.name + 1
+                      && String.sub mname
+                           (String.length mname - String.length id.name - 1)
+                           (String.length id.name + 1)
+                         = "_" ^ id.name
+                    in
                     let candidates =
                       List.concat_map
                         (fun (module_id, members) ->
@@ -357,20 +227,20 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                             (fun (m : Hir.member) ->
                               match (m.mem_kind, m.mem_ty, m.mem_vis) with
                               | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
-                                when m.mem_name = id.name -> (
+                                when name_matches m.mem_name -> (
                                   match fn_ty.Hir.params with
                                   | (Some "self", self_ty, _) :: _
                                     when T.assignable ctx recv_ty self_ty
                                          || self_ty = Hir.Ty_pointer recv_ty
                                          || recv_ty = Hir.Ty_pointer self_ty ->
-                                      Some (module_id, fn_ty)
+                                      Some (module_id, m.mem_name, fn_ty)
                                   | _ -> None)
                               | _ -> None)
                             members)
                         ctx.user_modules
                     in
                     match candidates with
-                    | (module_id, fn_ty) :: _ ->
+                    | (module_id, mem_name, fn_ty) :: _ ->
                         check_receiver fn_ty;
                         let hargs =
                           check_args_against ctx env span fn_ty args ~check_expr
@@ -382,7 +252,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                                 ( Hir.Call_method,
                                   Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
                                     (Hir.Expr_field
-                                       (hrecv, module_id ^ "\x00" ^ id.name))
+                                       (hrecv, module_id ^ "\x00" ^ mem_name))
                                     callee.espan,
                                   {
                                     Hir.aname = None;
@@ -459,6 +329,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
           (* thread.spawn / thread.scope return-type refinement *)
           let is_thread member =
             let head_is_thread head =
+              head = "\x00thread"
+              ||
               match Name_res.lookup env head with
               | Some sym -> sym.sty = Hir.Ty_module "thread"
               | None -> List.assoc_opt head ctx.import_aliases = Some "thread"
@@ -467,10 +339,26 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, m) ->
                 head_is_thread id.name && m.name = member
             | Ast.Expr_name [ a; b ] -> head_is_thread a.name && b.name = member
+            | Ast.Expr_name [ a ] when member = "parallel_chunks" -> (
+                (* Generic expansion rewrites [thread.parallel_chunks]
+                   to its mangled instantiation name
+                   [parallel_chunks$<module-hash>$...] before this
+                   check, so recognize that form too. The hash
+                   segment distinguishes it from a user generic of
+                   the same name in the caller's module. *)
+                match String.split_on_char '$' a.name with
+                | "parallel_chunks" :: hash :: _ :: _ ->
+                    String.length hash = 8
+                    && String.for_all
+                         (fun c ->
+                           (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+                         hash
+                | _ -> false)
             | _ -> false
           in
           if
-            (is_thread "spawn" || is_thread "scope")
+            (is_thread "spawn" || is_thread "scope"
+            || is_thread "parallel_chunks")
             && not
                  ((ctx.target.Va_base.Target.arch = Va_base.Target.X86_64
                   || ctx.target.Va_base.Target.arch = Va_base.Target.Aarch64)
@@ -478,8 +366,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
           then
             error ctx "E0300" span
               "threads are only supported on Linux x86_64 and aarch64 for now. \
-               This target has no thread runtime yet, so thread.spawn and \
-               thread.scope cannot run here";
+               This target has no thread runtime yet, so thread.spawn, \
+               thread.scope, and thread.parallel_chunks cannot run here";
           if is_thread "spawn" then (
             let hargs =
               List.map
@@ -562,6 +450,9 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
               check_args_against ctx env span fn_ty args ~check_expr
                 ~skip_first:false
             in
+            if is_thread "parallel_chunks" then
+              Typeck_race.check_parallel ctx env span fn_ty
+                (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
             Typeck_call_fmt.mk fn_ty.Hir.ret
               (Hir.Expr_call (callee_kind, hcallee, hargs))
               span

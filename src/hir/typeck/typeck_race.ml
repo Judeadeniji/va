@@ -35,8 +35,21 @@ let is_named ctx path names =
 (* Types exempt by name: internally synchronized, class in the type.
    [heap.Gpa] is locked; a frame [backdrop.Backdrop] may be read by
    scope children only (checked by the caller via [in_scope]). *)
+let atomic_names =
+  [
+    [ "sync"; "AtomicBool" ];
+    [ "sync"; "AtomicU8" ];
+    [ "sync"; "AtomicU32" ];
+    [ "sync"; "AtomicU64" ];
+    [ "sync"; "AtomicUsize" ];
+    [ "sync"; "AtomicI32" ];
+    [ "sync"; "AtomicI64" ];
+    [ "sync"; "AtomicIsize" ];
+    [ "sync"; "AtomicPtr" ];
+  ]
+
 let exempt ctx ~in_scope path =
-  is_named ctx path [ [ "heap"; "Gpa" ] ]
+  is_named ctx path ([ "heap"; "Gpa" ] :: atomic_names)
   || (in_scope && is_named ctx path [ [ "backdrop"; "Backdrop" ] ])
 
 let rec classify ctx ~in_scope ~seen ty : string option =
@@ -50,6 +63,14 @@ let rec classify ctx ~in_scope ~seen ty : string option =
       Some
         "a `str` view may point into mutable storage another thread writes \
          (only a string literal or module `const` may cross)"
+  | Hir.Ty_pointer (Hir.Ty_named path)
+    when in_scope && is_named ctx path atomic_names ->
+      (* Sharing an atomic means sharing its address: [const shared =
+         &counter] captured by scope children. The scope joins the
+         children before [counter] can go away, and every access
+         through the pointer is an atomic operation. Capturing the
+         atomic value itself would copy it into a separate object. *)
+      None
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
       Some
         "it contains a raw pointer, and the pointed-to storage may be written \
@@ -220,3 +241,39 @@ let check_spawn ctx env span args =
             | Some why -> report ctx span "the child's return value" why
             | None -> ())
         | _ -> ())
+
+(* [thread.parallel_chunks]: input elements are shared read-only and
+   output elements are written in disjoint chunks, so both element
+   types must classify as crossable (an element containing a slice
+   could alias storage outside its chunk). The worker follows the
+   spawn function rule. *)
+let check_parallel ctx env span (fn_ty : Hir.fn_ty) args =
+  if ctx.unsafe_depth > 0 then ()
+  else
+    let slice_elems =
+      List.filter_map
+        (fun (_, ty, _) ->
+          match ty with Hir.Ty_slice (elem, _) -> Some elem | _ -> None)
+        fn_ty.Hir.params
+    in
+    List.iter
+      (fun elem ->
+        match classify ctx ~in_scope:true ~seen:[] elem with
+        | Some why -> report ctx span "this parallel_chunks element type" why
+        | None -> ())
+      slice_elems;
+    match List.rev args with
+    | f :: _ -> (
+        match f.Hir.edesc with
+        | Hir.Expr_closure (_, _, captures, _) ->
+            List.iter
+              (fun cap -> check_capture ctx env ~in_scope:true cap f.Hir.espan)
+              captures
+        | _ ->
+            if not (is_named_fn ctx env f) then
+              report ctx f.Hir.espan "this worker function value"
+                "a function type does not show what the function captures, so \
+                 the compiler cannot prove its captures are safe to share. \
+                 Pass a named function or a closure literal, whose captures \
+                 the compiler can check")
+    | [] -> ()

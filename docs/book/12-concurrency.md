@@ -7,11 +7,11 @@ kinds. A function that blocks blocks its own thread, and every other thread carr
 That simplicity is deliberate. When a program misbehaves, the threads in it are the
 threads you wrote.
 
-This chapter covers spawning and joining threads, structured scopes, and cancellation
-with the `backdrop` package. Both are provided by the hosted runtime today,
-not yet by VA source packages in the standard library. Synchronization
-primitives and channels are designed but not yet written; the status note at
-the end says where that leaves you today.
+This chapter covers spawning and joining threads, structured scopes, cancellation
+with the `backdrop` package, atomics from the `sync` package, and
+`thread.parallel_chunks`. Mutexes, frozen values, channels, and the other
+blocking synchronization primitives are designed but not yet written; the
+status note at the end says where that leaves you today.
 
 Status note: the thread runtime exists on Linux x86_64 and aarch64
 today. On Windows, macOS, WASI, and freestanding targets,
@@ -320,11 +320,145 @@ once, or is internally synchronized. In practice:
 The error names the fix: copy the data into the child, share it
 through a synchronized type, or wrap the spawn in `unsafe` if you
 have arranged the synchronization yourself. Races through `unsafe`
-or FFI are undefined behavior. The `sync` package (mutexes that own
-their data, frozen read-only values, channels, atomics) is designed
-but not built yet, so shared mutable state is not expressible in
-safe code today. That is a completeness debt, and the no-UB promise
-is not fully met yet.
+or FFI are undefined behavior. Atomics are the synchronized type
+that exists today, covered next. Mutexes that own their data,
+frozen read-only values, and channels are designed but not built
+yet. That is a completeness debt, and the no-UB promise is not
+fully met yet.
+
+## Atomics
+
+The `sync` package provides concrete atomic types: `AtomicBool`,
+`AtomicU8`, `AtomicU32`, `AtomicU64`, `AtomicUsize`, `AtomicI32`,
+`AtomicI64`, `AtomicIsize`, and `AtomicPtr`. There is no generic
+atomic and no lock fallback: every operation is one hardware atomic
+instruction, and an atomic the target cannot do lock-free is a
+compile error. Constructors are `sync.atomic_bool(...)`,
+`sync.atomic_i64(...)`, and so on, one per type.
+
+An atomic must stay at one address while threads use it. Declare it
+as a `var`, bind `const shared = &counter`, and let `thread.scope`
+children capture `shared`. Every child then operates on the same
+object, and the scope joins them before `counter` can go away.
+Capturing or copying the atomic value itself makes a separate
+atomic object, so it does not share updates. An unscoped spawn
+cannot take the pointer, because nothing would join the child
+before the atomic's storage ends.
+
+```va
+const fmt = @import("fmt")
+const sync = @import("sync")
+const thread = @import("thread")
+const io = @import("io")
+
+fn main(): void | io.IoError {
+    var counter = sync.atomic_i64(0)
+    const shared = &counter
+    thread.scope {
+        const a = thread.spawn(fn(): void { _ = shared.fetch_add(21, sync.Ordering.acq_rel) })
+        const b = thread.spawn(fn(): void { _ = shared.fetch_add(21, sync.Ordering.acq_rel) })
+        _ = a.join()
+        _ = b.join()
+    }
+    fmt.println("{}", [counter.load(sync.Ordering.acquire)])?
+    return
+}
+```
+
+Output:
+
+```text
+42
+```
+
+Every operation takes an explicit `sync.Ordering`: `relaxed`,
+`acquire`, `release`, `acq_rel`, or `seq_cst`. There is no default.
+Write the ordering as a variant at the call site, as above, so the
+compiler can reject an ordering that is invalid for that operation:
+a load cannot be `release`, a store cannot be `acquire`, a relaxed
+`sync.fence(...)` orders nothing and is rejected, and a
+compare-exchange failure ordering cannot be stronger than its
+success ordering. Passing an ordering stored in a variable is also
+rejected, because the compiler could not check it.
+
+The operations are `load`, `store`, `swap`, `compare_exchange` and
+`compare_exchange_weak` (returning `[old_value, succeeded]`),
+`fetch_add`, `fetch_sub`, `fetch_and`, `fetch_or`, and `fetch_xor`
+on the integer types, `fetch_and`/`fetch_or`/`fetch_xor` on
+`AtomicBool`, and byte-offset `fetch_add`/`fetch_sub` on
+`AtomicPtr`, which stores a `?*u8`. Fetch operations return the old
+value. `sync.fence(ordering)` orders memory accesses around a
+point without touching a particular atomic.
+
+Each `fmt.println` and `fmt.eprintln` call is also synchronized:
+the whole line, including its newline, is written as one unit, so
+lines from concurrent threads do not interleave. Arguments are
+evaluated before the output lock is taken, so a nested `println`
+inside an argument cannot deadlock. `fmt.print`, `fmt.eprint`, and
+writing to a general `io.Writer` are not synchronized for you;
+that remains the caller's problem.
+
+## Parallel chunks
+
+`thread.parallel_chunks` transforms one slice into another in
+parallel. Workers share the read-only input, each receives a
+disjoint output chunk, and the caller waits for every worker
+before returning. No thread pool is kept.
+
+```va
+const fmt = @import("fmt")
+const thread = @import("thread")
+const io = @import("io")
+
+fn double_chunk(input: []const i32, output: []i32): void {
+    var i: usize = 0
+    while i < input.len {
+        output[i] = input[i] * 2
+        i = i + 1
+    }
+    return
+}
+
+fn main(): void | io.IoError {
+    const input = [1, 2, 3, 4]
+    var output = [0, 0, 0, 0]
+    const r = thread.parallel_chunks(i32, i32, input[0..4], output[0..4], 2, double_chunk)
+    if @is_error(r) {
+        fmt.println("worker panicked")?
+        return
+    }
+    fmt.println("{} {} {} {}", [output[0], output[1], output[2], output[3]])?
+    return
+}
+```
+
+Output:
+
+```text
+2 4 6 8
+```
+
+The element types are generic, and both must be safe to cross
+threads under the rule above: an element containing a slice,
+pointer, string view, container, or function value is rejected,
+because it could alias storage outside its chunk. The worker must
+be a named function or a closure literal whose captures are safe
+to share; a function value from a parameter or field is rejected.
+
+The defined cases are part of the contract:
+
+- `input.len != output.len` panics before any worker starts.
+- Overlapping input and output storage panics before any worker
+  starts, including partial overlap.
+- Empty input succeeds without calling the worker.
+- `workers == 0` runs the worker once on the calling thread. A
+  panic there propagates as a panic, because there is no worker
+  boundary to catch it.
+- With `workers >= 1`, every chunk runs on a worker thread. A
+  worker panic is returned as `thread.PanicError.Panicked` after
+  all workers have been joined; output chunks that finished keep
+  their writes. More workers than elements behaves as one chunk
+  per element.
 
 ## Cancellation with backdrop
 
@@ -489,12 +623,13 @@ prefer `with_timeout` for now.
 
 Honest status, so you do not go looking for pieces that do not exist:
 
-- The `sync` and channel libraries are not yet written. Mutexes,
-  condition variables, atomics, and message-passing channels are
-  designed, but there is no `sync.Mutex` to import today. Programs
-  that need shared mutable state between threads must structure the
-  work as fan-out and join, or drop to `unsafe` with full knowledge
-  of the risk.
+- Atomics exist, but mutexes, read-write locks, frozen values,
+  condition variables, once, semaphore, wait groups, and channels
+  are designed and not yet written. There is no `sync.Mutex` to
+  import today. Programs that need shared mutable state beyond an
+  atomic must structure the work as fan-out and join, use
+  `parallel_chunks`, or drop to `unsafe` with full knowledge of
+  the risk.
 - There is no async runtime, no task pool, and no netpoller. Threads
   are OS threads. Lightweight tasks, if they come, will live inside
   an explicitly created executor with an explicit allocator, never a
@@ -524,6 +659,11 @@ Honest status, so you do not go looking for pieces that do not exist:
   cooperative. A thread that never looks never stops.
 - Passing the backdrop as a later parameter, or not at all. First
   parameter, by convention, in every function that can block.
+- Capturing an atomic value itself in a scope child. That copies
+  it into a separate object. Capture `&counter` so every child
+  shares one address.
+- Storing an ordering in a variable and passing that. Write the
+  variant at the call site so the compiler can validate it.
 
 ## Summary
 
@@ -544,7 +684,9 @@ Honest status, so you do not go looking for pieces that do not exist:
   returns a backdrop and a cancel source; cancel propagates to
   children. Poll `bd.is_done()`, or test `bd.check()` with
   `@is_error`. Blocking functions take the backdrop first.
-- `sync` primitives and channels are designed but not yet written.
+- Atomics and `parallel_chunks` exist. Mutexes, frozen values,
+  channels, and the other blocking `sync` primitives are designed
+  but not yet written.
 
 ## Exercises
 

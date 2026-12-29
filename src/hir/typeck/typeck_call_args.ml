@@ -1,0 +1,272 @@
+open Typeck_state
+module Ast = Va_syntax.Ast
+module T = Typeck_types
+open Typeck_expr_common
+
+(* Atomic ordering is part of the operation's meaning, so it is
+   written as an enum variant and validated here. The parameter name
+   in the sync package says which operation it belongs to. *)
+let ordering_variant (e : Ast.expr) =
+  match e.Ast.edesc with
+  | Ast.Expr_name ids -> (
+      match List.rev ids with
+      | last :: _
+        when List.mem last.Ast.name
+               [ "relaxed"; "acquire"; "release"; "acq_rel"; "seq_cst" ] ->
+          Some last.Ast.name
+      | _ -> None)
+  | Ast.Expr_field (_, id)
+    when List.mem id.Ast.name
+           [ "relaxed"; "acquire"; "release"; "acq_rel"; "seq_cst" ] ->
+      Some id.Ast.name
+  | Ast.Expr_dot_shorthand id
+    when List.mem id.Ast.name
+           [ "relaxed"; "acquire"; "release"; "acq_rel"; "seq_cst" ] ->
+      Some id.Ast.name
+  | _ -> None
+
+let ordering_rank = function
+  | "relaxed" -> 0
+  | "acquire" | "release" -> 1
+  | "acq_rel" -> 2
+  | _ -> 3
+
+let check_ordering ctx pname (a : Ast.arg) =
+  let allowed =
+    match pname with
+    | Some "load_ordering" -> Some [ "relaxed"; "acquire"; "seq_cst" ]
+    | Some "store_ordering" -> Some [ "relaxed"; "release"; "seq_cst" ]
+    | Some "fence_ordering" ->
+        Some [ "acquire"; "release"; "acq_rel"; "seq_cst" ]
+    | Some "rmw_ordering" | Some "success" ->
+        Some [ "relaxed"; "acquire"; "release"; "acq_rel"; "seq_cst" ]
+    | Some "failure" -> Some [ "relaxed"; "acquire"; "seq_cst" ]
+    | _ -> None
+  in
+  match allowed with
+  | None -> None
+  | Some allowed -> (
+      match ordering_variant a.arg_expr with
+      | None ->
+          error ctx "E0318" a.arg_span
+            "write the memory ordering as an enum variant at the call site, \
+             for example `sync.Ordering.acquire`, so the compiler can check it \
+             is valid for this operation";
+          None
+      | Some variant ->
+          if not (List.mem variant allowed) then
+            error ctx "E0318" a.arg_span
+              ("memory ordering `" ^ variant
+             ^ "` is not valid for this atomic operation. Use one of: "
+             ^ String.concat ", " allowed);
+          Some variant)
+
+let rec mentions_atomic64 = function
+  | Hir.Ty_named path -> List.mem "AtomicU64" path || List.mem "AtomicI64" path
+  | Hir.Ty_pointer t
+  | Hir.Ty_many_pointer t
+  | Hir.Ty_sentinel_pointer (_, t)
+  | Hir.Ty_optional t
+  | Hir.Ty_range t
+  | Hir.Ty_slice (t, _)
+  | Hir.Ty_array (_, t) ->
+      mentions_atomic64 t
+  | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists mentions_atomic64 ts
+  | Hir.Ty_record fields ->
+      List.exists (fun (_, t, _) -> mentions_atomic64 t) fields
+  | Hir.Ty_error_union (t, _) -> mentions_atomic64 t
+  | Hir.Ty_fn f ->
+      List.exists (fun (_, t, _) -> mentions_atomic64 t) f.Hir.params
+      || mentions_atomic64 f.Hir.ret
+  | Hir.Ty_join_handle t -> mentions_atomic64 t
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+let check_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr ~skip_first
+    =
+  let params =
+    if skip_first then
+      match fn_ty.Hir.params with _ :: rest -> rest | [] -> []
+    else fn_ty.Hir.params
+  in
+  let fixed, rest =
+    List.partition (fun (_, _, is_rest) -> not is_rest) params
+  in
+  let rest_elem =
+    match rest with
+    | [ (_, Hir.Ty_slice (elem, _), _) ] -> Some elem
+    | _ -> None
+  in
+  let total_args = List.length args in
+  (* Bind first, check in written order: D-SYN-9 evaluates arguments left
+     to right as written, while named arguments bind by parameter name.
+     HIR keeps written order; MIR reorders values into parameter order. *)
+  let consumed = ref [] in
+  List.iter
+    (fun (a : Ast.arg) ->
+      match a.arg_name with
+      | Some id -> (
+          let name = id.Ast.name in
+          if List.mem name !consumed then
+            error ctx "E0302" a.arg_span
+              ("duplicate named argument `" ^ name ^ "`");
+          match
+            List.find_opt (fun (pname, _, _) -> pname = Some name) fixed
+          with
+          | Some _ -> consumed := name :: !consumed
+          | None ->
+              error ctx "E0302" a.arg_span ("no parameter named `" ^ name ^ "`")
+          )
+      | None -> ())
+    args;
+  let remaining =
+    ref
+      (List.filter
+         (fun (pname, _, _) ->
+           match pname with
+           | Some n -> not (List.mem n !consumed)
+           | None -> true)
+         fixed)
+  in
+  let positional_args =
+    List.filter (fun (a : Ast.arg) -> a.arg_name = None) args
+  in
+  let too_many_reported = ref false in
+  let orderings = ref [] in
+  if
+    ctx.target.Va_base.Target.ptr_bits < 64
+    && (List.exists (fun (_, t, _) -> mentions_atomic64 t) fn_ty.Hir.params
+       || mentions_atomic64 fn_ty.Hir.ret)
+  then
+    error ctx "E0300" span
+      "64-bit atomics are not supported on this target, and VA does not        \
+       fall back to a lock. Use a pointer-sized atomic instead";
+  let check_one (pname : string option) (a : Ast.arg) expected =
+    (match expected with
+    | Some (Hir.Ty_named path) when List.mem "Ordering" path -> (
+        match check_ordering ctx pname a with
+        | Some variant ->
+            orderings := (pname, variant, a.arg_span) :: !orderings
+        | None -> ())
+    | _ -> ());
+    let he : Hir.expr = check_expr ctx env ~expected a.arg_expr in
+    (match expected with
+    | Some t ->
+        if not (T.assignable ctx he.ety t) then
+          let expected_s, found_s = Hir_pp.mismatch_pair t he.ety in
+          error ctx "E0303" a.arg_span
+            ("argument type mismatch: expected " ^ expected_s ^ ", found "
+           ^ found_s)
+    | None -> ());
+    {
+      Hir.aname = Option.map (fun id -> id.Ast.name) a.arg_name;
+      aspread = a.arg_spread;
+      aexpr = he;
+      aspan = a.arg_span;
+    }
+  in
+  (* Passing an address (or a known pointer alias) to a call may mutate
+     the target, so any earlier check on it no longer holds. *)
+  List.iter
+    (fun (a : Ast.arg) ->
+      let rec root (e : Ast.expr) =
+        match e.Ast.edesc with
+        | Ast.Expr_name [ id ] -> Some id.Ast.name
+        | Ast.Expr_field (r, _) | Ast.Expr_index (r, _) -> root r
+        | _ -> None
+      in
+      match a.arg_expr.Ast.edesc with
+      | Ast.Expr_unary (Ast.Addr, operand) -> (
+          match root operand with
+          | Some name -> invalidate_narrowing ctx env name
+          | None -> ())
+      | Ast.Expr_name [ id ] -> (
+          match
+            List.find_opt
+              (fun (ptr, _, _, _) -> ptr = id.Ast.name)
+              !(ctx.aliases)
+          with
+          | Some (_, target, _, _) ->
+              let root_name =
+                match String.index_opt target '.' with
+                | Some i -> String.sub target 0 i
+                | None -> target
+              in
+              invalidate_narrowing ctx env root_name
+          | None -> ())
+      | _ -> ())
+    args;
+  let hargs =
+    List.map
+      (fun (a : Ast.arg) ->
+        match a.arg_name with
+        | Some id -> (
+            match
+              List.find_opt
+                (fun (pname, _, _) -> pname = Some id.Ast.name)
+                fixed
+            with
+            | Some (pname, ty, _) -> check_one pname a (Some ty)
+            | None -> check_one None a None)
+        | None -> (
+            match !remaining with
+            | (pname, ty, _) :: prest ->
+                remaining := prest;
+                if a.arg_spread then
+                  error ctx "E0302" a.arg_span
+                    "spread argument only allowed for a rest parameter";
+                check_one pname a (Some ty)
+            | [] -> (
+                match rest_elem with
+                | Some elem ->
+                    if a.arg_spread then (
+                      if positional_args <> args then
+                        error ctx "E0302" a.arg_span
+                          "spread must be the only rest argument";
+                      let he = check_expr ctx env ~expected:None a.arg_expr in
+                      (match he.ety with
+                      | Hir.Ty_slice (e, _) | Hir.Ty_array (_, e) ->
+                          if not (T.assignable ctx e elem) then
+                            error ctx "E0303" a.arg_span
+                              "spread slice element type mismatch"
+                      | t ->
+                          error ctx "E0303" a.arg_span
+                            ("spread of non-slice type " ^ Hir_pp.ty_to_string t));
+                      {
+                        Hir.aname = None;
+                        aspread = true;
+                        aexpr = he;
+                        aspan = a.arg_span;
+                      })
+                    else check_one None a (Some elem)
+                | None ->
+                    if fn_ty.Hir.variadic then check_one None a None
+                    else (
+                      if not !too_many_reported then (
+                        too_many_reported := true;
+                        error ctx "E0302" span
+                          ("too many arguments: expected "
+                          ^ string_of_int (List.length fixed)
+                          ^ ", got " ^ string_of_int total_args));
+                      check_one None a None))))
+      args
+  in
+  (match
+     ( List.find_opt (fun (n, _, _) -> n = Some "success") !orderings,
+       List.find_opt (fun (n, _, _) -> n = Some "failure") !orderings )
+   with
+  | Some (_, success, _), Some (_, failure, fspan)
+    when ordering_rank failure > ordering_rank success ->
+      error ctx "E0318" fspan
+        ("the failure ordering `" ^ failure
+       ^ "` is stronger than the success ordering `" ^ success
+       ^ "`. Weaken the failure ordering or strengthen the success ordering")
+  | _ -> ());
+  if !remaining <> [] then
+    error ctx "E0302" span
+      ("too few arguments: expected "
+      ^ string_of_int (List.length fixed)
+      ^ ", got " ^ string_of_int total_args);
+  hargs

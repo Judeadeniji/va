@@ -226,13 +226,29 @@ let qualify_path st names =
         match names with
         | [ name ] -> (
             match t.tmodule with
-            | Some canonical when List.mem name t.tenv_members ->
+            | Some canonical
+              when List.mem name t.tenv_members
+                   || canonical = "thread"
+                      && (name = "spawn" || name = "scope") ->
+                (* [spawn]/[scope] are compiler forms of the thread
+                   package itself, so a generic defined there names
+                   them bare and they qualify like members. *)
                 Some [ internal_segment canonical; name ]
             | _ -> None)
         | head :: rest -> (
+            (* Imports win over members: an import alias is also a
+               member binding, and [mem.Allocator] inside a
+               collections template means the imported mem, not a
+               member of collections. A path rooted at a plain
+               defining-module member, such as
+               [PanicError.Panicked], qualifies as a whole. *)
             match List.assoc_opt head t.tenv_imports with
             | Some canonical -> Some (internal_segment canonical :: rest)
-            | None -> None)
+            | None -> (
+                match t.tmodule with
+                | Some canonical when List.mem head t.tenv_members ->
+                    Some (internal_segment canonical :: head :: rest)
+                | _ -> None))
         | [] -> None)
   in
   match env_qualified with

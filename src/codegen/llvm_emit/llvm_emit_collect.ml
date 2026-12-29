@@ -119,6 +119,7 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                    in
                    String.starts_with ~prefix:"__va_host_" last
                    || String.starts_with ~prefix:"__va_backdrop_" last
+                   || String.starts_with ~prefix:"__va_atomic_" last
                    || last = "__va_now_ns"
                    || last = "__va_captured_errno_value"
                    || List.mem last [ "memcpy"; "memmove"; "memset"; "memcmp" ])
@@ -188,6 +189,7 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                              (String.starts_with ~prefix:"__va_host_" target
                              || String.starts_with ~prefix:"__va_backdrop_"
                                   target
+                             || String.starts_with ~prefix:"__va_atomic_" target
                              || target = "__va_now_ns"
                              || target = "__va_captured_errno_value")
                       then add target (signature_decl ctx target callee);

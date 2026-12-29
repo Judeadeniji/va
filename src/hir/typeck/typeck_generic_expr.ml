@@ -251,10 +251,12 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                     with
                     | Some result -> Some (t, result)
                     | None ->
-                        if rest = [] then None
-                        else (
-                          st.diags <- diags_before;
-                          try_candidates rest))
+                        (* A failed generic candidate is not yet an
+                           error: the call may resolve through a
+                           non-generic method route, such as a sync
+                           atomic [swap] beside generic [mem.swap]. *)
+                        st.diags <- diags_before;
+                        try_candidates rest)
               in
               match try_candidates candidates with
               | Some (t, (targs, extra_args)) ->
