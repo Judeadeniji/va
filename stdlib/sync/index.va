@@ -26,6 +26,8 @@
 /// an ordering that is invalid for that operation. There is no
 /// default ordering.
 
+const builtin = @import("builtin")
+
 pub enum Ordering {
     relaxed,
     acquire,
@@ -268,48 +270,88 @@ fn atomic_u64_encode(v: u64): u64 {
 }
 
 pub fn atomic_u64_load(self: *AtomicU64, load_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_load(atomic_u64_ptr(self), i32(8), ordering_code(load_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_load(atomic_u64_ptr(self), i32(8), ordering_code(load_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_u64_store(self: *AtomicU64, value: u64, store_ordering: Ordering): void {
-    unsafe { __va_atomic_store(atomic_u64_ptr(self), i32(8), atomic_u64_encode(value), ordering_code(store_ordering)) }
-    return
+    if builtin.ptr_bits == 64 {
+        unsafe { __va_atomic_store(atomic_u64_ptr(self), i32(8), atomic_u64_encode(value), ordering_code(store_ordering)) }
+        return
+    } else {
+        return
+    }
 }
 
 pub fn atomic_u64_swap(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_swap(atomic_u64_ptr(self), i32(8), atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_swap(atomic_u64_ptr(self), i32(8), atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_u64_compare_exchange(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
-    var ok: i32 = 0
-    const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
-    return [atomic_u64_decode(raw), ok != 0]
+    if builtin.ptr_bits == 64 {
+        var ok: i32 = 0
+        const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
+        return [atomic_u64_decode(raw), ok != 0]
+    } else {
+        return [0, false]
+    }
 }
 
 pub fn atomic_u64_compare_exchange_weak(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
-    var ok: i32 = 0
-    const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
-    return [atomic_u64_decode(raw), ok != 0]
+    if builtin.ptr_bits == 64 {
+        var ok: i32 = 0
+        const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
+        return [atomic_u64_decode(raw), ok != 0]
+    } else {
+        return [0, false]
+    }
 }
 
 pub fn atomic_u64_fetch_add(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 0, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 0, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_u64_fetch_sub(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 1, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 1, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_u64_fetch_and(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 2, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 2, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_u64_fetch_or(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 3, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 3, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_u64_fetch_xor(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
-    return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 4, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 4, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub struct AtomicUsize {
@@ -466,48 +508,88 @@ fn atomic_i64_encode(v: i64): u64 {
 }
 
 pub fn atomic_i64_load(self: *AtomicI64, load_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_load(atomic_i64_ptr(self), i32(8), ordering_code(load_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_load(atomic_i64_ptr(self), i32(8), ordering_code(load_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_i64_store(self: *AtomicI64, value: i64, store_ordering: Ordering): void {
-    unsafe { __va_atomic_store(atomic_i64_ptr(self), i32(8), atomic_i64_encode(value), ordering_code(store_ordering)) }
-    return
+    if builtin.ptr_bits == 64 {
+        unsafe { __va_atomic_store(atomic_i64_ptr(self), i32(8), atomic_i64_encode(value), ordering_code(store_ordering)) }
+        return
+    } else {
+        return
+    }
 }
 
 pub fn atomic_i64_swap(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_swap(atomic_i64_ptr(self), i32(8), atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_swap(atomic_i64_ptr(self), i32(8), atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_i64_compare_exchange(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
-    var ok: i32 = 0
-    const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
-    return [atomic_i64_decode(raw), ok != 0]
+    if builtin.ptr_bits == 64 {
+        var ok: i32 = 0
+        const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
+        return [atomic_i64_decode(raw), ok != 0]
+    } else {
+        return [0, false]
+    }
 }
 
 pub fn atomic_i64_compare_exchange_weak(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
-    var ok: i32 = 0
-    const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
-    return [atomic_i64_decode(raw), ok != 0]
+    if builtin.ptr_bits == 64 {
+        var ok: i32 = 0
+        const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
+        return [atomic_i64_decode(raw), ok != 0]
+    } else {
+        return [0, false]
+    }
 }
 
 pub fn atomic_i64_fetch_add(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 0, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 0, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_i64_fetch_sub(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 1, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 1, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_i64_fetch_and(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 2, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 2, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_i64_fetch_or(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 3, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 3, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub fn atomic_i64_fetch_xor(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
-    return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 4, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    if builtin.ptr_bits == 64 {
+        return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 4, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
+    } else {
+        return 0
+    }
 }
 
 pub struct AtomicIsize {
