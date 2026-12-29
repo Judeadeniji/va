@@ -333,6 +333,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       ctx0 with
       user_modules = imported.user_modules;
       module_ids = imported.module_ids;
+      same_package_modules = imported.same_package_modules;
       imported_structs = imported.imported_structs;
       imported_enums = imported.imported_enums;
       imported_aliases = imported.imported_aliases;
@@ -404,6 +405,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       ctx_base with
       user_modules = imported.user_modules;
       module_ids = imported.module_ids;
+      same_package_modules = imported.same_package_modules;
       imported_structs = imported.imported_structs;
       imported_enums = imported.imported_enums;
       imported_aliases = imported.imported_aliases;

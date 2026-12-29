@@ -11,7 +11,21 @@ val resolve_import : from_file:string -> string -> import_resolution
     [x.va] and [x/index.va] existing is [Ambiguous]. *)
 
 val resolve_import_path : from_file:string -> string -> string option
+
+val import_error :
+  ?target:Va_base.Target.t -> from_file:string -> string -> string option
+
 val stdlib_names : string list
-val resolve_manifest_import : from_file:string -> string -> string option
-val manifest_check : string -> (string list, string) result
+(** The one clear diagnostic for an import that cannot resolve because it is
+    ambiguous or escapes its package, if any. Resolution itself never prints. *)
+
+val resolve_manifest_import :
+  ?target:Va_base.Target.t -> from_file:string -> string -> string option
+
+val manifest_check :
+  ?target:Va_base.Target.t -> string -> (string list, string) result
+
 val resolve_entry : allow_lib:bool -> string option
+
+val package_identity : string -> string
+(** Canonical package root of a file, for pub(package) checks. *)

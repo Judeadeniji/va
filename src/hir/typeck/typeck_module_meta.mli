@@ -1,6 +1,7 @@
 type imported = {
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;
+  same_package_modules : string list;
   imported_structs : (string * Hir.field list) list;
   imported_enums : (string * bool * Hir.variant list * Hir.visibility) list;
   imported_aliases : (string * Hir.ty * Hir.visibility) list;
@@ -19,7 +20,7 @@ val exports_of_items :
     evaluated const value carried in each member. *)
 
 val process_imports :
-  user_modules:(string * string * Hir.member list) list ->
+  user_modules:(string * string * bool * Hir.member list) list ->
   import_aliases:(string * string) list ->
   imported
 (** Qualify imported nominal types by canonical defining path and seed

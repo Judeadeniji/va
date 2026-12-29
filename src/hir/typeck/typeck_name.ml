@@ -325,8 +325,10 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
         (* Granular field visibility: imported struct fields are private
            unless pub (user ruling 2026-12-28). *)
         (match path with
-        | [ _module_id; sname ] -> (
-            (* Qualified imported type: fields are private unless pub. *)
+        | [ module_id; sname ] -> (
+            (* Qualified imported type: fields are private unless pub;
+               pub(package) fields only inside the defining package,
+               including when reached through a value. *)
             match T.struct_fields ctx path with
             | Some fields -> (
                 match
@@ -339,6 +341,13 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                       ("field `" ^ id.name ^ "` of `" ^ sname
                      ^ "` is private, so it cannot be read here. Mark the \
                         field `pub` if it should be shared")
+                | Some { Hir.fvis = Hir.Pub_package; _ }
+                  when not (List.mem module_id ctx.same_package_modules) ->
+                    error ctx "E0202" span
+                      ("field `" ^ id.name ^ "` of `" ^ sname
+                     ^ "` is pub(package), so it can only be used inside its \
+                        own package. Mark the field `pub` if other packages \
+                        should use it")
                 | _ -> ())
             | None -> ())
         | [ sname ] -> (

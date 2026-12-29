@@ -28,7 +28,7 @@ val lower_expr :
 val lower_module_with_imports :
   target:Va_base.Target.t ->
   ?name:string ->
-  imports:(string * string * Hir.module_) list ->
+  imports:(string * string * bool * Hir.module_) list ->
   string ->
   (Hir.module_, Va_base.Diagnostic.t list) result
 (** Like [lower_module] with user modules resolved by the driver: [imports] maps

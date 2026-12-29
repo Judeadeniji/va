@@ -27,17 +27,24 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
             with
             | Some _ as p -> p
             | None ->
-                Driver_modules.resolve_manifest_import ~from_file:file literal
+                Driver_modules.resolve_manifest_import ~target ~from_file:file
+                  literal
           with
           | None ->
               if List.mem literal Driver_modules.stdlib_names then
                 load_imports acc rest
               else
                 Error
-                  (Printf.sprintf
-                     "error[E0202]: unknown import \"%s\" from %s: no such \
-                      file, manifest dependency, or stdlib package"
-                     literal file)
+                  (match
+                     Driver_modules.import_error ~target ~from_file:file literal
+                   with
+                  | Some msg -> msg
+                  | None ->
+                      Printf.sprintf
+                        "error[E0202]: unknown import \"%s\" from %s: no such \
+                         file, manifest dependency, or stdlib package. Check \
+                         the path, or declare it in va.toml"
+                        literal file)
           | Some path -> (
               match read_source path with
               | Error msg -> Error msg
@@ -65,7 +72,12 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
           Va_hir.lower_module_with_imports ~target
             ~imports:
               (List.map
-                 (fun (lit, path, hir) -> (lit, canonical_path path, hir))
+                 (fun (lit, path, hir) ->
+                   ( lit,
+                     canonical_path path,
+                     Driver_modules.package_identity file
+                     = Driver_modules.package_identity path,
+                     hir ))
                  imports)
             source
         with
@@ -332,7 +344,7 @@ let build (config : Cli.config) =
   validate_sanitize config;
   match
     Result.bind source (fun source ->
-        match Driver_modules.manifest_check file with
+        match Driver_modules.manifest_check ~target file with
         | Error msg -> Error msg
         | Ok native_libs ->
             Result.map
@@ -371,7 +383,7 @@ let check config =
   match read_source path with
   | Error msg -> fail msg
   | Ok source -> (
-      match Driver_modules.manifest_check path with
+      match Driver_modules.manifest_check ~target path with
       | Error msg -> fail msg
       | Ok _ -> (
           match load_hir ~config ~target ~visited:[] ~file:path source with

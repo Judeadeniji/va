@@ -25,6 +25,7 @@ type ctx = {
   aliases : (string * string * Span.t * Span.t) list ref;
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;
+  same_package_modules : string list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
   comptime_params : (string * string list) list;

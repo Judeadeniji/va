@@ -162,6 +162,7 @@ let qualify_fields module_id type_names fields =
 type imported = {
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;
+  same_package_modules : string list;
   imported_structs : (string * Hir.field list) list;
   imported_enums : (string * bool * Hir.variant list * Hir.visibility) list;
   imported_aliases : (string * Hir.ty * Hir.visibility) list;
@@ -178,7 +179,7 @@ type imported = {
 let process_imports ~user_modules ~import_aliases =
   let modules =
     List.map
-      (fun (literal, canonical, members) ->
+      (fun (literal, canonical, same_package, members) ->
         let type_names =
           List.filter_map
             (fun (m : Hir.member) ->
@@ -218,21 +219,21 @@ let process_imports ~user_modules ~import_aliases =
               })
             members
         in
-        (literal, canonical, members))
+        (literal, canonical, same_package, members))
       user_modules
   in
   let user_modules =
     List.concat_map
-      (fun (literal, canonical, members) ->
+      (fun (literal, canonical, same_package, members) ->
         [ (literal, members); (canonical, members) ])
       modules
   in
   let module_ids =
-    List.map (fun (literal, canonical, _) -> (literal, canonical)) modules
+    List.map (fun (literal, canonical, _, _) -> (literal, canonical)) modules
   in
   let imported_structs =
     List.concat_map
-      (fun (_, canonical, members) ->
+      (fun (_, canonical, _, members) ->
         List.filter_map
           (fun (m : Hir.member) ->
             match m.Hir.mem_kind with
@@ -244,7 +245,7 @@ let process_imports ~user_modules ~import_aliases =
   in
   let struct_layouts =
     List.concat_map
-      (fun (_, canonical, members) ->
+      (fun (_, canonical, _, members) ->
         List.filter_map
           (fun (m : Hir.member) ->
             match m.Hir.mem_kind with
@@ -256,7 +257,7 @@ let process_imports ~user_modules ~import_aliases =
   in
   let imported_enums =
     List.concat_map
-      (fun (_, canonical, members) ->
+      (fun (_, canonical, _, members) ->
         List.filter_map
           (fun (m : Hir.member) ->
             match m.Hir.mem_kind with
@@ -272,7 +273,7 @@ let process_imports ~user_modules ~import_aliases =
   in
   let imported_aliases =
     List.concat_map
-      (fun (_, canonical, members) ->
+      (fun (_, canonical, _, members) ->
         List.filter_map
           (fun (m : Hir.member) ->
             match m.Hir.mem_kind with
@@ -287,7 +288,7 @@ let process_imports ~user_modules ~import_aliases =
   in
   let members_of_canonical canonical =
     List.find_map
-      (fun (_, c, members) -> if c = canonical then Some members else None)
+      (fun (_, c, _, members) -> if c = canonical then Some members else None)
       modules
   in
   let rec const_entries prefix members depth =
@@ -327,14 +328,19 @@ let process_imports ~user_modules ~import_aliases =
   let comptime_entries =
     List.concat_map
       (fun (alias, literal) ->
-        match List.find_opt (fun (lit, _, _) -> lit = literal) modules with
-        | Some (_, _, members) -> const_entries alias members 0
+        match List.find_opt (fun (lit, _, _, _) -> lit = literal) modules with
+        | Some (_, _, _, members) -> const_entries alias members 0
         | None -> [])
       import_aliases
   in
   {
     user_modules;
     module_ids;
+    same_package_modules =
+      List.filter_map
+        (fun (_, canonical, same_package, _) ->
+          if same_package then Some canonical else None)
+        modules;
     imported_structs;
     imported_enums;
     imported_aliases;

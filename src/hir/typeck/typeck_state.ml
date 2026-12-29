@@ -20,6 +20,7 @@ type ctx = {
   aliases : (string * string * Va_base.Span.t * Va_base.Span.t) list ref;
   user_modules : (string * Hir.member list) list;
   module_ids : (string * string) list;
+  same_package_modules : string list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_fns : Typeck_comptime.fn_decl list;
   comptime_params : (string * string list) list;
@@ -80,6 +81,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     aliases = ref [];
     user_modules;
     module_ids = [];
+    same_package_modules = [];
     comptime_consts = [];
     comptime_fns = [];
     comptime_params = [];

@@ -95,9 +95,9 @@ let package_identity file =
   canonical
     (Option.value (package_root_of_file file) ~default:(Filename.dirname file))
 
-let manifest_deps manifest_path =
+let manifest_deps ?target manifest_path =
   let root = Filename.dirname manifest_path in
-  match Driver_package.parse_manifest manifest_path with
+  match Driver_package.parse_manifest ?target manifest_path with
   | Error _ -> []
   | Ok (manifest, _) ->
       List.filter_map
@@ -113,7 +113,7 @@ let manifest_deps manifest_path =
                 | None -> None))
         manifest.mdeps
 
-let dep_base ~from_file literal =
+let dep_base ?target ~from_file literal =
   match find_manifest from_file with
   | None -> None
   | Some manifest -> (
@@ -123,7 +123,7 @@ let dep_base ~from_file literal =
         | h :: _ -> h
         | [] -> literal
       in
-      match List.assoc_opt head (manifest_deps manifest) with
+      match List.assoc_opt head (manifest_deps ?target manifest) with
       | None -> None
       | Some dep_path ->
           let rest =
@@ -200,18 +200,38 @@ let resolve_import ~from_file literal =
     else Not_found
 
 let ambiguous_error literal first second =
-  Printf.eprintf
+  Printf.sprintf
     "error[E0202]: import \"%s\" is ambiguous: both %s and %s exist. Remove or \
-     rename one of them, or import the file by its full path\n"
+     rename one of them, or import the file by its full path"
     literal first second
 
+(* Resolution never prints: callers report [import_error] once, instead
+   of an ambiguity note here plus a generic unknown-import error there. *)
 let resolve_import_path ~from_file literal =
   match resolve_import ~from_file literal with
   | Resolved path -> Some path
-  | Not_found -> None
-  | Ambiguous (first, second) ->
-      ambiguous_error literal first second;
-      None
+  | Not_found | Ambiguous _ -> None
+
+let manifest_ambiguous ?target ~from_file literal =
+  match dep_base ?target ~from_file literal with
+  | None -> None
+  | Some (_, base, rest) ->
+      let with_ext = Filename.concat base (rest ^ ".va") in
+      let index = Filename.concat (Filename.concat base rest) "index.va" in
+      if rest <> "" && is_file with_ext && is_file index then
+        Some (normalize_path with_ext, normalize_path index)
+      else None
+
+let import_error ?target ~from_file literal =
+  match import_escape_error ~from_file literal with
+  | Some _ as msg -> msg
+  | None -> (
+      match resolve_import ~from_file literal with
+      | Ambiguous (first, second) -> Some (ambiguous_error literal first second)
+      | Resolved _ | Not_found -> (
+          match manifest_ambiguous ?target ~from_file literal with
+          | Some (first, second) -> Some (ambiguous_error literal first second)
+          | None -> None))
 
 let stdlib_names =
   [
@@ -234,8 +254,8 @@ let stdlib_names =
     "sys";
   ]
 
-let resolve_manifest_import ~from_file literal =
-  match dep_base ~from_file literal with
+let resolve_manifest_import ?target ~from_file literal =
+  match dep_base ?target ~from_file literal with
   | None -> None
   | Some (_, base, rest) ->
       let candidates =
@@ -250,9 +270,7 @@ let resolve_manifest_import ~from_file literal =
       in
       let with_ext = Filename.concat base (rest ^ ".va") in
       let index = Filename.concat (Filename.concat base rest) "index.va" in
-      if rest <> "" && is_file with_ext && is_file index then (
-        ambiguous_error literal (normalize_path with_ext) (normalize_path index);
-        None)
+      if rest <> "" && is_file with_ext && is_file index then None
       else
         Option.map normalize_path
           (List.find_opt (fun p -> within ~root:base p && is_file p) candidates)
@@ -315,7 +333,7 @@ let member_chains source binding_names =
    and pub(package) use across package boundaries. Dependency
    manifests met along the way are validated too, so a broken or
    unpinned transitive dependency is not silently carried along. *)
-let check_import_graph ~skip_manifest entry =
+let check_import_graph ?target ~skip_manifest entry =
   let visited = ref [] in
   let checked_manifests =
     ref (match skip_manifest with Some m -> [ canonical m ] | None -> [])
@@ -332,7 +350,7 @@ let check_import_graph ~skip_manifest entry =
   let resolve ~from_file literal =
     match resolve_import_path ~from_file literal with
     | Some _ as path -> path
-    | None -> resolve_manifest_import ~from_file literal
+    | None -> resolve_manifest_import ?target ~from_file literal
   in
   let validate_dep_manifest file =
     match find_manifest file with
@@ -488,7 +506,7 @@ let verify_lockfile manifest_path =
           List.exists
             (fun (dep : Driver_package.dep) ->
               dep.dgit <> None || dep.durl <> None)
-            manifest.Driver_package.mdeps
+            manifest.Driver_package.mall_deps
         then
           Error
             "error[E0202]: this package has git or tarball dependencies but no \
@@ -510,12 +528,14 @@ let verify_lockfile manifest_path =
 
 (* Manifest validation + native libs for the package containing [file],
    plus the import-graph checks above and va.lock verification. *)
-let manifest_check file =
+let manifest_check ?target file =
   match find_manifest file with
   | None ->
-      Result.map (fun () -> []) (check_import_graph ~skip_manifest:None file)
+      Result.map
+        (fun () -> [])
+        (check_import_graph ?target ~skip_manifest:None file)
   | Some manifest_path -> (
-      match Driver_package.parse_manifest manifest_path with
+      match Driver_package.parse_manifest ?target manifest_path with
       | Error msg -> Error msg
       | Ok (manifest, parse_errors) ->
           let validated =
@@ -531,7 +551,8 @@ let manifest_check file =
             (fun () -> manifest.Driver_package.mnative_libs)
             (Result.bind
                (Result.bind validated (fun () ->
-                    check_import_graph ~skip_manifest:(Some manifest_path) file))
+                    check_import_graph ?target
+                      ~skip_manifest:(Some manifest_path) file))
                (fun () -> verify_lockfile manifest_path)))
 
 (* Entry-point resolution for `va build`/`run`/`check`/`test`/`bench`

@@ -142,7 +142,13 @@ let diagnostics_of ?(documents = []) ?(uri = "") target text =
                     let canonical =
                       try Unix.realpath path with Unix.Unix_error _ -> path
                     in
-                    ((literal, canonical, hir) :: imports, diags)
+                    ( ( literal,
+                        canonical,
+                        Driver_modules.package_identity from_file
+                        = Driver_modules.package_identity path,
+                        hir )
+                      :: imports,
+                      diags )
                 | Error _ -> (imports, diags))
             | None -> (imports, diags))
         | Some _ -> (imports, diags)

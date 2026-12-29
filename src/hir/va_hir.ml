@@ -29,8 +29,8 @@ let lower_module_with_imports ~target ?(name = "main") ~imports source =
   | file, [] ->
       let user_modules =
         List.map
-          (fun (literal, canonical, m) ->
-            (literal, canonical, members_of_module m))
+          (fun (literal, canonical, same_package, m) ->
+            (literal, canonical, same_package, members_of_module m))
           imports
       in
       Typeck.lower_file ~target ~name ~user_modules file

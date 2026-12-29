@@ -10,6 +10,8 @@ type dep = {
   dbranch : string option;
   durl : string option;
   dsha256 : string option;
+  dtarget : string option;
+      (* cfg(...) predicate or target triple this dep is conditional on *)
 }
 
 type manifest = {
@@ -17,6 +19,9 @@ type manifest = {
   mversion : string option;
   medition : string option;
   mdeps : dep list;
+  (* dependencies for the active target *)
+  mall_deps : dep list;
+  (* every target's dependencies: the lockfile pins all of them *)
   mnative_libs : string list;
 }
 
@@ -53,8 +58,7 @@ let extract_key value key =
 (* Target predicates in [target.'cfg(...)'.dependencies]: os/arch/
    family/endian/pointer_width comparisons, bare unix/windows, and
    all/any/not. Anything else errors plainly, never silently dropped. *)
-let eval_cfg text =
-  let target = Va_base.Target.default in
+let eval_cfg (target : Va_base.Target.t) text =
   let os = Va_base.Target.os_to_string target.os in
   let arch = Va_base.Target.arch_to_string target.arch in
   let is_unix = Va_base.Target.is_unix target.os in
@@ -160,9 +164,13 @@ let eval_cfg text =
 
 (* [Deps false]: target section not matching this target; entries are
    still parsed and checked, just not used for this build. *)
-type section = Package | Deps of bool | Native | Unknown_section
+type section =
+  | Package
+  | Deps of bool * string option
+  | Native
+  | Unknown_section
 
-let classify_section header errors =
+let classify_section (target : Va_base.Target.t) header errors =
   let unsupported () =
     errors :=
       Printf.sprintf
@@ -176,7 +184,7 @@ let classify_section header errors =
   in
   match header with
   | "[package]" -> Package
-  | "[dependencies]" -> Deps true
+  | "[dependencies]" -> Deps (true, None)
   | "[native]" -> Native
   | _ ->
       let prefix = "[target." and suffix = ".dependencies]" in
@@ -204,8 +212,10 @@ let classify_section header errors =
         | Some inner
           when String.starts_with ~prefix:"cfg(" inner
                && String.ends_with ~suffix:")" inner -> (
-            match eval_cfg (String.sub inner 4 (String.length inner - 5)) with
-            | Ok matches -> Deps matches
+            match
+              eval_cfg target (String.sub inner 4 (String.length inner - 5))
+            with
+            | Ok matches -> Deps (matches, Some inner)
             | Error msg ->
                 errors := msg :: !errors;
                 Unknown_section)
@@ -213,8 +223,10 @@ let classify_section header errors =
             (* Cargo-style triple: [target.x86_64-linux.dependencies]. *)
             match Va_base.Target.parse middle with
             | Some wanted ->
-                let target = Va_base.Target.default in
-                Deps (wanted.os = target.os && wanted.arch = target.arch)
+                Deps
+                  ( wanted.os = target.Va_base.Target.os
+                    && wanted.arch = target.Va_base.Target.arch,
+                    Some middle )
             | None -> unsupported ())
       else unsupported ()
 
@@ -332,6 +344,7 @@ let parse_dep errors key value =
       dbranch = extract_key value "branch";
       durl = extract_key value "url";
       dsha256 = extract_key value "sha256";
+      dtarget = None;
     }
   in
   let sources =
@@ -363,10 +376,11 @@ let parse_dep errors key value =
   | _ -> ());
   dep
 
-let parse_manifest_text text =
+let parse_manifest_text ?(target = Va_base.Target.default) text =
   let section = ref Package in
   let name = ref None and version = ref None and edition = ref None in
-  let deps = ref [] and native_libs = ref [] and errors = ref [] in
+  let deps = ref [] and all_deps = ref [] in
+  let native_libs = ref [] and errors = ref [] in
   List.iter
     (fun raw ->
       let line = String.trim raw in
@@ -377,29 +391,32 @@ let parse_manifest_text text =
           | Some close -> String.sub line 0 (close + 1)
           | None -> line
         in
-        section := classify_section header errors
+        section := classify_section target header errors
       else
         match String.split_on_char '=' line with
         | key :: rest -> (
             let key = String.trim key in
             let value = String.concat "=" rest in
             match !section with
-            | Deps included ->
-                let dep = parse_dep errors key value in
+            | Deps (included, predicate) ->
+                let dep =
+                  { (parse_dep errors key value) with dtarget = predicate }
+                in
+                (* Every target's dependencies are recorded for the
+                   lockfile and pin-checked; only the active target's
+                   are built or resolved. *)
+                all_deps := dep :: !all_deps;
                 if included then
                   if List.exists (fun d -> d.dname = key) !deps then
                     errors :=
                       Printf.sprintf
                         "error[E0202]: duplicate dependency alias `%s` in \
-                         va.toml"
+                         va.toml for this target. Rename one of them, or make \
+                         their target predicates disjoint"
                         key
                       :: !errors
                   else deps := dep :: !deps
-                else
-                  (* Other targets' dependencies are not built here, but
-                     their pins are still checked so a broken entry is
-                     never silently carried along. *)
-                  errors := dep_pin_errors dep @ !errors
+                else errors := dep_pin_errors dep @ !errors
             | Native ->
                 if key = "libs" then native_libs := quoted_values value
                 else
@@ -424,14 +441,15 @@ let parse_manifest_text text =
       mversion = !version;
       medition = !edition;
       mdeps = List.rev !deps;
+      mall_deps = List.rev !all_deps;
       mnative_libs = !native_libs;
     },
     List.rev !errors )
 
-let parse_manifest path =
+let parse_manifest ?target path =
   match read_file path with
   | Error msg -> Error msg
-  | Ok text -> Ok (parse_manifest_text text)
+  | Ok text -> Ok (parse_manifest_text ?target text)
 
 (* SemVer 2.0.0: (major, minor, patch, prerelease, components written);
    the last field sets caret/tilde bounds (^0 is <1.0.0, ^0.0.3 exact). *)

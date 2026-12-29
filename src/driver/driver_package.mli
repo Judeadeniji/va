@@ -7,6 +7,7 @@ type dep = {
   dbranch : string option;
   durl : string option;
   dsha256 : string option;
+  dtarget : string option;
 }
 
 type manifest = {
@@ -14,11 +15,17 @@ type manifest = {
   mversion : string option;
   medition : string option;
   mdeps : dep list;
+  mall_deps : dep list;
   mnative_libs : string list;
 }
 
-val parse_manifest : string -> (manifest * string list, string) result
+val parse_manifest :
+  ?target:Va_base.Target.t -> string -> (manifest * string list, string) result
+
 val dep_pin_errors : dep -> string list
+(** [mdeps] are the dependencies for [target] (host by default); [mall_deps]
+    covers every target, for the lockfile. *)
+
 val valid_package_name : string -> bool
 val version_satisfies : string -> string -> bool
 val valid_version_req : string -> bool

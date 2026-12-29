@@ -20,7 +20,7 @@ val checker : Typeck_state.checker
 val lower_file :
   target:Va_base.Target.t ->
   name:string ->
-  ?user_modules:(string * string * Hir.member list) list ->
+  ?user_modules:(string * string * bool * Hir.member list) list ->
   Va_syntax.Ast.file ->
   (Hir.module_, Va_base.Diagnostic.t list) result
 (** Prune builtin branches, resolve names, typecheck, produce typed HIR. *)
