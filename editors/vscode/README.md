@@ -15,8 +15,7 @@ client for the `va lsp` language server that ships with the VA toolchain.
 - Language server features, provided by `va lsp` over stdio: diagnostics,
   formatting (the canonical `va fmt` rules), hover, go to definition, go to
   type definition, find references, rename with prepare rename, completion
-  (triggered by `.` and by `@` for all 22 intrinsics, with signatures and
-  unsafe notes), signature help (triggered by `(` and `,`),
+  (see below), signature help (triggered by `(` and `,`),
   document symbols, workspace symbols, document highlight, folding ranges,
   selection ranges, semantic tokens, inlay hints, and code actions.
 - Inferred types, from the typechecker rather than guesswork: an
@@ -62,6 +61,24 @@ client for the `va lsp` language server that ships with the VA toolchain.
   go to type definition, references, and rename cover shorthand,
   qualified, and pattern uses, payload field names, and error members
   in union annotations.
+- Completion knows the context. After a dot it offers fields, methods,
+  and variants for inferred receivers too (a copy, a call result, an
+  index, a for-loop variable, a generic instantiation such as
+  `collections.List(i32)` with type arguments substituted), plus `len`
+  for `str`, slice, and array receivers. Optional and error-union
+  receivers offer nothing, because VA rejects member access on them;
+  unwrap with `.?` or `?` first. A leading dot offers shorthand
+  variants from the expected type (annotation, return, assignment,
+  argument, record field, error union), payload constructors insert
+  field placeholders (`Circle(radius: $1)`), and switch arms offer the
+  variants no case covers yet. Named argument and record field names,
+  attributes inside `#[...]`, types in type position, import paths,
+  and all 22 intrinsics after `@` complete in place. Public members of
+  standard library packages and workspace modules you have not imported
+  appear by name and add the import binding when chosen; a module
+  already imported under another alias is offered qualified under that
+  alias instead. The initial list is lean (label, kind, signature);
+  highlighting an item resolves its documentation.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.
@@ -320,18 +337,20 @@ up as features:
   2 MB each. A use the server cannot resolve (the same limit as
   go-to-definition) is left alone rather than guessed at, and renaming
   standard library members is refused.
-- Member completion after `.` needs a receiver the server can resolve: an
-  import alias, a type name, or a variable with a named type annotation
-  (including field chains). A variable whose type is only inferred returns
-  no member items rather than guesses.
+- Member completion after `.` needs a receiver whose type the server can
+  determine, from an annotation, an initializer shape, or the
+  typechecker. A receiver it cannot type returns no member items rather
+  than guesses, and a file with errors elsewhere may type fewer
+  receivers until those are fixed.
 - Inferred types come from the typechecker, so a file that does not
   typecheck shows no inlay hints until the error is fixed. Annotated
   declarations never get a hint, since the type is already written.
 - A shorthand variant (`.Green`) resolves from the expected type a
-  binding annotation or return type supplies, or when exactly one
-  visible enum declares that variant. A shorthand in an argument or
-  assignment position where two visible enums declare the same variant
-  name is left unresolved rather than guessed. The compiler also
+  binding annotation, return type, assignment target, argument
+  parameter, record field, or comparison supplies, or when exactly one
+  visible enum declares that variant. Where none of those names an
+  enum and two visible enums declare the same variant name, it is left
+  unresolved rather than guessed. The compiler also
   rejects some shorthand forms today, a shorthand payload constructor
   and a shorthand error member returned from an error-union function;
   the editor resolves those names for hover and rename, but the

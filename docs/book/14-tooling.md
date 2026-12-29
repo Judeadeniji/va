@@ -378,16 +378,32 @@ importer without touching it. Open buffers win over disk, so diagnostics can dif
 `va check` until you save. Warning policy flags and manifest or lockfile validation remain
 `va check` concerns.
 
-Completion is more than a word list. After a dot it offers the members of an imported module, the
-fields and variants of a type, and the fields of a variable with a named type annotation. Inside
-`@import("...")` it offers standard library package names and sibling modules. Typing `@` offers
-every intrinsic with its signature, a plain explanation, and a note where an `unsafe` block is
-required; hover and signature help cover intrinsics too. Keywords complete as snippets with tab
-stops, and declarations carry their signature and doc comment. Ctrl-click (or go-to-definition)
-follows imports into the defining file, including standard library members such as `fmt.println`,
-and clicking an import alias opens the imported file. Hover shows the signature and doc comment
-from the definition. Intrinsics are the exception: they have no source definition, so ctrl-click
-on one does nothing and hover is the documentation.
+Completion is more than a word list. After a dot it offers the members of an imported module and
+the fields, methods, and variants of the receiver's type, including when that type is only
+inferred: a copy of another value, a call or index result, a for-loop or destructured variable,
+an anonymous record, a chained field, or a generic instantiation such as `collections.List(i32)`,
+whose method signatures show the substituted type arguments. A `str`, slice, or array receiver
+offers `len`; an optional or error-union receiver offers nothing, because VA rejects member access
+on both, so unwrap with `.?` or `?` first and complete on the result. A leading dot offers
+shorthand variants from the expected type (a binding annotation, a return type, an assignment
+target, an argument's parameter type, a record field type, or an error union's error enum), and a
+payload constructor inserts its field names with a tab stop per value, as in
+`Circle(radius: $1)`. Inside a switch, arm completion offers the variants no case covers yet, in
+qualified form, because VA patterns do not parse shorthand. Named argument names, payload and
+record field names, attributes inside `#[...]`, and types in type position complete in place, and
+`enum(error)` is a keyword item alongside `enum`. Public members of standard library packages and
+workspace modules you have not imported appear by their plain name; choosing one inserts the
+qualified name and adds the import binding, and a module already imported under another alias is
+offered qualified under that alias instead of being imported twice. Inside `@import("...")`
+completion offers standard library package names and sibling modules. Typing `@` offers every
+intrinsic with its signature, a plain explanation, and a note where an `unsafe` block is required;
+hover and signature help cover intrinsics too. Keywords complete as snippets with tab stops. The
+initial completion list stays lean, with a label, kind, and signature per item; highlighting an
+item resolves its documentation, the same hover form and doc comment hover shows. Ctrl-click (or
+go-to-definition) follows imports into the defining file, including standard library members such
+as `fmt.println`, and clicking an import alias opens the imported file. Hover shows the signature
+and doc comment from the definition. Intrinsics are the exception: they have no source definition,
+so ctrl-click on one does nothing and hover is the documentation.
 
 Enums and error enums get the same treatment as functions. Hovering a variant, whether at
 its declaration, a qualified use such as `Color.Green`, a shorthand use such as `.Green`, a
