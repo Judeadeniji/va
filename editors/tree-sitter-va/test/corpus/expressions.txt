@@ -1,0 +1,535 @@
+==================
+Operators
+==================
+
+fn f(a: i32, b: i32): i32 {
+    const x = a + b * 2 - 3
+    const y = a +% b -% 1 *% 2
+    const z = a +| b -| 1 *| 2
+    const w = (a << 2) >> 1
+    const v = a & b | a ^ b
+    const ok = a == b && a != 0 || a < b
+    const neg = -a
+    const not = !ok
+    const bits = ~a
+    return x
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (identifier))
+      (parameter
+        (identifier)
+        (identifier)))
+    (identifier)
+    (block
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (binary_expression
+              (identifier)
+              (integer_literal)))
+          (integer_literal)))
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (identifier))
+          (binary_expression
+            (integer_literal)
+            (integer_literal))))
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (identifier))
+          (binary_expression
+            (integer_literal)
+            (integer_literal))))
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (parenthesized_expression
+            (binary_expression
+              (identifier)
+              (integer_literal)))
+          (integer_literal)))
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (identifier))
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (binary_expression
+              (identifier)
+              (integer_literal)))
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (binding_declaration
+        (identifier)
+        (unary_expression
+          (identifier)))
+      (binding_declaration
+        (identifier)
+        (unary_expression
+          (identifier)))
+      (binding_declaration
+        (identifier)
+        (unary_expression
+          (identifier)))
+      (return_statement
+        (identifier)))))
+
+==================
+Calls fields indexes
+==================
+
+fn f(): void {
+    const p = Point { x: 0, y: 0 }
+    const q = mem.Point { x: p.x, y: 2 }
+    const anon = { w: 1.0, h: 2.0 }
+    const first = scores[0]
+    const part = scores[0..3]
+    const rest = scores[2..]
+    const head = scores[..2]
+    const all = scores[..]
+    const tuple_first = pair.0
+    fmt.println("{} {name} {0:.2}", [p.x, total])
+    const named = Shape.Circle(radius: 1.0)
+    const spread = total(base: 100, ...values)
+    thread.scope {
+        spawn()
+    }
+    return
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (identifier)
+    (block
+      (binding_declaration
+        (identifier)
+        (record_literal
+          (type_identifier)
+          (record_field
+            (identifier)
+            (integer_literal))
+          (record_field
+            (identifier)
+            (integer_literal))))
+      (binding_declaration
+        (identifier)
+        (record_literal
+          (field_expression
+            (identifier)
+            (type_identifier))
+          (record_field
+            (identifier)
+            (field_expression
+              (identifier)
+              (identifier)))
+          (record_field
+            (identifier)
+            (integer_literal))))
+      (binding_declaration
+        (identifier)
+        (record_literal
+          (record_field
+            (identifier)
+            (float_literal))
+          (record_field
+            (identifier)
+            (float_literal))))
+      (binding_declaration
+        (identifier)
+        (index_expression
+          (identifier)
+          (integer_literal)))
+      (binding_declaration
+        (identifier)
+        (slice_expression
+          (identifier)
+          (integer_literal)
+          (integer_literal)))
+      (binding_declaration
+        (identifier)
+        (slice_expression
+          (identifier)
+          (integer_literal)))
+      (binding_declaration
+        (identifier)
+        (slice_expression
+          (identifier)
+          (integer_literal)))
+      (binding_declaration
+        (identifier)
+        (slice_expression
+          (identifier)))
+      (binding_declaration
+        (identifier)
+        (field_expression
+          (identifier)
+          (integer_literal)))
+      (call_expression
+        (field_expression
+          (identifier)
+          (identifier))
+        (arguments
+          (argument
+            (string_literal
+              (format_placeholder)
+              (string_content)
+              (format_placeholder)
+              (string_content)
+              (format_placeholder)))
+          (argument
+            (list_literal
+              (field_expression
+                (identifier)
+                (identifier))
+              (identifier)))))
+      (binding_declaration
+        (identifier)
+        (call_expression
+          (field_expression
+            (type_identifier)
+            (type_identifier))
+          (arguments
+            (argument
+              (identifier)
+              (float_literal)))))
+      (binding_declaration
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (argument
+              (identifier)
+              (integer_literal))
+            (argument
+              (identifier)))))
+      (block_argument_expression
+        (field_expression
+          (identifier)
+          (identifier))
+        (block
+          (call_expression
+            (identifier)
+            (arguments))))
+      (return_statement))))
+
+==================
+Variants and shorthand
+==================
+
+fn f(): Color {
+    const a = Color.Green
+    const b: Color = .Blue
+    const c = ParseError.BadDigit
+    return a
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (type_identifier)
+    (block
+      (binding_declaration
+        (identifier)
+        (field_expression
+          (type_identifier)
+          (type_identifier)))
+      (binding_declaration
+        (identifier)
+        (type_identifier)
+        (shorthand_variant
+          (variant_identifier)))
+      (binding_declaration
+        (identifier)
+        (field_expression
+          (type_identifier)
+          (type_identifier)))
+      (return_statement
+        (identifier)))))
+
+==================
+Error and optional handling
+==================
+
+fn f(): i32 | IoError {
+    const data = read()?
+    const maybe: ?i32 = data
+    const value = maybe.?
+    const fallback = maybe || 0
+    if @is_error(data) { return IoError.NotFound }
+    if data is i32 { return data }
+    return value
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (union_type
+      (identifier)
+      (type_identifier))
+    (block
+      (binding_declaration
+        (identifier)
+        (propagate_expression
+          (call_expression
+            (identifier)
+            (arguments))))
+      (binding_declaration
+        (identifier)
+        (type_unary_expression
+          (identifier))
+        (identifier))
+      (binding_declaration
+        (identifier)
+        (unwrap_optional_expression
+          (identifier)))
+      (binding_declaration
+        (identifier)
+        (binary_expression
+          (identifier)
+          (integer_literal)))
+      (if_expression
+        (intrinsic_expression
+          (identifier)
+          (identifier))
+        (block
+          (return_statement
+            (field_expression
+              (type_identifier)
+              (type_identifier)))))
+      (if_expression
+        (is_expression
+          (identifier)
+          (identifier))
+        (block
+          (return_statement
+            (identifier))))
+      (return_statement
+        (identifier)))))
+
+==================
+Intrinsics and casts
+==================
+
+fn f(buf: []u8): usize {
+    const size = @size_of(u32)
+    const slice_size = @size_of([]u8)
+    const align = @align_of(Point)
+    const bytes = []u8(buf)
+    const n = i32(buf.len)
+    const ptr = unsafe { @ptr_cast(buf) }
+    return size
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (slice_type
+          (identifier))))
+    (identifier)
+    (block
+      (binding_declaration
+        (identifier)
+        (intrinsic_expression
+          (identifier)
+          (identifier)))
+      (binding_declaration
+        (identifier)
+        (intrinsic_expression
+          (identifier)
+          (slice_type
+            (identifier))))
+      (binding_declaration
+        (identifier)
+        (intrinsic_expression
+          (identifier)
+          (type_identifier)))
+      (binding_declaration
+        (identifier)
+        (slice_type
+          (applied_type
+            (identifier)
+            (identifier))))
+      (binding_declaration
+        (identifier)
+        (call_expression
+          (identifier)
+          (arguments
+            (argument
+              (field_expression
+                (identifier)
+                (identifier))))))
+      (binding_declaration
+        (identifier)
+        (unsafe_block
+          (block
+            (intrinsic_expression
+              (identifier)
+              (identifier)))))
+      (return_statement
+        (identifier)))))
+
+==================
+Closures
+==================
+
+fn f(): void {
+    const add_base = fn(x: i32): i32 { return x + base }
+    const handler: fn(msg: str): void = write
+    const alloc_fn: fn[alloc](n: usize): []u8 = make
+    return
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (identifier)
+    (block
+      (binding_declaration
+        (identifier)
+        (closure_expression
+          (parameters
+            (parameter
+              (identifier)
+              (identifier)))
+          (identifier)))
+      (block
+        (return_statement
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (binding_declaration
+        (identifier)
+        (closure_expression
+          (parameters
+            (parameter
+              (identifier)
+              (identifier)))
+          (identifier))
+        (identifier))
+      (binding_declaration
+        (identifier)
+        (closure_expression
+          (identifier)
+          (parameters
+            (parameter
+              (identifier)
+              (identifier)))
+          (slice_type
+            (identifier)))
+        (identifier))
+      (return_statement))))
+
+==================
+Literals and strings
+==================
+
+fn f(): void {
+    const a = 0xFF
+    const b = 0o17
+    const c = 0b1010
+    const d = 1_000_000
+    const e = 1.5e10
+    const g = 0x1p3
+    const h = 'x'
+    const i = '\n'
+    const s = "hello {name}, {{literal}}"
+    const raw = r"C:\tmp\va"
+    const banner = ```
+        VA says hello
+        ```
+    return
+}
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (identifier)
+    (block
+      (binding_declaration
+        (identifier)
+        (integer_literal))
+      (binding_declaration
+        (identifier)
+        (integer_literal))
+      (binding_declaration
+        (identifier)
+        (integer_literal))
+      (binding_declaration
+        (identifier)
+        (integer_literal))
+      (binding_declaration
+        (identifier)
+        (float_literal))
+      (binding_declaration
+        (identifier)
+        (float_literal))
+      (binding_declaration
+        (identifier)
+        (char_literal))
+      (binding_declaration
+        (identifier)
+        (char_literal))
+      (binding_declaration
+        (identifier)
+        (string_literal
+          (string_content)
+          (format_placeholder)
+          (string_content)
+          (format_placeholder)
+          (format_placeholder)
+          (string_content)))
+      (binding_declaration
+        (identifier)
+        (raw_string_literal))
+      (binding_declaration
+        (identifier)
+        (fenced_string_literal))
+      (return_statement))))

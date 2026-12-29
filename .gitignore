@@ -13,6 +13,7 @@ _build/
 !GOVERNANCE.md
 !SECURITY.md
 !AGENTS.md
+!editors/**/*.md
 a.out
 a.exe
 

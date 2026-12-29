@@ -1,0 +1,171 @@
+==================
+Error unions and optionals
+==================
+
+fn read(): str | IoError {
+    return "data"
+}
+
+fn maybe(): ?i32 {
+    return null
+}
+
+const value: i32 | ParseError = 1
+const any_error: void | error = void
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters)
+    (union_type
+      (identifier)
+      (type_identifier))
+    (block
+      (return_statement
+        (string_literal
+          (string_content)))))
+  (function_declaration
+    (identifier)
+    (parameters)
+    (type_unary_expression
+      (identifier))
+    (block
+      (return_statement
+        (null))))
+  (binding_declaration
+    (identifier)
+    (union_type
+      (identifier)
+      (type_identifier))
+    (integer_literal))
+  (binding_declaration
+    (identifier)
+    (union_type
+      (identifier)
+      (error_expression))
+    (identifier)))
+
+==================
+Slices arrays pointers
+==================
+
+fn f(a: []u8, b: []const u8, c: [3]i32, d: [_]i32, e: *i32, g: [*]u8, h: [*:0]u8): void {
+    return
+}
+
+const xs: collections.List(i32) = make()
+const handle: thread.JoinHandle(i32) = spawn()
+const pair: (i32, str) = make_pair()
+const record: { w: f64, h: f64 } = make_record()
+
+---
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (slice_type
+          (identifier)))
+      (parameter
+        (identifier)
+        (slice_type
+          (identifier)))
+      (parameter
+        (identifier)
+        (array_type
+          (integer_literal)
+          (identifier)))
+      (parameter
+        (identifier)
+        (array_type
+          (identifier)))
+      (parameter
+        (identifier)
+        (type_unary_expression
+          (identifier)))
+      (parameter
+        (identifier)
+        (many_pointer_type
+          (identifier)))
+      (parameter
+        (identifier)
+        (sentinel_pointer_type
+          (integer_literal)
+          (identifier))))
+    (identifier)
+    (block
+      (return_statement)))
+  (binding_declaration
+    (identifier)
+    (applied_type
+      (scoped_type_identifier
+        (identifier)
+        (type_identifier))
+      (identifier))
+    (call_expression
+      (identifier)
+      (arguments)))
+  (binding_declaration
+    (identifier)
+    (applied_type
+      (scoped_type_identifier
+        (identifier)
+        (type_identifier))
+      (identifier))
+    (call_expression
+      (identifier)
+      (arguments)))
+  (binding_declaration
+    (identifier)
+    (parenthesized_expression
+      (identifier)
+      (identifier))
+    (call_expression
+      (identifier)
+      (arguments)))
+  (binding_declaration
+    (identifier)
+    (record_type
+      (field_declaration
+        (identifier)
+        (identifier))
+      (field_declaration
+        (identifier)
+        (identifier)))
+    (call_expression
+      (identifier)
+      (arguments))))
+
+==================
+Literal unions
+==================
+
+type Direction = "north" | "south" | 42 | true
+type Small = -1 | 0 | 1
+
+---
+
+(source_file
+  (type_alias_declaration
+    (type_identifier)
+    (union_type
+      (union_type
+        (union_type
+          (string_literal
+            (string_content))
+          (string_literal
+            (string_content)))
+        (integer_literal))
+      (true)))
+  (type_alias_declaration
+    (type_identifier)
+    (union_type
+      (union_type
+        (type_unary_expression
+          (integer_literal))
+        (integer_literal))
+      (integer_literal))))

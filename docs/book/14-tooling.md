@@ -557,6 +557,32 @@ npx --yes @vscode/vsce package
 Status note: the extension is not on the marketplace yet, and its publisher id is a placeholder.
 The `.vsix` install above is the supported route today.
 
+### Tree-sitter grammar for other editors
+
+Editors that use tree-sitter for highlighting, folding, and structural selection get the official
+grammar in `editors/tree-sitter-va/`. It is a separate package, `tree-sitter-va`, versioned on its
+own under SemVer and licensed under MIT, so any editor can bundle it. The grammar is maintained
+from the same normative grammar the compiler parser follows, and its queries cover highlighting,
+locals, folds, indentation, textobjects, and Markdown injection in doc comments. Highlighting
+matches the VS Code extension where it counts: in `enum(error) IoError` the `enum` keyword, the
+`error` modifier, and the type name are three separate captures, variants and error members read
+as constructors, and intrinsics such as `@size_of` are distinct from ordinary calls.
+
+The generated parser is not committed, because it is large and changes wholesale on every grammar
+edit. Regenerate it after cloning:
+
+```sh
+cd editors/tree-sitter-va
+npm install
+npm run generate
+npm test
+```
+
+Most editors that build grammars from source run that generate step for you. Tree-sitter is only
+the highlighting layer: diagnostics, hover, and navigation in any editor still come from pointing
+its LSP client at `va lsp`, which reuses the compiler frontend, so what the editor reports matches
+`va check` exactly.
+
 ## Packages, briefly
 
 Package commands are covered in chapter 10. The short version:
