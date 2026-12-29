@@ -71,3 +71,55 @@ and sequential spawn/join does not race child teardown.
   42000
   $ ../../src/main.exe run --release-fast spawn_many.va
   42000
+
+Memory primitives: overlap copy, generic set, byte equality, UTF-8.
+
+  $ cat > mem_ops.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const mem = @import("mem")
+  > const string = @import("string")
+  > fn main(): void | error {
+  >     var buf: [16]u8
+  >     mem.set(u8, buf[0..16], 65)
+  >     mem.copy(u8, buf[4..12], buf[0..8])
+  >     fmt.println("{} {}", [buf[0], buf[15]])?
+  >     var xs: [5]i64
+  >     mem.set(i64, xs[0..5], 7)
+  >     fmt.println("{}", [xs[0] + xs[4]])?
+  >     fmt.println("{}", [mem.eql_bytes(buf[0..16], buf[0..16])])?
+  >     buf[15] = 66
+  >     fmt.println("{}", [mem.eql_bytes(buf[0..16], buf[0..16])])?
+  >     fmt.println("{}", [string.is_valid(buf[0..16])])?
+  >     buf[15] = 255
+  >     fmt.println("{}", [string.is_valid(buf[0..16])])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run mem_ops.va
+  65 65
+  14
+  true
+  true
+  true
+  false
+  $ ../../src/main.exe run --release-fast mem_ops.va
+  65 65
+  14
+  true
+  true
+  true
+  false
+
+  $ cat > copy_unequal.va <<'EOF'
+  > const mem = @import("mem")
+  > fn main(): i32 {
+  >     var a: [4]u8
+  >     var b: [8]u8
+  >     mem.copy(u8, a[0..4], b[0..8])
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast copy_unequal.va 2>err.txt; echo exit=$?
+  exit=101
+  $ head -1 err.txt
+  thread 0 panicked: mem.copy needs equal lengths at copy_unequal.va:8:1

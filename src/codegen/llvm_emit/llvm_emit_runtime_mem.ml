@@ -8,18 +8,30 @@ let weak_mem_fns =
   {|
 define weak ptr @memcpy(ptr %dst, ptr %src, i64 %n) nobuiltin {
 entry:
-  br label %loop
-loop:
-  %i = phi i64 [0, %entry], [%next, %body]
-  %done = icmp uge i64 %i, %n
-  br i1 %done, label %done_exit, label %body
-body:
-  %sp = getelementptr i8, ptr %src, i64 %i
+  br label %wloop
+wloop:
+  %i = phi i64 [0, %entry], [%wnext, %wbody]
+  %wrem = sub i64 %n, %i
+  %wdone = icmp ult i64 %wrem, 8
+  br i1 %wdone, label %bloop, label %wbody
+wbody:
+  %wsp = getelementptr i8, ptr %src, i64 %i
+  %w = load i64, ptr %wsp, align 1
+  %wdp = getelementptr i8, ptr %dst, i64 %i
+  store i64 %w, ptr %wdp, align 1
+  %wnext = add i64 %i, 8
+  br label %wloop
+bloop:
+  %j = phi i64 [%i, %wloop], [%bnext, %bbody]
+  %bdone = icmp uge i64 %j, %n
+  br i1 %bdone, label %done_exit, label %bbody
+bbody:
+  %sp = getelementptr i8, ptr %src, i64 %j
   %c = load i8, ptr %sp
-  %dp = getelementptr i8, ptr %dst, i64 %i
+  %dp = getelementptr i8, ptr %dst, i64 %j
   store i8 %c, ptr %dp
-  %next = add i64 %i, 1
-  br label %loop
+  %bnext = add i64 %j, 1
+  br label %bloop
 done_exit:
   ret ptr %dst
 }
@@ -27,23 +39,32 @@ done_exit:
 define weak ptr @memmove(ptr %dst, ptr %src, i64 %n) nobuiltin {
 entry:
   %fwd = icmp ule ptr %dst, %src
-  br i1 %fwd, label %forward, label %backward
+  br i1 %fwd, label %forward, label %bwloop
 forward:
   %r = call ptr @memcpy(ptr %dst, ptr %src, i64 %n)
   ret ptr %r
-backward:
-  br label %loop
-loop:
-  %i = phi i64 [%n, %backward], [%next, %body]
-  %done = icmp eq i64 %i, 0
-  br i1 %done, label %done_exit, label %body
-body:
-  %next = sub i64 %i, 1
-  %sp = getelementptr i8, ptr %src, i64 %next
+bwloop:
+  %i = phi i64 [%n, %entry], [%wprev, %bwbody]
+  %wdone = icmp ult i64 %i, 8
+  br i1 %wdone, label %bbloop, label %bwbody
+bwbody:
+  %wprev = sub i64 %i, 8
+  %wsp = getelementptr i8, ptr %src, i64 %wprev
+  %w = load i64, ptr %wsp, align 1
+  %wdp = getelementptr i8, ptr %dst, i64 %wprev
+  store i64 %w, ptr %wdp, align 1
+  br label %bwloop
+bbloop:
+  %j = phi i64 [%i, %bwloop], [%bprev, %bbbody]
+  %bdone = icmp eq i64 %j, 0
+  br i1 %bdone, label %done_exit, label %bbbody
+bbbody:
+  %bprev = sub i64 %j, 1
+  %sp = getelementptr i8, ptr %src, i64 %bprev
   %c = load i8, ptr %sp
-  %dp = getelementptr i8, ptr %dst, i64 %next
+  %dp = getelementptr i8, ptr %dst, i64 %bprev
   store i8 %c, ptr %dp
-  br label %loop
+  br label %bbloop
 done_exit:
   ret ptr %dst
 }
@@ -51,16 +72,28 @@ done_exit:
 define weak ptr @memset(ptr %dst, i32 %v, i64 %n) nobuiltin {
 entry:
   %byte = trunc i32 %v to i8
-  br label %loop
-loop:
-  %i = phi i64 [0, %entry], [%next, %body]
-  %done = icmp uge i64 %i, %n
-  br i1 %done, label %done_exit, label %body
-body:
-  %dp = getelementptr i8, ptr %dst, i64 %i
+  %b64 = zext i8 %byte to i64
+  %pattern = mul i64 %b64, 72340172838076673
+  br label %wloop
+wloop:
+  %i = phi i64 [0, %entry], [%wnext, %wbody]
+  %wrem = sub i64 %n, %i
+  %wdone = icmp ult i64 %wrem, 8
+  br i1 %wdone, label %bloop, label %wbody
+wbody:
+  %wdp = getelementptr i8, ptr %dst, i64 %i
+  store i64 %pattern, ptr %wdp, align 1
+  %wnext = add i64 %i, 8
+  br label %wloop
+bloop:
+  %j = phi i64 [%i, %wloop], [%bnext, %bbody]
+  %bdone = icmp uge i64 %j, %n
+  br i1 %bdone, label %done_exit, label %bbody
+bbody:
+  %dp = getelementptr i8, ptr %dst, i64 %j
   store i8 %byte, ptr %dp
-  %next = add i64 %i, 1
-  br label %loop
+  %bnext = add i64 %j, 1
+  br label %bloop
 done_exit:
   ret ptr %dst
 }

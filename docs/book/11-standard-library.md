@@ -180,7 +180,8 @@ Things to notice:
   `mem.copy(i32, ...)`. `copy` requires equal lengths, is overlap-safe,
   returns nothing, and panics on unequal lengths in every optimize mode,
   including release-fast. Slice the longer side down first if you mean a
-  partial copy.
+  partial copy. These helpers move memory a machine word at a time, so
+  bulk copies and fills do not need a hand-written loop to be fast.
 - `mem.align_up(value, align)` and `mem.is_power_of_two(n)` are the small
   arithmetic helpers allocator authors need. `align_up` returns the value
   unchanged for a bad alignment rather than guessing.

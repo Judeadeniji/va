@@ -45,8 +45,32 @@ fn sequence_len(bytes: []const u8, i: usize): usize {
 }
 
 pub fn validate(bytes: []const u8): void | Utf8Error {
+    const base_addr: usize = unsafe { @ptr_cast(mem.ptr_from_slice(u8, bytes)) }
     var i: usize = 0
     while i < bytes.len {
+        // ASCII fast path: eight bytes with no high bit set are
+        // eight valid one-byte code points.
+        if i + 32 <= bytes.len {
+            const w0: *u64 = unsafe { @ptr_cast(base_addr + i) }
+            const w1: *u64 = unsafe { @ptr_cast(base_addr + i + 8) }
+            const w2: *u64 = unsafe { @ptr_cast(base_addr + i + 16) }
+            const w3: *u64 = unsafe { @ptr_cast(base_addr + i + 24) }
+            const any_high = unsafe { @unaligned_load(w0) } |
+                unsafe { @unaligned_load(w1) } |
+                unsafe { @unaligned_load(w2) } |
+                unsafe { @unaligned_load(w3) }
+            if any_high & 0x8080808080808080 == 0 {
+                i = i + 32
+                continue
+            }
+        }
+        if i + 8 <= bytes.len {
+            const wp: *u64 = unsafe { @ptr_cast(base_addr + i) }
+            if unsafe { @unaligned_load(wp) } & 0x8080808080808080 == 0 {
+                i = i + 8
+                continue
+            }
+        }
         const n = sequence_len(bytes, i)
         if n == 0 { return Utf8Error.InvalidUtf8 }
         i = i + n

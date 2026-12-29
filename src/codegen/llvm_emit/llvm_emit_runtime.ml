@@ -514,15 +514,28 @@ let emit ?(sanitize = []) (t : Target.t) =
       Printf.sprintf "@__va_panic_fn_len = internal %sglobal i%d 0\n" tls bits;
       "declare void @llvm.trap()\n"
       ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) nobuiltin {\n"
-      ^ "entry:\n  br label %loop\n"
-      ^ "loop:\n  %i = phi i64 [0, %entry], [%next, %inc]\n"
-      ^ "  %done = icmp uge i64 %i, %n\n  br i1 %done, label %eq, label %body\n"
-      ^ "body:\n  %pa = getelementptr i8, ptr %a, i64 %i\n"
-      ^ "  %pb = getelementptr i8, ptr %b, i64 %i\n"
+      ^ "entry:\n  br label %wloop\n"
+      ^ "wloop:\n  %i = phi i64 [0, %entry], [%wnext, %winc]\n"
+      ^ "  %wrem = sub i64 %n, %i\n" ^ "  %wdone = icmp ult i64 %wrem, 8\n"
+      ^ "  br i1 %wdone, label %bloop, label %wbody\n"
+      ^ "wbody:\n  %wap = getelementptr i8, ptr %a, i64 %i\n"
+      ^ "  %wbp = getelementptr i8, ptr %b, i64 %i\n"
+      ^ "  %wa = load i64, ptr %wap, align 1\n"
+      ^ "  %wb = load i64, ptr %wbp, align 1\n"
+      ^ "  %wdiff = icmp ne i64 %wa, %wb\n"
+      ^ "  br i1 %wdiff, label %bloop, label %winc\n"
+      ^ "winc:\n  %wnext = add i64 %i, 8\n  br label %wloop\n"
+      ^ "bloop:\n  %j = phi i64 [%i, %wloop], [%i, %wbody], [%bnext, %binc]\n"
+      ^ "  %bdone = icmp uge i64 %j, %n\n\
+        \  br i1 %bdone, label %eq, label %bbody\n"
+      ^ "bbody:\n  %pa = getelementptr i8, ptr %a, i64 %j\n"
+      ^ "  %pb = getelementptr i8, ptr %b, i64 %j\n"
       ^ "  %ca = load i8, ptr %pa\n  %cb = load i8, ptr %pb\n"
-      ^ "  %diff = icmp ne i8 %ca, %cb\n  br i1 %diff, label %ne, label %inc\n"
-      ^ "inc:\n  %next = add i64 %i, 1\n  br label %loop\n"
-      ^ "eq:\n  ret i32 0\nne:\n  ret i32 1\n}\n";
+      ^ "  %diff = icmp ne i8 %ca, %cb\n  br i1 %diff, label %ne, label %binc\n"
+      ^ "binc:\n  %bnext = add i64 %j, 1\n  br label %bloop\n"
+      ^ "eq:\n  ret i32 0\n"
+      ^ "ne:\n  %ca32 = zext i8 %ca to i32\n  %cb32 = zext i8 %cb to i32\n"
+      ^ "  %d = sub i32 %ca32, %cb32\n  ret i32 %d\n}\n";
       write_exit_fns t;
       color_fns t;
       Llvm_emit_runtime_fmt.emit t
