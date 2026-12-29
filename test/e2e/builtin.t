@@ -167,3 +167,57 @@ runtime implementation:
   freestanding run exit=42
   $ ../../src/main.exe build --freestanding fs_pure.va -o fs_pure2 && ./fs_pure2; echo "flag run exit=$?"
   flag run exit=42
+
+Declaration file: stdlib/builtin/index.va declares the surface, the
+compiler fills the values and validates the file on import and dump.
+
+  $ cat > decl.va <<'EOF'
+  > const builtin = @import("builtin")
+  > fn main(): i32 {
+  >     const a: i32 = switch builtin.arch {
+  >         case Arch.x86_64 { 1 }
+  >         case Arch.aarch64 { 2 }
+  >         case Arch.riscv64 { 3 }
+  >         case Arch.x86 { 4 }
+  >         case Arch.arm { 5 }
+  >         case Arch.wasm32 { 6 }
+  >     }
+  >     const b: i32 = switch builtin.abi {
+  >         case Abi.gnu { 1 }
+  >         case Abi.musl { 2 }
+  >         case Abi.msvc { 3 }
+  >         case Abi.none { 4 }
+  >     }
+  >     const c: i32 = switch builtin.endian {
+  >         case Endian.little { 1 }
+  >         case Endian.big { 2 }
+  >     }
+  >     const d: i32 = switch builtin.optimize {
+  >         case Optimize.debug { 1 }
+  >         case Optimize.release_safe { 2 }
+  >         case Optimize.release_fast { 3 }
+  >         case Optimize.release_small { 4 }
+  >     }
+  >     return a * 1000 + b * 100 + c * 10 + d
+  > }
+  > EOF
+  $ ../../src/main.exe build decl.va -o decl && ./decl; echo "exit=$?"
+  exit=131
+  $ STD=$(dirname $(readlink -f ../../src/main.exe))/../../../stdlib
+  $ grep -c '^pub const' $STD/builtin/index.va
+  8
+  $ grep -c '^pub enum' $STD/builtin/index.va
+  5
+  $ ../../src/main.exe dump --builtin | cut -d: -f1 | tr '\n' ' '; echo
+  os arch abi endian ptr_bits optimize compiler_version target_name 
+  $ grep '^pub const' $STD/builtin/index.va | cut -d' ' -f3 | cut -d: -f1 | tr '\n' ' '; echo
+  os arch abi endian optimize ptr_bits compiler_version target_name 
+  $ mkdir -p fakestd/builtin fakestd/mem
+  $ cp $STD/mem/index.va fakestd/mem/index.va
+  $ sed 's/release_small/release_tiny/' $STD/builtin/index.va > fakestd/builtin/index.va
+  $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe check decl.va >drift.out 2>&1; echo "exit=$?"; grep -o 'does not match the builtin surface' drift.out
+  exit=1
+  does not match the builtin surface
+  $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe dump --builtin >drift2.out 2>&1; echo "exit=$?"; grep -o 'does not match the builtin surface' drift2.out
+  exit=1
+  does not match the builtin surface

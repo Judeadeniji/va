@@ -309,3 +309,13 @@ Proposal: the ABI selection is the opt-in, and it is sufficient.
   library callable from C is a separate output kind with its own
   entry and initialization rules, and nothing in the ABI selection
   above assumes an executable entry point.
+
+## Declaration file (2026-12-29)
+
+`stdlib/builtin/index.va` declares the package surface: the five
+enums with variants in tag order and the eight constants with
+types, documented for hover. Values stay compiler-filled; the
+initializers in the file are placeholders and are never emitted.
+The compiler validates the file on every `builtin` import and on
+`va dump --builtin`, so declaration and generated facts cannot
+drift apart silently.

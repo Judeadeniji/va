@@ -240,7 +240,13 @@ compiler's business.
 Platform-specific code needs to know what it is compiling for. The
 `builtin` package exposes that as compile-time constants, and
 ordinary `if` over them prunes the dead branch before type checking
-the branch bodies. There is no preprocessor:
+the branch bodies. There is no preprocessor. The package is declared
+in `stdlib/builtin/index.va`, like every other package: that file
+holds the `Os`, `Arch`, `Abi`, `Endian`, and `Optimize` types and
+the documentation your editor shows on hover. Its constant values
+are filled in by the compiler for the target being built, since no
+source file can know that, and the compiler checks the declaration
+file against the facts it generates so the two cannot drift apart:
 
 ```va
 const fmt = @import("fmt")

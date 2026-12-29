@@ -66,6 +66,15 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
         in
         let rec load_imports acc = function
           | [] -> Ok (List.rev acc)
+          | "builtin" :: rest -> (
+              (* Compiler-filled values; the declaration file is
+                 validated, never loaded or emitted. *)
+              match Driver_modules.stdlib_package_path "builtin" with
+              | None -> load_imports acc rest
+              | Some path -> (
+                  match Driver_builtin_decl.validate ~target ~path with
+                  | Ok () -> load_imports acc rest
+                  | Error msg -> Error msg))
           | literal :: rest -> (
               match
                 Driver_modules.import_error ~target ~from_file:file literal
@@ -429,14 +438,24 @@ let dump config =
   let target = target_of_config config in
   if config.Cli.dump_builtin then
     (* Facts only: no entry file is needed, and an entry argument, if
-       given, does not change the facts for the selected target. *)
-    match config.Cli.output with
-    | None -> print_string (Va_base.Target.builtin_facts target)
-    | Some output -> (
-        try
-          Out_channel.with_open_bin output (fun oc ->
-              Out_channel.output_string oc (Va_base.Target.builtin_facts target))
-        with Sys_error msg -> fail config msg)
+       given, does not change the facts for the selected target. The
+       declaration file is validated first so the dump cannot
+       disagree with stdlib/builtin/index.va. *)
+    match
+      match Driver_modules.stdlib_package_path "builtin" with
+      | None -> Ok ()
+      | Some path -> Driver_builtin_decl.validate ~target ~path
+    with
+    | Error msg -> fail config msg
+    | Ok () -> (
+        match config.Cli.output with
+        | None -> print_string (Va_base.Target.builtin_facts target)
+        | Some output -> (
+            try
+              Out_channel.with_open_bin output (fun oc ->
+                  Out_channel.output_string oc
+                    (Va_base.Target.builtin_facts target))
+            with Sys_error msg -> fail config msg))
   else
     let file = entry_path config ~command:"dump" ~allow_lib:true in
     let source =

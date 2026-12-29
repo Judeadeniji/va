@@ -160,60 +160,66 @@ type resolution =
   | Failed of broken
 
 let resolve_literal ctx ~from_file literal =
-  match Driver_modules.import_error ~target:ctx.target ~from_file literal with
-  | Some msg ->
-      let code, message = parse_import_error msg in
-      Failed
-        {
-          hir = None;
-          diags = [ Diagnostic.error ~code message ];
-          wrap = false;
-          tainted = false;
-        }
-  | None -> (
-      let relative = Driver_modules.resolve_import_path ~from_file literal in
-      let manifest =
-        match relative with
-        | Some _ -> None
-        | None ->
-            Driver_modules.resolve_manifest_import ~target:ctx.target ~from_file
-              literal
-      in
-      match (relative, manifest) with
-      | Some path, _ | None, Some path -> Resolved (path, canonical_of_path path)
-      | None, None -> (
-          (* Standard library source: the compiler's own search first,
+  (* builtin values are compiler-filled; its declaration file is a
+     documentation and hover home, not a module to typecheck. *)
+  if literal = "builtin" then Backed
+  else
+    match Driver_modules.import_error ~target:ctx.target ~from_file literal with
+    | Some msg ->
+        let code, message = parse_import_error msg in
+        Failed
+          {
+            hir = None;
+            diags = [ Diagnostic.error ~code message ];
+            wrap = false;
+            tainted = false;
+          }
+    | None -> (
+        let relative = Driver_modules.resolve_import_path ~from_file literal in
+        let manifest =
+          match relative with
+          | Some _ -> None
+          | None ->
+              Driver_modules.resolve_manifest_import ~target:ctx.target
+                ~from_file literal
+        in
+        match (relative, manifest) with
+        | Some path, _ | None, Some path ->
+            Resolved (path, canonical_of_path path)
+        | None, None -> (
+            (* Standard library source: the compiler's own search first,
              then the workspace roots the editor gave us, so diagnostics
              agree with ctrl-click about where the package lives. The
              canonical identity is the package name, matching
              [Driver.canonical_path]; a realpath identity would make
              nominal types mismatch every other reference. *)
-          match
-            Driver_lsp_resolve.find_stdlib_package ~roots:ctx.roots ~from_file
-              literal
-          with
-          | Some path -> Resolved (path, literal)
-          | None -> (
-              match buffer_candidate ctx ~from_file literal with
-              | Some path -> Resolved (path, canonical_of_path path)
-              | None ->
-                  if List.mem literal Driver_modules.stdlib_names then Backed
-                  else
-                    Failed
-                      {
-                        hir = None;
-                        diags =
-                          [
-                            Diagnostic.error ~code:"E0202"
-                              (Printf.sprintf
-                                 "unknown import \"%s\" from %s: no such file, \
-                                  manifest dependency, or stdlib package. \
-                                  Check the path, or declare it in va.toml"
-                                 literal from_file);
-                          ];
-                        wrap = false;
-                        tainted = false;
-                      })))
+            match
+              Driver_lsp_resolve.find_stdlib_package ~roots:ctx.roots ~from_file
+                literal
+            with
+            | Some path -> Resolved (path, literal)
+            | None -> (
+                match buffer_candidate ctx ~from_file literal with
+                | Some path -> Resolved (path, canonical_of_path path)
+                | None ->
+                    if List.mem literal Driver_modules.stdlib_names then Backed
+                    else
+                      Failed
+                        {
+                          hir = None;
+                          diags =
+                            [
+                              Diagnostic.error ~code:"E0202"
+                                (Printf.sprintf
+                                   "unknown import \"%s\" from %s: no such \
+                                    file, manifest dependency, or stdlib \
+                                    package. Check the path, or declare it in \
+                                    va.toml"
+                                   literal from_file);
+                            ];
+                          wrap = false;
+                          tainted = false;
+                        })))
 
 let dedupe_literals literals =
   let seen = ref [] in

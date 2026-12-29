@@ -126,10 +126,12 @@ let synthetic_members ~uri ~locatable literal =
         [
           ("os", "builtin.Os");
           ("arch", "builtin.Arch");
+          ("abi", "builtin.Abi");
           ("endian", "builtin.Endian");
-          ("mode", "builtin.BuildMode");
+          ("optimize", "builtin.Optimize");
           ("ptr_bits", "u8");
           ("compiler_version", "str");
+          ("target_name", "str");
         ]
   | _ -> []
 
