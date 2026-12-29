@@ -304,7 +304,8 @@ const CAPABILITY_FEATURES: Record<RequiredCapability, string> = {
   semanticTokensProvider: "semantic highlighting",
   completionProvider: "completion",
   hoverProvider: "hover",
-  inlayHintProvider: "inlay hints (inferred types next to declarations)",
+  inlayHintProvider:
+    "inlay hints (inferred types next to declarations, parameter names at calls)",
 };
 
 /** Missing any of these degrades the editor broadly, not one feature. */
@@ -454,22 +455,34 @@ async function startServer(): Promise<void> {
           }
           return next(document, token);
         },
-        // Same pattern for inlay hints: read the setting for this
-        // document at request time, so toggling va.inlayHints.enabled
-        // takes effect without a restart. When disabled we return no
-        // hints and never ask the server. When enabled we pass through
-        // to the server, which advertises inlayHintProvider and answers
-        // textDocument/inlayHint with the inferred type for var and
-        // const declarations that do not write one. VS Code's own
-        // editor.inlayHints.enabled setting still applies on top.
-        provideInlayHints: (document, viewPort, token, next) => {
-          const enabled = vscode.workspace
-            .getConfiguration("va", document.uri)
-            .get<boolean>("inlayHints.enabled", true);
-          if (!enabled) {
+        // Same pattern for inlay hints: read the settings for this
+        // document at request time, so toggling them takes effect
+        // without a restart. When va.inlayHints.enabled is off we
+        // return no hints and never ask the server. The server
+        // answers textDocument/inlayHint with type hints (kind 1)
+        // for declarations that do not write a type and parameter
+        // name hints (kind 2) before call arguments;
+        // va.inlayHints.parameterNames filters the second kind out
+        // here. VS Code's own editor.inlayHints.enabled setting
+        // still applies on top.
+        provideInlayHints: async (document, viewPort, token, next) => {
+          const config = vscode.workspace.getConfiguration(
+            "va",
+            document.uri,
+          );
+          if (!config.get<boolean>("inlayHints.enabled", true)) {
             return [];
           }
-          return next(document, viewPort, token);
+          const hints = await next(document, viewPort, token);
+          if (
+            !hints ||
+            config.get<boolean>("inlayHints.parameterNames", true)
+          ) {
+            return hints;
+          }
+          return hints.filter(
+            (hint) => hint.kind !== vscode.InlayHintKind.Parameter,
+          );
         },
       },
     };

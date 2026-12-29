@@ -270,6 +270,96 @@ fn main(): i32 {
 }
 `;
 writeFileSync(join(dir, "types.va"), typesText);
+// Parameter-name hint fixture: local, imported, stdlib, method, generic,
+// closure, and fmt calls, plus the shapes that must stay hint-free.
+const argsText = `const fmt = @import("fmt")
+const io = @import("io")
+const collections = @import("collections")
+const helper = @import("./helper")
+
+struct Counter {
+    pub n: i32
+}
+
+fn bump(self: *Counter, by: i32): i32 {
+    self.n += by
+    return self.n
+}
+
+fn area(Point { x, y }: helper.Point): i32 {
+    return x * y
+}
+
+fn clamp(value: i32, lo: i32, hi: i32): i32 {
+    if value < lo { return lo }
+    if value > hi { return hi }
+    return value
+}
+
+fn total(base: i32, ...xs: i32): i32 {
+    var sum = base
+    for x in xs { sum += x }
+    return sum
+}
+
+fn apply(f: fn(amount: i32): i32, amount: i32): i32 {
+    return f(amount)
+}
+
+fn main(): i32 {
+    var buf: [4]i32 = [0, 0, 0, 0]
+    var xs = collections.list_on_buf(i32, buf[0..4])
+    var counter = Counter { n: 40 }
+    const bumped = counter.bump(3)
+    _ = collections.push(i32, &xs, 42)
+    const a = 1
+    const b = 2
+    const c = helper.add(a, b)
+    const d = helper.add(10, 20)
+    const e = helper.add(b: 30, a: 40)
+    const f = clamp(15, 0, 10)
+    const g = total(100, 1, 2, 3)
+    const h = clamp(helper.add(1, 2), 0, 10)
+    const p = helper.Point { x: 3, y: 4 }
+    const s = area(p)
+    fmt.println("{}", [d])
+    _ = fmt.write(io.stdout(), "{}", [d])
+    const inc = fn(amount: i32): i32 { return amount + 1 }
+    const i = apply(inc, 5)
+    const j = inc(6)
+    const inc2 = fn(amount: i32) { return amount + 2 }
+    const k = inc2(7)
+    return k + bumped + c + d + e + f + g + h + s + i + j + i32(xs.len)
+}
+
+fn inferred_ret() {
+    return 7
+}
+
+fn array_ret() {
+    return [1, 2, 3]
+}
+
+fn point_ret() {
+    return helper.Point { x: 1, y: 2 }
+}
+
+enum(error) RetError { Bad }
+
+fn union_ret() {
+    const value: i32 | RetError = 1
+    return value
+}
+
+fn void_ret() {
+    _ = fmt.println("done")
+}
+
+fn annotated_ret(): i32 {
+    return 9
+}
+`;
+writeFileSync(join(dir, "args.va"), argsText);
 writeFileSync(join(dir, "bad_intrinsic.va"), badIntrinsic);
 writeFileSync(join(dir, "rejected_intrinsic.va"), rejectedIntrinsic);
 mkdirSync(join(dir, "sub dir"));
@@ -370,7 +460,7 @@ try {
   check("prepareRename advertised", caps.renameProvider.prepareProvider === true);
   notify("initialized", {});
 
-  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText]]) {
+  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText]]) {
     notify("textDocument/didOpen", {
       textDocument: { uri: uri(name), languageId: "va", version: 1, text },
     });
@@ -725,12 +815,13 @@ try {
     });
     const hints = await hintRequest(0, 100);
     const hintMap = new Map();
-    for (const hint of hints) {
+    for (const hint of hints.filter((h) => h.kind === 1)) {
       const lineText = typesText.split("\n")[hint.position.line];
       const before = lineText.slice(0, hint.position.character);
       const name = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(before)?.[1];
       hintMap.set(name, hint.label);
-      check(`inlay hint kind for ${name}`, hint.kind === 1, JSON.stringify(hint));
+      check(`inlay hint has no tooltip for ${name}`, hint.tooltip === undefined,
+        JSON.stringify(hint));
     }
     const expectedHints = {
       size: ": i32",
@@ -786,6 +877,10 @@ try {
       (await typeHover("fn inferred", 4)).includes("fn inferred(): i32"));
     check("hover use of inferred binding",
       (await typeHover("return total", 8)).includes("var total: i32"));
+    const parsedHover = await typeHover("const parsed", 8);
+    check("hover inferred error union is just the signature",
+      parsedHover === "```va\nconst parsed: i32 | ParseError\n```",
+      JSON.stringify(parsedHover));
     const typeSymbols = await request("textDocument/documentSymbol", { textDocument: typesDoc });
     check("document symbol detail shows inferred type",
       typeSymbols.some((s) => s.name === "scores" && s.detail === "const scores: [3]i32"),
@@ -796,7 +891,7 @@ try {
       typeItems.some((i) => i.label === "total" && i.detail === "var total: i32") &&
         typeItems.some((i) => i.label === "scores" && i.detail === "const scores: [3]i32"),
       JSON.stringify(typeItems.filter((i) => ["total", "scores"].includes(i.label))));
-    const bogusText = "fn main(): i32 {\n    const bogus = missing_name\n    return 0\n}\n";
+    const bogusText = "fn main(): i32 {\n    const bogus = missing_name\n    const also = missing_fn(1)\n    return 0\n}\n\nfn bad(x) {\n    return x\n}\n";
     writeFileSync(join(dir, "bogus.va"), bogusText);
     notify("textDocument/didOpen", {
       textDocument: { uri: uri("bogus.va"), languageId: "va", version: 1, text: bogusText },
@@ -809,6 +904,109 @@ try {
     check("no bogus inlay hint for unknown binding",
       !bogusHints.some((h) => h.label.includes("invalid")),
       JSON.stringify(bogusHints));
+    check("no parameter hint for unresolved callee or unannotated param",
+      !bogusHints.some((h) => h.kind === 2),
+      JSON.stringify(bogusHints));
+  }
+
+  // Parameter name hints at call sites, and type hints for
+  // destructuring parameter names.
+  {
+    const argsDoc = { uri: uri("args.va") };
+    const argsHints = await request("textDocument/inlayHint", {
+      textDocument: argsDoc,
+      range: { start: pos(0, 0), end: pos(100, 0) },
+    });
+    const argsLines = argsText.split("\n");
+    const labelsOn = (needle, kind = 2) => {
+      const line = argsLines.findIndex((l) => l.includes(needle));
+      return argsHints
+        .filter((h) => h.kind === kind && h.position.line === line)
+        .sort((x, y) => x.position.character - y.position.character)
+        .map((h) => h.label);
+    };
+    const expectLabels = (name, needle, expected) =>
+      check(`parameter hints ${name}`,
+        JSON.stringify(labelsOn(needle)) === JSON.stringify(expected),
+        `got ${JSON.stringify(labelsOn(needle))} want ${JSON.stringify(expected)}`);
+    expectLabels("stdlib buffer, type argument unhinted", "collections.list_on_buf",
+      ["buf:"]);
+    expectLabels("method receiver skipped", "counter.bump", ["by:"]);
+    expectLabels("generic explicit self", "collections.push",
+      ["self:", "value:"]);
+    expectLabels("same-name identifiers skipped", "helper.add(a, b)", []);
+    expectLabels("imported function", "helper.add(10, 20)", ["a:", "b:"]);
+    expectLabels("named arguments skipped", "helper.add(b: 30", []);
+    expectLabels("local function", "clamp(15", ["value:", "lo:", "hi:"]);
+    expectLabels("rest arguments skipped", "total(100", ["base:"]);
+    expectLabels("nested calls", "clamp(helper.add",
+      ["value:", "a:", "b:", "lo:", "hi:"]);
+    expectLabels("pattern parameter call", "area(p)", []);
+    expectLabels("fmt template skipped", "fmt.println", []);
+    expectLabels("fmt writer named", "fmt.write", ["writer:"]);
+    expectLabels("closure parameter", "apply(inc, 5)", ["f:", "amount:"]);
+    expectLabels("closure call", "inc(6)", ["amount:"]);
+    expectLabels("same-name parameter use skipped", "return f(amount)", []);
+    const paramHints = argsHints.filter((h) => h.kind === 2);
+    check("parameter hints carry padding and no tooltip",
+      paramHints.length > 0 &&
+        paramHints.every((h) => h.paddingRight === true && h.tooltip === undefined),
+      JSON.stringify(paramHints.slice(0, 3)));
+    const areaLine = argsLines.findIndex((l) => l.includes("fn area"));
+    const patternHints = argsHints
+      .filter((h) => h.kind === 1 && h.position.line === areaLine)
+      .sort((x, y) => x.position.character - y.position.character);
+    check("destructuring parameter names get type hints",
+      JSON.stringify(patternHints.map((h) => h.label)) ===
+        JSON.stringify([": i32", ": i32"]) &&
+        argsLines[areaLine].slice(0, patternHints[0].position.character)
+          .endsWith("x") &&
+        argsLines[areaLine].slice(0, patternHints[1].position.character)
+          .endsWith("y"),
+      JSON.stringify(patternHints));
+    const returnLabelsOn = (needle) => labelsOn(needle, 1);
+    const expectReturn = (name, needle, expected) =>
+      check(`return hint ${name}`,
+        JSON.stringify(returnLabelsOn(needle)) === JSON.stringify(expected),
+        `got ${JSON.stringify(returnLabelsOn(needle))} want ${JSON.stringify(expected)}`);
+    expectReturn("literal", "fn inferred_ret", [": i32"]);
+    expectReturn("array", "fn array_ret", [": [3]i32"]);
+    expectReturn("struct", "fn point_ret", [": helper.Point"]);
+    expectReturn("error union", "fn union_ret", [": i32 | RetError"]);
+    expectReturn("void skipped", "fn void_ret", []);
+    expectReturn("annotated skipped", "fn annotated_ret", []);
+    expectReturn("closure", "const inc2", [": fn(amount: i32): i32", ": i32"]);
+    const inferredLine = argsLines.findIndex((l) => l.includes("fn inferred_ret"));
+    const inferredHint = argsHints.find(
+      (h) => h.kind === 1 && h.position.line === inferredLine);
+    check("return hint sits after the closing paren",
+      argsLines[inferredLine].slice(0, inferredHint.position.character)
+        .endsWith("fn inferred_ret()"),
+      JSON.stringify(inferredHint));
+    const clampLine = argsLines.findIndex((l) => l.includes("clamp(15"));
+    const rangedArgs = await request("textDocument/inlayHint", {
+      textDocument: argsDoc,
+      range: { start: pos(clampLine, 0), end: pos(clampLine + 1, 0) },
+    });
+    check("parameter hints respect requested range",
+      rangedArgs.length > 0 &&
+        rangedArgs.every((h) => h.position.line === clampLine),
+      JSON.stringify(rangedArgs));
+    const applyLine = argsLines.findIndex((l) => l.includes("fn apply"));
+    const amountHover = await request("textDocument/hover",
+      at(argsDoc, applyLine, argsLines[applyLine].lastIndexOf("amount: i32") + 2));
+    check("parameter hover is just the signature",
+      (amountHover?.contents?.value ?? "") === "```va\namount: i32\n```",
+      JSON.stringify(amountHover));
+    const manifest = JSON.parse(
+      readFileSync(join(here, "..", "package.json"), "utf8"));
+    const clientSource = readFileSync(
+      join(here, "..", "src", "extension.ts"), "utf8");
+    check("parameterNames setting exists and filters parameter hints",
+      manifest.contributes.configuration.properties[
+        "va.inlayHints.parameterNames"]?.default === true &&
+        clientSource.includes("inlayHints.parameterNames") &&
+        clientSource.includes("InlayHintKind.Parameter"));
   }
 
   await request("shutdown", null);

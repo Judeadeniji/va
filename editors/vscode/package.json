@@ -232,7 +232,13 @@
           "type": "boolean",
           "default": true,
           "scope": "language-overridable",
-          "description": "Show the inferred type next to var and const declarations that do not write a type. No restart needed. VS Code's own editor.inlayHints.enabled setting must also be on."
+          "description": "Show inlay hints: the inferred type next to var and const declarations that do not write a type, and parameter names before call arguments. No restart needed. VS Code's own editor.inlayHints.enabled setting must also be on."
+        },
+        "va.inlayHints.parameterNames": {
+          "type": "boolean",
+          "default": true,
+          "scope": "language-overridable",
+          "description": "Show the parameter name before each call argument, for example add(a: 1, b: 2) with the names rendered by the editor. Turn this off to keep only the inferred-type hints. No restart needed."
         }
       }
     },

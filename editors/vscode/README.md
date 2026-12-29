@@ -22,9 +22,20 @@ client for the `va lsp` language server that ships with the VA toolchain.
 - Inferred types, from the typechecker rather than guesswork: an
   unannotated declaration shows its type next to the name as an inlay
   hint (`const scores: [3]i32` with the `: [3]i32` part rendered by
-  the editor), and hover, completion, and symbols carry the same
-  resolved type. Array lengths always render when known, including
-  lengths written as a `comptime const`.
+  the editor), a function or closure with no written return type
+  shows it after the parameter list, and call arguments show the
+  parameter name before each value (`clamp(value: 15, lo: 0, hi: 10)`
+  with the names rendered by the editor). Hover, completion, and
+  symbols carry the same resolved types. Array lengths always render
+  when known, including lengths written as a `comptime const`.
+  Hints stay quiet where they would only repeat the code: named
+  arguments, an argument that already spells the parameter name,
+  rest and spread arguments, method receivers, type arguments, the
+  `fmt` template argument, and an inferred `void` return get no
+  hint. Ordinary parameters require a written type in VA, so there
+  is nothing to infer there; destructuring parameter names do show
+  their type. `va.inlayHints.parameterNames` turns the call-site
+  names off on their own.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.
@@ -207,7 +218,8 @@ as on the command line.
 | `va.format.onSave` | `false` | Format VA documents on save with the language server formatter. Independent of `editor.formatOnSave`. |
 | `va.check.onSave` | `false` | Run a `va check` task for the saved file after each save. The server already publishes diagnostics as you type, so this is an extra whole-program check. |
 | `va.semanticHighlighting.enabled` | `true` | Use semantic tokens from the server on top of TextMate highlighting. Enforced in the client, so it applies immediately with no restart. |
-| `va.inlayHints.enabled` | `true` | Show the inferred type next to `var` and `const` declarations that do not write a type. No restart needed. VS Code's own `editor.inlayHints.enabled` setting must also be on. |
+| `va.inlayHints.enabled` | `true` | Show inlay hints: inferred types next to declarations and after parameter lists, and parameter names before call arguments. No restart needed. VS Code's own `editor.inlayHints.enabled` setting must also be on. |
+| `va.inlayHints.parameterNames` | `true` | Show the parameter name before each call argument. Turn off to keep only the inferred-type hints. No restart needed. |
 
 Changing `va.server.path` or `va.server.args` restarts the server
 automatically.
