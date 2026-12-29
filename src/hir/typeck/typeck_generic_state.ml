@@ -234,6 +234,34 @@ let qualify_path st names =
   | Some qualified -> qualified
   | None -> (
       match alias_match with
+      | Some (n, canonical)
+        when List.mem canonical
+               [
+                 "builtin";
+                 "mem";
+                 "heap";
+                 "collections";
+                 "string";
+                 "fmt";
+                 "io";
+                 "fs";
+                 "math";
+                 "os";
+                 "process";
+                 "time";
+                 "thread";
+                 "sync";
+                 "backdrop";
+                 "testing";
+                 "debug";
+                 "sys";
+               ] ->
+          (* Standard library identity is the package name. Mark it
+             internal so the checker knows this path came through an
+             import alias, not a bare package name written in source:
+             bare [io.IoError] is an unknown-name error, while
+             [i.IoError] through [const i = @import("io")] is not. *)
+          internal_segment canonical :: drop n names
       | Some (n, canonical) -> canonical :: drop n names
       | None -> names)
 

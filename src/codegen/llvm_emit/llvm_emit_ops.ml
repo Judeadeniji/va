@@ -215,6 +215,27 @@ let intrinsic st result name ty_arg field args unwind =
   let ctx = st.S.env.ctx in
   let bits = T.ptr_bits ctx in
   match (name, args, result) with
+  | "name_of", a :: names, Some _ when names <> [] ->
+      (* Args after the enum value are the variant name strings in
+         tag order, plus a fallback last. Select by tag. *)
+      let tag = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = extractvalue %s %s, 0" tag
+           (T.llvm_ty ctx a.Mir.vty) (S.operand st a));
+      let str_ll = Printf.sprintf "{ ptr, i%d }" bits in
+      let names = Array.of_list names in
+      let selected = ref (S.operand st names.(Array.length names - 1)) in
+      for i = Array.length names - 2 downto 0 do
+        let cmp = S.fresh st in
+        S.line st (Printf.sprintf "  %s = icmp eq i32 %s, %d" cmp tag i);
+        let sel = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = select i1 %s, %s %s, %s %s" sel cmp str_ll
+             (S.operand st names.(i))
+             str_ll !selected);
+        selected := sel
+      done;
+      assign st result !selected
   | "int_cast", [ a ], Some r ->
       assign st result
         (V.convert_checked_int st a (S.operand st a) r.Mir.vty unwind)

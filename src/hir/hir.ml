@@ -261,3 +261,17 @@ type module_ = {
   mexports : member list;
   mwarnings : Va_base.Diagnostic.t list;
 }
+
+(* The closed [builtin] enum surface. Variant order is the runtime
+   tag order. One canonical list for typechecking, MIR lowering, and
+   codegen so the three cannot drift. *)
+let builtin_variant_names = function
+  | [ "builtin"; "Os" ] ->
+      Some [ "linux"; "macos"; "windows"; "freebsd"; "wasi"; "freestanding" ]
+  | [ "builtin"; "Arch" ] ->
+      Some [ "x86_64"; "aarch64"; "riscv64"; "x86"; "arm"; "wasm32" ]
+  | [ "builtin"; "Abi" ] -> Some [ "gnu"; "musl"; "msvc"; "none" ]
+  | [ "builtin"; "Endian" ] -> Some [ "little"; "big" ]
+  | [ "builtin"; "Optimize" ] ->
+      Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
+  | _ -> None

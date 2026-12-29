@@ -444,3 +444,123 @@ fn bad(): i32 {
     E0307: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes; a bare pattern only reassigns existing `var` names
     E0307: `y` has not been declared. Write `const y = ...` for a value that never changes, or `var y = ...` if it changes; a bare pattern only reassigns existing `var` names
     |}]
+
+let%expect_test "unimported standard library packages do not resolve" =
+  List.iter
+    (fun pkg -> show pkg ("fn main(): i32 { return " ^ pkg ^ ".whatever }\n"))
+    [
+      "builtin";
+      "mem";
+      "heap";
+      "collections";
+      "string";
+      "fmt";
+      "io";
+      "fs";
+      "math";
+      "os";
+      "process";
+      "time";
+      "thread";
+      "sync";
+      "backdrop";
+      "testing";
+      "debug";
+      "sys";
+    ];
+  show "type position" {|fn main(): void | io.IoError { return }
+|};
+  show "applied type position"
+    {|fn f(x: thread.JoinHandle(i32)): i32 { return 0 }
+|};
+  show "pattern position"
+    {|fn f(x: i32): i32 {
+    return switch x {
+        case builtin.Os.linux { 1 }
+        else { 0 }
+    }
+}
+|};
+  show "record literal position"
+    {|fn main(): i32 {
+    const r = io.Reader { ctx: null }
+    return 0
+}
+|};
+  show "alias does not unlock bare name"
+    {|const f = @import("fmt")
+fn main(): i32 {
+    fmt.println("hi")
+    return 0
+}
+|};
+  show "imported alias resolves"
+    {|const f = @import("fmt")
+const i = @import("io")
+fn main(): void | i.IoError {
+    f.println("hi")?
+    return
+}
+|};
+  show "name_of needs an enum" {|fn f(): str { return @name_of(42) }
+|};
+  show "name_of arity"
+    {|enum Color { Red, Green }
+fn f(): str { return @name_of() }
+|};
+  [%expect
+    {|
+    builtin:
+    E0200: `builtin` is not defined here. Import it first: `const builtin = @import("builtin")`
+    mem:
+    E0200: `mem` is not defined here. Import it first: `const mem = @import("mem")`
+    heap:
+    E0200: `heap` is not defined here. Import it first: `const heap = @import("heap")`
+    collections:
+    E0200: `collections` is not defined here. Import it first: `const collections = @import("collections")`
+    string:
+    E0200: `string` is not defined here. Import it first: `const string = @import("string")`
+    fmt:
+    E0200: `fmt` is not defined here. Import it first: `const fmt = @import("fmt")`
+    io:
+    E0200: `io` is not defined here. Import it first: `const io = @import("io")`
+    fs:
+    E0200: `fs` is not defined here. Import it first: `const fs = @import("fs")`
+    math:
+    E0200: `math` is not defined here. Import it first: `const math = @import("math")`
+    os:
+    E0200: `os` is not defined here. Import it first: `const os = @import("os")`
+    process:
+    E0200: `process` is not defined here. Import it first: `const process = @import("process")`
+    time:
+    E0200: `time` is not defined here. Import it first: `const time = @import("time")`
+    thread:
+    E0200: `thread` is not defined here. Import it first: `const thread = @import("thread")`
+    sync:
+    E0200: `sync` is not defined here. Import it first: `const sync = @import("sync")`
+    backdrop:
+    E0200: `backdrop` is not defined here. Import it first: `const backdrop = @import("backdrop")`
+    testing:
+    E0200: `testing` is not defined here. Import it first: `const testing = @import("testing")`
+    debug:
+    E0200: `debug` is not defined here. Import it first: `const debug = @import("debug")`
+    sys:
+    E0200: `sys` is not defined here. Import it first: `const sys = @import("sys")`
+    type position:
+    E0200: `io` is not defined here. Import it first: `const io = @import("io")`
+    applied type position:
+    E0200: `thread` is not defined here. Import it first: `const thread = @import("thread")`
+    pattern position:
+    E0200: `builtin` is not defined here. Import it first: `const builtin = @import("builtin")`
+    record literal position:
+    E0200: `io` is not defined here. Import it first: `const io = @import("io")`
+    alias does not unlock bare name:
+    E0200: `fmt` is not defined here. Import it first: `const fmt = @import("fmt")`
+    E0200: `fmt` is not defined here. Import it first: `const fmt = @import("fmt")`
+    imported alias resolves:
+    ok
+    name_of needs an enum:
+    E0318: @name_of takes an enum value and returns its variant name as a str, for example `@name_of(color)`. Got i32
+    name_of arity:
+    E0318: @name_of takes 1 argument(s), got 0
+    |}]

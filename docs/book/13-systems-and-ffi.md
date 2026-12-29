@@ -78,6 +78,7 @@ returns a `usize`, which is C's `size_t`:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 extern "c" fn strlen(s: [*:0]u8): usize
 
@@ -117,6 +118,7 @@ is exported under its plain name, callable from C:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 pub extern "c" fn va_answer(): i32 {
     return 42
@@ -155,6 +157,7 @@ exposes it through the `os` package:
 ```va
 const fmt = @import("fmt")
 const os = @import("os")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     fmt.println("{}", [os.errno()])?
@@ -184,6 +187,7 @@ explicit. The `#[c]` attribute requests the platform C layout:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 #[c]
 struct Pair { a: u8, b: u32 }
@@ -213,6 +217,7 @@ where the specification puts them:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 #[packed]
 struct Pair { a: u8, b: u32 }
@@ -253,6 +258,7 @@ the same surface on hover from the compiler's own member list:
 ```va
 const fmt = @import("fmt")
 const builtin = @import("builtin")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     if builtin.os == builtin.Os.linux {
@@ -297,6 +303,7 @@ per-platform imports, types, and extern declarations:
 ```va
 const fmt = @import("fmt")
 const builtin = @import("builtin")
+const io = @import("io")
 
 if builtin.os == builtin.Os.linux {
     type Handle = i32
@@ -341,6 +348,7 @@ The same branch form works for the other constants:
 ```va
 const fmt = @import("fmt")
 const builtin = @import("builtin")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     if builtin.arch == builtin.Arch.x86_64 {
@@ -379,6 +387,7 @@ builtin enum must cover every variant, or have an `else` arm:
 ```va
 const fmt = @import("fmt")
 const builtin = @import("builtin")
+const io = @import("io")
 
 fn os_name(os: builtin.Os): str {
     return switch os {
@@ -577,6 +586,7 @@ statement taking a template string, and it requires `unsafe`:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     unsafe {
@@ -661,6 +671,7 @@ There is no `volatile` keyword:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     var x: i32 = 42

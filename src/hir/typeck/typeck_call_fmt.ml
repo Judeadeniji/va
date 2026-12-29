@@ -16,11 +16,9 @@ let is_fmt_callee ctx env (callee : Ast.expr) =
   match names with
   | Some [ head; member ] ->
       let is_fmt =
-        head = "fmt"
-        ||
         match Name_res.lookup env head with
         | Some sym -> sym.sty = Hir.Ty_module "fmt"
-        | None -> false
+        | None -> List.assoc_opt head ctx.import_aliases = Some "fmt"
       in
       if
         is_fmt

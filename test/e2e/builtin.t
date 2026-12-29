@@ -38,6 +38,7 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   optimize: debug
   $ cat > facts.va <<'EOF'
   > const fmt = @import("fmt")
+  > const io = @import("io")
   > const builtin = @import("builtin")
   > fn os_name(os: builtin.Os): str {
   >     return switch os {
@@ -145,6 +146,7 @@ runtime implementation:
   error[E0513]: import "os" needs a hosted runtime, so it cannot be used in a freestanding build. Remove the import, or drop `--freestanding`
   $ cat > fs_fmt.va <<'EOF'
   > const fmt = @import("fmt")
+  > const io = @import("io")
   > fn main(): void | io.IoError {
   >     fmt.println("hi")?
   >     return
@@ -218,3 +220,51 @@ in a stdlib tree is ignored rather than loaded.
   check exit=0
   $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe dump --builtin | head -1
   os: linux
+
+No prelude: package names resolve only through an import alias.
+Unimported fmt/io are plain unknown names suggesting the import,
+and importing under another name does not unlock the bare name.
+
+  $ cat > noimport.va <<'EOF'
+  > const builtin = @import("builtin")
+  > fn main(): void | io.IoError {
+  >     fmt.println("os={}", [builtin.os])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check noimport.va >noimport.out 2>&1; echo "exit=$?"; grep -o '`[a-z]*` is not defined here. Import it first: `const [a-z]* = @import("[a-z]*")`' noimport.out
+  exit=1
+  `io` is not defined here. Import it first: `const io = @import("io")`
+  `fmt` is not defined here. Import it first: `const fmt = @import("fmt")`
+  $ cat > alias.va <<'EOF'
+  > const f = @import("fmt")
+  > const i = @import("io")
+  > fn main(): void | i.IoError {
+  >     f.println("alias ok")?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run alias.va
+  alias ok
+
+Enum formatting: {} prints the backing integer; @name_of prints
+the variant name, for builtin enums, payload enums, and error
+enums alike.
+
+  $ cat > nameof.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > const builtin = @import("builtin")
+  > enum Color { Red Green }
+  > enum Shape { Circle(radius: f64) Empty }
+  > enum(error) Problem { Missing, Broken }
+  > comptime const green: str = @name_of(Color.Green)
+  > fn main(): void | io.IoError {
+  >     fmt.println("os={} name={} abi={}", [builtin.os, @name_of(builtin.os), @name_of(builtin.abi)])?
+  >     fmt.println("{} {} {} {}", [Color.Green, green, @name_of(Shape.Circle(1.5)), @name_of(Problem.Missing)])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run nameof.va
+  os=0 name=linux abi=none
+  1 Green Circle Missing

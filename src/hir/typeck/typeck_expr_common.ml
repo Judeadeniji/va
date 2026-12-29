@@ -50,21 +50,7 @@ let check_assignable ctx span src dst what =
     error ctx "E0300" span message
 
 let path_names path = List.map (fun (id : Ast.ident) -> id.name) path
-
-(* The closed [builtin] enum surface. Variant order is the runtime
-   tag order, so append new variants only at the end of a list whose
-   order is not already fixed by the language definition. *)
-let builtin_variants = function
-  | [ "builtin"; "Os" ] ->
-      Some [ "linux"; "macos"; "windows"; "freebsd"; "wasi"; "freestanding" ]
-  | [ "builtin"; "Arch" ] ->
-      Some [ "x86_64"; "aarch64"; "riscv64"; "x86"; "arm"; "wasm32" ]
-  | [ "builtin"; "Abi" ] -> Some [ "gnu"; "musl"; "msvc"; "none" ]
-  | [ "builtin"; "Endian" ] -> Some [ "little"; "big" ]
-  | [ "builtin"; "Optimize" ] ->
-      Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
-  | _ -> None
-
+let builtin_variants = Hir.builtin_variant_names
 let builtin_type_names = Typeck_stdlib.builtin_type_names
 
 let edit_distance a b =
@@ -82,8 +68,7 @@ let edit_distance a b =
 
 let suggestion env name =
   let candidates =
-    Name_res.in_scope_names env
-    @ [ "panic"; "assert"; "debug_assert"; "builtin" ]
+    Name_res.in_scope_names env @ [ "panic"; "assert"; "debug_assert" ]
   in
   let best =
     List.fold_left

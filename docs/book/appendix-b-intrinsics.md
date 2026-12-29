@@ -19,33 +19,37 @@ error[E0318]: unknown intrinsic `@frobnicate`; the intrinsic set is closed
 ## The closed list
 
 Signatures use `T` and `U` for types determined by the argument or by the
-expected type of the result. "Unsafe" means the intrinsic requires an
-enclosing `unsafe { ... }` block; using it in safe code is error E0400.
+expected type of the result, and every parameter is typed: `T: type` where the
+argument is a type, a constraint such as `x: integer` or `p: *T` where the
+checker enforces one. For the casts, `T` is the target type taken from the
+expected type, the annotation or return type, and is required there.
+"Unsafe" means the intrinsic requires an enclosing `unsafe { ... }` block; using it in safe code is error E0400.
 
 | Intrinsic | Signature | Semantics | Unsafe |
 | --- | --- | --- | --- |
-| `@import` | `@import("path")` | Load a module or package, return its namespace. Bind with `const`. | no |
-| `@size_of` | `@size_of(T): usize` | Size of T in bytes, including padding. | no |
-| `@align_of` | `@align_of(T): usize` | Alignment of T in bytes. | no |
-| `@offset_of` | `@offset_of(T, field): usize` | Byte offset of a field within T. The field name is bare, not a string. | no |
-| `@type_info` | `@type_info(T)` | Compile-time type information value with `.size` and `.align` fields. | no |
-| `@int_cast` | `@int_cast(x): T` | Checked integer conversion. Panics if the value does not fit in T. | no |
-| `@truncate` | `@truncate(x): T` | Keep the low bits, discard the rest. Never panics. | no |
-| `@bit_cast` | `@bit_cast(x): T` | Reinterpret the bits of x as T. Same size required. | no |
-| `@ptr_cast` | `@ptr_cast(p): *U` | Reinterpret a pointer as pointing to a different type. | yes |
-| `@align_cast` | `@align_cast(p): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
-| `@byte_swap` | `@byte_swap(x): T` | Reverse the byte order of an integer. | no |
-| `@clz` | `@clz(x)` | Count leading zero bits. | no |
-| `@ctz` | `@ctz(x)` | Count trailing zero bits. | no |
-| `@pop_count` | `@pop_count(x)` | Count set bits. | no |
-| `@rotate_left` | `@rotate_left(x, n): T` | Rotate bits left by n. | no |
-| `@rotate_right` | `@rotate_right(x, n): T` | Rotate bits right by n. | no |
-| `@unaligned_load` | `@unaligned_load(p): T` | Load a T from a possibly unaligned address. | yes |
-| `@unaligned_store` | `@unaligned_store(p, value)` | Store a value at a possibly unaligned address. | yes |
-| `@volatile_load` | `@volatile_load(p): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
-| `@volatile_store` | `@volatile_store(p, value)` | Store that the compiler must not cache, merge, or elide. | no, see note |
-| `@is_error` | `@is_error(x): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
-| `@unchecked_index` | `@unchecked_index(xs, i): T` | Index a slice with no bounds check. Out of range is on you. | yes |
+| `@import` | `@import(path: str): module` | Load a module or package, return its namespace. Bind with `const`. | no |
+| `@size_of` | `@size_of(T: type): usize` | Size of T in bytes, including padding. | no |
+| `@align_of` | `@align_of(T: type): usize` | Alignment of T in bytes. | no |
+| `@offset_of` | `@offset_of(T: type, field: name): usize` | Byte offset of a field within T. The field name is bare, not a string. | no |
+| `@type_info` | `@type_info(T: type): { size: usize, align: usize }` | Compile-time type information value with `.size` and `.align` fields. | no |
+| `@int_cast` | `@int_cast(x: numeric): T` | Checked integer conversion. Panics if the value does not fit in T. | no |
+| `@truncate` | `@truncate(x: integer): T` | Keep the low bits, discard the rest. Never panics. | no |
+| `@bit_cast` | `@bit_cast(x: U): T` | Reinterpret the bits of x as T. Same size required. | no |
+| `@ptr_cast` | `@ptr_cast(p: *U or integer): *T or integer` | Reinterpret a pointer as pointing to a different type. | yes |
+| `@align_cast` | `@align_cast(p: *U): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
+| `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer. | no |
+| `@clz` | `@clz(x: T): T` | Count leading zero bits. | no |
+| `@ctz` | `@ctz(x: T): T` | Count trailing zero bits. | no |
+| `@pop_count` | `@pop_count(x: T): T` | Count set bits. | no |
+| `@rotate_left` | `@rotate_left(x: T, n: integer): T` | Rotate bits left by n. | no |
+| `@rotate_right` | `@rotate_right(x: T, n: integer): T` | Rotate bits right by n. | no |
+| `@unaligned_load` | `@unaligned_load(p: *T): T` | Load a T from a possibly unaligned address. | yes |
+| `@unaligned_store` | `@unaligned_store(p: *T, value: T): void` | Store a value at a possibly unaligned address. | yes |
+| `@volatile_load` | `@volatile_load(p: *T): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
+| `@volatile_store` | `@volatile_store(p: *T, value: T): void` | Store that the compiler must not cache, merge, or elide. | no, see note |
+| `@is_error` | `@is_error(x: T | E): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
+| `@name_of` | `@name_of(value: enum): str` | Variant name of an enum value (error enums and `builtin` enums included). | no |
+| `@unchecked_index` | `@unchecked_index(xs: []T, i: integer): T` | Index a slice with no bounds check. Out of range is on you. | yes |
 
 Status notes, verified against the current compiler:
 
@@ -201,6 +205,33 @@ Normal indexing is bounds-checked and panics out of range.
 proven the index valid. It requires `unsafe`, and an out-of-range index is
 undefined behavior, not a panic. The burden of proof moved to you; leave a
 comment saying why the index is in range.
+
+## Enum variant names
+
+Formatting an enum with `{}` prints its backing integer, the
+discriminant counting from 0 in declaration order. When you want the
+variant name, ask for it explicitly with `@name_of`:
+
+```va
+const builtin = @import("builtin")
+
+enum Color { Red, Green, Blue }
+enum(error) Problem { Missing, Broken }
+
+fn main(): i32 {
+    if @name_of(Color.Green) != "Green" { return 1 }
+    if @name_of(Problem.Missing) != "Missing" { return 2 }
+    if @name_of(builtin.os) == "" { return 3 }
+    return 42
+}
+```
+
+`@name_of(builtin.os)` is `"linux"` on a Linux target, `"windows"` on
+Windows, and so on, while `fmt.println("os={}", [builtin.os])` prints
+`os=0` on Linux. The integer is the default because it is what the
+value is; the name is one explicit intrinsic away. `@name_of` also
+works in `comptime const` position, and a non-enum argument is a
+compile error.
 
 ## Errors and imports
 

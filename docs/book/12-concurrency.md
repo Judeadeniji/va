@@ -29,6 +29,7 @@ handle:
 ```va
 const fmt = @import("fmt")
 const thread = @import("thread")
+const io = @import("io")
 
 fn work(): i32 {
     return 42
@@ -75,6 +76,7 @@ deferred cleanup, and surfaces at `join()` as the error case:
 ```va
 const fmt = @import("fmt")
 const thread = @import("thread")
+const io = @import("io")
 
 fn boom(): i32 {
     panic("child failed")
@@ -137,6 +139,7 @@ you give up the right to its result and its panic:
 ```va
 const fmt = @import("fmt")
 const thread = @import("thread")
+const io = @import("io")
 
 fn work(): void {
     return
@@ -210,6 +213,7 @@ child outlives the block that created it.
 ```va
 const fmt = @import("fmt")
 const thread = @import("thread")
+const io = @import("io")
 
 fn left(): i32 {
     return 40
@@ -254,6 +258,7 @@ static data, because the frame is still alive while the child runs.
 ```va
 const fmt = @import("fmt")
 const thread = @import("thread")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     const base = 40
@@ -298,6 +303,7 @@ can ask it to stop:
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     const bd = backdrop.root()
@@ -323,6 +329,7 @@ first, then close:
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     const pair = backdrop.with_cancel()
@@ -362,6 +369,7 @@ Code that runs for a long time checks its backdrop as it goes. The polling form 
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
+const io = @import("io")
 
 fn work(bd: backdrop.Backdrop): i32 {
     var total = 0
@@ -405,6 +413,7 @@ not cancelled, the error if cancelled. It pairs with `@is_error` today:
 ```va
 const fmt = @import("fmt")
 const backdrop = @import("backdrop")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     const pair = backdrop.with_cancel()

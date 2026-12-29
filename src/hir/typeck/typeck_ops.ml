@@ -294,6 +294,10 @@ let check_record ctx env ~expected name fields span ~check_expr =
         dup_check (id.Ast.name :: seen) rest
   in
   dup_check [] fields;
+  (match name with
+  | Some (head :: _ :: _) when T.is_unimported_stdlib ctx head.Ast.name ->
+      T.error_unimported_stdlib ctx span head.Ast.name
+  | _ -> ());
   let struct_path =
     match name with
     | Some path ->
@@ -312,8 +316,11 @@ let check_record ctx env ~expected name fields span ~check_expr =
         match T.struct_fields ctx names with
         | Some fs -> (Some fs, Hir.Ty_named names)
         | None ->
-            error ctx "E0200" span
-              ("unknown struct `" ^ String.concat "." names ^ "`");
+            (match names with
+            | head :: _ when T.is_unimported_stdlib ctx head -> ()
+            | _ ->
+                error ctx "E0200" span
+                  ("unknown struct `" ^ String.concat "." names ^ "`"));
             (None, Hir.Ty_invalid))
     | None -> (
         match expected with
@@ -494,6 +501,21 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         (* Provisional shape: docs name @type_info but never define
            TypeInfo fields; size/align only, flagged for decision. *)
         Hir.Ty_record [ ("size", usize, false); ("align", usize, false) ]
+    | "name_of" -> (
+        match one_arg () with
+        | Some arg -> (
+            match arg.ety with
+            | Hir.Ty_named path
+              when T.enum_variants ctx path <> None
+                   || Hir.builtin_variant_names path <> None ->
+                Hir.Ty_str
+            | t ->
+                error ctx "E0318" span
+                  ("@name_of takes an enum value and returns its variant name \
+                    as a str, for example `@name_of(color)`. Got "
+                 ^ Hir_pp.ty_to_string t);
+                Hir.Ty_invalid)
+        | None -> Hir.Ty_invalid)
     | "is_error" -> (
         match one_arg () with
         | Some arg -> (
@@ -644,5 +666,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         error ctx "E0318" span
           ("unknown intrinsic `@" ^ name ^ "`; the intrinsic set is closed");
         Hir.Ty_invalid
+  in
+  let ty_arg =
+    match (name, hargs) with "name_of", [ arg ] -> Some arg.ety | _ -> ty_arg
   in
   mk ty (Hir.Expr_intrinsic (name, ty_arg, field, hargs)) span

@@ -43,6 +43,7 @@ The binding name is yours. Nothing requires it to match the package:
 ```va
 const fmt = @import("fmt")
 const h = @import("./helper")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     fmt.println("{}", [h.answer()])?
@@ -121,6 +122,7 @@ that you do not want to promise to the world:
 ```va
 const fmt = @import("fmt")
 const helper = @import("./helper")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     fmt.println("{}", [helper.answer()])?
@@ -195,6 +197,7 @@ A module can re-export another module by binding its import with
 ```va
 const fmt = @import("fmt")
 const middle = @import("./middle")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     fmt.println("{}", [middle.inner.answer()])?
@@ -238,6 +241,7 @@ not two copies:
 const fmt = @import("fmt")
 const a = @import("./a")
 const b = @import("./b")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     fmt.println("{}", [a.value() + b.value()])?

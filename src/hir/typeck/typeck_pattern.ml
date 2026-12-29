@@ -53,6 +53,10 @@ let rec check_pattern_kind checker ctx env ty mutable_ decl (pat : Ast.pattern)
             ("tuple pattern against non-tuple type " ^ Hir_pp.ty_to_string ty);
           (env, mk_pat Hir.Pat_invalid))
   | Ast.Pat_record (path, fields) -> (
+      (match path with
+      | head :: _ when T.is_unimported_stdlib ctx head.Ast.name ->
+          T.error_unimported_stdlib ctx span head.Ast.name
+      | _ -> ());
       let names =
         let written = List.map (fun (id : Ast.ident) -> id.name) path in
         Option.value
@@ -116,6 +120,10 @@ let rec check_pattern_kind checker ctx env ty mutable_ decl (pat : Ast.pattern)
       let hb = checker.expr ctx env ~expected:(Some ty) b in
       (env, mk_pat (Hir.Pat_range (ha, hb, incl)))
   | Ast.Pat_path path -> (
+      (match path with
+      | head :: _ :: _ when T.is_unimported_stdlib ctx head.Ast.name ->
+          T.error_unimported_stdlib ctx span head.Ast.name
+      | _ -> ());
       let names = List.map (fun (id : Ast.ident) -> id.name) path in
       match List.rev names with
       | variant :: _ ->

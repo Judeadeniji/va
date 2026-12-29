@@ -261,3 +261,7 @@ type module_ = {
   mexports : member list;
   mwarnings : Va_base.Diagnostic.t list;
 }
+
+val builtin_variant_names : string list -> string list option
+(** Variant names of a closed [builtin] enum type path, in runtime tag order.
+    [None] for any other path. *)

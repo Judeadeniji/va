@@ -309,8 +309,8 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
           | None ->
               error ctx0 "E0318" item.ispan
                 "a top-level `if` condition must be known at compile time, for \
-                 example `if builtin.os == builtin.Os.linux` or a constant \
-                 flag";
+                 example `if builtin.os == builtin.Os.linux` after `const \
+                 builtin = @import(\"builtin\")`, or a constant flag";
               [])
       | _ ->
           if dead then (
@@ -328,9 +328,9 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
                  silently dropped. A target-proven dead branch is
                  skipped before this point, so it is not checked. *)
               error ctx0 "E0315" s.sspan
-                "only declarations may appear inside a top-level `if`, for \
-                 example a function, type, constant, or import. Move this \
-                 statement into a function";
+                "only declarations may appear inside a top-level `if`, \
+                 for                  example a function, type, constant, or \
+                 import. Move this                  statement into a function";
               [])
         b.bstmts
     in

@@ -25,8 +25,7 @@ type env = {
   in_comptime : bool;
 }
 
-let empty_env =
-  { aliases = [ "builtin" ]; consts = []; helpers = []; in_comptime = false }
+let empty_env = { aliases = []; consts = []; helpers = []; in_comptime = false }
 
 let is_builtin_import = function
   | {
@@ -96,7 +95,7 @@ let const_of_item (item : Ast.item) =
 
 let env_of_file (file : Ast.file) =
   {
-    aliases = "builtin" :: builtin_aliases file;
+    aliases = builtin_aliases file;
     consts = List.filter_map const_of_item file.fitems;
     helpers = List.filter_map helper_of_item file.fitems;
     in_comptime = false;
@@ -151,6 +150,28 @@ let valid_values = function
       Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
   | _ -> None
 
+let stdlib_package_names =
+  [
+    "builtin";
+    "mem";
+    "heap";
+    "collections";
+    "string";
+    "fmt";
+    "io";
+    "fs";
+    "math";
+    "os";
+    "process";
+    "time";
+    "thread";
+    "sync";
+    "backdrop";
+    "testing";
+    "debug";
+    "sys";
+  ]
+
 let rec resolve env depth (e : Ast.expr) =
   if depth <= 0 then e
   else
@@ -186,11 +207,32 @@ let rec scalar target env mode depth (e : Ast.expr) =
         match e.edesc with
         | Ast.Expr_dot_shorthand id -> Some (id.name, false)
         | Ast.Expr_name path -> (
-            match List.rev path with
-            | last :: _ :: _ -> Some (last.name, false)
-            | _ -> None)
+            (* A bare standard library package name is not a value:
+               without an import alias it must not scalar-fold as an
+               enum variant path. *)
+            match path with
+            | head :: _ :: _
+              when List.mem head.Ast.name stdlib_package_names
+                   && not (List.mem head.Ast.name env.aliases) ->
+                None
+            | _ -> (
+                match List.rev path with
+                | last :: _ :: _ -> Some (last.name, false)
+                | _ -> None))
         | Ast.Expr_literal { Ast.ltext = text; _ } -> Some (text, false)
-        | Ast.Expr_field (_, id) -> Some (id.name, false)
+        | Ast.Expr_field (base, id) -> (
+            let rec root (e : Ast.expr) =
+              match e.edesc with
+              | Ast.Expr_name (head :: _) -> Some head.Ast.name
+              | Ast.Expr_field (b, _) -> root b
+              | _ -> None
+            in
+            match root base with
+            | Some head
+              when List.mem head stdlib_package_names
+                   && not (List.mem head env.aliases) ->
+                None
+            | _ -> Some (id.name, false))
         | Ast.Expr_unary (Ast.Neg, x) -> (
             match scalar target env mode (depth - 1) x with
             | Some (value, target_fact) -> Some ("-" ^ value, target_fact)

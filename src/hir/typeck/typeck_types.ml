@@ -40,6 +40,7 @@ let stdlib_modules =
     "fs";
     "math";
     "os";
+    "process";
     "time";
     "thread";
     "sync";
@@ -50,6 +51,21 @@ let stdlib_modules =
   ]
 
 let is_stdlib_module name = List.mem name stdlib_modules
+
+(* No prelude: a standard library package name resolves only through
+   an explicit [@import] alias in this file. Bare [fmt], [io],
+   [thread], [builtin], and friends are unknown names, even when the
+   package was imported under a different alias. *)
+let is_imported_alias ctx name = List.mem_assoc name ctx.import_aliases
+
+let is_unimported_stdlib ctx name =
+  is_stdlib_module name && not (is_imported_alias ctx name)
+
+let error_unimported_stdlib ctx span name =
+  error ctx "E0200" span
+    ("`" ^ name ^ "` is not defined here. Import it first: `const " ^ name
+   ^ " = @import(\"" ^ name ^ "\")`")
+
 let normalize_module_id = Typeck_state.normalize_module_id
 let module_id_of_alias = Typeck_state.module_id_of_alias
 let imported_key = Typeck_state.imported_key
@@ -165,9 +181,33 @@ let resolve_named_path_checked ctx span = function
               | _ -> Some [ canonical; type_name ])
           | _ -> Some [ canonical; type_name ])
       | None -> Some [ canonical; type_name ])
-  | alias :: (_ :: _ as rest)
-    when List.mem_assoc alias ctx.import_aliases
-         || List.mem_assoc alias ctx.user_modules ->
+  | head :: [ type_name ]
+    when List.mem_assoc head ctx.user_modules && not (is_stdlib_module head)
+    -> (
+      (* Canonical module identity produced by generic expansion
+         qualifying an imported alias path. Visibility still applies:
+         qualifying [mid.lib.Hidden] must not make a private type
+         usable. Bare standard library names never take this branch. *)
+      match List.assoc_opt head ctx.user_modules with
+      | Some members -> (
+          match
+            List.find_opt
+              (fun (m : Hir.member) -> m.mem_name = type_name)
+              members
+          with
+          | Some m when m.mem_vis = Hir.Private ->
+              error ctx "E0202" span
+                ("`" ^ type_name
+               ^ "` is private to its module, so it cannot be used here. Mark \
+                  it `pub` there if it should be shared");
+              None
+          | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
+              match mem_ty with
+              | Hir.Ty_named p -> Some p
+              | _ -> Some [ head; type_name ])
+          | _ -> Some [ head; type_name ])
+      | None -> Some [ head; type_name ])
+  | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
       let vis_error member vis literal =
         match vis with
         | Hir.Private ->
@@ -270,6 +310,10 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                   else (
                     error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
                     Hir.Ty_named names)))
+      | [ "\x00thread"; "JoinHandle" ] ->
+          error ctx "E0319" ty.tspan
+            "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";
+          Hir.Ty_invalid
       | head :: (_ :: _ as _rest)
         when String.length head > 0 && head.[0] = '\x00' -> (
           (* Internal defining-module reference from a template body:
@@ -296,7 +340,8 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                     defining module directly");
               Hir.Ty_named names)
       | [ alias; type_name ]
-        when alias = "builtin" || module_id_of_alias ctx alias = "builtin" ->
+        when is_imported_alias ctx alias
+             && module_id_of_alias ctx alias = "builtin" ->
           if List.mem type_name Typeck_stdlib.builtin_type_names then
             Hir.Ty_named [ "builtin"; type_name ]
           else (
@@ -308,7 +353,9 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                  ^ "`. The builtin types are: "
                  ^ String.concat ", " Typeck_stdlib.builtin_type_names);
             Hir.Ty_named [ "builtin"; type_name ])
-      | [ "thread"; "JoinHandle" ] ->
+      | [ alias; "JoinHandle" ]
+        when is_imported_alias ctx alias
+             && module_id_of_alias ctx alias = "thread" ->
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";
           Hir.Ty_invalid
@@ -376,6 +423,13 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                       ("module `" ^ alias ^ "` has no type `" ^ type_name
                      ^ "`. Check the spelling, or define it in that module");
                     qualified))
+      | head :: _ when is_unimported_stdlib ctx head ->
+          error_unimported_stdlib ctx ty.tspan head;
+          Hir.Ty_named names
+      | [ alias; type_name ] when is_imported_alias ctx alias ->
+          (* Imported stdlib package: canonical identity is the
+             package name, whatever alias the source used. *)
+          Hir.Ty_named [ module_id_of_alias ctx alias; type_name ]
       | _ -> Hir.Ty_named names)
   | Ast.Ty_error -> Hir.Ty_error
   | Ast.Ty_optional t -> Hir.Ty_optional (resolve_ty_seen ctx seen t)
@@ -446,11 +500,24 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
   | Ast.Ty_applied (path, args) -> (
       let names = List.map (fun (id : Ast.ident) -> id.name) path in
       match (names, args) with
-      | [ "thread"; "JoinHandle" ], [ arg ] ->
+      | [ "\x00thread"; "JoinHandle" ], [ arg ] ->
           Hir.Ty_join_handle (resolve_ty_seen ctx seen arg)
-      | [ "thread"; "JoinHandle" ], _ ->
+      | [ alias; "JoinHandle" ], [ arg ]
+        when is_imported_alias ctx alias
+             && module_id_of_alias ctx alias = "thread" ->
+          Hir.Ty_join_handle (resolve_ty_seen ctx seen arg)
+      | [ "\x00thread"; "JoinHandle" ], _ ->
           error ctx "E0319" ty.tspan
             "thread.JoinHandle takes exactly one type argument";
+          Hir.Ty_invalid
+      | [ alias; "JoinHandle" ], _
+        when is_imported_alias ctx alias
+             && module_id_of_alias ctx alias = "thread" ->
+          error ctx "E0319" ty.tspan
+            "thread.JoinHandle takes exactly one type argument";
+          Hir.Ty_invalid
+      | head :: _, _ when is_unimported_stdlib ctx head ->
+          error_unimported_stdlib ctx ty.tspan head;
           Hir.Ty_invalid
       | _ ->
           error ctx "E0322" ty.tspan

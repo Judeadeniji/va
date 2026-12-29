@@ -67,8 +67,10 @@ known types, which is where most compile-time-evaluation bugs live.
 a closed, documented set: `@size_of(T)`, `@align_of(T)`,
 `@offset_of(T, field)`, `@int_cast(x)`, `@truncate(x)`, `@bit_cast(x)`,
 `@ptr_cast(x)`, `@byte_swap(x)`, `@clz(x)`, `@ctz(x)`, `@pop_count(x)`,
-`@volatile_load(ptr)`, `@volatile_store(ptr, value)`, `@type_info(T)`, and
-`@is_error(x)`. They are not functions; they cannot be shadowed, passed, or stored. `@is_error(x)` is a
+`@volatile_load(ptr)`, `@volatile_store(ptr, value)`, `@type_info(T)`,
+`@is_error(x)`, and `@name_of(x)`. `@name_of(x): str` returns the variant
+name of an enum value (ordinary, payload, error, and `builtin` fact
+enums); formatting an enum with `{}` prints its backing integer instead. They are not functions; they cannot be shadowed, passed, or stored. `@is_error(x)` is a
 boolean check on an error union, and in an `if` branch it narrows `x` to its
 error type (`error` or a declared `enum(error)` type) or to its success type
 (D-ERR-3).

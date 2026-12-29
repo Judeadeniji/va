@@ -19,6 +19,7 @@ Here is `max`, written once for every ordered type:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn max(T: type, a: T, b: T): T {
     if a > b {
@@ -126,6 +127,7 @@ the body returns a struct declaration as a value:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn List(T: type): type {
     return struct {
@@ -162,6 +164,7 @@ a parameter type, and a value built through the `IntList` alias is accepted:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn List(T: type): type {
     return struct { items: []T, len: usize }
@@ -197,6 +200,7 @@ A type function can take more than one type parameter:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn Pair(A: type, B: type): type {
     return struct { first: A, second: B }
@@ -226,6 +230,7 @@ with a type parameter and you get a generic method. The type parameter comes fir
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 fn List(T: type): type {
     return struct { items: []T, len: usize }
@@ -262,6 +267,7 @@ result is baked into the program.
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 comptime const N = 3
 
@@ -292,6 +298,7 @@ compilation; `break` with a value gives the block its result:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 const LIMIT = comptime {
     var n = 1
@@ -332,6 +339,7 @@ value derived from a type:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 struct Cfg { size: usize, name: str }
 
@@ -397,6 +405,7 @@ four are compile-time constants:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 struct Point { x: i32, y: i64 }
 
@@ -434,6 +443,7 @@ the import binding in yours. This program is one file of a two-file example, `ma
 ```va
 const fmt = @import("fmt")
 const helper = @import("./helper")
+const io = @import("io")
 
 fn main(): void | io.IoError {
     const IntList = helper.List(i32)

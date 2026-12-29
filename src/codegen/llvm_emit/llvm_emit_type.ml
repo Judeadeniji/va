@@ -79,19 +79,7 @@ let struct_fields ctx ty =
   | Hir.Ty_invalid ->
       None
 
-(* The closed [builtin] enums have no declaration in the module, so
-   their variant lists live here for tag computation. Order matches
-   the language definition and the HIR surface table. *)
-let builtin_variant_names = function
-  | [ "builtin"; "Os" ] ->
-      Some [ "linux"; "macos"; "windows"; "freebsd"; "wasi"; "freestanding" ]
-  | [ "builtin"; "Arch" ] ->
-      Some [ "x86_64"; "aarch64"; "riscv64"; "x86"; "arm"; "wasm32" ]
-  | [ "builtin"; "Abi" ] -> Some [ "gnu"; "musl"; "msvc"; "none" ]
-  | [ "builtin"; "Endian" ] -> Some [ "little"; "big" ]
-  | [ "builtin"; "Optimize" ] ->
-      Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
-  | _ -> None
+let builtin_variant_names = Hir.builtin_variant_names
 
 let enum_variants ctx ty =
   match resolve_alias ctx ty with

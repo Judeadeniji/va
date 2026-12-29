@@ -50,10 +50,11 @@ let rec check_name ctx env path span =
                 (* `void` is the unit type, and also its only value, so
                    `return void` works like a bare `return`. *)
                 mk Hir.Ty_void Hir.Expr_null span
-              else if List.mem name ctx.builtin_aliases || name = "builtin" then
+              else if List.mem name ctx.builtin_aliases then
                 mk (Hir.Ty_module "builtin") (Hir.Expr_name names) span
-              else if T.is_stdlib_module name then
-                mk (Hir.Ty_module name) (Hir.Expr_name names) span
+              else if T.is_unimported_stdlib ctx name then (
+                T.error_unimported_stdlib ctx span name;
+                mk Hir.Ty_invalid (Hir.Expr_name names) span)
               else if name = "panic" then
                 mk
                   (Hir.Ty_fn
@@ -102,16 +103,19 @@ let rec check_name ctx env path span =
                 (fun acc id -> field_of ctx acc id span)
                 recv (List.tl path))
       | None -> (
-          if List.mem_assoc head ctx.user_modules then
-            check_module_path ctx head (List.tl names) names span
-          else if String.length head > 0 && head.[0] = '\x00' then
+          if String.length head > 0 && head.[0] = '\x00' then
             (* Internal defining-module reference from a template body:
                trusted, visibility was checked at the template. *)
             check_module_path ctx head (List.tl names) names span
-          else if List.mem head ctx.builtin_aliases || head = "builtin" then
+          else if List.mem head ctx.builtin_aliases then
             check_module_path ctx "builtin" (List.tl names) names span
-          else if T.is_stdlib_module head then
-            check_module_path ctx head (List.tl names) names span
+          else if List.mem_assoc head ctx.import_aliases then
+            check_module_path ctx
+              (List.assoc head ctx.import_aliases)
+              (List.tl names) names span
+          else if T.is_unimported_stdlib ctx head then (
+            T.error_unimported_stdlib ctx span head;
+            mk Hir.Ty_invalid (Hir.Expr_name names) span)
           else
             match names with
             | [ type_name; variant ] -> (
@@ -198,16 +202,26 @@ and check_module_path ctx module_name rest names span =
                    ^ "`, so it cannot be used here. Mark it `pub` in that \
                       module if it should be shared");
                   mk Hir.Ty_invalid (Hir.Expr_name names) span
-              | None ->
-                  error ctx "E0202" span
-                    ("module `" ^ module_name ^ "` has no member `" ^ member
-                   ^ "`");
-                  mk Hir.Ty_invalid (Hir.Expr_name names) span)
+              | None -> (
+                  (* Compiler-backed members of a stdlib package
+                     (thread.spawn, backdrop.root, io.stdout) live in
+                     the surface table alongside the real sources.
+                     HIR names are canonical, whatever alias was
+                     written, so MIR recognition by name still works. *)
+                  match T.module_member_ty module_name member with
+                  | Some ty ->
+                      check_direct_only ctx module_name member span;
+                      mk ty (Hir.Expr_name [ module_name; member ]) span
+                  | None ->
+                      error ctx "E0202" span
+                        ("module `" ^ module_name ^ "` has no member `" ^ member
+                       ^ "`");
+                      mk Hir.Ty_invalid (Hir.Expr_name names) span))
           | None -> (
               match T.module_member_ty module_name member with
               | Some ty ->
                   check_direct_only ctx module_name member span;
-                  mk ty (Hir.Expr_name names) span
+                  mk ty (Hir.Expr_name [ module_name; member ]) span
               | None ->
                   error ctx "E0202" span
                     (if module_name = "builtin" then
@@ -525,19 +539,14 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
   | Some path
     when List.length path >= 2
          && (List.mem (List.hd path).Ast.name ctx.builtin_aliases
-            || (List.hd path).Ast.name = "builtin"
+            || List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
             ||
             match Name_res.lookup env (List.hd path).Ast.name with
             | Some sym -> (
                 match sym.Name_res.sty with
-                | Hir.Ty_module m ->
-                    m = "builtin" || List.mem_assoc m ctx.user_modules
+                | Hir.Ty_module _ -> true
                 | _ -> false)
-            | None ->
-                List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
-                && List.mem_assoc
-                     (T.module_id_of_alias ctx (List.hd path).Ast.name)
-                     ctx.user_modules) ->
+            | None -> false) ->
       check_name ctx env (path @ [ id ]) span
   | _ -> (
       match recv.Ast.edesc with
@@ -545,16 +554,16 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
           let names = path_names path @ [ id.name ] in
           let head = List.hd names in
           if
-            Name_res.lookup env head = None
-            && (T.is_stdlib_module head
-               || List.mem head ctx.builtin_aliases
-               || head = "builtin"
-               || T.enum_variants ctx [ head ] <> None)
-            || List.mem head ctx.builtin_aliases
+            List.mem head ctx.builtin_aliases
+            || List.mem_assoc head ctx.import_aliases
+            || T.is_unimported_stdlib ctx head
             ||
             match Name_res.lookup env head with
-            | Some sym -> sym.Name_res.sty = Hir.Ty_module "builtin"
-            | None -> false
+            | Some sym -> (
+                match sym.Name_res.sty with
+                | Hir.Ty_module _ -> true
+                | _ -> false)
+            | None -> T.enum_variants ctx [ head ] <> None
           then check_name ctx env (path @ [ id ]) span
           else
             let hrecv = check_expr ctx env ~expected:None recv in

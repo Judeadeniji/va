@@ -145,6 +145,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
                 error ctx "E0311" span
                   "postfix `?` outside a function returning T | E");
             success
+        | Hir.Ty_invalid -> Hir.Ty_invalid
         | t ->
             error ctx "E0311" span
               ("postfix `?` on non-error-union type " ^ Hir_pp.ty_to_string t);
@@ -156,6 +157,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       let ty =
         match hx.ety with
         | Hir.Ty_optional inner -> inner
+        | Hir.Ty_invalid -> Hir.Ty_invalid
         | t ->
             error ctx "E0312" span
               ("`.?` unwrap on non-optional type " ^ Hir_pp.ty_to_string t);

@@ -12,6 +12,7 @@ A function that can fail returns an error union, written `T | E`: either a `T`, 
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 
 enum(error) ParseError { Empty, TooBig }
 

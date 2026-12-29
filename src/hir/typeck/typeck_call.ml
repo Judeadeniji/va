@@ -433,10 +433,15 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
       | Hir.Ty_fn fn_ty ->
           (* thread.spawn / thread.scope return-type refinement *)
           let is_thread member =
+            let head_is_thread head =
+              match Name_res.lookup env head with
+              | Some sym -> sym.sty = Hir.Ty_module "thread"
+              | None -> List.assoc_opt head ctx.import_aliases = Some "thread"
+            in
             match callee.edesc with
             | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, m) ->
-                id.name = "thread" && m.name = member
-            | Ast.Expr_name [ a; b ] -> a.name = "thread" && b.name = member
+                head_is_thread id.name && m.name = member
+            | Ast.Expr_name [ a; b ] -> head_is_thread a.name && b.name = member
             | _ -> false
           in
           if

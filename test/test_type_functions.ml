@@ -175,7 +175,8 @@ fn main(): i32 { return pick(i32, 1) + pick(i32, "hi") }
 
 let%expect_test "union flow and escape" =
   show_mir "narrowed join consumed"
-    {|fn f(x: thread.JoinHandle(i32) | i32): i32 {
+    {|const thread = @import("thread")
+fn f(x: thread.JoinHandle(i32) | i32): i32 {
     switch x {
         case thread.JoinHandle(i32) => |h| {
             h.detach()
@@ -187,7 +188,8 @@ let%expect_test "union flow and escape" =
 fn main(): i32 { return f(thread.spawn(fn(): i32 { return 42 })) }
 |};
   show_mir "dropped handle in union"
-    {|fn main(): i32 {
+    {|const thread = @import("thread")
+fn main(): i32 {
     var x: thread.JoinHandle(i32) | i32 = thread.spawn(fn(): i32 { return 42 })
     return 0
 }

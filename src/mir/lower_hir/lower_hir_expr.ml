@@ -164,11 +164,49 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
         span
   | Hir.Expr_intrinsic (name, ty_arg, field, args) ->
       let values = List.map (lower_expr ops st) args in
+      let values =
+        match (name, ty_arg) with
+        | "name_of", Some (Hir.Ty_named path) ->
+            (* Variant names ride along as string constants, plus a
+               fallback for a tag no variant has (only reachable
+               through unsafe bit tricks). Codegen selects by tag. *)
+            let variants =
+              match Hir.builtin_variant_names path with
+              | Some names -> names
+              | None -> (
+                  match
+                    List.find_map
+                      (function
+                        | Mir.Decl_enum (n, _, _, variants)
+                          when n = Mir.decl_key path ->
+                            Some
+                              (List.map
+                                 (fun (v : Hir.variant) -> v.Hir.vname)
+                                 variants)
+                        | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
+                          ->
+                            None)
+                      st.B.decls
+                  with
+                  | Some names -> names
+                  | None -> [])
+            in
+            values
+            @ List.map
+                (fun variant ->
+                  B.emit_value st "name_of.name" Hir.Ty_str Mir.Prov_static
+                    (Mir.Const (Hir.Lit_string, "\"" ^ variant ^ "\""))
+                    span)
+                (variants @ [ "<unknown>" ])
+        | _ -> values
+      in
       let prov =
         (* Only @ptr_cast preserves provenance; loads/casts produce
-           fresh values that do not alias the frame slot. *)
+           fresh values that do not alias the frame slot. Variant
+           names are static strings. *)
         match (name, values) with
         | "ptr_cast", v :: _ -> v.Mir.vprov
+        | "name_of", _ -> Mir.Prov_static
         | _ -> Mir.Prov_unknown
       in
       B.emit_value st "intrinsic" e.Hir.ety prov
