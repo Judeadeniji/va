@@ -103,7 +103,54 @@ let publish ~cwd ~dry_run ~registry =
                             (Filename.concat registry_dir name)
                             version
                         in
-                        if dry_run then
+                        if
+                          (not dry_run)
+                          && Driver_package.is_http_registry registry_dir
+                        then (
+                          let staging = Filename.temp_file "va-publish" "" in
+                          let archive = staging ^ ".tar.gz" in
+                          let stage_dir = staging ^ "-dir" in
+                          List.iter
+                            (fun file ->
+                              let rel = relative root file in
+                              let target = Filename.concat stage_dir rel in
+                              mkdir_p (Filename.dirname target);
+                              match read_file file with
+                              | Ok text -> write_file target text
+                              | Error _ -> ())
+                            files;
+                          let url =
+                            registry_dir ^ "/pkg/" ^ name ^ "/" ^ version
+                            ^ ".tar.gz"
+                          in
+                          let ok =
+                            Sys.command
+                              (Printf.sprintf
+                                 "tar -czf %s -C %s . && curl -fsS -T %s %s \
+                                  >/dev/null 2>&1"
+                                 (Driver_package.shell_quote archive)
+                                 (Driver_package.shell_quote stage_dir)
+                                 (Driver_package.shell_quote archive)
+                                 (Driver_package.shell_quote url))
+                            = 0
+                          in
+                          if ok then
+                            Ok
+                              (Printf.sprintf
+                                 "published %s %s (%d files, hash %s) to %s"
+                                 name version (List.length files) hash url)
+                          else
+                            Error
+                              (Printf.sprintf
+                                 "error: could not publish %s %s to %s. \
+                                  The                                   \
+                                  version may already exist there (bump \
+                                  the                                   \
+                                  version in va.toml), or the registry \
+                                  is                                   \
+                                  unreachable"
+                                 name version url))
+                        else if dry_run then
                           Ok
                             (Printf.sprintf
                                "dry run: would publish %s %s (%d files, hash \

@@ -194,3 +194,84 @@ let out_summary_of (fn : Mir.fn) =
       | _ -> ())
     instrs;
   List.sort_uniq compare !pairs
+
+(* Global-escape summary: parameter indices whose value may be stored
+   into a module global, so callers must not pass frame-local values. *)
+let global_escape_of (fn : Mir.fn) =
+  let value_sources =
+    ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
+  in
+  let slot_sources = ref [] in
+  let global_addrs = ref [] in
+  let sources_of (v : Mir.value) =
+    Option.value (List.assoc_opt v.Mir.vid !value_sources) ~default:[]
+  in
+  let union lists = List.sort_uniq compare (List.concat lists) in
+  let instrs =
+    List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
+  in
+  for _ = 1 to 6 do
+    List.iter
+      (fun (instr : Mir.instr) ->
+        let set_result sources =
+          match instr.Mir.iresult with
+          | Some result ->
+              let old = sources_of result in
+              value_sources :=
+                (result.Mir.vid, union [ old; sources ])
+                :: List.remove_assoc result.Mir.vid !value_sources
+          | None -> ()
+        in
+        match instr.Mir.idesc with
+        | Mir.Global_ref _ -> (
+            match instr.Mir.iresult with
+            | Some result ->
+                if not (List.mem result.Mir.vid !global_addrs) then
+                  global_addrs := result.Mir.vid :: !global_addrs
+            | None -> ())
+        | Mir.Field_addr (v, _) | Mir.Index_addr (v, _) -> (
+            set_result (sources_of v);
+            match instr.Mir.iresult with
+            | Some result
+              when List.mem v.Mir.vid !global_addrs
+                   && not (List.mem result.Mir.vid !global_addrs) ->
+                global_addrs := result.Mir.vid :: !global_addrs
+            | _ -> ())
+        | Mir.Store (slot, v) ->
+            let old =
+              Option.value
+                (List.assoc_opt slot.Mir.sid !slot_sources)
+                ~default:[]
+            in
+            slot_sources :=
+              (slot.Mir.sid, union [ old; sources_of v ])
+              :: List.remove_assoc slot.Mir.sid !slot_sources
+        | Mir.Load slot ->
+            set_result
+              (Option.value
+                 (List.assoc_opt slot.Mir.sid !slot_sources)
+                 ~default:[])
+        | Mir.Aggregate (_, vs) -> set_result (union (List.map sources_of vs))
+        | Mir.Closure (_, captures) ->
+            set_result (union (List.map sources_of captures))
+        | Mir.Extract (v, _)
+        | Mir.Convert (v, _)
+        | Mir.Make_optional (Some v)
+        | Mir.Make_error_union (v, _)
+        | Mir.Unwrap_error v
+        | Mir.Unwrap_optional v
+        | Mir.Load_ptr v
+        | Mir.Make_slice (v, _, _) ->
+            set_result (sources_of v)
+        | _ -> ())
+      instrs
+  done;
+  let escaping = ref [] in
+  List.iter
+    (fun (instr : Mir.instr) ->
+      match instr.Mir.idesc with
+      | Mir.Store_ptr (addr, v) when List.mem addr.Mir.vid !global_addrs ->
+          escaping := union [ !escaping; sources_of v ]
+      | _ -> ())
+    instrs;
+  !escaping

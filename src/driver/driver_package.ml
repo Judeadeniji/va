@@ -73,15 +73,24 @@ let parse_manifest_text text =
                     "error[E0202]: duplicate dependency alias `%s` in va.toml"
                     key
                   :: !errors;
+              let bare =
+                if String.contains value '{' then None
+                else
+                  match quoted_values value with v :: _ -> Some v | [] -> None
+              in
+              let is_version_text v =
+                v <> ""
+                && (Char.code v.[0] >= Char.code '0'
+                    && Char.code v.[0] <= Char.code '9'
+                   || List.mem v.[0] [ '^'; '~'; '>'; '<'; '=' ])
+              in
               let path =
                 match extract_key value "path" with
                 | Some _ as p -> p
                 | None -> (
-                    if String.contains value '{' then None
-                    else
-                      match quoted_values value with
-                      | v :: _ -> Some v
-                      | [] -> None)
+                    match bare with
+                    | Some v when is_version_text v -> None
+                    | other -> other)
               in
               let known =
                 [
@@ -122,7 +131,13 @@ let parse_manifest_text text =
                 {
                   dname = key;
                   dpath = path;
-                  dversion_req = extract_key value "version";
+                  dversion_req =
+                    (match extract_key value "version" with
+                    | Some _ as r -> r
+                    | None -> (
+                        match bare with
+                        | Some v when is_version_text v -> Some v
+                        | _ -> None));
                   dgit = extract_key value "git";
                   drev =
                     (match extract_key value "rev" with
@@ -200,28 +215,92 @@ let registry_dir root =
   | Some dir when dir <> "" -> dir
   | _ -> Filename.concat root "registry"
 
+let is_http_registry dir =
+  String.starts_with ~prefix:"http://" dir
+  || String.starts_with ~prefix:"https://" dir
+
+let shell_quote_early text =
+  "'" ^ String.concat "'\\''" (String.split_on_char '\'' text) ^ "'"
+
+(* Hosted registry protocol (reference server: tools/registry_server.py):
+   GET <registry>/index/<name> lists one version per line;
+   GET <registry>/pkg/<name>/<version>.tar.gz is the package archive.
+   Fetched packages cache under .va-deps/registry/<name>-<version>. *)
+let resolve_http_registry_dep root dep req base_url =
+  let cache_root =
+    Filename.concat (Filename.concat root ".va-deps") "registry"
+  in
+  let index_file = Filename.temp_file "va-index" ".txt" in
+  let fetched_index =
+    Sys.command
+      (Printf.sprintf "curl -fsSL -o %s %s >/dev/null 2>&1"
+         (shell_quote_early index_file)
+         (shell_quote_early (base_url ^ "/index/" ^ dep.dname)))
+    = 0
+  in
+  if not fetched_index then None
+  else
+    match read_file index_file with
+    | Error _ -> None
+    | Ok text -> (
+        let versions =
+          String.split_on_char '\n' text
+          |> List.map String.trim
+          |> List.filter (fun v -> v <> "" && version_satisfies req v)
+          |> List.sort (fun a b -> compare b a)
+        in
+        match versions with
+        | [] -> None
+        | version :: _ ->
+            let dest = Filename.concat cache_root (dep.dname ^ "-" ^ version) in
+            if Sys.file_exists (Filename.concat dest "va.toml") then Some dest
+            else
+              let archive = dest ^ ".tar.gz" in
+              let ok =
+                Sys.command
+                  (Printf.sprintf
+                     "mkdir -p %s %s && curl -fsSL -o %s %s && tar -xzf %s -C \
+                      %s >/dev/null 2>&1"
+                     (shell_quote_early cache_root)
+                     (shell_quote_early dest)
+                     (shell_quote_early archive)
+                     (shell_quote_early
+                        (base_url ^ "/pkg/" ^ dep.dname ^ "/" ^ version
+                       ^ ".tar.gz"))
+                     (shell_quote_early archive)
+                     (shell_quote_early dest))
+                = 0
+              in
+              if ok && Sys.file_exists (Filename.concat dest "va.toml") then
+                Some dest
+              else None)
+
 (* Local registry: <registry>/<name>/<version>/va.toml + sources;
    version-only deps take the highest satisfying version. *)
 let resolve_registry_dep root dep =
   match dep.dversion_req with
   | None -> None
   | Some req -> (
-      let base = Filename.concat (registry_dir root) dep.dname in
-      match Sys.readdir base with
-      | exception Sys_error _ -> None
-      | entries -> (
-          let candidates =
-            Array.to_list entries
-            |> List.filter_map (fun version ->
-                if version_satisfies req version then
-                  let path = Filename.concat base version in
-                  if Sys.file_exists (Filename.concat path "va.toml") then
-                    Some (version, path)
-                  else None
-                else None)
-            |> List.sort (fun (a, _) (b, _) -> compare b a)
-          in
-          match candidates with (_, path) :: _ -> Some path | [] -> None))
+      let registry = registry_dir root in
+      if is_http_registry registry then
+        resolve_http_registry_dep root dep req registry
+      else
+        let base = Filename.concat registry dep.dname in
+        match Sys.readdir base with
+        | exception Sys_error _ -> None
+        | entries -> (
+            let candidates =
+              Array.to_list entries
+              |> List.filter_map (fun version ->
+                  if version_satisfies req version then
+                    let path = Filename.concat base version in
+                    if Sys.file_exists (Filename.concat path "va.toml") then
+                      Some (version, path)
+                    else None
+                  else None)
+              |> List.sort (fun (a, _) (b, _) -> compare b a)
+            in
+            match candidates with (_, path) :: _ -> Some path | [] -> None))
 
 let dep_manifest_version root dep =
   let dir =

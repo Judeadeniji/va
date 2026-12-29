@@ -235,6 +235,18 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
         let hrecv = check_expr ctx env ~expected:None recv in
         match hrecv.ety with
         | Hir.Ty_module _ -> None
+        | recv_ty
+          when match recv_ty with
+               | Hir.Ty_named path -> (
+                   match T.struct_fields ctx path with
+                   | Some fields ->
+                       List.exists (fun f -> f.Hir.fname = id.name) fields
+                   | None -> false)
+               | Hir.Ty_record fields ->
+                   List.exists (fun (n, _, _) -> n = id.name) fields
+               | _ -> false ->
+            (* A function-typed field is called as a value, not a method. *)
+            None
         | recv_ty -> (
             match T.method_ty ctx recv_ty id.name with
             | Some (Hir.Ty_fn fn_ty) ->

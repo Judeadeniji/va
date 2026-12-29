@@ -240,7 +240,9 @@ and lower_assign ops st stmt target op rhs =
                         (Mir.Load_ptr addr) span
                 in
                 let value = compound current in
-                B.emit st (Mir.Store_ptr (addr, value)) span
+                B.emit st
+                  (Mir.Store_ptr (addr, E.coerce st value expr.Hir.ety span))
+                  span
               else ignore (ops.B.expr st rhs))
       | _ -> (
           match E.addr_of_expr ops st expr with
@@ -253,7 +255,9 @@ and lower_assign ops st stmt target op rhs =
                       (Mir.Load_ptr addr) span
               in
               let value = compound current in
-              B.emit st (Mir.Store_ptr (addr, value)) span
+              B.emit st
+                (Mir.Store_ptr (addr, E.coerce st value expr.Hir.ety span))
+                span
           | None -> ignore (ops.B.expr st rhs)))
 
 and lower_return ops st stmt expr =

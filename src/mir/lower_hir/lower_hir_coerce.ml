@@ -53,6 +53,10 @@ let coerce st v target span =
         let base, prov =
           match v.Mir.vprov with
           | Mir.Prov_static -> (v, Mir.Prov_static)
+          | _ when String.starts_with ~prefix:"init." st.B.fn_name ->
+              (* Global initializer: codegen backs the slice with a
+                 private global, so it is static, not frame. *)
+              (v, Mir.Prov_static)
           | Mir.Prov_unknown | Mir.Prov_frame _ | Mir.Prov_backdrop_stack _ ->
               let slot = B.new_slot st "slice.tmp" v.Mir.vty span in
               B.emit st (Mir.Store (slot, v)) span;

@@ -195,8 +195,9 @@ let consume_value ctx st v span =
 
 let operands_of = Flow_check_operands.operands_of
 
-let transfer_instr ctx st (instr : Mir.instr) =
+let transfer_instr ctx st0 (instr : Mir.instr) =
   let span = instr.Mir.ispan in
+  let st = st0 in
   let st =
     match instr.Mir.idesc with
     | Mir.Alloca slot ->
@@ -334,6 +335,20 @@ let transfer_instr ctx st (instr : Mir.instr) =
         let st =
           List.fold_left
             (fun acc arg ->
+              (* A closure that captured a handle owns finishing it;
+                 passing it to another function would let that function
+                 call it zero or many times, so it must be called
+                 directly here instead. *)
+              (match (arg.Mir.vty, value_oblig acc arg) with
+              | Hir.Ty_fn _, (Live _ | Maybe_live _) ->
+                  report ctx
+                    (diag "E0501" span
+                       "this closure captured a handle that must \
+                        be                         finished exactly once, so \
+                        it cannot be passed to                         another \
+                        function. Call it directly here, or \
+                        pass                         the handle itself instead")
+              | _ -> ());
               (* cancel() only signals; close() is what finishes a
                  CancelSource, so cancel does not consume it. *)
               if
@@ -443,6 +458,18 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 `join()` or `close()`");
         consume_value ctx st v span
     | Mir.Aggregate (_, vs) ->
+        List.iter
+          (fun v ->
+            match (v.Mir.vty, value_oblig st v) with
+            | Hir.Ty_fn _, (Live _ | Maybe_live _) ->
+                report ctx
+                  (diag "E0501" span
+                     "this closure captured a handle that must be \
+                      finished                       exactly once, so it \
+                      cannot be stored in a container.                       \
+                      Call it directly here instead")
+            | _ -> ())
+          vs;
         List.fold_left (fun acc v -> consume_value ctx acc v span) st vs
     | Mir.Make_error_union (v, _) | Mir.Make_optional (Some v) ->
         consume_value ctx st v span
@@ -482,7 +509,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
          ||
          match instr.Mir.idesc with
          | Mir.Load slot -> (
-             match (slot_state st slot.Mir.sid).oblig with
+             match (slot_state st0 slot.Mir.sid).oblig with
              | Live _ | Maybe_live _ -> true
              | No_oblig | Consumed -> false)
          | Mir.Closure (_, captures) ->
@@ -490,7 +517,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
          | _ -> false -> (
       let oblig =
         match instr.Mir.idesc with
-        | Mir.Load slot -> (slot_state st slot.Mir.sid).oblig
+        | Mir.Load slot -> (slot_state st0 slot.Mir.sid).oblig
         | Mir.Zero _ | Mir.Null -> No_oblig
         | _ ->
             Live
@@ -506,7 +533,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
       let oblig =
         match instr.Mir.idesc with
         | Mir.Load slot -> (
-            match (slot_state st slot.Mir.sid).oblig with
+            match (slot_state st0 slot.Mir.sid).oblig with
             | (Live _ | Maybe_live _) as o -> o
             | No_oblig | Consumed -> (
                 match oblig with

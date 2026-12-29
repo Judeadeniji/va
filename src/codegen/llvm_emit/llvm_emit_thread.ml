@@ -359,8 +359,9 @@ entry:
       Printf.sprintf
         "@__va_scope_depth = internal %sglobal i32 0\n\
          @__va_scope_head = internal %sglobal ptr null\n\
+         @__va_scope_bd = internal %sglobal ptr null\n\
          @__va_scope_saved = internal %sglobal [64 x ptr] zeroinitializer\n"
-        tls tls tls;
+        tls tls tls tls;
       {|
 define void @__va_scope_enter() {
 entry:
@@ -434,6 +435,17 @@ linkcase:
   store ptr %rnext, ptr %pp
   br label %done
 done:
+  ret void
+}
+define void @__va_scope_set_bd(ptr %bd) {
+entry:
+  store ptr %bd, ptr @__va_scope_bd
+  ret void
+}
+define void @__va_scope_cancel_current() {
+entry:
+  %bd = load ptr, ptr @__va_scope_bd
+  call void @__va_backdrop_cancel(ptr %bd)
   ret void
 }
 define i1 @__va_scope_active() {

@@ -166,8 +166,7 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack_base (slot 3));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls (slot 4));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt (slot 5));
-      S.line st
-        (Printf.sprintf "  call void @__va_tsan_spawn(ptr %s)" state);
+      S.line st (Printf.sprintf "  call void @__va_tsan_spawn(ptr %s)" state);
       let tid = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = call i64 @__va_clone(ptr %s)" tid stack_top);
@@ -282,8 +281,23 @@ let emit_thread_call st (result : Mir.value) origin args =
          S.line st
            (Printf.sprintf "  call void @__va_futex_wait(ptr %s, i32 0)"
               done_slot);
+         S.line st (Printf.sprintf "  call void @__va_tsan_join(ptr %s)" state);
+         let joined_panic = S.fresh st in
+         S.line st (Printf.sprintf "  %s = load i32, ptr %s" joined_panic state);
+         let joined_is_panic = S.fresh st in
          S.line st
-           (Printf.sprintf "  call void @__va_tsan_join(ptr %s)" state);
+           (Printf.sprintf "  %s = icmp ne i32 %s, 0" joined_is_panic
+              joined_panic);
+         let cancel_label = S.fresh_label st "joincancel" in
+         let joined_label = S.fresh_label st "joinedcont" in
+         S.line st
+           (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" joined_is_panic
+              cancel_label joined_label);
+         S.line st (cancel_label ^ ":");
+         S.line st "  call void @__va_scope_cancel_current()";
+         S.line st (Printf.sprintf "  br label %%%s" joined_label);
+         S.line st (joined_label ^ ":");
+         st.S.cur_label <- joined_label;
          let payload =
            match result.Mir.vty with Hir.Ty_error_union (p, _) -> p | ty -> ty
          in
@@ -349,6 +363,8 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st
         (Printf.sprintf "  %s = call ptr @__va_backdrop_new(ptr null, i64 0)"
            bd_node);
+      S.line st
+        (Printf.sprintf "  call void @__va_scope_set_bd(ptr %s)" bd_node);
       let param_args =
         List.map
           (fun (_, pty, _) ->
@@ -397,8 +413,7 @@ let emit_thread_call st (result : Mir.value) origin args =
         (Printf.sprintf "  call void @__va_backdrop_cancel(ptr %s)" bd_node);
       S.line st (Printf.sprintf "  br label %%%s" join_label);
       S.line st (join_label ^ ":");
-      S.line st
-        (Printf.sprintf "  call void @__va_scope_exit(ptr %s)" bd_node);
+      S.line st (Printf.sprintf "  call void @__va_scope_exit(ptr %s)" bd_node);
       let flag2 = S.fresh st in
       S.line st (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag2);
       let panicked2 = S.fresh st in

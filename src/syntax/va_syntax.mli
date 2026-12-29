@@ -6,6 +6,7 @@ module Lexer = Lexer
 module Ast = Ast
 module Parser = Parser
 module Ast_pp = Ast_pp
+module Format = Format
 
 val parse_expr : Target.t -> string -> (Ast.expr, Diagnostic.t list) result
 val parse_stmt : Target.t -> string -> (Ast.stmt, Diagnostic.t list) result

@@ -415,7 +415,9 @@ Formatter trivia/spacing and invalid syntax:
       if y > 0 { return y }
       0
   }
-  fn main(): i32 { f(41) }
+  fn main(): i32 {
+      f(41)
+  }
   $ printf 'fn main(: i32 { 42 }\n' > badfmt.va
   $ ../../src/main.exe fmt badfmt.va 2>/dev/null; echo $?
   1

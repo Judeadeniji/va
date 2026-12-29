@@ -28,3 +28,5 @@ val resolve_registry_dep : string -> dep -> string option
 val read_file : string -> (string, string) result
 val write_file : string -> string -> unit
 val write_lockfile : string -> (manifest, string) result
+val is_http_registry : string -> bool
+val shell_quote : string -> string

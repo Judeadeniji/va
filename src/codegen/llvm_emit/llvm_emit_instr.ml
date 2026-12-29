@@ -297,7 +297,26 @@ let emit_instr st (instr : Mir.instr) =
       match result with
       | Some r ->
           let elem = elem_ty r.Mir.vty in
-          let ptr = base_ptr st base in
+          let ptr =
+            match base.Mir.vty with
+            | Hir.Ty_array _
+              when String.starts_with ~prefix:"init." st.S.fn.Mir.fname ->
+                st.S.env.S.tramp_counter <- st.S.env.S.tramp_counter + 1;
+                let gname =
+                  Printf.sprintf "__va_slice_backing_%d"
+                    st.S.env.S.tramp_counter
+                in
+                Buffer.add_string st.S.env.S.pending_defs
+                  (Printf.sprintf "@%s = internal global %s zeroinitializer\n"
+                     gname
+                     (T.llvm_ty ctx base.Mir.vty));
+                S.line st
+                  (Printf.sprintf "  store %s %s, ptr @%s"
+                     (T.llvm_ty ctx base.Mir.vty)
+                     (S.operand st base) gname);
+                "@" ^ gname
+            | _ -> base_ptr st base
+          in
           let start_op =
             V.convert st start (S.operand st start) (Hir.Ty_int Hir.Isize)
           in

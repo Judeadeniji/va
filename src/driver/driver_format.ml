@@ -1,6 +1,7 @@
-(* Formatter (D-TOO-6): trivia-aware line formatter. *)
+(* Formatter (D-SYN-8): AST pretty-printer with a trivia-aware line
+   formatter as fallback for constructs the AST cannot represent. *)
 
-let format_source source =
+let line_format_source source =
   let trim s =
     let n = String.length s in
     let i = ref 0 in
@@ -391,3 +392,13 @@ let format_source source =
     String.sub text 0 !n
   in
   text ^ "\n"
+
+let format_source source =
+  match Va_syntax.Format.format_source Va_base.Target.default source with
+  | Ok (Some formatted) -> formatted
+  | Ok None -> line_format_source source
+  | Error _ ->
+      (* Invalid syntax: leave the source untouched. The fmt command
+         reports the parse diagnostics before reaching here; the LSP
+         formatting request becomes a no-op. *)
+      source

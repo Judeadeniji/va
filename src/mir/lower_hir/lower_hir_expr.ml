@@ -156,7 +156,14 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
               { Hir.edesc = Hir.Expr_name [ cname ]; ety = cty; espan = span })
           captures
       in
-      B.emit_value st "closure" e.Hir.ety Mir.Prov_unknown
+      (* A capturing closure's environment lives in this frame, so the
+         closure value itself cannot escape the call. *)
+      let prov =
+        match captures with
+        | [] -> Mir.Prov_static
+        | _ -> Mir.Prov_frame ("closure", st.B.depth)
+      in
+      B.emit_value st "closure" e.Hir.ety prov
         (Mir.Closure (name, capture_values))
         span
   | Hir.Expr_intrinsic (name, ty_arg, field, args) ->

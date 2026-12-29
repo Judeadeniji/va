@@ -1,36 +1,53 @@
-type t =
+type node =
   | Empty
   | Text of string
-  | Concat of t list
+  | Concat of node list
   | Line
   | Softline
   | Hardline
   | Blankline
-  | Indent of t
-  | Group of t
-  | If_break of t * t
+  | Indent of node
+  | Group of node
+  | If_break of node * node
 
-let empty = Empty
-let text s = if s = "" then Empty else Text s
-let concat docs = Concat docs
-let ( ^^ ) a b = Concat [ a; b ]
-let line = Line
-let softline = Softline
-let hardline = Hardline
-let blankline = Blankline
-let indent doc = Indent doc
-let group doc = Group doc
-let if_break broken flat = If_break (broken, flat)
+(* Documents are lazy so that printer side effects (comment trivia
+   consumption) happen when a document is forced, strictly left to
+   right, regardless of OCaml argument evaluation order. *)
+type t = node Lazy.t
+
+let empty = Lazy.from_val Empty
+let text s = Lazy.from_val (if s = "" then Empty else Text s)
+
+let rec force_all = function
+  | [] -> []
+  | doc :: rest ->
+      let node = Lazy.force doc in
+      node :: force_all rest
+
+let concat docs = lazy (Concat (force_all docs))
+let ( ^^ ) a b = concat [ a; b ]
+let line = Lazy.from_val Line
+let softline = Lazy.from_val Softline
+let hardline = Lazy.from_val Hardline
+let blankline = Lazy.from_val Blankline
+let indent doc = lazy (Indent (Lazy.force doc))
+let group doc = lazy (Group (Lazy.force doc))
+
+let if_break broken flat =
+  lazy
+    (let broken = Lazy.force broken in
+     let flat = Lazy.force flat in
+     If_break (broken, flat))
+
+let defer build = lazy (Lazy.force (build ()))
+let force doc = Lazy.from_val (Lazy.force doc)
 
 type mode = Flat | Break
 
 (* Width in Unicode scalars, not bytes. *)
 let scalar_width s =
   let width = ref 0 in
-  String.iter
-    (fun c ->
-      if Char.code c land 0xC0 <> 0x80 then incr width)
-    s;
+  String.iter (fun c -> if Char.code c land 0xC0 <> 0x80 then incr width) s;
   !width
 
 (* Does [stack] fit in [width] columns before the next hard break?
@@ -47,8 +64,8 @@ let rec fits width stack =
         match String.index_opt s '\n' with
         | None -> fits (width - scalar_width s) rest
         | Some i ->
-            if in_group then false
-            else width >= scalar_width (String.sub s 0 i))
+            if in_group then false else width >= scalar_width (String.sub s 0 i)
+        )
     | (in_group, mode, Concat docs) :: rest ->
         fits width (List.map (fun d -> (in_group, mode, d)) docs @ rest)
     | (in_group, mode, Indent doc) :: rest ->
@@ -102,17 +119,13 @@ let render ~width doc =
         go rest
     | (indent, mode, Concat docs) :: rest ->
         go (List.map (fun d -> (indent, mode, d)) docs @ rest)
-    | (indent, mode, Indent doc) :: rest ->
-        go ((indent + 4, mode, doc) :: rest)
+    | (indent, mode, Indent doc) :: rest -> go ((indent + 4, mode, doc) :: rest)
     | (indent, _, Group doc) :: rest ->
         let measured =
-          (true, Flat, doc)
-          :: List.map (fun (i, m, d) -> (false, m, d)) rest
+          (true, Flat, doc) :: List.map (fun (i, m, d) -> (false, m, d)) rest
         in
         let current = match !pending with Some n -> n | None -> !col in
-        let mode =
-          if fits (width - current) measured then Flat else Break
-        in
+        let mode = if fits (width - current) measured then Flat else Break in
         go ((indent, mode, doc) :: rest)
     | (indent, mode, If_break (broken, flat)) :: rest ->
         let doc = match mode with Flat -> flat | Break -> broken in
@@ -132,12 +145,22 @@ let render ~width doc =
         | None -> newline indent);
         go rest
     | (indent, _, Hardline) :: rest ->
-        newline indent;
+        (* Collapse into a preceding break (for example a trailing line
+           comment) instead of leaving a blank line; [blankline] is how
+           blank lines are requested. *)
+        (match !pending with
+        | Some _ -> pending := Some indent
+        | None -> newline indent);
         go rest
     | (indent, _, Blankline) :: rest ->
-        Buffer.add_char buf '\n';
-        newline indent;
+        (* One blank line whether or not a hardline just ended the
+           previous line. *)
+        (match !pending with
+        | Some _ -> newline indent
+        | None ->
+            Buffer.add_char buf '\n';
+            newline indent);
         go rest
   in
-  go [ (0, Break, doc) ];
+  go [ (0, Break, Lazy.force doc) ];
   Buffer.contents buf
