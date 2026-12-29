@@ -1,24 +1,28 @@
 open Va_base
 open Va_hir
+module IntMap = Map.Make (Int)
 
+(* Dataflow state keyed by slot/value id. Maps, not association
+   lists: set/join/equality on lists made escape checking quadratic
+   in function size, which dominated MIR time on stdlib modules. *)
 type state = {
-  slots : (int * Mir.provenance) list;
-  values : (int * Mir.provenance) list;
-  addr_slots : (int * int) list;
-  slot_addr : (int * int) list;
-  fn_ids : (int * string list) list;
-  slot_fn : (int * string list) list;
+  slots : Mir.provenance IntMap.t;
+  values : Mir.provenance IntMap.t;
+  addr_slots : int IntMap.t;
+  slot_addr : int IntMap.t;
+  fn_ids : string list IntMap.t;
+  slot_fn : string list IntMap.t;
   scope_depth : int;
 }
 
 let empty_state =
   {
-    slots = [];
-    values = [];
-    addr_slots = [];
-    slot_addr = [];
-    fn_ids = [];
-    slot_fn = [];
+    slots = IntMap.empty;
+    values = IntMap.empty;
+    addr_slots = IntMap.empty;
+    slot_addr = IntMap.empty;
+    fn_ids = IntMap.empty;
+    slot_fn = IntMap.empty;
     scope_depth = 0;
   }
 
@@ -36,66 +40,67 @@ let join_prov a b =
   | Mir.Prov_unknown, Mir.Prov_unknown -> Mir.Prov_unknown
 
 let slot_prov st sid =
-  Option.value (List.assoc_opt sid st.slots) ~default:Mir.Prov_unknown
+  Option.value (IntMap.find_opt sid st.slots) ~default:Mir.Prov_unknown
 
 let value_prov st v =
-  match List.assoc_opt v.Mir.vid st.values with
+  match IntMap.find_opt v.Mir.vid st.values with
   | Some p -> p
   | None -> v.Mir.vprov
 
-let set_slot st sid p =
-  { st with slots = (sid, p) :: List.remove_assoc sid st.slots }
-
-let set_value st v p =
-  { st with values = (v.Mir.vid, p) :: List.remove_assoc v.Mir.vid st.values }
+let set_slot st sid p = { st with slots = IntMap.add sid p st.slots }
+let set_value st v p = { st with values = IntMap.add v.Mir.vid p st.values }
 
 let join_state a b =
-  let join_map ma mb =
-    let ids = List.sort_uniq compare (List.map fst ma @ List.map fst mb) in
-    List.map
-      (fun id ->
-        let pa =
-          Option.value (List.assoc_opt id ma) ~default:Mir.Prov_unknown
-        in
-        let pb =
-          Option.value (List.assoc_opt id mb) ~default:Mir.Prov_unknown
-        in
-        (id, join_prov pa pb))
-      ids
+  let join_prov_map ma mb =
+    IntMap.merge
+      (fun _ pa pb ->
+        match (pa, pb) with
+        | Some x, Some y -> Some (join_prov x y)
+        | Some x, None -> Some x
+        | None, Some y -> Some y
+        | None, None -> None)
+      ma mb
+  in
+  let join_pair_map ma mb =
+    IntMap.merge
+      (fun _ pa pb ->
+        match (pa, pb) with
+        | Some x, Some y when x = y -> Some x
+        | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
+      ma mb
   in
   {
-    slots = join_map a.slots b.slots;
-    values = join_map a.values b.values;
-    addr_slots =
-      List.filter (fun pair -> List.mem pair b.addr_slots) a.addr_slots;
-    slot_addr = List.filter (fun pair -> List.mem pair b.slot_addr) a.slot_addr;
-    fn_ids = List.filter (fun pair -> List.mem pair b.fn_ids) a.fn_ids;
-    slot_fn = List.filter (fun pair -> List.mem pair b.slot_fn) a.slot_fn;
+    slots = join_prov_map a.slots b.slots;
+    values = join_prov_map a.values b.values;
+    addr_slots = join_pair_map a.addr_slots b.addr_slots;
+    slot_addr = join_pair_map a.slot_addr b.slot_addr;
+    fn_ids = join_pair_map a.fn_ids b.fn_ids;
+    slot_fn = join_pair_map a.slot_fn b.slot_fn;
     scope_depth = min a.scope_depth b.scope_depth;
   }
 
 let state_equal a b =
-  List.sort compare a.slots = List.sort compare b.slots
-  && List.sort compare a.values = List.sort compare b.values
-  && List.sort compare a.addr_slots = List.sort compare b.addr_slots
-  && List.sort compare a.slot_addr = List.sort compare b.slot_addr
-  && List.sort compare a.fn_ids = List.sort compare b.fn_ids
-  && List.sort compare a.slot_fn = List.sort compare b.slot_fn
+  IntMap.equal ( = ) a.slots b.slots
+  && IntMap.equal ( = ) a.values b.values
+  && IntMap.equal ( = ) a.addr_slots b.addr_slots
+  && IntMap.equal ( = ) a.slot_addr b.slot_addr
+  && IntMap.equal ( = ) a.fn_ids b.fn_ids
+  && IntMap.equal ( = ) a.slot_fn b.slot_fn
   && a.scope_depth = b.scope_depth
 
 let diag code span message = Diagnostic.error ~code ~span message
 
 type ctx = {
-  fn_refs : (int * string list) list;
+  fn_refs : string list IntMap.t;
   decls : Mir.type_decl list;
   collect : bool;
   mutable diags : Diagnostic.t list;
   (* Interprocedural summary: fn name -> parameter indices whose
      provenance may flow into the return value. *)
-  summaries : (string * int list) list;
-  out_summaries : (string * (int * int) list) list;
-  global_summaries : (string * int list) list;
-  unknown_summaries : (string * int list) list;
+  summaries : int list Escape_summary.summaries;
+  out_summaries : (int * int) list Escape_summary.summaries;
+  global_summaries : int list Escape_summary.summaries;
+  unknown_summaries : int list Escape_summary.summaries;
 }
 
 let report ctx d = if ctx.collect then ctx.diags <- d :: ctx.diags
@@ -178,18 +183,18 @@ let result_prov ctx st instr result =
   | Mir.Load_ptr addr -> (
       if not (may_ref result.Mir.vty) then result.Mir.vprov
       else
-        match List.assoc_opt addr.Mir.vid st.addr_slots with
+        match IntMap.find_opt addr.Mir.vid st.addr_slots with
         | Some sid -> join_prov (slot_prov st sid) (value_prov st addr)
         | None -> join_prov result.Mir.vprov (value_prov st addr))
   | Mir.Call (callee, args, _) -> (
       if not (may_ref result.Mir.vty) then result.Mir.vprov
       else
         let path =
-          match List.assoc_opt callee.Mir.vid st.fn_ids with
+          match IntMap.find_opt callee.Mir.vid st.fn_ids with
           | Some p -> p
           | None ->
               Option.value
-                (List.assoc_opt callee.Mir.vid ctx.fn_refs)
+                (IntMap.find_opt callee.Mir.vid ctx.fn_refs)
                 ~default:[ callee.Mir.vname ]
         in
         if path = [ "thread"; "spawn" ] then
@@ -231,34 +236,20 @@ let transfer_instr ctx st (instr : Mir.instr) =
     | Mir.Store (slot, v) ->
         let st =
           let st =
-            match List.assoc_opt v.Mir.vid st.addr_slots with
+            match IntMap.find_opt v.Mir.vid st.addr_slots with
             | Some sid ->
-                {
-                  st with
-                  slot_addr =
-                    (slot.Mir.sid, sid)
-                    :: List.remove_assoc slot.Mir.sid st.slot_addr;
-                }
+                { st with slot_addr = IntMap.add slot.Mir.sid sid st.slot_addr }
             | None ->
-                {
-                  st with
-                  slot_addr = List.remove_assoc slot.Mir.sid st.slot_addr;
-                }
+                { st with slot_addr = IntMap.remove slot.Mir.sid st.slot_addr }
           in
           match
-            match List.assoc_opt v.Mir.vid st.fn_ids with
+            match IntMap.find_opt v.Mir.vid st.fn_ids with
             | Some _ as p -> p
-            | None -> List.assoc_opt v.Mir.vid ctx.fn_refs
+            | None -> IntMap.find_opt v.Mir.vid ctx.fn_refs
           with
           | Some path ->
-              {
-                st with
-                slot_fn =
-                  (slot.Mir.sid, path)
-                  :: List.remove_assoc slot.Mir.sid st.slot_fn;
-              }
-          | None ->
-              { st with slot_fn = List.remove_assoc slot.Mir.sid st.slot_fn }
+              { st with slot_fn = IntMap.add slot.Mir.sid path st.slot_fn }
+          | None -> { st with slot_fn = IntMap.remove slot.Mir.sid st.slot_fn }
         in
         let prov = value_prov st v in
         (match prov_depth prov with
@@ -281,16 +272,16 @@ let transfer_instr ctx st (instr : Mir.instr) =
             ()
         | Some _, _ -> escape_diag ctx span prov "store through pointer"
         | None, _ -> ());
-        match List.assoc_opt addr.Mir.vid st.addr_slots with
+        match IntMap.find_opt addr.Mir.vid st.addr_slots with
         | Some sid -> set_slot st sid (join_prov (slot_prov st sid) prov)
         | None -> st)
     | Mir.Call (callee, args, _) ->
         let path =
-          match List.assoc_opt callee.Mir.vid st.fn_ids with
+          match IntMap.find_opt callee.Mir.vid st.fn_ids with
           | Some p -> p
           | None ->
               Option.value
-                (List.assoc_opt callee.Mir.vid ctx.fn_refs)
+                (IntMap.find_opt callee.Mir.vid ctx.fn_refs)
                 ~default:[ callee.Mir.vname ]
         in
         if path = [ "thread"; "spawn" ] then
@@ -320,7 +311,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                     let prov = value_prov st src in
                     match prov_depth prov with
                     | Some depth -> (
-                        match List.assoc_opt out.Mir.vid st.addr_slots with
+                        match IntMap.find_opt out.Mir.vid st.addr_slots with
                         | Some sid -> (
                             ignore sid;
                             (* Out slot depth unknown here; reject frame
@@ -385,54 +376,39 @@ let transfer_instr ctx st (instr : Mir.instr) =
   | Some result -> (
       let st = set_value st result (result_prov ctx st instr result) in
       let track sid =
-        {
-          st with
-          addr_slots =
-            (result.Mir.vid, sid)
-            :: List.remove_assoc result.Mir.vid st.addr_slots;
-        }
+        { st with addr_slots = IntMap.add result.Mir.vid sid st.addr_slots }
       in
       let st =
         match instr.Mir.idesc with
         | Mir.Addr_of slot -> track slot.Mir.sid
         | Mir.Field_addr (base, _) | Mir.Index_addr (base, _) -> (
-            match List.assoc_opt base.Mir.vid st.addr_slots with
+            match IntMap.find_opt base.Mir.vid st.addr_slots with
             | Some sid -> track sid
             | None -> st)
         | Mir.Load slot -> (
-            match List.assoc_opt slot.Mir.sid st.slot_addr with
+            match IntMap.find_opt slot.Mir.sid st.slot_addr with
             | Some sid -> track sid
             | None -> st)
         | Mir.Load_ptr addr -> (
-            match List.assoc_opt addr.Mir.vid st.addr_slots with
+            match IntMap.find_opt addr.Mir.vid st.addr_slots with
             | Some sid -> (
-                match List.assoc_opt sid st.slot_addr with
+                match IntMap.find_opt sid st.slot_addr with
                 | Some pointee -> track pointee
                 | None -> st)
             | None -> st)
         | Mir.Extract (base, _) -> (
-            match List.assoc_opt base.Mir.vid st.addr_slots with
+            match IntMap.find_opt base.Mir.vid st.addr_slots with
             | Some sid -> track sid
             | None -> st)
         | _ -> st
       in
       match instr.Mir.idesc with
       | Mir.Fn_ref path | Mir.Fn_value path ->
-          {
-            st with
-            fn_ids =
-              (result.Mir.vid, path)
-              :: List.remove_assoc result.Mir.vid st.fn_ids;
-          }
+          { st with fn_ids = IntMap.add result.Mir.vid path st.fn_ids }
       | Mir.Load slot -> (
-          match List.assoc_opt slot.Mir.sid st.slot_fn with
+          match IntMap.find_opt slot.Mir.sid st.slot_fn with
           | Some path ->
-              {
-                st with
-                fn_ids =
-                  (result.Mir.vid, path)
-                  :: List.remove_assoc result.Mir.vid st.fn_ids;
-              }
+              { st with fn_ids = IntMap.add result.Mir.vid path st.fn_ids }
           | None -> st)
       | _ -> st)
   | None -> st
@@ -449,23 +425,25 @@ let transfer_terminator ctx st term =
 let check_fn decls summaries out_summaries global_summaries unknown_summaries
     scope_bodies (fn : Mir.fn) =
   let fn_refs =
-    List.concat_map
-      (fun block ->
-        List.filter_map
-          (fun instr ->
+    List.fold_left
+      (fun acc block ->
+        List.fold_left
+          (fun acc instr ->
             match (instr.Mir.idesc, instr.Mir.iresult) with
             | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
-                Some (result.Mir.vid, path)
-            | _ -> None)
-          block.Mir.binstrs)
-      fn.Mir.fblocks
+                IntMap.add result.Mir.vid path acc
+            | _ -> acc)
+          acc block.Mir.binstrs)
+      IntMap.empty fn.Mir.fblocks
   in
-  let blocks_by_id = List.map (fun b -> (b.Mir.bid, b)) fn.Mir.fblocks in
-  let in_states = ref [] in
-  let get_in bid = List.assoc_opt bid !in_states in
-  let set_in bid s =
-    in_states := (bid, s) :: List.remove_assoc bid !in_states
+  let blocks_by_id =
+    List.fold_left
+      (fun acc b -> IntMap.add b.Mir.bid b acc)
+      IntMap.empty fn.Mir.fblocks
   in
+  let in_states = ref IntMap.empty in
+  let get_in bid = IntMap.find_opt bid !in_states in
+  let set_in bid s = in_states := IntMap.add bid s !in_states in
   let run_block collect block =
     let ctx =
       {
@@ -503,13 +481,19 @@ let check_fn decls summaries out_summaries global_summaries unknown_summaries
       | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> []
     in
     let unwind_edges = List.map (fun (bid, _) -> (bid, [])) unwind_states in
+    let unwind_by_id =
+      List.fold_left
+        (fun acc (bid, state) ->
+          if IntMap.mem bid acc then acc else IntMap.add bid state acc)
+        IntMap.empty unwind_states
+    in
     List.fold_left
       (fun changed (bid, args) ->
-        match List.assoc_opt bid blocks_by_id with
+        match IntMap.find_opt bid blocks_by_id with
         | None -> changed
         | Some succ -> (
             let base_state =
-              match List.assoc_opt bid unwind_states with
+              match IntMap.find_opt bid unwind_by_id with
               | Some s when args = [] -> s
               | _ -> out_state
             in
@@ -519,23 +503,20 @@ let check_fn decls summaries out_summaries global_summaries unknown_summaries
                   (fun acc arg param ->
                     let acc = set_value acc param (value_prov acc arg) in
                     let acc =
-                      match List.assoc_opt arg.Mir.vid acc.addr_slots with
+                      match IntMap.find_opt arg.Mir.vid acc.addr_slots with
                       | Some sid ->
                           {
                             acc with
                             addr_slots =
-                              (param.Mir.vid, sid)
-                              :: List.remove_assoc param.Mir.vid acc.addr_slots;
+                              IntMap.add param.Mir.vid sid acc.addr_slots;
                           }
                       | None -> acc
                     in
-                    match List.assoc_opt arg.Mir.vid acc.fn_ids with
+                    match IntMap.find_opt arg.Mir.vid acc.fn_ids with
                     | Some path ->
                         {
                           acc with
-                          fn_ids =
-                            (param.Mir.vid, path)
-                            :: List.remove_assoc param.Mir.vid acc.fn_ids;
+                          fn_ids = IntMap.add param.Mir.vid path acc.fn_ids;
                         }
                     | None -> acc)
                   base_state args succ.Mir.bparams
@@ -601,28 +582,33 @@ let check _target (m : Mir.module_) =
     let rec fixpoint rounds current =
       if rounds <= 0 then current
       else
+        let indexed = Escape_summary.summaries_of_list current in
         let next =
           List.map
             (fun (fn : Mir.fn) ->
-              (summary_key fn, Escape_summary.summary_of m.Mir.mdecls current fn))
+              (summary_key fn, Escape_summary.summary_of m.Mir.mdecls indexed fn))
             m.Mir.mfns
         in
         if next = current then current else fixpoint (rounds - 1) next
     in
-    fixpoint 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns)
+    Escape_summary.summaries_of_list
+      (fixpoint 8
+         (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns))
   in
   let fixpoint_summaries compute =
     let rec go rounds current =
       if rounds <= 0 then current
       else
+        let indexed = Escape_summary.summaries_of_list current in
         let next =
           List.map
-            (fun (fn : Mir.fn) -> (summary_key fn, compute current fn))
+            (fun (fn : Mir.fn) -> (summary_key fn, compute indexed fn))
             m.Mir.mfns
         in
         if next = current then current else go (rounds - 1) next
     in
-    go 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns)
+    Escape_summary.summaries_of_list
+      (go 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns))
   in
   let out_summaries =
     fixpoint_summaries (fun current fn ->
@@ -631,30 +617,21 @@ let check _target (m : Mir.module_) =
   let scope_bodies =
     List.concat_map
       (fun (fn : Mir.fn) ->
-        let closure_names =
-          List.concat_map
-            (fun (block : Mir.block) ->
-              List.filter_map
-                (fun (instr : Mir.instr) ->
+        let closure_names, fn_refs =
+          List.fold_left
+            (fun (closures, refs) (block : Mir.block) ->
+              List.fold_left
+                (fun (closures, refs) (instr : Mir.instr) ->
                   match (instr.Mir.idesc, instr.Mir.iresult) with
                   | Mir.Closure (name, _), Some result ->
-                      Some (result.Mir.vid, name)
+                      (IntMap.add result.Mir.vid name closures, refs)
                   | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
-                      Some (result.Mir.vid, String.concat "." path)
-                  | _ -> None)
-                block.Mir.binstrs)
-            fn.Mir.fblocks
-        in
-        let fn_refs =
-          List.concat_map
-            (fun (block : Mir.block) ->
-              List.filter_map
-                (fun (instr : Mir.instr) ->
-                  match (instr.Mir.idesc, instr.Mir.iresult) with
-                  | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
-                      Some (result.Mir.vid, path)
-                  | _ -> None)
-                block.Mir.binstrs)
+                      ( IntMap.add result.Mir.vid (String.concat "." path)
+                          closures,
+                        IntMap.add result.Mir.vid path refs )
+                  | _ -> (closures, refs))
+                (closures, refs) block.Mir.binstrs)
+            (IntMap.empty, IntMap.empty)
             fn.Mir.fblocks
         in
         List.concat_map
@@ -663,9 +640,9 @@ let check _target (m : Mir.module_) =
               (fun (instr : Mir.instr) ->
                 match instr.Mir.idesc with
                 | Mir.Call (callee, arg :: _, _)
-                  when List.assoc_opt callee.Mir.vid fn_refs
+                  when IntMap.find_opt callee.Mir.vid fn_refs
                        = Some [ "thread"; "scope" ] ->
-                    List.assoc_opt arg.Mir.vid closure_names
+                    IntMap.find_opt arg.Mir.vid closure_names
                 | _ -> None)
               block.Mir.binstrs)
           fn.Mir.fblocks)

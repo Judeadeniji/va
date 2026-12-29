@@ -37,32 +37,53 @@ let is_mem_allocation_name name =
       "dangling_ptr";
     ]
 
+module IntMap = Map.Make (Int)
+module IntSet = Set.Make (Int)
+module StringMap = Map.Make (String)
+
 (* Summary lookup by qualified name, falling back to the last path
    segment: call paths may carry a canonical module identity while
-   summary keys use the short qualified name. *)
+   summary keys use the short qualified name. Indexed once per
+   module: the list version rescanned every summary (splitting each
+   key) for every call instruction of every fixpoint round. First
+   entry wins, as with the association list. *)
+type 'a summaries = { exact : 'a StringMap.t; by_last : 'a StringMap.t }
+
+let strip_hash name =
+  match String.index_opt name '$' with
+  | Some i -> String.sub name 0 i
+  | None -> name
+
+let last_segment key =
+  strip_hash
+    (match List.rev (String.split_on_char '.' key) with
+    | x :: _ -> x
+    | [] -> key)
+
+let summaries_of_list entries =
+  List.fold_left
+    (fun acc (key, value) ->
+      let exact =
+        if StringMap.mem key acc.exact then acc.exact
+        else StringMap.add key value acc.exact
+      in
+      let last = last_segment key in
+      let by_last =
+        if StringMap.mem last acc.by_last then acc.by_last
+        else StringMap.add last value acc.by_last
+      in
+      { exact; by_last })
+    { exact = StringMap.empty; by_last = StringMap.empty }
+    entries
+
 let lookup_summary summaries path =
-  let strip_hash name =
-    match String.index_opt name '$' with
-    | Some i -> String.sub name 0 i
-    | None -> name
-  in
   let last = strip_hash (match List.rev path with x :: _ -> x | [] -> "") in
-  let last_segment key =
-    strip_hash
-      (match List.rev (String.split_on_char '.' key) with
-      | x :: _ -> x
-      | [] -> key)
-  in
-  match List.assoc_opt (String.concat "." path) summaries with
+  match StringMap.find_opt (String.concat "." path) summaries.exact with
   | Some _ as found -> found
   | None -> (
-      match List.assoc_opt last summaries with
+      match StringMap.find_opt last summaries.exact with
       | Some _ as found -> found
-      | None ->
-          List.find_map
-            (fun (key, value) ->
-              if last_segment key = last then Some value else None)
-            summaries)
+      | None -> StringMap.find_opt last summaries.by_last)
 
 let fn_refs_of (fn : Mir.fn) =
   List.concat_map
@@ -81,27 +102,35 @@ let summary_of decls summaries (fn : Mir.fn) =
   else
     let value_sources =
       ref
-        (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
+        (List.fold_left
+           (fun acc (i, (p : Mir.value)) -> IntMap.add p.Mir.vid [ i ] acc)
+           IntMap.empty
+           (List.mapi (fun i p -> (i, p)) fn.Mir.fparams))
     in
-    let slot_sources = ref [] in
+    let slot_sources = ref IntMap.empty in
     let fn_refs =
-      List.concat_map
-        (fun (block : Mir.block) ->
-          List.filter_map
-            (fun (instr : Mir.instr) ->
+      List.fold_left
+        (fun acc (block : Mir.block) ->
+          List.fold_left
+            (fun acc (instr : Mir.instr) ->
               match (instr.Mir.idesc, instr.Mir.iresult) with
               | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
-                  Some (result.Mir.vid, path)
-              | _ -> None)
-            block.Mir.binstrs)
-        fn.Mir.fblocks
+                  IntMap.add result.Mir.vid path acc
+              | _ -> acc)
+            acc block.Mir.binstrs)
+        IntMap.empty fn.Mir.fblocks
     in
     let sources_of (v : Mir.value) =
-      Option.value (List.assoc_opt v.Mir.vid !value_sources) ~default:[]
+      Option.value (IntMap.find_opt v.Mir.vid !value_sources) ~default:[]
     in
     let union lists = List.sort_uniq compare (List.concat lists) in
     let instrs =
       List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
+    in
+    let blocks_by_id =
+      List.fold_left
+        (fun acc (b : Mir.block) -> IntMap.add b.Mir.bid b acc)
+        IntMap.empty fn.Mir.fblocks
     in
     for _ = 1 to 6 do
       List.iter
@@ -111,29 +140,31 @@ let summary_of decls summaries (fn : Mir.fn) =
             | Some result ->
                 let old = sources_of result in
                 value_sources :=
-                  (result.Mir.vid, union [ old; sources ])
-                  :: List.remove_assoc result.Mir.vid !value_sources
+                  IntMap.add result.Mir.vid
+                    (union [ old; sources ])
+                    !value_sources
             | None -> ()
           in
           match instr.Mir.idesc with
           | Mir.Store (slot, v) ->
               let old =
                 Option.value
-                  (List.assoc_opt slot.Mir.sid !slot_sources)
+                  (IntMap.find_opt slot.Mir.sid !slot_sources)
                   ~default:[]
               in
               slot_sources :=
-                (slot.Mir.sid, union [ old; sources_of v ])
-                :: List.remove_assoc slot.Mir.sid !slot_sources
+                IntMap.add slot.Mir.sid
+                  (union [ old; sources_of v ])
+                  !slot_sources
           | Mir.Load slot ->
               set_result
                 (Option.value
-                   (List.assoc_opt slot.Mir.sid !slot_sources)
+                   (IntMap.find_opt slot.Mir.sid !slot_sources)
                    ~default:[])
           | Mir.Call (callee, args, _) -> (
               let path =
                 Option.value
-                  (List.assoc_opt callee.Mir.vid fn_refs)
+                  (IntMap.find_opt callee.Mir.vid fn_refs)
                   ~default:[ callee.Mir.vname ]
               in
               match lookup_summary summaries path with
@@ -177,19 +208,16 @@ let summary_of decls summaries (fn : Mir.fn) =
           in
           List.iter
             (fun (bid, args) ->
-              match
-                List.find_opt
-                  (fun (b : Mir.block) -> b.Mir.bid = bid)
-                  fn.Mir.fblocks
-              with
+              match IntMap.find_opt bid blocks_by_id with
               | Some succ when List.length args = List.length succ.Mir.bparams
                 ->
                   List.iter2
                     (fun arg param ->
                       let old = sources_of param in
                       value_sources :=
-                        (param.Mir.vid, union [ old; sources_of arg ])
-                        :: List.remove_assoc param.Mir.vid !value_sources)
+                        IntMap.add param.Mir.vid
+                          (union [ old; sources_of arg ])
+                          !value_sources)
                     args succ.Mir.bparams
               | _ -> ())
             edges)
@@ -208,11 +236,15 @@ let summary_of decls summaries (fn : Mir.fn) =
    source value may be stored through the out pointer. *)
 let out_summary_of decls out_summaries (fn : Mir.fn) =
   let value_sources =
-    ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
+    ref
+      (List.fold_left
+         (fun acc (i, (p : Mir.value)) -> IntMap.add p.Mir.vid [ i ] acc)
+         IntMap.empty
+         (List.mapi (fun i p -> (i, p)) fn.Mir.fparams))
   in
-  let slot_sources = ref [] in
+  let slot_sources = ref IntMap.empty in
   let sources_of (v : Mir.value) =
-    Option.value (List.assoc_opt v.Mir.vid !value_sources) ~default:[]
+    Option.value (IntMap.find_opt v.Mir.vid !value_sources) ~default:[]
   in
   let union lists = List.sort_uniq compare (List.concat lists) in
   let instrs =
@@ -226,24 +258,26 @@ let out_summary_of decls out_summaries (fn : Mir.fn) =
           | Some result ->
               let old = sources_of result in
               value_sources :=
-                (result.Mir.vid, union [ old; sources ])
-                :: List.remove_assoc result.Mir.vid !value_sources
+                IntMap.add result.Mir.vid
+                  (union [ old; sources ])
+                  !value_sources
           | None -> ()
         in
         match instr.Mir.idesc with
         | Mir.Store (slot, v) ->
             let old =
               Option.value
-                (List.assoc_opt slot.Mir.sid !slot_sources)
+                (IntMap.find_opt slot.Mir.sid !slot_sources)
                 ~default:[]
             in
             slot_sources :=
-              (slot.Mir.sid, union [ old; sources_of v ])
-              :: List.remove_assoc slot.Mir.sid !slot_sources
+              IntMap.add slot.Mir.sid
+                (union [ old; sources_of v ])
+                !slot_sources
         | Mir.Load slot ->
             set_result
               (Option.value
-                 (List.assoc_opt slot.Mir.sid !slot_sources)
+                 (IntMap.find_opt slot.Mir.sid !slot_sources)
                  ~default:[])
         | Mir.Aggregate (_, vs) -> set_result (union (List.map sources_of vs))
         | Mir.Closure (_, captures) ->
@@ -314,12 +348,16 @@ let out_summary_of decls out_summaries (fn : Mir.fn) =
    into a module global, so callers must not pass frame-local values. *)
 let global_escape_of decls global_summaries (fn : Mir.fn) =
   let value_sources =
-    ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
+    ref
+      (List.fold_left
+         (fun acc (i, (p : Mir.value)) -> IntMap.add p.Mir.vid [ i ] acc)
+         IntMap.empty
+         (List.mapi (fun i p -> (i, p)) fn.Mir.fparams))
   in
-  let slot_sources = ref [] in
-  let global_addrs = ref [] in
+  let slot_sources = ref IntMap.empty in
+  let global_addrs = ref IntSet.empty in
   let sources_of (v : Mir.value) =
-    Option.value (List.assoc_opt v.Mir.vid !value_sources) ~default:[]
+    Option.value (IntMap.find_opt v.Mir.vid !value_sources) ~default:[]
   in
   let union lists = List.sort_uniq compare (List.concat lists) in
   let instrs =
@@ -333,38 +371,37 @@ let global_escape_of decls global_summaries (fn : Mir.fn) =
           | Some result ->
               let old = sources_of result in
               value_sources :=
-                (result.Mir.vid, union [ old; sources ])
-                :: List.remove_assoc result.Mir.vid !value_sources
+                IntMap.add result.Mir.vid
+                  (union [ old; sources ])
+                  !value_sources
           | None -> ()
         in
         match instr.Mir.idesc with
         | Mir.Global_ref _ -> (
             match instr.Mir.iresult with
             | Some result ->
-                if not (List.mem result.Mir.vid !global_addrs) then
-                  global_addrs := result.Mir.vid :: !global_addrs
+                global_addrs := IntSet.add result.Mir.vid !global_addrs
             | None -> ())
         | Mir.Field_addr (v, _) | Mir.Index_addr (v, _) -> (
             set_result (sources_of v);
             match instr.Mir.iresult with
-            | Some result
-              when List.mem v.Mir.vid !global_addrs
-                   && not (List.mem result.Mir.vid !global_addrs) ->
-                global_addrs := result.Mir.vid :: !global_addrs
+            | Some result when IntSet.mem v.Mir.vid !global_addrs ->
+                global_addrs := IntSet.add result.Mir.vid !global_addrs
             | _ -> ())
         | Mir.Store (slot, v) ->
             let old =
               Option.value
-                (List.assoc_opt slot.Mir.sid !slot_sources)
+                (IntMap.find_opt slot.Mir.sid !slot_sources)
                 ~default:[]
             in
             slot_sources :=
-              (slot.Mir.sid, union [ old; sources_of v ])
-              :: List.remove_assoc slot.Mir.sid !slot_sources
+              IntMap.add slot.Mir.sid
+                (union [ old; sources_of v ])
+                !slot_sources
         | Mir.Load slot ->
             set_result
               (Option.value
-                 (List.assoc_opt slot.Mir.sid !slot_sources)
+                 (IntMap.find_opt slot.Mir.sid !slot_sources)
                  ~default:[])
         | Mir.Aggregate (_, vs) -> set_result (union (List.map sources_of vs))
         | Mir.Closure (_, captures) ->
@@ -390,7 +427,7 @@ let global_escape_of decls global_summaries (fn : Mir.fn) =
     (fun (instr : Mir.instr) ->
       match instr.Mir.idesc with
       | Mir.Store_ptr (addr, v)
-        when List.mem addr.Mir.vid !global_addrs
+        when IntSet.mem addr.Mir.vid !global_addrs
              && Mir.has_ref_ty_in decls v.Mir.vty ->
           escaping := union [ !escaping; sources_of v ]
       | _ -> ())
