@@ -28,7 +28,7 @@ let capabilities =
       ( "completionProvider",
         JObj
           [
-            ("triggerCharacters", JArr [ JStr "."; JStr "\"" ]);
+            ("triggerCharacters", JArr [ JStr "."; JStr "\""; JStr "@" ]);
             ("resolveProvider", JBool false);
           ] );
       ( "signatureHelpProvider",
@@ -59,6 +59,10 @@ let capabilities =
 
 let run ~target ~format_source =
   let documents = ref [] in
+  (* Workspace roots from initialize, for locating the standard
+     library source tree. The editor's working directory and the
+     binary's location do not reliably name it. *)
+  let roots = ref [] in
   let shutdown = ref false in
   let read_message () =
     let rec headers len =
@@ -163,9 +167,21 @@ let run ~target ~format_source =
                decl.dspan.end_off)
       | None -> None
   in
+  (* Definition of an import alias, at its binding or at a use, is
+     the imported file. Jumping to the binding line itself reads as
+     ctrl-click doing nothing. *)
+  let definition_location uri (decl : decl) =
+    match (decl.dkind, decl.dimport) with
+    | KModule, Some literal -> (
+        match module_text ~roots:!roots ~documents:!documents ~uri literal with
+        | Some (dep_uri, dep_text) -> Some (location_json dep_uri dep_text 0 0)
+        | None -> decl_location decl)
+    | _ -> decl_location decl
+  in
   let handle method_ id is_request params =
     match method_ with
     | "initialize" ->
+        roots := Driver_lsp_pos.workspace_roots_of_params params;
         respond id
           (JObj
              [
@@ -237,48 +253,62 @@ let run ~target ~format_source =
              ])
     | "textDocument/hover" -> (
         let uri, text, offset = doc_params params in
-        match
-          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
-            offset
-        with
-        | Some info -> (
-            match info.Driver_lsp_refs.decl with
-            | Some decl ->
-                let value =
-                  "```va\n" ^ decl.ddetail ^ "\n```"
-                  ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
-                in
-                let start, stop = info.Driver_lsp_refs.word_span in
-                respond id
-                  (JObj
-                     [
-                       ( "contents",
-                         JObj
-                           [ ("kind", JStr "markdown"); ("value", JStr value) ]
-                       );
-                       ("range", Driver_lsp_pos.range_json text start stop);
-                     ])
-            | None -> respond id JNull)
-        | None -> respond id JNull)
+        match Driver_lsp_intrinsics.at text offset with
+        | Some (intrinsic, start, stop) ->
+            respond id
+              (Driver_lsp_intrinsics.hover_json text intrinsic start stop)
+        | None -> (
+            match
+              Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
+                ~target uri text offset
+            with
+            | Some info -> (
+                match info.Driver_lsp_refs.decl with
+                | Some decl ->
+                    let value =
+                      "```va\n" ^ decl.ddetail ^ "\n```"
+                      ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
+                    in
+                    let start, stop = info.Driver_lsp_refs.word_span in
+                    respond id
+                      (JObj
+                         [
+                           ( "contents",
+                             JObj
+                               [
+                                 ("kind", JStr "markdown"); ("value", JStr value);
+                               ] );
+                           ("range", Driver_lsp_pos.range_json text start stop);
+                         ])
+                | None -> respond id JNull)
+            | None -> respond id JNull))
     | "textDocument/definition" -> (
         let uri, text, offset = doc_params params in
-        match
-          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
-            offset
-        with
-        | Some { decl = Some decl; _ } -> (
-            match decl_location decl with
-            | Some location -> respond id location
-            | None -> respond id JNull)
-        | _ -> respond id JNull)
+        (* Intrinsics have no source declaration. Null is deliberate:
+           hover carries the signature, and a fake location would send
+           the user somewhere meaningless. *)
+        if Driver_lsp_intrinsics.at text offset <> None then respond id JNull
+        else
+          match
+            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
+              ~target uri text offset
+          with
+          | Some { decl = Some decl; _ } -> (
+              match definition_location uri decl with
+              | Some location -> respond id location
+              | None -> respond id JNull)
+          | _ -> respond id JNull)
     | "textDocument/typeDefinition" -> (
         let uri, text, offset = doc_params params in
         match
-          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
-            offset
+          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
+            uri text offset
         with
         | Some { decl = Some decl; _ } -> (
-            match type_decl_of ~documents:!documents ~uri target text decl with
+            match
+              type_decl_of ~roots:!roots ~documents:!documents ~uri target text
+                decl
+            with
             | Some type_decl -> (
                 match decl_location type_decl with
                 | Some location -> respond id location
@@ -296,14 +326,14 @@ let run ~target ~format_source =
           | None -> true
         in
         match
-          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
-            offset
+          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
+            uri text offset
         with
         | None -> respond id (JArr [])
         | Some info ->
             let occurrences =
-              Driver_lsp_refs.occurrences_of ~documents:!documents ~target uri
-                text info
+              Driver_lsp_refs.occurrences_of ~roots:!roots ~documents:!documents
+                ~target uri text info
             in
             let occurrences =
               if include_declaration then occurrences
@@ -327,8 +357,8 @@ let run ~target ~format_source =
     | "textDocument/prepareRename" -> (
         let uri, text, offset = doc_params params in
         match
-          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
-            offset
+          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
+            uri text offset
         with
         | Some info when Driver_lsp_refs.renameable info ->
             let start, stop = info.Driver_lsp_refs.word_span in
@@ -347,13 +377,13 @@ let run ~target ~format_source =
             ~default:""
         in
         match
-          Driver_lsp_refs.target_at ~documents:!documents ~target uri text
-            offset
+          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
+            uri text offset
         with
         | Some info when Driver_lsp_refs.renameable info && new_name <> "" ->
             let by_uri =
-              Driver_lsp_refs.occurrences_of ~documents:!documents ~target uri
-                text info
+              Driver_lsp_refs.occurrences_of ~roots:!roots ~documents:!documents
+                ~target uri text info
               |> List.fold_left
                    (fun acc (doc_uri, doc_text, span) ->
                      let edits =
@@ -393,14 +423,14 @@ let run ~target ~format_source =
                ("isIncomplete", JBool false);
                ( "items",
                  JArr
-                   (Driver_lsp_complete.completion ~documents:!documents ~uri
-                      target text offset) );
+                   (Driver_lsp_complete.completion ~roots:!roots
+                      ~documents:!documents ~uri target text offset) );
              ])
     | "textDocument/signatureHelp" ->
         let uri, text, offset = doc_params params in
         respond id
-          (Driver_lsp_complete.signature_help ~documents:!documents ~uri target
-             text offset)
+          (Driver_lsp_complete.signature_help ~roots:!roots
+             ~documents:!documents ~uri target text offset)
     | "textDocument/documentSymbol" ->
         let uri, text, _ = doc_params params in
         respond id (JArr (Driver_lsp_symbols.document_symbols ~uri target text))
@@ -412,8 +442,8 @@ let run ~target ~format_source =
         in
         respond id
           (JArr
-             (Driver_lsp_symbols.workspace_symbols ~documents:!documents target
-                query))
+             (Driver_lsp_symbols.workspace_symbols ~roots:!roots
+                ~documents:!documents target query))
     | "textDocument/documentHighlight" -> (
         let uri, text, offset = doc_params params in
         match Driver_lsp_pos.word_at text offset with

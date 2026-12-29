@@ -127,37 +127,36 @@ let word_at text offset =
       Some (String.sub text !start (!stop - !start), !start, !stop)
 
 let chain_before text offset =
+  (* Extend a chain backwards over [.member] steps. Spaces around the
+     dot and the assert-present step in [maybe.?.x] still belong to
+     the same chain. *)
+  let rec extend acc start =
+    let i = ref (start - 1) in
+    while !i >= 0 && (text.[!i] = ' ' || text.[!i] = '\t') do
+      decr i
+    done;
+    if !i >= 0 && text.[!i] = '.' then (
+      decr i;
+      while !i >= 0 && (text.[!i] = ' ' || text.[!i] = '\t') do
+        decr i
+      done;
+      (* [recv.?.member]: step over the [?] and its dot too. *)
+      if !i >= 1 && text.[!i] = '?' && text.[!i - 1] = '.' then i := !i - 2;
+      if !i >= 0 && is_word_char text.[!i] then
+        match word_at text !i with
+        | Some (prev, prev_start, _) -> extend (prev :: acc) prev_start
+        | None -> (acc, start)
+      else (acc, start))
+    else (acc, start)
+  in
   match word_at text offset with
-  | Some (word, start, _) ->
-      let rec extend acc start =
-        if start >= 2 && text.[start - 1] = '.' && is_word_char text.[start - 2]
-        then
-          match word_at text (start - 2) with
-          | Some (prev, prev_start, prev_stop) when prev_stop = start - 1 ->
-              extend (prev :: acc) prev_start
-          | _ -> (acc, start)
-        else (acc, start)
-      in
-      extend [ word ] start
+  | Some (word, start, _) -> extend [ word ] start
   | None ->
       (* Cursor right after a dot: the receiver chain ends at the dot. *)
       let offset = max 0 (min offset (String.length text)) in
       if offset > 0 && text.[offset - 1] = '.' then
         match word_at text (offset - 1) with
         | Some (word, start, stop) when stop = offset - 1 ->
-            let rec extend acc start =
-              if
-                start >= 2
-                && text.[start - 1] = '.'
-                && is_word_char text.[start - 2]
-              then
-                match word_at text (start - 2) with
-                | Some (prev, prev_start, prev_stop) when prev_stop = start - 1
-                  ->
-                    extend (prev :: acc) prev_start
-                | _ -> (acc, start)
-              else (acc, start)
-            in
             extend [ word ] start
         | _ -> ([], offset)
       else ([], offset)
@@ -174,3 +173,125 @@ let line_bounds text offset =
     incr stop
   done;
   (!start, !stop)
+
+(* Percent-decode a URI path. VS Code sends file URIs percent-encoded
+   (a space is %20, a Windows drive colon is %3A), and the plain text
+   form names no file on disk, which silently broke every cross-file
+   jump from a folder whose name needs encoding. *)
+let percent_decode text =
+  let hex_value c =
+    if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+    else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+    else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+    else -1
+  in
+  let buf = Buffer.create (String.length text) in
+  let rec go i =
+    if i < String.length text then
+      if
+        text.[i] = '%'
+        && i + 2 < String.length text
+        && hex_value text.[i + 1] >= 0
+        && hex_value text.[i + 2] >= 0
+      then (
+        Buffer.add_char buf
+          (Char.chr ((hex_value text.[i + 1] * 16) + hex_value text.[i + 2]));
+        go (i + 3))
+      else (
+        Buffer.add_char buf text.[i];
+        go (i + 1))
+  in
+  go 0;
+  Buffer.contents buf
+
+let path_of_uri uri =
+  if String.starts_with ~prefix:"file://" uri then
+    let rest = percent_decode (String.sub uri 7 (String.length uri - 7)) in
+    if String.starts_with ~prefix:"/" rest then
+      (* file:///c:/path is a Windows drive path, not a rooted /c:. *)
+      if
+        String.length rest >= 3
+        && rest.[2] = ':'
+        && ((rest.[1] >= 'a' && rest.[1] <= 'z')
+           || (rest.[1] >= 'A' && rest.[1] <= 'Z'))
+      then String.sub rest 1 (String.length rest - 1)
+      else rest
+    else
+      match String.index_opt rest '/' with
+      | Some i ->
+          let host = String.sub rest 0 i in
+          if host = "" || host = "localhost" then
+            String.sub rest i (String.length rest - i)
+          else "//" ^ rest
+      | None -> rest
+  else uri
+
+(* Collapse "." and ".." segments so a definition URI spells the file
+   the way the editor already has it open, instead of carrying the
+   ../../../ segments a relative standard library path arrives with. *)
+let normalize_path path =
+  let path = String.map (fun c -> if c = '\\' then '/' else c) path in
+  let rooted = String.starts_with ~prefix:"/" path in
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match (part, acc) with
+        | "", _ | ".", _ -> acc
+        | "..", ".." :: _ -> ".." :: acc
+        | "..", _ :: rest -> rest
+        | "..", [] -> if rooted then [] else [ ".." ]
+        | _ -> part :: acc)
+      []
+      (String.split_on_char '/' path)
+    |> List.rev
+  in
+  (if String.starts_with ~prefix:"//" path then "//"
+   else if rooted then "/"
+   else "")
+  ^ String.concat "/" parts
+
+let uri_of_path path =
+  let path = normalize_path path in
+  let buf = Buffer.create (String.length path + 8) in
+  Buffer.add_string buf "file://";
+  (* A Windows drive path needs the third slash: file:///c:/path. *)
+  if
+    String.length path >= 2
+    && path.[1] = ':'
+    && ((path.[0] >= 'a' && path.[0] <= 'z')
+       || (path.[0] >= 'A' && path.[0] <= 'Z'))
+  then Buffer.add_char buf '/';
+  String.iter
+    (fun c ->
+      let plain =
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || List.mem c [ '/'; ':'; '-'; '_'; '.'; '~' ]
+      in
+      if plain then Buffer.add_char buf c
+      else Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
+    path;
+  Buffer.contents buf
+
+(* Workspace root paths from initialize params: rootUri, the legacy
+   rootPath, and workspaceFolders. Non-file URIs are dropped. *)
+let workspace_roots_of_params params =
+  let uri_path value =
+    Option.bind (Option.bind value as_string) (fun uri ->
+        if String.starts_with ~prefix:"file://" uri then Some (path_of_uri uri)
+        else None)
+  in
+  let folder_roots =
+    match field "workspaceFolders" params with
+    | Some (JArr folders) ->
+        List.filter_map (fun folder -> uri_path (field "uri" folder)) folders
+    | _ -> []
+  in
+  List.filter_map
+    (fun root -> root)
+    [
+      uri_path (field "rootUri" params);
+      Option.bind (field "rootPath" params) as_string;
+    ]
+  @ folder_roots

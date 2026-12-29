@@ -8,9 +8,13 @@ type target_info = {
   word_span : int * int;
   decl : decl option;
   local_bounds : (int * int) option;
+  definition_only : bool;
+      (** This occurrence resolves for definition and hover but must not be
+          renamed from. *)
 }
 
 val target_at :
+  ?roots:string list ->
   documents:(string * string) list ->
   target:Va_base.Target.t ->
   string ->
@@ -20,6 +24,7 @@ val target_at :
 (** The identifier at a byte offset and the declaration it resolves to. *)
 
 val occurrences_of :
+  ?roots:string list ->
   documents:(string * string) list ->
   target:Va_base.Target.t ->
   string ->

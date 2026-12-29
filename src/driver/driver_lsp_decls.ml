@@ -1,18 +1,8 @@
 open Va_base
 module A = Va_syntax.Ast
 
-let path_of_uri uri =
-  if String.starts_with ~prefix:"file://" uri then
-    let rest = String.sub uri 7 (String.length uri - 7) in
-    (* file:///path and file://host/path both reduce to /path here. *)
-    if String.starts_with ~prefix:"/" rest then rest
-    else
-      match String.index_opt rest '/' with
-      | Some i -> String.sub rest i (String.length rest - i)
-      | None -> rest
-  else uri
-
-let uri_of_path path = "file://" ^ path
+let path_of_uri = Driver_lsp_pos.path_of_uri
+let uri_of_path = Driver_lsp_pos.uri_of_path
 
 let builtin_types =
   [
@@ -103,6 +93,17 @@ let rec type_path (t : A.ty) =
   | A.Ty_record _ | A.Ty_fn _ | A.Ty_invalid ->
       None
 
+(* How a binding without a type annotation got its value, when the
+   initializer shape names a type: a record literal, a call whose
+   return type is known, another name, or a list whose first element
+   names the element type. Go-to-definition on [p.x] where [p] was
+   inferred from [Point { ... }] or [make_point()] needs this. *)
+type init_hint =
+  | Init_record of string list
+  | Init_call of string list
+  | Init_name of string list
+  | Init_list of init_hint
+
 type kind =
   | KFn
   | KStruct
@@ -130,10 +131,22 @@ type decl = {
   dty : string list option;
   dimport : string option;
   dself : string option;
+  dparent : string option;  (** Enclosing type name for fields and variants. *)
+  dinit : init_hint option;
+  dparam_spans : (string * Span.t * string) list;
+      (** (name, name span, rendered parameter) for functions, so a named
+          argument can jump to the parameter it names. *)
+  dsynthetic : bool;
+      (** Compiler-provided, with no source declaration to rename. *)
+  dinitializer : Span.t option;
+      (** Span of the initializer a binding's name is not yet in scope inside,
+          so [const x = x + 1] still sees an outer [x]. A closure initializer is
+          exempt: it may call itself. *)
 }
 
 let make ~uri ~kind ~name ~span ~full ~detail ?(doc = "") ?(pub = false)
-    ?(params = []) ?(children = []) ?ty ?import ?self () =
+    ?(params = []) ?(children = []) ?ty ?import ?self ?parent ?init
+    ?(param_spans = []) ?(synthetic = false) ?init_span () =
   {
     dname = name;
     dspan = span;
@@ -148,6 +161,11 @@ let make ~uri ~kind ~name ~span ~full ~detail ?(doc = "") ?(pub = false)
     dty = ty;
     dimport = import;
     dself = self;
+    dparent = parent;
+    dinit = init;
+    dparam_spans = param_spans;
+    dsynthetic = synthetic;
+    dinitializer = init_span;
   }
 
 let clean_doc (docs : A.doc list) =
@@ -203,22 +221,28 @@ let import_literal_of (b : A.binding) =
       else None
   | _ -> None
 
+(* The receiver type of a method. Generic methods put type parameters
+   first ([fn push(T: type, self: *List(T), ...)]), so [self] is not
+   always the first parameter. *)
 let self_type (sig_ : A.fn_sig) =
-  match sig_.params with
-  | { A.pdesc = A.Param_name { A.name = "self"; _ }; pty = Some t; _ } :: _ -> (
-      match type_path t with
-      | Some path -> Some (List.hd (List.rev path))
-      | None -> None)
-  | _ -> None
+  List.find_map
+    (fun (param : A.param) ->
+      match param with
+      | { A.pdesc = A.Param_name { A.name = "self"; _ }; pty = Some t; _ } -> (
+          match type_path t with
+          | Some path -> Some (List.hd (List.rev path))
+          | None -> None)
+      | _ -> None)
+    sig_.params
 
-let field_decl ~uri ~parent_pub (f : A.field) =
+let field_decl ~uri ~parent_pub ?parent (f : A.field) =
   make ~uri ~kind:KField ~name:f.fname.name ~span:f.fname.nspan ~full:f.fspan
     ~detail:(f.fname.name ^ ": " ^ render_ty f.fty)
     ~doc:(clean_doc f.fdocs)
     ~pub:(parent_pub && is_pub f.fvis)
-    ?ty:(type_path f.fty) ()
+    ?ty:(type_path f.fty) ?parent ()
 
-let variant_decl ~uri ~parent_pub (v : A.variant) =
+let variant_decl ~uri ~parent_pub ?parent (v : A.variant) =
   let payload =
     match v.vpayload with
     | [] -> ""
@@ -232,8 +256,29 @@ let variant_decl ~uri ~parent_pub (v : A.variant) =
   in
   make ~uri ~kind:KVariant ~name:v.vname.name ~span:v.vname.nspan ~full:v.vspan
     ~detail:(v.vname.name ^ payload) ~doc:(clean_doc v.vdocs) ~pub:parent_pub
-    ~children:(List.map (field_decl ~uri ~parent_pub) v.vpayload)
-    ()
+    ~children:(List.map (field_decl ~uri ~parent_pub ?parent) v.vpayload)
+    ?parent ()
+
+let rec chain_of_expr (e : A.expr) =
+  match e.edesc with
+  | A.Expr_name ids -> Some (List.map (fun (i : A.ident) -> i.name) ids)
+  | A.Expr_field (inner, id) ->
+      Option.map (fun chain -> chain @ [ id.name ]) (chain_of_expr inner)
+  | _ -> None
+
+let rec init_hint_of (e : A.expr) =
+  match e.edesc with
+  | A.Expr_record (Some ids, _) ->
+      Some (Init_record (List.map (fun (i : A.ident) -> i.name) ids))
+  | A.Expr_call (callee, _) ->
+      Option.map (fun chain -> Init_call chain) (chain_of_expr callee)
+  | A.Expr_name _ | A.Expr_field _ ->
+      Option.map (fun chain -> Init_name chain) (chain_of_expr e)
+  | A.Expr_list (first :: _) ->
+      Option.map (fun hint -> Init_list hint) (init_hint_of first)
+  | A.Expr_unwrap_optional inner | A.Expr_propagate inner -> init_hint_of inner
+  | A.Expr_unary (_, inner) -> init_hint_of inner
+  | _ -> None
 
 let binding_decls ~uri ~full ~doc (b : A.binding) =
   let kind_word, kind =
@@ -251,16 +296,79 @@ let binding_decls ~uri ~full ~doc (b : A.binding) =
             ~detail:("const " ^ id.name ^ " = @import(\"" ^ literal ^ "\")")
             ~doc ~pub:(is_pub b.bvis) ~import:literal ()
       | None ->
+          (* A closure binding carries its return type, so a call
+             through it can be typed. An unannotated binding carries
+             an initializer hint instead. Tuple patterns get neither:
+             one hint cannot describe every element. *)
+          let closure_ret, closure_params, closure_param_spans =
+            match b.binit with
+            | Some { A.edesc = A.Expr_closure (sig_, _); _ } ->
+                ( Option.bind sig_.ret type_path,
+                  List.map render_param sig_.params,
+                  List.filter_map
+                    (fun (param : A.param) ->
+                      match param.pdesc with
+                      | A.Param_name pid ->
+                          Some (pid.name, pid.nspan, render_param param)
+                      | A.Param_pattern _ | A.Param_variadic -> None)
+                    sig_.params )
+            | _ -> (None, [], [])
+          in
+          let single =
+            match b.bpattern.pat_desc with A.Pat_name _ -> true | _ -> false
+          in
           make ~uri ~kind ~name:id.name ~span:id.nspan ~full
             ~detail:
               (match (b.bpattern.pat_desc, b.bty) with
               | A.Pat_name _, Some t ->
                   kind_word ^ " " ^ id.name ^ ": " ^ render_ty t
               | _ -> kind_word ^ " " ^ id.name)
-            ~doc ~pub:(is_pub b.bvis)
-            ?ty:(Option.bind b.bty type_path)
+            ~doc ~pub:(is_pub b.bvis) ~params:closure_params
+            ~param_spans:closure_param_spans
+            ?ty:
+              (match Option.bind b.bty type_path with
+              | Some _ as annotated -> annotated
+              | None -> if single then closure_ret else None)
+            ?init:
+              (if single && b.bty = None then Option.bind b.binit init_hint_of
+               else None)
+            ?init_span:
+              (match b.binit with
+              | Some { A.edesc = A.Expr_closure _; _ } -> None
+              | Some init -> Some init.espan
+              | None -> None)
             ())
     (pattern_names b.bpattern)
+
+let param_spans (sig_ : A.fn_sig) =
+  List.filter_map
+    (fun (param : A.param) ->
+      match param.pdesc with
+      | A.Param_name id -> Some (id.name, id.nspan, render_param param)
+      | A.Param_pattern _ | A.Param_variadic -> None)
+    sig_.params
+
+(* A type function such as [collections.List] returns a struct type
+   literal; its fields are the fields of every value of that type, so
+   they ride along as children of the function declaration. *)
+let type_fn_children ~uri ~parent (fbody : A.block option) =
+  let fields_of_expr (e : A.expr) =
+    match e.edesc with
+    | A.Expr_type { A.tdesc = A.Ty_record fields; _ } -> fields
+    | _ -> []
+  in
+  match fbody with
+  | None -> []
+  | Some block ->
+      List.concat_map
+        (fun (stmt : A.stmt) ->
+          match stmt.sdesc with
+          | A.Stmt_return (Some e) ->
+              List.map
+                (field_decl ~uri ~parent_pub:true ~parent)
+                (fields_of_expr e)
+          | _ -> [])
+        block.bstmts
 
 let declarations ?(uri = "") target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
@@ -280,6 +388,8 @@ let declarations ?(uri = "") target text =
                    | Some t -> ": " ^ render_ty t
                    | None -> ""))
               ~doc ~pub:(is_pub f.fvis) ~params
+              ~children:(type_fn_children ~uri ~parent:f.fname.name f.fbody)
+              ~param_spans:(param_spans f.fsig)
               ?ty:(Option.bind f.fsig.ret type_path)
               ?self:(self_type f.fsig) ();
           ]
@@ -288,7 +398,10 @@ let declarations ?(uri = "") target text =
           [
             make ~uri ~kind:KStruct ~name:s.sname.name ~span:s.sname.nspan
               ~full:item.ispan ~detail:("struct " ^ s.sname.name) ~doc ~pub
-              ~children:(List.map (field_decl ~uri ~parent_pub:pub) s.sfields)
+              ~children:
+                (List.map
+                   (field_decl ~uri ~parent_pub:pub ~parent:s.sname.name)
+                   s.sfields)
               ();
           ]
       | A.Item_enum e ->
@@ -297,7 +410,9 @@ let declarations ?(uri = "") target text =
             make ~uri ~kind:KEnum ~name:e.ename.name ~span:e.ename.nspan
               ~full:item.ispan ~detail:("enum " ^ e.ename.name) ~doc ~pub
               ~children:
-                (List.map (variant_decl ~uri ~parent_pub:pub) e.evariants)
+                (List.map
+                   (variant_decl ~uri ~parent_pub:pub ~parent:e.ename.name)
+                   e.evariants)
               ();
           ]
       | A.Item_type_alias a ->
@@ -384,6 +499,7 @@ let locals ?(uri = "") target text =
         block_locals ~full block
     | A.Expr_if if_ -> (
         expr_locals ~full if_.if_cond
+        @ capture_locals ~full if_.if_capture
         @ block_locals ~full if_.if_then
         @
         match if_.if_else with
@@ -394,21 +510,53 @@ let locals ?(uri = "") target text =
         expr_locals ~full scrutinee
         @ List.concat_map
             (fun (arm : A.arm) ->
-              Option.fold ~none:[] ~some:(expr_locals ~full) arm.arm_guard
+              (* The pattern binding, the payload bindings after the
+                 arrow, and the guard all introduce names the arm
+                 body can use. *)
+              (match arm.arm_pat with
+                | Some pat ->
+                    List.map
+                      (fun (id : A.ident) ->
+                        make ~uri ~kind:KVar ~name:id.name ~span:id.nspan ~full
+                          ~detail:id.name ())
+                      (pattern_names pat)
+                | None -> [])
+              @ List.map
+                  (fun (id : A.ident) ->
+                    make ~uri ~kind:KVar ~name:id.name ~span:id.nspan ~full
+                      ~detail:id.name ())
+                  arm.arm_payload
+              @ Option.fold ~none:[] ~some:(expr_locals ~full) arm.arm_guard
               @ block_locals ~full arm.arm_body)
             arms
-    | A.Expr_while (_, cond, _, body) ->
-        expr_locals ~full cond @ block_locals ~full body
+    | A.Expr_while (_, cond, capture, body) ->
+        expr_locals ~full cond
+        @ capture_locals ~full capture
+        @ block_locals ~full body
     | A.Expr_closure (sig_, body) ->
-        param_decls ~full sig_ @ block_locals ~full body
+        param_decls ~full sig_
+        @ capture_locals ~full sig_.capture
+        @ block_locals ~full body
     | A.Expr_intrinsic (_, args) -> List.concat_map (expr_locals ~full) args
     | A.Expr_asm (_, operands) ->
         List.concat_map (fun (v, _) -> expr_locals ~full v) operands
+  and capture_locals ~full = function
+    | None -> []
+    | Some (id : A.ident) ->
+        [
+          make ~uri ~kind:KVar ~name:id.name ~span:id.nspan ~full
+            ~detail:id.name ();
+        ]
   and block_locals ~full (block : A.block) =
     List.concat_map (stmt_locals ~full) block.bstmts
   and stmt_locals ~full (stmt : A.stmt) =
     match stmt.sdesc with
-    | A.Stmt_decl item -> item_locals ~full item
+    | A.Stmt_decl item -> (
+        (* A nested function bounds its own locals. A binding statement
+           does not: its name lives in the enclosing item. *)
+        match item.idesc with
+        | A.Item_binding _ -> item_locals ~full item
+        | _ -> item_locals ~full:item.ispan item)
     | A.Stmt_expr e | A.Stmt_defer e | A.Stmt_errdefer e -> expr_locals ~full e
     | A.Stmt_assign (_, _, e) -> expr_locals ~full e
     | A.Stmt_return e | A.Stmt_break (_, e) ->
@@ -418,7 +566,7 @@ let locals ?(uri = "") target text =
         List.map
           (fun (id : A.ident) ->
             make ~uri ~kind:KVar ~name:id.name ~span:id.nspan ~full
-              ~detail:id.name ())
+              ~detail:id.name ~init_span:iterable.espan ())
           (pattern_names pat)
         @ expr_locals ~full iterable @ block_locals ~full body
   and item_locals ~full (item : A.item) =

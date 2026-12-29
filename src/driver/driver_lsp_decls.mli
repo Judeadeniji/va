@@ -2,6 +2,15 @@
     struct fields, enum variants, locals, and import bindings, all from the
     recovered AST so broken files still yield what they can. *)
 
+type init_hint =
+  | Init_record of string list
+  | Init_call of string list
+  | Init_name of string list
+  | Init_list of init_hint
+      (** How an unannotated binding got its value, when the initializer shape
+          names a type. [Init_list] wraps the first element's hint and describes
+          the element type, not the list itself. *)
+
 type kind =
   | KFn
   | KStruct
@@ -32,6 +41,16 @@ type decl = {
   dimport : string option;  (** Import literal for module bindings. *)
   dself : string option;
       (** Receiver type name for a method, from its [self] parameter. *)
+  dparent : string option;  (** Enclosing type name for fields and variants. *)
+  dinit : init_hint option;  (** Initializer hint for unannotated bindings. *)
+  dparam_spans : (string * Va_base.Span.t * string) list;
+      (** (name, name span, rendered parameter) for functions, so a named
+          argument can jump to the parameter it names. *)
+  dsynthetic : bool;
+      (** Compiler-provided, with no source declaration to rename. *)
+  dinitializer : Va_base.Span.t option;
+      (** Span of the initializer a binding's name is not yet in scope inside.
+          [None] for closure initializers, which may recurse. *)
 }
 
 val path_of_uri : string -> string
@@ -66,5 +85,18 @@ val make :
   ?ty:string list ->
   ?import:string ->
   ?self:string ->
+  ?parent:string ->
+  ?init:init_hint ->
+  ?param_spans:(string * Va_base.Span.t * string) list ->
+  ?synthetic:bool ->
+  ?init_span:Va_base.Span.t ->
   unit ->
   decl
+
+val type_path : Va_syntax.Ast.ty -> string list option
+(** Named type path of an annotation, looking through pointers, optionals,
+    slices, and applied type functions. *)
+
+val chain_of_expr : Va_syntax.Ast.expr -> string list option
+(** Dotted chain of a name or field expression, for example [["helper"; "add"]]
+    or [["p"; "sum"]]. [None] for other shapes. *)

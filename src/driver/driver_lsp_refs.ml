@@ -11,13 +11,23 @@ type target_info = {
   word_span : int * int;
   decl : decl option;
   local_bounds : (int * int) option;
+  definition_only : bool;
 }
 
-let target_at ~documents ~target uri text offset =
+let target_at ?(roots = []) ~documents ~target uri text offset =
   match Driver_lsp_pos.word_at text offset with
   | None -> None
   | Some (word, start, stop) ->
-      let decl = resolve_at ~documents ~uri target text offset in
+      let resolved =
+        Driver_lsp_at.resolve_at_detailed ~roots ~documents ~uri target text
+          offset
+      in
+      let decl = Option.map (fun r -> r.Driver_lsp_at.decl) resolved in
+      let definition_only =
+        match resolved with
+        | Some r -> r.Driver_lsp_at.definition_only
+        | None -> false
+      in
       let local_bounds =
         match decl with
         | Some d
@@ -38,13 +48,14 @@ let target_at ~documents ~target uri text offset =
             Some (d.dfull.Span.start_off, d.dfull.end_off)
         | _ -> None
       in
-      Some { word; word_span = (start, stop); decl; local_bounds }
+      Some
+        { word; word_span = (start, stop); decl; local_bounds; definition_only }
 
 (* Occurrences of the target across the defining file and every open
    document that imports it. Importers reach the name only in qualified
    form, under whatever alias they chose. A local target stays inside
    its enclosing item in its own file. *)
-let occurrences_of ~documents ~target uri text info =
+let occurrences_of ?(roots = []) ~documents ~target uri text info =
   let in_bounds (start, _) =
     match info.local_bounds with
     | Some (lo, hi) -> start >= lo && start < hi
@@ -80,7 +91,7 @@ let occurrences_of ~documents ~target uri text info =
             import_bindings target doc_text
             |> List.concat_map (fun (alias, literal, _) ->
                 let resolves_here =
-                  match module_text ~documents ~uri:doc_uri literal with
+                  match module_text ~roots ~documents ~uri:doc_uri literal with
                   | Some (dep_uri, _) -> path_of_uri dep_uri = defining_path
                   | None -> false
                 in
@@ -111,7 +122,9 @@ let occurrences_of ~documents ~target uri text info =
                 import_bindings target doc_text
                 |> List.concat_map (fun (alias, literal, _) ->
                     let resolves_here =
-                      match module_text ~documents ~uri:doc_uri literal with
+                      match
+                        module_text ~roots ~documents ~uri:doc_uri literal
+                      with
                       | Some (dep_uri, _) -> path_of_uri dep_uri = defining_path
                       | None -> false
                     in
@@ -128,8 +141,20 @@ let renameable info =
   match info.decl with
   | None -> false
   | Some decl ->
-      decl.dspan <> Span.dummy
+      (not info.definition_only) && (not decl.dsynthetic)
+      && decl.dspan <> Span.dummy
       && Driver_modules.stdlib_identity_of_path (path_of_uri decl.duri) = None
+      (* A standard library file found through a workspace root is
+         still standard library, even when the compiler's own search
+         cannot see the tree to say so. *)
+      &&
+      let parts = String.split_on_char '/' (path_of_uri decl.duri) in
+      let rec has_stdlib_package = function
+        | "stdlib" :: pkg :: _ -> List.mem pkg Driver_modules.stdlib_names
+        | _ :: rest -> has_stdlib_package rest
+        | [] -> false
+      in
+      not (has_stdlib_package parts)
 
 let organize_imports uri text =
   (* Sort and dedupe each contiguous block of import binding lines.

@@ -141,6 +141,40 @@ let import_items ~uri =
   in
   stdlib @ siblings
 
+(* Intrinsic completion: the cursor is right after [@] or after a
+   partial intrinsic name. Items insert the name and a parenthesized
+   argument snippet; the [@] the user typed stays. *)
+let intrinsic_items =
+  List.map
+    (fun (intrinsic : Driver_lsp_intrinsics.t) ->
+      item ~label:intrinsic.name ~kind:3 ~detail:intrinsic.signature
+        ~doc:(Driver_lsp_intrinsics.hover_markdown intrinsic)
+        ~insert:intrinsic.snippet ~snippet:true ())
+    Driver_lsp_intrinsics.all
+
+let at_intrinsic text offset =
+  let start = ref offset in
+  while !start > 0 && Driver_lsp_pos.is_word_char text.[!start - 1] do
+    decr start
+  done;
+  if !start = 0 || text.[!start - 1] <> '@' then false
+  else
+    (* Not inside a string or a line comment on this line. *)
+    let line_start, _ = Driver_lsp_pos.line_bounds text offset in
+    let prefix = String.sub text line_start (!start - 1 - line_start) in
+    let quotes =
+      String.fold_left
+        (fun count c -> if c = '"' then count + 1 else count)
+        0 prefix
+    in
+    quotes mod 2 = 0
+    &&
+    let rec has_comment i =
+      i + 1 < String.length prefix
+      && ((prefix.[i] = '/' && prefix.[i + 1] = '/') || has_comment (i + 1))
+    in
+    not (has_comment 0)
+
 (* Receiver chain when the cursor is in member position: [alias.] or
    [alias.part]. Returns the chain without the partial member. *)
 let member_receiver text offset =
@@ -164,32 +198,35 @@ let member_receiver text offset =
         | [] -> None)
     | _ -> None
 
-let member_items ~documents ~uri target text receiver =
+let member_items ?(roots = []) ~documents ~uri target text offset receiver =
   match receiver with
   | [ alias ]
     when List.exists
            (fun (name, _, _) -> name = alias)
            (import_bindings target text) ->
-      Driver_lsp_resolve.module_members ~documents ~uri target text alias
+      Driver_lsp_resolve.module_members ~roots ~documents ~uri target text alias
       |> List.map decl_item
   | _ -> (
       match
-        Driver_lsp_resolve.resolve_chain ~documents ~uri target text receiver
+        Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents ~uri
+          target text receiver
       with
       | Some decl
         when match decl.dkind with
              | KStruct | KEnum | KType -> true
              | _ -> false ->
-          Driver_lsp_resolve.members_of_type ~documents ~uri target text decl
+          Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target text
+            decl
           |> List.map (fun member ->
               decl_item ~method_:(member.dkind = KFn) member)
       | Some decl -> (
           match
-            Driver_lsp_resolve.type_decl_of ~documents ~uri target text decl
+            Driver_lsp_resolve.type_decl_of ~roots ~documents ~uri target text
+              decl
           with
           | Some type_decl ->
-              Driver_lsp_resolve.members_of_type ~documents ~uri target text
-                type_decl
+              Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
+                text type_decl
               |> List.map (fun member ->
                   decl_item ~method_:(member.dkind = KFn) member)
           | None -> [])
@@ -198,12 +235,12 @@ let member_items ~documents ~uri target text receiver =
              type, or a field chain: try resolving the receiver as a type
              path first, then give up honestly with no items. *)
           match
-            Driver_lsp_resolve.resolve_type_path ~documents ~uri target text
-              receiver
+            Driver_lsp_resolve.resolve_type_path ~roots ~documents ~uri target
+              text receiver
           with
           | Some type_decl ->
-              Driver_lsp_resolve.members_of_type ~documents ~uri target text
-                type_decl
+              Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
+                text type_decl
               |> List.map (fun member ->
                   decl_item ~method_:(member.dkind = KFn) member)
           | None -> []))
@@ -235,18 +272,21 @@ let general_items ~documents:_ ~uri target text =
   in
   decl_items @ local_items @ type_items @ keyword_items
 
-let completion ~documents ~uri target text offset =
+let completion ?(roots = []) ~documents ~uri target text offset =
   match import_partial text offset with
   | Some _ -> import_items ~uri
   | None -> (
-      match member_receiver text offset with
-      | Some receiver -> member_items ~documents ~uri target text receiver
-      | None -> general_items ~documents ~uri target text)
+      if at_intrinsic text offset then intrinsic_items
+      else
+        match member_receiver text offset with
+        | Some receiver ->
+            member_items ~roots ~documents ~uri target text offset receiver
+        | None -> general_items ~documents ~uri target text)
 
 (* Signature help: find the unmatched open paren before the cursor over
    the token stream, count top-level commas inside it, and resolve the
    callee chain in front of it. *)
-let signature_help ~documents ~uri target text offset =
+let signature_help ?(roots = []) ~documents ~uri target text offset =
   let toks =
     Driver_lsp_scan.tokens target text
     |> List.filter (fun (tok : T.t) -> tok.span.Va_base.Span.end_off <= offset)
@@ -283,12 +323,24 @@ let signature_help ~documents ~uri target text offset =
           | _ -> acc
       in
       let callee = chain (open_idx - 1) [] in
-      match
-        Driver_lsp_resolve.resolve_chain ~documents ~uri target text callee
-      with
-      | Some decl when decl.dkind = KFn ->
+      let intrinsic =
+        if open_idx >= 1 then
+          match arr.(open_idx - 1).T.kind with
+          | T.Intrinsic ->
+              let lexeme = arr.(open_idx - 1).T.lexeme in
+              let name =
+                if String.length lexeme > 0 && lexeme.[0] = '@' then
+                  String.sub lexeme 1 (String.length lexeme - 1)
+                else lexeme
+              in
+              Driver_lsp_intrinsics.find name
+          | _ -> None
+        else None
+      in
+      match intrinsic with
+      | Some intrinsic ->
           let active =
-            match decl.dparams with
+            match intrinsic.params with
             | [] -> 0
             | params -> min commas (List.length params - 1)
           in
@@ -298,27 +350,66 @@ let signature_help ~documents ~uri target text offset =
                 JArr
                   [
                     JObj
-                      ([
-                         ("label", JStr decl.ddetail);
-                         ( "parameters",
-                           JArr
-                             (List.map
-                                (fun param -> JObj [ ("label", JStr param) ])
-                                decl.dparams) );
-                       ]
-                      @
-                      if decl.ddoc = "" then []
-                      else
-                        [
-                          ( "documentation",
-                            JObj
-                              [
-                                ("kind", JStr "markdown");
-                                ("value", JStr decl.ddoc);
-                              ] );
-                        ]);
+                      [
+                        ("label", JStr intrinsic.signature);
+                        ( "parameters",
+                          JArr
+                            (List.map
+                               (fun param -> JObj [ ("label", JStr param) ])
+                               intrinsic.params) );
+                        ( "documentation",
+                          JObj
+                            [
+                              ("kind", JStr "markdown");
+                              ( "value",
+                                JStr
+                                  (Driver_lsp_intrinsics.hover_markdown
+                                     intrinsic) );
+                            ] );
+                      ];
                   ] );
               ("activeSignature", JNum 0.0);
               ("activeParameter", JNum (float_of_int active));
             ]
-      | _ -> JNull)
+      | None -> (
+          match
+            Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents ~uri
+              target text callee
+          with
+          | Some decl when decl.dkind = KFn || decl.dparams <> [] ->
+              let active =
+                match decl.dparams with
+                | [] -> 0
+                | params -> min commas (List.length params - 1)
+              in
+              JObj
+                [
+                  ( "signatures",
+                    JArr
+                      [
+                        JObj
+                          ([
+                             ("label", JStr decl.ddetail);
+                             ( "parameters",
+                               JArr
+                                 (List.map
+                                    (fun param ->
+                                      JObj [ ("label", JStr param) ])
+                                    decl.dparams) );
+                           ]
+                          @
+                          if decl.ddoc = "" then []
+                          else
+                            [
+                              ( "documentation",
+                                JObj
+                                  [
+                                    ("kind", JStr "markdown");
+                                    ("value", JStr decl.ddoc);
+                                  ] );
+                            ]);
+                      ] );
+                  ("activeSignature", JNum 0.0);
+                  ("activeParameter", JNum (float_of_int active));
+                ]
+          | _ -> JNull))

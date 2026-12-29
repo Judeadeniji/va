@@ -6,6 +6,7 @@ val document_symbols :
     enums with variants, types, bindings, and test or bench blocks. *)
 
 val workspace_symbols :
+  ?roots:string list ->
   documents:(string * string) list ->
   Va_base.Target.t ->
   string ->

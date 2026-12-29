@@ -31,3 +31,17 @@ val chain_before : string -> int -> string list * int
 val line_bounds : string -> int -> int * int
 (** Byte offsets of the start and end (excluding the newline) of the line
     containing an offset. *)
+
+val path_of_uri : string -> string
+(** Filesystem path for a [file://] URI, percent-decoded. A Windows drive URI
+    ([file:///c%3A/path]) becomes [c:/path]. Non-file URIs pass through
+    unchanged. *)
+
+val uri_of_path : string -> string
+(** [file://] URI for a filesystem path, percent-encoded, with [.] and [..]
+    segments collapsed so the URI spells the file the way the editor already has
+    it open. *)
+
+val workspace_roots_of_params : Driver_lsp_json.json -> string list
+(** Workspace root paths from initialize params: [rootUri], the legacy
+    [rootPath], and [workspaceFolders]. Non-file URIs are dropped. *)

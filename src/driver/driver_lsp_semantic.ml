@@ -3,6 +3,14 @@ open Driver_lsp_json
 open Driver_lsp_decls
 module T = Va_syntax.Token
 
+(* The legend keeps the original order (clients and tests index into
+   it); new types and modifiers are appended. Keyword, string, number,
+   comment, and operator stay in the legend for compatibility but are
+   no longer emitted: the TextMate grammar distinguishes control
+   keywords from declaration keywords and modifiers, highlights string
+   escapes and placeholders, and styles doc comments, all of which a
+   single semantic type per token would flatten. Semantic tokens are
+   for identifiers, where the server knows more than the grammar. *)
 let token_types =
   [
     "keyword";
@@ -20,9 +28,13 @@ let token_types =
     "comment";
     "operator";
     "namespace";
+    "typeParameter";
+    "decorator";
+    "macro";
+    "label";
   ]
 
-let token_modifiers = [ "declaration"; "readonly" ]
+let token_modifiers = [ "declaration"; "readonly"; "defaultLibrary" ]
 
 let legend_json =
   JObj
@@ -32,7 +44,6 @@ let legend_json =
     ]
 
 (* Indexes into [token_types]. *)
-let t_keyword = 0
 let t_type = 1
 let t_struct = 2
 let t_enum = 3
@@ -42,13 +53,14 @@ let t_variable = 6
 let t_parameter = 7
 let t_property = 8
 let t_enum_member = 9
-let t_string = 10
-let t_number = 11
-let t_comment = 12
-let t_operator = 13
 let t_namespace = 14
+let t_type_parameter = 15
+let t_decorator = 16
+let t_macro = 17
+let t_label = 18
 let m_declaration = 1
 let m_readonly = 2
+let m_default_library = 4
 
 type sem = { sstart : int; sstop : int; stype : int; smods : int }
 
@@ -64,32 +76,46 @@ let kind_type = function
   | KParam -> t_parameter
   | KTest -> t_function
 
+(* A parameter annotated [type] is a type parameter: [fn List(T: type)]
+   declares [T] as a type, and uses of [T] are type uses. *)
+let is_type_param decl = decl.dkind = KParam && decl.dty = Some [ "type" ]
+
+(* A function with a [self] parameter is a method, even when a type
+   parameter comes first: [fn push(T: type, self: *List(T), ...)]. *)
+let has_self decl =
+  decl.dself <> None
+  || List.exists
+       (fun p -> p = "self" || String.starts_with ~prefix:"self:" p)
+       decl.dparams
+
+let decl_type ~declaration decl =
+  match decl.dkind with
+  | KFn when declaration && has_self decl -> t_method
+  | KParam when is_type_param decl -> t_type_parameter
+  | kind -> kind_type kind
+
+let decl_mods ~declaration decl =
+  (if declaration then m_declaration else 0)
+  lor match decl.dkind with KConst | KModule -> m_readonly | _ -> 0
+
 let is_capitalized name =
   String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z'
 
-let is_operator = function
-  | T.Fat_arrow | T.Plus | T.Minus | T.Star | T.Slash | T.Percent | T.Amp
-  | T.Pipe | T.Caret | T.Tilde | T.Bang | T.Shl | T.Shr | T.Amp_amp
-  | T.Pipe_pipe | T.Eq | T.Eq_eq | T.Not_eq | T.Lt | T.Le | T.Gt | T.Ge
-  | T.Plus_eq | T.Minus_eq | T.Star_eq | T.Slash_eq | T.Percent_eq | T.Amp_eq
-  | T.Pipe_eq | T.Caret_eq | T.Shl_eq | T.Shr_eq | T.Plus_percent
-  | T.Minus_percent | T.Star_percent | T.Plus_pipe | T.Minus_pipe | T.Star_pipe
-  | T.Question ->
-      true
-  | T.LParen | T.RParen | T.LBracket | T.RBracket | T.LBrace | T.RBrace
-  | T.Comma | T.Colon | T.Dot | T.Dot_question | T.Dot_dot | T.Dot_dot_eq
-  | T.Ellipsis ->
-      false
+let is_all_caps name =
+  String.length name >= 2
+  && is_capitalized name
+  && String.for_all
+       (fun c -> (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_')
+       name
 
 let full ~uri target text =
   let own = declarations ~uri target text in
   let local = locals ~uri target text in
-  let all_own = own @ List.concat_map (fun d -> d.dchildren) own @ local in
-  (* Declaration name spans, for the declaration modifier. *)
+  let children = List.concat_map (fun d -> d.dchildren) own in
+  let all_own = own @ children @ local in
   let decl_at start =
     List.find_opt (fun d -> d.dspan.Span.start_off = start) all_own
   in
-  let by_name name = List.find_opt (fun d -> d.dname = name) all_own in
   let aliases =
     List.filter_map
       (fun d -> if d.dkind = KModule then Some d.dname else None)
@@ -112,139 +138,229 @@ let full ~uri target text =
   let arr = Array.of_list toks in
   let prev i = if i > 0 then Some arr.(i - 1) else None in
   let next i = if i + 1 < Array.length arr then Some arr.(i + 1) else None in
-  let is_dot tok =
-    match tok with Some { T.kind = T.Punct T.Dot; _ } -> true | _ -> false
+  let is_punct punct tok =
+    match tok with Some { T.kind = T.Punct p; _ } -> p = punct | _ -> false
+  in
+  (* Identifiers inside #[...] are attribute names. *)
+  let in_attribute =
+    let flags = Array.make (Array.length arr) false in
+    let depth = ref 0 in
+    Array.iteri
+      (fun i (tok : T.t) ->
+        (match tok.kind with
+        | T.Attribute_open -> depth := 1
+        | T.Punct T.LBracket when !depth > 0 -> incr depth
+        | T.Punct T.RBracket when !depth > 0 -> decr depth
+        | _ -> ());
+        flags.(i) <- !depth > 0)
+      arr;
+    flags
+  in
+  (* Identifiers before a colon inside fn(...) are parameters of a
+     function type, not fields: [hash: fn(k: K): u64]. *)
+  let in_fn_params =
+    let flags = Array.make (Array.length arr) false in
+    let stack = ref [] in
+    Array.iteri
+      (fun i (tok : T.t) ->
+        (match tok.kind with
+        | T.Punct T.LParen ->
+            let is_fn =
+              match prev i with
+              | Some { T.kind = T.Keyword T.Fn; _ } -> true
+              | _ -> (
+                  match (prev i, prev (i - 1)) with
+                  | ( Some { T.kind = T.Ident; _ },
+                      Some { T.kind = T.Keyword T.Fn; _ } ) ->
+                      true
+                  | _ -> false)
+            in
+            stack := is_fn :: !stack
+        | T.Punct T.RParen -> (
+            match !stack with _ :: rest -> stack := rest | [] -> ())
+        | _ -> ());
+        flags.(i) <- (match !stack with top :: _ -> top | [] -> false))
+      arr;
+    flags
+  in
+  (* A local or parameter only classifies uses inside its enclosing
+     top-level item and after its declaration; the nearest preceding
+     binding wins, so a local shadows a top-level name and a field of
+     some struct never captures a plain identifier. *)
+  (* The top-level item containing an offset, from declaration spans.
+     A local binding's [dfull] is only its own statement, so scope is
+     bounded by the enclosing item instead. *)
+  let top_item_start offset =
+    own
+    |> List.find_opt (fun d ->
+        d.dfull.Span.start_off <= offset && offset < d.dfull.Span.end_off)
+    |> Option.map (fun d -> d.dfull.Span.start_off)
+  in
+  let scoped_local name offset =
+    local
+    |> List.filter (fun d ->
+        d.dname = name
+        && d.dspan.Span.start_off < offset
+        &&
+        match
+          (top_item_start d.dspan.Span.start_off, top_item_start offset)
+        with
+        | Some decl_item, Some use_item -> decl_item = use_item
+        | _ -> d.dfull.Span.start_off <= offset && offset < d.dfull.Span.end_off)
+    |> List.fold_left
+         (fun best d ->
+           match best with
+           | Some b when b.dspan.Span.start_off >= d.dspan.Span.start_off ->
+               best
+           | _ -> Some d)
+         None
   in
   let classify_ident i (tok : T.t) =
     let name = tok.lexeme in
-    match decl_at tok.span.Span.start_off with
-    | Some decl ->
-        let mods =
-          m_declaration
-          lor match decl.dkind with KConst | KModule -> m_readonly | _ -> 0
-        in
-        let ty =
-          match decl.dkind with
-          | KFn when decl.dself <> None -> t_method
-          | kind -> kind_type kind
-        in
-        (ty, mods)
-    | None -> (
-        if
-          (name = "test" || name = "bench")
-          &&
-          match next i with
-          | Some { T.kind = T.Literal T.String; _ } -> true
-          | _ -> false
-        then (t_keyword, 0)
-        else if is_dot (prev i) then
-          (* Member access: alias.member, Type.Variant, value.field. *)
-          let receiver =
+    let offset = tok.span.Span.start_off in
+    let called = is_punct T.LParen (next i) in
+    if name = "self" || name = "unreachable" then
+      (* The grammar scopes these as variable.language and
+         keyword.control.exception; a semantic token would flatten
+         them to parameter or variable. *)
+      None
+    else if
+      (name = "test" || name = "bench")
+      &&
+      match next i with
+      | Some { T.kind = T.Literal T.String; _ } -> true
+      | _ -> false
+    then None
+    else
+      match decl_at offset with
+      | Some decl ->
+          Some
+            (decl_type ~declaration:true decl, decl_mods ~declaration:true decl)
+      | None -> (
+          if in_attribute.(i) then Some (t_decorator, 0)
+          else if
+            (* :label, where the colon does not follow a name, closing
+               paren, or closing bracket as an annotation colon does. *)
+            is_punct T.Colon (prev i)
+            &&
             match prev (i - 1) with
-            | Some { T.kind = T.Ident; lexeme; _ } -> Some lexeme
-            | _ -> None
-          in
-          let called =
-            match next i with
-            | Some { T.kind = T.Punct T.LParen; _ } -> true
-            | _ -> false
-          in
-          match receiver with
-          | Some alias when List.mem alias aliases -> (
-              (* Module member: classify from the imported declaration
-                 when it resolves, else by shape. *)
-              match
-                members_of alias |> List.find_opt (fun d -> d.dname = name)
-              with
-              | Some decl ->
-                  ( kind_type decl.dkind,
-                    match decl.dkind with KConst -> m_readonly | _ -> 0 )
-              | None ->
-                  if is_capitalized name then (t_type, 0)
-                  else if called then (t_function, 0)
-                  else (t_variable, m_readonly))
-          | Some type_name when is_capitalized type_name -> (
-              match by_name type_name with
-              | Some decl
-                when List.exists (fun c -> c.dname = name) decl.dchildren ->
-                  let child =
-                    List.find (fun c -> c.dname = name) decl.dchildren
-                  in
-                  (kind_type child.dkind, 0)
+            | Some { T.kind = T.Ident | T.Punct (T.RParen | T.RBracket); _ } ->
+                false
+            | _ -> true
+          then Some (t_label, 0)
+          else if is_punct T.Dot (prev i) then
+            (* Member access: alias.member, Type.Variant, value.field,
+               or the .Variant shorthand. *)
+            let receiver =
+              match prev (i - 1) with
+              | Some { T.kind = T.Ident; lexeme; _ } -> Some lexeme
+              | _ -> None
+            in
+            Some
+              (match receiver with
+              | Some alias when List.mem alias aliases -> (
+                  match
+                    members_of alias |> List.find_opt (fun d -> d.dname = name)
+                  with
+                  | Some decl ->
+                      ( decl_type ~declaration:false decl,
+                        decl_mods ~declaration:false decl )
+                  | None ->
+                      if is_all_caps name then (t_variable, m_readonly)
+                      else if is_capitalized name then (t_type, 0)
+                      else if called then (t_function, 0)
+                      else (t_variable, m_readonly))
+              | Some type_name when is_capitalized type_name -> (
+                  match List.find_opt (fun d -> d.dname = type_name) own with
+                  | Some decl
+                    when List.exists (fun c -> c.dname = name) decl.dchildren ->
+                      let child =
+                        List.find (fun c -> c.dname = name) decl.dchildren
+                      in
+                      (kind_type child.dkind, 0)
+                  | _ ->
+                      if is_capitalized name then (t_enum_member, 0)
+                      else if called then (t_method, 0)
+                      else (t_property, 0))
               | _ ->
-                  if is_capitalized name then (t_enum_member, 0)
+                  if is_capitalized name && not called then (t_enum_member, 0)
                   else if called then (t_method, 0)
                   else (t_property, 0))
-          | _ -> if called then (t_method, 0) else (t_property, 0)
-        else if List.mem name aliases then (t_namespace, m_readonly)
-        else if is_builtin_type name then (t_type, 0)
-        else
-          match by_name name with
-          | Some decl -> (
-              let ty =
-                match decl.dkind with
-                | KFn when decl.dself <> None -> t_method
-                | kind -> kind_type kind
-              in
-              ( ty,
-                match decl.dkind with KConst | KModule -> m_readonly | _ -> 0 ))
-          | None -> (
-              if is_capitalized name then (t_type, 0)
-              else
-                match next i with
-                | Some { T.kind = T.Punct T.LParen; _ } -> (t_function, 0)
-                | _ -> (t_variable, 0)))
+          else
+            match scoped_local name offset with
+            | Some decl ->
+                Some
+                  ( decl_type ~declaration:false decl,
+                    decl_mods ~declaration:false decl )
+            | None -> (
+                match List.find_opt (fun d -> d.dname = name) own with
+                | Some decl ->
+                    Some
+                      ( decl_type ~declaration:false decl,
+                        decl_mods ~declaration:false decl )
+                | None ->
+                    if is_builtin_type name then Some (t_type, m_default_library)
+                    else if (name = "panic" || name = "assert") && called then
+                      Some (t_function, m_default_library)
+                    else if
+                      is_capitalized name
+                      && List.exists
+                           (fun d -> d.dkind = KVariant && d.dname = name)
+                           children
+                    then Some (t_enum_member, 0)
+                    else if
+                      is_punct T.Colon (next i)
+                      && in_fn_params.(i)
+                      && (is_punct T.LParen (prev i)
+                         || is_punct T.Comma (prev i))
+                    then
+                      if
+                        is_capitalized name
+                        &&
+                        match next (i + 1) with
+                        | Some { T.kind = T.Keyword T.Type; _ } -> true
+                        | _ -> false
+                      then Some (t_type_parameter, m_declaration)
+                      else Some (t_parameter, m_declaration)
+                    else if
+                      (* Struct literal field or named argument:
+                         { x: 0 }, f(x: 1). *)
+                      is_punct T.Colon (next i)
+                      && (is_punct T.LBrace (prev i)
+                         || is_punct T.Comma (prev i)
+                         || is_punct T.LParen (prev i))
+                    then Some (t_property, 0)
+                    else if is_all_caps name then Some (t_variable, m_readonly)
+                    else if is_capitalized name then Some (t_type, 0)
+                    else if called then Some (t_function, 0)
+                    else Some (t_variable, 0)))
   in
-  let token_sems =
+  let sems =
     Array.to_list arr
     |> List.mapi (fun i (tok : T.t) ->
         let start = tok.span.Span.start_off in
         let stop = tok.span.end_off in
         match tok.kind with
-        | T.Keyword _ ->
-            Some { sstart = start; sstop = stop; stype = t_keyword; smods = 0 }
-        | T.Literal (T.String | T.Raw_string | T.Fenced_string | T.Char) ->
-            Some { sstart = start; sstop = stop; stype = t_string; smods = 0 }
-        | T.Literal (T.Int | T.Float) ->
-            Some { sstart = start; sstop = stop; stype = t_number; smods = 0 }
-        | T.Doc_comment _ ->
-            Some { sstart = start; sstop = stop; stype = t_comment; smods = 0 }
         | T.Intrinsic ->
-            Some { sstart = start; sstop = stop; stype = t_function; smods = 0 }
-        | T.Attribute_open ->
-            Some { sstart = start; sstop = stop; stype = t_operator; smods = 0 }
-        | T.Punct punct when is_operator punct ->
-            Some { sstart = start; sstop = stop; stype = t_operator; smods = 0 }
-        | T.Ident ->
-            let ty, mods = classify_ident i tok in
-            Some { sstart = start; sstop = stop; stype = ty; smods = mods }
-        | T.Punct _ | T.Newline | T.Eof -> None)
+            (* Intrinsics are compiler directives, not ordinary calls:
+               the macro type is what themes color apart from
+               functions. Every @name gets it, known or not. *)
+            Some
+              {
+                sstart = start;
+                sstop = stop;
+                stype = t_macro;
+                smods = m_default_library;
+              }
+        | T.Ident -> (
+            match classify_ident i tok with
+            | Some (ty, mods) ->
+                Some { sstart = start; sstop = stop; stype = ty; smods = mods }
+            | None -> None)
+        | T.Keyword _ | T.Literal _ | T.Doc_comment _ | T.Attribute_open
+        | T.Punct _ | T.Newline | T.Eof ->
+            None)
     |> List.filter_map Fun.id
-  in
-  let comment_sems =
-    Driver_lsp_scan.comments target text
-    |> List.map (fun (start, stop) ->
-        { sstart = start; sstop = stop; stype = t_comment; smods = 0 })
-  in
-  (* Split multi-line tokens at line boundaries: a semantic token may not
-     span lines. Empty segments are dropped. *)
-  let split_lines sem =
-    let rec go start acc =
-      if start >= sem.sstop then List.rev acc
-      else
-        let _, line_stop = Driver_lsp_pos.line_bounds text start in
-        let stop = min sem.sstop line_stop in
-        let acc =
-          if stop > start then { sem with sstart = start; sstop = stop } :: acc
-          else acc
-        in
-        go (stop + 1) acc
-    in
-    go sem.sstart []
-  in
-  let sems =
-    token_sems @ comment_sems
-    |> List.concat_map split_lines
     |> List.sort (fun a b -> compare a.sstart b.sstart)
     |> List.fold_left
          (fun acc sem ->

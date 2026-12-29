@@ -47,7 +47,7 @@ let contains_ci haystack needle =
   in
   m = 0 || go 0
 
-let workspace_symbols ~documents target query =
+let workspace_symbols ?(roots = []) ~documents target query =
   let seen = ref [] in
   let collect uri text decls =
     decls
@@ -84,4 +84,4 @@ let workspace_symbols ~documents target query =
   documents
   |> List.concat_map (fun (uri, text) ->
       collect uri text
-        (Driver_lsp_resolve.all_declarations ~documents ~uri target text))
+        (Driver_lsp_resolve.all_declarations ~roots ~documents ~uri target text))
