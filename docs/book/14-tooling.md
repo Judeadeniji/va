@@ -54,7 +54,7 @@ Global options may appear before or after the command: `va --color=off check hel
 line, and `Finished ... in 0.10s` (the times vary):
 
 ```text
-timing (ms): manifest 12, load 45 (stdlib 40), parse 24 (stdlib 24), typecheck 51 (stdlib 50), mir 939 (stdlib 939), codegen 198, opt 116, llc 315, link 23, total 2097; module loads 7 (stdlib 6)
+timing (ms): manifest 20, load 20 (stdlib 19), parse 8 (stdlib 8), typecheck 8 (stdlib 7), mir 90 (stdlib 89), codegen 15, opt 230, llc 200, link 20, total 620; module loads 4 (stdlib 3)
 ```
 
 The phases are manifest and import-graph validation, module loading, parsing, typechecking, MIR
