@@ -75,7 +75,7 @@ helpers, search helpers, []const T, and the validity intrinsics:
   >     var empty = mem.alloc_slice(i32, &alloc, 0)
   >     if @is_error(empty) { return 23 }
   >     if empty.len != usize(0) { return 24 }
-  >     if mem.ptr_from_slice(i32, empty) == null { return 25 }
+  >     if unsafe { mem.ptr_from_slice(i32, empty) } == null { return 25 }
   >     mem.free_slice(i32, &alloc, empty)
   >     var empty_bytes = mem.alloc_bytes(&alloc, 0, 8)
   >     if @is_error(empty_bytes) { return 26 }
@@ -262,7 +262,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_slice_from_ptr.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_slice_from_ptr.va 2>/dev/null; echo exit=$?
-  1
+  2
   exit=1
   $ cat > gate_str_unchecked.va <<'EOF'
   > const mem = @import("mem")

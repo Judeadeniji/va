@@ -1026,7 +1026,7 @@ test "mem helpers" {
     assert(eql_bytes(bytes_from_str("hi"), [104, 105]), "eql_bytes")
     const view = unsafe { slice_from_ptr(i32, ptr_from_slice(i32, src[0..4]), 2) }
     assert(view.len == 2 && view[1] == 2, "slice round trip")
-    assert(ptr_from_slice(i32, empty_slice(i32)) == dangling_ptr(i32), "empty dangling")
+    assert(unsafe { ptr_from_slice(i32, empty_slice(i32)) } == dangling_ptr(i32), "empty dangling")
     assert(index_of(i32, src[0..4], 2).? == 1, "index_of")
     assert(contains(i32, src[0..4], 40), "contains")
     assert(count(i32, src[0..4], 0) == 2, "count")
