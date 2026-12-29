@@ -398,25 +398,44 @@ let opt_passes (target : Target.t) =
   | Target.Release_fast -> "-passes=default<O3>"
   | Target.Release_small -> "-passes=default<O1>"
 
-let build ~libs ~(target : Target.t) ~llvm_ir ~output =
+let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
+  let timed phase f =
+    match on_phase with
+    | None -> f ()
+    | Some on_phase ->
+        let started = Unix.gettimeofday () in
+        let result = f () in
+        on_phase phase (Unix.gettimeofday () -. started);
+        result
+  in
   with_temp_file ".ll" (fun input_ll ->
       with_temp_file ".ll" (fun verified_ll ->
           with_temp_file ".o" (fun obj ->
               Result.bind (write_file input_ll llvm_ir) (fun () ->
                   Result.bind
-                    (run_command "opt"
-                       [ opt_passes target; "-S"; input_ll; "-o"; verified_ll ])
+                    (timed Driver_timing.Opt (fun () ->
+                         run_command "opt"
+                           [
+                             opt_passes target;
+                             "-S";
+                             input_ll;
+                             "-o";
+                             verified_ll;
+                           ]))
                     (fun () ->
                       Result.bind
-                        (run_command "llc"
-                           [
-                             "-filetype=obj";
-                             llc_level target;
-                             "-o";
-                             obj;
-                             verified_ll;
-                           ])
-                        (fun () -> link ~libs target ~obj ~output))))))
+                        (timed Driver_timing.Llc (fun () ->
+                             run_command "llc"
+                               [
+                                 "-filetype=obj";
+                                 llc_level target;
+                                 "-o";
+                                 obj;
+                                 verified_ll;
+                               ]))
+                        (fun () ->
+                          timed Driver_timing.Link (fun () ->
+                              link ~libs target ~obj ~output)))))))
 
 let emit_asm ~target ~llvm_ir ~output =
   with_temp_file ".ll" (fun ll ->

@@ -4,6 +4,7 @@ open Va_base
     -> [lld]. Side effects live here, never in pure compiler layers. *)
 
 val build :
+  on_phase:(Driver_timing.phase -> float -> unit) option ->
   libs:string list ->
   target:Target.t ->
   llvm_ir:string ->

@@ -11,25 +11,21 @@ let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error msg -> Error msg
 
-(* Phase timings for [VA_CHECK_PROFILE], accumulated across every
-   module a check loads, imports included. Load is reading, group
-   expansion, and import discovery; typecheck is HIR lowering; MIR
-   is both MIR lowerings, whose flow, escape, and must-consume
-   diagnostics are part of what [va check] reports, so check cannot
-   skip them. *)
-type check_profile = {
-  mutable prof_load : float;
-  mutable prof_typecheck : float;
-  mutable prof_mir : float;
-}
-
-let timed profile add f =
+(* Phase timings for [va build -v], [va check -v], and
+   [VA_CHECK_PROFILE], accumulated across every module loaded,
+   imports included, with the stdlib share split out. Load is
+   reading, group expansion, and import discovery; parse and
+   typecheck are the two halves of HIR lowering; MIR is both MIR
+   lowerings, whose flow, escape, and must-consume diagnostics are
+   part of what [va check] reports, so check cannot skip them. *)
+let timed profile phase ~stdlib f =
   match profile with
   | None -> f ()
   | Some profile ->
       let started = Unix.gettimeofday () in
       let result = f () in
-      add profile (Unix.gettimeofday () -. started);
+      Driver_timing.record profile phase ~stdlib
+        (Unix.gettimeofday () -. started);
       result
 
 let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
@@ -41,10 +37,12 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
           %s. Break the circle by moving the shared code into a third file"
          file)
   else
+    let stdlib = Driver_modules.stdlib_identity_of_path file <> None in
+    (match profile with
+    | Some p -> Driver_timing.record_module p ~stdlib
+    | None -> ());
     match
-      timed profile
-        (fun p dt -> p.prof_load <- p.prof_load +. dt)
-        (fun () ->
+      timed profile Driver_timing.Load ~stdlib (fun () ->
           match group with
           | Some group ->
               Driver_group.expand_module_group ?config ~read_source
@@ -60,9 +58,8 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
     | Error _ as e -> e
     | Ok (source, segments) -> (
         let literals =
-          timed profile
-            (fun p dt -> p.prof_load <- p.prof_load +. dt)
-            (fun () -> Driver_modules.imports_of_source target source)
+          timed profile Driver_timing.Load ~stdlib (fun () ->
+              Driver_modules.imports_of_source target source)
         in
         let rec load_imports acc = function
           | [] -> Ok (List.rev acc)
@@ -150,22 +147,27 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
                   (lit, path, hir) :: transitive)
                 deps
             in
+            let parsed =
+              timed profile Driver_timing.Parse ~stdlib (fun () ->
+                  Va_syntax.Parser.parse_file_recover target source)
+            in
             match
-              timed profile
-                (fun p dt -> p.prof_typecheck <- p.prof_typecheck +. dt)
-                (fun () ->
-                  Va_hir.lower_module_with_imports ~target
-                    ~name:(canonical_path file)
-                    ~imports:
-                      (List.map
-                         (fun (lit, path, hir) ->
-                           ( lit,
-                             canonical_path path,
-                             Driver_modules.package_identity file
-                             = Driver_modules.package_identity path,
-                             hir ))
-                         imports)
-                    source)
+              timed profile Driver_timing.Typecheck ~stdlib (fun () ->
+                  match parsed with
+                  | _, (_ :: _ as diags) -> Error diags
+                  | file_ast, [] ->
+                      Va_hir.lower_parsed_with_imports ~target
+                        ~name:(canonical_path file)
+                        ~imports:
+                          (List.map
+                             (fun (lit, path, hir) ->
+                               ( lit,
+                                 canonical_path path,
+                                 Driver_modules.package_identity file
+                                 = Driver_modules.package_identity path,
+                                 hir ))
+                             imports)
+                        file_ast)
             with
             | Error diags ->
                 Error
@@ -173,9 +175,8 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
                      ~segments diags)
             | Ok hir -> (
                 match
-                  timed profile
-                    (fun p dt -> p.prof_mir <- p.prof_mir +. dt)
-                    (fun () -> Va_mir.lower_module_with_warnings ~target hir)
+                  timed profile Driver_timing.Mir ~stdlib (fun () ->
+                      Va_mir.lower_module_with_warnings ~target hir)
                 with
                 | Error diags ->
                     Error
@@ -274,9 +275,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile
                       in
                       (* Re-lower root MIR with layouts present. *)
                       match
-                        timed profile
-                          (fun p dt -> p.prof_mir <- p.prof_mir +. dt)
-                          (fun () ->
+                        timed profile Driver_timing.Mir ~stdlib (fun () ->
                             Va_mir.lower_module_with_warnings ~target hir)
                       with
                       | Error diags ->
@@ -353,10 +352,11 @@ let validate_sanitize (config : Cli.config) =
           exit 2)
     (sanitize_set config)
 
-let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
-  match load_hir ?config ~target ~visited:[] ~file source with
+let compile_source ?config ?profile ?(file = "<input>") ~(target : Target.t)
+    source =
+  match load_hir ?config ?profile ~target ~visited:[] ~file source with
   | Error _ as e -> e
-  | Ok (hir, mirs, _imports) -> (
+  | Ok (hir, mirs, _imports) ->
       let has_main =
         List.exists
           (fun (item : Va_hir.Hir.item) ->
@@ -367,22 +367,23 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
       in
       if not has_main then Error "error[E0300]: no `main` function"
       else
-        let merged = Driver_merge.merge_mir mirs in
-        let debug_info =
-          match config with
-          | Some c -> c.Cli.debug_info || c.Cli.optimize = Target.Debug
-          | None -> false
-        in
-        let sanitize =
-          match config with Some c -> sanitize_set c | None -> []
-        in
-        let ir =
-          Va_codegen.emit_module ~source:(file, source) ~debug_info ~sanitize
-            ~target merged
-        in
-        match Va_codegen.check_llvm_ir ir with
-        | Error msg -> Error msg
-        | Ok () -> Ok (ir, merged.Va_mir.Mir.mlink_libs))
+        timed profile Driver_timing.Codegen ~stdlib:false (fun () ->
+            let merged = Driver_merge.merge_mir mirs in
+            let debug_info =
+              match config with
+              | Some c -> c.Cli.debug_info || c.Cli.optimize = Target.Debug
+              | None -> false
+            in
+            let sanitize =
+              match config with Some c -> sanitize_set c | None -> []
+            in
+            let ir =
+              Va_codegen.emit_module ~source:(file, source) ~debug_info
+                ~sanitize ~target merged
+            in
+            match Va_codegen.check_llvm_ir ir with
+            | Error msg -> Error msg
+            | Ok () -> Ok (ir, merged.Va_mir.Mir.mlink_libs))
 
 (* Default executable name: entry filename stem plus the target OS
    extension (prog.va -> prog, prog.exe on Windows, prog.wasm for
@@ -566,30 +567,47 @@ let build (config : Cli.config) =
         ^ " " ^ file ^ " (" ^ Va_base.Target.show target ^ ", "
         ^ Va_base.Target.optimize_to_string config.Cli.optimize
         ^ ")");
+    let profile =
+      if config.Cli.verbose then Some (Driver_timing.create ()) else None
+    in
     let source = read_source file in
     validate_sanitize config;
     match
       Result.bind source (fun source ->
-          match Driver_modules.manifest_check ~target file with
+          match
+            timed profile Driver_timing.Manifest ~stdlib:false (fun () ->
+                Driver_modules.manifest_check ~target file)
+          with
           | Error msg -> Error msg
           | Ok native_libs ->
               Result.map
                 (fun (ir, libs) -> (ir, libs @ native_libs))
-                (compile_source ~config ~file ~target source))
+                (compile_source ~config ?profile ~file ~target source))
     with
     | Error _ as err -> err
     | Ok (llvm_ir, link_libs) -> (
         match
           Llvm_toolchain.build
             ~libs:(config.Cli.libs @ link_libs)
+            ~on_phase:
+              (Option.map
+                 (fun profile phase seconds ->
+                   Driver_timing.record profile phase ~stdlib:false seconds)
+                 profile)
             ~target ~llvm_ir ~output
         with
         | Ok () ->
-            if config.Cli.verbose then
+            if config.Cli.verbose then (
+              (match profile with
+              | Some profile ->
+                  prerr_endline
+                    (Driver_timing.format profile
+                       ~total:(Unix.gettimeofday () -. started))
+              | None -> ());
               prerr_endline
                 (Driver_style.success on "Finished"
                 ^ " " ^ output
-                ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started));
+                ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started)));
             Ok ()
         | Error _ as err -> err)
 
@@ -654,8 +672,10 @@ let check config =
             (fun target ->
               let triple = Target.target_name target in
               let profile =
-                if Sys.getenv_opt "VA_CHECK_PROFILE" <> None then
-                  Some { prof_load = 0.0; prof_typecheck = 0.0; prof_mir = 0.0 }
+                if
+                  config.Cli.verbose
+                  || Sys.getenv_opt "VA_CHECK_PROFILE" <> None
+                then Some (Driver_timing.create ())
                 else None
               in
               let t0 = Unix.gettimeofday () in
@@ -663,6 +683,11 @@ let check config =
                 Driver_modules.manifest_check ~target path
               in
               let t1 = Unix.gettimeofday () in
+              (match profile with
+              | Some profile ->
+                  Driver_timing.record profile Driver_timing.Manifest
+                    ~stdlib:false (t1 -. t0)
+              | None -> ());
               let result =
                 match manifest_result with
                 | Error msg -> Error msg
@@ -679,17 +704,25 @@ let check config =
               | Some profile ->
                   let total = (Unix.gettimeofday () -. t0) *. 1000.0 in
                   let manifest = (t1 -. t0) *. 1000.0 in
-                  let load = profile.prof_load *. 1000.0 in
-                  let typecheck = profile.prof_typecheck *. 1000.0 in
-                  let mir = profile.prof_mir *. 1000.0 in
+                  let load = Driver_timing.load_seconds profile *. 1000.0 in
+                  let typecheck =
+                    Driver_timing.typecheck_seconds profile *. 1000.0
+                  in
+                  let mir = Driver_timing.mir_seconds profile *. 1000.0 in
                   let other =
                     max 0.0 (total -. manifest -. load -. typecheck -. mir)
                   in
-                  Printf.eprintf
-                    "profile %s manifest %.1fms load %.1fms typecheck %.1fms \
-                     mir %.1fms other %.1fms total %.1fms\n\
-                     %!"
-                    triple manifest load typecheck mir other total);
+                  if Sys.getenv_opt "VA_CHECK_PROFILE" <> None then
+                    Printf.eprintf
+                      "profile %s manifest %.1fms load %.1fms typecheck %.1fms \
+                       mir %.1fms other %.1fms total %.1fms\n\
+                       %!"
+                      triple manifest load typecheck mir other total;
+                  if config.Cli.verbose then
+                    prerr_endline
+                      ((if matrix then triple ^ " " else "")
+                      ^ Driver_timing.format profile
+                          ~total:(Unix.gettimeofday () -. t0)));
               match result with
               | Ok () ->
                   if matrix && not config.Cli.quiet then

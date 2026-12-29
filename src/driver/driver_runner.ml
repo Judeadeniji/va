@@ -85,7 +85,8 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
           | Ok (ir, link_libs) -> (
               let output = default_output ~target ~file:path in
               match
-                Llvm_toolchain.build ~libs:link_libs ~target ~llvm_ir:ir ~output
+                Llvm_toolchain.build ~on_phase:None ~libs:link_libs ~target
+                  ~llvm_ir:ir ~output
               with
               | Error msg ->
                   incr failures;

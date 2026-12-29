@@ -50,9 +50,20 @@ These options exist on every command:
 | `-h`, `--help` | Show help for the command. |
 
 Global options may appear before or after the command: `va --color=off check hello.va` and `va check
---color off hello.va` are the same. With `-v`, a build prints `Compiling ...` and `Finished ... in
-0.10s` (the time varies). With `-q`, warnings and informational lines are suppressed, which is what
-scripts want when only the exit code matters.
+--color off hello.va` are the same. With `-v`, a build prints `Compiling ...`, one per-phase timing
+line, and `Finished ... in 0.10s` (the times vary):
+
+```text
+timing (ms): manifest 12, load 45 (stdlib 40), parse 24 (stdlib 24), typecheck 51 (stdlib 50), mir 939 (stdlib 939), codegen 198, opt 116, llc 315, link 23, total 2097; module loads 7 (stdlib 6)
+```
+
+The phases are manifest and import-graph validation, module loading, parsing, typechecking, MIR
+lowering with its flow and escape checks, LLVM IR emission, the LLVM optimizer, `llc`, and linking.
+Frontend phases accumulate across every module loaded, imports included, and the `(stdlib N)` part
+is the share spent on standard library modules rather than your code, so a slow build says where
+the time went. `va check -v` prints the same line with the backend phases at zero. With `-q`,
+warnings and informational lines are suppressed, which is what scripts want when only the exit code
+matters.
 
 ## Check, build, run
 

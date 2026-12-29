@@ -23,14 +23,16 @@ let members_of_module (m : Hir.module_) = m.Hir.mexports
 (* [imports] maps each import literal to the canonical path of the
    defining file and its lowered module; nominal identity follows the
    canonical path, not the literal spelling. *)
+let lower_parsed_with_imports ~target ?(name = "main") ~imports file =
+  let user_modules =
+    List.map
+      (fun (literal, canonical, same_package, m) ->
+        (literal, canonical, same_package, members_of_module m))
+      imports
+  in
+  Typeck.lower_file ~target ~name ~user_modules file
+
 let lower_module_with_imports ~target ?(name = "main") ~imports source =
   match Va_syntax.Parser.parse_file_recover target source with
   | _, (_ :: _ as diags) -> Error diags
-  | file, [] ->
-      let user_modules =
-        List.map
-          (fun (literal, canonical, same_package, m) ->
-            (literal, canonical, same_package, members_of_module m))
-          imports
-      in
-      Typeck.lower_file ~target ~name ~user_modules file
+  | file, [] -> lower_parsed_with_imports ~target ~name ~imports file

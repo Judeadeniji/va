@@ -310,3 +310,20 @@ contention).
   0
   $ sort fmt_out.txt | uniq -d | wc -l
   0
+
+Verbose builds and checks print one per-phase timing line with the
+stdlib share of the frontend phases split out:
+
+  $ cat > timing.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     fmt.println("timing {}", [42])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check -v timing.va 2>&1 | grep -oE 'timing \(ms\): manifest [0-9]+, load [0-9]+ \(stdlib [0-9]+\), parse [0-9]+ \(stdlib [0-9]+\), typecheck [0-9]+ \(stdlib [0-9]+\), mir [0-9]+ \(stdlib [0-9]+\), codegen 0, opt 0, llc 0, link 0, total [0-9]+; module loads [0-9]+ \(stdlib [0-9]+\)' | sed -E 's/[0-9]+/N/g'
+  timing (ms): manifest N, load N (stdlib N), parse N (stdlib N), typecheck N (stdlib N), mir N (stdlib N), codegen N, opt N, llc N, link N, total N; module loads N (stdlib N)
+  $ ../../src/main.exe build -v timing.va -o timing_bin 2>&1 | grep -oE 'timing \(ms\): manifest [0-9]+, load [0-9]+ \(stdlib [0-9]+\), parse [0-9]+ \(stdlib [0-9]+\), typecheck [0-9]+ \(stdlib [0-9]+\), mir [0-9]+ \(stdlib [0-9]+\), codegen [0-9]+, opt [0-9]+, llc [0-9]+, link [0-9]+, total [0-9]+; module loads [0-9]+ \(stdlib [0-9]+\)' | sed -E 's/[0-9]+/N/g'
+  timing (ms): manifest N, load N (stdlib N), parse N (stdlib N), typecheck N (stdlib N), mir N (stdlib N), codegen N, opt N, llc N, link N, total N; module loads N (stdlib N)
+  $ ./timing_bin
+  timing 42
