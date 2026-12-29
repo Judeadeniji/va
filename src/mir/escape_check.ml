@@ -347,7 +347,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
         (* Callback-bound place forwarded to a function value, extern,
            or unknown callee: not borrow-only, so it may be stashed. *)
         (let known =
-           match List.assoc_opt callee.Mir.vid ctx.fn_refs with
+           match IntMap.find_opt callee.Mir.vid ctx.fn_refs with
            | Some _ -> Escape_summary.lookup_summary ctx.unknown_summaries path
            | None -> None
          in
