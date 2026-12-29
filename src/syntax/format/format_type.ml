@@ -195,7 +195,11 @@ and fn_type p st ~after_off (sig_ : Ast.fn_sig) =
     | Some id -> id.Ast.nspan.Span.end_off
     | None -> after_off
   in
-  D.text "fn" ^^ capture ^^ fn_sig p st ~after_off sig_
+  (match sig_.Ast.extern_linkage with
+    | Some linkage -> D.text ("extern " ^ linkage ^ " ")
+    | None -> D.empty)
+  ^^ D.text "fn" ^^ capture
+  ^^ fn_sig p st ~after_off sig_
 
 and fn_sig p st ~after_off (sig_ : Ast.fn_sig) =
   let params =

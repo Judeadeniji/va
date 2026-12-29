@@ -364,7 +364,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let pruned =
     let rec splice_item (item : Ast.item) : Ast.item list =
       match item.idesc with
-      | Ast.Item_comptime { Ast.edesc = Ast.Expr_if ife; _ } -> (
+      | Ast.Item_comptime (_, { Ast.edesc = Ast.Expr_if ife; _ }) -> (
           let ctx =
             {
               ctx_base with
@@ -381,7 +381,9 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
               | None -> []
               | Some (Ast.Else_block b) -> decls_of_block b
               | Some (Ast.Else_if x) ->
-                  splice_item { item with Ast.idesc = Ast.Item_comptime x })
+                  splice_item
+                    { item with Ast.idesc = Ast.Item_comptime (Ast.Private, x) }
+              )
           | Ok _ | Error _ ->
               error ctx0 "E0318" item.ispan
                 "item-level comptime-if condition is not compile-time \

@@ -220,7 +220,7 @@ let rec parse_item ps st =
           finish (Ast.Item_binding binding) end_span
       | Token.Keyword Token.If ->
           let e = ps.S.p_expr st 0 in
-          finish (Ast.Item_comptime e) e.Ast.espan
+          finish (Ast.Item_comptime (vis, e)) e.Ast.espan
       | _ ->
           S.error_here st ~code:"E0109"
             "expected `const` or `if` after `comptime` here, for example \
@@ -250,7 +250,8 @@ let rec parse_item ps st =
       S.skip_newlines st;
       let body = ps.S.p_block st in
       finish
-        (Ast.Item_test { test_name; test_bench = bench; test_body = body })
+        (Ast.Item_test
+           { test_name; test_bench = bench; test_vis = vis; test_body = body })
         body.Ast.bspan
   | Token.Ident when Option.is_some (S.removed_keyword tok.Token.lexeme) -> (
       match S.peek2_kind st with

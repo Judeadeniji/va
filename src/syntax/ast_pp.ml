@@ -333,7 +333,7 @@ and item_to_string item =
         paren
           (if test_bench then "bench" else "test")
           [ literal test_name; block test_body ]
-    | Ast.Item_comptime e -> paren "comptime-item" [ expr e ]
+    | Ast.Item_comptime (_, e) -> paren "comptime-item" [ expr e ]
     | Ast.Item_invalid -> "(item-invalid)"
   in
   match prefix with [] -> body | _ -> paren "item" (prefix @ [ body ])

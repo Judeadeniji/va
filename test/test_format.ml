@@ -3,8 +3,7 @@
 
 let format source =
   match Va_syntax.Format.format_source Va_base.Target.default source with
-  | Ok (Some formatted) -> formatted
-  | Ok None -> "<fallback>\n"
+  | Ok formatted -> formatted
   | Error _ -> "<invalid>\n"
 
 let print_format source = print_string (format source)
@@ -252,11 +251,16 @@ let%expect_test "shebang and blank lines" =
     fn b() {}
     |}]
 
-let%expect_test "invalid and fallback" =
+let%expect_test "invalid syntax and extern callback field" =
   print_format "fn broken( {\n";
   [%expect {| <invalid> |}];
   print_format "struct Ops { cmp: extern \"c\" fn(a: i32): i32 }\n";
-  [%expect {| <fallback> |}]
+  [%expect
+    {|
+    struct Ops {
+        cmp: extern "c" fn(a: i32): i32
+    }
+    |}]
 
 let%expect_test "idempotence" =
   check_idempotent
@@ -277,3 +281,28 @@ fn classify(s: Shape): i32 {
 }
 |};
   [%expect {| idempotent |}]
+
+let%expect_test "extern callback, pub test, empty record" =
+  print_format
+    {|type Cb = extern "c" fn(x: i32): i32
+struct S { cb: extern "c" fn(x: i32): i32, pub n: i32 }
+pub test "t" { x = 1 }
+fn main(): i32 {
+    r = {}
+    return 42
+}
+|};
+  [%expect
+    {|
+    type Cb = extern "c" fn(x: i32): i32
+    struct S {
+        cb: extern "c" fn(x: i32): i32
+        pub n: i32
+    }
+    pub test "t" {
+        x = 1
+    }
+    fn main(): i32 {
+        r = {}
+        return 42
+    } |}]

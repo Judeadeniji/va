@@ -311,13 +311,17 @@ and parse_atom ps st =
   | Token.Keyword Token.Extern ->
       (* [extern "c" fn(...): T] callback types (docs/11). *)
       ignore (S.advance st);
-      (match S.peek_kind st with
-      | Token.Literal Token.String -> ignore (S.advance st)
-      | _ -> ());
+      let linkage =
+        match S.peek_kind st with
+        | Token.Literal Token.String ->
+            let tok = S.advance st in
+            Some tok.Token.lexeme
+        | _ -> Some "\"c\""
+      in
       if S.eat_keyword st Token.Fn then
         let params = parse_params ps st in
         let sig_ = parse_fn_sig_tail ps st params in
-        mk (Ast.Ty_fn sig_) tok.Token.span
+        mk (Ast.Ty_fn { sig_ with Ast.extern_linkage = linkage }) tok.Token.span
       else (
         S.error_here st ~code:"E0108"
           "expected `fn` after `extern` in a function type";
@@ -502,4 +506,4 @@ and parse_fn_sig_tail ps st params =
       Some (parse_type ps st))
     else None
   in
-  { Ast.params; ret; capture = None }
+  { Ast.extern_linkage = None; params; ret; capture = None }

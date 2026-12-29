@@ -12,9 +12,9 @@
 open Va_base
 
 exception Unrepresentable
-(** Raised when the AST cannot represent some source construct (for example an
-    [extern "c" fn(...)] callback type, whose linkage the AST drops). The caller
-    falls back to the line formatter. *)
+
+(** Raised only for invalid AST shapes a successful parse cannot produce;
+    [Format.format_source] turns it into a diagnostic. *)
 
 type comment_kind = Line | Block | Doc_line | Doc_block
 

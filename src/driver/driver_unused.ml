@@ -125,7 +125,7 @@ let unused_warnings target source =
         Option.iter walk_ty b.bty;
         Option.iter walk_expr b.binit
     | Ast.Item_test t -> walk_block t.test_body
-    | Ast.Item_comptime e -> walk_expr e
+    | Ast.Item_comptime (_, e) -> walk_expr e
     | Ast.Item_invalid -> ()
   in
   List.iter walk_item file.fitems;

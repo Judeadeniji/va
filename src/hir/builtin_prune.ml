@@ -249,7 +249,7 @@ and prune_item (target : Target.t) ~aliases (item : Ast.item) : Ast.item list =
   let prune = prune_expr target ~aliases in
   let one desc = [ { item with Ast.idesc = desc } ] in
   match item.idesc with
-  | Ast.Item_comptime e -> (
+  | Ast.Item_comptime (vis, e) -> (
       match e.edesc with
       | Ast.Expr_if ife -> (
           match eval_condition target ~aliases ife.if_cond with
@@ -260,9 +260,9 @@ and prune_item (target : Target.t) ~aliases (item : Ast.item) : Ast.item list =
               | Some (Ast.Else_block b) -> decls_of_block target ~aliases b
               | Some (Ast.Else_if x) ->
                   prune_item target ~aliases
-                    { item with Ast.idesc = Ast.Item_comptime x })
-          | None -> one (Ast.Item_comptime (prune e)))
-      | _ -> one (Ast.Item_comptime (prune e)))
+                    { item with Ast.idesc = Ast.Item_comptime (vis, x) })
+          | None -> one (Ast.Item_comptime (vis, prune e)))
+      | _ -> one (Ast.Item_comptime (vis, prune e)))
   | Ast.Item_fn f ->
       one
         (Ast.Item_fn

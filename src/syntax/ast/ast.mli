@@ -87,6 +87,9 @@ and param_desc =
   | Param_variadic  (** Bare [...] on [extern] declarations (D-FUN-5). *)
 
 and fn_sig = {
+  extern_linkage : string option;
+      (** Linkage of an [extern "c" fn(...)] callback type; [None] for VA fns.
+      *)
   params : param list;
   ret : ty option;  (** Colon return type; [None] means inferred. *)
   capture : ident option;  (** Allocator capture [fn[alloc](...)] (D-FUN-2). *)
@@ -296,9 +299,13 @@ and item_desc =
     }
   | Item_type_alias of { tname : ident; tvis : visibility; tty : ty }
   | Item_binding of binding
-  | Item_test of { test_name : literal; test_bench : bool; test_body : block }
-      (** [test "name" { ... }] / [bench "name" { ... }] (D-TOO-3). *)
-  | Item_comptime of expr
+  | Item_test of {
+      test_name : literal;
+      test_bench : bool;
+      test_vis : visibility;
+      test_body : block;
+    }  (** [test "name" { ... }] / [bench "name" { ... }] (D-TOO-3). *)
+  | Item_comptime of visibility * expr
       (** [comptime if ... { ... }] conditional compilation at item level
           (D-MET-3); the expression is an [Expr_if] with [if_comptime]. *)
   | Item_invalid

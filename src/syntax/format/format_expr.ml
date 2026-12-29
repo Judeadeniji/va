@@ -147,39 +147,40 @@ and expr_desc p st ~ctx (e : Ast.expr) =
                build = (fun () -> expr p st ~ctx:0 elem);
              })
            elems)
-  | Ast.Expr_record (path, fields) -> (
-      match fields with
-      | [] -> raise T.Unrepresentable
-      | _ ->
-          let head =
-            match path with
-            | Some idents -> Format_type.path idents ^^ D.text " "
-            | None -> D.empty
-          in
-          head
-          ^^ T.comma_list st ~open_:"{" ~close:"}" ~pad:true ~first_inline:true
-               ~after_off:e.Ast.espan.Span.start_off ~close_char:'}'
-               (List.map
-                  (fun (name, value) ->
-                    {
-                      T.start = name.Ast.nspan.Span.start_off;
-                      end_ = value.Ast.espan.Span.end_off;
-                      build =
-                        (fun () ->
-                          let shorthand =
-                            match value.Ast.edesc with
-                            | Ast.Expr_name [ id ] ->
-                                id.Ast.name = name.Ast.name
-                                && id.Ast.nspan = name.Ast.nspan
-                            | _ -> false
-                          in
-                          T.inline_before st name.Ast.nspan.Span.start_off
-                          ^^ D.text name.Ast.name
-                          ^^
-                          if shorthand then D.empty
-                          else D.text ": " ^^ expr p st ~ctx:0 value);
-                    })
-                  fields))
+  | Ast.Expr_record (path, []) -> (
+      match path with
+      | Some idents -> Format_type.path idents ^^ D.text " {}"
+      | None -> D.text "{}")
+  | Ast.Expr_record (path, fields) ->
+      let head =
+        match path with
+        | Some idents -> Format_type.path idents ^^ D.text " "
+        | None -> D.empty
+      in
+      head
+      ^^ T.comma_list st ~open_:"{" ~close:"}" ~pad:true ~first_inline:true
+           ~after_off:e.Ast.espan.Span.start_off ~close_char:'}'
+           (List.map
+              (fun (name, value) ->
+                {
+                  T.start = name.Ast.nspan.Span.start_off;
+                  end_ = value.Ast.espan.Span.end_off;
+                  build =
+                    (fun () ->
+                      let shorthand =
+                        match value.Ast.edesc with
+                        | Ast.Expr_name [ id ] ->
+                            id.Ast.name = name.Ast.name
+                            && id.Ast.nspan = name.Ast.nspan
+                        | _ -> false
+                      in
+                      T.inline_before st name.Ast.nspan.Span.start_off
+                      ^^ D.text name.Ast.name
+                      ^^
+                      if shorthand then D.empty
+                      else D.text ": " ^^ expr p st ~ctx:0 value);
+                })
+              fields)
   | Ast.Expr_block b -> block p st ~force:false b
   | Ast.Expr_if if_ -> if_expr p st if_
   | Ast.Expr_switch (scrutinee, arms) ->

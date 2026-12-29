@@ -16,33 +16,6 @@ let printers =
   in
   p
 
-(* An [extern "c" fn(...): T] callback type loses its linkage in the AST
-   (it becomes a plain [Ty_fn]), so such files cannot be printed from the
-   AST. Detect the token pattern: [extern] ... [fn] immediately followed
-   by [(] rather than a function name. *)
-let has_extern_fn_type target source =
-  let lexed = Lexer.tokenize_recover target source in
-  let tokens =
-    List.filter (fun tok -> tok.Token.kind <> Token.Newline) lexed.Lexer.tokens
-  in
-  let rec go = function
-    | { Token.kind = Token.Keyword Token.Extern; _ } :: rest -> (
-        let rest =
-          match rest with
-          | { Token.kind = Token.Literal Token.String; _ } :: rest -> rest
-          | rest -> rest
-        in
-        match rest with
-        | { Token.kind = Token.Keyword Token.Fn; _ }
-          :: { Token.kind = Token.Punct Token.LParen; _ }
-          :: _ ->
-            true
-        | _ -> go rest)
-    | _ :: rest -> go rest
-    | [] -> false
-  in
-  go tokens
-
 let format_file source file =
   let st = T.make source in
   let items =
@@ -68,7 +41,12 @@ let format_source target source =
   match Parser.parse_file target source with
   | Error diags -> Error diags
   | Ok file -> (
-      if has_extern_fn_type target source then Ok None
-      else
-        try Ok (Some (format_file source file))
-        with T.Unrepresentable -> Ok None)
+      try Ok (format_file source file)
+      with T.Unrepresentable ->
+        Error
+          [
+            Diagnostic.error ~code:"E0108" ~span:Span.dummy
+              "the formatter could not print this file faithfully, so \
+               it                was left unchanged. Please report the file as \
+               a formatter                bug";
+          ])

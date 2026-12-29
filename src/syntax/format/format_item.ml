@@ -47,7 +47,7 @@ let item_end (item : Ast.item) =
           | Some t -> t.Ast.tspan.Span.end_off
           | None -> binding.Ast.bpattern.Ast.pat_span.Span.end_off))
   | Ast.Item_test { test_body; _ } -> test_body.Ast.bspan.Span.end_off
-  | Ast.Item_comptime e -> e.Ast.espan.Span.end_off
+  | Ast.Item_comptime (_, e) -> e.Ast.espan.Span.end_off
   | Ast.Item_invalid -> item.Ast.ispan.Span.end_off
 
 let binding p st (binding : Ast.binding) =
@@ -169,17 +169,14 @@ let item p st (item : Ast.item) =
         ^^ D.text tname.Ast.name ^^ D.text " = "
         ^^ p.T.ty st ~ctx:T.Ty_top tty
     | Ast.Item_binding b -> binding p st b
-    | Ast.Item_test { test_name; test_bench; test_body } ->
-        if T.starts_with_at st item.Ast.ispan.Span.start_off "pub" then
-          raise T.Unrepresentable;
-        D.text (if test_bench then "bench " else "test ")
+    | Ast.Item_test { test_name; test_bench; test_vis; test_body } ->
+        Format_type.visibility test_vis
+        ^^ D.text (if test_bench then "bench " else "test ")
         ^^ Format_type.literal test_name
         ^^ D.text " "
         ^^ p.T.block st ~force:true test_body
-    | Ast.Item_comptime e ->
-        if T.starts_with_at st item.Ast.ispan.Span.start_off "pub" then
-          raise T.Unrepresentable;
-        p.T.expr st ~ctx:0 e
+    | Ast.Item_comptime (vis, e) ->
+        Format_type.visibility vis ^^ p.T.expr st ~ctx:0 e
     | Ast.Item_invalid -> raise T.Unrepresentable
   in
   docs ^^ body
