@@ -734,9 +734,9 @@ entry:
 err:
   ret { i32, i8 } { i32 1, i8 0 }
 go:
-  %%buf_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 0
+  %%buf_slot = getelementptr { ptr, i%d, i%d, ptr, i32 }, ptr %%state, i64 0, i32 0
   %%buf_ptr = load ptr, ptr %%buf_slot
-  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr }, ptr %%state, i64 0, i32 2
+  %%pos_slot = getelementptr { ptr, i%d, i%d, ptr, i32 }, ptr %%state, i64 0, i32 2
   %%buf_pos = load i%d, ptr %%pos_slot
   %%ctx = load ptr, ptr %%writer
   %%fn_slot = getelementptr i8, ptr %%writer, i64 %d

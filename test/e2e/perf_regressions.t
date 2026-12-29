@@ -123,3 +123,28 @@ Memory primitives: overlap copy, generic set, byte equality, UTF-8.
   exit=101
   $ head -1 err.txt
   thread 0 panicked: mem.copy needs equal lengths at copy_unequal.va:8:1
+
+Printing: one formatted call, long output flushes without truncation.
+
+  $ cat > longprint.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > const mem = @import("mem")
+  > fn main(): void | io.IoError {
+  >     var buf: [20000]u8
+  >     mem.set(u8, buf[0..20000], 97)
+  >     const s = unsafe { mem.str_from_bytes_unchecked(buf[0..20000]) }
+  >     fmt.println("{}", [s])?
+  >     fmt.eprintln("err {}", [42])?
+  >     fmt.println("done")?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run longprint.va >out.txt 2>err.txt; echo exit=$?
+  exit=0
+  $ wc -c < out.txt
+  20006
+  $ tail -1 out.txt
+  done
+  $ cat err.txt
+  err 42

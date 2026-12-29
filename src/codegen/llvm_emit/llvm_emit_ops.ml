@@ -444,7 +444,7 @@ let intrinsic st result name ty_arg field args unwind =
          { tag, { { { ptr, cap }, len, cap, { true, alloc } } } }.
          On error the buffer is freed and tag is the status. *)
       let ll = T.llvm_ty ctx r.Mir.vty in
-      let state_ll = Printf.sprintf "{ ptr, i%d, i%d, ptr }" bits bits in
+      let state_ll = Printf.sprintf "{ ptr, i%d, i%d, ptr, i32 }" bits bits in
       let load_field idx ty =
         let slot = S.fresh st in
         S.line st
@@ -488,6 +488,17 @@ let intrinsic st result name ty_arg field args unwind =
       insert "i1" "true" "1, 0, 3, 0";
       insert (T.llvm_ty ctx alloc.Mir.vty) (S.operand st alloc) "1, 0, 3, 1";
       assign st result !step
+  | "fmt_fd_begin", [ state; ptr; len; fd ], Some _ ->
+      S.line st
+        (Printf.sprintf
+           "  call void @__va_fmt_fd_begin(ptr %s, ptr %s, i%d %s, i32 %s)"
+           (S.operand st state) (S.operand st ptr) bits (S.operand st len)
+           (S.operand st fd));
+      assign st result "0"
+  | "fmt_fd_result", [ state; status ], Some r ->
+      assign_typed st result
+        (Printf.sprintf "call %s @__va_fmt_fd_result(ptr %s, i32 %s)"
+           (T.llvm_ty ctx r.Mir.vty) (S.operand st state) (S.operand st status))
   | "fmt_writer_result", [ state; writer; status ], Some r ->
       assign_typed st result
         (Printf.sprintf

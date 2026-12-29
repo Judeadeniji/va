@@ -469,9 +469,14 @@ The `fmt` package has two layers. The print family you have used since
 chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, `fmt.eprintln`, and
 `fmt.write`/`fmt.writeln` to a writer, is provided by the compiler, which
 checks the format string against the argument array at compile time. Each
-`fmt.println` and `fmt.eprintln` call is synchronized as one unit, so lines
-from concurrent threads do not interleave; `fmt.print` and general writer
-output are not synchronized for you. Under
+print call formats into a frame buffer first and writes to the stream
+once, so a `println` is one write, not one write per piece of the line.
+Output longer than the buffer flushes in pieces as it fills. Nothing is
+held back between calls, so there is no flush step to forget on exit or
+panic. Each `fmt.println` and `fmt.eprintln` call is also synchronized
+as one unit, formatting and write together, so lines from concurrent
+threads do not interleave; `fmt.print` and general writer output are
+not synchronized for you. Under
 it, the package source provides freestanding building blocks that allocate
 nothing: `fmt.format_i64(buf, value)`, `format_u64`, `format_usize`,
 `format_bool`, and `format_f64_fixed(buf, value, precision)` format one

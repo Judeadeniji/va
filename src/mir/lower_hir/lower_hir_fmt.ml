@@ -205,12 +205,45 @@ let lower_fmt ops st (e : Hir.expr) callee args =
         ("len", Hir.Ty_int Hir.Usize, false);
         ("pos", Hir.Ty_int Hir.Usize, false);
         ("alloc", Hir.Ty_pointer Hir.Ty_void, false);
+        ("fd", Hir.Ty_int Hir.I32, false);
       ]
   in
   let make_state () =
     let slot = B.new_slot st "fmt.state" state_ty span in
     B.emit_value st "fmt.state.addr" (Hir.Ty_pointer state_ty) Mir.Prov_unknown
       (Mir.Addr_of slot) span
+  in
+  (* Print-family calls format into an 8192-byte frame buffer and
+     write once at the end (flushing early only past 8192 bytes), so
+     a println is one write syscall instead of one per segment. The
+     fd_begin/fd_result pair is the lock seam: for println/eprintln
+     the synchronized-line lock is taken after argument evaluation
+     and held through fd_result, wrapping the whole line. *)
+  let fd_value = ref None in
+  let make_frame fd =
+    fd_value := Some fd;
+    let state = make_state () in
+    let frame_slot =
+      B.new_slot st "fmt.frame"
+        (Hir.Ty_array (Some 8192, Hir.Ty_int Hir.U8))
+        span
+    in
+    let frame_addr =
+      B.emit_value st "fmt.frame.addr" (Hir.Ty_pointer (Hir.Ty_int Hir.U8))
+        (Mir.Prov_frame ("fmt.frame", st.B.depth))
+        (Mir.Addr_of frame_slot) span
+    in
+    let len =
+      B.emit_value st "fmt.frame.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+        (Mir.Const (Hir.Lit_int, "8192"))
+        span
+    in
+    let status =
+      intrinsic st "fmt_fd_begin"
+        [ state; frame_addr; len; const_int st fd span ]
+        span
+    in
+    (Buf state, status)
   in
   let alloc_value = ref None in
   let writer_value = ref None in
@@ -235,7 +268,9 @@ let lower_fmt ops st (e : Hir.expr) callee args =
               | _ -> None
             in
             match named_fd with
-            | Some fd -> (Fd fd, Some template, rest, const_int st 0 span)
+            | Some fd ->
+                let target, status = make_frame fd in
+                (target, Some template, rest, status)
             | None ->
                 (* General writer: format into a frame buffer, then
                    hand the bytes to the writer vtable once. *)
@@ -276,11 +311,17 @@ let lower_fmt ops st (e : Hir.expr) callee args =
                     span
                 in
                 (Buf state, Some template, rest, status))
-        | _ -> (Fd 1, None, plain, const_int st 0 span))
+        | _ ->
+            let target, status = make_frame 1 in
+            (target, None, plain, status))
     | "eprint" | "eprintln" -> (
         match plain with
-        | template :: rest -> (Fd 2, Some template, rest, const_int st 0 span)
-        | [] -> (Fd 2, None, [], const_int st 0 span))
+        | template :: rest ->
+            let target, status = make_frame 2 in
+            (target, Some template, rest, status)
+        | [] ->
+            let target, status = make_frame 2 in
+            (target, None, [], status))
     | "buf_print" -> (
         match plain with
         | buf :: template :: rest ->
@@ -334,8 +375,12 @@ let lower_fmt ops st (e : Hir.expr) callee args =
         | _ -> (Fd (-1), None, plain, const_int st 1 span))
     | _ -> (
         match plain with
-        | template :: rest -> (Fd 1, Some template, rest, const_int st 0 span)
-        | [] -> (Fd 1, None, [], const_int st 0 span))
+        | template :: rest ->
+            let target, status = make_frame 1 in
+            (target, Some template, rest, status)
+        | [] ->
+            let target, status = make_frame 1 in
+            (target, None, [], status))
   in
   let positional =
     match rest with
@@ -352,7 +397,10 @@ let lower_fmt ops st (e : Hir.expr) callee args =
      concurrent threads do not interleave. Arguments are evaluated
      before the lock is taken, so a nested println in an argument
      cannot deadlock and user code never runs under the lock; the
-     lock covers only the formatted writes and the newline. *)
+     lock covers formatting into the frame buffer, any early flush
+     past 8192 bytes, and the final fd_result write, so the whole
+     line is one synchronized unit. Unlocking before fd_result
+     would let another line land between format and write. *)
   let sync_line = List.mem member [ "println"; "eprintln" ] in
   let pre_positional =
     if sync_line then
@@ -407,35 +455,41 @@ let lower_fmt ops st (e : Hir.expr) callee args =
     (segments_of template);
   if List.mem member [ "println"; "eprintln"; "writeln" ] then
     add (write_text st target "\n" span);
+  let result =
+    match (member, target) with
+    | "buf_print", Buf state ->
+        intrinsic_ty st "fmt_buf_result" e.Hir.ety Mir.Prov_unknown
+          [ state; !status ] span
+    | "frame_print", Buf state ->
+        intrinsic_ty st "fmt_frame_result" e.Hir.ety
+          (Mir.Prov_frame ("fmt.frame", st.B.depth))
+          [ state; !status ] span
+    | ("write" | "writeln"), Buf state -> (
+        match !writer_value with
+        | Some writer ->
+            intrinsic_ty st "fmt_writer_result" e.Hir.ety Mir.Prov_unknown
+              [ state; writer; !status ] span
+        | None ->
+            B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
+              (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
+              span)
+    | _, Buf state when !fd_value <> None ->
+        intrinsic_ty st "fmt_fd_result" e.Hir.ety Mir.Prov_unknown
+          [ state; !status ] span
+    | "alloc_print", Buf state ->
+        let alloc_v =
+          match !alloc_value with Some v -> v | None -> const_int st 0 span
+        in
+        intrinsic_ty st "fmt_alloc_result" e.Hir.ety Mir.Prov_unknown
+          [ state; !status; alloc_v ]
+          span
+    | _ ->
+        B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
+          (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
+          span
+  in
   if sync_line then ignore (intrinsic st "fmt_unlock" [] span);
-  match (member, target) with
-  | "buf_print", Buf state ->
-      intrinsic_ty st "fmt_buf_result" e.Hir.ety Mir.Prov_unknown
-        [ state; !status ] span
-  | "frame_print", Buf state ->
-      intrinsic_ty st "fmt_frame_result" e.Hir.ety
-        (Mir.Prov_frame ("fmt.frame", st.B.depth))
-        [ state; !status ] span
-  | ("write" | "writeln"), Buf state -> (
-      match !writer_value with
-      | Some writer ->
-          intrinsic_ty st "fmt_writer_result" e.Hir.ety Mir.Prov_unknown
-            [ state; writer; !status ] span
-      | None ->
-          B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
-            (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
-            span)
-  | "alloc_print", Buf state ->
-      let alloc_v =
-        match !alloc_value with Some v -> v | None -> const_int st 0 span
-      in
-      intrinsic_ty st "fmt_alloc_result" e.Hir.ety Mir.Prov_unknown
-        [ state; !status; alloc_v ]
-        span
-  | _ ->
-      B.emit_value st "fmt.result" e.Hir.ety Mir.Prov_unknown
-        (Mir.Intrinsic ("fmt_result", None, None, [ !status ]))
-        span
+  result
 
 let lower_writer_method ops st (e : Hir.expr) ~fd ~method_name args =
   let span = e.Hir.espan in
