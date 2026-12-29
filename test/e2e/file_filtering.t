@@ -113,3 +113,61 @@ same file, warns:
   > EOF
   $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va 2>&1 | grep -o 'already selected by its file name suffix'; true
   already selected by its file name suffix
+
+Every diagnostic from a variant file reports that file's own path,
+line, and column, including several errors at once across the
+generic and variant files, and in JSON form:
+
+  $ cat > app/src/main.va <<'EOF2'
+  > const platform = @import("./platform")
+  > fn main(): i32 { return platform.value() }
+  > EOF2
+  $ printf 'pub fn value(): i32 { return helper() + missing_generic }\n' > app/src/platform.va
+  $ printf '// linux variant\nfn helper(): i32 { return missing_a + missing_b }\n' > app/src/platform_linux.va
+  $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va >diag.out 2>&1; echo "check=$?"
+  check=1
+  $ grep -oE 'platform(_linux)?\.va:[0-9]+:[0-9]+' diag.out
+  platform.va:1:41
+  platform_linux.va:2:27
+  platform_linux.va:2:39
+  $ ../../src/main.exe check --message-format=json --target x86_64-linux-none app/src/main.va 2>&1 | grep -oE '"file":"[^"]*platform(_linux)?\.va","is_primary":true,"start":[0-9]+,"end":[0-9]+,"line":[0-9]+,"column":[0-9]+'
+  "file":"$TESTCASE_ROOT/app/src/platform.va","is_primary":true,"start":40,"end":55,"line":1,"column":41
+  "file":"$TESTCASE_ROOT/app/src/platform_linux.va","is_primary":true,"start":43,"end":52,"line":2,"column":27
+  "file":"$TESTCASE_ROOT/app/src/platform_linux.va","is_primary":true,"start":55,"end":64,"line":2,"column":39
+
+Duplicate basenames in different directories are distinguished by
+full path. Here both modules are named platform, and the error is in
+the second one's Linux variant:
+
+  $ mkdir -p dup/one dup/two
+  $ cat > dup/main.va <<'EOF2'
+  > const a = @import("./one/platform")
+  > const b = @import("./two/platform")
+  > fn main(): i32 { return a.value() + b.value() }
+  > EOF2
+  $ printf 'pub fn value(): i32 { return helper() }\n' > dup/one/platform.va
+  $ printf 'fn helper(): i32 { return 1 }\n' > dup/one/platform_linux.va
+  $ printf 'pub fn value(): i32 { return helper() }\n' > dup/two/platform.va
+  $ printf '// two\n// lines\nfn helper(): i32 { return missing_two }\n' > dup/two/platform_linux.va
+  $ ../../src/main.exe check --target x86_64-linux-none dup/main.va >dup.out 2>&1; echo "check=$?"
+  check=1
+  $ grep -oE 'dup/(one|two)/platform_linux\.va:[0-9]+:[0-9]+' dup.out
+  dup/two/platform_linux.va:3:27
+
+Warnings and flow or escape errors found after typechecking also
+name the variant file. The unreachable warning and the escape error
+below are both reported by the MIR passes, which is why `va check`
+runs them:
+
+  $ printf 'pub fn value(): i32 { return helper() }\n' > app/src/platform.va
+  $ printf '// linux\nfn helper(): i32 {\n    return 1\n    return 2\n}\n' > app/src/platform_linux.va
+  $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va 2>&1 | grep -oE 'warning\[W0503\]: unreachable code|platform_linux\.va:[0-9]+:[0-9]+'
+  warning[W0503]: unreachable code
+  platform_linux.va:4:12
+  $ printf 'pub fn value(): i32 { return i32(helper()[0]) }\n' > app/src/platform.va
+  $ printf '// linux\nfn helper(): []u8 {\n    var buf: [4]u8 = [1, 2, 3, 4]\n    return buf[0..2]\n}\n' > app/src/platform_linux.va
+  $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va >esc.out 2>&1; echo "check=$?"
+  check=1
+  $ grep -oE 'error\[E0510\]|platform_linux\.va:[0-9]+:[0-9]+' esc.out
+  error[E0510]
+  platform_linux.va:4:5

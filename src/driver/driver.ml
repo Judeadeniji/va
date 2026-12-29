@@ -28,13 +28,13 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
       | None -> (
           match Driver_group.group_for_path ~target file with
           | Error msg -> Error msg
-          | Ok None -> Ok source
+          | Ok None -> Ok (source, [])
           | Ok (Some group) ->
               Driver_group.expand_module_group ?config ~read_source
                 ?source_cache ?warning_sink ~target ~file ~group source)
     with
     | Error _ as e -> e
-    | Ok source -> (
+    | Ok (source, segments) -> (
         let literals = Driver_modules.imports_of_source target source in
         let rec load_imports acc = function
           | [] -> Ok (List.rev acc)
@@ -134,13 +134,14 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
             with
             | Error diags ->
                 Error
-                  (Driver_diag.format_diagnostics ?config ~file ~source diags)
+                  (Driver_diag.format_diagnostics ?config ~file ~source
+                     ~segments diags)
             | Ok hir -> (
                 match Va_mir.lower_module_with_warnings ~target hir with
                 | Error diags ->
                     Error
                       (Driver_diag.format_diagnostics ?config ~file ~source
-                         diags)
+                         ~segments diags)
                 | Ok (mir, warnings) -> (
                     let is_root =
                       match config with
@@ -163,7 +164,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
                     (if kept <> [] && not quiet then
                        let text =
                          Driver_diag.format_diagnostics ?config ~file ~source
-                           kept
+                           ~segments kept
                        in
                        match warning_sink with
                        | Some sink ->
@@ -237,7 +238,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
                       | Error diags ->
                           Error
                             (Driver_diag.format_diagnostics ?config ~file
-                               ~source diags)
+                               ~source ~segments diags)
                       | Ok (mir, _) ->
                           let rewrite_refs (m : Va_mir.Mir.module_) =
                             let module Mir = Va_mir.Mir in

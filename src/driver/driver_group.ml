@@ -231,6 +231,18 @@ let redundant_selection_warning target path source =
 let expand_module_group ?config ?source_cache ?warning_sink ~read_source ~target
     ~file ~group source =
   emit_group_warnings warning_sink group.group_warnings;
+  (* Diagnostics name files the way the module was reached: a
+     relative entry path keeps variant paths relative, an absolute
+     one keeps them absolute. *)
+  let display path =
+    if Filename.is_relative file then
+      let cwd = Sys.getcwd () ^ "/" in
+      if String.starts_with ~prefix:cwd path then
+        String.sub path (String.length cwd)
+          (String.length path - String.length cwd)
+      else path
+    else path
+  in
   let read path =
     match source_cache with
     | Some cache -> (
@@ -301,4 +313,19 @@ let expand_module_group ?config ?source_cache ?warning_sink ~read_source ~target
   in
   match collect [] [] group.files with
   | Error _ as e -> e
-  | Ok parts -> Ok (String.concat "\n" (List.map (fun (_, text) -> text) parts))
+  | Ok parts ->
+      let _, segments =
+        List.fold_left
+          (fun (offset, acc) (path, text) ->
+            ( offset + String.length text + 1,
+              {
+                Driver_diag.seg_file = display path;
+                seg_source = text;
+                seg_start = offset;
+              }
+              :: acc ))
+          (0, []) parts
+      in
+      Ok
+        ( String.concat "\n" (List.map (fun (_, text) -> text) parts),
+          List.rev segments )

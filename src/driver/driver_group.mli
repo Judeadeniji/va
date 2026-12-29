@@ -28,7 +28,8 @@ val expand_module_group :
   file:string ->
   group:module_group ->
   string ->
-  (string, string) result
+  (string * Driver_diag.segment list, string) result
 (** Read and parse each selected file on its own (syntax errors name their file,
     duplicates across selected files name both), then return the files as one
-    concatenated module source. *)
+    concatenated module source with the segment map that sends diagnostic spans
+    back to the file each came from. *)

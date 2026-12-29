@@ -2,8 +2,88 @@ open Va_base
 
 (* Diagnostic formatting and warning policy (D-DIA). *)
 
+(* A module built from several selected files (generic plus target
+   variants) is typechecked as one concatenated source. A segment
+   records where each file's text sits in that concatenation, so a
+   diagnostic span can be mapped back to the file it came from with
+   that file's own line and column. *)
+type segment = { seg_file : string; seg_source : string; seg_start : int }
+
+let segment_of_span segments (span : Span.t) =
+  if span.Span.file_id < 0 then None
+  else
+    List.fold_left
+      (fun acc seg ->
+        if seg.seg_start <= span.Span.start_off then Some seg else acc)
+      None segments
+
+let line_col source off =
+  let off = max 0 (min off (String.length source)) in
+  let line = ref 1 and line_start = ref 0 in
+  for i = 0 to off - 1 do
+    if source.[i] = '\n' then (
+      incr line;
+      line_start := i + 1)
+  done;
+  (!line, off - !line_start + 1)
+
+(* Rewrite [d] so its primary span is relative to its own segment.
+   Secondary spans in the same segment shift with it; a secondary
+   span in a different file becomes a child note naming that file
+   and position, because the renderers take one file per diagnostic.
+   Returns the diagnostic and the file/source to render it against. *)
+let rec remap segments ~file ~source (d : Diagnostic.t) =
+  match segment_of_span segments d.Diagnostic.span with
+  | None -> (d, file, source)
+  | Some seg ->
+      let shift (span : Span.t) =
+        {
+          span with
+          Span.start_off = max 0 (span.Span.start_off - seg.seg_start);
+          end_off =
+            max 0
+              (min
+                 (String.length seg.seg_source)
+                 (span.Span.end_off - seg.seg_start));
+        }
+      in
+      let secondary, extra_children =
+        List.fold_left
+          (fun (secs, children) (span, label) ->
+            match segment_of_span segments span with
+            | Some other
+              when other.seg_file = seg.seg_file
+                   && other.seg_start = seg.seg_start ->
+                ((shift span, label) :: secs, children)
+            | Some other ->
+                let local = max 0 (span.Span.start_off - other.seg_start) in
+                let line, col = line_col other.seg_source local in
+                ( secs,
+                  Diagnostic.note
+                    (Printf.sprintf "%s (%s:%d:%d)" label other.seg_file line
+                       col)
+                  :: children )
+            | None -> ((span, label) :: secs, children))
+          ([], []) d.Diagnostic.secondary
+      in
+      let children =
+        List.map
+          (fun child -> fst3 (remap segments ~file ~source child))
+          d.Diagnostic.children
+      in
+      ( {
+          d with
+          Diagnostic.span = shift d.Diagnostic.span;
+          secondary = List.rev secondary;
+          children = children @ List.rev extra_children;
+        },
+        seg.seg_file,
+        seg.seg_source )
+
+and fst3 (a, _, _) = a
+
 let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
-    ?(source = "") diags =
+    ?(source = "") ?(segments = []) diags =
   let diags =
     List.sort_uniq
       (fun a b ->
@@ -41,6 +121,7 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
     | None -> Driver_style.enabled `Auto Unix.stderr
   in
   let render d =
+    let d, file, source = remap segments ~file ~source d in
     match config with
     | Some { Cli.message_format = `Json; _ } ->
         Diagnostic.render_json ~file ~source d

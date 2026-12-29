@@ -518,6 +518,14 @@ and is fine. A directory import, `"./plat"`, is every selected
 `.va` file in that directory, with `index.va` as the primary file
 when present.
 
+Diagnostics always name the file the code is actually in, with that
+file's own line and column: a type error on line 3 of
+`platform_linux.va` is reported as `platform_linux.va:3`, never as a
+line of the generic file. That holds for several errors at once,
+for warnings, for the flow and escape errors found after
+typechecking, and for JSON diagnostics, where the span offsets are
+relative to the named file.
+
 Excluded files are not read or parsed for the target being built, so
 a Windows file can use Windows-only declarations freely. That is
 also the trap: a syntax error in `platform_windows.va` is invisible
