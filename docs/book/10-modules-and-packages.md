@@ -337,6 +337,7 @@ Now `@import("greeter")` resolves to that package's entry module:
 
 ```va-fragment
 const fmt = @import("fmt")
+const io = @import("io")
 const greeter = @import("greeter")
 
 fn main(): void | io.IoError {

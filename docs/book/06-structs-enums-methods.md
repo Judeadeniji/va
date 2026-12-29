@@ -83,10 +83,11 @@ pub fn funds(self: *Account): i32 {
 And the fragment for a caller in another module:
 
 ```va-fragment
+const fmt = @import("fmt")
 const account = @import("./account")
 
 var a = account.open("va", 42)
-fmt.println("{} {}", [a.name, a.funds()])
+_ = fmt.println("{} {}", [a.name, a.funds()])
 ```
 
 That prints `va 42`. Reading `a.balance` from the caller instead fails with `error[E0202]: field 'balance' of 'Account' is private, so it cannot be read here. Mark the field 'pub' if it should be shared` (backticks in the real message). The method call is the interesting part: `a.funds()` resolves across the module boundary, because the receiver's type knows which module defined it. Ordinary and generic methods both keep dot syntax when imported, as [Type functions and comptime](09-type-functions-and-comptime.md) shows for the generic case, and the qualified spelling `account.funds(&a)` remains available when you want to name the module explicitly. Visibility still applies: the method must be `pub` to be callable from another module at all. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).

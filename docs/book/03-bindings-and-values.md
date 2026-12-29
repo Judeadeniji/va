@@ -312,6 +312,7 @@ Bindings are block scoped and there is no hoisting. A name is visible from its d
 enclosing block, and nowhere else. Reading a name outside its block is an error:
 
 ```va-fragment
+const fmt = @import("fmt")
 if true {
     const inside = 42
     _ = fmt.println("{}", [inside])
