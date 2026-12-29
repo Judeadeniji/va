@@ -61,7 +61,8 @@ Per-package test blocks run through va test on each package entry:
   ok page allocator alignment, resize, remap, free
   ok gpa size classes, stats, page path
   ok debug allocator detects contract violations
-  5 passed, 0 failed
+  ok debug allocator churn keeps detection
+  6 passed, 0 failed
   ok io adapters
   1 passed, 0 failed
   ok fmt helpers

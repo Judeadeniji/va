@@ -1032,7 +1032,10 @@ pub fn gpa_deinit(self: *Gpa): usize {
 // free through a stale slice is only caught when the poisoned
 // bytes are noticed, and a clean run proves nothing about other
 // inputs. Records are retained until deinit so double frees stay
-// detectable; long-running debug builds pay memory for that.
+// detectable; long-running debug builds pay memory for that. A
+// hash index from pointer to its latest record keeps lookup
+// constant-time instead of scanning every retained record on
+// each free, resize, and remap.
 // ---------------------------------------------------------------------
 
 pub enum DebugViolation {
@@ -1069,6 +1072,8 @@ pub struct DebugAllocator {
     lock_word: i32,
     records: []DebugRecord,
     record_count: usize,
+    index: []usize,
+    index_used: usize,
     poison: bool,
     canary: bool,
     violations: usize,
@@ -1085,6 +1090,7 @@ pub fn debug_with_config(backing: mem.Allocator, config: DebugConfig): DebugAllo
     var state: DebugAllocator
     state.backing = backing
     state.records = mem.empty_slice(DebugRecord)
+    state.index = mem.empty_slice(usize)
     state.poison = config.poison
     state.canary = config.canary
     state.last_violation = DebugViolation.None
@@ -1097,26 +1103,95 @@ fn debug_note(self: *DebugAllocator, kind: DebugViolation): void {
     return
 }
 
-fn debug_find(self: *DebugAllocator, ptr: usize, state: usize): ?usize {
+// The index maps a pointer to its latest record (stored as
+// record index + 1; 0 is empty, all-ones is a tombstone left by
+// a remap that moved). Only the latest record for a pointer can
+// be live, and earlier records for the same pointer are all
+// freed, so one entry per pointer answers both the live lookup
+// and the double-free lookup exactly as a full scan did.
+fn debug_index_slot(self: *DebugAllocator, table: []usize, ptr: usize): usize {
+    const mask = table.len - 1
+    var h = (ptr >> 4) *% 11400714819323198485
+    h = h ^ (h >> 29)
+    var slot = h & mask
+    var tombstone: ?usize = null
+    while true {
+        const entry = table[slot]
+        if entry == 0 {
+            if tombstone != null { return tombstone.? }
+            return slot
+        }
+        if entry == ~usize(0) {
+            if tombstone == null { tombstone = slot }
+        } else if self.records[entry - 1].ptr == ptr {
+            return slot
+        }
+        slot = (slot + 1) & mask
+    }
+    return 0
+}
+
+fn debug_index_put(self: *DebugAllocator, ptr: usize, record: usize): void {
+    const slot = debug_index_slot(self, self.index, ptr)
+    if self.index[slot] == 0 { self.index_used = self.index_used + 1 }
+    self.index[slot] = record + 1
+    return
+}
+
+fn debug_index_remove(self: *DebugAllocator, ptr: usize): void {
+    if self.index.len == 0 { return }
+    const slot = debug_index_slot(self, self.index, ptr)
+    const entry = self.index[slot]
+    if entry != 0 && entry != ~usize(0) {
+        self.index[slot] = ~usize(0)
+    }
+    return
+}
+
+fn debug_index_ensure(self: *DebugAllocator): bool {
+    if self.index.len > 0 && (self.index_used + 1) * 10 <= self.index.len * 7 {
+        return true
+    }
+    var capacity = self.index.len * 2
+    if capacity < 128 { capacity = 128 }
+    var backing = self.backing
+    const table = mem.alloc_slice(usize, &backing, capacity)
+    if @is_error(table) { return false }
+    var fresh = table
+    var used: usize = 0
     var i: usize = 0
     while i < self.record_count {
-        if self.records[i].ptr == ptr && self.records[i].state == state {
-            return i
-        }
+        const slot = debug_index_slot(self, fresh, self.records[i].ptr)
+        if fresh[slot] == 0 { used = used + 1 }
+        fresh[slot] = i + 1
         i = i + 1
     }
-    return null
+    const old = self.index
+    self.index = fresh
+    self.index_used = used
+    mem.free_slice(usize, &backing, old)
+    return true
+}
+
+fn debug_find(self: *DebugAllocator, ptr: usize, state: usize): ?usize {
+    if self.index.len == 0 { return null }
+    const slot = debug_index_slot(self, self.index, ptr)
+    const entry = self.index[slot]
+    if entry == 0 || entry == ~usize(0) { return null }
+    if self.records[entry - 1].state != state { return null }
+    return entry - 1
 }
 
 fn debug_ensure_capacity(self: *DebugAllocator): bool {
-    if self.record_count < self.records.len { return true }
-    var capacity = self.records.len * 2
-    if capacity < 64 { capacity = 64 }
-    var backing = self.backing
-    const grown = mem.grow_slice(DebugRecord, &backing, self.records, capacity)
-    if @is_error(grown) { return false }
-    self.records = grown
-    return true
+    if self.record_count >= self.records.len {
+        var capacity = self.records.len * 2
+        if capacity < 64 { capacity = 64 }
+        var backing = self.backing
+        const grown = mem.grow_slice(DebugRecord, &backing, self.records, capacity)
+        if @is_error(grown) { return false }
+        self.records = grown
+    }
+    return debug_index_ensure(self)
 }
 
 fn debug_offset(self: *DebugAllocator, align: usize): usize {
@@ -1181,6 +1256,7 @@ fn debug_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     if self.poison { fill_bytes(ptr_of(user), len, 205) }
     debug_canary_write(self, user, len)
     self.records[self.record_count] = DebugRecord { ptr: user, raw_ptr: addr_of(raw), len: len, raw_len: raw_len.?, align: align, offset: offset, state: 0 }
+    debug_index_put(self, user, self.record_count)
     self.record_count = self.record_count + 1
     unlock_word(&self.lock_word)
     return ptr_of(user)
@@ -1324,6 +1400,10 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
         unlock_word(&self.lock_word)
         return null
     }
+    if !debug_index_ensure(self) {
+        unlock_word(&self.lock_word)
+        return null
+    }
     var backing = self.backing
     const moved = unsafe { backing.remap(backing.ctx, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
     if moved == null {
@@ -1334,7 +1414,9 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
     if self.poison && new > old {
         fill_bytes(ptr_of(user + old), new - old, 205)
     }
+    if user != record.ptr { debug_index_remove(self, record.ptr) }
     self.records[index].ptr = user
+    if user != record.ptr { debug_index_put(self, user, index) }
     self.records[index].raw_ptr = addr_of(moved.?)
     self.records[index].len = new
     self.records[index].raw_len = new_raw_len.?
@@ -1407,11 +1489,15 @@ pub fn debug_deinit(self: *DebugAllocator): usize {
     }
     if live > 0 { debug_note(self, DebugViolation.Leak) }
     const records = self.records
+    const index = self.index
     self.records = mem.empty_slice(DebugRecord)
+    self.index = mem.empty_slice(usize)
     self.record_count = 0
+    self.index_used = 0
     var backing = self.backing
     unlock_word(&self.lock_word)
     mem.free_slice(DebugRecord, &backing, records)
+    mem.free_slice(usize, &backing, index)
     return live
 }
 
@@ -1665,4 +1751,49 @@ test "debug allocator detects contract violations" {
     assert(!@is_error(leaked), "debug leak alloc")
     assert(state.debug_deinit() == 1, "leak reported")
     assert(state.debug_last_violation() == DebugViolation.Leak, "leak named")
+}
+
+test "debug allocator churn keeps detection" {
+    var pages = page()
+    var state = debug(pages)
+    var alloc = state.debug_allocator()
+    // Many live blocks at once, freed in allocation order: the
+    // pointer index grows and every lookup still finds its record.
+    var blocks: [1000][]u8
+    var i: usize = 0
+    while i < 1000 {
+        var block = mem.alloc_slice(u8, &alloc, 32)
+        assert(!@is_error(block), "debug churn alloc succeeds")
+        if @is_error(block) { return }
+        var owned = block
+        owned[0] = u8(i % 251)
+        owned[31] = 7
+        blocks[i] = owned
+        i = i + 1
+    }
+    assert(state.debug_live_count() == 1000, "debug churn counts live")
+    i = 0
+    while i < 1000 {
+        assert(blocks[i][31] == 7, "debug churn block intact")
+        mem.free_slice(u8, &alloc, blocks[i])
+        i = i + 1
+    }
+    assert(state.debug_live_count() == 0, "debug churn all freed")
+    assert(state.debug_violations() == 0, "debug churn no violations")
+    // A double free after churn is still detected, and a remap
+    // that moves re-keys the record so freeing the moved block
+    // works and freeing it again is detected.
+    mem.free_slice(u8, &alloc, blocks[500])
+    assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free after churn detected")
+    var xs = mem.alloc_slice(u8, &alloc, 32)
+    assert(!@is_error(xs), "debug remap alloc succeeds")
+    if @is_error(xs) { return }
+    var moved = mem.remap_slice(u8, &alloc, xs, 8192)
+    assert(moved != null, "debug remap grows")
+    if moved == null { return }
+    mem.free_slice(u8, &alloc, moved.?)
+    assert(state.debug_live_count() == 0, "debug remapped block freed")
+    mem.free_slice(u8, &alloc, moved.?)
+    assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free of moved block detected")
+    assert(state.debug_deinit() == 0, "debug churn no leaks")
 }
