@@ -94,9 +94,24 @@ let decl_type ~declaration decl =
   | KParam when is_type_param decl -> t_type_parameter
   | kind -> kind_type kind
 
+(* Readonly marks bindings that cannot be reassigned: constants,
+   import aliases, and enum variants. DefaultLibrary marks
+   declarations that live in the standard library tree, so a member
+   reached through an import alias colors like the builtins do.
+   There is no static or deprecated modifier: VA has no static
+   members, and declaration records do not carry deprecation yet, so
+   advertising either would be a guess. *)
 let decl_mods ~declaration decl =
   (if declaration then m_declaration else 0)
-  lor match decl.dkind with KConst | KModule -> m_readonly | _ -> 0
+  lor (match decl.dkind with
+    | KConst | KModule | KVariant -> m_readonly
+    | _ -> 0)
+  lor
+  if
+    Driver_lsp_pos.path_of_uri decl.duri
+    |> String.split_on_char '/' |> List.mem "stdlib"
+  then m_default_library
+  else 0
 
 let is_capitalized name =
   String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z'
@@ -108,7 +123,7 @@ let is_all_caps name =
        (fun c -> (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_')
        name
 
-let full ~uri target text =
+let tokens_of ~uri target text =
   let own = declarations ~uri target text in
   let local = locals ~uri target text in
   let children = List.concat_map (fun d -> d.dchildren) own in
@@ -277,7 +292,7 @@ let full ~uri target text =
                       let child =
                         List.find (fun c -> c.dname = name) decl.dchildren
                       in
-                      (kind_type child.dkind, 0)
+                      (kind_type child.dkind, decl_mods ~declaration:false child)
                   | _ ->
                       if is_capitalized name then (t_enum_member, 0)
                       else if called then (t_method, 0)
@@ -286,7 +301,7 @@ let full ~uri target text =
                   (* [.Green] and the shorthand payload constructor
                      [.Circle(radius: 1.0)] are enum members, called
                      or not; a lowercase member call is a method. *)
-                  if is_capitalized name then (t_enum_member, 0)
+                  if is_capitalized name then (t_enum_member, m_readonly)
                   else if called then (t_method, 0)
                   else (t_property, 0))
           else
@@ -310,7 +325,7 @@ let full ~uri target text =
                       && List.exists
                            (fun d -> d.dkind = KVariant && d.dname = name)
                            children
-                    then Some (t_enum_member, 0)
+                    then Some (t_enum_member, m_readonly)
                     else if
                       is_punct T.Colon (next i)
                       && in_fn_params.(i)
@@ -373,6 +388,14 @@ let full ~uri target text =
          []
     |> List.rev
   in
+  sems
+
+(* Delta encoding shared by full and range responses. The first
+   token encodes its absolute line and column, which is what the
+   reference client expects for both: it passes the array through
+   unchanged, and the editor reads line deltas from the document
+   start even for a range response. *)
+let encode text sems =
   let data = ref [] in
   let prev_line = ref 0 in
   let prev_char = ref 0 in
@@ -386,13 +409,84 @@ let full ~uri target text =
           if delta_line = 0 then character - !prev_char else character
         in
         data :=
-          JNum (float_of_int sem.smods)
-          :: JNum (float_of_int sem.stype)
-          :: JNum (float_of_int length)
-          :: JNum (float_of_int delta_char)
-          :: JNum (float_of_int delta_line)
-          :: !data;
+          sem.smods :: sem.stype :: length :: delta_char :: delta_line :: !data;
         prev_line := line;
         prev_char := character))
     sems;
-  JObj [ ("data", JArr (List.rev !data)) ]
+  List.rev !data
+
+let data_json data = JArr (List.map (fun n -> JNum (float_of_int n)) data)
+
+(* The last full response per document, so a delta request can be
+   answered as an edit on the integer array the client already has.
+   One entry per open document is enough: the protocol only ever
+   names the most recent result id. *)
+type cache = {
+  entries : (string * (string * int list)) list ref;
+  counter : int ref;
+}
+
+let create_cache () = { entries = ref []; counter = ref 0 }
+
+let remember cache ~uri data =
+  incr cache.counter;
+  let result_id = string_of_int !(cache.counter) in
+  cache.entries :=
+    (uri, (result_id, data)) :: List.remove_assoc uri !(cache.entries);
+  result_id
+
+let full cache ~uri target text =
+  let data = encode text (tokens_of ~uri target text) in
+  let result_id = remember cache ~uri data in
+  JObj [ ("resultId", JStr result_id); ("data", data_json data) ]
+
+let range ~uri target text (range_start, range_stop) =
+  let sems =
+    tokens_of ~uri target text
+    |> List.filter (fun sem ->
+        if range_start = range_stop then
+          sem.sstart <= range_start && range_start < sem.sstop
+        else sem.sstart < range_stop && range_start < sem.sstop)
+  in
+  JObj [ ("data", data_json (encode text sems)) ]
+
+(* One edit covering the changed middle of the array: common prefix
+   and suffix stay, everything between is replaced. Applying it to
+   the previous data yields exactly the new full data. *)
+let delta_edit previous next =
+  let prev = Array.of_list previous and nxt = Array.of_list next in
+  let n = Array.length prev and m = Array.length nxt in
+  let prefix = ref 0 in
+  while !prefix < n && !prefix < m && prev.(!prefix) = nxt.(!prefix) do
+    incr prefix
+  done;
+  let suffix = ref 0 in
+  while
+    !suffix < n - !prefix
+    && !suffix < m - !prefix
+    && prev.(n - 1 - !suffix) = nxt.(m - 1 - !suffix)
+  do
+    incr suffix
+  done;
+  let insert = Array.sub nxt !prefix (m - !suffix - !prefix) |> Array.to_list in
+  JObj
+    [
+      ("start", JNum (float_of_int !prefix));
+      ("deleteCount", JNum (float_of_int (n - !suffix - !prefix)));
+      ("data", data_json insert);
+    ]
+
+let full_delta cache ~uri ~previous_result_id target text =
+  let data = encode text (tokens_of ~uri target text) in
+  match List.assoc_opt uri !(cache.entries) with
+  | Some (result_id, previous) when result_id = previous_result_id ->
+      let edits =
+        if previous = data then [] else [ delta_edit previous data ]
+      in
+      let result_id = remember cache ~uri data in
+      JObj [ ("resultId", JStr result_id); ("edits", JArr edits) ]
+  | _ ->
+      (* Unknown or stale id: answer with the full array, which the
+         protocol allows and the client handles by replacing. *)
+      let result_id = remember cache ~uri data in
+      JObj [ ("resultId", JStr result_id); ("data", data_json data) ]

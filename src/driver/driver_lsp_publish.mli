@@ -32,3 +32,29 @@ val dependents :
   unit
 (** Republish open documents that depended on [changed_uri], for use when that
     document closes and its buffer stops winning over disk. *)
+
+val republish_all :
+  t ->
+  send:(Driver_lsp_json.json -> unit) ->
+  roots:string list ->
+  documents:(string * string) list ->
+  target:Va_base.Target.t ->
+  unit
+(** Republish every open document, for watched-file changes that can affect
+    resolution everywhere, such as a manifest edit. *)
+
+val forget : t -> uri:string -> unit
+(** Drop the dependency record for a closed document. *)
+
+val watched :
+  t ->
+  send:(Driver_lsp_json.json -> unit) ->
+  roots:string list ->
+  documents:(string * string) list ->
+  target:Va_base.Target.t ->
+  Driver_lsp_json.json list ->
+  bool
+(** Handle [workspace/didChangeWatchedFiles] changes: republish open dependents
+    of changed [.va] files, republish everything when a manifest or lockfile
+    changed, and report whether anything relevant changed. Open buffers win over
+    disk and are skipped. *)

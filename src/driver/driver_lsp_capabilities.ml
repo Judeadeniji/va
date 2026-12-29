@@ -11,10 +11,20 @@ let capabilities =
         JObj
           [
             ("openClose", JBool true);
-            ("change", JNum 1.0);
+            (* Incremental: range edits applied to the stored
+               document. A change without a range still replaces
+               the whole text, so full-sync clients keep working. *)
+            ("change", JNum 2.0);
             ("save", JObj [ ("includeText", JBool false) ]);
           ] );
       ("documentFormattingProvider", JBool true);
+      ("documentRangeFormattingProvider", JBool true);
+      ( "documentOnTypeFormattingProvider",
+        JObj
+          [
+            ("firstTriggerCharacter", JStr "\n");
+            ("moreTriggerCharacter", JArr [ JStr "}" ]);
+          ] );
       ("hoverProvider", JBool true);
       ("definitionProvider", JBool true);
       ("typeDefinitionProvider", JBool true);
@@ -52,8 +62,8 @@ let capabilities =
         JObj
           [
             ("legend", Driver_lsp_semantic.legend_json);
-            ("full", JBool true);
-            ("range", JBool false);
+            ("full", JObj [ ("delta", JBool true) ]);
+            ("range", JBool true);
           ] );
       ( "codeActionProvider",
         JObj

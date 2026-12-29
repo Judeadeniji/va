@@ -15,6 +15,16 @@ let run ~target ~format_source =
   let roots = ref [] in
   let publisher = Driver_lsp_publish.create () in
   let lens_cache = Driver_lsp_lens.create () in
+  let semantic_cache = Driver_lsp_semantic.create_cache () in
+  (* Document versions, to drop a change that arrives older than
+     the buffer it would edit. Equal versions still apply: some
+     clients reuse a version, and refusing would desync worse. *)
+  let versions = ref [] in
+  (* Which refresh requests the client declared support for at
+     initialize. Sending one the client never declared is a
+     protocol error, so each is gated on its own flag. *)
+  let refresh_support = ref [] in
+  let next_request_id = ref 0 in
   let shutdown = ref false in
   let read_message () =
     let rec headers len =
@@ -62,6 +72,39 @@ let run ~target ~format_source =
     Driver_lsp_publish.publish publisher ~send ~roots:!roots
       ~documents:!documents ~target ~uri text
   in
+  let send_refresh method_ =
+    if List.mem method_ !refresh_support then (
+      incr next_request_id;
+      send
+        (JObj
+           [
+             ("jsonrpc", JStr "2.0");
+             ("id", JStr ("va-refresh-" ^ string_of_int !next_request_id));
+             ("method", JStr method_);
+             ("params", JNull);
+           ]))
+  in
+  let uri_of_params params =
+    let td = Option.value (field "textDocument" params) ~default:JNull in
+    Option.value (Option.bind (field "uri" td) as_string) ~default:""
+  in
+  let range_offsets text params =
+    let offset_of pos =
+      let line =
+        Option.value (Option.bind (field "line" pos) as_int) ~default:0
+      in
+      let character =
+        Option.value (Option.bind (field "character" pos) as_int) ~default:0
+      in
+      Driver_lsp_pos.offset_of_position text line character
+    in
+    match field "range" params with
+    | Some range ->
+        let start = Option.value (field "start" range) ~default:JNull in
+        let stop = Option.value (field "end" range) ~default:JNull in
+        (offset_of start, offset_of stop)
+    | None -> (0, String.length text)
+  in
   let doc_params params =
     let td = Option.value (field "textDocument" params) ~default:JNull in
     let uri =
@@ -77,37 +120,29 @@ let run ~target ~format_source =
     in
     (uri, text, Driver_lsp_pos.offset_of_position text line character)
   in
-  let location_json uri text start stop =
-    JObj
-      [
-        ("uri", JStr uri); ("range", Driver_lsp_pos.range_json text start stop);
-      ]
-  in
-  let decl_location (decl : decl) =
-    if decl.dspan = Span.dummy then None
-    else
-      match text_of_uri ~documents:!documents decl.duri with
-      | Some decl_text ->
-          Some
-            (location_json decl.duri decl_text decl.dspan.Span.start_off
-               decl.dspan.end_off)
-      | None -> None
-  in
-  (* Definition of an import alias, at its binding or at a use, is
-     the imported file. Jumping to the binding line itself reads as
-     ctrl-click doing nothing. *)
-  let definition_location uri (decl : decl) =
-    match (decl.dkind, decl.dimport) with
-    | KModule, Some literal -> (
-        match module_text ~roots:!roots ~documents:!documents ~uri literal with
-        | Some (dep_uri, dep_text) -> Some (location_json dep_uri dep_text 0 0)
-        | None -> decl_location decl)
-    | _ -> decl_location decl
-  in
   let handle method_ id is_request params =
     match method_ with
     | "initialize" ->
         roots := Driver_lsp_pos.workspace_roots_of_params params;
+        let workspace_caps =
+          match field "capabilities" params with
+          | Some caps -> Option.value (field "workspace" caps) ~default:JNull
+          | None -> JNull
+        in
+        refresh_support :=
+          List.filter_map
+            (fun (feature, method_) ->
+              match field feature workspace_caps with
+              | Some caps -> (
+                  match field "refreshSupport" caps with
+                  | Some (JBool true) -> Some method_
+                  | _ -> None)
+              | None -> None)
+            [
+              ("semanticTokens", "workspace/semanticTokens/refresh");
+              ("inlayHint", "workspace/inlayHint/refresh");
+              ("codeLens", "workspace/codeLens/refresh");
+            ];
         respond id
           (JObj
              [
@@ -120,30 +155,20 @@ let run ~target ~format_source =
         shutdown := true;
         if is_request then respond id JNull
     | "exit" -> raise Exit
-    | "textDocument/didOpen" | "textDocument/didChange" ->
-        let td = Option.value (field "textDocument" params) ~default:JNull in
-        let uri =
-          Option.value (Option.bind (field "uri" td) as_string) ~default:""
-        in
-        let text =
-          match Option.bind (field "text" td) as_string with
-          | Some t -> t
-          | None -> (
-              match field "contentChanges" params with
-              | Some (JArr (change :: _)) ->
-                  Option.value
-                    (Option.bind (field "text" change) as_string)
-                    ~default:""
-              | _ -> "")
-        in
-        documents := (uri, text) :: List.remove_assoc uri !documents;
-        Driver_lsp_lens.invalidate lens_cache;
-        publish_with_dependents uri text
+    | "textDocument/didOpen" -> (
+        match Driver_lsp_sync.did_open ~documents ~versions params with
+        | Some (uri, text) ->
+            Driver_lsp_lens.invalidate lens_cache;
+            publish_with_dependents uri text
+        | None -> ())
+    | "textDocument/didChange" -> (
+        match Driver_lsp_sync.did_change ~documents ~versions params with
+        | Some (uri, text) ->
+            Driver_lsp_lens.invalidate lens_cache;
+            publish_with_dependents uri text
+        | None -> ())
     | "textDocument/didSave" ->
-        let td = Option.value (field "textDocument" params) ~default:JNull in
-        let uri =
-          Option.value (Option.bind (field "uri" td) as_string) ~default:""
-        in
+        let uri = uri_of_params params in
         let text =
           match Option.bind (field "text" params) as_string with
           | Some t ->
@@ -154,14 +179,13 @@ let run ~target ~format_source =
         Driver_lsp_lens.invalidate lens_cache;
         publish_with_dependents uri text
     | "textDocument/didClose" ->
-        let td = Option.value (field "textDocument" params) ~default:JNull in
-        let uri =
-          Option.value (Option.bind (field "uri" td) as_string) ~default:""
-        in
+        let uri = uri_of_params params in
         documents := List.remove_assoc uri !documents;
+        versions := List.remove_assoc uri !versions;
         Driver_lsp_lens.invalidate lens_cache;
         Driver_lsp_publish.dependents publisher ~send ~roots:!roots
           ~documents:!documents ~target ~changed_uri:uri;
+        Driver_lsp_publish.forget publisher ~uri;
         send
           (JObj
              [
@@ -169,6 +193,26 @@ let run ~target ~format_source =
                ("method", JStr "textDocument/publishDiagnostics");
                ("params", JObj [ ("uri", JStr uri); ("diagnostics", JArr []) ]);
              ])
+    | "workspace/didChangeWatchedFiles" ->
+        let changes =
+          match field "changes" params with
+          | Some (JArr changes) -> changes
+          | _ -> []
+        in
+        if
+          Driver_lsp_publish.watched publisher ~send ~roots:!roots
+            ~documents:!documents ~target changes
+        then (
+          Driver_lsp_lens.invalidate lens_cache;
+          (* Highlights, hints, and lens counts may all have moved
+             with the files on disk; ask the client to re-request
+             the ones it declared refresh support for. *)
+          List.iter send_refresh
+            [
+              "workspace/semanticTokens/refresh";
+              "workspace/inlayHint/refresh";
+              "workspace/codeLens/refresh";
+            ])
     | "textDocument/formatting" ->
         let _uri, text, _ = doc_params params in
         let formatted = format_source text in
@@ -182,81 +226,46 @@ let run ~target ~format_source =
                    ("newText", JStr formatted);
                  ];
              ])
-    | "textDocument/hover" -> (
+    | "textDocument/rangeFormatting" ->
+        let _uri, text, _ = doc_params params in
+        respond id
+          (JArr
+             (Driver_lsp_format.range_edits ~format_source text
+                (range_offsets text params)))
+    | "textDocument/onTypeFormatting" ->
+        let _uri, text, offset = doc_params params in
+        let ch =
+          Option.value (Option.bind (field "ch" params) as_string) ~default:""
+        in
+        let options = Option.value (field "options" params) ~default:JNull in
+        let tab_size =
+          Option.value (Option.bind (field "tabSize" options) as_int) ~default:4
+        in
+        let insert_spaces =
+          match field "insertSpaces" options with
+          | Some (JBool b) -> b
+          | _ -> true
+        in
+        respond id
+          (JArr
+             (Driver_lsp_format.on_type_edits target text offset ~ch ~tab_size
+                ~insert_spaces))
+    | "textDocument/hover" ->
         let uri, text, offset = doc_params params in
-        match Driver_lsp_intrinsics.at text offset with
-        | Some (intrinsic, start, stop) ->
-            respond id
-              (Driver_lsp_intrinsics.hover_json text intrinsic start stop)
-        | None -> (
-            match
-              Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
-                ~target uri text offset
-            with
-            | Some info -> (
-                match info.Driver_lsp_refs.decl with
-                | Some decl ->
-                    let decl =
-                      match
-                        Driver_lsp_types.enrich_decls
-                          ~cache:(Driver_lsp_publish.cache publisher)
-                          ~roots:!roots ~documents:!documents ~target [ decl ]
-                      with
-                      | enriched :: _ -> enriched
-                      | [] -> decl
-                    in
-                    let value =
-                      "```va\n"
-                      ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
-                      ^ "\n```"
-                      ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
-                    in
-                    let start, stop = info.Driver_lsp_refs.word_span in
-                    respond id
-                      (JObj
-                         [
-                           ( "contents",
-                             JObj
-                               [
-                                 ("kind", JStr "markdown"); ("value", JStr value);
-                               ] );
-                           ("range", Driver_lsp_pos.range_json text start stop);
-                         ])
-                | None -> respond id JNull)
-            | None -> respond id JNull))
-    | "textDocument/definition" -> (
+        respond id
+          (Driver_lsp_goto.hover
+             ~cache:(Driver_lsp_publish.cache publisher)
+             ~roots:!roots ~documents:!documents ~target ~uri text offset)
+    | "textDocument/definition" ->
         let uri, text, offset = doc_params params in
-        (* Intrinsics have no source declaration. Null is deliberate:
-           hover carries the signature, and a fake location would send
-           the user somewhere meaningless. *)
-        if Driver_lsp_intrinsics.at text offset <> None then respond id JNull
-        else
-          match
-            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
-              ~target uri text offset
-          with
-          | Some { decl = Some decl; _ } -> (
-              match definition_location uri decl with
-              | Some location -> respond id location
-              | None -> respond id JNull)
-          | _ -> respond id JNull)
-    | "textDocument/typeDefinition" -> (
+        respond id
+          (Driver_lsp_goto.definition ~roots:!roots ~documents:!documents
+             ~target ~uri text offset)
+    | "textDocument/typeDefinition" ->
         let uri, text, offset = doc_params params in
-        match
-          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
-            uri text offset
-        with
-        | Some { decl = Some decl; _ } -> (
-            match
-              type_decl_of ~roots:!roots ~documents:!documents ~uri target text
-                decl
-            with
-            | Some type_decl -> (
-                match decl_location type_decl with
-                | Some location -> respond id location
-                | None -> respond id JNull)
-            | None -> respond id JNull)
-        | _ -> respond id JNull)
+        respond id
+          (Driver_lsp_goto.type_definition ~roots:!roots ~documents:!documents
+             ~target ~uri text offset)
     | "textDocument/references" -> (
         let uri, text, offset = doc_params params in
         let include_declaration =
@@ -353,23 +362,7 @@ let run ~target ~format_source =
                 ~roots:!roots ~documents:!documents target query))
     | "textDocument/inlayHint" ->
         let uri, text, _ = doc_params params in
-        let offset_of pos =
-          let line =
-            Option.value (Option.bind (field "line" pos) as_int) ~default:0
-          in
-          let character =
-            Option.value (Option.bind (field "character" pos) as_int) ~default:0
-          in
-          Driver_lsp_pos.offset_of_position text line character
-        in
-        let range =
-          match field "range" params with
-          | Some range ->
-              let start = Option.value (field "start" range) ~default:JNull in
-              let stop = Option.value (field "end" range) ~default:JNull in
-              (offset_of start, offset_of stop)
-          | None -> (0, String.length text)
-        in
+        let range = range_offsets text params in
         let hints =
           Driver_lsp_types.inlay_hints
             ~cache:(Driver_lsp_publish.cache publisher)
@@ -445,7 +438,22 @@ let run ~target ~format_source =
                 positions))
     | "textDocument/semanticTokens/full" ->
         let uri, text, _ = doc_params params in
-        respond id (Driver_lsp_semantic.full ~uri target text)
+        respond id (Driver_lsp_semantic.full semantic_cache ~uri target text)
+    | "textDocument/semanticTokens/full/delta" ->
+        let uri, text, _ = doc_params params in
+        let previous_result_id =
+          Option.value
+            (Option.bind (field "previousResultId" params) as_string)
+            ~default:""
+        in
+        respond id
+          (Driver_lsp_semantic.full_delta semantic_cache ~uri
+             ~previous_result_id target text)
+    | "textDocument/semanticTokens/range" ->
+        let uri, text, _ = doc_params params in
+        respond id
+          (Driver_lsp_semantic.range ~uri target text
+             (range_offsets text params))
     | "textDocument/codeAction" ->
         let uri, text, _ = doc_params params in
         let only =
@@ -499,25 +507,7 @@ let run ~target ~format_source =
             Driver_lsp_refs.organize_imports uri text
           else []
         in
-        let range =
-          let offset_of pos =
-            let line =
-              Option.value (Option.bind (field "line" pos) as_int) ~default:0
-            in
-            let character =
-              Option.value
-                (Option.bind (field "character" pos) as_int)
-                ~default:0
-            in
-            Driver_lsp_pos.offset_of_position text line character
-          in
-          match field "range" params with
-          | Some range ->
-              let start = Option.value (field "start" range) ~default:JNull in
-              let stop = Option.value (field "end" range) ~default:JNull in
-              (offset_of start, offset_of stop)
-          | None -> (0, String.length text)
-        in
+        let range = range_offsets text params in
         let actions =
           Driver_lsp_actions.code_actions
             ~cache:(Driver_lsp_publish.cache publisher)
@@ -583,7 +573,11 @@ let run ~target ~format_source =
             let is_request = id_field <> None in
             let id = Option.value id_field ~default:JNull in
             let params = Option.value (field "params" json) ~default:JNull in
-            if !shutdown && method_ <> "exit" then
+            if method_ = "" then
+              (* A response to a server request, such as a refresh.
+                 Nothing to do with it. *)
+              ()
+            else if !shutdown && method_ <> "exit" then
               if is_request then
                 respond_error id (-32600) "server is shutting down; send exit"
               else ()

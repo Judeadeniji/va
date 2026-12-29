@@ -14,6 +14,13 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
     Driver_lsp_diag.diagnostics_of ~cache:t.cache ~roots ~documents ~uri target
       text
   in
+  (* Dependency edges only grow. When an import breaks because its
+     file was deleted, that publish reports no path for it, and
+     dropping the edge would mean recreating the file never
+     republishes the importer. A stale edge costs one extra
+     republish; a lost edge costs a stuck diagnostic. *)
+  let previous = Option.value (List.assoc_opt uri !(t.dep_map)) ~default:[] in
+  let dep_paths = List.sort_uniq String.compare (previous @ dep_paths) in
   t.dep_map := (uri, dep_paths) :: List.remove_assoc uri !(t.dep_map);
   let diags =
     List.map
@@ -60,3 +67,43 @@ let dependents t ~send ~roots ~documents ~target ~changed_uri =
 let publish t ~send ~roots ~documents ~target ~uri text =
   publish_one t ~send ~roots ~documents ~target ~uri text;
   dependents t ~send ~roots ~documents ~target ~changed_uri:uri
+
+(* Every open document, for changes that can affect resolution
+   everywhere at once: a manifest or lockfile edit on disk. The
+   lowered-module cache is keyed by content fingerprint, so stale
+   entries miss on their own and need no explicit invalidation. *)
+let republish_all t ~send ~roots ~documents ~target =
+  List.iter
+    (fun (uri, text) -> publish_one t ~send ~roots ~documents ~target ~uri text)
+    documents
+
+let forget t ~uri = t.dep_map := List.remove_assoc uri !(t.dep_map)
+
+(* Files changed on disk outside the editor: a dependency edited in
+   another tool, a manifest change, a deleted or newly created
+   module. Open buffers win over disk, so an open document is left
+   to the client's own sync; every open dependent of a changed file
+   republishes, and a manifest or lockfile change republishes
+   everything, since resolution itself may have moved. Returns
+   whether anything relevant changed, so the caller can ask the
+   client to refresh highlights, hints, and lenses. *)
+let watched t ~send ~roots ~documents ~target changes =
+  let manifest_changed = ref false in
+  let relevant = ref false in
+  List.iter
+    (fun change ->
+      let uri =
+        Option.value (Option.bind (field "uri" change) as_string) ~default:""
+      in
+      let path = Driver_lsp_pos.path_of_uri uri in
+      let base = Filename.basename path in
+      if base = "va.toml" || base = "va.lock" then (
+        manifest_changed := true;
+        relevant := true)
+      else if String.ends_with ~suffix:".va" path then (
+        relevant := true;
+        if not (List.mem_assoc uri documents) then
+          dependents t ~send ~roots ~documents ~target ~changed_uri:uri))
+    changes;
+  if !manifest_changed then republish_all t ~send ~roots ~documents ~target;
+  !relevant
