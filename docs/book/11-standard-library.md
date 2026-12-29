@@ -239,15 +239,15 @@ detection during development, not prevention in production.
 growable list type for element type `T`. There are two ways to create one,
 and the choice is the storage story:
 
-- `collections.list_on_buf(T, buf)` writes into a caller-provided slice.
+- `collections.List(T).on_buf(buf)` writes into a caller-provided slice.
   The list cannot grow past `buf.len`; a push that would overflow returns
   `mem.AllocError.OutOfMemory` and changes nothing.
-- `collections.list_init(T, alloc)` starts empty and grows through an
+- `collections.List(T).init(alloc)` starts empty and grows through an
   explicit `mem.Allocator`, doubling capacity as needed. Call `deinit()`
   to return the storage.
 
 One spelling rule matters immediately: **annotate the binding**.
-`var xs: collections.List(i32) = collections.list_init(i32, alloc)` is the
+`var xs: collections.List(i32) = collections.List(i32).init(alloc)` is the
 form to write. Without the annotation, method calls on the result do not
 resolve in the current compiler, and you get an error saying it cannot
 tell the type argument for the method from the receiver. The annotation is
@@ -259,10 +259,10 @@ discipline: `push(value)` and `append(values)` return
 bounds, instead of panicking; `pop()` returns `?T`, null when empty;
 `set(index, value)` returns whether the index was in bounds; `view()`
 returns the live elements as a `[]T` slice; `clear()` drops the elements
-and keeps the storage; `is_empty()`, and the public fields `len` and
-`cap`, report the state. `items` is the backing slice, whose length is
-the capacity, not the element count, so prefer `view()` when you want the
-elements.
+and keeps the storage; `is_empty()`, `len()`, and `cap()` report the
+state. The fields are private: there is no public backing slice to
+forge or to mistake for the element count, so `view()` is how you
+reach the elements.
 
 ```va
 const fmt = @import("fmt")
@@ -274,22 +274,22 @@ fn main(): void | error {
     var fixed = heap.fixed(storage[0..8192])
     var alloc = fixed.allocator()
 
-    var xs: collections.List(i32) = collections.list_init(i32, alloc)
+    var xs: collections.List(i32) = collections.List(i32).init(alloc)
     var i: i32 = 0
     while i < 20 {
         xs.push(i)?
         i = i + 1
     }
     xs.append([100, 200])?
-    fmt.println("len {} cap {} last {} empty {}", [xs.len, xs.cap, xs.get(21).?, xs.is_empty()])?
+    fmt.println("len {} cap {} last {} empty {}", [xs.len(), xs.cap(), xs.get(21).?, xs.is_empty()])?
     fmt.println("pop {} set {} get {}", [xs.pop().?, xs.set(0, 42), xs.get(0).?])?
     fmt.println("view {} oob {}", [xs.view().len, xs.get(999) == null])?
     xs.clear()
-    fmt.println("cleared {} cap {}", [xs.len, xs.cap])?
+    fmt.println("cleared {} cap {}", [xs.len(), xs.cap()])?
     xs.deinit()
 
     var buf: [2]i32
-    var ys: collections.List(i32) = collections.list_on_buf(i32, buf[0..2])
+    var ys: collections.List(i32) = collections.List(i32).on_buf(buf[0..2])
     ys.push(40)?
     ys.push(2)?
     fmt.println("buf full push error {}", [@is_error(ys.push(3))])?
@@ -316,13 +316,15 @@ the arena and every list built on it is reclaimed at once, which is the
 per-request arena pattern from chapter 8 made concrete.
 
 Two specializations cover the common byte and text cases.
-`collections.Bytes` is `List(u8)`, created with `bytes_on_buf(buf)` or
-`bytes_init(alloc)` (annotate the binding as `collections.List(u8)`, as
-above). `collections.String` is a growable UTF-8 string built on a byte
-list: `string_on_buf(buf)` or `string_init(alloc)` creates one,
-`push_str(s)` appends text, `as_str()` views the contents as a `str`,
-`string_len()` reports the byte length, and `string_deinit()` releases
-allocator-backed storage. Text appended with `push_str` is already valid
+`collections.Bytes` is `List(u8)`, created with
+`collections.Bytes.on_buf(buf)` or `collections.Bytes.init(alloc)`
+(annotate the binding as `collections.List(u8)`, as above).
+`collections.String` is a growable UTF-8 string built on a byte
+list: `collections.String.on_buf(buf)` or
+`collections.String.init(alloc)` creates one, `push_str(s)` appends
+text, `as_str()` views the contents as a `str`, `as_bytes()` views
+the live bytes, `len()` and `cap()` report the byte length and
+capacity, and `deinit()` releases allocator-backed storage. Text appended with `push_str` is already valid
 UTF-8 because it starts as `str`, so `as_str()` needs no validation pass.
 
 ```va
@@ -332,22 +334,22 @@ const collections = @import("collections")
 
 fn main(): void | error {
     var sbuf: [32]u8
-    var s = collections.string_on_buf(sbuf[0..32])
+    var s = collections.String.on_buf(sbuf[0..32])
     s.push_str("hello ")?
     s.push_str("va")?
-    fmt.println("string {} len {}", [s.as_str(), s.string_len()])?
+    fmt.println("string {} len {}", [s.as_str(), s.len()])?
 
     var storage: [1024]u8
     var fixed = heap.fixed(storage[0..1024])
     var alloc = fixed.allocator()
-    var owned = collections.string_init(alloc)
+    var owned = collections.String.init(alloc)
     owned.push_str("owned")?
     fmt.println("owned {}", [owned.as_str()])?
-    owned.string_deinit()
+    owned.deinit()
 
-    var bytes: collections.List(u8) = collections.bytes_init(alloc)
+    var bytes: collections.List(u8) = collections.Bytes.init(alloc)
     bytes.push(u8(65))?
-    fmt.println("bytes {} {}", [bytes.len, bytes.get(0).?])?
+    fmt.println("bytes {} {}", [bytes.len(), bytes.get(0).?])?
     bytes.deinit()
     return
 }
@@ -366,18 +368,21 @@ same explicitness rule as everything else: there is no default hash for an
 arbitrary key type, so hash and equality functions are part of the map's
 construction. For the common cases there are ready-made constructors:
 
-- `collections.str_map_on_buf(V, entries)` for `str` keys over a
+- `collections.Map(str, V).str_on_buf(entries)` for `str` keys over a
   caller-provided entry buffer.
-- `collections.map_on_buf(K, V, entries, hash, eq)` and
-  `collections.map_init(K, V, alloc, hash, eq)` for any key type, over a
+- `collections.Map(K, V).on_buf(entries, hash, eq)` and
+  `collections.Map(K, V).init(alloc, hash, eq)` for any key type, over a
   buffer or growing through an allocator.
 
 The entry buffer is an array of `collections.Entry(K, V)`, zeroed, with a
 length that should be a power of two for even probing. Annotate the
 binding, as with lists. `put(key, value)` inserts or replaces and returns
-`void | mem.AllocError`; `map_get(key)` returns `?V`, null when absent;
-`contains(key)` and `remove(key)` report presence; `len` and `cap` are
-public fields; `map_deinit()` returns allocator-backed storage. A
+`void | mem.AllocError`; `get(key)` returns `?V`, null when absent;
+`contains(key)` and `remove(key)` report presence; `len()`, `cap()`,
+and `is_empty()` report the state, and `entries()` exposes the entry
+storage for iteration (live entries have `used` true and `deleted`
+false); `deinit()` returns allocator-backed storage. The map fields
+are private. A
 buffer-backed map that fills up returns `OutOfMemory` from `put` rather
 than growing, so size the buffer for the job: the map grows or fails when
 the load would pass about seventy percent.
@@ -388,11 +393,11 @@ const collections = @import("collections")
 
 fn main(): void | error {
     var entries: [16]collections.Entry(str, i32)
-    var m: collections.Map(str, i32) = collections.str_map_on_buf(i32, entries[0..16])
+    var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(entries[0..16])
     m.put("answer", 42)?
     m.put("answer", 43)?
     m.put("other", 1)?
-    fmt.println("get {} len {} contains {} missing {}", [m.map_get("answer").?, m.len, m.contains("other"), m.map_get("nope") == null])?
+    fmt.println("get {} len {} contains {} missing {}", [m.get("answer").?, m.len(), m.contains("other"), m.get("nope") == null])?
     fmt.println("remove {} contains {}", [m.remove("other"), m.contains("other")])?
     return
 }
@@ -404,7 +409,7 @@ remove true contains false
 ```
 
 Note the second `put` for `"answer"` replaced the value without growing
-`len`, and `map_get` of an absent key is null, which is why the
+the length, and `get` of an absent key is null, which is why the
 `missing` comparison prints `true`.
 
 For other key types, supply the hash and equality as closure values. This
@@ -421,14 +426,14 @@ fn main(): void | error {
     var alloc = fixed.allocator()
     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
     const eq = fn(a: i64, b: i64): bool { return a == b }
-    var g: collections.Map(i64, i32) = collections.map_init(i64, i32, alloc, hash, eq)
+    var g: collections.Map(i64, i32) = collections.Map(i64, i32).init(alloc, hash, eq)
     var i: i64 = 0
     while i < 100 {
         g.put(i, i32(i * 2))?
         i = i + 1
     }
-    fmt.println("grown len {} cap {} get {}", [g.len, g.cap, g.map_get(21).?])?
-    g.map_deinit()
+    fmt.println("grown len {} cap {} get {}", [g.len(), g.cap(), g.get(21).?])?
+    g.deinit()
     return
 }
 ```
@@ -437,10 +442,11 @@ fn main(): void | error {
 grown len 100 cap 256 get 42
 ```
 
-Status note: `collections.int_map_on_buf`, the ready-made `i64`-keyed
-buffer constructor, currently fails to link. Use `map_on_buf` or
-`map_init` with your own hash and equality closures, as above, until that
-is fixed.
+Status note: `collections.Map(i64, V).int_on_buf(entries)`, the
+ready-made `i64`-keyed buffer constructor, currently fails to link.
+Use `Map(K, V).on_buf(entries, hash, eq)` or
+`Map(K, V).init(alloc, hash, eq)` with your own hash and equality
+closures, as above, until that is fixed.
 
 ## Streams: `io` and `fmt`
 
@@ -775,10 +781,11 @@ and explicit allocators, or cross to the operating system through FFI
 ## Common mistakes
 
 - **Forgetting the type annotation on a list or map binding.**
-  `var xs = collections.list_init(i32, alloc)` compiles, but `xs.push(42)`
+  `var xs = collections.List(i32).init(alloc)` compiles, but `xs.push(42)`
   then fails because the compiler cannot tell the type argument from the
   receiver. Write `var xs: collections.List(i32) = ...`. Same for
-  `Map(K, V)` and for `bytes_init`, annotated as `collections.List(u8)`.
+  `Map(K, V)` and for `collections.Bytes.init(alloc)`, annotated as
+  `collections.List(u8)`.
 - **Letting the allocator state die first.** The `Allocator` value borrows
   the `Fixed` or `Arena` it came from, and containers borrow the
   allocator. Declare storage, then allocator, then containers, and tear
@@ -789,9 +796,9 @@ and explicit allocators, or cross to the operating system through FFI
   it is an ordinary outcome: a full buffer-backed list, a fixed writer
   with no room, a format buffer one byte short. Propagate it with `?` or
   handle it; do not unwrap past it.
-- **Reading `items` instead of `view()`.** A list's `items` slice has
-  capacity length, including uninitialized slots past `len`. Iterate
-  `view()` or index below `len`.
+- **Reaching for the backing storage.** A list's fields are private;
+  `view()` is the live elements, `len()` the count, and `cap()` the
+  capacity. Iterate `view()` or index below `len()`.
 - **Expecting a default hash.** `Map` construction takes hash and
   equality explicitly, or uses the `str` constructor. There is no
   hashing of arbitrary keys behind your back, and the entry buffer for
@@ -820,7 +827,7 @@ and explicit allocators, or cross to the operating system through FFI
   `mem.AllocError`, never null.
 - `collections.List(T)` and `collections.Map(K, V)` are type functions.
   Annotate the binding, choose buffer-backed or allocator-backed storage,
-  and call `deinit`/`map_deinit` for allocator-backed storage. `String`
+  and call `deinit()` for allocator-backed storage. `String`
   and `Bytes` cover growable text and bytes.
 - `io.Reader` and `io.Writer` are explicit interface values with
   in-memory adapters and hosted standard streams; `fmt` formats into
@@ -841,7 +848,7 @@ instead of sharing mutable state.
 ## Exercises
 
 1. Build a word counter: split a fixed `str` on spaces by scanning bytes,
-   count occurrences in a `str_map_on_buf` map, and print the count for
+   count occurrences in a `collections.Map(str, i32).str_on_buf` map, and print the count for
    one word. Size the entry buffer so `put` never fails, then shrink it
    until it does and handle the error.
 2. Write a function that takes a `mem.Allocator` and returns a

@@ -114,9 +114,49 @@ let is_same_package ctx module_id =
 (* Field visibility from another module: private fields never leave the
    defining module; pub(package) fields stay inside the defining package.
    A bare [name] path is a struct in this module, so always allowed. *)
+(* An imported generic instantiation ([List$<module hash>$i32]) is
+   generated into the importer, but its private fields still belong
+   to the defining module: only code inside an instantiation of
+   that module (its own method bodies) may touch them. *)
+let imported_instantiation_hash name =
+  match String.split_on_char '$' name with
+  | _ :: hash :: _ :: _
+    when String.length hash = 8
+         && String.for_all
+              (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+              hash ->
+      Some hash
+  | _ -> None
+
+let in_instantiation ctx hash =
+  List.mem hash (String.split_on_char '$' ctx.current_item)
+
+(* The hash names the defining module. It is an imported
+   instantiation only when that module is one this module imports;
+   a generic defined here carries this module's own hash, which is
+   not in [module_ids], and its private fields are in scope. *)
+let is_imported_instantiation ctx name =
+  match imported_instantiation_hash name with
+  | None -> false
+  | Some hash ->
+      List.exists
+        (fun (_, canonical) ->
+          String.sub (Digest.to_hex (Digest.string canonical)) 0 8 = hash)
+        ctx.module_ids
+
 let check_field_vis ctx path (field : Hir.field) span =
   match path with
-  | [ _ ] -> ()
+  | [ name ] -> (
+      match (imported_instantiation_hash name, field.fvis) with
+      | Some hash, Hir.Private
+        when is_imported_instantiation ctx name
+             && not (in_instantiation ctx hash) ->
+          error ctx "E0202" span
+            ("field `" ^ field.fname
+           ^ "` is private, so it cannot be used here. Use the \
+              accessor               method if one exists, or mark the field \
+              `pub` in its struct               if it should be shared")
+      | _ -> ())
   | [ head; _ ] -> (
       let module_id =
         if List.mem_assoc head ctx.import_aliases then

@@ -268,7 +268,7 @@ This program exits with code 42. The rules that matter:
 Most code should not allocate raw bytes. It should pass the allocator to
 something that manages storage, above all the collections in
 [The standard library](11-standard-library.md): a
-`collections.List(i32)` created with `list_init(i32, alloc)` grows
+`collections.List(i32)` created with `collections.List(i32).init(alloc)` grows
 through the allocator and returns its storage with `deinit()`. The
 cleanup idiom is explicit: call `deinit()` when the container is done, or
 reset the arena or fixed buffer underneath it and reclaim everything at

@@ -180,15 +180,15 @@ fmt.println("value {}", [42])?
   and `testing` (failing allocator). Chapter 11 is the tour. Patterns that work:
   `var fixed = heap.fixed(storage[0..N])`, `var alloc =
   fixed.allocator()`, `var xs: collections.List(i32) =
-  collections.list_init(i32, alloc)`, `xs.push(v)?`, `xs.deinit()`;
-  `collections.list_on_buf(T, buf)` and
-  `collections.str_map_on_buf(V, entries)` for caller-provided storage;
+  collections.List(i32).init(alloc)`, `xs.push(v)?`, `xs.deinit()`;
+  `collections.List(T).on_buf(buf)` and
+  `collections.Map(str, V).str_on_buf(entries)` for caller-provided storage;
   `io.fixed_writer`/`io.slice_reader` with `fmt.write_str`/`write_i64`
   and `io.write_all`/`read_exact`/`copy_buf`.
 - Annotate list and map bindings with the full type
   (`collections.List(i32)`, `collections.Map(str, i32)`). Unannotated,
   method calls do not resolve in the current compiler. Annotate
-  `bytes_init` results as `collections.List(u8)`.
+  `collections.Bytes.init(alloc)` results as `collections.List(u8)`.
 - Allocators: `heap.fixed` over your buffer, `heap.arena` growing over a
   backing allocator, `heap.page()` for OS pages, `heap.gpa()` the locked
   thread-safe general-purpose allocator, `heap.debug(backing)` for
@@ -206,8 +206,9 @@ fmt.println("value {}", [42])?
   failure it is still valid. `mem.copy` needs equal lengths and panics
   otherwise in every mode. Resetting a fixed buffer or arena invalidates
   everything allocated from it.
-- Status notes: `collections.int_map_on_buf` fails to link, use
-  `map_on_buf`/`map_init` with hash and eq closures. `fmt.buf_print`
+- Status notes: `collections.Map(i64, V).int_on_buf(entries)` fails
+  to link, use `Map(K, V).on_buf`/`Map(K, V).init` with hash and eq
+  closures. `fmt.buf_print`
   is not implemented, use `fmt.format_*` and `fmt.write_*` building
   blocks. `io.stdout` works as a `fmt.write` target but not as a
   standalone `Writer` value for `io.write_all`. Hosted packages such

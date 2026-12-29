@@ -508,7 +508,7 @@ and returning a Frozen view are all compile errors.
   > const mem = @import("mem")
   > fn run(): i32 | mem.AllocError {
   >     var buf: [4]i64 = [0, 0, 0, 0]
-  >     var xs: collections.List(i64) = collections.list_on_buf(i64, buf[0..4])
+  >     var xs: collections.List(i64) = collections.List(i64).on_buf(buf[0..4])
   >     const m = sync.Mutex(collections.List(i64)).init_page(xs)?
   >     defer m.deinit()
   >     return 42

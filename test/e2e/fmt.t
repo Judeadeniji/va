@@ -50,16 +50,16 @@ longer parsed.
   >     if mem.align_up(13, 8) != 16 { return 2 }
   >     var storage: [65536]u8
   >     var fx = heap.fixed(storage[0..65536])
-  >     var xs = collections.list_init(i32, fx.allocator())
+  >     var xs = collections.List(i32).init(fx.allocator())
   >     var i: i32 = 0
   >     while i < 10 {
-  >         if @is_error(collections.push(i32, &xs, i * i)) { return 3 }
+  >         if @is_error(xs.push(i * i)) { return 3 }
   >         i = i + 1
   >     }
   >     var total: i32 = 0
   >     var j: usize = 0
-  >     while j < xs.len {
-  >         total = total + xs.items[j]
+  >     while j < xs.len() {
+  >         total = total + xs.view()[j]
   >         j = j + 1
   >     }
   >     if total != 285 { return 4 }

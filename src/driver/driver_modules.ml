@@ -407,8 +407,9 @@ let read_source path =
 (* Members of a file marked pub(package): visible inside its package,
    rejected from any other package. *)
 (* Each member with its receiver method name when it is a method-only
-   definition: a [pub(package)] owner-prefixed function whose first
-   parameter is [self] ([arena_reset] is called as [arena.reset()]). *)
+   definition: a [pub(package)] owner-prefixed function with a [self]
+   parameter, first or after type parameters ([arena_reset] is
+   called as [arena.reset()], [list_deinit] as [xs.deinit()]). *)
 let pub_package_members_of_items items =
   List.filter_map
     (fun (item : Va_syntax.Ast.item) ->
@@ -416,9 +417,15 @@ let pub_package_members_of_items items =
       match item.idesc with
       | Item_fn { fname; fvis = Pub_package; fsig; _ } ->
           let method_name =
-            match fsig.params with
-            | { pdesc = Param_name id; _ } :: _
-              when id.name = "self" && String.contains fname.name '_' ->
+            match
+              List.find_opt
+                (fun (param : param) ->
+                  match param.pdesc with
+                  | Param_name id -> id.name = "self"
+                  | Param_pattern _ | Param_variadic -> false)
+                fsig.params
+            with
+            | Some _ when String.contains fname.name '_' ->
                 let i = String.index fname.name '_' in
                 Some
                   (String.sub fname.name (i + 1)

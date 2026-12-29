@@ -9,12 +9,12 @@ and sequential spawn/join does not race child teardown.
   > fn main(): void | error {
   >     var state = heap.gpa()
   >     var alloc = state.allocator()
-  >     var xs: collections.List(i64) = collections.list_init(i64, alloc)
+  >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
   >     for i in 0..1000 { xs.push(i64(i))? }
   >     var total: i64 = 0
   >     const view = xs.view()
   >     for i in 0..view.len { total += view[i] }
-  >     fmt.println("{} {}", [xs.len, total])?
+  >     fmt.println("{} {}", [xs.len(), total])?
   >     xs.deinit()
   >     return
   > }
@@ -353,9 +353,9 @@ an unused function does not appear in the IR at all.
   >     fmt.println("{} {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }, unsafe { va_exported_add(41) }])?
   >     var gpa_state = heap.gpa()
   >     var alloc = gpa_state.allocator()
-  >     var xs: collections.List(i32) = collections.list_init(i32, alloc)
+  >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
   >     for i in 0..10 { xs.push(i32(i))? }
-  >     fmt.println("list {} {}", [xs.len, xs.get(9).?])?
+  >     fmt.println("list {} {}", [xs.len(), xs.get(9).?])?
   >     xs.deinit()
   >     const add = fn(x: i64): i64 { return x + seed }
   >     thread.scope {

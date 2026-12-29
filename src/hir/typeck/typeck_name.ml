@@ -403,8 +403,11 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     match (mem_kind, t) with
                     | Hir.Member_fn, Hir.Ty_fn fn_ty -> (
                         match fn_ty.Hir.params with
-                        | (Some "self", _, _) :: _
-                          when String.contains id.name '_' ->
+                        | params
+                          when List.exists
+                                 (fun (pname, _, _) -> pname = Some "self")
+                                 params
+                               && String.contains id.name '_' ->
                             let i = String.index id.name '_' in
                             let method_name =
                               String.sub id.name (i + 1)
@@ -480,11 +483,11 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                        && String.ends_with ~suffix:("_" ^ id.name) m.mem_name)
                     && (m.mem_vis = Hir.Pub || m.mem_vis = Hir.Pub_package)
                     &&
-                    match (m.mem_kind, m.mem_ty) with
-                    | Hir.Member_fn, Hir.Ty_fn fn_ty -> (
-                        match fn_ty.Hir.params with
-                        | (Some "self", _, _) :: _ -> true
-                        | _ -> false)
+                    match m.mem_ty with
+                    | Hir.Ty_fn fn_ty ->
+                        List.exists
+                          (fun (pname, _, _) -> pname = Some "self")
+                          fn_ty.Hir.params
                     | _ -> false)
                   members)
               ctx.user_modules
@@ -505,8 +508,13 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 with
                 | Some { Hir.fvis = Hir.Private; _ }
                   when not (T.is_instantiation_of ctx module_id) ->
+                    let display =
+                      match String.split_on_char '$' sname with
+                      | base :: _ -> base
+                      | [] -> sname
+                    in
                     error ctx "E0202" span
-                      ("field `" ^ id.name ^ "` of `" ^ sname
+                      ("field `" ^ id.name ^ "` of `" ^ display
                      ^ "` is private, so it cannot be read here"
                      ^ accessor_hint sname)
                 | Some { Hir.fvis = Hir.Pub_package; _ }
@@ -519,10 +527,26 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 | _ -> ())
             | None -> ())
         | [ sname ] -> (
+            let local_fields =
+              match T.imported_instantiation_hash sname with
+              | Some hash
+                when T.is_imported_instantiation ctx sname
+                     && not (T.in_instantiation ctx hash) -> (
+                  match
+                    List.find_opt (fun (n, _, _) -> n = sname) ctx.decls.structs
+                  with
+                  | Some (_, fields, _) -> Some fields
+                  | None -> None)
+              | _ -> None
+            in
             match
-              List.find_map
-                (fun (key, fields) -> if key = sname then Some fields else None)
-                ctx.imported_structs
+              match local_fields with
+              | Some _ as found -> found
+              | None ->
+                  List.find_map
+                    (fun (key, fields) ->
+                      if key = sname then Some fields else None)
+                    ctx.imported_structs
             with
             | Some fields -> (
                 match
@@ -531,8 +555,13 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     fields
                 with
                 | Some { Hir.fvis = Hir.Private; _ } ->
+                    let display =
+                      match String.split_on_char '$' sname with
+                      | base :: _ -> base
+                      | [] -> sname
+                    in
                     error ctx "E0202" span
-                      ("field `" ^ id.name ^ "` of `" ^ sname
+                      ("field `" ^ id.name ^ "` of `" ^ display
                      ^ "` is private, so it cannot be read here"
                      ^ accessor_hint sname)
                 | _ -> ())

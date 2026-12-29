@@ -12,6 +12,9 @@ val resolve_named_path_checked :
 
 val is_instantiation_of : Typeck_state.ctx -> string -> bool
 val is_same_package : Typeck_state.ctx -> string -> bool
+val imported_instantiation_hash : string -> string option
+val in_instantiation : Typeck_state.ctx -> string -> bool
+val is_imported_instantiation : Typeck_state.ctx -> string -> bool
 val resolve_field : Typeck_state.ctx -> Va_syntax.Ast.field -> Hir.field
 val resolve_param : Typeck_state.ctx -> Va_syntax.Ast.param -> Hir.param
 val fn_ty_of_sig : Typeck_state.ctx -> Va_syntax.Ast.fn_sig -> Hir.fn_ty

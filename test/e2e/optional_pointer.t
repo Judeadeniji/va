@@ -121,11 +121,11 @@ tag, because the inner optional can itself be null:
   >     var arr: [2]?*i32 = [p, q]
   >     if arr[0] != p || arr[1] != null { return 10 }
   >     var buf: [2]?*i32 = [null, null]
-  >     var xs = collections.list_on_buf(OptPtr, buf[0..2])
-  >     _ = collections.push(OptPtr, &xs, &x)
-  >     _ = collections.push(OptPtr, &xs, null)
-  >     if collections.get(OptPtr, xs, 0).? != &x { return 11 }
-  >     if collections.get(OptPtr, xs, 1).? != null { return 12 }
+  >     var xs: collections.List(OptPtr) = collections.List(OptPtr).on_buf(buf[0..2])
+  >     _ = xs.push(&x)
+  >     _ = xs.push(null)
+  >     if xs.get(0).? != &x { return 11 }
+  >     if xs.get(1).? != null { return 12 }
   >     return 42
   > }
   > EOF

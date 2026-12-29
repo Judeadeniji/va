@@ -108,10 +108,10 @@ compile-time constants.
   >     const c = Counter { n: 3 }
   >     const color = Color.Green
   >     var buf: [4]i32 = [0, 0, 0, 0]
-  >     var xs = collections.list_on_buf(i32, buf[0..4])
+  >     var xs = collections.List(i32).on_buf(buf[0..4])
   >     fmt.println("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", [@name_of(Point), @name_of(Color), @name_of(UserId), @name_of(P), @name_of(Box), @name_of(IntBox), @name_of(max), @name_of(add), @name_of(limit), @name_of(counter), @name_of(count), @name_of(total), @name_of(size), @name_of(p.x), @name_of(Point.x)])?
   >     fmt.println("{} {} {} {} {} {} {} {} {} {} {} {} {} {}", [@name_of(c.bump), @name_of(Color.Green), @name_of(color), @variant_of(color), @variant_of(Problem.Missing), @name_of(fmt), @name_of(fmt.println), @name_of(f.println), @name_of(builtin.os), @name_of(builtin.Os), @name_of(mem.Allocator), @name_of(mem.alloc_slice), @name_of(thread.spawn), @name_of(i32)])?
-  >     fmt.println("{} {} {} {} {} {} {} {}", [field_name, box_name, int_name, @name_of(Box(i32)), @name_of(collections.List(i32)), @name_of(collections.push), @name_of(xs.push), generic_name(i32, 1)])?
+  >     fmt.println("{} {} {} {} {} {} {} {}", [field_name, box_name, int_name, @name_of(Box(i32)), @name_of(collections.List(i32)), @name_of(xs.push), @name_of(xs.push), generic_name(i32, 1)])?
   >     return
   > }
   > fn main(): void | io.IoError {

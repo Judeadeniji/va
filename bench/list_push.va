@@ -6,14 +6,14 @@ const collections = @import("collections")
 fn main(): void | error {
   var state = heap.gpa()
   var alloc = state.allocator()
-  var xs: collections.List(i64) = collections.list_init(i64, alloc)
+  var xs: collections.List(i64) = collections.List(i64).init(alloc)
   for i in 0..10000000 {
     xs.push(i64(i))?
   }
   var total: i64 = 0
   const view = xs.view()
   for i in 0..view.len { total += view[i] }
-  fmt.println("{} {}", [xs.len, total])?
+  fmt.println("{} {}", [xs.len(), total])?
   xs.deinit()
   return
 }

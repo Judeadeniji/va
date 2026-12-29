@@ -17,18 +17,18 @@ compiler-backed fmt print family keeps working alongside them.
   >     var storage: [4096]u8
   >     var fixed = heap.fixed(storage[0..4096])
   >     var alloc = fixed.allocator()
-  >     var xs: collections.List(i32) = collections.list_init(i32, alloc)
+  >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
   >     var i: i32 = 0
   >     while i < 20 {
   >         xs.push(i)?
   >         i = i + 1
   >     }
-  >     fmt.println("list len {} cap {} last {}", [xs.len, xs.cap, xs.get(19).?])?
+  >     fmt.println("list len {} cap {} last {}", [xs.len(), xs.cap(), xs.get(19).?])?
   >     xs.deinit()
   >     var entries: [16]collections.Entry(str, i32)
-  >     var m: collections.Map(str, i32) = collections.str_map_on_buf(i32, entries[0..16])
+  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(entries[0..16])
   >     m.put("answer", 42)?
-  >     fmt.println("map {} contains {}", [m.map_get("answer").?, m.contains("answer")])?
+  >     fmt.println("map {} contains {}", [m.get("answer").?, m.contains("answer")])?
   >     var out_buf: [64]u8
   >     var fw = io.fixed_writer(out_buf[0..64])
   >     var w = fw.writer()
@@ -80,3 +80,29 @@ Per-package test blocks run through va test on each package entry:
   1 passed, 0 failed
   ok failing allocator injects out of memory
   1 passed, 0 failed
+
+Collections are method-first with private fields: the prefixed
+spellings and field reads are rejected, naming the method form.
+
+  $ cat > prefixed_collections.va <<'EOF'
+  > const collections = @import("collections")
+  > fn main(): i32 {
+  >     var buf: [2]i32
+  >     var xs = collections.list_on_buf(i32, buf[0..2])
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check prefixed_collections.va 2>&1 | grep -c "pub(package)"; ../../src/main.exe check prefixed_collections.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > private_field.va <<'EOF'
+  > const collections = @import("collections")
+  > fn main(): i32 {
+  >     var buf: [2]i32
+  >     var xs: collections.List(i32) = collections.List(i32).on_buf(buf[0..2])
+  >     return i32(xs.len)
+  > }
+  > EOF
+  $ ../../src/main.exe check private_field.va 2>&1 | grep -o "len()" | head -1; ../../src/main.exe check private_field.va 2>/dev/null; echo exit=$?
+  len()
+  exit=1

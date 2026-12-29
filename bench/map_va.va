@@ -8,15 +8,15 @@ fn main(): void | error {
   var alloc = state.allocator()
   const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
   const eq = fn(a: i64, b: i64): bool { return a == b }
-  var m: collections.Map(i64, i64) = collections.map_init(i64, i64, alloc, hash, eq)
+  var m: collections.Map(i64, i64) = collections.Map(i64, i64).init(alloc, hash, eq)
   for i in 0..1000000 {
     m.put(i64(i), i64(i) * 2)?
   }
   var total: i64 = 0
   for i in 0..1000000 {
-    total += m.map_get(i64(i)).?
+    total += m.get(i64(i)).?
   }
-  fmt.println("{} {}", [m.len, total])?
-  m.map_deinit()
+  fmt.println("{} {}", [m.len(), total])?
+  m.deinit()
   return
 }

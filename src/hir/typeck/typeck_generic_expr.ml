@@ -191,9 +191,14 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
       | None -> mk Ast.Expr_unreachable
   in
   (* Associated constructors: [sync.Mutex(i64).init(alloc, 0)],
-     [sync.Once.init(alloc)], [sync.Frozen(T).freeze(alloc, v)].
+     [sync.Once.init(alloc)], [sync.Frozen(T).freeze(alloc, v)],
+     [collections.List(i32).init(alloc)],
+     [collections.String.on_buf(buf)], [time.Duration.from_seconds(2)].
      The defining functions are prefixed by type ([mutex_init],
-     [once_init], [frozen_freeze]) in the type's module. *)
+     [once_init], [frozen_freeze], [list_init], [string_on_buf],
+     [duration_from_seconds]) in the type's module and are
+     [pub(package)], so the prefixed spelling is not a public
+     free function. *)
   let assoc_prefix = function
     | "Mutex" -> Some "mutex"
     | "RwLock" -> Some "rwlock"
@@ -206,13 +211,31 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
     | "Semaphore" -> Some "semaphore"
     | "WaitGroup" -> Some "waitgroup"
     | "Condvar" -> Some "condvar"
+    | "List" -> Some "list"
+    | "Map" -> Some "map"
+    | "Bytes" -> Some "bytes"
+    | "String" -> Some "string"
+    | "Duration" -> Some "duration"
+    | "Instant" -> Some "instant"
     | _ -> None
   in
   let assoc_call =
     match callee.edesc with
     | Ast.Expr_field (recv, method_id)
       when List.mem method_id.name
-             [ "init"; "init_page"; "freeze"; "freeze_page" ] -> (
+             [
+               "init";
+               "init_page";
+               "freeze";
+               "freeze_page";
+               "on_buf";
+               "str_on_buf";
+               "int_on_buf";
+               "from_nanos";
+               "from_micros";
+               "from_millis";
+               "from_seconds";
+             ] -> (
         let ctor_name type_name =
           assoc_prefix type_name
           |> Option.map (fun p -> p ^ "_" ^ method_id.name)
@@ -231,13 +254,49 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                       | _ :: rest -> List.rev rest @ [ ctor ]
                       | [] -> [ ctor ]
                     in
-                    match template_of_path st ctor_path with
+                    let template =
+                      match template_of_path st ctor_path with
+                      | Some _ as t -> t
+                      | None -> (
+                          (* The defining template is [pub(package)]:
+                             not an imported path, but reachable
+                             through this associated form. Resolve
+                             the import alias to its canonical
+                             module and look the template up there. *)
+                          match ctor_path with
+                          | head :: [ ctor ] -> (
+                              match List.assoc_opt [ head ] st.alias_paths with
+                              | Some canonical -> (
+                                  match
+                                    template_of_key st
+                                      (canonical ^ "\x00" ^ ctor)
+                                  with
+                                  | Some t
+                                    when t.tvis = Ast.Pub
+                                         || t.tvis = Ast.Pub_package ->
+                                      Some t
+                                  | _ -> None)
+                              | None -> None)
+                          | _ -> None)
+                    in
+                    match template with
                     | Some t ->
                         let targs =
                           List.filter_map
                             (fun (a : Ast.arg) ->
                               ops.type_arg st depth subst a.arg_expr)
                             type_call_args
+                        in
+                        (* [Map(str, V).str_on_buf] fixes the key
+                           type, so the defining template takes
+                           only the trailing type arguments. *)
+                        let targs =
+                          let extra =
+                            List.length targs - List.length t.ttype_params
+                          in
+                          if extra > 0 then
+                            List.filteri (fun i _ -> i >= extra) targs
+                          else targs
                         in
                         if List.length targs = List.length t.ttype_params then
                           let name =
@@ -273,6 +332,15 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                       match List.rev path with
                       | _ :: rest -> List.rev rest @ [ ctor ]
                       | [] -> [ ctor ]
+                    in
+                    (* Mark the module segment internal: the
+                       defining function is [pub(package)], reached
+                       only through this associated form, never by
+                       its prefixed spelling in source. *)
+                    let ctor_path =
+                      match ctor_path with
+                      | head :: (_ :: _ as rest) -> ("\x00" ^ head) :: rest
+                      | path -> path
                     in
                     Some
                       (mk
@@ -339,11 +407,15 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                         (fun t ->
                           (t.tname = method_id.name
                           ||
-                          (* Sync generic methods are prefixed by type
-                         ([mutex_with]) because several handle types
-                         share method names; the self-type match in
-                         [infer_method] selects the right one. *)
-                          t.tmodule = Some "sync"
+                          (* Method-only generic definitions are
+                         prefixed by owner ([mutex_with],
+                         [list_deinit], [map_get]) because several
+                         owners share method names; the self-type
+                         match in [infer_method] selects the right
+                         one. They are [pub(package)], so the
+                         prefixed spelling is not a public free
+                         function. *)
+                          (t.tmodule = Some "sync" || t.tvis = Ast.Pub_package)
                           && String.ends_with ~suffix:("_" ^ method_id.name)
                                t.tname)
                           && (not t.tret_type)
@@ -630,13 +702,26 @@ and infer_method ops st depth subst locals (t : template) recv args span :
           in
           let bindings = ref [] in
           let rec match_ty (pat : Ast.ty) (actual : Ast.ty) : bool =
+            (* Binding a type parameter keeps an alias name as
+               written: [List(OptPtr)] and [List(?*i32)] are
+               different instantiations, so expanding the alias
+               here would select the wrong one. Expansion is only
+               for matching an applied pattern against an alias
+               of an applied type. *)
+            let pat_is_param =
+              match pat.tdesc with
+              | Ast.Ty_name [ id ] -> List.mem_assoc id.name t.ttype_params
+              | _ -> false
+            in
             let actual =
-              match actual.tdesc with
-              | Ast.Ty_name [ id ] -> (
-                  match List.assoc_opt id.name st.aliases with
-                  | Some aliased -> aliased
-                  | None -> actual)
-              | _ -> actual
+              if pat_is_param then actual
+              else
+                match actual.tdesc with
+                | Ast.Ty_name [ id ] -> (
+                    match List.assoc_opt id.name st.aliases with
+                    | Some aliased -> aliased
+                    | None -> actual)
+                | _ -> actual
             in
             match pat.tdesc with
             | Ast.Ty_name [ id ] when List.mem_assoc id.name t.ttype_params ->

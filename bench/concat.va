@@ -6,12 +6,12 @@ const collections = @import("collections")
 fn main(): void | error {
   var state = heap.gpa()
   var alloc = state.allocator()
-  var s = collections.string_init(alloc)
+  var s = collections.String.init(alloc)
   for i in 0..100000 {
     s.push_str("hello va ")?
     _ = i
   }
-  fmt.println("{}", [s.string_len()])?
-  s.string_deinit()
+  fmt.println("{}", [s.len()])?
+  s.deinit()
   return
 }
