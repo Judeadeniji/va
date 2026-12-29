@@ -511,3 +511,20 @@ removing the import clears both. No stale results.
   error ['E0300']
   badimport ['E0202']
   fixed []
+
+Debug mode runs light cleanup passes but no inlining: panic
+backtraces still name every frame.
+
+  $ cat > dbg_panic.va <<'EOF'
+  > fn inner(x: i64): i64 {
+  >     var xs: [3]i64 = [1, 2, 3]
+  >     return xs[x]
+  > }
+  > fn outer(x: i64): i64 { return inner(x + 1) }
+  > fn main(): i32 { return i32(outer(5)) }
+  > EOF
+  $ ../../src/main.exe build dbg_panic.va -o dbg_panic && ./dbg_panic 2>&1 | tail -4; true
+  stack backtrace:
+     0: inner
+     1: outer
+     2: main

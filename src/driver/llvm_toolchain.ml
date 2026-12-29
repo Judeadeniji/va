@@ -381,9 +381,14 @@ let rec link ?(libs = []) (target : Target.t) ~obj ~output =
                               @ List.map (fun l -> l ^ ".lib") libs))))))
 
 (* Release modes run the matching default opt pipeline (inlining,
-   mem2reg, SROA) before llc; debug is verify-only so backtraces and
-   panic locations stay literal. llc accepts only -O0..-O3, so
-   release-small pairs the O1 pipeline with llc -O1. *)
+   mem2reg, SROA) before llc. Debug runs only the cheap cleanup
+   passes that promote parameter slots to registers and fold the
+   obvious: no inlining, no loop or call-graph transforms, so every
+   function, frame push, and panic location stays where the source
+   put it and backtraces stay literal, while tight loops stop
+   paying alloca traffic. llc accepts only -O0..-O3, so
+   release-small pairs the O1 pipeline with llc -O1 and debug keeps
+   llc -O0. *)
 let llc_level (target : Target.t) =
   match target.optimize with
   | Target.Debug -> "-O0"
@@ -393,7 +398,8 @@ let llc_level (target : Target.t) =
 
 let opt_passes (target : Target.t) =
   match target.optimize with
-  | Target.Debug -> "-passes=verify"
+  | Target.Debug ->
+      "-passes=sroa,mem2reg,instcombine<no-verify-fixpoint>,simplifycfg,verify"
   | Target.Release_safe -> "-passes=default<O2>"
   | Target.Release_fast -> "-passes=default<O3>"
   | Target.Release_small -> "-passes=default<O1>"

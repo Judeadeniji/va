@@ -269,8 +269,8 @@ present, else `src/main.va`. Check, test, bench, and dump also accept
 
 ### Build modes
 
-By default, `va build` and `va run` use the debug mode: no optimization, and
-every safety check switched on. Three release modes trade those properties
+By default, `va build` and `va run` use the debug mode: light cleanup only
+(no inlining), and every safety check switched on. Three release modes trade those properties
 differently, selected with a flag of the same name or with `--mode`:
 
 - `--release-safe`: optimized, with all safety checks kept, including overflow

@@ -103,7 +103,7 @@ Everything after `--` in `va run` is forwarded to the program, untouched by the 
 
 | Mode | Optimization | Safety checks |
 | --- | --- | --- |
-| `debug` (default) | none | all |
+| `debug` (default) | light cleanup only | all |
 | `release-safe` | yes | all kept, including overflow and bounds |
 | `release-fast` | yes, for speed | costly checks dropped |
 | `release-small` | yes, for size | kept |
@@ -131,8 +131,9 @@ interface (vtable) entries and thread spawn targets, and closures.
 In the release modes the compiler runs the LLVM optimizer over the whole program before code
 generation, so small functions are inlined into their callers, parameter slots become registers,
 and dead code is removed. Panics, error unions, and backtraces keep working the same way in every
-mode; only the speed and size of the result change. Debug mode skips the optimizer so the code
-you run maps closely to the code you wrote.
+mode; only the speed and size of the result change. Debug mode runs only light cleanup (parameter
+slots become registers, obvious folds) with no inlining, so the code you run maps closely to the
+code you wrote and backtraces stay literal, while tight loops do not pay for stack slots.
 
 ### The object cache
 
