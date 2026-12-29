@@ -1,0 +1,199 @@
+/// UTF-8 validation and text helpers over `str` and byte slices.
+///
+/// A `str` is always valid UTF-8. These helpers check byte slices
+/// before they become `str`, count and decode code points, and do
+/// ASCII case conversion into caller-provided buffers. Nothing
+/// here allocates.
+
+const mem = @import("mem")
+
+pub enum(error) Utf8Error {
+    InvalidUtf8
+}
+
+fn is_continuation(b: u8): bool {
+    return b & 0xC0 == 0x80
+}
+
+/// The byte length of the code point starting at `i`, or 0 when
+/// the bytes at `i` are not valid UTF-8.
+fn sequence_len(bytes: []u8, i: usize): usize {
+    const b0 = bytes[i]
+    if b0 < 0x80 { return 1 }
+    if b0 < 0xC2 { return 0 }
+    if b0 < 0xE0 {
+        if i + 1 >= bytes.len || !is_continuation(bytes[i + 1]) { return 0 }
+        return usize(2)
+    }
+    if b0 < 0xF0 {
+        if i + 2 >= bytes.len { return 0 }
+        const b1 = bytes[i + 1]
+        if !is_continuation(b1) || !is_continuation(bytes[i + 2]) { return 0 }
+        if b0 == 0xE0 && b1 < 0xA0 { return 0 }
+        if b0 == 0xED && b1 >= 0xA0 { return 0 }
+        return usize(3)
+    }
+    if b0 < 0xF5 {
+        if i + 3 >= bytes.len { return 0 }
+        const b1 = bytes[i + 1]
+        if !is_continuation(b1) || !is_continuation(bytes[i + 2]) || !is_continuation(bytes[i + 3]) { return 0 }
+        if b0 == 0xF0 && b1 < 0x90 { return 0 }
+        if b0 == 0xF4 && b1 >= 0x90 { return 0 }
+        return usize(4)
+    }
+    return 0
+}
+
+pub fn validate(bytes: []u8): void | Utf8Error {
+    var i: usize = 0
+    while i < bytes.len {
+        const n = sequence_len(bytes, i)
+        if n == 0 { return Utf8Error.InvalidUtf8 }
+        i = i + n
+    }
+    return
+}
+
+pub fn is_valid(bytes: []u8): bool {
+    return !@is_error(validate(bytes))
+}
+
+/// Convert bytes to `str` after validating UTF-8.
+pub fn from_bytes(bytes: []u8): str | Utf8Error {
+    validate(bytes)?
+    return mem.str_from_bytes_unchecked(bytes)
+}
+
+/// Number of Unicode code points in `s`.
+pub fn char_count(s: str): usize {
+    const bytes = mem.bytes_from_str(s)
+    var count: usize = 0
+    var i: usize = 0
+    while i < bytes.len {
+        const n = sequence_len(bytes, i)
+        if n == 0 { return count }
+        count = count + 1
+        i = i + n
+    }
+    return count
+}
+
+/// Decode the code point at byte offset `i`. Returns the code
+/// point and the next byte offset, or null at end of input or on
+/// invalid bytes.
+pub fn decode(s: str, i: usize): ?[u32, usize] {
+    const bytes = mem.bytes_from_str(s)
+    if i >= bytes.len { return null }
+    const n = sequence_len(bytes, i)
+    if n == 0 { return null }
+    const b0 = u32(bytes[i])
+    if n == 1 { return [b0, i + 1] }
+    if n == 2 {
+        return [(b0 & 0x1F) << 6 | u32(bytes[i + 1]) & 0x3F, i + 2]
+    }
+    if n == 3 {
+        return [(b0 & 0x0F) << 12 | (u32(bytes[i + 1]) & 0x3F) << 6 | u32(bytes[i + 2]) & 0x3F, i + 3]
+    }
+    return [(b0 & 0x07) << 18 | (u32(bytes[i + 1]) & 0x3F) << 12 | (u32(bytes[i + 2]) & 0x3F) << 6 | u32(bytes[i + 3]) & 0x3F, i + 4]
+}
+
+/// Encode `code` as UTF-8 into `buf`. Returns bytes written, or
+/// `AllocError.OutOfMemory` when `buf` is too small and
+/// `Utf8Error.InvalidUtf8` for surrogates and out-of-range values.
+pub fn encode(buf: []u8, code: u32): usize | mem.AllocError | Utf8Error {
+    if code >= 0xD800 && code <= 0xDFFF { return Utf8Error.InvalidUtf8 }
+    if code > 0x10FFFF { return Utf8Error.InvalidUtf8 }
+    if code < 0x80 {
+        if buf.len < 1 { return mem.AllocError.OutOfMemory }
+        buf[0] = u8(code)
+        return usize(1)
+    }
+    if code < 0x800 {
+        if buf.len < 2 { return mem.AllocError.OutOfMemory }
+        buf[0] = 0xC0 | u8(code >> 6)
+        buf[1] = 0x80 | u8(code & 0x3F)
+        return usize(2)
+    }
+    if code < 0x10000 {
+        if buf.len < 3 { return mem.AllocError.OutOfMemory }
+        buf[0] = 0xE0 | u8(code >> 12)
+        buf[1] = 0x80 | u8((code >> 6) & 0x3F)
+        buf[2] = 0x80 | u8(code & 0x3F)
+        return usize(3)
+    }
+    if buf.len < 4 { return mem.AllocError.OutOfMemory }
+    buf[0] = 0xF0 | u8(code >> 18)
+    buf[1] = 0x80 | u8((code >> 12) & 0x3F)
+    buf[2] = 0x80 | u8((code >> 6) & 0x3F)
+    buf[3] = 0x80 | u8(code & 0x3F)
+    return usize(4)
+}
+
+pub fn eql(a: str, b: str): bool {
+    return a == b
+}
+
+pub fn starts_with(s: str, prefix: str): bool {
+    if prefix.len > s.len { return false }
+    return s[0..prefix.len] == prefix
+}
+
+pub fn ends_with(s: str, suffix: str): bool {
+    if suffix.len > s.len { return false }
+    return s[s.len - suffix.len..s.len] == suffix
+}
+
+/// Byte offset of the first occurrence of `needle`, or null.
+pub fn index_of(s: str, needle: str): ?usize {
+    if needle.len == 0 { return usize(0) }
+    if needle.len > s.len { return null }
+    var i: usize = 0
+    while i + needle.len <= s.len {
+        if s[i..i + needle.len] == needle { return i }
+        i = i + 1
+    }
+    return null
+}
+
+pub fn ascii_upper(buf: []u8, s: str): str | mem.AllocError {
+    if s.len > buf.len { return mem.AllocError.OutOfMemory }
+    var i: usize = 0
+    while i < s.len {
+        var b = s[i]
+        if b >= u8('a') && b <= u8('z') { b = b - 32 }
+        buf[i] = b
+        i = i + 1
+    }
+    return mem.str_from_bytes_unchecked(buf[0..s.len])
+}
+
+pub fn ascii_lower(buf: []u8, s: str): str | mem.AllocError {
+    if s.len > buf.len { return mem.AllocError.OutOfMemory }
+    var i: usize = 0
+    while i < s.len {
+        var b = s[i]
+        if b >= u8('A') && b <= u8('Z') { b = b + 32 }
+        buf[i] = b
+        i = i + 1
+    }
+    return mem.str_from_bytes_unchecked(buf[0..s.len])
+}
+
+test "string helpers" {
+    assert(is_valid([104, 105]), "valid ascii")
+    assert(!is_valid([0xFF]), "invalid byte")
+    assert(!is_valid([0xC0, 0x80]), "overlong rejected")
+    const s = from_bytes([104, 105])
+    if !@is_error(s) { assert(s == "hi", "from_bytes") }
+    assert(char_count("hello") == 5, "char_count ascii")
+    assert(starts_with("hello", "he"), "starts_with")
+    assert(ends_with("hello", "lo"), "ends_with")
+    assert(index_of("hello", "ll").? == 2, "index_of")
+    var buf: [8]u8
+    const up = ascii_upper(buf[0..8], "hi!")
+    if !@is_error(up) { assert(up == "HI!", "ascii_upper") }
+    const n = encode(buf[0..8], 0x20AC)
+    if !@is_error(n) { assert(n == 3, "encode euro sign") }
+    const decoded = decode("A", 0)
+    assert(decoded != null, "decode present")
+}

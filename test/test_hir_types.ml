@@ -70,13 +70,13 @@ const io = @import("io")
 const fmt = @import("fmt")
 const thread = @import("thread")
 fn read_once(r: io.Reader, buf: []u8): usize | io.IoError {
-    return r.read(buf)?
+    return r.read(r.ctx, buf)?
 }
 fn write_once(w: io.Writer, data: []u8): usize | io.IoError {
-    return w.write(data)?
+    return w.write(w.ctx, data)?
 }
 fn alloc_once(a: mem.Allocator): [*]u8 | mem.AllocError {
-    return a.alloc(16, 8)?
+    return a.alloc(a.ctx, 16, 8)?
 }
 fn greet(name: str, count: i32): void | io.IoError {
     fmt.println("hello {name}")?

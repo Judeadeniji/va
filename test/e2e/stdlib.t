@@ -1,0 +1,74 @@
+Standard library Phase 5 start: real VA packages under stdlib/
+(mem, heap, io, fmt, collections, math, time, string), loaded by
+the driver with canonical package identity. Printing through the
+compiler-backed fmt print family keeps working alongside them.
+
+  $ cat > main.va <<'EOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > const io = @import("io")
+  > const fmt = @import("fmt")
+  > const collections = @import("collections")
+  > const math = @import("math")
+  > const time = @import("time")
+  > const string = @import("string")
+  > fn main(): void | error {
+  >     fmt.println("hello {}", [42])?
+  >     var storage: [4096]u8
+  >     var fixed = heap.fixed(storage[0..4096])
+  >     var alloc = fixed.allocator()
+  >     var xs: collections.List(i32) = collections.list_init(i32, alloc)
+  >     var i: i32 = 0
+  >     while i < 20 {
+  >         xs.push(i)?
+  >         i = i + 1
+  >     }
+  >     fmt.println("list len {} cap {} last {}", [xs.len, xs.cap, xs.get(19).?])?
+  >     xs.deinit()
+  >     var entries: [16]collections.Entry(str, i32)
+  >     var m: collections.Map(str, i32) = collections.str_map_on_buf(i32, entries[0..16])
+  >     m.put("answer", 42)?
+  >     fmt.println("map {} contains {}", [m.map_get("answer").?, m.contains("answer")])?
+  >     var out_buf: [64]u8
+  >     var fw = io.fixed_writer(out_buf[0..64])
+  >     var w = fw.writer()
+  >     fmt.write_str(&w, "n=")?
+  >     fmt.write_i64(&w, math.gcd(48, 36))?
+  >     fmt.println("writer {}", [mem.str_from_bytes_unchecked(fw.written())])?
+  >     const date = time.civil_from_days(11016)
+  >     var date_buf: [16]u8
+  >     fmt.println("date {} weekday {} upper {}", [time.format_iso(date_buf[0..16], date)?, time.weekday(date), string.ascii_upper(out_buf[0..64], "va")?])?
+  >     fmt.println("sqrt ok {}", [math.sqrt(16.0)])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run main.va; echo exit=$?
+  hello 42
+  list len 20 cap 32 last 19
+  map 42 contains true
+  writer n=12
+  date 2000-02-29 weekday 2 upper VA
+  sqrt ok 4
+  exit=0
+
+Per-package test blocks run through va test on each package entry:
+
+  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap io fmt collections math time string; do ../../src/main.exe test "$root/$p/index.va" || echo "FAIL $p"; done
+  ok mem helpers
+  1 passed, 0 failed
+  ok fixed and arena allocators
+  1 passed, 0 failed
+  ok io adapters
+  1 passed, 0 failed
+  ok fmt helpers
+  1 passed, 0 failed
+  ok list on buffer and allocator
+  ok map on buffer
+  ok string builder
+  3 passed, 0 failed
+  ok math helpers
+  1 passed, 0 failed
+  ok time calendar
+  1 passed, 0 failed
+  ok string helpers
+  1 passed, 0 failed

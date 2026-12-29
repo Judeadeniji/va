@@ -1,0 +1,207 @@
+/// Byte stream interfaces and in-memory adapters.
+///
+/// `Reader` and `Writer` are explicit vtables: a context pointer
+/// plus function fields. There is no hidden buffering or global
+/// stream state. `io.stdout`, `io.stderr`, and `io.stdin` are
+/// provided by the hosted runtime; everything in this file is
+/// freestanding and works over caller-provided buffers.
+
+pub enum(error) IoError {
+    WriteFailed,
+    ReadFailed,
+    UnexpectedEof,
+    NoSpaceLeft
+}
+
+pub struct Reader {
+    pub ctx: *u8,
+    pub read: fn(ctx: *u8, buf: []u8): usize | IoError
+}
+
+pub struct Writer {
+    pub ctx: *u8,
+    pub write: fn(ctx: *u8, data: []u8): usize | IoError,
+    pub flush: fn(ctx: *u8): void | IoError
+}
+
+fn sink_write(ctx: *u8, data: []u8): usize | IoError {
+    _ = ctx
+    return data.len
+}
+
+fn sink_flush(ctx: *u8): void | IoError {
+    _ = ctx
+    return
+}
+
+/// A writer that discards everything and always succeeds.
+pub fn sink(): Writer {
+    const write = fn(ctx: *u8, data: []u8): usize | IoError { return sink_write(ctx, data) }
+    const flush = fn(ctx: *u8): void | IoError { return sink_flush(ctx) }
+    return Writer { ctx: unsafe { @ptr_cast(0) }, write: write, flush: flush }
+}
+
+fn empty_read(ctx: *u8, buf: []u8): usize | IoError {
+    _ = ctx
+    _ = buf
+    return usize(0)
+}
+
+/// A reader that is always at end of input.
+pub fn empty(): Reader {
+    const read = fn(ctx: *u8, buf: []u8): usize | IoError { return empty_read(ctx, buf) }
+    return Reader { ctx: unsafe { @ptr_cast(0) }, read: read }
+}
+
+fn zero_read(ctx: *u8, buf: []u8): usize | IoError {
+    _ = ctx
+    var i: usize = 0
+    while i < buf.len {
+        buf[i] = 0
+        i = i + 1
+    }
+    return buf.len
+}
+
+/// A reader that fills every buffer with zero bytes, forever.
+pub fn zero(): Reader {
+    const read = fn(ctx: *u8, buf: []u8): usize | IoError { return zero_read(ctx, buf) }
+    return Reader { ctx: unsafe { @ptr_cast(0) }, read: read }
+}
+
+/// Reads from a caller-provided byte slice.
+pub struct SliceReader {
+    buf: []u8,
+    offset: usize
+}
+
+pub fn slice_reader(buf: []u8): SliceReader {
+    return SliceReader { buf: buf, offset: 0 }
+}
+
+fn slice_read(ctx: *u8, buf: []u8): usize | IoError {
+    var state: *SliceReader = unsafe { @ptr_cast(ctx) }
+    var n: usize = 0
+    while n < buf.len && state.offset < state.buf.len {
+        buf[n] = state.buf[state.offset]
+        state.offset = state.offset + 1
+        n = n + 1
+    }
+    return n
+}
+
+pub fn reader(self: *SliceReader): Reader {
+    const read = fn(ctx: *u8, buf: []u8): usize | IoError { return slice_read(ctx, buf) }
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return Reader { ctx: ctx, read: read }
+}
+
+pub fn remaining(self: SliceReader): usize {
+    return self.buf.len - self.offset
+}
+
+/// Writes into a caller-provided byte slice. Writing past the end
+/// returns `IoError.NoSpaceLeft` after filling what fits.
+pub struct FixedWriter {
+    buf: []u8,
+    len: usize
+}
+
+pub fn fixed_writer(buf: []u8): FixedWriter {
+    return FixedWriter { buf: buf, len: 0 }
+}
+
+fn fixed_write(ctx: *u8, data: []u8): usize | IoError {
+    var state: *FixedWriter = unsafe { @ptr_cast(ctx) }
+    var n: usize = 0
+    while n < data.len && state.len < state.buf.len {
+        state.buf[state.len] = data[n]
+        state.len = state.len + 1
+        n = n + 1
+    }
+    if n < data.len { return IoError.NoSpaceLeft }
+    return n
+}
+
+fn fixed_flush(ctx: *u8): void | IoError {
+    _ = ctx
+    return
+}
+
+pub fn writer(self: *FixedWriter): Writer {
+    const write = fn(ctx: *u8, data: []u8): usize | IoError { return fixed_write(ctx, data) }
+    const flush = fn(ctx: *u8): void | IoError { return fixed_flush(ctx) }
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return Writer { ctx: ctx, write: write, flush: flush }
+}
+
+/// The bytes written so far.
+pub fn written(self: FixedWriter): []u8 {
+    return self.buf[0..self.len]
+}
+
+pub fn reset_writer(self: *FixedWriter): void {
+    self.len = 0
+    return
+}
+
+/// Write all of `data`, retrying short writes.
+pub fn write_all(w: *Writer, data: []u8): void | IoError {
+    var offset: usize = 0
+    while offset < data.len {
+        const n = w.write(w.ctx, data[offset..data.len])?
+        if n == 0 { return IoError.WriteFailed }
+        offset = offset + n
+    }
+    return
+}
+
+/// Read until `buf` is full or input ends. End of input before
+/// `buf` is full returns `IoError.UnexpectedEof`.
+pub fn read_exact(r: *Reader, buf: []u8): void | IoError {
+    var offset: usize = 0
+    while offset < buf.len {
+        const n = r.read(r.ctx, buf[offset..buf.len])?
+        if n == 0 { return IoError.UnexpectedEof }
+        offset = offset + n
+    }
+    return
+}
+
+/// Copy from `src` to `dst` through caller-provided `scratch`.
+/// Returns the total number of bytes copied.
+pub fn copy_buf(dst: *Writer, src: *Reader, scratch: []u8): usize | IoError {
+    var total: usize = 0
+    while true {
+        const n = src.read(src.ctx, scratch)?
+        if n == 0 { return total }
+        write_all(dst, scratch[0..n])?
+        total = total + n
+    }
+    return total
+}
+
+test "io adapters" {
+    var out_buf: [16]u8
+    var fw = fixed_writer(out_buf[0..16])
+    var w = fw.writer()
+    assert(!@is_error(write_all(&w, [104, 105])), "write_all hi")
+    assert(fw.written().len == 2, "written len")
+    assert(fw.written()[0] == 104, "written byte")
+
+    var in_buf: [4]u8 = [1, 2, 3, 4]
+    var sr = slice_reader(in_buf[0..4])
+    var r = sr.reader()
+    var got: [4]u8
+    assert(!@is_error(read_exact(&r, got[0..4])), "read_exact")
+    assert(got[3] == 4, "read byte")
+    assert(sr.remaining() == 0, "remaining")
+
+    var sink_w = sink()
+    assert(!@is_error(write_all(&sink_w, [1, 2, 3])), "sink write")
+
+    var zero_r = zero()
+    var zeros: [3]u8 = [9, 9, 9]
+    assert(!@is_error(read_exact(&zero_r, zeros[0..3])), "zero read")
+    assert(zeros[0] == 0 && zeros[2] == 0, "zero bytes")
+}

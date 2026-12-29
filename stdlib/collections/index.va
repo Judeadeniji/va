@@ -1,0 +1,365 @@
+/// Growable containers with explicit storage.
+///
+/// `List(T)` and `Map(K, V)` are type functions. Storage is never
+/// hidden: a container either writes into a caller-provided buffer
+/// (`list_on_buf`, `map_on_buf`, growth returns
+/// `AllocError.OutOfMemory` when full) or grows through an explicit
+/// `mem.Allocator` (`list_init`, `map_init`). Call `deinit` to
+/// return allocator-backed storage.
+
+const mem = @import("mem")
+
+pub fn List(T: type): type {
+    return struct {
+        pub items: []T,
+        pub len: usize,
+        pub cap: usize,
+        alloc: ?mem.Allocator
+    }
+}
+
+/// A list writing into `buf`. It cannot grow past `buf.len`.
+pub fn list_on_buf(T: type, buf: []T): List(T) {
+    return { items: buf, len: 0, cap: buf.len, alloc: null }
+}
+
+/// An empty list that grows through `alloc`.
+pub fn list_init(T: type, alloc: mem.Allocator): List(T) {
+    const empty: []T = mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0)
+    return { items: empty, len: 0, cap: 0, alloc: alloc }
+}
+
+pub fn is_empty(T: type, self: List(T)): bool {
+    return self.len == 0
+}
+
+fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
+    if needed <= self.cap { return }
+    if self.alloc == null { return mem.AllocError.OutOfMemory }
+    var alloc = self.alloc.?
+    var new_cap = self.cap * 2
+    if new_cap < 4 { new_cap = 4 }
+    while new_cap < needed { new_cap = new_cap * 2 }
+    const raw = alloc.alloc(alloc.ctx, new_cap * @size_of(T), @align_of(T))?
+    var fresh: [*]T = unsafe { @ptr_cast(raw) }
+    var i: usize = 0
+    while i < self.len {
+        unsafe { fresh[i] = self.items[i] }
+        i = i + 1
+    }
+    if self.cap > 0 {
+        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
+        alloc.free(alloc.ctx, old_raw, self.cap * @size_of(T), @align_of(T))
+    }
+    self.items = mem.slice_from_ptr(T, fresh, new_cap)
+    self.cap = new_cap
+    return
+}
+
+/// Append `value`, growing through the allocator when needed.
+pub fn push(T: type, self: *List(T), value: T): void | mem.AllocError {
+    list_grow(T, self, self.len + 1)?
+    self.items[self.len] = value
+    self.len = self.len + 1
+    return
+}
+
+/// Append every element of `values`.
+pub fn append(T: type, self: *List(T), values: []T): void | mem.AllocError {
+    var i: usize = 0
+    while i < values.len {
+        self.push(values[i])?
+        i = i + 1
+    }
+    return
+}
+
+/// Remove and return the last element, or null when empty.
+pub fn pop(T: type, self: *List(T)): ?T {
+    if self.len == 0 { return null }
+    self.len = self.len - 1
+    return self.items[self.len]
+}
+
+/// The element at `index`, or null when out of bounds.
+pub fn get(T: type, self: List(T), index: usize): ?T {
+    if index >= self.len { return null }
+    return self.items[index]
+}
+
+/// Replace the element at `index`. Returns false when out of bounds.
+pub fn set(T: type, self: *List(T), index: usize, value: T): bool {
+    if index >= self.len { return false }
+    self.items[index] = value
+    return true
+}
+
+/// Drop all elements, keeping the storage.
+pub fn clear(T: type, self: *List(T)): void {
+    self.len = 0
+    return
+}
+
+/// The live elements as a slice.
+pub fn view(T: type, self: List(T)): []T {
+    return self.items[0..self.len]
+}
+
+/// Return allocator-backed storage. A buffer-backed list does
+/// nothing here; the caller still owns the buffer.
+pub fn deinit(T: type, self: *List(T)): void {
+    if self.cap > 0 && self.alloc != null {
+        var alloc = self.alloc.?
+        const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
+        alloc.free(alloc.ctx, raw, self.cap * @size_of(T), @align_of(T))
+    }
+    self.len = 0
+    self.cap = 0
+    return
+}
+
+/// A growable byte buffer.
+pub const Bytes = List(u8)
+
+pub fn bytes_on_buf(buf: []u8): List(u8) {
+    return list_on_buf(u8, buf)
+}
+
+pub fn bytes_init(alloc: mem.Allocator): List(u8) {
+    return list_init(u8, alloc)
+}
+
+/// A growable UTF-8 string. Text appended with `push_str` is
+/// already valid UTF-8 because it starts as `str`.
+pub struct String {
+    pub bytes: List(u8)
+}
+
+pub fn string_on_buf(buf: []u8): String {
+    return String { bytes: list_on_buf(u8, buf) }
+}
+
+pub fn string_init(alloc: mem.Allocator): String {
+    return String { bytes: list_init(u8, alloc) }
+}
+
+pub fn string_len(self: String): usize {
+    return self.bytes.len
+}
+
+pub fn as_str(self: String): str {
+    return mem.str_from_bytes_unchecked(self.bytes.view())
+}
+
+pub fn push_str(self: *String, s: str): void | mem.AllocError {
+    self.bytes.append(mem.bytes_from_str(s))?
+    return
+}
+
+pub fn string_deinit(self: *String): void {
+    self.bytes.deinit()
+    return
+}
+
+pub fn Entry(K: type, V: type): type {
+    return struct { pub key: K, pub value: V, pub used: bool, pub deleted: bool }
+}
+
+/// An open-addressing hash map. Hash and equality are explicit:
+/// there is no default hash for an arbitrary key type. Use
+/// `str_map_on_buf` or `int_map_on_buf` for common keys.
+pub fn Map(K: type, V: type): type {
+    return struct {
+        pub entries: []Entry(K, V),
+        pub len: usize,
+        pub cap: usize,
+        alloc: ?mem.Allocator,
+        hash: fn(k: K): u64,
+        eq: fn(a: K, b: K): bool
+    }
+}
+
+/// A map writing into a caller-provided, zeroed entry buffer. The
+/// buffer length should be a power of two for even probing.
+pub fn map_on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
+    return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq }
+}
+
+/// An empty map that grows through `alloc`.
+pub fn map_init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
+    const empty: []Entry(K, V) = mem.slice_from_ptr(Entry(K, V), unsafe { @ptr_cast(0) }, 0)
+    return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq }
+}
+
+fn map_slot(K: type, V: type, self: *Map(K, V), key: K): usize {
+    var index = usize(self.hash(key) % u64(self.cap))
+    var probes: usize = 0
+    while probes < self.cap {
+        const entry = self.entries[index]
+        if !entry.used { return index }
+        if !entry.deleted && self.eq(entry.key, key) { return index }
+        index = (index + 1) % self.cap
+        probes = probes + 1
+    }
+    return self.cap
+}
+
+fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
+    if self.alloc == null { return mem.AllocError.OutOfMemory }
+    var alloc = self.alloc.?
+    var new_cap = self.cap * 2
+    if new_cap < 16 { new_cap = 16 }
+    const raw = alloc.alloc(alloc.ctx, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V)))?
+    var fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
+    var i: usize = 0
+    while i < new_cap {
+        var zero: Entry(K, V)
+        unsafe { fresh[i] = zero }
+        i = i + 1
+    }
+    const old_entries = self.entries
+    const old_cap = self.cap
+    self.entries = mem.slice_from_ptr(Entry(K, V), fresh, new_cap)
+    self.cap = new_cap
+    self.len = 0
+    i = 0
+    while i < old_cap {
+        const entry = old_entries[i]
+        if entry.used && !entry.deleted {
+            const slot = map_slot(K, V, self, entry.key)
+            self.entries[slot] = entry
+            self.len = self.len + 1
+        }
+        i = i + 1
+    }
+    if old_cap > 0 {
+        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), old_entries)) }
+        alloc.free(alloc.ctx, old_raw, old_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V)))
+    }
+    return
+}
+
+/// Insert or replace the value for `key`.
+pub fn put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.AllocError {
+    if self.cap == 0 || (self.len + 1) * 10 > self.cap * 7 {
+        map_grow(K, V, self)?
+    }
+    const slot = map_slot(K, V, self, key)
+    if slot >= self.cap { return mem.AllocError.OutOfMemory }
+    if !self.entries[slot].used || self.entries[slot].deleted {
+        self.len = self.len + 1
+    }
+    self.entries[slot] = { key: key, value: value, used: true, deleted: false }
+    return
+}
+
+/// The value for `key`, or null when absent.
+pub fn map_get(K: type, V: type, self: Map(K, V), key: K): ?V {
+    if self.cap == 0 { return null }
+    var copy = self
+    const slot = map_slot(K, V, &copy, key)
+    if slot >= self.cap { return null }
+    const entry = self.entries[slot]
+    if !entry.used || entry.deleted { return null }
+    return entry.value
+}
+
+pub fn contains(K: type, V: type, self: Map(K, V), key: K): bool {
+    if self.cap == 0 { return false }
+    var copy = self
+    const slot = map_slot(K, V, &copy, key)
+    if slot >= self.cap { return false }
+    const entry = self.entries[slot]
+    return entry.used && !entry.deleted
+}
+
+/// Remove `key`. Returns true when it was present.
+pub fn remove(K: type, V: type, self: *Map(K, V), key: K): bool {
+    if self.cap == 0 { return false }
+    const slot = map_slot(K, V, self, key)
+    if slot >= self.cap { return false }
+    if !self.entries[slot].used || self.entries[slot].deleted { return false }
+    self.entries[slot].deleted = true
+    self.len = self.len - 1
+    return true
+}
+
+pub fn map_deinit(K: type, V: type, self: *Map(K, V)): void {
+    if self.cap > 0 && self.alloc != null {
+        var alloc = self.alloc.?
+        const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), self.entries)) }
+        alloc.free(alloc.ctx, raw, self.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V)))
+    }
+    self.len = 0
+    self.cap = 0
+    return
+}
+
+fn hash_str(s: str): u64 {
+    var h: u64 = 14695981039346656037
+    var i: usize = 0
+    while i < s.len {
+        h = (h ^ u64(s[i])) *% 1099511628211
+        i = i + 1
+    }
+    return h
+}
+
+fn eq_str(a: str, b: str): bool {
+    return a == b
+}
+
+fn hash_i64(n: i64): u64 {
+    var h = u64(n) *% 11400714819323198485
+    h = h ^ (h >> 32)
+    return h
+}
+
+fn eq_i64(a: i64, b: i64): bool {
+    return a == b
+}
+
+/// A `str` keyed map over a caller-provided entry buffer.
+pub fn str_map_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
+    const hash = fn(k: str): u64 { return hash_str(k) }
+    const eq = fn(a: str, b: str): bool { return eq_str(a, b) }
+    return map_on_buf(str, V, entries, hash, eq)
+}
+
+/// An `i64` keyed map over a caller-provided entry buffer.
+pub fn int_map_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
+    const hash = fn(k: i64): u64 { return hash_i64(k) }
+    const eq = fn(a: i64, b: i64): bool { return eq_i64(a, b) }
+    return map_on_buf(i64, V, entries, hash, eq)
+}
+
+test "list on buffer and allocator" {
+    var buf: [4]i32
+    var xs: List(i32) = list_on_buf(i32, buf[0..4])
+    assert(!@is_error(xs.push(40)), "push 40")
+    assert(!@is_error(xs.push(2)), "push 2")
+    assert(xs.len == 2, "list len")
+    assert(xs.get(0).? == 40, "list get")
+    assert(xs.pop().? == 2, "list pop")
+    assert(xs.view().len == 1, "list view")
+}
+
+test "map on buffer" {
+    var entries: [16]Entry(str, i32)
+    var m: Map(str, i32) = str_map_on_buf(i32, entries[0..16])
+    assert(!@is_error(m.put("answer", 42)), "map put")
+    assert(m.map_get("answer").? == 42, "map get")
+    assert(m.contains("answer"), "map contains")
+    assert(m.map_get("missing") == null, "map missing")
+    assert(m.remove("answer"), "map remove")
+    assert(!m.contains("answer"), "map removed")
+}
+
+test "string builder" {
+    var buf: [32]u8
+    var s = string_on_buf(buf[0..32])
+    assert(!@is_error(s.push_str("hello ")), "push_str hello")
+    assert(!@is_error(s.push_str("world")), "push_str world")
+    assert(s.as_str() == "hello world", "string contents")
+    assert(s.string_len() == 11, "string len")
+}

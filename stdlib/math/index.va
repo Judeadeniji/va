@@ -1,0 +1,292 @@
+/// Freestanding math with no libm dependency.
+///
+/// Integer helpers are exact. Float helpers use range reduction
+/// plus polynomial or Newton iteration and are accurate to about
+/// 1e-12 relative error over ordinary ranges; they are not
+/// correctly rounded replacements for a platform libm.
+
+pub const PI: f64 = 3.141592653589793
+pub const TAU: f64 = 6.283185307179586
+pub const E: f64 = 2.718281828459045
+
+pub fn abs(T: type, x: T): T {
+    const zero: T = x - x
+    if x < zero { return zero - x }
+    return x
+}
+
+pub fn min(T: type, a: T, b: T): T {
+    if a < b { return a }
+    return b
+}
+
+pub fn max(T: type, a: T, b: T): T {
+    if a > b { return a }
+    return b
+}
+
+pub fn clamp(T: type, x: T, lo: T, hi: T): T {
+    return min(T, max(T, x, lo), hi)
+}
+
+pub fn gcd(a: i64, b: i64): i64 {
+    var x = abs(i64, a)
+    var y = abs(i64, b)
+    while y != 0 {
+        const r = x % y
+        x = y
+        y = r
+    }
+    return x
+}
+
+pub fn pow_i64(base: i64, exp: u32): i64 {
+    var result: i64 = 1
+    var b = base
+    var e = exp
+    while e > 0 {
+        if e % 2 == 1 { result = result * b }
+        e = e / 2
+        if e > 0 { b = b * b }
+    }
+    return result
+}
+
+pub fn checked_add(a: i64, b: i64): ?i64 {
+    if b > 0 && a > 9223372036854775807 - b { return null }
+    if b < 0 && a < -9223372036854775807 - 1 - b { return null }
+    return a + b
+}
+
+pub fn checked_sub(a: i64, b: i64): ?i64 {
+    if b < 0 && a > 9223372036854775807 + b { return null }
+    if b > 0 && a < -9223372036854775807 - 1 + b { return null }
+    return a - b
+}
+
+pub fn checked_mul(a: i64, b: i64): ?i64 {
+    if a == 0 || b == 0 { return i64(0) }
+    if a == -1 && b == -9223372036854775807 - 1 { return null }
+    if b == -1 && a == -9223372036854775807 - 1 { return null }
+    const r = a *% b
+    if r / a != b { return null }
+    return r
+}
+
+pub fn wrapping_add(a: i64, b: i64): i64 {
+    return a +% b
+}
+
+pub fn wrapping_sub(a: i64, b: i64): i64 {
+    return a -% b
+}
+
+pub fn wrapping_mul(a: i64, b: i64): i64 {
+    return a *% b
+}
+
+pub fn saturating_add(a: i64, b: i64): i64 {
+    const r = checked_add(a, b)
+    if r == null {
+        if b > 0 { return 9223372036854775807 }
+        return -9223372036854775807 - 1
+    }
+    return r.?
+}
+
+pub fn saturating_sub(a: i64, b: i64): i64 {
+    const r = checked_sub(a, b)
+    if r == null {
+        if b < 0 { return 9223372036854775807 }
+        return -9223372036854775807 - 1
+    }
+    return r.?
+}
+
+pub fn is_nan(x: f64): bool {
+    return x != x
+}
+
+pub fn is_inf(x: f64): bool {
+    return x > 1.7976931348623157e308 || x < -1.7976931348623157e308
+}
+
+pub fn trunc(x: f64): f64 {
+    if is_nan(x) || is_inf(x) { return x }
+    if x >= 9007199254740992.0 || x <= -9007199254740992.0 { return x }
+    return f64(i64(x))
+}
+
+pub fn floor(x: f64): f64 {
+    const t = trunc(x)
+    if x < 0.0 && t != x { return t - 1.0 }
+    return t
+}
+
+pub fn ceil(x: f64): f64 {
+    const t = trunc(x)
+    if x > 0.0 && t != x { return t + 1.0 }
+    return t
+}
+
+pub fn round(x: f64): f64 {
+    if x >= 0.0 { return floor(x + 0.5) }
+    return ceil(x - 0.5)
+}
+
+/// Remainder with the sign of `x`, like C `fmod`, computed without
+/// the float `%` operator so no libm symbol is needed.
+pub fn remainder(x: f64, y: f64): f64 {
+    if y == 0.0 || is_nan(x) || is_nan(y) || is_inf(x) { return 0.0 / 0.0 }
+    const q = trunc(x / y)
+    return x - q * y
+}
+
+pub fn sqrt(x: f64): f64 {
+    if x < 0.0 { return 0.0 / 0.0 }
+    if x == 0.0 || is_nan(x) || is_inf(x) { return x }
+    var guess = x
+    if guess < 1.0 { guess = 1.0 }
+    var i: usize = 0
+    while i < 80 {
+        const next = 0.5 * (guess + x / guess)
+        if abs(f64, next - guess) <= 1e-15 * next { return next }
+        guess = next
+        i = i + 1
+    }
+    return guess
+}
+
+pub fn exp(x: f64): f64 {
+    if is_nan(x) { return x }
+    if x > 709.0 { return 1.0 / 0.0 }
+    if x < -745.0 { return 0.0 }
+    const k = round(x / 0.6931471805599453)
+    const r = x - k * 0.6931471805599453
+    var sum: f64 = 1.0
+    var term: f64 = 1.0
+    var n: usize = 1
+    while n <= 20 {
+        term = term * r / f64(n)
+        sum = sum + term
+        n = n + 1
+    }
+    var result = sum
+    var e = i64(k)
+    while e > 0 {
+        result = result * 2.0
+        e = e - 1
+    }
+    while e < 0 {
+        result = result / 2.0
+        e = e + 1
+    }
+    return result
+}
+
+pub fn log(x: f64): f64 {
+    if x < 0.0 { return 0.0 / 0.0 }
+    if x == 0.0 { return -1.0 / 0.0 }
+    if is_nan(x) || is_inf(x) { return x }
+    var m = x
+    var e: i64 = 0
+    while m >= 2.0 {
+        m = m / 2.0
+        e = e + 1
+    }
+    while m < 1.0 {
+        m = m * 2.0
+        e = e - 1
+    }
+    const z = (m - 1.0) / (m + 1.0)
+    const z2 = z * z
+    var sum: f64 = 0.0
+    var term = z
+    var n: usize = 1
+    while n <= 39 {
+        sum = sum + term / f64(n)
+        term = term * z2
+        n = n + 2
+    }
+    return 2.0 * sum + f64(e) * 0.6931471805599453
+}
+
+fn reduce_angle(x: f64): f64 {
+    var r = remainder(x, TAU)
+    if r > PI { r = r - TAU }
+    if r < -PI { r = r + TAU }
+    return r
+}
+
+pub fn sin(x: f64): f64 {
+    if is_nan(x) || is_inf(x) { return 0.0 / 0.0 }
+    const r = reduce_angle(x)
+    const r2 = r * r
+    var sum = r
+    var term = r
+    var n: usize = 3
+    while n <= 25 {
+        term = -term * r2 / f64((n - 1) * n)
+        sum = sum + term
+        n = n + 2
+    }
+    return sum
+}
+
+pub fn cos(x: f64): f64 {
+    if is_nan(x) || is_inf(x) { return 0.0 / 0.0 }
+    const r = reduce_angle(x)
+    const r2 = r * r
+    var sum: f64 = 1.0
+    var term: f64 = 1.0
+    var n: usize = 2
+    while n <= 26 {
+        term = -term * r2 / f64((n - 1) * n)
+        sum = sum + term
+        n = n + 2
+    }
+    return sum
+}
+
+pub fn pow_f64(x: f64, exp: i32): f64 {
+    if exp == 0 { return 1.0 }
+    var e = exp
+    var base = x
+    if e < 0 {
+        base = 1.0 / x
+        e = -e
+    }
+    var result: f64 = 1.0
+    while e > 0 {
+        if e % 2 == 1 { result = result * base }
+        e = e / 2
+        if e > 0 { base = base * base }
+    }
+    return result
+}
+
+fn near(a: f64, b: f64): bool {
+    return abs(f64, a - b) < 1e-9
+}
+
+test "math helpers" {
+    assert(abs(i64, -5) == 5, "abs int")
+    assert(abs(f64, -2.5) == 2.5, "abs float")
+    assert(min(i32, 3, 7) == 3, "min")
+    assert(max(i32, 3, 7) == 7, "max")
+    assert(gcd(48, 36) == 12, "gcd")
+    assert(pow_i64(2, 10) == 1024, "pow_i64")
+    assert(checked_add(9223372036854775807, 1) == null, "checked_add overflow")
+    assert(checked_mul(6, 7).? == 42, "checked_mul")
+    assert(saturating_add(9223372036854775807, 1) == 9223372036854775807, "saturating_add")
+    assert(floor(-1.5) == -2.0, "floor")
+    assert(ceil(-1.5) == -1.0, "ceil")
+    assert(round(2.5) == 3.0, "round")
+    assert(near(sqrt(2.0), 1.4142135623730951), "sqrt")
+    assert(near(exp(1.0), E), "exp")
+    assert(near(log(E), 1.0), "log")
+    assert(near(sin(PI / 2.0), 1.0), "sin")
+    assert(near(cos(PI), -1.0), "cos")
+    assert(near(remainder(7.5, 2.0), 1.5), "remainder")
+    assert(pow_f64(2.0, -2) == 0.25, "pow_f64")
+}

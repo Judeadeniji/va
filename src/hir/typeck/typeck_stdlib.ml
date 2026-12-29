@@ -1,9 +1,10 @@
 open Typeck_state
 
-(** Known standard-library surface used by HIR before [stdlib/] exists:
-    [builtin] members, vtable interfaces ([mem.Allocator], [io.Reader],
-    [io.Writer]), [fmt] entry points, and [thread] spawn/scope shapes (D-STD-10,
-    D-CON-2). This is a checker table, not a runtime. *)
+(** Known standard-library surface for compiler-backed members: [builtin],
+    hosted [fmt] print family and [io] stdio, [thread] spawn/scope shapes, and
+    vtable field shapes for contexts where the real [stdlib/] packages were not
+    loaded (in-memory tests). Real package declarations take precedence when
+    present. *)
 
 let fn_ty params ret : Hir.ty =
   Hir.Ty_fn { Hir.params; ret; variadic = false; comptime_params = [] }
@@ -154,45 +155,6 @@ let method_ty ~struct_fields ctx ty name =
       Some (fn_ty [] Hir.Ty_bool)
   | Hir.Ty_named [ "backdrop"; "CancelSource" ], ("close" | "cancel") ->
       Some (fn_ty [] Hir.Ty_void)
-  | Hir.Ty_named [ "mem"; "Allocator" ], "alloc" ->
-      Some
-        (fn_ty
-           [ param "len" usize; param "align" usize ]
-           (Hir.Ty_error_union
-              ( Hir.Ty_many_pointer (Hir.Ty_int Hir.U8),
-                [ [ "mem"; "AllocError" ] ] )))
-  | Hir.Ty_named [ "mem"; "Allocator" ], "resize" ->
-      Some
-        (fn_ty
-           [
-             param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
-             param "old" usize;
-             param "new" usize;
-             param "align" usize;
-           ]
-           Hir.Ty_bool)
-  | Hir.Ty_named [ "mem"; "Allocator" ], "free" ->
-      Some
-        (fn_ty
-           [
-             param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
-             param "len" usize;
-             param "align" usize;
-           ]
-           Hir.Ty_void)
-  | Hir.Ty_named [ "io"; "Reader" ], "read" ->
-      Some
-        (fn_ty
-           [ param "buf" slice_u8 ]
-           (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
-  | Hir.Ty_named [ "io"; "Writer" ], "write" ->
-      Some
-        (fn_ty
-           [ param "data" const_slice_u8 ]
-           (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
-  | Hir.Ty_named [ "io"; "Writer" ], "flush" ->
-      Some
-        (fn_ty [] (Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ])))
   | Hir.Ty_slice _, "len" -> Some usize
   | Hir.Ty_array (Some n, _), "len" ->
       ignore n;
@@ -204,7 +166,60 @@ let method_ty ~struct_fields ctx ty name =
           match List.find_opt (fun f -> f.Hir.fname = name) fields with
           | Some f -> Some f.Hir.fty
           | None -> None)
-      | None -> None)
+      | None -> (
+          (* Surface vtable shapes, matching stdlib/mem and
+             stdlib/io, for contexts without loaded packages. *)
+          let ctx_ty = Hir.Ty_pointer (Hir.Ty_int Hir.U8) in
+          match (path, name) with
+          | ( ([ "mem"; "Allocator" ] | [ "io"; "Reader" ] | [ "io"; "Writer" ]),
+              "ctx" ) ->
+              Some ctx_ty
+          | [ "mem"; "Allocator" ], "alloc" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty; param "len" usize; param "align" usize;
+                   ]
+                   (Hir.Ty_error_union
+                      ( Hir.Ty_many_pointer (Hir.Ty_int Hir.U8),
+                        [ [ "mem"; "AllocError" ] ] )))
+          | [ "mem"; "Allocator" ], "resize" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty;
+                     param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+                     param "old" usize;
+                     param "new" usize;
+                     param "align" usize;
+                   ]
+                   Hir.Ty_bool)
+          | [ "mem"; "Allocator" ], "free" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty;
+                     param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+                     param "len" usize;
+                     param "align" usize;
+                   ]
+                   Hir.Ty_void)
+          | [ "io"; "Reader" ], "read" ->
+              Some
+                (fn_ty
+                   [ param "ctx" ctx_ty; param "buf" slice_u8 ]
+                   (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
+          | [ "io"; "Writer" ], "write" ->
+              Some
+                (fn_ty
+                   [ param "ctx" ctx_ty; param "data" slice_u8 ]
+                   (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
+          | [ "io"; "Writer" ], "flush" ->
+              Some
+                (fn_ty
+                   [ param "ctx" ctx_ty ]
+                   (Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ])))
+          | _ -> None))
   | Hir.Ty_record fields, _ -> (
       match List.find_opt (fun (n, _, _) -> n = name) fields with
       | Some (_, t, _) -> Some t

@@ -7,7 +7,9 @@ let target_of_config (config : Cli.config) =
   { base with mode = config.mode; freestanding = config.freestanding }
 
 let canonical_path path =
-  try Unix.realpath path with Unix.Unix_error _ -> path
+  match Driver_modules.stdlib_identity_of_path path with
+  | Some identity -> identity
+  | None -> ( try Unix.realpath path with Unix.Unix_error _ -> path)
 
 let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
   if List.mem file visited then
@@ -29,9 +31,13 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                   Driver_modules.resolve_import_path ~from_file:file literal
                 with
                 | Some _ as p -> p
-                | None ->
-                    Driver_modules.resolve_manifest_import ~target
-                      ~from_file:file literal
+                | None -> (
+                    match
+                      Driver_modules.resolve_manifest_import ~target
+                        ~from_file:file literal
+                    with
+                    | Some _ as p -> p
+                    | None -> Driver_modules.stdlib_package_path literal)
               with
               | None ->
                   if List.mem literal Driver_modules.stdlib_names then

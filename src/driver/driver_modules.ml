@@ -256,6 +256,53 @@ let stdlib_names =
     "sys";
   ]
 
+(* Standard library packages are ordinary VA sources under
+   [stdlib/<pkg>/index.va] in the toolchain root. Their canonical
+   module identity is the package name itself, so nominal types are
+   [mem.Allocator], [io.Writer], and so on everywhere. Packages
+   without a source tree yet (builtin, thread, backdrop, fs, os,
+   sync, testing, debug, sys) stay compiler-backed. *)
+let stdlib_root () =
+  let candidates =
+    (match Sys.getenv_opt "VA_STDLIB_DIR" with
+      | Some dir -> [ dir ]
+      | None -> [])
+    @ [
+        Filename.concat (Filename.dirname Sys.executable_name) "../../../stdlib";
+        Filename.concat (Filename.dirname Sys.executable_name) "../stdlib";
+        "stdlib";
+      ]
+  in
+  List.find_opt
+    (fun dir -> Sys.file_exists (Filename.concat dir "mem/index.va"))
+    candidates
+
+let stdlib_package_path literal =
+  if List.mem literal stdlib_names then
+    match stdlib_root () with
+    | Some root ->
+        let path = Filename.concat (Filename.concat root literal) "index.va" in
+        if Sys.file_exists path then Some path else None
+    | None -> None
+  else None
+
+let stdlib_identity_of_path path =
+  match stdlib_root () with
+  | None -> None
+  | Some root ->
+      let root = try Unix.realpath root with Unix.Unix_error _ -> root in
+      let path = try Unix.realpath path with Unix.Unix_error _ -> path in
+      let prefix = root ^ Filename.dir_sep in
+      if String.starts_with ~prefix path then
+        let rest =
+          String.sub path (String.length prefix)
+            (String.length path - String.length prefix)
+        in
+        match String.split_on_char '/' rest with
+        | pkg :: _ when List.mem pkg stdlib_names -> Some pkg
+        | _ -> None
+      else None
+
 let import_error ?target ~from_file literal =
   match import_escape_error ~from_file literal with
   | Some _ as msg -> msg
@@ -388,7 +435,10 @@ let check_import_graph ?target ~skip_manifest entry =
   let resolve ~from_file literal =
     match resolve_import_path ~from_file literal with
     | Some _ as path -> path
-    | None -> resolve_manifest_import ?target ~from_file literal
+    | None -> (
+        match resolve_manifest_import ?target ~from_file literal with
+        | Some _ as path -> path
+        | None -> stdlib_package_path literal)
   in
   let validate_dep_manifest file =
     match find_manifest file with
