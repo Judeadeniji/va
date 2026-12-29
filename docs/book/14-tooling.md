@@ -366,7 +366,7 @@ when there is one.
 speaks standard LSP (UTF-16 positions, full-document sync) and advertises diagnostics, formatting,
 hover, go-to-definition, go-to-type-definition, find references, rename with prepare rename,
 completion, signature help, document and workspace symbols, document highlight, folding ranges,
-selection ranges, semantic tokens, and code actions (format, organize imports). Point your editor's
+selection ranges, semantic tokens, inlay hints, and code actions (format, organize imports). Point your editor's
 LSP client at `va lsp`.
 
 Editor diagnostics come from the same module loading as `va check`: relative imports, manifest
@@ -392,8 +392,17 @@ on one does nothing and hover is the documentation.
 Rename and references are lexer-based, so strings and comments never match, and they cover the
 defining file plus open files that import it, under each importer's own alias. Files that are not
 open are not searched, so review a rename across a large package before trusting it. Renaming
-standard library members is refused. There are no inlay hints yet: the compiler does not expose
-inferred types for local bindings to the server, so types appear on hover instead.
+standard library members is refused.
+
+Inferred types are visible without writing them. An unannotated `var`, `const`, or
+`comptime const` declaration, a destructuring binding, and a for-loop variable show the type
+the typechecker inferred as an inlay hint next to the name, and hover, completion, and symbols
+carry the same resolved type, so `const scores = [10, 20, 12]` reads as `[3]i32` everywhere.
+Array lengths render when known, including a length written as a `comptime const`, and generic
+types render in source form such as `collections.List(i32)`. Annotated declarations get no
+hint, since the type is already written, and a file that does not typecheck shows no hints
+until the error is fixed, because the types come from the compiler rather than from guessing at
+initializers. The VS Code client controls hints with `va.inlayHints.enabled`, on by default.
 
 ### VS Code extension
 
@@ -445,9 +454,9 @@ lib: /tmp/va-head/_build/default/lib/va
 std: /tmp/va-head/_build/default/lib/va/std
 cache: /home/hatch/.cache/va
 target: x86_64-linux-none
-arch: x86_64 (from host default)
-os: linux (from host default)
-abi: none (from host default (no libc unless opted in))
+arch: x86_64 (from host default (no manifest default))
+os: linux (from host default (no manifest default))
+abi: none (from host default (no manifest default))
 optimize: debug
 linkage: static, no libc, direct syscalls
 libc: not linked
