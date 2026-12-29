@@ -33,6 +33,21 @@ let suggestion env name =
       ". Did you mean `" ^ cand ^ "`?"
   | _ -> ". Check the spelling, or declare it before this point"
 
+let is_direct_only_builtin module_name member =
+  match (module_name, member) with
+  | "thread", ("spawn" | "scope") -> true
+  | "backdrop", ("root" | "with_cancel") -> true
+  | "os", "errno" -> true
+  | _ -> false
+
+let check_direct_only ctx module_name member span =
+  if is_direct_only_builtin module_name member && not ctx.direct_builtin_call
+  then
+    error ctx "E0300" span
+      ("`" ^ module_name ^ "." ^ member
+     ^ "` can only be called directly, for example `" ^ module_name ^ "."
+     ^ member ^ "(...)`. It cannot be stored in a variable or passed around")
+
 let rec check_name ctx env path span =
   let names = path_names path in
   match names with
@@ -180,7 +195,9 @@ and check_module_path ctx module_name rest names span =
               mk Hir.Ty_invalid (Hir.Expr_name names) span)
       | None -> (
           match T.module_member_ty module_name member with
-          | Some ty -> mk ty (Hir.Expr_name names) span
+          | Some ty ->
+              check_direct_only ctx module_name member span;
+              mk ty (Hir.Expr_name names) span
           | None ->
               error ctx "E0202" span
                 ("module `" ^ module_name ^ "` has no member `" ^ member
@@ -222,7 +239,9 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 Hir.Ty_invalid)
         | None -> (
             match T.module_member_ty module_name id.name with
-            | Some t -> t
+            | Some t ->
+                check_direct_only ctx module_name id.name span;
+                t
             | None ->
                 error ctx "E0202" span
                   ("module `" ^ module_name ^ "` has no member `" ^ id.name

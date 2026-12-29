@@ -32,6 +32,7 @@ type ctx = {
   include_tests : bool;
   deprecated : (string * string) list;
   allowed_warnings : string list;
+  direct_builtin_call : bool;
 }
 
 type checker = {
@@ -86,6 +87,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     include_tests = false;
     deprecated = [];
     allowed_warnings = [];
+    direct_builtin_call = false;
   }
 
 let error ctx code span message =

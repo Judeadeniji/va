@@ -265,7 +265,11 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
   match method_attempt with
   | Some result -> result
   | None -> (
-      let hcallee = check_expr ctx env ~expected:None callee in
+      let hcallee =
+        check_expr
+          { ctx with direct_builtin_call = true }
+          env ~expected:None callee
+      in
       let callee_kind =
         match callee.edesc with
         | Ast.Expr_name [ id ] -> (

@@ -37,6 +37,7 @@ type ctx = {
   include_tests : bool;
   deprecated : (string * string) list;
   allowed_warnings : string list;
+  direct_builtin_call : bool;
 }
 
 type checker = {

@@ -115,7 +115,7 @@ fn bad(box: SBox): void {
     pointer alias store:
     E0510: `slice.tmp` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     spawn alias bypass:
-    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn
+    E0300: `thread.spawn` can only be called directly, for example `thread.spawn(...)`. It cannot be stored in a variable or passed around
     struct slice to spawn:
     E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn
     local coercion ok:

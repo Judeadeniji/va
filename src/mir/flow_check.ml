@@ -2,8 +2,33 @@ open Va_base
 open Va_hir
 open Flow_check_transfer
 
+let rec ty_contains_join_handle (ty : Hir.ty) =
+  match ty with
+  | Hir.Ty_join_handle _ -> true
+  | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists ty_contains_join_handle ts
+  | Hir.Ty_optional t
+  | Hir.Ty_slice (t, _)
+  | Hir.Ty_array (_, t)
+  | Hir.Ty_pointer t
+  | Hir.Ty_many_pointer t
+  | Hir.Ty_range t ->
+      ty_contains_join_handle t
+  | Hir.Ty_record fields ->
+      List.exists (fun (_, t, _) -> ty_contains_join_handle t) fields
+  | Hir.Ty_error_union (t, _) -> ty_contains_join_handle t
+  | _ -> false
+
 let check_exits ctx st (fn : Mir.fn) term =
   let span = term.Mir.tspan in
+  (match term.Mir.tdesc with
+  | Mir.Return (Some v) when fn.Mir.fscope && ty_contains_join_handle v.Mir.vty
+    ->
+      report ctx
+        (diag "E0501" span
+           "a thread handle created inside `thread.scope` cannot be returned \
+            from the scope, because the scope joins it when the scope ends. \
+            Join it inside the scope and return the result instead")
+  | _ -> ());
   let returned_vid =
     match term.Mir.tdesc with
     | Mir.Return (Some v) -> Some v.Mir.vid

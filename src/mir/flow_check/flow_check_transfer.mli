@@ -10,7 +10,7 @@ type oblig_state =
   | Consumed
 
 type init_state = Init | Uninit | Maybe_init
-type slot_state = { init : init_state; oblig : oblig_state }
+type slot_state = { init : init_state; oblig : oblig_state; deferred : bool }
 
 type state = {
   slots : (int * slot_state) list;
@@ -18,6 +18,7 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
+  slot_depths : (int * int) list;
   scope_depth : int;
 }
 

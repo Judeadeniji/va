@@ -10,7 +10,7 @@ type oblig_state =
   | Consumed
 
 type init_state = Init | Uninit | Maybe_init
-type slot_state = { init : init_state; oblig : oblig_state }
+type slot_state = { init : init_state; oblig : oblig_state; deferred : bool }
 
 type state = {
   slots : (int * slot_state) list;
@@ -18,6 +18,7 @@ type state = {
   origins : (int * int) list;
   global_addrs : int list;
   addr_slots : (int * int) list;
+  slot_depths : (int * int) list;
   scope_depth : int;
 }
 
@@ -28,13 +29,14 @@ let empty_state =
     origins = [];
     global_addrs = [];
     addr_slots = [];
+    slot_depths = [];
     scope_depth = 0;
   }
 
 let slot_state st sid =
   match List.assoc_opt sid st.slots with
   | Some s -> s
-  | None -> { init = Uninit; oblig = No_oblig }
+  | None -> { init = Uninit; oblig = No_oblig; deferred = false }
 
 let set_slot st sid s =
   { st with slots = (sid, s) :: List.remove_assoc sid st.slots }
@@ -76,6 +78,7 @@ let join_state a b =
             {
               init = join_init sa.init sb.init;
               oblig = join_oblig sa.oblig sb.oblig;
+              deferred = sa.deferred && sb.deferred;
             } ))
         slot_ids;
     values =
@@ -94,13 +97,25 @@ let join_state a b =
       List.filter (fun vid -> List.mem vid b.global_addrs) a.global_addrs;
     addr_slots =
       List.filter (fun pair -> List.mem pair b.addr_slots) a.addr_slots;
+    slot_depths =
+      List.filter_map
+        (fun (sid, d) ->
+          match List.assoc_opt sid b.slot_depths with
+          | Some d2 -> Some (sid, min d d2)
+          | None -> Some (sid, d))
+        a.slot_depths
+      @ List.filter
+          (fun (sid, _) -> List.assoc_opt sid a.slot_depths = None)
+          b.slot_depths;
     scope_depth = min a.scope_depth b.scope_depth;
   }
 
 let state_equal a b =
   let norm_slots s =
     List.sort compare
-      (List.map (fun (sid, ss) -> (sid, ss.init, ss.oblig)) s.slots)
+      (List.map
+         (fun (sid, ss) -> (sid, ss.init, ss.oblig, ss.deferred))
+         s.slots)
   in
   let norm_values s = List.sort compare s.values in
   norm_slots a = norm_slots b
@@ -108,6 +123,7 @@ let state_equal a b =
   && List.sort compare a.origins = List.sort compare b.origins
   && List.sort compare a.global_addrs = List.sort compare b.global_addrs
   && List.sort compare a.addr_slots = List.sort compare b.addr_slots
+  && List.sort compare a.slot_depths = List.sort compare b.slot_depths
   && a.scope_depth = b.scope_depth
 
 let diag code span message = Diagnostic.error ~code ~span message
@@ -156,6 +172,15 @@ let check_value_use ctx st v span =
 
 let consume_value ctx st v span =
   check_value_use ctx st v span;
+  (match List.assoc_opt v.Mir.vid st.origins with
+  | Some sid when (slot_state st sid).deferred ->
+      report ctx
+        (diag "E0502" span
+           (Printf.sprintf
+              "`%s` is already scheduled to be finished by a `defer`, so it \
+               cannot also be finished or moved here"
+              v.Mir.vname))
+  | _ -> ());
   match value_oblig st v with
   | Live _ | Maybe_live _ -> (
       let st = set_value st v Consumed in
@@ -203,6 +228,13 @@ let transfer_instr ctx st (instr : Mir.instr) =
   let span = instr.Mir.ispan in
   let st =
     match instr.Mir.idesc with
+    | Mir.Alloca slot ->
+        {
+          st with
+          slot_depths =
+            (slot.Mir.sid, st.scope_depth)
+            :: List.remove_assoc slot.Mir.sid st.slot_depths;
+        }
     | Mir.Load slot ->
         let ss = slot_state st slot.Mir.sid in
         if ss.init <> Init then
@@ -213,7 +245,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                    value first"
                   slot.Mir.sname));
         (match ss.oblig with
-        | Consumed when is_bare_must_consume slot.Mir.sty ->
+        | Consumed when is_bare_must_consume slot.Mir.sty && not ss.deferred ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -230,11 +262,26 @@ let transfer_instr ctx st (instr : Mir.instr) =
         | Live _ | No_oblig | Consumed -> ());
         (* Load of a bare must-consume slot moves the obligation out.
            Container slots keep it until a payload is extracted. *)
-        if is_bare_must_consume slot.Mir.sty then
+        if is_bare_must_consume slot.Mir.sty && not ss.deferred then
           set_slot st slot.Mir.sid { ss with oblig = Consumed }
         else st
     | Mir.Store (slot, v) ->
         let ss = slot_state st slot.Mir.sid in
+        (match List.assoc_opt slot.Mir.sid st.slot_depths with
+        | Some d
+          when d < st.scope_depth
+               && must_consume ctx slot.Mir.sty
+               &&
+               match slot.Mir.sty with
+               | Hir.Ty_join_handle _ -> true
+               | _ -> false ->
+            report ctx
+              (diag "E0501" span
+                 "a thread handle created inside `thread.scope` cannot be \
+                  stored in a variable declared outside the scope, because the \
+                  scope joins it when the scope ends. Join it inside the \
+                  scope, or spawn it outside the scope")
+        | _ -> ());
         (match ss.oblig with
         | Live o | Maybe_live o ->
             report ctx
@@ -259,8 +306,22 @@ let transfer_instr ctx st (instr : Mir.instr) =
                   }
           else No_oblig
         in
+        let is_defer_snapshot =
+          String.ends_with ~suffix:".defer" slot.Mir.sname
+          || String.contains slot.Mir.sname '.'
+             && List.mem "defer" (String.split_on_char '.' slot.Mir.sname)
+        in
         let st = consume_value ctx st v span in
-        set_slot st slot.Mir.sid { init = Init; oblig }
+        let st =
+          if is_defer_snapshot then
+            match List.assoc_opt v.Mir.vid st.origins with
+            | Some sid ->
+                let orig = slot_state st sid in
+                set_slot st sid { orig with oblig = Consumed; deferred = true }
+            | None -> st
+          else st
+        in
+        set_slot st slot.Mir.sid { init = Init; oblig; deferred = ss.deferred }
     | Mir.Call (callee, args, _) ->
         let path =
           Option.value
@@ -293,18 +354,20 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 match List.assoc_opt arg.Mir.vid acc.origins with
                 | Some sid ->
                     let ss = slot_state acc sid in
-                    set_slot acc sid
-                      {
-                        ss with
-                        oblig =
-                          Live
-                            {
-                              ospan = span;
-                              oname = arg.Mir.vname;
-                              oty = arg.Mir.vty;
-                              odepth = acc.scope_depth;
-                            };
-                      }
+                    if ss.deferred then acc
+                    else
+                      set_slot acc sid
+                        {
+                          ss with
+                          oblig =
+                            Live
+                              {
+                                ospan = span;
+                                oname = arg.Mir.vname;
+                                oty = arg.Mir.vty;
+                                odepth = acc.scope_depth;
+                              };
+                        }
                 | None -> acc
               else consume_value ctx acc arg span)
             st args
@@ -339,6 +402,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                     set_slot acc sid
                       {
                         init = Init;
+                        deferred = ss.deferred;
                         oblig =
                           Live
                             {
