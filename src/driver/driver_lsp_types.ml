@@ -421,6 +421,9 @@ let hint_sites target text =
         block_ block
     | A.Expr_if if_ -> (
         expr if_.if_cond;
+        Option.iter
+          (fun (id : A.ident) -> acc := (id.name, id.nspan) :: !acc)
+          if_.if_capture;
         block_ if_.if_then;
         match if_.if_else with
         | None -> ()
@@ -430,11 +433,22 @@ let hint_sites target text =
         expr scrutinee;
         List.iter
           (fun (arm : A.arm) ->
+            (* Payload bindings after the arrow and names the pattern
+               binds are declarations with no written type, like a
+               destructuring binding: [case Shape.Circle => |radius|]
+               shows [radius: f64]. *)
+            Option.iter add_pattern arm.arm_pat;
+            List.iter
+              (fun (id : A.ident) -> acc := (id.name, id.nspan) :: !acc)
+              arm.arm_payload;
             Option.iter expr arm.arm_guard;
             block_ arm.arm_body)
           arms
-    | A.Expr_while (_, cond, _, body) ->
+    | A.Expr_while (_, cond, capture, body) ->
         expr cond;
+        Option.iter
+          (fun (id : A.ident) -> acc := (id.name, id.nspan) :: !acc)
+          capture;
         block_ body
     | A.Expr_closure (sig_, body) ->
         add_params sig_;

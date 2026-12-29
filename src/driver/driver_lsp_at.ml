@@ -74,6 +74,40 @@ let declaration_site ~uri target text offset =
       && offset < d.dspan.end_off && d.dspan <> Span.dummy)
     all
 
+(* Dot shorthand: [.Green] with no type named in front of it. The
+   expected type decides in the compiler; here an expected type path
+   from a binding annotation or return type (an error union expects
+   its error enum) settles it first, and a variant name that exactly
+   one visible enum declares is unambiguous without one. Ambiguous
+   shorthand returns [None] rather than picking an enum at random. *)
+let shorthand_variant ~roots ~documents ~uri target text ~expected word =
+  let enums_of decls = List.filter (fun d -> d.dkind = KEnum) decls in
+  let own_enums = enums_of (declarations ~uri target text) in
+  let imported_enums =
+    import_bindings target text
+    |> List.concat_map (fun (_, literal, _) ->
+        enums_of (members_of_literal ~roots ~documents ~uri target literal))
+  in
+  let candidates =
+    own_enums @ imported_enums
+    |> List.concat_map (fun enum ->
+        enum.dchildren
+        |> List.filter (fun d -> d.dkind = KVariant && d.dname = word))
+  in
+  let by_expected =
+    match expected with
+    | None -> None
+    | Some path -> (
+        match resolve_type_path ~roots ~documents ~uri target text path with
+        | Some enum ->
+            enum.dchildren
+            |> List.find_opt (fun d -> d.dkind = KVariant && d.dname = word)
+        | None -> None)
+  in
+  match by_expected with
+  | Some _ as found -> found
+  | None -> ( match candidates with [ variant ] -> Some variant | _ -> None)
+
 let field_context_at ~roots ~documents ~uri target text offset =
   (* Only an explicit [name:] counts. A shorthand [Point { x }] is a
      use of the local [x], and the chain resolver owns it. *)
@@ -93,7 +127,9 @@ let field_context_at ~roots ~documents ~uri target text offset =
   in
   match Driver_lsp_field_at.field_name_at target text offset with
   | None | Some (Driver_lsp_field_at.Shorthand _) -> None
-  | Some (Driver_lsp_field_at.Record_field _ | Driver_lsp_field_at.Named_arg _)
+  | Some
+      ( Driver_lsp_field_at.Record_field _ | Driver_lsp_field_at.Named_arg _
+      | Driver_lsp_field_at.Shorthand_field _ )
     when not explicit ->
       None
   | Some context -> (
@@ -126,14 +162,18 @@ let field_context_at ~roots ~documents ~uri target text offset =
                   |> List.find_opt (fun d -> d.dname = name)
                   |> Option.map plain)
           | None -> None)
+      | Driver_lsp_field_at.Shorthand_field (expected, variant, name) -> (
+          match
+            shorthand_variant ~roots ~documents ~uri target text ~expected
+              variant
+          with
+          | Some variant_decl ->
+              variant_decl.dchildren
+              |> List.find_opt (fun d -> d.dname = name && d.dkind = KField)
+              |> Option.map plain
+          | None -> None)
       | Driver_lsp_field_at.Shorthand _ -> None)
 
-(* Dot shorthand: [.Green] with no type named in front of it. The
-   expected type decides in the compiler; here a variant name that
-   exactly one visible enum declares is unambiguous, and an
-   annotation on the same line ([const c: Color = .Green]) settles
-   the rest. Ambiguous shorthand returns [None] rather than picking
-   an enum at random. *)
 let shorthand_at ~roots ~documents ~uri target text offset =
   match Driver_lsp_pos.word_at text offset with
   | Some (word, start, _)
@@ -141,24 +181,13 @@ let shorthand_at ~roots ~documents ~uri target text offset =
          && text.[start - 1] = '.'
          && (not (Driver_lsp_pos.is_word_char text.[start - 2]))
          && text.[start - 2] <> '.' ->
-      let enums_of decls = List.filter (fun d -> d.dkind = KEnum) decls in
-      let own_enums = enums_of (declarations ~uri target text) in
-      let imported_enums =
-        import_bindings target text
-        |> List.concat_map (fun (_, literal, _) ->
-            enums_of (members_of_literal ~roots ~documents ~uri target literal))
-      in
-      let candidates =
-        own_enums @ imported_enums
-        |> List.concat_map (fun enum ->
-            enum.dchildren
-            |> List.filter (fun d -> d.dkind = KVariant && d.dname = word)
-            |> List.map (fun variant -> (enum, variant)))
-      in
       let annotated_type =
         let line_start, _ = Driver_lsp_pos.line_bounds text start in
         let prefix = String.sub text line_start (start - 1 - line_start) in
-        (* Look for [: TypePath =] before the dot on this line. *)
+        (* Look for [: TypePath =] before the dot on this line, for
+           positions the AST walk does not reach with an expected
+           type, such as a struct field value. A union annotation
+           expects its last member, the error enum. *)
         let rec find_colon i =
           if i < 0 then None
           else if prefix.[i] = ':' then Some i
@@ -173,7 +202,10 @@ let shorthand_at ~roots ~documents ~uri target text offset =
             in
             let path_text =
               match String.index_opt rest '=' with
-              | Some eq -> String.trim (String.sub rest 0 eq)
+              | Some eq ->
+                  String.trim (String.sub rest 0 eq)
+                  |> String.split_on_char '|' |> List.rev |> List.hd
+                  |> String.trim
               | None -> ""
             in
             let path =
@@ -187,25 +219,12 @@ let shorthand_at ~roots ~documents ~uri target text offset =
             in
             if path = [] then None else Some path
       in
-      let expected_type =
+      let expected =
         match Driver_lsp_field_at.field_name_at target text offset with
         | Some (Driver_lsp_field_at.Shorthand (Some path)) -> Some path
         | _ -> annotated_type
       in
-      let by_annotation =
-        match expected_type with
-        | None -> None
-        | Some path -> (
-            match resolve_type_path ~roots ~documents ~uri target text path with
-            | Some enum ->
-                enum.dchildren
-                |> List.find_opt (fun d -> d.dkind = KVariant && d.dname = word)
-            | None -> None)
-      in
-      (match by_annotation with
-        | Some _ as found -> found
-        | None -> (
-            match candidates with [ (_, variant) ] -> Some variant | _ -> None))
+      shorthand_variant ~roots ~documents ~uri target text ~expected word
       |> Option.map plain
   | _ -> None
 

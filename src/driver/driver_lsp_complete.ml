@@ -378,10 +378,39 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
               ("activeParameter", JNum (float_of_int active));
             ]
       | None -> (
-          match
-            Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents ~uri
-              target text callee
-          with
+          (* A variant payload constructor is a call like any other:
+             [Shape.Circle(radius: 1.0)] resolves through the chain,
+             and the shorthand [.Circle(radius: 1.0)] through the
+             expected type or the one enum declaring it. *)
+          let shorthand_callee =
+            match callee with
+            | [ word ]
+              when open_idx >= 3
+                   && arr.(open_idx - 2).T.kind = T.Punct T.Dot
+                   &&
+                   match arr.(open_idx - 3).T.kind with
+                   | T.Ident -> false
+                   | _ -> true ->
+                let expected =
+                  match
+                    Driver_lsp_field_at.field_name_at target text
+                      arr.(open_idx - 1).T.span.Va_base.Span.start_off
+                  with
+                  | Some (Driver_lsp_field_at.Shorthand expected) -> expected
+                  | _ -> None
+                in
+                Driver_lsp_at.shorthand_variant ~roots ~documents ~uri target
+                  text ~expected word
+            | _ -> None
+          in
+          let resolved =
+            match shorthand_callee with
+            | Some _ as found -> found
+            | None ->
+                Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents
+                  ~uri target text callee
+          in
+          match resolved with
           | Some decl when decl.dkind = KFn || decl.dparams <> [] ->
               let decl =
                 match
@@ -391,10 +420,47 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                 | enriched :: _ -> enriched
                 | [] -> decl
               in
+              (* Named arguments may be written in any order, so the
+                 argument the cursor is in names its own parameter:
+                 [Shape.Rect(h: 2.0, w: |)] highlights [w]. The
+                 comma count is the fallback for positional calls. *)
+              let named_active =
+                let rec segment_start i depth =
+                  if i <= open_idx then open_idx + 1
+                  else
+                    match arr.(i).T.kind with
+                    | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
+                        segment_start (i - 1) (depth + 1)
+                    | T.Punct (T.LParen | T.LBracket | T.LBrace) ->
+                        if depth > 0 then segment_start (i - 1) (depth - 1)
+                        else i + 1
+                    | T.Punct T.Comma when depth = 0 -> i + 1
+                    | _ -> segment_start (i - 1) depth
+                in
+                let first = segment_start (Array.length arr - 1) 0 in
+                if
+                  first + 1 < Array.length arr
+                  && arr.(first).T.kind = T.Ident
+                  && arr.(first + 1).T.kind = T.Punct T.Colon
+                then
+                  let name = arr.(first).T.lexeme in
+                  let param_name param =
+                    match String.index_opt param ':' with
+                    | Some colon -> String.trim (String.sub param 0 colon)
+                    | None -> param
+                  in
+                  List.find_index
+                    (fun param -> param_name param = name)
+                    decl.dparams
+                else None
+              in
               let active =
-                match decl.dparams with
-                | [] -> 0
-                | params -> min commas (List.length params - 1)
+                match named_active with
+                | Some index -> index
+                | None -> (
+                    match decl.dparams with
+                    | [] -> 0
+                    | params -> min commas (List.length params - 1))
               in
               JObj
                 [
@@ -412,14 +478,20 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                                     decl.dparams) );
                            ]
                           @
-                          if decl.ddoc = "" then []
+                          let documentation =
+                            match (decl.dnote, decl.ddoc) with
+                            | "", doc -> doc
+                            | note, "" -> note
+                            | note, doc -> note ^ "\n\n" ^ doc
+                          in
+                          if documentation = "" then []
                           else
                             [
                               ( "documentation",
                                 JObj
                                   [
                                     ("kind", JStr "markdown");
-                                    ("value", JStr decl.ddoc);
+                                    ("value", JStr documentation);
                                   ] );
                             ]);
                       ] );

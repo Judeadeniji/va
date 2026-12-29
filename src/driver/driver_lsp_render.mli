@@ -4,6 +4,10 @@ val render_ty : Va_syntax.Ast.ty -> string
 (** Render a type as written, including array lengths and sentinel values from
     comptime expressions: [[3]i32], [[size]i32], [[*:0]u8]. *)
 
+val render_const_expr : Va_syntax.Ast.expr -> string
+(** A comptime expression as written: a discriminant value, an array length.
+    Simple shapes only; anything else renders as [_]. *)
+
 val render_param : Va_syntax.Ast.param -> string
 
 val render_hir_ty : Va_hir.Hir.ty -> string option

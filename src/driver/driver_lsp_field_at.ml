@@ -22,11 +22,26 @@ type context =
   | Shorthand of string list option
       (** Dot shorthand variant, with the expected type path when a binding
           annotation or return type supplies one. *)
+  | Shorthand_field of string list option * string * string
+      (** Payload field name of a shorthand variant constructor:
+          [.Circle(radius: 1.0)]. Carries the expected type path, the variant
+          name, and the field name. *)
 
 let contains (span : Va_base.Span.t) offset =
   span.start_off <= offset && offset < span.end_off
 
 let first_some options = List.find_map (fun option -> option) options
+
+(* The enum a shorthand variant is expected to belong to, from a
+   written type. An error union [i32 | ParseError] expects its error
+   enum last; a merged set keeps the last member, and the caller's
+   unique-variant fallback covers the rest. *)
+let expected_enum_path (ty : A.ty) =
+  match ty.tdesc with
+  | A.Ty_union members ->
+      List.rev members
+      |> List.find_map (fun member -> Driver_lsp_decls.type_path member)
+  | _ -> Driver_lsp_decls.type_path ty
 
 let field_name_at target text offset =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
@@ -72,17 +87,21 @@ let field_name_at target text offset =
           List.find_map
             (fun (arg : A.arg) ->
               match arg.arg_name with
-              | Some name when contains name.nspan offset ->
-                  Option.map
-                    (fun chain -> Named_arg (chain, name.name))
-                    (Driver_lsp_decls.chain_of_expr callee)
+              | Some name when contains name.nspan offset -> (
+                  match callee.edesc with
+                  | A.Expr_dot_shorthand variant ->
+                      Some (Shorthand_field (expected, variant.name, name.name))
+                  | _ ->
+                      Option.map
+                        (fun chain -> Named_arg (chain, name.name))
+                        (Driver_lsp_decls.chain_of_expr callee))
               | _ -> None)
             args
         with
         | Some _ as found -> found
         | None ->
             first_some
-              (expr ~expected:None callee
+              (expr ~expected callee
               :: List.map
                    (fun (arg : A.arg) -> expr ~expected:None arg.arg_expr)
                    args))
@@ -148,7 +167,7 @@ let field_name_at target text offset =
     | A.Expr_while (_, cond, _, body) ->
         first_some [ expr ~expected:None cond; block_expr ~ret:expected body ]
     | A.Expr_closure (sig_, body) ->
-        block_expr ~ret:(Option.bind sig_.ret Driver_lsp_decls.type_path) body
+        block_expr ~ret:(Option.bind sig_.ret expected_enum_path) body
     | A.Expr_intrinsic (_, args) ->
         first_some (List.map (expr ~expected:None) args)
     | A.Expr_asm (_, operands) ->
@@ -171,13 +190,13 @@ let field_name_at target text offset =
     match item.idesc with
     | A.Item_fn f ->
         Option.bind f.fbody
-          (block_expr ~ret:(Option.bind f.fsig.ret Driver_lsp_decls.type_path))
+          (block_expr ~ret:(Option.bind f.fsig.ret expected_enum_path))
     | A.Item_binding b ->
         first_some
           [
             pattern b.bpattern;
             Option.bind b.binit
-              (expr ~expected:(Option.bind b.bty Driver_lsp_decls.type_path));
+              (expr ~expected:(Option.bind b.bty expected_enum_path));
           ]
     | A.Item_test t -> block_expr ~ret:None t.test_body
     | A.Item_comptime (_, e) -> expr ~expected:None e

@@ -30,3 +30,17 @@ val resolve_at :
   string ->
   int ->
   decl option
+
+val shorthand_variant :
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  expected:string list option ->
+  string ->
+  decl option
+(** The variant a dot shorthand name refers to: the expected type path when one
+    is known, otherwise the only visible enum declaring that variant. [None]
+    when ambiguous. Signature help uses this for a shorthand payload
+    constructor. *)

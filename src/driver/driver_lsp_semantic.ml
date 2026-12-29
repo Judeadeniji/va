@@ -283,7 +283,10 @@ let full ~uri target text =
                       else if called then (t_method, 0)
                       else (t_property, 0))
               | _ ->
-                  if is_capitalized name && not called then (t_enum_member, 0)
+                  (* [.Green] and the shorthand payload constructor
+                     [.Circle(radius: 1.0)] are enum members, called
+                     or not; a lowercase member call is a method. *)
+                  if is_capitalized name then (t_enum_member, 0)
                   else if called then (t_method, 0)
                   else (t_property, 0))
           else

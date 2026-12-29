@@ -1,154 +1,9 @@
 open Va_base
 module A = Va_syntax.Ast
+include Driver_lsp_decl
 
 let path_of_uri = Driver_lsp_pos.path_of_uri
 let uri_of_path = Driver_lsp_pos.uri_of_path
-
-let builtin_types =
-  [
-    "i8";
-    "i16";
-    "i32";
-    "i64";
-    "i128";
-    "isize";
-    "u8";
-    "u16";
-    "u32";
-    "u64";
-    "u128";
-    "usize";
-    "f16";
-    "f32";
-    "f64";
-    "bool";
-    "str";
-    "void";
-    "never";
-    "char";
-    "error";
-  ]
-
-let is_builtin_type name = List.mem name builtin_types
-let render_ty = Driver_lsp_render.render_ty
-let render_param = Driver_lsp_render.render_param
-
-(* Named type path of an annotation, looking through pointers, optionals,
-   and slices: *Point and ?io.Writer still name their type. *)
-let rec type_path (t : A.ty) =
-  match t.tdesc with
-  | A.Ty_name ids -> Some (List.map (fun i -> i.A.name) ids)
-  | A.Ty_applied (ids, _) -> Some (List.map (fun i -> i.A.name) ids)
-  | A.Ty_optional inner
-  | A.Ty_pointer inner
-  | A.Ty_many_pointer inner
-  | A.Ty_slice inner ->
-      type_path inner
-  | A.Ty_sentinel_pointer (_, inner) | A.Ty_array (_, inner) -> type_path inner
-  | A.Ty_error | A.Ty_tuple _ | A.Ty_union _ | A.Ty_literal _ | A.Ty_null
-  | A.Ty_record _ | A.Ty_fn _ | A.Ty_invalid ->
-      None
-
-(* How a binding without a type annotation got its value, when the
-   initializer shape names a type: a record literal, a call whose
-   return type is known, another name, or a list whose first element
-   names the element type. Go-to-definition on [p.x] where [p] was
-   inferred from [Point { ... }] or [make_point()] needs this. *)
-type init_hint =
-  | Init_record of string list
-  | Init_call of string list
-  | Init_name of string list
-  | Init_list of init_hint
-
-type kind =
-  | KFn
-  | KStruct
-  | KEnum
-  | KType
-  | KConst
-  | KVar
-  | KField
-  | KVariant
-  | KModule
-  | KParam
-  | KTest
-
-type decl = {
-  dname : string;
-  dspan : Span.t;
-  dfull : Span.t;
-  ddetail : string;
-  ddoc : string;
-  duri : string;
-  dkind : kind;
-  dpub : bool;
-  dparams : string list;
-  dchildren : decl list;
-  dty : string list option;
-  dimport : string option;
-  dself : string option;
-  dparent : string option;  (** Enclosing type name for fields and variants. *)
-  dinit : init_hint option;
-  dparam_spans : (string * Span.t * string) list;
-      (** (name, name span, rendered parameter) for functions, so a named
-          argument can jump to the parameter it names. *)
-  dsynthetic : bool;
-      (** Compiler-provided, with no source declaration to rename. *)
-  dannotated : bool;
-      (** The declaration wrote its type in source. Inlay hints only fill in
-          types the user did not write. *)
-  dinitializer : Span.t option;
-      (** Span of the initializer a binding's name is not yet in scope inside,
-          so [const x = x + 1] still sees an outer [x]. A closure initializer is
-          exempt: it may call itself. *)
-}
-
-let make ~uri ~kind ~name ~span ~full ~detail ?(doc = "") ?(pub = false)
-    ?(params = []) ?(children = []) ?ty ?import ?self ?parent ?init
-    ?(param_spans = []) ?(synthetic = false) ?(annotated = false) ?init_span ()
-    =
-  {
-    dname = name;
-    dspan = span;
-    dfull = full;
-    ddetail = detail;
-    ddoc = doc;
-    duri = uri;
-    dkind = kind;
-    dpub = pub;
-    dparams = params;
-    dchildren = children;
-    dty = ty;
-    dimport = import;
-    dself = self;
-    dparent = parent;
-    dinit = init;
-    dparam_spans = param_spans;
-    dsynthetic = synthetic;
-    dannotated = annotated;
-    dinitializer = init_span;
-  }
-
-let clean_doc (docs : A.doc list) =
-  let strip line =
-    let line = String.trim line in
-    let drop_prefix prefix s =
-      if String.starts_with ~prefix s then
-        String.trim
-          (String.sub s (String.length prefix)
-             (String.length s - String.length prefix))
-      else s
-    in
-    line |> drop_prefix "///" |> drop_prefix "/**" |> drop_prefix "*/"
-    |> drop_prefix "*"
-  in
-  docs
-  |> List.concat_map (fun (d : A.doc) -> String.split_on_char '\n' d.dtext)
-  |> List.map strip
-  |> List.filter (fun l -> l <> "")
-  |> String.concat "\n"
-
-let is_pub = function A.Pub | A.Pub_package -> true | A.Private -> false
 
 let pattern_names (pat : A.pattern) =
   let rec go (pat : A.pattern) =
@@ -195,33 +50,6 @@ let self_type (sig_ : A.fn_sig) =
           | None -> None)
       | _ -> None)
     sig_.params
-
-let field_decl ~uri ~parent_pub ?parent (f : A.field) =
-  make ~uri ~kind:KField ~name:f.fname.name ~span:f.fname.nspan ~full:f.fspan
-    ~detail:(f.fname.name ^ ": " ^ render_ty f.fty)
-    ~doc:(clean_doc f.fdocs)
-    ~pub:(parent_pub && is_pub f.fvis)
-    ~annotated:true ?ty:(type_path f.fty) ?parent ()
-
-let variant_decl ~uri ~parent_pub ?parent (v : A.variant) =
-  let payload =
-    match v.vpayload with
-    | [] -> ""
-    | fields ->
-        "("
-        ^ String.concat ", "
-            (List.map
-               (fun (f : A.field) ->
-                 f.fname.name
-                 ^ (if f.foptional then "?" else "")
-                 ^ ": " ^ render_ty f.fty)
-               fields)
-        ^ ")"
-  in
-  make ~uri ~kind:KVariant ~name:v.vname.name ~span:v.vname.nspan ~full:v.vspan
-    ~detail:(v.vname.name ^ payload) ~doc:(clean_doc v.vdocs) ~pub:parent_pub
-    ~children:(List.map (field_decl ~uri ~parent_pub ?parent) v.vpayload)
-    ?parent ()
 
 let rec chain_of_expr (e : A.expr) =
   match e.edesc with
@@ -329,7 +157,7 @@ let type_fn_children ~uri ~parent (fbody : A.block option) =
           match stmt.sdesc with
           | A.Stmt_return (Some e) ->
               List.map
-                (field_decl ~uri ~parent_pub:true ~parent)
+                (Driver_lsp_variant.field_decl ~uri ~parent_pub:true ~parent)
                 (fields_of_expr e)
           | _ -> [])
         block.bstmts
@@ -364,20 +192,16 @@ let declarations ?(uri = "") target text =
               ~full:item.ispan ~detail:("struct " ^ s.sname.name) ~doc ~pub
               ~children:
                 (List.map
-                   (field_decl ~uri ~parent_pub:pub ~parent:s.sname.name)
+                   (Driver_lsp_variant.field_decl ~uri ~parent_pub:pub
+                      ~parent:s.sname.name)
                    s.sfields)
               ();
           ]
       | A.Item_enum e ->
-          let pub = is_pub e.evis in
           [
-            make ~uri ~kind:KEnum ~name:e.ename.name ~span:e.ename.nspan
-              ~full:item.ispan ~detail:("enum " ^ e.ename.name) ~doc ~pub
-              ~children:
-                (List.map
-                   (variant_decl ~uri ~parent_pub:pub ~parent:e.ename.name)
-                   e.evariants)
-              ();
+            Driver_lsp_variant.enum_decl ~uri ~doc ~full:item.ispan
+              ~name:e.ename ~vis:e.evis ~backing:e.ebacking ~error:e.eerror
+              ~variants:e.evariants;
           ]
       | A.Item_type_alias a ->
           [

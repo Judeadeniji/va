@@ -67,21 +67,27 @@ let workspace_symbols ~cache ?(roots = []) ~documents target query =
                 (Driver_lsp_resolve.text_of_uri ~documents decl.duri)
                 ~default:text
           in
-          Some
-            (JObj
-               [
-                 ("name", JStr decl.dname);
-                 ("kind", JNum (float_of_int (symbol_kind decl.dkind)));
-                 ("detail", JStr decl.ddetail);
-                 ( "location",
-                   JObj
-                     [
-                       ("uri", JStr decl.duri);
-                       ( "range",
-                         Driver_lsp_pos.range_json decl_text
-                           decl.dspan.Span.start_off decl.dspan.end_off );
-                     ] );
-               ])))
+          let fields =
+            [
+              ("name", JStr decl.dname);
+              ("kind", JNum (float_of_int (symbol_kind decl.dkind)));
+              ("detail", JStr decl.ddetail);
+            ]
+            @ (match decl.dparent with
+              | Some parent -> [ ("containerName", JStr parent) ]
+              | None -> [])
+            @ [
+                ( "location",
+                  JObj
+                    [
+                      ("uri", JStr decl.duri);
+                      ( "range",
+                        Driver_lsp_pos.range_json decl_text
+                          decl.dspan.Span.start_off decl.dspan.end_off );
+                    ] );
+              ]
+          in
+          Some (JObj fields)))
   in
   documents
   |> List.concat_map (fun (uri, text) ->
