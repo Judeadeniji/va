@@ -119,7 +119,7 @@ let rec convert st (v : Mir.value) operand target =
     match (src, target) with
     | _, Hir.Ty_void | _, Hir.Ty_never -> operand
     | Hir.Ty_void, _ | Hir.Ty_never, _ -> T.zero ctx target
-    | Hir.Ty_null, Hir.Ty_optional _ -> "zeroinitializer"
+    | Hir.Ty_null, Hir.Ty_optional _ -> T.zero ctx target
     | Hir.Ty_array (Some n, _), Hir.Ty_slice _ ->
         let slot = S.fresh st in
         S.line st (Printf.sprintf "  %s = alloca %s" slot src_ll);
@@ -133,32 +133,46 @@ let rec convert st (v : Mir.value) operand target =
           (Printf.sprintf "i%d" (T.ptr_bits ctx))
           (string_of_int n) 1
     | Hir.Ty_optional inner, _ when inner = target ->
-        extract_idx st src_ll operand 1
+        if T.is_niche_optional ctx src then operand
+        else extract_idx st src_ll operand 1
     | Hir.Ty_optional src_inner, Hir.Ty_optional inner ->
         (* Element widening (?[3]u8 to ?[]u8): convert the element,
            keep the present flag. Null stays null. *)
-        let present = extract_idx st src_ll operand 0 in
-        let elem = extract_idx st src_ll operand 1 in
+        let present =
+          if T.is_niche_optional ctx src then (
+            let r = S.fresh st in
+            S.line st (Printf.sprintf "  %s = icmp ne ptr %s, null" r operand);
+            r)
+          else extract_idx st src_ll operand 0
+        in
+        let elem =
+          if T.is_niche_optional ctx src then operand
+          else extract_idx st src_ll operand 1
+        in
         let some =
           if coerces_to ctx src_inner inner then
             let converted =
               convert st { v with Mir.vty = src_inner } elem inner
             in
-            let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
-            match inner with
-            | Hir.Ty_void | Hir.Ty_never -> insert st dst_ll agg "i8" "0" 1
-            | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) converted 1
-          else "zeroinitializer"
+            if T.is_niche_optional ctx target then converted
+            else
+              let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
+              match inner with
+              | Hir.Ty_void | Hir.Ty_never -> insert st dst_ll agg "i8" "0" 1
+              | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) converted 1
+          else T.zero ctx target
         in
-        select st present dst_ll some "zeroinitializer"
+        select st present dst_ll some (T.zero ctx target)
     | _, Hir.Ty_optional inner -> (
-        let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
         let inner_op =
           if src = inner then operand else convert st v operand inner
         in
-        match inner with
-        | Hir.Ty_void | Hir.Ty_never -> insert st dst_ll agg "i8" "0" 1
-        | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) inner_op 1)
+        if T.is_niche_optional ctx target then inner_op
+        else
+          let agg = insert st dst_ll "zeroinitializer" "i1" "true" 0 in
+          match inner with
+          | Hir.Ty_void | Hir.Ty_never -> insert st dst_ll agg "i8" "0" 1
+          | _ -> insert st dst_ll agg (T.llvm_ty ctx inner) inner_op 1)
     | Hir.Ty_error_union (payload, _), _ when payload = target ->
         extract_idx st src_ll operand 1
     | Hir.Ty_error_union (src_payload, _), Hir.Ty_error_union (payload, _) ->
@@ -515,6 +529,8 @@ let extract st (base : Mir.value) operand field result_ty =
           | Hir.Ty_slice _ | Hir.Ty_str ->
               if field = "len" then extract_idx st base_ll operand 1
               else extract_idx st base_ll operand 0
+          | Hir.Ty_optional _ when T.is_niche_optional ctx base.Mir.vty ->
+              operand
           | Hir.Ty_optional _ | Hir.Ty_error_union _ ->
               extract_idx st base_ll operand 1
           | Hir.Ty_named _ ->

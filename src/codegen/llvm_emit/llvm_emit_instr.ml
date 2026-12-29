@@ -218,6 +218,8 @@ let emit_instr st (instr : Mir.instr) =
       | None -> ())
   | Mir.Make_optional inner -> (
       match (result, inner) with
+      | Some r, Some v when T.is_niche_optional ctx r.Mir.vty ->
+          assign st result (V.convert st v (S.operand st v) r.Mir.vty)
       | Some r, Some v -> (
           let agg = S.fresh st in
           S.line st
@@ -269,18 +271,28 @@ let emit_instr st (instr : Mir.instr) =
         (Printf.sprintf "extractvalue %s %s, 1" (T.llvm_ty ctx v.Mir.vty)
            (S.operand st v))
   | Mir.Unwrap_optional v ->
-      let present = S.fresh st in
-      S.line st
-        (Printf.sprintf "  %s = extractvalue %s %s, 0" present
-           (T.llvm_ty ctx v.Mir.vty) (S.operand st v));
-      let absent = S.fresh st in
-      S.line st (Printf.sprintf "  %s = xor i1 %s, true" absent present);
-      S.branch_on st absent unwind "unwrap of null optional";
-      assign_typed st result
-        (Printf.sprintf "extractvalue %s %s, 1" (T.llvm_ty ctx v.Mir.vty)
-           (S.operand st v))
+      if T.is_niche_optional ctx v.Mir.vty then (
+        let absent = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = icmp eq ptr %s, null" absent (S.operand st v));
+        S.branch_on st absent unwind "unwrap of null optional";
+        assign st result (S.operand st v))
+      else
+        let present = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = extractvalue %s %s, 0" present
+             (T.llvm_ty ctx v.Mir.vty) (S.operand st v));
+        let absent = S.fresh st in
+        S.line st (Printf.sprintf "  %s = xor i1 %s, true" absent present);
+        S.branch_on st absent unwind "unwrap of null optional";
+        assign_typed st result
+          (Printf.sprintf "extractvalue %s %s, 1" (T.llvm_ty ctx v.Mir.vty)
+             (S.operand st v))
   | Mir.Is_null v -> (
       match v.Mir.vty with
+      | Hir.Ty_optional _ when T.is_niche_optional ctx v.Mir.vty ->
+          assign_typed st result
+            (Printf.sprintf "icmp eq ptr %s, null" (S.operand st v))
       | Hir.Ty_optional _ ->
           let present = S.fresh st in
           S.line st

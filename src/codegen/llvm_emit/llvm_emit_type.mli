@@ -7,6 +7,7 @@ type ctx = { target : Va_base.Target.t; decls : Mir.type_decl list }
 
 val make : target:Va_base.Target.t -> Mir.module_ -> ctx
 val ptr_bits : ctx -> int
+val is_niche_optional : ctx -> Mir.ty -> bool
 val llvm_ty : ctx -> Mir.ty -> string
 
 val zero : ctx -> Mir.ty -> string

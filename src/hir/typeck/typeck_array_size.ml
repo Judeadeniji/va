@@ -65,6 +65,9 @@ let rec size_align ~ptr_bits ~named_fields seen ty =
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
   | Hir.Ty_null ->
       Some (ptr, ptr)
+  | Hir.Ty_optional
+      (Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _) ->
+      Some (ptr, ptr)
   | Hir.Ty_optional inner -> (
       match size_align ~ptr_bits ~named_fields seen inner with
       | Some (s, a) -> Some (align_up (add_sat (align_up 1L a) s) a, a)

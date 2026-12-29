@@ -34,6 +34,10 @@ let rec leaf_eq st ty a b =
       combine st
         (List.init n (fun i ->
              leaf_eq st elem (extract_idx st ll a i) (extract_idx st ll b i)))
+  | Hir.Ty_optional _ when T.is_niche_optional ctx ty ->
+      let r = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp eq ptr %s, %s" r a b);
+      r
   | Hir.Ty_optional inner ->
       combine st
         [

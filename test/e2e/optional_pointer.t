@@ -93,3 +93,61 @@ A pointer-receiver method would implicitly take the payload address:
   > EOF
   $ ../../src/main.exe check null_ptr.va 2>&1 | grep -o 'use `?[*]i32` instead of `[*]i32`'
   use `?*i32` instead of `*i32`
+
+`?*T` is pointer-sized, with null as address 0. Nesting keeps a
+tag, because the inner optional can itself be null:
+
+  $ cat > niche.va <<'EOF'
+  > const collections = @import("collections")
+  > type OptPtr = ?*i32
+  > struct Holder { pub p: ?*i32, pub n: i32 }
+  > fn id(p: ?*i32): ?*i32 { return p }
+  > fn main(): i32 {
+  >     if @size_of(?*i32) != @size_of(*i32) { return 1 }
+  >     if @align_of(?*i32) != @align_of(*i32) { return 2 }
+  >     if @size_of(Holder) != 2 * @size_of(*i32) { return 3 }
+  >     if @offset_of(Holder, n) != @size_of(*i32) { return 4 }
+  >     if @size_of(??*i32) <= @size_of(?*i32) { return 5 }
+  >     var x: i32 = 42
+  >     var p: ?*i32 = &x
+  >     var q: ?*i32 = null
+  >     if id(p) != p || id(q) != null { return 6 }
+  >     var nested: ??*i32 = p
+  >     if nested == null || nested.? != p { return 7 }
+  >     var nested_inner_null: ??*i32 = q
+  >     if nested_inner_null == null || nested_inner_null.? != null { return 8 }
+  >     var nested_null: ??*i32 = null
+  >     if nested_null != null { return 9 }
+  >     var arr: [2]?*i32 = [p, q]
+  >     if arr[0] != p || arr[1] != null { return 10 }
+  >     var buf: [2]?*i32 = [null, null]
+  >     var xs = collections.list_on_buf(OptPtr, buf[0..2])
+  >     _ = collections.push(OptPtr, &xs, &x)
+  >     _ = collections.push(OptPtr, &xs, null)
+  >     if collections.get(OptPtr, xs, 0).? != &x { return 11 }
+  >     if collections.get(OptPtr, xs, 1).? != null { return 12 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run --mode debug niche.va; echo exit=$?
+  exit=42
+  $ ../../src/main.exe run --mode release-safe niche.va; echo exit=$?
+  exit=42
+  $ ../../src/main.exe run --mode release-fast niche.va; echo exit=$?
+  exit=42
+  $ ../../src/main.exe run --mode release-small niche.va; echo exit=$?
+  exit=42
+
+C interop: an extern returning `?[*:0]u8` is a plain C pointer,
+null when absent:
+
+  $ cat > c_getenv.va <<'EOF'
+  > extern "c" fn getenv(name: [*:0]u8): ?[*:0]u8
+  > fn main(): i32 {
+  >     if unsafe { getenv("PATH") } == null { return 1 }
+  >     if unsafe { getenv("VA_DEFINITELY_MISSING_12345") } != null { return 2 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run --target x86_64-linux-gnu c_getenv.va; echo exit=$?
+  exit=42

@@ -413,7 +413,7 @@ fn read(maybe: ?*i32): i32 {
 }
 ```
 
-Calling `read(&x)` for an `x` holding 35 yields 35, and `read(null)` yields 7. Dereferencing the pointer needs `unsafe`, for reasons [Memory](08-memory.md) explains; the optional check is what guarantees the pointer is present at all. Unwrapping a `?*T` gives the `*T` value it holds; it never gives a pointer into the optional itself, and `&maybe.?` is rejected for any optional, as [Memory](08-memory.md) explains.
+Calling `read(&x)` for an `x` holding 35 yields 35, and `read(null)` yields 7. Dereferencing the pointer needs `unsafe`, for reasons [Memory](08-memory.md) explains; the optional check is what guarantees the pointer is present at all. Unwrapping a `?*T` gives the `*T` value it holds; it never gives a pointer into the optional itself, and `&maybe.?` is rejected for any optional, as [Memory](08-memory.md) explains. A `?*T` is the same size as a `*T`: `null` is address 0, so it crosses a C boundary as a plain pointer. `??*T` is larger, because the inner optional can itself be `null` and needs a tag to tell that apart from an absent outer value.
 
 When you are certain a value is present, `maybe.?` asserts it: it yields the value, and panics if the optional is `null`. This fragment panics with `unwrap of null optional` and exits with code 101:
 

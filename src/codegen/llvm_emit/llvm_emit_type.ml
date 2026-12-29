@@ -231,6 +231,18 @@ let is_void = function
 
 let align_up n a = if a <= 1 then n else (n + a - 1) / a * a
 
+(* Optional pointers use the null niche: [?*T] is one pointer, with
+   address 0 as [null]. Nested optionals are not niches, because the
+   inner optional can itself be null. *)
+let is_niche_optional ctx ty =
+  match resolve_alias ctx ty with
+  | Hir.Ty_optional inner -> (
+      match resolve_alias ctx inner with
+      | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
+          true
+      | _ -> false)
+  | _ -> false
+
 (* Literal types lay out as their base type: string literals as str,
    bool literals as i1, integer/char literals as i32. *)
 let literal_base = function
@@ -258,6 +270,7 @@ let rec size_align ctx ty =
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
   | Hir.Ty_null ->
       (ptr, ptr)
+  | Hir.Ty_optional inner when is_niche_optional ctx ty -> (ptr, ptr)
   | Hir.Ty_optional inner ->
       let s, a = size_align ctx inner in
       let a = max a 1 in
@@ -370,6 +383,7 @@ let rec llvm_ty ctx ty =
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
   | Hir.Ty_null ->
       "ptr"
+  | Hir.Ty_optional _ when is_niche_optional ctx ty -> "ptr"
   | Hir.Ty_optional inner ->
       (* Void payloads use an i8 dummy: LLVM forbids void in aggregates. *)
       let inner_ll =
@@ -460,6 +474,7 @@ let zero ctx ty =
       match literal_base t with
       | `Str -> "zeroinitializer"
       | `Bool | `Int -> "0")
+  | Hir.Ty_optional _ when is_niche_optional ctx ty -> "null"
   | Hir.Ty_fn _ | Hir.Ty_str | Hir.Ty_slice _ | Hir.Ty_optional _
   | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
   | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _

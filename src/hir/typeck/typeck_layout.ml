@@ -44,6 +44,9 @@ let rec size_align ctx seen ty =
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
   | Hir.Ty_null ->
       Some (ptr, ptr)
+  | Hir.Ty_optional
+      (Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _) ->
+      Some (ptr, ptr)
   | Hir.Ty_optional inner -> (
       match size_align ctx seen inner with
       | Some (s, a) ->

@@ -38,8 +38,8 @@ invalidates through the optional itself. This closes UB ledger
 O15. The no-UB promise is still not fully met; the remaining
 ledger items stand.
 
-One conformance conflict remains open: the design docs say `?*T`
-occupies the same size as `*T` with no tag, but the compiler
-currently represents it as a tagged optional (16 bytes where `*T`
-is 8 on a 64-bit target). That representation fix is separate
-work; nothing here claims it is done.
+Representation conformance landed 2026-12-29: `?*T`, `?[*]T`, and
+`?[*:0]T` use the null niche, one pointer with address 0 as `null`,
+so an extern C function returning `?[*:0]u8` receives a plain C
+pointer. Nested `??*T` keeps a tag, because the inner optional can
+itself be null.
