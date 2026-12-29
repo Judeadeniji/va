@@ -674,8 +674,12 @@ Blocking operations take a `backdrop.Backdrop` as their first
 parameter, so cancellation is visible in every signature that can
 wait. `fs` opens, reads, writes, seeks, renames, and removes files,
 and a `File` adapts to `io.Reader` and `io.Writer` with `file.reader()`
-and `file.writer()`. `os` reads arguments and environment, reports
-`os.cpu_count()` from the scheduler affinity mask (so container CPU
+and `file.writer()`. `os.arg(index)` and `os.env(name)` return `str | os.OsError`:
+`os.OsError.NotFound` means out of range or unset, and
+`os.OsError.InvalidUtf8`
+means the platform bytes were not valid UTF-8, so invalid text
+never becomes a `str`. `os.cwd` reports the same error. `os`
+also reports `os.cpu_count()` from the scheduler affinity mask (so container CPU
 limits count, not just hardware), exposes `os.errno()` for FFI code,
 and can exit the process. `process.spawn` runs an executable directly
 with no shell and no PATH search; `process.run` spawns and waits in

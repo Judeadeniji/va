@@ -7,6 +7,7 @@
 
 const mem = @import("mem")
 const backdrop = @import("backdrop")
+const string = @import("string")
 
 extern "c" fn __va_captured_errno_value(): i32
 extern "c" fn __va_host_arg_count(): i64
@@ -19,6 +20,7 @@ extern "c" fn __va_host_cpu_count(): i64
 extern "c" fn __va_host_cwd(buf: [*]u8, len: i64): i64
 
 pub enum(error) OsError {
+    InvalidUtf8,
     NotFound,
     InvalidPath,
     Canceled,
@@ -35,24 +37,32 @@ pub fn arg_count(): usize {
     return usize(unsafe { __va_host_arg_count() })
 }
 
-/// Argument `index` as text, or null when out of range. The text
-/// aliases runtime storage and lives for the whole program.
-pub fn arg(index: usize): ?str {
+/// Argument `index` as text, `OsError.NotFound` when out of
+/// range, or `OsError.InvalidUtf8` when the platform bytes are
+/// not valid UTF-8. The text aliases runtime storage and lives
+/// for the whole program.
+pub fn arg(index: usize): str | OsError {
     const ptr = unsafe { __va_host_arg_ptr(i64(index)) }
     const addr: usize = unsafe { @ptr_cast(ptr) }
-    if addr == 0 { return null }
+    if addr == 0 { return OsError.NotFound }
     const len = unsafe { __va_host_strlen(ptr) }
-    return unsafe { mem.str_from_bytes_unchecked(mem.slice_from_ptr(u8, ptr, usize(len))) }
+    const bytes = unsafe { mem.slice_from_ptr(u8, ptr, usize(len)) }
+    if !string.is_valid(bytes) { return OsError.InvalidUtf8 }
+    return unsafe { mem.str_from_bytes_unchecked(bytes) }
 }
 
-/// Environment variable `name`, or null when unset.
-pub fn env(name: str): ?str {
+/// Environment variable `name`, `OsError.NotFound` when unset,
+/// or `OsError.InvalidUtf8` when the platform bytes are not
+/// valid UTF-8.
+pub fn env(name: str): str | OsError {
     const bytes = mem.bytes_from_str(name)
     const ptr = unsafe { __va_host_env_ptr(mem.ptr_from_slice(u8, bytes), i64(bytes.len)) }
     const addr: usize = unsafe { @ptr_cast(ptr) }
-    if addr == 0 { return null }
+    if addr == 0 { return OsError.NotFound }
     const len = unsafe { __va_host_strlen(ptr) }
-    return unsafe { mem.str_from_bytes_unchecked(mem.slice_from_ptr(u8, ptr, usize(len))) }
+    const raw = unsafe { mem.slice_from_ptr(u8, ptr, usize(len)) }
+    if !string.is_valid(raw) { return OsError.InvalidUtf8 }
+    return unsafe { mem.str_from_bytes_unchecked(raw) }
 }
 
 /// Number of CPUs this process may run on, from the scheduler
@@ -69,11 +79,14 @@ pub fn pid(): i64 {
     return unsafe { __va_host_getpid() }
 }
 
-/// Current working directory written into `buf`.
+/// Current working directory written into `buf`, or
+/// `OsError.InvalidUtf8` when the platform bytes are not valid
+/// UTF-8.
 pub fn cwd(bd: backdrop.Backdrop, buf: []u8): str | OsError {
     if bd.is_done() { return OsError.Canceled }
     const r = unsafe { __va_host_cwd(mem.ptr_from_slice(u8, buf), i64(buf.len)) }
     if r < 0 { return OsError.Other }
+    if !string.is_valid(buf[0..usize(r)]) { return OsError.InvalidUtf8 }
     return unsafe { mem.str_from_bytes_unchecked(buf[0..usize(r)]) }
 }
 
@@ -86,9 +99,9 @@ pub fn exit(code: i32): void {
 
 test "os surface" {
     assert(arg_count() >= 1, "has program name")
-    assert(arg(0) != null, "arg zero")
-    assert(arg(99999) == null, "arg out of range")
-    assert(env("VA_DEFINITELY_UNSET_VAR_12345") == null, "env unset")
+    assert(!@is_error(arg(0)), "arg zero")
+    assert(@is_error(arg(99999)), "arg out of range")
+    assert(@is_error(env("VA_DEFINITELY_UNSET_VAR_12345")), "env unset")
     assert(pid() > 0, "pid positive")
     assert(cpu_count() >= 1, "cpu count at least one")
     var buf: [256]u8
