@@ -422,10 +422,15 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                     when List.mem id.name ctx.current_comptime_params ->
                       ()
                   | _, Ok _ -> ()
-                  | _, Error _ ->
+                  | _, Error reason ->
                       error ctx "E0318" a.arg_span
-                        ("argument for comptime parameter `" ^ n
-                       ^ "` must be compile-time evaluable"))
+                        (match reason with
+                        | Some msg ->
+                            "argument for comptime parameter `" ^ n
+                            ^ "` cannot be computed at compile time: " ^ msg
+                        | None ->
+                            "argument for comptime parameter `" ^ n
+                            ^ "` must be compile-time evaluable"))
               | _ -> ())
             args
       | _ -> ());

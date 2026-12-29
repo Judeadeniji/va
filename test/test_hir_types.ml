@@ -172,6 +172,22 @@ let%expect_test "array length byte-size bound" =
     {|comptime const N = 100000001
 fn f(xs: [N]u8): i32 { return 0 }
 |};
+  show "literal too large to represent"
+    {|fn f(xs: [99999999999999999999999999999999999999999999999]u8): i32 { return 0 }
+|};
+  show "comptime const literal too large to represent"
+    {|comptime const N = 99999999999999999999999999999999999999999999999
+fn f(xs: [N]u8): i32 { return 0 }
+|};
+  show "runtime length" {|fn f(n: i32): i32 { var xs: [n]u8
+ return 0 }
+|};
+  show "length one past i64 max"
+    {|fn f(xs: [9223372036854775808]u8): i32 { return 0 }
+|};
+  show "length at i64 min"
+    {|fn f(xs: [-9223372036854775808]u8): i32 { return 0 }
+|};
   [%expect
     {|
     negative length:
@@ -188,4 +204,14 @@ fn f(xs: [N]u8): i32 { return 0 }
     ok
     comptime const over old cap:
     ok
+    literal too large to represent:
+    E0318: array length cannot be computed: integer literal 99999999999999999999999999999999999999999999999 does not fit in i64, the range of compile-time integer values
+    comptime const literal too large to represent:
+    E0318: comptime const `N` cannot be computed at compile time: integer literal 99999999999999999999999999999999999999999999999 does not fit in i64, the range of compile-time integer values
+    runtime length:
+    E0318: array length must be a compile-time constant: use a literal, a `comptime const`, or a comptime parameter
+    length one past i64 max:
+    E0318: array length cannot be computed: integer literal 9223372036854775808 does not fit in i64, the range of compile-time integer values
+    length at i64 min:
+    E0318: array length -9223372036854775808 is negative: a length must be 0 or more
     |}]

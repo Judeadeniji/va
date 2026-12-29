@@ -180,11 +180,16 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
                   "this comptime const pattern does not match its initializer. \
                    Check the pattern against the value";
                 shadow_comptime ctx (pattern_names b.bpattern))
-        | Error _ ->
+        | Error reason ->
             error ctx "E0318" init.espan
-              "comptime const must be known at compile time, but its \
-               initializer is not compile-time evaluable. Use literals or \
-               other comptime consts, or a plain `const` for a runtime value";
+              (match reason with
+              | Some msg ->
+                  "comptime const cannot be computed at compile time: " ^ msg
+              | None ->
+                  "comptime const must be known at compile time, but its \
+                   initializer is not compile-time evaluable. Use literals or \
+                   other comptime consts, or a plain `const` for a runtime \
+                   value");
             shadow_comptime ctx (pattern_names b.bpattern))
     | Ast.Bind_comptime_const, Ast.Pat_wildcard, _ ->
         (* Already reported above: discard is written `_ = ...`. *)

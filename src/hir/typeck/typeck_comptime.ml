@@ -57,7 +57,20 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
             with
             | Some f -> IFloat f
             | None -> raise Fail)
-        | Ast.Lit_int | Ast.Lit_char | Ast.Lit_bool -> (
+        | Ast.Lit_int -> (
+            match int_literal lit.ltext with
+            | Some n -> IInt (n, None)
+            | None ->
+                (* A literal is a compile-time constant; failing here
+                   means it overflows the i64 range compile-time
+                   integer values are represented in, not that it is a
+                   runtime value. Name that cause so callers do not
+                   report a misleading not-a-constant error. *)
+                fail_msg
+                  ("integer literal " ^ lit.ltext
+                 ^ " does not fit in i64, the range of compile-time integer \
+                    values"))
+        | Ast.Lit_char | Ast.Lit_bool -> (
             match int_literal lit.ltext with
             | Some n -> IInt (n, None)
             | None -> (
@@ -73,6 +86,16 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
         | Some v -> v
         | None -> (
             match const_value id.name with Some v -> v | None -> raise Fail))
+    | Ast.Expr_unary (Ast.Neg, { Ast.edesc = Ast.Expr_literal lit; _ })
+      when lit.lkind = Ast.Lit_int
+           &&
+           let t =
+             String.lowercase_ascii
+               (String.concat "" (String.split_on_char '_' lit.ltext))
+           in
+           t = "9223372036854775808" || t = "0x8000000000000000" ->
+        (* The one magnitude that only fits once negated. *)
+        IInt (Int64.min_int, None)
     | Ast.Expr_unary (op, a) -> (
         match (op, eval_expr env a) with
         | Ast.Neg, IInt (n, width) ->
