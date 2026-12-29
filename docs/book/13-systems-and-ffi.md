@@ -485,6 +485,63 @@ va dump --builtin --target x86_64-linux-gnu --mode release-fast
 va build --target aarch64-linux prog.va
 ```
 
+### Selecting files by name
+
+A module can split its platform code into files selected by name.
+Importing `"./platform"` loads one module made of the generic
+`platform.va`, if it exists, plus every variant whose suffix matches
+the target:
+
+```text
+platform.va                 every target
+platform_linux.va           linux
+platform_windows.va         windows
+platform_unix.va            linux, macos, freebsd
+platform_x86_64.va          x86_64, any OS
+platform_linux_x86_64.va    linux on x86_64
+platform_unix_aarch64.va    a unix OS on aarch64
+```
+
+The spellings are exactly the `builtin` spellings: OS names are
+`linux`, `macos`, `windows`, `freebsd`, `wasi`, and `freestanding`;
+arch names are `x86_64`, `aarch64`, `riscv64`, `x86`, `arm`, and
+`wasm32`; `unix` matches linux, macos, and freebsd. There is no ABI
+suffix: ABI differences belong in a `builtin.abi` branch, because
+the ABI is an opt-in, not a platform.
+
+All selected files are one module, so the generic file can call a
+helper that only the Linux file defines, as long as every declared
+target selects a file defining it. Two selected files declaring the
+same name is a duplicate-declaration error naming both files; the
+same name in a Linux file and a Windows file is the normal pattern
+and is fine. A directory import, `"./plat"`, is every selected
+`.va` file in that directory, with `index.va` as the primary file
+when present.
+
+Excluded files are not read or parsed for the target being built, so
+a Windows file can use Windows-only declarations freely. That is
+also the trap: a syntax error in `platform_windows.va` is invisible
+on Linux until something checks Windows. Declaring the target in
+`[targets] supported` is that something: `va check` parses and
+type-checks each file on the targets that select it, and exits
+nonzero if any declared target fails. A module with no file selected
+for a target is an error naming the target and the files that exist.
+
+A file name one or two edits from a real suffix, such as
+`platform_linxu.va`, warns as a probable misspelling and is selected
+for no target, instead of silently becoming a generic file that
+loads everywhere. Rename it to the suffix you meant, or rename it so
+its last part is not close to a target name.
+
+Use one selection mechanism per file. A `platform_linux.va` that
+also wraps its declarations in a top-level `if builtin.os == ...`
+selects twice, and the two can disagree; the compiler warns. The
+suffix is the better tool for whole files, and the branch is the
+better tool for a few declarations inside a generic file. An import
+inside a top-level branch the target facts prove dead is not loaded
+at all, suffixes included.
+
+
 ## Inline assembly
 
 When neither VA nor C can say it, there is inline assembly. It is a

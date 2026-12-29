@@ -1,0 +1,304 @@
+open Va_base
+
+(* M4 file suffix filtering: an import names a module, and the module
+   is every selected file for that stem: the generic [<stem>.va] plus
+   target variants ([<stem>_linux.va], [<stem>_unix.va],
+   [<stem>_x86_64.va], [<stem>_linux_x86_64.va], ...). A directory
+   import is every selected [.va] file in that directory. Excluded
+   files are not read or parsed for this target; a declared-target
+   matrix check parses each file on the targets that select it. *)
+type module_group = {
+  primary : string;
+  files : string list;
+  group_warnings : string list;
+}
+
+let dir_va_files dir =
+  match Sys.readdir dir with
+  | exception Sys_error _ -> []
+  | entries ->
+      Array.to_list entries
+      |> List.filter (fun e -> Filename.check_suffix e ".va")
+      |> List.sort String.compare
+      |> List.map (Filename.concat dir)
+
+let misspelled_warning path suggestion =
+  Printf.sprintf
+    "warning[L0002]: %s looks like a misspelled target suffix, so it is not \
+     selected for any target. Rename it to %s if that is the target you meant, \
+     or rename it so the last part is not close to a target name if it is a \
+     generic file"
+    path suggestion
+
+let no_files_error ~target ~literal ~excluded =
+  Printf.sprintf
+    "error[E0202]: import \"%s\" has no files for target %s. The files that \
+     exist are for other targets: %s. Add a generic file or a variant for this \
+     target, or remove %s from the declared targets"
+    literal
+    (Target.target_name target)
+    (String.concat ", " excluded)
+    (Target.target_name target)
+
+let group_of_candidates ~target ~literal ~primary_hint candidates =
+  let selected = ref [] and excluded = ref [] and warnings = ref [] in
+  List.iter
+    (fun path ->
+      match Discovery.classify target path with
+      | Discovery.Generic -> selected := path :: !selected
+      | Discovery.Targeted { selected = true; _ } ->
+          selected := path :: !selected
+      | Discovery.Targeted { selected = false; _ } ->
+          excluded := path :: !excluded
+      | Discovery.Near_miss { suggestion; _ } ->
+          warnings :=
+            misspelled_warning path
+              (Filename.concat (Filename.dirname path) suggestion)
+            :: !warnings;
+          excluded := path :: !excluded
+      | Discovery.Not_va -> ())
+    candidates;
+  let selected = List.rev !selected in
+  (* Generic file first, then variants in name order. *)
+  let selected =
+    List.sort
+      (fun a b ->
+        match (Discovery.classify target a, Discovery.classify target b) with
+        | Discovery.Generic, Discovery.Generic -> String.compare a b
+        | Discovery.Generic, _ -> -1
+        | _, Discovery.Generic -> 1
+        | _ -> String.compare a b)
+      selected
+  in
+  match selected with
+  | [] ->
+      if candidates = [] then Ok None
+      else
+        Error (no_files_error ~target ~literal ~excluded:(List.rev !excluded))
+  | first :: _ ->
+      let primary =
+        match primary_hint with
+        | Some hint when List.mem hint selected -> hint
+        | _ -> first
+      in
+      Ok
+        (Some
+           {
+             primary = Driver_modules.normalize_path primary;
+             files = List.map Driver_modules.normalize_path selected;
+             group_warnings = List.rev !warnings;
+           })
+
+let group_for_stem ~target ~literal ~dir ~stem =
+  let candidates =
+    List.filter
+      (fun path ->
+        let base = Filename.basename path in
+        base = stem ^ ".va"
+        ||
+        match Discovery.classify target path with
+        | Discovery.Targeted { stem = s; _ }
+        | Discovery.Near_miss { stem = s; _ } ->
+            s = stem
+        | Discovery.Generic | Discovery.Not_va -> false)
+      (dir_va_files dir)
+  in
+  group_of_candidates ~target ~literal
+    ~primary_hint:(Some (Filename.concat dir (stem ^ ".va")))
+    candidates
+
+let group_for_directory ~target ~literal ~dir =
+  group_of_candidates ~target ~literal
+    ~primary_hint:(Some (Filename.concat dir "index.va"))
+    (dir_va_files dir)
+
+(* Group around an already resolved file: entry points, dependency
+   roots, and stdlib packages gain their target variants the same way
+   a relative import does. *)
+let group_for_path ~target path =
+  let dir = Filename.dirname path in
+  let stem =
+    match Discovery.classify target path with
+    | Discovery.Targeted { stem; _ } | Discovery.Near_miss { stem; _ } -> stem
+    | Discovery.Generic | Discovery.Not_va ->
+        Filename.chop_suffix (Filename.basename path) ".va"
+  in
+  group_for_stem ~target ~literal:path ~dir ~stem
+
+let resolve_module_group ~target ~from_file literal =
+  if Driver_modules.import_escape_error ~from_file literal <> None then Ok None
+  else
+    let dir = Filename.dirname from_file in
+    let path = Filename.concat dir literal in
+    if Filename.check_suffix literal ".va" then
+      match Discovery.classify target path with
+      | Discovery.Targeted { selected = false; stem } ->
+          Error
+            (Printf.sprintf
+               "error[E0202]: %s is excluded for target %s by its file name \
+                suffix. Import the module by its stem (\"%s\") so each target \
+                selects its own variant"
+               path
+               (Target.target_name target)
+               (Filename.concat (Filename.dirname literal) stem))
+      | _ -> group_for_path ~target path
+    else if Sys.file_exists path && Sys.is_directory path then
+      if Driver_modules.is_file (path ^ ".va") then
+        Error
+          (Driver_modules.ambiguous_error literal
+             (Driver_modules.normalize_path (path ^ ".va"))
+             path)
+      else group_for_directory ~target ~literal ~dir:path
+    else
+      group_for_stem ~target ~literal ~dir:(Filename.dirname path)
+        ~stem:(Filename.basename path)
+
+let emit_group_warnings warning_sink warnings =
+  List.iter
+    (fun text ->
+      match warning_sink with
+      | Some sink -> if not (List.mem text !sink) then sink := !sink @ [ text ]
+      | None -> prerr_endline text)
+    warnings
+
+let top_level_names (file : Va_syntax.Ast.file) =
+  List.filter_map
+    (fun (item : Va_syntax.Ast.item) ->
+      match item.idesc with
+      | Va_syntax.Ast.Item_fn { fname; _ } -> Some fname.name
+      | Va_syntax.Ast.Item_struct { sname; _ } -> Some sname.name
+      | Va_syntax.Ast.Item_enum { ename; _ } -> Some ename.name
+      | Va_syntax.Ast.Item_type_alias { tname; _ } -> Some tname.name
+      | Va_syntax.Ast.Item_binding
+          { bpattern = { pat_desc = Va_syntax.Ast.Pat_name id; _ }; _ } ->
+          Some id.name
+      | Va_syntax.Ast.Item_binding _ | Va_syntax.Ast.Item_test _
+      | Va_syntax.Ast.Item_comptime _ | Va_syntax.Ast.Item_invalid ->
+          None)
+    file.fitems
+
+(* A target-suffixed file that also selects with a top-level builtin
+   branch is selecting twice; one of the two mechanisms is dead weight
+   and they can disagree. *)
+let redundant_selection_warning target path source =
+  match Discovery.classify target path with
+  | Discovery.Targeted { selected = true; _ } ->
+      let parsed, _ = Va_syntax.Parser.parse_file_recover target source in
+      let rec expr_mentions_fact (e : Va_syntax.Ast.expr) =
+        match e.edesc with
+        | Va_syntax.Ast.Expr_name path -> (
+            match List.map (fun (i : Va_syntax.Ast.ident) -> i.name) path with
+            | "builtin" :: ("os" | "arch") :: _ -> true
+            | _ -> false)
+        | Va_syntax.Ast.Expr_binary (_, a, b) ->
+            expr_mentions_fact a || expr_mentions_fact b
+        | Va_syntax.Ast.Expr_unary (_, a) -> expr_mentions_fact a
+        | Va_syntax.Ast.Expr_field (a, field) -> (
+            match a.edesc with
+            | Va_syntax.Ast.Expr_name [ { name = "builtin"; _ } ] ->
+                field.name = "os" || field.name = "arch"
+            | _ -> expr_mentions_fact a)
+        | Va_syntax.Ast.Expr_call (a, _) -> expr_mentions_fact a
+        | _ -> false
+      in
+      if
+        List.exists
+          (fun (item : Va_syntax.Ast.item) ->
+            match item.idesc with
+            | Va_syntax.Ast.Item_comptime
+                (_, { edesc = Va_syntax.Ast.Expr_if ife; _ }) ->
+                expr_mentions_fact ife.if_cond
+            | _ -> false)
+          parsed.fitems
+      then
+        Some
+          (Printf.sprintf
+             "warning[L0003]: %s is already selected by its file name suffix \
+              for this target, and it also selects declarations with a \
+              top-level builtin branch. Keep one mechanism: the suffix, or a \
+              generic file with the branch"
+             path)
+      else None
+  | Discovery.Generic | Discovery.Targeted _ | Discovery.Near_miss _
+  | Discovery.Not_va ->
+      None
+
+(* Expand a module file to its selected group (generic plus target
+   variants) as one concatenated module source. Each selected file is
+   parsed on its own first, so a syntax error names its own file;
+   excluded files are never read. Duplicate top-level names across
+   selected files are reported with both files. *)
+let expand_module_group ?config ?source_cache ?warning_sink ~read_source ~target
+    ~file ~group source =
+  emit_group_warnings warning_sink group.group_warnings;
+  let read path =
+    match source_cache with
+    | Some cache -> (
+        match Hashtbl.find_opt cache path with
+        | Some text -> Ok text
+        | None -> (
+            match read_source path with
+            | Ok text ->
+                Hashtbl.replace cache path text;
+                Ok text
+            | Error _ as e -> e))
+    | None ->
+        let same =
+          path = file
+          ||
+          match (Unix.realpath path, Unix.realpath file) with
+          | a, b -> a = b
+          | exception Unix.Unix_error _ -> false
+        in
+        if same then Ok source else read_source path
+  in
+  let rec collect acc seen = function
+    | [] -> Ok (List.rev acc)
+    | path :: rest -> (
+        match read path with
+        | Error _ as e -> e
+        | Ok text -> (
+            let parsed, diags =
+              Va_syntax.Parser.parse_file_recover target text
+            in
+            let errors =
+              List.filter
+                (fun (d : Diagnostic.t) -> d.severity = Diagnostic.Error)
+                diags
+            in
+            if errors <> [] then
+              Error
+                (Driver_diag.format_diagnostics ?config ~file:path ~source:text
+                   errors)
+            else
+              let duplicate =
+                List.find_map
+                  (fun name ->
+                    match List.assoc_opt name seen with
+                    | Some other when other <> path -> Some (name, other)
+                    | _ -> None)
+                  (top_level_names parsed)
+              in
+              match duplicate with
+              | Some (name, other) ->
+                  Error
+                    (Printf.sprintf
+                       "error[E0201]: duplicate declaration of `%s`: it is \
+                        declared in both %s and %s, and both files are \
+                        selected for target %s as one module. Rename one, or \
+                        move one behind a different target suffix"
+                       name other path
+                       (Target.target_name target))
+              | None ->
+                  let seen =
+                    List.map (fun n -> (n, path)) (top_level_names parsed)
+                    @ seen
+                  in
+                  (match redundant_selection_warning target path text with
+                  | Some warning -> emit_group_warnings warning_sink [ warning ]
+                  | None -> ());
+                  collect ((path, text) :: acc) seen rest))
+  in
+  match collect [] [] group.files with
+  | Error _ as e -> e
+  | Ok parts -> Ok (String.concat "\n" (List.map (fun (_, text) -> text) parts))

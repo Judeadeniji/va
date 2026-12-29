@@ -129,3 +129,36 @@ let%expect_test "filter preserves order" =
     z.va a_linux.va c_unix.va d_linux_x86_64.va e_x86_64.va
     z.va b_windows.va e_x86_64.va
     z.va c_unix.va |}]
+
+let%expect_test "classify generic, targeted, near miss" =
+  let show path =
+    match Discovery.classify linux_x86_64 path with
+    | Discovery.Generic -> path ^ " generic"
+    | Discovery.Targeted { stem; selected } ->
+        Printf.sprintf "%s targeted stem=%s selected=%b" path stem selected
+    | Discovery.Near_miss { stem; suggestion } ->
+        Printf.sprintf "%s near-miss stem=%s suggestion=%s" path stem suggestion
+    | Discovery.Not_va -> path ^ " not-va"
+  in
+  List.iter
+    (fun p -> print_endline (show p))
+    [
+      "platform.va";
+      "platform_linux.va";
+      "platform_windows_x86_64.va";
+      "platform_unix_aarch64.va";
+      "platform_linxu.va";
+      "platform_unxi.va";
+      "linux_tools.va";
+      "notes.txt";
+    ];
+  [%expect
+    {|
+    platform.va generic
+    platform_linux.va targeted stem=platform selected=true
+    platform_windows_x86_64.va targeted stem=platform selected=false
+    platform_unix_aarch64.va targeted stem=platform selected=false
+    platform_linxu.va near-miss stem=platform suggestion=platform_linux.va
+    platform_unxi.va near-miss stem=platform suggestion=platform_unix.va
+    linux_tools.va generic
+    notes.txt not-va |}]

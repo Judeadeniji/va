@@ -1,6 +1,6 @@
 # 0079: Builtin target facts, ABI selection, and no libc by default
 
-Status: Accepted (user rulings 2026-12-29; M1 and M2 implemented 2026-12-29)
+Status: Accepted (user rulings 2026-12-29; M1 to M4 implemented 2026-12-29)
 
 ## Context
 
@@ -226,6 +226,24 @@ recorded limitation, not a silent promise.
   targets. Parallelism and result caching are later optimizations.
   Measured on this machine with fmt/collections/string imported:
   one target 0.60s, four declared targets 2.29s sequential.
+- M4 landed 2026-12-29: file suffix filtering. An import names a
+  module made of its generic file plus selected target variants
+  (`_<os>`, `_<arch>`, `_<os>_<arch>`, `_unix`, `_unix_<arch>`, exact
+  builtin spellings, no ABI suffix); a directory import is every
+  selected file in the directory. Excluded files are not read or
+  parsed for that target; the declared-target matrix parses each
+  file on the targets that select it and exits nonzero if any
+  declared target fails. Duplicate names across selected files name
+  both files; a module with no selected file errors naming the
+  target; a near-miss suffix (`_linxu`) warns and selects for no
+  target; suffix plus top-level builtin branch in one file warns as
+  redundant double selection. Untaken top-level imports load
+  nothing. Four-target check profiled with fmt/collections/string
+  imported: 2.31s total, about 0.58s per target, of which manifest
+  and import-graph checking is about 80ms and load, typecheck, and
+  MIR lowering about 500ms, repeated per target including stdlib
+  modules. `VA_CHECK_PROFILE=1` prints the split. Parallelism and
+  result caching remain later optimizations, not done.
 - Linking verification status: Linux `gnu` dynamic and static are
   tested, including a spawned thread calling libc. `musl` (no
   sysroot here), macOS, and Windows including `msvc` remain

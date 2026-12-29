@@ -35,3 +35,8 @@ val package_name : unit -> string option
 
 val package_identity : string -> string
 (** Canonical package root of a file, for pub(package) checks. *)
+
+val import_escape_error : from_file:string -> string -> string option
+val ambiguous_error : string -> string -> string -> string
+val normalize_path : string -> string
+val is_file : string -> bool

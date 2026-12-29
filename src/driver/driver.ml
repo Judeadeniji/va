@@ -7,7 +7,11 @@ let canonical_path path =
   | Some identity -> identity
   | None -> ( try Unix.realpath path with Unix.Unix_error _ -> path)
 
-let rec load_hir ?config ?source_cache ?warning_sink ~(target : Target.t)
+let read_source path =
+  try Ok (In_channel.with_open_bin path In_channel.input_all)
+  with Sys_error msg -> Error msg
+
+let rec load_hir ?config ?source_cache ?warning_sink ?group ~(target : Target.t)
     ~visited ~file source =
   if List.mem file visited then
     Error
@@ -16,245 +20,275 @@ let rec load_hir ?config ?source_cache ?warning_sink ~(target : Target.t)
           %s. Break the circle by moving the shared code into a third file"
          file)
   else
-    let literals = Driver_modules.imports_of_source target source in
-    let rec load_imports acc = function
-      | [] -> Ok (List.rev acc)
-      | literal :: rest -> (
-          match Driver_modules.import_error ~target ~from_file:file literal with
-          | Some msg -> Error msg
-          | None -> (
+    match
+      match group with
+      | Some group ->
+          Driver_group.expand_module_group ?config ~read_source ?source_cache
+            ?warning_sink ~target ~file ~group source
+      | None -> (
+          match Driver_group.group_for_path ~target file with
+          | Error msg -> Error msg
+          | Ok None -> Ok source
+          | Ok (Some group) ->
+              Driver_group.expand_module_group ?config ~read_source
+                ?source_cache ?warning_sink ~target ~file ~group source)
+    with
+    | Error _ as e -> e
+    | Ok source -> (
+        let literals = Driver_modules.imports_of_source target source in
+        let rec load_imports acc = function
+          | [] -> Ok (List.rev acc)
+          | literal :: rest -> (
               match
-                match
-                  Driver_modules.resolve_import_path ~from_file:file literal
-                with
-                | Some _ as p -> p
-                | None -> (
-                    match
-                      Driver_modules.resolve_manifest_import ~target
-                        ~from_file:file literal
-                    with
-                    | Some _ as p -> p
-                    | None -> Driver_modules.stdlib_package_path literal)
+                Driver_modules.import_error ~target ~from_file:file literal
               with
-              | None ->
-                  if List.mem literal Driver_modules.stdlib_names then
-                    load_imports acc rest
-                  else
-                    Error
-                      (match
-                         Driver_modules.import_error ~target ~from_file:file
-                           literal
-                       with
-                      | Some msg -> msg
-                      | None ->
-                          Printf.sprintf
-                            "error[E0202]: unknown import \"%s\" from %s: no \
-                             such file, manifest dependency, or stdlib \
-                             package. Check the path, or declare it in va.toml"
-                            literal file)
-              | Some path -> (
+              | Some msg -> Error msg
+              | None -> (
                   match
-                    match source_cache with
-                    | Some cache -> (
-                        match Hashtbl.find_opt cache path with
-                        | Some text -> Ok text
-                        | None -> (
-                            match read_source path with
-                            | Ok text ->
-                                Hashtbl.replace cache path text;
-                                Ok text
-                            | Error _ as e -> e))
-                    | None -> read_source path
+                    match
+                      Driver_group.resolve_module_group ~target ~from_file:file
+                        literal
+                    with
+                    | Error msg -> Error msg
+                    | Ok (Some group) -> Ok (Some (group.primary, Some group))
+                    | Ok None -> (
+                        match
+                          match
+                            Driver_modules.resolve_manifest_import ~target
+                              ~from_file:file literal
+                          with
+                          | Some _ as p -> p
+                          | None -> Driver_modules.stdlib_package_path literal
+                        with
+                        | Some path -> Ok (Some (path, None))
+                        | None -> Ok None)
                   with
                   | Error msg -> Error msg
-                  | Ok dep_source -> (
+                  | Ok None ->
+                      if List.mem literal Driver_modules.stdlib_names then
+                        load_imports acc rest
+                      else
+                        Error
+                          (match
+                             Driver_modules.import_error ~target ~from_file:file
+                               literal
+                           with
+                          | Some msg -> msg
+                          | None ->
+                              Printf.sprintf
+                                "error[E0202]: unknown import \"%s\" from %s: \
+                                 no such file, manifest dependency, or stdlib \
+                                 package. Check the path, or declare it in \
+                                 va.toml"
+                                literal file)
+                  | Ok (Some (path, dep_group)) -> (
                       match
-                        load_hir ?config ?source_cache ?warning_sink ~target
-                          ~visited:(file :: visited) ~file:path dep_source
+                        match source_cache with
+                        | Some cache -> (
+                            match Hashtbl.find_opt cache path with
+                            | Some text -> Ok text
+                            | None -> (
+                                match read_source path with
+                                | Ok text ->
+                                    Hashtbl.replace cache path text;
+                                    Ok text
+                                | Error _ as e -> e))
+                        | None -> read_source path
                       with
-                      | Error _ as e -> e
-                      | Ok (dep_hir, dep_mirs, dep_imports) ->
-                          load_imports
-                            ((literal, path, dep_hir, dep_mirs, dep_imports)
-                            :: acc)
-                            rest))))
-    in
-    match load_imports [] literals with
-    | Error _ as e -> e
-    | Ok deps -> (
-        let imports =
-          List.concat_map
-            (fun (lit, path, hir, _, transitive) ->
-              (lit, path, hir) :: transitive)
-            deps
+                      | Error msg -> Error msg
+                      | Ok dep_source -> (
+                          match
+                            load_hir ?config ?source_cache ?warning_sink
+                              ?group:dep_group ~target
+                              ~visited:(file :: visited) ~file:path dep_source
+                          with
+                          | Error _ as e -> e
+                          | Ok (dep_hir, dep_mirs, dep_imports) ->
+                              load_imports
+                                ((literal, path, dep_hir, dep_mirs, dep_imports)
+                                :: acc)
+                                rest))))
         in
-        match
-          Va_hir.lower_module_with_imports ~target ~name:(canonical_path file)
-            ~imports:
-              (List.map
-                 (fun (lit, path, hir) ->
-                   ( lit,
-                     canonical_path path,
-                     Driver_modules.package_identity file
-                     = Driver_modules.package_identity path,
-                     hir ))
-                 imports)
-            source
-        with
-        | Error diags ->
-            Error (Driver_diag.format_diagnostics ?config ~file ~source diags)
-        | Ok hir -> (
-            match Va_mir.lower_module_with_warnings ~target hir with
+        match load_imports [] literals with
+        | Error _ as e -> e
+        | Ok deps -> (
+            let imports =
+              List.concat_map
+                (fun (lit, path, hir, _, transitive) ->
+                  (lit, path, hir) :: transitive)
+                deps
+            in
+            match
+              Va_hir.lower_module_with_imports ~target
+                ~name:(canonical_path file)
+                ~imports:
+                  (List.map
+                     (fun (lit, path, hir) ->
+                       ( lit,
+                         canonical_path path,
+                         Driver_modules.package_identity file
+                         = Driver_modules.package_identity path,
+                         hir ))
+                     imports)
+                source
+            with
             | Error diags ->
                 Error
                   (Driver_diag.format_diagnostics ?config ~file ~source diags)
-            | Ok (mir, warnings) -> (
-                let is_root =
-                  match config with
-                  | Some c -> c.Cli.source = Some file
-                  | None -> visited = []
-                in
-                let all_warnings =
-                  hir.Va_hir.Hir.mwarnings @ warnings
-                  @
-                  if is_root then Driver_unused.unused_warnings target source
-                  else []
-                in
-                let kept, promoted =
-                  Driver_diag.apply_warning_policy config all_warnings
-                in
-                let quiet =
-                  match config with Some c -> c.Cli.quiet | None -> false
-                in
-                (if kept <> [] && not quiet then
-                   let text =
-                     Driver_diag.format_diagnostics ?config ~file ~source kept
-                   in
-                   match warning_sink with
-                   | Some sink ->
-                       if not (List.mem text !sink) then
-                         sink := !sink @ [ text ]
-                   | None -> prerr_endline text);
-                if promoted then
-                  Error "error: warnings promoted to errors by -Werror"
-                else
-                  let canonical = canonical_path in
-                  let dep_mirs =
-                    List.concat_map
-                      (fun (_, path, _, mirs, _) ->
-                        List.map
-                          (Driver_merge.rename_mir_module (canonical path))
-                          mirs)
-                      deps
-                  in
-                  (* Imported type declarations join the root module so MIR
+            | Ok hir -> (
+                match Va_mir.lower_module_with_warnings ~target hir with
+                | Error diags ->
+                    Error
+                      (Driver_diag.format_diagnostics ?config ~file ~source
+                         diags)
+                | Ok (mir, warnings) -> (
+                    let is_root =
+                      match config with
+                      | Some c -> c.Cli.source = Some file
+                      | None -> visited = []
+                    in
+                    let all_warnings =
+                      hir.Va_hir.Hir.mwarnings @ warnings
+                      @
+                      if is_root then
+                        Driver_unused.unused_warnings target source
+                      else []
+                    in
+                    let kept, promoted =
+                      Driver_diag.apply_warning_policy config all_warnings
+                    in
+                    let quiet =
+                      match config with Some c -> c.Cli.quiet | None -> false
+                    in
+                    (if kept <> [] && not quiet then
+                       let text =
+                         Driver_diag.format_diagnostics ?config ~file ~source
+                           kept
+                       in
+                       match warning_sink with
+                       | Some sink ->
+                           if not (List.mem text !sink) then
+                             sink := !sink @ [ text ]
+                       | None -> prerr_endline text);
+                    if promoted then
+                      Error "error: warnings promoted to errors by -Werror"
+                    else
+                      let canonical = canonical_path in
+                      let dep_mirs =
+                        List.concat_map
+                          (fun (_, path, _, mirs, _) ->
+                            List.map
+                              (Driver_merge.rename_mir_module (canonical path))
+                              mirs)
+                          deps
+                      in
+                      (* Imported type declarations join the root module so MIR
                    and codegen see struct/enum layouts. *)
-                  (* Declarations are qualified by canonical defining
+                      (* Declarations are qualified by canonical defining
                      path and deduplicated on that identity, so
                      same-name types from different files both survive
                      with their own layouts. Transitive declarations
                      arrive already qualified in each dependency. *)
-                  let dep_decls =
-                    Driver_merge.dedup_by
-                      (fun (item : Va_hir.Hir.item) ->
-                        match item.Va_hir.Hir.idesc with
-                        | Va_hir.Hir.Item_struct { sname; _ } -> sname
-                        | Va_hir.Hir.Item_enum { ename; _ } -> ename
-                        | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
-                        | _ -> "")
-                      (List.concat_map
-                         (fun (_, path, dep_hir, _, _) ->
-                           let type_names =
-                             List.filter_map
-                               (fun (m : Va_hir.Hir.member) ->
-                                 match m.Va_hir.Hir.mem_kind with
-                                 | Va_hir.Hir.Member_struct _
-                                 | Va_hir.Hir.Member_enum _
-                                 | Va_hir.Hir.Member_alias ->
-                                     Some m.Va_hir.Hir.mem_name
-                                 | Va_hir.Hir.Member_fn
-                                 | Va_hir.Hir.Member_binding _
-                                 | Va_hir.Hir.Member_template _ ->
-                                     None)
-                               dep_hir.Va_hir.Hir.mexports
-                           in
-                           List.filter_map
-                             (fun (item : Va_hir.Hir.item) ->
-                               match item.Va_hir.Hir.idesc with
-                               | Va_hir.Hir.Item_struct _
-                               | Va_hir.Hir.Item_enum _
-                               | Va_hir.Hir.Item_type_alias _ ->
-                                   Some
-                                     (Driver_merge.qualify_decl_item
-                                        (canonical path) type_names item)
-                               | _ -> None)
-                             dep_hir.Va_hir.Hir.mitems)
-                         deps)
-                  in
-                  let hir =
-                    {
-                      hir with
-                      Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems;
-                    }
-                  in
-                  (* Re-lower root MIR with layouts present. *)
-                  match Va_mir.lower_module_with_warnings ~target hir with
-                  | Error diags ->
-                      Error
-                        (Driver_diag.format_diagnostics ?config ~file ~source
-                           diags)
-                  | Ok (mir, _) ->
-                      let rewrite_refs (m : Va_mir.Mir.module_) =
-                        let module Mir = Va_mir.Mir in
-                        let map_path = function
-                          | lit :: rest -> (
-                              match
-                                List.find_opt (fun (l, _, _) -> l = lit) imports
-                              with
-                              | Some (_, path, _) -> canonical path :: rest
-                              | None -> lit :: rest)
-                          | [] -> []
-                        in
+                      let dep_decls =
+                        Driver_merge.dedup_by
+                          (fun (item : Va_hir.Hir.item) ->
+                            match item.Va_hir.Hir.idesc with
+                            | Va_hir.Hir.Item_struct { sname; _ } -> sname
+                            | Va_hir.Hir.Item_enum { ename; _ } -> ename
+                            | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
+                            | _ -> "")
+                          (List.concat_map
+                             (fun (_, path, dep_hir, _, _) ->
+                               let type_names =
+                                 List.filter_map
+                                   (fun (m : Va_hir.Hir.member) ->
+                                     match m.Va_hir.Hir.mem_kind with
+                                     | Va_hir.Hir.Member_struct _
+                                     | Va_hir.Hir.Member_enum _
+                                     | Va_hir.Hir.Member_alias ->
+                                         Some m.Va_hir.Hir.mem_name
+                                     | Va_hir.Hir.Member_fn
+                                     | Va_hir.Hir.Member_binding _
+                                     | Va_hir.Hir.Member_template _ ->
+                                         None)
+                                   dep_hir.Va_hir.Hir.mexports
+                               in
+                               List.filter_map
+                                 (fun (item : Va_hir.Hir.item) ->
+                                   match item.Va_hir.Hir.idesc with
+                                   | Va_hir.Hir.Item_struct _
+                                   | Va_hir.Hir.Item_enum _
+                                   | Va_hir.Hir.Item_type_alias _ ->
+                                       Some
+                                         (Driver_merge.qualify_decl_item
+                                            (canonical path) type_names item)
+                                   | _ -> None)
+                                 dep_hir.Va_hir.Hir.mitems)
+                             deps)
+                      in
+                      let hir =
                         {
-                          m with
-                          Mir.mfns =
-                            List.map
-                              (fun (fn : Mir.fn) ->
-                                {
-                                  fn with
-                                  Mir.fblocks =
-                                    List.map
-                                      (fun (b : Mir.block) ->
-                                        {
-                                          b with
-                                          Mir.binstrs =
-                                            List.map
-                                              (fun (instr : Mir.instr) ->
-                                                let idesc =
-                                                  match instr.Mir.idesc with
-                                                  | Mir.Fn_ref path ->
-                                                      Mir.Fn_ref (map_path path)
-                                                  | Mir.Fn_value path ->
-                                                      Mir.Fn_value
-                                                        (map_path path)
-                                                  | Mir.Global_ref path ->
-                                                      Mir.Global_ref
-                                                        (map_path path)
-                                                  | other -> other
-                                                in
-                                                { instr with Mir.idesc })
-                                              b.Mir.binstrs;
-                                        })
-                                      fn.Mir.fblocks;
-                                })
-                              m.Mir.mfns;
+                          hir with
+                          Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems;
                         }
                       in
-                      Ok (hir, dep_mirs @ [ rewrite_refs mir ], imports))))
-
-and read_source path =
-  try Ok (In_channel.with_open_bin path In_channel.input_all)
-  with Sys_error msg -> Error msg
+                      (* Re-lower root MIR with layouts present. *)
+                      match Va_mir.lower_module_with_warnings ~target hir with
+                      | Error diags ->
+                          Error
+                            (Driver_diag.format_diagnostics ?config ~file
+                               ~source diags)
+                      | Ok (mir, _) ->
+                          let rewrite_refs (m : Va_mir.Mir.module_) =
+                            let module Mir = Va_mir.Mir in
+                            let map_path = function
+                              | lit :: rest -> (
+                                  match
+                                    List.find_opt
+                                      (fun (l, _, _) -> l = lit)
+                                      imports
+                                  with
+                                  | Some (_, path, _) -> canonical path :: rest
+                                  | None -> lit :: rest)
+                              | [] -> []
+                            in
+                            {
+                              m with
+                              Mir.mfns =
+                                List.map
+                                  (fun (fn : Mir.fn) ->
+                                    {
+                                      fn with
+                                      Mir.fblocks =
+                                        List.map
+                                          (fun (b : Mir.block) ->
+                                            {
+                                              b with
+                                              Mir.binstrs =
+                                                List.map
+                                                  (fun (instr : Mir.instr) ->
+                                                    let idesc =
+                                                      match instr.Mir.idesc with
+                                                      | Mir.Fn_ref path ->
+                                                          Mir.Fn_ref
+                                                            (map_path path)
+                                                      | Mir.Fn_value path ->
+                                                          Mir.Fn_value
+                                                            (map_path path)
+                                                      | Mir.Global_ref path ->
+                                                          Mir.Global_ref
+                                                            (map_path path)
+                                                      | other -> other
+                                                    in
+                                                    { instr with Mir.idesc })
+                                                  b.Mir.binstrs;
+                                            })
+                                          fn.Mir.fblocks;
+                                    })
+                                  m.Mir.mfns;
+                            }
+                          in
+                          Ok (hir, dep_mirs @ [ rewrite_refs mir ], imports)))))
 
 let sanitize_set (config : Cli.config) =
   match config.Cli.sanitize with
@@ -574,8 +608,14 @@ let check config =
           List.iter
             (fun target ->
               let triple = Target.target_name target in
+              let profile = Sys.getenv_opt "VA_CHECK_PROFILE" <> None in
+              let t0 = Unix.gettimeofday () in
+              let manifest_result =
+                Driver_modules.manifest_check ~target path
+              in
+              let t1 = Unix.gettimeofday () in
               let result =
-                match Driver_modules.manifest_check ~target path with
+                match manifest_result with
                 | Error msg -> Error msg
                 | Ok _ -> (
                     match
@@ -585,6 +625,12 @@ let check config =
                     | Error msg -> Error msg
                     | Ok _ -> Ok ())
               in
+              if profile then
+                Printf.eprintf
+                  "profile %s manifest %.1fms load+typecheck+mir %.1fms\n%!"
+                  triple
+                  ((t1 -. t0) *. 1000.0)
+                  ((Unix.gettimeofday () -. t1) *. 1000.0);
               match result with
               | Ok () ->
                   if matrix && not config.Cli.quiet then
