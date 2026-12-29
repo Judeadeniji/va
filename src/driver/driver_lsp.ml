@@ -14,6 +14,7 @@ let run ~target ~format_source =
      binary's location do not reliably name it. *)
   let roots = ref [] in
   let publisher = Driver_lsp_publish.create () in
+  let lens_cache = Driver_lsp_lens.create () in
   let shutdown = ref false in
   let read_message () =
     let rec headers len =
@@ -136,6 +137,7 @@ let run ~target ~format_source =
               | _ -> "")
         in
         documents := (uri, text) :: List.remove_assoc uri !documents;
+        Driver_lsp_lens.invalidate lens_cache;
         publish_with_dependents uri text
     | "textDocument/didSave" ->
         let td = Option.value (field "textDocument" params) ~default:JNull in
@@ -149,6 +151,7 @@ let run ~target ~format_source =
               t
           | None -> Option.value (List.assoc_opt uri !documents) ~default:""
         in
+        Driver_lsp_lens.invalidate lens_cache;
         publish_with_dependents uri text
     | "textDocument/didClose" ->
         let td = Option.value (field "textDocument" params) ~default:JNull in
@@ -156,6 +159,7 @@ let run ~target ~format_source =
           Option.value (Option.bind (field "uri" td) as_string) ~default:""
         in
         documents := List.remove_assoc uri !documents;
+        Driver_lsp_lens.invalidate lens_cache;
         Driver_lsp_publish.dependents publisher ~send ~roots:!roots
           ~documents:!documents ~target ~changed_uri:uri;
         send
@@ -543,6 +547,14 @@ let run ~target ~format_source =
         respond id
           (Driver_lsp_nav.implementation ~roots:!roots ~documents:!documents
              ~target uri text offset)
+    | "textDocument/codeLens" ->
+        let uri, text, _ = doc_params params in
+        respond id
+          (JArr (Driver_lsp_lens.lenses ~documents:!documents ~target uri text))
+    | "codeLens/resolve" ->
+        respond id
+          (Driver_lsp_lens.resolve lens_cache ~roots:!roots
+             ~documents:!documents ~target params)
     | "textDocument/documentLink" ->
         let uri, text, _ = doc_params params in
         respond id

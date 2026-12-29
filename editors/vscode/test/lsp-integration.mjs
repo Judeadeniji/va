@@ -3302,6 +3302,159 @@ fn main(): i32 {
       JSON.stringify(links));
   }
 
+  // ---- Code lenses: run, test, bench, reference counts ----
+  {
+    check("capability codeLensProvider resolves lazily",
+      caps.codeLensProvider?.resolveProvider === true,
+      JSON.stringify(caps.codeLensProvider));
+    const lensText = [
+      "pub enum Color { Red, Green }",
+      "",
+      "pub enum(error) LoadError { Missing, Broken }",
+      "",
+      "pub const answer: i32 = 42",
+      "",
+      "fn unused_fn(): i32 { return 1 }",
+      "",
+      "fn twice(n: i32): i32 { return n * 2 }",
+      "",
+      "fn main(): i32 {",
+      "    const c = Color.Red",
+      "    const e = LoadError.Missing",
+      "    _ = e",
+      "    return twice(answer)",
+      "}",
+      "",
+      'test "addition works" {',
+      "    _ = twice(2)",
+      "}",
+      "",
+      'test "addition works well" {',
+      "    _ = twice(3)",
+      "}",
+      "",
+      'test "unique case" {',
+      "    _ = twice(4)",
+      "}",
+      "",
+      'bench "add" {',
+      "    _ = twice(5)",
+      "}",
+      "",
+      'bench "add more" {',
+      "    _ = twice(6)",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "lens.va"), lensText);
+    writeFileSync(join(dir, "lens_pub.va"), "pub fn main(): i32 { return 0 }\n");
+    for (const [name, text] of [["lens.va", lensText],
+      ["lens_pub.va", "pub fn main(): i32 { return 0 }\n"]]) {
+      notify("textDocument/didOpen", {
+        textDocument: { uri: uri(name), languageId: "va", version: 1, text },
+      });
+    }
+    await sleep(300);
+    const lenses = await request("textDocument/codeLens",
+      { textDocument: { uri: uri("lens.va") } });
+    const lensFor = (kind, name) => lenses.find(
+      (l) => l.data?.vaLens === kind && l.data?.name === name);
+    const runLens = lensFor("run", "main");
+    check("run lens above main with exact command",
+      runLens?.command?.title === "Run"
+        && runLens.command.command === "va.runFile"
+        && JSON.stringify(runLens.command.arguments) === JSON.stringify([uri("lens.va")])
+        && runLens.range.start.line === 10,
+      JSON.stringify(runLens));
+    check("main gets no reference lens",
+      !lensFor("references", "main"), JSON.stringify(lenses));
+    const pubLenses = await request("textDocument/codeLens",
+      { textDocument: { uri: uri("lens_pub.va") } });
+    check("run lens above pub fn main",
+      pubLenses.some((l) => l.data?.vaLens === "run"
+        && l.command?.command === "va.runFile"),
+      JSON.stringify(pubLenses));
+    const uniqueTest = lensFor("test", "unique case");
+    check("single test lens filters by full name",
+      uniqueTest?.command?.title === "Run test"
+        && uniqueTest.command.command === "va.runTest"
+        && JSON.stringify(uniqueTest.command.arguments)
+          === JSON.stringify([uri("lens.va"), "unique case"]),
+      JSON.stringify(uniqueTest));
+    check("substring filter lens says how many tests it runs",
+      lensFor("test", "addition works")?.command?.title
+        === 'Run 2 tests matching "addition works"',
+      JSON.stringify(lensFor("test", "addition works")));
+    check("substring filter lens says how many benches it runs",
+      lensFor("bench", "add")?.command?.title
+        === 'Run 2 benches matching "add"'
+        && lensFor("bench", "add")?.command?.command === "va.runBench",
+      JSON.stringify(lensFor("bench", "add")));
+    check("reference lenses are unresolved with declaration data",
+      ["Color", "Red", "Green", "LoadError", "Missing", "Broken",
+        "answer", "unused_fn", "twice"].every((name) => {
+        const lens = lensFor("references", name);
+        return lens && !lens.command && lens.data.uri === uri("lens.va")
+          && typeof lens.data.start === "number";
+      }),
+      JSON.stringify(lenses));
+    check("variants get no run lens",
+      !lenses.some((l) => l.data?.vaLens === "run" && l.data?.name !== "main"),
+      JSON.stringify(lenses));
+    const resolveLens = (lens) => request("codeLens/resolve", lens);
+    const expectedCounts = {
+      Color: "1 reference", Red: "1 reference", Green: "0 references",
+      LoadError: "1 reference", Missing: "1 reference",
+      Broken: "0 references", answer: "1 reference",
+      unused_fn: "0 references", twice: "6 references",
+    };
+    for (const [name, title] of Object.entries(expectedCounts)) {
+      const resolved = await resolveLens(lensFor("references", name));
+      check(`reference lens count for ${name}`,
+        resolved?.command?.title === title
+          && resolved.command.command === "va.showReferences"
+          && resolved.command.arguments[0] === uri("lens.va")
+          && resolved.command.arguments[2].length
+            === Number(title.split(" ")[0]),
+        JSON.stringify(resolved));
+    }
+    const redResolved = await resolveLens(lensFor("references", "Red"));
+    check("reference lens locations point at the use",
+      JSON.stringify(redResolved.command.arguments[2]) === JSON.stringify([{
+        uri: uri("lens.va"),
+        range: { start: { line: 11, character: 20 },
+          end: { line: 11, character: 23 } },
+      }]),
+      JSON.stringify(redResolved));
+    const runResolved = await resolveLens(runLens);
+    check("resolving a run lens returns it unchanged",
+      JSON.stringify(runResolved) === JSON.stringify(runLens),
+      JSON.stringify(runResolved));
+    const stale = await resolveLens({
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } },
+      data: { vaLens: "references", uri: uri("lens.va"), name: "gone", start: 999999 },
+    });
+    check("stale reference lens resolves to zero, not a guess",
+      stale?.command?.title === "0 references"
+        && stale.command.arguments[2].length === 0,
+      JSON.stringify(stale));
+    // Cache invalidation: a new use after an edit must change the count.
+    const edited = lensText + "\nfn caller(): i32 { return unused_fn() }\n";
+    notify("textDocument/didChange", {
+      textDocument: { uri: uri("lens.va"), version: 2 },
+      contentChanges: [{ text: edited }],
+    });
+    await sleep(300);
+    const lensesAfter = await request("textDocument/codeLens",
+      { textDocument: { uri: uri("lens.va") } });
+    const unusedAfter = lensesAfter.find(
+      (l) => l.data?.vaLens === "references" && l.data?.name === "unused_fn");
+    const resolvedAfter = await resolveLens(unusedAfter);
+    check("reference count updates after document change",
+      resolvedAfter?.command?.title === "1 reference",
+      JSON.stringify(resolvedAfter));
+  }
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(300);

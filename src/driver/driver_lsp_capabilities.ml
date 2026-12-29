@@ -75,4 +75,5 @@ let capabilities =
       ("declarationProvider", JBool true);
       ("implementationProvider", JBool true);
       ("documentLinkProvider", JObj [ ("resolveProvider", JBool false) ]);
+      ("codeLensProvider", JObj [ ("resolveProvider", JBool true) ]);
     ]
