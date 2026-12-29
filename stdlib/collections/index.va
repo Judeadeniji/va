@@ -42,21 +42,19 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
     while new_cap < needed { new_cap = new_cap * 2 }
     const raw = unsafe { alloc.alloc(alloc.ctx, new_cap * @size_of(T), @align_of(T)) }?
     var fresh: [*]T = unsafe { @ptr_cast(raw) }
-    var i: usize = 0
-    while i < self.len {
-        unsafe { fresh[i] = self.items[i] }
-        i = i + 1
-    }
+    var fresh_slice = unsafe { mem.slice_from_ptr(T, fresh, new_cap) }
+    mem.copy(T, fresh_slice[0..self.len], self.items[0..self.len])
     if self.cap > 0 {
         const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
         unsafe { alloc.free(alloc.ctx, old_raw, self.cap * @size_of(T), @align_of(T)) }
     }
-    self.items = unsafe { mem.slice_from_ptr(T, fresh, new_cap) }
+    self.items = fresh_slice
     self.cap = new_cap
     return
 }
 
 /// Append `value`, growing through the allocator when needed.
+#[inline(always)]
 pub fn push(T: type, self: *List(T), value: T): void | mem.AllocError {
     list_grow(T, self, self.len + 1)?
     self.items[self.len] = value
@@ -65,12 +63,11 @@ pub fn push(T: type, self: *List(T), value: T): void | mem.AllocError {
 }
 
 /// Append every element of `values`.
+#[inline(always)]
 pub fn append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
-    var i: usize = 0
-    while i < values.len {
-        self.push(values[i])?
-        i = i + 1
-    }
+    list_grow(T, self, self.len + values.len)?
+    mem.copy(T, self.items[self.len..self.len + values.len], values)
+    self.len = self.len + values.len
     return
 }
 
@@ -151,6 +148,7 @@ pub fn as_str(self: String): str {
     return unsafe { mem.str_from_bytes_unchecked(self.bytes.view()) }
 }
 
+#[inline(always)]
 pub fn push_str(self: *String, s: str): void | mem.AllocError {
     self.bytes.append(mem.bytes_from_str(s))?
     return
@@ -191,17 +189,41 @@ pub fn map_init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq:
     return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq }
 }
 
-fn map_slot(K: type, V: type, self: *Map(K, V), key: K): usize {
-    var index = usize(self.hash(key) % u64(self.cap))
+#[inline(always)]
+fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool, key: K): usize {
+    const h = hash(key)
     var probes: usize = 0
-    while probes < self.cap {
-        const entry = self.entries[index]
-        if !entry.used { return index }
-        if !entry.deleted && self.eq(entry.key, key) { return index }
-        index = (index + 1) % self.cap
+    if cap & (cap - 1) == 0 {
+        const mask = cap - 1
+        var index = usize(h) & mask
+        var first_deleted = cap
+        while probes < cap {
+            if !entries[index].used {
+                if first_deleted < cap { return first_deleted }
+                return index
+            }
+            if entries[index].deleted {
+                if first_deleted == cap { first_deleted = index }
+            } else if eq(entries[index].key, key) { return index }
+            index = (index + 1) & mask
+            probes = probes + 1
+        }
+        return first_deleted
+    }
+    var index = usize(h % u64(cap))
+    var first_deleted = cap
+    while probes < cap {
+        if !entries[index].used {
+            if first_deleted < cap { return first_deleted }
+            return index
+        }
+        if entries[index].deleted {
+            if first_deleted == cap { first_deleted = index }
+        } else if eq(entries[index].key, key) { return index }
+        index = (index + 1) % cap
         probes = probes + 1
     }
-    return self.cap
+    return first_deleted
 }
 
 fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
@@ -211,12 +233,9 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     if new_cap < 16 { new_cap = 16 }
     const raw = unsafe { alloc.alloc(alloc.ctx, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }?
     var fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
+    var zero_entry: Entry(K, V)
+    mem.set(Entry(K, V), unsafe { mem.slice_from_ptr(Entry(K, V), fresh, new_cap) }, zero_entry)
     var i: usize = 0
-    while i < new_cap {
-        var zero: Entry(K, V)
-        unsafe { fresh[i] = zero }
-        i = i + 1
-    }
     const old_entries = self.entries
     const old_cap = self.cap
     self.entries = unsafe { mem.slice_from_ptr(Entry(K, V), fresh, new_cap) }
@@ -226,7 +245,7 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     while i < old_cap {
         const entry = old_entries[i]
         if entry.used && !entry.deleted {
-            const slot = map_slot(K, V, self, entry.key)
+            const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, entry.key)
             self.entries[slot] = entry
             self.len = self.len + 1
         }
@@ -240,11 +259,19 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
 }
 
 /// Insert or replace the value for `key`.
+#[inline(always)]
 pub fn put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.AllocError {
     if self.cap == 0 || (self.len + 1) * 10 > self.cap * 7 {
+        if self.cap > 0 {
+            const existing = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
+            if existing < self.cap && self.entries[existing].used && !self.entries[existing].deleted {
+                self.entries[existing].value = value
+                return
+            }
+        }
         map_grow(K, V, self)?
     }
-    const slot = map_slot(K, V, self, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return mem.AllocError.OutOfMemory }
     if !self.entries[slot].used || self.entries[slot].deleted {
         self.len = self.len + 1
@@ -254,20 +281,20 @@ pub fn put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.All
 }
 
 /// The value for `key`, or null when absent.
+#[inline(always)]
 pub fn map_get(K: type, V: type, self: Map(K, V), key: K): ?V {
     if self.cap == 0 { return null }
-    var copy = self
-    const slot = map_slot(K, V, &copy, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return null }
     const entry = self.entries[slot]
     if !entry.used || entry.deleted { return null }
     return entry.value
 }
 
+#[inline(always)]
 pub fn contains(K: type, V: type, self: Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
-    var copy = self
-    const slot = map_slot(K, V, &copy, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return false }
     const entry = self.entries[slot]
     return entry.used && !entry.deleted
@@ -276,7 +303,7 @@ pub fn contains(K: type, V: type, self: Map(K, V), key: K): bool {
 /// Remove `key`. Returns true when it was present.
 pub fn remove(K: type, V: type, self: *Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
-    const slot = map_slot(K, V, self, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return false }
     if !self.entries[slot].used || self.entries[slot].deleted { return false }
     self.entries[slot].deleted = true
@@ -358,4 +385,27 @@ test "string builder" {
     assert(!@is_error(s.push_str("world")), "push_str world")
     assert(s.as_str() == "hello world", "string contents")
     assert(s.string_len() == 11, "string len")
+}
+
+test "map growth and string append" {
+    var entries: [8]Entry(i64, i64)
+    var m: Map(i64, i64) = int_map_on_buf(i64, entries[0..8])
+    var i: i64 = 0
+    while i < 5 {
+        assert(!@is_error(m.put(i, i * 3)), "map put growth")
+        i = i + 1
+    }
+    assert(m.map_get(4).? == 12, "map get after puts")
+    assert(!@is_error(m.put(4, 99)), "map replace")
+    assert(m.map_get(4).? == 99, "map replaced value")
+    assert(m.len == 5, "map len after replace")
+    var buf: [64]u8
+    var s = string_on_buf(buf[0..64])
+    var n: usize = 0
+    while n < 6 {
+        assert(!@is_error(s.push_str("hello va ")), "push_str repeat")
+        n = n + 1
+    }
+    assert(s.string_len() == 54, "string append len")
+    assert(s.as_str() == "hello va hello va hello va hello va hello va hello va ", "string append contents")
 }

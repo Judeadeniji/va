@@ -70,7 +70,8 @@ Per-package test blocks run through va test on each package entry:
   ok list on buffer and allocator
   ok map on buffer
   ok string builder
-  3 passed, 0 failed
+  ok map growth and string append
+  4 passed, 0 failed
   ok math helpers
   1 passed, 0 failed
   ok time calendar

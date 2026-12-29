@@ -413,6 +413,7 @@ pub fn zero(T: type, dst: []T): void {
 }
 
 /// Fill every element of `dst` with `value`.
+#[inline(always)]
 pub fn set(T: type, dst: []T, value: T): void {
     if dst.len == 0 { return }
     if @size_of(T) == 1 {
@@ -683,12 +684,27 @@ pub fn free_str(alloc: *Allocator, s: str): void {
 /// Copy `src` into `dst`. The lengths must be equal; unequal
 /// lengths panic in every optimize mode, like a bounds check.
 /// Overlapping slices are handled with memmove semantics.
+#[inline(always)]
 pub fn copy(T: type, dst: []T, src: []const T): void {
     assert(dst.len == src.len, "mem.copy needs equal lengths")
     if dst.len == 0 { return }
     const dstp: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(T, dst)) }
     const srcp: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(T, src)) }
-    copy_bytes(dstp, srcp, dst.len * @size_of(T))
+    const total = dst.len * @size_of(T)
+    if total >= 8 && total <= 16 {
+        const src_addr: usize = unsafe { @ptr_cast(srcp) }
+        const dst_addr: usize = unsafe { @ptr_cast(dstp) }
+        const head: *u64 = unsafe { @ptr_cast(src_addr) }
+        const tail: *u64 = unsafe { @ptr_cast(src_addr + total - 8) }
+        const head_v = unsafe { @unaligned_load(head) }
+        const tail_v = unsafe { @unaligned_load(tail) }
+        const dhead: *u64 = unsafe { @ptr_cast(dst_addr) }
+        const dtail: *u64 = unsafe { @ptr_cast(dst_addr + total - 8) }
+        unsafe { @unaligned_store(dhead, head_v) }
+        unsafe { @unaligned_store(dtail, tail_v) }
+        return
+    }
+    copy_bytes(dstp, srcp, total)
     return
 }
 
