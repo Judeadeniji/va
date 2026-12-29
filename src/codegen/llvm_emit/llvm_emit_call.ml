@@ -456,16 +456,49 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             let sig_ = signature_of callee result args in
             (* Function values are { fn, env } pairs (D-FUN-2). Direct
              and method calls ignore env; indirect calls pass it as
-             the hidden first argument. *)
-            let callee_agg = S.operand st callee in
-            let callee_op = S.fresh st in
-            S.line st
-              (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" callee_op
-                 callee_agg);
-            let env_op = S.fresh st in
-            S.line st
-              (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 1" env_op
-                 callee_agg);
+             the hidden first argument. A statically known callee is
+             called by symbol so the optimizer can inline it instead
+             of chasing the fat pointer. *)
+            let direct_symbol =
+              match kind with
+              | Mir.Call_direct | Mir.Call_method | Mir.Call_extern ->
+                  List.assoc_opt callee.Mir.vid st.S.direct
+              | Mir.Call_indirect -> None
+            in
+            let callee_op, env_op =
+              match direct_symbol with
+              | Some symbol -> ("@" ^ symbol, "null")
+              | None ->
+                  let callee_agg = S.operand st callee in
+                  let callee_op = S.fresh st in
+                  S.line st
+                    (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0"
+                       callee_op callee_agg);
+                  let env_op = S.fresh st in
+                  S.line st
+                    (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 1"
+                       env_op callee_agg);
+                  (callee_op, env_op)
+            in
+            (* A callee that cannot set the panic flag, even through
+               its own calls, needs no flag check around the call. *)
+            let callee_no_panic =
+              (not st.S.env.sanitize_access)
+              && (not st.S.env.sanitize_thread)
+              &&
+              match (kind, origin) with
+              | (Mir.Call_direct | Mir.Call_method), Some joined -> (
+                  match
+                    S.resolve_local_name st.S.env.local_fns
+                      (String.split_on_char '.' joined)
+                  with
+                  | Some name -> not (List.mem name st.S.env.can_panic)
+                  | None -> false)
+              | ( ( Mir.Call_direct | Mir.Call_method | Mir.Call_indirect
+                  | Mir.Call_extern ),
+                  _ ) ->
+                  false
+            in
             let is_extern =
               match kind with
               | Mir.Call_extern -> true
@@ -552,7 +585,7 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
               in
               let ret_ll = T.llvm_ty ctx sig_.ret in
               let was_clear = S.fresh st in
-              if not is_extern then (
+              if (not is_extern) && not callee_no_panic then (
                 let flag = S.fresh st in
                 S.line st
                   (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
@@ -564,4 +597,5 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                   (String.concat ", " arg_texts)
               in
               assign st result sig_.ret call_text;
-              if not is_extern then S.call_panic_check st was_clear unwind)
+              if (not is_extern) && not callee_no_panic then
+                S.call_panic_check st was_clear unwind)

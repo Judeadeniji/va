@@ -126,3 +126,43 @@ fn main(): i32 { return unsafe { va_pair(Pair { a: 1, b: 2 }).a } }|}
     abi ub_free=true [declare i32 @take_pair(i64)]=true [declare void @make_big(ptr sret({ i64, i64, i64 }))]=true [declare i32 @take_big(ptr byval({ i64, i64, i64 }))]=true [declare signext i8 @small(i8 signext, i8 zeroext)]=true [declare i32 @puts(ptr)]=true
     abi-thunk ub_free=true [define i64 @va_pair(i64]=true
     |}]
+
+let fn_body ll symbol =
+  let marker = "define i64 @" ^ symbol ^ "(" in
+  let mlen = String.length marker and llen = String.length ll in
+  let rec find i =
+    if i + mlen > llen then ""
+    else if String.sub ll i mlen = marker then
+      let rec stop j =
+        if j + 2 > llen then String.sub ll i (llen - i)
+        else if String.sub ll j 2 = "\n}" then String.sub ll i (j - i)
+        else stop (j + 1)
+      in
+      stop i
+    else find (i + 1)
+  in
+  find 0
+
+let%expect_test "codegen direct calls and no-panic frame elision" =
+  let target =
+    { Test_harness.default_target with optimize = Va_base.Target.Release_fast }
+  in
+  let ll =
+    Test_harness.llvm_ir_of_string ~target
+      {|fn step(x: u64, i: u64): u64 { return (x ^ (x << 13)) +% i }
+fn fib(n: i64): i64 { if n < 2 { return n } return fib(n - 1) + fib(n - 2) }
+fn boom(): i64 { panic("deep") }
+fn main(): i32 { return i32(step(1, 2)) + i32(fib(10)) }|}
+  in
+  let step = fn_body ll "va.step" in
+  let fib = fn_body ll "va.fib" in
+  let boom = fn_body ll "va.boom" in
+  Printf.printf
+    "step_frame=%b fib_frame=%b fib_flag=%b fib_direct=%b boom_frame=%b\n"
+    (contains ~needle:"__va_frame_push" step)
+    (contains ~needle:"__va_frame_push" fib)
+    (contains ~needle:"__va_panic_flag" fib)
+    (contains ~needle:"call i64 (i64) @va.fib" fib)
+    (contains ~needle:"__va_frame_push" boom);
+  [%expect
+    {| step_frame=false fib_frame=false fib_flag=false fib_direct=true boom_frame=true |}]

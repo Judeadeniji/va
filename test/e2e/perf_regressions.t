@@ -148,3 +148,69 @@ Printing: one formatted call, long output flushes without truncation.
   done
   $ cat err.txt
   err 42
+
+Call overhead: known callees are called directly, functions that cannot
+panic skip the frame record and panic-flag check, and release modes run
+the optimizer. Panics still unwind through direct calls with a full
+backtrace, closures still capture, and frame slices still work.
+
+  $ cat > panic_chain.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > fn leaf(x: u64): u64 { return (x ^ (x << 13)) +% 7 }
+  > fn boom(n: i64): i64 {
+  >     if n <= 0 { panic("deep") }
+  >     return boom(n - 1) + 1
+  > }
+  > fn middle(): i64 { return boom(3) }
+  > fn main(): void | io.IoError {
+  >     fmt.println("{}", [leaf(41)])?
+  >     fmt.println("{}", [middle()])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast panic_chain.va 2>&1; echo "exit=$?"
+  335920
+  thread 0 panicked: deep at panic_chain.va:5:17
+  
+  stack backtrace:
+     0: boom
+     1: boom
+     2: boom
+     3: boom
+     4: middle
+     5: main
+  exit=101
+  $ ../../src/main.exe run --release-safe panic_chain.va 2>&1; echo "exit=$?"
+  335920
+  thread 0 panicked: deep at panic_chain.va:5:17
+  
+  stack backtrace:
+     0: boom
+     1: boom
+     2: boom
+     3: boom
+     4: middle
+     5: main
+  exit=101
+
+  $ cat > closure_frame.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > fn sum(xs: []i64): i64 {
+  >     var total: i64 = 0
+  >     for i in 0..xs.len { total += xs[i] }
+  >     return total
+  > }
+  > fn main(): void | io.IoError {
+  >     var buf: [4]i64 = [10, 20, 30, 40]
+  >     const seed: i64 = 2
+  >     const f = fn(x: i64): i64 { return x * seed + sum(buf[0..4]) }
+  >     fmt.println("{} {}", [f(1), sum(buf[1..3])])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast closure_frame.va
+  102 50
+  $ ../../src/main.exe run --release-small closure_frame.va
+  102 50

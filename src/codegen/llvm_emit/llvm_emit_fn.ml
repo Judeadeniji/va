@@ -69,7 +69,10 @@ let emit_terminator st (term : Mir.terminator) =
         cases;
       S.line st "  ]"
   | Mir.Return value -> (
-      S.line st "  call void @__va_frame_pop()";
+      if
+        List.mem st.S.fn.Mir.fname st.S.env.can_panic
+        || st.S.env.sanitize_access || st.S.env.sanitize_thread
+      then S.line st "  call void @__va_frame_pop()";
       match (st.S.fn.Mir.fret, value) with
       | (Hir.Ty_void | Hir.Ty_never), _ -> S.line st "  ret void"
       | ret, Some v ->
@@ -163,9 +166,17 @@ let emit_fn env (fn : Mir.fn) =
         st.S.cur_label <- "bb" ^ string_of_int block.Mir.bid;
         let start = Buffer.length st.S.buf in
         if block_index = 0 then (
-          S.line st
-            (Printf.sprintf "  call void @__va_frame_push(%s)"
-               (S.fn_name_args st));
+          (* A function that cannot panic, even through a call, can
+             never appear in a backtrace snapshot, so it needs no
+             frame record. Sanitizer checks can panic from anywhere,
+             so they keep every frame. *)
+          if
+            List.mem fn.Mir.fname env.S.can_panic
+            || env.S.sanitize_access || env.S.sanitize_thread
+          then
+            S.line st
+              (Printf.sprintf "  call void @__va_frame_push(%s)"
+                 (S.fn_name_args st));
           List.iter
             (fun (slot : Mir.slot) ->
               S.line st

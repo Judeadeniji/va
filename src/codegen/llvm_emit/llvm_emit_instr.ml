@@ -571,6 +571,10 @@ let emit_instr st (instr : Mir.instr) =
               | Mir.Fn_ref _ -> S.fn_target_symbol st.S.env path
               | _ -> S.fn_target_symbol st.S.env path
             in
+            (match desc with
+            | Mir.Fn_ref _ -> st.S.direct <- (r.Mir.vid, symbol) :: st.S.direct
+            | Mir.Fn_value _ -> ()
+            | _ -> ());
             S.line st
               (Printf.sprintf
                  "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr @%s, 0"

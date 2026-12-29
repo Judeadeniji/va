@@ -310,6 +310,7 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
       ctx;
       strings;
       local_fns = List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, fn)) m.Mir.mfns;
+      can_panic = S.can_panic_fns ctx m.Mir.mfns;
       source;
       pending_defs = Buffer.create 4096;
       tramp_counter = 0;

@@ -7,6 +7,7 @@ type env = {
   ctx : Llvm_emit_type.ctx;
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
+  can_panic : string list;
   source : (string * string) option;
   pending_defs : Buffer.t;
   mutable tramp_counter : int;
@@ -25,6 +26,7 @@ type state = {
   mutable label : int;
   mutable aliases : (int * string) list;
   mutable origins : (int * string) list;
+  mutable direct : (int * string) list;
   mutable cur_label : string;
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
@@ -80,3 +82,11 @@ val fn_target_symbol : env -> string list -> string
 
 val fn_thunk_symbol : env -> string list -> Mir.value -> string
 (** Env-first thunk symbol for a named function used as a value. *)
+
+val resolve_local_name : (string * Mir.fn) list -> string list -> string option
+(** Local function name a [Fn_ref] path resolves to, if any. *)
+
+val can_panic_fns : Llvm_emit_type.ctx -> Mir.fn list -> string list
+(** Names of local functions that can set the panic flag, directly or through a
+    call. A function outside the set needs no frame push/pop (it can never
+    appear in a backtrace snapshot) and calls to it need no panic-flag check. *)
