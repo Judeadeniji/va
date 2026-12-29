@@ -15,7 +15,8 @@ client for the `va lsp` language server that ships with the VA toolchain.
 - Language server features, provided by `va lsp` over stdio: diagnostics,
   formatting (the canonical `va fmt` rules), hover, go to definition, go to
   type definition, find references, rename with prepare rename, completion
-  (triggered by `.`), signature help (triggered by `(` and `,`),
+  (triggered by `.` and by `@` for all 22 intrinsics, with signatures and
+  unsafe notes), signature help (triggered by `(` and `,`),
   document symbols, workspace symbols, document highlight, folding ranges,
   selection ranges, semantic tokens, and code actions.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
@@ -32,24 +33,84 @@ what the compiler does.
 
 ## Requirements
 
-You need the `va` binary. The extension finds it in this order:
+You need the `va` binary. The packaged extension (`.vsix`) does not bundle
+a language server, so installing the extension alone is not enough: the
+server is the `va` binary itself, run as `va lsp`. The extension finds it
+in this order:
 
 1. The `va.server.path` setting, if you set it.
-2. A workspace build at `_build/default/src/main.exe`, which is where the VA
-   repository itself puts the compiler. Open the VA repo and it just works.
+2. A build at `_build/default/src/main.exe` (the `va.exe`, `main`, and `va`
+   name variants are also checked) in a workspace folder or any folder
+   above it, nearest first, then a `va` binary directly in one of those
+   folders. The search above the workspace folder means opening a
+   subfolder of the VA repository, such as `editors/vscode` or
+   `stdlib/fmt`, still finds the build at the repository root.
 3. A `va` binary on your `PATH`.
 
 If none of those exist, the extension shows an error with shortcuts to the
-settings and the output channel. Highlighting and snippets still work
-without the binary.
+settings and the output channel, and the status bar shows `VA not found`.
+Basic syntax highlighting and snippets still work without the binary, but
+go to definition (ctrl-click), hover, completion, diagnostics, and
+semantic highlighting do not. That degraded state is easy to mistake for
+the extension working poorly, so check the status bar first whenever
+language features seem missing.
+
+A binary that is too old is the other trap. An old `va` still starts as a
+server, but without the newer capabilities ctrl-click and semantic
+highlighting quietly do nothing and most code renders in one basic color.
+The extension checks the capabilities the server advertises on startup:
+if any of go to definition, semantic tokens, completion, or hover is
+missing, it shows a warning that the server is too old and the status bar
+shows `VA stale`. The fix is to rebuild `va`, as described under Install.
 
 ## Install
 
-From a packaged `.vsix` file:
+Build the server first, and rebuild it every time you pull new VA code.
+The extension and the binary move together: a new extension with an old
+binary, or the reverse, gives you the degraded behavior described above.
+
+```sh
+# In the VA repository root:
+git pull
+dune build
+```
+
+Then install the extension from a packaged `.vsix` file:
 
 ```sh
 code --install-extension va-lang-0.1.0.vsix
 ```
+
+Then reload the VS Code window (`Developer: Reload Window` from the
+command palette) so the new extension and server start cleanly. If you
+only rebuilt the binary, `VA: Restart Language Server` from the command
+palette is enough; it re-runs server discovery, so it picks up a binary
+built or a `va.server.path` change made since the last start.
+
+To confirm the server is really running, check all three:
+
+1. The status bar (bottom left) shows a check mark next to `VA`, not
+   `VA stale`, `VA not found`, or an error. Hover it: the tooltip names
+   the exact binary path in use.
+2. The `VA` output channel (`View: Output`, then pick `VA`, or click the
+   status bar item) logs `Server discovery: using ...`, the binary path,
+   and a `Server capabilities` line with `yes` for `definitionProvider`,
+   `semanticTokensProvider`, `completionProvider`, and `hoverProvider`.
+3. In a `.va` file, hovering a name shows its type, and ctrl-click (or
+   `F12`) on a function or type name jumps to its definition. Colors
+   should vary by kind: types, functions, parameters, and properties get
+   distinct semantic colors on top of the basic syntax highlighting.
+
+If discovery picks the wrong binary, or you keep `va` somewhere unusual,
+set the path explicitly in settings:
+
+```json
+{
+  "va.server.path": "/path/to/va/_build/default/src/main.exe"
+}
+```
+
+Changing `va.server.path` restarts the server automatically.
 
 From source, in this directory:
 
@@ -136,6 +197,47 @@ automatically.
 exercises structs, enums, error unions, optionals, slices, raw and fenced
 strings, attributes, and `test` and `bench` blocks. It passes
 `va check`, `va fmt --check`, and `va test`.
+
+## Troubleshooting
+
+### Ctrl-click does nothing, and highlighting is mostly one color
+
+This almost always means the language server is not running, or the
+binary it found is too old. Without the server you only get basic
+TextMate syntax highlighting, which colors far less than the semantic
+highlighting the server provides, and there is no definition provider
+for ctrl-click to jump with. Work through this in order:
+
+1. Look at the status bar. `VA not found` means no binary was
+   discovered. `VA stale` means a binary started but did not advertise
+   go to definition, semantic tokens, completion, or hover. An error
+   icon means the binary failed to start, or `va.server.path` points at
+   something that is not an executable file.
+2. Open the `VA` output channel (click the status bar item). It names
+   the binary path in use, how it was found, the capabilities the
+   server advertised, and, when nothing was found, every location
+   discovery searched.
+3. Rebuild the server: pull the latest VA and run `dune build` in the
+   repository root, so `_build/default/src/main.exe` is current. A
+   `.vsix` install does not update the binary for you.
+4. Run `VA: Restart Language Server`. It re-runs discovery, so it finds
+   the freshly built binary even if you opened a subfolder of the
+   repository. If the status bar still does not show a check mark,
+   reload the window (`Developer: Reload Window`).
+5. If discovery still finds the wrong binary (for example an old `va`
+   earlier on your `PATH`), set `va.server.path` to the current binary
+   explicitly, as shown under Install.
+6. If the status bar shows a check mark and the output channel reports
+   all capabilities present, check that `va.semanticHighlighting.enabled`
+   is `true` and that your color theme distinguishes semantic token
+   types. Some themes render most semantic types in near-identical
+   colors even when the server is working.
+
+### The server worked yesterday and stopped after pulling
+
+Pulling updates the extension source and the compiler source, but not
+the built binary or the installed extension. Run `dune build`, reinstall
+the `.vsix` if the extension changed, then reload the window.
 
 ## Limitations
 

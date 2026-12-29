@@ -2,7 +2,7 @@
 // Usage: node test/lsp-integration.mjs [path-to-va-binary]
 // Default binary: ../../_build/default/src/main.exe relative to this file.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -64,6 +64,176 @@ writeFileSync(join(dir, "broken.va"), broken);
 writeFileSync(join(dir, "scratch.va"), scratch);
 const imports = 'const fmt = @import("fmt")\nconst helper = @import("./helper")\n\nfn main(): i32 {\n    return helper.add(1, 2)\n}\n';
 writeFileSync(join(dir, "imports.va"), imports);
+// Definition matrix fixtures: repeated names across functions, inferred
+// receiver types, re-exports, shorthand variants, and a folder whose
+// name needs percent-encoding in its URI.
+const defsHelper = `pub struct Point {
+    pub x: i32,
+    pub y: i32
+}
+
+pub fn make_point(): Point {
+    return Point { x: 1, y: 2 }
+}
+
+pub fn sum(self: *Point): i32 {
+    return self.x + self.y
+}
+
+pub enum Shade { Dark, Light }
+
+pub const answer: i32 = 42
+
+pub type PointAlias = Point
+`;
+const defsText = `const fmt = @import("fmt")
+const collections = @import("collections")
+const helper = @import("./defs_helper")
+const mid = @import("./mid")
+
+struct Local {
+    pub x: i32,
+    pub y: i32
+}
+
+struct Rect {
+    pub origin: Local,
+    pub w: i32
+}
+
+enum Color { Red, Green, Blue }
+
+enum Mood { Green, Calm }
+
+enum Shape {
+    Circle(radius: f64),
+    Rect(w: f64, h: f64),
+    Unit
+}
+
+type LocalAlias = Local
+
+const top_value: i32 = 7
+
+fn local_fn(v: i32): i32 {
+    return v + top_value
+}
+
+fn scaled(factor: i32): i32 {
+    return factor * 2
+}
+
+fn make_local(): Local {
+    return Local { x: 1, y: 2 }
+}
+
+fn sum_local(self: *Local): i32 {
+    return self.x + self.y
+}
+
+fn first(value: i32): i32 {
+    const shared = value + 1
+    return shared
+}
+
+fn second(value: i32): i32 {
+    const shared = value + 2
+    return shared
+}
+
+fn shadow(): i32 {
+    const top_value = 1
+    return top_value
+}
+
+fn pick(): Color {
+    return .Green
+}
+
+fn boom(): void {
+    panic("boom")
+}
+
+fn main(): i32 {
+    var p = Local { x: 40, y: 2 }
+    const q: Local = Local { x: 1, y: 2 }
+    const r = make_local()
+    const hp = helper.make_point()
+    const hp2: helper.Point = helper.Point { x: 3, y: 4 }
+    const rect = Rect { origin: Local { x: 5, y: 6 }, w: 7 }
+    const alias_p: LocalAlias = Local { x: 5, y: 6 }
+    const anon: Local = { x: 9, y: 10 }
+    const locals_list = [Local { x: 1, y: 2 }]
+    const maybe_p: ?Local = p
+    const c = Color.Red
+    const c2: Color = .Green
+    const c3 = .Calm
+    const shade = helper.Shade.Dark
+    var total = local_fn(p.x) + q.y + r.x + hp.y + hp2.x
+    total += p.sum_local()
+    total += hp.sum()
+    total += rect.origin.x + alias_p.x + helper.answer + top_value
+    total += scaled(factor: 3)
+    total += make_local().x + locals_list[0].y + (p).x + maybe_p.?.x
+    total += anon.x + mid.inner.answer
+    const rp = mid.inner.make_point()
+    total += rp.x
+    const named = Local { x: total, y: 1 }
+    for item in 0..3 {
+        total += item
+    }
+    const shape = Shape.Rect(w: 2.0, h: 3.0)
+    switch shape {
+        case Shape.Rect => |w, h| { total += i32(w) }
+        case Shape.Circle => |radius| { total += i32(radius) }
+        case Shape.Unit { total += 0 }
+    }
+    switch total {
+        case n if n > 0 { total += n }
+        case 0 { total += 0 }
+        else { total += 1 }
+    }
+    switch p {
+        case Local { x: px, y: py } { total += px + py }
+    }
+    const maybe: ?i32 = 5
+    if (maybe) |present| {
+        total += present
+    }
+    var maybe2: ?i32 = 3
+    while (maybe2) |wv| {
+        total += wv
+        maybe2 = null
+    }
+    const add = fn(delta: i32): i32 {
+        return delta + total
+    }
+    total += add(1)
+    var buf: [4]i32
+    var xs = collections.list_on_buf(i32, buf[0..4])
+    _ = xs.push(1)
+    total += i32(xs.len)
+    const off = @offset_of(Local, y)
+    const size = @size_of(Local)
+    const raw: *u8 = unsafe { @ptr_cast(&p) }
+    _ = fmt.println("{} {} {}", [total, size, c])
+    _ = collections.push
+    return total + named.x + i32(c2) + i32(c3) + i32(shade) + i32(off)
+}
+`;
+const mid = 'pub const inner = @import("./defs_helper")\n';
+const badIntrinsic = "fn main(): i32 {\n    return @frobnicate(1)\n}\n";
+const rejectedIntrinsic = "fn main(): usize {\n    return @atomic_lock_free(i32)\n}\n";
+writeFileSync(join(dir, "defs_helper.va"), defsHelper);
+writeFileSync(join(dir, "defs.va"), defsText);
+writeFileSync(join(dir, "mid.va"), mid);
+writeFileSync(join(dir, "bad_intrinsic.va"), badIntrinsic);
+writeFileSync(join(dir, "rejected_intrinsic.va"), rejectedIntrinsic);
+mkdirSync(join(dir, "sub dir"));
+writeFileSync(join(dir, "sub dir", "helper2.va"),
+  "pub fn add(a: i32, b: i32): i32 {\n    return a + b\n}\n");
+const spacedMainText = 'const helper2 = @import("./helper2")\n\nfn main(): i32 {\n    return helper2.add(1, 2)\n}\n';
+writeFileSync(join(dir, "sub dir", "main2.va"), spacedMainText);
 const uri = (name) => pathToFileURL(join(dir, name)).href;
 
 const server = spawn(vaBin, ["lsp"], { stdio: ["pipe", "pipe", "pipe"] });
@@ -157,7 +327,7 @@ try {
   check("prepareRename advertised", caps.renameProvider.prepareProvider === true);
   notify("initialized", {});
 
-  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports]]) {
+  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText]]) {
     notify("textDocument/didOpen", {
       textDocument: { uri: uri(name), languageId: "va", version: 1, text },
     });
@@ -270,10 +440,331 @@ try {
     actions.some((a) => a.kind === "source.organizeImports"),
     JSON.stringify(actions.map((a) => a.kind)));
 
+
+  // ---- Go-to-definition matrix ----
+  // Each case clicks a needle in defs.va and expects the definition
+  // in a named file on a line containing the expected text. The
+  // fixture deliberately repeats names across functions and infers
+  // most receiver types, which is where ctrl-click used to fail.
+  const defsHelperText = readFileSync(join(dir, "defs_helper.va"), "utf8");
+  const defTexts = { "defs.va": defsText, "defs_helper.va": defsHelperText };
+  async function definitionAt(file, needle, offsetInNeedle) {
+    const text = defTexts[file];
+    const idx = text.indexOf(needle);
+    if (idx < 0) throw new Error(`fixture needle not found: ${needle}`);
+    const atOffset = idx + offsetInNeedle;
+    const before = text.slice(0, atOffset);
+    const line = before.split("\n").length - 1;
+    const character = atOffset - (before.lastIndexOf("\n") + 1);
+    const result = await request("textDocument/definition",
+      at({ uri: uri(file) }, line, character));
+    return Array.isArray(result) ? result[0] : result;
+  }
+  async function checkDef(name, needle, offsetInNeedle, expFile, expLine) {
+    const def = await definitionAt("defs.va", needle, offsetInNeedle);
+    if (expFile === null) {
+      check(`definition ${name}`, !def, JSON.stringify(def));
+      return;
+    }
+    if (!def) throw new Error(`FAIL definition ${name}: got null, want ${expFile} ${expLine ?? ""}`);
+    const gotPath = decodeURIComponent(new URL(def.uri).pathname);
+    let lineOk = true;
+    let gotLine = "";
+    if (expLine && defTexts[expFile]) {
+      gotLine = defTexts[expFile].split("\n")[def.range.start.line] ?? "";
+      lineOk = gotLine.includes(expLine);
+    }
+    check(`definition ${name}`,
+      gotPath.endsWith("/" + expFile) && lineOk,
+      `got ${def.uri}:${def.range.start.line} ${gotLine.trim()}`);
+  }
+  const defCases = [
+    ["local var use", "return total + named", 7, "defs.va", "var total"],
+    ["local const use", "named.x", 0, "defs.va", "const named"],
+    ["parameter use", "return v + top_value", 7, "defs.va", "fn local_fn"],
+    ["parameter scope in second fn", "const shared = value + 2", 15, "defs.va", "fn second"],
+    ["local scope in second fn", "return shared\n}\n\nfn shadow", 7, "defs.va", "shared = value + 2"],
+    ["local shadows top-level", "return top_value\n}\n\nfn pick", 7, "defs.va", "const top_value = 1"],
+    ["for-loop variable", "total += item", 9, "defs.va", "for item"],
+    ["switch payload binding", "i32(w)", 4, "defs.va", "|w, h|"],
+    ["switch pattern binding", "total += n }", 9, "defs.va", "case n"],
+    ["if capture binding", "total += present", 9, "defs.va", "|present|"],
+    ["while capture binding", "total += wv", 9, "defs.va", "|wv|"],
+    ["closure parameter", "return delta", 7, "defs.va", "fn(delta"],
+    ["record pattern binding", "total += px", 9, "defs.va", "x: px"],
+    ["record pattern field", "case Local { x: px", 13, "defs.va", "pub x"],
+    ["top-level fn use", "local_fn(p.x)", 0, "defs.va", "fn local_fn"],
+    ["top-level struct use", "var p = Local", 8, "defs.va", "struct Local"],
+    ["top-level enum use", "Color.Red", 0, "defs.va", "enum Color"],
+    ["type alias annotation", "alias_p: LocalAlias", 9, "defs.va", "type LocalAlias"],
+    ["top-level const use", "+ top_value\n", 2, "defs.va", "const top_value: i32"],
+    ["imported fn", "helper.make_point()", 7, "defs_helper.va", "fn make_point"],
+    ["imported const", "helper.answer", 7, "defs_helper.va", "const answer"],
+    ["imported type annotation", "hp2: helper.Point", 12, "defs_helper.va", "struct Point"],
+    ["re-exported fn", "mid.inner.make_point()", 10, "defs_helper.va", "fn make_point"],
+    ["re-exported const", "mid.inner.answer", 10, "defs_helper.va", "const answer"],
+    ["import alias use opens file", "helper.make_point()", 0, "defs_helper.va", null],
+    ["import alias binding opens file", "const helper =", 6, "defs_helper.va", null],
+    ["import string opens file", '"./defs_helper"', 3, "defs_helper.va", null],
+    ["stdlib import string opens file", '"fmt"', 1, "stdlib/fmt/index.va", null],
+    ["field access annotated", "q.y", 2, "defs.va", "pub y"],
+    ["field access inferred record", "local_fn(p.x)", 11, "defs.va", "pub x"],
+    ["field access inferred call", "r.x", 2, "defs.va", "pub x"],
+    ["field access imported inferred", "hp.y", 3, "defs_helper.va", "pub y"],
+    ["field access imported annotated", "hp2.x", 4, "defs_helper.va", "pub x"],
+    ["nested field origin", "rect.origin.x", 5, "defs.va", "pub origin"],
+    ["nested field leaf", "rect.origin.x", 12, "defs.va", "pub x"],
+    ["field through type alias", "alias_p.x", 8, "defs.va", "pub x"],
+    ["field of call result", "make_local().x", 13, "defs.va", "pub x"],
+    ["field of indexed element", "locals_list[0].y", 15, "defs.va", "pub y"],
+    ["field of parenthesized receiver", "(p).x", 4, "defs.va", "pub x"],
+    ["field after assert-present", "maybe_p.?.x", 10, "defs.va", "pub x"],
+    ["record literal field", "Local { x: 40", 8, "defs.va", "pub x"],
+    ["record literal field imported", "helper.Point { x: 3", 15, "defs_helper.va", "pub x"],
+    ["anonymous record field via annotation", "anon: Local = { x: 9", 16, "defs.va", "pub x"],
+    ["enum variant", "Color.Red", 6, "defs.va", "enum Color"],
+    ["enum variant imported", "helper.Shade.Dark", 13, "defs_helper.va", "enum Shade"],
+    ["enum shorthand annotated", ".Green", 1, "defs.va", "enum Color"],
+    ["enum shorthand return type", "return .Green", 8, "defs.va", "enum Color"],
+    ["enum shorthand unique", "= .Calm", 3, "defs.va", "enum Mood"],
+    ["variant payload field name", "Shape.Rect(w:", 11, "defs.va", "Rect(w:"],
+    ["method call inferred", "p.sum_local()", 2, "defs.va", "fn sum_local"],
+    ["method call imported inferred", "hp.sum()", 3, "defs_helper.va", "fn sum"],
+    ["self field in method", "return self.x", 12, "defs.va", "pub x"],
+    ["type annotation name", "const q: Local", 9, "defs.va", "struct Local"],
+    ["named argument", "scaled(factor: 3)", 7, "defs.va", "fn scaled"],
+    ["offset_of field name", "@offset_of(Local, y)", 18, "defs.va", "pub y"],
+    ["generic list method", "xs.push(1)", 3, "stdlib/collections/index.va", null],
+    ["generic list field", "xs.len", 3, "stdlib/collections/index.va", null],
+    ["stdlib fmt.println", "fmt.println", 4, "stdlib/fmt/index.va", null],
+    ["stdlib collections.push", "collections.push", 12, "stdlib/collections/index.va", null],
+    ["panic has no definition", 'panic("boom")', 0, null, null],
+    ["intrinsic definition is null", "@size_of(Local)", 1, null, null],
+    ["cursor at word start", "local_fn(p.x)", 0, "defs.va", "fn local_fn"],
+    ["cursor at word end", "local_fn(p.x)", 8, "defs.va", "fn local_fn"],
+    ["cursor at member start", "helper.answer", 7, "defs_helper.va", "const answer"],
+    ["cursor at member end", "helper.answer", 13, "defs_helper.va", "const answer"],
+  ];
+  for (const [name, needle, off, expFile, expLine] of defCases) {
+    await checkDef(name, needle, off, expFile, expLine);
+  }
+  // The stdlib definition URI must be normalized, with no .. segments
+  // for the editor to trip over.
+  const pushDef = await definitionAt("defs.va", "collections.push", 12);
+  check("stdlib definition URI normalized",
+    pushDef.uri.endsWith("/stdlib/collections/index.va") && !pushDef.uri.includes(".."),
+    pushDef.uri);
+  // Rename must not start from a record field name: occurrence search
+  // would miss the clicked occurrence.
+  {
+    const text = defsText;
+    const idx = text.indexOf("Local { x: 40") + 8;
+    const before = text.slice(0, idx);
+    const line = before.split("\n").length - 1;
+    const character = idx - (before.lastIndexOf("\n") + 1);
+    const preparedField = await request("textDocument/prepareRename",
+      at({ uri: uri("defs.va") }, line, character));
+    check("prepareRename refuses record field name", !preparedField,
+      JSON.stringify(preparedField));
+  }
+
+  // Imported function from a folder whose name needs percent-encoding.
+  {
+    const spacedMain = readFileSync(join(dir, "sub dir", "main2.va"), "utf8");
+    const idx = spacedMain.indexOf("helper2.add") + 8;
+    const before = spacedMain.slice(0, idx);
+    const line = before.split("\n").length - 1;
+    const character = idx - (before.lastIndexOf("\n") + 1);
+    const spacedDef = await request("textDocument/definition",
+      at({ uri: uri("sub dir/main2.va") }, line, character));
+    const spaced = Array.isArray(spacedDef) ? spacedDef[0] : spacedDef;
+    check("definition in percent-encoded path",
+      spaced?.uri === uri("sub dir/helper2.va") && spaced?.range.start.line === 0,
+      JSON.stringify(spacedDef));
+  }
+
+  // ---- Intrinsics ----
+  check("completion trigger @", caps.completionProvider.triggerCharacters.includes("@"));
+  const expectedIntrinsics = [
+    "align_cast", "align_of", "bit_cast", "byte_swap", "clz", "ctz",
+    "import", "int_cast", "is_error", "offset_of", "pop_count",
+    "ptr_cast", "rotate_left", "rotate_right", "size_of", "truncate",
+    "type_info", "unaligned_load", "unaligned_store", "unchecked_index",
+    "volatile_load", "volatile_store",
+  ];
+  {
+    // Cross-check the catalogue against the type checker source of
+    // truth, when the test runs inside the repository.
+    const opsPath = resolve(here, "..", "..", "..", "src", "hir", "typeck", "typeck_ops.ml");
+    let ops = "";
+    try { ops = readFileSync(opsPath, "utf8"); } catch { ops = ""; }
+    if (ops) {
+      check("intrinsic catalogue matches type checker source",
+        expectedIntrinsics.every((name) => ops.includes(`"${name}"`)),
+        "a catalogued intrinsic is not named in typeck_ops.ml");
+    }
+  }
+  {
+    const text = defsText;
+    const idx = text.indexOf("const size = @") + "const size = @".length;
+    const before = text.slice(0, idx);
+    const line = before.split("\n").length - 1;
+    const character = idx - (before.lastIndexOf("\n") + 1);
+    const items = await request("textDocument/completion",
+      at({ uri: uri("defs.va") }, line, character));
+    const list = Array.isArray(items) ? items : items.items;
+    const labels = list.map((i) => i.label).sort();
+    check("intrinsic completion lists the closed set",
+      JSON.stringify(labels) === JSON.stringify(expectedIntrinsics),
+      JSON.stringify(labels));
+    check("intrinsic completion has signature, docs, snippet",
+      list.every((i) => i.detail.includes("@" + i.label)
+        && i.documentation?.value.includes("@" + i.label)
+        && i.insertTextFormat === 2 && i.insertText.includes("$1")),
+      JSON.stringify(list[0]));
+    const ptrCast = list.find((i) => i.label === "ptr_cast");
+    check("unsafe intrinsic completion says unsafe",
+      ptrCast.documentation.value.includes("unsafe"), ptrCast.documentation.value);
+  }
+  async function hoverAt(needle, offsetInNeedle) {
+    const text = defsText;
+    const idx = text.indexOf(needle) + offsetInNeedle;
+    const before = text.slice(0, idx);
+    const line = before.split("\n").length - 1;
+    const character = idx - (before.lastIndexOf("\n") + 1);
+    return request("textDocument/hover", at({ uri: uri("defs.va") }, line, character));
+  }
+  const sizeHover = await hoverAt("@size_of(Local)", 2);
+  check("hover on @size_of", JSON.stringify(sizeHover).includes("@size_of(T): usize"),
+    JSON.stringify(sizeHover));
+  const ptrHover = await hoverAt("@ptr_cast(&p)", 2);
+  check("hover on unsafe @ptr_cast",
+    JSON.stringify(ptrHover).includes("@ptr_cast") &&
+      JSON.stringify(ptrHover).includes("unsafe"),
+    JSON.stringify(ptrHover));
+  const importHover = await hoverAt('@import("fmt")', 2);
+  check("hover on @import", JSON.stringify(importHover).includes("@import"),
+    JSON.stringify(importHover));
+  {
+    const text = defsText;
+    const idx = text.indexOf("@offset_of(Local, ") + "@offset_of(Local, ".length;
+    const before = text.slice(0, idx);
+    const line = before.split("\n").length - 1;
+    const character = idx - (before.lastIndexOf("\n") + 1);
+    const sig = await request("textDocument/signatureHelp",
+      at({ uri: uri("defs.va") }, line, character));
+    check("signature help inside intrinsic call",
+      sig?.signatures?.[0]?.label?.includes("@offset_of") &&
+        sig.signatures[0].parameters.length === 2 &&
+        sig.activeParameter === 1,
+      JSON.stringify(sig));
+  }
+  const badDiag = notifications.find(
+    (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri("bad_intrinsic.va"),
+  );
+  check("unknown intrinsic diagnostic",
+    badDiag?.params.diagnostics.some((d) => d.message.includes("unknown intrinsic")),
+    JSON.stringify(badDiag));
+  const rejectedDiag = notifications.find(
+    (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri("rejected_intrinsic.va"),
+  );
+  check("rejected intrinsic diagnostic",
+    rejectedDiag?.params.diagnostics.some((d) => d.message.includes("unknown intrinsic")),
+    JSON.stringify(rejectedDiag));
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(300);
   check("server exits cleanly", server.exitCode === 0, `exit=${server.exitCode} ${stderr}`);
+
+  // Standalone binary, project outside the repository, workspace
+  // folder at the repository root: standard library definitions must
+  // still land in stdlib/<pkg>/index.va, found through the workspace
+  // root rather than the executable location. This is the layout a
+  // user gets when the va binary is copied onto PATH on its own.
+  const repoRoot = resolve(here, "..", "..", "..");
+  if (existsSync(join(repoRoot, "stdlib", "collections", "index.va"))) {
+    const copyBin = join(dir, "va-copy");
+    copyFileSync(vaBin, copyBin);
+    chmodSync(copyBin, 0o755);
+    const solo = spawn(copyBin, ["lsp"], { stdio: ["pipe", "pipe", "pipe"], cwd: dir });
+    let soloBuffer = Buffer.alloc(0);
+    let soloId = 1;
+    const soloPending = new Map();
+    solo.stdout.on("data", (chunk) => {
+      soloBuffer = Buffer.concat([soloBuffer, chunk]);
+      for (;;) {
+        const headerEnd = soloBuffer.indexOf("\r\n\r\n");
+        if (headerEnd < 0) return;
+        const length = Number(/Content-Length: (\d+)/i.exec(
+          soloBuffer.subarray(0, headerEnd).toString("ascii"))[1]);
+        if (soloBuffer.length < headerEnd + 4 + length) return;
+        const msg = JSON.parse(
+          soloBuffer.subarray(headerEnd + 4, headerEnd + 4 + length).toString("utf8"));
+        soloBuffer = soloBuffer.subarray(headerEnd + 4 + length);
+        if (msg.id !== undefined && soloPending.has(msg.id)) {
+          soloPending.get(msg.id)(msg);
+          soloPending.delete(msg.id);
+        }
+      }
+    });
+    const soloSend = (msg) => {
+      const body = JSON.stringify(msg);
+      solo.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    };
+    const soloRequest = (method, params) => new Promise((resolvePromise, reject) => {
+      const id = soloId++;
+      const timer = setTimeout(() => reject(new Error(`timeout waiting for ${method}`)), 15000);
+      soloPending.set(id, (msg) => {
+        clearTimeout(timer);
+        if (msg.error) reject(new Error(JSON.stringify(msg.error)));
+        else resolvePromise(msg.result);
+      });
+      soloSend({ jsonrpc: "2.0", id, method, params });
+    });
+    const soloNotify = (method, params) => soloSend({ jsonrpc: "2.0", method, params });
+    try {
+      await soloRequest("initialize", {
+        processId: process.pid,
+        rootUri: null,
+        workspaceFolders: [{ uri: pathToFileURL(repoRoot).href, name: "va" }],
+        capabilities: {},
+      });
+      soloNotify("initialized", {});
+      soloNotify("textDocument/didOpen", {
+        textDocument: { uri: uri("defs.va"), languageId: "va", version: 1, text: defsText },
+      });
+      await sleep(300);
+      async function soloDefinition(needle, offsetInNeedle) {
+        const idx = defsText.indexOf(needle) + offsetInNeedle;
+        const before = defsText.slice(0, idx);
+        const line = before.split("\n").length - 1;
+        const character = idx - (before.lastIndexOf("\n") + 1);
+        const result = await soloRequest("textDocument/definition",
+          at({ uri: uri("defs.va") }, line, character));
+        return Array.isArray(result) ? result[0] : result;
+      }
+      const soloPush = await soloDefinition("collections.push", 12);
+      check("standalone binary finds stdlib through workspace folder",
+        soloPush?.uri === pathToFileURL(join(repoRoot, "stdlib", "collections", "index.va")).href,
+        JSON.stringify(soloPush));
+      const pushLine = readFileSync(join(repoRoot, "stdlib", "collections", "index.va"), "utf8")
+        .split("\n")[soloPush.range.start.line];
+      check("collections.push lands on its declaration", pushLine.includes("pub fn push"), pushLine);
+      const soloPrintln = await soloDefinition("fmt.println", 4);
+      check("standalone binary fmt.println opens fmt package",
+        soloPrintln?.uri === pathToFileURL(join(repoRoot, "stdlib", "fmt", "index.va")).href,
+        JSON.stringify(soloPrintln));
+      const soloSibling = await soloDefinition("helper.make_point()", 7);
+      check("standalone binary sibling import still resolves",
+        soloSibling?.uri === uri("defs_helper.va"), JSON.stringify(soloSibling));
+      await soloRequest("shutdown", null);
+      soloNotify("exit", null);
+      await sleep(200);
+    } finally {
+      solo.kill();
+    }
+  }
   console.log(`\n${passed} checks passed`);
 } catch (error) {
   server.kill();

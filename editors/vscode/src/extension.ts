@@ -24,6 +24,8 @@ let client: LanguageClient | undefined;
 let output: vscode.OutputChannel;
 let statusBar: vscode.StatusBarItem;
 let serverBinary: string | undefined;
+/** Capabilities the running server failed to advertise, if it looks stale. */
+let staleMissingCapabilities: string[] | undefined;
 let starting: Promise<void> | undefined;
 
 function config(): vscode.WorkspaceConfiguration {
@@ -81,72 +83,187 @@ function findOnPath(name: string): string | undefined {
   return undefined;
 }
 
+interface DiscoveryResult {
+  binary?: string;
+  /** How the binary was found, for the output channel and status tooltip. */
+  source?: string;
+  problem?: string;
+  problemKind?: "not-found" | "invalid-setting";
+  /** Locations checked, logged to the output channel when nothing is found. */
+  searched?: string[];
+}
+
+/**
+ * Build output names to look for under _build/default/src. Dune names the
+ * VA compiler main.exe on every platform; the other names cover a binary
+ * copied or renamed by hand.
+ */
+const BUILD_BINARY_NAMES =
+  process.platform === "win32"
+    ? ["main.exe", "va.exe"]
+    : ["main.exe", "va.exe", "main", "va"];
+
+/** Names for a va binary sitting directly in a workspace folder or ancestor. */
+const ROOT_BINARY_NAMES =
+  process.platform === "win32" ? ["va.exe"] : ["va.exe", "va"];
+
+/** The folder itself, then each parent up to the filesystem root. */
+function selfAndAncestors(folderPath: string): string[] {
+  const dirs: string[] = [];
+  let current = path.resolve(folderPath);
+  for (;;) {
+    dirs.push(current);
+    const parent = path.dirname(current);
+    if (parent === current) {
+      return dirs;
+    }
+    current = parent;
+  }
+}
+
 /**
  * Server discovery order:
  * 1. The explicit va.server.path setting. If it is set but does not point
  *    at an executable file, that is an error: we do not silently fall back,
  *    because the user asked for that binary on purpose.
- * 2. A workspace build at _build/default/src/main.exe, which is where the
- *    VA repository itself puts the compiler.
+ * 2. A build at _build/default/src/main.exe (or the va.exe/main/va name
+ *    variants) in a workspace folder or any ancestor of one, nearest
+ *    first, then a va binary directly in one of those folders. The
+ *    ancestor search matters when the user opens a subfolder of the VA
+ *    repository, such as editors/vscode or stdlib/fmt, instead of the
+ *    repository root: the build output lives at the root, above the
+ *    opened folder.
  * 3. A `va` binary on PATH.
+ *
+ * The extension package does not bundle a server binary, so discovery
+ * failing, or finding a stale binary, leaves only TextMate highlighting
+ * and snippets. Callers must surface that, never degrade silently.
  */
-function discoverServer(): { binary?: string; problem?: string } {
+function discoverServer(): DiscoveryResult {
   const configured = expandPath(config().get<string>("server.path", ""));
   if (configured) {
     if (isExecutableFile(configured)) {
-      return { binary: configured };
+      return { binary: configured, source: "va.server.path setting" };
     }
     return {
+      problemKind: "invalid-setting",
       problem:
         `va.server.path is set to "${configured}", but that is not an ` +
         `executable file. Fix the setting or clear it to auto-discover the va binary.`,
     };
   }
 
+  const searched: string[] = [];
+  const seenDirs = new Set<string>();
   for (const folder of vscode.workspace.workspaceFolders ?? []) {
-    const candidate = path.join(
-      folder.uri.fsPath,
-      "_build",
-      "default",
-      "src",
-      process.platform === "win32" ? "main.exe" : "main.exe",
-    );
-    if (isExecutableFile(candidate)) {
-      return { binary: candidate };
+    for (const dir of selfAndAncestors(folder.uri.fsPath)) {
+      if (seenDirs.has(dir)) {
+        continue;
+      }
+      seenDirs.add(dir);
+      const isWorkspaceFolder = dir === path.resolve(folder.uri.fsPath);
+      for (const name of BUILD_BINARY_NAMES) {
+        const candidate = path.join(dir, "_build", "default", "src", name);
+        if (name === "main.exe") {
+          searched.push(candidate);
+        }
+        if (isExecutableFile(candidate)) {
+          return {
+            binary: candidate,
+            source: isWorkspaceFolder
+              ? "workspace build"
+              : `build in an ancestor of workspace folder ${folder.uri.fsPath}`,
+          };
+        }
+      }
+      for (const name of ROOT_BINARY_NAMES) {
+        const candidate = path.join(dir, name);
+        if (isExecutableFile(candidate)) {
+          return {
+            binary: candidate,
+            source: isWorkspaceFolder
+              ? "va binary in the workspace folder"
+              : `va binary in an ancestor of workspace folder ${folder.uri.fsPath}`,
+          };
+        }
+      }
     }
   }
 
   const onPath = findOnPath("va");
   if (onPath) {
-    return { binary: onPath };
+    return { binary: onPath, source: "va on PATH" };
   }
+  searched.push("va on PATH");
 
   return {
+    problemKind: "not-found",
+    searched,
     problem:
-      "Could not find the va binary. Set va.server.path, build the VA " +
-      "repository so _build/default/src/main.exe exists in the workspace, " +
-      "or install va on your PATH. Syntax highlighting and snippets work " +
-      "without it, but diagnostics and other language features need the server.",
+      "Could not find the va binary, so the language server is not " +
+      "running: go to definition (ctrl-click), hover, completion, and " +
+      "semantic highlighting are unavailable, and only basic syntax " +
+      "highlighting and snippets work. Build the VA repository with " +
+      "\"dune build\" so _build/default/src/main.exe exists at its root, " +
+      "set va.server.path to a va binary, or install va on your PATH, " +
+      "then run \"VA: Restart Language Server\".",
   };
 }
 
-function setStatus(state: "starting" | "running" | "stopped" | "error", detail?: string): void {
-  const labels = {
+type ServerStatus =
+  | "starting"
+  | "running"
+  | "stale"
+  | "not-found"
+  | "stopped"
+  | "error";
+
+/**
+ * The status bar must say plainly which state the server is in and which
+ * binary is in use. Without that, a missing or stale server looks exactly
+ * like a working one until ctrl-click and semantic highlighting quietly
+ * do nothing.
+ */
+function setStatus(state: ServerStatus, detail?: string): void {
+  const labels: Record<ServerStatus, string> = {
     starting: "$(sync~spin) VA",
     running: "$(check) VA",
+    stale: "$(warning) VA stale",
+    "not-found": "$(circle-slash) VA not found",
     stopped: "$(circle-slash) VA",
     error: "$(error) VA",
-  } as const;
+  };
+  const descriptions: Record<ServerStatus, string> = {
+    starting: "starting",
+    running: "running",
+    stale: "running but too old (missing advertised capabilities)",
+    "not-found": "not found, language features unavailable",
+    stopped: "stopped",
+    error: "failed to start",
+  };
   statusBar.text = labels[state];
-  statusBar.tooltip = detail
-    ? `VA language server: ${state}. ${detail} Click to show output.`
-    : `VA language server: ${state}. Click to show output.`;
+  const lines = [`VA language server: ${descriptions[state]}.`];
+  if (detail) {
+    lines.push(detail);
+  }
+  lines.push("Click to show output.");
+  statusBar.tooltip = lines.join("\n");
   statusBar.show();
 }
 
-async function reportMissingServer(problem: string): Promise<void> {
+async function reportMissingServer(
+  problem: string,
+  kind: DiscoveryResult["problemKind"] = "not-found",
+  searched?: string[],
+): Promise<void> {
   output.appendLine(problem);
-  setStatus("error", problem);
+  if (searched && searched.length > 0) {
+    output.appendLine("Server discovery searched:");
+    for (const location of searched) {
+      output.appendLine(`  ${location}`);
+    }
+  }
+  setStatus(kind === "invalid-setting" ? "error" : "not-found", problem);
   const choice = await vscode.window.showErrorMessage(
     `VA: ${problem}`,
     "Open Settings",
@@ -159,6 +276,66 @@ async function reportMissingServer(problem: string): Promise<void> {
     );
   } else if (choice === "Show Output") {
     output.show(true);
+  }
+}
+
+/**
+ * Capabilities a current va server always advertises. A binary built
+ * before the LSP feature work (or a wrong binary found by discovery)
+ * starts fine and answers initialize, but without these, ctrl-click,
+ * hover, completion, and semantic highlighting silently do nothing and
+ * the editor falls back to plain TextMate colors. Check after start and
+ * say so out loud instead of failing silently.
+ */
+const REQUIRED_CAPABILITIES = [
+  "definitionProvider",
+  "semanticTokensProvider",
+  "completionProvider",
+  "hoverProvider",
+] as const;
+
+async function checkServerCapabilities(binary: string): Promise<void> {
+  const capabilities = client?.initializeResult?.capabilities;
+  const missing = REQUIRED_CAPABILITIES.filter(
+    (name) => !capabilities?.[name],
+  );
+  const summary = REQUIRED_CAPABILITIES.map(
+    (name) => `${name}: ${capabilities?.[name] ? "yes" : "no"}`,
+  ).join(", ");
+  output.appendLine(`Server capabilities (${binary}): ${summary}.`);
+  if (missing.length === 0) {
+    staleMissingCapabilities = undefined;
+    setStatus("running", `Binary: ${binary}`);
+    return;
+  }
+
+  staleMissingCapabilities = [...missing];
+  const message =
+    `The VA language server at ${binary} is too old: it did not ` +
+    `advertise ${missing.join(", ")}. Go to definition (ctrl-click), ` +
+    `hover, completion, and semantic highlighting will not work, and ` +
+    `highlighting falls back to basic syntax colors. Pull the latest ` +
+    `VA, run "dune build" in the VA repository, then run ` +
+    `"VA: Restart Language Server". Or set va.server.path to a ` +
+    `current va binary.`;
+  output.appendLine(message);
+  setStatus(
+    "stale",
+    `Binary: ${binary}\nMissing capabilities: ${missing.join(", ")}.\n` +
+      `Rebuild VA with "dune build", then run "VA: Restart Language Server".`,
+  );
+  const choice = await vscode.window.showWarningMessage(
+    `VA: ${message}`,
+    "Show Output",
+    "Open Settings",
+  );
+  if (choice === "Show Output") {
+    output.show(true);
+  } else if (choice === "Open Settings") {
+    await vscode.commands.executeCommand(
+      "workbench.action.openSettings",
+      "va.server.path",
+    );
   }
 }
 
@@ -178,14 +355,24 @@ async function startServer(): Promise<void> {
     return starting;
   }
   starting = (async () => {
-    const { binary, problem } = discoverServer();
+    const { binary, source, problem, problemKind, searched } =
+      discoverServer();
     if (!binary) {
       serverBinary = undefined;
-      await reportMissingServer(problem ?? "Could not find the va binary.");
+      staleMissingCapabilities = undefined;
+      await reportMissingServer(
+        problem ?? "Could not find the va binary.",
+        problemKind,
+        searched,
+      );
       return;
     }
     serverBinary = binary;
+    staleMissingCapabilities = undefined;
     const args = config().get<string[]>("server.args", ["lsp"]);
+    output.appendLine(
+      `Server discovery: using ${binary} (${source ?? "discovered"}).`,
+    );
     output.appendLine(`Starting VA language server: ${binary} ${args.join(" ")}`);
 
     const serverOptions: ServerOptions = {
@@ -235,23 +422,40 @@ async function startServer(): Promise<void> {
     );
     client.onDidChangeState((event) => {
       if (event.newState === State.Starting) {
-        setStatus("starting", binary);
+        setStatus("starting", `Binary: ${binary}`);
       } else if (event.newState === State.Running) {
-        setStatus("running", binary);
-        output.appendLine("VA language server is running.");
+        // Keep the stale warning if the capability check already ran:
+        // an internal restart of the same old binary must not flip the
+        // status bar back to a plain "running".
+        if (staleMissingCapabilities) {
+          setStatus(
+            "stale",
+            `Binary: ${binary}\nMissing capabilities: ` +
+              `${staleMissingCapabilities.join(", ")}.`,
+          );
+        } else {
+          setStatus("running", `Binary: ${binary}`);
+        }
+        output.appendLine(`VA language server is running (${binary}).`);
       } else if (event.newState === State.Stopped) {
-        setStatus("stopped", binary);
+        setStatus("stopped", `Binary: ${binary}`);
       }
     });
 
-    setStatus("starting", binary);
+    setStatus("starting", `Binary: ${binary}`);
     try {
       await client.start();
       await client.setTrace(traceFromSetting());
+      // Not awaited: the stale-server warning waits for the user, and
+      // activation should not block on dismissing it. The status bar
+      // and output lines are set before the warning is shown.
+      void checkServerCapabilities(binary);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      output.appendLine(`VA language server failed to start: ${message}`);
-      setStatus("error", message);
+      output.appendLine(
+        `VA language server failed to start (${binary}): ${message}`,
+      );
+      setStatus("error", `Binary: ${binary}\n${message}`);
       const choice = await vscode.window.showErrorMessage(
         `VA language server failed to start: ${message}`,
         "Show Output",
@@ -290,8 +494,16 @@ async function stopServer(): Promise<void> {
 }
 
 async function restartServer(): Promise<void> {
-  output.appendLine("Restarting VA language server.");
+  output.appendLine(
+    "Restarting VA language server (re-running server discovery).",
+  );
+  if (starting) {
+    // Let an in-flight start finish first, so stop does not race it.
+    await starting.catch(() => undefined);
+  }
   await stopServer();
+  // startServer re-runs discovery from scratch, so a binary built or a
+  // va.server.path change made since the last start is picked up here.
   await startServer();
 }
 
@@ -319,9 +531,13 @@ function makeTask(
   extraArgs: string[],
   folder: vscode.WorkspaceFolder | undefined,
 ): vscode.Task | undefined {
-  const { binary, problem } = discoverServer();
+  const { binary, problem, problemKind, searched } = discoverServer();
   if (!binary) {
-    void reportMissingServer(problem ?? "Could not find the va binary.");
+    void reportMissingServer(
+      problem ?? "Could not find the va binary.",
+      problemKind,
+      searched,
+    );
     return undefined;
   }
   serverBinary = binary;

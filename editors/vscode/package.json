@@ -2,7 +2,7 @@
   "name": "va-lang",
   "displayName": "VA (V∆)",
   "description": "Language support for VA (V∆): syntax highlighting, snippets, tasks, and a client for the va lsp language server.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "va-lang",
   "license": "MIT",
   "engines": {
@@ -31,7 +31,8 @@
     "watch": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node18 --external:vscode --outfile=out/extension.js --watch",
     "typecheck": "tsc --noEmit -p ./",
     "package": "npx --yes @vscode/vsce package",
-    "test:lsp": "node test/lsp-integration.mjs"
+    "test:lsp": "node test/lsp-integration.mjs",
+    "test:grammar": "node test/grammar-check.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
@@ -40,7 +41,9 @@
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
     "esbuild": "^0.20.0",
-    "typescript": "^5.4.0"
+    "typescript": "^5.4.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.1"
   },
   "contributes": {
     "languages": [
@@ -314,86 +317,32 @@
       {
         "language": "va",
         "scopes": {
-          "keyword": [
-            "keyword.control.va"
-          ],
-          "type": [
-            "entity.name.type.va"
-          ],
           "struct": [
             "entity.name.type.struct.va"
           ],
           "enum": [
             "entity.name.type.enum.va"
           ],
-          "function": [
-            "entity.name.function.va"
+          "typeParameter": [
+            "entity.name.type.parameter.va"
           ],
-          "method": [
-            "entity.name.function.method.va"
+          "macro": [
+            "entity.name.other.preprocessor.macro.intrinsic.va"
           ],
-          "variable": [
-            "variable.other.va"
+          "decorator": [
+            "entity.name.function.decorator.va"
           ],
-          "parameter": [
-            "variable.parameter.va"
-          ],
-          "property": [
-            "variable.other.property.va"
-          ],
-          "enumMember": [
-            "variable.other.enummember.va"
-          ],
-          "string": [
-            "string.quoted.double.va"
-          ],
-          "number": [
-            "constant.numeric.va"
-          ],
-          "comment": [
-            "comment.line.double-slash.va"
-          ],
-          "operator": [
-            "keyword.operator.va"
-          ],
-          "namespace": [
-            "entity.name.namespace.va"
+          "label": [
+            "entity.name.label.va"
           ],
           "variable.readonly": [
             "variable.other.constant.va"
           ],
-          "parameter.readonly": [
-            "variable.parameter.va"
+          "function.defaultLibrary": [
+            "support.function.builtin.va"
           ],
-          "function.declaration": [
-            "entity.name.function.va"
-          ],
-          "method.declaration": [
-            "entity.name.function.method.va"
-          ],
-          "type.declaration": [
-            "entity.name.type.va"
-          ],
-          "struct.declaration": [
-            "entity.name.type.struct.va"
-          ],
-          "enum.declaration": [
-            "entity.name.type.enum.va"
-          ],
-          "enumMember.declaration": [
-            "variable.other.enummember.va"
-          ],
-          "variable.declaration": [
-            "variable.other.declaration.va"
-          ],
-          "parameter.declaration": [
-            "variable.parameter.va"
-          ],
-          "property.declaration": [
-            "variable.other.property.va"
-          ],
-          "namespace.declaration": [
-            "entity.name.namespace.va"
+          "type.defaultLibrary": [
+            "support.type.builtin.va"
           ]
         }
       }
