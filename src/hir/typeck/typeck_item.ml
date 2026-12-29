@@ -125,6 +125,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                         Typeck_attrs.attr_name_arg attr
                       else None)
                     item.iattrs;
+                current_item = f.fname.name;
                 current_comptime_params =
                   List.filter_map
                     (fun (p : Ast.param) ->

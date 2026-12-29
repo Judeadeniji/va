@@ -414,6 +414,12 @@ pub fn page(): mem.Allocator {
     return mem.Allocator { ctx: ctx, alloc: page_alloc, resize: page_resize, remap: page_remap, free: page_free }
 }
 
+/// The page allocator as a `mem.ThreadSafeAllocator`: stateless and
+/// thread-safe, so synchronization primitives accept it.
+pub fn page_thread_safe(): mem.ThreadSafeAllocator {
+    return unsafe { mem.thread_safe_allocator_unchecked(page()) }
+}
+
 // ---------------------------------------------------------------------
 // Growing arena
 //
@@ -921,6 +927,12 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 pub fn gpa_allocator(self: *Gpa): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return mem.Allocator { ctx: ctx, alloc: gpa_alloc, resize: gpa_resize, remap: gpa_remap, free: gpa_free }
+}
+
+/// This GPA as a `mem.ThreadSafeAllocator`. The GPA state must
+/// outlive every allocation made through it.
+pub fn thread_safe_allocator(self: *Gpa): mem.ThreadSafeAllocator {
+    return unsafe { mem.thread_safe_allocator_unchecked(gpa_allocator(self)) }
 }
 
 /// Current live bytes, live allocations, and OS pages held.

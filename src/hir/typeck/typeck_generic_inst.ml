@@ -182,39 +182,244 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
         st.fn_decls <- (name, sig_, body) :: st.fn_decls);
       name
 
+(* Sync payload classification at type formation (decision 0088):
+   the obvious shapes are rejected where the type is written;
+   struct-field shapes are checked again at construction/send with
+   full type information. *)
+and check_sync_type_arg st (t : template) targs span =
+  if t.tmodule = Some "sync" then
+    let kind =
+      match t.tname with
+      | "Mutex" | "RwLock" | "OnceValue" -> Some `Crossable
+      | "Frozen" | "View" -> Some `Deep
+      | "Channel" | "UnboundedChannel" | "Sender" | "Receiver" ->
+          Some `Transferable
+      | _ -> None
+    in
+    match (kind, targs) with
+    | Some kind, arg :: _ -> (
+        let rec bad (ty : Ast.ty) : string option =
+          match ty.tdesc with
+          | Ast.Ty_slice _ -> (
+              match kind with
+              | `Deep -> None
+              | _ -> Some "a slice aliases storage outside the primitive")
+          | Ast.Ty_pointer _ | Ast.Ty_many_pointer _ | Ast.Ty_sentinel_pointer _
+            ->
+              Some "a raw pointer is not allowed here"
+          | Ast.Ty_fn _ -> Some "a function value is not allowed here"
+          | Ast.Ty_name path -> (
+              let names = List.map (fun i -> i.Ast.name) path in
+              let last = match List.rev names with x :: _ -> x | [] -> "" in
+              if last = "str" && kind <> `Deep then
+                Some "a `str` view may point into mutable storage"
+              else if List.mem last [ "List"; "Map"; "String"; "Bytes" ] then
+                Some
+                  "a container is rejected here until allocation \
+                   handles                    make containers transferable"
+              else if
+                List.mem last
+                  [
+                    "Mutex";
+                    "RwLock";
+                    "Frozen";
+                    "Sender";
+                    "Receiver";
+                    "Once";
+                    "OnceValue";
+                    "Semaphore";
+                    "WaitGroup";
+                    "Condvar";
+                    "Allocator";
+                    "Reader";
+                    "Writer";
+                  ]
+                && kind <> `Transferable
+              then
+                Some ("a `" ^ last ^ "` cannot be stored inside this primitive")
+              else
+                match List.assoc_opt last st.structs with
+                | Some fields ->
+                    List.find_map
+                      (fun (f : Ast.field) ->
+                        Option.map
+                          (fun why -> "field `" ^ f.fname.name ^ "`: " ^ why)
+                          (bad f.fty))
+                      fields
+                | None -> None)
+          | Ast.Ty_applied (path, args) ->
+              let names = List.map (fun i -> i.Ast.name) path in
+              let last = match List.rev names with x :: _ -> x | [] -> "" in
+              if List.mem last [ "List"; "Map" ] then
+                Some
+                  "a container is rejected here until allocation \
+                   handles                    make containers transferable"
+              else if
+                List.mem last
+                  [
+                    "Mutex";
+                    "RwLock";
+                    "Frozen";
+                    "Sender";
+                    "Receiver";
+                    "OnceValue";
+                  ]
+                && kind <> `Transferable
+              then
+                Some ("a `" ^ last ^ "` cannot be stored inside this primitive")
+              else List.find_map bad args
+          | Ast.Ty_optional inner -> bad inner
+          | Ast.Ty_tuple members | Ast.Ty_union members ->
+              List.find_map bad members
+          | Ast.Ty_record fields ->
+              List.find_map
+                (fun (f : Ast.field) ->
+                  Option.map
+                    (fun why -> "field `" ^ f.fname.name ^ "`: " ^ why)
+                    (bad f.fty))
+                fields
+          | Ast.Ty_array (_, inner) -> bad inner
+          | _ -> None
+        in
+        match bad arg with
+        | Some why ->
+            st.diags <-
+              Va_base.Diagnostic.error ~code:"E0515" ~span
+                ("`" ^ t.tname ^ "(...)` cannot hold this type, because " ^ why
+               ^ ". Copy plain data in instead")
+              :: st.diags
+        | None -> ())
+    | _ -> ()
+
+(* [sync.View(T)] (decision 0088): compiler-generated read-only twin.
+   Every reachable slice becomes [[]const View(E)] recursively, so a
+   [[]i32] field at any depth is read-only. Layout-identical to [T]. *)
+and view_ty st span seen (ty : Ast.ty) : Ast.ty =
+  let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
+  match ty.tdesc with
+  | Ast.Ty_slice (_, elem) ->
+      mk (Ast.Ty_slice (true, view_ty st span seen elem))
+  | Ast.Ty_optional inner -> mk (Ast.Ty_optional (view_ty st span seen inner))
+  | Ast.Ty_tuple members ->
+      mk (Ast.Ty_tuple (List.map (view_ty st span seen) members))
+  | Ast.Ty_union members ->
+      mk (Ast.Ty_union (List.map (view_ty st span seen) members))
+  | Ast.Ty_array (len, inner) ->
+      mk (Ast.Ty_array (len, view_ty st span seen inner))
+  | Ast.Ty_record fields ->
+      mk
+        (Ast.Ty_record
+           (List.map
+              (fun (f : Ast.field) ->
+                { f with Ast.fvis = Ast.Pub; fty = view_ty st span seen f.fty })
+              fields))
+  | Ast.Ty_name path -> (
+      let names = List.map (fun i -> i.Ast.name) path in
+      let last = match List.rev names with x :: _ -> x | [] -> "" in
+      match List.assoc_opt last seen with
+      | Some view_name -> ty_name view_name span
+      | None -> (
+          match List.assoc_opt last st.structs with
+          | Some fields ->
+              let view_name =
+                "View$"
+                ^ String.sub (Digest.to_hex (Digest.string "sync")) 0 8
+                ^ "$" ^ encode_ty ty
+              in
+              if List.mem_assoc view_name st.structs then ty_name view_name span
+              else (
+                st.structs <- (view_name, []) :: st.structs;
+                let seen = (last, view_name) :: seen in
+                let fields =
+                  List.map
+                    (fun (f : Ast.field) ->
+                      {
+                        f with
+                        Ast.fvis = Ast.Pub;
+                        fty = view_ty st span seen f.fty;
+                      })
+                    fields
+                in
+                st.structs <-
+                  (view_name, fields)
+                  :: List.filter (fun (n, _) -> n <> view_name) st.structs;
+                st.generated <-
+                  {
+                    Ast.idesc =
+                      Ast.Item_struct
+                        {
+                          sname = ident view_name span;
+                          svis = Ast.Private;
+                          sfields = fields;
+                        };
+                    ispan = span;
+                    iattrs = [];
+                    idocs = [];
+                  }
+                  :: st.generated;
+                ty_name view_name span)
+          | None -> ty))
+  | Ast.Ty_applied (path, args) -> (
+      (* Applied struct instantiations (for example a generic struct
+         type) resolve through the generated struct registry by their
+         mangled name when present. *)
+      let names = List.map (fun i -> i.Ast.name) path in
+      let last = match List.rev names with x :: _ -> x | [] -> "" in
+      let mangled = last ^ "$" ^ String.concat "$" (List.map encode_ty args) in
+      let found =
+        List.find_opt
+          (fun (n, _) ->
+            n = mangled
+            || String.starts_with ~prefix:(last ^ "$") n
+               && String.ends_with
+                    ~suffix:("$" ^ String.concat "$" (List.map encode_ty args))
+                    n)
+          st.structs
+      in
+      match found with
+      | Some (name, _) -> view_ty st span seen (ty_name name span)
+      | None -> ty)
+  | _ -> ty
+
 and instantiate_type ops st depth (t : template) (targs : Ast.ty list) span :
     Ast.ty =
-  let key =
-    "ty:" ^ t.tkey ^ ":" ^ String.concat "$" (List.map encode_ty targs)
-  in
-  match List.assoc_opt key st.cache with
-  | Some name -> ty_name name span
-  | None ->
-      if depth > max_depth then (
-        error st span
-          ("type function instantiation is nested too deeply at `"
-         ^ display_template t targs
-         ^ "`. This usually means a type function keeps creating bigger types, \
-            for example by containing itself with a bigger type argument each \
-            time");
-        ty_name "i32" span)
-      else if not (check_cap st span (display_template t targs)) then
-        ty_name "i32" span
-      else (
-        st.count <- st.count + 1;
-        let subst =
-          List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
-        in
-        match eval_type_body ops st depth t subst span with
-        | Some ty ->
-            (* Cache only struct instantiations under their own name;
+  check_sync_type_arg st t targs span;
+  if t.tmodule = Some "sync" && t.tname = "View" then
+    match targs with
+    | [ arg ] -> view_ty st span [] arg
+    | _ -> ty_name "i32" span
+  else
+    let key =
+      "ty:" ^ t.tkey ^ ":" ^ String.concat "$" (List.map encode_ty targs)
+    in
+    match List.assoc_opt key st.cache with
+    | Some name -> ty_name name span
+    | None ->
+        if depth > max_depth then (
+          error st span
+            ("type function instantiation is nested too deeply at `"
+           ^ display_template t targs
+           ^ "`. This usually means a type function keeps creating bigger \
+              types, for example by containing itself with a bigger type \
+              argument each time");
+          ty_name "i32" span)
+        else if not (check_cap st span (display_template t targs)) then
+          ty_name "i32" span
+        else (
+          st.count <- st.count + 1;
+          let subst =
+            List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
+          in
+          match eval_type_body ops st depth t subst span with
+          | Some ty ->
+              (* Cache only struct instantiations under their own name;
                other results are plain types and need no identity. *)
-            (match ty.tdesc with
-            | Ast.Ty_name [ id ] when String.contains id.name '$' ->
-                st.cache <- (key, id.name) :: st.cache
-            | _ -> ());
-            ty
-        | None -> ty_name "i32" span)
+              (match ty.tdesc with
+              | Ast.Ty_name [ id ] when String.contains id.name '$' ->
+                  st.cache <- (key, id.name) :: st.cache
+              | _ -> ());
+              ty
+          | None -> ty_name "i32" span)
 
 and eval_type_body ops st depth (t : template) (subst : subst) span :
     Ast.ty option =

@@ -458,15 +458,19 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
   ignore check_expr;
   let fn_ty = T.fn_ty_of_sig ctx sig_ in
   let params =
-    List.map
-      (fun (p : Ast.param) ->
+    List.mapi
+      (fun i (p : Ast.param) ->
         let hp = T.resolve_param ctx p in
-        (Option.value hp.Hir.pname ~default:"_", hp.Hir.pty))
+        ( Option.value hp.Hir.pname ~default:"_",
+          hp.Hir.pty,
+          (* First parameter of a sync callback is the callback-bound
+             place/view (decision 0088). *)
+          ctx.callback_place && i = 0 ))
       sig_.params
   in
   let body_env =
     List.fold_left
-      (fun env (name, ty) ->
+      (fun env (name, ty, _) ->
         check_import_shadow ctx name span;
         fst
           (Name_res.define env
@@ -493,12 +497,19 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
      describe the captured value's type inside the closure. *)
   let ctx' =
     {
-      (Typeck_stmt_const.shadow_comptime ctx (List.map fst params)) with
+      (Typeck_stmt_const.shadow_comptime ctx
+         (List.map (fun (n, _, _) -> n) params))
+      with
       ret_ty = ret_expected;
       returns = ref [];
       loops = [];
       narrowing = [];
       in_fn_body = true;
+      callback_place = false;
+      callback_params =
+        (if ctx.callback_place then
+           match params with (name, _, _) :: _ -> [ name ] | [] -> []
+         else ctx.callback_params);
     }
   in
   let hbody = checker.block ctx' body_env ~expected:None body in
@@ -584,7 +595,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
           (fun (n, _) ->
             if not (List.mem n defined) then referenced := n :: !referenced)
           ccaptures;
-        walk_block (List.map fst cparams @ defined) cbody
+        walk_block (List.map (fun (n, _, _) -> n) cparams @ defined) cbody
     | Hir.Expr_intrinsic (_, _, _, args) -> List.iter (walk_expr defined) args
     | Hir.Expr_asm (_, operands) ->
         List.iter (fun (e, _) -> walk_expr defined e) operands
@@ -638,7 +649,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
                defined)
          defined b.Hir.bstmts)
   in
-  walk_block (List.map fst params) hbody;
+  walk_block (List.map (fun (n, _, _) -> n) params) hbody;
   let captures =
     List.sort_uniq compare !referenced
     |> List.filter_map (fun name ->
@@ -649,6 +660,53 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
             Some (name, sym.Name_res.sty)
         | Some _ | None -> None)
   in
+  if ctx.callback_place then
+    List.iter
+      (fun (name, ty) ->
+        let bad =
+          match ty with
+          | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _
+          | Hir.Ty_fn _ ->
+              Some
+                "a raw pointer or function value capture could \
+                 stash                   the callback place in outer storage"
+          | Hir.Ty_named path ->
+              let last = match List.rev path with x :: _ -> x | [] -> "" in
+              let base =
+                match String.index_opt last '$' with
+                | Some i -> String.sub last 0 i
+                | None -> last
+              in
+              if
+                List.mem base
+                  [
+                    "List";
+                    "Map";
+                    "String";
+                    "Bytes";
+                    "Allocator";
+                    "Reader";
+                    "Writer";
+                  ]
+              then
+                Some
+                  "a container, erased allocator, or \
+                   reader/writer                     capture could stash the \
+                   callback place"
+              else None
+          | _ -> None
+        in
+        match bad with
+        | Some why ->
+            error ctx "E0515" span
+              (Printf.sprintf
+                 "callback capture `%s` is not allowed here, because \
+                  %s.                    Capture a copy, a slice or string \
+                  view for same-thread                    copying, a backdrop, \
+                  or a sync share instead"
+                 name why)
+        | None -> ())
+      captures;
   mk (Hir.Ty_fn closure_ty)
     (Hir.Expr_closure (closure_ty, params, captures, hbody))
     span

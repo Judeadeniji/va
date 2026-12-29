@@ -31,7 +31,7 @@ type ops = {
   lift_closure :
     state ->
     Hir.fn_ty ->
-    (string * Hir.ty) list ->
+    (string * Hir.ty * bool) list ->
     (string * Hir.ty) list ->
     Hir.block ->
     Span.t ->
@@ -299,7 +299,9 @@ let defer_reads expr =
         Option.iter (fun n -> bound := n :: !bound) capture;
         walk_block body
     | Hir.Expr_closure (_, params, captures, body) ->
-        List.iter (fun (n, _) -> bound := n :: !bound) (params @ captures);
+        List.iter
+          (fun (n, _) -> bound := n :: !bound)
+          (List.map (fun (n, t, _) -> (n, t)) params @ captures);
         walk_block body
     | Hir.Expr_intrinsic (_, _, _, args) -> List.iter walk_expr args
     | Hir.Expr_asm (_, operands) ->

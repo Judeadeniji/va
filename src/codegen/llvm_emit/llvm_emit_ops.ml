@@ -211,10 +211,116 @@ let binary st result op a b checked unwind =
              ll (S.operand st a) (S.operand st b))
       else checked_arith st result op a b checked unwind
 
+(* Drop a transferable value (decision 0088): sync handles decref and
+   free at zero, JoinHandle detaches, CancelSource closes, aggregates
+   recurse. Other values need no drop. *)
+let rec emit_drop st ty op =
+  let ctx = st.S.env.ctx in
+  let extract idx field_ty =
+    let v = S.fresh st in
+    S.line st
+      (Printf.sprintf "  %s = extractvalue %s %s, %d" v (T.llvm_ty ctx ty) op
+         idx);
+    ignore field_ty;
+    v
+  in
+  match ty with
+  | Hir.Ty_named path when Mir.is_sync_handle_ty ty ->
+      let token = extract 0 ty in
+      let state = S.fresh st in
+      S.line st (Printf.sprintf "  %s = extractvalue { ptr } %s, 0" state token);
+      let base =
+        match List.rev path with
+        | last :: _ -> (
+            match String.split_on_char '$' last with b :: _ -> b | [] -> last)
+        | [] -> ""
+      in
+      if base = "Sender" then
+        S.line st
+          (Printf.sprintf "  call void @__va_sync_sender_drop(ptr %s)" state)
+      else if base = "Receiver" then
+        S.line st
+          (Printf.sprintf "  call void @__va_sync_receiver_drop(ptr %s)" state)
+      else
+        S.line st
+          (Printf.sprintf "  call void @__va_sync_decref_free(ptr %s)" state)
+  | Hir.Ty_named [ "backdrop"; "CancelSource" ] ->
+      let node = extract 0 ty in
+      S.line st (Printf.sprintf "  call void @__va_backdrop_close(ptr %s)" node)
+  | Hir.Ty_join_handle _ ->
+      let state = extract 0 ty in
+      S.line st (Printf.sprintf "  call void @__va_detach_state(ptr %s)" state)
+  | Hir.Ty_tuple elems ->
+      List.iteri (fun i elem -> emit_drop st elem (extract i elem)) elems
+  | Hir.Ty_record fields ->
+      List.iteri
+        (fun i (_, elem, _) -> emit_drop st elem (extract i elem))
+        fields
+  | Hir.Ty_array (Some n, elem) ->
+      for i = 0 to n - 1 do
+        emit_drop st elem (extract i elem)
+      done
+  | Hir.Ty_named path -> (
+      match T.decl_of ctx path with
+      | Some (Mir.Decl_struct (_, fields, _)) ->
+          List.iteri
+            (fun i (f : Hir.field) ->
+              emit_drop st f.Hir.fty (extract i f.Hir.fty))
+            fields
+      | Some (Mir.Decl_alias (_, inner)) -> emit_drop st inner op
+      | _ -> ())
+  | Hir.Ty_optional inner when not (T.is_niche_optional ctx ty) ->
+      let tag = extract 0 ty in
+      let payload = extract 1 inner in
+      let drop_label = S.fresh_label st "drop_some" in
+      let done_label = S.fresh_label st "drop_done" in
+      S.line st
+        (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" tag drop_label
+           done_label);
+      S.line st (drop_label ^ ":");
+      emit_drop st inner payload;
+      S.line st (Printf.sprintf "  br label %%%s" done_label);
+      S.line st (done_label ^ ":")
+  | Hir.Ty_error_union (payload, _) ->
+      let tag = extract 0 ty in
+      let value = extract 1 payload in
+      let is_ok = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp eq i32 %s, 0" is_ok tag);
+      let drop_label = S.fresh_label st "drop_ok" in
+      let done_label = S.fresh_label st "drop_done" in
+      S.line st
+        (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" is_ok drop_label
+           done_label);
+      S.line st (drop_label ^ ":");
+      emit_drop st payload value;
+      S.line st (Printf.sprintf "  br label %%%s" done_label);
+      S.line st (done_label ^ ":")
+  | _ -> ()
+
 let intrinsic st result name ty_arg field args unwind =
   let ctx = st.S.env.ctx in
   let bits = T.ptr_bits ctx in
   match (name, args, result) with
+  | "frozen_size", [ a ], Some _ ->
+      let desc =
+        match ty_arg with
+        | Some t -> T.frozen_desc_name t
+        | None -> T.frozen_desc_name a.Mir.vty
+      in
+      assign_typed st result
+        (Printf.sprintf "call i64 @__va_frozen_size(ptr @%s, ptr %s)" desc
+           (S.operand st a))
+  | "frozen_copy", [ a; dst ], _ ->
+      let desc =
+        match ty_arg with
+        | Some t -> T.frozen_desc_name t
+        | None -> T.frozen_desc_name a.Mir.vty
+      in
+      S.line st
+        (Printf.sprintf "  call void @__va_frozen_copy(ptr @%s, ptr %s, ptr %s)"
+           desc (S.operand st a) (S.operand st dst))
+  | "drop_value", [ a ], _ ->
+      emit_drop st (Option.value ty_arg ~default:a.Mir.vty) (S.operand st a)
   | "variant_of", a :: names, Some _ when names <> [] ->
       (* Args after the enum value are the variant name strings in
          tag order, plus a fallback last. Select by tag. *)

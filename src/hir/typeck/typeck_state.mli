@@ -18,6 +18,9 @@ type ctx = {
   decls : decls;
   unsafe_depth : int;
   thread_scope_depth : int;
+  callback_place : bool;
+  current_item : string;
+  callback_params : string list;
   ret_ty : Hir.ty option;
   returns : (Hir.ty * Va_base.Span.t) list ref;
   in_defer : bool;

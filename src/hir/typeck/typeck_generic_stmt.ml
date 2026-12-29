@@ -52,7 +52,31 @@ and transform_stmt ops st depth subst locals (s : Ast.stmt) :
                         match binding.binit with
                         | Some init -> (
                             match ops.receiver_ty st locals init with
-                            | Some ty -> (id.name, ty) :: locals
+                            | Some ty ->
+                                let ty =
+                                  match ty.Ast.tdesc with
+                                  | Ast.Ty_union members -> (
+                                      match
+                                        List.find_opt
+                                          (fun (m : Ast.ty) ->
+                                            match m.Ast.tdesc with
+                                            | Ast.Ty_name path ->
+                                                let last =
+                                                  match List.rev path with
+                                                  | id :: _ -> id.Ast.name
+                                                  | [] -> ""
+                                                in
+                                                not
+                                                  (String.ends_with
+                                                     ~suffix:"Error" last)
+                                            | _ -> true)
+                                          members
+                                      with
+                                      | Some payload -> payload
+                                      | None -> ty)
+                                  | _ -> ty
+                                in
+                                (id.name, ty) :: locals
                             | None -> locals)
                         | None -> locals))
                 | _ -> locals
@@ -249,7 +273,9 @@ and transform_value_binding ops st depth subst locals (binding : Ast.binding)
       | _ -> false
     in
     match ret_ty with
-    | Some ty when generic_call && ty_has_pointer ty ->
+    | Some ty
+      when generic_call && ty_has_pointer ty
+           && (binding.bkind = Ast.Bind_comptime_const || locals = []) ->
         error st init.espan
           "a compile-time value cannot contain a pointer: the pointer would \
            point into compile-time memory that does not exist at runtime. \

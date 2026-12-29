@@ -20,6 +20,9 @@ type state = {
   addr_slots : (int * int) list;
   slot_depths : (int * int) list;
   scope_depth : int;
+  taken : (int * string) list;
+  finished : Span.t list;
+  covered : Span.t list;
 }
 
 let empty_state =
@@ -31,6 +34,9 @@ let empty_state =
     addr_slots = [];
     slot_depths = [];
     scope_depth = 0;
+    taken = [];
+    finished = [];
+    covered = [];
   }
 
 let slot_state st sid =
@@ -108,6 +114,9 @@ let join_state a b =
           (fun (sid, _) -> List.assoc_opt sid a.slot_depths = None)
           b.slot_depths;
     scope_depth = min a.scope_depth b.scope_depth;
+    taken = List.sort_uniq compare (a.taken @ b.taken);
+    finished = List.sort_uniq compare (a.finished @ b.finished);
+    covered = List.sort_uniq compare (a.covered @ b.covered);
   }
 
 let state_equal a b =
@@ -129,10 +138,27 @@ let state_equal a b =
 let diag code span message = Diagnostic.error ~code ~span message
 let ty_name ty = Hir_pp.ty_to_string ty
 
-let is_bare_must_consume = function
+let is_bare_must_consume ty =
+  Mir.is_sync_handle_ty ty
+  ||
+  match ty with
   | Hir.Ty_join_handle _ -> true
   | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
   | _ -> false
+
+(* Sync method calls borrow their receiver (and the condvar argument
+   of [wait_until]); only [deinit]/[close] consume. Callee identity:
+   instantiated generic names carry the sync module digest, concrete
+   methods arrive under the sync module path. *)
+let sync_method_base path =
+  let last = match List.rev path with x :: _ -> x | [] -> "" in
+  let base, hash =
+    match String.split_on_char '$' last with
+    | b :: h :: _ -> (b, Some h)
+    | _ -> (last, None)
+  in
+  let sync_hash = String.sub (Digest.to_hex (Digest.string "sync")) 0 8 in
+  if hash = Some sync_hash || List.mem "sync" path then Some base else None
 
 let callee_name (callee : Mir.value) instrs =
   (* Fn_ref result values are defined by an earlier instr in the fn;
@@ -148,32 +174,44 @@ type ctx = {
   (* Interprocedural summary: fn name -> parameter indices written
      through as must-consume out-parameters (D-CTL-9). *)
   out_params : (string * int list) list;
+  borrow_receiver : bool;
 }
 
 let must_consume ctx ty = Mir.is_must_consume_ty_in ctx.decls ty
-let report ctx d = if ctx.collect then ctx.diags <- d :: ctx.diags
+
+let report ctx d =
+  if
+    ctx.collect
+    && not
+         (List.exists
+            (fun (e : Va_base.Diagnostic.t) ->
+              e.code = d.Va_base.Diagnostic.code
+              && e.message = d.message
+              && e.span.start_off = d.span.start_off)
+            ctx.diags)
+  then ctx.diags <- d :: ctx.diags
 
 let check_value_use ctx st v span =
   match value_oblig st v with
-  | Consumed ->
+  | Consumed when is_bare_must_consume v.Mir.vty ->
       report ctx
         (diag "E0502" span
            (Printf.sprintf
               "`%s` was already finished with, so this %s cannot be used again"
               v.Mir.vname (ty_name v.Mir.vty)))
-  | Maybe_live o ->
+  | Maybe_live o when is_bare_must_consume v.Mir.vty ->
       report ctx
         (diag "E0502" span
            (Printf.sprintf
               "`%s` may already have been finished with on another path, so \
                this %s cannot be used here"
               o.oname (ty_name o.oty)))
-  | Live _ | No_oblig -> ()
+  | Live _ | No_oblig | Consumed | Maybe_live _ -> ()
 
 let consume_value ctx st v span =
   check_value_use ctx st v span;
   (match List.assoc_opt v.Mir.vid st.origins with
-  | Some sid when (slot_state st sid).deferred ->
+  | Some sid when (slot_state st sid).deferred && must_consume ctx v.Mir.vty ->
       report ctx
         (diag "E0502" span
            (Printf.sprintf
@@ -182,7 +220,8 @@ let consume_value ctx st v span =
               v.Mir.vname))
   | _ -> ());
   match value_oblig st v with
-  | Live _ | Maybe_live _ -> (
+  | (Live o | Maybe_live o) as oblig -> (
+      ignore (oblig, o);
       let st = set_value st v Consumed in
       (* Consuming a loaded container moves the obligation out of its
          origin slot; extracting one payload does the same. *)
@@ -227,14 +266,15 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     "`%s` was already finished with, so this %s cannot be used \
                      again"
                     slot.Mir.sname (ty_name slot.Mir.sty)))
-        | Maybe_live o ->
+        | Maybe_live o when is_bare_must_consume slot.Mir.sty && not ss.deferred
+          ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
                     "`%s` may already have been finished with on another path, \
                      so this %s cannot be used here"
                     o.oname (ty_name o.oty)))
-        | Live _ | No_oblig | Consumed -> ());
+        | Live _ | No_oblig | Consumed | Maybe_live _ -> ());
         (* Load of a bare must-consume slot moves the obligation out.
            Container slots keep it until a payload is extracted. *)
         if
@@ -243,7 +283,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
           match (slot.Mir.sty, ss.oblig) with
           | Hir.Ty_fn _, (Live _ | Maybe_live _) -> true
           | _ -> false)
-          && not ss.deferred
+          && (not ss.deferred)
+          && match ss.oblig with Live _ | Maybe_live _ -> true | _ -> false
         then set_slot st slot.Mir.sid { ss with oblig = Consumed }
         else st
     | Mir.Store (slot, v) ->
@@ -273,17 +314,19 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     o.oname (ty_name o.oty)))
         | No_oblig | Consumed -> ());
         let oblig =
-          if
-            must_consume ctx slot.Mir.sty
-            ||
-            match value_oblig st v with
-            | Live _ | Maybe_live _ -> true
-            | No_oblig | Consumed -> false
-          then
-            match value_oblig st v with
-            | Live _ as o -> o
-            | Maybe_live _ as o -> o
-            | No_oblig | Consumed ->
+          match value_oblig st v with
+          | (Live _ | Maybe_live _) as o -> o
+          | No_oblig | Consumed ->
+              if
+                must_consume ctx slot.Mir.sty
+                && (not
+                      (ctx.borrow_receiver
+                      && (slot.Mir.sname = "self" || slot.Mir.sname = "cond")))
+                &&
+                match slot.Mir.sty with
+                | Hir.Ty_error_union _ | Hir.Ty_optional _ -> false
+                | _ -> true
+              then
                 Live
                   {
                     ospan = span;
@@ -291,7 +334,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     oty = slot.Mir.sty;
                     odepth = st.scope_depth;
                   }
-          else No_oblig
+              else No_oblig
         in
         let is_defer_snapshot =
           String.ends_with ~suffix:".defer" slot.Mir.sname
@@ -307,6 +350,11 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                 set_slot st sid { orig with oblig = Consumed; deferred = true }
             | None -> st
           else st
+        in
+        let st =
+          match oblig with
+          | Live o | Maybe_live o -> { st with covered = o.ospan :: st.covered }
+          | No_oblig | Consumed -> st
         in
         set_slot st slot.Mir.sid { init = Init; oblig; deferred = ss.deferred }
     | Mir.Call (callee, args, _) ->
@@ -334,13 +382,14 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         in
         let st =
           List.fold_left
-            (fun acc arg ->
+            (fun acc (arg_index, arg) ->
               (* A closure that captured a handle owns finishing it;
                  passing it to another function would let that function
                  call it zero or many times, so it must be called
                  directly here instead. *)
               (match (arg.Mir.vty, value_oblig acc arg) with
-              | Hir.Ty_fn _, (Live _ | Maybe_live _) ->
+              | Hir.Ty_fn _, (Live _ | Maybe_live _)
+                when not (last = "spawn" && List.mem "thread" path) ->
                   report ctx
                     (diag "E0501" span
                        "this closure captured a handle that must \
@@ -354,29 +403,65 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               if
                 last = "cancel"
                 && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
+                ||
+                match sync_method_base path with
+                | Some base
+                  when (not
+                          (String.ends_with ~suffix:"_deinit" base
+                          || base = "deinit"
+                          || String.ends_with ~suffix:"_close" base
+                          || base = "close"))
+                       && Mir.is_sync_handle_ty arg.Mir.vty
+                       && (arg_index = 0
+                          || String.ends_with ~suffix:"_wait_until" base
+                             && arg_index = 2) ->
+                    true
+                | _ -> false
               then
                 (* The load moved the obligation out of its slot;
                    cancel only signals, so put it back. *)
                 match List.assoc_opt arg.Mir.vid acc.origins with
-                | Some sid ->
+                | Some sid -> (
                     let ss = slot_state acc sid in
-                    if ss.deferred then acc
-                    else
-                      set_slot acc sid
-                        {
-                          ss with
-                          oblig =
-                            Live
-                              {
-                                ospan = span;
-                                oname = arg.Mir.vname;
-                                oty = arg.Mir.vty;
-                                odepth = acc.scope_depth;
-                              };
-                        }
+                    match value_oblig acc arg with
+                    | Live _ | Maybe_live _ ->
+                        if ss.deferred then acc
+                        else
+                          set_slot acc sid
+                            {
+                              ss with
+                              oblig =
+                                Live
+                                  {
+                                    ospan = span;
+                                    oname = arg.Mir.vname;
+                                    oty = arg.Mir.vty;
+                                    odepth = acc.scope_depth;
+                                  };
+                            }
+                    | No_oblig | Consumed -> acc)
                 | None -> acc
-              else consume_value ctx acc arg span)
-            st args
+              else
+                let acc =
+                  let is_finish =
+                    List.mem last [ "join"; "detach"; "close"; "deinit" ]
+                    ||
+                    match sync_method_base path with
+                    | Some base ->
+                        String.ends_with ~suffix:"_deinit" base
+                        || String.ends_with ~suffix:"_close" base
+                    | None -> false
+                  in
+                  match value_oblig acc arg with
+                  | Live o | Maybe_live o ->
+                      if is_finish then
+                        { acc with finished = o.ospan :: acc.finished }
+                      else { acc with covered = o.ospan :: acc.covered }
+                  | No_oblig | Consumed -> acc
+                in
+                consume_value ctx acc arg span)
+            st
+            (List.mapi (fun i arg -> (i, arg)) args)
         in
         (* Out-parameter transfer: callee writes a fresh must-consume
            value through &slot; the caller slot becomes Live, and a
@@ -472,24 +557,72 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         List.fold_left (fun acc v -> consume_value ctx acc v span) st vs
     | Mir.Make_error_union (v, _) | Mir.Make_optional (Some v) ->
         consume_value ctx st v span
-    | Mir.Extract (v, _)
-    | Mir.Unwrap_error v
-    | Mir.Unwrap_optional v
-    | Mir.Load_ptr v -> (
-        (* Moving a must-consume payload out consumes the container
-           slot it was loaded from, so a second extraction is caught. *)
+    | Mir.Extract (v, field) -> (
+        (* Taking a must-consume element out of a container records
+           that element as taken; sibling elements stay available, so
+           [pair.0] then [pair.1] works and a second [pair.0] fails. *)
+        match instr.Mir.iresult with
+        | Some result when must_consume ctx result.Mir.vty -> (
+            match List.assoc_opt v.Mir.vid st.origins with
+            | Some sid ->
+                if List.mem (sid, field) st.taken then (
+                  report ctx
+                    (diag "E0502" span
+                       "this handle was already taken out of its container, so \
+                        it cannot be taken out again");
+                  st)
+                else
+                  let taken = (sid, field) :: st.taken in
+                  let fields =
+                    match v.Mir.vty with
+                    | Hir.Ty_tuple elems ->
+                        List.mapi (fun i elem -> (string_of_int i, elem)) elems
+                    | Hir.Ty_record rec_fields ->
+                        List.map (fun (n, t, _) -> (n, t)) rec_fields
+                    | Hir.Ty_named path -> (
+                        match
+                          List.find_map
+                            (function
+                              | Mir.Decl_struct (p, sfields, _)
+                                when p = String.concat "." path ->
+                                  Some
+                                    (List.map
+                                       (fun (f : Hir.field) ->
+                                         (f.Hir.fname, f.Hir.fty))
+                                       sfields)
+                              | _ -> None)
+                            ctx.decls
+                        with
+                        | Some fields -> fields
+                        | None -> [])
+                    | _ -> []
+                  in
+                  let all_taken =
+                    fields <> []
+                    && List.for_all
+                         (fun (name, ty) ->
+                           (not (must_consume ctx ty))
+                           || List.mem (sid, name) taken)
+                         fields
+                  in
+                  if all_taken then
+                    let finished =
+                      match value_oblig st v with
+                      | Live o | Maybe_live o -> o.ospan :: st.finished
+                      | No_oblig | Consumed -> (
+                          match (slot_state st sid).oblig with
+                          | Live o | Maybe_live o -> o.ospan :: st.finished
+                          | No_oblig | Consumed -> st.finished)
+                    in
+                    { st with taken; finished }
+                  else { st with taken }
+            | None -> st)
+        | Some _ | None ->
+            check_value_use ctx st v span;
+            st)
+    | Mir.Unwrap_error v | Mir.Unwrap_optional v | Mir.Load_ptr v -> (
         match instr.Mir.iresult with
         | Some result when must_consume ctx result.Mir.vty ->
-            (match List.assoc_opt v.Mir.vid st.origins with
-            | Some sid -> (
-                match (slot_state st sid).oblig with
-                | Consumed ->
-                    report ctx
-                      (diag "E0502" span
-                         "this handle was already taken out of its container, \
-                          so it cannot be taken out again")
-                | Live _ | Maybe_live _ | No_oblig -> ())
-            | None -> ());
             consume_value ctx st v span
         | Some _ | None ->
             check_value_use ctx st v span;
@@ -516,7 +649,11 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
   in
   match instr.Mir.iresult with
   | Some result
-    when must_consume ctx result.Mir.vty
+    when (must_consume ctx result.Mir.vty
+         &&
+         match result.Mir.vty with
+         | Hir.Ty_error_union _ | Hir.Ty_optional _ -> false
+         | _ -> true)
          ||
          match instr.Mir.idesc with
          | Mir.Load slot -> (
@@ -543,20 +680,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
          recover it from the pre-transfer state via result origin. *)
       let oblig =
         match instr.Mir.idesc with
-        | Mir.Load slot -> (
-            match (slot_state st0 slot.Mir.sid).oblig with
-            | (Live _ | Maybe_live _) as o -> o
-            | No_oblig | Consumed -> (
-                match oblig with
-                | Live _ | Maybe_live _ -> oblig
-                | No_oblig | Consumed ->
-                    Live
-                      {
-                        ospan = slot.Mir.sspan;
-                        oname = slot.Mir.sname;
-                        oty = slot.Mir.sty;
-                        odepth = st.scope_depth;
-                      }))
+        | Mir.Load slot -> (slot_state st0 slot.Mir.sid).oblig
         | _ -> oblig
       in
       let st = set_value st result oblig in

@@ -32,7 +32,7 @@ error value in the signature.
 | `os` | Arguments, environment, `cpu_count()`, `errno()`, exit |
 | `process` | Spawn child processes, wait, signal |
 | `thread` | Thread surface: `sleep`, `yield_now`, `worker_count()`, `parallel_chunks` |
-| `sync` | Concrete atomic types and `fence` (mutexes and channels not yet written) |
+| `sync` | Atomics, `fence`, Mutex, RwLock, Frozen, channels, Once, Semaphore, WaitGroup, Condvar |
 | `backdrop` | Cancellation and deadlines |
 
 `thread.spawn` and `thread.scope` remain compiler forms, covered in
@@ -748,9 +748,9 @@ Honest status, so you do not design around packages that do not exist:
 
 - No `net` package, and no hosted layer beyond Linux yet, as noted
   above.
-- The `sync` package has atomics only so far: mutexes, frozen values,
-  and channels are designed but not written, as
-  [Concurrency](12-concurrency.md) says.
+- The `sync` package has atomics and the blocking primitives, as
+  [Concurrency](12-concurrency.md) says. Container values cannot
+  be channel elements or mutex payloads yet.
 - No `debug` package, and `testing` is only the failing allocator so
   far. Test and bench blocks are language and tooling features
   (chapter 14).
@@ -818,7 +818,7 @@ and explicit allocators, or cross to the operating system through FFI
 - `math` needs no libm and says its accuracy plainly. `time` does
   calendar and duration arithmetic and reads both clocks. `string` is
   the checked UTF-8 boundary between bytes and text.
-- Hosted `fs`, `os`, and `process` exist on Linux; `net`, `sync`, and
+- Hosted `fs`, `os`, and `process` exist on Linux; `net` and
   `debug` do not exist yet, and `testing` is only the failing
   allocator.
 

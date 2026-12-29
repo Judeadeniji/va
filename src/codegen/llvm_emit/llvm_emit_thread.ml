@@ -90,6 +90,12 @@ entry:
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 1, i64 1)
   ret void
 }
+define void @__va_futex_wake_all(ptr %addr) {
+entry:
+  %a = ptrtoint ptr %addr to i64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 1, i64 2147483647)
+  ret void
+}
 define void @__va_futex_wait_timeout(ptr %addr, i32 %val, i64 %ns) {
 entry:
   %ts = alloca { i64, i64 }
@@ -130,6 +136,12 @@ entry:
   %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 98, i64 %a, i64 1, i64 1)
   ret void
 }
+define void @__va_futex_wake_all(ptr %addr) {
+entry:
+  %a = ptrtoint ptr %addr to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 98, i64 %a, i64 1, i64 2147483647)
+  ret void
+}
 define void @__va_futex_wait_timeout(ptr %addr, i32 %val, i64 %ns) {
 entry:
   %ts = alloca { i64, i64 }
@@ -153,6 +165,10 @@ entry:
   ret void
 }
 define void @__va_futex_wake(ptr %addr) {
+entry:
+  ret void
+}
+define void @__va_futex_wake_all(ptr %addr) {
 entry:
   ret void
 }
@@ -244,6 +260,539 @@ ok:
          "@__va_tls_main = internal global [131072 x i8] zeroinitializer\n"
        else "");
       thread_fns;
+      {|define i64 @__va_frozen_align_up(i64 %v, i64 %a) {
+entry:
+  %small = icmp sle i64 %a, 1
+  br i1 %small, label %done, label %calc
+calc:
+  %t = add i64 %v, %a
+  %t2 = sub i64 %t, 1
+  %t3 = udiv i64 %t2, %a
+  %r = mul i64 %t3, %a
+  br label %done
+done:
+  %out = phi i64 [%v, %entry], [%r, %calc]
+  ret i64 %out
+}
+define i64 @__va_frozen_size_node(ptr %desc, ptr %src, ptr %anc, i64 %depth, i64 %count) {
+entry:
+  %deep = icmp sgt i64 %depth, 64
+  br i1 %deep, label %toodeep, label %load
+toodeep:
+  ret i64 -2
+load:
+  %kind = load i64, ptr %desc
+  %isslice = icmp eq i64 %kind, 1
+  %isstr = icmp eq i64 %kind, 2
+  %sliceorstr = or i1 %isslice, %isstr
+  br i1 %sliceorstr, label %slice, label %notslice
+slice:
+  %data = load ptr, ptr %src
+  %lenp = getelementptr i8, ptr %src, i64 8
+  %len = load i64, ptr %lenp
+  %fieldsp = getelementptr i8, ptr %desc, i64 32
+  %fields = load ptr, ptr %fieldsp
+  %elemdesc_p = getelementptr i8, ptr %fields, i64 8
+  %elemdesc = load ptr, ptr %elemdesc_p
+  %elemsize = load i64, ptr %elemdesc
+  %elemsizep = getelementptr i8, ptr %elemdesc, i64 8
+  %elemsz = load i64, ptr %elemsizep
+  %bytes = mul i64 %len, %elemsz
+  br label %checkanc
+checkanc:
+  %ai = phi i64 [0, %slice], [%ai2, %nextanc]
+  %adone = icmp sge i64 %ai, %count
+  br i1 %adone, label %sliceok, label %checkone
+checkone:
+  %ancoff = mul i64 %ai, 16
+  %ancp = getelementptr i8, ptr %anc, i64 %ancoff
+  %ancdata = load ptr, ptr %ancp
+  %anclenp = getelementptr i8, ptr %ancp, i64 8
+  %ancbytes = load i64, ptr %anclenp
+  %dint = ptrtoint ptr %data to i64
+  %aint = ptrtoint ptr %ancdata to i64
+  %dend = add i64 %dint, %bytes
+  %aend = add i64 %aint, %ancbytes
+  %o1 = icmp ult i64 %dint, %aend
+  %o2 = icmp ult i64 %aint, %dend
+  %overlap = and i1 %o1, %o2
+  %nonempty = icmp sgt i64 %bytes, 0
+  %cyclic = and i1 %overlap, %nonempty
+  br i1 %cyclic, label %cycle, label %nextanc
+nextanc:
+  %ai2 = add i64 %ai, 1
+  br label %checkanc
+cycle:
+  ret i64 -1
+sliceok:
+  %pushp = getelementptr i8, ptr %anc, i64 0
+  %pushoff = mul i64 %count, 16
+  %push = getelementptr i8, ptr %anc, i64 %pushoff
+  store ptr %data, ptr %push
+  %pushlenp = getelementptr i8, ptr %push, i64 8
+  store i64 %bytes, ptr %pushlenp
+  %aligned = call i64 @__va_frozen_align_up(i64 %bytes, i64 16)
+  br label %elemloop
+elemloop:
+  %i = phi i64 [0, %sliceok], [%i2, %elemnext]
+  %total = phi i64 [%aligned, %sliceok], [%total2, %elemnext]
+  %edone = icmp sge i64 %i, %len
+  br i1 %edone, label %slicedone, label %elembody
+elembody:
+  %eoff = mul i64 %i, %elemsz
+  %eptr = getelementptr i8, ptr %data, i64 %eoff
+  %depth2 = add i64 %depth, 1
+  %count2 = add i64 %count, 1
+  %sub = call i64 @__va_frozen_size_node(ptr %elemdesc, ptr %eptr, ptr %anc, i64 %depth2, i64 %count2)
+  %neg = icmp slt i64 %sub, 0
+  br i1 %neg, label %suberr, label %elemnext
+suberr:
+  ret i64 %sub
+elemnext:
+  %total2 = add i64 %total, %sub
+  %i2 = add i64 %i, 1
+  br label %elemloop
+slicedone:
+  ret i64 %total
+notslice:
+  %isagg = icmp eq i64 %kind, 3
+  br i1 %isagg, label %agg, label %notagg
+agg:
+  %nfieldsp = getelementptr i8, ptr %desc, i64 24
+  %nfields = load i64, ptr %nfieldsp
+  %afieldsp = getelementptr i8, ptr %desc, i64 32
+  %afields = load ptr, ptr %afieldsp
+  br label %aggloop
+aggloop:
+  %fi = phi i64 [0, %agg], [%fi2, %aggnext]
+  %ftotal = phi i64 [0, %agg], [%ftotal2, %aggnext]
+  %fdone = icmp sge i64 %fi, %nfields
+  br i1 %fdone, label %aggdone, label %aggbody
+aggbody:
+  %foff = mul i64 %fi, 24
+  %fptr = getelementptr i8, ptr %afields, i64 %foff
+  %foffset = load i64, ptr %fptr
+  %fdescp = getelementptr i8, ptr %fptr, i64 8
+  %fdesc = load ptr, ptr %fdescp
+  %fsrc = getelementptr i8, ptr %src, i64 %foffset
+  %fdepth = add i64 %depth, 1
+  %fsub = call i64 @__va_frozen_size_node(ptr %fdesc, ptr %fsrc, ptr %anc, i64 %fdepth, i64 %count)
+  %fneg = icmp slt i64 %fsub, 0
+  br i1 %fneg, label %ferr, label %aggnext
+ferr:
+  ret i64 %fsub
+aggnext:
+  %ftotal2 = add i64 %ftotal, %fsub
+  %fi2 = add i64 %fi, 1
+  br label %aggloop
+aggdone:
+  ret i64 %ftotal
+notagg:
+  %isarr = icmp eq i64 %kind, 4
+  br i1 %isarr, label %arr, label %notarr
+arr:
+  %arrfieldsp = getelementptr i8, ptr %desc, i64 32
+  %arrfields = load ptr, ptr %arrfieldsp
+  %arrelem_p = getelementptr i8, ptr %arrfields, i64 8
+  %arrelem = load ptr, ptr %arrelem_p
+  %arrcountp = getelementptr i8, ptr %arrfields, i64 16
+  %arrcount = load i64, ptr %arrcountp
+  %arrelemszp = getelementptr i8, ptr %arrelem, i64 8
+  %arrelemsz = load i64, ptr %arrelemszp
+  br label %arrloop
+arrloop:
+  %ari = phi i64 [0, %arr], [%ari2, %arrnext]
+  %artotal = phi i64 [0, %arr], [%artotal2, %arrnext]
+  %ardone = icmp sge i64 %ari, %arrcount
+  br i1 %ardone, label %arrdone, label %arrbody
+arrbody:
+  %aroff = mul i64 %ari, %arrelemsz
+  %arsrc = getelementptr i8, ptr %src, i64 %aroff
+  %ardepth = add i64 %depth, 1
+  %arsub = call i64 @__va_frozen_size_node(ptr %arrelem, ptr %arsrc, ptr %anc, i64 %ardepth, i64 %count)
+  %arneg = icmp slt i64 %arsub, 0
+  br i1 %arneg, label %arerr, label %arrnext
+arerr:
+  ret i64 %arsub
+arrnext:
+  %artotal2 = add i64 %artotal, %arsub
+  %ari2 = add i64 %ari, 1
+  br label %arrloop
+arrdone:
+  ret i64 %artotal
+notarr:
+  %isopt = icmp eq i64 %kind, 5
+  br i1 %isopt, label %opt, label %notopt
+opt:
+  %tag = load i8, ptr %src
+  %some = icmp ne i8 %tag, 0
+  br i1 %some, label %payload, label %zero
+notopt:
+  %isunion = icmp eq i64 %kind, 6
+  %isenum = icmp eq i64 %kind, 8
+  %unionlike = or i1 %isunion, %isenum
+  br i1 %unionlike, label %union, label %notunion
+union:
+  %utag = load i32, ptr %src
+  %utag64 = sext i32 %utag to i64
+  %unfieldsp = getelementptr i8, ptr %desc, i64 24
+  %unfields = load i64, ptr %unfieldsp
+  %ubad = icmp sge i64 %utag64, %unfields
+  %uneg = icmp slt i64 %utag64, 0
+  %uinvalid = or i1 %ubad, %uneg
+  br i1 %uinvalid, label %zero, label %upayload
+upayload:
+  %ufieldsp = getelementptr i8, ptr %desc, i64 32
+  %ufields = load ptr, ptr %ufieldsp
+  %uoff = mul i64 %utag64, 24
+  %ufptr = getelementptr i8, ptr %ufields, i64 %uoff
+  %uoffset = load i64, ptr %ufptr
+  %udescp = getelementptr i8, ptr %ufptr, i64 8
+  %udesc = load ptr, ptr %udescp
+  %usrc = getelementptr i8, ptr %src, i64 %uoffset
+  %udepth = add i64 %depth, 1
+  %usub = call i64 @__va_frozen_size_node(ptr %udesc, ptr %usrc, ptr %anc, i64 %udepth, i64 %count)
+  ret i64 %usub
+notunion:
+  %iserr = icmp eq i64 %kind, 7
+  br i1 %iserr, label %errunion, label %zero
+errunion:
+  %etag = load i32, ptr %src
+  %isok = icmp eq i32 %etag, 0
+  br i1 %isok, label %payload, label %zero
+payload:
+  %pfieldsp = getelementptr i8, ptr %desc, i64 32
+  %pfields = load ptr, ptr %pfieldsp
+  %poffset = load i64, ptr %pfields
+  %pdescp = getelementptr i8, ptr %pfields, i64 8
+  %pdesc = load ptr, ptr %pdescp
+  %psrc = getelementptr i8, ptr %src, i64 %poffset
+  %pdepth = add i64 %depth, 1
+  %psub = call i64 @__va_frozen_size_node(ptr %pdesc, ptr %psrc, ptr %anc, i64 %pdepth, i64 %count)
+  ret i64 %psub
+zero:
+  ret i64 0
+}
+define i64 @__va_frozen_size(ptr %desc, ptr %src) {
+entry:
+  %anc = alloca [128 x { ptr, i64 }]
+  %nested = call i64 @__va_frozen_size_node(ptr %desc, ptr %src, ptr %anc, i64 0, i64 0)
+  %neg = icmp slt i64 %nested, 0
+  br i1 %neg, label %err, label %ok
+err:
+  ret i64 %nested
+ok:
+  %sizep = getelementptr i8, ptr %desc, i64 8
+  %size = load i64, ptr %sizep
+  %root = call i64 @__va_frozen_align_up(i64 %size, i64 16)
+  %total = add i64 %root, %nested
+  ret i64 %total
+}
+define void @__va_frozen_fix(ptr %desc, ptr %src, ptr %dst, ptr %cursorp) {
+entry:
+  %kind = load i64, ptr %desc
+  %isslice = icmp eq i64 %kind, 1
+  %isstr = icmp eq i64 %kind, 2
+  %sliceorstr = or i1 %isslice, %isstr
+  br i1 %sliceorstr, label %slice, label %notslice
+slice:
+  %data = load ptr, ptr %src
+  %lenp = getelementptr i8, ptr %src, i64 8
+  %len = load i64, ptr %lenp
+  %fieldsp = getelementptr i8, ptr %desc, i64 32
+  %fields = load ptr, ptr %fieldsp
+  %elemdesc_p = getelementptr i8, ptr %fields, i64 8
+  %elemdesc = load ptr, ptr %elemdesc_p
+  %elemszp = getelementptr i8, ptr %elemdesc, i64 8
+  %elemsz = load i64, ptr %elemszp
+  %elemalignp = getelementptr i8, ptr %elemdesc, i64 16
+  %elemalign = load i64, ptr %elemalignp
+  %bytes = mul i64 %len, %elemsz
+  %cursor = load i64, ptr %cursorp
+  %alignedcursor = call i64 @__va_frozen_align_up(i64 %cursor, i64 %elemalign)
+  %newdata = inttoptr i64 %alignedcursor to ptr
+  store ptr %newdata, ptr %dst
+  call void @llvm.memcpy.p0.p0.i64(ptr %newdata, ptr %data, i64 %bytes, i1 false)
+  %alignedbytes = call i64 @__va_frozen_align_up(i64 %bytes, i64 16)
+  %nextcursor = add i64 %alignedcursor, %alignedbytes
+  store i64 %nextcursor, ptr %cursorp
+  br label %elemloop
+elemloop:
+  %i = phi i64 [0, %slice], [%i2, %elemnext]
+  %edone = icmp sge i64 %i, %len
+  br i1 %edone, label %done, label %elembody
+elembody:
+  %eoff = mul i64 %i, %elemsz
+  %esrc = getelementptr i8, ptr %data, i64 %eoff
+  %edst = getelementptr i8, ptr %newdata, i64 %eoff
+  call void @__va_frozen_fix(ptr %elemdesc, ptr %esrc, ptr %edst, ptr %cursorp)
+  br label %elemnext
+elemnext:
+  %i2 = add i64 %i, 1
+  br label %elemloop
+notslice:
+  %isagg = icmp eq i64 %kind, 3
+  br i1 %isagg, label %agg, label %notagg
+agg:
+  %nfieldsp = getelementptr i8, ptr %desc, i64 24
+  %nfields = load i64, ptr %nfieldsp
+  %afieldsp = getelementptr i8, ptr %desc, i64 32
+  %afields = load ptr, ptr %afieldsp
+  br label %aggloop
+aggloop:
+  %fi = phi i64 [0, %agg], [%fi2, %aggnext]
+  %fdone = icmp sge i64 %fi, %nfields
+  br i1 %fdone, label %done, label %aggbody
+aggbody:
+  %foff = mul i64 %fi, 24
+  %fptr = getelementptr i8, ptr %afields, i64 %foff
+  %foffset = load i64, ptr %fptr
+  %fdescp = getelementptr i8, ptr %fptr, i64 8
+  %fdesc = load ptr, ptr %fdescp
+  %fsrc = getelementptr i8, ptr %src, i64 %foffset
+  %fdst = getelementptr i8, ptr %dst, i64 %foffset
+  call void @__va_frozen_fix(ptr %fdesc, ptr %fsrc, ptr %fdst, ptr %cursorp)
+  br label %aggnext
+aggnext:
+  %fi2 = add i64 %fi, 1
+  br label %aggloop
+notagg:
+  %isarr = icmp eq i64 %kind, 4
+  br i1 %isarr, label %arr, label %notarr
+arr:
+  %arrfieldsp = getelementptr i8, ptr %desc, i64 32
+  %arrfields = load ptr, ptr %arrfieldsp
+  %arrelem_p = getelementptr i8, ptr %arrfields, i64 8
+  %arrelem = load ptr, ptr %arrelem_p
+  %arrcountp = getelementptr i8, ptr %arrfields, i64 16
+  %arrcount = load i64, ptr %arrcountp
+  %arrelemszp = getelementptr i8, ptr %arrelem, i64 8
+  %arrelemsz = load i64, ptr %arrelemszp
+  br label %arrloop
+arrloop:
+  %ari = phi i64 [0, %arr], [%ari2, %arrnext]
+  %ardone = icmp sge i64 %ari, %arrcount
+  br i1 %ardone, label %done, label %arrbody
+arrbody:
+  %aroff = mul i64 %ari, %arrelemsz
+  %arsrc = getelementptr i8, ptr %src, i64 %aroff
+  %ardst = getelementptr i8, ptr %dst, i64 %aroff
+  call void @__va_frozen_fix(ptr %arrelem, ptr %arsrc, ptr %ardst, ptr %cursorp)
+  br label %arrnext
+arrnext:
+  %ari2 = add i64 %ari, 1
+  br label %arrloop
+notarr:
+  %isopt = icmp eq i64 %kind, 5
+  br i1 %isopt, label %opt, label %notopt
+opt:
+  %tag = load i8, ptr %src
+  %some = icmp ne i8 %tag, 0
+  br i1 %some, label %payload, label %done
+notopt:
+  %isunion = icmp eq i64 %kind, 6
+  %isenum = icmp eq i64 %kind, 8
+  %unionlike = or i1 %isunion, %isenum
+  br i1 %unionlike, label %union, label %notunion
+union:
+  %utag = load i32, ptr %src
+  %utag64 = sext i32 %utag to i64
+  %unfieldsp = getelementptr i8, ptr %desc, i64 24
+  %unfields = load i64, ptr %unfieldsp
+  %ubad = icmp sge i64 %utag64, %unfields
+  %uneg = icmp slt i64 %utag64, 0
+  %uinvalid = or i1 %ubad, %uneg
+  br i1 %uinvalid, label %done, label %upayload
+upayload:
+  %ufieldsp = getelementptr i8, ptr %desc, i64 32
+  %ufields = load ptr, ptr %ufieldsp
+  %uoff = mul i64 %utag64, 24
+  %ufptr = getelementptr i8, ptr %ufields, i64 %uoff
+  %uoffset = load i64, ptr %ufptr
+  %udescp = getelementptr i8, ptr %ufptr, i64 8
+  %udesc = load ptr, ptr %udescp
+  %usrc = getelementptr i8, ptr %src, i64 %uoffset
+  %udst = getelementptr i8, ptr %dst, i64 %uoffset
+  call void @__va_frozen_fix(ptr %udesc, ptr %usrc, ptr %udst, ptr %cursorp)
+  br label %done
+notunion:
+  %iserr = icmp eq i64 %kind, 7
+  br i1 %iserr, label %errunion, label %done
+errunion:
+  %etag = load i32, ptr %src
+  %isok = icmp eq i32 %etag, 0
+  br i1 %isok, label %payload, label %done
+payload:
+  %pfieldsp = getelementptr i8, ptr %desc, i64 32
+  %pfields = load ptr, ptr %pfieldsp
+  %poffset = load i64, ptr %pfields
+  %pdescp = getelementptr i8, ptr %pfields, i64 8
+  %pdesc = load ptr, ptr %pdescp
+  %psrc = getelementptr i8, ptr %src, i64 %poffset
+  %pdst = getelementptr i8, ptr %dst, i64 %poffset
+  call void @__va_frozen_fix(ptr %pdesc, ptr %psrc, ptr %pdst, ptr %cursorp)
+  br label %done
+done:
+  ret void
+}
+define void @__va_frozen_copy(ptr %desc, ptr %src, ptr %dst) {
+entry:
+  %sizep = getelementptr i8, ptr %desc, i64 8
+  %size = load i64, ptr %sizep
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %size, i1 false)
+  %root = call i64 @__va_frozen_align_up(i64 %size, i64 16)
+  %dstint = ptrtoint ptr %dst to i64
+  %cursor = add i64 %dstint, %root
+  %cursorp = alloca i64
+  store i64 %cursor, ptr %cursorp
+  call void @__va_frozen_fix(ptr %desc, ptr %src, ptr %dst, ptr %cursorp)
+  ret void
+}
+|};
+      {|
+define void @__va_sync_decref_free(ptr %state) {
+entry:
+  %old = atomicrmw sub ptr %state, i64 1 seq_cst, align 8
+  %last = icmp eq i64 %old, 1
+  br i1 %last, label %free, label %done
+free:
+  %ctxp = getelementptr i8, ptr %state, i64 8
+  %ctx = load ptr, ptr %ctxp
+  %codep = getelementptr i8, ptr %state, i64 64
+  %code = load ptr, ptr %codep
+  %envp = getelementptr i8, ptr %state, i64 72
+  %env = load ptr, ptr %envp
+  %totalp = getelementptr i8, ptr %state, i64 80
+  %total = load i64, ptr %totalp
+  %alignp = getelementptr i8, ptr %state, i64 88
+  %align = load i64, ptr %alignp
+  call void %code(ptr %env, ptr %ctx, ptr %state, i64 %total, i64 %align)
+  br label %done
+done:
+  ret void
+}
+define void @__va_sync_lock(ptr %state) {
+entry:
+  br label %loop
+loop:
+  %lockp = getelementptr i8, ptr %state, i64 96
+  %prev = atomicrmw xchg ptr %lockp, i32 1 seq_cst, align 4
+  %got = icmp eq i32 %prev, 0
+  br i1 %got, label %done, label %wait
+wait:
+  call void @__va_futex_wait_timeout(ptr %lockp, i32 1, i64 100000)
+  br label %loop
+done:
+  ret void
+}
+define void @__va_sync_unlock(ptr %state) {
+entry:
+  %lockp = getelementptr i8, ptr %state, i64 96
+  store atomic i32 0, ptr %lockp seq_cst, align 4
+  call void @__va_futex_wake(ptr %lockp)
+  ret void
+}
+define void @__va_sync_grant_all(ptr %state, i64 %headoff, i64 %tailoff) {
+entry:
+  br label %loop
+loop:
+  %headp = getelementptr i8, ptr %state, i64 %headoff
+  %head = load ptr, ptr %headp
+  %empty = icmp eq ptr %head, null
+  br i1 %empty, label %done, label %pop
+pop:
+  %next = load ptr, ptr %head
+  store ptr %next, ptr %headp
+  %islast = icmp eq ptr %next, null
+  br i1 %islast, label %clear, label %grant
+clear:
+  %tailp = getelementptr i8, ptr %state, i64 %tailoff
+  store ptr null, ptr %tailp
+  br label %grant
+grant:
+  %grantedp = getelementptr i8, ptr %head, i64 8
+  store i32 1, ptr %grantedp
+  %statep = getelementptr i8, ptr %head, i64 12
+  store i32 1, ptr %statep
+  call void @__va_futex_wake(ptr %statep)
+  br label %loop
+done:
+  ret void
+}
+define void @__va_sync_sender_drop(ptr %state) {
+entry:
+  call void @__va_sync_lock(ptr %state)
+  %countp = getelementptr i8, ptr %state, i64 136
+  %count = load i64, ptr %countp
+  %next = sub i64 %count, 1
+  store i64 %next, ptr %countp
+  %zero = icmp eq i64 %next, 0
+  br i1 %zero, label %grant, label %unlock
+grant:
+  call void @__va_sync_grant_all(ptr %state, i64 176, i64 184)
+  br label %unlock
+unlock:
+  call void @__va_sync_unlock(ptr %state)
+  call void @__va_sync_decref_free(ptr %state)
+  ret void
+}
+define void @__va_sync_receiver_drop(ptr %state) {
+entry:
+  call void @__va_sync_lock(ptr %state)
+  %countp = getelementptr i8, ptr %state, i64 144
+  %count = load i64, ptr %countp
+  %next = sub i64 %count, 1
+  store i64 %next, ptr %countp
+  %zero = icmp eq i64 %next, 0
+  br i1 %zero, label %grant, label %unlock
+grant:
+  call void @__va_sync_grant_all(ptr %state, i64 160, i64 168)
+  br label %unlock
+unlock:
+  call void @__va_sync_unlock(ptr %state)
+  call void @__va_sync_decref_free(ptr %state)
+  ret void
+}
+define void @__va_detach_state(ptr %state) {
+entry:
+  %scoped = call i1 @__va_scope_registered(ptr %state)
+  br i1 %scoped, label %done, label %real
+real:
+  call void @__va_state_lock(ptr %state)
+  %donep = getelementptr i8, ptr %state, i64 4
+  %donev = load i32, ptr %donep
+  %detp = getelementptr i8, ptr %state, i64 8
+  store i32 1, ptr %detp
+  %old = atomicrmw add ptr @__va_detached_live, i32 1 monotonic, align 4
+  call void @__va_state_unlock(ptr %state)
+  %isdone = icmp ne i32 %donev, 0
+  br i1 %isdone, label %checkpanic, label %done
+checkpanic:
+  %panic = load i32, ptr %state
+  %ispanic = icmp ne i32 %panic, 0
+  br i1 %ispanic, label %panicpath, label %free
+panicpath:
+  call void @__va_panic_print_state(ptr %state)
+  call void @__va_exit(i32 101)
+  br label %done
+free:
+  call void @__va_wait_thread_exit(ptr %state)
+  call void @__va_scope_unregister(ptr %state)
+  %stackp = getelementptr i8, ptr %state, i64 32
+  %stack = load ptr, ptr %stackp
+  call void @__va_free_untracked(ptr %stack, i64 1052672)
+  %tlsp = getelementptr i8, ptr %state, i64 24
+  %tls = load ptr, ptr %tlsp
+  call void @__va_free_untracked(ptr %tls, i64 131072)
+  %altp = getelementptr i8, ptr %state, i64 56
+  %alt = load ptr, ptr %altp
+  call void @__va_free_untracked(ptr %alt, i64 8192)
+  call void @__va_free_untracked(ptr %state, i64 65536)
+  br label %done
+done:
+  ret void
+}
+|};
       (match t.arch with
       | Target.X86_64 | Target.X86 ->
           "define void @__va_spin_hint() {\n\

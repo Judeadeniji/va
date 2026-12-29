@@ -9,9 +9,9 @@ threads you wrote.
 
 This chapter covers spawning and joining threads, structured scopes, cancellation
 with the `backdrop` package, atomics from the `sync` package, and
-`thread.parallel_chunks`. Mutexes, frozen values, channels, and the other
-blocking synchronization primitives are designed but not yet written; the
-status note at the end says where that leaves you today.
+`thread.parallel_chunks`, and the blocking synchronization
+primitives: mutexes, read-write locks, frozen values, channels,
+once, semaphore, wait groups, and condition variables.
 
 Status note: the thread runtime exists on Linux x86_64 and aarch64
 today. On Windows, macOS, WASI, and freestanding targets,
@@ -320,11 +320,10 @@ once, or is internally synchronized. In practice:
 The error names the fix: copy the data into the child, share it
 through a synchronized type, or wrap the spawn in `unsafe` if you
 have arranged the synchronization yourself. Races through `unsafe`
-or FFI are undefined behavior. Atomics are the synchronized type
-that exists today, covered next. Mutexes that own their data,
-frozen read-only values, and channels are designed but not built
-yet. That is a completeness debt, and the no-UB promise is not
-fully met yet.
+or FFI are undefined behavior. Atomics, mutexes that own their
+data, frozen read-only values, and channels are the synchronized
+types, covered next. The no-UB promise is not fully met yet; the
+status note at the end says where the remaining gaps are.
 
 ## Atomics
 
@@ -397,6 +396,82 @@ evaluated before the output lock is taken, so a nested `println`
 inside an argument cannot deadlock. `fmt.print`, `fmt.eprint`, and
 writing to a general `io.Writer` are not synchronized for you;
 that remains the caller's problem.
+
+## Mutexes, frozen values, and channels
+
+The blocking primitives in `sync` share one handle model. A handle
+is must-consume: copying it moves it, `share()` is the only way to
+get another handle, and `deinit()` or `close()` finishes one
+exactly once. Forgetting a handle is a compile error. Storage comes
+from an explicit thread-safe allocator (`init`) or the page
+allocator (`init_page`); nothing allocates hiddenly. Blocking
+operations take a `backdrop.Backdrop` first and return
+`BackdropError` when it is done. The `try_*` forms never block.
+
+`Mutex(T)` owns its value. `with` hands your callback a place
+(`*T`) that is safe to dereference inside the callback and cannot
+escape it: returning it, storing it somewhere outer, or passing it
+to a function the compiler cannot prove borrow-only are compile
+errors.
+
+```va
+const sync = @import("sync")
+const backdrop = @import("backdrop")
+const fmt = @import("fmt")
+const mem = @import("mem")
+const io = @import("io")
+
+fn run(): i32 | mem.AllocError | backdrop.BackdropError | io.IoError {
+    const counter = sync.Mutex(i64).init_page(41)?
+    defer counter.deinit()
+    counter.with(backdrop.root(), fn(n: *i64): void {
+        *n = *n + 1
+        return
+    })?
+    fmt.println("{}", [counter.get(backdrop.root())?])?
+    return 42
+}
+
+fn main(): i32 {
+    const r = run()
+    if @is_error(r) { return 1 }
+    return r
+}
+```
+
+Output:
+
+```text
+42
+```
+
+Share a handle with `counter.share()` before spawning, and let each
+child `deinit()` its share. `RwLock(T)` is the same shape with
+`read` (the callback gets a copy), `write` (the callback gets the
+place), and writer preference. Re-entering a primitive you already
+hold panics instead of deadlocking.
+
+`Frozen(T)` deep-copies a value into one allocation. `read` passes
+a `View(T)` whose slices are `[]const` all the way down, so readers
+need no lock and cannot mutate or keep the view. Cyclic slice
+graphs are rejected with `FreezeError.Cyclic` at freeze time.
+
+Channels move values between threads. `Channel(T).init_page(n)`
+returns a sender and a receiver pair; `send` returns `null` on
+success or a `SendError(T)` carrying your value back, and `recv`
+returns the value or `RecvError.Closed` once every sender is gone
+and the queue is drained. `UnboundedChannel(T)` allocates per
+message instead of blocking on capacity. `BytesChannel` copies byte
+messages up to a fixed maximum. Container values such as
+`collections.List(T)` cannot be channel elements or mutex payloads
+yet; send elements, use `BytesChannel`, or share a `Frozen`
+snapshot.
+
+`Once` and `OnceValue(T)` run an initializer exactly once, retrying
+after an initializer panic. `Semaphore` bounds concurrency and
+panics on over-release. `WaitGroup` waits for a count to reach
+zero. `Condvar` pairs with `Mutex.wait_until(bd, cond, pred)`:
+`signal` wakes one waiter, `broadcast` wakes all of them.
 
 ## Parallel chunks
 
@@ -623,13 +698,10 @@ prefer `with_timeout` for now.
 
 Honest status, so you do not go looking for pieces that do not exist:
 
-- Atomics exist, but mutexes, read-write locks, frozen values,
-  condition variables, once, semaphore, wait groups, and channels
-  are designed and not yet written. There is no `sync.Mutex` to
-  import today. Programs that need shared mutable state beyond an
-  atomic must structure the work as fan-out and join, use
-  `parallel_chunks`, or drop to `unsafe` with full knowledge of
-  the risk.
+- The blocking `sync` primitives exist on Linux, where waiters
+  park on futexes. On other targets the wait path is unverified.
+  Cancellation wakes a parked waiter within a bounded timeout
+  slice rather than instantly.
 - There is no async runtime, no task pool, and no netpoller. Threads
   are OS threads. Lightweight tasks, if they come, will live inside
   an explicitly created executor with an explicit allocator, never a
@@ -684,9 +756,10 @@ Honest status, so you do not go looking for pieces that do not exist:
   returns a backdrop and a cancel source; cancel propagates to
   children. Poll `bd.is_done()`, or test `bd.check()` with
   `@is_error`. Blocking functions take the backdrop first.
-- Atomics and `parallel_chunks` exist. Mutexes, frozen values,
-  channels, and the other blocking `sync` primitives are designed
-  but not yet written.
+- Atomics, `parallel_chunks`, and the blocking `sync` primitives
+  (mutex, rwlock, frozen, channels, once, semaphore, wait group,
+  condvar) exist. Handles are must-consume and `share()` is the
+  only way to get another one.
 
 ## Exercises
 

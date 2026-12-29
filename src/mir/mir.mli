@@ -173,6 +173,8 @@ type module_ = {
   mlink_libs : string list;
 }
 
+val is_sync_handle_ty : ty -> bool
+
 val is_must_consume_ty : ty -> bool
 (** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the
     v0.1 non-copyable, must-consume types. *)

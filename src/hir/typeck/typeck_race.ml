@@ -48,8 +48,38 @@ let atomic_names =
     [ "sync"; "AtomicPtr" ];
   ]
 
+let sync_handle_bases =
+  [
+    "Mutex";
+    "RwLock";
+    "Frozen";
+    "Sender";
+    "Receiver";
+    "BytesSender";
+    "BytesReceiver";
+    "Once";
+    "OnceValue";
+    "Semaphore";
+    "WaitGroup";
+    "Condvar";
+  ]
+
+let named_base path =
+  match List.rev path with
+  | last :: _ -> (
+      match String.index_opt last '$' with
+      | Some i -> String.sub last 0 i
+      | None -> last)
+  | [] -> ""
+
+let is_sync_handle_path path =
+  List.mem (named_base path) sync_handle_bases
+  && (List.mem "sync" path || List.exists (fun n -> String.contains n '$') path)
+
 let exempt ctx ~in_scope path =
-  is_named ctx path ([ "heap"; "Gpa" ] :: atomic_names)
+  is_named ctx path
+    ([ [ "heap"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ] @ atomic_names)
+  || is_sync_handle_path (canonical ctx path)
   || (in_scope && is_named ctx path [ [ "backdrop"; "Backdrop" ] ])
 
 let rec classify ctx ~in_scope ~seen ty : string option =
@@ -277,3 +307,193 @@ let check_parallel ctx env span (fn_ty : Hir.fn_ty) args =
                  Pass a named function or a closure literal, whose captures \
                  the compiler can check")
     | [] -> ()
+
+(* Payload classes (decision 0088 section 2): crossable copied by
+   value, transferable moved once, deep-copyable for Frozen. *)
+type payload_kind = Crossable | Transferable | Deep_copyable
+
+let rec payload_classify ctx kind ~seen ty : string option =
+  let bad why = Some why in
+  match ty with
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_literal _ | Hir.Ty_error | Hir.Ty_invalid | Hir.Ty_null
+    ->
+      None
+  | Hir.Ty_str -> (
+      match kind with
+      | Deep_copyable -> None
+      | Crossable | Transferable ->
+          bad "it contains a `str` view into possibly mutable storage")
+  | Hir.Ty_slice (elem, _) -> (
+      match kind with
+      | Deep_copyable -> payload_classify ctx kind ~seen elem
+      | Crossable | Transferable ->
+          bad "it contains a slice, which aliases storage outside the primitive"
+      )
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
+      bad "it contains a raw pointer"
+  | Hir.Ty_fn _ ->
+      bad "it contains a function value, whose captures are not visible"
+  | Hir.Ty_optional inner | Hir.Ty_range inner ->
+      payload_classify ctx kind ~seen inner
+  | Hir.Ty_array (_, inner) -> payload_classify ctx kind ~seen inner
+  | Hir.Ty_tuple members | Hir.Ty_union members ->
+      List.find_map (payload_classify ctx kind ~seen) members
+  | Hir.Ty_record fields ->
+      List.find_map
+        (fun (name, fty, _) ->
+          Option.map
+            (fun why -> "field `" ^ name ^ "`: " ^ why)
+            (payload_classify ctx kind ~seen fty))
+        fields
+  | Hir.Ty_error_union (inner, _) -> payload_classify ctx kind ~seen inner
+  | Hir.Ty_join_handle inner -> (
+      match kind with
+      | Transferable -> payload_classify ctx Transferable ~seen inner
+      | Crossable | Deep_copyable -> bad "it contains a join handle")
+  | Hir.Ty_module _ | Hir.Ty_type -> bad "it is not a runtime value"
+  | Hir.Ty_named path -> (
+      let path = canonical ctx path in
+      let base = named_base path in
+      if List.mem base [ "List"; "Map"; "String"; "Bytes" ] then
+        bad
+          "it contains a container, which is rejected here until allocation \
+           handles make containers transferable; send elements, use \
+           BytesChannel, share a Frozen snapshot, or keep the container in one \
+           thread and send it commands"
+      else if is_sync_handle_path path then
+        match kind with
+        | Transferable -> None
+        | Crossable | Deep_copyable -> bad "it contains a sync handle"
+      else if is_named ctx path [ [ "backdrop"; "CancelSource" ] ] then
+        match kind with
+        | Transferable -> None
+        | Crossable | Deep_copyable -> bad "it contains a CancelSource"
+      else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
+        match kind with
+        | Transferable -> None
+        | Crossable | Deep_copyable -> bad "it contains a Backdrop"
+      else if
+        is_named ctx path
+          [ [ "mem"; "Allocator" ]; [ "io"; "Reader" ]; [ "io"; "Writer" ] ]
+      then bad "it contains an erased allocator or reader/writer"
+      else if
+        is_named ctx path
+          ([ [ "heap"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ]
+          @ atomic_names)
+      then
+        match kind with
+        | Deep_copyable -> bad "it contains an allocator or atomic"
+        | Crossable | Transferable -> None
+      else if List.mem path seen then None
+      else
+        let seen = path :: seen in
+        match T.struct_fields ctx path with
+        | Some fields ->
+            List.find_map
+              (fun (f : Hir.field) ->
+                Option.map
+                  (fun why -> "field `" ^ f.fname ^ "`: " ^ why)
+                  (payload_classify ctx kind ~seen f.fty))
+              fields
+        | None -> (
+            match T.enum_variants ctx path with
+            | Some (_, variants) ->
+                List.find_map
+                  (fun (v : Hir.variant) ->
+                    List.find_map
+                      (fun (f : Hir.field) ->
+                        Option.map
+                          (fun why -> "field `" ^ f.fname ^ "`: " ^ why)
+                          (payload_classify ctx kind ~seen f.fty))
+                      v.vpayload)
+                  variants
+            | None -> (
+                match
+                  List.find_opt
+                    (fun (n, _, _) -> [ n ] = path)
+                    ctx.imported_aliases
+                with
+                | Some (_, target, _) -> payload_classify ctx kind ~seen target
+                | None -> None)))
+
+let sync_error ctx span msg = error ctx "E0515" span msg
+
+let check_payload ctx span what kind ty =
+  match payload_classify ctx kind ~seen:[] ty with
+  | Some why ->
+      sync_error ctx span
+        (what ^ " is not allowed here, because " ^ why
+       ^ ". Copy plain data in, or restructure so no mutable storage is \
+          reachable from the value")
+  | None -> ()
+
+(* [base] is the sync defining-function base name ([mutex_with],
+   [sender_send], [once_call], ...); [args] are the checked value
+   arguments including the receiver. *)
+let check_sync ctx env span base (fn_ty : Hir.fn_ty) args =
+  if ctx.unsafe_depth > 0 then ()
+  else
+    let arg_ty i =
+      match List.nth_opt args i with Some e -> Some e.Hir.ety | None -> None
+    in
+    let callback_bases =
+      [
+        "mutex_with";
+        "mutex_try_with";
+        "mutex_wait_until";
+        "rwlock_read";
+        "rwlock_try_read";
+        "rwlock_write";
+        "rwlock_try_write";
+        "frozen_read";
+        "once_call";
+        "once_value_get_or_init";
+      ]
+    in
+    (match base with
+    | "mutex_init" | "rwlock_init" ->
+        Option.iter
+          (check_payload ctx span "this Mutex/RwLock payload" Crossable)
+          (arg_ty 1)
+    | "mutex_init_page" | "rwlock_init_page" ->
+        Option.iter
+          (check_payload ctx span "this Mutex/RwLock payload" Crossable)
+          (arg_ty 0)
+    | "mutex_set" | "mutex_replace" | "rwlock_set" ->
+        Option.iter (check_payload ctx span "this payload" Crossable) (arg_ty 2)
+    | "frozen_freeze" ->
+        Option.iter
+          (check_payload ctx span "this Frozen value" Deep_copyable)
+          (arg_ty 1)
+    | "frozen_freeze_page" | "frozen_frozen_size" ->
+        Option.iter
+          (check_payload ctx span "this Frozen value" Deep_copyable)
+          (arg_ty 0)
+    | "sender_send" ->
+        Option.iter
+          (check_payload ctx span "this channel element" Transferable)
+          (arg_ty 2)
+    | "sender_try_send" ->
+        Option.iter
+          (check_payload ctx span "this channel element" Transferable)
+          (arg_ty 1)
+    | _ -> ());
+    if List.mem base callback_bases then
+      match List.rev args with
+      | f :: _ -> (
+          (match f.Hir.edesc with
+          | Hir.Expr_closure _ -> ()
+          | _ ->
+              if not (is_named_fn ctx env f) then
+                sync_error ctx f.Hir.espan
+                  "this callback must be a closure literal or a named \
+                   function, so the compiler can see its captures and prove \
+                   the callback place cannot escape. A function value from a \
+                   parameter, field, or container cannot be checked");
+          match f.Hir.ety with
+          | Hir.Ty_fn fty ->
+              check_payload ctx span "the callback result type" Transferable
+                fty.Hir.ret
+          | _ -> ())
+      | [] -> ()

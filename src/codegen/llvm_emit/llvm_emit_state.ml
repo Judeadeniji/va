@@ -268,6 +268,7 @@ let fn_target_symbol env path =
     when String.starts_with ~prefix:"__va_host_" last
          || String.starts_with ~prefix:"__va_backdrop_" last
          || String.starts_with ~prefix:"__va_atomic_" last
+         || String.starts_with ~prefix:"__va_futex_" last
          || last = "__va_now_ns"
          || last = "__va_captured_errno_value" ->
       last

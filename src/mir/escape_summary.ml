@@ -64,6 +64,18 @@ let lookup_summary summaries path =
               if last_segment key = last then Some value else None)
             summaries)
 
+let fn_refs_of (fn : Mir.fn) =
+  List.concat_map
+    (fun (block : Mir.block) ->
+      List.filter_map
+        (fun (instr : Mir.instr) ->
+          match (instr.Mir.idesc, instr.Mir.iresult) with
+          | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
+              Some (result.Mir.vid, path)
+          | _ -> None)
+        block.Mir.binstrs)
+    fn.Mir.fblocks
+
 let summary_of decls summaries (fn : Mir.fn) =
   if is_mem_allocation_name fn.Mir.fname then []
   else
@@ -194,7 +206,7 @@ let summary_of decls summaries (fn : Mir.fn) =
 
 (* Out-parameter summary: (source param, out param) pairs where the
    source value may be stored through the out pointer. *)
-let out_summary_of decls (fn : Mir.fn) =
+let out_summary_of decls out_summaries (fn : Mir.fn) =
   let value_sources =
     ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
   in
@@ -268,11 +280,39 @@ let out_summary_of decls (fn : Mir.fn) =
             (sources_of addr)
       | _ -> ())
     instrs;
+  let fn_refs = fn_refs_of fn in
+  List.iter
+    (fun (instr : Mir.instr) ->
+      match instr.Mir.idesc with
+      | Mir.Call (callee, args, _) -> (
+          match List.assoc_opt callee.Mir.vid fn_refs with
+          | Some path -> (
+              match lookup_summary out_summaries path with
+              | Some callee_pairs ->
+                  List.iter
+                    (fun (src_i, out_i) ->
+                      match
+                        (List.nth_opt args src_i, List.nth_opt args out_i)
+                      with
+                      | Some src, Some out ->
+                          List.iter
+                            (fun o ->
+                              List.iter
+                                (fun i ->
+                                  if i <> o then pairs := (i, o) :: !pairs)
+                                (sources_of src))
+                            (sources_of out)
+                      | _ -> ())
+                    callee_pairs
+              | None -> ())
+          | None -> ())
+      | _ -> ())
+    instrs;
   List.sort_uniq compare !pairs
 
 (* Global-escape summary: parameter indices whose value may be stored
    into a module global, so callers must not pass frame-local values. *)
-let global_escape_of decls (fn : Mir.fn) =
+let global_escape_of decls global_summaries (fn : Mir.fn) =
   let value_sources =
     ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
   in
@@ -353,6 +393,114 @@ let global_escape_of decls (fn : Mir.fn) =
         when List.mem addr.Mir.vid !global_addrs
              && Mir.has_ref_ty_in decls v.Mir.vty ->
           escaping := union [ !escaping; sources_of v ]
+      | _ -> ())
+    instrs;
+  let fn_refs = fn_refs_of fn in
+  List.iter
+    (fun (instr : Mir.instr) ->
+      match instr.Mir.idesc with
+      | Mir.Call (callee, args, _) -> (
+          match List.assoc_opt callee.Mir.vid fn_refs with
+          | Some path -> (
+              match lookup_summary global_summaries path with
+              | Some idxs ->
+                  List.iter
+                    (fun i ->
+                      match List.nth_opt args i with
+                      | Some arg ->
+                          escaping := union [ !escaping; sources_of arg ]
+                      | None -> ())
+                    idxs
+              | None -> ())
+          | None -> ())
+      | _ -> ())
+    instrs;
+  !escaping
+
+(* Unknown-callee summary: parameter indices that may be forwarded to
+   a function value, an extern, or a callee whose summary is unknown.
+   Such a parameter is not borrow-only (decision 0088 section 4), so a
+   callback-bound place may not be passed for it. *)
+let unknown_summary_of decls unknown_summaries (fn : Mir.fn) =
+  let value_sources =
+    ref (List.mapi (fun i (p : Mir.value) -> (p.Mir.vid, [ i ])) fn.Mir.fparams)
+  in
+  let slot_sources = ref [] in
+  let sources_of (v : Mir.value) =
+    Option.value (List.assoc_opt v.Mir.vid !value_sources) ~default:[]
+  in
+  let union lists = List.sort_uniq compare (List.concat lists) in
+  let instrs =
+    List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
+  in
+  for _ = 1 to 6 do
+    List.iter
+      (fun (instr : Mir.instr) ->
+        let set_result sources =
+          match instr.Mir.iresult with
+          | Some result ->
+              let old = sources_of result in
+              value_sources :=
+                (result.Mir.vid, union [ old; sources ])
+                :: List.remove_assoc result.Mir.vid !value_sources
+          | None -> ()
+        in
+        match instr.Mir.idesc with
+        | Mir.Store (slot, v) ->
+            let old =
+              Option.value
+                (List.assoc_opt slot.Mir.sid !slot_sources)
+                ~default:[]
+            in
+            slot_sources :=
+              (slot.Mir.sid, union [ old; sources_of v ])
+              :: List.remove_assoc slot.Mir.sid !slot_sources
+        | Mir.Load slot ->
+            set_result
+              (Option.value
+                 (List.assoc_opt slot.Mir.sid !slot_sources)
+                 ~default:[])
+        | Mir.Aggregate (_, vs) -> set_result (union (List.map sources_of vs))
+        | Mir.Closure (_, captures) ->
+            set_result (union (List.map sources_of captures))
+        | Mir.Load_ptr v -> (
+            match instr.Mir.iresult with
+            | Some result when Mir.has_ref_ty_in decls result.Mir.vty ->
+                set_result (sources_of v)
+            | _ -> ())
+        | Mir.Extract (v, _)
+        | Mir.Convert (v, _)
+        | Mir.Make_optional (Some v)
+        | Mir.Make_error_union (v, _)
+        | Mir.Unwrap_error v
+        | Mir.Unwrap_optional v
+        | Mir.Make_slice (v, _, _)
+        | Mir.Field_addr (v, _)
+        | Mir.Index_addr (v, _) ->
+            set_result (sources_of v)
+        | _ -> ())
+      instrs
+  done;
+  let fn_refs = fn_refs_of fn in
+  let escaping = ref [] in
+  List.iter
+    (fun (instr : Mir.instr) ->
+      match instr.Mir.idesc with
+      | Mir.Call (callee, args, _) ->
+          let known =
+            match List.assoc_opt callee.Mir.vid fn_refs with
+            | Some path -> lookup_summary unknown_summaries path
+            | None -> None
+          in
+          List.iteri
+            (fun i arg ->
+              if Mir.has_ref_ty_in decls arg.Mir.vty then
+                match known with
+                | Some idxs ->
+                    if List.mem i idxs then
+                      escaping := union [ !escaping; sources_of arg ]
+                | None -> escaping := union [ !escaping; sources_of arg ])
+            args
       | _ -> ())
     instrs;
   !escaping

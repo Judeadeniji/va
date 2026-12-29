@@ -87,7 +87,19 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
         | _ -> ());
         Hir.Ty_pointer hx.ety
     | Ast.Deref -> (
-        if ctx.unsafe_depth = 0 then
+        let rec root_name (e : Ast.expr) =
+          match e.Ast.edesc with
+          | Ast.Expr_name [ id ] -> Some id.Ast.name
+          | Ast.Expr_field (base, _) | Ast.Expr_index (base, _) ->
+              root_name base
+          | _ -> None
+        in
+        let callback_place =
+          match root_name x with
+          | Some name -> List.mem name ctx.callback_params
+          | None -> false
+        in
+        if ctx.unsafe_depth = 0 && not callback_place then
           error ctx "E0400" span
             "raw pointer dereference requires an unsafe block";
         match hx.ety with
@@ -494,6 +506,21 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 2;
             (None, None, []))
+    | "drop_value" | "frozen_size" | "frozen_copy" -> (
+        match args with
+        | [ a; v ] -> (
+            match type_arg_of a with
+            | Some t -> (Some t, None, [ v ])
+            | None ->
+                error ctx "E0318" span ("@" ^ name ^ " takes a type and a value");
+                (None, None, []))
+        | [ a; v; w ] when name = "frozen_copy" -> (
+            match type_arg_of a with
+            | Some t -> (Some t, None, [ v; w ])
+            | None -> (None, None, []))
+        | _ ->
+            arity_error 2;
+            (None, None, []))
     | "name_of" -> (None, None, [])
     | _ -> (None, None, args)
   in
@@ -709,6 +736,12 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 2;
             Hir.Ty_invalid)
+    | "drop_value" ->
+        if ctx.unsafe_depth = 0 then
+          error ctx "E0400" span "@drop_value requires an unsafe block";
+        Hir.Ty_void
+    | "frozen_size" -> Hir.Ty_int Hir.I64
+    | "frozen_copy" -> Hir.Ty_void
     | "volatile_load" -> (
         match one_arg () with
         | Some arg -> (

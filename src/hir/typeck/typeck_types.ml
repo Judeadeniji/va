@@ -97,6 +97,15 @@ let canonical_of ctx module_id =
 let is_same_package ctx module_id =
   List.mem module_id ctx.same_package_modules
   || List.mem (canonical_of ctx module_id) ctx.same_package_modules
+  ||
+  (* A generic instantiation keeps its defining module in its name
+     ([mutex_state$<module hash>$i64]); its body is that module's code,
+     so package-private and private fields of that module are in
+     scope there even though the instantiation lives in the importer. *)
+  let hash =
+    String.sub (Digest.to_hex (Digest.string (canonical_of ctx module_id))) 0 8
+  in
+  List.mem hash (String.split_on_char '$' ctx.current_item)
 
 (* Field visibility from another module: private fields never leave the
    defining module; pub(package) fields stay inside the defining package.
@@ -111,7 +120,7 @@ let check_field_vis ctx path (field : Hir.field) span =
         else head
       in
       match field.fvis with
-      | Hir.Private ->
+      | Hir.Private when not (is_same_package ctx module_id) ->
           error ctx "E0202" span
             ("field `" ^ field.fname
            ^ "` is private, so it cannot be used here. Mark the field `pub` in \
@@ -121,7 +130,7 @@ let check_field_vis ctx path (field : Hir.field) span =
             ("field `" ^ field.fname
            ^ "` is pub(package), so it can only be used inside its own \
               package. Mark the field `pub` if other packages need it")
-      | Hir.Pub | Hir.Pub_package -> ())
+      | Hir.Private | Hir.Pub | Hir.Pub_package -> ())
   | _ -> ()
 
 let imported_enum ctx module_id name =
@@ -195,7 +204,8 @@ let resolve_named_path_checked ctx span = function
               (fun (m : Hir.member) -> m.mem_name = type_name)
               members
           with
-          | Some m when m.mem_vis = Hir.Private ->
+          | Some m
+            when m.mem_vis = Hir.Private && not (is_same_package ctx head) ->
               error ctx "E0202" span
                 ("`" ^ type_name
                ^ "` is private to its module, so it cannot be used here. Mark \
@@ -210,7 +220,7 @@ let resolve_named_path_checked ctx span = function
   | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
       let vis_error member vis literal =
         match vis with
-        | Hir.Private ->
+        | Hir.Private when not (is_same_package ctx literal) ->
             error ctx "E0202" span
               ("`" ^ member
              ^ "` is private to its module, so it cannot be used here. Mark it \
@@ -222,7 +232,7 @@ let resolve_named_path_checked ctx span = function
              ^ "` is pub(package), so it can only be used inside its own \
                 package. Mark it `pub` if other packages need it");
             true
-        | Hir.Pub | Hir.Pub_package -> false
+        | Hir.Private | Hir.Pub | Hir.Pub_package -> false
       in
       let rec walk literal = function
         | [ type_name ] -> (
@@ -611,6 +621,7 @@ and resolve_param ctx (p : Ast.param) : Hir.param =
     pty;
     prest = p.prest;
     pcomptime = p.pcomptime;
+    pcallback = false;
     pspan = p.pspan;
   }
 

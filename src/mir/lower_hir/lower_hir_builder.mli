@@ -38,7 +38,7 @@ type ops = {
   lift_closure :
     state ->
     Hir.fn_ty ->
-    (string * Hir.ty) list ->
+    (string * Hir.ty * bool) list ->
     (string * Hir.ty) list ->
     Hir.block ->
     Span.t ->

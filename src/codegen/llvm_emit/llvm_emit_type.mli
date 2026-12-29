@@ -46,3 +46,5 @@ val fn_symbol_ctx : ctx -> string -> string
     the C runtime startup owns [main]. *)
 
 val datalayout : Va_base.Target.t -> string
+val frozen_desc_name : Hir.ty -> string
+val struct_size : ctx -> Hir.ty list -> int * int

@@ -94,7 +94,8 @@ and expr_desc =
   | Expr_if of expr * string option * block * else_branch option
   | Expr_switch of expr * arm list
   | Expr_while of string option * expr * string option * block
-  | Expr_closure of fn_ty * (string * ty) list * (string * ty) list * block
+  | Expr_closure of
+      fn_ty * (string * ty * bool) list * (string * ty) list * block
   | Expr_intrinsic of string * ty option * string option * expr list
   | Expr_type of ty
   | Expr_unsafe of block
@@ -151,6 +152,7 @@ and param = {
   pty : ty;
   prest : bool;
   pcomptime : bool;
+  pcallback : bool;
   pspan : Span.t;
 }
 

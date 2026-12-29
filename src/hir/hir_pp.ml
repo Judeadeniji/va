@@ -275,7 +275,7 @@ let rec expr_to_string e =
         ^ " " ^ block_to_string b ^ ")"
     | Expr_closure (sig_, params, _captures, b) ->
         "(closure " ^ ty_to_string (Ty_fn sig_) ^ " ("
-        ^ join (List.map (fun (n, t) -> n ^ ": " ^ ty_to_string t) params)
+        ^ join (List.map (fun (n, t, _) -> n ^ ": " ^ ty_to_string t) params)
         ^ ") " ^ block_to_string b ^ ")"
     | Expr_intrinsic (n, ty_arg, field, args) ->
         "(intrinsic @" ^ n

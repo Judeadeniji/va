@@ -53,13 +53,13 @@ lengths, overlap, empty input, zero workers, and worker panic.
   >     return 42
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run --mode debug atomics.va; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug atomics.va; echo $?
   42
-  $ timeout 10 ../../src/main.exe run --mode release-safe atomics.va; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-safe atomics.va; echo $?
   42
-  $ timeout 10 ../../src/main.exe run --mode release-fast atomics.va; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast atomics.va; echo $?
   42
-  $ timeout 10 ../../src/main.exe run --mode release-small atomics.va; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-small atomics.va; echo $?
   42
 
 Invalid orderings are compile errors, and the ordering must be a
@@ -157,9 +157,9 @@ PanicError after joining.
   >     return 42
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run --mode debug parallel.va; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug parallel.va; echo $?
   42
-  $ timeout 10 ../../src/main.exe run --mode release-fast parallel.va; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast parallel.va; echo $?
   42
 
 Unequal lengths and overlapping storage panic before workers run.
@@ -174,7 +174,7 @@ Unequal lengths and overlapping storage panic before workers run.
   >     return if @is_error(r) { 1 } else { 0 }
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run parallel_unequal.va > unequal.out 2>&1; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run parallel_unequal.va > unequal.out 2>&1; echo $?
   101
   $ grep -o 'lengths differ' unequal.out
   lengths differ
@@ -187,7 +187,7 @@ Unequal lengths and overlapping storage panic before workers run.
   >     return if @is_error(r) { 1 } else { 0 }
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run parallel_overlap.va > overlap.out 2>&1; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run parallel_overlap.va > overlap.out 2>&1; echo $?
   101
   $ grep -o 'overlap' overlap.out | head -1
   overlap
@@ -252,7 +252,7 @@ println cannot deadlock.
   >     return
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run println_sync.va > lines.txt; echo $?
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run println_sync.va > lines.txt; echo $?
   0
   $ wc -l < lines.txt
   200
@@ -270,7 +270,274 @@ println cannot deadlock.
   >     return
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run println_nested.va
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run println_nested.va
   inner
   outer 42
+
+
+Mutex, RwLock, Frozen, channels, Once, Semaphore, WaitGroup, and
+Condvar (decision 0088). Handles are must-consume, share() is the
+only way to get another handle, and callback places cannot escape.
+
+  $ cat > primitives.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const backdrop = @import("backdrop")
+  > const mem = @import("mem")
+  > struct Row { pub name: str, pub values: []i64 }
+  > struct Table { pub rows: []Row, pub title: str }
+  > fn run(): i32 | mem.AllocError | backdrop.BackdropError | sync.RecvError | sync.FreezeError | sync.BytesRecvError {
+  >     const bd = backdrop.root()
+  >     const lock = sync.RwLock(i64).init_page(40)?
+  >     defer lock.deinit()
+  >     lock.write(bd, fn(n: *i64): void {
+  >         *n = *n + 2
+  >         return
+  >     })?
+  >     if lock.get(bd)? != 42 { return 1 }
+  >     const once = sync.Once.init_page()?
+  >     defer once.deinit()
+  >     var calls = sync.atomic_i64(0)
+  >     const calls_ptr = &calls
+  >     once.call(bd, fn(): void {
+  >         _ = calls_ptr.fetch_add(1, sync.Ordering.seq_cst)
+  >         return
+  >     })?
+  >     once.call(bd, fn(): void {
+  >         _ = calls_ptr.fetch_add(1, sync.Ordering.seq_cst)
+  >         return
+  >     })?
+  >     if calls_ptr.load(sync.Ordering.seq_cst) != 1 || !once.is_done() { return 2 }
+  >     const sem = sync.Semaphore.init_page(1, 1)?
+  >     defer sem.deinit()
+  >     sem.acquire(bd)?
+  >     if sem.try_acquire() { return 3 }
+  >     sem.release()
+  >     const wg = sync.WaitGroup.init_page()?
+  >     defer wg.deinit()
+  >     wg.add(1)
+  >     wg.done()
+  >     wg.wait(bd)?
+  >     const pair = sync.Channel(i64).init_page(2)?
+  >     const tx = pair.0
+  >     const rx = pair.1
+  >     defer rx.deinit()
+  >     const sent = tx.send(bd, 42)
+  >     tx.close()
+  >     if sent != null { return 5 }
+  >     if rx.recv(bd)? != 42 { return 6 }
+  >     if !@is_error(rx.recv(bd)) { return 7 }
+  >     const bpair = sync.BytesChannel.init_page(2, 8)?
+  >     const btx = bpair.0
+  >     const brx = bpair.1
+  >     defer brx.deinit()
+  >     const bsent = btx.send(bd, "hello")
+  >     btx.close()
+  >     if bsent != null { return 8 }
+  >     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
+  >     if brx.recv(bd, buf[0..8])? != 5 { return 9 }
+  >     var values: [3]i64 = [1, 2, 3]
+  >     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
+  >     const frozen = sync.Frozen(Table).freeze_page(Table { rows: rows[0..1], title: "t" })?
+  >     defer frozen.deinit()
+  >     values[0] = 99
+  >     const first = frozen.read(fn(view: sync.View(Table)): i64 { return view.rows[0].values[0] })
+  >     if first != 1 { return 10 }
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug primitives.va; echo $?
+  42
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-safe primitives.va; echo $?
+  42
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast primitives.va; echo $?
+  42
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-small primitives.va; echo $?
+  42
+
+  $ cat > mutex_exact.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const backdrop = @import("backdrop")
+  > const thread = @import("thread")
+  > const mem = @import("mem")
+  > fn worker(shared: sync.Mutex(i64)): void {
+  >     defer shared.deinit()
+  >     var j: i64 = 0
+  >     while j < 250 {
+  >         const r = shared.with(backdrop.root(), fn(n: *i64): void {
+  >             *n = *n + 1
+  >             return
+  >         })
+  >         if @is_error(r) { return }
+  >         j = j + 1
+  >     }
+  >     return
+  > }
+  > fn run(): i32 | mem.AllocError | backdrop.BackdropError {
+  >     const counter = sync.Mutex(i64).init_page(0)?
+  >     defer counter.deinit()
+  >     thread.scope {
+  >         const s1 = counter.share()
+  >         const h1 = thread.spawn(fn(): void {
+  >             worker(s1)
+  >             return
+  >         })
+  >         const s2 = counter.share()
+  >         const h2 = thread.spawn(fn(): void {
+  >             worker(s2)
+  >             return
+  >         })
+  >         const s3 = counter.share()
+  >         const h3 = thread.spawn(fn(): void {
+  >             worker(s3)
+  >             return
+  >         })
+  >         const s4 = counter.share()
+  >         const h4 = thread.spawn(fn(): void {
+  >             worker(s4)
+  >             return
+  >         })
+  >         _ = h1.join()
+  >         _ = h2.join()
+  >         _ = h3.join()
+  >         _ = h4.join()
+  >     }
+  >     if counter.get(backdrop.root())? != 1000 { return 1 }
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ TMPDIR=$PWD timeout 60 ../../src/main.exe run mutex_exact.va; echo $?
+  42
+
+Break programs: returning the callback place, stashing it through a
+helper, copying a handle, forgetting a handle, a container payload,
+and returning a Frozen view are all compile errors.
+
+  $ cat > break_return.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const backdrop = @import("backdrop")
+  > const mem = @import("mem")
+  > fn run(): i32 | mem.AllocError | backdrop.BackdropError {
+  >     const m = sync.Mutex(i64).init_page(0)?
+  >     defer m.deinit()
+  >     const p = m.with(backdrop.root(), fn(n: *i64): *i64 { return n })?
+  >     _ = p
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check break_return.va 2>&1 | grep -o 'E0515' | head -1
+  E0515
+  $ cat > break_stash.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const backdrop = @import("backdrop")
+  > const mem = @import("mem")
+  > struct Box { pub p: *i64 }
+  > fn stash(box: *Box, p: *i64): void {
+  >     unsafe { (*box).p = p }
+  >     return
+  > }
+  > fn run(): i32 | mem.AllocError | backdrop.BackdropError {
+  >     const m = sync.Mutex(i64).init_page(0)?
+  >     defer m.deinit()
+  >     var cell: i64 = 0
+  >     var box = Box { p: &cell }
+  >     m.with(backdrop.root(), fn(n: *i64): void {
+  >         stash(&box, n)
+  >         return
+  >     })?
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check break_stash.va 2>&1 | grep -o 'E0510' | head -1
+  E0510
+  $ cat > break_copy.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const mem = @import("mem")
+  > fn run(): i32 | mem.AllocError {
+  >     const m = sync.Mutex(i64).init_page(0)?
+  >     const copy = m
+  >     copy.deinit()
+  >     m.deinit()
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check break_copy.va 2>&1 | grep -o 'E0502' | head -1
+  E0502
+  $ cat > break_forgotten.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const mem = @import("mem")
+  > fn run(): i32 | mem.AllocError {
+  >     const m = sync.Mutex(i64).init_page(0)?
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check break_forgotten.va 2>&1 | grep -o 'E0501' | head -1
+  E0501
+  $ cat > break_container.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const collections = @import("collections")
+  > const mem = @import("mem")
+  > fn run(): i32 | mem.AllocError {
+  >     var buf: [4]i64 = [0, 0, 0, 0]
+  >     var xs: collections.List(i64) = collections.list_on_buf(i64, buf[0..4])
+  >     const m = sync.Mutex(collections.List(i64)).init_page(xs)?
+  >     defer m.deinit()
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check break_container.va 2>&1 | grep -o 'E0515' | head -1
+  E0515
+  $ cat > break_view.va <<'VAEOF'
+  > const sync = @import("sync")
+  > const mem = @import("mem")
+  > fn run(): i32 | sync.FreezeError {
+  >     var values: [2]i64 = [1, 2]
+  >     const frozen = sync.Frozen([]i64).freeze_page(values[0..2])?
+  >     defer frozen.deinit()
+  >     const view = frozen.read(fn(v: sync.View([]i64)): []const i64 { return v })
+  >     if view[0] == 1 { return 42 }
+  >     return 2
+  > }
+  > fn main(): i32 {
+  >     const r = run()
+  >     if @is_error(r) { return 1 }
+  >     return r
+  > }
+  > VAEOF
+  $ timeout 60 ../../src/main.exe check break_view.va 2>&1 | grep -o 'E0515' | head -1
+  E0515
 

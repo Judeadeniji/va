@@ -5,6 +5,31 @@ open Typeck_expr_common
 
 let check_args_against = Typeck_call_args.check_against
 
+let sync_callback_bases =
+  [
+    "mutex_with";
+    "mutex_try_with";
+    "mutex_wait_until";
+    "rwlock_read";
+    "rwlock_try_read";
+    "rwlock_write";
+    "rwlock_try_write";
+    "frozen_read";
+  ]
+
+let sync_base_of_callee (callee : Ast.expr) =
+  let sync_hash = String.sub (Digest.to_hex (Digest.string "sync")) 0 8 in
+  match callee.edesc with
+  | Ast.Expr_name [ id ] -> (
+      match String.split_on_char '$' id.name with
+      | base :: hash :: _ when hash = sync_hash -> Some base
+      | _ -> None)
+  | Ast.Expr_name [ a; b ] when a.name = "sync" -> Some b.name
+  | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ a ]; _ }, b)
+    when a.name = "sync" ->
+      Some b.name
+  | _ -> None
+
 let rec check checker ctx env ~expected (callee : Ast.expr) args span
     ~check_expr =
   Typeck_mem_gate.check_call ctx env callee args span;
@@ -207,11 +232,29 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                          | other -> other
                        with
                         | Hir.Ty_named path ->
+                            (* Sync types share method names ([with],
+                               [deinit], [share], ...) that VA free
+                               functions cannot overload, so defining
+                               functions are prefixed by type
+                               ([mutex_with], [once_call], atomics
+                               likewise) and selected by receiver. *)
                             List.mem "sync" path
-                            && List.exists
+                            || List.exists
                                  (fun n ->
-                                   String.length n > 6
-                                   && String.sub n 0 6 = "Atomic")
+                                   String.contains n '$'
+                                   &&
+                                   let base =
+                                     String.sub n 0 (String.index n '$')
+                                   in
+                                   List.mem base
+                                     [
+                                       "Mutex";
+                                       "RwLock";
+                                       "Frozen";
+                                       "Sender";
+                                       "Receiver";
+                                       "OnceValue";
+                                     ])
                                  path
                         | _ -> false)
                       && String.length mname > String.length id.name + 1
@@ -242,10 +285,19 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                     match candidates with
                     | (module_id, mem_name, fn_ty) :: _ ->
                         check_receiver fn_ty;
+                        let ctx =
+                          if List.mem mem_name sync_callback_bases then
+                            { ctx with callback_place = true }
+                          else ctx
+                        in
                         let hargs =
                           check_args_against ctx env span fn_ty args ~check_expr
                             ~skip_first:true
                         in
+                        if String.contains module_id 's' then
+                          Typeck_race.check_sync ctx env span mem_name fn_ty
+                            (hrecv
+                            :: List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
                         Some
                           (Typeck_call_fmt.mk fn_ty.Hir.ret
                              (Hir.Expr_call
@@ -446,10 +498,22 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                  (Hir.Call_normal, { hcallee with Hir.ety = callee_ty }, hargs))
               span
           else
+            let sync_base = sync_base_of_callee callee in
+            let ctx =
+              match sync_base with
+              | Some base when List.mem base sync_callback_bases ->
+                  { ctx with callback_place = true }
+              | _ -> ctx
+            in
             let hargs =
               check_args_against ctx env span fn_ty args ~check_expr
                 ~skip_first:false
             in
+            (match sync_base with
+            | Some base ->
+                Typeck_race.check_sync ctx env span base fn_ty
+                  (List.map (fun (a : Hir.arg) -> a.aexpr) hargs)
+            | None -> ());
             if is_thread "parallel_chunks" then
               Typeck_race.check_parallel ctx env span fn_ty
                 (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);

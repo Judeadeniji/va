@@ -134,21 +134,58 @@ type module_ = {
   mlink_libs : string list;
 }
 
-let rec is_must_consume_ty = function
-  | Hir.Ty_join_handle _ -> true
-  | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
-  | Hir.Ty_optional t | Hir.Ty_array (_, t) -> is_must_consume_ty t
-  | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists is_must_consume_ty ts
-  | Hir.Ty_range t -> is_must_consume_ty t
-  | Hir.Ty_record fields ->
-      List.exists (fun (_, t, _) -> is_must_consume_ty t) fields
-  | Hir.Ty_error_union (t, _) -> is_must_consume_ty t
-  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_pointer _
-  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
-  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
-      false
+(* Sync handle types (decision 0088): must-consume, copy is a move,
+   [share()] is the only second handle. Generic handles arrive as
+   mangled instantiation names ([Mutex$<hash>$i64]); concrete ones as
+   [sync.Once] and friends. *)
+let sync_handle_bases =
+  [
+    "Mutex";
+    "RwLock";
+    "Frozen";
+    "Sender";
+    "Receiver";
+    "BytesSender";
+    "BytesReceiver";
+    "Once";
+    "OnceValue";
+    "Semaphore";
+    "WaitGroup";
+    "Condvar";
+  ]
+
+let is_sync_handle_ty = function
+  | Hir.Ty_named path -> (
+      match List.rev path with
+      | last :: _ ->
+          let base =
+            match String.index_opt last '$' with
+            | Some i -> String.sub last 0 i
+            | None -> last
+          in
+          List.mem base sync_handle_bases
+          && (List.mem "sync" path || String.contains last '$')
+      | [] -> false)
+  | _ -> false
+
+let rec is_must_consume_ty ty =
+  if is_sync_handle_ty ty then true
+  else
+    match ty with
+    | Hir.Ty_join_handle _ -> true
+    | Hir.Ty_named [ "backdrop"; "CancelSource" ] -> true
+    | Hir.Ty_optional t | Hir.Ty_array (_, t) -> is_must_consume_ty t
+    | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists is_must_consume_ty ts
+    | Hir.Ty_range t -> is_must_consume_ty t
+    | Hir.Ty_record fields ->
+        List.exists (fun (_, t, _) -> is_must_consume_ty t) fields
+    | Hir.Ty_error_union (t, _) -> is_must_consume_ty t
+    | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+    | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_pointer _
+    | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
+    | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
+    | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+        false
 
 (* Named types expand through module decls, cycle-guarded, so a struct
    or enum containing a handle/slice is seen by must-consume and spawn

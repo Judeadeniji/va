@@ -21,3 +21,14 @@ val check_parallel :
 (** Check a [thread.parallel_chunks] call: element types classify as crossable
     and the worker is a named function or a closure literal with classified
     captures. *)
+
+val check_sync :
+  Typeck_state.ctx ->
+  Name_res.env ->
+  Va_base.Span.t ->
+  string ->
+  Hir.fn_ty ->
+  Hir.expr list ->
+  unit
+(** Payload/element classification and callback form for sync calls (decision
+    0088). *)

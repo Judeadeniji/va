@@ -20,6 +20,9 @@ type state = {
   addr_slots : (int * int) list;
   slot_depths : (int * int) list;
   scope_depth : int;
+  taken : (int * string) list;
+  finished : Span.t list;
+  covered : Span.t list;
 }
 
 type ctx = {
@@ -28,6 +31,7 @@ type ctx = {
   collect : bool;
   mutable diags : Diagnostic.t list;
   out_params : (string * int list) list;
+  borrow_receiver : bool;
 }
 
 val empty_state : state

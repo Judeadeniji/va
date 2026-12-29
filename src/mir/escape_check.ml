@@ -95,6 +95,7 @@ type ctx = {
   summaries : (string * int list) list;
   out_summaries : (string * (int * int) list) list;
   global_summaries : (string * int list) list;
+  unknown_summaries : (string * int list) list;
 }
 
 let report ctx d = if ctx.collect then ctx.diags <- d :: ctx.diags
@@ -261,7 +262,13 @@ let transfer_instr ctx st (instr : Mir.instr) =
         in
         let prov = value_prov st v in
         (match prov_depth prov with
-        | Some depth when depth > slot.Mir.sdepth ->
+        | Some depth
+          when depth > slot.Mir.sdepth
+               && not
+                    (match prov with
+                    | Mir.Prov_frame (name, _) ->
+                        name = "callback place:" ^ slot.Mir.sname
+                    | _ -> false) ->
             escape_diag ctx span prov
               ("assignment to outer-frame variable `" ^ slot.Mir.sname ^ "`")
         | Some _ | None -> ());
@@ -346,6 +353,26 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 | None -> ())
               idxs
         | None -> ());
+        (* Callback-bound place forwarded to a function value, extern,
+           or unknown callee: not borrow-only, so it may be stashed. *)
+        (let known =
+           match List.assoc_opt callee.Mir.vid ctx.fn_refs with
+           | Some _ -> Escape_summary.lookup_summary ctx.unknown_summaries path
+           | None -> None
+         in
+         List.iteri
+           (fun i arg ->
+             match value_prov st arg with
+             | Mir.Prov_frame (name, _)
+               when String.starts_with ~prefix:"callback place" name -> (
+                 match known with
+                 | Some idxs when not (List.mem i idxs) -> ()
+                 | _ ->
+                     escape_diag ctx span (value_prov st arg)
+                       "passing it to a function the compiler cannot \
+                        prove                         borrow-only")
+             | _ -> ())
+           args);
         if path = [ "thread"; "scope_enter" ] then
           { st with scope_depth = st.scope_depth + 1 }
         else if path = [ "thread"; "scope_exit" ] then
@@ -419,8 +446,8 @@ let transfer_terminator ctx st term =
       ());
   st
 
-let check_fn decls summaries out_summaries global_summaries scope_bodies
-    (fn : Mir.fn) =
+let check_fn decls summaries out_summaries global_summaries unknown_summaries
+    scope_bodies (fn : Mir.fn) =
   let fn_refs =
     List.concat_map
       (fun block ->
@@ -449,6 +476,7 @@ let check_fn decls summaries out_summaries global_summaries scope_bodies
         summaries;
         out_summaries;
         global_summaries;
+        unknown_summaries;
       }
     in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
@@ -583,11 +611,22 @@ let check _target (m : Mir.module_) =
     in
     fixpoint 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns)
   in
+  let fixpoint_summaries compute =
+    let rec go rounds current =
+      if rounds <= 0 then current
+      else
+        let next =
+          List.map
+            (fun (fn : Mir.fn) -> (summary_key fn, compute current fn))
+            m.Mir.mfns
+        in
+        if next = current then current else go (rounds - 1) next
+    in
+    go 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns)
+  in
   let out_summaries =
-    List.map
-      (fun (fn : Mir.fn) ->
-        (summary_key fn, Escape_summary.out_summary_of m.Mir.mdecls fn))
-      m.Mir.mfns
+    fixpoint_summaries (fun current fn ->
+        Escape_summary.out_summary_of m.Mir.mdecls current fn)
   in
   let scope_bodies =
     List.concat_map
@@ -633,10 +672,12 @@ let check _target (m : Mir.module_) =
       m.Mir.mfns
   in
   let global_summaries =
-    List.map
-      (fun (fn : Mir.fn) ->
-        (summary_key fn, Escape_summary.global_escape_of m.Mir.mdecls fn))
-      m.Mir.mfns
+    fixpoint_summaries (fun current fn ->
+        Escape_summary.global_escape_of m.Mir.mdecls current fn)
+  in
+  let unknown_summaries =
+    fixpoint_summaries (fun current fn ->
+        Escape_summary.unknown_summary_of m.Mir.mdecls current fn)
   in
   let diags =
     List.sort_uniq
@@ -646,7 +687,7 @@ let check _target (m : Mir.module_) =
           (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
       (List.concat_map
          (check_fn m.Mir.mdecls summaries out_summaries global_summaries
-            scope_bodies)
+            unknown_summaries scope_bodies)
          m.Mir.mfns)
   in
   match diags with [] -> Ok () | diags -> Error diags

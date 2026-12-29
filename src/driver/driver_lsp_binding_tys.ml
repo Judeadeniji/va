@@ -142,7 +142,7 @@ let binding_tys_of_hir (hir : H.module_) =
           (fun (name, ty, _) ->
             Option.iter (fun name -> add name e.H.espan ty) name)
           fn.H.params;
-        List.iter (fun (name, ty) -> add name e.H.espan ty) captures;
+        List.iter (fun (name, ty, _) -> add name e.H.espan ty) captures;
         block_ body
     | H.Expr_intrinsic (_, _, _, args) -> List.iter expr args
     | H.Expr_asm (_, operands) -> List.iter (fun (v, _) -> expr v) operands

@@ -518,3 +518,7 @@ let field_offset ctx ty field =
             if name = field then Some off else go (off + size) rest
       in
       go 0 fields
+
+let frozen_desc_name ty =
+  "__va_frozen_desc_"
+  ^ String.sub (Digest.to_hex (Digest.string (Hir_pp.ty_to_string ty))) 0 16

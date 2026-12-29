@@ -72,6 +72,34 @@ pub struct Allocator {
 /// alignments up to this value.
 pub const max_align: usize = 16
 
+/// An allocator whose thread-safety class is in the type: it may be
+/// shared across threads and freed from a different thread than the
+/// one that allocated. Only thread-safe concrete allocators can
+/// construct one (`heap.page_thread_safe()`,
+/// `gpa.thread_safe_allocator()`); the fields are private, so safe
+/// code cannot forge one from a fixed or arena allocator. The
+/// concrete allocator state must outlive every allocation, as with
+/// `Allocator`. Synchronization primitives require this type
+/// because their storage may be freed by whichever thread deinits
+/// the last share.
+pub struct ThreadSafeAllocator {
+    inner: Allocator
+}
+
+/// Wrap an allocator already known thread-safe. This is the
+/// constructor the concrete thread-safe allocators use; calling it
+/// on a single-threaded allocator is a contract violation the
+/// compiler cannot see, so it requires `unsafe`.
+pub fn thread_safe_allocator_unchecked(alloc: Allocator): ThreadSafeAllocator {
+    return ThreadSafeAllocator { inner: alloc }
+}
+
+/// The plain `Allocator` view. Downgrading is always safe; the
+/// result simply no longer carries the class in its type.
+pub fn thread_safe_allocator_allocator(self: ThreadSafeAllocator): Allocator {
+    return self.inner
+}
+
 pub fn is_power_of_two(n: usize): bool {
     return n != 0 && (n & (n - 1)) == 0
 }
@@ -921,7 +949,7 @@ pub fn bytes_as_slice(T: type, bytes: []u8): ?[]T {
     if bytes.len == 0 { return empty_slice(T) }
     if @size_of(T) == 0 { return null }
     if bytes.len % @size_of(T) != 0 { return null }
-    var raw_ptr = ptr_from_slice(u8, bytes)
+    var raw_ptr = unsafe { ptr_from_slice(u8, bytes) }
     if !ptr_is_aligned(u8, raw_ptr, @align_of(T)) { return null }
     var typed: [*]T = unsafe { @ptr_cast(raw_ptr) }
     return unsafe { slice_from_ptr(T, typed, bytes.len / @size_of(T)) }

@@ -13,6 +13,9 @@ type ctx = {
   decls : decls;
   unsafe_depth : int;
   thread_scope_depth : int;
+  callback_place : bool;
+  current_item : string;
+  callback_params : string list;
   ret_ty : Hir.ty option;
   returns : (Hir.ty * Va_base.Span.t) list ref;
   in_defer : bool;
@@ -76,6 +79,9 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     decls;
     unsafe_depth = 0;
     thread_scope_depth = 0;
+    callback_place = false;
+    current_item = "";
+    callback_params = [];
     ret_ty = None;
     returns = ref [];
     in_defer = false;

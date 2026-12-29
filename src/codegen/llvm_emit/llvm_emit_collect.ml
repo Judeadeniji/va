@@ -103,11 +103,146 @@ let signature_decl ctx symbol (callee : Mir.value) =
     (String.concat ", " (List.map (T.llvm_ty ctx) params))
     (if variadic then ", ..." else "")
 
+(* Frozen deep-copy descriptors (decision 0088): one global per type
+   reachable from a @frozen_size/@frozen_copy intrinsic. Layout:
+   {kind, size, align, nfields, fields*} with fields {offset, desc,
+   count}. Kinds: 0 scalar, 1 slice, 2 str, 3 aggregate, 4 array,
+   5 optional, 6 union, 7 error union, 8 enum. *)
+let frozen_descriptors ctx (m : Mir.module_) =
+  let seen = ref [] in
+  let out = ref [] in
+  let align_up v a = if a <= 1 then v else (v + a - 1) / a * a in
+  let rec gen ty =
+    let name = T.frozen_desc_name ty in
+    if List.mem name !seen then name
+    else (
+      seen := name :: !seen;
+      let size, align = T.size_align ctx ty in
+      let kind, fields =
+        match ty with
+        | Hir.Ty_slice (elem, _) -> (1, [ (0, gen elem, 0) ])
+        | Hir.Ty_str -> (2, [ (0, gen (Hir.Ty_int Hir.U8), 0) ])
+        | Hir.Ty_tuple elems ->
+            let _, fields =
+              List.fold_left
+                (fun (off, acc) elem ->
+                  let esize, ealign = T.size_align ctx elem in
+                  let off = align_up off ealign in
+                  (off + esize, acc @ [ (off, gen elem, 0) ]))
+                (0, []) elems
+            in
+            (3, fields)
+        | Hir.Ty_record rec_fields ->
+            ( 3,
+              List.map
+                (fun (fname, fty, _) ->
+                  ( Option.value (T.field_offset ctx ty fname) ~default:0,
+                    gen fty,
+                    0 ))
+                rec_fields )
+        | Hir.Ty_array (Some n, elem) -> (4, [ (0, gen elem, n) ])
+        | Hir.Ty_optional inner ->
+            if T.is_niche_optional ctx ty then (0, [])
+            else
+              let _, ialign = T.size_align ctx inner in
+              (5, [ (align_up 1 ialign, gen inner, 0) ])
+        | Hir.Ty_union members ->
+            let a =
+              List.fold_left
+                (fun acc t -> max acc (snd (T.size_align ctx t)))
+                4 members
+            in
+            (6, List.map (fun t -> (align_up 4 a, gen t, 0)) members)
+        | Hir.Ty_error_union (payload, _) ->
+            let _, palign = T.size_align ctx payload in
+            let a = max 4 palign in
+            (7, [ (align_up 4 a, gen payload, 0) ])
+        | Hir.Ty_named path -> (
+            match T.decl_of ctx path with
+            | Some (Mir.Decl_struct (_, sfields, _)) ->
+                ( 3,
+                  List.map
+                    (fun (f : Hir.field) ->
+                      ( Option.value
+                          (T.field_offset ctx ty f.Hir.fname)
+                          ~default:0,
+                        gen f.Hir.fty,
+                        0 ))
+                    sfields )
+            | Some (Mir.Decl_enum (_, _, _, variants)) ->
+                let a =
+                  List.fold_left
+                    (fun acc v ->
+                      max acc
+                        (snd
+                           (T.struct_size ctx
+                              (List.map (fun f -> f.Hir.fty) v.Hir.vpayload))))
+                    4 variants
+                in
+                ( 8,
+                  List.map
+                    (fun v ->
+                      let payload_ty =
+                        Hir.Ty_tuple
+                          (List.map (fun f -> f.Hir.fty) v.Hir.vpayload)
+                      in
+                      (align_up 4 a, gen payload_ty, 0))
+                    variants )
+            | Some (Mir.Decl_alias (_, inner)) -> (3, [ (0, gen inner, 0) ])
+            | None -> (0, []))
+        | _ -> (0, [])
+      in
+      let fields_text =
+        if fields = [] then "null"
+        else
+          Printf.sprintf
+            "getelementptr inbounds ([%d x { i64, ptr, i64 }], ptr @%s_fields, \
+             i64 0, i64 0)"
+            (List.length fields) name
+      in
+      if fields <> [] then
+        out :=
+          Printf.sprintf
+            "@%s_fields = private constant [%d x { i64, ptr, i64 }] [%s]\n" name
+            (List.length fields)
+            (String.concat ", "
+               (List.map
+                  (fun (off, desc, count) ->
+                    Printf.sprintf
+                      "{ i64, ptr, i64 } { i64 %d, ptr @%s, i64 %d }" off desc
+                      count)
+                  fields))
+          :: !out;
+      out :=
+        Printf.sprintf
+          "@%s = private constant { i64, i64, i64, i64, ptr } { i64 %d, i64 \
+           %d, i64 %d, i64 %d, ptr %s }\n"
+          name kind size align (List.length fields) fields_text
+        :: !out;
+      name)
+  in
+  List.iter
+    (fun (fn : Mir.fn) ->
+      List.iter
+        (fun (block : Mir.block) ->
+          List.iter
+            (fun (instr : Mir.instr) ->
+              match instr.Mir.idesc with
+              | Mir.Intrinsic (("frozen_size" | "frozen_copy"), Some ty, _, _)
+                ->
+                  ignore (gen ty)
+              | _ -> ())
+            block.Mir.binstrs)
+        fn.Mir.fblocks)
+    m.Mir.mfns;
+  String.concat "" (List.rev !out)
+
 let collect_declarations ctx (m : Mir.module_) local_names =
   let decls = ref [] in
   let add symbol text =
     if not (List.mem_assoc symbol !decls) then decls := (symbol, text) :: !decls
   in
+  add "__va_frozen_descriptors" (frozen_descriptors ctx m);
   List.iter
     (fun (fn : Mir.fn) ->
       match fn.Mir.fextern with
@@ -120,6 +255,7 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                    String.starts_with ~prefix:"__va_host_" last
                    || String.starts_with ~prefix:"__va_backdrop_" last
                    || String.starts_with ~prefix:"__va_atomic_" last
+                   || String.starts_with ~prefix:"__va_futex_" last
                    || last = "__va_now_ns"
                    || last = "__va_captured_errno_value"
                    || List.mem last [ "memcpy"; "memmove"; "memset"; "memcmp" ])
@@ -190,6 +326,7 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                              || String.starts_with ~prefix:"__va_backdrop_"
                                   target
                              || String.starts_with ~prefix:"__va_atomic_" target
+                             || String.starts_with ~prefix:"__va_futex_" target
                              || target = "__va_now_ns"
                              || target = "__va_captured_errno_value")
                       then add target (signature_decl ctx target callee);

@@ -19,7 +19,16 @@ let rec lower_function ~bind_pattern ~lower_block ~target ?(decls = [])
       (fun (p : Hir.param) ->
         B.fresh_value st
           (Option.value p.Hir.pname ~default:"_")
-          p.Hir.pty p.Hir.pspan Mir.Prov_unknown)
+          p.Hir.pty p.Hir.pspan
+          (if p.Hir.pcallback then
+             (* Callback-bound place: provenance deeper than any local
+                slot, so every escape sink (return, outer assignment,
+                store through an outer address, container push via
+                summaries) rejects it. *)
+             Mir.Prov_frame
+               ( "callback place:" ^ Option.value p.Hir.pname ~default:"_",
+                 1000000 )
+           else Mir.Prov_unknown))
       params
   in
   let entry = B.new_block st "entry" param_values in
@@ -104,16 +113,18 @@ and make_ops ~bind_pattern ~lower_block () : B.ops =
               pty = env_ty;
               prest = false;
               pcomptime = false;
+              pcallback = false;
               pspan = span;
             }
             :: List.map
-                 (fun (pname, pty) ->
+                 (fun (pname, pty, pcallback) ->
                    {
                      Hir.pname = Some pname;
                      ppattern = None;
                      pty;
                      prest = false;
                      pcomptime = false;
+                     pcallback;
                      pspan = span;
                    })
                  params

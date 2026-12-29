@@ -375,6 +375,8 @@ let unsafe_mem_fns =
     "str_from_bytes_unchecked";
     "bytes_as_slice_unchecked";
     "slice_as_bytes_unchecked";
+    "thread_safe_allocator_unchecked";
+    "ptr_from_slice";
   ]
 
 let zero_valid_mem_fns =

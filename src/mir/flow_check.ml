@@ -65,7 +65,15 @@ let check_exits ctx st (fn : Mir.fn) term =
     (fun slot ->
       if Some slot.Mir.sid <> returned_slot then
         match (slot_state st slot.Mir.sid).oblig with
-        | Live o | Maybe_live o -> report_oblig o "exit"
+        | Live o ->
+            if
+              not
+                (List.exists
+                   (fun (sp : Va_base.Span.t) ->
+                     sp.start_off = o.ospan.start_off)
+                   st.finished)
+            then report_oblig o "exit"
+        | Maybe_live o -> report_oblig o "exit"
         | No_oblig | Consumed -> ())
     fn.Mir.fslots;
   List.iter
@@ -82,16 +90,31 @@ let check_exits ctx st (fn : Mir.fn) term =
                   | No_oblig -> false)
               | None -> false
             in
-            if not origin_live then report_oblig o "exit"
+            let slot_covers =
+              List.exists
+                (fun slot ->
+                  match (slot_state st slot.Mir.sid).oblig with
+                  | Live o2 | Maybe_live o2 -> o2.ospan = o.ospan
+                  | Consumed -> false
+                  | No_oblig -> false)
+                fn.Mir.fslots
+            in
+            if
+              (not origin_live) && (not slot_covers)
+              && not
+                   (List.exists
+                      (fun (sp : Va_base.Span.t) ->
+                        sp.start_off = o.ospan.start_off)
+                      (st.finished @ st.covered))
+            then report_oblig o "exit"
         | No_oblig | Consumed -> ())
     st.values
 
 let transfer_terminator ctx st fn term =
   (match term.Mir.tdesc with
-  | Mir.Return _ | Mir.Resume_panic -> check_exits ctx st fn term
-  | Mir.Trap Mir.Trap_unreachable -> ()
-  | Mir.Trap _ -> check_exits ctx st fn term
-  | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ -> ());
+  | Mir.Return _ -> check_exits ctx st fn term
+  | Mir.Trap _ -> ()
+  | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ | Mir.Resume_panic -> ());
   st
 
 let edge_state decls st args params =
@@ -102,15 +125,7 @@ let edge_state decls st args params =
       if Mir.is_must_consume_ty_in decls param.Mir.vty then
         match oblig with
         | Live _ | Maybe_live _ -> set_value acc param oblig
-        | No_oblig | Consumed ->
-            set_value acc param
-              (Live
-                 {
-                   ospan = param.Mir.vspan;
-                   oname = param.Mir.vname;
-                   oty = param.Mir.vty;
-                   odepth = 0;
-                 })
+        | No_oblig | Consumed -> acc
       else acc)
     st args params
 
@@ -179,9 +194,41 @@ let check_fn target decls out_params (fn : Mir.fn) =
   in
   let blocks_by_id = List.map (fun b -> (b.Mir.bid, b)) fn.Mir.fblocks in
   let entry_state =
+    (* Sync method receivers borrow: the caller keeps the obligation.
+       Only deinit/close consume their receiver. *)
+    let borrow_receiver =
+      let base =
+        match String.split_on_char '$' fn.Mir.fname with
+        | b :: _ -> b
+        | [] -> fn.Mir.fname
+      in
+      List.exists
+        (fun prefix -> String.starts_with ~prefix base)
+        [
+          "mutex_";
+          "rwlock_";
+          "frozen_";
+          "sender_";
+          "receiver_";
+          "once_";
+          "once_value_";
+          "semaphore_";
+          "waitgroup_";
+          "condvar_";
+          "bytes_sender_";
+          "bytes_receiver_";
+        ]
+      (* deinit/close consume the receiver at the call site; inside
+         the body the receiver obligation is the finish itself. *)
+    in
     List.fold_left
       (fun st param ->
-        if Mir.is_must_consume_ty_in decls param.Mir.vty then
+        if
+          Mir.is_must_consume_ty_in decls param.Mir.vty
+          && not
+               (borrow_receiver
+               && (param.Mir.vname = "self" || param.Mir.vname = "cond"))
+        then
           set_value st param
             (Live
                {
@@ -202,7 +249,32 @@ let check_fn target decls out_params (fn : Mir.fn) =
   | entry :: _ -> set_in entry.Mir.bid entry_state
   | [] -> ());
   let run_block collect block =
-    let ctx = { fn_refs; decls; collect; diags = []; out_params } in
+    let borrow_receiver =
+      let base =
+        match String.split_on_char '$' fn.Mir.fname with
+        | b :: _ -> b
+        | [] -> fn.Mir.fname
+      in
+      List.exists
+        (fun prefix -> String.starts_with ~prefix base)
+        [
+          "mutex_";
+          "rwlock_";
+          "frozen_";
+          "sender_";
+          "receiver_";
+          "once_";
+          "once_value_";
+          "semaphore_";
+          "waitgroup_";
+          "condvar_";
+          "bytes_sender_";
+          "bytes_receiver_";
+        ]
+    in
+    let ctx =
+      { fn_refs; decls; collect; diags = []; out_params; borrow_receiver }
+    in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
     let unwind_edges = ref [] in
     let st =
