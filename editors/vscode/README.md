@@ -38,7 +38,11 @@ client for the `va lsp` language server that ships with the VA toolchain.
   receiver offers its indices with their types, and a type-value
   binding spells the type it names (`const Ints =
   collections.List(i32)`). Union switch payload bindings show the
-  case type (`ok: i32`, `err: ParseError`).
+  case type (`ok: i32`, `err: ParseError`). Struct and enum hover
+  shows the shape (fields with visibility and types, variants with
+  payloads, first 12 then a count of the rest), and an import
+  binding shows a `: module` inlay hint with its public members
+  listed in hover.
   Hints stay quiet where they would only repeat the code: named
   arguments, an argument that already spells the parameter name,
   method receivers, type arguments, the `fmt` template argument, and

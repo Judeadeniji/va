@@ -448,7 +448,10 @@ in hover, hints, completion, and symbols. Hovering a tuple index shows the membe
 `pair.1: backdrop.CancelSource`, index and slice expressions hover the same way, and completion
 after a tuple receiver offers its indices with their types. A type-value binding spells the type
 it names, `const Ints = collections.List(i32)`, and a union switch payload binding shows the case
-type, `ok: i32` or `err: ParseError`. Annotated declarations get no
+type, `ok: i32` or `err: ParseError`. Hovering a struct shows its shape, fields with visibility
+and types, and hovering an enum or error enum lists its variants with payloads; a shape longer
+than 12 fields or variants truncates with a count of the rest. An import binding shows a
+`: module` inlay hint, and hovering it lists the module's public members. Annotated declarations get no
 hint, since the type is already written. The types come from the compiler rather than from
 guessing at initializers, and that stays true in a file with a type error: the server recovers
 the types it can still prove, so an error in one function keeps the hints and hover types in
