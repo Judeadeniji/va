@@ -1,0 +1,76 @@
+/// A small VA program that exercises the editor features:
+/// highlighting, hover, go to definition, rename, and formatting.
+/// Run it with the VA: Run command, or check it with VA: Check.
+const fmt = @import("fmt")
+
+/// A point in 2D space.
+pub struct Point {
+    pub x: i32
+    pub y: i32
+}
+
+pub enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+pub enum(error) ParseError {
+    Empty,
+    BadDigit,
+}
+
+#[inline]
+fn add(a: i32, b: i32): i32 {
+    return a + b
+}
+
+fn parse_digit(c: char): i32 | ParseError {
+    switch c {
+        case '0'..='9' { return i32(c) - i32('0') }
+        else { return ParseError.BadDigit }
+    }
+}
+
+fn describe(color: Color): str {
+    switch color {
+        case Color.Red { return "red" }
+        case Color.Green { return "green" }
+        case Color.Blue { return "blue" }
+    }
+}
+
+fn sum_slice(values: []i32): i32 {
+    var total: i32 = 0
+    for value in values { total += value }
+    return total
+}
+
+fn main(): i32 {
+    const origin = Point { x: 0, y: 0 }
+    const point = Point { x: add(origin.x, 40), y: 2 }
+    const maybe: ?i32 = point.x
+    const answer = maybe || 0
+    const digit = parse_digit('7')
+    if @is_error(digit) { panic("digit parsing failed") }
+    const scores: [3]i32 = [10, 20, 12]
+    const total = sum_slice(scores[0..3])
+    const path = r"C:\tmp\va"
+    const banner = ```
+        VA says hello
+        ```
+    defer fmt.println("done", [])
+    _ = fmt.println("{} {} {} {} {}", [answer, total, describe(Color.Green), path.len, banner.len])
+    var countdown: i32 = 3
+    while countdown > 0 { countdown -= 1 }
+    return countdown
+}
+
+test "addition works" {
+    if add(1, 1) != 2 { panic("math is broken") }
+}
+
+bench "add" {
+    const x = add(1, 2)
+    _ = x
+}

@@ -1,0 +1,256 @@
+{
+  "Function": {
+    "prefix": "fn",
+    "body": [
+      "fn ${1:name}(${2:params}): ${3:void} {",
+      "\t$0",
+      "\treturn",
+      "}"
+    ],
+    "description": "Function declaration"
+  },
+  "Public function": {
+    "prefix": "pubfn",
+    "body": [
+      "pub fn ${1:name}(${2:params}): ${3:void} {",
+      "\t$0",
+      "\treturn",
+      "}"
+    ],
+    "description": "Public function declaration"
+  },
+  "Main": {
+    "prefix": "main",
+    "body": [
+      "fn main(): i32 {",
+      "\t$0",
+      "\treturn 0",
+      "}"
+    ],
+    "description": "Program entry point"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": [
+      "pub struct ${1:Name} {",
+      "\tpub ${2:field}: ${3:i32}",
+      "}"
+    ],
+    "description": "Struct declaration"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": [
+      "pub enum ${1:Name} {",
+      "\t${2:First},",
+      "\t${3:Second}",
+      "}"
+    ],
+    "description": "Enum declaration"
+  },
+  "Error enum": {
+    "prefix": "enumerror",
+    "body": [
+      "pub enum(error) ${1:Name}Error {",
+      "\t${2:Failed}",
+      "}"
+    ],
+    "description": "Error enum declaration"
+  },
+  "If": {
+    "prefix": "if",
+    "body": [
+      "if ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If statement"
+  },
+  "If else": {
+    "prefix": "ifelse",
+    "body": [
+      "if ${1:condition} {",
+      "\t$2",
+      "} else {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If else statement"
+  },
+  "If optional capture": {
+    "prefix": "ifopt",
+    "body": [
+      "if (${1:maybe}) |${2:value}| {",
+      "\t$0",
+      "}"
+    ],
+    "description": "If with optional capture"
+  },
+  "Switch": {
+    "prefix": "switch",
+    "body": [
+      "switch ${1:value} {",
+      "\tcase ${2:pattern} => {",
+      "\t\t$0",
+      "\t}",
+      "\telse => {",
+      "\t}",
+      "}"
+    ],
+    "description": "Switch expression"
+  },
+  "Case": {
+    "prefix": "case",
+    "body": [
+      "case ${1:pattern} => {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Switch case arm"
+  },
+  "For in": {
+    "prefix": "for",
+    "body": [
+      "for ${1:item} in ${2:items} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "For loop over a slice or range"
+  },
+  "While": {
+    "prefix": "while",
+    "body": [
+      "while ${1:condition} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "While loop"
+  },
+  "Test block": {
+    "prefix": "test",
+    "body": [
+      "test \"${1:name}\" {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Test block, run with va test"
+  },
+  "Bench block": {
+    "prefix": "bench",
+    "body": [
+      "bench \"${1:name}\" {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Bench block, run with va bench"
+  },
+  "Defer": {
+    "prefix": "defer",
+    "body": [
+      "defer ${1:cleanup()}"
+    ],
+    "description": "Defer cleanup to scope exit"
+  },
+  "Errdefer": {
+    "prefix": "errdefer",
+    "body": [
+      "errdefer ${1:cleanup()}"
+    ],
+    "description": "Run cleanup only on error return"
+  },
+  "Import": {
+    "prefix": "import",
+    "body": [
+      "const ${1:fmt} = @import(\"${1:fmt}\")"
+    ],
+    "description": "Import a standard library package"
+  },
+  "Unsafe block": {
+    "prefix": "unsafe",
+    "body": [
+      "unsafe {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Unsafe block"
+  },
+  "Comptime const": {
+    "prefix": "comptimeconst",
+    "body": [
+      "comptime const ${1:NAME}: ${2:i32} = ${3:0}"
+    ],
+    "description": "Compile-time constant"
+  },
+  "Type function": {
+    "prefix": "typefn",
+    "body": [
+      "pub fn ${1:List}(T: type): type {",
+      "\treturn struct {",
+      "\t\tpub items: []T,",
+      "\t\tpub len: usize",
+      "\t}",
+      "}"
+    ],
+    "description": "Type function returning a struct type"
+  },
+  "Propagate error": {
+    "prefix": "propagate",
+    "body": [
+      "const ${1:value} = ${2:call()}?"
+    ],
+    "description": "Propagate an error union with postfix ?"
+  },
+  "Check error": {
+    "prefix": "iserror",
+    "body": [
+      "if @is_error(${1:result}) {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Test an error union with @is_error"
+  },
+  "Optional fallback": {
+    "prefix": "fallback",
+    "body": [
+      "const ${1:value} = ${2:maybe} || ${3:default}"
+    ],
+    "description": "Optional fallback with ||"
+  },
+  "Extern function": {
+    "prefix": "externfn",
+    "body": [
+      "extern \"c\" fn ${1:name}(${2:params}): ${3:void}"
+    ],
+    "description": "Extern C function declaration"
+  },
+  "Doc comment": {
+    "prefix": "doc",
+    "body": [
+      "/// ${1:Summary.}",
+      "///",
+      "/// ${0:Details.}"
+    ],
+    "description": "Documentation comment"
+  },
+  "Attribute": {
+    "prefix": "attr",
+    "body": [
+      "#[${1:inline}]"
+    ],
+    "description": "Attribute"
+  },
+  "Assert": {
+    "prefix": "assert",
+    "body": [
+      "assert(${1:condition}, \"${2:message}\")"
+    ],
+    "description": "Assert an invariant"
+  },
+  "Panic": {
+    "prefix": "panic",
+    "body": [
+      "panic(\"${1:message}\")"
+    ],
+    "description": "Panic with a message"
+  }
+}
