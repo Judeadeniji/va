@@ -1274,6 +1274,185 @@ try {
       typeItems.some((i) => i.label === "total" && i.detail === "var total: i32") &&
         typeItems.some((i) => i.label === "scores" && i.detail === "const scores: [3]i32"),
       JSON.stringify(typeItems.filter((i) => ["total", "scores"].includes(i.label))));
+    // Tuple members and the wider inferred-type matrix: every shape
+    // shows its type in hover, hints, completion, and symbols, with
+    // no bare `const name` fallback.
+    const matrixText = `const collections = @import("collections")
+const backdrop = @import("backdrop")
+
+enum Color { Red, Green }
+enum(error) ParseError { Empty, Bad }
+enum Shape { Circle(radius: f64), Unit }
+struct Point { pub x: i32, pub y: i32 }
+
+fn make_pair(): [i32, str] { return [1, "x"] }
+fn fallible(): i32 | ParseError { return 3 }
+
+fn main(): i32 {
+    const i = 42
+    const f = 1.5
+    const b = true
+    const s = "hello"
+    const p = Point { x: 1, y: 2 }
+    const c = Color.Green
+    const e = ParseError.Empty
+    const eu = fallible()
+    const arr = [1, 2, 3]
+    const sl = arr[0..2]
+    const ptr = &p
+    const tup = make_pair()
+    const pair = backdrop.with_cancel()
+    const nested = [tup, 9]
+    const one = [7]
+    const ann: [i32, str] = make_pair()
+    var buf = [0, 0, 0, 0]
+    var xs = collections.list_on_buf(i32, buf[0..4])
+    const Ints = collections.List(i32)
+    comptime const cap = 16
+    const [da, db] = tup
+    var total = 0
+    for item in arr { total += item }
+    for n in 0..3 { total += n }
+    const shape = Shape.Circle(radius: 2.0)
+    switch (shape) {
+        case Shape.Circle => |radius| { total += i32(radius) }
+        case Shape.Unit => { total += 0 }
+    }
+    switch (eu) {
+        case i32 => |ok| { total += ok }
+        case ParseError => |err| { total += 0 }
+    }
+    const m0 = tup.0
+    const m1 = tup.1
+    pair.1.close()
+    return total + i + da + m0 + ann.0 + cap
+}
+`;
+    writeFileSync(join(dir, "matrix.va"), matrixText);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("matrix.va"), languageId: "va", version: 1, text: matrixText },
+    });
+    await sleep(300);
+    const matrixDoc = { uri: uri("matrix.va") };
+    async function matrixHover(needle, offsetInNeedle) {
+      const idx = matrixText.indexOf(needle) + offsetInNeedle;
+      const before = matrixText.slice(0, idx);
+      const line = before.split("\n").length - 1;
+      const character = idx - (before.lastIndexOf("\n") + 1);
+      const result = await request("textDocument/hover", at(matrixDoc, line, character));
+      return result?.contents?.value ?? "";
+    }
+    const matrixHovers = [
+      ["const pair", 7, "const pair: [backdrop.Backdrop, backdrop.CancelSource]"],
+      ["const tup", 7, "const tup: [i32, str]"],
+      ["const nested", 7, "const nested: [[i32, str], i32]"],
+      ["const one", 7, "const one: [i32]"],
+      ["const ann", 7, "const ann: [i32, str]"],
+      ["const Ints", 7, "const Ints = collections.List(i32)"],
+      ["const i =", 7, "const i: i32"],
+      ["const f =", 7, "const f: f64"],
+      ["const b =", 7, "const b: bool"],
+      ["const s =", 7, "const s: str"],
+      ["const p =", 7, "const p: Point"],
+      ["const c =", 7, "const c: Color"],
+      ["const e =", 7, "const e: ParseError"],
+      ["const eu", 7, "const eu: i32 | ParseError"],
+      ["const arr", 7, "const arr: [3]i32"],
+      ["const sl", 7, "const sl: []i32"],
+      ["const ptr", 7, "const ptr: *Point"],
+      ["var xs", 5, "var xs: collections.List(i32)"],
+      ["comptime const cap", 16, "comptime const cap: i32"],
+      ["const [da", 8, "const da: i32"],
+      ["db] = tup", 1, "const db: str"],
+      ["for item", 5, "item: i32"],
+      ["for n in", 5, "n: i32"],
+      ["|radius|", 2, "radius: f64"],
+      ["|ok|", 2, "ok: i32"],
+      ["|err|", 2, "err: ParseError"],
+      ["tup.0", 4, "tup.0: i32"],
+      ["tup.1", 4, "tup.1: str"],
+      ["pair.1.close", 5, "pair.1: backdrop.CancelSource"],
+      ["ann.0", 4, "ann.0: i32"],
+      ["arr[0..2]", 4, "arr[0..2]: []i32"],
+      ["fn make_pair", 4, "fn make_pair(): [i32, str]"],
+      ["backdrop.with_cancel", 10, "fn with_cancel(): [Backdrop, CancelSource]"],
+    ];
+    for (const [needle, offset, expected] of matrixHovers) {
+      const hover = await matrixHover(needle, offset);
+      check(`matrix hover ${expected}`, hover.includes(expected),
+        `needle ${needle} got ${JSON.stringify(hover)}`);
+    }
+    const pairHover = await matrixHover("const pair", 7);
+    check("matrix pair hover is exact",
+      pairHover === "```va\nconst pair: [backdrop.Backdrop, backdrop.CancelSource]\n```",
+      JSON.stringify(pairHover));
+    const tup0Hover = await matrixHover("tup.0", 4);
+    check("matrix tup.0 hover is exact",
+      tup0Hover === "```va\ntup.0: i32\n```", JSON.stringify(tup0Hover));
+    const matrixHints = await request("textDocument/inlayHint", {
+      textDocument: matrixDoc,
+      range: { start: pos(0, 0), end: pos(80, 0) },
+    });
+    const matrixHintMap = new Map();
+    for (const hint of matrixHints.filter((h) => h.kind === 1)) {
+      const lineText = matrixText.split("\n")[hint.position.line];
+      const name = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(lineText.slice(0, hint.position.character))?.[1];
+      if (!matrixHintMap.has(name)) matrixHintMap.set(name, hint.label);
+    }
+    for (const [name, label] of Object.entries({
+      pair: ": [backdrop.Backdrop, backdrop.CancelSource]",
+      tup: ": [i32, str]",
+      nested: ": [[i32, str], i32]",
+      one: ": [i32]",
+      da: ": i32",
+      db: ": str",
+      ok: ": i32",
+      err: ": ParseError",
+      m0: ": i32",
+      m1: ": str",
+    })) {
+      check(`matrix inlay hint ${name} ${label}`,
+        matrixHintMap.get(name) === label,
+        `got ${matrixHintMap.get(name)}`);
+    }
+    const matrixSymbols = await request("textDocument/documentSymbol", { textDocument: matrixDoc });
+    check("matrix symbol detail tuple return",
+      matrixSymbols.some((s) => s.name === "make_pair" && s.detail === "fn make_pair(): [i32, str]"),
+      JSON.stringify(matrixSymbols.map((s) => [s.name, s.detail])));
+    const tupDotIdx = matrixText.indexOf("tup.0") + 4;
+    const tupDotBefore = matrixText.slice(0, tupDotIdx);
+    const tupCompletion = await request("textDocument/completion",
+      at(matrixDoc, tupDotBefore.split("\n").length - 1,
+        tupDotIdx - (tupDotBefore.lastIndexOf("\n") + 1)));
+    const tupItems = Array.isArray(tupCompletion) ? tupCompletion : tupCompletion.items;
+    check("tuple index completion offers members with types",
+      tupItems.some((i) => i.label === "0" && i.detail === "0: i32") &&
+        tupItems.some((i) => i.label === "1" && i.detail === "1: str"),
+      JSON.stringify(tupItems));
+    const matrixReturnIdx = matrixText.indexOf("return total") + 7;
+    const matrixReturnBefore = matrixText.slice(0, matrixReturnIdx);
+    const matrixCompletion = await request("textDocument/completion",
+      at(matrixDoc, matrixReturnBefore.split("\n").length - 1,
+        matrixReturnIdx - (matrixReturnBefore.lastIndexOf("\n") + 1)));
+    const matrixItems = Array.isArray(matrixCompletion) ? matrixCompletion : matrixCompletion.items;
+    check("matrix completion detail tuple and type value",
+      matrixItems.some((i) => i.label === "pair" &&
+        i.detail === "const pair: [backdrop.Backdrop, backdrop.CancelSource]") &&
+        matrixItems.some((i) => i.label === "Ints" &&
+          i.detail === "const Ints = collections.List(i32)") &&
+        matrixItems.some((i) => i.label === "ok" && i.detail === "ok: i32"),
+      JSON.stringify(matrixItems.filter((i) => ["pair", "Ints", "ok"].includes(i.label))));
+    const matrixSem = await request("textDocument/semanticTokens/full", { textDocument: matrixDoc });
+    const semData = matrixSem.data;
+    let semLine = 0, semChar = 0, tupleIndexProperty = false;
+    const tup0Line = matrixText.slice(0, matrixText.indexOf("tup.0")).split("\n").length - 1;
+    for (let k = 0; k + 4 < semData.length; k += 5) {
+      semLine += semData[k];
+      semChar = semData[k] === 0 ? semChar + semData[k + 1] : semData[k + 1];
+      if (semLine === tup0Line && semData[k + 3] === 8) tupleIndexProperty = true;
+    }
+    check("tuple index semantic token is property", tupleIndexProperty,
+      JSON.stringify(semData.slice(0, 50)));
     const bogusText = "fn main(): i32 {\n    const bogus = missing_name\n    const also = missing_fn(1)\n    return 0\n}\n\nfn bad(x) {\n    return x\n}\n";
     writeFileSync(join(dir, "bogus.va"), bogusText);
     notify("textDocument/didOpen", {
