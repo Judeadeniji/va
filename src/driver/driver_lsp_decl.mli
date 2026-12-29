@@ -50,6 +50,9 @@ type decl = {
   dimport : string option;  (** Import literal for module bindings. *)
   dself : string option;
       (** Receiver type name for a method, from its [self] parameter. *)
+  dmethod : string option;
+      (** Receiver method name for a method-only [pub(package)] prefixed
+          definition ([arena_reset] offers [reset]); [None] otherwise. *)
   dparent : string option;  (** Enclosing type name for fields and variants. *)
   dinit : init_hint option;  (** Initializer hint for unannotated bindings. *)
   dparam_spans : (string * Va_base.Span.t * string) list;
@@ -86,6 +89,7 @@ val make :
   ?ty:string list ->
   ?import:string ->
   ?self:string ->
+  ?method_:string ->
   ?parent:string ->
   ?init:init_hint ->
   ?param_spans:(string * Va_base.Span.t * string) list ->

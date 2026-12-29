@@ -96,7 +96,7 @@ pub fn thread_safe_allocator_unchecked(alloc: Allocator): ThreadSafeAllocator {
 
 /// The plain `Allocator` view. Downgrading is always safe; the
 /// result simply no longer carries the class in its type.
-pub fn thread_safe_allocator_allocator(self: ThreadSafeAllocator): Allocator {
+pub fn allocator(self: ThreadSafeAllocator): Allocator {
     return self.inner
 }
 

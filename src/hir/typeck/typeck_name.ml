@@ -393,14 +393,35 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 Hir.Ty_invalid
             | Some { Hir.mem_ty = t; mem_vis = Hir.Pub; _ } -> t
             | Some { Hir.mem_ty = t; _ } when trusted -> t
-            | Some { Hir.mem_ty = t; mem_vis = Hir.Pub_package; _ } ->
+            | Some { Hir.mem_ty = t; mem_vis = Hir.Pub_package; mem_kind; _ } ->
                 if T.is_same_package ctx module_name then t
-                else (
+                else
+                  (* A method-only definition ([pub(package)] prefixed
+                     [self] function) is reached through its receiver,
+                     not as a module member. *)
+                  let method_hint =
+                    match (mem_kind, t) with
+                    | Hir.Member_fn, Hir.Ty_fn fn_ty -> (
+                        match fn_ty.Hir.params with
+                        | (Some "self", _, _) :: _
+                          when String.contains id.name '_' ->
+                            let i = String.index id.name '_' in
+                            let method_name =
+                              String.sub id.name (i + 1)
+                                (String.length id.name - i - 1)
+                            in
+                            ". It is a method: call it on its receiver as `"
+                            ^ method_name ^ "()`"
+                        | _ -> "")
+                    | _ -> ""
+                  in
                   error ctx "E0202" span
                     ("`" ^ id.name
                    ^ "` is pub(package), so it can only be used inside its own \
-                      package. Mark it `pub` if other packages need it");
-                  Hir.Ty_invalid)
+                      package" ^ method_hint
+                   ^ ". Mark it `pub` if other packages need it as a free \
+                      function");
+                  Hir.Ty_invalid
             | Some _ ->
                 error ctx "E0202" span
                   ("`" ^ id.name ^ "` is private to module `" ^ module_name

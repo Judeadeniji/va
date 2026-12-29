@@ -5,7 +5,7 @@ const mem = @import("mem")
 const heap = @import("heap")
 fn main(): void | error {
   var state = heap.gpa()
-  var alloc = state.gpa_allocator()
+  var alloc = state.allocator()
   var src = mem.alloc_slice(u8, alloc, 65536)?
   var dst = mem.alloc_slice(u8, alloc, 65536)?
   for i in 0..65536 { src[i] = u8(i % 251) }

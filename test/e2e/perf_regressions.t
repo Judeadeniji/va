@@ -8,7 +8,7 @@ and sequential spawn/join does not race child teardown.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var state = heap.gpa()
-  >     var alloc = state.gpa_allocator()
+  >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.list_init(i64, alloc)
   >     for i in 0..1000 { xs.push(i64(i))? }
   >     var total: i64 = 0
@@ -227,7 +227,7 @@ lock contention (waiters sleep and wake, stats return to zero).
   > fn work(): i64 {
   >     var total: i64 = 0
   >     for i in 0..20000 {
-  >         var alloc = unsafe { state.gpa_allocator() }
+  >         var alloc = unsafe { state.allocator() }
   >         var xs = mem.alloc_slice(i64, alloc, 64)
   >         if @is_error(xs) { return -1 }
   >         var ys = xs
@@ -256,7 +256,7 @@ lock contention (waiters sleep and wake, stats return to zero).
   >         if !@is_error(rd) { total += rd }
   >         fmt.println("{}", [total])?
   >     }
-  >     const stats = unsafe { state.gpa_stats() }
+  >     const stats = unsafe { state.stats() }
   >     fmt.println("{} {}", [stats.live_allocations, stats.live_bytes])?
   >     return
   > }
@@ -352,7 +352,7 @@ an unused function does not appear in the IR at all.
   >     fmt.write_str(&w, "via-vtable")?
   >     fmt.println("{} {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }, unsafe { va_exported_add(41) }])?
   >     var gpa_state = heap.gpa()
-  >     var alloc = gpa_state.gpa_allocator()
+  >     var alloc = gpa_state.allocator()
   >     var xs: collections.List(i32) = collections.list_init(i32, alloc)
   >     for i in 0..10 { xs.push(i32(i))? }
   >     fmt.println("list {} {}", [xs.len, xs.get(9).?])?

@@ -140,19 +140,36 @@ let method_exists ctx env recv_ty name =
     | _ -> false
   in
   let local_fn =
+    let matches (sym : Name_res.symbol) =
+      match sym.sty with
+      | Hir.Ty_fn fn_ty -> (
+          match fn_ty.Hir.params with
+          | (_, self_ty, _) :: _ -> self_matches ctx recv_ty self_ty
+          | [] -> false)
+      | _ -> false
+    in
     match Name_res.lookup_module env name with
-    | Some { Name_res.sty = Hir.Ty_fn fn_ty; _ } -> (
-        match fn_ty.Hir.params with
-        | (_, self_ty, _) :: _ -> self_matches ctx recv_ty self_ty
-        | [] -> false)
-    | _ -> false
+    | Some sym when matches sym -> true
+    | _ ->
+        List.exists
+          (fun sym ->
+            sym.Name_res.svis = Hir.Pub_package
+            && String.ends_with ~suffix:("_" ^ name) sym.sname
+            && matches sym)
+          (Name_res.module_symbols env)
   in
   let imported =
     List.exists
       (fun (_module_id, members) ->
         List.exists
           (fun (m : Hir.member) ->
-            if m.mem_name <> name || m.mem_vis <> Hir.Pub then false
+            if
+              m.mem_name <> name
+              && not
+                   (m.mem_vis = Hir.Pub_package
+                   && String.ends_with ~suffix:("_" ^ name) m.mem_name)
+              || (m.mem_vis <> Hir.Pub && m.mem_vis <> Hir.Pub_package)
+            then false
             else
               match (m.mem_kind, m.mem_ty) with
               | Hir.Member_fn, Hir.Ty_fn fn_ty -> (

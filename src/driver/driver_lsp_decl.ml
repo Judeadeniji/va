@@ -97,6 +97,9 @@ type decl = {
   dty : string list option;
   dimport : string option;
   dself : string option;
+  dmethod : string option;
+      (** Receiver method name for a method-only [pub(package)] prefixed
+          definition ([arena_reset] offers [reset]); [None] otherwise. *)
   dparent : string option;  (** Enclosing type name for fields and variants. *)
   dinit : init_hint option;
   dparam_spans : (string * Span.t * string) list;
@@ -115,8 +118,8 @@ type decl = {
 
 let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
     ?(doc = "") ?(pub = false) ?(params = []) ?(children = []) ?ty ?import ?self
-    ?parent ?init ?(param_spans = []) ?(synthetic = false) ?(annotated = false)
-    ?init_span () =
+    ?method_ ?parent ?init ?(param_spans = []) ?(synthetic = false)
+    ?(annotated = false) ?init_span () =
   {
     dname = name;
     dspan = span;
@@ -133,6 +136,7 @@ let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
     dty = ty;
     dimport = import;
     dself = self;
+    dmethod = method_;
     dparent = parent;
     dinit = init;
     dparam_spans = param_spans;

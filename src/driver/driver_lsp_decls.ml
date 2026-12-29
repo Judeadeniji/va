@@ -248,7 +248,16 @@ let declarations ?(uri = "") target text =
               ~annotated:(f.fsig.ret <> None) ~params ~children
               ~param_spans:(param_spans f.fsig)
               ?ty:(Option.bind f.fsig.ret type_path)
-              ?self:(self_type f.fsig) ();
+              ?self:(self_type f.fsig)
+              ?method_:
+                (match (f.fvis, self_type f.fsig) with
+                | A.Pub_package, Some _ when String.contains f.fname.name '_' ->
+                    let i = String.index f.fname.name '_' in
+                    Some
+                      (String.sub f.fname.name (i + 1)
+                         (String.length f.fname.name - i - 1))
+                | _ -> None)
+              ();
           ]
       | A.Item_struct s ->
           let pub = is_pub s.svis in

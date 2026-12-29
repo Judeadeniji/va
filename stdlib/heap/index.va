@@ -8,7 +8,7 @@
 /// - `fixed(buf)` bumps through a caller-provided buffer.
 /// - `arena(backing, capacity)` bumps through chunks from a backing
 ///   allocator, growing by adding chunks, and releases everything
-///   at once with `arena_reset` or `arena_deinit`.
+///   at once with `reset()` or `deinit()` on the arena.
 /// - `page()` asks the operating system for whole pages, one
 ///   mapping per allocation. Stateless and thread-safe. Hosted
 ///   only; rejected in freestanding builds.
@@ -17,7 +17,7 @@
 /// - `debug(backing)` wraps another allocator and detects double
 ///   free, foreign free, length/alignment mismatch, use of a freed
 ///   block in resize/remap, canary corruption, and leaks at
-///   `debug_deinit`. Detection is not prevention: it reports
+///   `deinit()` on the debug allocator. Detection is not prevention: it reports
 ///   contract violations, it does not make them impossible.
 ///
 /// `fixed` and `arena` are single-threaded: do not share one, or an
@@ -473,9 +473,9 @@ pub fn page_thread_safe(): mem.ThreadSafeAllocator {
 // its usable space. Allocation bumps through the current chunk;
 // when it fills, the arena moves to the next retained chunk or
 // allocates a new one, doubling the chunk size up to 1 MiB.
-// Individual frees do nothing. `arena_reset` rewinds to the first
-// chunk and keeps the chain for reuse; `arena_reset_free` releases
-// every chunk but the first; `arena_deinit` releases all of them.
+// Individual frees do nothing. `reset()` rewinds to the first
+// chunk and keeps the chain for reuse; `reset_free()` releases
+// every chunk but the first; `deinit()` releases all of them.
 // ---------------------------------------------------------------------
 
 const ARENA_HEADER: usize = 64
@@ -619,7 +619,7 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// anything else reports failure and stays valid, so containers
 /// grow through the allocate-copy path. Individual frees do
 /// nothing; reset or deinit reclaims everything at once.
-pub fn arena_allocator(self: *Arena): mem.Allocator {
+pub(package) fn arena_allocator(self: *Arena): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return mem.Allocator { ctx: ctx, alloc: arena_alloc, resize: arena_resize, remap: arena_remap, free: arena_free }
 }
@@ -637,7 +637,7 @@ fn arena_first_chunk(self: *Arena): void {
 
 /// Total bytes reserved from the backing allocator across every
 /// chunk, headers included.
-pub fn arena_reserved(self: *Arena): usize {
+pub(package) fn arena_reserved(self: *Arena): usize {
     if self.chunk == null { return 0 }
     var total: usize = 0
     var chunk = self.chunk
@@ -659,7 +659,7 @@ pub fn arena_reserved(self: *Arena): usize {
 
 /// Rewind to the first chunk, keeping every chunk for reuse.
 /// Everything allocated from the arena is invalidated.
-pub fn arena_reset(self: *Arena): void {
+pub(package) fn arena_reset(self: *Arena): void {
     arena_first_chunk(self)
     if self.chunk != null {
         var doubled = (self.chunk_len - ARENA_HEADER) * 2
@@ -672,7 +672,7 @@ pub fn arena_reset(self: *Arena): void {
 
 /// Rewind and release every chunk except the first back to the
 /// backing allocator. Everything allocated is invalidated.
-pub fn arena_reset_free(self: *Arena): void {
+pub(package) fn arena_reset_free(self: *Arena): void {
     arena_first_chunk(self)
     if self.chunk == null { return }
     var backing = self.backing
@@ -692,7 +692,7 @@ pub fn arena_reset_free(self: *Arena): void {
 /// Release every chunk to the backing allocator. Everything
 /// allocated from the arena is invalidated, and the arena must
 /// not be used again.
-pub fn arena_deinit(self: *Arena): void {
+pub(package) fn arena_deinit(self: *Arena): void {
     arena_first_chunk(self)
     var backing = self.backing
     var chunk = self.chunk
@@ -747,7 +747,7 @@ pub struct GpaStats {
 }
 
 /// A fresh general-purpose allocator. Keep the value alive while
-/// its allocations live; call `gpa_deinit` to return its chunks.
+/// its allocations live; call `deinit()` to return its chunks.
 pub fn gpa(): Gpa {
     var state: Gpa
     return state
@@ -966,7 +966,7 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// different thread than they were made on. Resize succeeds when
 /// the new size fits the same size class (or the page mapping);
 /// remap moves otherwise, and `null` leaves the original valid.
-pub fn gpa_allocator(self: *Gpa): mem.Allocator {
+pub(package) fn gpa_allocator(self: *Gpa): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return mem.Allocator { ctx: ctx, alloc: gpa_alloc, resize: gpa_resize, remap: gpa_remap, free: gpa_free }
 }
@@ -978,7 +978,7 @@ pub fn thread_safe_allocator(self: *Gpa): mem.ThreadSafeAllocator {
 }
 
 /// Current live bytes, live allocations, and OS pages held.
-pub fn gpa_stats(self: *Gpa): GpaStats {
+pub(package) fn gpa_stats(self: *Gpa): GpaStats {
     lock_word(&self.lock_word)
     const stats = GpaStats { live_bytes: self.live_bytes, live_allocations: self.live_allocations, pages_held: self.pages_held }
     unlock_word(&self.lock_word)
@@ -990,7 +990,7 @@ pub fn gpa_stats(self: *Gpa): GpaStats {
 /// allocations are invalidated; live page-path allocations (above
 /// 32 KiB or over-aligned) are not tracked by chunk and remain the
 /// caller's to free before deinit. The GPA must not be used again.
-pub fn gpa_deinit(self: *Gpa): usize {
+pub(package) fn gpa_deinit(self: *Gpa): usize {
     lock_word(&self.lock_word)
     const leaked = self.live_allocations
     var chunk = self.chunks
@@ -1021,7 +1021,7 @@ pub fn gpa_deinit(self: *Gpa): usize {
 // foreign free, length and alignment mismatch, resize/remap of a
 // freed or foreign block, and canary corruption, and reports
 // leaks at deinit. A detected violation is counted, remembered in
-// `debug_last_violation`, and the offending operation is refused
+// `last_violation()`, and the offending operation is refused
 // or completed with the recorded values, so the backing allocator
 // is not corrupted by the mistake being reported. Poison fills
 // fresh allocations with 0xCD (before the safe helpers zero them,
@@ -1427,13 +1427,13 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
 
 /// The `mem.Allocator` view of this debug wrapper. Bookkeeping is
 /// locked; thread safety otherwise inherits the backing allocator.
-pub fn debug_allocator(self: *DebugAllocator): mem.Allocator {
+pub(package) fn debug_allocator(self: *DebugAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return mem.Allocator { ctx: ctx, alloc: debug_alloc, resize: debug_resize, remap: debug_remap, free: debug_free }
 }
 
 /// How many contract violations have been detected so far.
-pub fn debug_violations(self: *DebugAllocator): usize {
+pub(package) fn debug_violations(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     const count = self.violations
     unlock_word(&self.lock_word)
@@ -1441,7 +1441,7 @@ pub fn debug_violations(self: *DebugAllocator): usize {
 }
 
 /// The most recent violation detected, or `DebugViolation.None`.
-pub fn debug_last_violation(self: *DebugAllocator): DebugViolation {
+pub(package) fn debug_last_violation(self: *DebugAllocator): DebugViolation {
     lock_word(&self.lock_word)
     const kind = self.last_violation
     unlock_word(&self.lock_word)
@@ -1449,7 +1449,7 @@ pub fn debug_last_violation(self: *DebugAllocator): DebugViolation {
 }
 
 /// Allocations currently live through this wrapper.
-pub fn debug_live_count(self: *DebugAllocator): usize {
+pub(package) fn debug_live_count(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     var count: usize = 0
     var i: usize = 0
@@ -1463,7 +1463,7 @@ pub fn debug_live_count(self: *DebugAllocator): usize {
 
 /// Bytes currently live through this wrapper, as requested by
 /// callers (canary and offset bytes are not counted).
-pub fn debug_live_bytes(self: *DebugAllocator): usize {
+pub(package) fn debug_live_bytes(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     var total: usize = 0
     var i: usize = 0
@@ -1479,7 +1479,7 @@ pub fn debug_live_bytes(self: *DebugAllocator): usize {
 /// count a leak as a violation when there are any, and release the
 /// bookkeeping. Leaked blocks themselves are not freed; they stay
 /// owned by whoever leaked them. The wrapper must not be used again.
-pub fn debug_deinit(self: *DebugAllocator): usize {
+pub(package) fn debug_deinit(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     var live: usize = 0
     var i: usize = 0
@@ -1537,11 +1537,11 @@ test "fixed and arena allocators" {
     assert(!@is_error(ar), "arena creation succeeds")
     if !@is_error(ar) {
         var owned = ar
-        var view = owned.arena_allocator()
+        var view = owned.allocator()
         const block = mem.alloc_bytes(view, 32, 8)
         assert(!@is_error(block), "arena alloc succeeds")
-        owned.arena_reset()
-        owned.arena_deinit()
+        owned.reset()
+        owned.deinit()
     }
 }
 
@@ -1551,7 +1551,7 @@ test "arena grows, resets, and releases chunks" {
     assert(!@is_error(ar), "arena over page succeeds")
     if @is_error(ar) { return }
     var owned = ar
-    var view = owned.arena_allocator()
+    var view = owned.allocator()
     var i: usize = 0
     while i < 40 {
         var block = mem.alloc_slice(u64, view, 16)
@@ -1559,17 +1559,17 @@ test "arena grows, resets, and releases chunks" {
         if !@is_error(block) { block[15] = u64(i) }
         i = i + 1
     }
-    assert(owned.arena_reserved() > 64, "arena reserved grew")
-    const reserved = owned.arena_reserved()
-    owned.arena_reset()
+    assert(owned.reserved() > 64, "arena reserved grew")
+    const reserved = owned.reserved()
+    owned.reset()
     var again = mem.alloc_slice(u64, view, 16)
     assert(!@is_error(again), "arena alloc after reset")
-    assert(owned.arena_reserved() == reserved, "reset keeps chunks")
-    owned.arena_reset_free()
-    assert(owned.arena_reserved() < reserved, "reset_free releases chunks")
+    assert(owned.reserved() == reserved, "reset keeps chunks")
+    owned.reset_free()
+    assert(owned.reserved() < reserved, "reset_free releases chunks")
     var large = mem.alloc_bytes(view, 200000, 16)
     assert(!@is_error(large), "arena large dedicated chunk")
-    owned.arena_deinit()
+    owned.deinit()
 }
 
 test "page allocator alignment, resize, remap, free" {
@@ -1620,7 +1620,7 @@ test "page allocator alignment, resize, remap, free" {
 
 test "gpa size classes, stats, page path" {
     var state = gpa()
-    var alloc = state.gpa_allocator()
+    var alloc = state.allocator()
     assert(mem.is_valid_allocator(alloc), "gpa allocator is valid")
     var a = mem.alloc_slice(u8, alloc, 24)
     var b = mem.alloc_slice(u8, alloc, 100)
@@ -1629,7 +1629,7 @@ test "gpa size classes, stats, page path" {
     if !@is_error(a) { a[0] = 1 }
     if !@is_error(b) { b[99] = 2 }
     if !@is_error(c) { c[999] = 3 }
-    var stats = state.gpa_stats()
+    var stats = state.stats()
     assert(stats.live_allocations == 3, "gpa counts live allocations")
     assert(stats.live_bytes == 24 + 100 + 8000, "gpa counts live bytes")
     assert(stats.pages_held > 0, "gpa holds pages")
@@ -1661,7 +1661,7 @@ test "gpa size classes, stats, page path" {
         assert(mem.ptr_is_aligned(u8, over_owned, 4096), "gpa over-aligned pointer")
         unsafe { mem.free_bytes(alloc, over_owned, 64, 4096) }
     }
-    stats = state.gpa_stats()
+    stats = state.stats()
     assert(stats.live_allocations == 0, "gpa all freed")
     assert(stats.live_bytes == 0, "gpa no live bytes")
     // Every size-class boundary, plus one byte past it: alloc,
@@ -1687,46 +1687,46 @@ test "gpa size classes, stats, page path" {
         }
         size = size * 2
     }
-    stats = state.gpa_stats()
+    stats = state.stats()
     assert(stats.live_allocations == 0, "gpa boundary all freed")
     assert(stats.live_bytes == 0, "gpa boundary no live bytes")
-    assert(state.gpa_deinit() == 0, "gpa deinit no leaks")
+    assert(state.deinit() == 0, "gpa deinit no leaks")
 }
 
 test "debug allocator detects contract violations" {
     var pages = page()
     var state = debug(pages)
-    var alloc = state.debug_allocator()
+    var alloc = state.allocator()
     var xs = mem.alloc_slice(i32, alloc, 4)
     assert(!@is_error(xs), "debug alloc succeeds")
     if @is_error(xs) { return }
     var xs_owned = xs
     xs_owned[0] = 42
-    assert(state.debug_live_count() == 1, "debug counts live")
-    assert(state.debug_live_bytes() == 16, "debug counts live bytes")
+    assert(state.live_count() == 1, "debug counts live")
+    assert(state.live_bytes() == 16, "debug counts live bytes")
     var grown = mem.remap_slice(i32, alloc, xs_owned, 64)
     assert(grown != null, "debug remap succeeds")
     if grown == null { return }
     assert(grown.?[0] == 42, "debug remap keeps values")
     mem.free_slice(i32, alloc, grown.?)
-    assert(state.debug_violations() == 0, "no violations yet")
+    assert(state.violations() == 0, "no violations yet")
     // Double free is detected and refused.
     mem.free_slice(i32, alloc, grown.?)
-    assert(state.debug_violations() == 1, "double free detected")
-    assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free named")
+    assert(state.violations() == 1, "double free detected")
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free named")
     // Foreign free is detected and refused.
     var storage: [64]u8
     var storage_ptr: [*]u8 = unsafe { @ptr_cast(&storage[0]) }
     var foreign = unsafe { mem.slice_from_ptr(u8, storage_ptr, 64) }
     mem.free_slice(u8, alloc, foreign)
-    assert(state.debug_last_violation() == DebugViolation.ForeignFree, "foreign free detected")
+    assert(state.last_violation() == DebugViolation.ForeignFree, "foreign free detected")
     // Length mismatch is detected; the block is still released.
     var ys = mem.alloc_slice(i32, alloc, 4)
     assert(!@is_error(ys), "debug second alloc")
     if !@is_error(ys) {
         var wrong = unsafe { mem.slice_from_ptr(i32, mem.ptr_from_slice(i32, ys), 2) }
         mem.free_slice(i32, alloc, wrong)
-        assert(state.debug_last_violation() == DebugViolation.LengthMismatch, "length mismatch detected")
+        assert(state.last_violation() == DebugViolation.LengthMismatch, "length mismatch detected")
     }
     // Resize of a freed block is detected.
     var zs = mem.alloc_slice(i32, alloc, 2)
@@ -1735,7 +1735,7 @@ test "debug allocator detects contract violations" {
         mem.free_slice(i32, alloc, zs)
         var resized = mem.resize_slice(i32, alloc, zs, 8)
         assert(resized == null, "resize freed refused")
-        assert(state.debug_last_violation() == DebugViolation.ResizeFreed, "resize freed detected")
+        assert(state.last_violation() == DebugViolation.ResizeFreed, "resize freed detected")
     }
     // Canary corruption is detected at free.
     var ws = mem.alloc_slice(u8, alloc, 8)
@@ -1744,19 +1744,19 @@ test "debug allocator detects contract violations" {
         var raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(u8, ws)) }
         unsafe { raw[8] = 0 }
         mem.free_slice(u8, alloc, ws)
-        assert(state.debug_last_violation() == DebugViolation.CanaryCorrupted, "canary detected")
+        assert(state.last_violation() == DebugViolation.CanaryCorrupted, "canary detected")
     }
     // Leak is reported at deinit.
     var leaked = mem.alloc_slice(i32, alloc, 1)
     assert(!@is_error(leaked), "debug leak alloc")
-    assert(state.debug_deinit() == 1, "leak reported")
-    assert(state.debug_last_violation() == DebugViolation.Leak, "leak named")
+    assert(state.deinit() == 1, "leak reported")
+    assert(state.last_violation() == DebugViolation.Leak, "leak named")
 }
 
 test "debug allocator churn keeps detection" {
     var pages = page()
     var state = debug(pages)
-    var alloc = state.debug_allocator()
+    var alloc = state.allocator()
     // Many live blocks at once, freed in allocation order: the
     // pointer index grows and every lookup still finds its record.
     var blocks: [1000][]u8
@@ -1771,20 +1771,20 @@ test "debug allocator churn keeps detection" {
         blocks[i] = owned
         i = i + 1
     }
-    assert(state.debug_live_count() == 1000, "debug churn counts live")
+    assert(state.live_count() == 1000, "debug churn counts live")
     i = 0
     while i < 1000 {
         assert(blocks[i][31] == 7, "debug churn block intact")
         mem.free_slice(u8, alloc, blocks[i])
         i = i + 1
     }
-    assert(state.debug_live_count() == 0, "debug churn all freed")
-    assert(state.debug_violations() == 0, "debug churn no violations")
+    assert(state.live_count() == 0, "debug churn all freed")
+    assert(state.violations() == 0, "debug churn no violations")
     // A double free after churn is still detected, and a remap
     // that moves re-keys the record so freeing the moved block
     // works and freeing it again is detected.
     mem.free_slice(u8, alloc, blocks[500])
-    assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free after churn detected")
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free after churn detected")
     var xs = mem.alloc_slice(u8, alloc, 32)
     assert(!@is_error(xs), "debug remap alloc succeeds")
     if @is_error(xs) { return }
@@ -1792,8 +1792,8 @@ test "debug allocator churn keeps detection" {
     assert(moved != null, "debug remap grows")
     if moved == null { return }
     mem.free_slice(u8, alloc, moved.?)
-    assert(state.debug_live_count() == 0, "debug remapped block freed")
+    assert(state.live_count() == 0, "debug remapped block freed")
     mem.free_slice(u8, alloc, moved.?)
-    assert(state.debug_last_violation() == DebugViolation.DoubleFree, "double free of moved block detected")
-    assert(state.debug_deinit() == 0, "debug churn no leaks")
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free of moved block detected")
+    assert(state.deinit() == 0, "debug churn no leaks")
 }

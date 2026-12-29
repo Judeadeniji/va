@@ -110,10 +110,21 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                | Hir.Ty_named path -> (
                    match T.struct_fields ctx path with
                    | Some fields ->
-                       List.exists (fun f -> f.Hir.fname = id.name) fields
+                       List.exists
+                         (fun f ->
+                           f.Hir.fname = id.name
+                           &&
+                           match f.Hir.fty with
+                           | Hir.Ty_fn _ -> true
+                           | _ -> false)
+                         fields
                    | None -> false)
                | Hir.Ty_record fields ->
-                   List.exists (fun (n, _, _) -> n = id.name) fields
+                   List.exists
+                     (fun (n, ty, _) ->
+                       n = id.name
+                       && match ty with Hir.Ty_fn _ -> true | _ -> false)
+                     fields
                | _ -> false ->
             (* A function-typed field is called as a value, not a method. *)
             None
@@ -141,8 +152,13 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                   List.exists
                     (fun (m : Hir.member) ->
                       match (m.mem_kind, m.mem_ty, m.mem_vis) with
-                      | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
-                        when m.mem_name = id.name -> (
+                      | ( Hir.Member_fn,
+                          Hir.Ty_fn fn_ty,
+                          (Hir.Pub | Hir.Pub_package) )
+                        when m.mem_name = id.name
+                             || m.mem_vis = Hir.Pub_package
+                                && String.ends_with ~suffix:("_" ^ id.name)
+                                     m.mem_name -> (
                           match fn_ty.Hir.params with
                           | (Some "self", self_ty, _) :: _ ->
                               T.assignable ctx recv_ty self_ty
@@ -178,47 +194,86 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                             callee.espan,
                           hargs ))
                      span)
-            | Some _ -> None
-            | None -> (
-                (* Free function with self first parameter (D-FUN-4/6). *)
-                match Name_res.lookup_module env id.name with
-                | Some sym -> (
+            | Some _ | None -> (
+                (* Free function with self first parameter (D-FUN-4/6).
+                   When several owners in one module share a method
+                   name ([allocator], [reset], [deinit]) the defining
+                   functions cannot all carry that name, so a
+                   method-only definition is [pub(package)] and
+                   prefixed by owner ([arena_reset]); the receiver
+                   type selects it, here and across modules. The
+                   prefixed name is not a public free function. *)
+                let local_candidate =
+                  let matches ~require_self (sym : Name_res.symbol) =
                     match sym.sty with
                     | Hir.Ty_fn fn_ty -> (
                         match fn_ty.Hir.params with
-                        | (_, self_ty, _) :: _
-                          when T.assignable ctx recv_ty self_ty
-                               || self_ty = Hir.Ty_pointer recv_ty
-                               || recv_ty = Hir.Ty_pointer self_ty ->
-                            check_receiver fn_ty;
-                            let hargs =
-                              check_args_against ctx env span fn_ty args
-                                ~check_expr ~skip_first:true
-                            in
-                            Some
-                              (Typeck_call_fmt.mk fn_ty.Hir.ret
-                                 (Hir.Expr_call
-                                    ( Hir.Call_method,
-                                      Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
-                                        (Hir.Expr_field (hrecv, id.name))
-                                        callee.espan,
-                                      {
-                                        Hir.aname = None;
-                                        aspread = false;
-                                        aexpr = hrecv;
-                                        aspan = recv.espan;
-                                      }
-                                      :: hargs ))
-                                 span)
+                        | (pname, self_ty, _) :: _
+                          when ((not require_self) || pname = Some "self")
+                               && (T.assignable ctx recv_ty self_ty
+                                  || self_ty = Hir.Ty_pointer recv_ty
+                                  || recv_ty = Hir.Ty_pointer self_ty) ->
+                            Some (sym.sname, fn_ty)
                         | _ -> None)
-                    | _ -> None)
+                    | _ -> None
+                  in
+                  match Name_res.lookup_module env id.name with
+                  | Some sym -> (
+                      match matches ~require_self:false sym with
+                      | Some _ as hit -> hit
+                      | None ->
+                          List.find_map
+                            (fun sym ->
+                              if
+                                sym.Name_res.svis = Hir.Pub_package
+                                && String.ends_with ~suffix:("_" ^ id.name)
+                                     sym.sname
+                              then matches ~require_self:true sym
+                              else None)
+                            (Name_res.module_symbols env))
+                  | None ->
+                      List.find_map
+                        (fun sym ->
+                          if
+                            sym.Name_res.svis = Hir.Pub_package
+                            && String.ends_with ~suffix:("_" ^ id.name)
+                                 sym.sname
+                          then matches ~require_self:true sym
+                          else None)
+                        (Name_res.module_symbols env)
+                in
+                match local_candidate with
+                | Some (fname, fn_ty) ->
+                    check_receiver fn_ty;
+                    let hargs =
+                      check_args_against ctx env span fn_ty args ~check_expr
+                        ~skip_first:true
+                    in
+                    Some
+                      (Typeck_call_fmt.mk fn_ty.Hir.ret
+                         (Hir.Expr_call
+                            ( Hir.Call_method,
+                              Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
+                                (Hir.Expr_field (hrecv, fname))
+                                callee.espan,
+                              {
+                                Hir.aname = None;
+                                aspread = false;
+                                aexpr = hrecv;
+                                aspan = recv.espan;
+                              }
+                              :: hargs ))
+                         span)
                 | None -> (
                     (* Cross-module method: a pub free function in an
                        imported module whose first parameter is [self]
                        of the receiver type. Identity is the defining
                        module, carried in the field name for MIR. *)
-                    let name_matches mname =
+                    let name_matches (m : Hir.member) =
+                      let mname = m.mem_name in
                       mname = id.name
+                      || m.mem_vis = Hir.Pub_package
+                         && String.ends_with ~suffix:("_" ^ id.name) mname
                       ||
                       (* Concrete sync atomic types share method names
                          ([load], [fetch_add], ...) that VA free
@@ -269,8 +324,10 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                           List.filter_map
                             (fun (m : Hir.member) ->
                               match (m.mem_kind, m.mem_ty, m.mem_vis) with
-                              | Hir.Member_fn, Hir.Ty_fn fn_ty, Hir.Pub
-                                when name_matches m.mem_name -> (
+                              | ( Hir.Member_fn,
+                                  Hir.Ty_fn fn_ty,
+                                  (Hir.Pub | Hir.Pub_package) )
+                                when name_matches m -> (
                                   match fn_ty.Hir.params with
                                   | (Some "self", self_ty, _) :: _
                                     when T.assignable ctx recv_ty self_ty

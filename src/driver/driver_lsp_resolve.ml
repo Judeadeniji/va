@@ -145,7 +145,7 @@ let members_of_literal ?(roots = []) ~documents ~uri target literal =
     match located with
     | Some (dep_uri, dep_text) ->
         declarations ~uri:dep_uri target dep_text
-        |> List.filter (fun d -> d.dpub)
+        |> List.filter (fun d -> d.dpub && d.dmethod = None)
     | None -> []
   in
   let synthetic_uri, locatable =
@@ -282,6 +282,10 @@ and members_of_type_fuel ~roots ~documents ~uri target text fuel type_decl =
         d.dkind = KFn
         && d.dself = Some type_decl.dname
         && (type_decl.duri = uri || d.dpub))
+    |> List.map (fun d ->
+        match d.dmethod with
+        | Some method_name -> { d with dname = method_name }
+        | None -> d)
   in
   let own = type_decl.dchildren @ methods in
   (* A type alias has no fields or methods of its own; the aliased

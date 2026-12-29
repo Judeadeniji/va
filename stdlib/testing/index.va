@@ -95,25 +95,25 @@ fn failing_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 }
 
 /// The `mem.Allocator` view of this failing allocator.
-pub fn failing_allocator(self: *FailingAllocator): mem.Allocator {
+pub(package) fn failing_allocator(self: *FailingAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return mem.Allocator { ctx: ctx, alloc: failing_alloc, resize: failing_resize, remap: failing_remap, free: failing_free }
 }
 
 /// Successful allocations so far (moving remaps included).
-pub fn failing_allocations(self: *FailingAllocator): usize {
+pub(package) fn failing_allocations(self: *FailingAllocator): usize {
     return self.allocations
 }
 
 /// Injected failures so far.
-pub fn failing_failures(self: *FailingAllocator): usize {
+pub(package) fn failing_failures(self: *FailingAllocator): usize {
     return self.failures
 }
 
 /// Move the failure point. Setting it above the current allocation
 /// count lets later allocations succeed again, which is how an
 /// exhaustive OOM loop reuses one wrapper.
-pub fn failing_set_fail_after(self: *FailingAllocator, fail_after: usize): void {
+pub(package) fn failing_set_fail_after(self: *FailingAllocator, fail_after: usize): void {
     self.fail_after = fail_after
     return
 }
@@ -122,7 +122,7 @@ test "failing allocator injects out of memory" {
     var storage: [4096]u8
     var fx = heap.fixed(storage[0..4096])
     var state = failing(fx.allocator(), 2)
-    var alloc = state.failing_allocator()
+    var alloc = state.allocator()
     var a = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(a), "first allocation succeeds")
     var b = mem.alloc_slice(u8, alloc, 16)
@@ -131,8 +131,8 @@ test "failing allocator injects out of memory" {
     assert(@is_error(c), "third allocation fails")
     var d = mem.alloc_slice(u8, alloc, 16)
     assert(@is_error(d), "later allocations keep failing")
-    assert(state.failing_allocations() == 2, "counts successes")
-    assert(state.failing_failures() == 2, "counts failures")
+    assert(state.allocations() == 2, "counts successes")
+    assert(state.failures() == 2, "counts failures")
     // Empty allocations never reach the vtable and never fail.
     var empty = mem.alloc_slice(u8, alloc, 0)
     assert(!@is_error(empty), "empty allocation succeeds")
@@ -149,7 +149,7 @@ test "failing allocator injects out of memory" {
             assert(resized.?.len == 32, "original still valid")
         }
     }
-    state.failing_set_fail_after(100)
+    state.set_fail_after(100)
     var e = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(e), "raising the limit lets allocations succeed")
 }

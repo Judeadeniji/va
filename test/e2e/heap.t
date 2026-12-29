@@ -46,7 +46,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     var ar0 = heap.arena(pages, 64)
   >     if @is_error(ar0) { return 7 }
   >     var ar = ar0
-  >     var aview = ar.arena_allocator()
+  >     var aview = ar.allocator()
   >     var i: usize = 0
   >     while i < 40 {
   >         var block0 = mem.alloc_slice(u64, aview, 16)
@@ -55,12 +55,12 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >         block[15] = u64(i)
   >         i = i + 1
   >     }
-  >     ar.arena_reset()
-  >     ar.arena_deinit()
+  >     ar.reset()
+  >     ar.deinit()
   >     var state0 = mem.create_init(heap.Gpa, pages, heap.gpa())
   >     if @is_error(state0) { return 9 }
   >     var state = state0
-  >     var alloc = state.gpa_allocator()
+  >     var alloc = state.allocator()
   >     var total: i32 = 0
   >     thread.scope {
   >         // The erased mem.Allocator does not cross threads in safe
@@ -82,27 +82,27 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     }
   >     if total != 200 * (2 + 3 + 4 + 5) { return 10 }
   >     var dbg = heap.debug(alloc)
-  >     var dalloc = dbg.debug_allocator()
+  >     var dalloc = dbg.allocator()
   >     var xs0 = mem.alloc_slice(i32, dalloc, 4)
   >     if @is_error(xs0) { return 11 }
   >     var xs = xs0
   >     xs[0] = 42
   >     mem.free_slice(i32, dalloc, xs)
   >     mem.free_slice(i32, dalloc, xs)
-  >     if dbg.debug_violations() != 1 { return 12 }
-  >     if dbg.debug_last_violation() != heap.DebugViolation.DoubleFree { return 13 }
-  >     if dbg.debug_deinit() != 0 { return 14 }
+  >     if dbg.violations() != 1 { return 12 }
+  >     if dbg.last_violation() != heap.DebugViolation.DoubleFree { return 13 }
+  >     if dbg.deinit() != 0 { return 14 }
   >     var failing = testing.failing(alloc, 1)
-  >     var falloc = failing.failing_allocator()
+  >     var falloc = failing.allocator()
   >     var one0 = mem.alloc_slice(u8, falloc, 16)
   >     if @is_error(one0) { return 15 }
   >     var one = one0
   >     var two = mem.alloc_slice(u8, falloc, 16)
   >     if !@is_error(two) { return 16 }
   >     mem.free_slice(u8, falloc, one)
-  >     var stats = state.gpa_stats()
+  >     var stats = state.stats()
   >     if stats.live_allocations != 0 { return 17 }
-  >     if state.gpa_deinit() != 0 { return 18 }
+  >     if state.deinit() != 0 { return 18 }
   >     mem.destroy(heap.Gpa, pages, state)
   >     return 42
   > }
@@ -157,3 +157,36 @@ Freestanding builds reject the hosted page and GPA allocators:
   $ ../../src/main.exe check --freestanding freestanding_heap.va 2>&1 | grep -c "needs a hosted runtime"; ../../src/main.exe check --freestanding freestanding_heap.va 2>/dev/null; echo exit=$?
   1
   exit=1
+
+Owner operations are receiver methods. The old prefixed free-function
+spellings are package-internal definitions, rejected from user code with
+the method form named:
+  $ cat > prefixed.va <<'EOF'
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var arena = heap.arena(heap.page(), 128)
+  >     if @is_error(arena) { return 1 }
+  >     var owned = arena
+  >     heap.arena_reset(&owned)
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check prefixed.va 2>&1 | grep -c "call it on its receiver as .reset()."; ../../src/main.exe check prefixed.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > prefixed_method.va <<'EOF'
+  > const heap = @import("heap")
+  > const testing = @import("testing")
+  > fn main(): i32 {
+  >     var owned = heap.arena(heap.page(), 128)
+  >     if @is_error(owned) { return 1 }
+  >     var arena = owned
+  >     arena.reset()
+  >     arena.deinit()
+  >     var failing = testing.failing(heap.page(), 0)
+  >     _ = failing.allocator()
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run prefixed_method.va 2>/dev/null; echo exit=$?
+  exit=42

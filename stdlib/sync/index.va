@@ -828,7 +828,7 @@ fn decref_state(state: *u8): void {
 }
 
 fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align: usize): *u8 | mem.AllocError {
-    var inner = mem.thread_safe_allocator_allocator(alloc)
+    var inner = alloc.allocator()
     const raw = mem.alloc_bytes(inner, total, align)?
     var state: *u8 = unsafe { @ptr_cast(raw) }
     const h = hdr(state)

@@ -5,7 +5,7 @@ const heap = @import("heap")
 const collections = @import("collections")
 fn main(): void | error {
   var state = heap.gpa()
-  var alloc = state.gpa_allocator()
+  var alloc = state.allocator()
   const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
   const eq = fn(a: i64, b: i64): bool { return a == b }
   var m: collections.Map(i64, i64) = collections.map_init(i64, i64, alloc, hash, eq)

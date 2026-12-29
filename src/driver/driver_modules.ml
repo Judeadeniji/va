@@ -406,18 +406,33 @@ let read_source path =
 
 (* Members of a file marked pub(package): visible inside its package,
    rejected from any other package. *)
+(* Each member with its receiver method name when it is a method-only
+   definition: a [pub(package)] owner-prefixed function whose first
+   parameter is [self] ([arena_reset] is called as [arena.reset()]). *)
 let pub_package_members_of_items items =
   List.filter_map
     (fun (item : Va_syntax.Ast.item) ->
       let open Va_syntax.Ast in
       match item.idesc with
-      | Item_fn { fname; fvis = Pub_package; _ } -> Some fname.name
-      | Item_struct { sname; svis = Pub_package; _ } -> Some sname.name
-      | Item_enum { ename; evis = Pub_package; _ } -> Some ename.name
-      | Item_type_alias { tname; tvis = Pub_package; _ } -> Some tname.name
+      | Item_fn { fname; fvis = Pub_package; fsig; _ } ->
+          let method_name =
+            match fsig.params with
+            | { pdesc = Param_name id; _ } :: _
+              when id.name = "self" && String.contains fname.name '_' ->
+                let i = String.index fname.name '_' in
+                Some
+                  (String.sub fname.name (i + 1)
+                     (String.length fname.name - i - 1))
+            | _ -> None
+          in
+          Some (fname.name, method_name)
+      | Item_struct { sname; svis = Pub_package; _ } -> Some (sname.name, None)
+      | Item_enum { ename; evis = Pub_package; _ } -> Some (ename.name, None)
+      | Item_type_alias { tname; tvis = Pub_package; _ } ->
+          Some (tname.name, None)
       | Item_binding
           { bpattern = { pat_desc = Pat_name id; _ }; bvis = Pub_package; _ } ->
-          Some id.name
+          Some (id.name, None)
       | _ -> None)
     items
 
@@ -551,15 +566,23 @@ let check_import_graph ?target ~skip_manifest entry =
         | Some (_, pub_members, target_bindings) -> (
             if
               package_identity target_file <> caller_package
-              && List.mem member pub_members
+              && List.mem_assoc member pub_members
             then
+              let hint =
+                match List.assoc_opt member pub_members with
+                | Some (Some method_name) ->
+                    Printf.sprintf
+                      " It is a method: call it on its receiver as `%s()`."
+                      method_name
+                | _ -> ""
+              in
               Error
                 (Printf.sprintf
                    "error[E0202]: `%s` is marked pub(package) in %s, so it can \
-                    only be used inside its own package, not from %s. Mark it \
-                    `pub` there if other packages should use it, or move the \
-                    caller into that package"
-                   member target_file caller)
+                    only be used inside its own package, not from %s.%s Mark \
+                    it `pub` there if other packages should use it as a free \
+                    function, or move the caller into that package"
+                   member target_file caller hint)
             else
               match rest with
               | [] -> Ok ()

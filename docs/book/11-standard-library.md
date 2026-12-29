@@ -64,10 +64,10 @@ heap to fall back on: each one is a value you create and keep alive.
 - `heap.arena(backing, capacity)` bumps through chunks from another
   allocator, growing by adding chunks (doubling up to 1 MiB) when one
   fills, so `capacity` is a starting size, not a limit.
-  `arena_reset()` rewinds and keeps the chunks for reuse,
-  `arena_reset_free()` releases all but the first chunk, and
-  `arena_deinit()` returns every chunk to the backing allocator.
-  `arena_reserved()` reports bytes held.
+  `reset()` rewinds and keeps the chunks for reuse,
+  `reset_free()` releases all but the first chunk, and
+  `deinit()` returns every chunk to the backing allocator.
+  `reserved()` reports bytes held.
 - `heap.page()` asks the operating system for whole pages, one mapping
   per allocation, rounded up to a page multiple. It is stateless and
   thread-safe, and alignment above the page size works: the mapping base
@@ -78,20 +78,20 @@ heap to fall back on: each one is a value you create and keep alive.
   from 16 bytes to 32 KiB carved out of page chunks, with larger or
   over-aligned requests going straight to the page allocator. It is
   locked and thread-safe, so one GPA can serve every thread in a
-  program. `gpa_stats()` reports live bytes, live allocations, and pages
-  held; `gpa_deinit()` returns its chunks and reports how many
+  program. `stats()` reports live bytes, live allocations, and pages
+  held; `deinit()` returns its chunks and reports how many
   allocations were still live.
 - `heap.debug(backing)` wraps another allocator and checks the contract
   on the way back in: double free, foreign free, length or alignment
   mismatch, resize or remap of a freed block, and canary corruption are
-  counted and named by `debug_violations()` and
-  `debug_last_violation()`, leaks are reported by `debug_deinit()`, and
+  counted and named by `violations()` and
+  `last_violation()`, leaks are reported by `deinit()`, and
   poison fills make stale reads visible. It detects mistakes during
   development; it does not prevent them, and a clean run is not proof.
 
 Ask each one for its interface value with a method call:
-`fixed.allocator()`, `arena.arena_allocator()`, `state.gpa_allocator()`,
-`state.debug_allocator()`; `heap.page()` already returns one. The
+`fixed.allocator()`, `arena.allocator()`, `gpa.allocator()`,
+`debug.allocator()`; `heap.page()` already returns one. The
 interface value borrows the allocator state, so the binding must outlive
 every use of the `Allocator` you derived from it. In practice that means
 declaring the storage first, then the allocator, then the things that
@@ -140,11 +140,11 @@ fn main(): void | error {
     fmt.println("align {} pow2 {}", [mem.align_up(13, 8), mem.is_power_of_two(8)])?
 
     var arena = heap.arena(alloc, 128)?
-    var aalloc = arena.arena_allocator()
+    var aalloc = arena.allocator()
     const block = mem.alloc_bytes(aalloc, 32, 8)?
     _ = block
-    arena.arena_reset()
-    arena.arena_deinit()
+    arena.reset()
+    arena.deinit()
 
     fixed.reset()
     fmt.println("used after reset {}", [fixed.used()])?
@@ -197,18 +197,18 @@ const heap = @import("heap")
 fn main(): void | error {
     var pages = heap.page()
     var state = heap.gpa()
-    var alloc = state.gpa_allocator()
+    var alloc = state.allocator()
     var dbg = heap.debug(alloc)
-    var dalloc = dbg.debug_allocator()
+    var dalloc = dbg.allocator()
     var xs = mem.alloc_slice(i32, dalloc, 4)?
     xs[0] = 40
     xs[3] = 2
     fmt.println("sum {}", [xs[0] + xs[3]])?
     mem.free_slice(i32, dalloc, xs)
     mem.free_slice(i32, dalloc, xs)
-    fmt.println("violations {}", [dbg.debug_violations()])?
-    fmt.println("leaks {}", [dbg.debug_deinit()])?
-    fmt.println("gpa leaks {}", [state.gpa_deinit()])?
+    fmt.println("violations {}", [dbg.violations()])?
+    fmt.println("leaks {}", [dbg.deinit()])?
+    fmt.println("gpa leaks {}", [state.deinit()])?
     var big = mem.alloc_bytes(pages, 100000, 16)?
     unsafe { big[99999] = 1 }
     unsafe { mem.free_bytes(pages, big, 100000, 16) }
