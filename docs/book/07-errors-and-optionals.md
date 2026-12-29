@@ -237,7 +237,7 @@ Two rules keep cleanup predictable. The return value is taken before deferred bl
 
 ## Discarding an error
 
-An error union left as the last expression of a function body is a compile error, because function bodies do not return their last expression and the error would vanish silently:
+Discarding an error union as a statement is a compile error, whether it is the last expression or has more code after it, because the error would vanish silently. Write `_ = f()` only when dropping it is deliberate:
 
 ```va-fragment
 enum(error) E { Bad }
@@ -253,7 +253,7 @@ fn main(): void {
 error[E0310]: this value can be an error ((i32 | E)), and the last expression of a function body is not returned automatically, so the error would be silently dropped. Propagate it with `?`, handle it with `switch`, or write `return` in front of it, or change the return type to `(i32 | E)`
 ```
 
-> Status note: a call whose error union is discarded as an ordinary statement, with more code after it, is currently accepted by the compiler. Treat that as a gap, not a feature. Handle the error, propagate it with `?`, or check it with `@is_error`; silently dropping a failure is how programs end up in states nobody can explain.
+Handle the error, propagate it with `?`, or check it with `@is_error`; silently dropping a failure is how programs end up in states nobody can explain.
 
 ## Panics: when continuing is wrong
 

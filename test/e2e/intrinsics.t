@@ -304,3 +304,29 @@ Slicing const places keeps constness.
   $ ../../src/main.exe check const_slice_bad.va 2>&1 | grep -Eo 'error\[E[0-9]+\]' | sort | uniq -c
         4 error[E0307]
         1 error[E0400]
+
+Discarded errors are compile errors; explicit discard is allowed.
+
+  $ cat > discard_error.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn f(): i32 | E { return E.Bad }
+  > fn main(): i32 {
+  >     f()
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check discard_error.va 2>&1 | grep -c 'error\[E0310\]'
+  1
+  $ cat > discard_error_ok.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn f(): i32 | E { return E.Bad }
+  > fn main(): i32 {
+  >     _ = f()
+  >     return 42
+  > }
+  > EOF
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode discard_error_ok.va; echo "$mode exit=$?"; done
+  debug exit=42
+  release-safe exit=42
+  release-fast exit=42
+  release-small exit=42

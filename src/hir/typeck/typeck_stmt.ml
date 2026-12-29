@@ -390,6 +390,14 @@ and check_stmt_ctx checker ctx env (stmt : Ast.stmt) =
           (ctx, env', [ one (Hir.Stmt_decl hitem) ]))
   | Ast.Stmt_expr e ->
       let he = checker.expr ctx env ~expected:None e in
+      (match he.ety with
+      | Hir.Ty_error_union _ ->
+          error ctx "E0310" e.espan
+            ("this value can be an error (" ^ Hir_pp.ty_to_string he.ety
+           ^ "), and discarding it would silently drop the error. Handle \
+              it                with `switch`, propagate it with `?`, or write \
+              `_ = ...` to                discard it explicitly")
+      | _ -> ());
       (ctx, env, [ one (Hir.Stmt_expr he) ])
   | Ast.Stmt_assign (target, op, rhs) ->
       check_assign_ctx checker ctx env target op rhs span

@@ -16,7 +16,7 @@ optimize mode. Exit 42 means every check passed.
   > type MaybeInt = ?i32
   > type Result = ?str | E
   > type Elem = ?i32 | E
-  >
+  > 
   > fn f_str(n: i32): ?str | E { if n == 0 { return null } if n == 1 { return "hi" } return E.Second }
   > fn f_int(n: i32): ?i32 | E { if n == 0 { return null } if n == 1 { return 41 } return E.Second }
   > fn f_pt(n: i32): ?Pt | E { if n == 0 { return null } if n == 1 { return Pt { x: 3, y: 4 } } return E.Second }
@@ -33,8 +33,8 @@ optimize mode. Exit 42 means every check passed.
   >     const v = f_int(2)?
   >     return "ok"
   > }
-  >
-  >
+  > 
+  > 
   > fn str_ok(): bool {
   >     const v = f_str(1)
   >     if @is_error(v) { return false }
@@ -67,10 +67,10 @@ optimize mode. Exit 42 means every check passed.
   > }
   > fn check(name: str, ok: bool): i32 {
   >     if ok { return 0 }
-  >     fmt.println("FAIL {}", [name])
+  >     _ = fmt.println("FAIL {}", [name])
   >     return 1
   > }
-  >
+  > 
   > fn main(): i32 {
   >     var fails = 0
   >     var x: i32 = 41
