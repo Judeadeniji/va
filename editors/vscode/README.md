@@ -448,11 +448,24 @@ up as features:
 - Member completion after `.` needs a receiver whose type the server can
   determine, from an annotation, an initializer shape, or the
   typechecker. A receiver it cannot type returns no member items rather
-  than guesses, and a file with errors elsewhere may type fewer
-  receivers until those are fixed.
-- Inferred types come from the typechecker, so a file that does not
-  typecheck shows no inlay hints until the error is fixed. Annotated
-  declarations never get a hint, since the type is already written.
+  than guesses. An error in another declaration no longer blocks a
+  receiver the typechecker can still prove; a receiver that depends
+  on the error returns no member items until it is fixed.
+- Inferred types come from the typechecker. In a file with a type
+  error, hints and hover types that do not depend on the error still
+  show: an error in one function keeps the inferred types in the
+  others, a broken switch arm keeps the other arms' payload hints,
+  and an error-union binding keeps its type. Anything that depended
+  on the error shows no type rather than a guessed one, including a
+  binding initialized from a broken one and a return type inferred
+  from a broken body. The limits of that recovery: it works at
+  statement granularity, so a broken switch scrutinee or loop
+  iterable loses that construct's payload and loop-variable hints
+  (other declarations keep theirs), a file with errors in very many
+  places can exceed the recovery budget and show no recovered types,
+  and workspace symbol search does not recover types in broken files
+  (document symbols and hover do). Annotated declarations never get
+  a hint, since the type is already written.
 - A shorthand variant (`.Green`) resolves from the expected type a
   binding annotation, return type, assignment target, argument
   parameter, record field, or comparison supplies, or when exactly one

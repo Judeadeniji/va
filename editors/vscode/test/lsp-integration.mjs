@@ -3825,6 +3825,263 @@ fn main(): i32 {
       JSON.stringify(notifications.filter((n) => n.method?.endsWith("/refresh"))));
   }
 
+
+  // Partial analysis: a type error in one declaration must not remove
+  // inferred types from the rest of the file, and must not invent
+  // types for anything that depended on the error. Diagnostics stay
+  // exactly what the compiler reports for the original text.
+  {
+    const openPartial = async (name, text) => {
+      writeFileSync(join(dir, name), text);
+      const since = notifications.length;
+      notify("textDocument/didOpen", {
+        textDocument: { uri: uri(name), languageId: "va", version: 1, text },
+      });
+      for (let i = 0; i < 50; i++) {
+        const published = notifications.slice(since).filter(
+          (n) => n.method === "textDocument/publishDiagnostics"
+            && n.params.uri === uri(name));
+        if (published.length > 0) {
+          return published[published.length - 1].params.diagnostics;
+        }
+        await sleep(100);
+      }
+      return [];
+    };
+    const partialHints = async (name, text) => {
+      const hints = await request("textDocument/inlayHint", {
+        textDocument: { uri: uri(name) },
+        range: { start: pos(0, 0), end: pos(200, 0) },
+      });
+      const map = new Map();
+      for (const hint of hints.filter((h) => h.kind === 1)) {
+        const lineText = text.split("\n")[hint.position.line];
+        const before = lineText.slice(0, hint.position.character);
+        const bound = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(before)?.[1];
+        if (bound) map.set(bound, hint.label);
+      }
+      return { hints, map };
+    };
+    const partialHover = async (name, text, needle, offsetInNeedle) => {
+      const idx = text.indexOf(needle) + offsetInNeedle;
+      const before = text.slice(0, idx);
+      const line = before.split("\n").length - 1;
+      const character = idx - (before.lastIndexOf("\n") + 1);
+      const result = await request("textDocument/hover",
+        at({ uri: uri(name) }, line, character));
+      return result?.contents?.value ?? "";
+    };
+
+    const partialText = [
+      "enum(error) ParseError { Bad, Empty }",
+      "",
+      "fn parse(): i32 | ParseError { return 42 }",
+      "",
+      "fn add(a: i32, b: i32): i32 { return a + b }",
+      "",
+      "fn broken(): i32 {",
+      "    const bad = missing_name + 1",
+      "    const after = bad + 1",
+      "    return 0",
+      "}",
+      "",
+      "fn inferred_broken() {",
+      "    const seed = 1",
+      "    return seed + missing_name",
+      "}",
+      "",
+      "fn good() {",
+      '    const greeting = "hello"',
+      "    const scores = [10, 20, 12]",
+      "    const parsed = parse()",
+      "    const made = broken()",
+      "    const guessed = inferred_broken()",
+      "    const total = add(1, 2)",
+      "    _ = greeting",
+      "    _ = scores",
+      "    _ = parsed",
+      "    _ = made",
+      "    _ = guessed",
+      "    _ = total",
+      "}",
+      "",
+    ].join("\n");
+    const partialDiags = await openPartial("partial.va", partialText);
+    check("partial analysis diagnostics unchanged",
+      JSON.stringify(partialDiags.map((d) => d.code)) === JSON.stringify(["E0200", "E0200"])
+        && partialDiags.every((d) => d.message.includes("missing_name")),
+      JSON.stringify(partialDiags));
+    const partial = await partialHints("partial.va", partialText);
+    for (const [name, label] of Object.entries({
+      greeting: ": str",
+      scores: ": [3]i32",
+      parsed: ": i32 | ParseError",
+      made: ": i32",
+      total: ": i32",
+      seed: ": i32",
+    })) {
+      check(`hint survives error elsewhere: ${name} ${label}`,
+        partial.map.get(name) === label,
+        `got ${partial.map.get(name)} from ${JSON.stringify([...partial.map])}`);
+    }
+    for (const name of ["bad", "after", "guessed"]) {
+      check(`no invented hint for ${name}`, !partial.map.has(name),
+        JSON.stringify([...partial.map]));
+    }
+    check("no invented return hint for inferred_broken",
+      !partial.hints.some((h) => h.kind === 1
+        && partialText.split("\n")[h.position.line].includes("fn inferred_broken")),
+      JSON.stringify(partial.hints));
+    check("parameter hints survive error elsewhere",
+      partial.hints.some((h) => h.kind === 2 && h.label === "a:")
+        && partial.hints.some((h) => h.kind === 2 && h.label === "b:"),
+      JSON.stringify(partial.hints));
+    check("hover type survives error elsewhere",
+      (await partialHover("partial.va", partialText, "const greeting", 8))
+        .includes("const greeting: str"));
+    const badHover = await partialHover("partial.va", partialText, "const bad", 7);
+    check("hover shows no invented type for broken binding",
+      !badHover.includes("bad:"), JSON.stringify(badHover));
+    const sigIdx = partialText.indexOf("add(1, 2)") + 6;
+    const sigBefore = partialText.slice(0, sigIdx);
+    const partialSig = await request("textDocument/signatureHelp",
+      at({ uri: uri("partial.va") },
+        sigBefore.split("\n").length - 1,
+        sigIdx - (sigBefore.lastIndexOf("\n") + 1)));
+    check("signature help survives error elsewhere",
+      partialSig?.signatures?.[0]?.label === "fn add(a: i32, b: i32): i32",
+      JSON.stringify(partialSig));
+    const greetIdx = partialText.indexOf("const greeting") + 8;
+    const greetBefore = partialText.slice(0, greetIdx);
+    const greetPos = pos(greetBefore.split("\n").length - 1,
+      greetIdx - (greetBefore.lastIndexOf("\n") + 1));
+    const partialActions = await request("textDocument/codeAction", {
+      textDocument: { uri: uri("partial.va") },
+      range: { start: greetPos, end: greetPos },
+      context: { diagnostics: [] },
+    });
+    check("annotate action survives error elsewhere",
+      partialActions.some((a) => a.title === "Add type annotation `: str`"),
+      JSON.stringify(partialActions.map((a) => a.title)));
+
+    // Fixing the errors brings every hint back.
+    const fixedText = partialText.replaceAll("missing_name", "1");
+    const fixSince = notifications.length;
+    notify("textDocument/didChange", {
+      textDocument: { uri: uri("partial.va"), version: 2 },
+      contentChanges: [{ text: fixedText }],
+    });
+    await sleep(400);
+    const fixedDiags = notifications.slice(fixSince).filter(
+      (n) => n.method === "textDocument/publishDiagnostics"
+        && n.params.uri === uri("partial.va"));
+    check("fixing the error clears diagnostics",
+      (fixedDiags[fixedDiags.length - 1]?.params.diagnostics ?? [1])
+        .every((d) => d.severity !== 1),
+      JSON.stringify(fixedDiags));
+    const fixed = await partialHints("partial.va", fixedText);
+    for (const [name, label] of Object.entries({
+      bad: ": i32", after: ": i32", guessed: ": i32", greeting: ": str",
+    })) {
+      check(`full hints return after fix: ${name} ${label}`,
+        fixed.map.get(name) === label,
+        `got ${fixed.map.get(name)} from ${JSON.stringify([...fixed.map])}`);
+    }
+
+    // A broken switch arm keeps the other arms' payload hints, and a
+    // broken guard keeps its own arm's payload hint.
+    const switchText = [
+      "enum Shape { Circle(radius: f64), Rect(w: f64, h: f64) }",
+      "",
+      "fn area(s: Shape): f64 {",
+      "    switch (s) {",
+      "        case Shape.Circle => |radius| {",
+      "            const doubled = radius * 2.0",
+      "            return doubled",
+      "        }",
+      "        case Shape.Rect => |w, h| {",
+      "            const wrong = w + missing_name",
+      "            return w * h",
+      "        }",
+      "    }",
+      "}",
+      "",
+      "fn guarded(s: Shape, limit: f64): f64 {",
+      "    switch (s) {",
+      "        case Shape.Circle if limit > missing_name => |radius| { return radius }",
+      "        else => { return 0.0 }",
+      "    }",
+      "}",
+      "",
+    ].join("\n");
+    await openPartial("partial_switch.va", switchText);
+    const switchHints = await partialHints("partial_switch.va", switchText);
+    for (const [name, label] of Object.entries({
+      radius: ": f64", doubled: ": f64", w: ": f64", h: ": f64",
+    })) {
+      check(`switch hint survives broken arm: ${name} ${label}`,
+        switchHints.map.get(name) === label,
+        `got ${switchHints.map.get(name)} from ${JSON.stringify([...switchHints.map])}`);
+    }
+    check("no invented hint inside broken arm",
+      !switchHints.map.has("wrong"), JSON.stringify([...switchHints.map]));
+
+    // An error in a top-level initializer keeps other bindings exact
+    // and hides the binding that depended on it.
+    const topText = [
+      "const top_bad = missing_name",
+      'const top_good = "text"',
+      "const depends = top_bad",
+      "",
+      "fn main(): i32 {",
+      "    const local = 7",
+      "    return local",
+      "}",
+      "",
+    ].join("\n");
+    await openPartial("partial_top.va", topText);
+    const top = await partialHints("partial_top.va", topText);
+    check("top-level initializer error keeps other bindings",
+      top.map.get("top_good") === ": str" && top.map.get("local") === ": i32",
+      JSON.stringify([...top.map]));
+    check("no invented hint for dependent top-level binding",
+      !top.map.has("top_bad") && !top.map.has("depends"),
+      JSON.stringify([...top.map]));
+
+    // Member completion through an inferred receiver survives an
+    // error in another declaration.
+    const completeText = [
+      "struct Point {",
+      "    pub x: i32,",
+      "    pub y: i32",
+      "}",
+      "",
+      "fn make_point(): Point { return Point { x: 1, y: 2 } }",
+      "",
+      "fn broken(): i32 { return missing_name }",
+      "",
+      "fn probe(): i32 {",
+      "    const p = make_point()",
+      "    const total = p.",
+      "    return 0",
+      "}",
+      "",
+    ].join("\n");
+    await openPartial("partial_complete.va", completeText);
+    const dotIdx = completeText.indexOf("p.") + 2;
+    const dotBefore = completeText.slice(0, dotIdx);
+    const partialCompletion = await request("textDocument/completion",
+      at({ uri: uri("partial_complete.va") },
+        dotBefore.split("\n").length - 1,
+        dotIdx - (dotBefore.lastIndexOf("\n") + 1)));
+    const partialItems = Array.isArray(partialCompletion)
+      ? partialCompletion : partialCompletion.items;
+    check("member completion survives error elsewhere",
+      partialItems.some((i) => i.label === "x")
+        && partialItems.some((i) => i.label === "y"),
+      JSON.stringify(partialItems.map((i) => i.label)));
+  }
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(300);

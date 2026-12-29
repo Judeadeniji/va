@@ -443,9 +443,15 @@ the typechecker inferred as an inlay hint next to the name, and hover, completio
 carry the same resolved type, so `const scores = [10, 20, 12]` reads as `[3]i32` everywhere.
 Array lengths render when known, including a length written as a `comptime const`, and generic
 types render in source form such as `collections.List(i32)`. Annotated declarations get no
-hint, since the type is already written, and a file that does not typecheck shows no hints
-until the error is fixed, because the types come from the compiler rather than from guessing at
-initializers. The VS Code client controls hints with `va.inlayHints.enabled`, on by default.
+hint, since the type is already written. The types come from the compiler rather than from
+guessing at initializers, and that stays true in a file with a type error: the server recovers
+the types it can still prove, so an error in one function keeps the hints and hover types in
+the others, a broken switch arm keeps the other arms' payload hints, and an error-union binding
+keeps its type. Anything that depended on the error shows no type rather than a guessed one,
+including a binding initialized from a broken one and a return type inferred from a broken body.
+Recovery works at statement granularity, so a broken switch scrutinee or loop iterable loses
+that construct's payload and loop-variable hints while other declarations keep theirs. The VS
+Code client controls hints with `va.inlayHints.enabled`, on by default.
 
 Call arguments show the parameter name before each value, so `clamp(15, 0, 10)` reads as
 `clamp(value: 15, lo: 0, hi: 10)` with the names rendered by the editor, and a function or
