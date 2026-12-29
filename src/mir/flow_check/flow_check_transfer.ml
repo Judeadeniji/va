@@ -401,7 +401,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               (* cancel() only signals; close() is what finishes a
                  CancelSource, so cancel does not consume it. *)
               if
-                last = "cancel"
+                (last = "cancel" || last = "cancel_source_cancel")
                 && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
                 ||
                 match sync_method_base path with
