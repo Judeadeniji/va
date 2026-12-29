@@ -74,6 +74,33 @@ let struct_fields ctx = function
       | None -> imported_lookup ctx.imported_structs "" name)
   | _ -> None
 
+(* Field visibility from another module: private fields never leave the
+   defining module; pub(package) fields stay inside the defining package.
+   A bare [name] path is a struct in this module, so always allowed. *)
+let check_field_vis ctx path (field : Hir.field) span =
+  match path with
+  | [ _ ] -> ()
+  | [ head; _ ] -> (
+      let module_id =
+        if List.mem_assoc head ctx.import_aliases then
+          module_id_of_alias ctx head
+        else head
+      in
+      match field.fvis with
+      | Hir.Private ->
+          error ctx "E0202" span
+            ("field `" ^ field.fname
+           ^ "` is private, so it cannot be used here. Mark the field `pub` in \
+              its struct if it should be shared")
+      | Hir.Pub_package when not (List.mem module_id ctx.same_package_modules)
+        ->
+          error ctx "E0202" span
+            ("field `" ^ field.fname
+           ^ "` is pub(package), so it can only be used inside its own \
+              package. Mark the field `pub` if other packages need it")
+      | Hir.Pub | Hir.Pub_package -> ())
+  | _ -> ()
+
 let imported_enum ctx module_id name =
   let entries =
     List.map
@@ -142,6 +169,48 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                   else (
                     error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
                     Hir.Ty_named names)))
+      | alias :: (_ :: _ :: _ as rest)
+        when List.mem_assoc alias ctx.import_aliases ->
+          (* Re-exported type: [mid.lib2.Color] follows member kinds to
+             the defining module, whose canonical path is the identity. *)
+          let rec walk literal = function
+            | [ type_name ] -> (
+                match List.assoc_opt literal ctx.module_ids with
+                | Some canonical -> Hir.Ty_named [ canonical; type_name ]
+                | None -> Hir.Ty_named [ literal; type_name ])
+            | member :: more -> (
+                match List.assoc_opt literal ctx.user_modules with
+                | Some members -> (
+                    match
+                      List.find_opt
+                        (fun (m : Hir.member) -> m.mem_name = member)
+                        members
+                    with
+                    | Some
+                        {
+                          Hir.mem_kind =
+                            Hir.Member_binding { breexport = Some canonical; _ };
+                          _;
+                        } ->
+                        walk canonical more
+                    | _ ->
+                        error ctx "E0320" ty.tspan
+                          ("`" ^ member
+                         ^ "` does not re-export a module, so a type \
+                            cannot                             be reached \
+                            through it. Import the \
+                            defining                             module \
+                            directly");
+                        Hir.Ty_named names)
+                | None -> Hir.Ty_named names)
+            | [] -> Hir.Ty_named names
+          in
+          let literal =
+            Option.value
+              (List.assoc_opt alias ctx.import_aliases)
+              ~default:alias
+          in
+          walk literal rest
       | [ "thread"; "JoinHandle" ] ->
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";

@@ -183,9 +183,15 @@ and check_module_path ctx module_name rest names span =
           match
             List.find_opt (fun (m : Hir.member) -> m.mem_name = member) members
           with
-          | Some { Hir.mem_ty = ty; mem_vis = Hir.Pub; _ }
-          | Some { Hir.mem_ty = ty; mem_vis = Hir.Pub_package; _ } ->
-              mk ty (Hir.Expr_name [ module_name; member ]) span
+          | Some { Hir.mem_ty = _; mem_vis = Hir.Pub; _ }
+          | Some { Hir.mem_ty = _; mem_vis = Hir.Pub_package; _ } ->
+              (* Module-field shape: MIR lowering loads the member global
+                 (or references the function) from this form. *)
+              field_of ctx
+                (mk (Hir.Ty_module module_name) (Hir.Expr_name [ module_name ])
+                   span)
+                { Ast.name = member; nspan = span }
+                span
           | Some _ ->
               error ctx "E0202" span
                 ("`" ^ member ^ "` is private to module `" ^ module_name
@@ -261,11 +267,34 @@ and check_module_path ctx module_name rest names span =
                   error ctx "E0202" span
                     ("unknown module path `" ^ String.concat "." names ^ "`");
                   mk Hir.Ty_invalid (Hir.Expr_name names) span)
+          | Some
+              {
+                Hir.mem_ty = ty;
+                mem_vis = Hir.Pub | Hir.Pub_package;
+                mem_kind =
+                  Hir.Member_binding { breexport = None; _ } | Hir.Member_fn;
+                _;
+              } ->
+              (* Field of a module-level value: [lib.REC.x]. Keep the
+                 module-field shape so comptime folding sees the member. *)
+              let _ = ty in
+              let base =
+                field_of ctx
+                  (mk (Hir.Ty_module module_name)
+                     (Hir.Expr_name [ module_name ]) span)
+                  { Ast.name = member; nspan = span }
+                  span
+              in
+              List.fold_left
+                (fun acc field ->
+                  field_of ctx acc { Ast.name = field; nspan = span } span)
+                base more
           | _ ->
               error ctx "E0202" span
                 ("unknown module path `" ^ String.concat "." names
-               ^ "`. Check each step: a module member, then a member of \
-                  a                   re-exported module or an enum variant");
+               ^ "`. Check each step: a module member, then a member of a \
+                  re-exported module, an enum variant, or a field of a \
+                  module-level value");
               mk Hir.Ty_invalid (Hir.Expr_name names) span)
       | None ->
           error ctx "E0202" span
@@ -405,36 +434,62 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
 
 and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
   (* Qualified enum variant / module member written with dots parses as
-     field access over a name; route those through name resolution. *)
-  match recv.Ast.edesc with
-  | Ast.Expr_name path -> (
-      let names = path_names path @ [ id.name ] in
-      let head = List.hd names in
-      if
-        Name_res.lookup env head = None
-        && (T.is_stdlib_module head
-           || List.mem head ctx.builtin_aliases
-           || head = "builtin"
-           || T.enum_variants ctx [ head ] <> None)
-      then check_name ctx env (path @ [ id ]) span
-      else
-        let hrecv = check_expr ctx env ~expected:None recv in
-        let hf = field_of ctx hrecv id span in
-        match path with
-        | [ root ] -> (
-            match Name_res.lookup env root.Ast.name with
-            | Some sym -> (
-                match
-                  List.find_opt
-                    (fun (n, _, valid, bspan) ->
-                      n = root.Ast.name ^ "." ^ id.name
-                      && !valid && bspan = sym.Name_res.sspan)
-                    ctx.narrowing
-                with
-                | Some (_, ty, _, _) -> { hf with Hir.ety = ty }
+     field access over a name; route those through name resolution,
+     including chains like [x.Color.Green] and [mid.lib2.N]. *)
+  let rec flatten (e : Ast.expr) =
+    match e.Ast.edesc with
+    | Ast.Expr_name path -> Some path
+    | Ast.Expr_field (base, field) -> (
+        match flatten base with
+        | Some path -> Some (path @ [ field ])
+        | None -> None)
+    | _ -> None
+  in
+  match flatten recv with
+  | Some path
+    when List.length path >= 2
+         &&
+         match Name_res.lookup env (List.hd path).Ast.name with
+         | Some sym -> (
+             match sym.Name_res.sty with
+             | Hir.Ty_module m -> List.mem_assoc m ctx.user_modules
+             | _ -> false)
+         | None ->
+             List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
+             && List.mem_assoc
+                  (T.module_id_of_alias ctx (List.hd path).Ast.name)
+                  ctx.user_modules ->
+      check_name ctx env (path @ [ id ]) span
+  | _ -> (
+      match recv.Ast.edesc with
+      | Ast.Expr_name path -> (
+          let names = path_names path @ [ id.name ] in
+          let head = List.hd names in
+          if
+            Name_res.lookup env head = None
+            && (T.is_stdlib_module head
+               || List.mem head ctx.builtin_aliases
+               || head = "builtin"
+               || T.enum_variants ctx [ head ] <> None)
+          then check_name ctx env (path @ [ id ]) span
+          else
+            let hrecv = check_expr ctx env ~expected:None recv in
+            let hf = field_of ctx hrecv id span in
+            match path with
+            | [ root ] -> (
+                match Name_res.lookup env root.Ast.name with
+                | Some sym -> (
+                    match
+                      List.find_opt
+                        (fun (n, _, valid, bspan) ->
+                          n = root.Ast.name ^ "." ^ id.name
+                          && !valid && bspan = sym.Name_res.sspan)
+                        ctx.narrowing
+                    with
+                    | Some (_, ty, _, _) -> { hf with Hir.ety = ty }
+                    | None -> hf)
                 | None -> hf)
-            | None -> hf)
-        | _ -> hf)
-  | _ ->
-      let hrecv = check_expr ctx env ~expected:None recv in
-      field_of ctx hrecv id span
+            | _ -> hf)
+      | _ ->
+          let hrecv = check_expr ctx env ~expected:None recv in
+          field_of ctx hrecv id span)

@@ -47,6 +47,9 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
           (env, mk_pat Hir.Pat_invalid))
   | Ast.Pat_record (path, fields) -> (
       let names = List.map (fun (id : Ast.ident) -> id.name) path in
+      (* Field visibility follows the scrutinee type's defining module,
+         not how the pattern spelled the struct name. *)
+      let owner_path = match ty with Hir.Ty_named p -> p | _ -> names in
       match T.struct_fields ctx names with
       | Some declared ->
           let env', hfields =
@@ -56,6 +59,7 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
                   List.find_opt (fun f -> f.Hir.fname = id.Ast.name) declared
                 with
                 | Some field ->
+                    T.check_field_vis ctx owner_path field id.nspan;
                     let sub_pat =
                       match sub with
                       | Some p -> p

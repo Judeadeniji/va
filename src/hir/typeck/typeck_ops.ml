@@ -247,6 +247,12 @@ let check_record ctx env ~expected name fields span ~check_expr =
         dup_check (id.Ast.name :: seen) rest
   in
   dup_check [] fields;
+  let struct_path =
+    match name with
+    | Some path -> Some (path_names path)
+    | None -> (
+        match expected with Some (Hir.Ty_named p) -> Some p | _ -> None)
+  in
   let declared_fields, result_ty =
     match name with
     | Some path -> (
@@ -282,7 +288,11 @@ let check_record ctx env ~expected name fields span ~check_expr =
           match declared_fields with
           | Some fs -> (
               match List.find_opt (fun f -> f.Hir.fname = id.Ast.name) fs with
-              | Some f -> Some f.Hir.fty
+              | Some f ->
+                  (match struct_path with
+                  | Some p -> T.check_field_vis ctx p f id.nspan
+                  | None -> ());
+                  Some f.Hir.fty
               | None ->
                   error ctx "E0203" id.nspan
                     ("unknown field `" ^ id.name ^ "` in record literal");

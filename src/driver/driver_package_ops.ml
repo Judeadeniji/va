@@ -140,7 +140,11 @@ let validate root manifest parse_errors =
                   dep.dname req version
             | _ -> ())
       | None -> (
-          if dep.dgit <> None || dep.durl <> None then
+          if not (List.mem dep manifest.mdeps) then
+            (* Other-target dep: path/version shape checked above and it is
+               pinned in the lockfile, but it need not be fetched here. *)
+            ()
+          else if dep.dgit <> None || dep.durl <> None then
             if
               not
                 (Sys.file_exists
@@ -160,7 +164,7 @@ let validate root manifest parse_errors =
                    --registry DIR`, set VA_REGISTRY, or use a path dependency"
                   dep.dname req (registry_dir root)
             | _ -> ()))
-    manifest.mdeps;
+    manifest.mall_deps;
   List.rev !errors
 
 (* SHA-256 (FIPS 180-4); Digest is MD5 and must not be used for integrity. *)

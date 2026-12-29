@@ -168,9 +168,18 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
   | Ast.Expr_record (name, fields) ->
       Typeck_ops.check_record ctx env ~expected name fields span
         ~check_expr:(check checker)
-  | Ast.Expr_block block ->
-      let hb = checker.block ctx env ~expected block in
-      mk hb.Hir.bty (Hir.Expr_block hb) span
+  | Ast.Expr_block block -> (
+      (* An empty {} where an empty record/struct is expected is that
+         empty record literal, not a void block. *)
+      match (block.bstmts, expected) with
+      | [], Some (Hir.Ty_record [] as t) ->
+          mk t (Hir.Expr_record (None, [])) span
+      | [], Some (Hir.Ty_named path as t)
+        when match T.struct_fields ctx path with Some [] -> true | _ -> false ->
+          mk t (Hir.Expr_record (Some path, [])) span
+      | _ ->
+          let hb = checker.block ctx env ~expected block in
+          mk hb.Hir.bty (Hir.Expr_block hb) span)
   | Ast.Expr_if ife ->
       Typeck_control.check_if checker ctx env ~expected ife span
         ~check_expr:(check checker)

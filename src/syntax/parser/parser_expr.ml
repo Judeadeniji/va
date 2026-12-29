@@ -411,7 +411,10 @@ and parse_name_or_record ps st =
   let rec scan_path n =
     match (S.peek_n_kind st n, S.peek_n_kind st (n + 1)) with
     | Token.Punct Token.Dot, Token.Ident -> scan_path (n + 2)
-    | Token.Punct Token.LBrace, _ -> record_like st n
+    | Token.Punct Token.LBrace, _ ->
+        record_like st n
+        || (not (S.no_block_call st))
+           && S.peek_n_kind st (n + 1) = Token.Punct Token.RBrace
     | _ -> false
   in
   if scan_path 0 then

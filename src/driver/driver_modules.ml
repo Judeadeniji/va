@@ -212,6 +212,14 @@ let resolve_import_path ~from_file literal =
   | Resolved path -> Some path
   | Not_found | Ambiguous _ -> None
 
+let dep_root_candidates base =
+  List.filter is_file
+    [
+      Filename.concat base "src/lib.va";
+      Filename.concat base "src/main.va";
+      Filename.concat base "index.va";
+    ]
+
 let manifest_ambiguous ?target ~from_file literal =
   match dep_base ?target ~from_file literal with
   | None -> None
@@ -220,18 +228,12 @@ let manifest_ambiguous ?target ~from_file literal =
       let index = Filename.concat (Filename.concat base rest) "index.va" in
       if rest <> "" && is_file with_ext && is_file index then
         Some (normalize_path with_ext, normalize_path index)
+      else if rest = "" then
+        match dep_root_candidates base with
+        | first :: second :: _ ->
+            Some (normalize_path first, normalize_path second)
+        | _ -> None
       else None
-
-let import_error ?target ~from_file literal =
-  match import_escape_error ~from_file literal with
-  | Some _ as msg -> msg
-  | None -> (
-      match resolve_import ~from_file literal with
-      | Ambiguous (first, second) -> Some (ambiguous_error literal first second)
-      | Resolved _ | Not_found -> (
-          match manifest_ambiguous ?target ~from_file literal with
-          | Some (first, second) -> Some (ambiguous_error literal first second)
-          | None -> None))
 
 let stdlib_names =
   [
@@ -254,6 +256,41 @@ let stdlib_names =
     "sys";
   ]
 
+let import_error ?target ~from_file literal =
+  match import_escape_error ~from_file literal with
+  | Some _ as msg -> msg
+  | None -> (
+      match resolve_import ~from_file literal with
+      | Ambiguous (first, second) -> Some (ambiguous_error literal first second)
+      | Resolved local
+        when (not (String.starts_with ~prefix:"." literal))
+             && (not (String.starts_with ~prefix:"/" literal))
+             && (List.mem
+                   (match String.split_on_char '/' literal with
+                   | h :: _ -> h
+                   | [] -> literal)
+                   stdlib_names
+                || dep_base ?target ~from_file literal <> None) ->
+          Some
+            (Printf.sprintf
+               "error[E0202]: import \"%s\" is ambiguous: the local file %s \
+                shadows %s. Rename the local file, or import it by its \
+                relative path (\"./%s\")"
+               literal local
+               (if
+                  List.mem
+                    (match String.split_on_char '/' literal with
+                    | h :: _ -> h
+                    | [] -> literal)
+                    stdlib_names
+                then "the standard library package of that name"
+                else "the dependency of that name in va.toml")
+               literal)
+      | Resolved _ | Not_found -> (
+          match manifest_ambiguous ?target ~from_file literal with
+          | Some (first, second) -> Some (ambiguous_error literal first second)
+          | None -> None))
+
 let resolve_manifest_import ?target ~from_file literal =
   match dep_base ?target ~from_file literal with
   | None -> None
@@ -271,6 +308,7 @@ let resolve_manifest_import ?target ~from_file literal =
       let with_ext = Filename.concat base (rest ^ ".va") in
       let index = Filename.concat (Filename.concat base rest) "index.va" in
       if rest <> "" && is_file with_ext && is_file index then None
+      else if rest = "" && List.length (dep_root_candidates base) > 1 then None
       else
         Option.map normalize_path
           (List.find_opt (fun p -> within ~root:base p && is_file p) candidates)

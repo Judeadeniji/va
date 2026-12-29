@@ -108,32 +108,58 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
     else prefix ^ "." ^ name
   in
   let rewrite_instr (instr : Mir.instr) : Mir.instr =
+    let qv = qvalue and qvs = List.map qvalue in
     let idesc =
       match instr.Mir.idesc with
+      | (Mir.Const _ | Mir.Null) as d -> d
+      | Mir.Zero ty -> Mir.Zero (q ty)
+      | Mir.Alloca slot -> Mir.Alloca (qslot slot)
+      | Mir.Load slot -> Mir.Load (qslot slot)
+      | Mir.Store (slot, v) -> Mir.Store (qslot slot, qv v)
+      | Mir.Load_ptr v -> Mir.Load_ptr (qv v)
+      | Mir.Store_ptr (a, v) -> Mir.Store_ptr (qv a, qv v)
+      | Mir.Addr_of slot -> Mir.Addr_of (qslot slot)
+      | Mir.Field_addr (v, field) -> Mir.Field_addr (qv v, field)
+      | Mir.Index_addr (a, i) -> Mir.Index_addr (qv a, qv i)
+      | Mir.Binary (op, a, b, checked) -> Mir.Binary (op, qv a, qv b, checked)
+      | Mir.Unary (op, v) -> Mir.Unary (op, qv v)
+      | Mir.Call (callee, args, kind) -> Mir.Call (qv callee, qvs args, kind)
+      | Mir.Intrinsic (name, ty_arg, field, args) ->
+          Mir.Intrinsic (name, Option.map q ty_arg, field, qvs args)
+      | Mir.Convert (v, ty) -> Mir.Convert (qv v, q ty)
+      | Mir.Aggregate (Mir.Agg_record (Some [ name ], fields), values)
+        when List.mem name type_names ->
+          Mir.Aggregate
+            (Mir.Agg_record (Some [ prefix; name ], fields), qvs values)
+      | Mir.Aggregate (Mir.Agg_variant [ name; variant ], values)
+        when List.mem name type_names ->
+          Mir.Aggregate (Mir.Agg_variant [ prefix; name; variant ], qvs values)
+      | Mir.Aggregate (kind, values) -> Mir.Aggregate (kind, qvs values)
+      | Mir.Extract (v, field) -> Mir.Extract (qv v, field)
+      | Mir.Make_optional v -> Mir.Make_optional (Option.map qv v)
+      | Mir.Make_error_union (v, is_error) ->
+          Mir.Make_error_union (qv v, is_error)
+      | Mir.Is_error v -> Mir.Is_error (qv v)
+      | Mir.Unwrap_error v -> Mir.Unwrap_error (qv v)
+      | Mir.Unwrap_optional v -> Mir.Unwrap_optional (qv v)
+      | Mir.Is_null v -> Mir.Is_null (qv v)
+      | Mir.Make_slice (a, b, c) -> Mir.Make_slice (qv a, qv b, qv c)
+      | Mir.Slice_len v -> Mir.Slice_len (qv v)
+      | Mir.Bounds_check (a, b) -> Mir.Bounds_check (qv a, qv b)
+      | Mir.Make_range (a, b, inclusive) ->
+          Mir.Make_range (qv a, qv b, inclusive)
+      | Mir.Closure (name, captures) -> Mir.Closure (name, qvs captures)
+      | Mir.Asm (template, operands, clobbers) ->
+          Mir.Asm
+            (template, List.map (fun (v, c) -> (qv v, c)) operands, clobbers)
       | Mir.Fn_ref [ name ] when not (String.contains name '/') ->
           Mir.Fn_ref [ prefix; name ]
       | Mir.Global_ref [ name ] when not (String.contains name '/') ->
           Mir.Global_ref [ prefix; name ]
-      | Mir.Zero ty -> Mir.Zero (q ty)
-      | Mir.Convert (v, ty) -> Mir.Convert (qvalue v, q ty)
-      | Mir.Intrinsic (name, ty_arg, field, args) ->
-          Mir.Intrinsic (name, Option.map q ty_arg, field, List.map qvalue args)
-      | Mir.Alloca slot -> Mir.Alloca (qslot slot)
-      | Mir.Load slot -> Mir.Load (qslot slot)
-      | Mir.Store (slot, v) -> Mir.Store (qslot slot, qvalue v)
-      | Mir.Addr_of slot -> Mir.Addr_of (qslot slot)
-      | Mir.Aggregate (Mir.Agg_record (Some [ name ], fields), values)
-        when List.mem name type_names ->
-          Mir.Aggregate
-            ( Mir.Agg_record (Some [ prefix; name ], fields),
-              List.map qvalue values )
-      | Mir.Aggregate (Mir.Agg_variant [ name; variant ], values)
-        when List.mem name type_names ->
-          Mir.Aggregate
-            (Mir.Agg_variant [ prefix; name; variant ], List.map qvalue values)
+      | (Mir.Fn_ref _ | Mir.Global_ref _) as d -> d
       | Mir.Discriminant (v, [ name; variant ]) when List.mem name type_names ->
-          Mir.Discriminant (qvalue v, [ prefix; name; variant ])
-      | other -> other
+          Mir.Discriminant (qv v, [ prefix; name; variant ])
+      | Mir.Discriminant (v, path) -> Mir.Discriminant (qv v, path)
     in
     { instr with Mir.idesc; iresult = Option.map qvalue instr.Mir.iresult }
   in

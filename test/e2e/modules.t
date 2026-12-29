@@ -135,3 +135,33 @@ uniform return inference (private and pub, mutual recursion).
   > EOF2
   $ ../../src/main.exe run ambmain.va 2>&1 | head -1
   error[E0202]: import "./amb" is ambiguous: both $TESTCASE_ROOT/amb.va and $TESTCASE_ROOT/amb/index.va exist. Remove or rename one of them, or import the file by its full path
+  $ mkdir -p sa sb
+  $ printf 'pub struct P { pub x: i32 }\npub fn make(): P { P { x: 40 } }\n' > sa/p.va
+  $ printf 'pub struct P { pub x: i64, pub y: i64 }\npub fn make(): P { P { x: 1, y: 2 } }\n' > sb/p.va
+  $ cat > smain.va <<'EOF2'
+  > const a = @import("sa/p")
+  > const b = @import("sb/p")
+  > fn main(): i32 {
+  >     pa = a.make()
+  >     pb = b.make()
+  >     return pa.x + i32(pb.y)
+  > }
+  > EOF2
+  $ ../../src/main.exe run smain.va; echo exit=$?
+  exit=42
+  $ printf 'pub comptime const N: i32 = 40\npub comptime const ARR = [1, 2]\npub comptime const REC = { x: 2 }\npub struct P { pub x: i32, y: i64 }\n' > klib.va
+  $ printf 'const lib = @import("klib")\npub comptime const M: i32 = lib.N + 1\npub const lib2 = lib\n' > kmid.va
+  $ cat > kmain.va <<'EOF2'
+  > const lib = @import("klib")
+  > const mid = @import("kmid")
+  > fn f(comptime n: usize): usize {
+  >     return n
+  > }
+  > fn main(): i32 {
+  >     return i32(f(@size_of(lib.P))) + lib.ARR[1] + lib.REC.x + mid.M + mid.lib2.N - 59
+  > }
+  > EOF2
+  $ ../../src/main.exe run kmain.va; echo exit=$?
+  exit=42
+  $ ../../src/main.exe run ambmain.va 2>&1 | wc -l
+  1

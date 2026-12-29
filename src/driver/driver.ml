@@ -21,43 +21,48 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
     let rec load_imports acc = function
       | [] -> Ok (List.rev acc)
       | literal :: rest -> (
-          match
-            match
-              Driver_modules.resolve_import_path ~from_file:file literal
-            with
-            | Some _ as p -> p
-            | None ->
-                Driver_modules.resolve_manifest_import ~target ~from_file:file
-                  literal
-          with
-          | None ->
-              if List.mem literal Driver_modules.stdlib_names then
-                load_imports acc rest
-              else
-                Error
-                  (match
-                     Driver_modules.import_error ~target ~from_file:file literal
-                   with
-                  | Some msg -> msg
-                  | None ->
-                      Printf.sprintf
-                        "error[E0202]: unknown import \"%s\" from %s: no such \
-                         file, manifest dependency, or stdlib package. Check \
-                         the path, or declare it in va.toml"
-                        literal file)
-          | Some path -> (
-              match read_source path with
-              | Error msg -> Error msg
-              | Ok dep_source -> (
-                  match
-                    load_hir ?config ~target ~visited:(file :: visited)
-                      ~file:path dep_source
-                  with
-                  | Error _ as e -> e
-                  | Ok (dep_hir, dep_mirs, dep_imports) ->
-                      load_imports
-                        ((literal, path, dep_hir, dep_mirs, dep_imports) :: acc)
-                        rest)))
+          match Driver_modules.import_error ~target ~from_file:file literal with
+          | Some msg -> Error msg
+          | None -> (
+              match
+                match
+                  Driver_modules.resolve_import_path ~from_file:file literal
+                with
+                | Some _ as p -> p
+                | None ->
+                    Driver_modules.resolve_manifest_import ~target
+                      ~from_file:file literal
+              with
+              | None ->
+                  if List.mem literal Driver_modules.stdlib_names then
+                    load_imports acc rest
+                  else
+                    Error
+                      (match
+                         Driver_modules.import_error ~target ~from_file:file
+                           literal
+                       with
+                      | Some msg -> msg
+                      | None ->
+                          Printf.sprintf
+                            "error[E0202]: unknown import \"%s\" from %s: no \
+                             such file, manifest dependency, or stdlib \
+                             package. Check the path, or declare it in va.toml"
+                            literal file)
+              | Some path -> (
+                  match read_source path with
+                  | Error msg -> Error msg
+                  | Ok dep_source -> (
+                      match
+                        load_hir ?config ~target ~visited:(file :: visited)
+                          ~file:path dep_source
+                      with
+                      | Error _ as e -> e
+                      | Ok (dep_hir, dep_mirs, dep_imports) ->
+                          load_imports
+                            ((literal, path, dep_hir, dep_mirs, dep_imports)
+                            :: acc)
+                            rest))))
     in
     match load_imports [] literals with
     | Error _ as e -> e

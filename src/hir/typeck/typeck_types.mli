@@ -20,6 +20,9 @@ val int_literal_fits : string -> Hir.int_width -> bool
 val literal_base_ty : string -> Hir.ty option
 val struct_fields : Typeck_state.ctx -> string list -> Hir.field list option
 
+val check_field_vis :
+  Typeck_state.ctx -> string list -> Hir.field -> Va_base.Span.t -> unit
+
 val enum_variants :
   Typeck_state.ctx -> string list -> (bool * Hir.variant list) option
 

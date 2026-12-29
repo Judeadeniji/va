@@ -41,6 +41,9 @@ ignored for other targets, and never silently dropped:
   > [target.'cfg(os = "windows")'.dependencies]
   > winonly = { path = "../does-not-exist" }
   > EOF
+  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'does not exist'; true
+  1
+  $ sed -i 's|../does-not-exist|../dep|' app2/va.toml
   $ ../../src/main.exe check app2/src/main.va; echo $?
   0
   $ printf '[target.%s.dependencies]\nx = { path = "../dep" }\n' "'cfg(frobnicate)'" >> app2/va.toml
