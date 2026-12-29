@@ -160,8 +160,8 @@ type resolution =
   | Failed of broken
 
 let resolve_literal ctx ~from_file literal =
-  (* builtin values are compiler-filled; its declaration file is a
-     documentation and hover home, not a module to typecheck. *)
+  (* builtin is compiler-generated; there is no stdlib module to
+     typecheck, and a stray builtin folder must not shadow it. *)
   if literal = "builtin" then Backed
   else
     match Driver_modules.import_error ~target:ctx.target ~from_file literal with

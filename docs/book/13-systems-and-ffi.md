@@ -240,13 +240,15 @@ compiler's business.
 Platform-specific code needs to know what it is compiling for. The
 `builtin` package exposes that as compile-time constants, and
 ordinary `if` over them prunes the dead branch before type checking
-the branch bodies. There is no preprocessor. The package is declared
-in `stdlib/builtin/index.va`, like every other package: that file
-holds the `Os`, `Arch`, `Abi`, `Endian`, and `Optimize` types and
-the documentation your editor shows on hover. Its constant values
-are filled in by the compiler for the target being built, since no
-source file can know that, and the compiler checks the declaration
-file against the facts it generates so the two cannot drift apart:
+the branch bodies. There is no preprocessor. Unlike every other
+package, `builtin` has no folder under `stdlib/` and no source file
+to read: the compiler generates it for each compilation, the way
+Zig generates `@import("builtin")` and Go's toolchain generates the
+file holding `runtime.GOOS`. A source file cannot know the target
+being built, so a declaration with placeholder values would only
+mislead; the generated facts are the single source of truth, and
+`va dump --builtin` prints them for any target. Your editor shows
+the same surface on hover from the compiler's own member list:
 
 ```va
 const fmt = @import("fmt")

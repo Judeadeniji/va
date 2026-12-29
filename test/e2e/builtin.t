@@ -168,8 +168,9 @@ runtime implementation:
   $ ../../src/main.exe build --freestanding fs_pure.va -o fs_pure2 && ./fs_pure2; echo "flag run exit=$?"
   flag run exit=42
 
-Declaration file: stdlib/builtin/index.va declares the surface, the
-compiler fills the values and validates the file on import and dump.
+Compiler-generated only: there is no stdlib/builtin folder, the
+surface below comes from the compiler, and a stray builtin folder
+in a stdlib tree is ignored rather than loaded.
 
   $ cat > decl.va <<'EOF'
   > const builtin = @import("builtin")
@@ -204,20 +205,16 @@ compiler fills the values and validates the file on import and dump.
   $ ../../src/main.exe build decl.va -o decl && ./decl; echo "exit=$?"
   exit=131
   $ STD=$(dirname $(readlink -f ../../src/main.exe))/../../../stdlib
-  $ grep -c '^pub const' $STD/builtin/index.va
-  8
-  $ grep -c '^pub enum' $STD/builtin/index.va
-  5
+  $ test -e $STD/builtin && echo present || echo "no builtin folder"
+  no builtin folder
   $ ../../src/main.exe dump --builtin | cut -d: -f1 | tr '\n' ' '; echo
   os arch abi endian ptr_bits optimize compiler_version target_name 
-  $ grep '^pub const' $STD/builtin/index.va | cut -d' ' -f3 | cut -d: -f1 | tr '\n' ' '; echo
-  os arch abi endian optimize ptr_bits compiler_version target_name 
+  $ ../../src/main.exe dump --builtin --target x86_64-windows-none | head -1
+  os: windows
   $ mkdir -p fakestd/builtin fakestd/mem
   $ cp $STD/mem/index.va fakestd/mem/index.va
-  $ sed 's/release_small/release_tiny/' $STD/builtin/index.va > fakestd/builtin/index.va
-  $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe check decl.va >drift.out 2>&1; echo "exit=$?"; grep -o 'does not match the builtin surface' drift.out
-  exit=1
-  does not match the builtin surface
-  $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe dump --builtin >drift2.out 2>&1; echo "exit=$?"; grep -o 'does not match the builtin surface' drift2.out
-  exit=1
-  does not match the builtin surface
+  $ printf 'pub const os: i32 = 999\nthis is not va source\n' > fakestd/builtin/index.va
+  $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe check decl.va; echo "check exit=$?"
+  check exit=0
+  $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe dump --builtin | head -1
+  os: linux

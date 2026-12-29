@@ -55,7 +55,11 @@ let stdlib_package_in root literal =
   else None
 
 let find_stdlib_package ~roots ~from_file literal =
-  if not (List.mem literal Driver_modules.stdlib_names) then None
+  (* builtin is compiler-generated with no source file; returning a
+     path here would let a stray folder shadow the synthetic
+     members that hover and completion use. *)
+  if literal = "builtin" then None
+  else if not (List.mem literal Driver_modules.stdlib_names) then None
   else
     match Driver_modules.stdlib_package_path literal with
     | Some _ as found -> found

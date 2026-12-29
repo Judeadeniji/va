@@ -310,12 +310,16 @@ Proposal: the ABI selection is the opt-in, and it is sufficient.
   entry and initialization rules, and nothing in the ABI selection
   above assumes an executable entry point.
 
-## Declaration file (2026-12-29)
+## No declaration file (2026-12-29)
 
-`stdlib/builtin/index.va` declares the package surface: the five
-enums with variants in tag order and the eight constants with
-types, documented for hover. Values stay compiler-filled; the
-initializers in the file are placeholders and are never emitted.
-The compiler validates the file on every `builtin` import and on
-`va dump --builtin`, so declaration and generated facts cannot
-drift apart silently.
+A declaration file at `stdlib/builtin/index.va` was tried and
+removed the same day. Placeholder initializers such as
+`pub const os: Os = .linux` read as defaults and are wrong on
+every other target, even though they were never emitted. `builtin`
+is compiler-generated only, like Zig's `@import("builtin")` and
+the file Go's toolchain generates for `runtime.GOOS`: no folder
+under `stdlib/`, nothing to drift. `va dump --builtin` inspects
+the generated facts, and editor hover and completion use the
+compiler's synthetic member list (`os`, `arch`, `abi`, `endian`,
+`optimize`, `ptr_bits`, `compiler_version`, `target_name`). A
+stray `builtin` folder in a stdlib tree is ignored, never loaded.
