@@ -18,3 +18,5 @@ a.exe
 
 __pycache__/
 *.pyc
+
+fuzz[0-9]*
