@@ -444,18 +444,29 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           resolve_ty_seen ctx seen t )
   | Ast.Ty_slice t -> Hir.Ty_slice (resolve_ty_seen ctx seen t, false)
   | Ast.Ty_array (len, t) ->
+      let elem = resolve_ty_seen ctx seen t in
       let n =
         match
           Typeck_comptime.eval_result ~consts:ctx.comptime_consts
             ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns len
         with
-        | Ok (Typeck_comptime.VInt v) when v >= 0L && v <= 100000000L ->
-            Some (Int64.to_int v)
-        | Ok (Typeck_comptime.VInt v) ->
-            error ctx "E0318" len.espan
-              ("array length " ^ Int64.to_string v
-             ^ " is out of range: lengths must be between 0 and 100000000");
-            None
+        | Ok (Typeck_comptime.VInt v) -> (
+            (* No element-count cap: the bound is total size in bytes,
+               at most [isize] max for the target. *)
+            let named_fields path =
+              Option.map
+                (List.map (fun (f : Hir.field) -> f.Hir.fty))
+                (struct_fields ctx path)
+            in
+            match
+              Typeck_array_size.check
+                ~ptr_bits:ctx.target.Va_base.Target.ptr_bits ~named_fields
+                ~count:v elem
+            with
+            | Ok n -> Some n
+            | Error msg ->
+                error ctx "E0318" len.espan msg;
+                None)
         | Error reason ->
             (* Length from a comptime parameter is substituted when the
                function is specialized for each call-site value. *)
@@ -478,7 +489,7 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
               "array length must be a compile-time integer";
             None
       in
-      Hir.Ty_array (n, resolve_ty_seen ctx seen t)
+      Hir.Ty_array (n, elem)
   | Ast.Ty_tuple ts -> Hir.Ty_tuple (List.map (resolve_ty_seen ctx seen) ts)
   | Ast.Ty_record fields ->
       (* Anonymous record identity is field-set based: canonicalize

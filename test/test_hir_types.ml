@@ -104,7 +104,7 @@ fn spawn_value(): i32 | thread.PanicError {
     (const fmt: (module fmt) = (: (intrinsic @import (: (literal "fmt") str)) (module fmt)))
     (const thread: (module thread) = (: (intrinsic @import (: (literal "thread") str)) (module thread)))
     (fn read_once (r: io.Reader buf: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name r) io.Reader) read) (fn (ctx: *u8 buf: []u8): (usize | io.IoError))) (: (name r) io.Reader) (: (field (: (name r) io.Reader) ctx) *u8) (: (name buf) []u8)) (usize | io.IoError))) usize))))
-    (fn write_once (w: io.Writer data: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name w) io.Writer) write) (fn (ctx: *u8 data: []u8): (usize | io.IoError))) (: (name w) io.Writer) (: (field (: (name w) io.Writer) ctx) *u8) (: (name data) []u8)) (usize | io.IoError))) usize))))
+    (fn write_once (w: io.Writer data: []u8): (usize | io.IoError) (block: void (return (: (propagate (: (method-call (: (field (: (name w) io.Writer) write) (fn (ctx: *u8 data: []const u8): (usize | io.IoError))) (: (name w) io.Writer) (: (field (: (name w) io.Writer) ctx) *u8) (: (name data) []u8)) (usize | io.IoError))) usize))))
     (fn alloc_once (a: mem.Allocator): ([*]u8 | mem.AllocError) (block: void (return (: (propagate (: (method-call (: (field (: (name a) mem.Allocator) alloc) (fn (ctx: *u8 len: usize align: usize): ([*]u8 | mem.AllocError))) (: (name a) mem.Allocator) (: (field (: (name a) mem.Allocator) ctx) *u8) (: (literal 16) usize) (: (literal 8) usize)) ([*]u8 | mem.AllocError))) [*]u8))))
     (fn greet (name: str count: i32): (void | io.IoError) (block: void (: (propagate (: (fmt-call (: (name fmt.println) (fn ( ...): (void | io.IoError))) (: (literal "hello {name}") str) name: (: (name name) str)) (void | io.IoError))) void) (return (: (propagate (: (fmt-call (: (name fmt.println) (fn ( ...): (void | io.IoError))) (: (literal "count {0:d}") str) (: (list (: (name count) i32)) (i32))) (void | io.IoError))) void))))
     (fn render (count: i32): str (block: void (return (: (fmt-call (: (name fmt.frame_print) (fn ( ...): str)) (: (literal "count={count}") str) count: (: (name count) i32)) str))))
@@ -145,4 +145,47 @@ fn set_first(xs: []u8): void {
     (fn count_literal (): usize (block: void (return (: (call (: (name count) (fn (...xs: []const i32): usize)) (: (literal 1) i32) (: (literal 2) i32) (: (literal 3) i32)) usize))))
     (fn shadow (x: i32): i32 (block: void (const y: i32 = (: (binary + (: (name x) i32) (: (literal 1) i32)) i32)) (return (: (block: i32 (const y: i32 = (: (binary + (: (name y) i32) (: (literal 1) i32)) i32)) (: (name y) i32)) i32))))
     (fn set_first (xs: []u8): void (block: void (assign = (: (index (: (name xs) []u8) (: (literal 0) usize)) u8) (: (literal 65) u8)))))
+    |}]
+
+let show label source =
+  print_endline (label ^ ":");
+  Test_harness.print_hir_errors source
+
+let%expect_test "array length byte-size bound" =
+  show "negative length" {|fn f(xs: [-1]u8): i32 { return 0 }
+|};
+  show "over old count cap, small elements"
+    {|fn f(xs: [100000001]u8): i32 { return 0 }
+|};
+  show "large elements within byte bound"
+    {|fn f(xs: [100000000]u64): i32 { return 0 }
+|};
+  show "over byte bound"
+    {|fn f(xs: [2000000000000000000]u64): i32 { return 0 }
+|};
+  show "nested arrays multiply"
+    {|fn f(xs: [2000000000][2000000000]u64): i32 { return 0 }
+|};
+  show "zero length" {|fn f(xs: [0]u8): i32 { return 0 }
+|};
+  show "comptime const over old cap"
+    {|comptime const N = 100000001
+fn f(xs: [N]u8): i32 { return 0 }
+|};
+  [%expect
+    {|
+    negative length:
+    E0318: array length -1 is negative: a length must be 0 or more
+    over old count cap, small elements:
+    ok
+    large elements within byte bound:
+    ok
+    over byte bound:
+    E0318: array is too large: 2000000000000000000 elements of 8 bytes each exceed the maximum object size of 9223372036854775807 bytes
+    nested arrays multiply:
+    E0318: array is too large: 2000000000 elements of 16000000000 bytes each exceed the maximum object size of 9223372036854775807 bytes
+    zero length:
+    ok
+    comptime const over old cap:
+    ok
     |}]
