@@ -187,8 +187,12 @@ extern declarations themselves are safe to write.)
 - **Q-SYS-4** (Closed 2026-12-20 by D-ECO-6) There is a stable ABI between VA compilation units.
   everything linked as one translation unit set with whole-program knowledge?
 - **Q-SYS-5** Does `#[c]` layout apply to enums as well as structs?
-- **Q-SYS-6** Are SIMD types and intrinsics in scope for 1.0, or left to
-  inline assembly?
+- **Q-SYS-6** (Closed 2026-12-29 by
+  [0073](decisions/0073-simd-plan.md)) SIMD types and intrinsics are in
+  scope, sequenced after the standard library is stable: fixed-size
+  `vec(T, N)` types lowering to LLVM vectors, elementwise operators,
+  shuffle/reduce intrinsics, gated on target features. Inline assembly
+  is the SIMD path until then.
 - **Q-SYS-7** How are C untagged unions represented at the FFI boundary now
   that `union` is not a type keyword (D-SYN-5, Q-TYP-12)? Validated byte
   buffers plus accessor functions, or a dedicated layout form?
