@@ -469,3 +469,45 @@ Bounds checks stay in both modes.
   thread 0 panicked: index out of bounds at oob_loop.va:4:30
   $ ../../src/main.exe run --release-safe oob_loop.va 2>&1 | head -1; true
   thread 0 panicked: index out of bounds at oob_loop.va:4:30
+
+Editor diagnostics track the current buffer and imports through the
+parse/facts cache: an error appears, a broken import replaces it, and
+removing the import clears both. No stale results.
+
+  $ cat > lsp_stale.py <<'PYEOF'
+  > import subprocess, json, os, sys
+  > uri = "file://" + os.path.join(os.getcwd(), "doc.va")
+  > p = subprocess.Popen(["../../src/main.exe", "lsp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+  > def send(o):
+  >     b = json.dumps(o).encode()
+  >     p.stdin.write(b"Content-Length: %d\r\n\r\n" % len(b) + b); p.stdin.flush()
+  > def read():
+  >     n = 0
+  >     while True:
+  >         line = p.stdout.readline().strip()
+  >         if not line: break
+  >         if line.lower().startswith(b"content-length:"): n = int(line.split(b":")[1])
+  >     return json.loads(p.stdout.read(n))
+  > def diags():
+  >     while True:
+  >         m = read()
+  >         if m.get("method") == "textDocument/publishDiagnostics":
+  >             return [d["code"] for d in m["params"]["diagnostics"]]
+  > send({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}})
+  > while read().get("id") != 1: pass
+  > good = 'const fmt = @import("fmt")\nfn main(): void | error {\n    fmt.println("hi")?\n    return\n}\n'
+  > send({"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":uri,"languageId":"va","version":1,"text":good}}})
+  > print("open", diags())
+  > for label, text in [("error", good + 'fn broken(): i64 { return "no" }\n'),
+  >                     ("badimport", 'const z = @import("no_such_pkg_xyz")\n' + good),
+  >                     ("fixed", good)]:
+  >     send({"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":uri,"version":2},"contentChanges":[{"text":text}]}})
+  >     print(label, diags())
+  > send({"jsonrpc":"2.0","id":9,"method":"shutdown","params":None})
+  > p.stdin.close(); p.wait(timeout=10)
+  > PYEOF
+  $ python3 lsp_stale.py
+  open []
+  error ['E0300']
+  badimport ['E0202']
+  fixed []

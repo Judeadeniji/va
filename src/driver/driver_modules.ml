@@ -75,10 +75,13 @@ let import_bindings_of_source source =
 (* Imports this target actually selects: a top-level [if] branch the
    target facts prove dead does not load its imports. Checked dead
    branches (constant flags, optimize) still load theirs. *)
-let imports_of_source target source =
-  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+let imports_of_parsed target file =
   let pruned = Va_hir.Builtin_prune.prune_file target file in
   List.map snd (import_bindings_of_items pruned.fitems)
+
+let imports_of_source target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  imports_of_parsed target file
 
 (* Lexically normalize to an absolute path, resolving "." and ".."
    without touching the filesystem. *)

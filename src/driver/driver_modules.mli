@@ -1,5 +1,9 @@
 val imports_of_source : Va_base.Target.t -> string -> string list
 
+val imports_of_parsed : Va_base.Target.t -> Va_syntax.Ast.file -> string list
+(** [imports_of_source] on an already-parsed file, so callers that parsed for
+    another reason do not parse again. *)
+
 type import_resolution =
   | Resolved of string
   | Not_found

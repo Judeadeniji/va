@@ -29,10 +29,16 @@ type loaded = {
   hir : Va_hir.Hir.module_;
   flat : entry list;
   mir_warnings : Diagnostic.t list;
+  unused : Diagnostic.t list;
+      (* Unused-declaration warnings, computed from the same parse
+         that fed typechecking and only for the root document;
+         empty for dependencies, whose warnings publish on
+         themselves. *)
 }
 
 type cache = {
   table : (string, loaded) Hashtbl.t;
+  facts : Driver_lsp_facts.table;
   recovered : (string, Va_hir.Hir.module_ option * Span.t list) Hashtbl.t;
       (* Partial-analysis results keyed by a fingerprint of the root
          text, the open buffers, and every dependency's contents, so
@@ -41,7 +47,11 @@ type cache = {
 }
 
 let create_cache () =
-  { table = Hashtbl.create 128; recovered = Hashtbl.create 32 }
+  {
+    table = Hashtbl.create 128;
+    facts = Driver_lsp_facts.create_table ();
+    recovered = Hashtbl.create 32;
+  }
 
 type broken = {
   hir : Va_hir.Hir.module_ option;
@@ -95,27 +105,6 @@ let canonical_of_path path =
   | Some identity -> identity
   | None -> (
       try Unix.realpath path with Unix.Unix_error _ -> normalize_path path)
-
-let dedupe_diags diags =
-  let seen = ref [] in
-  List.filter
-    (fun (d : Diagnostic.t) ->
-      let key =
-        ( d.span.Span.start_off,
-          d.span.Span.end_off,
-          d.code,
-          d.message,
-          d.severity )
-      in
-      if List.mem key !seen then false
-      else (
-        seen := key :: !seen;
-        true))
-    diags
-  |> List.sort (fun (a : Diagnostic.t) (b : Diagnostic.t) ->
-      compare
-        (a.span.Span.start_off, a.code, a.message)
-        (b.span.Span.start_off, b.code, b.message))
 
 let parse_import_error msg =
   (* Driver_modules.import_error returns a formatted
@@ -229,68 +218,6 @@ let resolve_literal ctx ~from_file literal =
                           tainted = false;
                         })))
 
-let dedupe_literals literals =
-  let seen = ref [] in
-  List.filter
-    (fun literal ->
-      if List.mem literal !seen then false
-      else (
-        seen := literal :: !seen;
-        true))
-    literals
-
-let dedupe_entries entries =
-  let seen = ref [] in
-  List.filter
-    (fun entry ->
-      let key = (entry.literal, entry.canonical) in
-      if List.mem key !seen then false
-      else (
-        seen := key :: !seen;
-        true))
-    entries
-
-(* Imported type declarations join the importing module so MIR
-   lowering sees struct and enum layouts, exactly as in
-   [Driver.load_hir]. Transitive declarations arrive already
-   qualified inside each dependency. *)
-let merge_dep_decls direct_deps hir =
-  let dep_decls =
-    Driver_merge.dedup_by
-      (fun (item : Va_hir.Hir.item) ->
-        match item.Va_hir.Hir.idesc with
-        | Va_hir.Hir.Item_struct { sname; _ } -> sname
-        | Va_hir.Hir.Item_enum { ename; _ } -> ename
-        | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
-        | _ -> "")
-      (List.concat_map
-         (fun (entry : entry) ->
-           let type_names =
-             List.filter_map
-               (fun (m : Va_hir.Hir.member) ->
-                 match m.Va_hir.Hir.mem_kind with
-                 | Va_hir.Hir.Member_struct _ | Va_hir.Hir.Member_enum _
-                 | Va_hir.Hir.Member_alias ->
-                     Some m.Va_hir.Hir.mem_name
-                 | Va_hir.Hir.Member_fn | Va_hir.Hir.Member_binding _
-                 | Va_hir.Hir.Member_template _ ->
-                     None)
-               entry.hir.Va_hir.Hir.mexports
-           in
-           List.filter_map
-             (fun (item : Va_hir.Hir.item) ->
-               match item.Va_hir.Hir.idesc with
-               | Va_hir.Hir.Item_struct _ | Va_hir.Hir.Item_enum _
-               | Va_hir.Hir.Item_type_alias _ ->
-                   Some
-                     (Driver_merge.qualify_decl_item entry.canonical type_names
-                        item)
-               | _ -> None)
-             entry.hir.Va_hir.Hir.mitems)
-         direct_deps)
-  in
-  { hir with Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems }
-
 let max_depth = 256
 
 let rec load_module ctx ~stack ~depth ~file ~canonical source =
@@ -336,10 +263,9 @@ let rec load_module ctx ~stack ~depth ~file ~canonical source =
         outcome
 
 and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
-  let literals =
-    dedupe_literals (Driver_modules.imports_of_source ctx.target source)
-  in
-  let bindings = Driver_lsp_decls.import_bindings ctx.target source in
+  let facts = Driver_lsp_facts.of_source ctx.cache.facts ctx.target source in
+  let literals = facts.literals in
+  let bindings = facts.bindings in
   let anchor_of literal =
     match List.find_opt (fun (_, lit, _) -> lit = literal) bindings with
     | Some (_, _, span) -> span
@@ -448,14 +374,20 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
     Broken { hir = None; diags = List.rev edge_diags; wrap = true; tainted }
   else
     let direct = List.rev direct in
-    let flat = dedupe_entries (List.concat (List.rev flat_parts)) in
+    let flat =
+      Driver_lsp_diag_util.dedupe_entries
+        (fun entry -> (entry.literal, entry.canonical))
+        (List.concat (List.rev flat_parts))
+    in
     let fingerprint =
       Digest.to_hex
         (Digest.string
            (canonical ^ "\x00" ^ source ^ "\x00"
            ^ String.concat "\x00" (List.rev fingerprints)))
     in
-    let cache_key = canonical ^ "\x00" ^ fingerprint in
+    let cache_key =
+      canonical ^ "\x00" ^ fingerprint ^ if depth = 0 then "\x00root" else ""
+    in
     match Hashtbl.find_opt ctx.cache.table cache_key with
     | Some loaded -> Loaded (loaded, fingerprint)
     | None -> (
@@ -470,8 +402,11 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
             flat
         in
         match
-          Va_hir.lower_module_with_imports ~target:ctx.target ~name:canonical
-            ~imports source
+          match facts.parse_diags with
+          | _ :: _ as diags -> Error diags
+          | [] ->
+              Va_hir.lower_parsed_with_imports ~target:ctx.target
+                ~name:canonical ~imports facts.parsed
         with
         | Error diags ->
             Broken { hir = None; diags; wrap = true; tainted = false }
@@ -480,15 +415,39 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
             | Error diags ->
                 Broken { hir = Some hir; diags; wrap = true; tainted = false }
             | Ok (_, mir_warnings) -> (
-                let hir = merge_dep_decls direct hir in
+                let merged =
+                  Driver_lsp_diag_util.merge_dep_decls
+                    (List.map (fun e -> (e.canonical, e.hir)) direct)
+                    hir
+                in
+                (* With no imported declarations the merged HIR is the
+                   HIR just lowered; lowering it again only repeats
+                   the same checks. [Driver.load_hir] skips the same
+                   way. *)
                 match
-                  Va_mir.lower_module_with_warnings ~target:ctx.target hir
+                  if
+                    List.length merged.Va_hir.Hir.mitems
+                    = List.length hir.Va_hir.Hir.mitems
+                  then Ok ((), [])
+                  else
+                    match
+                      Va_mir.lower_module_with_warnings ~target:ctx.target
+                        merged
+                    with
+                    | Ok (_, warnings) -> Ok ((), warnings)
+                    | Error diags -> Error diags
                 with
                 | Error diags ->
                     Broken
-                      { hir = Some hir; diags; wrap = true; tainted = false }
+                      { hir = Some merged; diags; wrap = true; tainted = false }
                 | Ok _ ->
-                    let loaded = { hir; flat; mir_warnings } in
+                    let hir = merged in
+                    let unused =
+                      if depth = 0 then
+                        Driver_unused.unused_warnings_of_file facts.parsed
+                      else []
+                    in
+                    let loaded = { hir; flat; mir_warnings; unused } in
                     if Hashtbl.length ctx.cache.table > 512 then
                       Hashtbl.clear ctx.cache.table;
                     Hashtbl.replace ctx.cache.table cache_key loaded;
@@ -555,16 +514,17 @@ let raw_analysis_of ~cache ~roots ~documents ~uri target text =
   let diags =
     match outcome with
     | Loaded (loaded, _) ->
-        dedupe_diags
-          (loaded.hir.Va_hir.Hir.mwarnings @ loaded.mir_warnings
-          @ Driver_unused.unused_warnings target text)
+        Driver_lsp_diag_util.dedupe_diags
+          (loaded.hir.Va_hir.Hir.mwarnings @ loaded.mir_warnings @ loaded.unused)
     | Compiler_backed -> []
     | Broken broken ->
         (* Root parse errors are independent of dependency health and
            stay visible; exact duplicates from a lowering failure are
-           removed by [dedupe_diags]. *)
-        let _, parse_diags = Va_syntax.Parser.parse_file_recover target text in
-        dedupe_diags (parse_diags @ broken.diags)
+           removed by [Driver_lsp_diag_util.dedupe_diags]. *)
+        let parse_diags =
+          (Driver_lsp_facts.of_source cache.facts target text).parse_diags
+        in
+        Driver_lsp_diag_util.dedupe_diags (parse_diags @ broken.diags)
   in
   (diags, dep_paths, hir)
 

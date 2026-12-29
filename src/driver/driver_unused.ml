@@ -2,8 +2,7 @@ open Va_base
 
 (* Unused declaration warnings (D-DIA-6). *)
 
-let unused_warnings target source =
-  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+let unused_warnings_of_file (file : Va_syntax.Ast.file) =
   let module Ast = Va_syntax.Ast in
   let refs = ref [] in
   let add_ref (id : Ast.ident) = refs := (id.name, id.nspan) :: !refs in
@@ -129,8 +128,24 @@ let unused_warnings target source =
     | Ast.Item_invalid -> ()
   in
   List.iter walk_item file.fitems;
+  (* Index references by name: the naive scan is quadratic in file
+     size (every declaration against every reference), which made
+     unused warnings a visible slice of editor diagnostics latency
+     on large files. Keep up to two distinct spans per name, which
+     is all [is_used] needs to tell a use from the declaration. *)
+  let ref_spans = Hashtbl.create 256 in
+  List.iter
+    (fun (name, span) ->
+      match Hashtbl.find_opt ref_spans name with
+      | None -> Hashtbl.replace ref_spans name [ span ]
+      | Some spans ->
+          if List.length spans < 2 && not (List.mem span spans) then
+            Hashtbl.replace ref_spans name (span :: spans))
+    !refs;
   let is_used name decl_span =
-    List.exists (fun (n, span) -> n = name && span <> decl_span) !refs
+    match Hashtbl.find_opt ref_spans name with
+    | None -> false
+    | Some spans -> List.exists (fun span -> span <> decl_span) spans
   in
   let allow_unused (item : Ast.item) =
     List.exists
@@ -205,3 +220,7 @@ let unused_warnings target source =
 (* User module resolution (D-MOD): @import("path") relative to the importing
    file, directory modules via index.va, cycles rejected. Stdlib short names
    stay with the checker surface table (packages paused). *)
+
+let unused_warnings target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  unused_warnings_of_file file
