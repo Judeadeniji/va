@@ -10,6 +10,12 @@ import {
   State,
   Trace,
 } from "vscode-languageclient/node";
+import {
+  auditCapabilities,
+  expandPathValue,
+  folderForPath,
+  joinFeatures,
+} from "./clientLogic";
 
 type VaTaskKind = "build" | "check" | "test" | "bench" | "run";
 
@@ -28,20 +34,37 @@ let serverBinary: string | undefined;
 let staleMissingCapabilities: string[] | undefined;
 let starting: Promise<void> | undefined;
 
-function config(): vscode.WorkspaceConfiguration {
-  return vscode.workspace.getConfiguration("va");
+function config(
+  folder?: vscode.WorkspaceFolder,
+): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration("va", folder?.uri);
 }
 
-function expandPath(raw: string): string {
-  let value = raw.trim();
-  const folders = vscode.workspace.workspaceFolders;
-  if (folders && folders.length > 0) {
-    value = value.replace(/\$\{workspaceFolder\}/g, folders[0].uri.fsPath);
+/**
+ * Expand a configured path for one workspace folder. In a multi-root
+ * window ${workspaceFolder} means the folder the file or task belongs
+ * to, not whichever folder happens to be first.
+ */
+function expandPath(raw: string, folder?: vscode.WorkspaceFolder): string {
+  const folderPath =
+    folder?.uri.fsPath ?? vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  return expandPathValue(raw, folderPath, os.homedir());
+}
+
+/** Names of the workspace folders, for status and output lines. */
+function folderNames(): string {
+  return (vscode.workspace.workspaceFolders ?? [])
+    .map((folder) => folder.name)
+    .join(", ");
+}
+
+/** Status detail suffix naming the roots one server serves. */
+function rootsDetail(): string {
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (folders.length <= 1) {
+    return "";
   }
-  if (value === "~" || value.startsWith("~/") || value.startsWith("~\\")) {
-    value = path.join(os.homedir(), value.slice(1));
-  }
-  return value;
+  return `\nWorkspace folders: ${folderNames()} (one server for the window).`;
 }
 
 function isExecutableFile(candidate: string): boolean {
@@ -139,8 +162,11 @@ function selfAndAncestors(folderPath: string): string[] {
  * failing, or finding a stale binary, leaves only TextMate highlighting
  * and snippets. Callers must surface that, never degrade silently.
  */
-function discoverServer(): DiscoveryResult {
-  const configured = expandPath(config().get<string>("server.path", ""));
+function discoverServer(folder?: vscode.WorkspaceFolder): DiscoveryResult {
+  const configured = expandPath(
+    config(folder).get<string>("server.path", ""),
+    folder,
+  );
   if (configured) {
     if (isExecutableFile(configured)) {
       return { binary: configured, source: "va.server.path setting" };
@@ -155,7 +181,10 @@ function discoverServer(): DiscoveryResult {
 
   const searched: string[] = [];
   const seenDirs = new Set<string>();
-  for (const folder of vscode.workspace.workspaceFolders ?? []) {
+  const foldersToSearch = folder
+    ? [folder]
+    : (vscode.workspace.workspaceFolders ?? []);
+  for (const folder of foldersToSearch) {
     for (const dir of selfAndAncestors(folder.uri.fsPath)) {
       if (seenDirs.has(dir)) {
         continue;
@@ -280,106 +309,27 @@ async function reportMissingServer(
 }
 
 /**
- * Capabilities a current va server always advertises, each with the
- * feature it gates. A binary built before the LSP feature work (or a
- * wrong binary found by discovery) starts fine and answers
- * initialize, but the gated features silently do nothing. Check after
- * start and say so out loud instead of failing silently, naming only
- * the features the missing capabilities actually gate: a server
- * missing only inlayHintProvider still does ctrl-click, hover,
- * completion, and semantic highlighting fine.
+ * Check the running server's advertised capabilities against what a
+ * current va server provides (auditCapabilities in clientLogic.ts).
+ * A stale binary starts fine and answers initialize, but the gated
+ * features silently do nothing, so say so out loud, naming only the
+ * features actually missing: a server missing only inlay hints still
+ * does ctrl-click, hover, completion, and semantic highlighting, and
+ * the warning says that too.
  */
-const REQUIRED_CAPABILITIES = [
-  "definitionProvider",
-  "semanticTokensProvider",
-  "completionProvider",
-  "hoverProvider",
-  "inlayHintProvider",
-  "callHierarchyProvider",
-  "codeLensProvider",
-  "documentRangeFormattingProvider",
-  "documentOnTypeFormattingProvider",
-] as const;
-
-type RequiredCapability = (typeof REQUIRED_CAPABILITIES)[number];
-
-const CAPABILITY_FEATURES: Record<RequiredCapability, string> = {
-  definitionProvider: "go to definition (ctrl-click)",
-  semanticTokensProvider: "semantic highlighting",
-  completionProvider: "completion",
-  hoverProvider: "hover",
-  inlayHintProvider:
-    "inlay hints (inferred types next to declarations, parameter names at calls)",
-  callHierarchyProvider:
-    "call hierarchy, go to declaration and implementation, and document links",
-  codeLensProvider:
-    "code lenses (Run above main and test blocks, reference counts)",
-  documentRangeFormattingProvider: "range formatting (Format Selection)",
-  documentOnTypeFormattingProvider:
-    "on-type formatting (indent on Enter and closing brace)",
-};
-
-/** Missing any of these degrades the editor broadly, not one feature. */
-const CORE_CAPABILITIES: readonly RequiredCapability[] = [
-  "definitionProvider",
-  "semanticTokensProvider",
-  "completionProvider",
-  "hoverProvider",
-];
-
-function joinFeatures(features: string[]): string {
-  if (features.length <= 1) {
-    return features.join("");
-  }
-  return `${features.slice(0, -1).join(", ")} and ${features[features.length - 1]}`;
-}
-
 async function checkServerCapabilities(binary: string): Promise<void> {
-  const capabilities = client?.initializeResult?.capabilities;
-  const missing: string[] = REQUIRED_CAPABILITIES.filter(
-    (name) => !capabilities?.[name],
-  );
-  const codeActionProvider = capabilities?.codeActionProvider;
-  const codeActionKinds: string[] =
-    (typeof codeActionProvider === "object"
-      ? codeActionProvider.codeActionKinds
-      : undefined) ?? [];
-  if (!codeActionKinds.includes("quickfix")) {
-    missing.push("codeActionProvider (quickfix)");
-  }
-  const semanticTokens = capabilities?.semanticTokensProvider;
-  if (
-    semanticTokens &&
-    (semanticTokens.range !== true ||
-      typeof semanticTokens.full !== "object" ||
-      semanticTokens.full.delta !== true)
-  ) {
-    missing.push("semanticTokensProvider (range and delta)");
-  }
-  const summary = REQUIRED_CAPABILITIES.map(
-    (name) => `${name}: ${capabilities?.[name] ? "yes" : "no"}`,
-  ).join(", ");
-  output.appendLine(`Server capabilities (${binary}): ${summary}.`);
-  if (missing.length === 0) {
+  const audit = auditCapabilities(client?.initializeResult?.capabilities);
+  output.appendLine(`Server capabilities (${binary}): ${audit.summary}.`);
+  if (audit.missing.length === 0) {
     staleMissingCapabilities = undefined;
-    setStatus("running", `Binary: ${binary}`);
+    setStatus("running", `Binary: ${binary}${rootsDetail()}`);
     return;
   }
 
+  const missing = audit.missing.map((entry) => entry.id);
   staleMissingCapabilities = [...missing];
-  const affected = missing.map(
-    (name) =>
-      CAPABILITY_FEATURES[name as RequiredCapability] ??
-      (name.startsWith("semanticTokensProvider")
-        ? "semantic highlighting for the visible range and delta updates"
-        : "quick fixes and refactors"),
-  );
-  const coreMissing = missing.some((name) =>
-    CORE_CAPABILITIES.includes(name as RequiredCapability),
-  );
-  const working = REQUIRED_CAPABILITIES.filter(
-    (name) => !missing.includes(name),
-  ).map((name) => CAPABILITY_FEATURES[name]);
+  const affected = audit.missing.map((entry) => entry.feature);
+  const coreMissing = audit.missing.some((entry) => entry.core);
   const message =
     `The VA language server at ${binary} is older than this ` +
     `extension: it did not advertise ${missing.join(", ")}, so ` +
@@ -387,8 +337,8 @@ async function checkServerCapabilities(binary: string): Promise<void> {
     (coreMissing
       ? `Highlighting falls back to basic syntax colors where ` +
         `semantic highlighting is missing. `
-      : working.length > 0
-        ? `Everything else (${joinFeatures(working)}) still works. `
+      : audit.working.length > 0
+        ? `Everything else (${joinFeatures(audit.working)}) still works. `
         : ``) +
     `Pull the latest VA and run "dune build" in the VA repository. ` +
     `If ${binary} is a copy outside the repository (for example ` +
@@ -399,8 +349,9 @@ async function checkServerCapabilities(binary: string): Promise<void> {
   output.appendLine(message);
   setStatus(
     "stale",
-    `Binary: ${binary}\nMissing capabilities: ${missing.join(", ")}.\n` +
-      `Rebuild VA with "dune build", then run "VA: Restart Language Server".`,
+    `Binary: ${binary}\nMissing capabilities: ${missing.join(", ")}.` +
+      `\nRebuild VA with "dune build", then run "VA: Restart Language Server".` +
+      rootsDetail(),
   );
   const choice = await vscode.window.showWarningMessage(
     `VA: ${message}`,
@@ -433,8 +384,18 @@ async function startServer(): Promise<void> {
     return starting;
   }
   starting = (async () => {
+    // One server process serves the whole window, including every
+    // folder of a multi-root workspace: the client sends all roots
+    // at initialize and folder changes after that, and the server
+    // resolves standard library sources per root. The binary comes
+    // from the first folder's settings and discovery; tasks resolve
+    // their own folder's binary, so a folder pinned to a different
+    // va still builds and tests with it. A per-folder server process
+    // is not supported, and the output channel says so when the
+    // folders disagree instead of silently picking one.
+    const folders = vscode.workspace.workspaceFolders ?? [];
     const { binary, source, problem, problemKind, searched } =
-      discoverServer();
+      discoverServer(folders[0]);
     if (!binary) {
       serverBinary = undefined;
       staleMissingCapabilities = undefined;
@@ -447,10 +408,31 @@ async function startServer(): Promise<void> {
     }
     serverBinary = binary;
     staleMissingCapabilities = undefined;
-    const args = config().get<string[]>("server.args", ["lsp"]);
+    const args = config(folders[0]).get<string[]>("server.args", ["lsp"]);
     output.appendLine(
       `Server discovery: using ${binary} (${source ?? "discovered"}).`,
     );
+    if (folders.length > 1) {
+      output.appendLine(
+        `Multi-root window: one server serves all ${folders.length} ` +
+          `folders (${folderNames()}).`,
+      );
+      for (const folder of folders.slice(1)) {
+        const other = discoverServer(folder);
+        if (other.binary && other.binary !== binary) {
+          output.appendLine(
+            `Folder ${folder.name} resolves a different va binary ` +
+              `(${other.binary}); its tasks use that binary, but the ` +
+              `language server for the window stays ${binary}.`,
+          );
+        } else if (!other.binary) {
+          output.appendLine(
+            `Folder ${folder.name} has no va binary of its own; the ` +
+              `window server (${binary}) still serves its files.`,
+          );
+        }
+      }
+    }
     output.appendLine(`Starting VA language server: ${binary} ${args.join(" ")}`);
 
     const serverOptions: ServerOptions = {
@@ -564,7 +546,7 @@ async function startServer(): Promise<void> {
               `${staleMissingCapabilities.join(", ")}.`,
           );
         } else {
-          setStatus("running", `Binary: ${binary}`);
+          setStatus("running", `Binary: ${binary}${rootsDetail()}`);
         }
         output.appendLine(`VA language server is running (${binary}).`);
       } else if (event.newState === State.Stopped) {
@@ -638,13 +620,20 @@ async function restartServer(): Promise<void> {
 }
 
 function workspaceFolderFor(uri?: vscode.Uri): vscode.WorkspaceFolder | undefined {
-  if (uri) {
-    const folder = vscode.workspace.getWorkspaceFolder(uri);
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  if (uri && uri.scheme === "file") {
+    const match = folderForPath(
+      folders.map((folder) => folder.uri.fsPath),
+      uri.fsPath,
+    );
+    const folder = folders.find(
+      (candidate) => path.resolve(candidate.uri.fsPath) === match,
+    );
     if (folder) {
       return folder;
     }
   }
-  return vscode.workspace.workspaceFolders?.[0];
+  return folders[0];
 }
 
 function activeVaFile(): vscode.Uri | undefined {
@@ -662,7 +651,7 @@ function makeTask(
   folder: vscode.WorkspaceFolder | undefined,
   label?: string,
 ): vscode.Task | undefined {
-  const { binary, problem, problemKind, searched } = discoverServer();
+  const { binary, problem, problemKind, searched } = discoverServer(folder);
   if (!binary) {
     void reportMissingServer(
       problem ?? "Could not find the va binary.",
@@ -723,13 +712,20 @@ async function runVaTask(
 
 class VaTaskProvider implements vscode.TaskProvider {
   provideTasks(): vscode.ProviderResult<vscode.Task[]> {
-    const folder = workspaceFolderFor(activeVaFile());
+    // One task set per workspace folder, each scoped to its folder
+    // so a multi-root window builds the package the user picked,
+    // with that folder's binary. No folder means one workspace task.
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    const scopes: (vscode.WorkspaceFolder | undefined)[] =
+      folders.length > 0 ? [...folders] : [undefined];
     const kinds: VaTaskKind[] = ["build", "check", "test", "bench", "run"];
     const tasks: vscode.Task[] = [];
-    for (const kind of kinds) {
-      const task = makeTask(kind, undefined, [], folder);
-      if (task) {
-        tasks.push(task);
+    for (const folder of scopes) {
+      for (const kind of kinds) {
+        const task = makeTask(kind, undefined, [], folder);
+        if (task) {
+          tasks.push(task);
+        }
       }
     }
     return tasks;
@@ -760,7 +756,9 @@ class VaTaskProvider implements vscode.TaskProvider {
 
 function runBinary(args: string[]): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const { binary, problem } = discoverServer();
+    const { binary, problem } = discoverServer(
+      workspaceFolderFor(activeVaFile()),
+    );
     if (!binary) {
       reject(new Error(problem ?? "Could not find the va binary."));
       return;
@@ -1069,6 +1067,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(async (event) => {
+      const added = event.added.map((folder) => folder.name).join(", ");
+      const removed = event.removed.map((folder) => folder.name).join(", ");
+      output.appendLine(
+        `Workspace folders changed` +
+          `${added ? `, added: ${added}` : ""}` +
+          `${removed ? `, removed: ${removed}` : ""}. ` +
+          `Now: ${folderNames() || "(none)"}.`,
+      );
+      if (!client) {
+        // No server was running (for example no binary was found for
+        // the old folders); the new folder may have one.
+        await startServer();
+      }
+      // With a server running, the language client forwards the
+      // folder change to it (the server advertises workspace folder
+      // change notifications), and it republishes open documents
+      // against the new roots. No restart needed.
+    }),
     vscode.workspace.onWillSaveTextDocument((event) => {
       if (event.document.languageId !== "va") {
         return;

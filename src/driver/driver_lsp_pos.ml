@@ -295,3 +295,28 @@ let workspace_roots_of_params params =
       Option.bind (field "rootPath" params) as_string;
     ]
   @ folder_roots
+
+(* Apply a workspace/didChangeWorkspaceFolders notification: added
+   folders join the roots, removed folders leave them. The editor
+   sends this when a multi-root window gains or loses a folder, so
+   standard library discovery follows the window instead of freezing
+   at initialize. Non-file URIs are dropped, as at initialize. *)
+let apply_workspace_folder_change roots params =
+  let event = Option.value (field "event" params) ~default:JNull in
+  let paths key =
+    match field key event with
+    | Some (JArr folders) ->
+        List.filter_map
+          (fun folder ->
+            Option.bind
+              (Option.bind (field "uri" folder) as_string)
+              (fun uri ->
+                if String.starts_with ~prefix:"file://" uri then
+                  Some (path_of_uri uri)
+                else None))
+          folders
+    | _ -> []
+  in
+  let removed = paths "removed" in
+  let kept = List.filter (fun root -> not (List.mem root removed)) roots in
+  kept @ List.filter (fun root -> not (List.mem root kept)) (paths "added")

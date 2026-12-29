@@ -193,6 +193,10 @@ let run ~target ~format_source =
                ("method", JStr "textDocument/publishDiagnostics");
                ("params", JObj [ ("uri", JStr uri); ("diagnostics", JArr []) ]);
              ])
+    | "workspace/didChangeWorkspaceFolders" ->
+        roots := Driver_lsp_pos.apply_workspace_folder_change !roots params;
+        Driver_lsp_publish.republish_all publisher ~send ~roots:!roots
+          ~documents:!documents ~target
     | "workspace/didChangeWatchedFiles" ->
         let changes =
           match field "changes" params with

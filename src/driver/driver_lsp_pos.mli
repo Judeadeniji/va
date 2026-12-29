@@ -38,8 +38,8 @@ val path_of_uri : string -> string
     unchanged. *)
 
 val normalize_path : string -> string
-(** Collapse [.] and [..] segments and unify separators, so two spellings of
-    one file compare equal. *)
+(** Collapse [.] and [..] segments and unify separators, so two spellings of one
+    file compare equal. *)
 
 val uri_of_path : string -> string
 (** [file://] URI for a filesystem path, percent-encoded, with [.] and [..]
@@ -49,3 +49,8 @@ val uri_of_path : string -> string
 val workspace_roots_of_params : Driver_lsp_json.json -> string list
 (** Workspace root paths from initialize params: [rootUri], the legacy
     [rootPath], and [workspaceFolders]. Non-file URIs are dropped. *)
+
+val apply_workspace_folder_change :
+  string list -> Driver_lsp_json.json -> string list
+(** Roots after a [workspace/didChangeWorkspaceFolders] notification: added
+    folders join, removed folders leave, non-file URIs drop. *)

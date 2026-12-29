@@ -8,6 +8,16 @@
   "engines": {
     "vscode": "^1.85.0"
   },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The extension runs the va binary it discovers in or above the workspace, so it needs a trusted workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "The language server works on files on disk; virtual workspaces are not supported."
+    }
+  },
   "categories": [
     "Programming Languages",
     "Snippets",
@@ -16,9 +26,15 @@
   ],
   "keywords": [
     "va",
+    "systems programming",
     "language server",
-    "lsp"
+    "lsp",
+    "formatter"
   ],
+  "homepage": "https://github.com/Judeadeniji/va",
+  "bugs": {
+    "url": "https://github.com/Judeadeniji/va/issues"
+  },
   "activationEvents": [
     "onLanguage:va",
     "workspaceContains:va.toml"
@@ -33,7 +49,8 @@
     "package": "npx --yes @vscode/vsce package",
     "test:lsp": "node test/lsp-integration.mjs",
     "test:grammar": "node test/grammar-check.mjs",
-    "test:diagnostics": "node test/diagnostics-parity.mjs"
+    "test:diagnostics": "node test/diagnostics-parity.mjs",
+    "test:client": "node test/client-logic.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

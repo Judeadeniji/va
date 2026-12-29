@@ -470,7 +470,7 @@ which do show their type, and hover shows a rest parameter with its element type
 `...xs: i32`. The call-site names have their own switch, `va.inlayHints.parameterNames`,
 on by default. Hover is the signature and the doc comment, nothing more.
 
-Intrinsics show complete typed signatures in hover, completion, and signature help, since they have no source declaration to jump to: `@offset_of(T: type, field: name): usize`, `@clz(x: T): T`, `@name_of(value: enum): str`. A cast target that comes from the expected type is named `T` in the signature, with a note saying where `T` comes from. Intrinsic arguments get parameter-name inlay hints like function calls, so `@rotate_left(value, 3)` reads with `x:` and `n:` rendered by the editor, and `@offset_of(Point, y)` reads with `T:` and `field:`. An argument that already spells the parameter name gets no hint, and `@import` gets none either, since its string literal path needs no label.
+Intrinsics show complete typed signatures in hover, completion, and signature help, since they have no source declaration to jump to: `@offset_of(T: type, field: name): usize`, `@clz(x: T): T`, `@variant_of(value: enum): str`. A cast target that comes from the expected type is named `T` in the signature, with a note saying where `T` comes from. Intrinsic arguments get parameter-name inlay hints like function calls, so `@rotate_left(value, 3)` reads with `x:` and `n:` rendered by the editor, and `@offset_of(Point, y)` reads with `T:` and `field:`. An argument that already spells the parameter name gets no hint, and `@import` gets none either, since its string literal path needs no label.
 
 Code actions are the lightbulb fixes, the refactor menu, and the source action menu. A quick fix appears only where the diagnostic has one honest mechanical fix: remove an unused import or function, rename an unused constant or parameter with a leading underscore, correct a name, module member, field, variant, or type to the one near candidate, import the module that exports a missing name, add a missing module import, add the missing switch arms for an enum, error enum, or error union (payload bindings included, with an `unreachable` placeholder body that typechecks and says the arm is not written yet), add a placeholder `return unreachable`, remove a duplicate switch arm, or remove a statement after a diverging one. An optional switch gets an `else` arm for the null case, because `case null` does not parse in VA today. Refactors write the inferred type in as an annotation or return type, take a redundant annotation out only when the type stays the same without it, extract a selected expression into a `const` before its statement, and inline a single-use pure binding; each refactor is checked against the compiler on a copy of the file before it is offered, so an edit that would change a type is never shown. Source actions fix all safe problems (removing unused imports), format the document, and organize imports. There is no extract function yet: the editor cannot yet prove free-variable types, mutation, and control flow for a top-level function, so it does not guess.
 
@@ -542,7 +542,22 @@ works), else `va` on your `PATH`. The packaged extension does not bundle a serve
 VA, rebuild with `dune build` so the binary matches, or the extension warns that the server is
 stale. The status bar shows the server state and its tooltip names the binary in use; the VA
 output channel logs discovery and capabilities. Settings cover the server path and arguments,
-tracing, format on save, check on save, semantic highlighting, inlay hints, and code lenses.
+tracing, format on save, check on save, semantic highlighting, inlay hints, and code lenses. If
+the binary is older than the extension, the warning names only the features its missing
+capabilities actually gate, down to sub-capabilities such as completion resolve and the code
+action kinds, and says what still works.
+
+One server process serves the whole window, including every folder of a multi-root workspace.
+The client sends all workspace folders at startup and forwards folder additions and removals as
+they happen; the server resolves standard library sources against every root and republishes
+open documents when the roots change, so adding the VA repository folder to an open window fixes
+standard library resolution without a restart. The server binary comes from the first folder's
+setting and discovery, while build, run, check, test, and bench tasks resolve the binary for the
+folder the file belongs to, and the task picker offers a task set per folder. A separate
+language server binary per folder is not supported; when folders resolve different binaries, the
+output channel says which one the window server uses. There is no debugger integration and no
+Test Explorer integration: test and bench blocks run through tasks and code lenses, and debugging
+is `va build -g` plus `gdb` or `lldb`.
 
 Install it from a packaged file with `code --install-extension va-lang-0.1.1.vsix`, then reload
 the window. To package it

@@ -86,4 +86,13 @@ let capabilities =
       ("implementationProvider", JBool true);
       ("documentLinkProvider", JObj [ ("resolveProvider", JBool false) ]);
       ("codeLensProvider", JObj [ ("resolveProvider", JBool true) ]);
+      ( "workspace",
+        JObj
+          [
+            ( "workspaceFolders",
+              JObj
+                [
+                  ("supported", JBool true); ("changeNotifications", JBool true);
+                ] );
+          ] );
     ]

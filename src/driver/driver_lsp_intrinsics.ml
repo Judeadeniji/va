@@ -113,7 +113,7 @@ let all =
         "Test whether an error union value (T | E) holds an error. Inside the \
          branch where it is false, x narrows to the success type T."
       ~snippet:"is_error($1)" ();
-    make ~name:"name_of" ~signature:"@name_of(decl): str"
+    make ~name:"name_of" ~signature:"@name_of(decl: declaration): str"
       ~doc:
         "Compile-time name of a declaration as a str: the last identifier as \
          written, for types, functions, consts, fields, variants, bindings, \

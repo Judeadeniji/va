@@ -706,6 +706,37 @@ try {
       caps.semanticTokensProvider.legend.tokenTypes.includes("namespace"),
   );
   check("prepareRename advertised", caps.renameProvider.prepareProvider === true);
+  // Capability audit: the advertised set is exactly the handled set.
+  // No fake capabilities, and nothing handled goes unadvertised.
+  const expectedCaps = [
+    "callHierarchyProvider", "codeActionProvider", "codeLensProvider",
+    "completionProvider", "declarationProvider", "definitionProvider",
+    "documentFormattingProvider", "documentHighlightProvider",
+    "documentLinkProvider", "documentOnTypeFormattingProvider",
+    "documentRangeFormattingProvider", "documentSymbolProvider",
+    "foldingRangeProvider", "hoverProvider", "implementationProvider",
+    "inlayHintProvider", "positionEncoding", "referencesProvider",
+    "renameProvider", "selectionRangeProvider", "semanticTokensProvider",
+    "signatureHelpProvider", "textDocumentSync", "typeDefinitionProvider",
+    "workspace", "workspaceSymbolProvider",
+  ];
+  check("advertised capabilities are exactly the handled set",
+    JSON.stringify(Object.keys(caps).sort()) === JSON.stringify(expectedCaps),
+    Object.keys(caps).sort().join(","));
+  check("incremental sync advertised", caps.textDocumentSync.change === 2);
+  check("completion resolve advertised", caps.completionProvider.resolveProvider === true);
+  check("code lens resolve advertised", caps.codeLensProvider.resolveProvider === true);
+  check("semantic range and delta advertised",
+    caps.semanticTokensProvider.range === true &&
+      caps.semanticTokensProvider.full.delta === true);
+  check("code action kinds advertised",
+    ["quickfix", "refactor.extract", "refactor.inline", "source.fixAll",
+     "source.format", "source.organizeImports"].every(
+      (kind) => caps.codeActionProvider.codeActionKinds.includes(kind)),
+    JSON.stringify(caps.codeActionProvider.codeActionKinds));
+  check("workspace folder changes advertised",
+    caps.workspace.workspaceFolders.supported === true &&
+      caps.workspace.workspaceFolders.changeNotifications === true);
   notify("initialized", {});
 
   for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText], ["ws/lib.va", wsLib], ["ws/main.va", wsMain], ["enums_helper.va", enumsHelper], ["enums.va", enumsText], ["enums_scratch.va", enumsScratch]]) {
@@ -975,7 +1006,7 @@ try {
     "is_zero_valid", "name_of", "offset_of", "pop_count",
     "ptr_cast", "rotate_left", "rotate_right", "size_of", "truncate",
     "type_info", "unaligned_load", "unaligned_store", "unchecked_index",
-    "volatile_load", "volatile_store",
+    "variant_of", "volatile_load", "volatile_store",
   ];
   {
     // Cross-check the catalogue against the type checker source of
@@ -1124,7 +1155,7 @@ try {
     check("intrinsic inlay hint names second rotate_left parameter",
       hintAt("value, 3)", 7)?.label === "n:", JSON.stringify(hintList));
     check("intrinsic inlay hint names name_of parameter",
-      hintAt("@name_of(color)", 9)?.label === "value:",
+      hintAt("@name_of(color)", 9)?.label === "decl:",
       JSON.stringify(hintList));
     check("intrinsic inlay hints name offset_of type and field",
       hintAt("@offset_of(Point", 11)?.label === "T:"
@@ -1153,7 +1184,7 @@ try {
         nameBefore.split("\n").length - 1,
         nameIdx - (nameBefore.lastIndexOf("\n") + 1)));
     check("hover on @name_of shows typed signature",
-      JSON.stringify(nameHover).includes("@name_of(value: enum): str"),
+      JSON.stringify(nameHover).includes("@name_of(decl: declaration): str"),
       JSON.stringify(nameHover));
   }
 
@@ -4144,7 +4175,7 @@ fn main(): i32 {
       await soloRequest("initialize", {
         processId: process.pid,
         rootUri: null,
-        workspaceFolders: [{ uri: pathToFileURL(repoRoot).href, name: "va" }],
+        workspaceFolders: [{ uri: pathToFileURL(dir).href, name: "scratch" }],
         capabilities: {
           workspace: {
             semanticTokens: { refreshSupport: true },
@@ -4167,6 +4198,18 @@ fn main(): i32 {
           at({ uri: uri("defs.va") }, line, character));
         return Array.isArray(result) ? result[0] : result;
       }
+      const beforeAdd = await soloDefinition("fmt.println", 4);
+      check("multi-root: stdlib unresolved before the repo folder is added",
+        !beforeAdd || beforeAdd.uri !==
+          pathToFileURL(join(repoRoot, "stdlib", "fmt", "index.va")).href,
+        JSON.stringify(beforeAdd));
+      soloNotify("workspace/didChangeWorkspaceFolders", {
+        event: {
+          added: [{ uri: pathToFileURL(repoRoot).href, name: "va" }],
+          removed: [],
+        },
+      });
+      await sleep(300);
       const soloPush = await soloDefinition("collections.push", 12);
       check("standalone binary finds stdlib through workspace folder",
         soloPush?.uri === pathToFileURL(join(repoRoot, "stdlib", "collections", "index.va")).href,
@@ -4197,6 +4240,17 @@ fn main(): i32 {
       check("server carries on after refresh responses",
         afterRefresh?.uri === uri("defs_helper.va"),
         JSON.stringify(afterRefresh));
+      soloNotify("workspace/didChangeWorkspaceFolders", {
+        event: {
+          added: [],
+          removed: [{ uri: pathToFileURL(repoRoot).href, name: "va" }],
+        },
+      });
+      await sleep(300);
+      const afterRemove = await soloDefinition("helper.make_point()", 7);
+      check("multi-root: server carries on after a folder is removed",
+        afterRemove?.uri === uri("defs_helper.va"),
+        JSON.stringify(afterRemove));
       await soloRequest("shutdown", null);
       soloNotify("exit", null);
       await sleep(200);

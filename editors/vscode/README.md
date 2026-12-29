@@ -53,7 +53,7 @@ client for the `va lsp` language server that ships with the VA toolchain.
 - Intrinsics are first-class in the editor, with complete typed
   signatures in hover, completion, and signature help:
   `@offset_of(T: type, field: name): usize`, `@clz(x: T): T`,
-  `@name_of(value: enum): str`. Where a cast target comes from the
+  `@variant_of(value: enum): str`. Where a cast target comes from the
   expected type, the signature names it `T` and the hover says where
   `T` comes from. Intrinsic arguments get parameter-name inlay hints
   like function calls (`@rotate_left(x: value, n: 3)` with the names
@@ -153,7 +153,7 @@ client for the `va lsp` language server that ships with the VA toolchain.
   field placeholders (`Circle(radius: $1)`), and switch arms offer the
   variants no case covers yet. Named argument and record field names,
   attributes inside `#[...]`, types in type position, import paths,
-  and all 22 intrinsics after `@` complete in place. Public members of
+  and all 26 intrinsics after `@` complete in place. Public members of
   standard library packages and workspace modules you have not imported
   appear by name and add the import binding when chosen; a module
   already imported under another alias is offered qualified under that
@@ -201,10 +201,13 @@ language features seem missing.
 
 A binary that is too old is the other trap. An old `va` still starts as a
 server, but features it does not advertise quietly do nothing. The
-extension checks the capabilities the server advertises on startup and
-warns, naming only the features the missing capabilities actually gate:
-a server missing only inlay hints still does ctrl-click, hover,
-completion, and semantic highlighting, and the warning says so. The
+extension checks the capabilities the server advertises on startup,
+including the sub-capabilities behind them (completion and code lens
+resolve, the code action kinds, semantic token range and delta, rename
+prepare, workspace folder notifications), and warns naming only the
+features the missing capabilities actually gate: a server missing only
+inlay hints still does ctrl-click, hover, completion, and semantic
+highlighting, and the warning says so. The
 status bar shows `VA stale`. The fix is to rebuild `va`, as described
 under Install. If the binary in use is a copy outside the repository,
 for example `~/.local/bin/va` on your PATH, `dune build` alone does not
@@ -242,8 +245,9 @@ To confirm the server is really running, check all three:
    the exact binary path in use.
 2. The `VA` output channel (`View: Output`, then pick `VA`, or click the
    status bar item) logs `Server discovery: using ...`, the binary path,
-   and a `Server capabilities` line with `yes` for `definitionProvider`,
-   `semanticTokensProvider`, `completionProvider`, and `hoverProvider`.
+   and a `Server capabilities` line with `yes` for every provider it
+   lists, `definitionProvider`, `semanticTokensProvider`,
+   `completionProvider`, and `hoverProvider` among them.
 3. In a `.va` file, hovering a name shows its type, and ctrl-click (or
    `F12`) on a function or type name jumps to its definition. Colors
    should vary by kind: types, functions, parameters, and properties get
@@ -297,6 +301,7 @@ and manifest dependencies.
 | `VA: Run` | Runs `va run` as a task, same entry rule as build. |
 | `VA: Check` | Runs `va check` as a task: type-check without building. |
 | `VA: Test` | Runs `va test` as a task: runs `test "..."` blocks. |
+| `VA: Bench` | Runs `va bench` as a task: runs `bench "..."` blocks. |
 | `VA: Format Document` | Formats with the language server, using `va fmt` rules. |
 | `VA: Quick Fix` | Opens the quick fix menu at the cursor. |
 | `VA: Refactor` | Opens the refactor menu at the cursor or selection. |
@@ -306,7 +311,7 @@ and manifest dependencies.
 | `VA: Show Version` | Runs `va --version` and shows the result. |
 
 You can also write tasks by hand in `.vscode/tasks.json`. The task type is
-`va`, with a required `task` property (`build`, `check`, `test`, or `run`),
+`va`, with a required `task` property (`build`, `check`, `test`, `bench`, or `run`),
 an optional `file` entry path, and optional extra `args`:
 
 ```json
@@ -333,6 +338,30 @@ an optional `file` entry path, and optional extra `args`:
 
 For `va run`, program arguments go after a `"--"` element in `args`, exactly
 as on the command line.
+
+## Multi-root workspaces
+
+One server process serves the whole window, including every folder of a
+multi-root workspace. The client sends all workspace folders to the server
+at startup and forwards folder additions and removals as they happen; the
+server resolves standard library sources against every root, so a folder
+that contains the VA repository makes `fmt`, `collections`, and the rest
+resolve for files in the other folders too, and adding that folder to an
+open window fixes resolution without a restart. The status bar tooltip
+names the folders the one server serves.
+
+The server binary comes from the first folder's `va.server.path` setting
+and discovery. Tasks are per folder: `VA: Build` and friends run with the
+binary resolved for the folder the file belongs to (its folder setting,
+with `${workspaceFolder}` meaning that folder, then discovery from that
+folder), and the task picker offers a build, check, test, bench, and run
+task scoped to each folder. So a folder pinned to a different `va` still
+builds and tests with it. What is not supported is a separate language
+server process per folder: if folders resolve different binaries, the
+output channel says which one the window server uses and which folders
+differ, rather than silently picking one. Language settings such as
+inlay hints and code lenses already apply per file, so folder settings
+for those work as expected.
 
 ## Settings
 
@@ -486,10 +515,24 @@ up as features:
   the compiler today, so there is no unused-local quick fix either.
   An optional switch gets an `else` arm for the null case, because
   `case null` does not parse in VA today.
-- The publisher id in `package.json` is the placeholder `va-lang`. It must
-  be replaced with the real marketplace publisher before publishing.
-- One server process serves the whole window. Multi-root workspaces with a
-  different `va` binary per folder are not supported yet.
+- One server process serves the whole window (see Multi-root workspaces
+  above). A different language server binary per folder is not supported;
+  per-folder binaries apply to tasks only. Loose `.va` files outside every
+  workspace folder still get language features, resolved from the file's
+  own package and the window's roots.
+- The extension is not on the VS Code marketplace, and the publisher id in
+  `package.json` is the placeholder `va-lang`; it must be replaced with
+  the real marketplace publisher before publishing. Installing the
+  packaged `.vsix` is the supported route today.
+- The `.vsix` does not bundle the `va` binary, so the extension alone is
+  not enough: you need a built or installed `va`, as described under
+  Requirements, and you must rebuild it when you pull new VA code.
+- There is no debugger integration (no debug adapter) and no Test
+  Explorer integration: `test` and `bench` blocks run through tasks and
+  code lenses, and debugging is `va build -g` plus `gdb` or `lldb`.
+- The extension needs a trusted workspace with files on disk. Restricted
+  mode and virtual workspaces are not supported, because the extension
+  runs the `va` binary it discovers in or above the workspace.
 
 - Call hierarchy and implementation search the same workspace scope
   as references. A call through a value the server cannot resolve to
