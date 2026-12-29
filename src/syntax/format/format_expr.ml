@@ -235,7 +235,20 @@ and expr_desc p st ~ctx (e : Ast.expr) =
       | Ast.Ty_null | Ast.Ty_applied _ | Ast.Ty_invalid | Ast.Ty_union _
       | Ast.Ty_fn _ ->
           ());
-      p.T.ty st ~ctx:T.Ty_top t
+      (* A type expression written [struct { ... }] (a type function
+         returning an anonymous struct) parses to the same record type as
+         a bare [{ ... }] in type position, so the keyword survives only
+         in the source: the expression span starts at [struct], before
+         the type span. Dropping it would print a block or record
+         literal, corrupting the program. *)
+      let struct_prefix =
+        if
+          e.Ast.espan.Span.start_off < t.Ast.tspan.Span.start_off
+          && T.starts_with_at st e.Ast.espan.Span.start_off "struct"
+        then D.text "struct "
+        else D.empty
+      in
+      struct_prefix ^^ p.T.ty st ~ctx:T.Ty_top t
   | Ast.Expr_unsafe b -> D.text "unsafe " ^^ block p st ~force:false b
   | Ast.Expr_comptime b -> D.text "comptime " ^^ block p st ~force:false b
   | Ast.Expr_asm (template, operands) ->

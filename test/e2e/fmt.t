@@ -27,3 +27,44 @@ va fmt: AST formatter, --check, invalid input untouched (D-SYN-8).
   fn f(a: i32, b: i32): i32 {
       return a + b
   }
+
+Formatting the whole standard library is idempotent, and the formatted
+sources still compile and run. Regression: `return struct { ... }` in
+mem and collections lost its `struct` keyword, leaving a block that no
+longer parsed.
+
+  $ STD=$(dirname $(readlink -f ../../src/main.exe))/../../../stdlib
+  $ cp -r $STD stdlibfmt
+  $ ../../src/main.exe fmt stdlibfmt; echo fmt=$?
+  fmt=0
+  $ ../../src/main.exe fmt --check stdlibfmt; echo check=$?
+  check=0
+  $ grep -q "return struct" stdlibfmt/mem/index.va && grep -q "return struct" stdlibfmt/collections/index.va && echo struct-kept
+  struct-kept
+  $ cat > usestd.va <<'EOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > const collections = @import("collections")
+  > fn main(): i32 {
+  >     if !mem.is_power_of_two(16) || mem.is_power_of_two(12) { return 1 }
+  >     if mem.align_up(13, 8) != 16 { return 2 }
+  >     var storage: [65536]u8
+  >     var fx = heap.fixed(storage[0..65536])
+  >     var xs = collections.list_init(i32, fx.allocator())
+  >     var i: i32 = 0
+  >     while i < 10 {
+  >         if @is_error(collections.push(i32, &xs, i * i)) { return 3 }
+  >         i = i + 1
+  >     }
+  >     var total: i32 = 0
+  >     var j: usize = 0
+  >     while j < xs.len {
+  >         total = total + xs.items[j]
+  >         j = j + 1
+  >     }
+  >     if total != 285 { return 4 }
+  >     return 42
+  > }
+  > EOF
+  $ VA_STDLIB_DIR=$PWD/stdlibfmt ../../src/main.exe run usestd.va; echo exit=$?
+  exit=42

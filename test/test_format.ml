@@ -187,8 +187,7 @@ fn f(a: i32, b: i32): i32 {
     return v
 }
 |};
-  [%expect
-    {| <invalid> |}]
+  [%expect {| <invalid> |}]
 
 let%expect_test "control flow" =
   print_format
@@ -275,5 +274,40 @@ fn main(): i32 {
     return 42
 }
 |};
+  [%expect {| <invalid> |}]
+
+let%expect_test "type function struct return keeps struct keyword" =
+  (* Regression: [return struct { ... }] used to format to
+     [return { ... }], a block, corrupting stdlib/mem and
+     stdlib/collections. A bare record type in type position stays
+     bare. *)
+  print_format
+    {|fn Pair(T: type): type { return struct { pub first: T, pub second: T } }
+fn List(T: type): type {
+return struct {
+pub items: []T,
+pub len: usize,
+}
+}
+fn f(x: { a: i32, b: i32 }): i32 { return x.a + x.b }
+|};
   [%expect
-    {| <invalid> |}]
+    {|
+    fn Pair(T: type): type {
+        return struct { pub first: T, pub second: T }
+    }
+    fn List(T: type): type {
+        return struct { pub items: []T, pub len: usize }
+    }
+    fn f(x: { a: i32, b: i32 }): i32 {
+        return x.a + x.b
+    }
+    |}];
+  check_idempotent
+    {|fn Pair(T: type): type { return struct { pub first: T, pub second: T } }
+fn is_pow2(n: usize): bool { return n != 0 && (n & (n - 1)) == 0 }
+fn align_up(value: usize, align: usize): usize {
+    return (value +% (align -% 1)) & ~(align -% 1)
+}
+|};
+  [%expect {| idempotent |}]
