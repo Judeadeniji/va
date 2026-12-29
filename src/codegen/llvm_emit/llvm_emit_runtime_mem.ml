@@ -76,11 +76,11 @@ let stack_guard_fns (t : Target.t) =
   | Target.X86_64, Target.Linux ->
       {|
 @__va_altstack = internal global [8192 x i8] zeroinitializer
-@__va_str_stack_overflow = private unnamed_addr constant [34 x i8] c"thread 0 panicked: stack overflow\0A"
+@__va_str_stack_overflow = private unnamed_addr constant [80 x i8] c"thread 0 panicked: segmentation fault (stack overflow or invalid memory access)\0A"
 
 define internal void @__va_segv_handler(i32 %sig) noreturn {
 entry:
-  call void @__va_write(ptr @__va_str_stack_overflow, i64 34)
+  call void @__va_write(ptr @__va_str_stack_overflow, i64 80)
   call void @__va_exit(i32 101)
   ret void
 }
@@ -132,11 +132,11 @@ entry:
   | Target.Aarch64, Target.Linux ->
       {|
 @__va_altstack = internal global [8192 x i8] zeroinitializer
-@__va_str_stack_overflow = private unnamed_addr constant [34 x i8] c"thread 0 panicked: stack overflow\0A"
+@__va_str_stack_overflow = private unnamed_addr constant [80 x i8] c"thread 0 panicked: segmentation fault (stack overflow or invalid memory access)\0A"
 
 define internal void @__va_segv_handler(i32 %sig) noreturn {
 entry:
-  call void @__va_write(ptr @__va_str_stack_overflow, i64 34)
+  call void @__va_write(ptr @__va_str_stack_overflow, i64 80)
   call void @__va_exit(i32 101)
   ret void
 }
@@ -245,6 +245,7 @@ let sanitize_wrapper ~leak =
       {|
 define void @__va_sanitize_leak_check() {
 entry:
+  call void @__va_wait_detached()
   %live = load i64, ptr @__va_san_live
   %any = icmp sgt i64 %live, 0
   br i1 %any, label %report, label %done
@@ -525,7 +526,9 @@ let alloc_fns ?(sanitize = []) (t : Target.t) =
         (replace_all raw "@__va_alloc(" "@__va_alloc_raw(")
         "@__va_free(" "@__va_free_raw("
     in
-    renamed ^ sanitize_wrapper ~leak:(List.mem "leak" sanitize)
+    renamed
+    ^ "define ptr @__va_alloc_untracked(i64 %size) {\nentry:\n  %p = call ptr @__va_alloc_raw(i64 %size)\n  ret ptr %p\n}\ndefine void @__va_free_untracked(ptr %p, i64 %size) {\nentry:\n  call void @__va_free_raw(ptr %p, i64 %size)\n  ret void\n}\n"
+    ^ sanitize_wrapper ~leak:(List.mem "leak" sanitize)
   else
     raw
     ^ "@__va_san_msg_null = private unnamed_addr constant [54 x i8] \
@@ -541,4 +544,5 @@ let alloc_fns ?(sanitize = []) (t : Target.t) =
        done:\n\
       \  ret void\n\
        }\n"
+    ^ "define ptr @__va_alloc_untracked(i64 %size) {\nentry:\n  %p = call ptr @__va_alloc(i64 %size)\n  ret ptr %p\n}\ndefine void @__va_free_untracked(ptr %p, i64 %size) {\nentry:\n  call void @__va_free(ptr %p, i64 %size)\n  ret void\n}\n"
     ^ "define void @__va_sanitize_leak_check() {\nentry:\n  ret void\n}\n"

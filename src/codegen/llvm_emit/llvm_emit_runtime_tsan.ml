@@ -161,7 +161,7 @@ define void @__va_tsan_spawn(ptr %state) {
 entry:
   %child = atomicrmw add ptr @__va_tsan_next, i32 1 monotonic, align 4
   %wrapped = and i32 %child, 63
-  %tidp = getelementptr i8, ptr %state, i64 3584
+  %tidp = getelementptr i8, ptr %state, i64 61456
   store i32 %wrapped, ptr %tidp
   %me = load i32, ptr @__va_tsan_tid
   br label %copy
@@ -179,14 +179,14 @@ done:
 }
 define void @__va_tsan_child(ptr %state) {
 entry:
-  %tidp = getelementptr i8, ptr %state, i64 3584
+  %tidp = getelementptr i8, ptr %state, i64 61456
   %tid = load i32, ptr %tidp
   store i32 %tid, ptr @__va_tsan_tid
   ret void
 }
 define void @__va_tsan_join(ptr %state) {
 entry:
-  %tidp = getelementptr i8, ptr %state, i64 3584
+  %tidp = getelementptr i8, ptr %state, i64 61456
   %child = load i32, ptr %tidp
   %me = load i32, ptr @__va_tsan_tid
   %same = icmp eq i32 %child, %me

@@ -1,10 +1,10 @@
 open Va_base
 
 (* Real 1:1 OS threads on Linux x86_64 via clone(2), no libc/pthread
-   (D-CON-1, D-SYS-3). State block layout (8192 bytes, mmap):
+   (D-CON-1, D-SYS-3). State block layout (65536 bytes, mmap):
    0 panic i32, 4 done i32 (futex word), 8 detached i32, 12 lock i32,
-   16 stack ptr, 24 tls ptr, 64 result, 1024 args, 2048 closure fn,
-   2056 closure env. Stack 1 MiB, TLS area 128 KiB with FS at +64 KiB so
+   16 stack ptr, 24 tls ptr, 64 result (16 KiB), 16384 args,
+   61440 closure fn, 61448 closure env, 61456 tsan tid. Stack 1 MiB, TLS area 128 KiB with FS at +64 KiB so
    thread_local(localexec) panic/errno slots and libc TLS offsets both
    land inside zeroed memory. Other targets: clone returns -1 and spawn
    surfaces a panic-tagged handle instead of running synchronously. *)
@@ -46,7 +46,7 @@ done:
       {|
 define i64 @__va_clone(ptr %stack) {
 entry:
-  %tid = call i64 asm sideeffect "mov $$56, %eax\0A\09mov $$331520, %edi\0A\09xor %edx, %edx\0A\09xor %r10d, %r10d\0A\09xor %r8d, %r8d\0A\09syscall\0A\09test %rax, %rax\0A\09jnz 2f\0A\09mov 16(%rsp), %rsi\0A\09mov $$4098, %edi\0A\09mov $$158, %eax\0A\09syscall\0A\09mov %rsi, %fs:0\0A\09pop %rax\0A\09pop %rdi\0A\09mov %rdi, %rbx\0A\09mov 8(%rsp), %r12\0A\09mov 16(%rsp), %r13\0A\09mov 24(%rsp), %r15\0A\09add $$32, %rsp\0A\09call *%rax\0A\09mov %eax, %r14d\0A\09test %eax, %eax\0A\09je 3f\0A\09mov $$11, %eax\0A\09mov %r12, %rdi\0A\09mov $$1052672, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r13, %rdi\0A\09mov $$131072, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r15, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %rbx, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09cmp $$2, %r14d\0A\09je 4f\0A\09xor %edi, %edi\0A\09jmp 5f\0A\094:\0A\09mov $$101, %edi\0A\095:\0A\09mov $$231, %eax\0A\09syscall\0A\09ud2\0A\093:\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\092:", "={rax},{rsi},~{rdi},~{rdx},~{r8},~{r10},~{rcx},~{r11},~{rbx},~{r12},~{r13},~{r14},~{r15},~{memory},~{flags}"(ptr %stack)
+  %tid = call i64 asm sideeffect "mov $$56, %eax\0A\09mov $$331520, %edi\0A\09xor %edx, %edx\0A\09xor %r10d, %r10d\0A\09xor %r8d, %r8d\0A\09syscall\0A\09test %rax, %rax\0A\09jnz 2f\0A\09mov 16(%rsp), %rsi\0A\09mov $$4098, %edi\0A\09mov $$158, %eax\0A\09syscall\0A\09mov %rsi, %fs:0\0A\09pop %rax\0A\09pop %rdi\0A\09mov %rdi, %rbx\0A\09mov 8(%rsp), %r12\0A\09mov 16(%rsp), %r13\0A\09mov 24(%rsp), %r15\0A\09add $$32, %rsp\0A\09call *%rax\0A\09mov %eax, %r14d\0A\09test %eax, %eax\0A\09je 3f\0A\09mov $$11, %eax\0A\09mov %r12, %rdi\0A\09mov $$1052672, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r13, %rdi\0A\09mov $$131072, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r15, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %rbx, %rdi\0A\09mov $$65536, %esi\0A\09syscall\0A\09cmp $$2, %r14d\0A\09je 4f\0A\09xor %edi, %edi\0A\09jmp 5f\0A\094:\0A\09mov $$101, %edi\0A\095:\0A\09mov $$231, %eax\0A\09syscall\0A\09ud2\0A\093:\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\092:", "={rax},{rsi},~{rdi},~{rdx},~{r8},~{r10},~{rcx},~{r11},~{rbx},~{r12},~{r13},~{r14},~{r15},~{memory},~{flags}"(ptr %stack)
   ret i64 %tid
 }
 define void @__va_futex_wait(ptr %addr, i32 %val) {
@@ -256,6 +256,8 @@ entry:
   %isdet = icmp ne i32 %detached, 0
   br i1 %isdet, label %det, label %joined
 det:
+  %old = atomicrmw sub ptr @__va_detached_live, i32 1 monotonic, align 4
+  call void @__va_futex_wake(ptr @__va_detached_live)
   %ispanic = icmp ne i32 %panic, 0
   br i1 %ispanic, label %print, label %clean
 print:
@@ -272,11 +274,27 @@ joined:
          child/with_cancel allocate a node linked to the parent;
          is_done walks the parent chain. *)
       {|
+define ptr @__va_alloc_checked(i64 %size) {
+entry:
+  %p = call ptr @__va_alloc_untracked(i64 %size)
+  %isnull = icmp eq ptr %p, null
+  br i1 %isnull, label %oom, label %done
+oom:
+  call void @__va_write(ptr @__va_str_oom, i64 33)
+  call void @__va_exit(i32 101)
+  br label %done
+done:
+  ret ptr %p
+}
 define ptr @__va_backdrop_new(ptr %parent, i64 %deadline) {
 entry:
-  %node = call ptr @__va_alloc(i64 4096)
+  %node = call ptr @__va_alloc_untracked(i64 4096)
   %isnull = icmp eq ptr %node, null
-  br i1 %isnull, label %done, label %init
+  br i1 %isnull, label %oom, label %init
+oom:
+  call void @__va_write(ptr @__va_str_oom, i64 33)
+  call void @__va_exit(i32 101)
+  br label %done
 init:
   store i64 0, ptr %node
   %pp = getelementptr i8, ptr %node, i64 8
@@ -285,7 +303,7 @@ init:
   store i64 %deadline, ptr %dp
   br label %done
 done:
-  %result = phi ptr [null, %entry], [%node, %init]
+  %result = phi ptr [null, %oom], [%node, %init]
   ret ptr %result
 }
 define void @__va_backdrop_cancel(ptr %node) {
@@ -297,6 +315,47 @@ set:
   br label %done
 done:
   ret void
+}
+@__va_str_oom = private unnamed_addr constant [34 x i8] c"thread 0 panicked: out of memory\0A\00"
+define void @__va_backdrop_close(ptr %node) {
+entry:
+  %isnull = icmp eq ptr %node, null
+  br i1 %isnull, label %done, label %set
+set:
+  store atomic i64 2, ptr %node release, align 8
+  br label %done
+done:
+  ret void
+}
+define i32 @__va_backdrop_done_kind(ptr %node) {
+entry:
+  %now = call i64 @__va_now_ns()
+  br label %loop
+loop:
+  %cur = phi ptr [%node, %entry], [%parent, %next]
+  %isnull = icmp eq ptr %cur, null
+  br i1 %isnull, label %none, label %check
+check:
+  %state = load atomic i64, ptr %cur acquire, align 8
+  %cancelled = icmp ne i64 %state, 0
+  br i1 %cancelled, label %canceled, label %deadline
+deadline:
+  %dp = getelementptr i8, ptr %cur, i64 16
+  %dl = load i64, ptr %dp
+  %hasdl = icmp ne i64 %dl, 0
+  %past = icmp sge i64 %now, %dl
+  %expired = and i1 %hasdl, %past
+  br i1 %expired, label %expiredlabel, label %next
+next:
+  %pp = getelementptr i8, ptr %cur, i64 8
+  %parent = load ptr, ptr %pp
+  br label %loop
+none:
+  ret i32 0
+canceled:
+  ret i32 1
+expiredlabel:
+  ret i32 2
 }
 define i1 @__va_backdrop_is_done(ptr %node) {
 entry:
@@ -360,6 +419,7 @@ entry:
         "@__va_scope_depth = internal %sglobal i32 0\n\
          @__va_scope_head = internal %sglobal ptr null\n\
          @__va_scope_bd = internal %sglobal ptr null\n\
+         @__va_detached_live = internal global i32 0\n\
          @__va_scope_saved = internal %sglobal [64 x ptr] zeroinitializer\n"
         tls tls tls tls;
       {|
@@ -434,6 +494,19 @@ linkcase:
   %pp = getelementptr i8, ptr %prev, i64 40
   store ptr %rnext, ptr %pp
   br label %done
+done:
+  ret void
+}
+define void @__va_wait_detached() {
+entry:
+  br label %loop
+loop:
+  %live = load atomic i32, ptr @__va_detached_live acquire, align 4
+  %any = icmp sgt i32 %live, 0
+  br i1 %any, label %wait, label %done
+wait:
+  call void @__va_futex_wait_timeout(ptr @__va_detached_live, i32 %live, i64 10000000)
+  br label %loop
 done:
   ret void
 }
@@ -534,22 +607,22 @@ siblingcancel:
 free:
   %stackp = getelementptr i8, ptr %cur, i64 32
   %stack = load ptr, ptr %stackp
-  call void @__va_free(ptr %stack, i64 1052672)
+  call void @__va_free_untracked(ptr %stack, i64 1052672)
   %tlsp = getelementptr i8, ptr %cur, i64 24
   %tls = load ptr, ptr %tlsp
-  call void @__va_free(ptr %tls, i64 131072)
+  call void @__va_free_untracked(ptr %tls, i64 131072)
   %altp = getelementptr i8, ptr %cur, i64 56
   %alt = load ptr, ptr %altp
   %hasalt = icmp ne ptr %alt, null
   br i1 %hasalt, label %freealt, label %freestate
 freealt:
-  call void @__va_free(ptr %alt, i64 8192)
+  call void @__va_free_untracked(ptr %alt, i64 8192)
   br label %freestate
 freestate:
   %keep = icmp eq ptr %cur, %panicked2
   br i1 %keep, label %cont, label %dofree
 dofree:
-  call void @__va_free(ptr %cur, i64 8192)
+  call void @__va_free_untracked(ptr %cur, i64 65536)
   br label %cont
 cont:
   br label %loop

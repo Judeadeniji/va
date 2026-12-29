@@ -362,18 +362,18 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             match args with
             | recv :: _ ->
                 let node = node_of recv in
-                let done_ = S.fresh st in
+                (* Tag: 0 ok, 1 canceled, 2 deadline exceeded. *)
+                let kind = S.fresh st in
                 S.line st
                   (Printf.sprintf
-                     "  %s = call i1 @__va_backdrop_is_done(ptr %s)" done_ node);
-                let tag = S.fresh st in
-                S.line st
-                  (Printf.sprintf "  %s = select i1 %s, i32 1, i32 0" tag done_);
+                     "  %s = call i32 @__va_backdrop_done_kind(ptr %s)" kind
+                     node);
                 let ty = T.llvm_ty ctx result.Mir.vty in
                 let a = S.fresh st in
                 S.line st
                   (Printf.sprintf
-                     "  %s = insertvalue %s zeroinitializer, i32 %s, 0" a ty tag);
+                     "  %s = insertvalue %s zeroinitializer, i32 %s, 0" a ty
+                     kind);
                 st.S.aliases <- (result.Mir.vid, a) :: st.S.aliases
             | [] ->
                 st.S.aliases <-
@@ -383,8 +383,8 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             | recv :: _ ->
                 let node = node_of recv in
                 S.line st
-                  (Printf.sprintf "  call void @__va_backdrop_cancel(ptr %s)"
-                     node);
+                  (Printf.sprintf "  call void @__va_backdrop_%s(ptr %s)"
+                     (if name = "close" then "close" else "cancel") node);
                 st.S.aliases <-
                   (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases
             | [] ->

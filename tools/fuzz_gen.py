@@ -28,23 +28,31 @@ def expr(depth):
     return f"({ls} {op} {rs})", v
 
 
+def rem200(v):
+    # VA % is truncated remainder; process exit status is value mod 256.
+    r = abs(v) % 200
+    if v < 0:
+        r = -r
+    return r & 0xFF
+
+
 def program(i):
     kind = i % 5
     if kind == 0:
         src, v = expr(3)
-        return f"fn main(): i32 {{\n    {src} % 200\n}}\n", v % 200
+        return f"fn main(): i32 {{\n    {src} % 200\n}}\n", rem200(v)
     if kind == 1:
         n = rng.randint(1, 30)
         total = sum(range(n))
         return (f"fn main(): i32 {{\n    var s: i32 = 0\n"
                 f"    var i: i32 = 0\n    while i < {n} {{\n"
                 f"        s = s + i\n        i = i + 1\n    }}\n"
-                f"    s % 200\n}}\n"), total % 200
+                f"    s % 200\n}}\n"), rem200(total)
     if kind == 2:
         a, b = rng.randint(0, 50), rng.randint(0, 50)
         return (f"struct P {{ x: i32, y: i32 }}\n"
                 f"fn add(p: P): i32 {{ p.x + p.y }}\n"
-                f"fn main(): i32 {{ add(P {{ x: {a}, y: {b} }}) % 200 }}\n"), (a + b) % 200
+                f"fn main(): i32 {{ add(P {{ x: {a}, y: {b} }}) % 200 }}\n"), rem200(a + b)
     if kind == 3:
         n = rng.randint(0, 15)
         fib = [0, 1]
@@ -52,10 +60,10 @@ def program(i):
             fib.append(fib[-1] + fib[-2])
         return (f"fn fib(n: i32): i32 {{\n"
                 f"    if n < 2 {{ n }} else {{ fib(n - 1) + fib(n - 2) }}\n}}\n"
-                f"fn main(): i32 {{ fib({n}) % 200 }}\n"), fib[n] % 200
+                f"fn main(): i32 {{ fib({n}) % 200 }}\n"), rem200(fib[n])
     vals = [rng.randint(0, 30) for _ in range(4)]
     return (f"fn main(): i32 {{\n    xs: [4]i32 = [{', '.join(map(str, vals))}]\n"
-            f"    (xs[0] + xs[1] + xs[2] + xs[3]) % 200\n}}\n"), sum(vals) % 200
+            f"    (xs[0] + xs[1] + xs[2] + xs[3]) % 200\n}}\n"), rem200(sum(vals))
 
 
 def main():
