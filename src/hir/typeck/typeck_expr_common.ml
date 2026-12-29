@@ -81,3 +81,16 @@ let suggestion env name =
   | Some (cand, d) when d <= 2 && cand <> name ->
       ". Did you mean `" ^ cand ^ "`?"
   | _ -> ". Check the spelling, or declare it before this point"
+
+let rec root_decl env (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_name [ id ] -> (
+      match Name_res.lookup env id.name with
+      | Some sym -> Some sym.sdecl
+      | None -> None)
+  | Ast.Expr_field (base, _)
+  | Ast.Expr_index (base, _)
+  | Ast.Expr_slice (base, _, _, _)
+  | Ast.Expr_tuple_index (base, _) ->
+      root_decl env base
+  | _ -> None

@@ -60,7 +60,17 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
           error ctx "E0305" span
             ("`~` on non-integer type " ^ Hir_pp.ty_to_string hx.ety);
           Hir.Ty_invalid)
-    | Ast.Addr -> Hir.Ty_pointer hx.ety
+    | Ast.Addr ->
+        (match root_decl env x with
+        | Some (Name_res.Decl_const | Name_res.Decl_comptime_const)
+          when ctx.unsafe_depth = 0 ->
+            error ctx "E0400" span
+              "taking a mutable pointer to a `const` value requires an \
+               unsafe                block, because VA has no read-only \
+               pointer type yet. Take a                slice instead, which \
+               keeps the constness as `[]const T`"
+        | _ -> ());
+        Hir.Ty_pointer hx.ety
     | Ast.Deref -> (
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span

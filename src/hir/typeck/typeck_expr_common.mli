@@ -19,3 +19,4 @@ val path_names : Va_syntax.Ast.ident list -> string list
 val builtin_variants : string list -> string list option
 val builtin_type_names : string list
 val suggestion : Name_res.env -> string -> string
+val root_decl : Name_res.env -> Va_syntax.Ast.expr -> Name_res.decl_kind option

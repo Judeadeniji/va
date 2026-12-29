@@ -113,8 +113,21 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       let hb = Option.map (check checker ctx env ~expected:None) b in
       let ty =
         match hx.ety with
-        | Hir.Ty_slice _ as t -> t
-        | Hir.Ty_array (_, elem) -> Hir.Ty_slice (elem, false)
+        | Hir.Ty_slice (elem, is_const) ->
+            let root_const =
+              match root_decl env x with
+              | Some (Name_res.Decl_const | Name_res.Decl_comptime_const) ->
+                  true
+              | _ -> false
+            in
+            Hir.Ty_slice (elem, is_const || root_const)
+        | Hir.Ty_array (_, elem) ->
+            let is_const =
+              match root_decl env x with
+              | Some Name_res.Decl_var | None -> false
+              | Some _ -> true
+            in
+            Hir.Ty_slice (elem, is_const)
         | Hir.Ty_str -> Hir.Ty_str
         | t ->
             error ctx "E0313" span ("cannot slice type " ^ Hir_pp.ty_to_string t);

@@ -356,7 +356,7 @@ fn resize_slice_impl(T: type, alloc: *Allocator, items: []T, new_n: usize, fill:
         unsafe { resize_bytes(alloc, buf, old_bytes.?, new_bytes.?, @align_of(T)) }
     }
     if !ok { return null }
-    const out = unsafe { slice_from_ptr(T, ptr_from_slice(T, items), new_n) }
+    var out = unsafe { slice_from_ptr(T, ptr_from_slice(T, items), new_n) }
     if fill && new_n > items.len {
         set(T, out[items.len..new_n], value)
     }
@@ -406,7 +406,7 @@ fn remap_slice_impl(T: type, alloc: *Allocator, items: []T, new_n: usize, fill: 
     }
     if moved == null { return null }
     var ptr: [*]T = unsafe { @ptr_cast(moved.?) }
-    const out = unsafe { slice_from_ptr(T, ptr, new_n) }
+    var out = unsafe { slice_from_ptr(T, ptr, new_n) }
     if fill && new_n > items.len {
         set(T, out[items.len..new_n], value)
     }
@@ -438,7 +438,7 @@ pub fn grow_slice(T: type, alloc: *Allocator, items: []T, new_n: usize): []T | A
     if resized != null { return resized.? }
     const remapped = remap_slice(T, alloc, items, new_n)
     if remapped != null { return remapped.? }
-    const fresh = alloc_slice(T, alloc, new_n)?
+    var fresh = alloc_slice(T, alloc, new_n)?
     const keep = if items.len < new_n { items.len } else { new_n }
     copy(T, fresh[0..keep], items[0..keep])
     free_slice(T, alloc, items)
@@ -452,7 +452,7 @@ pub fn grow_slice_init(T: type, alloc: *Allocator, items: []T, new_n: usize, val
     if resized != null { return resized.? }
     const remapped = remap_slice_init(T, alloc, items, new_n, value)
     if remapped != null { return remapped.? }
-    const fresh = alloc_slice_init(T, alloc, new_n, value)?
+    var fresh = alloc_slice_init(T, alloc, new_n, value)?
     const keep = if items.len < new_n { items.len } else { new_n }
     copy(T, fresh[0..keep], items[0..keep])
     free_slice(T, alloc, items)

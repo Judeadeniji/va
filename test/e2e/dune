@@ -1,4 +1,5 @@
 (cram
  (deps
-  %{exe:../../src/main.exe})
+  %{exe:../../src/main.exe}
+  (glob_files ../../stdlib/*/index.va))
  (enabled_if true))

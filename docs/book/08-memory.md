@@ -35,7 +35,7 @@ fn main(): i32 {
 ```
 
 This program exits with code 42. `a[0..2]` is the half-open range from index 0 up to but not including index
-2. Slicing is bounds-checked, like indexing: asking for `a[0..9]` on a three-element array panics with `index out of bounds` rather than producing a view of whatever follows in memory.
+2. Slicing is bounds-checked, like indexing: asking for `a[0..9]` on a three-element array panics with `index out of bounds` rather than producing a view of whatever follows in memory. Slicing a `const` array, or a field of a `const` struct, gives `[]const T`, so the view cannot write through it. Taking a mutable pointer to a `const` value requires `unsafe`, because there is no read-only pointer type yet.
 
 A `str` is the same idea for text: a pointer plus a length, viewing bytes the string does not own. Slicing a string gives a smaller view, not a copy:
 

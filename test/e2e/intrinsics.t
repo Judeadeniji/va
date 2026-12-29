@@ -254,3 +254,53 @@ String slices panic on mid-character bounds.
   2..2 release-safe exit=101
   2..2 release-fast exit=101
   2..2 release-small exit=101
+
+Slicing const places keeps constness.
+
+  $ cat > const_slice.va <<'EOF'
+  > struct S { pub xs: [2]i32 }
+  > const global_xs: [2]i32 = [40, 2]
+  > fn main(): i32 {
+  >     const xs: [2]i32 = [40, 2]
+  >     const view: []const i32 = xs[0..2]
+  >     const s = S { xs: [40, 2] }
+  >     const field_view: []const i32 = s.xs[0..2]
+  >     const global_view: []const i32 = global_xs[0..2]
+  >     var backing: [2]i32 = [40, 2]
+  >     const held = backing[0..2]
+  >     const held_view: []const i32 = held[0..2]
+  >     var mutable: [2]i32 = [40, 2]
+  >     var mutable_view = mutable[0..2]
+  >     mutable_view[0] = 40
+  >     return view[0] + field_view[1] + global_view[1] + held_view[1] + mutable_view[1] - 6
+  > }
+  > EOF
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode const_slice.va; echo "$mode exit=$?"; done
+  debug exit=42
+  release-safe exit=42
+  release-fast exit=42
+  release-small exit=42
+  $ cat > const_slice_bad.va <<'EOF'
+  > struct S { pub xs: [2]i32 }
+  > const global_xs: [2]i32 = [1, 2]
+  > fn main(): i32 {
+  >     const xs: [2]i32 = [1, 2]
+  >     var a = xs[0..2]
+  >     a[0] = 42
+  >     const s = S { xs: [1, 2] }
+  >     var b = s.xs[0..2]
+  >     b[0] = 42
+  >     var c = global_xs[0..2]
+  >     c[0] = 42
+  >     var backing: [2]i32 = [1, 2]
+  >     const held = backing[0..2]
+  >     var d = held[0..2]
+  >     d[0] = 42
+  >     var p = &xs[0]
+  >     p[0] = 42
+  >     return xs[0]
+  > }
+  > EOF
+  $ ../../src/main.exe check const_slice_bad.va 2>&1 | grep -Eo 'error\[E[0-9]+\]' | sort | uniq -c
+        4 error[E0307]
+        1 error[E0400]
