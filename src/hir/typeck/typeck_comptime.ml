@@ -168,10 +168,21 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
               name,
             List.map (fun (id, e) -> (id.Ast.name, eval_expr env e)) fields )
     | Ast.Expr_field (base, field) -> (
-        match base.edesc with
-        | Ast.Expr_name [ id ]
-          when List.assoc_opt (id.name ^ "." ^ field.name) consts <> None ->
-            Option.get (const_value (id.name ^ "." ^ field.name))
+        let rec flatten (e : Ast.expr) =
+          match e.Ast.edesc with
+          | Ast.Expr_name path ->
+              Some (List.map (fun (i : Ast.ident) -> i.name) path)
+          | Ast.Expr_field (b, f) -> (
+              match flatten b with
+              | Some path -> Some (path @ [ f.name ])
+              | None -> None)
+          | _ -> None
+        in
+        match flatten base with
+        | Some path
+          when List.assoc_opt (String.concat "." (path @ [ field.name ])) consts
+               <> None ->
+            Option.get (const_value (String.concat "." (path @ [ field.name ])))
         | _ -> (
             match base.edesc with
             | Ast.Expr_name path

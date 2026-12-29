@@ -174,6 +174,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       match (block.bstmts, expected) with
       | [], Some (Hir.Ty_record [] as t) ->
           mk t (Hir.Expr_record (None, [])) span
+      | [], None -> mk (Hir.Ty_record []) (Hir.Expr_record (None, [])) span
       | [], Some (Hir.Ty_named path as t)
         when match T.struct_fields ctx path with Some [] -> true | _ -> false ->
           mk t (Hir.Expr_record (Some path, [])) span

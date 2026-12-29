@@ -57,9 +57,10 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
     (match expected with
     | Some t ->
         if not (T.assignable ctx he.ety t) then
+          let expected_s, found_s = Hir_pp.mismatch_pair t he.ety in
           error ctx "E0303" a.arg_span
-            ("argument type mismatch: expected " ^ Hir_pp.ty_to_string t
-           ^ ", found " ^ Hir_pp.ty_to_string he.ety)
+            ("argument type mismatch: expected " ^ expected_s ^ ", found "
+           ^ found_s)
     | None -> ());
     {
       Hir.aname = Option.map (fun id -> id.Ast.name) a.arg_name;

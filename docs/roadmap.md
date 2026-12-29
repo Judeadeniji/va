@@ -121,13 +121,15 @@ ratified; it sequences work against decisions that **are** ratified. When a
 phase's exit gate conflicts with a later decision, the decision wins and this
 document is updated to match.
 
-## Implementation status (2026-12-29, core slice 6)
+## Implementation status (2026-12-29, core slice 7)
 
-Phases 0 to 4 are implemented and green (202 expect tests, 12 cram files).
+Phases 0 to 4 are implemented and green (203 expect tests, 12 cram files).
 Phase 5 (freestanding stdlib) and the stdlib parts of phases 6 and 7 remain
 paused by user rule until the language core is stable and fully built; no
 stdlib package bodies exist. Thread runtime exists for Linux x86_64 and
 aarch64, and aarch64 is runtime-verified under qemu-aarch64 (hello,
-thread spawn/join, panic). See
-docs/decisions/0067-core-slice-6-outcomes.md for the itemized state and
-the remaining acceptance items.
+thread spawn/join, panic). The six plumbing debts left by slice 6
+(cross-module metadata, canonical type identity, comptime arguments,
+ambiguity diagnostics, package cfg and lockfile, formatter coverage)
+are closed; see docs/decisions/0068-core-slice-7-outcomes.md for the
+itemized state and the remaining user acceptance items.

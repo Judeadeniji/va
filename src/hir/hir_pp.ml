@@ -135,6 +135,57 @@ let call_kind = function
   | Call_method -> "method-call"
   | Call_fmt -> "fmt-call"
 
+(* Like [ty_to_string] but canonical paths keep their parent directory,
+   so same-basename modules from different directories stay distinct in
+   diagnostics ([a/p.P] versus [b/p.P]). *)
+let display_segment_qualified segment =
+  match String.rindex_opt segment '/' with
+  | None -> segment
+  | Some i -> (
+      let base = display_segment segment in
+      let dir = String.sub segment 0 i in
+      match String.rindex_opt dir '/' with
+      | None -> base
+      | Some j ->
+          String.sub dir (j + 1) (String.length dir - j - 1) ^ "/" ^ base)
+
+(* Like [ty_to_string] but canonical paths keep their parent directory,
+   so same-basename modules from different directories stay distinct in
+   diagnostics ([a/p.P] versus [b/p.P]). *)
+let display_segment_qualified segment =
+  match String.rindex_opt segment '/' with
+  | None -> segment
+  | Some i -> (
+      let base = display_segment segment in
+      let dir = String.sub segment 0 i in
+      match String.rindex_opt dir '/' with
+      | None -> base
+      | Some j ->
+          String.sub dir (j + 1) (String.length dir - j - 1) ^ "/" ^ base)
+
+let rec ty_to_string_qualified ty =
+  match ty with
+  | Ty_named p -> String.concat "." (List.map display_segment_qualified p)
+  | Ty_optional t -> "?" ^ ty_to_string_qualified t
+  | Ty_pointer t -> "*" ^ ty_to_string_qualified t
+  | Ty_slice (t, c) ->
+      "[]" ^ (if c then "const " else "") ^ ty_to_string_qualified t
+  | Ty_array (n, t) ->
+      "["
+      ^ (match n with Some n -> string_of_int n | None -> "?")
+      ^ "]" ^ ty_to_string_qualified t
+  | Ty_tuple ts ->
+      "(" ^ String.concat ", " (List.map ty_to_string_qualified ts) ^ ")"
+  | _ -> ty_to_string ty
+
+(* Display a pair of types for a mismatch: qualify both when the short
+   forms would look identical. *)
+let mismatch_pair expected found =
+  let e = ty_to_string expected and f = ty_to_string found in
+  if e = f && expected <> found then
+    (ty_to_string_qualified expected, ty_to_string_qualified found)
+  else (e, f)
+
 let rec expr_to_string e =
   let body =
     match e.edesc with

@@ -188,3 +188,37 @@ the defining module; private members stay private through the chain:
   $ printf 'const top = @import("./dmid2")\nfn main(): i32 { top.m.b.secret }\n' > dpriv.va
   $ ../../src/main.exe check dpriv.va 2>&1 | grep -c 'is private'; true
   1
+
+Audit round 3: private types stay private through re-exports, re-exported
+comptime consts work as array lengths, switch patterns resolve through
+re-exports and aliases, and same-name imported types can nest:
+
+  $ printf 'struct Hidden { pub x: i32 }\npub struct P { pub x: i32 }\npub enum PubColor { Red, Green }\npub type C = PubColor\npub comptime const N: usize = 3\n' > alib.va
+  $ printf 'pub const lib = @import("alib")\n' > amid.va
+  $ printf 'const mid = @import("amid")\nfn main(): i32 { var h: mid.lib.Hidden = mid.lib.Hidden { x: 42 }\n    h.x }\n' > apriv.va
+  $ ../../src/main.exe check apriv.va 2>&1 | grep -c 'is private'; true
+  2
+  $ cat > amain.va <<'EOF2'
+  > const mid = @import("amid")
+  > const lib = @import("alib")
+  > fn main(): i32 {
+  >     var a: [mid.lib.N]i32 = [40, 1, 1]
+  >     c = mid.lib.PubColor.Green
+  >     switch c {
+  >         case lib.C.Green { return a[0] + a[1] + a[2] }
+  >         case lib.C.Red { return 1 }
+  >     }
+  >     0
+  > }
+  > EOF2
+  $ ../../src/main.exe run amain.va 2>/dev/null; echo exit=$?
+  exit=42
+  $ mkdir -p aa ab
+  $ printf 'pub struct P { pub x: i32 }\n' > aa/p.va
+  $ printf 'const a = @import("../aa/p")\npub struct P { pub inner: a.P, pub y: i32 }\npub fn make(): P { P { inner: a.P { x: 40 }, y: 2 } }\n' > ab/p.va
+  $ printf 'const b = @import("ab/p")\nfn main(): i32 { v = b.make()\n    v.inner.x + v.y }\n' > anmain.va
+  $ ../../src/main.exe run anmain.va; echo exit=$?
+  exit=42
+  $ printf 'fn main(): i32 { r = {}\n    42 }\n' > aempty.va
+  $ ../../src/main.exe run aempty.va; echo exit=$?
+  exit=42

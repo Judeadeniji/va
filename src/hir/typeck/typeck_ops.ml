@@ -251,7 +251,10 @@ let check_record ctx env ~expected name fields span ~check_expr =
     match name with
     | Some path ->
         let names = path_names path in
-        Some (Option.value (T.resolve_named_path ctx names) ~default:names)
+        Some
+          (Option.value
+             (T.resolve_named_path_checked ctx span names)
+             ~default:names)
     | None -> (
         match expected with Some (Hir.Ty_named p) -> Some p | _ -> None)
   in
@@ -375,7 +378,12 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                              (fun (f : Hir.field) ->
                                f.fname = field_id.Ast.name)
                              fields ->
-                        ()
+                        let f =
+                          List.find
+                            (fun (f : Hir.field) -> f.fname = field_id.Ast.name)
+                            fields
+                        in
+                        T.check_field_vis ctx path f field_id.Ast.nspan
                     | Some _ ->
                         error ctx "E0203" field_id.Ast.nspan
                           ("unknown field `" ^ field_id.Ast.name ^ "` in "

@@ -46,7 +46,12 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
             ("tuple pattern against non-tuple type " ^ Hir_pp.ty_to_string ty);
           (env, mk_pat Hir.Pat_invalid))
   | Ast.Pat_record (path, fields) -> (
-      let names = List.map (fun (id : Ast.ident) -> id.name) path in
+      let names =
+        let written = List.map (fun (id : Ast.ident) -> id.name) path in
+        Option.value
+          (T.resolve_named_path_checked ctx span written)
+          ~default:written
+      in
       (* Field visibility follows the scrutinee type's defining module,
          not how the pattern spelled the struct name. *)
       let owner_path = match ty with Hir.Ty_named p -> p | _ -> names in
@@ -110,7 +115,11 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
           let enum_path =
             match names with
             | [ _ ] -> ( match ty with Hir.Ty_named p -> p | _ -> names)
-            | _ -> List.rev (List.tl (List.rev names))
+            | _ ->
+                let written = List.rev (List.tl (List.rev names)) in
+                Option.value
+                  (T.resolve_named_path_checked ctx span written)
+                  ~default:written
           in
           (match T.enum_variants ctx enum_path with
           | Some (_, variants) ->
@@ -159,6 +168,6 @@ let rec check_pattern checker ctx env ty mutable_ (pat : Ast.pattern) =
                 | None -> env)
             | None -> env
           in
-          (env', mk_pat (Hir.Pat_path names))
+          (env', mk_pat (Hir.Pat_path (enum_path @ [ variant ])))
       | [] -> (env, mk_pat Hir.Pat_invalid))
   | Ast.Pat_invalid -> (env, mk_pat Hir.Pat_invalid)

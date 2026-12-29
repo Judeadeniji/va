@@ -19,9 +19,9 @@ let literal_kind = function
 
 let check_assignable ctx span src dst what =
   if not (T.assignable ctx src dst) then
+    let expected_s, found_s = Hir_pp.mismatch_pair dst src in
     error ctx "E0300" span
-      (what ^ ": expected " ^ Hir_pp.ty_to_string dst ^ ", found "
-     ^ Hir_pp.ty_to_string src
+      (what ^ ": expected " ^ expected_s ^ ", found " ^ found_s
      ^ ". VA does not convert types automatically; convert explicitly, for \
         example `" ^ Hir_pp.ty_to_string dst
      ^ "(value)`, if that is what you meant")

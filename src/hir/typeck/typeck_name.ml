@@ -224,10 +224,35 @@ and check_module_path ctx module_name rest names span =
               {
                 Hir.mem_kind =
                   Hir.Member_binding { breexport = Some canonical; _ };
-                mem_vis = Hir.Pub | Hir.Pub_package;
+                mem_vis;
+                _;
+              } -> (
+              match mem_vis with
+              | Hir.Private ->
+                  error ctx "E0202" span
+                    ("`" ^ member
+                   ^ "` is private to its module, so it cannot be used here. \
+                      Mark it `pub` there if it should be shared");
+                  mk Hir.Ty_invalid (Hir.Expr_name names) span
+              | Hir.Pub_package when not (T.is_same_package ctx module_name) ->
+                  error ctx "E0202" span
+                    ("`" ^ member
+                   ^ "` is pub(package), so it can only be used inside its own \
+                      package. Mark it `pub` if other packages need it");
+                  mk Hir.Ty_invalid (Hir.Expr_name names) span
+              | Hir.Pub | Hir.Pub_package ->
+                  check_module_path ctx canonical more names span)
+          | Some
+              {
+                Hir.mem_kind = Hir.Member_enum (_, variants);
+                mem_vis = Hir.Private;
                 _;
               } ->
-              check_module_path ctx canonical more names span
+              error ctx "E0202" span
+                ("`" ^ member
+               ^ "` is private to its module, so it cannot be used here. Mark \
+                  it `pub` there if it should be shared");
+              mk Hir.Ty_invalid (Hir.Expr_name names) span
           | Some { Hir.mem_kind = Hir.Member_enum (_, variants); _ } -> (
               match more with
               | [ variant ] -> (
@@ -326,9 +351,15 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 (fun (m : Hir.member) -> m.mem_name = id.name)
                 members
             with
-            | Some { Hir.mem_ty = t; mem_vis = Hir.Pub; _ }
+            | Some { Hir.mem_ty = t; mem_vis = Hir.Pub; _ } -> t
             | Some { Hir.mem_ty = t; mem_vis = Hir.Pub_package; _ } ->
-                t
+                if T.is_same_package ctx module_name then t
+                else (
+                  error ctx "E0202" span
+                    ("`" ^ id.name
+                   ^ "` is pub(package), so it can only be used inside its own \
+                      package. Mark it `pub` if other packages need it");
+                  Hir.Ty_invalid)
             | Some _ ->
                 error ctx "E0202" span
                   ("`" ^ id.name ^ "` is private to module `" ^ module_name
@@ -371,7 +402,7 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                      ^ "` is private, so it cannot be read here. Mark the \
                         field `pub` if it should be shared")
                 | Some { Hir.fvis = Hir.Pub_package; _ }
-                  when not (List.mem module_id ctx.same_package_modules) ->
+                  when not (T.is_same_package ctx module_id) ->
                     error ctx "E0202" span
                       ("field `" ^ id.name ^ "` of `" ^ sname
                      ^ "` is pub(package), so it can only be used inside its \

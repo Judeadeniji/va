@@ -113,12 +113,12 @@ let collect_decls ctx (file : Ast.file) : decls =
     match ty with
     | Hir.Ty_named path -> (
         let name = match List.rev path with n :: _ -> n | [] -> "" in
-        if List.mem name stack then Some name
+        if List.mem path stack then Some name
         else
           match T.struct_fields ctx1 path with
           | Some fields ->
               List.find_map
-                (fun (f : Hir.field) -> contains (name :: stack) f.fty)
+                (fun (f : Hir.field) -> contains (path :: stack) f.fty)
                 fields
           | None -> (
               match T.enum_variants ctx1 path with
@@ -126,7 +126,7 @@ let collect_decls ctx (file : Ast.file) : decls =
                   List.find_map
                     (fun (v : Hir.variant) ->
                       List.find_map
-                        (fun (f : Hir.field) -> contains (name :: stack) f.fty)
+                        (fun (f : Hir.field) -> contains (path :: stack) f.fty)
                         v.vpayload)
                     variants
               | None -> None))
@@ -151,7 +151,7 @@ let collect_decls ctx (file : Ast.file) : decls =
           match
             List.find_map
               (fun (f : Ast.field) ->
-                contains [ s.sname.name ] (T.resolve_ty ctx1 f.fty))
+                contains [ [ s.sname.name ] ] (T.resolve_ty ctx1 f.fty))
               s.sfields
           with
           | Some cycle ->
@@ -166,7 +166,7 @@ let collect_decls ctx (file : Ast.file) : decls =
               (fun (v : Ast.variant) ->
                 List.find_map
                   (fun (f : Ast.field) ->
-                    contains [ e.ename.name ] (T.resolve_ty ctx1 f.fty))
+                    contains [ [ e.ename.name ] ] (T.resolve_ty ctx1 f.fty))
                   v.vpayload)
               e.evariants
           with

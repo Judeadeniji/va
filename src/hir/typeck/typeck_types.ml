@@ -74,6 +74,13 @@ let struct_fields ctx = function
       | None -> imported_lookup ctx.imported_structs "" name)
   | _ -> None
 
+let canonical_of ctx module_id =
+  Option.value (List.assoc_opt module_id ctx.module_ids) ~default:module_id
+
+let is_same_package ctx module_id =
+  List.mem module_id ctx.same_package_modules
+  || List.mem (canonical_of ctx module_id) ctx.same_package_modules
+
 (* Field visibility from another module: private fields never leave the
    defining module; pub(package) fields stay inside the defining package.
    A bare [name] path is a struct in this module, so always allowed. *)
@@ -92,8 +99,7 @@ let check_field_vis ctx path (field : Hir.field) span =
             ("field `" ^ field.fname
            ^ "` is private, so it cannot be used here. Mark the field `pub` in \
               its struct if it should be shared")
-      | Hir.Pub_package when not (List.mem module_id ctx.same_package_modules)
-        ->
+      | Hir.Pub_package when not (is_same_package ctx module_id) ->
           error ctx "E0202" span
             ("field `" ^ field.fname
            ^ "` is pub(package), so it can only be used inside its own \
@@ -137,16 +143,49 @@ let is_error_ty ctx = function
       false
 
 (* Canonical [module; name] path for a written nominal path, following
-   re-export chains ([top.m.b.P] -> defining module). [None] when the
-   path does not resolve through re-exports. *)
-let resolve_named_path ctx = function
-  | alias :: (_ :: _ :: _ as rest) when List.mem_assoc alias ctx.import_aliases
-    ->
+   re-export chains ([top.m.b.P] -> defining module) and expanding a
+   final type alias. Visibility is checked at every step: a private or
+   other-package [pub(package)] re-export or type cannot be reached
+   through a chain. [None] when the path does not resolve. *)
+let resolve_named_path_checked ctx span = function
+  | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
+      let vis_error member vis literal =
+        match vis with
+        | Hir.Private ->
+            error ctx "E0202" span
+              ("`" ^ member
+             ^ "` is private to its module, so it cannot be used here. Mark it \
+                `pub` there if it should be shared");
+            true
+        | Hir.Pub_package when not (is_same_package ctx literal) ->
+            error ctx "E0202" span
+              ("`" ^ member
+             ^ "` is pub(package), so it can only be used inside its own \
+                package. Mark it `pub` if other packages need it");
+            true
+        | Hir.Pub | Hir.Pub_package -> false
+      in
       let rec walk literal = function
         | [ type_name ] -> (
-            match List.assoc_opt literal ctx.module_ids with
-            | Some canonical -> Some [ canonical; type_name ]
-            | None -> Some [ literal; type_name ])
+            let canonical = canonical_of ctx literal in
+            match List.assoc_opt literal ctx.user_modules with
+            | Some members -> (
+                match
+                  List.find_opt
+                    (fun (m : Hir.member) -> m.mem_name = type_name)
+                    members
+                with
+                | Some m -> (
+                    if vis_error type_name m.mem_vis literal then None
+                    else
+                      match m.mem_kind with
+                      | Hir.Member_alias -> (
+                          match m.mem_ty with
+                          | Hir.Ty_named p -> Some p
+                          | _ -> Some [ canonical; type_name ])
+                      | _ -> Some [ canonical; type_name ])
+                | None -> Some [ canonical; type_name ])
+            | None -> Some [ canonical; type_name ])
         | member :: more -> (
             match List.assoc_opt literal ctx.user_modules with
             | Some members -> (
@@ -159,9 +198,11 @@ let resolve_named_path ctx = function
                     {
                       Hir.mem_kind =
                         Hir.Member_binding { breexport = Some canonical; _ };
+                      mem_vis;
                       _;
                     } ->
-                    walk canonical more
+                    if vis_error member mem_vis literal then None
+                    else walk canonical more
                 | _ -> None)
             | None -> None)
         | [] -> None
@@ -171,6 +212,11 @@ let resolve_named_path ctx = function
       in
       walk literal rest
   | _ -> None
+
+let resolve_named_path ctx names =
+  (* Span-free variant for callers that report their own error; use a
+     dummy span only if a visibility error fires. *)
+  resolve_named_path_checked ctx Va_base.Span.dummy names
 
 let rec resolve_ty ctx (ty : Ast.ty) : Hir.ty = resolve_ty_seen ctx [] ty
 
@@ -205,48 +251,22 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                   else (
                     error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
                     Hir.Ty_named names)))
-      | alias :: (_ :: _ :: _ as rest)
-        when List.mem_assoc alias ctx.import_aliases ->
+      | alias :: (_ :: _ :: _ as _rest)
+        when List.mem_assoc alias ctx.import_aliases -> (
           (* Re-exported type: [mid.lib2.Color] follows member kinds to
-             the defining module, whose canonical path is the identity. *)
-          let rec walk literal = function
-            | [ type_name ] -> (
-                match List.assoc_opt literal ctx.module_ids with
-                | Some canonical -> Hir.Ty_named [ canonical; type_name ]
-                | None -> Hir.Ty_named [ literal; type_name ])
-            | member :: more -> (
-                match List.assoc_opt literal ctx.user_modules with
-                | Some members -> (
-                    match
-                      List.find_opt
-                        (fun (m : Hir.member) -> m.mem_name = member)
-                        members
-                    with
-                    | Some
-                        {
-                          Hir.mem_kind =
-                            Hir.Member_binding { breexport = Some canonical; _ };
-                          _;
-                        } ->
-                        walk canonical more
-                    | _ ->
-                        error ctx "E0320" ty.tspan
-                          ("`" ^ member
-                         ^ "` does not re-export a module, so a type \
-                            cannot                             be reached \
-                            through it. Import the \
-                            defining                             module \
-                            directly");
-                        Hir.Ty_named names)
-                | None -> Hir.Ty_named names)
-            | [] -> Hir.Ty_named names
-          in
-          let literal =
-            Option.value
-              (List.assoc_opt alias ctx.import_aliases)
-              ~default:alias
-          in
-          walk literal rest
+             the defining module, whose canonical path is the identity.
+             Visibility is checked at every step of the chain. *)
+          let before = List.length !(ctx.diags) in
+          match resolve_named_path_checked ctx ty.tspan names with
+          | Some path -> Hir.Ty_named path
+          | None ->
+              if List.length !(ctx.diags) = before then
+                error ctx "E0320" ty.tspan
+                  ("type `" ^ String.concat "." names
+                 ^ "` cannot be reached through that path: each step must \
+                    re-export a module, and the type must be `pub`. Import the \
+                    defining module directly");
+              Hir.Ty_named names)
       | [ "thread"; "JoinHandle" ] ->
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";
