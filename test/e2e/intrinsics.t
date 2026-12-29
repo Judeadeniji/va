@@ -224,3 +224,33 @@ Plain float-to-integer casts panic instead of emitting poison.
   i32(0.0 / 0.0) release-safe exit=101
   i32(0.0 / 0.0) release-fast exit=101
   i32(0.0 / 0.0) release-small exit=101
+
+String slices panic on mid-character bounds.
+
+  $ cat > utf8_slice.va <<'EOF'
+  > fn main(): i32 {
+  >     const s: str = "héllo"
+  >     const a = s[0..1]
+  >     const b = s[1..3]
+  >     const c = s[3..6]
+  >     return i32(a.len + b.len + c.len) + 36
+  > }
+  > EOF
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode utf8_slice.va; echo "$mode exit=$?"; done
+  debug exit=42
+  release-safe exit=42
+  release-fast exit=42
+  release-small exit=42
+  $ for range in '0..2' '2..6' '2..2'; do printf 'fn main(): i32 { const s: str = "héllo"\n const t = s[%s]\n return i32(t.len) }\n' "$range" > utf8_bad.va; for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode utf8_bad.va >/dev/null 2>&1; echo "$range $mode exit=$?"; done; done
+  0..2 debug exit=101
+  0..2 release-safe exit=101
+  0..2 release-fast exit=101
+  0..2 release-small exit=101
+  2..6 debug exit=101
+  2..6 release-safe exit=101
+  2..6 release-fast exit=101
+  2..6 release-small exit=101
+  2..2 debug exit=101
+  2..2 release-safe exit=101
+  2..2 release-fast exit=101
+  2..2 release-small exit=101

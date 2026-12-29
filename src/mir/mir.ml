@@ -69,6 +69,7 @@ type instr_desc =
   | Make_slice of value * value * value
   | Slice_len of value
   | Bounds_check of value * value
+  | Utf8_boundary_check of value * value * value
   | Make_range of value * value * bool
   | Closure of string * value list
   | Asm of string * (value * string) list * string list

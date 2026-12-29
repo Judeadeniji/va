@@ -299,7 +299,7 @@ first gives a `.len` that works today.
 `str` has a `.len`, can be indexed, and can be sliced, but it is its own type, an immutable UTF-8 slice, not
 interchangeable with `[]u8`. A `[]u8` is bytes that might mean anything; a `str` is bytes that are valid UTF-8 text,
 so conversion from untrusted bytes happens at one explicit, checked boundary. Indexing gives a byte, not a character,
-and `.len` counts bytes:
+and `.len` counts bytes. Slice bounds must fall on UTF-8 character boundaries; a bound inside a character panics:
 
 ```va
 const fmt = @import("fmt")

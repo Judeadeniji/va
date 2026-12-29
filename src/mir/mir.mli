@@ -97,6 +97,8 @@ type instr_desc =
   | Slice_len of value
   | Bounds_check of value * value
       (** Index, length; traps [Trap_bounds] (D-SAF-1). *)
+  | Utf8_boundary_check of value * value * value
+      (** Str base, index, length; traps mid-character slice bounds. *)
   | Make_range of value * value * bool
       (** Lo, hi, inclusive. Proper MIR range value; HIR type is the Phase 2
           tuple-shaped placeholder, representation is Phase 4. *)

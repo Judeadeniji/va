@@ -711,6 +711,11 @@ and lower_slice ops st e base lo hi inclusive =
       span
   in
   B.emit st (Mir.Bounds_check (lo_v, hi_plus)) span;
+  (match base.Hir.ety with
+  | Hir.Ty_str ->
+      B.emit st (Mir.Utf8_boundary_check (bv, lo_v, len)) span;
+      B.emit st (Mir.Utf8_boundary_check (bv, hi_v, len)) span
+  | _ -> ());
   let slice_len =
     B.emit_value st "slice.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
       (Mir.Binary (Va_syntax.Ast.Sub, hi_v, lo_v, false))

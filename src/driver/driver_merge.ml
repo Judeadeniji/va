@@ -153,6 +153,8 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
       | Mir.Make_slice (a, b, c) -> Mir.Make_slice (qv a, qv b, qv c)
       | Mir.Slice_len v -> Mir.Slice_len (qv v)
       | Mir.Bounds_check (a, b) -> Mir.Bounds_check (qv a, qv b)
+      | Mir.Utf8_boundary_check (a, b, c) ->
+          Mir.Utf8_boundary_check (qv a, qv b, qv c)
       | Mir.Make_range (a, b, inclusive) ->
           Mir.Make_range (qv a, qv b, inclusive)
       | Mir.Closure (name, captures) -> Mir.Closure (name, qvs captures)

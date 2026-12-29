@@ -99,6 +99,9 @@ let instr_desc = function
   | Mir.Slice_len v -> "slice_len " ^ value v
   | Mir.Bounds_check (index, len) ->
       "bounds_check " ^ value index ^ ", " ^ value len
+  | Mir.Utf8_boundary_check (base, index, len) ->
+      "utf8_boundary_check " ^ value base ^ ", " ^ value index ^ ", "
+      ^ value len
   | Mir.Make_range (lo, hi, inclusive) ->
       "make_range " ^ value lo ^ ", " ^ value hi
       ^ if inclusive then ", inclusive" else ", exclusive"

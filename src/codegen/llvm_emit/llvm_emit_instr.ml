@@ -356,6 +356,47 @@ let emit_instr st (instr : Mir.instr) =
       match result with
       | Some r -> assign st result (T.zero ctx r.Mir.vty)
       | None -> ())
+  | Mir.Utf8_boundary_check (base, index, len) -> (
+      let idx =
+        V.convert st index (S.operand st index) (Hir.Ty_int Hir.Usize)
+      in
+      let len_op = V.convert st len (S.operand st len) (Hir.Ty_int Hir.Usize) in
+      let ptr = base_ptr st base in
+      let empty = S.fresh st in
+      S.line st (Printf.sprintf "  %s = icmp eq i%d %s, 0" empty bits len_op);
+      let at_end = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = icmp eq i%d %s, %s" at_end bits idx len_op);
+      let safe_idx = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, i%d 0, i%d %s" safe_idx at_end
+           bits bits idx);
+      let scratch = S.fresh st in
+      S.line st (Printf.sprintf "  %s = alloca i8" scratch);
+      S.line st (Printf.sprintf "  store i8 0, ptr %s" scratch);
+      let safe_ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = select i1 %s, ptr %s, ptr %s" safe_ptr empty
+           scratch ptr);
+      let byte_ptr = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = getelementptr i8, ptr %s, i%d %s" byte_ptr
+           safe_ptr bits safe_idx);
+      let byte = S.fresh st in
+      S.line st (Printf.sprintf "  %s = load i8, ptr %s" byte byte_ptr);
+      let masked = S.fresh st in
+      S.line st (Printf.sprintf "  %s = and i8 %s, -64" masked byte);
+      let continuation = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = icmp eq i8 %s, -128" continuation masked);
+      let inside = S.fresh st in
+      S.line st (Printf.sprintf "  %s = xor i1 %s, true" inside at_end);
+      let bad = S.fresh st in
+      S.line st (Printf.sprintf "  %s = and i1 %s, %s" bad inside continuation);
+      S.branch_on st bad unwind "string slice splits a UTF-8 character";
+      match result with
+      | Some r -> assign st result (T.zero ctx r.Mir.vty)
+      | None -> ())
   | Mir.Make_range (lo, hi, _inclusive) -> (
       match result with
       | Some r ->

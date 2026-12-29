@@ -26,6 +26,7 @@ let operands_of = function
   | Mir.Make_slice (a, b, c) -> [ a; b; c ]
   | Mir.Slice_len v -> [ v ]
   | Mir.Bounds_check (a, b) -> [ a; b ]
+  | Mir.Utf8_boundary_check (a, b, c) -> [ a; b; c ]
   | Mir.Make_range (a, b, _) -> [ a; b ]
   | Mir.Closure (_, captures) -> captures
   | Mir.Asm (_, operands, _) -> List.map fst operands

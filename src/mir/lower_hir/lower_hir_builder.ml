@@ -123,8 +123,8 @@ let ensure_open st _span =
   if is_terminated st then switch_to st (new_block st "dead" [])
 
 let panics = function
-  | Mir.Call _ | Mir.Bounds_check _ | Mir.Unwrap_optional _ | Mir.Load_ptr _
-  | Mir.Store_ptr _ | Mir.Asm _ ->
+  | Mir.Call _ | Mir.Bounds_check _ | Mir.Utf8_boundary_check _
+  | Mir.Unwrap_optional _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Asm _ ->
       true
   | Mir.Binary (_, _, _, checked) -> checked
   | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
