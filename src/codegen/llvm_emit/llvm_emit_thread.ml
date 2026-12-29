@@ -10,7 +10,7 @@ open Va_base
    surfaces a panic-tagged handle instead of running synchronously. *)
 
 let is_linux_x86_64 (t : Target.t) =
-  t.arch = Target.X86_64 && t.os = Target.Linux
+  t.os = Target.Linux && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
 
 let errno_symbol (t : Target.t) =
   match t.os with
@@ -42,11 +42,11 @@ done:
     | None -> "define void @__va_errno_capture() {\nentry:\n  ret void\n}\n"
   in
   let thread_fns =
-    if is_linux_x86_64 t then
+    if t.arch = Target.X86_64 && t.os = Target.Linux then
       {|
 define i64 @__va_clone(ptr %stack) {
 entry:
-  %tid = call i64 asm sideeffect "mov $$56, %eax\0A\09mov $$331520, %edi\0A\09xor %edx, %edx\0A\09xor %r10d, %r10d\0A\09xor %r8d, %r8d\0A\09syscall\0A\09test %rax, %rax\0A\09jnz 2f\0A\09mov 16(%rsp), %rsi\0A\09mov $$4098, %edi\0A\09mov $$158, %eax\0A\09syscall\0A\09mov %rsi, %fs:0\0A\09pop %rax\0A\09pop %rdi\0A\09mov %rdi, %rbx\0A\09mov 8(%rsp), %r12\0A\09mov 16(%rsp), %r13\0A\09add $$24, %rsp\0A\09call *%rax\0A\09mov %eax, %r14d\0A\09test %eax, %eax\0A\09je 3f\0A\09mov $$11, %eax\0A\09mov %r12, %rdi\0A\09mov $$1052672, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r13, %rdi\0A\09mov $$131072, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %rbx, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09cmp $$2, %r14d\0A\09je 4f\0A\09xor %edi, %edi\0A\09jmp 5f\0A\094:\0A\09mov $$101, %edi\0A\095:\0A\09mov $$231, %eax\0A\09syscall\0A\09ud2\0A\093:\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\092:", "={rax},{rsi},~{rdi},~{rdx},~{r8},~{r10},~{rcx},~{r11},~{rbx},~{r12},~{r13},~{r14},~{memory},~{flags}"(ptr %stack)
+  %tid = call i64 asm sideeffect "mov $$56, %eax\0A\09mov $$331520, %edi\0A\09xor %edx, %edx\0A\09xor %r10d, %r10d\0A\09xor %r8d, %r8d\0A\09syscall\0A\09test %rax, %rax\0A\09jnz 2f\0A\09mov 16(%rsp), %rsi\0A\09mov $$4098, %edi\0A\09mov $$158, %eax\0A\09syscall\0A\09mov %rsi, %fs:0\0A\09pop %rax\0A\09pop %rdi\0A\09mov %rdi, %rbx\0A\09mov 8(%rsp), %r12\0A\09mov 16(%rsp), %r13\0A\09mov 24(%rsp), %r15\0A\09add $$32, %rsp\0A\09call *%rax\0A\09mov %eax, %r14d\0A\09test %eax, %eax\0A\09je 3f\0A\09mov $$11, %eax\0A\09mov %r12, %rdi\0A\09mov $$1052672, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r13, %rdi\0A\09mov $$131072, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r15, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %rbx, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09cmp $$2, %r14d\0A\09je 4f\0A\09xor %edi, %edi\0A\09jmp 5f\0A\094:\0A\09mov $$101, %edi\0A\095:\0A\09mov $$231, %eax\0A\09syscall\0A\09ud2\0A\093:\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\092:", "={rax},{rsi},~{rdi},~{rdx},~{r8},~{r10},~{rcx},~{r11},~{rbx},~{r12},~{r13},~{r14},~{r15},~{memory},~{flags}"(ptr %stack)
   ret i64 %tid
 }
 define void @__va_futex_wait(ptr %addr, i32 %val) {
@@ -67,6 +67,34 @@ define void @__va_futex_wake(ptr %addr) {
 entry:
   %a = ptrtoint ptr %addr to i64
   %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 1, i64 1)
+  ret void
+}
+|}
+    else if t.arch = Target.Aarch64 && t.os = Target.Linux then
+      {|
+define i64 @__va_clone(ptr %stack) {
+entry:
+  %tid = call i64 asm sideeffect "mov x8, #220\0A\09ldr x0, =331520\0A\09mov x2, #0\0A\09mov x3, #0\0A\09mov x4, #0\0A\09svc #0\0A\09cbnz x0, 2f\0A\09ldr x9, [sp]\0A\09ldr x23, [sp, #8]\0A\09ldr x10, [sp, #16]\0A\09msr tpidr_el0, x10\0A\09ldr x19, [sp, #24]\0A\09ldr x20, [sp, #32]\0A\09ldr x21, [sp, #40]\0A\09add sp, sp, #48\0A\09mov x0, x23\0A\09blr x9\0A\09mov x22, x0\0A\09cbz x22, 3f\0A\09mov x8, #215\0A\09mov x0, x19\0A\09ldr x1, =1052672\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x20\0A\09ldr x1, =131072\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x21\0A\09mov x1, #8192\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x23\0A\09mov x1, #8192\0A\09svc #0\0A\09cmp x22, #2\0A\09b.eq 4f\0A\09mov x0, #0\0A\09b 5f\0A\094:\0A\09mov x0, #101\0A\095:\0A\09mov x8, #94\0A\09svc #0\0A\09brk #0\0A\093:\0A\09mov x0, #0\0A\09mov x8, #93\0A\09svc #0\0A\09brk #0\0A\092:", "={x0},{x1},~{x2},~{x3},~{x4},~{x8},~{x9},~{x10},~{x19},~{x20},~{x21},~{x22},~{x23},~{memory}"(ptr %stack)
+  ret i64 %tid
+}
+define void @__va_futex_wait(ptr %addr, i32 %val) {
+entry:
+  br label %loop
+loop:
+  %cur = load atomic i32, ptr %addr acquire, align 4
+  %done = icmp ne i32 %cur, %val
+  br i1 %done, label %out, label %wait
+wait:
+  %a = ptrtoint ptr %addr to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 98, i64 %a, i64 0, i64 0, i64 0)
+  br label %loop
+out:
+  ret void
+}
+define void @__va_futex_wake(ptr %addr) {
+entry:
+  %a = ptrtoint ptr %addr to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},~{memory}"(i64 98, i64 %a, i64 1, i64 1)
   ret void
 }
 |}
@@ -275,7 +303,7 @@ no:
   ret i1 0
 }
 |};
-      (if is_linux_x86_64 t then
+      (if t.arch = Target.X86_64 && t.os = Target.Linux then
          {|
 define i64 @__va_now_ns() {
 entry:

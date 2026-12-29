@@ -156,7 +156,7 @@ let emit_thread_call st (result : Mir.value) origin args =
             (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty) op slot))
         arg_offsets;
       (* Clone stack slots: tramp, state, tls_base, stack, tls. *)
-      let stack_top = gep_i8 st stack (1048576 - 40) in
+      let stack_top = gep_i8 st stack (1048576 - 48) in
       let slot i = gep_i8 st stack_top (i * 8) in
       S.line st (Printf.sprintf "  store ptr @%s, ptr %s" tramp (slot 0));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" state (slot 1));
@@ -164,6 +164,7 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls_base (slot 2));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack_base (slot 3));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls (slot 4));
+      S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt (slot 5));
       let tid = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = call i64 @__va_clone(ptr %s)" tid stack_top);

@@ -129,6 +129,60 @@ entry:
   ret void
 }
 |}
+  | Target.Aarch64, Target.Linux ->
+      {|
+@__va_altstack = internal global [8192 x i8] zeroinitializer
+@__va_str_stack_overflow = private unnamed_addr constant [34 x i8] c"thread 0 panicked: stack overflow\0A"
+
+define internal void @__va_segv_handler(i32 %sig) noreturn {
+entry:
+  call void @__va_write(ptr @__va_str_stack_overflow, i64 34)
+  call void @__va_exit(i32 101)
+  ret void
+}
+
+define internal void @__va_sig_restorer() naked {
+entry:
+  call void asm sideeffect "mov x8, #139\0A\09svc #0", "~{x8},~{memory}"()
+  ret void
+}
+
+define void @__va_install_stack_guard() {
+entry:
+  %stack = alloca { ptr, i32, i64 }
+  %sp = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 0
+  store ptr @__va_altstack, ptr %sp
+  %sf = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 1
+  store i32 0, ptr %sf
+  %ss = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 2
+  store i64 8192, ptr %ss
+  %r1 = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},~{memory}"(i64 132, ptr %stack, ptr null)
+  %act = alloca { ptr, i64, ptr, i64 }
+  %ah = getelementptr { ptr, i64, ptr, i64 }, ptr %act, i32 0, i32 0
+  store ptr @__va_segv_handler, ptr %ah
+  %afl = getelementptr { ptr, i64, ptr, i64 }, ptr %act, i32 0, i32 1
+  store i64 201326592, ptr %afl
+  %ar = getelementptr { ptr, i64, ptr, i64 }, ptr %act, i32 0, i32 2
+  store ptr @__va_sig_restorer, ptr %ar
+  %am = getelementptr { ptr, i64, ptr, i64 }, ptr %act, i32 0, i32 3
+  store i64 0, ptr %am
+  %r2 = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 134, i64 11, ptr %act, ptr null, i64 8)
+  ret void
+}
+
+define void @__va_install_child_guard(ptr %alt) {
+entry:
+  %stack = alloca { ptr, i32, i64 }
+  %sp = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 0
+  store ptr %alt, ptr %sp
+  %sf = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 1
+  store i32 0, ptr %sf
+  %ss = getelementptr { ptr, i32, i64 }, ptr %stack, i32 0, i32 2
+  store i64 8192, ptr %ss
+  %r1 = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},~{memory}"(i64 132, ptr %stack, ptr null)
+  ret void
+}
+|}
   | _ ->
       "define void @__va_install_stack_guard() {\n\
        entry:\n\

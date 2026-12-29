@@ -178,7 +178,18 @@ let capture_entry (t : Target.t) =
          \"~{memory},~{dirflag},~{fpsr},~{flags}\"()\n\
         \  ret void\n\
          }\n"
-  | Target.Aarch64, (Target.Linux | Target.Freebsd) ->
+  | Target.Aarch64, Target.Linux ->
+      Some
+        "define void @_start() naked {\n\
+         entry:\n\
+        \  call void asm sideeffect \"ldr x0, [sp]\\0A\\09add x1, sp, \
+         #8\\0A\\09add x2, x1, x0, lsl #3\\0A\\09add x2, x2, #8\\0A\\09adrp \
+         x3, __va_tls_main\\0A\\09add x3, x3, :lo12:__va_tls_main\\0A\\09add \
+         x3, x3, #65536\\0A\\09msr tpidr_el0, x3\\0A\\09bl \
+         __va_start\\0A\\09brk #0\", \"~{memory}\"()\n\
+        \  ret void\n\
+         }\n"
+  | Target.Aarch64, Target.Freebsd ->
       Some
         "define void @_start() naked {\n\
          entry:\n\
