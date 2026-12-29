@@ -76,9 +76,18 @@ let is_sync_handle_path path =
   List.mem (named_base path) sync_handle_bases
   && (List.mem "sync" path || List.exists (fun n -> String.contains n '$') path)
 
+(* #[synchronized] membership, validated at the declaration in the
+   defining stdlib module and carried in member metadata: the race
+   checker admits move/clone of members across threads. Membership
+   is never inferred from shape. *)
+let is_synchronized ctx path =
+  List.mem path ctx.synchronized_types
+  || List.mem (canonical ctx path) ctx.synchronized_types
+
 let exempt ctx ~in_scope path =
-  is_named ctx path
-    ([ [ "heap"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ] @ atomic_names)
+  is_synchronized ctx path
+  || is_named ctx path
+       ([ [ "heap"; "Gpa" ]; [ "mem"; "ThreadSafeAllocator" ] ] @ atomic_names)
   || is_sync_handle_path (canonical ctx path)
   || (in_scope && is_named ctx path [ [ "backdrop"; "Backdrop" ] ])
 
@@ -250,12 +259,14 @@ let check_spawn ctx env span args =
     | f :: rest -> (
         (match f.Hir.edesc with
         | Hir.Expr_closure (_, _, captures, _) ->
-            (* Unscoped capturing closures are already rejected by escape
-               analysis; classification governs scope children. *)
-            if in_scope then
-              List.iter
-                (fun cap -> check_capture ctx env ~in_scope cap f.Hir.espan)
-                captures
+            (* Captures classify in both forms: scope children borrow
+               the frame, unscoped children receive a moved copy of
+               the capture environment (escape analysis admits only
+               move-crossable captures there). A backdrop view is
+               admitted in scope only. *)
+            List.iter
+              (fun cap -> check_capture ctx env ~in_scope cap f.Hir.espan)
+              captures
         | _ ->
             if not (is_named_fn ctx env f) then
               report ctx f.Hir.espan "this function value"
@@ -367,23 +378,18 @@ let rec payload_classify ctx kind ~seen ty : string option =
         match kind with
         | Transferable -> None
         | Crossable | Deep_copyable -> bad "it contains a sync handle"
-      else if
-        is_named ctx path
-          [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ]
-      then
+      else if is_synchronized ctx path then
         match kind with
         | Transferable -> None
         | Crossable | Deep_copyable ->
             bad
-              ("it contains a "
-              ^
-              if is_named ctx path [ [ "backdrop"; "OwnedBackdrop" ] ] then
-                "OwnedBackdrop"
-              else "CancelSource")
+              ("it contains a synchronized handle (`" ^ String.concat "." path
+             ^ "`), which moves once and cannot be copied into a payload")
       else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
-        match kind with
-        | Transferable -> None
-        | Crossable | Deep_copyable -> bad "it contains a Backdrop"
+        bad
+          "it contains a Backdrop view, which is frame-bound and cannot be \
+           stored in a channel or payload; send an OwnedBackdrop and derive \
+           the view per call"
       else if
         is_named ctx path
           [ [ "mem"; "Allocator" ]; [ "io"; "Reader" ]; [ "io"; "Writer" ] ]

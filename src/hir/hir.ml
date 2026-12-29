@@ -264,6 +264,12 @@ type module_ = {
   mitems : item list;
   mexports : member list;
   mwarnings : Va_base.Diagnostic.t list;
+  (* Canonical paths of #[synchronized] types visible to this
+     module (its own plus imported), validated in the defining
+     stdlib module. Carried so MIR escape checking, which runs
+     before imported declarations are merged in, admits move
+     capture of synchronized handles. *)
+  msynchronized : string list list;
 }
 
 (* The closed [builtin] enum surface. Variant order is the runtime

@@ -617,4 +617,5 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
         mitems = items;
         mexports;
         mwarnings = diagnostics ctx;
+        msynchronized = ctx.synchronized_types;
       }

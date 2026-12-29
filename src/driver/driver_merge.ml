@@ -254,6 +254,7 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
                   q ty ))
         m.Mir.mdecls;
     mlink_libs = m.Mir.mlink_libs;
+    msynchronized = m.Mir.msynchronized;
   }
 
 let dedup_by key xs =
@@ -288,4 +289,7 @@ let merge_mir modules : Mir.module_ =
       mlink_libs =
         List.concat_map (fun m -> m.Mir.mlink_libs) modules
         |> List.sort_uniq compare;
+      msynchronized =
+        List.sort_uniq compare
+          (List.concat_map (fun m -> m.Mir.msynchronized) modules);
     }

@@ -171,6 +171,7 @@ type module_ = {
   mglobals : global list;
   mdecls : type_decl list;
   mlink_libs : string list;
+  msynchronized : string list list;
 }
 
 val is_sync_handle_ty : ty -> bool
@@ -183,7 +184,9 @@ val decl_key : string list -> string
 val decl_fields : type_decl list -> string list -> ty list option
 val is_must_consume_ty_in : type_decl list -> ty -> bool
 val has_ref_ty_in : type_decl list -> ty -> bool
-val has_mut_ref_ty_in : type_decl list -> ty -> bool
+val has_mut_ref_ty_in : type_decl list -> string list list -> ty -> bool
+val is_synchronized_ty_in : type_decl list -> string list list -> ty -> bool
+val is_move_crossable_ty_in : type_decl list -> string list list -> ty -> bool
 val is_backdrop_ty : ty -> bool
 val trap_kind_to_string : trap_kind -> string
 val provenance_to_string : provenance -> string

@@ -40,13 +40,13 @@ check-only here.
   >     defer src.close()
   >     defer owned.close()
   >     thread.scope {
-  >         const h = unsafe { thread.spawn(fn(): bool {
+  >         const h = thread.spawn(fn(): bool {
   >             var stdin = io.stdin()
   >             var buf: [4]u8
   >             const r = stdin.read_exact(bd, buf[0..4])
   >             if @is_error(r) { return r == backdrop.BackdropError.Canceled }
   >             return false
-  >         }) }
+  >         })
   >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(100))
   >         src.cancel()
   >         const joined = h.join()
@@ -379,11 +379,11 @@ here: final owned closure cancels on its own.
   >     const clone = owned.clone()
   >     const bd = clone.backdrop()
   >     thread.scope {
-  >         const h = unsafe { thread.spawn(fn(): bool {
+  >         const h = thread.spawn(fn(): bool {
   >             const slept = thread.sleep(bd, time.Duration.from_seconds(5))
   >             if @is_error(slept) { return slept == backdrop.BackdropError.Canceled }
   >             return false
-  >         }) }
+  >         })
   >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(100))
   >         owned.close()
   >         const still_live = !bd.is_done()
@@ -401,3 +401,299 @@ here: final owned closure cancels on its own.
   $ ../../src/main.exe run owned_wake.va; echo exit=$?
   still live true woke cancelled true
   exit=0
+
+Synchronized handles cross threads in safe code: #[synchronized]
+OwnedBackdrop and CancelSource move by unscoped capture, spawn
+argument, detached capture (the capture environment is copied, so
+the parent frame may return), channel send, and scope capture of a
+clone. Capture consumes the handle. The Backdrop view itself still
+cannot cross unscoped or ride a channel, and a user type cannot
+claim #[synchronized].
+
+  $ cat > sync_spawn.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > const time = @import("time")
+  > const sync = @import("sync")
+  > 
+  > fn canceller(src: backdrop.CancelSource): void {
+  >     _ = thread.sleep(backdrop.root(), time.Duration.from_millis(50))
+  >     src.cancel()
+  >     src.cancel()
+  >     src.close()
+  >     return
+  > }
+  > 
+  > fn spawn_detached(src: backdrop.CancelSource): void {
+  >     const delay: i64 = 80
+  >     const h = thread.spawn(fn(): void {
+  >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(delay))
+  >         src.cancel()
+  >         src.close()
+  >         return
+  >     })
+  >     h.detach()
+  >     return
+  > }
+  > 
+  > fn main(): void | error {
+  >     var alloc = heap.page()
+  >     // Unscoped capture move: child cancels parent blocked sleep.
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const bd = owned.backdrop()
+  >     const h = thread.spawn(fn(): void {
+  >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(50))
+  >         src.cancel()
+  >         src.cancel()
+  >         src.close()
+  >         return
+  >     })
+  >     const slept = thread.sleep(bd, time.Duration.from_seconds(5))
+  >     const capture_canceled = @is_error(slept) && slept == backdrop.BackdropError.Canceled
+  >     _ = h.join()
+  >     owned.close()
+  >     // Spawn argument move.
+  >     const pair2 = backdrop.with_cancel(alloc)?
+  >     const owned2 = pair2.0
+  >     const src2 = pair2.1
+  >     const bd2 = owned2.backdrop()
+  >     const h2 = thread.spawn(canceller, [src2])
+  >     const slept2 = thread.sleep(bd2, time.Duration.from_seconds(5))
+  >     const arg_canceled = @is_error(slept2) && slept2 == backdrop.BackdropError.Canceled
+  >     _ = h2.join()
+  >     owned2.close()
+  >     // Detached capture: parent helper frame returns before child runs.
+  >     const pair3 = backdrop.with_cancel(alloc)?
+  >     const owned3 = pair3.0
+  >     const src3 = pair3.1
+  >     const bd3 = owned3.backdrop()
+  >     spawn_detached(src3)
+  >     const slept3 = thread.sleep(bd3, time.Duration.from_seconds(5))
+  >     const detached_canceled = @is_error(slept3) && slept3 == backdrop.BackdropError.Canceled
+  >     owned3.close()
+  >     // Channel move of CancelSource.
+  >     const chan = sync.Channel(backdrop.CancelSource).init_page(1)?
+  >     const tx = chan.0
+  >     const rx = chan.1
+  >     defer rx.deinit()
+  >     defer tx.close()
+  >     const pair4 = backdrop.with_cancel(alloc)?
+  >     const owned4 = pair4.0
+  >     const src4 = pair4.1
+  >     const bd4 = owned4.backdrop()
+  >     const sent = tx.send(backdrop.root(), src4)
+  >     const got = rx.recv(backdrop.root())
+  >     if @is_error(got) {
+  >         owned4.close()
+  >         return
+  >     }
+  >     const received = got
+  >     received.cancel()
+  >     received.close()
+  >     const channel_canceled = sent == null && bd4.is_done()
+  >     owned4.close()
+  >     // Scope capture of a clone; parent keeps the original.
+  >     const pair5 = backdrop.with_cancel(alloc)?
+  >     const owned5 = pair5.0
+  >     const src5 = pair5.1
+  >     defer src5.close()
+  >     const clone5 = owned5.clone()
+  >     const bd5 = owned5.backdrop()
+  >     var scope_live = false
+  >     thread.scope {
+  >         const h5 = thread.spawn(fn(): void {
+  >             _ = thread.sleep(backdrop.root(), time.Duration.from_millis(30))
+  >             clone5.close()
+  >             return
+  >         })
+  >         owned5.close()
+  >         scope_live = !bd5.is_done()
+  >         _ = h5.join()
+  >     }
+  >     const scope_final = bd5.is_done()
+  >     fmt.println("capture {} arg {} detached {} channel {} scope live {} scope final {}", [capture_canceled, arg_canceled, detached_canceled, channel_canceled, scope_live, scope_final])?
+  >     return
+  > }
+  > EOF
+  $ timeout 20 ../../src/main.exe run sync_spawn.va; echo exit=$?
+  capture true arg true detached true channel true scope live true scope final true
+  exit=0
+
+Concurrent closes in different orders, repeated cancel racing the
+final close, a blocked watcher that must wake, and late
+registration against the closed node failing Canceled at once,
+stressed over many nodes.
+
+  $ cat > sync_stress.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const mem = @import("mem")
+  > const thread = @import("thread")
+  > const time = @import("time")
+  > 
+  > fn run_one(i: i64, alloc: mem.Allocator): bool | mem.AllocError {
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const clone1 = owned.clone()
+  >     const clone2 = owned.clone()
+  >     const bd = owned.backdrop()
+  >     const d1: i64 = i % 3
+  >     const d2: i64 = (i + 1) % 3
+  >     const watcher = thread.spawn(fn(): bool {
+  >         const slept = thread.sleep(clone1.backdrop(), time.Duration.from_seconds(5))
+  >         clone1.close()
+  >         if @is_error(slept) { return slept == backdrop.BackdropError.Canceled }
+  >         return false
+  >     })
+  >     const closer = thread.spawn(fn(): void {
+  >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(d2))
+  >         clone2.close()
+  >         return
+  >     })
+  >     _ = thread.sleep(backdrop.root(), time.Duration.from_millis(d1))
+  >     src.cancel()
+  >     src.cancel()
+  >     owned.close()
+  >     src.close()
+  >     const woke = watcher.join()
+  >     _ = closer.join()
+  >     var ok = true
+  >     if @is_error(woke) { ok = false } else if !woke { ok = false }
+  >     if !bd.is_done() { ok = false }
+  >     const late = thread.sleep(bd, time.Duration.from_seconds(5))
+  >     if !@is_error(late) || late != backdrop.BackdropError.Canceled { ok = false }
+  >     return ok
+  > }
+  > 
+  > fn main(): void | error {
+  >     var alloc = heap.page()
+  >     var i: i64 = 0
+  >     var ok = true
+  >     while i < 120 {
+  >         if !run_one(i, alloc)? { ok = false }
+  >         i = i + 1
+  >     }
+  >     fmt.println("stress {}", [ok])?
+  >     return
+  > }
+  > EOF
+  $ timeout 60 ../../src/main.exe run sync_stress.va; echo exit=$?
+  stress true
+  exit=0
+
+A moved CancelSource cancels blocked io from another thread.
+
+  $ cat > sync_io.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const io = @import("io")
+  > const thread = @import("thread")
+  > const time = @import("time")
+  > fn main(): void | error {
+  >     var alloc = heap.page()
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const bd = owned.backdrop()
+  >     const h = thread.spawn(fn(): void {
+  >         _ = thread.sleep(backdrop.root(), time.Duration.from_millis(80))
+  >         src.cancel()
+  >         src.close()
+  >         return
+  >     })
+  >     var stdin = io.stdin()
+  >     var buf: [4]u8
+  >     const got = stdin.read_exact(bd, buf[0..4])
+  >     const canceled = @is_error(got) && got == backdrop.BackdropError.Canceled
+  >     _ = h.join()
+  >     owned.close()
+  >     fmt.println("io canceled {}", [canceled])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe build sync_io.va -o sync_io && (sleep 2; printf x) | timeout 10 ./sync_io; echo exit=$?
+  io canceled true
+  exit=0
+
+  $ cat > neg_capture.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > fn main(): void | error {
+  >     var alloc = heap.page()
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const h = thread.spawn(fn(): void {
+  >         src.close()
+  >         return
+  >     })
+  >     src.close()
+  >     _ = h.join()
+  >     owned.close()
+  >     return
+  > }
+  > EOF
+  $ cat > neg_chan_view.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const sync = @import("sync")
+  > fn main(): void | error {
+  >     const chan = sync.Channel(backdrop.Backdrop).init_page(1)?
+  >     const tx = chan.0
+  >     const rx = chan.1
+  >     defer rx.deinit()
+  >     defer tx.close()
+  >     _ = tx.send(backdrop.root(), backdrop.root())
+  >     return
+  > }
+  > EOF
+  $ cat > neg_view_spawn.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > const time = @import("time")
+  > fn main(): i32 {
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())
+  >     if @is_error(pair) { return 3 }
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const bd = owned.backdrop()
+  >     const h = thread.spawn(fn(): bool {
+  >         const slept = thread.sleep(bd, time.Duration.from_seconds(5))
+  >         if @is_error(slept) { return slept == backdrop.BackdropError.Canceled }
+  >         return false
+  >     })
+  >     _ = thread.sleep(backdrop.root(), time.Duration.from_millis(100))
+  >     src.cancel()
+  >     src.close()
+  >     const joined = h.join()
+  >     owned.close()
+  >     if @is_error(joined) { return 1 }
+  >     if joined { return 42 }
+  >     return 2
+  > }
+  > EOF
+  $ cat > neg_user_sync.va <<'EOF'
+  > #[synchronized]
+  > pub struct Handle {
+  >     node: *u8
+  > }
+  > fn main(): i32 { return 42 }
+  > EOF
+  $ ../../src/main.exe check neg_capture.va 2>&1 | head -n 1
+  error[E0502]: `src` was already finished with, so this backdrop.CancelSource cannot be used again
+  $ ../../src/main.exe check neg_chan_view.va 2>&1 | head -n 1
+  error[E0515]: this channel element is not allowed here, because it contains a Backdrop view, which is frame-bound and cannot be stored in a channel or payload; send an OwnedBackdrop and derive the view per call. Copy plain data in, or restructure so no mutable storage is reachable from the value
+  $ ../../src/main.exe check neg_view_spawn.va 2>&1 | head -n 1
+  error[E0514]: captured variable `bd` cannot cross to another thread in safe code, because field `node`: it contains a raw pointer, and the pointed-to storage may be written concurrently. Copy the data into the child, share it through a synchronized type, or wrap the spawn in `unsafe { ... }` if you have arranged the synchronization yourself
+  $ ../../src/main.exe check neg_user_sync.va 2>&1 | head -n 1
+  error[E0300]: #[synchronized] is only allowed on standard library types in this version: a user type cannot claim internally synchronized thread transfer yet. Share through a standard library synchronized type, or keep the value in one thread

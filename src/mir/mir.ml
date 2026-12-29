@@ -132,6 +132,7 @@ type module_ = {
   mglobals : global list;
   mdecls : type_decl list;
   mlink_libs : string list;
+  msynchronized : string list list;
 }
 
 (* Sync handle types (decision 0088): must-consume, copy is a move,
@@ -253,14 +254,88 @@ let has_ref_ty_in decls ty =
       | _ -> false)
     ty
 
-let has_mut_ref_ty_in decls ty =
-  ty_contains decls []
-    (function
+(* #[synchronized] membership carried in declaration metadata,
+   validated in the defining stdlib module. *)
+let is_synchronized_ty_in decls synchronized = function
+  | Hir.Ty_named path ->
+      List.mem path synchronized
+      ||
+      let name = decl_key path in
+      List.exists
+        (function
+          | Decl_struct (n, _, _, synchronized) -> n = name && synchronized
+          | Decl_enum _ | Decl_alias _ -> false)
+        decls
+  | _ -> false
+
+(* A value that may move to another thread by copy: scalars,
+   synchronized handles, and aggregates made only of those. Slices,
+   pointers, string views, function values, join handles, and the
+   frame-bound backdrop view are not move-crossable. *)
+let rec is_move_crossable_ty_in decls synchronized seen ty =
+  match ty with
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null ->
+      true
+  | Hir.Ty_named path -> (
+      if is_synchronized_ty_in decls synchronized ty then true
+      else if List.mem path seen then false
+      else
+        match decl_fields decls path with
+        | Some tys ->
+            List.for_all
+              (is_move_crossable_ty_in decls synchronized (path :: seen))
+              tys
+        | None -> false)
+  | Hir.Ty_optional t
+  | Hir.Ty_array (_, t)
+  | Hir.Ty_vec (t, _)
+  | Hir.Ty_range t
+  | Hir.Ty_error_union (t, _) ->
+      is_move_crossable_ty_in decls synchronized seen t
+  | Hir.Ty_tuple ts | Hir.Ty_union ts ->
+      List.for_all (is_move_crossable_ty_in decls synchronized seen) ts
+  | Hir.Ty_record fields ->
+      List.for_all
+        (fun (_, t, _) -> is_move_crossable_ty_in decls synchronized seen t)
+        fields
+  | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+  | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_fn _
+  | Hir.Ty_join_handle _ | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+let is_move_crossable_ty_in decls synchronized ty =
+  is_move_crossable_ty_in decls synchronized [] ty
+
+let has_mut_ref_ty_in decls synchronized ty =
+  let rec go seen ty =
+    if is_synchronized_ty_in decls synchronized ty then false
+    else
+      match ty with
       | Hir.Ty_slice _ | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
       | Hir.Ty_sentinel_pointer _ ->
           true
-      | _ -> false)
-    ty
+      | Hir.Ty_named path -> (
+          if List.mem path seen then false
+          else
+            match decl_fields decls path with
+            | Some tys -> List.exists (go (path :: seen)) tys
+            | None -> false)
+      | Hir.Ty_optional t
+      | Hir.Ty_array (_, t)
+      | Hir.Ty_vec (t, _)
+      | Hir.Ty_range t
+      | Hir.Ty_error_union (t, _) ->
+          go seen t
+      | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists (go seen) ts
+      | Hir.Ty_record fields -> List.exists (fun (_, t, _) -> go seen t) fields
+      | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+      | Hir.Ty_char | Hir.Ty_str | Hir.Ty_fn _ | Hir.Ty_error
+      | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+      | Hir.Ty_type | Hir.Ty_invalid ->
+          false
+  in
+  go [] ty
 
 let is_backdrop_ty = function
   | Hir.Ty_named [ "backdrop"; "Backdrop" ] -> true

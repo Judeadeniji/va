@@ -92,6 +92,8 @@ let diag code span message = Diagnostic.error ~code ~span message
 
 type ctx = {
   fn_refs : string list IntMap.t;
+  closure_captures : Mir.value list IntMap.t;
+  synchronized : string list list;
   decls : Mir.type_decl list;
   collect : bool;
   mutable diags : Diagnostic.t list;
@@ -148,86 +150,93 @@ let rec may_ref = function
       false
 
 let result_prov ctx st instr result =
-  match instr.Mir.idesc with
-  | Mir.Load slot ->
-      if may_ref result.Mir.vty then slot_prov st slot.Mir.sid
-      else result.Mir.vprov
-  | Mir.Extract (v, _) ->
-      if may_ref result.Mir.vty then
-        join_prov result.Mir.vprov (value_prov st v)
-      else result.Mir.vprov
-  | Mir.Aggregate (_, vs) ->
-      if not (may_ref result.Mir.vty) then result.Mir.vprov
-      else
-        List.fold_left
-          (fun acc v -> join_prov acc (value_prov st v))
-          result.Mir.vprov vs
-  | Mir.Make_optional (Some v)
-  | Mir.Make_error_union (v, _)
-  | Mir.Unwrap_error v
-  | Mir.Unwrap_optional v
-  | Mir.Convert (v, _) ->
-      if may_ref result.Mir.vty then
-        join_prov result.Mir.vprov (value_prov st v)
-      else result.Mir.vprov
-  | Mir.Closure (_, captures) ->
-      List.fold_left
-        (fun acc capture ->
-          if may_ref capture.Mir.vty then join_prov acc (value_prov st capture)
-          else acc)
-        result.Mir.vprov captures
-  | Mir.Make_slice (base, _, _)
-  | Mir.Index_addr (base, _)
-  | Mir.Field_addr (base, _) ->
-      join_prov result.Mir.vprov (value_prov st base)
-  | Mir.Load_ptr addr -> (
-      if not (may_ref result.Mir.vty) then result.Mir.vprov
-      else
-        match IntMap.find_opt addr.Mir.vid st.addr_slots with
-        | Some sid -> join_prov (slot_prov st sid) (value_prov st addr)
-        | None -> join_prov result.Mir.vprov (value_prov st addr))
-  | Mir.Call (callee, args, _) -> (
-      if not (may_ref result.Mir.vty) then result.Mir.vprov
-      else
-        let path =
-          match IntMap.find_opt callee.Mir.vid st.fn_ids with
-          | Some p -> p
-          | None ->
-              Option.value
-                (IntMap.find_opt callee.Mir.vid ctx.fn_refs)
-                ~default:[ callee.Mir.vname ]
-        in
-        if path = [ "thread"; "spawn" ] then
-          (* The JoinHandle is fresh; the child's captures do not flow
-             into it. Capture escape is checked at the spawn call. *)
-          result.Mir.vprov
+  if Mir.is_move_crossable_ty_in ctx.decls ctx.synchronized result.Mir.vty then
+    (* Scalars and synchronized handles move by copy; they carry no
+       frame provenance even when produced from frame values (an
+       allocator argument, a captured clone). *)
+    Mir.Prov_unknown
+  else
+    match instr.Mir.idesc with
+    | Mir.Load slot ->
+        if may_ref result.Mir.vty then slot_prov st slot.Mir.sid
+        else result.Mir.vprov
+    | Mir.Extract (v, _) ->
+        if may_ref result.Mir.vty then
+          join_prov result.Mir.vprov (value_prov st v)
+        else result.Mir.vprov
+    | Mir.Aggregate (_, vs) ->
+        if not (may_ref result.Mir.vty) then result.Mir.vprov
         else
-          match
-            (* Imported non-generic mem helpers are not in this
+          List.fold_left
+            (fun acc v -> join_prov acc (value_prov st v))
+            result.Mir.vprov vs
+    | Mir.Make_optional (Some v)
+    | Mir.Make_error_union (v, _)
+    | Mir.Unwrap_error v
+    | Mir.Unwrap_optional v
+    | Mir.Convert (v, _) ->
+        if may_ref result.Mir.vty then
+          join_prov result.Mir.vprov (value_prov st v)
+        else result.Mir.vprov
+    | Mir.Closure (_, captures) ->
+        List.fold_left
+          (fun acc capture ->
+            if may_ref capture.Mir.vty then
+              join_prov acc (value_prov st capture)
+            else acc)
+          result.Mir.vprov captures
+    | Mir.Make_slice (base, _, _)
+    | Mir.Index_addr (base, _)
+    | Mir.Field_addr (base, _) ->
+        join_prov result.Mir.vprov (value_prov st base)
+    | Mir.Load_ptr addr -> (
+        if not (may_ref result.Mir.vty) then result.Mir.vprov
+        else
+          match IntMap.find_opt addr.Mir.vid st.addr_slots with
+          | Some sid -> join_prov (slot_prov st sid) (value_prov st addr)
+          | None -> join_prov result.Mir.vprov (value_prov st addr))
+    | Mir.Call (callee, args, _) -> (
+        if not (may_ref result.Mir.vty) then result.Mir.vprov
+        else
+          let path =
+            match IntMap.find_opt callee.Mir.vid st.fn_ids with
+            | Some p -> p
+            | None ->
+                Option.value
+                  (IntMap.find_opt callee.Mir.vid ctx.fn_refs)
+                  ~default:[ callee.Mir.vname ]
+          in
+          if path = [ "thread"; "spawn" ] then
+            (* The JoinHandle is fresh; the child's captures do not flow
+             into it. Capture escape is checked at the spawn call. *)
+            result.Mir.vprov
+          else
+            match
+              (* Imported non-generic mem helpers are not in this
              module's summaries; allocation results are fresh. *)
-            if
-              List.exists
-                (fun seg -> Escape_summary.is_mem_allocation_name seg)
-                path
-              && match path with [ "mem"; _ ] | [ _ ] -> true | _ -> false
-            then Some []
-            else Escape_summary.lookup_summary ctx.summaries path
-          with
-          | Some sources ->
-              (* Summary precision: only listed arguments flow to result. *)
-              List.fold_left
-                (fun acc (i, arg) ->
-                  if List.mem i sources then join_prov acc (value_prov st arg)
-                  else acc)
-                result.Mir.vprov
-                (List.mapi (fun i arg -> (i, arg)) args)
-          | None ->
-              (* Unknown callee: result inherits join of every argument
+              if
+                List.exists
+                  (fun seg -> Escape_summary.is_mem_allocation_name seg)
+                  path
+                && match path with [ "mem"; _ ] | [ _ ] -> true | _ -> false
+              then Some []
+              else Escape_summary.lookup_summary ctx.summaries path
+            with
+            | Some sources ->
+                (* Summary precision: only listed arguments flow to result. *)
+                List.fold_left
+                  (fun acc (i, arg) ->
+                    if List.mem i sources then join_prov acc (value_prov st arg)
+                    else acc)
+                  result.Mir.vprov
+                  (List.mapi (fun i arg -> (i, arg)) args)
+            | None ->
+                (* Unknown callee: result inherits join of every argument
                provenance (collections .view()/.as_str(), D-MEM-14). *)
-              List.fold_left
-                (fun acc arg -> join_prov acc (value_prov st arg))
-                result.Mir.vprov args)
-  | _ -> result.Mir.vprov
+                List.fold_left
+                  (fun acc arg -> join_prov acc (value_prov st arg))
+                  result.Mir.vprov args)
+    | _ -> result.Mir.vprov
 
 let transfer_instr ctx st (instr : Mir.instr) =
   let span = instr.Mir.ispan in
@@ -292,11 +301,25 @@ let transfer_instr ctx st (instr : Mir.instr) =
               (match value_prov st arg with
               | Mir.Prov_backdrop_stack _ when st.scope_depth > 0 -> ()
               | Mir.Prov_frame ("closure", _) when st.scope_depth > 0 -> ()
+              | Mir.Prov_frame ("closure", _)
+                when match IntMap.find_opt arg.Mir.vid ctx.closure_captures with
+                     | Some captures ->
+                         List.for_all
+                           (fun (c : Mir.value) ->
+                             Mir.is_move_crossable_ty_in ctx.decls
+                               ctx.synchronized c.Mir.vty)
+                           captures
+                     | None -> false ->
+                  (* Move capture: every capture copies into the spawn
+                     state block, so nothing points into this frame.
+                     Capture already consumed must-consume handles. *)
+                  ()
               | prov ->
                   escape_diag ctx span prov "unscoped thread.spawn capture");
               (* D-CON-6: mutable pointer/slice types cannot cross to
                  an unscoped spawn regardless of provenance. *)
-              if Mir.has_mut_ref_ty_in ctx.decls arg.Mir.vty then
+              if Mir.has_mut_ref_ty_in ctx.decls ctx.synchronized arg.Mir.vty
+              then
                 report ctx
                   (diag "E0512" span
                      "mutable pointer/slice argument cannot be passed to \
@@ -422,8 +445,8 @@ let transfer_terminator ctx st term =
       ());
   st
 
-let check_fn decls summaries out_summaries global_summaries unknown_summaries
-    scope_bodies (fn : Mir.fn) =
+let check_fn decls synchronized summaries out_summaries global_summaries
+    unknown_summaries scope_bodies (fn : Mir.fn) =
   let fn_refs =
     List.fold_left
       (fun acc block ->
@@ -432,6 +455,18 @@ let check_fn decls summaries out_summaries global_summaries unknown_summaries
             match (instr.Mir.idesc, instr.Mir.iresult) with
             | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
                 IntMap.add result.Mir.vid path acc
+            | _ -> acc)
+          acc block.Mir.binstrs)
+      IntMap.empty fn.Mir.fblocks
+  in
+  let closure_captures =
+    List.fold_left
+      (fun acc block ->
+        List.fold_left
+          (fun acc instr ->
+            match (instr.Mir.idesc, instr.Mir.iresult) with
+            | Mir.Closure (_, captures), Some result ->
+                IntMap.add result.Mir.vid captures acc
             | _ -> acc)
           acc block.Mir.binstrs)
       IntMap.empty fn.Mir.fblocks
@@ -448,6 +483,8 @@ let check_fn decls summaries out_summaries global_summaries unknown_summaries
     let ctx =
       {
         fn_refs;
+        closure_captures;
+        synchronized;
         decls;
         collect;
         diags = [];
@@ -663,8 +700,8 @@ let check _target (m : Mir.module_) =
           (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
           (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
       (List.concat_map
-         (check_fn m.Mir.mdecls summaries out_summaries global_summaries
-            unknown_summaries scope_bodies)
+         (check_fn m.Mir.mdecls m.Mir.msynchronized summaries out_summaries
+            global_summaries unknown_summaries scope_bodies)
          m.Mir.mfns)
   in
   match diags with [] -> Ok () | diags -> Error diags

@@ -190,6 +190,53 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt alt_slot);
       let fn_slot = gep_i8 st state 61440 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" fn_op fn_slot);
+      (* The capture environment is a frame alloca in the parent.
+         Copy it into the spawn state block so an unscoped child
+         never reads parent frame memory after the parent returns;
+         escape analysis admits only move-crossable captures there,
+         and scope children get the same snapshot semantics. A
+         capture set too large for the state block gets its own
+         allocation, retained like other spawn state on detach. *)
+      let env_op =
+        let captures =
+          List.find_map
+            (fun block ->
+              List.find_map
+                (fun instr ->
+                  match (instr.Mir.idesc, instr.Mir.iresult) with
+                  | Mir.Closure (_, captures), Some result
+                    when result.Mir.vid = closure.Mir.vid ->
+                      Some captures
+                  | _ -> None)
+                block.Mir.binstrs)
+            st.S.fn.Mir.fblocks
+        in
+        match captures with
+        | Some (_ :: _ as captures) ->
+            let env_ty =
+              Hir.Ty_record
+                (List.map
+                   (fun (v : Mir.value) -> (v.Mir.vname, v.Mir.vty, false))
+                   captures)
+            in
+            let size, _ = T.size_align ctx env_ty in
+            let dst =
+              if size <= 12288 then gep_i8 st state 49152
+              else
+                let p = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 %d)"
+                     p size);
+                p
+            in
+            S.line st
+              (Printf.sprintf
+                 "  call void @llvm.memcpy.p0.p0.i%d(ptr %s, ptr %s, i%d %d, \
+                  i1 false)"
+                 (T.ptr_bits ctx) dst env_op (T.ptr_bits ctx) size);
+            dst
+        | Some [] | None -> env_op
+      in
       let env_slot = gep_i8 st state 61448 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" env_op env_slot);
       List.iter

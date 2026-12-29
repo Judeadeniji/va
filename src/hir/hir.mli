@@ -264,6 +264,7 @@ type module_ = {
   mitems : item list;
   mexports : member list;
   mwarnings : Va_base.Diagnostic.t list;
+  msynchronized : string list list;
 }
 
 val builtin_variant_names : string list -> string list option

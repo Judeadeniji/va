@@ -317,4 +317,10 @@ let lower_module ~bind_pattern ~lower_block target (m : Hir.module_) :
         | _ -> [])
       m.Hir.mitems
   in
-  { Mir.mfns = fns; mglobals = globals; mdecls = decls; mlink_libs }
+  {
+    Mir.mfns = fns;
+    mglobals = globals;
+    mdecls = decls;
+    mlink_libs;
+    msynchronized = m.Hir.msynchronized;
+  }
