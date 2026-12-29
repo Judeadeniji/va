@@ -46,6 +46,22 @@ client for the `va lsp` language server that ships with the VA toolchain.
   a rest parameter with its element type (`...xs: i32`).
   `va.inlayHints.parameterNames` turns the call-site names off on
   their own.
+- Enums and error enums are first-class in the editor. Hovering a
+  variant, at its declaration, a qualified use (`Color.Green`), a
+  shorthand use (`.Green`), a switch pattern, or a payload constructor
+  (`Shape.Circle(radius: 1.0)`), shows the qualified signature
+  (`Shape.Circle(radius: f64)`), the parent `enum` or `enum(error)`,
+  the discriminant VA assigns, and the variant's doc comment. Hovering
+  the enum itself lists its variants, and an error enum reads
+  `enum(error) ParseError`, backing type included when written.
+  Payload bindings in a switch show their payload type as an inlay
+  hint (`case Shape.Circle => |radius: f64|` with the type rendered by
+  the editor), signature help covers payload constructors including
+  the shorthand form, and document and workspace symbols nest variants
+  under their enum with the qualified name as detail. Go to definition,
+  go to type definition, references, and rename cover shorthand,
+  qualified, and pattern uses, payload field names, and error members
+  in union annotations.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.
@@ -311,6 +327,15 @@ up as features:
 - Inferred types come from the typechecker, so a file that does not
   typecheck shows no inlay hints until the error is fixed. Annotated
   declarations never get a hint, since the type is already written.
+- A shorthand variant (`.Green`) resolves from the expected type a
+  binding annotation or return type supplies, or when exactly one
+  visible enum declares that variant. A shorthand in an argument or
+  assignment position where two visible enums declare the same variant
+  name is left unresolved rather than guessed. The compiler also
+  rejects some shorthand forms today, a shorthand payload constructor
+  and a shorthand error member returned from an error-union function;
+  the editor resolves those names for hover and rename, but the
+  diagnostic stands until the compiler accepts the form.
 - The publisher id in `package.json` is the placeholder `va-lang`. It must
   be replaced with the real marketplace publisher before publishing.
 - One server process serves the whole window. Multi-root workspaces with a

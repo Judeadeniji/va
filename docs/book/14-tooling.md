@@ -389,6 +389,23 @@ and clicking an import alias opens the imported file. Hover shows the signature 
 from the definition. Intrinsics are the exception: they have no source definition, so ctrl-click
 on one does nothing and hover is the documentation.
 
+Enums and error enums get the same treatment as functions. Hovering a variant, whether at
+its declaration, a qualified use such as `Color.Green`, a shorthand use such as `.Green`, a
+switch pattern, or a payload constructor such as `Shape.Circle(radius: 1.0)`, shows the
+qualified signature (`Shape.Circle(radius: f64)`), the parent `enum` or `enum(error)`, the
+discriminant VA assigns, and the variant's doc comment. Discriminants count from 0 in
+declaration order, and count on from a written value such as `Green = 5`, so the next variant
+is 6. Hovering the enum itself lists its variants, and an error enum reads
+`enum(error) ParseError`, with its backing type when one is written, as in
+`enum Backed : u8`. Signature help covers payload constructors, shorthand included, and the
+highlighted field follows the name you wrote, since named fields may be written in any
+order. Document symbols nest variants under their enum, and workspace symbol search finds a
+variant by name with its enum as the container. Go to type definition from a variant lands
+on its enum. A shorthand variant resolves from the expected type a binding annotation or
+return type supplies, or when exactly one visible enum declares that variant; a shorthand in
+an argument or assignment position where two visible enums declare the same variant name is
+left unresolved rather than guessed.
+
 Rename and references search the whole workspace, including files that are not open: the
 workspace folders, the package containing the file (found through its `va.toml`, including path
 dependencies), and open buffers, which win over the text on disk. An importer is covered under
@@ -402,7 +419,8 @@ and hidden directories, and ignored paths, and a use the server cannot resolve i
 rather than guessed at. Renaming standard library members is refused.
 
 Inferred types are visible without writing them. An unannotated `var`, `const`, or
-`comptime const` declaration, a destructuring binding, and a for-loop variable show the type
+`comptime const` declaration, a destructuring binding, a switch payload binding such as the
+`radius` in `case Shape.Circle => |radius|`, and a for-loop variable show the type
 the typechecker inferred as an inlay hint next to the name, and hover, completion, and symbols
 carry the same resolved type, so `const scores = [10, 20, 12]` reads as `[3]i32` everywhere.
 Array lengths render when known, including a length written as a `comptime const`, and generic
