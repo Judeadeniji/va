@@ -15,6 +15,8 @@ val literal_kind : Va_syntax.Ast.literal_kind -> Hir.literal_kind
 val check_assignable :
   Typeck_state.ctx -> Va_base.Span.t -> Hir.ty -> Hir.ty -> string -> unit
 
+val through_optional : Va_syntax.Ast.expr -> bool
+val error_pointer_into_optional : Typeck_state.ctx -> Va_base.Span.t -> unit
 val path_names : Va_syntax.Ast.ident list -> string list
 val builtin_variants : string list -> string list option
 val builtin_type_names : string list

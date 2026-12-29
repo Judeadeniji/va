@@ -13,10 +13,27 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
   match e.edesc with
   | Ast.Expr_literal lit -> check_literal ctx ~expected lit span
   | Ast.Expr_null ->
+      (* [null] is only the absent case of an optional. In particular
+         a plain [*T] is never null: absence is [?*T], unwrapped to a
+         [*T] value after a null check, or with [.?] which panics. *)
       let ty =
         match expected with
-        | Some (Hir.Ty_optional _ as t) -> t
-        | Some t -> t
+        | Some t when T.assignable ctx Hir.Ty_null t -> t
+        | Some
+            ( Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+            | Hir.Ty_sentinel_pointer _ ) ->
+            (* Comparing a raw pointer against [null] is a presence
+               test, not a value of pointer type: the result stays
+               [Ty_null], so assignment, return, and argument checks
+               still reject it where a plain pointer is expected. *)
+            Hir.Ty_null
+        | Some t ->
+            error ctx "E0300" span
+              ("`null` cannot be used as " ^ Hir_pp.ty_to_string t
+             ^ ": `null` is only the absent case of an optional type like \
+                `?T`. For a pointer that may be absent, use `?*T` instead of \
+                `*T`");
+            Hir.Ty_invalid
         | None -> Hir.Ty_null
       in
       mk ty Hir.Expr_null span

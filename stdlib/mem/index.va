@@ -133,7 +133,11 @@ pub fn is_valid_allocator(alloc: *Allocator): bool {
     const rp: FnParts = unsafe { @bit_cast(r) }
     const mp: FnParts = unsafe { @bit_cast(m) }
     const fp: FnParts = unsafe { @bit_cast(f) }
-    return ap.code != null && rp.code != null && mp.code != null && fp.code != null
+    const a_code: usize = unsafe { @ptr_cast(ap.code) }
+    const r_code: usize = unsafe { @ptr_cast(rp.code) }
+    const m_code: usize = unsafe { @ptr_cast(mp.code) }
+    const f_code: usize = unsafe { @ptr_cast(fp.code) }
+    return a_code != 0 && r_code != 0 && m_code != 0 && f_code != 0
 }
 
 fn RawSlice(T: type): type {

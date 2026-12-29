@@ -22,6 +22,13 @@ let check_assignable ctx span src dst what =
     let expected_s, found_s = Hir_pp.mismatch_pair dst src in
     let message =
       match (src, dst) with
+      | ( Hir.Ty_null,
+          (Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _)
+        ) ->
+          what ^ ": `null` cannot be used as a value of type " ^ expected_s
+          ^ ": `null` is only the absent case of an optional type. For a \
+             pointer that may be absent, use `?" ^ expected_s ^ "` instead of `"
+          ^ expected_s ^ "`"
       | Hir.Ty_error_union _, Hir.Ty_void ->
           what ^ ": this value can be an error (" ^ found_s
           ^ "), so it cannot be used where `void` is expected. Handle the \
@@ -48,6 +55,29 @@ let check_assignable ctx span src dst what =
              automatically"
     in
     error ctx "E0300" span message
+
+(* A place reached by unwrapping an optional with [.?]. VA has no
+   pointers into optionals: assigning [null] would invalidate such a
+   pointer, so address-of and pointer-receiver methods reject these
+   places. Absence for pointers is [?*T]; unwrapping it gives a [*T]
+   value, not a pointer into the optional. *)
+let rec through_optional (e : Ast.expr) =
+  match e.Ast.edesc with
+  | Ast.Expr_unwrap_optional _ -> true
+  | Ast.Expr_field (base, _)
+  | Ast.Expr_index (base, _)
+  | Ast.Expr_tuple_index (base, _)
+  | Ast.Expr_unary (Ast.Deref, base) ->
+      through_optional base
+  | _ -> false
+
+let error_pointer_into_optional ctx span =
+  error ctx "E0305" span
+    "cannot take the address of an optional payload: VA has no pointers into \
+     optionals, because assigning `null` would leave the pointer dangling. \
+     Copy the value out first, for example `var value = maybe.?` and take \
+     `&value`, or store a pointer in the optional itself as `?*T` and unwrap \
+     it to a `*T`"
 
 let path_names path = List.map (fun (id : Ast.ident) -> id.name) path
 let builtin_variants = Hir.builtin_variant_names

@@ -1,6 +1,7 @@
 open Typeck_state
 module Ast = Va_syntax.Ast
 module T = Typeck_types
+open Typeck_expr_common
 
 let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
     ~skip_first =
@@ -250,6 +251,17 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             (* A function-typed field is called as a value, not a method. *)
             None
         | recv_ty -> (
+            (* A pointer-receiver method implicitly takes the
+               receiver's address; that must not reach into an
+               optional payload. *)
+            let check_receiver (fn_ty : Hir.fn_ty) =
+              match fn_ty.Hir.params with
+              | (_, self_ty, _) :: _
+                when self_ty = Hir.Ty_pointer recv_ty && through_optional recv
+                ->
+                  error_pointer_into_optional ctx recv.espan
+              | _ -> ()
+            in
             (* A real imported method wins over the compiler surface
                table (backdrop/thread packages now define theirs). *)
             let has_cross_module_method =
@@ -275,6 +287,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
               else T.method_ty ctx recv_ty id.name
             with
             | Some (Hir.Ty_fn fn_ty) ->
+                check_receiver fn_ty;
                 let hargs =
                   {
                     Hir.aname = None;
@@ -306,6 +319,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                           when T.assignable ctx recv_ty self_ty
                                || self_ty = Hir.Ty_pointer recv_ty
                                || recv_ty = Hir.Ty_pointer self_ty ->
+                            check_receiver fn_ty;
                             let hargs =
                               check_args_against ctx env span fn_ty args
                                 ~check_expr ~skip_first:true
@@ -353,6 +367,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                     in
                     match candidates with
                     | (module_id, fn_ty) :: _ ->
+                        check_receiver fn_ty;
                         let hargs =
                           check_args_against ctx env span fn_ty args ~check_expr
                             ~skip_first:true

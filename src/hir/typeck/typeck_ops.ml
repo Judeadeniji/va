@@ -61,6 +61,7 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
             ("`~` on non-integer type " ^ Hir_pp.ty_to_string hx.ety);
           Hir.Ty_invalid)
     | Ast.Addr ->
+        if through_optional x then error_pointer_into_optional ctx span;
         (match root_decl env x with
         | Some (Name_res.Decl_const | Name_res.Decl_comptime_const)
           when ctx.unsafe_depth = 0 ->
