@@ -129,6 +129,19 @@ and dead code is removed. Panics, error unions, and backtraces keep working the 
 mode; only the speed and size of the result change. Debug mode skips the optimizer so the code
 you run maps closely to the code you wrote.
 
+### The object cache
+
+Repeat builds skip the LLVM optimizer and `llc` when nothing that affects the result has changed.
+The cache key is the exact LLVM IR the compiler generated, plus the target, build mode, and the
+identity of the LLVM tools, so a hit can never serve stale code: any source, standard library,
+compiler, or flag change that matters produces different IR or a different key. The frontend
+(parsing, typechecking, MIR) reruns every build and regenerates the IR; only the backend steps
+are skipped, which `va build -v` shows as `opt 0, llc 0` in the timing line.
+
+Entries live in `$XDG_CACHE_HOME/va`, or `~/.cache/va` when that is unset. Set `VA_CACHE_DIR` to
+put them elsewhere, or `VA_NO_CACHE=1` to disable the cache. Deleting the directory is always
+safe; it only costs one slower build.
+
 ### Targets, freestanding, sanitizers, debug info, libraries
 
 Compile commands accept these options:

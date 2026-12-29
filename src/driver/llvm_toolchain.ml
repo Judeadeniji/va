@@ -398,6 +398,91 @@ let opt_passes (target : Target.t) =
   | Target.Release_fast -> "-passes=default<O3>"
   | Target.Release_small -> "-passes=default<O1>"
 
+(* Object cache: [opt] + [llc] output keyed by the exact IR text,
+   target, mode, and the identity (path, size, mtime) of the LLVM
+   tools. Identical IR through identical tools produces the same
+   object, so a hit can never serve stale code: any source, stdlib,
+   compiler, or flag change that matters changes the IR or the key.
+   The frontend is not cached; it reruns and regenerates the IR
+   every build. [VA_CACHE_DIR] overrides the location,
+   [VA_NO_CACHE=1] disables it. Entries are written to a temporary
+   file and renamed into place, and a hit is verified against the
+   stored object digest before use, so a torn or corrupted entry
+   is a miss, never a bad link. *)
+let cache_dir () =
+  if Sys.getenv_opt "VA_NO_CACHE" = Some "1" then None
+  else
+    match Sys.getenv_opt "VA_CACHE_DIR" with
+    | Some dir when dir <> "" -> Some dir
+    | Some _ | None -> (
+        match Sys.getenv_opt "XDG_CACHE_HOME" with
+        | Some dir when dir <> "" -> Some (Filename.concat dir "va")
+        | Some _ | None -> (
+            match Sys.getenv_opt "HOME" with
+            | Some home when home <> "" ->
+                Some (Filename.concat (Filename.concat home ".cache") "va")
+            | Some _ | None -> None))
+
+let tool_stamp name =
+  match resolve_tool name with
+  | None -> name ^ ":unresolved"
+  | Some path -> (
+      try
+        let st = Unix.stat path in
+        Printf.sprintf "%s:%d:%.0f" path st.Unix.st_size st.Unix.st_mtime
+      with Unix.Unix_error _ -> path ^ ":unstatable")
+
+let cache_key target llvm_ir =
+  Digest.to_hex
+    (Digest.string
+       (String.concat "\x00"
+          [
+            llvm_ir;
+            Target.triple target;
+            Target.optimize_to_string target.optimize;
+            opt_passes target;
+            llc_level target;
+            tool_stamp "opt";
+            tool_stamp "llc";
+          ]))
+
+let read_file_opt path =
+  try Some (In_channel.with_open_bin path In_channel.input_all)
+  with Sys_error _ -> None
+
+let cache_lookup target llvm_ir =
+  match cache_dir () with
+  | None -> None
+  | Some dir -> (
+      let key = cache_key target llvm_ir in
+      let obj = Filename.concat dir (key ^ ".o") in
+      let meta = Filename.concat dir (key ^ ".digest") in
+      match (read_file_opt obj, read_file_opt meta) with
+      | Some contents, Some digest
+        when String.trim digest = Digest.to_hex (Digest.string contents) ->
+          Some obj
+      | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
+
+let cache_store target llvm_ir obj =
+  match (cache_dir (), read_file_opt obj) with
+  | Some dir, Some contents -> (
+      try
+        (try Unix.mkdir dir 0o755 with Unix.Unix_error _ -> ());
+        let key = cache_key target llvm_ir in
+        let tmp =
+          Filename.concat dir (Printf.sprintf "%s.tmp%d" key (Unix.getpid ()))
+        in
+        Out_channel.with_open_bin tmp (fun oc ->
+            Out_channel.output_string oc contents);
+        Unix.rename tmp (Filename.concat dir (key ^ ".o"));
+        Out_channel.with_open_bin
+          (Filename.concat dir (key ^ ".digest"))
+          (fun oc ->
+            Out_channel.output_string oc
+              (Digest.to_hex (Digest.string contents)))
+      with Sys_error _ | Unix.Unix_error _ -> ())
+  | Some _, None | None, Some _ | None, None -> ()
+
 let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
   let timed phase f =
     match on_phase with
@@ -408,34 +493,39 @@ let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
         on_phase phase (Unix.gettimeofday () -. started);
         result
   in
-  with_temp_file ".ll" (fun input_ll ->
-      with_temp_file ".ll" (fun verified_ll ->
-          with_temp_file ".o" (fun obj ->
-              Result.bind (write_file input_ll llvm_ir) (fun () ->
-                  Result.bind
-                    (timed Driver_timing.Opt (fun () ->
-                         run_command "opt"
-                           [
-                             opt_passes target;
-                             "-S";
-                             input_ll;
-                             "-o";
-                             verified_ll;
-                           ]))
-                    (fun () ->
+  match cache_lookup target llvm_ir with
+  | Some obj ->
+      timed Driver_timing.Link (fun () -> link ~libs target ~obj ~output)
+  | None ->
+      with_temp_file ".ll" (fun input_ll ->
+          with_temp_file ".ll" (fun verified_ll ->
+              with_temp_file ".o" (fun obj ->
+                  Result.bind (write_file input_ll llvm_ir) (fun () ->
                       Result.bind
-                        (timed Driver_timing.Llc (fun () ->
-                             run_command "llc"
+                        (timed Driver_timing.Opt (fun () ->
+                             run_command "opt"
                                [
-                                 "-filetype=obj";
-                                 llc_level target;
+                                 opt_passes target;
+                                 "-S";
+                                 input_ll;
                                  "-o";
-                                 obj;
                                  verified_ll;
                                ]))
                         (fun () ->
-                          timed Driver_timing.Link (fun () ->
-                              link ~libs target ~obj ~output)))))))
+                          Result.bind
+                            (timed Driver_timing.Llc (fun () ->
+                                 run_command "llc"
+                                   [
+                                     "-filetype=obj";
+                                     llc_level target;
+                                     "-o";
+                                     obj;
+                                     verified_ll;
+                                   ]))
+                            (fun () ->
+                              cache_store target llvm_ir obj;
+                              timed Driver_timing.Link (fun () ->
+                                  link ~libs target ~obj ~output)))))))
 
 let emit_asm ~target ~llvm_ir ~output =
   with_temp_file ".ll" (fun ll ->

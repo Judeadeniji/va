@@ -399,3 +399,34 @@ Panic backtraces still name reachable functions after pruning:
      0: deep
      1: middle
      2: main
+
+Object cache: a repeat build of identical IR skips opt and llc; a
+source change produces a new entry and new output (never stale
+code), and a corrupted entry is treated as a miss.
+
+  $ cat > cache_prog.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     fmt.println("cache {}", [42])?
+  >     return
+  > }
+  > EOF
+  $ export VA_CACHE_DIR="$PWD/va-cache"
+  $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
+  $ ./cache_bin
+  cache 42
+  $ ls va-cache/*.o | wc -l
+  1
+  $ ../../src/main.exe build -v --release-fast cache_prog.va -o cache_bin 2>&1 | grep -oE 'opt 0, llc 0'
+  opt 0, llc 0
+  $ sed -i 's/\[42\]/[43]/' cache_prog.va
+  $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
+  $ ./cache_bin
+  cache 43
+  $ ls va-cache/*.o | wc -l
+  2
+  $ for f in va-cache/*.o; do echo garbage > "$f"; done
+  $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
+  $ ./cache_bin
+  cache 43
+  $ unset VA_CACHE_DIR
