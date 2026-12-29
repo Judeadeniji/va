@@ -410,6 +410,10 @@ let registry =
     ( "E0512",
       "This value would outlive the storage it points into. Return a copy, or \
        allocate it somewhere that lives longer." );
+    ( "E0513",
+      "This needs a hosted runtime (an operating system underneath), so \
+       it        cannot be used in a freestanding build. Remove the hosted \
+       import, or        drop `--freestanding`." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

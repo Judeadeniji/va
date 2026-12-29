@@ -10,7 +10,8 @@ open Va_base
    surfaces a panic-tagged handle instead of running synchronously. *)
 
 let is_linux_x86_64 (t : Target.t) =
-  t.os = Target.Linux && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
+  (not t.freestanding) && t.os = Target.Linux
+  && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
 
 let errno_symbol (t : Target.t) =
   match t.os with
@@ -18,10 +19,15 @@ let errno_symbol (t : Target.t) =
   | Target.Linux -> Some "__errno_location"
   | Target.Windows | Target.Wasi | Target.Freestanding -> None
 
-let emit (t : Target.t) =
+(* Errno capture alone, for freestanding builds that omit the hosted
+   thread runtime but still link stdlib bodies with extern calls. *)
+let emit_errno (t : Target.t) =
   let tls = if is_linux_x86_64 t then "thread_local(localexec) " else "" in
   let errno_fns =
-    match errno_symbol t with
+    match
+      if t.freestanding || t.os = Target.Freestanding then None
+      else errno_symbol t
+    with
     | Some sym ->
         Printf.sprintf
           {|declare extern_weak ptr @%s()
@@ -41,6 +47,19 @@ done:
           sym sym sym
     | None -> "define void @__va_errno_capture() {\nentry:\n  ret void\n}\n"
   in
+  String.concat ""
+    [
+      Printf.sprintf "@__va_captured_errno = internal %sglobal i32 0\n" tls;
+      errno_fns;
+      "define i32 @__va_captured_errno_value() {\n\
+       entry:\n\
+      \  %v = load i32, ptr @__va_captured_errno\n\
+      \  ret i32 %v\n\
+       }\n";
+    ]
+
+let emit (t : Target.t) =
+  let tls = if is_linux_x86_64 t then "thread_local(localexec) " else "" in
   let thread_fns =
     if t.arch = Target.X86_64 && t.os = Target.Linux then
       {|
@@ -140,16 +159,10 @@ entry:
   in
   String.concat ""
     [
-      Printf.sprintf "@__va_captured_errno = internal %sglobal i32 0\n" tls;
+      emit_errno t;
       (if is_linux_x86_64 t then
          "@__va_tls_main = internal global [131072 x i8] zeroinitializer\n"
        else "");
-      errno_fns;
-      "define i32 @__va_captured_errno_value() {\n\
-       entry:\n\
-      \  %v = load i32, ptr @__va_captured_errno\n\
-      \  ret i32 %v\n\
-       }\n";
       thread_fns;
       (match t.arch with
       | Target.X86_64 | Target.X86 ->

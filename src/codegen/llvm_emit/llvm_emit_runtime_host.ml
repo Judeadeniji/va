@@ -521,3 +521,48 @@ go:
 |}
       bits bits bits bits bits (bits / 8) (bits / 4) bits bits bits bits bits
       bits
+
+(* Freestanding: hosted helpers are omitted. Stdlib bodies that
+   reference them still link, so each symbol is a trap stub; calling
+   one is unreachable in checked freestanding code because hosted
+   imports/members are rejected before codegen. *)
+let emit_stubs (_t : Target.t) =
+  let stub ret name args =
+    Printf.sprintf
+      "define %s @%s(%s) {\nentry:\n  call void @llvm.trap()\n  ret %s\n}\n" ret
+      name args
+      (match ret with "void" -> "void" | "ptr" -> "ptr null" | r -> r ^ " 0")
+  in
+  String.concat ""
+    [
+      stub "i64" "__va_host_sys6"
+        "i64 %nr, i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f";
+      stub "i64" "__va_host_strlen" "ptr %p";
+      stub "ptr" "__va_host_copy_cstr" "ptr %buf, ptr %p, i64 %len";
+      stub "i64" "__va_host_open" "ptr %path, i64 %len, i64 %flags, i64 %mode";
+      stub "i64" "__va_host_close" "i64 %fd";
+      stub "i64" "__va_host_read" "i64 %fd, ptr %buf, i64 %len";
+      stub "i64" "__va_host_write" "i64 %fd, ptr %buf, i64 %len";
+      stub "i64" "__va_host_lseek" "i64 %fd, i64 %off, i64 %whence";
+      stub "i64" "__va_host_unlink" "ptr %path, i64 %len, i64 %flags";
+      stub "i64" "__va_host_mkdir" "ptr %path, i64 %len, i64 %mode";
+      stub "i64" "__va_host_rename"
+        "ptr %from, i64 %from_len, ptr %to, i64 %to_len";
+      stub "i64" "__va_host_exists" "ptr %path, i64 %len";
+      stub "i64" "__va_host_file_size" "i64 %fd";
+      stub "i64" "__va_host_clock_ns" "i64 %clock";
+      stub "i64" "__va_host_sleep_ns" "i64 %ns";
+      stub "i64" "__va_host_yield" "";
+      stub "i64" "__va_host_getpid" "";
+      stub "i64" "__va_host_gettid" "";
+      stub "i64" "__va_host_kill" "i64 %pid, i64 %signal";
+      stub "i64" "__va_host_wait" "i64 %pid";
+      stub "i64" "__va_host_arg_count" "";
+      stub "ptr" "__va_host_arg_ptr" "i64 %index";
+      stub "ptr" "__va_host_env_ptr" "ptr %name, i64 %len";
+      stub "void" "__va_host_exit" "i64 %code";
+      stub "i64" "__va_host_cwd" "ptr %buf, i64 %len";
+      stub "i64" "__va_host_cpu_count" "";
+      stub "i64" "__va_host_spawn"
+        "ptr %path, i64 %path_len, ptr %args, i64 %arg_count";
+    ]

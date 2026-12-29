@@ -498,12 +498,21 @@ va build --freestanding prog.va
 
 This is the mode for kernels, bootloaders, and embedded targets. The
 same flag exists on `va run`, though running a freestanding binary
-presumes you have somewhere freestanding to run it. Code that imports
-hosted packages such as `os` will not build freestanding, and the
-error will say which import pulled the platform in. Structure
-freestanding-friendly code so the platform layer is a thin, replaceable
-edge: pure computation in the middle, syscalls and device access at
-the boundary.
+presumes you have somewhere freestanding to run it. This is enforced,
+not advisory: importing a hosted package (`os`, `fs`, `thread`,
+`process`) in a freestanding build is error E0513 naming the import,
+and so is using a hosted member of an otherwise freestanding package,
+such as `fmt.println` (stdio), `io.stdout`, `time.now_wall` (the
+host clock), or `heap.page`. Formatting into a buffer with
+`fmt.format_i64` is fine; printing it is not. The hosted runtime
+helpers are omitted from the binary, and `main`'s return value exits
+through the architecture's exit syscall where one is known, so a
+freestanding binary run on a host terminates with its status instead
+of trapping. Structure freestanding-friendly code so the platform
+layer is a thin, replaceable edge: pure computation in the middle,
+syscalls and device access at the boundary. A hosted import inside a
+target-dead `if builtin.os == ...` branch does not fire, which is
+exactly how that platform layer is written.
 
 Recall why this works at all: the runtime and standard library never
 depended on libc in the first place. The helpers a compiler normally

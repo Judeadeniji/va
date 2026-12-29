@@ -203,14 +203,48 @@ let capture_entry (t : Target.t) =
          }\n"
   | _ -> None
 
+(* Freestanding entry: no hosted runtime, no libc flush. Where the
+   architecture has a known exit syscall shape, main's return value
+   exits through it so a freestanding binary run on a host terminates
+   with its status instead of trapping; elsewhere it traps. *)
+let freestanding_entry (t : Target.t) =
+  let sys = unix_syscall { t with os = Target.Linux } in
+  match sys with
+  | None -> trap_entry t
+  | Some sys ->
+      if sys.wide then
+        Printf.sprintf
+          "define void @%s() {\n\
+           entry:\n\
+          \  %%status = call i32 @__va_main_entry()\n\
+          \  %%code = sext i32 %%status to i64\n\
+          \  %%ignored = call i64 asm sideeffect %S, %S(i64 %d, i64 %%code)\n\
+          \  call void @llvm.trap()\n\
+          \  ret void\n\
+           }\n"
+          (Target.entry_symbol t) sys.asm sys.constraints sys.nr
+      else
+        Printf.sprintf
+          "define void @%s() {\n\
+           entry:\n\
+          \  %%status = call i32 @__va_main_entry()\n\
+          \  %%ignored = call i32 asm sideeffect %S, %S(i32 %d, i32 %%status)\n\
+          \  call void @llvm.trap()\n\
+          \  ret void\n\
+           }\n"
+          (Target.entry_symbol t) sys.asm sys.constraints sys.nr
+
 let emit (t : Target.t) =
-  match capture_entry t with
-  | Some entry -> entry
-  | None -> (
-      match t.os with
-      | Target.Windows -> windows_entry t
-      | Target.Wasi | Target.Freestanding -> trap_entry t
-      | Target.Linux | Target.Macos | Target.Freebsd -> (
-          match unix_syscall t with
-          | Some sys -> unix_entry sys
-          | None -> trap_entry t))
+  if t.freestanding || t.os = Target.Freestanding then freestanding_entry t
+  else
+    match capture_entry t with
+    | Some entry -> entry
+    | None -> (
+        match t.os with
+        | Target.Windows -> windows_entry t
+        | Target.Wasi -> trap_entry t
+        | Target.Freestanding -> freestanding_entry t
+        | Target.Linux | Target.Macos | Target.Freebsd -> (
+            match unix_syscall t with
+            | Some sys -> unix_entry sys
+            | None -> trap_entry t))

@@ -533,8 +533,12 @@ let emit ?(sanitize = []) (t : Target.t) =
       Llvm_emit_runtime_mem.weak_mem_fns;
       Llvm_emit_runtime_mem.alloc_fns ~sanitize t;
       Llvm_emit_runtime_mem.stack_guard_fns t;
-      Llvm_emit_thread.emit t;
-      Llvm_emit_runtime_host.emit t;
+      (if t.freestanding || t.os = Target.Freestanding then
+         Llvm_emit_thread.emit_errno t
+       else Llvm_emit_thread.emit t);
+      (if t.freestanding || t.os = Target.Freestanding then
+         Llvm_emit_runtime_host.emit_stubs t
+       else Llvm_emit_runtime_host.emit t);
       Llvm_emit_runtime_tsan.emit ~sanitize t;
       Printf.sprintf
         {|define internal void @__va_write_str(ptr %%p, i%d %%n) {

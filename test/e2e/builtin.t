@@ -131,3 +131,39 @@ M2 pruning: mixed conditions, checked dead branches, top-level if.
   $ ../../src/main.exe check --target x86_64-windows pkg/main.va >pkg.out 2>&1; echo "windows exit=$?"; head -1 pkg.out
   windows exit=1
   error[E0202]: unknown import "./windows_impl.va" from pkg/main.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+
+Freestanding rejects hosted imports and hosted members, naming them;
+pure code builds, exits with main's status, and links no hosted
+runtime implementation:
+
+  $ cat > fs_os.va <<'EOF'
+  > const os = @import("os")
+  > fn main(): i32 { return i32(os.pid()) }
+  > EOF
+  $ ../../src/main.exe check --freestanding fs_os.va >fs.out 2>&1; echo "exit=$?"; head -1 fs.out
+  exit=1
+  error[E0513]: import "os" needs a hosted runtime, so it cannot be used in a freestanding build. Remove the import, or drop `--freestanding`
+  $ cat > fs_fmt.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn main(): void | io.IoError {
+  >     fmt.println("hi")?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check --freestanding fs_fmt.va >fs2.out 2>&1; echo "exit=$?"; head -1 fs2.out
+  exit=1
+  error[E0513]: `fmt.println` needs a hosted runtime, so it cannot be used in a freestanding build. Drop `--freestanding`, or move this behind your platform layer
+  $ cat > fs_time.va <<'EOF'
+  > const time = @import("time")
+  > fn main(): i32 { return i32(time.now_wall().ns) }
+  > EOF
+  $ ../../src/main.exe check --freestanding fs_time.va >fs3.out 2>&1; echo "exit=$?"; head -1 fs3.out
+  exit=1
+  error[E0513]: `time.now_wall` needs a hosted runtime, so it cannot be used in a freestanding build. Drop `--freestanding`, or move this behind your platform layer
+  $ cat > fs_pure.va <<'EOF'
+  > fn main(): i32 { return 42 }
+  > EOF
+  $ ../../src/main.exe build --target x86_64-freestanding-none fs_pure.va -o fs_pure && ./fs_pure; echo "freestanding run exit=$?"
+  freestanding run exit=42
+  $ ../../src/main.exe build --freestanding fs_pure.va -o fs_pure2 && ./fs_pure2; echo "flag run exit=$?"
+  flag run exit=42

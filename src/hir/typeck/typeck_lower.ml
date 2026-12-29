@@ -190,6 +190,34 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
     make_ctx ~target ~builtin_aliases:aliases
       { structs = []; enums = []; aliases = [] }
   in
+  (* Freestanding builds reject hosted imports/members in user code;
+     stdlib modules themselves are exempt (their hosted members are
+     rejected at the use site in user code). *)
+  if
+    (target.freestanding || target.os = Va_base.Target.Freestanding)
+    && not
+         (List.mem name
+            [
+              "builtin";
+              "mem";
+              "heap";
+              "collections";
+              "string";
+              "fmt";
+              "io";
+              "fs";
+              "math";
+              "os";
+              "process";
+              "time";
+              "thread";
+              "sync";
+              "backdrop";
+              "testing";
+              "debug";
+              "sys";
+            ])
+  then ctx0.diags := Freestanding_check.check pruned @ !(ctx0.diags);
   (* Qualify imported nominal types by defining module and seed
      cross-module comptime const values (["a.N"]). *)
   let import_aliases = import_aliases_of pruned.fitems in
