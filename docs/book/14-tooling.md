@@ -404,6 +404,17 @@ hint, since the type is already written, and a file that does not typecheck show
 until the error is fixed, because the types come from the compiler rather than from guessing at
 initializers. The VS Code client controls hints with `va.inlayHints.enabled`, on by default.
 
+Call arguments show the parameter name before each value, so `clamp(15, 0, 10)` reads as
+`clamp(value: 15, lo: 0, hi: 10)` with the names rendered by the editor, and a function or
+closure with no written return type shows the inferred one after its parameter list. Hints
+stay quiet where they would only repeat the code: named arguments, an argument that already
+spells the parameter name, rest and spread arguments, method receivers, type arguments, the
+`fmt` template argument, and an inferred `void` return get no hint. Ordinary parameters
+require a written type, so there is nothing to infer on the declaration side except
+destructuring parameter names, which do show their type. The call-site names have their own
+switch, `va.inlayHints.parameterNames`, on by default. Hover is the signature and the doc
+comment, nothing more.
+
 ### VS Code extension
 
 The repository ships a reference VS Code extension in `editors/vscode/`. It provides syntax
