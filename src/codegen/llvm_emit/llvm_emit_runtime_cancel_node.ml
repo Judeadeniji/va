@@ -1,5 +1,12 @@
 open Llvm_emit_runtime_cancel_sys
 
+(* Wake descriptor discipline: the fd slot is only stored under the
+   node lock (ensure/release) with atomic release stores, and wake
+   holds the lock across load and write. Without that, a concurrent
+   final close plus watcher drain could close the descriptor and
+   the OS could reuse its number before wake wrote, delivering the
+   wake byte to an unrelated file. The eventfd is nonblocking, so
+   holding the spin lock across the write cannot block. *)
 let linux_ir (n : numbers) =
   Printf.sprintf
     {|
@@ -34,7 +41,7 @@ none:
 lock:
   call void @__va_bd_lock(ptr %%node)
   %%slot = getelementptr i8, ptr %%node, i64 24
-  %%cur = load i64, ptr %%slot
+  %%cur = load atomic i64, ptr %%slot acquire, align 8
   %%have = icmp sge i64 %%cur, 0
   br i1 %%have, label %%unlock_have, label %%create
 create:
@@ -42,7 +49,7 @@ create:
   %%ok = icmp sge i64 %%fd, 0
   br i1 %%ok, label %%store, label %%unlock_fail
 store:
-  store i64 %%fd, ptr %%slot
+  store atomic i64 %%fd, ptr %%slot release, align 8
   call void @__va_bd_unlock(ptr %%node)
   ret i64 %%fd
 unlock_have:
@@ -58,15 +65,19 @@ entry:
   %%isnull = icmp eq ptr %%node, null
   br i1 %%isnull, label %%done, label %%go
 go:
+  call void @__va_bd_lock(ptr %%node)
   %%slot = getelementptr i8, ptr %%node, i64 24
   %%fd = load atomic i64, ptr %%slot acquire, align 8
   %%have = icmp sge i64 %%fd, 0
-  br i1 %%have, label %%write, label %%done
+  br i1 %%have, label %%write, label %%unlock
 write:
   %%val = alloca i64
   store i64 1, ptr %%val
   %%val_i = ptrtoint ptr %%val to i64
   %%r = call i64 @__va_host_sys6(i64 %d, i64 %%fd, i64 %%val_i, i64 8, i64 0, i64 0, i64 0)
+  br label %%unlock
+unlock:
+  call void @__va_bd_unlock(ptr %%node)
   br label %%done
 done:
   ret void
@@ -84,11 +95,11 @@ lock:
   br i1 %%busy, label %%unlock, label %%check_fd
 check_fd:
   %%slot = getelementptr i8, ptr %%node, i64 24
-  %%fd = load i64, ptr %%slot
+  %%fd = load atomic i64, ptr %%slot acquire, align 8
   %%have = icmp sge i64 %%fd, 0
   br i1 %%have, label %%close_fd, label %%unlock
 close_fd:
-  store i64 -1, ptr %%slot
+  store atomic i64 -1, ptr %%slot release, align 8
   %%r = call i64 @__va_host_sys6(i64 %d, i64 %%fd, i64 0, i64 0, i64 0, i64 0, i64 0)
   br label %%unlock
 unlock:
