@@ -280,13 +280,20 @@ the `.vsix` if the extension changed, then reload the window.
 These are honest limits of the current server and client, not TODOs dressed
 up as features:
 
-- References and rename are lexer-based (strings and comments never match)
-  and cover the defining file plus open files that import it, under each
-  importer's own alias. Files that are not open are not searched, field and
-  variant rename does not cover record-literal field names, and occurrences
-  inside `"{name}"` format placeholders are not counted. Review a rename
-  before trusting it across a large package. Renaming standard library
-  members is refused.
+- References and rename search the workspace, not just open files: the
+  workspace folders, the package containing the file (its `va.toml` and
+  path dependencies), and open buffers. Importers are covered under
+  whatever alias they chose, including names reached through a re-export,
+  and record literal and pattern field names, named arguments, and
+  `"{name}"` format placeholders count. Each candidate is verified
+  against the declaration, so shadowed bindings and same-named members
+  of other types do not match, and strings and comments never match
+  outside format placeholders. The search skips `_build`, version
+  control and hidden directories, and paths matched by simple
+  `.gitignore` patterns, and it caps out at 4,000 files of at most
+  2 MB each. A use the server cannot resolve (the same limit as
+  go-to-definition) is left alone rather than guessed at, and renaming
+  standard library members is refused.
 - Member completion after `.` needs a receiver the server can resolve: an
   import alias, a type name, or a variable with a named type annotation
   (including field chains). A variable whose type is only inferred returns

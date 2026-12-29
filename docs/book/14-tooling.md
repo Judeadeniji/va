@@ -389,10 +389,17 @@ and clicking an import alias opens the imported file. Hover shows the signature 
 from the definition. Intrinsics are the exception: they have no source definition, so ctrl-click
 on one does nothing and hover is the documentation.
 
-Rename and references are lexer-based, so strings and comments never match, and they cover the
-defining file plus open files that import it, under each importer's own alias. Files that are not
-open are not searched, so review a rename across a large package before trusting it. Renaming
-standard library members is refused.
+Rename and references search the whole workspace, including files that are not open: the
+workspace folders, the package containing the file (found through its `va.toml`, including path
+dependencies), and open buffers, which win over the text on disk. An importer is covered under
+whatever alias it chose, and a name reached through a re-export counts too. Record literal and
+pattern field names, named arguments, and named format placeholders such as `"{total}"` are
+occurrences, and renaming a field or a local that appears as record shorthand (`Point { x }`)
+expands the shorthand so the other side keeps its name. Every candidate is checked against the
+declaration before it counts, so a shadowed binding, a same-named field of another struct, and
+text inside strings and comments never match. The search skips build output, version control
+and hidden directories, and ignored paths, and a use the server cannot resolve is left alone
+rather than guessed at. Renaming standard library members is refused.
 
 Inferred types are visible without writing them. An unannotated `var`, `const`, or
 `comptime const` declaration, a destructuring binding, and a for-loop variable show the type

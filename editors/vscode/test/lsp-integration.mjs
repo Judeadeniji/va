@@ -367,6 +367,85 @@ writeFileSync(join(dir, "sub dir", "helper2.va"),
   "pub fn add(a: i32, b: i32): i32 {\n    return a + b\n}\n");
 const spacedMainText = 'const helper2 = @import("./helper2")\n\nfn main(): i32 {\n    return helper2.add(1, 2)\n}\n';
 writeFileSync(join(dir, "sub dir", "main2.va"), spacedMainText);
+
+// Workspace references/rename fixture: a small package under ws/ where
+// only lib.va and main.va are opened. unopened.va imports lib under a
+// different alias, transitive.va reaches it through a re-export, and
+// ignored.va / _build/stale.va must never be searched.
+const wsLib = `pub struct Widget {
+    pub width: i32,
+    pub height: i32
+}
+
+pub struct Gadget {
+    pub width: i32
+}
+
+pub enum Tint { Crimson, Azure }
+
+pub fn combine(lhs: i32, rhs: i32): i32 {
+    return lhs + rhs
+}
+
+pub fn make_widget(): Widget {
+    return Widget { width: 1, height: 2 }
+}
+
+pub fn destructure(widget: Widget): i32 {
+    switch widget {
+        case Widget { width: w2, height } { return w2 + height }
+    }
+}
+`;
+const wsMid = 'pub const inner = @import("./lib")\n';
+const wsUnopened = `const w = @import("./lib")
+
+fn use_it(): i32 {
+    const widget = w.Widget { width: 3, height: 4 }
+    const gadget = w.Gadget { width: 9 }
+    const tint = w.Tint.Crimson
+    return w.combine(lhs: widget.width, rhs: gadget.width) + i32(tint)
+}
+`;
+const wsTransitive = `const mid = @import("./mid")
+
+fn use_it(): i32 {
+    const widget = mid.inner.make_widget()
+    return mid.inner.combine(widget.width, widget.height)
+}
+`;
+const wsMain = `const fmt = @import("fmt")
+const lib = @import("./lib")
+
+fn main(): i32 {
+    var tally = lib.combine(1, 2)
+    const width = 5
+    const widget = lib.Widget { width, height: 2 }
+    {
+        const tally = 99
+        _ = fmt.println("{tally}")
+    }
+    _ = fmt.println("{tally}")
+    tally += widget.height
+    return tally + widget.width
+}
+`;
+const wsIgnored = `const lib = @import("./lib")
+
+fn use_it(): i32 {
+    return lib.combine(1, 2)
+}
+`;
+mkdirSync(join(dir, "ws", "_build"), { recursive: true });
+writeFileSync(join(dir, "ws", "lib.va"), wsLib);
+writeFileSync(join(dir, "ws", "mid.va"), wsMid);
+writeFileSync(join(dir, "ws", "unopened.va"), wsUnopened);
+writeFileSync(join(dir, "ws", "transitive.va"), wsTransitive);
+writeFileSync(join(dir, "ws", "main.va"), wsMain);
+writeFileSync(join(dir, "ws", "ignored.va"), wsIgnored);
+writeFileSync(join(dir, "ws", "_build", "stale.va"), wsIgnored);
+writeFileSync(join(dir, "ws", ".gitignore"), "ignored.va\n");
+
 const uri = (name) => pathToFileURL(join(dir, name)).href;
 
 const server = spawn(vaBin, ["lsp"], { stdio: ["pipe", "pipe", "pipe"] });
@@ -460,7 +539,7 @@ try {
   check("prepareRename advertised", caps.renameProvider.prepareProvider === true);
   notify("initialized", {});
 
-  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText]]) {
+  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["args.va", argsText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText], ["ws/lib.va", wsLib], ["ws/main.va", wsMain]]) {
     notify("textDocument/didOpen", {
       textDocument: { uri: uri(name), languageId: "va", version: 1, text },
     });
@@ -687,8 +766,8 @@ try {
   check("stdlib definition URI normalized",
     pushDef.uri.endsWith("/stdlib/collections/index.va") && !pushDef.uri.includes(".."),
     pushDef.uri);
-  // Rename must not start from a record field name: occurrence search
-  // would miss the clicked occurrence.
+  // Rename may start from a record field name: occurrence search
+  // covers record literal fields.
   {
     const text = defsText;
     const idx = text.indexOf("Local { x: 40") + 8;
@@ -697,7 +776,10 @@ try {
     const character = idx - (before.lastIndexOf("\n") + 1);
     const preparedField = await request("textDocument/prepareRename",
       at({ uri: uri("defs.va") }, line, character));
-    check("prepareRename refuses record field name", !preparedField,
+    check("prepareRename accepts record field name",
+      preparedField?.placeholder === "x" &&
+        preparedField?.range?.start?.line === line &&
+        preparedField?.range?.start?.character === character,
       JSON.stringify(preparedField));
   }
 
@@ -1007,6 +1089,197 @@ try {
         "va.inlayHints.parameterNames"]?.default === true &&
         clientSource.includes("inlayHints.parameterNames") &&
         clientSource.includes("InlayHintKind.Parameter"));
+  }
+
+
+  // ---- Workspace references and rename ----
+  // Exact locations and edits across open, unopened, and transitive
+  // files. ws/unopened.va and ws/transitive.va are never didOpen-ed.
+  {
+    const wsTexts = {
+      "ws/lib.va": wsLib, "ws/mid.va": wsMid, "ws/unopened.va": wsUnopened,
+      "ws/transitive.va": wsTransitive, "ws/main.va": wsMain,
+    };
+    const rangeOf = (file, needle, offset, length, occurrence = 1) => {
+      const text = wsTexts[file];
+      let idx = -1;
+      for (let i = 0; i < occurrence; i += 1) idx = text.indexOf(needle, idx + 1);
+      if (idx < 0) throw new Error(`ws fixture needle not found: ${file} ${needle}`);
+      idx += offset;
+      const before = text.slice(0, idx);
+      const line = before.split("\n").length - 1;
+      const character = idx - (before.lastIndexOf("\n") + 1);
+      return {
+        start: { line, character },
+        end: { line, character: character + length },
+      };
+    };
+    const loc = (file, needle, offset, length, occurrence) =>
+      ({ uri: uri(file), range: rangeOf(file, needle, offset, length, occurrence) });
+    const canon = (value) => JSON.stringify(value, Object.keys(value ?? {}).sort());
+    const sortJson = (arr) =>
+      [...arr].sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    const checkLocs = (name, got, want) =>
+      check(name,
+        JSON.stringify(sortJson(got)) === JSON.stringify(sortJson(want)),
+        `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+    const checkEdits = (name, got, want) => {
+      const normalize = (changes) => Object.fromEntries(
+        Object.entries(changes ?? {}).sort(([a], [b]) => a.localeCompare(b))
+          .map(([u, edits]) => [u, sortJson(edits)]));
+      check(name,
+        JSON.stringify(normalize(got?.changes)) ===
+          JSON.stringify(normalize(want)),
+        `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`);
+    };
+    const edit = (file, needle, offset, length, newText, occurrence) =>
+      ({ range: rangeOf(file, needle, offset, length, occurrence), newText });
+    const requestAt = (method, file, needle, offset, extra = {}, occurrence = 1) => {
+      const range = rangeOf(file, needle, offset, 1, occurrence);
+      return request(method, at({ uri: uri(file) },
+        range.start.line, range.start.character, extra));
+    };
+    const combineLocs = [
+      loc("ws/lib.va", "fn combine", 3, 7),
+      loc("ws/main.va", "lib.combine", 4, 7),
+      loc("ws/transitive.va", "mid.inner.combine", 10, 7),
+      loc("ws/unopened.va", "w.combine", 2, 7),
+    ];
+    checkLocs("references combine cover unopened and transitive importers",
+      await requestAt("textDocument/references", "ws/lib.va", "fn combine", 3,
+        { context: { includeDeclaration: true } }),
+      combineLocs);
+    checkLocs("references combine without declaration",
+      await requestAt("textDocument/references", "ws/lib.va", "fn combine", 3,
+        { context: { includeDeclaration: false } }),
+      combineLocs.slice(1));
+    checkEdits("rename combine edits unopened and transitive files",
+      await requestAt("textDocument/rename", "ws/main.va", "lib.combine", 4,
+        { newName: "merge_values" }),
+      {
+        [uri("ws/lib.va")]: [edit("ws/lib.va", "fn combine", 3, 7, "merge_values")],
+        [uri("ws/main.va")]: [edit("ws/main.va", "lib.combine", 4, 7, "merge_values")],
+        [uri("ws/transitive.va")]: [edit("ws/transitive.va", "mid.inner.combine", 10, 7, "merge_values")],
+        [uri("ws/unopened.va")]: [edit("ws/unopened.va", "w.combine", 2, 7, "merge_values")],
+      });
+    const widthLocs = [
+      loc("ws/lib.va", "pub width", 4, 5),
+      loc("ws/lib.va", "Widget { width: 1", 9, 5),
+      loc("ws/lib.va", "case Widget { width: w2", 14, 5),
+      loc("ws/main.va", "lib.Widget { width,", 13, 5),
+      loc("ws/main.va", "widget.width", 7, 5),
+      loc("ws/transitive.va", "widget.width", 7, 5),
+      loc("ws/unopened.va", "w.Widget { width: 3", 11, 5),
+      loc("ws/unopened.va", "widget.width", 7, 5),
+    ];
+    checkLocs("references Widget.width skip Gadget.width and cover literals",
+      await requestAt("textDocument/references", "ws/lib.va", "pub width", 4,
+        { context: { includeDeclaration: true } }),
+      widthLocs);
+    checkEdits("rename Widget.width expands record shorthand",
+      await requestAt("textDocument/rename", "ws/main.va", "widget.width", 7,
+        { newName: "breadth" }),
+      {
+        [uri("ws/lib.va")]: [
+          edit("ws/lib.va", "pub width", 4, 5, "breadth"),
+          edit("ws/lib.va", "Widget { width: 1", 9, 5, "breadth"),
+          edit("ws/lib.va", "case Widget { width: w2", 14, 5, "breadth"),
+        ],
+        [uri("ws/main.va")]: [
+          edit("ws/main.va", "lib.Widget { width,", 13, 5, "breadth: width"),
+          edit("ws/main.va", "widget.width", 7, 5, "breadth"),
+        ],
+        [uri("ws/transitive.va")]: [
+          edit("ws/transitive.va", "widget.width", 7, 5, "breadth"),
+        ],
+        [uri("ws/unopened.va")]: [
+          edit("ws/unopened.va", "w.Widget { width: 3", 11, 5, "breadth"),
+          edit("ws/unopened.va", "widget.width", 7, 5, "breadth"),
+        ],
+      });
+    checkEdits("rename local width expands record shorthand the other way",
+      await requestAt("textDocument/rename", "ws/main.va", "const width", 6,
+        { newName: "local_width" }),
+      {
+        [uri("ws/main.va")]: [
+          edit("ws/main.va", "const width", 6, 5, "local_width"),
+          edit("ws/main.va", "lib.Widget { width,", 13, 5, "width: local_width"),
+        ],
+      });
+    const tallyLocs = [
+      loc("ws/main.va", "var tally", 4, 5),
+      loc("ws/main.va", "\"{tally}\"", 2, 5, 2),
+      loc("ws/main.va", "tally += widget.height", 0, 5),
+      loc("ws/main.va", "return tally", 7, 5),
+    ];
+    checkLocs("references tally include placeholder, skip shadow",
+      await requestAt("textDocument/references", "ws/main.va", "var tally", 4,
+        { context: { includeDeclaration: true } }),
+      tallyLocs);
+    const tallyEdits = {
+      [uri("ws/main.va")]: tallyLocs.map((l) => ({ range: l.range, newText: "running" })),
+    };
+    checkEdits("rename tally from outer use skips shadowed binding",
+      await requestAt("textDocument/rename", "ws/main.va", "return tally", 7,
+        { newName: "running" }),
+      tallyEdits);
+    const preparedPlaceholder = await requestAt(
+      "textDocument/prepareRename", "ws/main.va", "\"{tally}\"", 2, {}, 2);
+    check("prepareRename on format placeholder",
+      preparedPlaceholder?.placeholder === "tally" &&
+        JSON.stringify(preparedPlaceholder?.range) ===
+          JSON.stringify(rangeOf("ws/main.va", "\"{tally}\"", 2, 5, 2)),
+      JSON.stringify(preparedPlaceholder));
+    checkEdits("rename tally from format placeholder",
+      await requestAt("textDocument/rename", "ws/main.va", "\"{tally}\"", 2,
+        { newName: "running" }, 2),
+      tallyEdits);
+    checkLocs("references parameter lhs cover unopened named argument",
+      await requestAt("textDocument/references", "ws/lib.va", "combine(lhs:", 8,
+        { context: { includeDeclaration: true } }),
+      [
+        loc("ws/lib.va", "combine(lhs:", 8, 3),
+        loc("ws/lib.va", "return lhs", 7, 3),
+        loc("ws/unopened.va", "combine(lhs:", 8, 3),
+      ]);
+    checkEdits("rename parameter lhs edits unopened named argument",
+      await requestAt("textDocument/rename", "ws/lib.va", "combine(lhs:", 8,
+        { newName: "left" }),
+      {
+        [uri("ws/lib.va")]: [
+          edit("ws/lib.va", "combine(lhs:", 8, 3, "left"),
+          edit("ws/lib.va", "return lhs", 7, 3, "left"),
+        ],
+        [uri("ws/unopened.va")]: [
+          edit("ws/unopened.va", "combine(lhs:", 8, 3, "left"),
+        ],
+      });
+    checkLocs("references variant Crimson cover unopened importer",
+      await requestAt("textDocument/references", "ws/lib.va", "Crimson", 0,
+        { context: { includeDeclaration: true } }),
+      [
+        loc("ws/lib.va", "Crimson", 0, 7),
+        loc("ws/unopened.va", "Tint.Crimson", 5, 7),
+      ]);
+    checkEdits("rename import alias lib covers its uses",
+      await requestAt("textDocument/rename", "ws/main.va", "const lib", 6,
+        { newName: "widgets" }),
+      {
+        [uri("ws/main.va")]: [
+          edit("ws/main.va", "const lib", 6, 3, "widgets"),
+          edit("ws/main.va", "lib.combine", 0, 3, "widgets"),
+          edit("ws/main.va", "lib.Widget", 0, 3, "widgets"),
+        ],
+      });
+    const preparedStdlib = await requestAt(
+      "textDocument/prepareRename", "ws/main.va", "fmt.println", 4);
+    check("prepareRename refuses stdlib member", !preparedStdlib,
+      JSON.stringify(preparedStdlib));
+    const renamedStdlib = await requestAt(
+      "textDocument/rename", "ws/main.va", "fmt.println", 4,
+      { newName: "say" });
+    check("rename refuses stdlib member", !renamedStdlib,
+      JSON.stringify(renamedStdlib));
   }
 
   await request("shutdown", null);
