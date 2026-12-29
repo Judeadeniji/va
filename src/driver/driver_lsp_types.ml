@@ -469,13 +469,20 @@ let inlay_hints ~cache ~roots ~documents ~uri ~target text ~range:(lo, hi) =
                     (offset = body_span.Span.start_off) )
             else None)
   in
+  let import_hints =
+    import_bindings target text
+    |> List.filter (fun (_, _, span) ->
+        lo <= span.Span.end_off && span.Span.end_off <= hi)
+    |> List.map (fun (_, _, span) ->
+        (span.Span.end_off, hint span.Span.end_off ": module" 1 false))
+  in
   let parameter_hints =
     analysis.arg_hints
     |> List.filter (fun (offset, end_off, _) ->
         lo <= offset && offset <= hi && List.mem (offset, end_off) arg_spans)
     |> List.map (fun (offset, _, label) -> (offset, hint offset label 2 true))
   in
-  type_hints @ return_hints @ parameter_hints
+  type_hints @ return_hints @ import_hints @ parameter_hints
   |> List.sort (fun (a, _) (b, _) -> compare a b)
   |> List.map snd
 

@@ -226,26 +226,67 @@ let declarations ?(uri = "") target text =
       match item.idesc with
       | A.Item_fn f ->
           let params = List.map render_param f.fsig.params in
+          let detail =
+            Printf.sprintf "fn %s(%s)%s" f.fname.name
+              (String.concat ", " params)
+              (match f.fsig.ret with
+              | Some t -> ": " ^ render_ty t
+              | None -> "")
+          in
+          let children = type_fn_children ~uri ~parent:f.fname.name f.fbody in
+          let hover =
+            match children with
+            | [] -> ""
+            | fields ->
+                detail ^ "\n// fields: "
+                ^ String.concat ", "
+                    (List.map (fun field -> field.ddetail) fields)
+          in
           [
             make ~uri ~kind:KFn ~name:f.fname.name ~span:f.fname.nspan
-              ~full:item.ispan
-              ~detail:
-                (Printf.sprintf "fn %s(%s)%s" f.fname.name
-                   (String.concat ", " params)
-                   (match f.fsig.ret with
-                   | Some t -> ": " ^ render_ty t
-                   | None -> ""))
-              ~doc ~pub:(is_pub f.fvis) ~annotated:(f.fsig.ret <> None) ~params
-              ~children:(type_fn_children ~uri ~parent:f.fname.name f.fbody)
+              ~full:item.ispan ~detail ~hover ~doc ~pub:(is_pub f.fvis)
+              ~annotated:(f.fsig.ret <> None) ~params ~children
               ~param_spans:(param_spans f.fsig)
               ?ty:(Option.bind f.fsig.ret type_path)
               ?self:(self_type f.fsig) ();
           ]
       | A.Item_struct s ->
           let pub = is_pub s.svis in
+          let hover =
+            let shown, rest =
+              let rec take n = function
+                | [] -> ([], [])
+                | x :: xs ->
+                    if n <= 0 then ([], x :: xs)
+                    else
+                      let shown, rest = take (n - 1) xs in
+                      (x :: shown, rest)
+              in
+              take 12 s.sfields
+            in
+            (if pub then "pub " else "")
+            ^ "struct " ^ s.sname.name ^ " {\n"
+            ^ String.concat ""
+                (List.map
+                   (fun (f : A.field) ->
+                     "    "
+                     ^ (if is_pub f.fvis then "pub " else "")
+                     ^ f.fname.name
+                     ^ (if f.foptional then "?" else "")
+                     ^ ": " ^ render_ty f.fty ^ ",\n")
+                   shown)
+            ^ (match rest with
+              | [] -> ""
+              | _ ->
+                  "    // ... "
+                  ^ string_of_int (List.length rest)
+                  ^ " more fields\n")
+            ^ "}"
+          in
           [
             make ~uri ~kind:KStruct ~name:s.sname.name ~span:s.sname.nspan
-              ~full:item.ispan ~detail:("struct " ^ s.sname.name) ~doc ~pub
+              ~full:item.ispan ~detail:("struct " ^ s.sname.name) ~hover ~doc
+              ~pub
               ~children:
                 (List.map
                    (Driver_lsp_variant.field_decl ~uri ~parent_pub:pub

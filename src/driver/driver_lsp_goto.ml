@@ -178,10 +178,48 @@ let hover ~cache ~roots ~documents ~target ~uri text offset =
                     | enriched :: _ -> enriched
                     | [] -> decl
                   in
+                  let members =
+                    match decl.dkind with
+                    | KModule -> (
+                        let names =
+                          (match decl.dimport with
+                            | Some literal ->
+                                Driver_lsp_resolve.members_of_literal ~roots
+                                  ~documents ~uri target literal
+                            | None ->
+                                Driver_lsp_resolve.module_members ~roots
+                                  ~documents ~uri target text decl.dname)
+                          |> List.map (fun member -> member.dname)
+                          |> List.sort_uniq String.compare
+                        in
+                        match names with
+                        | [] -> ""
+                        | _ -> (
+                            let shown, rest =
+                              let rec take n = function
+                                | [] -> ([], [])
+                                | x :: xs ->
+                                    if n <= 0 then ([], x :: xs)
+                                    else
+                                      let shown, rest = take (n - 1) xs in
+                                      (x :: shown, rest)
+                              in
+                              take 12 names
+                            in
+                            "\n\n" ^ String.concat ", " shown
+                            ^
+                            match rest with
+                            | [] -> ""
+                            | _ ->
+                                ", ... ("
+                                ^ string_of_int (List.length rest)
+                                ^ " more)"))
+                    | _ -> ""
+                  in
                   let value =
                     "```va\n"
                     ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
-                    ^ "\n```"
+                    ^ "\n```" ^ members
                     ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
                   in
                   let start, stop = info.Driver_lsp_refs.word_span in

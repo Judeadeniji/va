@@ -93,5 +93,33 @@ let enum_decl ~uri ~doc ~full ~name ~vis ~backing ~error ~variants =
     in
     List.rev children
   in
-  make ~uri ~kind:KEnum ~name:name.A.name ~span:name.A.nspan ~full ~detail ~doc
-    ~pub ~children ()
+  let hover =
+    let shown, rest =
+      let rec take n = function
+        | [] -> ([], [])
+        | x :: xs ->
+            if n <= 0 then ([], x :: xs)
+            else
+              let shown, rest = take (n - 1) xs in
+              (x :: shown, rest)
+      in
+      take 12 children
+    in
+    detail ^ " {\n"
+    ^ String.concat ""
+        (List.map
+           (fun child ->
+             "    "
+             ^ String.sub child.ddetail
+                 (String.length name.A.name + 1)
+                 (String.length child.ddetail - String.length name.A.name - 1)
+             ^ ",\n")
+           shown)
+    ^ (match rest with
+      | [] -> ""
+      | _ ->
+          "    // ... " ^ string_of_int (List.length rest) ^ " more variants\n")
+    ^ "}"
+  in
+  make ~uri ~kind:KEnum ~name:name.A.name ~span:name.A.nspan ~full ~detail
+    ~hover ~doc ~pub ~children ()
