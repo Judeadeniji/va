@@ -29,7 +29,7 @@ let fn_symbol_ctx ctx name =
   else fn_symbol name
 
 let decl_name = function
-  | Mir.Decl_struct (n, _, _) -> n
+  | Mir.Decl_struct (n, _, _, _) -> n
   | Mir.Decl_enum (n, _, _, _) -> n
   | Mir.Decl_alias (n, _) -> n
 
@@ -56,7 +56,7 @@ let struct_fields ctx ty =
   match resolve_alias ctx ty with
   | Hir.Ty_named path -> (
       match decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields, _)) -> Some fields
+      | Some (Mir.Decl_struct (_, fields, _, _)) -> Some fields
       | Some (Mir.Decl_enum _) | Some (Mir.Decl_alias _) | None -> None)
   | Hir.Ty_record fields ->
       Some
@@ -317,7 +317,7 @@ let rec size_align ctx ty =
   | Hir.Ty_join_handle _ -> (2 * ptr, ptr)
   | Hir.Ty_named path -> (
       match decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields, layout)) ->
+      | Some (Mir.Decl_struct (_, fields, layout, _)) ->
           let tys = List.map (fun f -> f.Hir.fty) fields in
           if layout.Hir.lpacked then
             ( List.fold_left (fun acc t -> acc + fst (size_align ctx t)) 0 tys,
@@ -440,7 +440,7 @@ let rec llvm_ty ctx ty =
   | Hir.Ty_join_handle _ -> "{ ptr, ptr }"
   | Hir.Ty_named path -> (
       match decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields, layout)) ->
+      | Some (Mir.Decl_struct (_, fields, layout, _)) ->
           let inner =
             String.concat ", "
               (List.map (fun f -> llvm_ty ctx f.Hir.fty) fields)
@@ -515,7 +515,7 @@ let field_offset ctx ty field =
         Some (false, List.map (fun (n, t, _) -> (n, t)) fields)
     | Hir.Ty_named path -> (
         match decl_of ctx path with
-        | Some (Mir.Decl_struct (_, fields, layout)) ->
+        | Some (Mir.Decl_struct (_, fields, layout, _)) ->
             Some
               ( layout.Hir.lpacked,
                 List.map (fun f -> (f.Hir.fname, f.Hir.fty)) fields )

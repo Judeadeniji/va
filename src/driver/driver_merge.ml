@@ -97,7 +97,7 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
   let type_names =
     List.filter_map
       (function
-        | Mir.Decl_struct (n, _, _)
+        | Mir.Decl_struct (n, _, _, _)
         | Mir.Decl_enum (n, _, _, _)
         | Mir.Decl_alias (n, _) ->
             if String.contains n '\x00' || String.contains n '$' then None
@@ -226,12 +226,13 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
     mdecls =
       List.map
         (function
-          | Mir.Decl_struct (n, fields, layout) ->
+          | Mir.Decl_struct (n, fields, layout, synchronized) ->
               Mir.Decl_struct
                 ( (if List.mem n type_names then Mir.decl_key [ prefix; n ]
                    else n),
                   qualify_fields prefix type_names fields,
-                  layout )
+                  layout,
+                  synchronized )
           | Mir.Decl_enum (n, backing, is_error, variants) ->
               Mir.Decl_enum
                 ( (if List.mem n type_names then Mir.decl_key [ prefix; n ]
@@ -280,7 +281,7 @@ let merge_mir modules : Mir.module_ =
       mdecls =
         dedup_by
           (function
-            | Mir.Decl_struct (n, _, _) -> n
+            | Mir.Decl_struct (n, _, _, _) -> n
             | Mir.Decl_enum (n, _, _, _) -> n
             | Mir.Decl_alias (n, _) -> n)
           (List.concat_map (fun m -> m.Mir.mdecls) modules);

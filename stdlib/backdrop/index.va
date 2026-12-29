@@ -60,6 +60,10 @@ pub struct Backdrop {
 /// exactly once; the compiler tracks that consumption. `clone()`
 /// makes another reference, `backdrop()` derives the view to hand
 /// out, and only the final `close()` cancels. Fields are private.
+/// `#[synchronized]`: internally synchronized and safely
+/// transferable across threads by move or clone; the compiler
+/// validates the complete safe interface at this declaration.
+#[synchronized]
 pub struct OwnedBackdrop {
     node: *u8,
     reserved: *u8
@@ -67,7 +71,10 @@ pub struct OwnedBackdrop {
 
 /// The cancelling authority for a node. Must be closed exactly
 /// once; the compiler tracks that consumption. There is no
-/// `clone()`. Fields are private.
+/// `clone()`. Fields are private. `#[synchronized]`: internally
+/// synchronized and safely transferable across threads by move;
+/// the compiler validates the complete safe interface here.
+#[synchronized]
 pub struct CancelSource {
     node: *u8,
     reserved: *u8

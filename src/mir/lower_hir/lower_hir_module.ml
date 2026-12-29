@@ -282,8 +282,8 @@ let lower_module ~bind_pattern ~lower_block target (m : Hir.module_) :
     List.filter_map
       (fun (item : Hir.item) ->
         match item.Hir.idesc with
-        | Hir.Item_struct { sname; sfields; slayout; _ } ->
-            Some (Mir.Decl_struct (sname, sfields, slayout))
+        | Hir.Item_struct { sname; sfields; slayout; ssynchronized } ->
+            Some (Mir.Decl_struct (sname, sfields, slayout, ssynchronized))
         | Hir.Item_enum { ename; ebacking; eerror; evariants; _ } ->
             Some (Mir.Decl_enum (ename, ebacking, eerror, evariants))
         | Hir.Item_type_alias { tname; tty; _ } ->

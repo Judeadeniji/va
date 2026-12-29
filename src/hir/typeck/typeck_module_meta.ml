@@ -119,13 +119,13 @@ let exports_of_items ~reexport_of ~reexport_literal ?(templates = [])
                       Hir.Member_binding { bkind; binit; bconst; breexport };
                   }
             | _ -> None)
-        | Hir.Item_struct { sname; svis; sfields; slayout } ->
+        | Hir.Item_struct { sname; svis; sfields; slayout; ssynchronized } ->
             Some
               {
                 Hir.mem_name = sname;
                 mem_ty = Hir.Ty_type;
                 mem_vis = svis;
-                mem_kind = Hir.Member_struct (sfields, slayout);
+                mem_kind = Hir.Member_struct (sfields, slayout, ssynchronized);
               }
         | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
             Some
@@ -205,6 +205,7 @@ type imported = {
   struct_layouts : (string * Hir.layout) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_widths : (string * string) list;
+  synchronized_types : string list list;
 }
 
 (* [user_modules] maps each import literal to the canonical path of the
@@ -231,9 +232,11 @@ let process_imports ~user_modules ~import_aliases =
             (fun (m : Hir.member) ->
               let mem_kind =
                 match m.Hir.mem_kind with
-                | Hir.Member_struct (fields, layout) ->
+                | Hir.Member_struct (fields, layout, synchronized) ->
                     Hir.Member_struct
-                      (qualify_fields canonical type_names fields, layout)
+                      ( qualify_fields canonical type_names fields,
+                        layout,
+                        synchronized )
                 | Hir.Member_enum (is_error, variants) ->
                     Hir.Member_enum
                       ( is_error,
@@ -275,7 +278,7 @@ let process_imports ~user_modules ~import_aliases =
         List.filter_map
           (fun (m : Hir.member) ->
             match m.Hir.mem_kind with
-            | Hir.Member_struct (fields, _) ->
+            | Hir.Member_struct (fields, _, _) ->
                 Some (imported_key canonical m.Hir.mem_name, fields)
             | _ -> None)
           members)
@@ -287,7 +290,7 @@ let process_imports ~user_modules ~import_aliases =
         List.filter_map
           (fun (m : Hir.member) ->
             match m.Hir.mem_kind with
-            | Hir.Member_struct (_, layout) ->
+            | Hir.Member_struct (_, layout, _) ->
                 Some (imported_key canonical m.Hir.mem_name, layout)
             | _ -> None)
           members)
@@ -389,6 +392,20 @@ let process_imports ~user_modules ~import_aliases =
       List.filter_map
         (fun (name, _, width) -> Option.map (fun w -> (name, w)) width)
         comptime_entries;
+    synchronized_types =
+      List.concat_map
+        (fun (_, canonical, _, members) ->
+          List.filter_map
+            (fun (m : Hir.member) ->
+              match m.Hir.mem_kind with
+              | Hir.Member_struct (_, _, true) ->
+                  Some [ canonical; m.Hir.mem_name ]
+              | Hir.Member_struct (_, _, false)
+              | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_enum _
+              | Hir.Member_alias | Hir.Member_template _ ->
+                  None)
+            members)
+        modules;
   }
 
 (* Type-function templates reachable from this module's imports.

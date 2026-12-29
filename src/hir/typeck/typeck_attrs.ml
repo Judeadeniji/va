@@ -41,6 +41,14 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
          ^ "] is recognized but not yet implemented; refusing to ignore it")
       in
       match (position, name) with
+      | "struct", "synchronized" ->
+          if attr.aargs <> [] then bad_args "#[synchronized] takes no arguments"
+          else if not (T.is_stdlib_module ctx.module_name) then
+            error ctx "E0300" attr.aspan
+              "#[synchronized] is only allowed on standard library types in \
+               this version: a user type cannot claim internally synchronized \
+               thread transfer yet. Share through a standard library \
+               synchronized type, or keep the value in one thread"
       | "struct", ("packed" | "c") ->
           if attr.aargs <> [] then
             bad_args ("#[" ^ name ^ "] takes no arguments")
@@ -99,7 +107,8 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
       | ( _,
           ( "packed" | "c" | "align" | "inline" | "cold" | "callconv" | "link"
           | "blocking" | "naked" | "interrupt" | "no_rt" | "max_stack"
-          | "thread_local" | "tag" | "repr" | "shared" | "cfg" | "name" ) ) ->
+          | "thread_local" | "tag" | "repr" | "shared" | "cfg" | "name"
+          | "synchronized" ) ) ->
           misplaced ()
       | _ ->
           error ctx "E0300" attr.aspan

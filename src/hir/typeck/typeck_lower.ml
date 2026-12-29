@@ -187,8 +187,12 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
     expand_module_destructuring (Builtin_prune.prune_file target file)
   in
   let ctx0 =
-    make_ctx ~target ~builtin_aliases:aliases
-      { structs = []; enums = []; aliases = [] }
+    {
+      (make_ctx ~target ~builtin_aliases:aliases
+         { structs = []; enums = []; aliases = [] })
+      with
+      module_name = name;
+    }
   in
   (* Freestanding builds reject hosted imports/members in user code;
      stdlib modules themselves are exempt (their hosted members are
@@ -244,6 +248,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       imported_aliases = imported.imported_aliases;
       import_aliases;
       struct_layouts = local_layouts @ imported.struct_layouts;
+      synchronized_types = imported.synchronized_types;
     }
   in
   let comptime_fns = comptime_fns_of pruned.fitems in
@@ -412,6 +417,22 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       imported_enums = imported.imported_enums;
       imported_aliases = imported.imported_aliases;
       import_aliases;
+      synchronized_types =
+        imported.synchronized_types
+        @ List.concat_map
+            (fun (item : Ast.item) ->
+              match item.idesc with
+              | Ast.Item_struct st
+                when List.exists
+                       (fun (a : Ast.attribute) ->
+                         a.aname.name = "synchronized")
+                       item.iattrs ->
+                  [ [ st.sname.name ]; [ name; st.sname.name ] ]
+              | Ast.Item_fn _ | Ast.Item_struct _ | Ast.Item_enum _
+              | Ast.Item_type_alias _ | Ast.Item_binding _ | Ast.Item_test _
+              | Ast.Item_comptime _ | Ast.Item_invalid ->
+                  [])
+            pruned.fitems;
     }
   in
   let comptime_fns = comptime_fns_of pruned.fitems in
@@ -564,6 +585,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
             checked)
       pruned.fitems
   in
+  Typeck_sync_attr.validate ctx items;
   (* Check dead top-level declarations (constant-flag and optimize
      branches) as if enabled: errors count, warnings do not, and
      nothing is spliced into the module, exported, or compiled. *)

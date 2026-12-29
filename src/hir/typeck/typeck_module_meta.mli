@@ -8,6 +8,7 @@ type imported = {
   struct_layouts : (string * Hir.layout) list;
   comptime_consts : (string * Typeck_comptime.value) list;
   comptime_widths : (string * string) list;
+  synchronized_types : string list list;
 }
 
 val exports_of_items :

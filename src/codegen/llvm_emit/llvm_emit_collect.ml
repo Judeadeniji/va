@@ -161,7 +161,7 @@ let frozen_descriptors ctx (m : Mir.module_) =
             (7, [ (align_up 4 a, gen payload, 0) ])
         | Hir.Ty_named path -> (
             match T.decl_of ctx path with
-            | Some (Mir.Decl_struct (_, sfields, _)) ->
+            | Some (Mir.Decl_struct (_, sfields, _, _)) ->
                 ( 3,
                   List.map
                     (fun (f : Hir.field) ->

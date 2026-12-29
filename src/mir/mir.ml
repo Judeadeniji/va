@@ -121,7 +121,7 @@ type fn = {
 }
 
 type type_decl =
-  | Decl_struct of string * Hir.field list * Hir.layout
+  | Decl_struct of string * Hir.field list * Hir.layout * bool
   | Decl_enum of string * ty option * bool * Hir.variant list
   | Decl_alias of string * ty
 
@@ -200,7 +200,7 @@ let decl_fields decls path =
   let name = decl_key path in
   List.find_map
     (function
-      | Decl_struct (n, fields, _) when n = name ->
+      | Decl_struct (n, fields, _, _) when n = name ->
           Some (List.map (fun (f : Hir.field) -> f.Hir.fty) fields)
       | Decl_enum (n, _, _, variants) when n = name ->
           Some

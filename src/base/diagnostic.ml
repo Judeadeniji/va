@@ -420,6 +420,18 @@ let registry =
        time. Copy the data into the child, share it through a        \
        synchronized type, or wrap the spawn in an unsafe block if you        \
        have arranged the synchronization yourself." );
+    ( "E0515",
+      "This value is not allowed in a synchronization primitive here,        \
+       because mutable storage would be reachable from it across \
+       threads.        Copy plain data in, or restructure so no mutable \
+       storage is        reachable from the value." );
+    ( "E0516",
+      "This method breaks a #[synchronized] type: the compiler cannot        \
+       prove every operation reachable in safe code is internally        \
+       synchronized, so the type cannot cross threads until the method        \
+       is fixed. Keep fields private, return no pointer, slice, or        \
+       reference into internal state, and touch shared state only        \
+       through synchronized operations." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

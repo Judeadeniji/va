@@ -236,6 +236,10 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
              svis = Typeck_decls.visibility s.svis;
              sfields = fields;
              slayout = Typeck_attrs.layout_of_attrs item.iattrs;
+             ssynchronized =
+               List.exists
+                 (fun (a : Ast.attribute) -> a.aname.name = "synchronized")
+                 item.iattrs;
            })
   | Ast.Item_enum e ->
       let seen = ref [] in

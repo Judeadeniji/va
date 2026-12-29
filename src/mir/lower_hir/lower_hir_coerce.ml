@@ -21,7 +21,7 @@ let decl_of st path =
   List.find_opt
     (fun d ->
       (match d with
-        | Mir.Decl_struct (n, _, _)
+        | Mir.Decl_struct (n, _, _, _)
         | Mir.Decl_enum (n, _, _, _)
         | Mir.Decl_alias (n, _) ->
             n)

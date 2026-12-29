@@ -116,8 +116,8 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
                 let declared =
                   List.find_map
                     (function
-                      | Mir.Decl_struct (n, fs, _) when n = Mir.decl_key named
-                        ->
+                      | Mir.Decl_struct (n, fs, _, _)
+                        when n = Mir.decl_key named ->
                           Some fs
                       | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
                         ->
@@ -642,7 +642,8 @@ and lower_field ops st e base field =
                 let declared =
                   List.find_map
                     (function
-                      | Mir.Decl_struct (n, fs, _) when n = Mir.decl_key path ->
+                      | Mir.Decl_struct (n, fs, _, _) when n = Mir.decl_key path
+                        ->
                           Some fs
                       | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
                         ->

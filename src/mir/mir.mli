@@ -160,7 +160,7 @@ type fn = {
 (** Type declarations carried for Phase 4 layout (struct/enum fields, variant
     order for opaque tags D-ERR-12, alias targets). *)
 type type_decl =
-  | Decl_struct of string * Hir.field list * Hir.layout
+  | Decl_struct of string * Hir.field list * Hir.layout * bool
   | Decl_enum of string * ty option * bool * Hir.variant list
   | Decl_alias of string * ty
 

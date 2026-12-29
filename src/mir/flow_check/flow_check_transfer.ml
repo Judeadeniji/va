@@ -592,7 +592,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                         match
                           List.find_map
                             (function
-                              | Mir.Decl_struct (p, sfields, _)
+                              | Mir.Decl_struct (p, sfields, _, _)
                                 when p = String.concat "." path ->
                                   Some
                                     (List.map

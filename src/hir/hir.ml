@@ -196,6 +196,7 @@ and item_desc =
       svis : visibility;
       sfields : field list;
       slayout : layout;
+      ssynchronized : bool;
     }
   | Item_enum of {
       ename : string;
@@ -247,7 +248,7 @@ type member_kind =
       bconst : (const_value * string option) option;
       breexport : string option;
     }
-  | Member_struct of field list * layout
+  | Member_struct of field list * layout * bool
   | Member_enum of bool * variant list
   | Member_alias
 

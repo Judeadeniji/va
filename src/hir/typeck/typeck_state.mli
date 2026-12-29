@@ -49,6 +49,8 @@ type ctx = {
   struct_layouts : (string * Hir.layout) list;
   comptime_failed : string list;
   const_widths : (string * string) list;
+  module_name : string;
+  synchronized_types : string list list;
 }
 
 type checker = {

@@ -80,6 +80,14 @@ let print_hir ?(target = default_target) source =
 let print_hir_errors ?(target = default_target) source =
   print_diagnostics (hir_errors ~target source)
 
+let hir_errors_named ?(target = default_target) ~name source =
+  match Va_hir.lower_module ~target ~name source with
+  | Ok _ -> []
+  | Error diags -> diags
+
+let print_hir_errors_named ?(target = default_target) ~name source =
+  print_diagnostics (hir_errors_named ~target ~name source)
+
 let mir_of_string ~target source =
   let hir = hir_of_string ~target source in
   match Va_mir.lower_module ~target hir with

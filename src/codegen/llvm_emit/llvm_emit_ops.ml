@@ -373,7 +373,7 @@ let rec emit_drop st ty op =
       done
   | Hir.Ty_named path -> (
       match T.decl_of ctx path with
-      | Some (Mir.Decl_struct (_, fields, _)) ->
+      | Some (Mir.Decl_struct (_, fields, _, _)) ->
           List.iteri
             (fun i (f : Hir.field) ->
               emit_drop st f.Hir.fty (extract i f.Hir.fty))
