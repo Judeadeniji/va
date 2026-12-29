@@ -1,14 +1,18 @@
 /// Byte stream interfaces and in-memory adapters.
 ///
 /// `Reader` and `Writer` are explicit vtables: a context pointer
-/// plus function fields. There is no hidden buffering or global
-/// stream state. The adapters work over caller-provided buffers;
+/// plus function fields. The adapters work over caller-provided
+/// buffers with no buffering of their own. The one buffered stream
+/// is the process stdout: line-buffered on a terminal,
+/// block-buffered otherwise, flushed on exit, on error return from
+/// main, before a panic message, and by an explicit flush.
 /// `stdin()`, `stdout()`, and `stderr()` are the hosted streams.
 
 const mem = @import("mem")
 
 extern "c" fn __va_host_read(fd: i64, buf: [*]u8, len: i64): i64
 extern "c" fn __va_host_write(fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_stdout_flush(): i32
 
 pub enum(error) IoError {
     WriteFailed,
@@ -206,7 +210,22 @@ fn fd_write(ctx: *u8, data: []const u8): usize | IoError {
 }
 
 fn fd_flush(ctx: *u8): void | IoError {
-    _ = ctx
+    if fd_from_ctx(ctx) == 1 {
+        const status = unsafe { __va_host_stdout_flush() }
+        if status != 0 { return IoError.WriteFailed }
+    }
+    return
+}
+
+/// Flushes buffered stdout to the operating system. Stdout is
+/// line-buffered on a terminal and block-buffered otherwise, so
+/// call this before a raw fd write that must not overtake buffered
+/// output, or whenever the bytes must be visible now. Flushing is
+/// automatic on normal exit, on error return from main, and before
+/// a panic message. Stderr is never buffered.
+pub fn flush_stdout(): void | IoError {
+    const status = unsafe { __va_host_stdout_flush() }
+    if status != 0 { return IoError.WriteFailed }
     return
 }
 
@@ -221,13 +240,14 @@ pub fn stdin(): Reader {
     return Reader { ctx: ctx, read: fd_read }
 }
 
-/// The process standard output as a `Writer`. Unbuffered: every
-/// write goes straight to the operating system.
+/// The process standard output as a `Writer`. Buffered:
+/// line-buffered on a terminal, block-buffered otherwise. Its
+/// `flush` and `flush_stdout()` push buffered bytes out now.
 pub fn stdout(): Writer {
     return fd_writer(1)
 }
 
-/// The process standard error as a `Writer`.
+/// The process standard error as a `Writer`. Never buffered.
 pub fn stderr(): Writer {
     return fd_writer(2)
 }

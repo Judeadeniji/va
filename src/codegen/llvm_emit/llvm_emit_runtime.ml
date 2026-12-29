@@ -236,6 +236,15 @@ let isatty_fn (t : Target.t) =
       {|
 declare i32 @GetConsoleMode(ptr, ptr)
 
+define internal i1 @__va_stdout_isatty() {
+entry:
+  %h = call ptr @GetStdHandle(i32 -11)
+  %mode = alloca i32
+  %ok = call i32 @GetConsoleMode(ptr %h, ptr %mode)
+  %is = icmp ne i32 %ok, 0
+  ret i1 %is
+}
+
 define internal i1 @__va_stderr_isatty() {
 entry:
   %h = call ptr @GetStdHandle(i32 -12)
@@ -259,6 +268,14 @@ entry:
       | Some sys, Some (nr, request) when sys.wide ->
           Printf.sprintf
             {|
+define internal i1 @__va_stdout_isatty() {
+entry:
+  %%buf = alloca [64 x i8]
+  %%r = call i64 asm sideeffect %S, %S(i64 %d, i64 1, i64 %d, ptr %%buf)
+  %%is = icmp eq i64 %%r, 0
+  ret i1 %%is
+}
+
 define internal i1 @__va_stderr_isatty() {
 entry:
   %%buf = alloca [64 x i8]
@@ -267,10 +284,19 @@ entry:
   ret i1 %%is
 }
 |}
-            sys.asm sys.constraints nr request
+            sys.asm sys.constraints nr request sys.asm sys.constraints nr
+            request
       | Some sys, Some (nr, request) ->
           Printf.sprintf
             {|
+define internal i1 @__va_stdout_isatty() {
+entry:
+  %%buf = alloca [64 x i8]
+  %%r = call i32 asm sideeffect %S, %S(i32 %d, i32 1, i32 %d, ptr %%buf)
+  %%is = icmp eq i32 %%r, 0
+  ret i1 %%is
+}
+
 define internal i1 @__va_stderr_isatty() {
 entry:
   %%buf = alloca [64 x i8]
@@ -279,9 +305,15 @@ entry:
   ret i1 %%is
 }
 |}
-            sys.asm sys.constraints nr request
+            sys.asm sys.constraints nr request sys.asm sys.constraints nr
+            request
       | _ ->
           {|
+define internal i1 @__va_stdout_isatty() {
+entry:
+  ret i1 false
+}
+
 define internal i1 @__va_stderr_isatty() {
 entry:
   ret i1 false
@@ -290,6 +322,11 @@ entry:
       )
   | Wasi | Freestanding ->
       {|
+define internal i1 @__va_stdout_isatty() {
+entry:
+  ret i1 false
+}
+
 define internal i1 @__va_stderr_isatty() {
 entry:
   ret i1 false
@@ -740,6 +777,7 @@ entry:
       ^ Printf.sprintf
           {|define void @__va_panic_print() {
 entry:
+  %%flush_status = call i32 @__va_host_stdout_flush()
   call void @__va_color_red()
   call void @__va_write(ptr @__va_str_panic_prefix, i%d 19)
   call void @__va_color_reset()

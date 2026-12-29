@@ -171,6 +171,7 @@ declare extern_weak void @ex|} ^ "it"
 
 define void @__va_flush_libc(i32 %status) {
 entry:
+  %flush_status = call i32 @__va_host_stdout_flush()
   %present = icmp ne ptr @ex|}
         ^ "it"
         ^ {|, null
@@ -196,6 +197,7 @@ done:
             {|
 define void @__va_flush_libc(i32 %status) {
 entry:
+  %flush_status = call i32 @__va_host_stdout_flush()
   ret void
 }
 |}
@@ -206,6 +208,7 @@ declare extern_weak void @ex|} ^ "it"
 
 define void @__va_flush_libc(i32 %status) {
 entry:
+  %flush_status = call i32 @__va_host_stdout_flush()
   %present = icmp ne ptr @ex|}
             ^ "it"
             ^ {|, null
@@ -260,6 +263,149 @@ done:
           ^ "  br label %out\nout:\n"
         else "")
      ^ "  ret void\n}\n")
+
+  ^ (let futex =
+       t.os = Target.Linux
+       && (t.arch = Target.X86_64 || t.arch = Target.Aarch64)
+       && not t.freestanding
+     in
+     (* Buffered stdout: line-buffered on a terminal, block-buffered
+        otherwise. Stderr and other fds stay unbuffered. The buffer
+        is flushed on normal and error exit (through
+        __va_flush_libc), before a panic message, when full, on a
+        newline to a terminal, and by an explicit io flush. Raw fd
+        writes that bypass this layer can overtake buffered bytes;
+        flush first when ordering against them matters. *)
+     Printf.sprintf
+       {|
+@__va_stdout_buf = internal global [8192 x i8] zeroinitializer
+@__va_stdout_len = internal global i%d 0
+@__va_stdout_mode = internal global i32 -1
+@__va_stdout_lock_word = internal global i32 0
+define void @__va_stdout_lock() {
+entry:
+  %%pair = cmpxchg ptr @__va_stdout_lock_word, i32 0, i32 1 acquire monotonic, align 4
+  %%got = extractvalue { i32, i1 } %%pair, 1
+  br i1 %%got, label %%out, label %%slow
+slow:
+  %%old = atomicrmw xchg ptr @__va_stdout_lock_word, i32 2 acquire, align 4
+  %%free = icmp eq i32 %%old, 0
+  br i1 %%free, label %%out, label %%wait
+wait:
+%s  br label %%slow
+out:
+  ret void
+}
+define void @__va_stdout_unlock() {
+entry:
+  %%old = atomicrmw xchg ptr @__va_stdout_lock_word, i32 0 acq_rel, align 4
+%s  ret void
+}
+define i32 @__va_host_stdout_flush_locked() {
+entry:
+  %%len = load i%d, ptr @__va_stdout_len
+  %%empty = icmp eq i%d %%len, 0
+  br i1 %%empty, label %%ok, label %%go
+go:
+  %%status = call i32 @__va_write_raw(i32 1, ptr @__va_stdout_buf, i%d %%len)
+  store i%d 0, ptr @__va_stdout_len
+  ret i32 %%status
+ok:
+  ret i32 0
+}
+define i32 @__va_host_stdout_flush() {
+entry:
+  call void @__va_stdout_lock()
+  %%status = call i32 @__va_host_stdout_flush_locked()
+  call void @__va_stdout_unlock()
+  ret i32 %%status
+}
+define i32 @__va_stdout_write(ptr %%p, i%d %%n) {
+entry:
+  %%isnull = icmp eq ptr %%p, null
+  br i1 %%isnull, label %%empty, label %%lock
+empty:
+  ret i32 0
+lock:
+  call void @__va_stdout_lock()
+  %%mode0 = load i32, ptr @__va_stdout_mode
+  %%unknown = icmp eq i32 %%mode0, -1
+  br i1 %%unknown, label %%detect, label %%have_mode
+detect:
+  %%istty = call i1 @__va_stdout_isatty()
+  %%detected = select i1 %%istty, i32 1, i32 0
+  store i32 %%detected, ptr @__va_stdout_mode
+  br label %%have_mode
+have_mode:
+  %%mode = load i32, ptr @__va_stdout_mode
+  %%big = icmp uge i%d %%n, 8192
+  br i1 %%big, label %%big_flush, label %%check_fit
+big_flush:
+  %%bf = call i32 @__va_host_stdout_flush_locked()
+  %%bf_bad = icmp ne i32 %%bf, 0
+  br i1 %%bf_bad, label %%fail_bf, label %%big_write
+fail_bf:
+  call void @__va_stdout_unlock()
+  ret i32 %%bf
+big_write:
+  %%bw = call i32 @__va_write_raw(i32 1, ptr %%p, i%d %%n)
+  call void @__va_stdout_unlock()
+  ret i32 %%bw
+check_fit:
+  %%len = load i%d, ptr @__va_stdout_len
+  %%total = add i%d %%len, %%n
+  %%overflow = icmp ugt i%d %%total, 8192
+  br i1 %%overflow, label %%flush_first, label %%append
+flush_first:
+  %%ff = call i32 @__va_host_stdout_flush_locked()
+  %%ff_bad = icmp ne i32 %%ff, 0
+  br i1 %%ff_bad, label %%fail_ff, label %%append
+fail_ff:
+  call void @__va_stdout_unlock()
+  ret i32 %%ff
+append:
+  %%cur = load i%d, ptr @__va_stdout_len
+  %%dst = getelementptr i8, ptr @__va_stdout_buf, i%d %%cur
+  call void @llvm.memcpy.p0.p0.i%d(ptr %%dst, ptr %%p, i%d %%n, i1 false)
+  %%new_len = add i%d %%cur, %%n
+  store i%d %%new_len, ptr @__va_stdout_len
+  %%tty = icmp eq i32 %%mode, 1
+  br i1 %%tty, label %%scan, label %%done_ok
+scan:
+  br label %%scan_loop
+scan_loop:
+  %%i = phi i%d [0, %%scan], [%%next_i, %%scan_next]
+  %%at_end = icmp uge i%d %%i, %%n
+  br i1 %%at_end, label %%done_ok, label %%scan_body
+scan_body:
+  %%slot = getelementptr i8, ptr %%p, i%d %%i
+  %%c = load i8, ptr %%slot
+  %%is_nl = icmp eq i8 %%c, 10
+  br i1 %%is_nl, label %%line_flush, label %%scan_next
+scan_next:
+  %%next_i = add i%d %%i, 1
+  br label %%scan_loop
+line_flush:
+  %%lf = call i32 @__va_host_stdout_flush_locked()
+  call void @__va_stdout_unlock()
+  ret i32 %%lf
+done_ok:
+  call void @__va_stdout_unlock()
+  ret i32 0
+}
+|}
+       bits
+       (if futex then
+          "  call void @__va_futex_wait(ptr @__va_stdout_lock_word, i32 2)\n"
+        else "")
+       (if futex then
+          "  %waiters = icmp eq i32 %old, 2\n"
+          ^ "  br i1 %waiters, label %wake, label %out\nwake:\n"
+          ^ "  call void @__va_futex_wake(ptr @__va_stdout_lock_word)\n"
+          ^ "  br label %out\nout:\n"
+        else "")
+       bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+       bits bits bits bits bits bits)
   ^ Printf.sprintf
       {|
 define i32 @__va_fmt_str(i32 %%fd, ptr %%p, i%d %%n) {
@@ -634,10 +780,22 @@ do_copy:
 define i32 @__va_write_fd(i32 %%fd, ptr %%p, i%d %%n) {
 entry:
   %%is_buf = icmp eq i32 %%fd, -2
-  br i1 %%is_buf, label %%buf, label %%raw
+  br i1 %%is_buf, label %%buf, label %%check_out
 buf:
   %%status = call i32 @__va_fmt_buf_append(ptr %%p, i%d %%n)
   ret i32 %%status
+check_out:
+  %%is_out = icmp eq i32 %%fd, 1
+  br i1 %%is_out, label %%out, label %%check_err
+out:
+  %%status3 = call i32 @__va_stdout_write(ptr %%p, i%d %%n)
+  ret i32 %%status3
+check_err:
+  %%is_err = icmp eq i32 %%fd, 2
+  br i1 %%is_err, label %%err_flush, label %%raw
+err_flush:
+  %%flush_status = call i32 @__va_host_stdout_flush()
+  br label %%raw
 raw:
   %%status2 = call i32 @__va_write_raw(i32 %%fd, ptr %%p, i%d %%n)
   ret i32 %%status2
@@ -833,10 +991,10 @@ entry:
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
-      bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
+      bits bits bits bits bits bits
   ^ Printf.sprintf
       {|
 define void @__va_fmt_fd_begin(ptr %%state, ptr %%buf, i%d %%len, i32 %%fd) {
@@ -855,7 +1013,7 @@ entry:
   %%buf_pos = load i%d, ptr %%pos_slot
   %%fd_slot = getelementptr { ptr, i%d, i%d, ptr, i32 }, ptr %%state, i64 0, i32 4
   %%fd = load i32, ptr %%fd_slot
-  %%write_status = call i32 @__va_write_raw(i32 %%fd, ptr %%buf_ptr, i%d %%buf_pos)
+  %%write_status = call i32 @__va_write_fd(i32 %%fd, ptr %%buf_ptr, i%d %%buf_pos)
   %%combined = or i32 %%status, %%write_status
   %%bad = icmp ne i32 %%combined, 0
   %%tag = select i1 %%bad, i32 1, i32 0

@@ -57,3 +57,38 @@ Discard syntax: `_ = expr` discards, `const _` is rejected:
       const [a, _] = [20, 22]
       return a
   }
+
+Buffered stdout flushes on exit, error return, and panic:
+
+  $ cat > buf_exit.va <<'EOF2'
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     fmt.print("hello {}", [42])?
+  >     return
+  > }
+  > EOF2
+  $ ../../src/main.exe run buf_exit.va; echo " exit:$?"
+  hello 42 exit:0
+  $ cat > buf_err.va <<'EOF2'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > fn main(): void | io.IoError {
+  >     fmt.print("before error", [])?
+  >     io.flush_stdout()?
+  >     return io.IoError.WriteFailed
+  > }
+  > EOF2
+  $ ../../src/main.exe run buf_err.va 2>/dev/null; echo " err:$?"
+  before error err:1
+  $ cat > buf_panic.va <<'EOF2'
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     fmt.print("before panic", [])?
+  >     var xs: [2]i32 = [1, 2]
+  >     var i: usize = 5
+  >     fmt.println("{}", [xs[i]])?
+  >     return
+  > }
+  > EOF2
+  $ ../../src/main.exe run buf_panic.va 2>/dev/null; echo " panic:$?"
+  before panic panic:101

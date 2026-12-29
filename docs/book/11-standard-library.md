@@ -469,11 +469,19 @@ The `fmt` package has two layers. The print family you have used since
 chapter 1, `fmt.print`, `fmt.println`, `fmt.eprint`, `fmt.eprintln`, and
 `fmt.write`/`fmt.writeln` to a writer, is provided by the compiler, which
 checks the format string against the argument array at compile time. Each
-print call formats into a frame buffer first and writes to the stream
-once, so a `println` is one write, not one write per piece of the line.
-Output longer than the buffer flushes in pieces as it fills. Nothing is
-held back between calls, so there is no flush step to forget on exit or
-panic. Each `fmt.println` and `fmt.eprintln` call is also synchronized
+print call formats into a frame buffer first, so a `println` reaches
+the stream as one piece, not one write per piece of the line.
+Stdout is buffered: line-buffered when it is a terminal (a newline
+pushes the line out), block-buffered otherwise (bytes go out in
+8192-byte blocks). The buffer is flushed for you on normal exit, on
+error return from `main`, and before a panic message prints, so
+output is not lost on those paths. Call `io.flush_stdout()`, or the
+`flush` on the `io.stdout()` writer, when bytes must be visible now.
+Stderr is never buffered, and writing to stderr first flushes stdout, so the two streams stay in program order. One ordering warning: a raw fd write that
+bypasses `fmt` and `io.stdout()` (for example a direct `os` syscall
+to fd 1) can overtake bytes still sitting in the stdout buffer, so
+flush first when ordering against raw writes matters. Each
+`fmt.println` and `fmt.eprintln` call is also synchronized
 as one unit, formatting and write together, so lines from concurrent
 threads do not interleave; `fmt.print` and general writer output are
 not synchronized for you. Under
