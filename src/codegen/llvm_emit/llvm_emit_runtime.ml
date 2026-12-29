@@ -338,9 +338,41 @@ entry:
    CLICOLOR=0, then a missing/empty/dumb TERM, else stderr is a tty.
    The answer is cached; __va_start computes it before main so the
    stack-overflow handler only reads the cache. *)
+(* Environment entries are NUL-terminated strings of unknown length:
+   comparing a sought name against an entry must stop at the entry's
+   NUL, never memcmp the full name length past a shorter entry. That
+   out-of-bounds read segfaults when a short entry sits at the end
+   of the initial stack page. [__va_env_prefix_eq] is the bounded
+   compare every environment scan uses. *)
 let color_fns (t : Target.t) =
   isatty_fn t
   ^ {|
+define internal i1 @__va_env_prefix_eq(ptr %enventry, ptr %envname, i64 %envlen) {
+entry:
+  br label %envloop
+envloop:
+  %j = phi i64 [0, %entry], [%next, %envcont]
+  %done = icmp uge i64 %j, %envlen
+  br i1 %done, label %enveq, label %envbody
+envbody:
+  %ep = getelementptr i8, ptr %enventry, i64 %j
+  %ec = load i8, ptr %ep
+  %isnul = icmp eq i8 %ec, 0
+  br i1 %isnul, label %envne, label %envname_cmp
+envname_cmp:
+  %np = getelementptr i8, ptr %envname, i64 %j
+  %nc = load i8, ptr %np
+  %diff = icmp ne i8 %ec, %nc
+  br i1 %diff, label %envne, label %envcont
+envcont:
+  %next = add i64 %j, 1
+  br label %envloop
+enveq:
+  ret i1 true
+envne:
+  ret i1 false
+}
+
 define internal ptr @__va_env_value(ptr %name, i64 %len) {
 entry:
   %envp = load ptr, ptr @__va_envp
@@ -359,8 +391,7 @@ loop:
 missing2:
   ret ptr null
 check:
-  %cmp = call i32 @__va_memcmp(ptr %enventry, ptr %name, i64 %len)
-  %match = icmp eq i32 %cmp, 0
+  %match = call i1 @__va_env_prefix_eq(ptr %enventry, ptr %name, i64 %len)
   br i1 %match, label %found, label %cont
 cont:
   %next = add i64 %i, 1
@@ -641,8 +672,7 @@ loop:
 default2:
   ret i32 1
 check:
-  %%cmp = call i32 @__va_memcmp(ptr %%enventry, ptr @__va_str_backtrace_env, i64 13)
-  %%match = icmp eq i32 %%cmp, 0
+  %%match = call i1 @__va_env_prefix_eq(ptr %%enventry, ptr @__va_str_backtrace_env, i64 13)
   br i1 %%match, label %%found, label %%cont
 cont:
   %%next = add i64 %%i, 1

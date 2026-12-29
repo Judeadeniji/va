@@ -32,3 +32,16 @@ distinct from unset or out of range (OsError.NotFound).
   arg invalid
   env invalid
   unset missing
+
+Short entries before the sought name, and names that are only a
+prefix of an entry (or have the entry as a prefix), must not match
+or read past the entry.
+
+  $ env -i A=1 B=2 VA_TEST_VALUE=hello ./prog world
+  arg world
+  env hello
+  unset missing
+  $ env -i A=1 VA_TEST_VALUE_EXTRA=nope VA_TEST_VAL=nope ./prog world
+  arg world
+  env missing
+  unset missing

@@ -359,11 +359,12 @@ loop:
   %%done = icmp eq ptr %%entry_ptr, null
   br i1 %%done, label %%none, label %%compare
 compare:
-  %%cmp = call i32 @__va_memcmp(ptr %%entry_ptr, ptr %%name, i64 %%len)
+  %%name_eq = call i1 @__va_env_prefix_eq(ptr %%entry_ptr, ptr %%name, i64 %%len)
+  br i1 %%name_eq, label %%eq_check, label %%cont
+eq_check:
   %%eq_slot = getelementptr i8, ptr %%entry_ptr, i64 %%len
   %%eq_char = load i8, ptr %%eq_slot
   %%is_eq = icmp eq i8 %%eq_char, 61
-  %%name_eq = icmp eq i32 %%cmp, 0
   %%match = and i1 %%name_eq, %%is_eq
   br i1 %%match, label %%found, label %%cont
 found:
