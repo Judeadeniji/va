@@ -10,6 +10,7 @@ val resolve_named_path : Typeck_state.ctx -> string list -> string list option
 val resolve_named_path_checked :
   Typeck_state.ctx -> Va_base.Span.t -> string list -> string list option
 
+val is_instantiation_of : Typeck_state.ctx -> string -> bool
 val is_same_package : Typeck_state.ctx -> string -> bool
 val resolve_field : Typeck_state.ctx -> Va_syntax.Ast.field -> Hir.field
 val resolve_param : Typeck_state.ctx -> Va_syntax.Ast.param -> Hir.param

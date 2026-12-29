@@ -94,18 +94,22 @@ let struct_fields ctx = function
 let canonical_of ctx module_id =
   Option.value (List.assoc_opt module_id ctx.module_ids) ~default:module_id
 
-let is_same_package ctx module_id =
-  List.mem module_id ctx.same_package_modules
-  || List.mem (canonical_of ctx module_id) ctx.same_package_modules
-  ||
-  (* A generic instantiation keeps its defining module in its name
-     ([mutex_state$<module hash>$i64]); its body is that module's code,
-     so package-private and private fields of that module are in
-     scope there even though the instantiation lives in the importer. *)
+(* A generic instantiation keeps its defining module in its name
+   ([mutex_state$<module hash>$i64]); its body is that module's code,
+   so private and pub(package) members of that module are in scope
+   there even though the instantiation lives in the importer. This is
+   narrower than same-package: private never leaves the defining
+   module, so a sibling module in the same package does not qualify. *)
+let is_instantiation_of ctx module_id =
   let hash =
     String.sub (Digest.to_hex (Digest.string (canonical_of ctx module_id))) 0 8
   in
   List.mem hash (String.split_on_char '$' ctx.current_item)
+
+let is_same_package ctx module_id =
+  List.mem module_id ctx.same_package_modules
+  || List.mem (canonical_of ctx module_id) ctx.same_package_modules
+  || is_instantiation_of ctx module_id
 
 (* Field visibility from another module: private fields never leave the
    defining module; pub(package) fields stay inside the defining package.
@@ -120,7 +124,7 @@ let check_field_vis ctx path (field : Hir.field) span =
         else head
       in
       match field.fvis with
-      | Hir.Private when not (is_same_package ctx module_id) ->
+      | Hir.Private when not (is_instantiation_of ctx module_id) ->
           error ctx "E0202" span
             ("field `" ^ field.fname
            ^ "` is private, so it cannot be used here. Mark the field `pub` in \
@@ -205,7 +209,8 @@ let resolve_named_path_checked ctx span = function
               members
           with
           | Some m
-            when m.mem_vis = Hir.Private && not (is_same_package ctx head) ->
+            when m.mem_vis = Hir.Private && not (is_instantiation_of ctx head)
+            ->
               error ctx "E0202" span
                 ("`" ^ type_name
                ^ "` is private to its module, so it cannot be used here. Mark \
@@ -220,7 +225,7 @@ let resolve_named_path_checked ctx span = function
   | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
       let vis_error member vis literal =
         match vis with
-        | Hir.Private when not (is_same_package ctx literal) ->
+        | Hir.Private when not (is_instantiation_of ctx literal) ->
             error ctx "E0202" span
               ("`" ^ member
              ^ "` is private to its module, so it cannot be used here. Mark it \

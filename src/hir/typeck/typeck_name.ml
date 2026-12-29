@@ -455,7 +455,7 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     fields
                 with
                 | Some { Hir.fvis = Hir.Private; _ }
-                  when not (T.is_same_package ctx module_id) ->
+                  when not (T.is_instantiation_of ctx module_id) ->
                     error ctx "E0202" span
                       ("field `" ^ id.name ^ "` of `" ^ sname
                      ^ "` is private, so it cannot be read here. Mark the \
