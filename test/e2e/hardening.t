@@ -337,6 +337,29 @@ Real OS threads: spawn/join, panic propagation, detach:
   $ timeout 10 ../../src/main.exe run thrdetach.va; echo $?
   42
 
+Sequential spawn and join: join waits for the child thread to
+actually exit before its stack and state are freed.
+
+  $ cat > seq_spawn.va <<'VAEOF'
+  > const thread = @import("thread")
+  > fn one(): i32 { return 1 }
+  > fn main(): i32 {
+  >     var total = 0
+  >     var i = 0
+  >     while i < 200 {
+  >         thread.scope {
+  >             const h = thread.spawn(one)
+  >             const r = h.join()
+  >             if @is_error(r) { total = -1 } else { total = total + r }
+  >         }
+  >         i = i + 1
+  >     }
+  >     return total
+  > }
+  > VAEOF
+  $ timeout 20 ../../src/main.exe run seq_spawn.va; echo $?
+  200
+
 Diamond imports deduplicated, imported type identity, dump loads imports:
 
   $ mkdir -p mod && cd mod

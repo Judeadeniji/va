@@ -4,7 +4,8 @@ open Va_base
    (D-CON-1, D-SYS-3). State block layout (65536 bytes, mmap):
    0 panic i32, 4 done i32 (futex word), 8 detached i32, 12 lock i32,
    16 stack ptr, 24 tls ptr, 64 result (16 KiB), 16384 args,
-   61440 closure fn, 61448 closure env, 61456 tsan tid. Stack 1 MiB, TLS area 128 KiB with FS at +64 KiB so
+   61440 closure fn, 61448 closure env, 61456 tsan tid,
+   61464 kernel child tid (cleartid futex word). Stack 1 MiB, TLS area 128 KiB with FS at +64 KiB so
    thread_local(localexec) panic/errno slots and libc TLS offsets both
    land inside zeroed memory. Other targets: clone returns -1 and spawn
    surfaces a panic-tagged handle instead of running synchronously. *)
@@ -65,7 +66,7 @@ let emit (t : Target.t) =
       {|
 define i64 @__va_clone(ptr %stack) {
 entry:
-  %tid = call i64 asm sideeffect "mov $$56, %eax\0A\09mov $$331520, %edi\0A\09xor %edx, %edx\0A\09xor %r10d, %r10d\0A\09xor %r8d, %r8d\0A\09syscall\0A\09test %rax, %rax\0A\09jnz 2f\0A\09mov 16(%rsp), %rsi\0A\09mov $$4098, %edi\0A\09mov $$158, %eax\0A\09syscall\0A\09mov %rsi, %fs:0\0A\09pop %rax\0A\09pop %rdi\0A\09mov %rdi, %rbx\0A\09mov 8(%rsp), %r12\0A\09mov 16(%rsp), %r13\0A\09mov 24(%rsp), %r15\0A\09add $$32, %rsp\0A\09call *%rax\0A\09mov %eax, %r14d\0A\09test %eax, %eax\0A\09je 3f\0A\09mov $$11, %eax\0A\09mov %r12, %rdi\0A\09mov $$1052672, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r13, %rdi\0A\09mov $$131072, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r15, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %rbx, %rdi\0A\09mov $$65536, %esi\0A\09syscall\0A\09cmp $$2, %r14d\0A\09je 4f\0A\09xor %edi, %edi\0A\09jmp 5f\0A\094:\0A\09mov $$101, %edi\0A\095:\0A\09mov $$231, %eax\0A\09syscall\0A\09ud2\0A\093:\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\092:", "={rax},{rsi},~{rdi},~{rdx},~{r8},~{r10},~{rcx},~{r11},~{rbx},~{r12},~{r13},~{r14},~{r15},~{memory},~{flags}"(ptr %stack)
+  %tid = call i64 asm sideeffect "mov $$56, %eax\0A\09mov $$19205888, %edi\0A\09xor %edx, %edx\0A\09mov 48(%rsi), %r10\0A\09xor %r8d, %r8d\0A\09syscall\0A\09test %rax, %rax\0A\09jnz 2f\0A\09mov 16(%rsp), %rsi\0A\09mov $$4098, %edi\0A\09mov $$158, %eax\0A\09syscall\0A\09mov %rsi, %fs:0\0A\09pop %rax\0A\09pop %rdi\0A\09mov %rdi, %rbx\0A\09mov 8(%rsp), %r12\0A\09mov 16(%rsp), %r13\0A\09mov 24(%rsp), %r15\0A\09add $$40, %rsp\0A\09call *%rax\0A\09mov %eax, %r14d\0A\09test %eax, %eax\0A\09je 3f\0A\09mov $$11, %eax\0A\09mov %r12, %rdi\0A\09mov $$1052672, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r13, %rdi\0A\09mov $$131072, %esi\0A\09syscall\0A\09mov $$11, %eax\0A\09mov %r15, %rdi\0A\09mov $$8192, %esi\0A\09syscall\0A\09cmp $$2, %r14d\0A\09je 4f\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\094:\0A\09mov $$101, %edi\0A\09mov $$231, %eax\0A\09syscall\0A\09ud2\0A\093:\0A\09xor %edi, %edi\0A\09mov $$60, %eax\0A\09syscall\0A\09ud2\0A\092:", "={rax},{rsi},~{rdi},~{rdx},~{r8},~{r10},~{rcx},~{r11},~{rbx},~{r12},~{r13},~{r14},~{r15},~{memory},~{flags}"(ptr %stack)
   ret i64 %tid
 }
 define void @__va_futex_wait(ptr %addr, i32 %val) {
@@ -77,7 +78,8 @@ loop:
   br i1 %done, label %out, label %wait
 wait:
   %a = ptrtoint ptr %addr to i64
-  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 0, i64 0, i64 0)
+  %val64 = sext i32 %val to i64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 0, i64 %val64, i64 0)
   br label %loop
 out:
   ret void
@@ -95,7 +97,8 @@ entry:
   %nsp = getelementptr { i64, i64 }, ptr %ts, i32 0, i32 1
   store i64 %ns, ptr %nsp
   %a = ptrtoint ptr %addr to i64
-  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 0, i64 0, ptr %ts)
+  %val64 = sext i32 %val to i64
+  %r = call i64 asm sideeffect "syscall", "={rax},{rax},{rdi},{rsi},{rdx},{r10},~{rcx},~{r11},~{memory}"(i64 202, i64 %a, i64 0, i64 %val64, ptr %ts)
   ret void
 }
 |}
@@ -103,7 +106,7 @@ entry:
       {|
 define i64 @__va_clone(ptr %stack) {
 entry:
-  %tid = call i64 asm sideeffect "mov x8, #220\0A\09ldr x0, =331520\0A\09mov x2, #0\0A\09mov x3, #0\0A\09mov x4, #0\0A\09svc #0\0A\09cbnz x0, 2f\0A\09ldr x9, [sp]\0A\09ldr x23, [sp, #8]\0A\09ldr x10, [sp, #16]\0A\09msr tpidr_el0, x10\0A\09ldr x19, [sp, #24]\0A\09ldr x20, [sp, #32]\0A\09ldr x21, [sp, #40]\0A\09add sp, sp, #48\0A\09mov x0, x23\0A\09blr x9\0A\09mov x22, x0\0A\09cbz x22, 3f\0A\09mov x8, #215\0A\09mov x0, x19\0A\09ldr x1, =1052672\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x20\0A\09ldr x1, =131072\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x21\0A\09mov x1, #8192\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x23\0A\09mov x1, #8192\0A\09svc #0\0A\09cmp x22, #2\0A\09b.eq 4f\0A\09mov x0, #0\0A\09b 5f\0A\094:\0A\09mov x0, #101\0A\095:\0A\09mov x8, #94\0A\09svc #0\0A\09brk #0\0A\093:\0A\09mov x0, #0\0A\09mov x8, #93\0A\09svc #0\0A\09brk #0\0A\092:", "={x0},{x1},~{x2},~{x3},~{x4},~{x8},~{x9},~{x10},~{x19},~{x20},~{x21},~{x22},~{x23},~{memory}"(ptr %stack)
+  %tid = call i64 asm sideeffect "mov x8, #220\0A\09ldr x0, =19205888\0A\09mov x2, #0\0A\09ldr x3, [x1, #48]\0A\09mov x4, #0\0A\09svc #0\0A\09cbnz x0, 2f\0A\09ldr x9, [sp]\0A\09ldr x23, [sp, #8]\0A\09ldr x10, [sp, #16]\0A\09msr tpidr_el0, x10\0A\09ldr x19, [sp, #24]\0A\09ldr x20, [sp, #32]\0A\09ldr x21, [sp, #40]\0A\09add sp, sp, #56\0A\09mov x0, x23\0A\09blr x9\0A\09mov x22, x0\0A\09cbz x22, 3f\0A\09mov x8, #215\0A\09mov x0, x19\0A\09ldr x1, =1052672\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x20\0A\09ldr x1, =131072\0A\09svc #0\0A\09mov x8, #215\0A\09mov x0, x21\0A\09mov x1, #8192\0A\09svc #0\0A\09cmp x22, #2\0A\09b.eq 4f\0A\09mov x0, #0\0A\09mov x8, #93\0A\09svc #0\0A\09brk #0\0A\094:\0A\09mov x0, #101\0A\09mov x8, #94\0A\09svc #0\0A\09brk #0\0A\093:\0A\09mov x0, #0\0A\09mov x8, #93\0A\09svc #0\0A\09brk #0\0A\092:", "={x0},{x1},~{x2},~{x3},~{x4},~{x8},~{x9},~{x10},~{x19},~{x20},~{x21},~{x22},~{x23},~{memory}"(ptr %stack)
   ret i64 %tid
 }
 define void @__va_futex_wait(ptr %addr, i32 %val) {
@@ -115,7 +118,8 @@ loop:
   br i1 %done, label %out, label %wait
 wait:
   %a = ptrtoint ptr %addr to i64
-  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 98, i64 %a, i64 0, i64 0, i64 0)
+  %val64 = sext i32 %val to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 98, i64 %a, i64 0, i64 %val64, i64 0)
   br label %loop
 out:
   ret void
@@ -133,7 +137,8 @@ entry:
   %nsp = getelementptr { i64, i64 }, ptr %ts, i32 0, i32 1
   store i64 %ns, ptr %nsp
   %a = ptrtoint ptr %addr to i64
-  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 98, i64 %a, i64 0, i64 0, ptr %ts)
+  %val64 = sext i32 %val to i64
+  %r = call i64 asm sideeffect "svc #0", "={x0},{x8},{x0},{x1},{x2},{x3},~{memory}"(i64 98, i64 %a, i64 0, i64 %val64, ptr %ts)
   ret void
 }
 |}
@@ -347,6 +352,19 @@ entry:
   %isdet = icmp ne i32 %detached, 0
   br i1 %isdet, label %det, label %joined
 det:
+  %tidp = getelementptr i8, ptr %state, i64 61464
+  %tid = load atomic i32, ptr %tidp acquire, align 4
+  %cloneowned = icmp ne i32 %tid, 0
+  br i1 %cloneowned, label %push, label %counted
+push:
+  call void @__va_detached_lock_acquire()
+  %head = load ptr, ptr @__va_detached_states
+  %nextp = getelementptr i8, ptr %state, i64 40
+  store ptr %head, ptr %nextp
+  store ptr %state, ptr @__va_detached_states
+  call void @__va_detached_lock_release()
+  br label %counted
+counted:
   %old = atomicrmw sub ptr @__va_detached_live, i32 1 monotonic, align 4
   call void @__va_futex_wake(ptr @__va_detached_live)
   %ispanic = icmp ne i32 %panic, 0
@@ -513,9 +531,81 @@ entry:
          @__va_scope_head = internal %sglobal ptr null\n\
          @__va_scope_bd = internal %sglobal ptr null\n\
          @__va_detached_live = internal global i32 0\n\
+         @__va_detached_states = internal global ptr null\n\
+         @__va_detached_lock = internal global i32 0\n\
          @__va_scope_saved = internal %sglobal [64 x ptr] zeroinitializer\n"
         tls tls tls tls;
       {|
+define void @__va_detached_lock_acquire() {
+entry:
+  br label %loop
+loop:
+  %old = atomicrmw xchg ptr @__va_detached_lock, i32 1 acquire, align 4
+  %got = icmp eq i32 %old, 0
+  br i1 %got, label %out, label %spin
+spin:
+  call void @__va_spin_hint()
+  br label %loop
+out:
+  ret void
+}
+define void @__va_detached_lock_release() {
+entry:
+  store atomic i32 0, ptr @__va_detached_lock release, align 4
+  ret void
+}
+define void @__va_wait_thread_exit(ptr %state) {
+entry:
+  %tidp = getelementptr i8, ptr %state, i64 61464
+  br label %loop
+loop:
+  %tid = load atomic i32, ptr %tidp acquire, align 4
+  %gone = icmp eq i32 %tid, 0
+  br i1 %gone, label %out, label %wait
+wait:
+  call void @__va_futex_wait(ptr %tidp, i32 %tid)
+  br label %loop
+out:
+  ret void
+}
+define void @__va_reap_detached() {
+entry:
+  call void @__va_detached_lock_acquire()
+  %head = load ptr, ptr @__va_detached_states
+  br label %loop
+loop:
+  %cur = phi ptr [%head, %entry], [%next, %keep], [%next2, %dofree]
+  %prev = phi ptr [null, %entry], [%cur, %keep], [%prev, %dofree]
+  %isnull = icmp eq ptr %cur, null
+  br i1 %isnull, label %done, label %check
+check:
+  %tidp = getelementptr i8, ptr %cur, i64 61464
+  %tid = load atomic i32, ptr %tidp acquire, align 4
+  %gone = icmp eq i32 %tid, 0
+  br i1 %gone, label %free, label %keep
+keep:
+  %nextp = getelementptr i8, ptr %cur, i64 40
+  %next = load ptr, ptr %nextp
+  br label %loop
+free:
+  %nextp2 = getelementptr i8, ptr %cur, i64 40
+  %next2 = load ptr, ptr %nextp2
+  %prevnull = icmp eq ptr %prev, null
+  br i1 %prevnull, label %headcase, label %linkcase
+headcase:
+  store ptr %next2, ptr @__va_detached_states
+  br label %dofree
+linkcase:
+  %pp = getelementptr i8, ptr %prev, i64 40
+  store ptr %next2, ptr %pp
+  br label %dofree
+dofree:
+  call void @__va_free_untracked(ptr %cur, i64 65536)
+  br label %loop
+done:
+  call void @__va_detached_lock_release()
+  ret void
+}
 define void @__va_scope_enter() {
 entry:
   %depth0 = load i32, ptr @__va_scope_depth
@@ -596,10 +686,20 @@ entry:
 loop:
   %live = load atomic i32, ptr @__va_detached_live acquire, align 4
   %any = icmp sgt i32 %live, 0
-  br i1 %any, label %wait, label %done
+  br i1 %any, label %wait, label %reap
 wait:
   call void @__va_futex_wait_timeout(ptr @__va_detached_live, i32 %live, i64 10000000)
   br label %loop
+reap:
+  call void @__va_reap_detached()
+  %head = load ptr, ptr @__va_detached_states
+  %empty = icmp eq ptr %head, null
+  br i1 %empty, label %done, label %reapwait
+reapwait:
+  %tidp = getelementptr i8, ptr %head, i64 61464
+  %tid = load atomic i32, ptr %tidp acquire, align 4
+  call void @__va_futex_wait_timeout(ptr %tidp, i32 %tid, i64 10000000)
+  br label %reap
 done:
   ret void
 }
@@ -687,6 +787,7 @@ pollcont:
   %pscannext = load ptr, ptr %pscannextp
   br label %pollscan
 joined:
+  call void @__va_wait_thread_exit(ptr %cur)
   call void @__va_tsan_join(ptr %cur)
   %panic = load i32, ptr %cur
   %ispanic = icmp ne i32 %panic, 0

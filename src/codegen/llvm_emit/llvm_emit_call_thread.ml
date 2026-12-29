@@ -123,10 +123,12 @@ let emit_thread_call st (result : Mir.value) origin args =
       line "  ret i32 %code";
       line "}";
       let state = S.fresh st in
-      S.line st (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 65536)" state);
+      S.line st
+        (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 65536)" state);
       let stack_base = S.fresh st in
       S.line st
-        (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 1052672)" stack_base);
+        (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 1052672)"
+           stack_base);
       (* Guard page at the low end of the child stack: overflow hits
          PROT_NONE instead of corrupting adjacent mappings. *)
       S.line st
@@ -134,7 +136,8 @@ let emit_thread_call st (result : Mir.value) origin args =
            stack_base);
       let stack = gep_i8 st stack_base 4096 in
       let tls = S.fresh st in
-      S.line st (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 131072)" tls);
+      S.line st
+        (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 131072)" tls);
       let stack_slot = gep_i8 st state 16 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack stack_slot);
       let stack_base_slot = gep_i8 st state 32 in
@@ -143,7 +146,8 @@ let emit_thread_call st (result : Mir.value) origin args =
       let tls_slot = gep_i8 st state 24 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls tls_slot);
       let alt = S.fresh st in
-      S.line st (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 8192)" alt);
+      S.line st
+        (Printf.sprintf "  %s = call ptr @__va_alloc_checked(i64 8192)" alt);
       let alt_slot = gep_i8 st state 56 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt alt_slot);
       let fn_slot = gep_i8 st state 61440 in
@@ -156,8 +160,15 @@ let emit_thread_call st (result : Mir.value) origin args =
           S.line st
             (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty) op slot))
         arg_offsets;
-      (* Clone stack slots: tramp, state, tls_base, stack, tls. *)
-      let stack_top = gep_i8 st stack (1048576 - 48) in
+      (* Clone stack slots: tramp, state, tls_base, stack_base, tls,
+         alt, child_tid. The kernel writes the child tid at
+         state+61464 (CLONE_CHILD_SETTID) and clears it with a futex
+         wake when the thread actually exits (CLONE_CHILD_CLEARTID),
+         so join can wait for real exit before freeing the child's
+         stack, TLS, and state. Waiting only for the done flag raced
+         the child's return path on its own stack. *)
+      S.line st "  call void @__va_reap_detached()";
+      let stack_top = gep_i8 st stack (1048576 - 56) in
       let slot i = gep_i8 st stack_top (i * 8) in
       S.line st (Printf.sprintf "  store ptr @%s, ptr %s" tramp (slot 0));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" state (slot 1));
@@ -166,6 +177,8 @@ let emit_thread_call st (result : Mir.value) origin args =
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" stack_base (slot 3));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" tls (slot 4));
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" alt (slot 5));
+      let child_tid = gep_i8 st state 61464 in
+      S.line st (Printf.sprintf "  store ptr %s, ptr %s" child_tid (slot 6));
       S.line st (Printf.sprintf "  call void @__va_tsan_spawn(ptr %s)" state);
       let tid = S.fresh st in
       S.line st
@@ -200,6 +213,8 @@ let emit_thread_call st (result : Mir.value) origin args =
         (Printf.sprintf "  %s = extractvalue { ptr, ptr } %s, 0" state agg);
       let free_all () =
         S.line st
+          (Printf.sprintf "  call void @__va_wait_thread_exit(ptr %s)" state);
+        S.line st
           (Printf.sprintf "  call void @__va_scope_unregister(ptr %s)" state);
         let stack_slot = gep_i8 st state 32 in
         let stack = S.fresh st in
@@ -208,16 +223,20 @@ let emit_thread_call st (result : Mir.value) origin args =
         let tls = S.fresh st in
         S.line st (Printf.sprintf "  %s = load ptr, ptr %s" tls tls_slot);
         S.line st
-          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 1052672)" stack);
+          (Printf.sprintf
+             "  call void @__va_free_untracked(ptr %s, i64 1052672)" stack);
         S.line st
-          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 131072)" tls);
+          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 131072)"
+             tls);
         let alt_slot = gep_i8 st state 56 in
         let alt = S.fresh st in
         S.line st (Printf.sprintf "  %s = load ptr, ptr %s" alt alt_slot);
         S.line st
-          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 8192)" alt);
+          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 8192)"
+             alt);
         S.line st
-          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 65536)" state)
+          (Printf.sprintf "  call void @__va_free_untracked(ptr %s, i64 65536)"
+             state)
       in
       (if origin = "detach" then (
          (* Inside a scope, detach does not unregister: the scope joins
@@ -244,7 +263,8 @@ let emit_thread_call st (result : Mir.value) origin args =
          let det_old = S.fresh st in
          S.line st
            (Printf.sprintf
-              "  %s = atomicrmw add ptr @__va_detached_live, i32 1 monotonic, align 4"
+              "  %s = atomicrmw add ptr @__va_detached_live, i32 1 monotonic, \
+               align 4"
               det_old);
          S.line st
            (Printf.sprintf "  call void @__va_state_unlock(ptr %s)" state);
