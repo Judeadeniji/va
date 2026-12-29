@@ -288,6 +288,44 @@ containing a pointer or slice, still crosses by copy or not at all in safe code.
 doubt, structure the fan-out as a scope: it is the form the compiler can reason about
 best.
 
+## What may cross to another thread
+
+Safe code cannot construct a data race. A value may cross to a child
+thread only when every byte reachable from it is copied with no
+mutable storage behind it, is immutable static data, is transferred
+once, or is internally synchronized. In practice:
+
+- Scalars, and structs, tuples, arrays, unions, and optionals made
+  only of crossable parts, cross by copy. Private fields count.
+- Inside `thread.scope`, a child may capture `const` bindings of
+  crossable type and `str` values that refer to static data (a
+  literal or a module `const`). Capturing a `var`, a slice (even
+  `[]const`, because a mutable alias may exist elsewhere), a
+  pointer, a container, or a struct containing any of those is a
+  compile error, whether the child reads or writes. That is what
+  stops a parent write racing a child read.
+- Allocator thread-safety lives in the type: concrete thread-safe
+  allocator types cross, the erased `mem.Allocator` does not.
+- A function type does not show what the function captures, so a
+  function value may cross only when the compiler knows its
+  captures: a named function, or a closure literal whose captures
+  pass the same check. A function value arriving through a
+  parameter or a struct field is rejected in safe code.
+- The child's return value crosses back through `join()` under the
+  same rule, so returning a slice is rejected at the spawn site.
+- Mutable module globals require `unsafe` at every access,
+  including inside a named function a child calls, so indirect
+  calls cannot launder a global access into safe code.
+
+The error names the fix: copy the data into the child, share it
+through a synchronized type, or wrap the spawn in `unsafe` if you
+have arranged the synchronization yourself. Races through `unsafe`
+or FFI are undefined behavior. The `sync` package (mutexes that own
+their data, frozen read-only values, channels, atomics) is designed
+but not built yet, so shared mutable state is not expressible in
+safe code today. That is a completeness debt, and the no-UB promise
+is not fully met yet.
+
 ## Cancellation with backdrop
 
 Joining answers "wait until it finishes". The other question is "ask it to stop". VA's

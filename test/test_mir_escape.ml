@@ -117,7 +117,7 @@ fn bad(box: SBox): void {
     spawn alias bypass:
     E0300: `thread.spawn` can only be called directly, for example `thread.spawn(...)`. It cannot be stored in a variable or passed around
     struct slice to spawn:
-    E0512: mutable pointer/slice argument cannot be passed to unscoped thread.spawn
+    E0514: this argument cannot cross to another thread in safe code, because field `xs`: it contains a slice, and a mutable alias of the same storage may be written concurrently (a `[]const` view does not stop that). Copy the data into the child, share it through a synchronized type, or wrap the spawn in `unsafe { ... }` if you have arranged the synchronization yourself
     local coercion ok:
     ok
     |}]

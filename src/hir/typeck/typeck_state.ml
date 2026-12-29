@@ -12,6 +12,7 @@ type ctx = {
   diags : Diagnostic.t list ref;
   decls : decls;
   unsafe_depth : int;
+  thread_scope_depth : int;
   ret_ty : Hir.ty option;
   returns : (Hir.ty * Va_base.Span.t) list ref;
   in_defer : bool;
@@ -74,6 +75,7 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     diags = ref [];
     decls;
     unsafe_depth = 0;
+    thread_scope_depth = 0;
     ret_ty = None;
     returns = ref [];
     in_defer = false;

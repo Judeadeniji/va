@@ -191,31 +191,36 @@ let result_prov ctx st instr result =
                 (List.assoc_opt callee.Mir.vid ctx.fn_refs)
                 ~default:[ callee.Mir.vname ]
         in
-        match
-          (* Imported non-generic mem helpers are not in this
+        if path = [ "thread"; "spawn" ] then
+          (* The JoinHandle is fresh; the child's captures do not flow
+             into it. Capture escape is checked at the spawn call. *)
+          result.Mir.vprov
+        else
+          match
+            (* Imported non-generic mem helpers are not in this
              module's summaries; allocation results are fresh. *)
-          if
-            List.exists
-              (fun seg -> Escape_summary.is_mem_allocation_name seg)
-              path
-            && match path with [ "mem"; _ ] | [ _ ] -> true | _ -> false
-          then Some []
-          else Escape_summary.lookup_summary ctx.summaries path
-        with
-        | Some sources ->
-            (* Summary precision: only listed arguments flow to result. *)
-            List.fold_left
-              (fun acc (i, arg) ->
-                if List.mem i sources then join_prov acc (value_prov st arg)
-                else acc)
-              result.Mir.vprov
-              (List.mapi (fun i arg -> (i, arg)) args)
-        | None ->
-            (* Unknown callee: result inherits join of every argument
+            if
+              List.exists
+                (fun seg -> Escape_summary.is_mem_allocation_name seg)
+                path
+              && match path with [ "mem"; _ ] | [ _ ] -> true | _ -> false
+            then Some []
+            else Escape_summary.lookup_summary ctx.summaries path
+          with
+          | Some sources ->
+              (* Summary precision: only listed arguments flow to result. *)
+              List.fold_left
+                (fun acc (i, arg) ->
+                  if List.mem i sources then join_prov acc (value_prov st arg)
+                  else acc)
+                result.Mir.vprov
+                (List.mapi (fun i arg -> (i, arg)) args)
+          | None ->
+              (* Unknown callee: result inherits join of every argument
                provenance (collections .view()/.as_str(), D-MEM-14). *)
-            List.fold_left
-              (fun acc arg -> join_prov acc (value_prov st arg))
-              result.Mir.vprov args)
+              List.fold_left
+                (fun acc arg -> join_prov acc (value_prov st arg))
+                result.Mir.vprov args)
   | _ -> result.Mir.vprov
 
 let transfer_instr ctx st (instr : Mir.instr) =

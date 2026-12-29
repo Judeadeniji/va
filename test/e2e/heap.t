@@ -63,10 +63,13 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     var alloc = state.gpa_allocator()
   >     var total: i32 = 0
   >     thread.scope {
-  >         const h1 = thread.spawn(fn(): i32 { return work(alloc, 1) })
-  >         const h2 = thread.spawn(fn(): i32 { return work(alloc, 2) })
-  >         const h3 = thread.spawn(fn(): i32 { return work(alloc, 3) })
-  >         const h4 = thread.spawn(fn(): i32 { return work(alloc, 4) })
+  >         // The erased mem.Allocator does not cross threads in safe
+  >         // code (its thread-safety class is not in the type), so
+  >         // sharing this GPA view is asserted with unsafe.
+  >         const h1 = unsafe { thread.spawn(fn(): i32 { return work(alloc, 1) }) }
+  >         const h2 = unsafe { thread.spawn(fn(): i32 { return work(alloc, 2) }) }
+  >         const h3 = unsafe { thread.spawn(fn(): i32 { return work(alloc, 3) }) }
+  >         const h4 = unsafe { thread.spawn(fn(): i32 { return work(alloc, 4) }) }
   >         const r1 = h1.join()
   >         const r2 = h2.join()
   >         const r3 = h3.join()

@@ -414,6 +414,12 @@ let registry =
       "This needs a hosted runtime (an operating system underneath), so \
        it        cannot be used in a freestanding build. Remove the hosted \
        import, or        drop `--freestanding`." );
+    ( "E0514",
+      "This value cannot cross to another thread in safe code, because        \
+       another thread could write the storage behind it at the same        \
+       time. Copy the data into the child, share it through a        \
+       synchronized type, or wrap the spawn in an unsafe block if you        \
+       have arranged the synchronization yourself." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

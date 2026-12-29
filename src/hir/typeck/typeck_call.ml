@@ -480,7 +480,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
               "threads are only supported on Linux x86_64 and aarch64 for now. \
                This target has no thread runtime yet, so thread.spawn and \
                thread.scope cannot run here";
-          if is_thread "spawn" then
+          if is_thread "spawn" then (
             let hargs =
               List.map
                 (fun (a : Ast.arg) ->
@@ -492,6 +492,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                   })
                 args
             in
+            Typeck_race.check_spawn ctx env span
+              (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
             let inner =
               match hargs with
               | { Hir.aexpr = { Hir.ety = Hir.Ty_fn f; _ }; _ } :: _ ->
@@ -516,8 +518,11 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
             Typeck_call_fmt.mk (Hir.Ty_join_handle inner)
               (Hir.Expr_call
                  (Hir.Call_normal, { hcallee with Hir.ety = callee_ty }, hargs))
-              span
+              span)
           else if is_thread "scope" then
+            let ctx =
+              { ctx with thread_scope_depth = ctx.thread_scope_depth + 1 }
+            in
             let hargs =
               List.map
                 (fun (a : Ast.arg) ->
