@@ -40,6 +40,7 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     unsafe { over[0] = 7 }
   >     var moved = unsafe { mem.remap_bytes(&pages, over, 64, ps * 4, ps * 16) }
   >     if moved == null { return 5 }
+  >     if !mem.ptr_is_aligned(u8, moved.?, ps * 16) { return 19 }
   >     if unsafe { moved.?[0] } != 7 { return 6 }
   >     unsafe { mem.free_bytes(&pages, moved.?, ps * 4, ps * 16) }
   >     var ar0 = heap.arena(pages, 64)
@@ -111,6 +112,36 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   exit=42
   $ ../../src/main.exe run --mode release-small heapmain.va 2>/dev/null; echo exit=$?
   exit=42
+
+Over-aligned page remap keeps its alignment in every process.
+The kernel only page-aligns a moved mapping, so growing an
+over-aligned block through mremap lost the alignment whenever
+the mapping could not grow in place (about one run in six).
+Loop fresh processes so address placement varies:
+
+  $ cat > overalign.va <<'EOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var pages = heap.page()
+  >     const ps = heap.page_size()
+  >     var over0 = mem.alloc_bytes(&pages, 64, ps * 16)
+  >     if @is_error(over0) { return 3 }
+  >     var over = over0
+  >     if !mem.ptr_is_aligned(u8, over, ps * 16) { return 4 }
+  >     unsafe { over[0] = 7 }
+  >     var moved = unsafe { mem.remap_bytes(&pages, over, 64, ps * 4, ps * 16) }
+  >     if moved == null { return 5 }
+  >     if !mem.ptr_is_aligned(u8, moved.?, ps * 16) { return 6 }
+  >     if unsafe { moved.?[0] } != 7 { return 7 }
+  >     unsafe { mem.free_bytes(&pages, moved.?, ps * 4, ps * 16) }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe build -o overalign overalign.va 2>/dev/null; echo build=$?
+  build=0
+  $ fails=0; for i in $(seq 1 100); do ./overalign; rc=$?; if [ $rc -ne 42 ]; then fails=$((fails + 1)); fi; done; echo fails=$fails
+  fails=0
 
 Freestanding builds reject the hosted page and GPA allocators:
   $ cat > freestanding_heap.va <<'EOF'

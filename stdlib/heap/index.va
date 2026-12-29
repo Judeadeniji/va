@@ -352,9 +352,15 @@ fn page_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u
         return buf
     }
     const ps = page_size()
-    if ps != 0 && builtin.os == builtin.Os.linux {
+    if ps != 0 && align <= ps && builtin.os == builtin.Os.linux {
         // Grow the mapping itself where the OS allows it. The
-        // header offset from the base is preserved by mremap.
+        // header offset from the base is preserved by mremap, but
+        // the kernel only page-aligns the new base, so this path
+        // can only promise alignment up to the page size. An
+        // over-aligned block that mremap moves would land at an
+        // arbitrary page offset and lose its alignment; those
+        // grows take the allocate-copy-free path below, which
+        // constructs the alignment from scratch.
         const offset = user - header.base
         const need = checked_add(offset, new)
         if need != null {
