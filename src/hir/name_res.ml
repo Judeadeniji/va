@@ -33,6 +33,10 @@ let empty = { scopes = [ [] ]; module_syms = [] }
 let with_module module_syms = { scopes = [ [] ]; module_syms }
 let push_scope env = { env with scopes = [] :: env.scopes }
 
+(* Checked-dead declarations shadow module symbols while checked. *)
+let shadow_module env syms =
+  { scopes = [ [] ]; module_syms = syms @ env.module_syms }
+
 let define env sym =
   match env.scopes with
   | [] -> ({ env with scopes = [ [ sym ] ] }, false)

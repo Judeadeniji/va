@@ -42,6 +42,10 @@ val empty : env
 val with_module : symbol list -> env
 val push_scope : env -> env
 
+val shadow_module : env -> symbol list -> env
+(** Module symbols shadowing the environment's own, for checking declarations
+    that are dead for non-target reasons. *)
+
 val define : env -> symbol -> env * bool
 (** [define env sym] adds [sym] to the innermost scope; the flag is [true] when
     the same scope already defined that name (redeclaration, distinct from

@@ -315,21 +315,18 @@ Check the other target explicitly, for example
 `va check --target x86_64-windows prog.va`, to catch errors in the
 branch this target skipped.
 
-Top-level `if` is deliberately conservative about declarations that
-are dead for non-target reasons, such as a constant flag or an
-optimize check. The taken branch's declarations become part of the
-module. The dead branch's declarations are still type-checked, with
-errors reported and warnings suppressed, but nothing from them is
-exported or compiled, and their names shadow the taken names only
-while they are being checked. That means a dead declaration may not
-freely build on other dead declarations the way taken code does: in
-particular, a dead type is not registered the way a taken type is, so
-a dead function using a dead type of the same name as a taken type
-sees the taken one. Keep checked-dead declarations simple and
-self-contained, or make the condition a target fact when the branch
-is really per-platform. Only declarations may appear inside a
-top-level `if`; a statement there is an error, unless the branch is
-target-proven dead and skipped entirely.
+Declarations dead for non-target reasons, such as a constant flag
+or an optimize check, type-check as if the branch were enabled.
+The taken branch's declarations become part of the module. The dead
+branch's declarations are checked with errors reported and warnings
+suppressed, and they may build on each other and on taken
+declarations exactly as taken code does: a dead function may use a
+dead struct, enum, alias, constant, or function from the same
+block, and dead names shadow taken names of the same name while
+they are being checked. Nothing dead is exported or compiled, and
+taken code cannot see dead declarations. Only declarations may
+appear inside a top-level `if`; a statement there is an error,
+unless the branch is target-proven dead and skipped entirely.
 
 The same branch form works for the other constants:
 

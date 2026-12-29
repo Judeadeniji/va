@@ -563,50 +563,17 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       pruned.fitems
   in
   (* Check dead top-level declarations (constant-flag and optimize
-     branches): errors count, warnings do not, and nothing is spliced
-     into the module. Their own names shadow the taken branch's. *)
+     branches) as if enabled: errors count, warnings do not, and
+     nothing is spliced into the module, exported, or compiled. *)
   (match !dead_top_items with
   | [] -> ()
   | dead_items ->
-      let dead_env =
-        Typeck_decls.module_env checker ctx
-          { pruned with Ast.fitems = dead_items }
+      let dead_items =
+        (expand_module_destructuring
+           { pruned with Ast.fitems = List.rev dead_items })
+          .Ast.fitems
       in
-      let dead_symbols = Name_res.module_symbols dead_env in
-      let env_for item =
-        let own_name =
-          match item.Ast.idesc with
-          | Ast.Item_fn f -> Some f.fname.name
-          | Ast.Item_struct st -> Some st.sname.name
-          | Ast.Item_enum en -> Some en.ename.name
-          | Ast.Item_type_alias a -> Some a.tname.name
-          | Ast.Item_binding b -> (
-              match b.bpattern.pat_desc with
-              | Ast.Pat_name id -> Some id.name
-              | _ -> None)
-          | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid -> None
-        in
-        List.fold_left
-          (fun env sym -> fst (Name_res.define env sym))
-          (Name_res.push_scope env)
-          (List.filter
-             (fun (sym : Name_res.symbol) -> Some sym.sname <> own_name)
-             dead_symbols)
-      in
-      let before = !(ctx.diags) in
-      List.iter
-        (fun item ->
-          ignore (Typeck_item.check_item checker ctx (env_for item) item))
-        dead_items;
-      let fresh, old =
-        List.partition (fun d -> not (List.memq d before)) !(ctx.diags)
-      in
-      ctx.diags :=
-        old
-        @ List.filter
-            (fun (d : Va_base.Diagnostic.t) ->
-              d.severity = Va_base.Diagnostic.Error)
-            fresh);
+      Typeck_dead.check checker ctx env pruned dead_items);
   let reexport_of alias =
     match List.assoc_opt alias import_aliases with
     | Some literal -> List.assoc_opt literal ctx.module_ids

@@ -419,3 +419,42 @@ fn f(): i32 {
       return %v5
     }
     |}]
+
+let%expect_test "checked-dead block builds on its own declarations" =
+  Test_harness.print_hir_errors
+    {|struct Point { pub x: i32 }
+fn make(): Point { return Point { x: 1 } }
+const FLAG: bool = false
+if FLAG {
+    struct Point { pub x: i32, pub y: i32 }
+    fn make(): Point { return Point { x: 1, y: 2 } }
+    fn total(p: Point): i32 { return p.x + p.y }
+    fn use_it() { return total(make()) }
+    enum Color { Red, Green }
+    fn pick(): Color { return Color.Red }
+    type Alias = Point
+    fn via_alias(a: Alias): i32 { return total(a) }
+    comptime const N = 3
+    fn arr(): [N]i32 { return [1, 2, 3] }
+    const answer: i32 = 42
+    fn get_answer(): i32 { return answer }
+}
+fn f(): i32 { return make().x }
+|};
+  [%expect {| ok |}]
+
+let%expect_test "checked-dead declarations do not leak or hide errors" =
+  Test_harness.print_hir_errors
+    {|const FLAG: bool = false
+if FLAG {
+    struct Point { pub x: i32 }
+    fn bad(p: Point): i32 { return p.y }
+    fn hidden(): i32 { return 1 }
+}
+fn f(): i32 { return hidden() }
+|};
+  [%expect
+    {|
+    E0203: type Point has no field `y`
+    E0200: `hidden` is not defined here. Check the spelling, or declare it before this point
+    |}]

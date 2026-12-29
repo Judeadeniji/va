@@ -66,10 +66,34 @@ let collect_decls ctx (file : Ast.file) : decls =
           | _ -> ())
       | Ast.Item_test _ | Ast.Item_comptime _ | Ast.Item_invalid -> ())
     file.fitems;
+  (* Declarations already in [ctx] stay visible unless this file
+     redeclares the name, in which case the file's declaration shadows
+     it. Checked-dead top-level branches rely on this: their types
+     register like taken types and shadow taken names while checked,
+     and field types may reference taken declarations. *)
+  let shadowed name =
+    List.exists (fun (n, _, _) -> n = name) !structs
+    || List.exists (fun (n, _, _, _) -> n = name) !enums
+    || List.mem_assoc name !aliases
+  in
+  let base_structs =
+    List.filter (fun (n, _, _) -> not (shadowed n)) ctx.decls.structs
+  in
+  let base_enums =
+    List.filter (fun (n, _, _, _) -> not (shadowed n)) ctx.decls.enums
+  in
+  let base_aliases =
+    List.filter (fun (n, _) -> not (shadowed n)) ctx.decls.aliases
+  in
   let ctx0 =
     {
       ctx with
-      decls = { structs = !structs; enums = !enums; aliases = !aliases };
+      decls =
+        {
+          structs = !structs @ base_structs;
+          enums = !enums @ base_enums;
+          aliases = !aliases @ base_aliases;
+        };
     }
   in
   (* Second pass: resolve fields/variants with all names in scope. *)
@@ -107,7 +131,13 @@ let collect_decls ctx (file : Ast.file) : decls =
   in
   (* D-TYP-4: a struct/enum containing itself by value has infinite
      size; indirection (pointer, slice, str, fn) breaks the cycle. *)
-  let decls = { structs; enums; aliases = !aliases } in
+  let decls =
+    {
+      structs = structs @ base_structs;
+      enums = enums @ base_enums;
+      aliases = !aliases @ base_aliases;
+    }
+  in
   let ctx1 = { ctx with decls } in
   let rec contains stack ty =
     match ty with
