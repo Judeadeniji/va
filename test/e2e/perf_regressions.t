@@ -528,3 +528,12 @@ backtraces still name every frame.
      0: inner
      1: outer
      2: main
+
+Release binaries drop the symbol table; panic backtraces come from
+runtime frame names and still work.
+
+  $ ../../src/main.exe build --release-fast dbg_panic.va -o dbg_panic_fast && ./dbg_panic_fast 2>&1 | tail -4; true
+  stack backtrace:
+     0: inner
+     1: outer
+     2: main

@@ -163,6 +163,21 @@ let dynamic_linker (target : Target.t) dirs =
   in
   find_in_dirs (dirs @ extra) names
 
+(* Release binaries drop the symbol table (about a quarter of a
+   small hello-world binary). Panic backtraces come from frame
+   names the runtime pushes, not the symbol table, so they are
+   unaffected; debug builds keep symbols for external debuggers
+   and profilers. *)
+let strip_args (target : Target.t) =
+  match target.optimize with
+  | Target.Debug -> []
+  | Target.Release_safe | Target.Release_fast | Target.Release_small -> (
+      match target.os with
+      | Target.Macos -> [ "-x" ]
+      | Target.Windows -> []
+      | Target.Linux | Target.Freebsd | Target.Wasi | Target.Freestanding ->
+          [ "--strip-all" ])
+
 let link_linux_libc ~libs (target : Target.t) ~obj ~output =
   let dirs = libc_triple_dirs target in
   let abi = Target.abi_to_string target.abi in
@@ -247,9 +262,10 @@ let link_linux_libc ~libs (target : Target.t) ~obj ~output =
               dirs
           in
           run_command "ld.lld"
-            ((match interp with
-               | Some path -> [ "--dynamic-linker"; path ]
-               | None -> [ "-static" ])
+            (strip_args target
+            @ (match interp with
+              | Some path -> [ "--dynamic-linker"; path ]
+              | None -> [ "-static" ])
             @ [ crt1; crti; obj ] @ search_args
             @ (if target.link_static then [ "--start-group" ] else [])
             @ [ libc ]
@@ -280,16 +296,23 @@ let rec link ?(libs = []) (target : Target.t) ~obj ~output =
     match (target.arch, target.os) with
     | Target.Wasm32, _ ->
         run_command "wasm-ld"
-          [
-            "--no-entry"; "--export-all"; "--allow-undefined"; "-o"; output; obj;
-          ]
+          ([
+             "--no-entry";
+             "--export-all";
+             "--allow-undefined";
+             "-o";
+             output;
+             obj;
+           ]
+          @ strip_args target)
     | _, Target.Linux when Target.uses_libc target ->
         link_linux_libc ~libs target ~obj ~output
     | _, _ -> (
         match target.os with
         | Target.Linux | Target.Freebsd | Target.Wasi | Target.Freestanding ->
             run_command "ld.lld"
-              ([ "-e"; Target.entry_symbol target; "-o"; output; obj ]
+              (strip_args target
+              @ [ "-e"; Target.entry_symbol target; "-o"; output; obj ]
               @ (if libs <> [] && target.arch = Target.X86_64 then
                    [ "--dynamic-linker"; "/lib64/ld-linux-x86-64.so.2" ]
                  else [])
@@ -324,6 +347,7 @@ let rec link ?(libs = []) (target : Target.t) ~obj ~output =
                  obj;
                  "-lSystem";
                ]
+              @ strip_args target
               @ List.concat_map (fun l -> [ "-l" ^ l ]) libs)
         | Target.Windows ->
             (* Default Windows is abi none: kernel32 only, no CRT. The

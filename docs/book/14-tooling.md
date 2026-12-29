@@ -133,7 +133,10 @@ generation, so small functions are inlined into their callers, parameter slots b
 and dead code is removed. Panics, error unions, and backtraces keep working the same way in every
 mode; only the speed and size of the result change. Debug mode runs only light cleanup (parameter
 slots become registers, obvious folds) with no inlining, so the code you run maps closely to the
-code you wrote and backtraces stay literal, while tight loops do not pay for stack slots.
+code you wrote and backtraces stay literal, while tight loops do not pay for stack slots. Release
+binaries also drop the symbol table; panic backtraces are unaffected because they come from frame
+names the runtime records, not from symbols, but external debuggers and profilers see less, so use
+a debug build for those.
 
 ### The object cache
 
