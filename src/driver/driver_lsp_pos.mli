@@ -37,6 +37,10 @@ val path_of_uri : string -> string
     ([file:///c%3A/path]) becomes [c:/path]. Non-file URIs pass through
     unchanged. *)
 
+val normalize_path : string -> string
+(** Collapse [.] and [..] segments and unify separators, so two spellings of
+    one file compare equal. *)
+
 val uri_of_path : string -> string
 (** [file://] URI for a filesystem path, percent-encoded, with [.] and [..]
     segments collapsed so the URI spells the file the way the editor already has

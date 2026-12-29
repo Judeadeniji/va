@@ -3,11 +3,10 @@ open Driver_lsp_decls
 open Driver_lsp_resolve
 
 (* The declaration at a cursor, plus whether rename must stay away
-   from this occurrence. Record field names, named arguments, pattern
-   fields, and import strings resolve for definition and hover, but
-   renaming from them would miss the very occurrence clicked, because
-   occurrence search covers dot uses and declarations. Those return
-   [definition_only = true]. *)
+   from this occurrence. Occurrence search covers record field names,
+   named arguments, and pattern fields, so rename may start from them.
+   An import string is the exception: it names a file, not a
+   declaration, and returns [definition_only = true]. *)
 type resolved = { decl : decl; definition_only : bool }
 
 let plain decl = { decl; definition_only = false }
@@ -105,7 +104,7 @@ let field_context_at ~roots ~documents ~uri target text offset =
           | Some type_decl ->
               members_of_type ~roots ~documents ~uri target text type_decl
               |> List.find_opt (fun d -> d.dname = name && d.dkind = KField)
-              |> Option.map definition_only
+              |> Option.map plain
           | None -> None)
       | Driver_lsp_field_at.Named_arg (chain, name) -> (
           match
@@ -119,13 +118,13 @@ let field_context_at ~roots ~documents ~uri target text offset =
               with
               | Some (_, span, rendered) ->
                   Some
-                    (definition_only
+                    (plain
                        (make ~uri:callee.duri ~kind:KParam ~name ~span
                           ~full:span ~detail:rendered ()))
               | None ->
                   callee.dchildren
                   |> List.find_opt (fun d -> d.dname = name)
-                  |> Option.map definition_only)
+                  |> Option.map plain)
           | None -> None)
       | Driver_lsp_field_at.Shorthand _ -> None)
 

@@ -317,29 +317,10 @@ let run ~target ~format_source =
         with
         | None -> respond id (JArr [])
         | Some info ->
-            let occurrences =
-              Driver_lsp_refs.occurrences_of ~roots:!roots ~documents:!documents
-                ~target uri text info
-            in
-            let occurrences =
-              if include_declaration then occurrences
-              else
-                match info.Driver_lsp_refs.decl with
-                | Some decl ->
-                    List.filter
-                      (fun (doc_uri, _, (start, _)) ->
-                        not
-                          (doc_uri = decl.duri
-                          && start = decl.dspan.Span.start_off))
-                      occurrences
-                | None -> occurrences
-            in
             respond id
-              (JArr
-                 (List.map
-                    (fun (doc_uri, doc_text, (start, stop)) ->
-                      location_json doc_uri doc_text start stop)
-                    occurrences)))
+              (Driver_lsp_refs.locations_json ~include_declaration info
+                 (Driver_lsp_refs.occurrences_of ~roots:!roots
+                    ~documents:!documents ~target uri text info)))
     | "textDocument/prepareRename" -> (
         let uri, text, offset = doc_params params in
         match
@@ -367,39 +348,10 @@ let run ~target ~format_source =
             uri text offset
         with
         | Some info when Driver_lsp_refs.renameable info && new_name <> "" ->
-            let by_uri =
-              Driver_lsp_refs.occurrences_of ~roots:!roots ~documents:!documents
-                ~target uri text info
-              |> List.fold_left
-                   (fun acc (doc_uri, doc_text, span) ->
-                     let edits =
-                       Option.value (List.assoc_opt doc_uri acc) ~default:[]
-                     in
-                     (doc_uri, (doc_text, span) :: edits)
-                     :: List.remove_assoc doc_uri acc)
-                   []
-            in
             respond id
-              (JObj
-                 [
-                   ( "changes",
-                     JObj
-                       (List.map
-                          (fun (doc_uri, edits) ->
-                            ( doc_uri,
-                              JArr
-                                (List.map
-                                   (fun (doc_text, (start, stop)) ->
-                                     JObj
-                                       [
-                                         ( "range",
-                                           Driver_lsp_pos.range_json doc_text
-                                             start stop );
-                                         ("newText", JStr new_name);
-                                       ])
-                                   (List.rev edits)) ))
-                          by_uri) );
-                 ])
+              (Driver_lsp_refs.workspace_edit_json info ~new_name
+                 (Driver_lsp_refs.occurrences_of ~roots:!roots
+                    ~documents:!documents ~target uri text info))
         | _ -> respond id JNull)
     | "textDocument/completion" ->
         let uri, text, offset = doc_params params in
