@@ -45,9 +45,10 @@ Every change in `src/` and `stdlib/` must uphold these ratified `v0.1` invariant
    - Never introduce a global default allocator, hidden background thread pool, or implicit heap allocation.
    - Dynamic allocation takes an explicit `mem.Allocator` (`D-MEM-2`), a lexical/call-frame region (`D-MEM-14`), or a caller-provided slice (`on_buf`).
    - `v0.1` concurrency is **1:1 OS threads only** (`D-CON-1`). Color-free M:N tasks, the netpoller, `net`, and `#[blocking]` FFI handoff are deferred post-`v0.1` inside an explicit `Allocator`-backed `Executor`.
-5. **No User Generics in `v0` (`D-TYP-21`):**
-   - Reject user-defined generic type parameters in `v0` syntax.
-   - Only built-in compiler-parameterized constructs (`T | E`, `?T`, `[]T`, `thread.JoinHandle(T)` per `D-CON-2`) and concrete vtable fat pointers (`mem.Allocator`, `io.Reader`, `io.Writer`) exist in `v0`.
+5. **Type Functions (`docs/decisions/0074-type-functions.md`):**
+   - User generics are type functions: `fn List(T: type): type`, with no `comptime` keyword on the type parameter. Each instantiation is monomorphized and checked on its own; errors name the instantiation.
+   - Templates are collected from the current module only for now; cross-module generic calls are not supported yet and must land before stdlib collections rely on them.
+   - Built-in compiler-parameterized constructs (`T | E`, `?T`, `[]T`, `thread.JoinHandle(T)`) and concrete vtable fat pointers (`mem.Allocator`, `io.Reader`, `io.Writer`) remain.
 6. **Syntax & Namespace Discipline (`D-STD-1`, `D-CON-1`, `D-CON-15`):**
    - Attributes use `#[attr]` (e.g., `#[tag("slow")]`, `#[allow(...)]`). `@` is strictly reserved for compiler intrinsics (`@intrinsic`).
    - Standard library packages use short top-level paths (`import "collections"`, `import "backdrop"`, `import "builtin"`)—never a `std.` root prefix.

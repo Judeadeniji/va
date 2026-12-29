@@ -29,8 +29,9 @@ declaration
   | comptime-if-item ;
 
 fn-decl = "fn" , ident , params , [ ":" , type ] , block ;
-  (* No type parameters: user generics do not exist in v0 (D-TYP-21).
-     "fn name<T>(...)" is rejected with E0110. *)
+  (* Type parameters are ordinary parameters of type "type":
+     fn List(T: type): type. No angle brackets, and no comptime
+     keyword on a type parameter. *)
 
 extern-decl = "extern" , string-literal , "fn" , ident , params ,
               [ ":" , type ] , [ block ] ;
@@ -100,9 +101,9 @@ type-member
 
 type-atom
   = path , [ "(" , type , { "," , type } , [ "," ] , ")" ]
-      (* Applied form is only for compiler-parameterised types such as
-         thread.JoinHandle(i32) (D-CON-2); HIR rejects the rest.
-         "Foo<T>" is rejected with E0110 (D-TYP-21). *)
+      (* Applied form names a type function instantiation such as
+         List(i32), or a compiler-parameterised type such as
+         thread.JoinHandle(i32). "Foo<T>" is rejected. *)
   | "error"
   | "null"
   | literal                                  (* literal types *)
@@ -121,6 +122,9 @@ path = ident , { "." , ident } ;
 
 pattern
   = "_"
+  | type                                     (* union member: case i32,
+                                                case []u8 => |v|,
+                                                case Point => |p| *)
   | ident                                    (* binding *)
   | path                                     (* Color.Red *)
   | path , "{" , pat-field , { "," , pat-field } , [ "," ] , "}"

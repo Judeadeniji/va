@@ -45,7 +45,13 @@ fn main(): void | io.IoError {
 - Methods are free functions with `self` first: `fn sum(self: *Point): i32`,
   called as `p.sum()`. No `impl` blocks, no classes.
 - Struct fields are private unless `pub` per field.
-- No user generics. No implicit numeric conversion.
+- Generics are type functions: `fn max(T: type, a: T, b: T): T`, and
+  `fn List(T: type): type` returning `struct { ... }`. No `comptime` keyword
+  on a type parameter, no angle brackets. Templates are same-module only
+  for now.
+- General unions narrow: `case i32 { ... }`, `case str => |s| { ... }`,
+  `if x is i32 { ... }`. Exhaustiveness is checked.
+- No implicit numeric conversion.
 - Binary name defaults to the entry stem: `prog.va` builds `prog`.
 - Exit codes: 0 ok, 1 compile/test failure, 2 usage, 101 panic.
 - `va` alone prints grouped help. `va help <cmd>` for subcommand help.

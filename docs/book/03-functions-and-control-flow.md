@@ -84,3 +84,29 @@ fn main(): i32 {
 That program returns 40: the return value is taken before the deferred block
 runs. Use `defer` for cleanup such as closing a handle, not for changing a
 result. `return` inside `defer` or `errdefer` is an error.
+
+## Union narrowing
+
+A general union such as `i32 | str` narrows by member type in
+`switch`, and with the `is` test in `if` and `while`:
+
+```va
+fn describe(x: i32 | str): i32 {
+  switch x {
+    case i32 { return x }
+    case str => |s| { return 7 }
+  }
+}
+
+fn main(): i32 {
+  return describe(42)
+}
+```
+
+Inside an arm the scrutinee has the member type, and the arrow form
+binds the payload under a new name. Named and applied member types
+take the arrow form, for example `case Point => |p|`, so they cannot
+be confused with a record pattern. A switch must cover every member
+or add an `else` arm. In `if x is i32`, the then branch sees `x` as
+`i32` and the else branch sees the remaining members. Assigning to a
+narrowed name ends the narrowing.
