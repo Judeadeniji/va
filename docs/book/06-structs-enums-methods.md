@@ -4,7 +4,7 @@ VA has no classes. Data and behavior are separate: a `struct` is a named record 
 
 This chapter covers structs, methods, interfaces as explicit values, enums, visibility, namespaces, layout, and the attributes you will meet on declarations. Error sets, which are enums with a twist, get a preview here and a full treatment in [Errors and optionals](07-errors-and-optionals.md).
 
-Every complete program here compiles and runs as shown, with its output in the block after it, except the ones in "Common mistakes", which fail on purpose so you can see the real diagnostic. Short pieces of code that are not complete programs are marked as fragments.
+Every complete program here compiles and runs as shown, with its output in the block after it, except the ones in "Common mistakes", which fail on purpose so you can see the real diagnostic. Short pieces of code that are not complete programs are marked as fragments. As in chapter 5, programs propagate the possible printing error with `?`; [Errors and optionals](07-errors-and-optionals.md) is the full treatment.
 
 ## Structs
 
@@ -12,19 +12,20 @@ A struct declaration names a record type and its fields. Fields are private by d
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 struct Point { pub x: i32, pub y: i32 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     var p = Point { x: 40, y: 2 }
-    fmt.println("{} {}", [p.x, p.y])
+    fmt.println("{} {}", [p.x, p.y])?
     p.x += 1
-    fmt.println("{}", [p.x + p.y])
+    fmt.println("{}", [p.x + p.y])?
 
     var a = Point { x: 1, y: 2 }
     var b = a
     b.x = 99
-    fmt.println("{} {}", [a.x, b.x])
-    fmt.println("{}", [a == Point { x: 1, y: 2 }])
+    fmt.println("{} {}", [a.x, b.x])?
+    fmt.println("{}", [a == Point { x: 1, y: 2 }])?
     return
 }
 ```
@@ -44,6 +45,7 @@ Structs nest, and access chains with dots:
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 struct Point { pub x: i32, pub y: i32 }
 struct Rect { pub origin: Point, pub w: i32, pub h: i32 }
 
@@ -51,9 +53,9 @@ fn area(self: *Rect): i32 {
     return self.w * self.h
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const r = Rect { origin: Point { x: 1, y: 2 }, w: 6, h: 7 }
-    fmt.println("{} {}", [r.origin.x, r.area()])
+    fmt.println("{} {}", [r.origin.x, r.area()])?
     return
 }
 ```
@@ -98,6 +100,7 @@ A method is a free function whose first parameter is named `self`. The receiver 
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 struct Point { pub x: i32, pub y: i32 }
 struct Counter { pub n: i32 }
 
@@ -110,14 +113,14 @@ fn bump(self: *Counter): void {
     return
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     var p = Point { x: 40, y: 2 }
-    fmt.println("{}", [p.sum()])
-    fmt.println("{}", [sum(&p)])
+    fmt.println("{}", [p.sum()])?
+    fmt.println("{}", [sum(&p)])?
 
     var c = Counter { n: 41 }
     c.bump()
-    fmt.println("{}", [c.n])
+    fmt.println("{}", [c.n])?
     return
 }
 ```
@@ -138,23 +141,24 @@ VA has no trait or interface declarations, and no implicit satisfaction. An inte
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 struct Sink {
-    pub write: fn(msg: str): void
+    pub write: fn(msg: str): void | io.IoError
 }
 
-fn emit(sink: Sink, msg: str): void {
-    sink.write(msg)
+fn emit(sink: Sink, msg: str): void | io.IoError {
+    sink.write(msg)?
     return
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const prefix = "log: "
-    const write = fn(msg: str): void {
-        fmt.println("{}{}", [prefix, msg])
+    const write = fn(msg: str): void | io.IoError {
+        fmt.println("{}{}", [prefix, msg])?
         return
     }
     const console = Sink { write: write }
-    emit(console, "ready")
+    emit(console, "ready")?
     return
 }
 ```
@@ -173,6 +177,7 @@ An enum is a sum type: a value is exactly one of its variants, and a variant may
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 enum Shape {
     Circle(radius: f64),
     Rect(w: f64, h: f64),
@@ -187,12 +192,12 @@ fn area(s: Shape): f64 {
     }
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const a = Shape.Rect(w: 2.0, h: 3.0)
     const b = Shape.Circle(radius: 1.0)
-    fmt.println("{} {}", [area(a), area(b)])
-    fmt.println("{}", [a == Shape.Rect(w: 2.0, h: 3.0)])
-    fmt.println("{}", [a == b])
+    fmt.println("{} {}", [area(a), area(b)])?
+    fmt.println("{}", [a == Shape.Rect(w: 2.0, h: 3.0)])?
+    fmt.println("{}", [a == b])?
     return
 }
 ```
@@ -211,13 +216,14 @@ Enum values do not convert to integers implicitly. Tag-only enums, where no vari
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 enum Color { Red, Green, Blue }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const c = Color.Green
-    fmt.println("{}", [c == Color.Green])
-    fmt.println("{}", [c != Color.Red])
-    fmt.println("{}", [i32(c)])
+    fmt.println("{}", [c == Color.Green])?
+    fmt.println("{}", [c != Color.Red])?
+    fmt.println("{}", [i32(c)])?
     return
 }
 ```
@@ -238,6 +244,7 @@ Writing `enum(error)` declares an error set: an enum whose values can travel in 
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 enum(error) ParseError { Empty, TooBig }
 
 fn parse(n: i32): i32 | ParseError {
@@ -247,11 +254,11 @@ fn parse(n: i32): i32 | ParseError {
     return n
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const r = parse(42)
     switch r {
-        case i32 => |v| { fmt.println("ok {}", [v]) }
-        case ParseError => |e| { fmt.println("failed") }
+        case i32 => |v| { fmt.println("ok {}", [v])? }
+        case ParseError => |e| { fmt.println("failed")? }
     }
     return
 }
@@ -267,15 +274,16 @@ Visibility has three levels, and the default is private. No modifier means visib
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 pub(package) struct Token { pub(package) value: i32 }
 
 pub(package) fn make(): Token {
     return Token { value: 42 }
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const t = make()
-    fmt.println("{}", [t.value])
+    fmt.println("{}", [t.value])?
     return
 }
 ```
@@ -292,15 +300,16 @@ Types and values live in separate namespaces, so a type and a value may share a 
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 struct Meter { pub value: i32 }
 
 fn Meter(n: i32): Meter {
     return Meter { value: n }
 }
 
-fn main(): void {
+fn main(): void | io.IoError {
     const m = Meter(42)
-    fmt.println("{}", [m.value])
+    fmt.println("{}", [m.value])?
     return
 }
 ```
@@ -317,15 +326,16 @@ Struct layout is deterministic: fields in declaration order, each at its natural
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 struct Mixed { pub a: u8, pub b: i64, pub c: u8 }
 struct Point { pub x: i32, pub y: i32 }
 
-fn main(): void {
-    fmt.println("size {}", [@size_of(Mixed)])
-    fmt.println("offset b {}", [@offset_of(Mixed, b)])
-    fmt.println("offset c {}", [@offset_of(Mixed, c)])
-    fmt.println("size Point {}", [@size_of(Point)])
-    fmt.println("align {}", [@align_of(Mixed)])
+fn main(): void | io.IoError {
+    fmt.println("size {}", [@size_of(Mixed)])?
+    fmt.println("offset b {}", [@offset_of(Mixed, b)])?
+    fmt.println("offset c {}", [@offset_of(Mixed, c)])?
+    fmt.println("size Point {}", [@size_of(Point)])?
+    fmt.println("align {}", [@align_of(Mixed)])?
     return
 }
 ```
@@ -346,6 +356,7 @@ Attributes use `#[...]` and sit on the line above a declaration. Three you will 
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 #[inline]
 fn double(x: i32): i32 {
     return x * 2
@@ -361,10 +372,10 @@ fn handler(code: i32): i32 {
     return 42
 }
 
-fn main(): void {
-    fmt.println("{}", [double(21)])
-    fmt.println("{}", [twice(21)])
-    fmt.println("{}", [handler(7)])
+fn main(): void | io.IoError {
+    fmt.println("{}", [double(21)])?
+    fmt.println("{}", [twice(21)])?
+    fmt.println("{}", [handler(7)])?
     return
 }
 ```

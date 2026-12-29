@@ -208,8 +208,8 @@ const fmt = @import("fmt")
 enum(error) E { Bad }
 
 fn attempt(fail: bool): i32 | E {
-    errdefer { fmt.println("cleanup after failure", []) }
-    defer { fmt.println("always", []) }
+    errdefer { _ = fmt.println("cleanup after failure", []) }
+    defer { _ = fmt.println("always", []) }
     if fail { return E.Bad }
     return 42
 }
@@ -267,11 +267,11 @@ var g: i32 = 0
 fn boom(): void {
     defer {
         unsafe { g = g + 1 }
-        fmt.println("defer ran g={}", [unsafe { g }])
+        _ = fmt.println("defer ran g={}", [unsafe { g }])
         unsafe { g = g + 100 }
     }
     errdefer {
-        fmt.println("errdefer ran", [])
+        _ = fmt.println("errdefer ran", [])
         unsafe { g = g + 10 }
     }
     panic("boom")

@@ -244,11 +244,11 @@ fn main(): void {
         total += x
     }
     _ = fmt.println("{} {}", [xs[0], total])
-    const view: []i32 = xs[1..3]
+    const view: []const i32 = xs[1..3]
     _ = fmt.println("{} {} {}", [view[0], view[1], view.len])
-    const whole: []i32 = xs
-    const tail: []i32 = xs[1..]
-    const head: []i32 = xs[..2]
+    const whole: []const i32 = xs
+    const tail: []const i32 = xs[1..]
+    const head: []const i32 = xs[..2]
     const empty: []i32 = []
     _ = fmt.println("{} {} {} {}", [whole.len, tail.len, head.len, empty.len])
     const inferred = [10, 20, 30]
@@ -266,9 +266,10 @@ Output:
 ```
 
 Writing through a mutable slice writes into the backing array, and elements of a `const` array cannot be assigned,
-because mutability comes from the binding. A slice type can also say the view itself is read-only: `[]const T` is a
-slice you cannot write through. A mutable `[]T` converts to `[]const T` implicitly, which is how read-only APIs
-accept either. The reverse does not convert, and assigning through a `[]const T` is a compile error. Text bytes
+because mutability comes from the binding. That is why the slices above are annotated `[]const i32`: slicing a `const`
+array yields a read-only view, and it does not bind as the mutable `[]i32`. A slice type can also say the view itself
+is read-only in general: `[]const T` is a slice you cannot write through. A mutable `[]T` converts to `[]const T`
+implicitly, which is how read-only APIs accept either. The reverse does not convert, and assigning through a `[]const T` is a compile error. Text bytes
 are the common case: `mem.bytes_from_str` returns `[]const u8`, because the bytes belong to the string.
 
 ```va

@@ -56,7 +56,7 @@ binding keyword. `main` may return `void`, an integer exit code, or
 | `void` | No value. |
 | `[N]T` | Array of N elements of T. |
 | `[]T` | Slice: view over elements with a length. |
-| `[]const T` | Read-only slice view. `[]T` converts to it implicitly. |
+| `[]const T` | Read-only slice view. `[]T` converts to it implicitly; slicing a `const` array yields it. |
 | `[T, U]` | Tuple. |
 | `?T` | Optional: a T or `null`. |
 | `*T` | Pointer to one T. Never null; use `?*T` if it may be absent. |

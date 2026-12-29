@@ -219,7 +219,7 @@ code survives the rule tightening.
 ## Unchecked indexing
 
 ```va
-fn first(xs: []i32): i32 {
+fn first(xs: []const i32): i32 {
     unsafe {
         return @unchecked_index(xs, 0)
     }
@@ -231,7 +231,8 @@ fn main(): i32 {
 }
 ```
 
-Normal indexing is bounds-checked and panics out of range.
+The parameter is `[]const i32` because slicing the `const` array in `main`
+yields a read-only view. Normal indexing is bounds-checked and panics out of range.
 `@unchecked_index` skips the check for hot loops where you have already
 proven the index valid. It requires `unsafe`, and an out-of-range index is
 undefined behavior, not a panic. The burden of proof moved to you; leave a

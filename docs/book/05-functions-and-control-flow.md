@@ -4,7 +4,7 @@ Functions are how a VA program is organized, and control flow is how it decides 
 
 Two ideas run through everything below. First, leaving a function with a value is always spelled `return`. Second, `if` and `switch` are expressions: they can produce a value, and when they do, the last expression of each arm is that value. Keeping those two rules separate is most of learning VA control flow.
 
-Every complete program here compiles and runs as shown, with its output in the block after it, except the ones in "Common mistakes", which fail on purpose so you can see the real diagnostic. Short pieces of code that are not complete programs are marked as fragments.
+Every complete program here compiles and runs as shown, with its output in the block after it, except the ones in "Common mistakes", which fail on purpose so you can see the real diagnostic. Short pieces of code that are not complete programs are marked as fragments. Programs here propagate the possible printing error with `?`, as in chapter 1, instead of discarding it with `_ =` as the last two chapters did; [Errors and optionals](07-errors-and-optionals.md) explains the mechanism properly. The one place discarding stays is inside `defer`, which has no caller to propagate to.
 
 ## Declaring and calling functions
 
@@ -12,16 +12,17 @@ A function declaration gives a name, typed parameters, a return type after a col
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 fn add(a: i32, b: i32): i32 { return a + b }
 pub fn double(n: i32) { return n * 2 }
-fn greet(name: str, times: i32) {
-    fmt.println("{} x{}", [name, times])
+fn greet(name: str, times: i32): void | io.IoError {
+    fmt.println("{} x{}", [name, times])?
     return
 }
-fn main(): void {
-    fmt.println("{}", [add(b: 2, a: 40)])
-    fmt.println("{}", [double(21)])
-    greet(times: 3, name: "va")
+fn main(): void | io.IoError {
+    fmt.println("{}", [add(b: 2, a: 40)])?
+    fmt.println("{}", [double(21)])?
+    greet(times: 3, name: "va")?
     return
 }
 ```
@@ -44,13 +45,14 @@ What VA does have is a rest parameter: `...name: T` as the final parameter colle
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 fn total(...xs: i32): i32 {
     var sum = 0
     for x in xs { sum += x }
     return sum
 }
-fn main(): void {
-    fmt.println("{} {} {}", [total(1, 2, 3), total(), total(42)])
+fn main(): void | io.IoError {
+    fmt.println("{} {} {}", [total(1, 2, 3), total(), total(42)])?
     return
 }
 ```
@@ -75,13 +77,14 @@ A `void` function may fall off the end, or leave early with a bare `return`. `vo
 
 ```va
 const fmt = @import("fmt")
-fn main(): void {
+const io = @import("io")
+fn main(): void | io.IoError {
     const n = 7
     const label = if n > 0 { "positive" } else { "not positive" }
-    fmt.println("{}", [label])
-    if n < 0 { fmt.println("negative") }
-    else if n == 0 { fmt.println("zero") }
-    else { fmt.println("positive") }
+    fmt.println("{}", [label])?
+    if n < 0 { fmt.println("negative")? }
+    else if n == 0 { fmt.println("zero")? }
+    else { fmt.println("positive")? }
     return
 }
 ```
@@ -101,6 +104,7 @@ Ranges use the same spelling as loop ranges: `0..60` excludes 60, `60..=100` inc
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 enum Color { Red, Green, Blue }
 fn grade(score: i32): str {
     return switch score {
@@ -130,11 +134,11 @@ fn sign(n: i32): str {
         else { "negative" }
     }
 }
-fn main(): void {
-    fmt.println("{} {} {} {}", [grade(59), grade(60), grade(100), grade(101)])
-    fmt.println("{} {} {}", [kind("start"), kind("stop"), kind("pause")])
-    fmt.println("{}", [code(Color.Green)])
-    fmt.println("{} {} {}", [sign(5), sign(0), sign(-3)])
+fn main(): void | io.IoError {
+    fmt.println("{} {} {} {}", [grade(59), grade(60), grade(100), grade(101)])?
+    fmt.println("{} {} {}", [kind("start"), kind("stop"), kind("pause")])?
+    fmt.println("{}", [code(Color.Green)])?
+    fmt.println("{} {} {}", [sign(5), sign(0), sign(-3)])?
     return
 }
 ```
@@ -154,27 +158,28 @@ There are two loop forms. `for` iterates a range or a collection, and `while` re
 
 ```va
 const fmt = @import("fmt")
-fn main(): void {
+const io = @import("io")
+fn main(): void | io.IoError {
     var total = 0
     for i in 0..5 { total += i }
-    fmt.println("exclusive {}", [total])
+    fmt.println("exclusive {}", [total])?
     total = 0
     for i in 0..=4 { total += i }
-    fmt.println("inclusive {}", [total])
+    fmt.println("inclusive {}", [total])?
     const xs = [10, 20, 12]
     total = 0
     for x in xs { total += x }
-    fmt.println("array {}", [total])
+    fmt.println("array {}", [total])?
     var n = 0
     while n < 3 { n += 1 }
-    fmt.println("while {}", [n])
+    fmt.println("while {}", [n])?
     total = 0
     for i in 0..10 {
         if i == 3 { continue }
         if i == 6 { break }
         total += i
     }
-    fmt.println("skip and stop {}", [total])
+    fmt.println("skip and stop {}", [total])?
     var m = 1
     const found = while true {
         m *= 2
@@ -182,7 +187,7 @@ fn main(): void {
             break m
         }
     }
-    fmt.println("break value {}", [found])
+    fmt.println("break value {}", [found])?
     return
 }
 ```
@@ -204,7 +209,8 @@ In nested loops, `break` and `continue` normally apply to the innermost loop. A 
 
 ```va
 const fmt = @import("fmt")
-fn main(): void {
+const io = @import("io")
+fn main(): void | io.IoError {
     var hits = 0
     :outer for i in 0..3 {
         for j in 0..3 {
@@ -212,7 +218,7 @@ fn main(): void {
             hits += 1
         }
     }
-    fmt.println("{}", [hits])
+    fmt.println("{}", [hits])?
     var found = 0
     :search for i in 0..10 {
         for j in 0..10 {
@@ -222,7 +228,7 @@ fn main(): void {
             }
         }
     }
-    fmt.println("{}", [found])
+    fmt.println("{}", [found])?
     return
 }
 ```
@@ -244,24 +250,25 @@ Cleanup is easy to forget on exactly the paths you test least: the early return,
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 fn cleanup(name: str): void {
-    fmt.println("cleanup {}", [name])
+    _ = fmt.println("cleanup {}", [name])
     return
 }
-fn work(): i32 {
+fn work(): i32 | io.IoError {
     var x = 40
     defer cleanup("first registered")
     defer {
         x += 2
-        fmt.println("deferred x {}", [x])
+        _ = fmt.println("deferred x {}", [x])
     }
     defer cleanup("last registered")
-    fmt.println("working")
+    fmt.println("working")?
     return x
 }
-fn main(): void {
-    const result = work()
-    fmt.println("result {}", [result])
+fn main(): void | io.IoError {
+    const result = work()?
+    fmt.println("result {}", [result])?
     return
 }
 ```
@@ -280,23 +287,24 @@ Both forms appear here: `defer` followed by a call, and `defer` followed by a bl
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 enum(error) LoadError { Missing, Corrupt }
 fn load(ok: bool): i32 | LoadError {
-    errdefer fmt.println("rolling back")
-    defer fmt.println("always")
+    errdefer { _ = fmt.println("rolling back") }
+    defer { _ = fmt.println("always") }
     if !ok { return LoadError.Missing }
     return 42
 }
-fn main(): void {
+fn main(): void | io.IoError {
     const a = load(true)
     switch a {
-        case i32 => |v| { fmt.println("ok {}", [v]) }
-        case LoadError => |e| { fmt.println("err") }
+        case i32 => |v| { fmt.println("ok {}", [v])? }
+        case LoadError => |e| { fmt.println("err")? }
     }
     const b = load(false)
     switch b {
-        case i32 => |v| { fmt.println("ok {}", [v]) }
-        case LoadError => |e| { fmt.println("err") }
+        case i32 => |v| { fmt.println("ok {}", [v])? }
+        case LoadError => |e| { fmt.println("err")? }
     }
     return
 }
@@ -318,19 +326,20 @@ A closure is a function value written inline. It captures local bindings from it
 
 ```va
 const fmt = @import("fmt")
+const io = @import("io")
 fn apply(f: fn(x: i32): i32, x: i32): i32 { return f(x) }
-fn main(): void {
+fn main(): void | io.IoError {
     const base = 40
     const add_base = fn(x: i32): i32 { return x + base }
-    fmt.println("{}", [add_base(2)])
-    fmt.println("{}", [apply(add_base, 2)])
+    fmt.println("{}", [add_base(2)])?
+    fmt.println("{}", [apply(add_base, 2)])?
     var n = 40
     const bump = fn(): i32 {
         n += 1
         return n
     }
-    fmt.println("{}", [bump()])
-    fmt.println("{}", [n])
+    fmt.println("{}", [bump()])?
+    fmt.println("{}", [n])?
     return
 }
 ```
@@ -367,8 +376,8 @@ Some failures are bugs, not conditions to handle. `panic("msg")` aborts the curr
 ```va
 const fmt = @import("fmt")
 fn boom(): void {
-    defer { fmt.println("cleanup ran") }
-    errdefer { fmt.println("errdefer ran") }
+    defer { _ = fmt.println("cleanup ran") }
+    errdefer { _ = fmt.println("errdefer ran") }
     panic("boom")
 }
 fn main(): void {
@@ -471,15 +480,15 @@ fn may_fail(): i32 | E {
 fn f(): i32 | E {
     defer {
         const x = may_fail()?
-        fmt.println("{}", [x])
+        _ = fmt.println("{}", [x])
     }
     return 42
 }
 fn main(): void {
     const r = f()
     switch r {
-        case i32 => |v| { fmt.println("ok {}", [v]) }
-        case E => |e| { fmt.println("err") }
+        case i32 => |v| { _ = fmt.println("ok {}", [v]) }
+        case E => |e| { _ = fmt.println("err") }
     }
     return
 }

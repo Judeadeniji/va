@@ -592,7 +592,7 @@ abs 5 min 3 max 7 clamp 42
 gcd 12 pow 1024 checked 42 overflow true
 sat 9223372036854775807 wrap -9223372036854775808
 floor -2 ceil -1 round 3 sqrt 4
-sin 1 cos -1 exp 2.718282
+sin 1 cos -1 exp 2.718282 log 1
 powf 0.25 rem 1.5 nan true inf true
 ```
 
@@ -707,7 +707,7 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     _ = file.close()
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
-    fmt.write(&out, "read {} cpus {} workers {}\n", [mem.str_from_bytes_unchecked(buf[0..n]), os.cpu_count() >= 1, thread.worker_count() >= 1])?
+    fmt.write(&out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?
     var text_buf: [64]u8
     const n2 = 42
     fmt.println("{}", [fmt.buf_print(text_buf[0..64], "buf {n2}")?])?
