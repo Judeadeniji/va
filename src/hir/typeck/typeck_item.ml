@@ -529,8 +529,9 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
     | None -> None
   in
   let mexports =
-    Typeck_module_meta.exports_of_items ~reexport_of items comptime_consts
-      const_widths
+    Typeck_module_meta.exports_of_items ~reexport_of
+      ~reexport_literal:(fun literal -> List.assoc_opt literal ctx.module_ids)
+      items comptime_consts const_widths
   in
   if has_errors ctx then Error (diagnostics ctx)
   else

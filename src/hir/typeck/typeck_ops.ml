@@ -249,14 +249,16 @@ let check_record ctx env ~expected name fields span ~check_expr =
   dup_check [] fields;
   let struct_path =
     match name with
-    | Some path -> Some (path_names path)
+    | Some path ->
+        let names = path_names path in
+        Some (Option.value (T.resolve_named_path ctx names) ~default:names)
     | None -> (
         match expected with Some (Hir.Ty_named p) -> Some p | _ -> None)
   in
   let declared_fields, result_ty =
     match name with
     | Some path -> (
-        let names = path_names path in
+        let names = Option.value struct_path ~default:(path_names path) in
         match T.struct_fields ctx names with
         | Some fs -> (Some fs, Hir.Ty_named names)
         | None ->
@@ -326,7 +328,7 @@ let check_record ctx env ~expected name fields span ~check_expr =
            (fun (a, _, _) (b, _, _) -> String.compare a b)
            (List.map (fun (n, e) -> (n, e.Hir.ety, false)) hfields))
   in
-  mk ty (Hir.Expr_record (Option.map path_names name, hfields)) span
+  mk ty (Hir.Expr_record (struct_path, hfields)) span
 
 let int_bits = Typeck_ops_bits.int_bits
 let prim_bits = Typeck_ops_bits.prim_bits

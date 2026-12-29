@@ -31,7 +31,8 @@ let rec value_of_const = function
 (* Exports of a freshly checked module. [reexport_of] maps a binding
    initializer that is just an imported module name to that module's
    canonical path, so re-export chains resolve in importers. *)
-let exports_of_items ~reexport_of items comptime_consts const_widths =
+let exports_of_items ~reexport_of ~reexport_literal items comptime_consts
+    const_widths =
   List.filter_map
     (fun (item : Hir.item) ->
       match item.Hir.idesc with
@@ -65,6 +66,14 @@ let exports_of_items ~reexport_of items comptime_consts const_widths =
                 match binit with
                 | Some { Hir.edesc = Hir.Expr_name [ alias ]; _ } ->
                     reexport_of alias
+                | Some
+                    {
+                      Hir.edesc = Hir.Expr_intrinsic ("import", _, _, _);
+                      ety = Hir.Ty_module literal;
+                      _;
+                    } ->
+                    (* [pub const m = @import("./x")] re-exports directly. *)
+                    reexport_literal literal
                 | _ -> None
               in
               let bconst =

@@ -4,6 +4,7 @@
     (D-TYP-21, D-STD-10). *)
 
 val resolve_ty : Typeck_state.ctx -> Va_syntax.Ast.ty -> Hir.ty
+val resolve_named_path : Typeck_state.ctx -> string list -> string list option
 val resolve_field : Typeck_state.ctx -> Va_syntax.Ast.field -> Hir.field
 val resolve_param : Typeck_state.ctx -> Va_syntax.Ast.param -> Hir.param
 val fn_ty_of_sig : Typeck_state.ctx -> Va_syntax.Ast.fn_sig -> Hir.fn_ty

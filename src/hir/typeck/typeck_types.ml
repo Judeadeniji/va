@@ -136,6 +136,42 @@ let is_error_ty ctx = function
   | Hir.Ty_invalid ->
       false
 
+(* Canonical [module; name] path for a written nominal path, following
+   re-export chains ([top.m.b.P] -> defining module). [None] when the
+   path does not resolve through re-exports. *)
+let resolve_named_path ctx = function
+  | alias :: (_ :: _ :: _ as rest) when List.mem_assoc alias ctx.import_aliases
+    ->
+      let rec walk literal = function
+        | [ type_name ] -> (
+            match List.assoc_opt literal ctx.module_ids with
+            | Some canonical -> Some [ canonical; type_name ]
+            | None -> Some [ literal; type_name ])
+        | member :: more -> (
+            match List.assoc_opt literal ctx.user_modules with
+            | Some members -> (
+                match
+                  List.find_opt
+                    (fun (m : Hir.member) -> m.mem_name = member)
+                    members
+                with
+                | Some
+                    {
+                      Hir.mem_kind =
+                        Hir.Member_binding { breexport = Some canonical; _ };
+                      _;
+                    } ->
+                    walk canonical more
+                | _ -> None)
+            | None -> None)
+        | [] -> None
+      in
+      let literal =
+        Option.value (List.assoc_opt alias ctx.import_aliases) ~default:alias
+      in
+      walk literal rest
+  | _ -> None
+
 let rec resolve_ty ctx (ty : Ast.ty) : Hir.ty = resolve_ty_seen ctx [] ty
 
 and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =

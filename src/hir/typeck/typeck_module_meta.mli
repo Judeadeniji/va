@@ -12,6 +12,7 @@ type imported = {
 
 val exports_of_items :
   reexport_of:(string -> string option) ->
+  reexport_literal:(string -> string option) ->
   Hir.item list ->
   (string * Typeck_comptime.value) list ->
   (string * string) list ->

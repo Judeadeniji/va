@@ -165,3 +165,26 @@ uniform return inference (private and pub, mutual recursion).
   exit=42
   $ ../../src/main.exe run ambmain.va 2>&1 | wc -l
   1
+
+Deep re-export chains resolve types, variants, and record literals to
+the defining module; private members stay private through the chain:
+
+  $ printf 'pub enum Color { Red, Green }\npub struct P { pub x: i32 }\nconst secret: i32 = 1\n' > dbase.va
+  $ printf 'pub const b = @import("./dbase")\n' > dmid1.va
+  $ printf 'pub const m = @import("./dmid1")\n' > dmid2.va
+  $ cat > dmain.va <<'EOF2'
+  > const top = @import("./dmid2")
+  > fn main(): i32 {
+  >     var p: top.m.b.P = top.m.b.P { x: 40 }
+  >     var c: top.m.b.Color = top.m.b.Color.Green
+  >     if c == top.m.b.Color.Green {
+  >         return p.x + 2
+  >     }
+  >     p.x
+  > }
+  > EOF2
+  $ ../../src/main.exe run dmain.va; echo exit=$?
+  exit=42
+  $ printf 'const top = @import("./dmid2")\nfn main(): i32 { top.m.b.secret }\n' > dpriv.va
+  $ ../../src/main.exe check dpriv.va 2>&1 | grep -c 'is private'; true
+  1
