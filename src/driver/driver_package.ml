@@ -1,9 +1,5 @@
-(* Package management (D-MOD-5, ecosystem docs): va.toml manifest
-   parsing with duplicate-alias and edition checks, SemVer requirement
-   checks against path dependencies, [native] libs, va.lock lockfile
-   with content hashes, and va add/remove/update for path deps.
-   Registry access defers: no registry exists yet, so version-only
-   dependencies without a path are diagnosed, never silently dropped. *)
+(* Package management: va.toml parsing, SemVer checks, [native] libs,
+   va.lock, va add/remove/update, local-registry version resolution. *)
 
 type dep = {
   dname : string;
@@ -173,8 +169,7 @@ let parse_semver text =
   | [ a ] -> ( try Some (int_of_string a, 0, 0) with Failure _ -> None)
   | _ -> None
 
-(* Requirement forms: "1.2.3" exact-ish caret semantics (>=1.2.3 <2.0.0),
-   "^1.2", "~1.2.3" (>=1.2.3 <1.3.0), ">=1.2.3", "=1.2.3". *)
+(* Requirements: "1.2.3"/"^1.2" caret, "~1.2.3", ">=1.2.3", "=1.2.3". *)
 let version_satisfies req version =
   let req = String.trim req in
   let op, rest =
@@ -200,17 +195,48 @@ let version_satisfies req version =
 
 let supported_editions = [ "2026" ]
 
-let dep_manifest_version root dep =
-  match dep.dpath with
+let registry_dir root =
+  match Sys.getenv_opt "VA_REGISTRY" with
+  | Some dir when dir <> "" -> dir
+  | _ -> Filename.concat root "registry"
+
+(* Local registry: <registry>/<name>/<version>/va.toml + sources;
+   version-only deps take the highest satisfying version. *)
+let resolve_registry_dep root dep =
+  match dep.dversion_req with
   | None -> None
-  | Some path -> (
-      let candidate = Filename.concat (Filename.concat root path) "va.toml" in
-      match parse_manifest candidate with
+  | Some req -> (
+      let base = Filename.concat (registry_dir root) dep.dname in
+      match Sys.readdir base with
+      | exception Sys_error _ -> None
+      | entries -> (
+          let candidates =
+            Array.to_list entries
+            |> List.filter_map (fun version ->
+                if version_satisfies req version then
+                  let path = Filename.concat base version in
+                  if Sys.file_exists (Filename.concat path "va.toml") then
+                    Some (version, path)
+                  else None
+                else None)
+            |> List.sort (fun (a, _) (b, _) -> compare b a)
+          in
+          match candidates with (_, path) :: _ -> Some path | [] -> None))
+
+let dep_manifest_version root dep =
+  let dir =
+    match dep.dpath with
+    | Some path -> Some (Filename.concat root path)
+    | None -> resolve_registry_dep root dep
+  in
+  match dir with
+  | None -> None
+  | Some dir -> (
+      match parse_manifest (Filename.concat dir "va.toml") with
       | Ok (m, _) -> m.mversion
       | Error _ -> None)
 
-(* Validate a manifest: duplicates (from parse), edition, version
-   requirements against path dep manifests, registry deferral. *)
+(* Validate edition and dependency requirements. *)
 let validate root manifest parse_errors =
   let errors = ref parse_errors in
   (match manifest.medition with
@@ -226,13 +252,15 @@ let validate root manifest parse_errors =
   List.iter
     (fun dep ->
       match (dep.dpath, dep.dgit, dep.dversion_req) with
-      | None, None, Some _ when dep.durl = None ->
-          errors :=
-            Printf.sprintf
-              "error[E0202]: dependency `%s` has a version requirement but no \
-               path: the VA registry does not exist yet, use a path dependency"
-              dep.dname
-            :: !errors
+      | None, None, Some req when dep.durl = None ->
+          if resolve_registry_dep root dep = None then
+            errors :=
+              Printf.sprintf
+                "error[E0202]: dependency `%s` version %s was not found in the \
+                 local registry (%s). Publish it there with `va publish \
+                 --registry DIR`, set VA_REGISTRY, or use a path dependency"
+                dep.dname req (registry_dir root)
+              :: !errors
       | (None, Some _, _ | None, None, None) when dep.durl <> None ->
           let fetched =
             Filename.concat (Filename.concat root ".va-deps") dep.dname
@@ -300,9 +328,7 @@ let run_cmd cmd =
   let status = Sys.command (cmd ^ " >/dev/null 2>&1") in
   status = 0
 
-(* Fetch git and tarball dependencies into [.va-deps/<name>]. Fetching
-   happens only in [va update]/[va add]; builds read the fetched tree
-   offline. *)
+(* Fetch git/tarball deps into [.va-deps/<name>] on update/add only. *)
 let fetch_dep root dep =
   let dest = Filename.concat (Filename.concat root ".va-deps") dep.dname in
   match (dep.dgit, dep.durl) with
@@ -416,7 +442,10 @@ let lockfile_text root manifest =
                   ( hash_tree fetched,
                     "url:" ^ url
                     ^ match dep.dsha256 with Some h -> "#" ^ h | None -> "" )
-              | None, None -> ("none", "-"))
+              | None, None -> (
+                  match resolve_registry_dep root dep with
+                  | Some path -> (hash_tree path, "registry:" ^ path)
+                  | None -> ("none", "-")))
         in
         Printf.sprintf "%s %s %s %s" dep.dname version source hash)
       manifest.mdeps
@@ -476,101 +505,3 @@ let valid_package_name name =
          || (c >= '0' && c <= '9')
          || c = '-' || c = '_')
        name
-
-(* va add NAME PATH / va remove NAME / va update, run in a package dir. *)
-let add_dep cwd name path =
-  if not (valid_package_name name) then
-    Error (Printf.sprintf "error: invalid package name `%s`" name)
-  else
-    match find_manifest_from cwd with
-    | None -> Error "error: no va.toml found (run inside a package)"
-    | Some manifest_path -> (
-        match parse_manifest manifest_path with
-        | Error msg -> Error msg
-        | Ok (manifest, _) -> (
-            if List.exists (fun d -> d.dname = name) manifest.mdeps then
-              Error
-                (Printf.sprintf "error: dependency `%s` already in va.toml" name)
-            else
-              match read_file manifest_path with
-              | Error msg -> Error msg
-              | Ok original_text -> (
-                  let text = original_text in
-                  let entry =
-                    if
-                      String.ends_with ~suffix:".git" path
-                      || String.starts_with ~prefix:"git@" path
-                    then Printf.sprintf "%s = { git = \"%s\" }\n" name path
-                    else if
-                      String.starts_with ~prefix:"https://" path
-                      || String.starts_with ~prefix:"http://" path
-                    then Printf.sprintf "%s = { url = \"%s\" }\n" name path
-                    else Printf.sprintf "%s = { path = \"%s\" }\n" name path
-                  in
-                  let text =
-                    if String.contains text '[' then
-                      let marker = "[dependencies]" in
-                      match
-                        let idx = ref None in
-                        let n = String.length text in
-                        let m = String.length marker in
-                        for i = 0 to n - m do
-                          if !idx = None && String.sub text i m = marker then
-                            idx := Some (i + m)
-                        done;
-                        !idx
-                      with
-                      | Some pos ->
-                          String.sub text 0 pos ^ "\n" ^ entry
-                          ^ String.sub text pos (String.length text - pos)
-                      | None -> text ^ "\n[dependencies]\n" ^ entry
-                    else text ^ "\n[dependencies]\n" ^ entry
-                  in
-                  write_file manifest_path text;
-                  match write_lockfile manifest_path with
-                  | Ok _ -> Ok ("added " ^ String.trim entry)
-                  | Error msg ->
-                      write_file manifest_path original_text;
-                      Error msg)))
-
-let remove_dep cwd name =
-  match find_manifest_from cwd with
-  | None -> Error "error: no va.toml found (run inside a package)"
-  | Some manifest_path -> (
-      match read_file manifest_path with
-      | Error msg -> Error msg
-      | Ok text ->
-          let section = ref "" in
-          let removed = ref false in
-          let kept =
-            List.filter
-              (fun raw ->
-                let line = String.trim raw in
-                if String.starts_with ~prefix:"[" line then section := line;
-                if !section = "[dependencies]" then
-                  match String.split_on_char '=' line with
-                  | key :: _ when String.trim key = name ->
-                      removed := true;
-                      false
-                  | _ -> true
-                else true)
-              (String.split_on_char '\n' text)
-          in
-          if not !removed then
-            Error (Printf.sprintf "error: dependency `%s` not in va.toml" name)
-          else (
-            write_file manifest_path (String.concat "\n" kept);
-            match write_lockfile manifest_path with
-            | Ok _ -> Ok (Printf.sprintf "removed %s" name)
-            | Error msg -> Error msg))
-
-let update cwd =
-  match find_manifest_from cwd with
-  | None -> Error "error: no va.toml found (run inside a package)"
-  | Some manifest_path -> (
-      match write_lockfile manifest_path with
-      | Ok manifest ->
-          Ok
-            (Printf.sprintf "locked %d dependencies in va.lock"
-               (List.length manifest.mdeps))
-      | Error msg -> Error msg)

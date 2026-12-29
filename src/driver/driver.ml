@@ -375,76 +375,8 @@ let explain config =
 (* Test/bench runner (D-TOO-3): each test/bench item is renamed to a
    function and run in its own process via a synthesized main, so a panic
    in one test does not hide the rest. *)
-let trim_left s =
-  let rec go i =
-    if i < String.length s && (s.[i] = ' ' || s.[i] = '\t') then go (i + 1)
-    else String.sub s i (String.length s - i)
-  in
-  go 0
-
-let case_of_line line =
-  let t = trim_left line in
-  let parse kind =
-    let prefix = kind ^ " \"" in
-    if String.starts_with ~prefix t then
-      match String.index_from_opt t (String.length prefix) '"' with
-      | Some stop ->
-          Some
-            ( kind,
-              String.sub t (String.length prefix) (stop - String.length prefix)
-            )
-      | None -> None
-    else None
-  in
-  match parse "test" with Some _ as r -> r | None -> parse "bench"
-
-let tag_of_line line =
-  let t = trim_left line in
-  let prefix = "#[tag(\"" in
-  if String.starts_with ~prefix t then
-    match String.index_from_opt t (String.length prefix) '"' with
-    | Some stop ->
-        Some (String.sub t (String.length prefix) (stop - String.length prefix))
-    | None -> None
-  else None
-
-(* Each case carries the #[tag("...")] labels written directly above it;
-   --filter matches the case name or any of its tags. *)
-let test_items source =
-  let pending = ref [] in
-  String.split_on_char '\n' source
-  |> List.filter_map (fun line ->
-      match tag_of_line line with
-      | Some tag ->
-          pending := tag :: !pending;
-          None
-      | None -> (
-          match case_of_line line with
-          | Some (kind, name) ->
-              let tags = List.rev !pending in
-              pending := [];
-              Some (kind, name, tags)
-          | None ->
-              if trim_left line <> "" then pending := [];
-              None))
-
-let rename_tests source =
-  let counter = ref 0 in
-  String.split_on_char '\n' source
-  |> List.map (fun line ->
-      match case_of_line line with
-      | Some _ ->
-          incr counter;
-          Printf.sprintf "fn __va_case_%d(): void {" !counter
-      | None when tag_of_line line <> None -> ""
-      | None ->
-          let t = trim_left line in
-          if
-            String.starts_with ~prefix:"fn main(" t
-            || String.starts_with ~prefix:"fn main (" t
-          then "fn __va_user_main" ^ String.sub t 7 (String.length t - 7)
-          else line)
-  |> String.concat "\n"
+let test_items = Driver_cases_parse.test_items
+let rename_tests = Driver_cases_parse.rename_tests
 
 let run_cases config ~bench =
   validate_sanitize config;
@@ -537,73 +469,7 @@ let run_cases config ~bench =
         !failures;
       if !failures > 0 then exit 1
 
-(* Formatter v1: normalize indentation by brace depth, trim trailing
-   whitespace, single final newline. Lines inside fenced strings are
-   left untouched. *)
-(* Formatter (D-TOO-1): parse-validated, trivia-aware line formatter.
-   Brace depth and spacing normalization consider only code segments:
-   braces/spaces inside strings, char literals, and comments are never
-   touched, and fenced-string content lines are preserved verbatim. *)
-let fmt config =
-  let format_one path source =
-    let target = target_of_config config in
-    match Va_syntax.Parser.parse_file_recover target source with
-    | _, (_ :: _ as diags) ->
-        fail (Driver_diag.format_diagnostics ~config ~file:path ~source diags)
-    | _, [] -> Driver_format.format_source source
-  in
-  match config.Cli.source with
-  | None ->
-      prerr_endline
-        "error: va fmt needs a file, a directory, or `-` to read from stdin";
-      exit 2
-  | Some "-" ->
-      let source = In_channel.input_all In_channel.stdin in
-      let formatted = format_one "<stdin>" source in
-      if config.Cli.check_only then (
-        if formatted <> source then (
-          prerr_endline "stdin is not formatted";
-          exit 1))
-      else print_string formatted
-  | Some path when Sys.is_directory path ->
-      let rec collect dir =
-        Sys.readdir dir |> Array.to_list |> List.sort String.compare
-        |> List.concat_map (fun name ->
-            let child = Filename.concat dir name in
-            if Sys.is_directory child then collect child
-            else if Filename.check_suffix child ".va" then [ child ]
-            else [])
-      in
-      let unformatted = ref [] in
-      List.iter
-        (fun file ->
-          match read_source file with
-          | Error msg -> fail msg
-          | Ok source ->
-              let formatted = format_one file source in
-              if config.Cli.check_only then (
-                if formatted <> source then unformatted := file :: !unformatted)
-              else if formatted <> source then
-                Out_channel.with_open_bin file (fun oc ->
-                    Out_channel.output_string oc formatted))
-        (collect path);
-      if !unformatted <> [] then (
-        List.iter
-          (fun file -> prerr_endline (file ^ " is not formatted"))
-          (List.rev !unformatted);
-        exit 1)
-  | Some path -> (
-      match read_source path with
-      | Error msg -> fail msg
-      | Ok source ->
-          let formatted = format_one path source in
-          if config.Cli.check_only then (
-            if formatted <> source then (
-              prerr_endline (path ^ " is not formatted");
-              exit 1))
-          else
-            Out_channel.with_open_bin path (fun oc ->
-                Out_channel.output_string oc formatted))
+let fmt config = Driver_fmt_cmd.fmt ~target_of_config ~read_source ~fail config
 
 (* Tooling (D-TOO-1/6/8/9): doc generation, lint, package scaffold,
    minimal LSP over stdio, and fix (formatter + machine-applicable
@@ -653,7 +519,7 @@ let run () =
       | Cli.Add -> (
           match (config.Cli.source, config.Cli.extra) with
           | Some name, Some path -> (
-              match Driver_package.add_dep (Sys.getcwd ()) name path with
+              match Driver_package_ops.add_dep (Sys.getcwd ()) name path with
               | Ok msg -> print_endline msg
               | Error msg -> fail msg)
           | _ ->
@@ -662,13 +528,20 @@ let run () =
       | Cli.Remove -> (
           match config.Cli.source with
           | Some name -> (
-              match Driver_package.remove_dep (Sys.getcwd ()) name with
+              match Driver_package_ops.remove_dep (Sys.getcwd ()) name with
               | Ok msg -> print_endline msg
               | Error msg -> fail msg)
           | None ->
               prerr_endline "error: va remove requires NAME";
               exit 2)
       | Cli.Update -> (
-          match Driver_package.update (Sys.getcwd ()) with
+          match Driver_package_ops.update (Sys.getcwd ()) with
+          | Ok msg -> print_endline msg
+          | Error msg -> fail msg)
+      | Cli.Publish -> (
+          match
+            Driver_registry.publish ~cwd:(Sys.getcwd ())
+              ~dry_run:config.Cli.dry_run ~registry:config.Cli.registry
+          with
           | Ok msg -> print_endline msg
           | Error msg -> fail msg))

@@ -193,36 +193,7 @@ let consume_value ctx st v span =
       | None -> st)
   | No_oblig | Consumed -> st
 
-let operands_of = function
-  | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
-  | Mir.Addr_of _ | Mir.Global_ref _ | Mir.Fn_ref _ ->
-      []
-  | Mir.Store (_, v) -> [ v ]
-  | Mir.Load_ptr v -> [ v ]
-  | Mir.Store_ptr (a, v) -> [ a; v ]
-  | Mir.Field_addr (v, _) -> [ v ]
-  | Mir.Index_addr (a, b) -> [ a; b ]
-  | Mir.Binary (_, a, b, _) -> [ a; b ]
-  | Mir.Unary (_, v) -> [ v ]
-  | Mir.Call (callee, args, _) -> callee :: args
-  | Mir.Intrinsic (_, _, _, args) -> args
-  | Mir.Convert (v, _) -> [ v ]
-  | Mir.Aggregate (_, vs) -> vs
-  | Mir.Extract (v, _) -> [ v ]
-  | Mir.Make_optional None -> []
-  | Mir.Make_optional (Some v) -> [ v ]
-  | Mir.Make_error_union (v, _) -> [ v ]
-  | Mir.Is_error v -> [ v ]
-  | Mir.Unwrap_error v -> [ v ]
-  | Mir.Unwrap_optional v -> [ v ]
-  | Mir.Is_null v -> [ v ]
-  | Mir.Make_slice (a, b, c) -> [ a; b; c ]
-  | Mir.Slice_len v -> [ v ]
-  | Mir.Bounds_check (a, b) -> [ a; b ]
-  | Mir.Make_range (a, b, _) -> [ a; b ]
-  | Mir.Closure (_, captures) -> captures
-  | Mir.Asm (_, operands, _) -> List.map fst operands
-  | Mir.Discriminant (v, _) -> [ v ]
+let operands_of = Flow_check_operands.operands_of
 
 let transfer_instr ctx st (instr : Mir.instr) =
   let span = instr.Mir.ispan in
@@ -245,7 +216,10 @@ let transfer_instr ctx st (instr : Mir.instr) =
                    value first"
                   slot.Mir.sname));
         (match ss.oblig with
-        | Consumed when is_bare_must_consume slot.Mir.sty && not ss.deferred ->
+        | Consumed
+          when (is_bare_must_consume slot.Mir.sty
+               || match slot.Mir.sty with Hir.Ty_fn _ -> true | _ -> false)
+               && not ss.deferred ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -262,8 +236,14 @@ let transfer_instr ctx st (instr : Mir.instr) =
         | Live _ | No_oblig | Consumed -> ());
         (* Load of a bare must-consume slot moves the obligation out.
            Container slots keep it until a payload is extracted. *)
-        if is_bare_must_consume slot.Mir.sty && not ss.deferred then
-          set_slot st slot.Mir.sid { ss with oblig = Consumed }
+        if
+          (is_bare_must_consume slot.Mir.sty
+          ||
+          match (slot.Mir.sty, ss.oblig) with
+          | Hir.Ty_fn _, (Live _ | Maybe_live _) -> true
+          | _ -> false)
+          && not ss.deferred
+        then set_slot st slot.Mir.sid { ss with oblig = Consumed }
         else st
     | Mir.Store (slot, v) ->
         let ss = slot_state st slot.Mir.sid in
@@ -292,7 +272,13 @@ let transfer_instr ctx st (instr : Mir.instr) =
                     o.oname (ty_name o.oty)))
         | No_oblig | Consumed -> ());
         let oblig =
-          if must_consume ctx slot.Mir.sty then
+          if
+            must_consume ctx slot.Mir.sty
+            ||
+            match value_oblig st v with
+            | Live _ | Maybe_live _ -> true
+            | No_oblig | Consumed -> false
+          then
             match value_oblig st v with
             | Live _ as o -> o
             | Maybe_live _ as o -> o
@@ -340,6 +326,11 @@ let transfer_instr ctx st (instr : Mir.instr) =
         (* Every must-consume argument is consumed by the call:
            join/detach/close consume by design (D-CON-2/D-CON-15);
            passing to any other callee is a move/transfer. *)
+        let st =
+          match value_oblig st callee with
+          | Live _ | Maybe_live _ -> consume_value ctx st callee span
+          | No_oblig | Consumed -> st
+        in
         let st =
           List.fold_left
             (fun acc arg ->
@@ -477,6 +468,8 @@ let transfer_instr ctx st (instr : Mir.instr) =
         | Some _ | None ->
             check_value_use ctx st v span;
             st)
+    | Mir.Closure (_, captures) ->
+        List.fold_left (fun acc v -> consume_value ctx acc v span) st captures
     | _ ->
         List.iter
           (fun v -> check_value_use ctx st v span)
@@ -484,7 +477,17 @@ let transfer_instr ctx st (instr : Mir.instr) =
         st
   in
   match instr.Mir.iresult with
-  | Some result when must_consume ctx result.Mir.vty -> (
+  | Some result
+    when must_consume ctx result.Mir.vty
+         ||
+         match instr.Mir.idesc with
+         | Mir.Load slot -> (
+             match (slot_state st slot.Mir.sid).oblig with
+             | Live _ | Maybe_live _ -> true
+             | No_oblig | Consumed -> false)
+         | Mir.Closure (_, captures) ->
+             List.exists (fun v -> must_consume ctx v.Mir.vty) captures
+         | _ -> false -> (
       let oblig =
         match instr.Mir.idesc with
         | Mir.Load slot -> (slot_state st slot.Mir.sid).oblig

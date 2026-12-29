@@ -89,6 +89,7 @@ type ctx = {
   (* Interprocedural summary: fn name -> parameter indices whose
      provenance may flow into the return value. *)
   summaries : (string * int list) list;
+  out_summaries : (string * (int * int) list) list;
 }
 
 let report ctx d = if ctx.collect then ctx.diags <- d :: ctx.diags
@@ -121,7 +122,8 @@ let prov_depth = function
 
 let rec may_ref = function
   | Hir.Ty_slice _ | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
-  | Hir.Ty_sentinel_pointer _ | Hir.Ty_named _ | Hir.Ty_join_handle _ ->
+  | Hir.Ty_sentinel_pointer _ | Hir.Ty_named _ | Hir.Ty_join_handle _
+  | Hir.Ty_fn _ ->
       true
   | Hir.Ty_optional t | Hir.Ty_array (_, t) -> may_ref t
   | Hir.Ty_tuple ts -> List.exists may_ref ts
@@ -130,7 +132,7 @@ let rec may_ref = function
   | Hir.Ty_error_union (t, _) -> may_ref t
   | Hir.Ty_union ts -> List.exists may_ref ts
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-  | Hir.Ty_char | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_char | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
   | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
@@ -278,6 +280,42 @@ let transfer_instr ctx st (instr : Mir.instr) =
                      "mutable pointer/slice argument cannot be passed to \
                       unscoped thread.spawn"))
             args;
+        let last = match List.rev path with x :: _ -> x | [] -> "" in
+        (match
+           match List.assoc_opt last ctx.out_summaries with
+           | Some _ as s -> s
+           | None -> List.assoc_opt (String.concat "." path) ctx.out_summaries
+         with
+        | Some pairs ->
+            List.iter
+              (fun (src_i, out_i) ->
+                match (List.nth_opt args src_i, List.nth_opt args out_i) with
+                | Some src, Some out -> (
+                    let prov = value_prov st src in
+                    match prov_depth prov with
+                    | Some depth -> (
+                        match List.assoc_opt out.Mir.vid st.addr_slots with
+                        | Some sid -> (
+                            ignore sid;
+                            (* Out slot depth unknown here; reject frame
+                               provenance stored through an out-parameter
+                               unless the address itself is frame-local at
+                               same-or-deeper depth. *)
+                            let addr_prov = value_prov st out in
+                            match addr_prov with
+                            | Mir.Prov_frame (_, addr_depth)
+                              when addr_depth >= depth ->
+                                ()
+                            | _ ->
+                                escape_diag ctx span prov
+                                  "store through an out-parameter")
+                        | None ->
+                            escape_diag ctx span prov
+                              "store through an out-parameter")
+                    | None -> ())
+                | _ -> ())
+              pairs
+        | None -> ());
         st
     | Mir.Closure _ -> st
     | _ -> st
@@ -347,7 +385,7 @@ let transfer_terminator ctx st term =
       ());
   st
 
-let check_fn decls summaries (fn : Mir.fn) =
+let check_fn decls summaries out_summaries (fn : Mir.fn) =
   let fn_refs =
     List.concat_map
       (fun block ->
@@ -366,7 +404,9 @@ let check_fn decls summaries (fn : Mir.fn) =
     in_states := (bid, s) :: List.remove_assoc bid !in_states
   in
   let run_block collect block =
-    let ctx = { fn_refs; decls; collect; diags = []; summaries } in
+    let ctx =
+      { fn_refs; decls; collect; diags = []; summaries; out_summaries }
+    in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
     let unwind_edges = ref [] in
     let st =
@@ -487,12 +527,19 @@ let check _target (m : Mir.module_) =
     in
     fixpoint 8 (List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, [])) m.Mir.mfns)
   in
+  let out_summaries =
+    List.map
+      (fun (fn : Mir.fn) -> (fn.Mir.fname, Escape_summary.out_summary_of fn))
+      m.Mir.mfns
+  in
   let diags =
     List.sort_uniq
       (fun a b ->
         compare
           (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
           (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
-      (List.concat_map (check_fn m.Mir.mdecls summaries) m.Mir.mfns)
+      (List.concat_map
+         (check_fn m.Mir.mdecls summaries out_summaries)
+         m.Mir.mfns)
   in
   match diags with [] -> Ok () | diags -> Error diags

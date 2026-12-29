@@ -18,6 +18,7 @@ type command =
   | Add
   | Remove
   | Update
+  | Publish
 
 type config = {
   command : command;
@@ -37,6 +38,8 @@ type config = {
   debug_info : bool;
   warn : string list;
   extra : string option;
+  dry_run : bool;
+  registry : string option;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
@@ -83,6 +86,7 @@ let command_conv : command Arg.conv =
       ("add", Add);
       ("remove", Remove);
       ("update", Update);
+      ("publish", Publish);
     ]
 
 let target_opt =
@@ -103,7 +107,7 @@ let command_arg =
     (Arg.info [] ~docv:"COMMAND"
        ~doc:
          "build | run | dump | lex | check | explain | test | bench | fmt | \
-          doc | lint | new | lsp | fix | add | remove | update")
+          doc | lint | new | lsp | fix | add | remove | update | publish")
 
 let source_arg =
   Arg.pos 1 (Arg.some Arg.string) None
@@ -175,6 +179,16 @@ let warn_opt =
     (Arg.info [ "W" ] ~docv:"WARN"
        ~doc:"warning policy: -Werror, -Wno-unused, -Wno-unreachable")
 
+let dry_run_flag =
+  Arg.flag
+    (Arg.info [ "dry-run" ]
+       ~doc:"validate and list what would be published, without writing")
+
+let registry_opt =
+  Arg.opt (Arg.some Arg.string) None
+    (Arg.info [ "registry" ] ~docv:"DIR"
+       ~doc:"local registry directory (default: $VA_REGISTRY or ./registry)")
+
 let ir_flag =
   Arg.flag
     (Arg.info [ "ir" ]
@@ -204,6 +218,8 @@ let term =
         debug_info
         warn
         extra
+        dry_run
+        registry
       ->
         let mode =
           if release_fast then Va_base.Target.Release_fast
@@ -229,6 +245,8 @@ let term =
           debug_info;
           warn;
           extra;
+          dry_run;
+          registry;
         })
     $ Arg.value command_arg $ Arg.value target_opt
     $ Arg.value freestanding_flag
@@ -240,7 +258,8 @@ let term =
     $ Arg.value release_fast_flag
     $ Arg.value release_small_flag
     $ Arg.value color_opt $ Arg.value sanitize_opt $ Arg.value debug_info_flag
-    $ Arg.value warn_opt $ Arg.value extra_arg)
+    $ Arg.value warn_opt $ Arg.value extra_arg $ Arg.value dry_run_flag
+    $ Arg.value registry_opt)
 
 let cmd = Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
 
@@ -271,7 +290,8 @@ let show config =
     | Fix -> "fix"
     | Add -> "add"
     | Remove -> "remove"
-    | Update -> "update")
+    | Update -> "update"
+    | Publish -> "publish")
     target_str config.freestanding
     (Va_base.Target.mode_to_string config.mode)
     source_str

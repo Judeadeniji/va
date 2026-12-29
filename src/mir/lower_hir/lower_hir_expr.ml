@@ -7,6 +7,7 @@ let const_int = Lower_hir_coerce.const_int
 let is_error_ty = Lower_hir_coerce.is_error_ty
 let coerce = Lower_hir_coerce.coerce
 let checked_binop = Lower_hir_coerce.checked_binop
+let elem_ty_of = Lower_hir_coerce.elem_ty_of
 
 let rec lower_expr ops st (e : Hir.expr) : Mir.value =
   let v = lower_expr_raw ops st e in
@@ -296,21 +297,6 @@ and addr_of_expr ops st (e : Hir.expr) : Mir.value option =
       Some (lower_expr ops st operand)
   | _ -> None
 
-and elem_ty_of = function
-  | Hir.Ty_slice (elem, _) -> elem
-  | Hir.Ty_array (_, elem) -> elem
-  | Hir.Ty_pointer elem -> elem
-  | Hir.Ty_many_pointer elem -> elem
-  | Hir.Ty_sentinel_pointer (_, elem) -> elem
-  | Hir.Ty_str -> Hir.Ty_int Hir.U8
-  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-  | Hir.Ty_char | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_tuple _
-  | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
-  | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
-      Hir.Ty_int Hir.U8
-
 and index_addr ops st base index span =
   (* Array places index through their real address so writes alias the
      slot; slices/str/pointers index through the base pointer. *)
@@ -436,6 +422,20 @@ and lower_binary ops st e op lhs rhs =
       B.jump_to st join [ rv ] span;
       B.switch_to st join;
       join_param
+  | (Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq), (Hir.Ty_optional _ | Hir.Ty_null)
+    ->
+      let lv = lower_expr ops st lhs in
+      let rv = lower_expr ops st rhs in
+      let v = if lhs.Hir.ety = Hir.Ty_null then rv else lv in
+      let is_null =
+        B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_null v)
+          span
+      in
+      if op = Va_syntax.Ast.Eq then is_null
+      else
+        B.emit_value st "not_null" Hir.Ty_bool Mir.Prov_unknown
+          (Mir.Unary (Va_syntax.Ast.Not, is_null))
+          span
   | _ ->
       let lv = lower_expr ops st lhs in
       let rv = lower_expr ops st rhs in

@@ -3,7 +3,7 @@
 # must have an explain entry; new codes need a registry entry first.
 set -eu
 codes=$(grep -rhoE '"[EW][0-9]{4}"' src --include='*.ml' | tr -d '"' | sort -u)
-reg=$(grep -oE '\("[EW][0-9]{4}"' src/base/diagnostic.ml | tr -d '("' | sort -u)
+reg=$(grep -oE '"[EW][0-9]{4}"' src/base/diagnostic.ml | tr -d '"' | sort -u)
 missing=$(printf '%s\n' "$codes" | grep -vxF -f - <<REG || true
 $reg
 REG

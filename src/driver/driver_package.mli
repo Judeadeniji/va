@@ -20,6 +20,11 @@ val parse_manifest : string -> (manifest * string list, string) result
 val validate : string -> manifest -> string list -> string list
 val verify_lockfile : string -> (unit, string) result
 val valid_package_name : string -> bool
-val add_dep : string -> string -> string -> (string, string) result
-val remove_dep : string -> string -> (string, string) result
-val update : string -> (string, string) result
+val version_satisfies : string -> string -> bool
+val hash_tree : string -> string
+val find_manifest_from : string -> string option
+val registry_dir : string -> string
+val resolve_registry_dep : string -> dep -> string option
+val read_file : string -> (string, string) result
+val write_file : string -> string -> unit
+val write_lockfile : string -> (manifest, string) result

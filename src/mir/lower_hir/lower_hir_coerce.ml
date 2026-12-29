@@ -92,3 +92,18 @@ let checked_binop st op ty =
   | Add_wrap | Sub_wrap | Mul_wrap | Add_sat | Sub_sat | Mul_sat | Bit_and
   | Bit_xor | Bit_or | Eq | Not_eq | Lt | Le | Gt | Ge | And | Or ->
       false
+
+let elem_ty_of = function
+  | Hir.Ty_slice (elem, _) -> elem
+  | Hir.Ty_array (_, elem) -> elem
+  | Hir.Ty_pointer elem -> elem
+  | Hir.Ty_many_pointer elem -> elem
+  | Hir.Ty_sentinel_pointer (_, elem) -> elem
+  | Hir.Ty_str -> Hir.Ty_int Hir.U8
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_tuple _
+  | Hir.Ty_range _ | Hir.Ty_record _ | Hir.Ty_fn _ | Hir.Ty_union _
+  | Hir.Ty_error_union _ | Hir.Ty_error | Hir.Ty_join_handle _
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
+      Hir.Ty_int Hir.U8

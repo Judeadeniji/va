@@ -68,6 +68,37 @@ let check_args_against ctx env span (fn_ty : Hir.fn_ty) args ~check_expr
       aspan = a.arg_span;
     }
   in
+  (* Passing an address (or a known pointer alias) to a call may mutate
+     the target, so any earlier check on it no longer holds. *)
+  List.iter
+    (fun (a : Ast.arg) ->
+      let rec root (e : Ast.expr) =
+        match e.Ast.edesc with
+        | Ast.Expr_name [ id ] -> Some id.Ast.name
+        | Ast.Expr_field (r, _) | Ast.Expr_index (r, _) -> root r
+        | _ -> None
+      in
+      match a.arg_expr.Ast.edesc with
+      | Ast.Expr_unary (Ast.Addr, operand) -> (
+          match root operand with
+          | Some name -> invalidate_narrowing ctx env name
+          | None -> ())
+      | Ast.Expr_name [ id ] -> (
+          match
+            List.find_opt
+              (fun (ptr, _, _, _) -> ptr = id.Ast.name)
+              !(ctx.aliases)
+          with
+          | Some (_, target, _, _) ->
+              let root_name =
+                match String.index_opt target '.' with
+                | Some i -> String.sub target 0 i
+                | None -> target
+              in
+              invalidate_narrowing ctx env root_name
+          | None -> ())
+      | _ -> ())
+    args;
   let hargs =
     List.map
       (fun (a : Ast.arg) ->

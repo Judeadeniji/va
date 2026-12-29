@@ -120,3 +120,12 @@ This roadmap is not a decision record. It carries no `D-` ID and is not
 ratified; it sequences work against decisions that **are** ratified. When a
 phase's exit gate conflicts with a later decision, the decision wins and this
 document is updated to match.
+
+## Implementation status (2026-12-28, core slice 5)
+
+Phases 0 to 4 are implemented and green (190 expect tests, 10 cram files).
+Phase 5 (freestanding stdlib) and the stdlib parts of phases 6 and 7 remain
+paused by user rule until the language core is stable and fully built; no
+stdlib package bodies exist. Thread runtime exists for Linux x86_64 and
+aarch64 (aarch64 build-verified only). See
+docs/decisions/0066-core-slice-5-outcomes.md for the itemized state.

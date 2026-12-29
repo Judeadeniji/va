@@ -85,53 +85,22 @@ let find_manifest from_file =
   go (Filename.dirname from_file) 0
 
 let manifest_deps manifest_path =
-  match
-    try Ok (In_channel.with_open_bin manifest_path In_channel.input_all)
-    with Sys_error msg -> Error msg
-  with
+  let root = Filename.dirname manifest_path in
+  match Driver_package.parse_manifest manifest_path with
   | Error _ -> []
-  | Ok text ->
-      let section = ref "" in
+  | Ok (manifest, _) ->
       List.filter_map
-        (fun line ->
-          let line = String.trim line in
-          if String.starts_with ~prefix:"[" line then (
-            section := line;
-            None)
-          else if !section = "[dependencies]" then
-            match String.split_on_char '=' line with
-            | name :: rest -> (
-                let name = String.trim name in
-                let value = String.concat "=" rest in
-                let extract key =
-                  let parts = String.split_on_char '"' value in
-                  let rec go = function
-                    | a :: b :: rest ->
-                        let a = String.trim a in
-                        if
-                          String.ends_with ~suffix:(key ^ " =") a
-                          || String.ends_with ~suffix:(key ^ "=") a
-                        then Some b
-                        else go (b :: rest)
-                    | _ -> None
-                  in
-                  match go parts with
-                  | Some _ as v -> v
-                  | None -> (
-                      match parts with
-                      | _ :: v :: _ when not (String.contains value '{') ->
-                          Some v
-                      | _ -> None)
-                in
-                match extract "path" with
-                | Some path -> Some (name, path)
-                | None ->
-                    if extract "git" <> None || extract "url" <> None then
-                      Some (name, Filename.concat ".va-deps" name)
-                    else None)
-            | [] -> None
-          else None)
-        (String.split_on_char '\n' text)
+        (fun (dep : Driver_package.dep) ->
+          match dep.dpath with
+          | Some path -> Some (dep.dname, path)
+          | None -> (
+              if dep.dgit <> None || dep.durl <> None then
+                Some (dep.dname, Filename.concat ".va-deps" dep.dname)
+              else
+                match Driver_package.resolve_registry_dep root dep with
+                | Some path -> Some (dep.dname, path)
+                | None -> None))
+        manifest.mdeps
 
 let resolve_manifest_import ~from_file literal =
   match find_manifest from_file with
@@ -152,7 +121,10 @@ let resolve_manifest_import ~from_file literal =
                 (String.length head + 1)
                 (String.length literal - String.length head - 1)
           in
-          let base = Filename.concat root dep_path in
+          let base =
+            if Filename.is_relative dep_path then Filename.concat root dep_path
+            else dep_path
+          in
           let candidates =
             [
               Filename.concat base rest;

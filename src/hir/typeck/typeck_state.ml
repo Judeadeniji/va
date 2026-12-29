@@ -108,7 +108,9 @@ let check_import_shadow ctx name span =
    one branch does not kill the sibling branch's own entry. *)
 let invalidate_narrowing_name ctx name =
   List.iter
-    (fun (n, _, valid, _) -> if n = name then valid := false)
+    (fun (n, _, valid, _) ->
+      if n = name || String.starts_with ~prefix:(name ^ ".") n then
+        valid := false)
     ctx.narrowing
 
 (* Binding-identity narrowing: an entry applies only while the innermost
@@ -120,7 +122,10 @@ let invalidate_narrowing ctx env name =
   | Some sym ->
       List.iter
         (fun (n, _, valid, span) ->
-          if n = name && span = sym.Name_res.sspan then valid := false)
+          if
+            (n = name || String.starts_with ~prefix:(name ^ ".") n)
+            && span = sym.Name_res.sspan
+          then valid := false)
         ctx.narrowing
   | None -> invalidate_narrowing_name ctx name
 

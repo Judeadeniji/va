@@ -12,3 +12,5 @@ val coerce :
 
 val checked_binop :
   Lower_hir_builder.state -> Va_syntax.Ast.binop -> Hir.ty -> bool
+
+val elem_ty_of : Hir.ty -> Hir.ty

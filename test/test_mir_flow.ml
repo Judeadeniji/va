@@ -85,8 +85,7 @@ fn bad(): i32 {
     2
 }
 |};
-  [%expect
-    {|
+  [%expect {|
     unreachable after return:
     E0503: unreachable code
     |}]
