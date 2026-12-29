@@ -62,7 +62,10 @@ binding-decl
      statement is reassignment of an existing "var" only, never a
      declaration; likewise a bare pattern only reassigns existing "var"
      names. Parameters, for-loop patterns, switch payloads, and local
-     function declarations bind by position and need no keyword. *)
+     function declarations bind by position and need no keyword.
+     Discard is "_ = expr" and binds nothing; "const _ = expr",
+     "var _ = expr", and "comptime const _ = expr" are rejected.
+     "_" inside a destructuring pattern is unaffected. *)
 
 binding = pattern , [ ":" , type ] , [ "=" , expr ] ;
 

@@ -60,6 +60,21 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
            handle each case"
   in
   check_irrefutable b.bpattern;
+  (match b.bpattern.Ast.pat_desc with
+  | Ast.Pat_wildcard ->
+      let kw =
+        match b.bkind with
+        | Ast.Bind_const -> "const"
+        | Ast.Bind_comptime_const -> "comptime const"
+        | Ast.Bind_var -> "var"
+      in
+      error ctx "E0307" b.bpattern.Ast.pat_span
+        ("`" ^ kw
+       ^ " _ = ...` does not declare anything. To discard a value, write `_ = \
+          ...`")
+  | Ast.Pat_name _ | Ast.Pat_tuple _ | Ast.Pat_record _ | Ast.Pat_literal _
+  | Ast.Pat_range _ | Ast.Pat_path _ | Ast.Pat_invalid ->
+      ());
   (match (b.bpattern.Ast.pat_desc, b.binit) with
   | Ast.Pat_name id, Some init -> register_alias ctx env id.Ast.name init
   | _ -> ());
@@ -171,6 +186,9 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
                initializer is not compile-time evaluable. Use literals or \
                other comptime consts, or a plain `const` for a runtime value";
             shadow_comptime ctx (pattern_names b.bpattern))
+    | Ast.Bind_comptime_const, Ast.Pat_wildcard, _ ->
+        (* Already reported above: discard is written `_ = ...`. *)
+        shadow_comptime ctx (pattern_names b.bpattern)
     | Ast.Bind_comptime_const, _, _ ->
         error ctx "E0318" span
           "comptime const must bind a name or destructure a tuple or struct \
@@ -523,6 +541,23 @@ and check_assign_ctx checker ctx env target op rhs span =
       (ctx, env', [ one (Hir.Stmt_assign (Hir.Target_pattern hpat, op, hrhs)) ])
   | Ast.Target_expr place -> (
       match place.edesc with
+      | Ast.Expr_name [ id ] when id.name = "_" && op = Ast.Assign ->
+          (* Explicit discard: evaluate the value, bind nothing. Error
+             unions may be discarded this way; must-consume values are
+             still caught by flow analysis on the dropped value. *)
+          let hrhs = checker.expr ctx env ~expected:None rhs in
+          let hpat =
+            { Hir.pdesc = Hir.Pat_wildcard; pty = hrhs.ety; pspan = id.nspan }
+          in
+          ( ctx,
+            env,
+            [ one (Hir.Stmt_assign (Hir.Target_pattern hpat, op, hrhs)) ] )
+      | Ast.Expr_name [ id ] when id.name = "_" ->
+          error ctx "E0307" id.nspan
+            "`_` discards a value and cannot be changed. Write `_ = ...` \
+             to              discard";
+          let hrhs = checker.expr ctx env ~expected:None rhs in
+          (ctx, env, [ one (Hir.Stmt_expr hrhs) ])
       | Ast.Expr_name [ id ] when op = Ast.Assign -> (
           match Name_res.lookup env id.name with
           | None ->

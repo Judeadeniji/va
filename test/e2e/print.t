@@ -32,3 +32,28 @@ Printing to stdout/stderr, default binary naming, diagnostic colors.
   $ printf 'fn main(): i32 { x = 2\n return x }\n' > bad.va
   $ ../../src/main.exe check --color=always bad.va 2>&1 | head -1 | sed 's/\x1b/E/g'
   E[1;31merrorE[0m[E[2mE0307E[0m]: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes
+
+Discard syntax: `_ = expr` discards, `const _` is rejected:
+
+  $ cat > discard.va <<'EOF2'
+  > fn f(): i32 { return 42 }
+  > fn main(): i32 {
+  >     _ = f()
+  >     const [a, _] = [20, 22]
+  >     return a
+  > }
+  > EOF2
+  $ ../../src/main.exe run discard.va; echo $?
+  20
+  $ printf 'fn f(): i32 { return 42 }\nfn main(): i32 {\n    const _ = f()\n    return 0\n}\n' > nodiscard.va
+  $ ../../src/main.exe check nodiscard.va 2>&1 | head -1
+  error[E0307]: `const _ = ...` does not declare anything. To discard a value, write `_ = ...`
+  $ ../../src/main.exe fmt discard.va && cat discard.va
+  fn f(): i32 {
+      return 42
+  }
+  fn main(): i32 {
+      _ = f()
+      const [a, _] = [20, 22]
+      return a
+  }

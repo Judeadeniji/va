@@ -493,6 +493,12 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset expr =
                   env_bind env id.name
                     (tag_width (width_of_ast_ty bty) (eval_expr env init))
               | Ast.Stmt_assign
+                  ( Ast.Target_expr
+                      { Ast.edesc = Ast.Expr_name [ { Ast.name = "_"; _ } ]; _ },
+                    Ast.Assign,
+                    e ) ->
+                  ignore (eval_expr env e)
+              | Ast.Stmt_assign
                   ( Ast.Target_expr { Ast.edesc = Ast.Expr_name [ id ]; _ },
                     op,
                     e ) ->

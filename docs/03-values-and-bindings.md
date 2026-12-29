@@ -30,6 +30,7 @@ var name: T = expr       // mutable runtime binding, explicit type
 var name = expr          // mutable runtime binding, type inferred
 var name: T              // mutable binding, zero-initialized (D-VAL-5)
 name = expr              // reassignment; name must already be a var
+_ = expr                 // explicit discard; binds nothing
 ```
 
 The annotation is `name: Type`, after the colon, as in D-SYN-8 and in
@@ -45,6 +46,13 @@ Shadowing a visible name in an inner scope uses a fresh `const` or `var`
 declaration. Same-scope redeclaration is always an error (D-VAL-4).
 Parameters, `for` patterns, switch payload bindings, and local function
 declarations bind by position and take no keyword; they are immutable.
+Discarding a value is written `_ = expr`: it evaluates the expression and
+binds nothing, so `const _ = expr`, `var _ = expr`, and
+`comptime const _ = expr` are errors suggesting `_ = expr`. An error union
+may be discarded this way, since the discard is explicit. A value that must
+be finished exactly once, such as a join handle, may not: `_ = handle` is
+still an error. `_` inside a destructuring pattern, as in
+`const [a, _] = pair`, keeps working.
 
 **Why.** Every declaration spells out whether the value may change, and a
 bare assignment can only mean one thing. The earlier bare-binding form made
