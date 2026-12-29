@@ -124,6 +124,13 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
       mk
         (Ast.Expr_closure
            (ops.sig_ st depth subst sig_, ops.block st depth subst locals body))
+  | Ast.Expr_intrinsic (id, args) when id.name = "name_of" -> (
+      match transform_name_of ops st depth subst locals e args with
+      | Some folded -> folded
+      | None ->
+          mk
+            (Ast.Expr_intrinsic (id, List.map (fun (a : Ast.expr) -> go a) args))
+      )
   | Ast.Expr_intrinsic (id, args) ->
       mk
         (Ast.Expr_intrinsic

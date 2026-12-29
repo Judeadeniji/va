@@ -443,6 +443,38 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
             | Some n -> IInt (Int64.of_int n, Some "usize")
             | None -> raise Fail)
         | None -> raise Fail)
+    | "name_of", [ arg ] -> (
+        (* The operand is a declaration reference, resolved by the
+           checker; evaluation is just its last identifier as written.
+           A call form is only the generic type form, which generic
+           expansion normally folds before evaluation. *)
+        let rec decl_name (e : Ast.expr) =
+          match e.Ast.edesc with
+          | Ast.Expr_name path -> (
+              match List.rev path with
+              | id :: _ -> Some id.Ast.name
+              | [] -> None)
+          | Ast.Expr_field (_, id) -> Some id.Ast.name
+          | Ast.Expr_type ty -> (
+              match ty.Ast.tdesc with
+              | Ast.Ty_name path | Ast.Ty_applied (path, _) -> (
+                  match List.rev path with
+                  | id :: _ -> Some id.Ast.name
+                  | [] -> None)
+              | _ -> None)
+          | Ast.Expr_call (callee, (_ :: _ as call_args))
+            when List.for_all
+                   (fun (a : Ast.arg) ->
+                     match a.Ast.arg_expr.Ast.edesc with
+                     | Ast.Expr_type _ | Ast.Expr_name _ | Ast.Expr_field _
+                     | Ast.Expr_call _ ->
+                         true
+                     | _ -> false)
+                   call_args ->
+              decl_name callee
+          | _ -> None
+        in
+        match decl_name arg with Some name -> IStr name | None -> raise Fail)
     | "variant_of", [ arg ] -> (
         match eval_expr env arg with
         | IRecord (Some path, _) -> (

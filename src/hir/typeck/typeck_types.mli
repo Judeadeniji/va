@@ -3,6 +3,7 @@
     io.Reader/Writer, fmt, thread.JoinHandle) resolved without user generics
     (D-TYP-21, D-STD-10). *)
 
+val primitive_of_name : string -> Hir.ty option
 val resolve_ty : Typeck_state.ctx -> Va_syntax.Ast.ty -> Hir.ty
 val resolve_named_path : Typeck_state.ctx -> string list -> string list option
 

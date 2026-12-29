@@ -229,7 +229,7 @@ true
 
 The last line is the explicit conversion: `i32(c)` asks for the discriminant on purpose, counting from 0 in declaration order. What you cannot do is use a `Color` where an `i32` is expected and have it convert silently. That, too, is in "Common mistakes".
 
-Formatting an enum with `{}` prints that same backing integer, so `fmt.println("{}", [Color.Green])` prints `1`, and printing `builtin.os` on Linux prints `0`. When you want the variant name instead, ask explicitly with the `@name_of` intrinsic: `@name_of(Color.Green)` is `"Green"`, and `@name_of(builtin.os)` is `"linux"` on a Linux target. It works for payload enums and error enums too. Appendix B has the details.
+Formatting an enum with `{}` prints that same backing integer, so `fmt.println("{}", [Color.Green])` prints `1`, and printing `builtin.os` on Linux prints `0`. When you want the variant name instead, ask explicitly with the `@variant_of` intrinsic: `@variant_of(Color.Green)` is `"Green"`, and `@variant_of(builtin.os)` is `"linux"` on a Linux target. (`@name_of` is the declaration-name intrinsic: `@name_of(Color.Green)` is also `"Green"`, because it names the variant declaration, but `@name_of(color)` for an enum local is `"color"`.) It works for payload enums and error enums too. Appendix B has the details.
 
 ### Error sets are enums
 

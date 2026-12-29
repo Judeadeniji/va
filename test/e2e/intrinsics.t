@@ -63,3 +63,89 @@ arity and operand misuse are diagnostics, never silent zeroes.
   2 | fn main(): i32 { return i32(@offset_of(P, z)) }
     |                                           ^
   exit=1
+
+@name_of names a declaration, unevaluated, as the last identifier
+written. @variant_of names the variant of an enum value. Both are
+compile-time constants.
+
+  $ cat > name_of.va <<'EOF'
+  > const builtin = @import("builtin")
+  > const collections = @import("collections")
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > const mem = @import("mem")
+  > const thread = @import("thread")
+  > const f = @import("fmt")
+  > struct Point { pub x: i32, pub y: i32 }
+  > enum Color { Red, Green }
+  > enum(error) Problem { Missing, Broken }
+  > type UserId = i32
+  > const P = Point
+  > fn Box(T: type): type {
+  >     return struct { items: []T, len: usize }
+  > }
+  > const IntBox = Box(i32)
+  > fn max(T: type, a: T, b: T): T {
+  >     if a > b { return a }
+  >     return b
+  > }
+  > fn add(a: i32, b: i32): i32 { return a + b }
+  > const limit: i32 = 10
+  > var counter: i32 = 0
+  > struct Counter { pub n: i32 }
+  > fn bump(self: Counter): i32 { return self.n }
+  > comptime const field_name: str = @name_of(Point.x)
+  > comptime const box_name: str = @name_of(Box(i32))
+  > comptime const int_name: str = @name_of(i32)
+  > fn generic_name(T: type, value: T): str {
+  >     _ = value
+  >     return @name_of(T)
+  > }
+  > fn show(size: i32): void | io.IoError {
+  >     const count: i32 = size
+  >     var total: i32 = count
+  >     const p = Point { x: 1, y: 2 }
+  >     const c = Counter { n: 3 }
+  >     const color = Color.Green
+  >     var buf: [4]i32 = [0, 0, 0, 0]
+  >     var xs = collections.list_on_buf(i32, buf[0..4])
+  >     fmt.println("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", [@name_of(Point), @name_of(Color), @name_of(UserId), @name_of(P), @name_of(Box), @name_of(IntBox), @name_of(max), @name_of(add), @name_of(limit), @name_of(counter), @name_of(count), @name_of(total), @name_of(size), @name_of(p.x), @name_of(Point.x)])?
+  >     fmt.println("{} {} {} {} {} {} {} {} {} {} {} {} {} {}", [@name_of(c.bump), @name_of(Color.Green), @name_of(color), @variant_of(color), @variant_of(Problem.Missing), @name_of(fmt), @name_of(fmt.println), @name_of(f.println), @name_of(builtin.os), @name_of(builtin.Os), @name_of(mem.Allocator), @name_of(mem.alloc_slice), @name_of(thread.spawn), @name_of(i32)])?
+  >     fmt.println("{} {} {} {} {} {} {} {}", [field_name, box_name, int_name, @name_of(Box(i32)), @name_of(collections.List(i32)), @name_of(collections.push), @name_of(xs.push), generic_name(i32, 1)])?
+  >     return
+  > }
+  > fn main(): void | io.IoError {
+  >     show(1)?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run name_of.va
+  Point Color UserId P Box IntBox max add limit counter count total size x x
+  bump Green color Green Missing fmt println println os Os Allocator alloc_slice spawn i32
+  x Box i32 Box List push push T
+
+A call operand is rejected without checking it as a call, so no
+argument mismatch leaks out of an unevaluated operand.
+
+  $ cat > name_of_call.va <<'EOF'
+  > fn side(): i32 { return 1 }
+  > fn takes(x: i32): i32 { return x }
+  > fn main(): i32 {
+  >     const a = @name_of(side())
+  >     const b = @name_of(takes(side))
+  >     if a == b { return 42 }
+  >     return 1
+  > }
+  > EOF
+  $ ../../src/main.exe check name_of_call.va; echo "exit=$?"
+  error[E0318]: @name_of does not call its operand. Write the declaration name without parentheses, for example `@name_of(side)`. The one call form it accepts is a generic type, for example `@name_of(List(i32))` where `List` is a type function returning `type`
+    --> name_of_call.va:4:24
+    |
+  4 |     const a = @name_of(side())
+    |                        ^^^^^^
+  error[E0318]: @name_of does not call its operand. Write the declaration name without parentheses, for example `@name_of(takes)`. The one call form it accepts is a generic type, for example `@name_of(List(i32))` where `List` is a type function returning `type`
+    --> name_of_call.va:5:24
+    |
+  5 |     const b = @name_of(takes(side))
+    |                        ^^^^^^^^^^^
+  exit=1

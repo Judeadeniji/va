@@ -1,6 +1,6 @@
 # 0080: `@name_of` for enum variant names, and no package prelude
 
-Status: Accepted (user rulings 2026-12-29)
+Status: Accepted (user rulings 2026-12-29); D2 superseded by decision 0084
 
 ## Context
 
@@ -34,7 +34,7 @@ Importing under a different name (`const f = @import("fmt")`) does
 not unlock the bare name. A local binding or user module that
 happens to share a package name still resolves as itself.
 
-### D2: `@name_of(x): str` returns the variant name
+### D2: `@name_of(x): str` returns the variant name (superseded by 0084)
 
 `@name_of` joins the closed intrinsic set. It takes one enum value
 (ordinary enums, payload enums, error enums, and the `builtin`
@@ -50,4 +50,4 @@ Formatting an enum with `{}` keeps printing its backing integer
 (the discriminant, counting from 0 in declaration order), so
 `os={}` with `builtin.os` prints `os=0` on Linux. This is not a
 compile error. The variant name is explicit: write
-`@name_of(builtin.os)` when you want `linux`.
+`@variant_of(builtin.os)` when you want `linux` (decision 0084).

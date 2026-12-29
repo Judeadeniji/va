@@ -439,3 +439,116 @@ let is_materializable_ret st (ty : Ast.ty) : bool =
           | _ -> false)
       | None -> false)
   | _ -> false
+
+(* [@name_of] operand handling during generic expansion. The operand is
+   unevaluated: template declarations and generic type instantiations,
+   which have no value form for the checker to resolve, fold to the
+   written last identifier here after the instantiation is validated.
+   Ordinary calls are left untouched so the checker rejects them as
+   calls instead of instantiating them. *)
+let transform_name_of ops st depth subst locals (e : Ast.expr) args =
+  let literal name =
+    {
+      Ast.edesc =
+        Ast.Expr_literal
+          {
+            Ast.lkind = Ast.Lit_string;
+            ltext = "\"" ^ name ^ "\"";
+            lspan = e.espan;
+          };
+      espan = e.espan;
+    }
+  in
+  let last names = match List.rev names with n :: _ -> n | [] -> "" in
+  let rec path_of (x : Ast.expr) =
+    match x.Ast.edesc with
+    | Ast.Expr_name path -> Some (List.map (fun i -> i.Ast.name) path)
+    | Ast.Expr_field (recv, field) ->
+        Option.map (fun p -> p @ [ field.Ast.name ]) (path_of recv)
+    | _ -> None
+  in
+  let template_path path =
+    match path with
+    | head :: _ when List.mem_assoc head locals -> None
+    | _ -> template_of_path st path
+  in
+  let base_name name =
+    match String.index_opt name '$' with
+    | Some i -> String.sub name 0 i
+    | None -> name
+  in
+  let rec ty_base (ty : Ast.ty) =
+    match ty.Ast.tdesc with
+    | Ast.Ty_name path | Ast.Ty_applied (path, _) ->
+        Some (base_name (last (List.map (fun i -> i.Ast.name) path)))
+    | Ast.Ty_pointer inner | Ast.Ty_many_pointer inner -> ty_base inner
+    | Ast.Ty_slice _ -> Some "slice"
+    | Ast.Ty_array _ -> Some "array"
+    | _ -> None
+  in
+  let generic_method recv (method_id : Ast.ident) =
+    match ops.receiver_ty st locals recv with
+    | None -> false
+    | Some recv_ty ->
+        List.exists
+          (fun t ->
+            t.tname = method_id.name && (not t.tret_type)
+            && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
+               || t.tmodule = st.current_module
+               ||
+               match st.env with
+               | Some env_t -> env_t.tmodule = t.tmodule
+               | None -> false)
+            &&
+            match
+              List.find_opt
+                (fun (p : Ast.param) ->
+                  match p.pdesc with
+                  | Ast.Param_name id -> id.name = "self"
+                  | Ast.Param_pattern _ | Ast.Param_variadic -> false)
+                t.tsig.params
+            with
+            | Some { Ast.pty = Some self_ty; _ } ->
+                ty_base self_ty = ty_base recv_ty && ty_base recv_ty <> None
+            | _ -> false)
+          st.templates
+  in
+  match args with
+  | [ arg ] -> (
+      match arg.Ast.edesc with
+      | Ast.Expr_call (callee, call_args) -> (
+          match path_of callee with
+          | Some path -> (
+              match template_path path with
+              | Some t when t.tret_type ->
+                  (match ops.type_args st depth subst t call_args arg.espan with
+                  | Some targs ->
+                      ignore (ops.instantiate_type st depth t targs arg.espan)
+                  | None -> ());
+                  Some (literal (last path))
+              | _ -> Some e)
+          | None -> Some e)
+      | Ast.Expr_type { Ast.tdesc = Ast.Ty_applied (path, targs); _ } -> (
+          let names = List.map (fun i -> i.Ast.name) path in
+          match template_path names with
+          | Some t when t.tret_type ->
+              ignore
+                (ops.instantiate_type st depth t
+                   (List.map (ops.ty st depth subst) targs)
+                   arg.espan);
+              Some (literal (last names))
+          | _ -> None)
+      | Ast.Expr_name [ id ] when List.mem_assoc id.name subst ->
+          Some (literal id.name)
+      | Ast.Expr_name _ | Ast.Expr_field _ -> (
+          match path_of arg with
+          | Some path when template_path path <> None ->
+              Some (literal (last path))
+          | _ -> (
+              match arg.Ast.edesc with
+              | Ast.Expr_field (recv, method_id)
+                when generic_method recv method_id ->
+                  Some (literal method_id.name)
+              | _ -> None))
+      | _ -> Some e)
+  | _ -> None

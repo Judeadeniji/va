@@ -504,9 +504,27 @@ fn main(): void | i.IoError {
 |};
   show "variant_of needs an enum" {|fn f(): str { return @variant_of(42) }
 |};
-  show "name_of arity"
+  show "variant_of arity"
     {|enum Color { Red, Green }
 fn f(): str { return @variant_of() }
+|};
+  show "name_of arity" {|fn f(): str { return @name_of() }
+|};
+  show "name_of literal" {|fn f(): str { return @name_of(42) }
+|};
+  show "name_of missing field"
+    {|struct Point { pub x: i32 }
+fn f(): str { return @name_of(Point.z) }
+|};
+  show "name_of unknown" {|fn f(): str { return @name_of(missing_name) }
+|};
+  show "name_of import" {|fn f(): str { return @name_of(@import("fmt")) }
+|};
+  show "name_of anonymous type" {|fn f(): str { return @name_of([]i32) }
+|};
+  show "name_of call"
+    {|fn side(): i32 { return 1 }
+fn f(): str { return @name_of(side()) }
 |};
   [%expect
     {|
@@ -561,6 +579,20 @@ fn f(): str { return @variant_of() }
     ok
     variant_of needs an enum:
     E0318: @variant_of takes an enum value and returns its variant name as a str, for example `@variant_of(color)`. Got i32
-    name_of arity:
+    variant_of arity:
     E0318: @variant_of takes 1 argument(s), got 0
+    name_of arity:
+    E0318: @name_of takes 1 argument(s), got 0
+    name_of literal:
+    E0318: @name_of takes a declaration name, not a literal. For example `@name_of(Point)`, `@name_of(Point.x)`, or `@name_of(count)`
+    name_of missing field:
+    E0203: type Point has no field, variant, or method `z`. Check the spelling against the declaration
+    name_of unknown:
+    E0200: `missing_name` is not defined here. Check the spelling, or declare it before this point
+    name_of import:
+    E0318: @name_of takes a declaration name. Bind the import first, for example `const fmt = @import("fmt")`, then write `@name_of(fmt)`
+    name_of anonymous type:
+    E0318: @name_of takes a named declaration, and that type has no name. Bind it first, for example `type Handler = fn(x: i32): i32`, then write `@name_of(Handler)`
+    name_of call:
+    E0318: @name_of does not call its operand. Write the declaration name without parentheses, for example `@name_of(side)`. The one call form it accepts is a generic type, for example `@name_of(List(i32))` where `List` is a type function returning `type`
     |}]

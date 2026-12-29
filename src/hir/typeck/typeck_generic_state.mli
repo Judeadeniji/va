@@ -101,3 +101,13 @@ val qualify_path : state -> string list -> string list
 val check_cap : state -> Va_base.Span.t -> string -> bool
 val is_materializable_ret : state -> Ast.ty -> bool
 val encode_ty : Ast.ty -> string
+
+val transform_name_of :
+  ops ->
+  state ->
+  int ->
+  subst ->
+  locals ->
+  Va_syntax.Ast.expr ->
+  Va_syntax.Ast.expr list ->
+  Va_syntax.Ast.expr option

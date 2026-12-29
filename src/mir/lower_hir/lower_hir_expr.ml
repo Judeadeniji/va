@@ -200,7 +200,7 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
             values
             @ List.map
                 (fun variant ->
-                  B.emit_value st "name_of.name" Hir.Ty_str Mir.Prov_static
+                  B.emit_value st "variant_of.name" Hir.Ty_str Mir.Prov_static
                     (Mir.Const (Hir.Lit_string, "\"" ^ variant ^ "\""))
                     span)
                 (variants @ [ "<unknown>" ])

@@ -390,63 +390,6 @@ let check_record ctx env ~expected name fields span ~check_expr =
 let int_bits = Typeck_ops_bits.int_bits
 let prim_bits = Typeck_ops_bits.prim_bits
 
-
-let rec is_declaration_reference (e : Ast.expr) =
-  match e.Ast.edesc with
-  | Ast.Expr_name _ -> true
-  | Ast.Expr_field (base, _) -> is_declaration_reference base
-  | Ast.Expr_type ty -> (
-      match ty.Ast.tdesc with
-      | Ast.Ty_name _ | Ast.Ty_applied _ -> true
-      | _ -> false)
-  | Ast.Expr_call (callee, args) ->
-      is_declaration_reference callee
-      && List.for_all
-           (fun (a : Ast.arg) ->
-             match a.Ast.arg_expr.Ast.edesc with
-             | Ast.Expr_type _ | Ast.Expr_name _ -> true
-             | _ -> false)
-           args
-  | _ -> false
-
-let rec declaration_name_of (e : Ast.expr) =
-  match e.Ast.edesc with
-  | Ast.Expr_name path -> (
-      match List.rev path with id :: _ -> id.Ast.name | [] -> "")
-  | Ast.Expr_field (_, id) -> id.Ast.name
-  | Ast.Expr_type ty -> (
-      match ty.Ast.tdesc with
-      | Ast.Ty_name path -> (
-          match List.rev path with id :: _ -> id.Ast.name | [] -> "")
-      | Ast.Ty_applied (path, _) -> (
-          match List.rev path with id :: _ -> id.Ast.name | [] -> "")
-      | _ -> "")
-  | Ast.Expr_call (callee, _) -> declaration_name_of callee
-  | _ -> ""
-
-let name_of_decl_name ctx env args span ~check_expr =
-  match args with
-  | [ ast_arg ] ->
-      if not (is_declaration_reference ast_arg) then (
-        error ctx "E0318" span
-          "@name_of takes a declaration name (type, function, const, field, \
-           variant, or binding), for example `@name_of(Point)` or \
-           `@name_of(Point.x)`. It does not evaluate its operand.";
-        None)
-      else (
-        let checked =
-          match ast_arg.Ast.edesc with
-          | Ast.Expr_call (callee, _) ->
-              check_expr ctx env ~expected:None callee
-          | _ -> check_expr ctx env ~expected:None ast_arg
-        in
-        if checked.Hir.ety = Hir.Ty_invalid then None
-        else Some (declaration_name_of ast_arg))
-  | _ ->
-      error ctx "E0318" span
-        (Printf.sprintf "@name_of takes 1 argument(s), got %d" (List.length args));
-      None
-
 let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
   let name = id.name in
   let usize = Hir.Ty_int Hir.Usize in
@@ -526,6 +469,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 2;
             (None, None, []))
+    | "name_of" -> (None, None, [])
     | _ -> (None, None, args)
   in
   let hargs : Hir.expr list =
@@ -542,7 +486,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         None
   in
   let name_of_result =
-    if name = "name_of" then name_of_decl_name ctx env args span ~check_expr
+    if name = "name_of" then
+      Typeck_name_of.decl_name ctx env args span ~check_expr
     else None
   in
   let ty =
@@ -565,7 +510,9 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
            TypeInfo fields; size/align only, flagged for decision. *)
         Hir.Ty_record [ ("size", usize, false); ("align", usize, false) ]
     | "name_of" -> (
-        match name_of_result with Some _ -> Hir.Ty_str | None -> Hir.Ty_invalid)
+        match name_of_result with
+        | Some _ -> Hir.Ty_str
+        | None -> Hir.Ty_invalid)
     | "variant_of" -> (
         match one_arg () with
         | Some arg -> (
@@ -576,8 +523,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                 Hir.Ty_str
             | t ->
                 error ctx "E0318" span
-                  ("@variant_of takes an enum value and returns its variant name \
-                    as a str, for example `@variant_of(color)`. Got "
+                  ("@variant_of takes an enum value and returns its variant \
+                    name as a str, for example `@variant_of(color)`. Got "
                  ^ Hir_pp.ty_to_string t);
                 Hir.Ty_invalid)
         | None -> Hir.Ty_invalid)
@@ -733,7 +680,9 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         Hir.Ty_invalid
   in
   let ty_arg =
-    match (name, hargs) with "variant_of", [ arg ] -> Some arg.ety | _ -> ty_arg
+    match (name, hargs) with
+    | "variant_of", [ arg ] -> Some arg.ety
+    | _ -> ty_arg
   in
   (* The validity intrinsics are decided here, where the type is
      known; the answer rides in the field slot so MIR lowering is a

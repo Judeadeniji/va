@@ -50,7 +50,7 @@ expected type, the annotation or return type, and is required there.
 | `@volatile_load` | `@volatile_load(p: *T): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
 | `@volatile_store` | `@volatile_store(p: *T, value: T): void` | Store that the compiler must not cache, merge, or elide. | no, see note |
 | `@is_error` | `@is_error(x: T | E): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
-| `@name_of` | `@name_of(decl): str` | Compile-time name of a declaration as a str. | no |
+| `@name_of` | `@name_of(decl: declaration): str` | Compile-time name of a declaration as a str: the last identifier as written, operand unevaluated. | no |
 | `@variant_of` | `@variant_of(value: enum): str` | Variant name of an enum value (error enums and `builtin` enums included). | no |
 | `@unchecked_index` | `@unchecked_index(xs: []T, i: integer): T` | Index a slice with no bounds check. Out of range is on you. | yes |
 
@@ -237,32 +237,57 @@ proven the index valid. It requires `unsafe`, and an out-of-range index is
 undefined behavior, not a panic. The burden of proof moved to you; leave a
 comment saying why the index is in range.
 
-## Enum variant names
+## Declaration names and enum variant names
 
+`@name_of` names a declaration. It returns the last identifier as
+written, unqualified, and the operand is not evaluated, so it is safe
+on a must-consume value and needs no `unsafe` block to name a mutable
+global. It works for types, aliases, functions, consts, vars, locals,
+parameters, fields with or without an instance, variants, methods,
+module aliases, and imported members. A generic type instantiation
+names the type function: `@name_of(List(i32))` is `"List"`. An alias
+names itself, not its target. Calls are rejected, because a call is
+not a declaration: write `@name_of(side)`, not `@name_of(side())`.
+
+`@variant_of` names the variant of an enum value. The two are
+different questions: for an enum local `color` holding `Color.Green`,
+`@name_of(color)` is `"color"` and `@variant_of(color)` is `"Green"`.
 Formatting an enum with `{}` prints its backing integer, the
-discriminant counting from 0 in declaration order. When you want the
-variant name, ask for it explicitly with `@name_of`:
+discriminant counting from 0 in declaration order.
 
 ```va
 const builtin = @import("builtin")
 
+struct Point {
+    pub x: i32,
+    pub y: i32
+}
+
 enum Color { Red, Green, Blue }
 enum(error) Problem { Missing, Broken }
 
+comptime const field_name: str = @name_of(Point.x)
+
 fn main(): i32 {
-    if @name_of(Color.Green) != "Green" { return 1 }
-    if @name_of(Problem.Missing) != "Missing" { return 2 }
-    if @name_of(builtin.os) == "" { return 3 }
+    const color = Color.Green
+    if field_name != "x" { return 1 }
+    if @name_of(color) != "color" { return 2 }
+    if @variant_of(color) != "Green" { return 3 }
+    if @variant_of(Problem.Missing) != "Missing" { return 4 }
+    if @name_of(builtin.os) != "os" { return 5 }
+    if @variant_of(builtin.os) == "" { return 6 }
     return 42
 }
 ```
 
-`@name_of(builtin.os)` is `"linux"` on a Linux target, `"windows"` on
-Windows, and so on, while `fmt.println("os={}", [builtin.os])` prints
-`os=0` on Linux. The integer is the default because it is what the
-value is; the name is one explicit intrinsic away. `@name_of` also
-works in `comptime const` position, and a non-enum argument is a
-compile error.
+`@variant_of(builtin.os)` is `"linux"` on a Linux target, `"windows"`
+on Windows, and so on, while `fmt.println("os={}", [builtin.os])`
+prints `os=0` on Linux. The integer is the default because it is what
+the value is; the name is one explicit intrinsic away. Both intrinsics
+work in `comptime const` position. `@name_of` on a literal, a closure,
+an anonymous type, or a bare `@import(...)` is a compile error
+suggesting the declaration form, and `@variant_of` on a non-enum value
+is a compile error.
 
 ## Errors and imports
 
