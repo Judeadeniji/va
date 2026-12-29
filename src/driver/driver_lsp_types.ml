@@ -18,8 +18,81 @@ let render_hir_ty = Driver_lsp_render.render_hir_ty
    binding. *)
 type binding_ty = { bname : string; bspan : Span.t; bty : string }
 
+(* Argument name hints, from the callee type the typechecker resolved.
+   HIR arguments keep written order, so positional arguments map onto
+   the remaining fixed parameters as the typechecker bound them.
+   Method receivers, rest/spread/named arguments, and a plain
+   identifier that already spells the parameter name get no hint. *)
+let argument_hints_of_calls calls =
+  let hint_for_param name (arg : H.arg) =
+    match name with
+    | None | Some "" | Some "_" -> None
+    | Some param_name -> (
+        if arg.H.aname <> None || arg.H.aspread then None
+        else
+          match arg.H.aexpr.H.edesc with
+          | H.Expr_name [ written ] when written = param_name -> None
+          | _ -> Some (arg.H.aspan.Span.start_off, param_name ^ ":"))
+  in
+  let fmt_first_name = function
+    | "write" | "writeln" -> Some "writer"
+    | "buf_print" -> Some "buf"
+    | "alloc_print" -> Some "alloc"
+    | _ -> None
+  in
+  List.concat_map
+    (fun (kind, (callee : H.expr), args) ->
+      match kind with
+      | H.Call_conversion -> []
+      | H.Call_fmt -> (
+          (* Print family: only the leading writer/buffer/allocator
+             argument earns a name; templates are self-evident. *)
+          match (callee.H.edesc, args) with
+          | H.Expr_name [ _; member ], first :: _ -> (
+              match fmt_first_name member with
+              | Some name -> Option.to_list (hint_for_param (Some name) first)
+              | None -> [])
+          | _ -> [])
+      | H.Call_normal | H.Call_extern | H.Call_method -> (
+          match callee.H.ety with
+          | H.Ty_fn fn_ty ->
+              let fixed, _rest =
+                List.partition (fun (_, _, is_rest) -> not is_rest) fn_ty.params
+              in
+              let named =
+                List.filter_map (fun (arg : H.arg) -> arg.H.aname) args
+              in
+              let remaining =
+                ref
+                  (List.filter
+                     (fun (name, _, _) ->
+                       match name with
+                       | Some name -> not (List.mem name named)
+                       | None -> true)
+                     fixed)
+              in
+              List.mapi
+                (fun index (arg : H.arg) ->
+                  if arg.H.aname <> None || arg.H.aspread then None
+                  else
+                    let param =
+                      match !remaining with
+                      | [] -> None
+                      | (name, _, _) :: rest ->
+                          remaining := rest;
+                          name
+                    in
+                    if kind = H.Call_method && index = 0 then None
+                    else hint_for_param param arg)
+                args
+              |> List.filter_map Fun.id
+          | _ -> []))
+    calls
+
 let binding_tys_of_hir (hir : H.module_) =
   let acc = ref [] in
+  let calls = ref [] in
+  let closure_returns = ref [] in
   let add name span ty =
     match render_hir_ty ty with
     | Some rendered ->
@@ -61,7 +134,8 @@ let binding_tys_of_hir (hir : H.module_) =
     | H.Expr_range (a, b, _) ->
         Option.iter expr a;
         Option.iter expr b
-    | H.Expr_call (_, callee, args) ->
+    | H.Expr_call (kind, callee, args) ->
+        calls := (kind, callee, args) :: !calls;
         expr callee;
         List.iter (fun (arg : H.arg) -> expr arg.H.aexpr) args
     | H.Expr_field (inner, _) | H.Expr_tuple_index (inner, _) -> expr inner
@@ -104,6 +178,11 @@ let binding_tys_of_hir (hir : H.module_) =
         | _ -> ());
         block_ body
     | H.Expr_closure (fn, captures, _alloc_captures, body) ->
+        (match render_hir_ty fn.H.ret with
+        | Some rendered ->
+            closure_returns :=
+              (body.H.bspan.Span.start_off, rendered) :: !closure_returns
+        | None -> ());
         List.iter
           (fun (name, ty, _) ->
             Option.iter (fun name -> add name e.H.espan ty) name)
@@ -142,7 +221,7 @@ let binding_tys_of_hir (hir : H.module_) =
         ()
   in
   List.iter item_ hir.H.mitems;
-  !acc
+  (!acc, argument_hints_of_calls !calls, !closure_returns)
 
 (* Return types of functions without a written return type, keyed by
    name and the item span containing the name span. *)
@@ -160,6 +239,11 @@ let fn_returns_of_hir (hir : H.module_) =
 type analysis = {
   bindings : binding_ty list;
   fn_returns : (string * Span.t * string) list;
+  arg_hints : (int * string) list;
+      (** (byte offset of the argument, [name:] label) for call arguments whose
+          parameter name is worth showing. *)
+  closure_returns : (int * string) list;
+      (** (body byte offset, rendered return type) for closures. *)
 }
 
 (* Type-function instantiations lose their module in HIR naming
@@ -229,18 +313,25 @@ let analysis_of ~cache ~roots ~documents ~uri target text =
     Driver_lsp_diag.analysis_of ~cache ~roots ~documents ~uri target text
   in
   match hir with
-  | None -> { bindings = []; fn_returns = [] }
+  | None ->
+      { bindings = []; fn_returns = []; arg_hints = []; closure_returns = [] }
   | Some hir ->
       let qualify = qualify_rendered ~roots ~documents ~uri target text in
+      let bindings, arg_hints, closure_returns = binding_tys_of_hir hir in
       {
         bindings =
           List.map
             (fun binding -> { binding with bty = qualify binding.bty })
-            (binding_tys_of_hir hir);
+            bindings;
         fn_returns =
           List.map
             (fun (name, span, rendered) -> (name, span, qualify rendered))
             (fn_returns_of_hir hir);
+        arg_hints;
+        closure_returns =
+          List.map
+            (fun (offset, rendered) -> (offset, qualify rendered))
+            closure_returns;
       }
 
 let text_of_uri ~documents uri =
@@ -294,7 +385,13 @@ let enrich_decls ~cache ~roots ~documents ~target decls =
         let analysis =
           match text_of_uri ~documents uri with
           | Some text -> analysis_of ~cache ~roots ~documents ~uri target text
-          | None -> { bindings = []; fn_returns = [] }
+          | None ->
+              {
+                bindings = [];
+                fn_returns = [];
+                arg_hints = [];
+                closure_returns = [];
+              }
         in
         Hashtbl.replace by_uri uri analysis;
         analysis
@@ -317,15 +414,28 @@ let enrich_decls ~cache ~roots ~documents ~target decls =
       | _ -> decl)
     decls
 
-(* Hint sites from the AST: unannotated bindings and for-loop
-   variables. The type itself always comes from HIR. *)
+(* Type hint sites from the AST: unannotated bindings, for-loop
+   variables, and parameter names with no written type of their own
+   (in practice destructuring pattern parameters, since ordinary
+   parameters require an annotation). Types come from HIR. *)
 let hint_sites target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
   let acc = ref [] in
+  let return_acc = ref [] in
   let add_pattern pat =
     List.iter
       (fun (id : A.ident) -> acc := (id.name, id.nspan) :: !acc)
       (pattern_names pat)
+  in
+  let add_params (sig_ : A.fn_sig) =
+    List.iter
+      (fun (param : A.param) ->
+        match param.pdesc with
+        | A.Param_name id ->
+            if param.pty = None then acc := (id.name, id.nspan) :: !acc
+        | A.Param_pattern pat -> add_pattern pat
+        | A.Param_variadic -> ())
+      sig_.params
   in
   let rec expr (e : A.expr) =
     match e.edesc with
@@ -374,7 +484,11 @@ let hint_sites target text =
     | A.Expr_while (_, cond, _, body) ->
         expr cond;
         block_ body
-    | A.Expr_closure (_, body) -> block_ body
+    | A.Expr_closure (sig_, body) ->
+        add_params sig_;
+        if sig_.ret = None then
+          return_acc := (None, None, body.bspan) :: !return_acc;
+        block_ body
     | A.Expr_intrinsic (_, args) -> List.iter expr args
     | A.Expr_asm (_, operands) -> List.iter (fun (v, _) -> expr v) operands
   and block_ (block : A.block) = List.iter stmt block.bstmts
@@ -391,7 +505,15 @@ let hint_sites target text =
         block_ body
   and item_ (item : A.item) =
     match item.idesc with
-    | A.Item_fn fn -> Option.iter block_ fn.fbody
+    | A.Item_fn fn ->
+        add_params fn.fsig;
+        (match (fn.fsig.ret, fn.fbody) with
+        | None, Some body ->
+            return_acc :=
+              (Some fn.fname.name, Some fn.fname.nspan, body.bspan)
+              :: !return_acc
+        | _ -> ());
+        Option.iter block_ fn.fbody
     | A.Item_binding binding ->
         if binding.bty = None && import_literal_of binding = None then
           add_pattern binding.bpattern;
@@ -402,40 +524,73 @@ let hint_sites target text =
         ()
   in
   List.iter item_ file.fitems;
-  List.rev !acc
+  (List.rev !acc, List.rev !return_acc)
 
 let inlay_hints ~cache ~roots ~documents ~uri ~target text ~range:(lo, hi) =
   let analysis = analysis_of ~cache ~roots ~documents ~uri target text in
-  hint_sites target text
-  |> List.filter (fun (_, span) ->
-      lo <= span.Span.end_off && span.Span.end_off <= hi)
-  |> List.filter_map (fun (name, span) ->
-      match binding_ty analysis name span with
-      | None -> None
-      | Some rendered ->
-          let line, character =
-            Driver_lsp_pos.position_of_offset text span.Span.end_off
-          in
-          Some
-            (JObj
-               [
-                 ( "position",
-                   JObj
-                     [
-                       ("line", JNum (float_of_int line));
-                       ("character", JNum (float_of_int character));
-                     ] );
-                 ("label", JStr (": " ^ rendered));
-                 ("kind", JNum 1.0);
-                 ("paddingLeft", JBool false);
-                 ("paddingRight", JBool false);
-                 ( "tooltip",
-                   JObj
-                     [
-                       ("kind", JStr "markdown");
-                       ( "value",
-                         JStr
-                           ("Inferred type: `" ^ rendered
-                          ^ "`. Write it as an annotation to pin it.") );
-                     ] );
-               ]))
+  let hint offset label kind padding_right =
+    let line, character = Driver_lsp_pos.position_of_offset text offset in
+    JObj
+      [
+        ( "position",
+          JObj
+            [
+              ("line", JNum (float_of_int line));
+              ("character", JNum (float_of_int character));
+            ] );
+        ("label", JStr label);
+        ("kind", JNum (float_of_int kind));
+        ("paddingLeft", JBool false);
+        ("paddingRight", JBool padding_right);
+      ]
+  in
+  let sites, return_sites = hint_sites target text in
+  let type_hints =
+    sites
+    |> List.filter (fun (_, span) ->
+        lo <= span.Span.end_off && span.Span.end_off <= hi)
+    |> List.filter_map (fun (name, span) ->
+        match binding_ty analysis name span with
+        | None -> None
+        | Some rendered ->
+            Some
+              ( span.Span.end_off,
+                hint span.Span.end_off (": " ^ rendered) 1 false ))
+  in
+  (* Return hints sit where the annotation would go, right after the
+     closing paren. An inferred [void] gets no hint: it is the default
+     reading of a function with no written return type, and marking
+     every procedure would be noise. *)
+  let return_hints =
+    return_sites
+    |> List.filter_map (fun (name, name_span, body_span) ->
+        let rendered =
+          match (name, name_span) with
+          | Some name, Some span -> smallest analysis.fn_returns name span
+          | _ ->
+              List.assoc_opt body_span.Span.start_off analysis.closure_returns
+        in
+        match rendered with
+        | None | Some "void" -> None
+        | Some rendered ->
+            let rec back i =
+              if i > 0 && (text.[i - 1] = ' ' || text.[i - 1] = '\t') then
+                back (i - 1)
+              else i
+            in
+            let offset = back body_span.Span.start_off in
+            if lo <= offset && offset <= hi then
+              Some
+                ( offset,
+                  hint offset (": " ^ rendered) 1
+                    (offset = body_span.Span.start_off) )
+            else None)
+  in
+  let parameter_hints =
+    analysis.arg_hints
+    |> List.filter (fun (offset, _) -> lo <= offset && offset <= hi)
+    |> List.map (fun (offset, label) -> (offset, hint offset label 2 true))
+  in
+  type_hints @ return_hints @ parameter_hints
+  |> List.sort (fun (a, _) (b, _) -> compare a b)
+  |> List.map snd

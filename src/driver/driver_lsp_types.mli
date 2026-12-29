@@ -32,6 +32,10 @@ val inlay_hints :
   string ->
   range:int * int ->
   Driver_lsp_json.json list
-(** LSP InlayHint values: [: T] after the name of every unannotated binding and
-    for-loop variable whose inferred type is known and whose name falls inside
-    the requested byte range. Annotated declarations never get a hint. *)
+(** LSP InlayHint values inside the requested byte range: [: T] type hints (kind
+    1) after the name of every unannotated binding, for-loop variable, and
+    destructuring parameter name whose inferred type is known, and [name:]
+    parameter hints (kind 2) before call arguments whose parameter name is worth
+    showing. Annotated declarations, named arguments, rest and spread arguments,
+    method receivers, and arguments that already spell the parameter name never
+    get a hint. *)
