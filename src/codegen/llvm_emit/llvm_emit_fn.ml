@@ -5,6 +5,7 @@ module S = Llvm_emit_state
 module V = Llvm_emit_value
 module C = Llvm_emit_call
 module Ops = Llvm_emit_ops
+module Abi = Llvm_emit_abi
 module Ast = Va_syntax.Ast
 
 let slot_name = Llvm_emit_instr.slot_name
@@ -74,6 +75,16 @@ let emit_terminator st (term : Mir.terminator) =
         || st.S.env.sanitize_access || st.S.env.sanitize_thread
       then S.line st "  call void @__va_frame_pop()";
       match (st.S.fn.Mir.fret, value) with
+      | ret, Some v when Abi.is_large_internal ctx ret ->
+          let op = V.convert st v (S.operand st v) ret in
+          S.line st
+            (Printf.sprintf "  store %s %s, ptr %%sret" (T.llvm_ty ctx ret) op);
+          S.line st "  ret void"
+      | ret, None when Abi.is_large_internal ctx ret ->
+          S.line st
+            (Printf.sprintf "  store %s %s, ptr %%sret" (T.llvm_ty ctx ret)
+               (T.zero ctx ret));
+          S.line st "  ret void"
       | (Hir.Ty_void | Hir.Ty_never), _ -> S.line st "  ret void"
       | ret, Some v ->
           let op = V.convert st v (S.operand st v) ret in
@@ -135,11 +146,22 @@ let emit_fn env (fn : Mir.fn) =
     | Some _ | None -> T.fn_symbol_ctx ctx fn.Mir.fname
   in
   let params =
+    let sret =
+      if Abi.is_large_internal ctx fn.Mir.fret then
+        [
+          Printf.sprintf "ptr noalias sret(%s) %%sret"
+            (T.llvm_ty ctx fn.Mir.fret);
+        ]
+      else []
+    in
     String.concat ", "
-      (List.map
-         (fun (p : Mir.value) ->
-           Printf.sprintf "%s %%v%d" (T.llvm_ty ctx p.Mir.vty) p.Mir.vid)
-         fn.Mir.fparams)
+      (sret
+      @ List.map
+          (fun (p : Mir.value) ->
+            if Abi.is_large_internal ctx p.Mir.vty then
+              Printf.sprintf "ptr noalias readonly %%v%d.ptr" p.Mir.vid
+            else Printf.sprintf "%s %%v%d" (T.llvm_ty ctx p.Mir.vty) p.Mir.vid)
+          fn.Mir.fparams)
   in
   let hint_attrs =
     (match fn.Mir.finline with
@@ -166,6 +188,13 @@ let emit_fn env (fn : Mir.fn) =
         st.S.cur_label <- "bb" ^ string_of_int block.Mir.bid;
         let start = Buffer.length st.S.buf in
         if block_index = 0 then (
+          List.iter
+            (fun (p : Mir.value) ->
+              if Abi.is_large_internal ctx p.Mir.vty then
+                S.line st
+                  (Printf.sprintf "  %%v%d = load %s, ptr %%v%d.ptr" p.Mir.vid
+                     (T.llvm_ty ctx p.Mir.vty) p.Mir.vid))
+            fn.Mir.fparams;
           (* A function that cannot panic, even through a call, can
              never appear in a backtrace snapshot, so it needs no
              frame record. Sanitizer checks can panic from anywhere,
@@ -220,7 +249,7 @@ let emit_fn env (fn : Mir.fn) =
   let out = Buffer.create 8192 in
   Buffer.add_string out
     (Printf.sprintf "define %s @%s(%s)%s%s {\n"
-       (T.llvm_ty ctx fn.Mir.fret)
+       (Abi.internal_ret_ty ctx fn.Mir.fret)
        symbol params attrs
        (match dbg_subprogram with
        | Some id -> Printf.sprintf " !dbg !%d" id
@@ -292,6 +321,10 @@ let emit_fn env (fn : Mir.fn) =
                        (T.llvm_ty ctx param.Mir.vty)
                        (String.concat ", " all)))
           block.Mir.bparams;
+      if block_index = 0 then
+        List.iter
+          (fun text -> Buffer.add_string out (text ^ "\n"))
+          (List.rev st.S.entry_allocas);
       Buffer.add_string out body)
     bodies;
   Buffer.add_string out "}\n";

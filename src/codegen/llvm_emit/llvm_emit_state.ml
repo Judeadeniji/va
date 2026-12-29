@@ -1,6 +1,7 @@
 open Va_hir
 open Va_mir
 module T = Llvm_emit_type
+module Abi = Llvm_emit_abi
 
 type env = {
   ctx : T.ctx;
@@ -30,6 +31,7 @@ type state = {
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
   mutable dbg_scope : int option;
+  mutable entry_allocas : string list;
 }
 
 let create env fn =
@@ -46,6 +48,7 @@ let create env fn =
     panic_edges = [];
     cur_span = Va_base.Span.dummy;
     dbg_scope = None;
+    entry_allocas = [];
   }
 
 let dbg_meta env text =
@@ -157,16 +160,20 @@ let panic_set st msg =
        (T.ptr_bits st.env.ctx) len (fn_name_args st))
 
 let propagate st =
+  let ret_zero () =
+    match st.fn.Mir.fret with
+    | Hir.Ty_void | Hir.Ty_never -> line st "  ret void"
+    | ret when Abi.is_large_internal st.env.ctx ret ->
+        line st
+          (Printf.sprintf "  store %s %s, ptr %%sret" (ty st ret) (zero st ret));
+        line st "  ret void"
+    | ret -> line st (Printf.sprintf "  ret %s %s" (ty st ret) (zero st ret))
+  in
   if st.fn.Mir.fname = "main" then (
     line st "  call void @__va_panic_print_exit()";
     line st "  call void @llvm.trap()";
-    match st.fn.Mir.fret with
-    | Hir.Ty_void | Hir.Ty_never -> line st "  ret void"
-    | ret -> line st (Printf.sprintf "  ret %s %s" (ty st ret) (zero st ret)))
-  else
-    match st.fn.Mir.fret with
-    | Hir.Ty_void | Hir.Ty_never -> line st "  ret void"
-    | ret -> line st (Printf.sprintf "  ret %s %s" (ty st ret) (zero st ret))
+    ret_zero ())
+  else ret_zero ()
 
 let branch_on st cond unwind msg =
   let panic_label = fresh_label st "panic" in
@@ -434,3 +441,13 @@ let can_panic_fns ctx (mfns : Mir.fn list) =
     if List.length grown = List.length can then can else fixpoint grown
   in
   fixpoint []
+
+(* Copy and sret slots for the internal calling convention are
+   allocated once in the entry block, not at the call site: an
+   alloca inside a loop grows the stack every iteration in
+   unoptimized code. *)
+let entry_alloca st ll =
+  let slot = fresh st in
+  st.entry_allocas <-
+    Printf.sprintf "  %s = alloca %s" slot ll :: st.entry_allocas;
+  slot

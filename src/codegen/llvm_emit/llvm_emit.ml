@@ -26,10 +26,26 @@ let main_wrapper ctx (m : Mir.module_) =
             let global_name =
               String.sub fn.Mir.fname 5 (String.length fn.Mir.fname - 5)
             in
-            Buffer.add_string buf
-              (Printf.sprintf "  %%init.val%d = call %s @%s()\n" i
-                 (T.llvm_ty ctx fn.Mir.fret)
-                 (T.fn_symbol fn.Mir.fname));
+            if Abi.is_large_internal ctx fn.Mir.fret then (
+              Buffer.add_string buf
+                (Printf.sprintf "  %%init.slot%d = alloca %s\n" i
+                   (T.llvm_ty ctx fn.Mir.fret));
+              Buffer.add_string buf
+                (Printf.sprintf
+                   "  call void @%s(ptr noalias sret(%s) %%init.slot%d)\n"
+                   (T.fn_symbol fn.Mir.fname)
+                   (T.llvm_ty ctx fn.Mir.fret)
+                   i);
+              Buffer.add_string buf
+                (Printf.sprintf "  %%init.val%d = load %s, ptr %%init.slot%d\n"
+                   i
+                   (T.llvm_ty ctx fn.Mir.fret)
+                   i))
+            else
+              Buffer.add_string buf
+                (Printf.sprintf "  %%init.val%d = call %s @%s()\n" i
+                   (T.llvm_ty ctx fn.Mir.fret)
+                   (T.fn_symbol fn.Mir.fname));
             Buffer.add_string buf
               (Printf.sprintf "  store %s %%init.val%d, ptr @va.global.%s\n"
                  (T.llvm_ty ctx fn.Mir.fret)
@@ -195,10 +211,49 @@ let extern_thunks ctx (m : Mir.module_) =
                     Printf.sprintf "%s %s" (T.llvm_ty ctx ty) n)
               param_tys
           in
+          let va_args =
+            List.mapi
+              (fun i ty ->
+                if Abi.is_large_internal ctx ty then (
+                  let slot = fresh () in
+                  let value_text = List.nth va_args i in
+                  let value =
+                    String.sub value_text
+                      (String.length (T.llvm_ty ctx ty) + 1)
+                      (String.length value_text
+                      - String.length (T.llvm_ty ctx ty)
+                      - 1)
+                  in
+                  line
+                    (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
+                  line
+                    (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty)
+                       value slot);
+                  Printf.sprintf "ptr noalias readonly %s" slot)
+                else List.nth va_args i)
+              param_tys
+          in
           let args = String.concat ", " va_args in
           let ret_ll = T.llvm_ty ctx fn.Mir.fret in
           let post = Buffer.create 512 in
           let pline s = Buffer.add_string post (s ^ "\n") in
+          let impl_call =
+            if Abi.is_large_internal ctx fn.Mir.fret then (
+              line
+                (Printf.sprintf "  %%result.slot = alloca %s"
+                   (T.llvm_ty ctx fn.Mir.fret));
+              Printf.sprintf
+                "  call void @va.impl.%s(ptr noalias sret(%s) %%result.slot%s)\n\
+                \  %%result = load %s, ptr %%result.slot\n"
+                (T.sanitize fn.Mir.fname)
+                (T.llvm_ty ctx fn.Mir.fret)
+                (if args = "" then "" else ", " ^ args)
+                (T.llvm_ty ctx fn.Mir.fret))
+            else
+              Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n"
+                (T.llvm_ty ctx fn.Mir.fret)
+                (T.sanitize fn.Mir.fname) args
+          in
           let call, ret, panic_ret =
             match fn.Mir.fret with
             | Hir.Ty_void | Hir.Ty_never ->
@@ -208,8 +263,7 @@ let extern_thunks ctx (m : Mir.module_) =
                   "  ret void\n" )
             | _ when sret ->
                 pline (Printf.sprintf "  store %s %%result, ptr %%sret" ret_ll);
-                ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n" ret_ll
-                    (T.sanitize fn.Mir.fname) args,
+                ( impl_call,
                   Buffer.contents post ^ "  ret void\n",
                   "  ret void\n" )
             | _ -> (
@@ -258,8 +312,7 @@ let extern_thunks ctx (m : Mir.module_) =
                             pieces;
                           Printf.sprintf "  ret %s %s\n" agg_ty !cur
                     in
-                    ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n"
-                        ret_ll (T.sanitize fn.Mir.fname) args,
+                    ( impl_call,
                       Buffer.contents post ^ ret_val,
                       Printf.sprintf "  ret %s zeroinitializer\n"
                         (Abi.ret_decl_text ctx fn.Mir.fret) )
@@ -275,8 +328,7 @@ let extern_thunks ctx (m : Mir.module_) =
                           Printf.sprintf "  ret %s %%result\n"
                             (Abi.scalar_ll ctx fn.Mir.fret)
                     in
-                    ( Printf.sprintf "  %%result = call %s @va.impl.%s(%s)\n"
-                        ret_ll (T.sanitize fn.Mir.fname) args,
+                    ( impl_call,
                       Buffer.contents post ^ ret_val,
                       Printf.sprintf "  ret %s 0\n"
                         (Abi.scalar_ll ctx fn.Mir.fret) ))

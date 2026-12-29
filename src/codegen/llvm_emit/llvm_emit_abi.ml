@@ -220,3 +220,25 @@ let param_type_texts ctx params =
       | Direct lls -> lls
       | Indirect | Sret -> [ "ptr" ])
     params
+
+(* Internal VA calling convention: copy means copy at every size.
+   Aggregates over 16 bytes travel as a pointer to a caller-owned
+   copy marked noalias readonly, never as a pointer into the
+   caller's variable, so the callee observes the call-time value
+   even if the source is written during the call. Large results
+   travel through a caller slot marked noalias sret. The C
+   boundary above is unchanged. *)
+let is_large_internal ctx ty =
+  let size, _ = T.size_align ctx ty in
+  let ll = T.llvm_ty ctx ty in
+  size > 16 && String.length ll > 0 && (ll.[0] = '{' || ll.[0] = '[')
+
+let internal_param_ty ctx ty =
+  if is_large_internal ctx ty then "ptr" else T.llvm_ty ctx ty
+
+let internal_ret_ty ctx ty =
+  if is_large_internal ctx ty then "void" else T.llvm_ty ctx ty
+
+let internal_params_text ctx params ret =
+  let sret = if is_large_internal ctx ret then [ "ptr" ] else [] in
+  String.concat ", " (sret @ List.map (internal_param_ty ctx) params)

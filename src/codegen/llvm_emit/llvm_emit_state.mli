@@ -31,6 +31,7 @@ type state = {
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
   mutable dbg_scope : int option;
+  mutable entry_allocas : string list;
 }
 
 val create : env -> Mir.fn -> state
@@ -90,3 +91,6 @@ val can_panic_fns : Llvm_emit_type.ctx -> Mir.fn list -> string list
 (** Names of local functions that can set the panic flag, directly or through a
     call. A function outside the set needs no frame push/pop (it can never
     appear in a backtrace snapshot) and calls to it need no panic-flag check. *)
+
+val entry_alloca : state -> string -> string
+(** Fresh slot allocated in the function's entry block. *)

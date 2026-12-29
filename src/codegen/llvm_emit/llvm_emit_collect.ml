@@ -99,8 +99,10 @@ let signature_decl ctx symbol (callee : Mir.value) =
     | Hir.Ty_type | Hir.Ty_invalid ->
         ([], callee.Mir.vty, false)
   in
-  Printf.sprintf "declare %s @%s(%s%s)\n" (T.llvm_ty ctx ret) symbol
-    (String.concat ", " (List.map (T.llvm_ty ctx) params))
+  Printf.sprintf "declare %s @%s(%s%s)\n"
+    (Abi.internal_ret_ty ctx ret)
+    symbol
+    (Abi.internal_params_text ctx params ret)
     (if variadic then ", ..." else "")
 
 (* Frozen deep-copy descriptors (decision 0088): one global per type
@@ -352,20 +354,43 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                                   fn.Hir.ret )
                             | _ -> ([], callee.Mir.vty)
                           in
-                          let param_ll = List.map (T.llvm_ty ctx) params in
+                          let large_ret = Abi.is_large_internal ctx ret in
+                          let param_ll =
+                            List.map (Abi.internal_param_ty ctx) params
+                          in
                           let args =
                             List.mapi
-                              (fun i ll -> Printf.sprintf "%s %%a%d" ll i)
+                              (fun i ll ->
+                                if Abi.is_large_internal ctx (List.nth params i)
+                                then
+                                  Printf.sprintf "ptr noalias readonly %%a%d" i
+                                else Printf.sprintf "%s %%a%d" ll i)
                               param_ll
                           in
                           let call_args =
                             List.mapi
-                              (fun i ll -> Printf.sprintf "%s %%a%d" ll i)
+                              (fun i ll ->
+                                if Abi.is_large_internal ctx (List.nth params i)
+                                then
+                                  Printf.sprintf "ptr noalias readonly %%a%d" i
+                                else Printf.sprintf "%s %%a%d" ll i)
                               param_ll
                           in
-                          let ret_ll = T.llvm_ty ctx ret in
+                          let ret_ll = Abi.internal_ret_ty ctx ret in
+                          let sret_arg =
+                            if large_ret then
+                              [
+                                Printf.sprintf "ptr noalias sret(%s) %%sret"
+                                  (T.llvm_ty ctx ret);
+                              ]
+                            else []
+                          in
                           let body =
-                            if T.is_void ret then
+                            if large_ret then
+                              Printf.sprintf "  call void @%s(%s)\n  ret void\n"
+                                target
+                                (String.concat ", " (sret_arg @ call_args))
+                            else if T.is_void ret then
                               Printf.sprintf "  call void @%s(%s)\n  ret void\n"
                                 target
                                 (String.concat ", " call_args)
@@ -378,12 +403,12 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                           in
                           add thunk
                             (Printf.sprintf
-                               "define internal %s @%s(ptr %%env%s) {\n\
+                               "define internal %s @%s(%s) {\n\
                                \                                entry:\n\
                                 %s}\n"
                                ret_ll thunk
-                               (if args = [] then ""
-                                else ", " ^ String.concat ", " args)
+                               (String.concat ", "
+                                  (sret_arg @ ("ptr %env" :: args)))
                                body)
                       | Mir.Fn_ref _ -> ()
                       | _ -> ())

@@ -550,6 +550,8 @@ let emit ?(sanitize = []) (t : Target.t) =
         bits;
       Printf.sprintf "@__va_panic_fn_len = internal %sglobal i%d 0\n" tls bits;
       "declare void @llvm.trap()\n"
+      ^ "declare void @llvm.lifetime.start.p0(i64, ptr)\n"
+      ^ "declare void @llvm.lifetime.end.p0(i64, ptr)\n"
       ^ "define internal i32 @__va_memcmp(ptr %a, ptr %b, i64 %n) nobuiltin {\n"
       ^ "entry:\n  br label %wloop\n"
       ^ "wloop:\n  %i = phi i64 [0, %entry], [%wnext, %winc]\n"

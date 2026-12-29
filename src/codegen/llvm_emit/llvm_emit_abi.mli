@@ -33,3 +33,12 @@ val param_decl_texts : Llvm_emit_type.ctx -> Mir.ty list -> string list
 val ret_decl_text : Llvm_emit_type.ctx -> Mir.ty -> string
 val byval_attr : Llvm_emit_type.ctx -> Mir.ty -> string
 val param_type_texts : Llvm_emit_type.ctx -> Mir.ty list -> string list
+
+val is_large_internal : Llvm_emit_type.ctx -> Mir.ty -> bool
+(** Internal convention: aggregates over 16 bytes pass by pointer to a
+    caller-owned copy ([noalias readonly]) and return through a caller slot
+    ([noalias sret]). Copy semantics hold at every size. *)
+
+val internal_param_ty : Llvm_emit_type.ctx -> Mir.ty -> string
+val internal_ret_ty : Llvm_emit_type.ctx -> Mir.ty -> string
+val internal_params_text : Llvm_emit_type.ctx -> Mir.ty list -> Mir.ty -> string

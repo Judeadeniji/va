@@ -50,8 +50,7 @@ let assign st (result : Mir.value) ret_ty call_text =
    register pieces, HFA arrays, byval/indirect copies, or sret. *)
 let abi_store_agg st ty op =
   let ctx = st.S.env.ctx in
-  let slot = S.fresh st in
-  S.line st (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
+  let slot = S.entry_alloca st (T.llvm_ty ctx ty) in
   S.line st (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty) op slot);
   slot
 
@@ -552,6 +551,15 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             in
             if is_extern then emit_extern_call st result callee_op sig_ args
             else
+              (* Internal convention: large aggregates travel as a
+                 pointer to a caller-owned copy (noalias readonly),
+                 large results through a caller slot (noalias sret,
+                 first argument). Arguments are already SSA values
+                 snapshotted at evaluation, so storing each into its
+                 own copy slot here preserves call-time values even
+                 when a later argument or the callee writes the
+                 source. *)
+              let copy_slots = ref [] in
               let arg_texts =
                 List.mapi
                   (fun i (arg : Mir.value) ->
@@ -559,6 +567,12 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                       if arg.Mir.vid = -2 then env_op else S.operand st arg
                     in
                     match List.nth_opt sig_.params i with
+                    | Some param_ty when Abi.is_large_internal ctx param_ty ->
+                        let converted = V.convert st arg op param_ty in
+                        let slot = abi_store_agg st param_ty converted in
+                        copy_slots :=
+                          (slot, fst (T.size_align ctx param_ty)) :: !copy_slots;
+                        Printf.sprintf "ptr noalias readonly %s" slot
                     | Some param_ty ->
                         let converted = V.convert st arg op param_ty in
                         Printf.sprintf "%s %s" (T.llvm_ty ctx param_ty)
@@ -574,16 +588,23 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                       (fun i _ -> i >= List.length args)
                       (List.map
                          (fun p ->
-                           Printf.sprintf "%s %s" (T.llvm_ty ctx p)
-                             (T.zero ctx p))
+                           if Abi.is_large_internal ctx p then (
+                             let slot = abi_store_agg st p (T.zero ctx p) in
+                             copy_slots :=
+                               (slot, fst (T.size_align ctx p)) :: !copy_slots;
+                             Printf.sprintf "ptr noalias readonly %s" slot)
+                           else
+                             Printf.sprintf "%s %s" (T.llvm_ty ctx p)
+                               (T.zero ctx p))
                          sig_.params)
                 else arg_texts
               in
+              let large_ret = Abi.is_large_internal ctx sig_.ret in
               let params_text =
-                String.concat ", " (List.map (T.llvm_ty ctx) sig_.params)
+                Abi.internal_params_text ctx sig_.params sig_.ret
                 ^ if sig_.variadic then ", ..." else ""
               in
-              let ret_ll = T.llvm_ty ctx sig_.ret in
+              let ret_ll = Abi.internal_ret_ty ctx sig_.ret in
               let was_clear = S.fresh st in
               if (not is_extern) && not callee_no_panic then (
                 let flag = S.fresh st in
@@ -591,11 +612,39 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                   (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
                 S.line st
                   (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag));
-              let call_text =
-                Printf.sprintf "call %s (%s) %s(%s)" ret_ll params_text
-                  callee_op
-                  (String.concat ", " arg_texts)
-              in
-              assign st result sig_.ret call_text;
-              if (not is_extern) && not callee_no_panic then
-                S.call_panic_check st was_clear unwind)
+              if large_ret then (
+                let slot = S.entry_alloca st (T.llvm_ty ctx sig_.ret) in
+                S.line st
+                  (Printf.sprintf
+                     "  call void (%s) %s(ptr noalias sret(%s) %s%s)"
+                     params_text callee_op (T.llvm_ty ctx sig_.ret) slot
+                     (if arg_texts = [] then ""
+                      else ", " ^ String.concat ", " arg_texts));
+                let r = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = load %s, ptr %s" r
+                     (T.llvm_ty ctx sig_.ret) slot);
+                let converted =
+                  V.convert st
+                    { result with Mir.vty = sig_.ret }
+                    r result.Mir.vty
+                in
+                copy_slots :=
+                  (slot, fst (T.size_align ctx sig_.ret)) :: !copy_slots;
+                st.S.aliases <- (result.Mir.vid, converted) :: st.S.aliases)
+              else
+                let call_text =
+                  Printf.sprintf "call %s (%s) %s(%s)" ret_ll params_text
+                    callee_op
+                    (String.concat ", " arg_texts)
+                in
+                assign st result sig_.ret call_text;
+                List.iter
+                  (fun (slot, size) ->
+                    S.line st
+                      (Printf.sprintf
+                         "  call void @llvm.lifetime.end.p0(i64 %d, ptr %s)"
+                         size slot))
+                  !copy_slots;
+                if (not is_extern) && not callee_no_panic then
+                  S.call_panic_check st was_clear unwind)

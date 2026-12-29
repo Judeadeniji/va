@@ -88,28 +88,66 @@ let emit_thread_call st (result : Mir.value) origin args =
       line "  %fn = load ptr, ptr %fn_slot";
       line "  %env_slot = getelementptr i8, ptr %state, i64 61448";
       line "  %env = load ptr, ptr %env_slot";
+      let large_ret = Abi.is_large_internal ctx fn_ty.Hir.ret in
+      if large_ret then
+        line
+          (Printf.sprintf "  %%res_sret = alloca %s"
+             (T.llvm_ty ctx fn_ty.Hir.ret));
       let call_args =
-        "ptr %env"
-        :: List.mapi
-             (fun i (ty, _, off) ->
-               line
-                 (Printf.sprintf
-                    "  %%argp%d = getelementptr i8, ptr %%state, i64 %d" i off);
-               line
-                 (Printf.sprintf "  %%arg%d = load %s, ptr %%argp%d" i
-                    (T.llvm_ty ctx ty) i);
-               Printf.sprintf "%s %%arg%d" (T.llvm_ty ctx ty) i)
-             arg_offsets
+        (if large_ret then
+           [
+             Printf.sprintf "ptr noalias sret(%s) %%res_sret"
+               (T.llvm_ty ctx fn_ty.Hir.ret);
+           ]
+         else [])
+        @ "ptr %env"
+          :: List.mapi
+               (fun i (ty, _, off) ->
+                 line
+                   (Printf.sprintf
+                      "  %%argp%d = getelementptr i8, ptr %%state, i64 %d" i off);
+                 if Abi.is_large_internal ctx ty then (
+                   line
+                     (Printf.sprintf "  %%arg%d = load %s, ptr %%argp%d" i
+                        (T.llvm_ty ctx ty) i);
+                   line
+                     (Printf.sprintf "  %%argc%d = alloca %s" i
+                        (T.llvm_ty ctx ty));
+                   line
+                     (Printf.sprintf "  store %s %%arg%d, ptr %%argc%d"
+                        (T.llvm_ty ctx ty) i i);
+                   Printf.sprintf "ptr noalias readonly %%argc%d" i)
+                 else (
+                   line
+                     (Printf.sprintf "  %%arg%d = load %s, ptr %%argp%d" i
+                        (T.llvm_ty ctx ty) i);
+                   Printf.sprintf "%s %%arg%d" (T.llvm_ty ctx ty) i))
+               arg_offsets
       in
       let params_text =
         String.concat ", "
-          ("ptr" :: List.map (fun (_, t, _) -> T.llvm_ty ctx t) fn_ty.Hir.params)
+          ((if large_ret then [ "ptr" ] else [])
+          @ "ptr"
+            :: List.map
+                 (fun (_, t, _) -> Abi.internal_param_ty ctx t)
+                 fn_ty.Hir.params)
       in
       (match fn_ty.Hir.ret with
       | Hir.Ty_void | Hir.Ty_never ->
           line
             (Printf.sprintf "  call void (%s) %%fn(%s)" params_text
                (String.concat ", " call_args))
+      | ret when large_ret ->
+          line
+            (Printf.sprintf "  call void (%s) %%fn(%s)" params_text
+               (String.concat ", " call_args));
+          line
+            (Printf.sprintf "  %%res = load %s, ptr %%res_sret"
+               (T.llvm_ty ctx ret));
+          line "  %res_slot = getelementptr i8, ptr %state, i64 64";
+          line
+            (Printf.sprintf "  store %s %%res, ptr %%res_slot"
+               (T.llvm_ty ctx ret))
       | ret ->
           line
             (Printf.sprintf "  %%res = call %s (%s) %%fn(%s)"
@@ -399,22 +437,61 @@ let emit_thread_call st (result : Mir.value) origin args =
                 (Printf.sprintf
                    "  %s = insertvalue { ptr, ptr } zeroinitializer, ptr %s, 0"
                    wrap bd_node);
-              (T.llvm_ty ctx pty, wrap))
-            else (T.llvm_ty ctx pty, T.zero ctx pty))
+              (T.llvm_ty ctx pty, wrap, pty))
+            else (T.llvm_ty ctx pty, T.zero ctx pty, pty))
           fn_ty.Hir.params
       in
-      let tys = String.concat ", " ("ptr" :: List.map fst param_args) in
+      let ret_ty = result.Mir.vty in
+      let large_ret = Abi.is_large_internal ctx ret_ty in
+      let sret_slot =
+        if large_ret then (
+          let slot = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ret_ty));
+          Some slot)
+        else None
+      in
+      let tys =
+        String.concat ", "
+          ((if large_ret then [ "ptr" ] else [])
+          @ "ptr"
+            :: List.map
+                 (fun (_, _, pty) -> Abi.internal_param_ty ctx pty)
+                 param_args)
+      in
       let vals =
         String.concat ", "
-          (("ptr " ^ env_op)
-          :: List.map (fun (ty, v) -> ty ^ " " ^ v) param_args)
+          ((match sret_slot with
+             | Some slot ->
+                 [
+                   Printf.sprintf "ptr noalias sret(%s) %s"
+                     (T.llvm_ty ctx ret_ty) slot;
+                 ]
+             | None -> [])
+          @ ("ptr " ^ env_op)
+            :: List.map
+                 (fun (ty, v, pty) ->
+                   if Abi.is_large_internal ctx pty then (
+                     let slot = S.fresh st in
+                     S.line st (Printf.sprintf "  %s = alloca %s" slot ty);
+                     S.line st
+                       (Printf.sprintf "  store %s %s, ptr %s" ty v slot);
+                     Printf.sprintf "ptr noalias readonly %s" slot)
+                   else ty ^ " " ^ v)
+                 param_args)
       in
-      let ret_ty = result.Mir.vty in
       let ret_val =
         match ret_ty with
         | Hir.Ty_void | Hir.Ty_never ->
             S.line st (Printf.sprintf "  call void (%s) %s(%s)" tys fn_op vals);
             T.zero ctx ret_ty
+        | _ when large_ret ->
+            S.line st (Printf.sprintf "  call void (%s) %s(%s)" tys fn_op vals);
+            let r = S.fresh st in
+            S.line st
+              (Printf.sprintf "  %s = load %s, ptr %s" r (T.llvm_ty ctx ret_ty)
+                 (Option.get sret_slot));
+            r
         | _ ->
             let r = S.fresh st in
             S.line st
