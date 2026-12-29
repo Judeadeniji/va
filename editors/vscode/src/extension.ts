@@ -283,15 +283,16 @@ async function reportMissingServer(
  * Capabilities a current va server always advertises. A binary built
  * before the LSP feature work (or a wrong binary found by discovery)
  * starts fine and answers initialize, but without these, ctrl-click,
- * hover, completion, and semantic highlighting silently do nothing and
- * the editor falls back to plain TextMate colors. Check after start and
- * say so out loud instead of failing silently.
+ * hover, completion, inlay hints, and semantic highlighting silently
+ * do nothing and the editor falls back to plain TextMate colors. Check
+ * after start and say so out loud instead of failing silently.
  */
 const REQUIRED_CAPABILITIES = [
   "definitionProvider",
   "semanticTokensProvider",
   "completionProvider",
   "hoverProvider",
+  "inlayHintProvider",
 ] as const;
 
 async function checkServerCapabilities(binary: string): Promise<void> {
@@ -313,7 +314,8 @@ async function checkServerCapabilities(binary: string): Promise<void> {
   const message =
     `The VA language server at ${binary} is too old: it did not ` +
     `advertise ${missing.join(", ")}. Go to definition (ctrl-click), ` +
-    `hover, completion, and semantic highlighting will not work, and ` +
+    `hover, completion, inlay hints, and semantic highlighting will ` +
+    `not work, and ` +
     `highlighting falls back to basic syntax colors. Pull the latest ` +
     `VA, run "dune build" in the VA repository, then run ` +
     `"VA: Restart Language Server". Or set va.server.path to a ` +
@@ -410,6 +412,23 @@ async function startServer(): Promise<void> {
             return null;
           }
           return next(document, token);
+        },
+        // Same pattern for inlay hints: read the setting for this
+        // document at request time, so toggling va.inlayHints.enabled
+        // takes effect without a restart. When disabled we return no
+        // hints and never ask the server. When enabled we pass through
+        // to the server, which advertises inlayHintProvider and answers
+        // textDocument/inlayHint with the inferred type for var and
+        // const declarations that do not write one. VS Code's own
+        // editor.inlayHints.enabled setting still applies on top.
+        provideInlayHints: (document, viewPort, token, next) => {
+          const enabled = vscode.workspace
+            .getConfiguration("va", document.uri)
+            .get<boolean>("inlayHints.enabled", true);
+          if (!enabled) {
+            return [];
+          }
+          return next(document, viewPort, token);
         },
       },
     };
@@ -766,9 +785,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         );
         await restartServer();
       }
-      // va.format.onSave, va.check.onSave, and
-      // va.semanticHighlighting.enabled are read live where they are
-      // used, so they need no restart.
+      // va.format.onSave, va.check.onSave,
+      // va.semanticHighlighting.enabled, and va.inlayHints.enabled are
+      // read live where they are used, so they need no restart.
     }),
   );
 

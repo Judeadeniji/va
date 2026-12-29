@@ -227,6 +227,49 @@ const rejectedIntrinsic = "fn main(): usize {\n    return @atomic_lock_free(i32)
 writeFileSync(join(dir, "defs_helper.va"), defsHelper);
 writeFileSync(join(dir, "defs.va"), defsText);
 writeFileSync(join(dir, "mid.va"), mid);
+
+// Inferred-type fixture: unannotated bindings of every common shape,
+// annotated arrays with literal and comptime-const lengths, and an
+// unknown binding that must not produce a bogus hint.
+const typesText = `const fmt = @import("fmt")
+const collections = @import("collections")
+const helper = @import("./helper")
+
+enum(error) ParseError { Bad }
+
+comptime const size = 3
+const top = 42
+const greeting = "hello"
+const scores = [10, 20, 12]
+const grid = [[1, 2], [3, 4]]
+const fixed: [3]i32 = [1, 2, 3]
+const sized: [size]i32 = [1, 2, 3]
+const annotated: i32 = 7
+
+fn maybe(): ?i32 { return 1 }
+fn parse(): i32 | ParseError { return 1 }
+fn inferred() { return 1 }
+
+fn main(): i32 {
+    var total = 0
+    const point = helper.Point { x: 1, y: 2 }
+    const made = helper.add(point.x, point.y)
+    const opt = maybe()
+    const parsed = parse()
+    const slice = scores[0..2]
+    var buf: [4]i32 = [0, 0, 0, 0]
+    const xs = collections.list_on_buf(i32, buf[0..4])
+    const pair = [1, "a"]
+    const [first, second] = pair
+    const add_base = fn(x: i32): i32 { return x + total }
+    const rec = { x: 1, y: "a" }
+    const span = 0..3
+    for value in scores { total += value }
+    fmt.println("{total} {greeting} {first} {second}")
+    return total + made + annotated + fixed[0] + sized[0] + grid[0][0] + inferred()
+}
+`;
+writeFileSync(join(dir, "types.va"), typesText);
 writeFileSync(join(dir, "bad_intrinsic.va"), badIntrinsic);
 writeFileSync(join(dir, "rejected_intrinsic.va"), rejectedIntrinsic);
 mkdirSync(join(dir, "sub dir"));
@@ -314,7 +357,7 @@ try {
     "workspaceSymbolProvider", "documentHighlightProvider",
     "foldingRangeProvider", "selectionRangeProvider",
     "semanticTokensProvider", "documentFormattingProvider",
-    "codeActionProvider",
+    "codeActionProvider", "inlayHintProvider",
   ]) {
     check(`capability ${key}`, Boolean(caps[key]), JSON.stringify(caps[key]));
   }
@@ -327,7 +370,7 @@ try {
   check("prepareRename advertised", caps.renameProvider.prepareProvider === true);
   notify("initialized", {});
 
-  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText]]) {
+  for (const [name, text] of [["helper.va", helper], ["main.va", main], ["broken.va", broken], ["scratch.va", scratch], ["imports.va", imports], ["defs_helper.va", defsHelper], ["defs.va", defsText], ["mid.va", mid], ["types.va", typesText], ["bad_intrinsic.va", badIntrinsic], ["rejected_intrinsic.va", rejectedIntrinsic], ["sub dir/helper2.va", readFileSync(join(dir, "sub dir", "helper2.va"), "utf8")], ["sub dir/main2.va", spacedMainText]]) {
     notify("textDocument/didOpen", {
       textDocument: { uri: uri(name), languageId: "va", version: 1, text },
     });
@@ -671,6 +714,102 @@ try {
   check("rejected intrinsic diagnostic",
     rejectedDiag?.params.diagnostics.some((d) => d.message.includes("unknown intrinsic")),
     JSON.stringify(rejectedDiag));
+
+
+  // Inferred types: hover, inlay hints, completion detail, symbols.
+  {
+    const typesDoc = { uri: uri("types.va") };
+    const hintRequest = (startLine, endLine) => request("textDocument/inlayHint", {
+      textDocument: typesDoc,
+      range: { start: pos(startLine, 0), end: pos(endLine, 0) },
+    });
+    const hints = await hintRequest(0, 100);
+    const hintMap = new Map();
+    for (const hint of hints) {
+      const lineText = typesText.split("\n")[hint.position.line];
+      const before = lineText.slice(0, hint.position.character);
+      const name = /([A-Za-z_][A-Za-z0-9_]*)$/.exec(before)?.[1];
+      hintMap.set(name, hint.label);
+      check(`inlay hint kind for ${name}`, hint.kind === 1, JSON.stringify(hint));
+    }
+    const expectedHints = {
+      size: ": i32",
+      top: ": i32",
+      greeting: ": str",
+      scores: ": [3]i32",
+      grid: ": [2][2]i32",
+      total: ": i32",
+      point: ": helper.Point",
+      made: ": i32",
+      opt: ": ?i32",
+      parsed: ": i32 | ParseError",
+      slice: ": []i32",
+      xs: ": collections.List(i32)",
+      pair: ": [i32, str]",
+      first: ": i32",
+      second: ": str",
+      value: ": i32",
+      add_base: ": fn(x: i32): i32",
+      rec: ": { x: i32, y: str }",
+      span: ": range(i32)",
+    };
+    for (const [name, label] of Object.entries(expectedHints)) {
+      check(`inlay hint ${name} ${label}`, hintMap.get(name) === label,
+        `got ${hintMap.get(name)} from ${JSON.stringify([...hintMap])}`);
+    }
+    for (const name of ["fixed", "sized", "annotated", "buf", "fmt", "collections", "helper"]) {
+      check(`no inlay hint for ${name}`, !hintMap.has(name),
+        JSON.stringify([...hintMap]));
+    }
+    const ranged = await hintRequest(7, 9);
+    check("inlay hints respect requested range",
+      ranged.length > 0 && ranged.every((h) => h.position.line >= 7 && h.position.line <= 9) &&
+        !ranged.some((h) => h.position.line > 9),
+      JSON.stringify(ranged));
+    async function typeHover(needle, offsetInNeedle) {
+      const idx = typesText.indexOf(needle) + offsetInNeedle;
+      const before = typesText.slice(0, idx);
+      const line = before.split("\n").length - 1;
+      const character = idx - (before.lastIndexOf("\n") + 1);
+      const result = await request("textDocument/hover", at(typesDoc, line, character));
+      return result?.contents?.value ?? "";
+    }
+    check("hover inferred const", (await typeHover("const top", 7)).includes("const top: i32"));
+    check("hover inferred var", (await typeHover("var total", 5)).includes("var total: i32"));
+    check("hover array literal length", (await typeHover("const scores", 7)).includes("const scores: [3]i32"));
+    check("hover annotated array length", (await typeHover("const fixed", 7)).includes("const fixed: [3]i32"));
+    check("hover comptime-const array length resolves",
+      (await typeHover("const sized", 7)).includes("const sized: [3]i32"));
+    check("hover generic list type",
+      (await typeHover("const xs", 7)).includes("const xs: collections.List(i32)"));
+    check("hover inferred return type",
+      (await typeHover("fn inferred", 4)).includes("fn inferred(): i32"));
+    check("hover use of inferred binding",
+      (await typeHover("return total", 8)).includes("var total: i32"));
+    const typeSymbols = await request("textDocument/documentSymbol", { textDocument: typesDoc });
+    check("document symbol detail shows inferred type",
+      typeSymbols.some((s) => s.name === "scores" && s.detail === "const scores: [3]i32"),
+      JSON.stringify(typeSymbols.map((s) => [s.name, s.detail])));
+    const typeCompletion = await request("textDocument/completion", at(typesDoc, 35, 11));
+    const typeItems = Array.isArray(typeCompletion) ? typeCompletion : typeCompletion.items;
+    check("completion detail shows inferred type",
+      typeItems.some((i) => i.label === "total" && i.detail === "var total: i32") &&
+        typeItems.some((i) => i.label === "scores" && i.detail === "const scores: [3]i32"),
+      JSON.stringify(typeItems.filter((i) => ["total", "scores"].includes(i.label))));
+    const bogusText = "fn main(): i32 {\n    const bogus = missing_name\n    return 0\n}\n";
+    writeFileSync(join(dir, "bogus.va"), bogusText);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("bogus.va"), languageId: "va", version: 1, text: bogusText },
+    });
+    await sleep(300);
+    const bogusHints = await request("textDocument/inlayHint", {
+      textDocument: { uri: uri("bogus.va") },
+      range: { start: pos(0, 0), end: pos(10, 0) },
+    });
+    check("no bogus inlay hint for unknown binding",
+      !bogusHints.some((h) => h.label.includes("invalid")),
+      JSON.stringify(bogusHints));
+  }
 
   await request("shutdown", null);
   notify("exit", null);

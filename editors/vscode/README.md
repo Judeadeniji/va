@@ -18,7 +18,13 @@ client for the `va lsp` language server that ships with the VA toolchain.
   (triggered by `.` and by `@` for all 22 intrinsics, with signatures and
   unsafe notes), signature help (triggered by `(` and `,`),
   document symbols, workspace symbols, document highlight, folding ranges,
-  selection ranges, semantic tokens, and code actions.
+  selection ranges, semantic tokens, inlay hints, and code actions.
+- Inferred types, from the typechecker rather than guesswork: an
+  unannotated declaration shows its type next to the name as an inlay
+  hint (`const scores: [3]i32` with the `: [3]i32` part rendered by
+  the editor), and hover, completion, and symbols carry the same
+  resolved type. Array lengths always render when known, including
+  lengths written as a `comptime const`.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.
@@ -197,6 +203,7 @@ as on the command line.
 | `va.format.onSave` | `false` | Format VA documents on save with the language server formatter. Independent of `editor.formatOnSave`. |
 | `va.check.onSave` | `false` | Run a `va check` task for the saved file after each save. The server already publishes diagnostics as you type, so this is an extra whole-program check. |
 | `va.semanticHighlighting.enabled` | `true` | Use semantic tokens from the server on top of TextMate highlighting. Enforced in the client, so it applies immediately with no restart. |
+| `va.inlayHints.enabled` | `true` | Show the inferred type next to `var` and `const` declarations that do not write a type. No restart needed. VS Code's own `editor.inlayHints.enabled` setting must also be on. |
 
 Changing `va.server.path` or `va.server.args` restarts the server
 automatically.
@@ -220,7 +227,7 @@ for ctrl-click to jump with. Work through this in order:
 
 1. Look at the status bar. `VA not found` means no binary was
    discovered. `VA stale` means a binary started but did not advertise
-   go to definition, semantic tokens, completion, or hover. An error
+   go to definition, semantic tokens, completion, hover, or inlay hints. An error
    icon means the binary failed to start, or `va.server.path` points at
    something that is not an executable file.
 2. Open the `VA` output channel (click the status bar item). It names
@@ -265,9 +272,9 @@ up as features:
   import alias, a type name, or a variable with a named type annotation
   (including field chains). A variable whose type is only inferred returns
   no member items rather than guesses.
-- There are no inlay hints: the compiler does not yet expose inferred types
-  for local bindings to the server, so hints would be guesswork. Types
-  appear on hover instead.
+- Inferred types come from the typechecker, so a file that does not
+  typecheck shows no inlay hints until the error is fixed. Annotated
+  declarations never get a hint, since the type is already written.
 - The publisher id in `package.json` is the placeholder `va-lang`. It must
   be replaced with the real marketplace publisher before publishing.
 - One server process serves the whole window. Multi-root workspaces with a
