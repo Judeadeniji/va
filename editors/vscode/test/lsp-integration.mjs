@@ -1001,14 +1001,17 @@ try {
     check("intrinsic completion lists the closed set",
       JSON.stringify(labels) === JSON.stringify(expectedIntrinsics),
       JSON.stringify(labels));
-    check("intrinsic completion has signature, docs, snippet",
+    check("intrinsic completion is lean with signature and snippet",
       list.every((i) => i.detail.includes("@" + i.label)
-        && i.documentation?.value.includes("@" + i.label)
+        && i.documentation === undefined
         && i.insertTextFormat === 2 && i.insertText.includes("$1")),
       JSON.stringify(list[0]));
     const ptrCast = list.find((i) => i.label === "ptr_cast");
-    check("unsafe intrinsic completion says unsafe",
-      ptrCast.documentation.value.includes("unsafe"), ptrCast.documentation.value);
+    const resolvedPtrCast = await request("completionItem/resolve", ptrCast);
+    check("unsafe intrinsic resolve documentation says unsafe",
+      resolvedPtrCast.documentation.value.includes("unsafe")
+        && resolvedPtrCast.detail === ptrCast.detail,
+      JSON.stringify(resolvedPtrCast));
   }
   async function hoverAt(needle, offsetInNeedle) {
     const text = defsText;
@@ -1975,6 +1978,514 @@ try {
       snippets["Error enum"]?.prefix === "enumerror" &&
         snippets["Error enum"].body.join("\n").includes("enum(error)"),
       JSON.stringify(snippets["Error enum"]));
+  }
+
+
+  // ---- Completion depth ----
+  {
+    const compTexts = {
+      "comp_members.va": `const collections = @import("collections")
+const heap = @import("heap")
+
+struct Point {
+    pub x: i32,
+    pub y: i32
+}
+
+/// Adds the coordinates.
+fn sum(self: Point): i32 { return self.x + self.y }
+
+struct Inner { pub v: i32 }
+struct Outer { pub inner: Inner }
+
+enum Color { Red, Green }
+fn is_red(self: Color): bool { return self == Color.Red }
+enum(error) ParseError { Empty, TooBig }
+
+fn make(): Point { return Point { x: 1, y: 2 } }
+fn pair(): [Point, i32] { return [Point { x: 1, y: 2 }, 3] }
+fn parse(): i32 | ParseError { return 1 }
+
+fn main(): i32 {
+    const p = make()
+    const q = p
+    const o = Outer { inner: Inner { v: 1 } }
+    const s = "hello"
+    const xs = [1, 2, 3]
+    const ps: []Point = [Point { x: 1, y: 2 }]
+    const maybe: ?Point = Point { x: 1, y: 2 }
+    const result = parse()
+    const c = Color.Green
+    const anon = { x: 1, y: 2 }
+    var storage: [64]u8
+    var fixed = heap.fixed(storage[0..64])
+    var alloc = fixed.allocator()
+    var list: collections.List(i32) = collections.list_init(i32, alloc)
+    var inferred = collections.list_init(i32, alloc)
+    var total = q.x + o.inner.v + i32(s.len) + i32(xs.len)
+    total += make().x + ps[0].x + anon.x + i32(list.len) + i32(inferred.len)
+    for item in ps {
+        total += item.x
+    }
+    const [first, n] = pair()
+    total += first.x + n
+    if c.is_red() { total += 1 }
+    return total
+}
+`,
+      "comp_shorthand.va": `enum Color { Red, Green = 5, Blue }
+enum Mood { Green, Calm }
+enum Shape {
+    /// A circle.
+    Circle(radius: f64),
+    Rect(w: f64, h: f64),
+    Unit
+}
+enum(error) ParseError { Empty, TooBig }
+struct Holder { pub c: Color }
+
+fn take(c: Color): i32 { return i32(c) }
+fn take_err(x: i32 | ParseError): i32 { return 1 }
+fn pick(): Color { return .Green }
+fn parse(): i32 | ParseError { return .TooBig }
+
+fn main(): i32 {
+    var c: Color = .Red
+    c = .Green
+    const annotated: Color = .Blue
+    const holder = Holder { c: .Red }
+    const shape: Shape = .Unit
+    var total = take(.Green) + take_err(.Empty)
+    total += i32(annotated) + i32(holder.c) + i32(shape)
+    return total
+}
+`,
+      "comp_scratch.va": `enum Color { Red, Green, Blue }
+enum Mood { Green, Calm }
+enum Shape { Circle(radius: f64), Rect(w: f64, h: f64), Unit }
+enum(error) ParseError { Empty, TooBig }
+struct Point { pub x: i32, pub y: i32 }
+
+fn add(a: i32, b: i32): i32 { return a + b }
+fn pick(): Color { return Color.Green }
+fn parse(): i32 | ParseError { return 1 }
+
+fn probe(): i32 {
+    const any = .
+    const shape: Shape = .
+    const qualified = Shape.
+    const unknown = zzz.
+    const fn_name = add.
+    return 0
+}
+
+fn cases(c: Color): i32 {
+    switch c {
+        case Color.Red { return 1 }
+
+    }
+    switch pick() {
+        case 
+    }
+    switch c {
+        case .Gre
+    }
+    const s = Shape.Unit
+    switch s {
+        case Shape.Unit { return 2 }
+
+    }
+    const result = parse()
+    switch result {
+        case ParseError.Empty { return 3 }
+
+    }
+    switch c {
+        case Color.Red { return 1 }
+        case Color.Green { return 2 }
+        case Color.Blue { return 3 }
+        else { return 0 }
+
+    }
+    return 0
+}
+
+fn fields(): i32 {
+    const named = add(b: 2, )
+    const record = Point { x: 1, }
+    const payload = Shape.Rect(w: 1.0, )
+    const p = Point { x: 1, y: 2 }
+    switch p {
+        case Point { x: px, } { return px }
+        else { return 0 }
+    }
+}
+`,
+      "comp_auto.va": `const fmt = @import("fmt")
+
+fn main(): i32 {
+    const x = list_
+    return 0
+}
+`,
+      "comp_auto_alias.va": `const cols = @import("collections")
+
+fn main(): i32 {
+    const x = list_
+    return 0
+}
+`,
+      "comp_auto_collision.va": `const collections = 1
+
+fn main(): i32 {
+    const x = list_
+    return collections
+}
+`,
+      "autohelper.va": `/// Frobnicates.
+pub fn frobnicate(n: i32): i32 { return n * 2 }
+`,
+      "comp_receivers.va": `struct Point { pub x: i32, pub y: i32 }
+enum(error) ParseError { Empty, TooBig }
+fn parse(): i32 | ParseError { return 1 }
+fn probe(maybe: ?Point, xs: []Point): i32 {
+    const a = maybe.
+    const b = xs.
+    const result = parse()
+    const c = result.
+    const d = maybe.?.x
+    const text = "hello wor"
+    return d
+}
+`,
+      "comp_misc.va": `struct Point { pub x: i32, pub y: i32 }
+
+#[in
+fn f(): i32 { return 1 }
+
+fn main(): i32 {
+    const annotated: 
+    return f()
+}
+`,
+    };
+    for (const [name, text] of Object.entries(compTexts)) {
+      writeFileSync(join(dir, name), text);
+      notify("textDocument/didOpen", {
+        textDocument: { uri: uri(name), languageId: "va", version: 1, text },
+      });
+    }
+    await sleep(500);
+    const compPos = (file, needle, offset, occurrence = 1) => {
+      const text = compTexts[file];
+      let idx = -1;
+      for (let i = 0; i < occurrence; i += 1) idx = text.indexOf(needle, idx + 1);
+      if (idx < 0) throw new Error(`completion fixture needle not found: ${file} ${needle}`);
+      idx += offset;
+      const before = text.slice(0, idx);
+      return {
+        line: before.split("\n").length - 1,
+        character: idx - (before.lastIndexOf("\n") + 1),
+      };
+    };
+    const completionAt = async (file, needle, offset, occurrence = 1) => {
+      const position = compPos(file, needle, offset, occurrence);
+      const result = await request("textDocument/completion",
+        at({ uri: uri(file) }, position.line, position.character));
+      return Array.isArray(result) ? result : result.items;
+    };
+    const labels = (items) => items.map((i) => i.label);
+    const findItem = (items, label) => items.find((i) => i.label === label);
+
+    check("completion resolve provider advertised",
+      caps.completionProvider.resolveProvider === true,
+      JSON.stringify(caps.completionProvider));
+    check("completion trigger characters cover contexts",
+      [".", "@", "#", "(", ",", "{"].every(
+        (c) => caps.completionProvider.triggerCharacters.includes(c)),
+      JSON.stringify(caps.completionProvider.triggerCharacters));
+
+    // Inferred receivers.
+    const qItems = await completionAt("comp_members.va", "q.x", 2);
+    check("member completion for inferred copy receiver",
+      labels(qItems).includes("x") && labels(qItems).includes("y")
+        && findItem(qItems, "sum")?.kind === 2
+        && findItem(qItems, "sum")?.detail === "fn sum(self: Point): i32",
+      JSON.stringify(qItems));
+    check("member items are lean until resolved",
+      qItems.every((i) => i.documentation === undefined && i.data !== undefined),
+      JSON.stringify(qItems[0]));
+    const resolvedSum = await request("completionItem/resolve",
+      findItem(qItems, "sum"));
+    check("resolve adds signature and doc comment",
+      resolvedSum.detail === "fn sum(self: Point): i32"
+        && resolvedSum.documentation?.value ===
+          "```va\nfn sum(self: Point): i32\n```\n\nAdds the coordinates.",
+      JSON.stringify(resolvedSum));
+    const chainItems = await completionAt("comp_members.va", "o.inner.v", 8);
+    check("member completion for chained receiver",
+      JSON.stringify(labels(chainItems)) === JSON.stringify(["v"]),
+      JSON.stringify(chainItems));
+    const outerItems = await completionAt("comp_members.va", "o.inner.v", 2);
+    check("member completion for outer receiver",
+      labels(outerItems).includes("inner"), JSON.stringify(outerItems));
+    const strItems = await completionAt("comp_members.va", "s.len", 2);
+    check("string receiver completes len only",
+      JSON.stringify(labels(strItems)) === JSON.stringify(["len"])
+        && strItems[0].detail === "len: usize",
+      JSON.stringify(strItems));
+    const resolvedLen = await request("completionItem/resolve", strItems[0]);
+    check("resolve documents builtin len",
+      resolvedLen.documentation?.value.includes("len: usize"),
+      JSON.stringify(resolvedLen));
+    const arrayItems = await completionAt("comp_members.va", "xs.len", 3);
+    check("array receiver completes len only",
+      JSON.stringify(labels(arrayItems)) === JSON.stringify(["len"]),
+      JSON.stringify(arrayItems));
+    const callItems = await completionAt("comp_members.va", "make().x", 7);
+    check("call receiver completes members",
+      labels(callItems).includes("x") && labels(callItems).includes("sum"),
+      JSON.stringify(callItems));
+    const indexItems = await completionAt("comp_members.va", "ps[0].x", 6);
+    check("index receiver completes element members",
+      labels(indexItems).includes("x") && labels(indexItems).includes("sum"),
+      JSON.stringify(indexItems));
+    const anonItems = await completionAt("comp_members.va", "anon.x", 5);
+    check("anonymous record receiver completes fields",
+      JSON.stringify(labels(anonItems).sort()) === JSON.stringify(["x", "y"]),
+      JSON.stringify(anonItems));
+    const forItems = await completionAt("comp_members.va", "item.x", 5);
+    check("for-loop receiver completes members",
+      labels(forItems).includes("x") && labels(forItems).includes("sum"),
+      JSON.stringify(forItems));
+    const destructureItems = await completionAt("comp_members.va", "first.x", 6);
+    check("destructured receiver completes members",
+      labels(destructureItems).includes("x"), JSON.stringify(destructureItems));
+    const maybeItems = await completionAt("comp_members.va", "maybe: ?Point", 0);
+    check("general completion still works at binding",
+      labels(maybeItems).includes("Point"), JSON.stringify(labels(maybeItems).slice(0, 5)));
+    const enumValueItems = await completionAt("comp_members.va", "c.is_red", 2);
+    check("enum value receiver completes methods and variants",
+      labels(enumValueItems).includes("is_red")
+        && labels(enumValueItems).includes("Green"),
+      JSON.stringify(enumValueItems));
+    const listItems = await completionAt("comp_members.va", "list.len", 5);
+    check("generic receiver completes substituted methods and fields",
+      findItem(listItems, "push")?.detail.includes("value: i32")
+        && findItem(listItems, "push")?.detail.includes("self: *List(i32)")
+        && findItem(listItems, "items")?.detail === "items: []i32"
+        && labels(listItems).includes("len")
+        && !labels(listItems).includes("alloc"),
+      JSON.stringify(listItems));
+    const inferredListItems = await completionAt("comp_members.va", "inferred.len", 9);
+    check("inferred generic receiver completes methods",
+      labels(inferredListItems).includes("push")
+        && labels(inferredListItems).includes("is_empty"),
+      JSON.stringify(inferredListItems));
+    const unknownItems = await completionAt("comp_scratch.va", "zzz.", 4);
+    check("unknown receiver completes nothing",
+      unknownItems.length === 0, JSON.stringify(unknownItems));
+    const fnNameItems = await completionAt("comp_scratch.va", "add.", 4);
+    check("function name receiver completes nothing",
+      fnNameItems.length === 0, JSON.stringify(fnNameItems));
+
+    const optionalItems = await completionAt("comp_receivers.va", "maybe.\n", 6);
+    check("optional receiver completes nothing, VA rejects member access",
+      optionalItems.length === 0, JSON.stringify(optionalItems));
+    const sliceItems = await completionAt("comp_receivers.va", "xs.\n", 3);
+    check("slice receiver completes len only",
+      JSON.stringify(labels(sliceItems)) === JSON.stringify(["len"]),
+      JSON.stringify(sliceItems));
+    const errorItems = await completionAt("comp_receivers.va", "result.\n", 7);
+    check("error-union receiver completes nothing, VA rejects member access",
+      errorItems.length === 0, JSON.stringify(errorItems));
+    const unwrapItems = await completionAt("comp_receivers.va", "maybe.?.x", 8);
+    check("assert-present receiver completes members",
+      labels(unwrapItems).includes("x"), JSON.stringify(unwrapItems));
+    const stringItems = await completionAt("comp_receivers.va", "hello wor", 9);
+    check("completion inside a string offers nothing",
+      stringItems.length === 0, JSON.stringify(stringItems));
+
+    // Shorthand variants by expected type.
+    const argItems = await completionAt("comp_shorthand.va", "take(.Green)", 6);
+    check("shorthand completion in argument uses parameter type",
+      JSON.stringify(labels(argItems).sort()) ===
+        JSON.stringify(["Blue", "Green", "Red"]),
+      JSON.stringify(argItems));
+    const assignItems = await completionAt("comp_shorthand.va", "c = .Green", 5);
+    check("shorthand completion in assignment uses target type",
+      labels(assignItems).includes("Green")
+        && !labels(assignItems).includes("Calm"),
+      JSON.stringify(assignItems));
+    const returnItems = await completionAt("comp_shorthand.va", "return .Green", 8);
+    check("shorthand completion in return uses return type",
+      labels(returnItems).includes("Green")
+        && !labels(returnItems).includes("Calm"),
+      JSON.stringify(returnItems));
+    const annotatedItems = await completionAt("comp_shorthand.va", "annotated: Color = .Blue", 20);
+    check("shorthand completion in annotated binding",
+      labels(annotatedItems).includes("Blue")
+        && !labels(annotatedItems).includes("Calm"),
+      JSON.stringify(annotatedItems));
+    const fieldItems2 = await completionAt("comp_shorthand.va", "Holder { c: .Red }", 13);
+    check("shorthand completion in record field uses field type",
+      labels(fieldItems2).includes("Red")
+        && !labels(fieldItems2).includes("Calm"),
+      JSON.stringify(fieldItems2));
+    const errReturnItems = await completionAt("comp_shorthand.va", "return .TooBig", 8);
+    check("shorthand completion in error-union return offers error variants",
+      JSON.stringify(labels(errReturnItems).sort()) ===
+        JSON.stringify(["Empty", "TooBig"]),
+      JSON.stringify(errReturnItems));
+    const errArgItems = await completionAt("comp_shorthand.va", "take_err(.Empty)", 10);
+    check("shorthand completion in error-union argument offers error variants",
+      JSON.stringify(labels(errArgItems).sort()) ===
+        JSON.stringify(["Empty", "TooBig"]),
+      JSON.stringify(errArgItems));
+    const anyItems = await completionAt("comp_scratch.va", "const any = .", 13);
+    check("shorthand completion without expected type offers visible variants",
+      anyItems.some((i) => i.label === "Green" && i.detail === "Color.Green")
+        && anyItems.some((i) => i.label === "Green" && i.detail === "Mood.Green"),
+      JSON.stringify(anyItems));
+    const shapeItems = await completionAt("comp_scratch.va", "const shape: Shape = .", 22);
+    check("payload shorthand completion inserts field placeholders",
+      findItem(shapeItems, "Circle")?.insertText === "Circle(radius: $1)"
+        && findItem(shapeItems, "Circle")?.insertTextFormat === 2
+        && findItem(shapeItems, "Rect")?.insertText === "Rect(w: $1, h: $2)",
+      JSON.stringify(shapeItems));
+    const qualifiedItems = await completionAt("comp_scratch.va", "const qualified = Shape.", 24);
+    check("qualified payload completion inserts field placeholders",
+      findItem(qualifiedItems, "Circle")?.insertText === "Circle(radius: $1)"
+        && findItem(qualifiedItems, "Unit")?.detail === "Shape.Unit",
+      JSON.stringify(qualifiedItems));
+    const keywordItems2 = await completionAt("comp_auto.va", "const x = list_", 10);
+    check("enum(error) keyword completion item",
+      findItem(keywordItems2, "enum(error)")?.insertText.includes("enum(error)")
+        && findItem(keywordItems2, "enum(error)")?.filterText.includes("enumerror"),
+      JSON.stringify(findItem(keywordItems2, "enum(error)")));
+
+    // Auto-import.
+    const autoItems = await completionAt("comp_auto.va", "const x = list_", 15);
+    const listInit = autoItems.find((i) => i.label === "list_init"
+      && i.detail.includes("import collections"));
+    check("auto-import offers stdlib member with import edit",
+      listInit?.insertText === "collections.list_init"
+        && listInit.additionalTextEdits?.[0]?.newText ===
+          "const collections = @import(\"collections\")\n"
+        && listInit.additionalTextEdits?.[0]?.range.start.line === 1,
+      JSON.stringify(listInit));
+    const resolvedAuto = await request("completionItem/resolve", listInit);
+    check("auto-import resolve adds documentation and keeps edit",
+      resolvedAuto.documentation?.value.includes("list_init")
+        && resolvedAuto.additionalTextEdits?.length === 1,
+      JSON.stringify(resolvedAuto));
+    const frob = autoItems.find((i) => i.label === "frobnicate");
+    check("auto-import offers workspace module member",
+      frob?.insertText === "autohelper.frobnicate"
+        && frob.additionalTextEdits?.[0]?.newText ===
+          "const autohelper = @import(\"./autohelper\")\n",
+      JSON.stringify(frob));
+    const aliasItems = await completionAt("comp_auto_alias.va", "const x = list_", 15);
+    const aliased = aliasItems.find((i) => i.label === "cols.list_init");
+    check("already imported module offered under existing alias, no edit",
+      aliased !== undefined && aliased.additionalTextEdits === undefined
+        && aliased.filterText === "list_init"
+        && !aliasItems.some((i) => i.label === "list_init"
+          && i.detail.includes("import collections")),
+      JSON.stringify(aliased));
+    const collisionItems = await completionAt("comp_auto_collision.va", "const x = list_", 15);
+    const collided = collisionItems.find((i) => i.label === "list_init"
+      && i.detail.includes("import collections"));
+    check("auto-import alias avoids taken name",
+      collided?.insertText === "collections_pkg.list_init"
+        && collided.additionalTextEdits?.[0]?.newText ===
+          "const collections_pkg = @import(\"collections\")\n",
+      JSON.stringify(collided));
+
+    // Switch cases.
+    const caseItems = await completionAt("comp_scratch.va", "case Color.Red { return 1 }\n", 29);
+    check("case completion offers missing variants and else",
+      labels(caseItems).includes("case Color.Green")
+        && labels(caseItems).includes("case Color.Blue")
+        && labels(caseItems).includes("else")
+        && !labels(caseItems).includes("case Color.Red")
+        && findItem(caseItems, "case Color.Green")?.insertText
+          .startsWith("case Color.Green"),
+      JSON.stringify(caseItems));
+    const afterCaseItems = await completionAt("comp_scratch.va", "        case \n", 13);
+    check("case completion after case keyword inserts qualified pattern",
+      findItem(afterCaseItems, "case Color.Red")?.insertText
+        .startsWith("Color.Red")
+        && labels(afterCaseItems).includes("case Color.Green"),
+      JSON.stringify(afterCaseItems));
+    const shorthandCaseItems = await completionAt("comp_scratch.va", "case .Gre", 9);
+    const greenCase = findItem(shorthandCaseItems, "case Color.Green");
+    check("shorthand case completion replaces dot with qualified pattern",
+      greenCase?.textEdit?.newText.startsWith("Color.Green")
+        && greenCase.textEdit.range.start.character === 13
+        && greenCase.textEdit.range.end.character === 17,
+      JSON.stringify(greenCase));
+    const payloadCaseItems = await completionAt("comp_scratch.va", "case Shape.Unit { return 2 }\n", 30);
+    check("case completion offers payload pattern with bindings",
+      findItem(payloadCaseItems, "case Shape.Circle")?.insertText
+        .includes("case Shape.Circle => |radius|"),
+      JSON.stringify(payloadCaseItems));
+    const errCaseItems = await completionAt("comp_scratch.va", "case ParseError.Empty { return 3 }\n", 36);
+    check("case completion on error union offers missing error variant",
+      labels(errCaseItems).includes("case ParseError.TooBig")
+        && !labels(errCaseItems).includes("case ParseError.Empty"),
+      JSON.stringify(errCaseItems));
+    const doneCaseItems = await completionAt("comp_scratch.va", "else { return 0 }\n", 19);
+    check("case completion offers nothing when covered with else",
+      doneCaseItems.length === 0, JSON.stringify(doneCaseItems));
+
+    // Named arguments and record fields.
+    const namedItems = await completionAt("comp_scratch.va", "add(b: 2, )", 10);
+    check("named argument completion offers unused parameters",
+      findItem(namedItems, "a")?.insertText === "a: $0"
+        && !namedItems.some((i) => i.label === "b" && i.insertText === "b: $0"),
+      JSON.stringify(namedItems.slice(0, 4)));
+    const recordItems = await completionAt("comp_scratch.va", "Point { x: 1, }", 14);
+    check("record field completion offers unused fields",
+      findItem(recordItems, "y")?.insertText === "y: $0"
+        && !recordItems.some((i) => i.label === "x" && i.insertText === "x: $0"),
+      JSON.stringify(recordItems.slice(0, 4)));
+    const payloadFieldItems = await completionAt("comp_scratch.va", "Shape.Rect(w: 1.0, )", 19);
+    check("payload field completion offers unused fields",
+      findItem(payloadFieldItems, "h")?.insertText === "h: $0",
+      JSON.stringify(payloadFieldItems.slice(0, 4)));
+    const patternItems = await completionAt("comp_scratch.va", "case Point { x: px, }", 20);
+    check("pattern field completion offers unused fields",
+      findItem(patternItems, "y")?.insertText === "y: $0",
+      JSON.stringify(patternItems.slice(0, 4)));
+
+    // Attributes and type positions.
+    const attrItems = await completionAt("comp_misc.va", "#[in", 4);
+    check("attribute completion offers implemented attributes only",
+      labels(attrItems).includes("inline")
+        && labels(attrItems).includes("deprecated")
+        && !labels(attrItems).includes("blocking"),
+      JSON.stringify(labels(attrItems)));
+    const typeItems2 = await completionAt("comp_misc.va", "const annotated: ", 17);
+    check("type position completion offers types, not keywords",
+      labels(typeItems2).includes("i32")
+        && labels(typeItems2).includes("Point")
+        && !labels(typeItems2).includes("fn"),
+      JSON.stringify(labels(typeItems2).slice(0, 8)));
+
+    // Ambiguous shorthand hover resolves from expected type.
+    const hoverAtComp = async (file, needle, offset) => {
+      const position = compPos(file, needle, offset);
+      const result = await request("textDocument/hover",
+        at({ uri: uri(file) }, position.line, position.character));
+      return result?.contents?.value ?? null;
+    };
+    check("ambiguous shorthand hover in argument uses parameter type",
+      (await hoverAtComp("comp_shorthand.va", "take(.Green)", 8)) ===
+        "```va\nColor.Green\n```\n\nVariant of `enum Color`. Discriminant 5.");
+    check("ambiguous shorthand hover in assignment uses target type",
+      (await hoverAtComp("comp_shorthand.va", "c = .Green", 7)) ===
+        "```va\nColor.Green\n```\n\nVariant of `enum Color`. Discriminant 5.");
   }
 
   await request("shutdown", null);
