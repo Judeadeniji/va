@@ -370,10 +370,14 @@ LSP client at `va lsp`.
 
 Completion is more than a word list. After a dot it offers the members of an imported module, the
 fields and variants of a type, and the fields of a variable with a named type annotation. Inside
-`@import("...")` it offers standard library package names and sibling modules. Keywords complete
-as snippets with tab stops, and declarations carry their signature and doc comment. Ctrl-click (or
-go-to-definition) follows imports into the defining file, and hover shows the signature and doc
-comment from there too.
+`@import("...")` it offers standard library package names and sibling modules. Typing `@` offers
+every intrinsic with its signature, a plain explanation, and a note where an `unsafe` block is
+required; hover and signature help cover intrinsics too. Keywords complete as snippets with tab
+stops, and declarations carry their signature and doc comment. Ctrl-click (or go-to-definition)
+follows imports into the defining file, including standard library members such as `fmt.println`,
+and clicking an import alias opens the imported file. Hover shows the signature and doc comment
+from the definition. Intrinsics are the exception: they have no source definition, so ctrl-click
+on one does nothing and hover is the documentation.
 
 Rename and references are lexer-based, so strings and comments never match, and they cover the
 defining file plus open files that import it, under each importer's own alias. Files that are not
@@ -386,11 +390,16 @@ inferred types for local bindings to the server, so types appear on hover instea
 The repository ships a reference VS Code extension in `editors/vscode/`. It provides syntax
 highlighting, snippets, build, run, check, and test commands and tasks with a problem matcher that
 turns compiler diagnostics into editor problems, and a client for `va lsp`. It finds the `va`
-binary from the `va.server.path` setting, else a workspace build at `_build/default/src/main.exe`
-(so opening the VA repository itself just works), else `va` on your `PATH`. Settings cover the
-server path and arguments, tracing, format on save, check on save, and semantic highlighting.
+binary from the `va.server.path` setting, else a build at `_build/default/src/main.exe` in a
+workspace folder or any folder above it (so opening the VA repository, or a subfolder of it, just
+works), else `va` on your `PATH`. The packaged extension does not bundle a server: after pulling
+VA, rebuild with `dune build` so the binary matches, or the extension warns that the server is
+stale. The status bar shows the server state and its tooltip names the binary in use; the VA
+output channel logs discovery and capabilities. Settings cover the server path and arguments,
+tracing, format on save, check on save, and semantic highlighting.
 
-Install it from a packaged file with `code --install-extension va-lang-0.1.0.vsix`. To package it
+Install it from a packaged file with `code --install-extension va-lang-0.1.1.vsix`, then reload
+the window. To package it
 yourself, from `editors/vscode/`:
 
 ```sh
