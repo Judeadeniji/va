@@ -28,3 +28,17 @@ val target_of_config : Cli.config -> Va_base.Target.t
 (** Provenance and linkage lines for [va env]. *)
 
 val describe : resolution -> string list
+
+type check_plan = {
+  plan_targets : Va_base.Target.t list;
+  plan_notes : string list;
+  plan_declared : string list;
+}
+
+val check_plan : Cli.config -> (check_plan, string) result
+(** Targets [va check] must typecheck, sequentially, at the current optimize
+    value (no mode multiplication): every declared [targets] supported triple by
+    default, narrowed by [--target], [targets] check = "host" or "none"
+    (printed), or the single resolved target when nothing is declared.
+    Dependency target promises are validated; unspecified dependencies are
+    noted. *)

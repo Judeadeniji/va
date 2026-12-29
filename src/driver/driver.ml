@@ -7,7 +7,8 @@ let canonical_path path =
   | Some identity -> identity
   | None -> ( try Unix.realpath path with Unix.Unix_error _ -> path)
 
-let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
+let rec load_hir ?config ?source_cache ?warning_sink ~(target : Target.t)
+    ~visited ~file source =
   if List.mem file visited then
     Error
       (Printf.sprintf
@@ -52,12 +53,24 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                              package. Check the path, or declare it in va.toml"
                             literal file)
               | Some path -> (
-                  match read_source path with
+                  match
+                    match source_cache with
+                    | Some cache -> (
+                        match Hashtbl.find_opt cache path with
+                        | Some text -> Ok text
+                        | None -> (
+                            match read_source path with
+                            | Ok text ->
+                                Hashtbl.replace cache path text;
+                                Ok text
+                            | Error _ as e -> e))
+                    | None -> read_source path
+                  with
                   | Error msg -> Error msg
                   | Ok dep_source -> (
                       match
-                        load_hir ?config ~target ~visited:(file :: visited)
-                          ~file:path dep_source
+                        load_hir ?config ?source_cache ?warning_sink ~target
+                          ~visited:(file :: visited) ~file:path dep_source
                       with
                       | Error _ as e -> e
                       | Ok (dep_hir, dep_mirs, dep_imports) ->
@@ -113,9 +126,15 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                 let quiet =
                   match config with Some c -> c.Cli.quiet | None -> false
                 in
-                if kept <> [] && not quiet then
-                  prerr_endline
-                    (Driver_diag.format_diagnostics ?config ~file ~source kept);
+                (if kept <> [] && not quiet then
+                   let text =
+                     Driver_diag.format_diagnostics ?config ~file ~source kept
+                   in
+                   match warning_sink with
+                   | Some sink ->
+                       if not (List.mem text !sink) then
+                         sink := !sink @ [ text ]
+                   | None -> prerr_endline text);
                 if promoted then
                   Error "error: warnings promoted to errors by -Werror"
                 else
@@ -532,19 +551,67 @@ let run_program ?(args = []) ?(color = `Auto) path =
       ("error: failed to run " ^ path ^ ": " ^ Unix.error_message err);
     1
 
+(* [va check] typechecks every declared target sequentially at the
+   current optimize value; [--target] narrows to one and says so.
+   Sources are read once and shared across targets. Identical
+   diagnostics on several targets are reported once with the target
+   list attached. No codegen, no linking, no mode multiplication. *)
 let check config =
   validate_sanitize config;
-  let target = target_of_config config in
   let path = entry_path config ~command:"check" ~allow_lib:true in
-  match read_source path with
+  match Driver_target.check_plan config with
   | Error msg -> fail config msg
-  | Ok source -> (
-      match Driver_modules.manifest_check ~target path with
+  | Ok plan -> (
+      List.iter prerr_endline plan.Driver_target.plan_notes;
+      match read_source path with
       | Error msg -> fail config msg
-      | Ok _ -> (
-          match load_hir ~config ~target ~visited:[] ~file:path source with
-          | Error msg -> fail config msg
-          | Ok _ -> ()))
+      | Ok source -> (
+          let source_cache = Hashtbl.create 64 in
+          Hashtbl.replace source_cache path source;
+          let matrix = List.length plan.plan_targets > 1 in
+          let failures = ref [] in
+          let warning_sink = ref [] in
+          List.iter
+            (fun target ->
+              let triple = Target.target_name target in
+              let result =
+                match Driver_modules.manifest_check ~target path with
+                | Error msg -> Error msg
+                | Ok _ -> (
+                    match
+                      load_hir ~config ~source_cache ~warning_sink ~target
+                        ~visited:[] ~file:path source
+                    with
+                    | Error msg -> Error msg
+                    | Ok _ -> Ok ())
+              in
+              match result with
+              | Ok () ->
+                  if matrix && not config.Cli.quiet then
+                    Printf.printf "check %s ok\n%!" triple
+              | Error msg -> failures := (triple, msg) :: !failures)
+            plan.plan_targets;
+          List.iter prerr_endline !warning_sink;
+          match List.rev !failures with
+          | [] -> ()
+          | failures ->
+              let grouped =
+                List.fold_left
+                  (fun acc (triple, msg) ->
+                    match List.assoc_opt msg acc with
+                    | Some triples ->
+                        (msg, triples @ [ triple ]) :: List.remove_assoc msg acc
+                    | None -> acc @ [ (msg, [ triple ]) ])
+                  [] failures
+              in
+              List.iter
+                (fun (msg, triples) ->
+                  if matrix then
+                    prerr_endline
+                      ("check " ^ String.concat ", " triples ^ " failed:");
+                  prerr_endline msg)
+                grouped;
+              exit 1))
 
 let explain config =
   match config.Cli.source with

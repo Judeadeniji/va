@@ -44,7 +44,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   Compile:
     build          Compile a program to an executable
     run            Compile and run a program
-    check          Type-check without building
+    check          Type-check declared targets, no building
     test           Run test blocks
     bench          Run bench blocks
   
@@ -105,7 +105,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   Compile:
     build          Compile a program to an executable
     run            Compile and run a program
-    check          Type-check without building
+    check          Type-check declared targets, no building
     test           Run test blocks
     bench          Run bench blocks
   

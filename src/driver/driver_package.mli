@@ -21,6 +21,7 @@ type manifest = {
   (* [targets] default = "<arch>-<os>-<abi>" full triple *)
   msupported_targets : string list;
       (* [targets] supported = [...]; checked by the matrix (M3) *)
+  mcheck_targets : string option; (* [targets] check = "all" | "host" | "none" *)
 }
 
 val parse_manifest :

@@ -70,7 +70,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 | --- | --- | --- | --- |
 | `build` | `va build [ENTRY] [options]` | Compile to an executable. Default name is the entry stem, or the package name for a package build. | 0 success, 1 compile failure, 2 usage, 101 panic |
 | `run` | `va run [ENTRY] [options] [-- ARGS...]` | Compile and run. Everything after `--` goes to the program. | The program's own code; 1 compile failure, 2 usage, 101 panic |
-| `check` | `va check [ENTRY] [options]` | Type-check only, no binary. No `-o`. | 0, 1, 2, 101 |
+| `check` | `va check [ENTRY] [options]` | Type-check every declared `[targets] supported` target in turn (`--target` narrows to one), no binary. No `-o`. | 0, 1, 2, 101 |
 | `test` | `va test [ENTRY] [options]` | Run `test "name" { ... }` blocks. Extra option: `--filter <TEXT>`. JSON: one object per test plus a summary. | 0 all passed, 1 failures or compile failure, 2 usage |
 | `bench` | `va bench [ENTRY] [options]` | Run `bench "name" { ... }` blocks. Extra option: `--filter <TEXT>`. | 0, 1, 2 |
 

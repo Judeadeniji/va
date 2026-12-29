@@ -217,8 +217,24 @@ recorded limitation, not a silent promise.
   does not link.
 - Adding an OS or ABI variant later is a breaking change for
   exhaustive switches, by design (D5).
-- M3 owes declared-target builds, sequential first (D7), and must
-  settle the libc opt-in proposal below before it ships.
+- M3 landed 2026-12-29: declared targets in `[targets] supported`
+  (full triples) plus `check = "all" | "host" | "none"`, sequential
+  matrix `va check` at the current optimize value with source
+  sharing, `--target` narrowing printed, identical diagnostics and
+  warnings deduplicated, dependency target promises validated, and
+  unspecified dependencies noted and checked against the project
+  targets. Parallelism and result caching are later optimizations.
+  Measured on this machine with fmt/collections/string imported:
+  one target 0.60s, four declared targets 2.29s sequential.
+- Linking verification status: Linux `gnu` dynamic and static are
+  tested, including a spawned thread calling libc. `musl` (no
+  sysroot here), macOS, and Windows including `msvc` remain
+  unverified until tested with the relevant sysroot, SDK, or OS;
+  they fail plainly rather than falling back silently.
+- The libc opt-in proposal below was approved with changes and
+  implemented: default target is a full triple in `[targets]`,
+  precedence is flag ABI, then manifest ABI on OS match, then OS
+  default `none`, printed by `va env`.
 
 ## Proposal before M3: libc opt-in must be one explicit fact
 

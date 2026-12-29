@@ -411,9 +411,9 @@ What each ABI links:
 | Target | Links |
 | --- | --- |
 | Linux `none` | Nothing. Static, direct syscalls, no libc. |
-| Linux `gnu` / `musl` | That libc, dynamic by default. `--static` links it statically. |
-| macOS `none` | `libSystem`, dynamic, as the OS interface only. There is no fully static macOS binary and no libc opt-in. |
-| Windows `none` | `kernel32`, dynamic, no CRT. |
+| Linux `gnu` / `musl` | That libc, dynamic by default. `--static` links it statically. The `gnu` path is tested; `musl` linking is unverified until tested with a musl sysroot, and fails plainly when none is found. |
+| macOS `none` | `libSystem`, dynamic, as the OS interface only. There is no fully static macOS binary and no libc opt-in. Linking is unverified until tested on macOS. |
+| Windows `none` | `kernel32`, dynamic, no CRT. Linking is unverified until tested on Windows. |
 | Windows `msvc` | The UCRT, dynamic. This is the explicit CRT opt-in, and it is unverified until tested with a Windows SDK. |
 
 `none` means no libc, not always static. Where the operating system
@@ -446,7 +446,35 @@ Target selection, in order:
 4. No manifest default: the host architecture and OS, ABI `none`.
 
 `va env` prints the resolved triple and where each part came from, so
-there is never a guess about which target a build used. `va targets`
+there is never a guess about which target a build used.
+
+A project can also declare every target it supports, as full
+triples including the ABI:
+
+```toml
+[targets]
+default = "x86_64-linux-none"
+supported = ["x86_64-linux-none", "x86_64-windows-none", "aarch64-macos-none"]
+```
+
+`va check` then type-checks each declared target in turn, at the
+current optimize value, and prints one line per target. That is how
+a Windows-only branch with a missing symbol fails on a Linux
+machine: it is checked for Windows, where it would run. Identical
+diagnostics on several targets are reported once with the target
+list attached. `va check --target x86_64-linux-none` narrows to one
+target and prints which declared targets were not checked. A
+project that declares nothing checks only its resolved target.
+`check = "host"` or `check = "none"` in `[targets]` opts out of
+the full matrix, and every run prints the targets not checked, so
+opting out is never silent. `va build` always builds one target.
+
+Dependencies declare their own supported targets the same way. If a
+dependency does not cover a project target it is included for,
+`va check` fails naming the dependency, the missing target, and
+the targets it declares. A dependency that declares no targets is
+unspecified: it is checked against the project targets, and
+`va check` prints a note saying so. `va targets`
 lists the targets with their ABI, and `va dump --builtin` prints every
 fact for a target and mode without needing a source file:
 
@@ -586,10 +614,7 @@ va build --freestanding prog.va
 
 This is the mode for kernels, bootloaders, and embedded targets. The
 same flag exists on `va run`, though running a freestanding binary
-presumes you have somewhere freestanding to run it. Because a
-freestanding build links no libc, combining `--freestanding` with a
-libc ABI such as `--target x86_64-linux-gnu` is an error; use an ABI
-of `none`, which is the default on every target. This is enforced,
+presumes you have somewhere freestanding to run it. This is enforced,
 not advisory: importing a hosted package (`os`, `fs`, `thread`,
 `process`) in a freestanding build is error E0513 naming the import,
 and so is using a hosted member of an otherwise freestanding package,
