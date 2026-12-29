@@ -1,6 +1,8 @@
 open Va_base
 
-(* User module resolution and manifest checks (D-MOD). *)
+(* User module resolution and manifest checks: relative imports may
+   not leave the package root, and pub(package) members may only be
+   used inside their own package. *)
 
 let decode_import_literal text =
   let n = String.length text in
@@ -8,13 +10,15 @@ let decode_import_literal text =
     Some (String.sub text 1 (n - 2))
   else None
 
-let imports_of_source target source =
-  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+(* Import bindings in a file: (binding name, import literal) pairs. *)
+let import_bindings_of_source source =
+  let file, _ = Va_syntax.Parser.parse_file_recover Target.default source in
   List.filter_map
     (fun (item : Va_syntax.Ast.item) ->
       match item.idesc with
       | Va_syntax.Ast.Item_binding
           {
+            bpattern = { pat_desc = Va_syntax.Ast.Pat_name id; _ };
             binit =
               Some
                 {
@@ -30,23 +34,184 @@ let imports_of_source target source =
                   _;
                 };
             _;
-          } ->
-          decode_import_literal lit.ltext
+          } -> (
+          match decode_import_literal lit.ltext with
+          | Some literal -> Some (id.name, literal)
+          | None -> None)
       | _ -> None)
     file.fitems
 
-let resolve_import_path ~from_file literal =
-  let dir = Filename.dirname from_file in
-  let candidates =
-    [
-      Filename.concat dir literal;
-      Filename.concat dir (literal ^ ".va");
-      Filename.concat (Filename.concat dir literal) "index.va";
-    ]
+let imports_of_source _target source =
+  List.map snd (import_bindings_of_source source)
+
+(* Lexically normalize to an absolute path, resolving "." and ".."
+   without touching the filesystem. *)
+let normalize_path path =
+  let absolute =
+    if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path
+    else path
   in
-  List.find_opt
-    (fun p -> Sys.file_exists p && not (Sys.is_directory p))
-    candidates
+  let parts =
+    List.fold_left
+      (fun acc part ->
+        match part with
+        | "" | "." -> acc
+        | ".." -> ( match acc with _ :: rest -> rest | [] -> [])
+        | part -> part :: acc)
+      []
+      (String.split_on_char '/' absolute)
+  in
+  "/" ^ String.concat "/" (List.rev parts)
+
+let canonical path =
+  try Unix.realpath path with Unix.Unix_error _ -> normalize_path path
+
+let within ~root path =
+  let under root path =
+    path = root || String.starts_with ~prefix:(root ^ "/") path
+  in
+  under (normalize_path root) (normalize_path path)
+  || under (canonical root) (canonical path)
+
+(* va.toml manifest: [dependencies] name = { path = "..." } or
+   name = "..." path strings; [native] libs = ["m", ...]. *)
+let find_manifest from_file =
+  let rec go dir depth =
+    if depth > 8 then None
+    else
+      let candidate = Filename.concat dir "va.toml" in
+      if Sys.file_exists candidate then Some candidate
+      else
+        let parent = Filename.dirname dir in
+        if parent = dir then None else go parent (depth + 1)
+  in
+  go (Filename.dirname from_file) 0
+
+let package_root_of_file file = Option.map Filename.dirname (find_manifest file)
+
+(* Which package a file belongs to: its va.toml directory, or its own
+   directory for manifest-less single-file programs. *)
+let package_identity file =
+  canonical
+    (Option.value (package_root_of_file file) ~default:(Filename.dirname file))
+
+let manifest_deps manifest_path =
+  let root = Filename.dirname manifest_path in
+  match Driver_package.parse_manifest manifest_path with
+  | Error _ -> []
+  | Ok (manifest, _) ->
+      List.filter_map
+        (fun (dep : Driver_package.dep) ->
+          match dep.dpath with
+          | Some path -> Some (dep.dname, path)
+          | None -> (
+              if dep.dgit <> None || dep.durl <> None then
+                Some (dep.dname, Filename.concat ".va-deps" dep.dname)
+              else
+                match Driver_package_ops.resolve_registry_dep root dep with
+                | Some path -> Some (dep.dname, path)
+                | None -> None))
+        manifest.mdeps
+
+let dep_base ~from_file literal =
+  match find_manifest from_file with
+  | None -> None
+  | Some manifest -> (
+      let root = Filename.dirname manifest in
+      let head =
+        match String.split_on_char '/' literal with
+        | h :: _ -> h
+        | [] -> literal
+      in
+      match List.assoc_opt head (manifest_deps manifest) with
+      | None -> None
+      | Some dep_path ->
+          let rest =
+            if literal = head then ""
+            else
+              String.sub literal
+                (String.length head + 1)
+                (String.length literal - String.length head - 1)
+          in
+          let base =
+            if Filename.is_relative dep_path then Filename.concat root dep_path
+            else dep_path
+          in
+          Some (head, base, rest))
+
+(* Plain diagnostic when an import would leave the package it starts
+   in, or escape a dependency through ".." segments. *)
+let import_escape_error ~from_file literal =
+  if String.starts_with ~prefix:"/" literal then
+    Some
+      (Printf.sprintf
+         "error[E0202]: import \"%s\" in %s is an absolute path. Imports must \
+          be relative to the importing file or name a dependency from va.toml"
+         literal from_file)
+  else
+    let segments = String.split_on_char '/' literal in
+    if List.mem ".." segments then
+      match dep_base ~from_file literal with
+      | Some (head, base, rest)
+        when not (within ~root:base (Filename.concat base rest)) ->
+          Some
+            (Printf.sprintf
+               "error[E0202]: import \"%s\" in %s escapes dependency `%s`. \
+                Import a file inside that package, or declare the code you \
+                need as its own dependency in va.toml"
+               literal from_file head)
+      | _ -> (
+          match package_root_of_file from_file with
+          | Some root
+            when not
+                   (within ~root
+                      (Filename.concat (Filename.dirname from_file) literal)) ->
+              Some
+                (Printf.sprintf
+                   "error[E0202]: import \"%s\" in %s leaves the package \
+                    rooted at %s. Relative imports cannot go above the package \
+                    root; declare the other code as a dependency in va.toml \
+                    and import it by name, or move the file inside the package"
+                   literal from_file root)
+          | _ -> None)
+    else None
+
+type import_resolution =
+  | Resolved of string
+  | Not_found
+  | Ambiguous of string * string
+
+let is_file p = Sys.file_exists p && not (Sys.is_directory p)
+
+(* An extensionless import is ambiguous when both [x.va] and
+   [x/index.va] exist: picking one silently would hide the other. *)
+let resolve_import ~from_file literal =
+  if import_escape_error ~from_file literal <> None then Not_found
+  else
+    let dir = Filename.dirname from_file in
+    let exact = Filename.concat dir literal in
+    let with_ext = Filename.concat dir (literal ^ ".va") in
+    let index = Filename.concat (Filename.concat dir literal) "index.va" in
+    if is_file exact then Resolved (normalize_path exact)
+    else if is_file with_ext && is_file index then
+      Ambiguous (normalize_path with_ext, normalize_path index)
+    else if is_file with_ext then Resolved (normalize_path with_ext)
+    else if is_file index then Resolved (normalize_path index)
+    else Not_found
+
+let ambiguous_error literal first second =
+  Printf.eprintf
+    "error[E0202]: import \"%s\" is ambiguous: both %s and %s exist. Remove or \
+     rename one of them, or import the file by its full path\n"
+    literal first second
+
+let resolve_import_path ~from_file literal =
+  match resolve_import ~from_file literal with
+  | Resolved path -> Some path
+  | Not_found -> None
+  | Ambiguous (first, second) ->
+      ambiguous_error literal first second;
+      None
 
 let stdlib_names =
   [
@@ -69,109 +234,314 @@ let stdlib_names =
     "sys";
   ]
 
-(* va.toml manifest (D-MOD-5): [dependencies] name = { path = "..." } or
-   name = "..." path strings; [native] libs = ["m", ...]. Minimal TOML
-   subset parser, deterministic, offline. *)
-let find_manifest from_file =
-  let rec go dir depth =
-    if depth > 8 then None
-    else
-      let candidate = Filename.concat dir "va.toml" in
-      if Sys.file_exists candidate then Some candidate
-      else
-        let parent = Filename.dirname dir in
-        if parent = dir then None else go parent (depth + 1)
-  in
-  go (Filename.dirname from_file) 0
-
-let manifest_deps manifest_path =
-  let root = Filename.dirname manifest_path in
-  match Driver_package.parse_manifest manifest_path with
-  | Error _ -> []
-  | Ok (manifest, _) ->
-      List.filter_map
-        (fun (dep : Driver_package.dep) ->
-          match dep.dpath with
-          | Some path -> Some (dep.dname, path)
-          | None -> (
-              if dep.dgit <> None || dep.durl <> None then
-                Some (dep.dname, Filename.concat ".va-deps" dep.dname)
-              else
-                match Driver_package.resolve_registry_dep root dep with
-                | Some path -> Some (dep.dname, path)
-                | None -> None))
-        manifest.mdeps
-
 let resolve_manifest_import ~from_file literal =
-  match find_manifest from_file with
+  match dep_base ~from_file literal with
   | None -> None
-  | Some manifest -> (
-      let root = Filename.dirname manifest in
-      let head =
-        match String.split_on_char '/' literal with
-        | h :: _ -> h
-        | [] -> literal
+  | Some (_, base, rest) ->
+      let candidates =
+        [
+          Filename.concat base rest;
+          Filename.concat base (rest ^ ".va");
+          Filename.concat (Filename.concat base rest) "index.va";
+          Filename.concat base "src/lib.va";
+          Filename.concat base "src/main.va";
+          Filename.concat base "index.va";
+        ]
       in
-      match List.assoc_opt head (manifest_deps manifest) with
-      | Some dep_path ->
-          let rest =
-            if literal = head then ""
-            else
-              String.sub literal
-                (String.length head + 1)
-                (String.length literal - String.length head - 1)
-          in
-          let base =
-            if Filename.is_relative dep_path then Filename.concat root dep_path
-            else dep_path
-          in
-          let candidates =
-            [
-              Filename.concat base rest;
-              Filename.concat base (rest ^ ".va");
-              Filename.concat (Filename.concat base rest) "index.va";
-              Filename.concat base "src/lib.va";
-              Filename.concat base "src/main.va";
-              Filename.concat base "index.va";
-            ]
-          in
-          List.find_opt
-            (fun p -> Sys.file_exists p && not (Sys.is_directory p))
-            candidates
-      | None -> None)
+      let with_ext = Filename.concat base (rest ^ ".va") in
+      let index = Filename.concat (Filename.concat base rest) "index.va" in
+      if rest <> "" && is_file with_ext && is_file index then (
+        ambiguous_error literal (normalize_path with_ext) (normalize_path index);
+        None)
+      else
+        Option.map normalize_path
+          (List.find_opt (fun p -> within ~root:base p && is_file p) candidates)
 
-(* Manifest validation + native libs for the package containing [file]. *)
+let read_source path =
+  try Some (In_channel.with_open_bin path In_channel.input_all)
+  with Sys_error _ -> None
+
+(* Members of a file marked pub(package): visible inside its package,
+   rejected from any other package. *)
+let pub_package_members source =
+  let file, _ = Va_syntax.Parser.parse_file_recover Target.default source in
+  List.filter_map
+    (fun (item : Va_syntax.Ast.item) ->
+      let open Va_syntax.Ast in
+      match item.idesc with
+      | Item_fn { fname; fvis = Pub_package; _ } -> Some fname.name
+      | Item_struct { sname; svis = Pub_package; _ } -> Some sname.name
+      | Item_enum { ename; evis = Pub_package; _ } -> Some ename.name
+      | Item_type_alias { tname; tvis = Pub_package; _ } -> Some tname.name
+      | Item_binding
+          { bpattern = { pat_desc = Pat_name id; _ }; bvis = Pub_package; _ } ->
+          Some id.name
+      | _ -> None)
+    file.fitems
+
+(* Dotted name chains starting at an import binding, from the token
+   stream so strings and comments cannot produce false uses:
+   dep.member and reexport.helper.member both appear. *)
+let member_chains source binding_names =
+  let tokens =
+    (Va_syntax.Lexer.tokenize_recover Target.default source).tokens
+    |> List.filter (fun (tok : Va_syntax.Token.t) ->
+        match tok.kind with
+        | Va_syntax.Token.Newline | Va_syntax.Token.Doc_comment _ -> false
+        | _ -> true)
+  in
+  let is_dot (tok : Va_syntax.Token.t) =
+    tok.kind = Va_syntax.Token.Punct Va_syntax.Token.Dot
+  in
+  let rec collect acc = function
+    | dot :: member :: rest
+      when is_dot dot && member.Va_syntax.Token.kind = Va_syntax.Token.Ident ->
+        collect (member.lexeme :: acc) rest
+    | rest -> (List.rev acc, rest)
+  in
+  let rec scan acc = function
+    | [] -> List.rev acc
+    | tok :: rest
+      when tok.Va_syntax.Token.kind = Va_syntax.Token.Ident
+           && List.mem tok.lexeme binding_names -> (
+        match collect [] rest with
+        | [], rest -> scan acc rest
+        | members, rest -> scan ((tok.lexeme, members) :: acc) rest)
+    | _ :: rest -> scan acc rest
+  in
+  scan [] tokens
+
+(* Walk the import graph from the entry file checking import escapes
+   and pub(package) use across package boundaries. Dependency
+   manifests met along the way are validated too, so a broken or
+   unpinned transitive dependency is not silently carried along. *)
+let check_import_graph ~skip_manifest entry =
+  let visited = ref [] in
+  let checked_manifests =
+    ref (match skip_manifest with Some m -> [ canonical m ] | None -> [])
+  in
+  let source_cache = ref [] in
+  let source_of file =
+    match List.assoc_opt (canonical file) !source_cache with
+    | Some source -> source
+    | None ->
+        let source = read_source file in
+        source_cache := (canonical file, source) :: !source_cache;
+        source
+  in
+  let resolve ~from_file literal =
+    match resolve_import_path ~from_file literal with
+    | Some _ as path -> path
+    | None -> resolve_manifest_import ~from_file literal
+  in
+  let validate_dep_manifest file =
+    match find_manifest file with
+    | None -> Ok ()
+    | Some manifest_path ->
+        if List.mem (canonical manifest_path) !checked_manifests then Ok ()
+        else (
+          checked_manifests := canonical manifest_path :: !checked_manifests;
+          match Driver_package.parse_manifest manifest_path with
+          | Error msg -> Error msg
+          | Ok (manifest, parse_errors) -> (
+              match
+                Driver_package_ops.validate
+                  (Filename.dirname manifest_path)
+                  manifest parse_errors
+              with
+              | [] -> Ok ()
+              | errors -> Error (String.concat "\n" errors)))
+  in
+  (* Check one dotted chain against the file it starts in, following
+     re-exported imports (re.helper.member) one hop at a time. *)
+  let rec check_chain ~caller ~caller_package target_file = function
+    | [] -> Ok ()
+    | member :: rest -> (
+        match source_of target_file with
+        | None -> Ok ()
+        | Some target_source -> (
+            if
+              package_identity target_file <> caller_package
+              && List.mem member (pub_package_members target_source)
+            then
+              Error
+                (Printf.sprintf
+                   "error[E0202]: `%s` is marked pub(package) in %s, so it can \
+                    only be used inside its own package, not from %s. Mark it \
+                    `pub` there if other packages should use it, or move the \
+                    caller into that package"
+                   member target_file caller)
+            else
+              match rest with
+              | [] -> Ok ()
+              | _ -> (
+                  match
+                    List.assoc_opt member
+                      (import_bindings_of_source target_source)
+                  with
+                  | Some literal -> (
+                      match resolve ~from_file:target_file literal with
+                      | Some next ->
+                          check_chain ~caller ~caller_package next rest
+                      | None -> Ok ())
+                  | None -> Ok ())))
+  in
+  let rec visit file =
+    if List.mem (canonical file) !visited then Ok ()
+    else (
+      visited := canonical file :: !visited;
+      match source_of file with
+      | None -> Ok ()
+      | Some source ->
+          let bindings = import_bindings_of_source source in
+          (* Simple aliases: const alias = dep (or dep.helper). *)
+          let parsed, _ =
+            Va_syntax.Parser.parse_file_recover Target.default source
+          in
+          let aliases =
+            List.filter_map
+              (fun (item : Va_syntax.Ast.item) ->
+                match item.idesc with
+                | Va_syntax.Ast.Item_binding
+                    {
+                      bpattern = { pat_desc = Va_syntax.Ast.Pat_name id; _ };
+                      binit =
+                        Some
+                          {
+                            Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_name path;
+                            _;
+                          };
+                      _;
+                    } -> (
+                    match
+                      List.map
+                        (fun (part : Va_syntax.Ast.ident) -> part.name)
+                        path
+                    with
+                    | head :: members when List.mem_assoc head bindings ->
+                        Some (id.name, head, members)
+                    | _ -> None)
+                | _ -> None)
+              parsed.fitems
+          in
+          let caller_package = package_identity file in
+          let check_binding (name, literal) =
+            match import_escape_error ~from_file:file literal with
+            | Some msg -> Error msg
+            | None -> (
+                match resolve ~from_file:file literal with
+                | None -> Ok ()
+                | Some target -> (
+                    match validate_dep_manifest target with
+                    | Error _ as e -> e
+                    | Ok () ->
+                        let chains =
+                          member_chains source
+                            (name
+                            :: List.filter_map
+                                 (fun (alias, head, _) ->
+                                   if head = name then Some alias else None)
+                                 aliases)
+                        in
+                        let rec go = function
+                          | [] -> visit target
+                          | (binding, members) :: rest -> (
+                              let prefix =
+                                match
+                                  List.find_opt
+                                    (fun (alias, _, _) -> alias = binding)
+                                    aliases
+                                with
+                                | Some (_, _, prefix) -> prefix
+                                | None -> []
+                              in
+                              match
+                                check_chain ~caller:file ~caller_package target
+                                  (prefix @ members)
+                              with
+                              | Error _ as e -> e
+                              | Ok () -> go rest)
+                        in
+                        go chains))
+          in
+          let rec go = function
+            | [] -> Ok ()
+            | binding :: rest -> (
+                match check_binding binding with
+                | Error _ as e -> e
+                | Ok () -> go rest)
+          in
+          go bindings)
+  in
+  visit entry
+
+(* Verified on build/check: the lockfile must still describe exactly
+   the pinned revisions and content hashes that are on disk. *)
+let verify_lockfile manifest_path =
+  let root = Filename.dirname manifest_path in
+  let lock = Filename.concat root "va.lock" in
+  match Driver_package.parse_manifest manifest_path with
+  | Error msg -> Error msg
+  | Ok (manifest, _) -> (
+      if not (Sys.file_exists lock) then
+        if
+          List.exists
+            (fun (dep : Driver_package.dep) ->
+              dep.dgit <> None || dep.durl <> None)
+            manifest.Driver_package.mdeps
+        then
+          Error
+            "error[E0202]: this package has git or tarball dependencies but no \
+             va.lock, so the exact code being built is not pinned. Run `va \
+             update` in the package directory to fetch them and create va.lock"
+        else Ok ()
+      else
+        match read_source lock with
+        | None -> Error ("error[E0202]: cannot read " ^ lock)
+        | Some locked ->
+            if locked = Driver_package_ops.lockfile_text root manifest then
+              Ok ()
+            else
+              Error
+                "error[E0202]: va.lock is stale: it does not match the \
+                 dependencies on disk: a pinned revision, archive hash, or \
+                 file content has changed since it was written. Run `va \
+                 update` to refresh va.lock, or restore the locked code")
+
+(* Manifest validation + native libs for the package containing [file],
+   plus the import-graph checks above and va.lock verification. *)
 let manifest_check file =
   match find_manifest file with
-  | None -> Ok []
+  | None ->
+      Result.map (fun () -> []) (check_import_graph ~skip_manifest:None file)
   | Some manifest_path -> (
       match Driver_package.parse_manifest manifest_path with
       | Error msg -> Error msg
-      | Ok (manifest, parse_errors) -> (
-          match
-            Driver_package.validate
-              (Filename.dirname manifest_path)
-              manifest parse_errors
-          with
-          | [] -> (
-              match Driver_package.verify_lockfile manifest_path with
-              | Ok () -> Ok manifest.Driver_package.mnative_libs
-              | Error msg -> Error msg)
-          | errors -> Error (String.concat "\n" errors)))
+      | Ok (manifest, parse_errors) ->
+          let validated =
+            match
+              Driver_package_ops.validate
+                (Filename.dirname manifest_path)
+                manifest parse_errors
+            with
+            | [] -> Ok ()
+            | errors -> Error (String.concat "\n" errors)
+          in
+          Result.map
+            (fun () -> manifest.Driver_package.mnative_libs)
+            (Result.bind
+               (Result.bind validated (fun () ->
+                    check_import_graph ~skip_manifest:(Some manifest_path) file))
+               (fun () -> verify_lockfile manifest_path)))
 
 (* Entry-point resolution for `va build`/`run`/`check`/`test`/`bench`
    with no file argument: an `entry = "..."` key in va.toml's [package]
    section wins, then the conventional src/main.va (src/lib.va for
-   check/test/bench on libraries). The package root is found by walking
-   up from the current directory to the nearest va.toml; without a
-   manifest, src/main.va under the current directory still counts. *)
+   check/test/bench on libraries). *)
 let manifest_entry manifest_path =
-  match
-    try Ok (In_channel.with_open_bin manifest_path In_channel.input_all)
-    with Sys_error _ -> Error ()
-  with
-  | Error () -> None
-  | Ok text ->
+  match read_source manifest_path with
+  | None -> None
+  | Some text ->
       let section = ref "" in
       let found = ref None in
       List.iter

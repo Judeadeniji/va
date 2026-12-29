@@ -53,7 +53,7 @@ let publish ~cwd ~dry_run ~registry =
       match Driver_package.parse_manifest manifest_path with
       | Error msg -> Error msg
       | Ok (manifest, parse_errors) -> (
-          match Driver_package.validate root manifest parse_errors with
+          match Driver_package_ops.validate root manifest parse_errors with
           | _ :: _ as errors -> Error (String.concat "\n" errors)
           | [] -> (
               match (manifest.mname, manifest.mversion) with
@@ -92,7 +92,7 @@ let publish ~cwd ~dry_run ~registry =
                            src/lib.va (library) or src/main.va (program)"
                     | Some _ ->
                         let files = collect_files root in
-                        let hash = Driver_package.hash_tree root in
+                        let hash = Driver_package_ops.hash_tree root in
                         let registry_dir =
                           match registry with
                           | Some dir -> dir

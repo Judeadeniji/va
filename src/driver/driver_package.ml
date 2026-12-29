@@ -1,12 +1,13 @@
-(* Package management: va.toml parsing, SemVer checks, [native] libs,
-   va.lock, va add/remove/update, local-registry version resolution. *)
+(* Package manifest: va.toml parsing and SemVer checks. Registry
+   resolution, fetching, hashes, and va.lock: Driver_package_ops. *)
 
 type dep = {
   dname : string;
   dpath : string option;
   dversion_req : string option;
   dgit : string option;
-  drev : string option;
+  drev : string option; (* pinned rev or tag; a branch alone is not a pin *)
+  dbranch : string option;
   durl : string option;
   dsha256 : string option;
 }
@@ -26,16 +27,17 @@ let read_file path =
 let write_file path text =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
 
+let between c lo hi = c >= lo && c <= hi
+let words text = String.split_on_char ' ' text
+
 let quoted_values text =
-  let parts = String.split_on_char '"' text in
   let rec go acc = function
     | _ :: v :: rest -> go (v :: acc) rest
     | _ -> List.rev acc
   in
-  go [] parts
+  go [] (String.split_on_char '"' text)
 
 let extract_key value key =
-  let parts = String.split_on_char '"' value in
   let rec go = function
     | a :: b :: rest ->
         let a = String.trim a in
@@ -46,118 +48,375 @@ let extract_key value key =
         else go (b :: rest)
     | _ -> None
   in
-  go parts
+  go (String.split_on_char '"' value)
+
+(* Target predicates in [target.'cfg(...)'.dependencies]: os/arch/
+   family/endian/pointer_width comparisons, bare unix/windows, and
+   all/any/not. Anything else errors plainly, never silently dropped. *)
+let eval_cfg text =
+  let target = Va_base.Target.default in
+  let os = Va_base.Target.os_to_string target.os in
+  let arch = Va_base.Target.arch_to_string target.arch in
+  let is_unix = Va_base.Target.is_unix target.os in
+  let unknown what =
+    Error
+      (Printf.sprintf
+         "error[E0202]: unsupported target predicate `%s` in va.toml. \
+          Supported predicates look like cfg(os = \"linux\"), cfg(arch = \
+          \"x86_64\"), cfg(unix), and all(...)/any(...)/not(...) combinations \
+          of those"
+         what)
+  in
+  (* Tokens: identifiers, quoted values (quotes kept), and punctuation. *)
+  let tokens =
+    let n = String.length text in
+    let ident_char c =
+      between c 'a' 'z' || between c 'A' 'Z' || between c '0' '9' || c = '_'
+    in
+    let rec scan i acc =
+      if i >= n then List.rev acc
+      else
+        match text.[i] with
+        | ' ' | '\t' -> scan (i + 1) acc
+        | '(' | ')' | ',' | '=' -> scan (i + 1) (String.make 1 text.[i] :: acc)
+        | ('"' | '\'') as quote -> (
+            match String.index_from_opt text (i + 1) quote with
+            | Some j -> scan (j + 1) (String.sub text i (j - i + 1) :: acc)
+            | None -> List.rev ("?" :: acc))
+        | c when ident_char c ->
+            let j = ref i in
+            while !j < n && ident_char text.[!j] do
+              incr j
+            done;
+            scan !j (String.sub text i (!j - i) :: acc)
+        | _ -> scan (i + 1) ("?" :: acc)
+    in
+    scan 0 []
+  in
+  let unquote tok =
+    let len = String.length tok in
+    if len >= 2 && (tok.[0] = '"' || tok.[0] = '\'') then
+      Some (String.sub tok 1 (len - 2))
+    else None
+  in
+  let compare name value =
+    let known values actual =
+      if List.mem value values then Ok (value = actual)
+      else unknown (name ^ " = \"" ^ value ^ "\"")
+    in
+    match name with
+    | "os" | "target_os" ->
+        known (words "linux macos windows freebsd freestanding") os
+    | "arch" | "target_arch" ->
+        known (words "x86_64 aarch64 riscv64 x86 arm wasm32") arch
+    | "family" | "target_family" ->
+        known [ "unix"; "windows" ] (if is_unix then "unix" else "windows")
+    | "endian" | "target_endian" ->
+        known [ "little"; "big" ]
+          (match target.endian with Little -> "little" | Big -> "big")
+    | "pointer_width" | "target_pointer_width" ->
+        known [ "32"; "64" ] (string_of_int target.ptr_bits)
+    | _ -> unknown name
+  in
+  let rec parse = function
+    | (("all" | "any" | "not") as combinator) :: "(" :: rest -> (
+        match parse_list rest with
+        | Error _ as e -> e
+        | Ok (values, rest) -> (
+            match combinator with
+            | "all" -> Ok (List.for_all Fun.id values, rest)
+            | "any" -> Ok (List.exists Fun.id values, rest)
+            | _ -> (
+                match values with
+                | [ value ] -> Ok (not value, rest)
+                | _ -> unknown "not(...) with other than one predicate")))
+    | name :: "=" :: value :: rest -> (
+        match unquote value with
+        | Some value -> (
+            match compare name value with
+            | Ok result -> Ok (result, rest)
+            | Error _ as e -> e)
+        | None -> unknown name)
+    | "unix" :: rest -> Ok (is_unix, rest)
+    | "windows" :: rest -> Ok (target.os = Va_base.Target.Windows, rest)
+    | tok :: _ -> unknown tok
+    | [] -> unknown (String.trim text)
+  and parse_list toks =
+    match toks with
+    | ")" :: rest -> Ok ([], rest)
+    | "," :: rest -> parse_list rest
+    | _ -> (
+        match parse toks with
+        | Error _ as e -> e
+        | Ok (value, rest) -> (
+            match parse_list rest with
+            | Ok (values, rest) -> Ok (value :: values, rest)
+            | Error _ as e -> e))
+  in
+  match parse tokens with
+  | Ok (value, []) -> Ok value
+  | Ok _ -> unknown (String.trim text)
+  | Error _ as e -> e
+
+(* [Deps false]: target section not matching this target; entries are
+   still parsed and checked, just not used for this build. *)
+type section = Package | Deps of bool | Native | Unknown_section
+
+let classify_section header errors =
+  let unsupported () =
+    errors :=
+      Printf.sprintf
+        "error[E0202]: unsupported section %s in va.toml, so nothing in it \
+         would take effect. Supported sections are [package], [dependencies], \
+         [native], and target-specific dependencies like [target.'cfg(os = \
+         \"linux\")'.dependencies]"
+        header
+      :: !errors;
+    Unknown_section
+  in
+  match header with
+  | "[package]" -> Package
+  | "[dependencies]" -> Deps true
+  | "[native]" -> Native
+  | _ ->
+      let prefix = "[target." and suffix = ".dependencies]" in
+      if
+        String.starts_with ~prefix header
+        && String.ends_with ~suffix header
+        && String.length header > String.length prefix + String.length suffix
+      then
+        let middle =
+          String.trim
+            (String.sub header (String.length prefix)
+               (String.length header - String.length prefix
+              - String.length suffix))
+        in
+        let len = String.length middle in
+        let unquoted =
+          if
+            len >= 2
+            && ((middle.[0] = '\'' && middle.[len - 1] = '\'')
+               || (middle.[0] = '"' && middle.[len - 1] = '"'))
+          then Some (String.sub middle 1 (len - 2))
+          else None
+        in
+        match unquoted with
+        | Some inner
+          when String.starts_with ~prefix:"cfg(" inner
+               && String.ends_with ~suffix:")" inner -> (
+            match eval_cfg (String.sub inner 4 (String.length inner - 5)) with
+            | Ok matches -> Deps matches
+            | Error msg ->
+                errors := msg :: !errors;
+                Unknown_section)
+        | _ -> (
+            (* Cargo-style triple: [target.x86_64-linux.dependencies]. *)
+            match Va_base.Target.parse middle with
+            | Some wanted ->
+                let target = Va_base.Target.default in
+                Deps (wanted.os = target.os && wanted.arch = target.arch)
+            | None -> unsupported ())
+      else unsupported ()
+
+let is_hex text =
+  text <> ""
+  && String.for_all
+       (fun c -> between c '0' '9' || between c 'a' 'f' || between c 'A' 'F')
+       text
+
+(* Git deps must pin a rev/tag and tarball deps their SHA-256, so a
+   build never silently picks up different code than described. *)
+let dep_pin_errors dep =
+  let git_errors =
+    match dep.dgit with
+    | Some _ when dep.drev = None ->
+        [
+          (match dep.dbranch with
+          | Some branch ->
+              Printf.sprintf
+                "error[E0202]: git dependency `%s` pins only branch `%s`, and \
+                 branches move, so builds would not be reproducible. Pin an \
+                 exact revision instead, for example rev = \"<commit sha>\" or \
+                 tag = \"<release tag>\""
+                dep.dname branch
+          | None ->
+              Printf.sprintf
+                "error[E0202]: git dependency `%s` has no pinned revision, so \
+                 builds would not be reproducible. Add rev = \"<commit sha>\" \
+                 or tag = \"<release tag>\" to its entry in va.toml"
+                dep.dname);
+        ]
+    | _ -> []
+  in
+  let url_errors =
+    match (dep.durl, dep.dsha256) with
+    | Some _, None ->
+        [
+          Printf.sprintf
+            "error[E0202]: tarball dependency `%s` has no sha256 in va.toml, \
+             so the download cannot be verified. Download the archive, run \
+             `sha256sum` on it, and add sha256 = \"<hash>\" to its entry"
+            dep.dname;
+        ]
+    | Some _, Some hash when not (String.length hash = 64 && is_hex hash) ->
+        [
+          Printf.sprintf
+            "error[E0202]: sha256 for tarball dependency `%s` is not a SHA-256 \
+             hash (64 hexadecimal characters). Run `sha256sum` on the archive \
+             and copy the hash into va.toml"
+            dep.dname;
+        ]
+    | _ -> []
+  in
+  git_errors @ url_errors
+
+let parse_dep errors key value =
+  let bare =
+    if String.contains value '{' then None
+    else match quoted_values value with v :: _ -> Some v | [] -> None
+  in
+  let is_version_text v =
+    v <> ""
+    && (between v.[0] '0' '9' || List.mem v.[0] [ '^'; '~'; '>'; '<'; '=' ])
+  in
+  let known = words "path version git rev tag branch url sha256" in
+  (if String.contains value '{' then
+     let inner =
+       match (String.index_opt value '{', String.rindex_opt value '}') with
+       | Some a, Some b when b > a -> String.sub value (a + 1) (b - a - 1)
+       | _ -> ""
+     in
+     List.iter
+       (fun part ->
+         match String.split_on_char '=' part with
+         | k :: _ ->
+             let k = String.trim k in
+             if k <> "" && not (List.mem k known) then
+               errors :=
+                 Printf.sprintf
+                   "error[E0202]: dependency `%s` has unknown key `%s` in \
+                    va.toml. Known keys: %s"
+                   key k (String.concat ", " known)
+                 :: !errors
+         | [] -> ())
+       (String.split_on_char ',' inner));
+  let rev = extract_key value "rev" and tag = extract_key value "tag" in
+  (match (rev, tag) with
+  | Some _, Some _ ->
+      errors :=
+        Printf.sprintf
+          "error[E0202]: dependency `%s` sets both rev and tag in va.toml. \
+           Keep only the one that should be checked out"
+          key
+        :: !errors
+  | _ -> ());
+  let dep =
+    {
+      dname = key;
+      dpath =
+        (match extract_key value "path" with
+        | Some _ as p -> p
+        | None -> (
+            match bare with
+            | Some v when is_version_text v -> None
+            | other -> other));
+      dversion_req =
+        (match extract_key value "version" with
+        | Some _ as r -> r
+        | None -> (
+            match bare with
+            | Some v when is_version_text v -> Some v
+            | _ -> None));
+      dgit = extract_key value "git";
+      drev = (match rev with Some _ as r -> r | None -> tag);
+      dbranch = extract_key value "branch";
+      durl = extract_key value "url";
+      dsha256 = extract_key value "sha256";
+    }
+  in
+  let sources =
+    List.filter_map
+      (fun (label, present) -> if present then Some label else None)
+      [
+        ("path", dep.dpath <> None);
+        ("git", dep.dgit <> None);
+        ("url", dep.durl <> None);
+      ]
+  in
+  (match sources with
+  | _ :: _ :: _ ->
+      errors :=
+        Printf.sprintf
+          "error[E0202]: dependency `%s` sets %s in va.toml, so it is not \
+           clear where it comes from. Keep only one source"
+          key
+          (String.concat " and " sources)
+        :: !errors
+  | [] when dep.dversion_req = None ->
+      errors :=
+        Printf.sprintf
+          "error[E0202]: dependency `%s` in va.toml does not say where it \
+           comes from. Give it a path, a version, a git URL with a pinned rev \
+           or tag, or a tarball url with a sha256"
+          key
+        :: !errors
+  | _ -> ());
+  dep
 
 let parse_manifest_text text =
-  let section = ref "" in
-  let name = ref None in
-  let version = ref None in
-  let edition = ref None in
-  let deps = ref [] in
-  let native_libs = ref [] in
-  let errors = ref [] in
+  let section = ref Package in
+  let name = ref None and version = ref None and edition = ref None in
+  let deps = ref [] and native_libs = ref [] and errors = ref [] in
   List.iter
     (fun raw ->
       let line = String.trim raw in
       if line = "" || String.starts_with ~prefix:"#" line then ()
-      else if String.starts_with ~prefix:"[" line then section := line
+      else if String.starts_with ~prefix:"[" line then
+        let header =
+          match String.rindex_opt line ']' with
+          | Some close -> String.sub line 0 (close + 1)
+          | None -> line
+        in
+        section := classify_section header errors
       else
         match String.split_on_char '=' line with
         | key :: rest -> (
             let key = String.trim key in
             let value = String.concat "=" rest in
-            if !section = "[dependencies]" then (
-              if List.exists (fun d -> d.dname = key) !deps then
-                errors :=
-                  Printf.sprintf
-                    "error[E0202]: duplicate dependency alias `%s` in va.toml"
-                    key
-                  :: !errors;
-              let bare =
-                if String.contains value '{' then None
+            match !section with
+            | Deps included ->
+                let dep = parse_dep errors key value in
+                if included then
+                  if List.exists (fun d -> d.dname = key) !deps then
+                    errors :=
+                      Printf.sprintf
+                        "error[E0202]: duplicate dependency alias `%s` in \
+                         va.toml"
+                        key
+                      :: !errors
+                  else deps := dep :: !deps
                 else
-                  match quoted_values value with v :: _ -> Some v | [] -> None
-              in
-              let is_version_text v =
-                v <> ""
-                && (Char.code v.[0] >= Char.code '0'
-                    && Char.code v.[0] <= Char.code '9'
-                   || List.mem v.[0] [ '^'; '~'; '>'; '<'; '=' ])
-              in
-              let path =
-                match extract_key value "path" with
-                | Some _ as p -> p
-                | None -> (
-                    match bare with
-                    | Some v when is_version_text v -> None
-                    | other -> other)
-              in
-              let known =
-                [
-                  "path";
-                  "version";
-                  "git";
-                  "rev";
-                  "tag";
-                  "branch";
-                  "url";
-                  "sha256";
-                ]
-              in
-              (if String.contains value '{' then
-                 let inner =
-                   match
-                     (String.index_opt value '{', String.rindex_opt value '}')
-                   with
-                   | Some a, Some b when b > a ->
-                       String.sub value (a + 1) (b - a - 1)
-                   | _ -> ""
-                 in
-                 List.iter
-                   (fun part ->
-                     match String.split_on_char '=' part with
-                     | k :: _ ->
-                         let k = String.trim k in
-                         if k <> "" && not (List.mem k known) then
-                           errors :=
-                             Printf.sprintf
-                               "error[E0202]: dependency `%s` has unknown key \
-                                `%s` in va.toml. Known keys: %s"
-                               key k (String.concat ", " known)
-                             :: !errors
-                     | [] -> ())
-                   (String.split_on_char ',' inner));
-              deps :=
-                {
-                  dname = key;
-                  dpath = path;
-                  dversion_req =
-                    (match extract_key value "version" with
-                    | Some _ as r -> r
-                    | None -> (
-                        match bare with
-                        | Some v when is_version_text v -> Some v
-                        | _ -> None));
-                  dgit = extract_key value "git";
-                  drev =
-                    (match extract_key value "rev" with
-                    | Some _ as r -> r
-                    | None -> (
-                        match extract_key value "tag" with
-                        | Some _ as r -> r
-                        | None -> extract_key value "branch"));
-                  durl = extract_key value "url";
-                  dsha256 = extract_key value "sha256";
-                }
-                :: !deps)
-            else if !section = "[native]" && key = "libs" then
-              native_libs := quoted_values value
-            else if !section = "" || !section = "[package]" then
-              match (key, quoted_values value) with
-              | "name", v :: _ -> name := Some v
-              | "version", v :: _ -> version := Some v
-              | "edition", v :: _ -> edition := Some v
-              | _ -> ())
+                  (* Other targets' dependencies are not built here, but
+                     their pins are still checked so a broken entry is
+                     never silently carried along. *)
+                  errors := dep_pin_errors dep @ !errors
+            | Native ->
+                if key = "libs" then native_libs := quoted_values value
+                else
+                  errors :=
+                    Printf.sprintf
+                      "error[E0202]: unknown key `%s` in [native] in va.toml. \
+                       The only supported key is libs, for example libs = \
+                       [\"m\"]"
+                      key
+                    :: !errors
+            | Package -> (
+                match (key, quoted_values value) with
+                | "name", v :: _ -> name := Some v
+                | "version", v :: _ -> version := Some v
+                | "edition", v :: _ -> edition := Some v
+                | _ -> ())
+            | Unknown_section -> ())
         | [] -> ())
     (String.split_on_char '\n' text);
   ( {
@@ -174,41 +433,137 @@ let parse_manifest path =
   | Error msg -> Error msg
   | Ok text -> Ok (parse_manifest_text text)
 
+(* SemVer 2.0.0: (major, minor, patch, prerelease, components written);
+   the last field sets caret/tilde bounds (^0 is <1.0.0, ^0.0.3 exact). *)
 let parse_semver text =
-  match String.split_on_char '.' (String.trim text) with
-  | [ a; b; c ] -> (
-      try Some (int_of_string a, int_of_string b, int_of_string c)
-      with Failure _ -> None)
-  | [ a; b ] -> (
-      try Some (int_of_string a, int_of_string b, 0) with Failure _ -> None)
-  | [ a ] -> ( try Some (int_of_string a, 0, 0) with Failure _ -> None)
-  | _ -> None
-
-(* Requirements: "1.2.3"/"^1.2" caret, "~1.2.3", ">=1.2.3", "=1.2.3". *)
-let version_satisfies req version =
-  let req = String.trim req in
-  let op, rest =
-    if String.starts_with ~prefix:">=" req then
-      (">=", String.sub req 2 (String.length req - 2))
-    else if String.starts_with ~prefix:"^" req then
-      ("^", String.sub req 1 (String.length req - 1))
-    else if String.starts_with ~prefix:"~" req then
-      ("~", String.sub req 1 (String.length req - 1))
-    else if String.starts_with ~prefix:"=" req then
-      ("=", String.sub req 1 (String.length req - 1))
-    else ("^", req)
+  let core_pre =
+    match String.split_on_char '+' (String.trim text) with
+    | core :: _ -> core
+    | [] -> ""
   in
+  let core, pre =
+    match String.index_opt core_pre '-' with
+    | Some i ->
+        ( String.sub core_pre 0 i,
+          Some (String.sub core_pre (i + 1) (String.length core_pre - i - 1)) )
+    | None -> (core_pre, None)
+  in
+  let numeric part =
+    part <> ""
+    && String.for_all (fun c -> c >= '0' && c <= '9') part
+    &&
+      try
+        ignore (int_of_string part);
+        true
+      with Failure _ -> false
+  in
+  let pre_ok =
+    match pre with
+    | None -> true
+    | Some pre ->
+        List.for_all
+          (fun part ->
+            part <> ""
+            && String.for_all
+                 (fun c ->
+                   (c >= '0' && c <= '9')
+                   || (c >= 'a' && c <= 'z')
+                   || (c >= 'A' && c <= 'Z')
+                   || c = '-')
+                 part)
+          (String.split_on_char '.' pre)
+  in
+  let parts = String.split_on_char '.' core in
+  if (not pre_ok) || not (List.for_all numeric parts) then None
+  else
+    match List.map int_of_string parts with
+    | [ a; b; c ] -> Some (a, b, c, pre, 3)
+    | [ a; b ] -> Some (a, b, 0, pre, 2)
+    | [ a ] -> Some (a, 0, 0, pre, 1)
+    | _ -> None
+
+let compare_semver (a, b, c, pre_a, _) (d, e, f, pre_b, _) =
+  let cmp = compare (a, b, c) (d, e, f) in
+  if cmp <> 0 then cmp
+  else
+    match (pre_a, pre_b) with
+    | None, None -> 0
+    | None, Some _ -> 1
+    | Some _, None -> -1
+    | Some x, Some y ->
+        let numeric part =
+          part <> "" && String.for_all (fun c -> c >= '0' && c <= '9') part
+        in
+        let rec go xs ys =
+          match (xs, ys) with
+          | [], [] -> 0
+          | [], _ -> -1
+          | _, [] -> 1
+          | x :: xs, y :: ys ->
+              let cmp =
+                if numeric x && numeric y then
+                  compare (int_of_string x) (int_of_string y)
+                else if numeric x then -1
+                else if numeric y then 1
+                else compare x y
+              in
+              if cmp <> 0 then cmp else go xs ys
+        in
+        go (String.split_on_char '.' x) (String.split_on_char '.' y)
+
+let compare_versions a b =
+  match (parse_semver a, parse_semver b) with
+  | Some x, Some y -> compare_semver x y
+  | Some _, None -> 1
+  | None, Some _ -> -1
+  | None, None -> compare a b
+
+let split_req req =
+  let req = String.trim req in
+  let strip prefix =
+    String.sub req (String.length prefix)
+      (String.length req - String.length prefix)
+  in
+  List.find_map
+    (fun prefix ->
+      if String.starts_with ~prefix req then Some (prefix, strip prefix)
+      else None)
+    [ ">="; "<="; "^"; "~"; "="; ">"; "<" ]
+  |> Option.value ~default:("^", req)
+
+(* Requirements: "1.2.3"/"^1.2" caret, "~1.2.3", ">=1.2.3", "=1.2.3".
+   Caret pre-1.0: ^0.2.3 allows <0.3.0, ^0.0.3 only 0.0.3. Pre-releases
+   satisfy only a requirement naming a pre-release of that version. *)
+let version_satisfies req version =
+  let op, rest = split_req req in
   match (parse_semver rest, parse_semver version) with
-  | Some (ra, rb, rc), Some (a, b, c) -> (
-      let cmp = compare (a, b, c) (ra, rb, rc) in
-      match op with
-      | "=" -> cmp = 0
-      | ">=" -> cmp >= 0
-      | "~" -> cmp >= 0 && a = ra && b = rb
-      | _ -> cmp >= 0 && a = ra)
+  | Some ((ra, rb, rc, rpre, parts) as r), Some ((a, b, c, pre, _) as v) -> (
+      let prerelease_allowed =
+        pre = None || (rpre <> None && (ra, rb, rc) = (a, b, c))
+      in
+      if not prerelease_allowed then false
+      else
+        let cmp = compare_semver v r in
+        let same_major = a = ra in
+        let same_minor = same_major && b = rb in
+        match op with
+        | "=" -> cmp = 0
+        | ">=" -> cmp >= 0
+        | "<=" -> cmp <= 0
+        | ">" -> cmp > 0
+        | "<" -> cmp < 0
+        | "~" -> cmp >= 0 && if parts = 1 then same_major else same_minor
+        | _ ->
+            cmp >= 0
+            &&
+            if ra > 0 then same_major
+            else if parts = 1 then a = 0
+            else if rb > 0 then same_minor
+            else if parts = 2 then same_minor
+            else cmp = 0)
   | _ -> false
 
-let supported_editions = [ "2026" ]
+let valid_version_req req = parse_semver (snd (split_req req)) <> None
 
 let registry_dir root =
   match Sys.getenv_opt "VA_REGISTRY" with
@@ -219,349 +574,8 @@ let is_http_registry dir =
   String.starts_with ~prefix:"http://" dir
   || String.starts_with ~prefix:"https://" dir
 
-let shell_quote_early text =
-  "'" ^ String.concat "'\\''" (String.split_on_char '\'' text) ^ "'"
-
-(* Hosted registry protocol (reference server: tools/registry_server.py):
-   GET <registry>/index/<name> lists one version per line;
-   GET <registry>/pkg/<name>/<version>.tar.gz is the package archive.
-   Fetched packages cache under .va-deps/registry/<name>-<version>. *)
-let resolve_http_registry_dep root dep req base_url =
-  let cache_root =
-    Filename.concat (Filename.concat root ".va-deps") "registry"
-  in
-  let index_file = Filename.temp_file "va-index" ".txt" in
-  let fetched_index =
-    Sys.command
-      (Printf.sprintf "curl -fsSL -o %s %s >/dev/null 2>&1"
-         (shell_quote_early index_file)
-         (shell_quote_early (base_url ^ "/index/" ^ dep.dname)))
-    = 0
-  in
-  if not fetched_index then None
-  else
-    match read_file index_file with
-    | Error _ -> None
-    | Ok text -> (
-        let versions =
-          String.split_on_char '\n' text
-          |> List.map String.trim
-          |> List.filter (fun v -> v <> "" && version_satisfies req v)
-          |> List.sort (fun a b -> compare b a)
-        in
-        match versions with
-        | [] -> None
-        | version :: _ ->
-            let dest = Filename.concat cache_root (dep.dname ^ "-" ^ version) in
-            if Sys.file_exists (Filename.concat dest "va.toml") then Some dest
-            else
-              let archive = dest ^ ".tar.gz" in
-              let ok =
-                Sys.command
-                  (Printf.sprintf
-                     "mkdir -p %s %s && curl -fsSL -o %s %s && tar -xzf %s -C \
-                      %s >/dev/null 2>&1"
-                     (shell_quote_early cache_root)
-                     (shell_quote_early dest)
-                     (shell_quote_early archive)
-                     (shell_quote_early
-                        (base_url ^ "/pkg/" ^ dep.dname ^ "/" ^ version
-                       ^ ".tar.gz"))
-                     (shell_quote_early archive)
-                     (shell_quote_early dest))
-                = 0
-              in
-              if ok && Sys.file_exists (Filename.concat dest "va.toml") then
-                Some dest
-              else None)
-
-(* Local registry: <registry>/<name>/<version>/va.toml + sources;
-   version-only deps take the highest satisfying version. *)
-let resolve_registry_dep root dep =
-  match dep.dversion_req with
-  | None -> None
-  | Some req -> (
-      let registry = registry_dir root in
-      if is_http_registry registry then
-        resolve_http_registry_dep root dep req registry
-      else
-        let base = Filename.concat registry dep.dname in
-        match Sys.readdir base with
-        | exception Sys_error _ -> None
-        | entries -> (
-            let candidates =
-              Array.to_list entries
-              |> List.filter_map (fun version ->
-                  if version_satisfies req version then
-                    let path = Filename.concat base version in
-                    if Sys.file_exists (Filename.concat path "va.toml") then
-                      Some (version, path)
-                    else None
-                  else None)
-              |> List.sort (fun (a, _) (b, _) -> compare b a)
-            in
-            match candidates with (_, path) :: _ -> Some path | [] -> None))
-
-let dep_manifest_version root dep =
-  let dir =
-    match dep.dpath with
-    | Some path -> Some (Filename.concat root path)
-    | None -> resolve_registry_dep root dep
-  in
-  match dir with
-  | None -> None
-  | Some dir -> (
-      match parse_manifest (Filename.concat dir "va.toml") with
-      | Ok (m, _) -> m.mversion
-      | Error _ -> None)
-
-(* Validate edition and dependency requirements. *)
-let validate root manifest parse_errors =
-  let errors = ref parse_errors in
-  (match manifest.medition with
-  | Some edition when not (List.mem edition supported_editions) ->
-      errors :=
-        Printf.sprintf
-          "error[E0202]: unsupported edition \"%s\" in va.toml. Supported \
-           editions: %s"
-          edition
-          (String.concat ", " supported_editions)
-        :: !errors
-  | _ -> ());
-  List.iter
-    (fun dep ->
-      match (dep.dpath, dep.dgit, dep.dversion_req) with
-      | None, None, Some req when dep.durl = None ->
-          if resolve_registry_dep root dep = None then
-            errors :=
-              Printf.sprintf
-                "error[E0202]: dependency `%s` version %s was not found in the \
-                 local registry (%s). Publish it there with `va publish \
-                 --registry DIR`, set VA_REGISTRY, or use a path dependency"
-                dep.dname req (registry_dir root)
-              :: !errors
-      | (None, Some _, _ | None, None, None) when dep.durl <> None ->
-          let fetched =
-            Filename.concat (Filename.concat root ".va-deps") dep.dname
-          in
-          if not (Sys.file_exists fetched) then
-            errors :=
-              Printf.sprintf
-                "error[E0202]: dependency `%s` has not been fetched yet. Run \
-                 `va update` in the package directory to download it"
-                dep.dname
-              :: !errors
-      | Some _, _, Some req -> (
-          match dep_manifest_version root dep with
-          | Some version when not (version_satisfies req version) ->
-              errors :=
-                Printf.sprintf
-                  "error[E0202]: dependency `%s` requires version %s but the \
-                   path dependency provides %s"
-                  dep.dname req version
-                :: !errors
-          | _ -> ())
-      | _ -> ())
-    manifest.mdeps;
-  List.rev !errors
-
-let hash_tree root =
-  let rec collect dir acc =
-    match Sys.readdir dir with
-    | exception Sys_error _ -> acc
-    | entries ->
-        Array.fold_left
-          (fun acc entry ->
-            if entry = "_build" || entry = ".git" then acc
-            else
-              let path = Filename.concat dir entry in
-              if Sys.is_directory path then collect path acc
-              else if Filename.check_suffix entry ".va" || entry = "va.toml"
-              then path :: acc
-              else acc)
-          acc entries
-  in
-  let files = List.sort compare (collect root []) in
-  let relative path =
-    let prefix = root ^ Filename.dir_sep in
-    if String.starts_with ~prefix path then
-      String.sub path (String.length prefix)
-        (String.length path - String.length prefix)
-    else Filename.basename path
-  in
-  let digest = Digest.string (String.concat "\n" (List.map relative files)) in
-  let digest =
-    List.fold_left
-      (fun acc path ->
-        match read_file path with
-        | Ok text -> Digest.string (acc ^ Digest.to_hex (Digest.string text))
-        | Error _ -> acc)
-      (Digest.to_hex digest) files
-  in
-  Digest.to_hex (Digest.string digest)
-
 let shell_quote text =
   "'" ^ String.concat "'\\''" (String.split_on_char '\'' text) ^ "'"
-
-let run_cmd cmd =
-  let status = Sys.command (cmd ^ " >/dev/null 2>&1") in
-  status = 0
-
-(* Fetch git/tarball deps into [.va-deps/<name>] on update/add only. *)
-let fetch_dep root dep =
-  let dest = Filename.concat (Filename.concat root ".va-deps") dep.dname in
-  match (dep.dgit, dep.durl) with
-  | Some url, _ ->
-      let ok =
-        if Sys.file_exists (Filename.concat dest ".git") then
-          run_cmd
-            (Printf.sprintf "git -C %s fetch --quiet --tags origin"
-               (shell_quote dest))
-        else
-          run_cmd
-            (Printf.sprintf "mkdir -p %s && git clone --quiet %s %s"
-               (shell_quote (Filename.dirname dest))
-               (shell_quote url) (shell_quote dest))
-      in
-      if not ok then
-        Error
-          (Printf.sprintf
-             "error[E0202]: could not fetch git dependency `%s` from %s. Check \
-              the URL and your network connection, then run `va update` again"
-             dep.dname url)
-      else
-        let checkout =
-          match dep.drev with
-          | Some rev ->
-              run_cmd
-                (Printf.sprintf "git -C %s checkout --quiet %s"
-                   (shell_quote dest) (shell_quote rev))
-          | None -> true
-        in
-        if checkout then Ok ()
-        else
-          Error
-            (Printf.sprintf
-               "error[E0202]: git dependency `%s` has no revision `%s`. Check \
-                the rev, tag, or branch in va.toml"
-               dep.dname
-               (Option.value dep.drev ~default:""))
-  | None, Some url ->
-      let archive = dest ^ ".tar.gz" in
-      let ok =
-        run_cmd
-          (Printf.sprintf "mkdir -p %s && curl -fsSL -o %s %s"
-             (shell_quote (Filename.dirname dest))
-             (shell_quote archive) (shell_quote url))
-      in
-      if not ok then
-        Error
-          (Printf.sprintf
-             "error[E0202]: could not download dependency `%s` from %s. Check \
-              the URL and your network connection, then run `va update` again"
-             dep.dname url)
-      else
-        let hash_ok =
-          match dep.dsha256 with
-          | None -> true
-          | Some expected ->
-              run_cmd
-                (Printf.sprintf "echo %s | sha256sum -c -"
-                   (shell_quote (expected ^ "  " ^ archive)))
-        in
-        if not hash_ok then
-          Error
-            (Printf.sprintf
-               "error[E0202]: downloaded dependency `%s` does not match the \
-                sha256 in va.toml, so it was not unpacked. The archive may \
-                have changed or been corrupted"
-               dep.dname)
-        else if
-          run_cmd
-            (Printf.sprintf
-               "rm -rf %s && mkdir -p %s && tar -xzf %s -C %s \
-                --strip-components=1"
-               (shell_quote dest) (shell_quote dest) (shell_quote archive)
-               (shell_quote dest))
-        then Ok ()
-        else
-          Error
-            (Printf.sprintf
-               "error[E0202]: could not unpack dependency `%s` (expected a \
-                .tar.gz archive with one top-level directory)"
-               dep.dname)
-  | None, None -> Ok ()
-
-let fetch_all root manifest =
-  List.fold_left
-    (fun acc dep ->
-      match acc with Error _ -> acc | Ok () -> fetch_dep root dep)
-    (Ok ()) manifest.mdeps
-
-let lockfile_text root manifest =
-  let lines =
-    List.map
-      (fun dep ->
-        let version =
-          Option.value (dep_manifest_version root dep) ~default:"0.0.0"
-        in
-        let fetched =
-          Filename.concat (Filename.concat root ".va-deps") dep.dname
-        in
-        let hash, source =
-          match dep.dpath with
-          | Some path -> (hash_tree (Filename.concat root path), path)
-          | None -> (
-              match (dep.dgit, dep.durl) with
-              | Some url, _ ->
-                  ( hash_tree fetched,
-                    "git:" ^ url
-                    ^ match dep.drev with Some r -> "@" ^ r | None -> "" )
-              | None, Some url ->
-                  ( hash_tree fetched,
-                    "url:" ^ url
-                    ^ match dep.dsha256 with Some h -> "#" ^ h | None -> "" )
-              | None, None -> (
-                  match resolve_registry_dep root dep with
-                  | Some path -> (hash_tree path, "registry:" ^ path)
-                  | None -> ("none", "-")))
-        in
-        Printf.sprintf "%s %s %s %s" dep.dname version source hash)
-      manifest.mdeps
-  in
-  "# va.lock - generated by va update; do not edit\n" ^ String.concat "\n" lines
-  ^ if lines = [] then "" else "\n"
-
-let write_lockfile manifest_path =
-  let root = Filename.dirname manifest_path in
-  match parse_manifest manifest_path with
-  | Error msg -> Error msg
-  | Ok (manifest, parse_errors) -> (
-      match fetch_all root manifest with
-      | Error msg -> Error msg
-      | Ok () -> (
-          match validate root manifest parse_errors with
-          | [] ->
-              write_file
-                (Filename.concat root "va.lock")
-                (lockfile_text root manifest);
-              Ok manifest
-          | errors -> Error (String.concat "\n" errors)))
-
-let verify_lockfile manifest_path =
-  let root = Filename.dirname manifest_path in
-  let lock = Filename.concat root "va.lock" in
-  if not (Sys.file_exists lock) then Ok ()
-  else
-    match (parse_manifest manifest_path, read_file lock) with
-    | Ok (manifest, _), Ok locked ->
-        if locked = lockfile_text root manifest then Ok ()
-        else
-          Error
-            "error[E0202]: va.lock is stale; run `va update` to refresh \
-             dependency hashes"
-    | Error msg, _ -> Error msg
-    | _, Error msg -> Error msg
 
 let find_manifest_from cwd =
   let rec go dir depth =
@@ -576,11 +590,9 @@ let find_manifest_from cwd =
   go cwd 0
 
 let valid_package_name name =
-  String.length name > 0
+  name <> ""
   && String.for_all
        (fun c ->
-         (c >= 'a' && c <= 'z')
-         || (c >= 'A' && c <= 'Z')
-         || (c >= '0' && c <= '9')
-         || c = '-' || c = '_')
+         between c 'a' 'z' || between c 'A' 'Z' || between c '0' '9' || c = '-'
+         || c = '_')
        name

@@ -1,0 +1,108 @@
+Package fixes: pre-1.0 caret versions, target-specific dependencies,
+pub(package) boundaries, import escapes, SHA-256 lockfile hashes, and
+pinned git/tarball dependencies.
+
+Caret versions resolve against a local registry; the lockfile records
+the resolved version and a SHA-256 tree hash:
+
+  $ mkdir -p reg/lib/0.2.9/src reg/lib/0.3.0/src reg/lib/0.0.3/src
+  $ mkdir -p reg/lib/0.0.4/src reg/lib/1.9.0/src reg/lib/2.0.0/src app/src
+  $ for v in 0.2.9 0.3.0 0.0.3 0.0.4 1.9.0 2.0.0; do
+  >   printf 'name = "lib"\nversion = "%s"\n' $v > reg/lib/$v/va.toml
+  >   printf 'pub fn value(): i32 { 1 }\n' > reg/lib/$v/src/lib.va
+  > done
+  $ printf 'const lib = @import("lib")\nfn main(): i32 { lib.value() }\n' > app/src/main.va
+  $ for req in '^0.2.3' '^0.0.3' '^1.2.3' '0.2.3'; do
+  >   printf 'name = "app"\nversion = "0.1.0"\n[dependencies]\nlib = "%s"\n' "$req" > app/va.toml
+  >   (cd app && VA_REGISTRY=$OLDPWD/reg ../../../src/main.exe update > /dev/null)
+  >   echo "$req -> $(cut -d' ' -f2 app/va.lock | tail -1)"
+  > done
+  ^0.2.3 -> 0.2.9
+  ^0.0.3 -> 0.0.3
+  ^1.2.3 -> 1.9.0
+  0.2.3 -> 0.2.9
+  $ grep -cE 'sha256:[0-9a-f]{64}$' app/va.lock; true
+  1
+
+Target-specific dependencies are honored for the matching target,
+ignored for other targets, and never silently dropped:
+
+  $ mkdir -p dep/src app2/src
+  $ printf 'name = "dep"\nversion = "0.1.0"\n' > dep/va.toml
+  $ printf 'const inner = @import("inner.va")\npub(package) fn secret(): i32 { 1 }\npub fn value(): i32 { inner.helper() }\n' > dep/src/lib.va
+  $ printf 'pub(package) fn helper(): i32 { 41 }\n' > dep/src/inner.va
+  $ printf 'const dep = @import("dep")\nconst util = @import("util.va")\nfn main(): i32 { dep.value() + util.one() }\n' > app2/src/main.va
+  $ printf 'pub(package) fn one(): i32 { 1 }\n' > app2/src/util.va
+  $ cat > app2/va.toml <<'EOF'
+  > name = "app2"
+  > version = "0.1.0"
+  > [target.'cfg(os = "linux")'.dependencies]
+  > dep = { path = "../dep" }
+  > [target.'cfg(os = "windows")'.dependencies]
+  > winonly = { path = "../does-not-exist" }
+  > EOF
+  $ ../../src/main.exe check app2/src/main.va; echo $?
+  0
+  $ printf '[target.%s.dependencies]\nx = { path = "../dep" }\n' "'cfg(frobnicate)'" >> app2/va.toml
+  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'unsupported target predicate'; true
+  1
+  $ sed -i '/frobnicate/d; /x = /d' app2/va.toml
+  $ printf '[dev-dependencies]\ny = { path = "../dep" }\n' >> app2/va.toml
+  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'unsupported section \[dev-dependencies\]'; true
+  1
+  $ sed -i '/dev-dependencies/d; /y = /d' app2/va.toml
+
+pub(package) members work inside their package and are rejected from
+other packages; relative imports cannot leave the package root:
+
+  $ printf 'const dep = @import("dep")\nfn main(): i32 { dep.secret() }\n' > app2/src/main.va
+  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'pub(package).*only be used inside its own package'; true
+  1
+  $ printf 'pub fn value(): i32 { 99 }\n' > outside.va
+  $ printf 'const outside = @import("../../outside.va")\nfn main(): i32 { outside.value() }\n' > app2/src/main.va
+  $ ../../src/main.exe check app2/src/main.va 2>&1 | grep -c 'leaves the package'; true
+  1
+  $ printf 'const util = @import("../src/util.va")\nfn main(): i32 { util.one() }\n' > app2/src/main.va
+  $ ../../src/main.exe check app2/src/main.va; echo $?
+  0
+
+Git dependencies must pin a rev or tag; the lockfile records the
+resolved commit and is verified on check:
+
+  $ export GIT_CEILING_DIRECTORIES=$PWD
+  $ mkdir -p gitlib/src app3/src
+  $ printf 'name = "gitlib"\nversion = "0.1.0"\n' > gitlib/va.toml
+  $ printf 'pub fn value(): i32 { 7 }\n' > gitlib/src/lib.va
+  $ (cd gitlib && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init && git tag v0.1.0)
+  $ printf 'const gitlib = @import("gitlib")\nfn main(): i32 { gitlib.value() }\n' > app3/src/main.va
+  $ printf 'name = "app3"\nversion = "0.1.0"\n[dependencies]\ngitlib = { git = "%s/gitlib" }\n' "$PWD" > app3/va.toml
+  $ (cd app3 && ../../../src/main.exe update 2>&1 | grep -c 'no pinned revision'); true
+  1
+  $ printf 'name = "app3"\nversion = "0.1.0"\n[dependencies]\ngitlib = { git = "%s/gitlib", tag = "v0.1.0" }\n' "$PWD" > app3/va.toml
+  $ (cd app3 && ../../../src/main.exe update > /dev/null)
+  $ grep -cE 'git:.*@[0-9a-f]{40} sha256:[0-9a-f]{64}$' app3/va.lock; true
+  1
+  $ ../../src/main.exe check app3/src/main.va; echo $?
+  0
+  $ printf 'pub fn value(): i32 { 8 }\n' > app3/.va-deps/gitlib/src/lib.va
+  $ ../../src/main.exe check app3/src/main.va 2>&1 | grep -c 'va.lock is stale'; true
+  1
+
+Tarball dependencies must pin their SHA-256; a wrong hash is refused
+before unpacking, and the verified archive hash lands in va.lock:
+
+  $ mkdir -p tarlib/src app4/src
+  $ printf 'name = "tarlib"\nversion = "0.2.0"\n' > tarlib/va.toml
+  $ printf 'pub fn value(): i32 { 9 }\n' > tarlib/src/lib.va
+  $ tar -czf tarlib.tar.gz tarlib
+  $ SHA=$(sha256sum tarlib.tar.gz | cut -d' ' -f1)
+  $ printf 'const tarlib = @import("tarlib")\nfn main(): i32 { tarlib.value() }\n' > app4/src/main.va
+  $ printf 'name = "app4"\nversion = "0.1.0"\n[dependencies]\ntarlib = { url = "file://%s/tarlib.tar.gz" }\n' "$PWD" > app4/va.toml
+  $ (cd app4 && ../../../src/main.exe update 2>&1 | grep -c 'has no sha256'); true
+  1
+  $ printf 'name = "app4"\nversion = "0.1.0"\n[dependencies]\ntarlib = { url = "file://%s/tarlib.tar.gz", sha256 = "%s" }\n' "$PWD" "$SHA" > app4/va.toml
+  $ (cd app4 && ../../../src/main.exe update > /dev/null)
+  $ grep -c "url:.*#sha256:$SHA sha256:" app4/va.lock; true
+  1
+  $ ../../src/main.exe check app4/src/main.va; echo $?
+  0
