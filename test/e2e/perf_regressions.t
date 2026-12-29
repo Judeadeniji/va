@@ -327,3 +327,75 @@ stdlib share of the frontend phases split out:
   timing (ms): manifest N, load N (stdlib N), parse N (stdlib N), typecheck N (stdlib N), mir N (stdlib N), codegen N, opt N, llc N, link N, total N; module loads N (stdlib N)
   $ ./timing_bin
   timing 42
+
+Dead-code elimination: only reachable code is emitted. Vtable
+entries, thread spawn targets, closures, global initializers,
+generic instantiations, and exported extern definitions survive;
+an unused function does not appear in the IR at all.
+
+  $ cat > dce.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const mem = @import("mem")
+  > const io = @import("io")
+  > const heap = @import("heap")
+  > const collections = @import("collections")
+  > const thread = @import("thread")
+  > const seed: i64 = compute_seed()
+  > fn compute_seed(): i64 { return 40 }
+  > fn unused_marker_fn(x: i64): i64 { return x * 3 + 1 }
+  > extern "C" fn va_exported_add(x: i32): i32 { return x + 1 }
+  > fn spawn_target(): i64 { return seed + 2 }
+  > fn main(): void | error {
+  >     var out_buf: [64]u8
+  >     var fw = io.fixed_writer(out_buf[0..64])
+  >     var w = fw.writer()
+  >     fmt.write_str(&w, "via-vtable")?
+  >     fmt.println("{} {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }, unsafe { va_exported_add(41) }])?
+  >     var gpa_state = heap.gpa()
+  >     var alloc = gpa_state.gpa_allocator()
+  >     var xs: collections.List(i32) = collections.list_init(i32, alloc)
+  >     for i in 0..10 { xs.push(i32(i))? }
+  >     fmt.println("list {} {}", [xs.len, xs.get(9).?])?
+  >     xs.deinit()
+  >     const add = fn(x: i64): i64 { return x + seed }
+  >     thread.scope {
+  >         const h = thread.spawn(spawn_target)
+  >         const r = h.join()
+  >         if !@is_error(r) { fmt.println("spawn {} closure {}", [r, add(2)])? }
+  >     }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run dce.va 2>/dev/null
+  via-vtable 42
+  list 10 9
+  spawn 42 closure 42
+  $ ../../src/main.exe run --release-fast dce.va 2>/dev/null
+  via-vtable 42
+  list 10 9
+  spawn 42 closure 42
+  $ ../../src/main.exe dump --llvm dce.va 2>/dev/null | grep -c unused_marker_fn || true
+  0
+  $ ../../src/main.exe build dce.va -o dce_bin 2>/dev/null
+  $ nm dce_bin | grep -c ' T va_exported_add'
+  1
+
+Panic backtraces still name reachable functions after pruning:
+
+  $ cat > dce_panic.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn deep(x: i64): i64 {
+  >     var xs: [3]i64 = [1, 2, 3]
+  >     return xs[x]
+  > }
+  > fn middle(x: i64): i64 { return deep(x) }
+  > fn main(): void | error {
+  >     fmt.println("{}", [middle(9)])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run dce_panic.va 2>&1 | grep -E 'panicked|deep|middle|main'; true
+  thread 0 panicked: index out of bounds at dce_panic.va:4:12
+     0: deep
+     1: middle
+     2: main

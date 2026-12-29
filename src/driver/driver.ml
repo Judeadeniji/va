@@ -416,7 +416,7 @@ let compile_source ?config ?profile ?(file = "<input>") ~(target : Target.t)
       if not has_main then Error "error[E0300]: no `main` function"
       else
         timed profile Driver_timing.Codegen ~stdlib:false (fun () ->
-            let merged = Driver_merge.merge_mir mirs in
+            let merged = Driver_prune.prune_mir (Driver_merge.merge_mir mirs) in
             let debug_info =
               match config with
               | Some c -> c.Cli.debug_info || c.Cli.optimize = Target.Debug
@@ -426,8 +426,9 @@ let compile_source ?config ?profile ?(file = "<input>") ~(target : Target.t)
               match config with Some c -> sanitize_set c | None -> []
             in
             let ir =
-              Va_codegen.emit_module ~source:(file, source) ~debug_info
-                ~sanitize ~target merged
+              Driver_prune.prune_ir
+                (Va_codegen.emit_module ~source:(file, source) ~debug_info
+                   ~sanitize ~target merged)
             in
             match Va_codegen.check_llvm_ir ir with
             | Error msg -> Error msg
@@ -537,12 +538,19 @@ let dump config =
             if not (config.Cli.dump_llvm || config.Cli.dump_asm) then
               deliver "MIR for" (Va_mir.Mir_pp.module_to_string mir ^ "\n")
             else
+              let has_main =
+                List.exists
+                  (fun (fn : Va_mir.Mir.fn) -> fn.Va_mir.Mir.fname = "main")
+                  mir.Va_mir.Mir.mfns
+              in
+              let mir = if has_main then Driver_prune.prune_mir mir else mir in
               let ir =
                 Va_codegen.emit_module ~source:(file, source)
                   ~debug_info:
                     (config.Cli.debug_info || config.Cli.optimize = Target.Debug)
                   ~sanitize:(sanitize_set config) ~target mir
               in
+              let ir = if has_main then Driver_prune.prune_ir ir else ir in
               (match Va_codegen.check_llvm_ir ir with
               | Error msg -> fail config msg
               | Ok () -> ());

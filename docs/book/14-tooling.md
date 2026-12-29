@@ -118,6 +118,11 @@ va build hello.va --release-fast -o hello-rf
 Dropping a check in `release-fast` never means undefined behavior is emitted; it means a bug that
 would have panicked can produce a wrong answer instead.
 
+Only code reachable from `main`, global initializers, and exported `extern` definitions is
+emitted, in every mode: importing a package does not pull its unused functions into your binary
+or into the optimizer's workload. Reachability follows direct calls, function values such as
+interface (vtable) entries and thread spawn targets, and closures.
+
 In the release modes the compiler runs the LLVM optimizer over the whole program before code
 generation, so small functions are inlined into their callers, parameter slots become registers,
 and dead code is removed. Panics, error unions, and backtraces keep working the same way in every
