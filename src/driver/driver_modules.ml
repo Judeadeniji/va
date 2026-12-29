@@ -403,8 +403,7 @@ let read_source path =
 
 (* Members of a file marked pub(package): visible inside its package,
    rejected from any other package. *)
-let pub_package_members source =
-  let file, _ = Va_syntax.Parser.parse_file_recover Target.default source in
+let pub_package_members_of_items items =
   List.filter_map
     (fun (item : Va_syntax.Ast.item) ->
       let open Va_syntax.Ast in
@@ -417,7 +416,7 @@ let pub_package_members source =
           { bpattern = { pat_desc = Pat_name id; _ }; bvis = Pub_package; _ } ->
           Some id.name
       | _ -> None)
-    file.fitems
+    items
 
 (* Dotted name chains starting at an import binding, from the token
    stream so strings and comments cannot produce false uses:
@@ -460,6 +459,21 @@ let check_import_graph ?target ~skip_manifest entry =
   let checked_manifests =
     ref (match skip_manifest with Some m -> [ canonical m ] | None -> [])
   in
+  (* Per-file facts are computed once per check. Without these
+     caches every dotted chain re-parsed its target file (for
+     pub(package) members and import bindings), re-tokenized the
+     caller (for member chains), and re-walked directories (for
+     package identity), which made manifest validation cost more
+     than parsing and typechecking combined on stdlib imports. *)
+  let canonical_cache = ref [] in
+  let canonical file =
+    match List.assoc_opt file !canonical_cache with
+    | Some path -> path
+    | None ->
+        let path = canonical file in
+        canonical_cache := (file, path) :: !canonical_cache;
+        path
+  in
   let source_cache = ref [] in
   let source_of file =
     match List.assoc_opt (canonical file) !source_cache with
@@ -468,6 +482,35 @@ let check_import_graph ?target ~skip_manifest entry =
         let source = read_source file in
         source_cache := (canonical file, source) :: !source_cache;
         source
+  in
+  let facts_cache = ref [] in
+  let facts_of file =
+    match List.assoc_opt (canonical file) !facts_cache with
+    | Some facts -> facts
+    | None ->
+        let facts =
+          match source_of file with
+          | None -> None
+          | Some source ->
+              let parsed, _ =
+                Va_syntax.Parser.parse_file_recover Target.default source
+              in
+              Some
+                ( parsed,
+                  pub_package_members_of_items parsed.fitems,
+                  import_bindings_of_items parsed.fitems )
+        in
+        facts_cache := (canonical file, facts) :: !facts_cache;
+        facts
+  in
+  let package_cache = ref [] in
+  let package_identity file =
+    match List.assoc_opt (canonical file) !package_cache with
+    | Some identity -> identity
+    | None ->
+        let identity = package_identity file in
+        package_cache := (canonical file, identity) :: !package_cache;
+        identity
   in
   let resolve ~from_file literal =
     match resolve_import_path ~from_file literal with
@@ -500,12 +543,12 @@ let check_import_graph ?target ~skip_manifest entry =
   let rec check_chain ~caller ~caller_package target_file = function
     | [] -> Ok ()
     | member :: rest -> (
-        match source_of target_file with
+        match facts_of target_file with
         | None -> Ok ()
-        | Some target_source -> (
+        | Some (_, pub_members, target_bindings) -> (
             if
               package_identity target_file <> caller_package
-              && List.mem member (pub_package_members target_source)
+              && List.mem member pub_members
             then
               Error
                 (Printf.sprintf
@@ -518,10 +561,7 @@ let check_import_graph ?target ~skip_manifest entry =
               match rest with
               | [] -> Ok ()
               | _ -> (
-                  match
-                    List.assoc_opt member
-                      (import_bindings_of_source target_source)
-                  with
+                  match List.assoc_opt member target_bindings with
                   | Some literal -> (
                       match resolve ~from_file:target_file literal with
                       | Some next ->
@@ -533,14 +573,10 @@ let check_import_graph ?target ~skip_manifest entry =
     if List.mem (canonical file) !visited then Ok ()
     else (
       visited := canonical file :: !visited;
-      match source_of file with
-      | None -> Ok ()
-      | Some source ->
-          let bindings = import_bindings_of_source source in
+      match (source_of file, facts_of file) with
+      | None, _ | _, None -> Ok ()
+      | Some source, Some (parsed, _, bindings) ->
           (* Simple aliases: const alias = dep (or dep.helper). *)
-          let parsed, _ =
-            Va_syntax.Parser.parse_file_recover Target.default source
-          in
           let aliases =
             List.filter_map
               (fun (item : Va_syntax.Ast.item) ->
@@ -568,6 +604,11 @@ let check_import_graph ?target ~skip_manifest entry =
               parsed.fitems
           in
           let caller_package = package_identity file in
+          let all_chains =
+            member_chains source
+              (List.map fst bindings
+              @ List.map (fun (alias, _, _) -> alias) aliases)
+          in
           let check_binding (name, literal) =
             match import_escape_error ~from_file:file literal with
             | Some msg -> Error msg
@@ -578,13 +619,17 @@ let check_import_graph ?target ~skip_manifest entry =
                     match validate_dep_manifest target with
                     | Error _ as e -> e
                     | Ok () ->
+                        let names =
+                          name
+                          :: List.filter_map
+                               (fun (alias, head, _) ->
+                                 if head = name then Some alias else None)
+                               aliases
+                        in
                         let chains =
-                          member_chains source
-                            (name
-                            :: List.filter_map
-                                 (fun (alias, head, _) ->
-                                   if head = name then Some alias else None)
-                                 aliases)
+                          List.filter
+                            (fun (binding, _) -> List.mem binding names)
+                            all_chains
                         in
                         let rec go = function
                           | [] -> visit target
