@@ -42,3 +42,25 @@ val inlay_hints :
     that already spell the parameter name never get a hint, except that first
     rest element, whose ellipsis adds information. A bare extern [...] and a
     pattern rest parameter have no name to show. *)
+
+type resolved = {
+  rbindings : (string * Va_base.Span.t * string) list;
+      (** (name, containing span, rendered type) per resolved binding. *)
+  rpatterns : (Va_base.Span.t * string) list;
+      (** (pattern span, rendered type) per resolved pattern, so a destructuring
+          binding can be annotated as a whole. *)
+  rfn_returns : (string * Va_base.Span.t * string) list;
+  rclosure_returns : (int * string) list;
+      (** (body byte offset, rendered return type) per closure. *)
+}
+
+val resolved_types :
+  cache:Driver_lsp_diag.cache ->
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  resolved
+(** The resolved types behind inlay hints, for code actions that write a type
+    into the source or check that removing one changes nothing. *)

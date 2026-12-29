@@ -366,7 +366,7 @@ when there is one.
 speaks standard LSP (UTF-16 positions, full-document sync) and advertises diagnostics, formatting,
 hover, go-to-definition, go-to-type-definition, find references, rename with prepare rename,
 completion, signature help, document and workspace symbols, document highlight, folding ranges,
-selection ranges, semantic tokens, inlay hints, and code actions (format, organize imports). Point your editor's
+selection ranges, semantic tokens, inlay hints, and code actions (quick fixes, refactors, and source actions). Point your editor's
 LSP client at `va lsp`.
 
 Editor diagnostics come from the same module loading as `va check`: relative imports, manifest
@@ -462,6 +462,10 @@ there is nothing to infer on the declaration side except destructuring parameter
 which do show their type, and hover shows a rest parameter with its element type, as in
 `...xs: i32`. The call-site names have their own switch, `va.inlayHints.parameterNames`,
 on by default. Hover is the signature and the doc comment, nothing more.
+
+Intrinsics show complete typed signatures in hover, completion, and signature help, since they have no source declaration to jump to: `@offset_of(T: type, field: name): usize`, `@clz(x: T): T`, `@name_of(value: enum): str`. A cast target that comes from the expected type is named `T` in the signature, with a note saying where `T` comes from. Intrinsic arguments get parameter-name inlay hints like function calls, so `@rotate_left(value, 3)` reads with `x:` and `n:` rendered by the editor, and `@offset_of(Point, y)` reads with `T:` and `field:`. An argument that already spells the parameter name gets no hint, and `@import` gets none either, since its string literal path needs no label.
+
+Code actions are the lightbulb fixes, the refactor menu, and the source action menu. A quick fix appears only where the diagnostic has one honest mechanical fix: remove an unused import or function, rename an unused constant or parameter with a leading underscore, correct a name, module member, field, variant, or type to the one near candidate, import the module that exports a missing name, add a missing module import, add the missing switch arms for an enum, error enum, or error union (payload bindings included, with an `unreachable` placeholder body that typechecks and says the arm is not written yet), add a placeholder `return unreachable`, remove a duplicate switch arm, or remove a statement after a diverging one. An optional switch gets an `else` arm for the null case, because `case null` does not parse in VA today. Refactors write the inferred type in as an annotation or return type, take a redundant annotation out only when the type stays the same without it, extract a selected expression into a `const` before its statement, and inline a single-use pure binding; each refactor is checked against the compiler on a copy of the file before it is offered, so an edit that would change a type is never shown. Source actions fix all safe problems (removing unused imports), format the document, and organize imports. There is no extract function yet: the editor cannot yet prove free-variable types, mutation, and control flow for a top-level function, so it does not guess.
 
 ### VS Code extension
 

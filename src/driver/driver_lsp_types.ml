@@ -20,6 +20,7 @@ type binding_ty = { bname : string; bspan : Span.t; bty : string }
 
 let binding_tys_of_hir (hir : H.module_) =
   let acc = ref [] in
+  let pattern_tys = ref [] in
   let calls = ref [] in
   let closure_returns = ref [] in
   let add name span ty =
@@ -29,6 +30,9 @@ let binding_tys_of_hir (hir : H.module_) =
     | None -> ()
   in
   let rec pattern (pat : H.pattern) =
+    (match render_hir_ty pat.H.pty with
+    | Some rendered -> pattern_tys := (pat.H.pspan, rendered) :: !pattern_tys
+    | None -> ());
     match pat.H.pdesc with
     | H.Pat_name name -> add name pat.H.pspan pat.H.pty
     | H.Pat_tuple pats -> List.iter pattern pats
@@ -150,7 +154,10 @@ let binding_tys_of_hir (hir : H.module_) =
         ()
   in
   List.iter item_ hir.H.mitems;
-  (!acc, Driver_lsp_arg_hints.argument_hints_of_calls !calls, !closure_returns)
+  ( !acc,
+    !pattern_tys,
+    Driver_lsp_arg_hints.argument_hints_of_calls !calls,
+    !closure_returns )
 
 (* Return types of functions without a written return type, keyed by
    name and the item span containing the name span. *)
@@ -167,6 +174,7 @@ let fn_returns_of_hir (hir : H.module_) =
 
 type analysis = {
   bindings : binding_ty list;
+  pattern_tys : (Span.t * string) list;
   fn_returns : (string * Span.t * string) list;
   arg_hints : (int * int * string) list;
       (** (argument start and end byte offsets, label) for call arguments whose
@@ -243,15 +251,27 @@ let analysis_of ~cache ~roots ~documents ~uri target text =
   in
   match hir with
   | None ->
-      { bindings = []; fn_returns = []; arg_hints = []; closure_returns = [] }
+      {
+        bindings = [];
+        pattern_tys = [];
+        fn_returns = [];
+        arg_hints = [];
+        closure_returns = [];
+      }
   | Some hir ->
       let qualify = qualify_rendered ~roots ~documents ~uri target text in
-      let bindings, arg_hints, closure_returns = binding_tys_of_hir hir in
+      let bindings, pattern_tys, arg_hints, closure_returns =
+        binding_tys_of_hir hir
+      in
       {
         bindings =
           List.map
             (fun binding -> { binding with bty = qualify binding.bty })
             bindings;
+        pattern_tys =
+          List.map
+            (fun (span, rendered) -> (span, qualify rendered))
+            pattern_tys;
         fn_returns =
           List.map
             (fun (name, span, rendered) -> (name, span, qualify rendered))
@@ -330,6 +350,7 @@ let enrich_decls ~cache ~roots ~documents ~target decls =
           | None ->
               {
                 bindings = [];
+                pattern_tys = [];
                 fn_returns = [];
                 arg_hints = [];
                 closure_returns = [];
@@ -561,3 +582,19 @@ let inlay_hints ~cache ~roots ~documents ~uri ~target text ~range:(lo, hi) =
   type_hints @ return_hints @ parameter_hints
   |> List.sort (fun (a, _) (b, _) -> compare a b)
   |> List.map snd
+
+type resolved = {
+  rbindings : (string * Span.t * string) list;
+  rpatterns : (Span.t * string) list;
+  rfn_returns : (string * Span.t * string) list;
+  rclosure_returns : (int * string) list;
+}
+
+let resolved_types ~cache ~roots ~documents ~uri target text =
+  let analysis = analysis_of ~cache ~roots ~documents ~uri target text in
+  {
+    rbindings = List.map (fun b -> (b.bname, b.bspan, b.bty)) analysis.bindings;
+    rpatterns = analysis.pattern_tys;
+    rfn_returns = analysis.fn_returns;
+    rclosure_returns = analysis.closure_returns;
+  }

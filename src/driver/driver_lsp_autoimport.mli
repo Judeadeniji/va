@@ -17,3 +17,26 @@ val items :
   Va_base.Target.t ->
   string ->
   Driver_lsp_json.json list
+
+val import_insertion : string -> string -> string -> int * string
+(** [import_insertion text alias literal] is the (line, binding text) a new
+    import binding for [literal] under [alias] would be inserted as. *)
+
+type candidate = {
+  cmember : string;
+  cqualified : string;
+  cliteral : string;
+  calias : string;
+  cimport : (int * string) option;
+}
+
+val candidates_for_name :
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  string ->
+  candidate list
+(** Modules exporting exactly this member name, for the missing-import quick
+    fix. Same alias rules as completion items. *)

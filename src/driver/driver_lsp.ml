@@ -63,7 +63,17 @@ let capabilities =
         JObj
           [
             ( "codeActionKinds",
-              JArr [ JStr "source.format"; JStr "source.organizeImports" ] );
+              JArr
+                [
+                  JStr "quickfix";
+                  JStr "refactor";
+                  JStr "refactor.extract";
+                  JStr "refactor.inline";
+                  JStr "source.fixAll";
+                  JStr "source.format";
+                  JStr "source.organizeImports";
+                ] );
+            ("resolveProvider", JBool false);
           ] );
     ]
 
@@ -426,11 +436,34 @@ let run ~target ~format_source =
               (offset_of start, offset_of stop)
           | None -> (0, String.length text)
         in
-        respond id
-          (JArr
-             (Driver_lsp_types.inlay_hints
-                ~cache:(Driver_lsp_publish.cache publisher)
-                ~roots:!roots ~documents:!documents ~uri ~target text ~range))
+        let hints =
+          Driver_lsp_types.inlay_hints
+            ~cache:(Driver_lsp_publish.cache publisher)
+            ~roots:!roots ~documents:!documents ~uri ~target text ~range
+        in
+        let lo, hi = range in
+        let intrinsic_hints =
+          Driver_lsp_intrinsics.argument_hints target text
+          |> List.filter (fun (offset, _, _) -> lo <= offset && offset <= hi)
+          |> List.map (fun (offset, _, label) ->
+              let line, character =
+                Driver_lsp_pos.position_of_offset text offset
+              in
+              JObj
+                [
+                  ( "position",
+                    JObj
+                      [
+                        ("line", JNum (float_of_int line));
+                        ("character", JNum (float_of_int character));
+                      ] );
+                  ("label", JStr label);
+                  ("kind", JNum 2.0);
+                  ("paddingLeft", JBool false);
+                  ("paddingRight", JBool true);
+                ])
+        in
+        respond id (JArr (hints @ intrinsic_hints))
     | "textDocument/documentHighlight" -> (
         let uri, text, offset = doc_params params in
         match Driver_lsp_pos.word_at text offset with
@@ -532,7 +565,31 @@ let run ~target ~format_source =
             Driver_lsp_refs.organize_imports uri text
           else []
         in
-        respond id (JArr (format_actions @ organize_actions))
+        let range =
+          let offset_of pos =
+            let line =
+              Option.value (Option.bind (field "line" pos) as_int) ~default:0
+            in
+            let character =
+              Option.value
+                (Option.bind (field "character" pos) as_int)
+                ~default:0
+            in
+            Driver_lsp_pos.offset_of_position text line character
+          in
+          match field "range" params with
+          | Some range ->
+              let start = Option.value (field "start" range) ~default:JNull in
+              let stop = Option.value (field "end" range) ~default:JNull in
+              (offset_of start, offset_of stop)
+          | None -> (0, String.length text)
+        in
+        let actions =
+          Driver_lsp_actions.code_actions
+            ~cache:(Driver_lsp_publish.cache publisher)
+            ~roots:!roots ~documents:!documents ~uri target text ~range ~only
+        in
+        respond id (JArr (actions @ format_actions @ organize_actions))
     | _ ->
         if is_request then
           respond_error id (-32601) ("method not found: " ^ method_)

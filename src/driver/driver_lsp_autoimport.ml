@@ -5,7 +5,7 @@ open Driver_lsp_resolve
 (* Where a new import binding goes: on its own line after the last
    existing import, else at the top of the file. The edit is a pure
    insertion at a line start. *)
-let import_edit text alias literal =
+let import_insertion text alias literal =
   let lines = String.split_on_char '\n' text in
   let last_import =
     lines
@@ -29,6 +29,10 @@ let import_edit text alias literal =
   in
   let line = Option.value last_import ~default:0 in
   let binding = "const " ^ alias ^ " = @import(\"" ^ literal ^ "\")\n" in
+  (line, binding)
+
+let import_edit text alias literal =
+  let line, binding = import_insertion text alias literal in
   JObj
     [
       ( "range",
@@ -143,3 +147,71 @@ let items ~roots ~documents ~uri target text =
     |> List.concat_map (fun (literal, base) -> module_items literal base)
   in
   stdlib @ workspace
+
+type candidate = {
+  cmember : string;
+  cqualified : string;
+  cliteral : string;
+  calias : string;
+  cimport : (int * string) option;
+      (** (line, binding text) to insert, [None] when the module is already
+          imported under [calias]. *)
+}
+
+(* Exact-name auto-import candidates for the missing-import quick fix:
+   the same modules and alias rules as completion, narrowed to one
+   member name. *)
+let candidates_for_name ~roots ~documents ~uri target text name =
+  let bindings = import_bindings target text in
+  let taken =
+    List.map (fun decl -> decl.dname) (declarations ~uri target text)
+    @ List.map (fun decl -> decl.dname) (locals ~uri target text)
+  in
+  let alias_for base =
+    let base = sanitize_alias base in
+    if List.mem base taken then base ^ "_pkg" else base
+  in
+  let from_module literal base =
+    let members =
+      members_of_literal ~roots ~documents ~uri target literal
+      |> List.filter (fun decl -> decl.dname = name)
+    in
+    match members with
+    | [] -> []
+    | _ :: _ -> (
+        match
+          List.find_opt (fun (_, imported, _) -> imported = literal) bindings
+        with
+        | Some (alias, _, _) ->
+            [
+              {
+                cmember = name;
+                cqualified = alias ^ "." ^ name;
+                cliteral = literal;
+                calias = alias;
+                cimport = None;
+              };
+            ]
+        | None ->
+            let alias = alias_for base in
+            [
+              {
+                cmember = name;
+                cqualified = alias ^ "." ^ name;
+                cliteral = literal;
+                calias = alias;
+                cimport = Some (import_insertion text alias literal);
+              };
+            ])
+  in
+  let stdlib =
+    Driver_modules.stdlib_names
+    |> List.concat_map (fun literal -> from_module literal literal)
+  in
+  let workspace =
+    workspace_modules ~uri
+    |> List.concat_map (fun (literal, base) -> from_module literal base)
+  in
+  stdlib @ workspace
+  |> List.sort_uniq (fun a b ->
+      compare (a.cqualified, a.cliteral) (b.cqualified, b.cliteral))

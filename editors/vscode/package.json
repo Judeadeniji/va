@@ -120,6 +120,21 @@
         "command": "va.showVersion",
         "title": "VA: Show Version",
         "category": "VA"
+      },
+      {
+        "command": "va.quickFix",
+        "title": "VA: Quick Fix",
+        "category": "VA"
+      },
+      {
+        "command": "va.refactor",
+        "title": "VA: Refactor",
+        "category": "VA"
+      },
+      {
+        "command": "va.sourceAction",
+        "title": "VA: Source Action",
+        "category": "VA"
       }
     ],
     "menus": {
@@ -148,6 +163,21 @@
           "command": "va.formatDocument",
           "when": "editorLangId == va && editorHasDocumentFormattingProvider",
           "group": "1_modification@1"
+        },
+        {
+          "command": "va.quickFix",
+          "when": "editorLangId == va",
+          "group": "1_modification@2"
+        },
+        {
+          "command": "va.refactor",
+          "when": "editorLangId == va",
+          "group": "1_modification@3"
+        },
+        {
+          "command": "va.sourceAction",
+          "when": "editorLangId == va",
+          "group": "1_modification@4"
         }
       ],
       "explorer/context": [

@@ -325,9 +325,17 @@ function joinFeatures(features: string[]): string {
 
 async function checkServerCapabilities(binary: string): Promise<void> {
   const capabilities = client?.initializeResult?.capabilities;
-  const missing = REQUIRED_CAPABILITIES.filter(
+  const missing: string[] = REQUIRED_CAPABILITIES.filter(
     (name) => !capabilities?.[name],
   );
+  const codeActionProvider = capabilities?.codeActionProvider;
+  const codeActionKinds: string[] =
+    (typeof codeActionProvider === "object"
+      ? codeActionProvider.codeActionKinds
+      : undefined) ?? [];
+  if (!codeActionKinds.includes("quickfix")) {
+    missing.push("codeActionProvider (quickfix)");
+  }
   const summary = REQUIRED_CAPABILITIES.map(
     (name) => `${name}: ${capabilities?.[name] ? "yes" : "no"}`,
   ).join(", ");
@@ -339,9 +347,13 @@ async function checkServerCapabilities(binary: string): Promise<void> {
   }
 
   staleMissingCapabilities = [...missing];
-  const affected = missing.map((name) => CAPABILITY_FEATURES[name]);
+  const affected = missing.map(
+    (name) =>
+      CAPABILITY_FEATURES[name as RequiredCapability] ??
+      "quick fixes and refactors",
+  );
   const coreMissing = missing.some((name) =>
-    CORE_CAPABILITIES.includes(name),
+    CORE_CAPABILITIES.includes(name as RequiredCapability),
   );
   const working = REQUIRED_CAPABILITIES.filter(
     (name) => !missing.includes(name),
@@ -771,6 +783,15 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       // Formatting is provided by the language server (va fmt rules).
       // This command is a thin, honest wrapper around the editor action.
       await vscode.commands.executeCommand("editor.action.formatDocument");
+    }),
+    vscode.commands.registerCommand("va.quickFix", async () => {
+      await vscode.commands.executeCommand("editor.action.quickFix");
+    }),
+    vscode.commands.registerCommand("va.refactor", async () => {
+      await vscode.commands.executeCommand("editor.action.refactor");
+    }),
+    vscode.commands.registerCommand("va.sourceAction", async () => {
+      await vscode.commands.executeCommand("editor.action.sourceAction");
     }),
     vscode.commands.registerCommand("va.showServerOutput", () => {
       output.show(true);

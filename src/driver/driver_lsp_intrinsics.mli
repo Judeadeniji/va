@@ -35,3 +35,9 @@ val hover_markdown : t -> string
 
 val hover_json : string -> t -> int -> int -> Driver_lsp_json.json
 (** LSP Hover value for an intrinsic at a byte span in a document. *)
+
+val argument_hints : Va_base.Target.t -> string -> (int * int * string) list
+(** (argument start and end byte offsets, [name:] label) for intrinsic call
+    arguments, from the catalogue parameter names. An argument that already
+    spells the parameter name gets no hint, and [@import] gets none at all: its
+    string literal path needs no label. *)

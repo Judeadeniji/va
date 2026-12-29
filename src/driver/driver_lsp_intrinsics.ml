@@ -9,7 +9,13 @@
    then fails to compile. When check_intrinsic gains or drops a name,
    update this catalogue in the same change; the integration test
    cross-checks the names offered here against the names named in
-   that file.
+   that file. Every signature is complete: typed parameters and an
+   explicit return type, with the constraint the type checker
+   enforces spelled in the parameter type. Where the target type
+   comes from context (the casts), the signature names it T and the
+   doc says where T comes from. Parameter labels for signature help
+   and inlay hints are derived from the signature, so the three
+   surfaces cannot drift apart.
 
    Intrinsics have no source declaration, so go-to-definition on one
    returns null on purpose. Hover carries the signature and the
@@ -24,113 +30,164 @@ type t = {
   snippet : string;  (** Completion insert text after the [@], with tabstops. *)
 }
 
-let make ~name ~signature ~params ~doc ?(unsafe = false) ~snippet () =
-  { name; signature; params; doc; unsafe; snippet }
+(* Parameter labels are the signature's parameter list, split at
+   top-level commas: [@offset_of(T: type, field: name): usize]
+   gives [["T: type"; "field: name"]]. *)
+let params_of_signature signature =
+  match (String.index_opt signature '(', String.rindex_opt signature ')') with
+  | Some open_paren, Some close_paren when close_paren > open_paren ->
+      let inside =
+        String.sub signature (open_paren + 1) (close_paren - open_paren - 1)
+      in
+      let parts = ref [] in
+      let depth = ref 0 in
+      let start = ref 0 in
+      for i = 0 to String.length inside - 1 do
+        match inside.[i] with
+        | '(' | '[' | '{' -> incr depth
+        | ')' | ']' | '}' -> decr depth
+        | ',' when !depth = 0 ->
+            parts := String.sub inside !start (i - !start) :: !parts;
+            start := i + 1
+        | _ -> ()
+      done;
+      List.rev
+        (String.sub inside !start (String.length inside - !start) :: !parts)
+      |> List.map String.trim
+      |> List.filter (fun part -> part <> "")
+  | _ -> []
+
+let make ~name ~signature ~doc ?(unsafe = false) ~snippet () =
+  {
+    name;
+    signature;
+    params = params_of_signature signature;
+    doc;
+    unsafe;
+    snippet;
+  }
 
 let all =
   [
-    make ~name:"import" ~signature:"@import(\"path\")" ~params:[ "\"path\"" ]
+    make ~name:"import" ~signature:"@import(path: str): module"
       ~doc:
         "Load a module or standard library package and return its namespace. \
-         Bind it with const at file scope, then reach its members through the \
-         binding, as in helper.add(1, 2)."
+         The path is a string literal. Bind it with const at file scope, then \
+         reach its members through the binding, as in helper.add(1, 2)."
       ~snippet:"import(\"$1\")" ();
-    make ~name:"size_of" ~signature:"@size_of(T): usize" ~params:[ "T: type" ]
+    make ~name:"size_of" ~signature:"@size_of(T: type): usize"
       ~doc:"Size of type T in bytes, including padding. Known at compile time."
       ~snippet:"size_of($1)" ();
-    make ~name:"align_of" ~signature:"@align_of(T): usize" ~params:[ "T: type" ]
+    make ~name:"align_of" ~signature:"@align_of(T: type): usize"
       ~doc:"Alignment of type T in bytes. Known at compile time."
       ~snippet:"align_of($1)" ();
-    make ~name:"offset_of" ~signature:"@offset_of(T, field): usize"
-      ~params:[ "T: type"; "field" ]
+    make ~name:"offset_of" ~signature:"@offset_of(T: type, field: name): usize"
       ~doc:
         "Byte offset of a field within struct type T. The field name is bare, \
          not a string."
       ~snippet:"offset_of($1, $2)" ();
-    make ~name:"type_info" ~signature:"@type_info(T)" ~params:[ "T: type" ]
+    make ~name:"type_info"
+      ~signature:"@type_info(T: type): { size: usize, align: usize }"
       ~doc:
         "Compile-time type information for T, as a value with size and align \
          fields."
       ~snippet:"type_info($1)" ();
-    make ~name:"is_error" ~signature:"@is_error(x): bool" ~params:[ "x" ]
+    make ~name:"is_error" ~signature:"@is_error(x: T | E): bool"
       ~doc:
-        "Test whether an error union value holds an error. Inside the branch \
-         where it is false, x narrows to the success type."
+        "Test whether an error union value (T | E) holds an error. Inside the \
+         branch where it is false, x narrows to the success type T."
       ~snippet:"is_error($1)" ();
-    make ~name:"int_cast" ~signature:"@int_cast(x): T" ~params:[ "x" ]
+    make ~name:"name_of" ~signature:"@name_of(value: enum): str"
       ~doc:
-        "Checked numeric conversion to the expected type T, taken from the \
-         annotation or return type. Panics if the value does not fit."
+        "Variant name of an enum or error-enum value as a str, for example \
+         @name_of(color) is \"Green\" when color is Color.Green. Formatting an \
+         enum with {} prints its backing integer instead."
+      ~snippet:"name_of($1)" ();
+    make ~name:"int_cast" ~signature:"@int_cast(x: numeric): T"
+      ~doc:
+        "Checked numeric conversion to the target type T. T is not written at \
+         the call site; it comes from the expected type, the annotation or \
+         return type, and is required. Panics if the value does not fit."
       ~snippet:"int_cast($1)" ();
-    make ~name:"truncate" ~signature:"@truncate(x): T" ~params:[ "x" ]
+    make ~name:"truncate" ~signature:"@truncate(x: integer): T"
       ~doc:
-        "Convert an integer to the expected type T by keeping the low bits and \
-         discarding the rest. Never panics."
+        "Convert an integer to the target integer type T by keeping the low \
+         bits and discarding the rest. T comes from the expected type, the \
+         annotation or return type, and is required. Never panics."
       ~snippet:"truncate($1)" ();
-    make ~name:"bit_cast" ~signature:"@bit_cast(x): T" ~params:[ "x" ]
+    make ~name:"bit_cast" ~signature:"@bit_cast(x: U): T"
       ~doc:
-        "Reinterpret the bits of x as the expected type T. Both types must \
-         have the same size."
+        "Reinterpret the bits of x, of type U, as the target type T. T comes \
+         from the expected type, the annotation or return type, and is \
+         required. U and T must have the same size."
       ~snippet:"bit_cast($1)" ();
-    make ~name:"ptr_cast" ~signature:"@ptr_cast(p): *U" ~params:[ "p" ]
+    make ~name:"ptr_cast"
+      ~signature:"@ptr_cast(p: *U or integer): *T or integer"
       ~doc:
         "Reinterpret a pointer as pointing to a different type, or convert \
-         between a pointer and an integer address. The target type comes from \
-         the annotation or return type."
+         between a pointer and an integer address. The target type T comes \
+         from the expected type, the annotation or return type, and is \
+         required."
       ~unsafe:true ~snippet:"ptr_cast($1)" ();
-    make ~name:"align_cast" ~signature:"@align_cast(p): *T" ~params:[ "p" ]
+    make ~name:"align_cast" ~signature:"@align_cast(p: *U): *T"
       ~doc:
-        "Assert that a pointer has the alignment of the expected type T. You \
-         are vouching for it; nothing is checked."
+        "Assert that a pointer has the alignment of the target type T, taken \
+         from the expected type when there is one. You are vouching for it; \
+         nothing is checked."
       ~unsafe:true ~snippet:"align_cast($1)" ();
-    make ~name:"byte_swap" ~signature:"@byte_swap(x): T" ~params:[ "x" ]
+    make ~name:"byte_swap" ~signature:"@byte_swap(x: T): T"
       ~doc:
-        "Reverse the byte order of an integer of at least 16 bits. The result \
-         has the same type as the argument."
+        "Reverse the byte order of an integer T of at least 16 bits. The \
+         result has the same type T as the argument."
       ~snippet:"byte_swap($1)" ();
-    make ~name:"clz" ~signature:"@clz(x)" ~params:[ "x" ]
+    make ~name:"clz" ~signature:"@clz(x: T): T"
       ~doc:
-        "Count the leading zero bits of an integer, at the width of its type."
+        "Count the leading zero bits of an integer T, at the width of T. The \
+         result has type T."
       ~snippet:"clz($1)" ();
-    make ~name:"ctz" ~signature:"@ctz(x)" ~params:[ "x" ]
+    make ~name:"ctz" ~signature:"@ctz(x: T): T"
       ~doc:
-        "Count the trailing zero bits of an integer, at the width of its type."
+        "Count the trailing zero bits of an integer T, at the width of T. The \
+         result has type T."
       ~snippet:"ctz($1)" ();
-    make ~name:"pop_count" ~signature:"@pop_count(x)" ~params:[ "x" ]
-      ~doc:"Count the set bits of an integer." ~snippet:"pop_count($1)" ();
-    make ~name:"rotate_left" ~signature:"@rotate_left(x, n): T"
-      ~params:[ "x"; "n" ]
-      ~doc:"Rotate the bits of an integer left by n places."
+    make ~name:"pop_count" ~signature:"@pop_count(x: T): T"
+      ~doc:"Count the set bits of an integer T. The result has type T."
+      ~snippet:"pop_count($1)" ();
+    make ~name:"rotate_left" ~signature:"@rotate_left(x: T, n: integer): T"
+      ~doc:
+        "Rotate the bits of an integer T left by n places. The result has type \
+         T."
       ~snippet:"rotate_left($1, $2)" ();
-    make ~name:"rotate_right" ~signature:"@rotate_right(x, n): T"
-      ~params:[ "x"; "n" ]
-      ~doc:"Rotate the bits of an integer right by n places."
+    make ~name:"rotate_right" ~signature:"@rotate_right(x: T, n: integer): T"
+      ~doc:
+        "Rotate the bits of an integer T right by n places. The result has \
+         type T."
       ~snippet:"rotate_right($1, $2)" ();
-    make ~name:"unaligned_load" ~signature:"@unaligned_load(p): T"
-      ~params:[ "p" ] ~doc:"Load a value from a possibly unaligned address."
-      ~unsafe:true ~snippet:"unaligned_load($1)" ();
-    make ~name:"unaligned_store" ~signature:"@unaligned_store(p, value)"
-      ~params:[ "p"; "value" ]
+    make ~name:"unaligned_load" ~signature:"@unaligned_load(p: *T): T"
+      ~doc:"Load a value from a possibly unaligned address." ~unsafe:true
+      ~snippet:"unaligned_load($1)" ();
+    make ~name:"unaligned_store"
+      ~signature:"@unaligned_store(p: *T, value: T): void"
       ~doc:"Store a value at a possibly unaligned address." ~unsafe:true
       ~snippet:"unaligned_store($1, $2)" ();
-    make ~name:"volatile_load" ~signature:"@volatile_load(p): T" ~params:[ "p" ]
+    make ~name:"volatile_load" ~signature:"@volatile_load(p: *T): T"
       ~doc:
         "Load through a pointer in a way the compiler must not cache, merge, \
          or elide. For device registers. No unsafe block is required, but the \
          pointer still has to be valid."
       ~snippet:"volatile_load($1)" ();
-    make ~name:"volatile_store" ~signature:"@volatile_store(p, value)"
-      ~params:[ "p"; "value" ]
+    make ~name:"volatile_store"
+      ~signature:"@volatile_store(p: *T, value: T): void"
       ~doc:
         "Store through a pointer in a way the compiler must not cache, merge, \
          or elide. For device registers. No unsafe block is required, but the \
          pointer still has to be valid."
       ~snippet:"volatile_store($1, $2)" ();
-    make ~name:"unchecked_index" ~signature:"@unchecked_index(xs, i): T"
-      ~params:[ "xs"; "i" ]
+    make ~name:"unchecked_index"
+      ~signature:"@unchecked_index(xs: []T, i: integer): T"
       ~doc:
-        "Index a slice or string with no bounds check. An out-of-range index \
-         is on you."
+        "Index a slice []T or a string with no bounds check, giving the \
+         element T (u8 for a string). An out-of-range index is on you."
       ~unsafe:true ~snippet:"unchecked_index($1, $2)" ();
   ]
 
@@ -165,3 +222,44 @@ let hover_json text intrinsic start stop =
           ] );
       ("range", Driver_lsp_pos.range_json text start stop);
     ]
+
+(* Parameter-name inlay hints at intrinsic call sites, from the
+   catalogue: [@offset_of(T: Point, field: x)] and
+   [@rotate_left(x: value, n: 3)] with the names rendered by the
+   editor. Same noise rule as function calls: an argument that
+   already spells the parameter name gets no hint. [@import] gets
+   none: the string literal path is the whole story, and a [path:]
+   label before it would only repeat the binding form. The inferred
+   result type needs no call-site hint either; it already shows on
+   the declaration the result is bound to. *)
+let argument_hints target text =
+  let file, _ = Va_syntax.Parser.parse_file_recover target text in
+  Driver_lsp_action_edit.all_exprs file
+  |> List.concat_map (fun (e : Va_syntax.Ast.expr) ->
+      match e.edesc with
+      | Va_syntax.Ast.Expr_intrinsic (id, args) when id.name <> "import" -> (
+          match find id.name with
+          | None -> []
+          | Some intrinsic ->
+              let names =
+                List.map
+                  (fun param ->
+                    match String.index_opt param ':' with
+                    | Some colon -> String.sub param 0 colon
+                    | None -> param)
+                  intrinsic.params
+              in
+              List.combine
+                (List.filteri (fun i _ -> i < List.length args) names)
+                (List.filteri (fun i _ -> i < List.length names) args)
+              |> List.filter_map (fun (name, arg) ->
+                  match arg with
+                  | { Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_name [ id ]; _ }
+                    when id.name = name ->
+                      None
+                  | _ ->
+                      Some
+                        ( arg.espan.Va_base.Span.start_off,
+                          arg.espan.Va_base.Span.end_off,
+                          name ^ ":" )))
+      | _ -> [])

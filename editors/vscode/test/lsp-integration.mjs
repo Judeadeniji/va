@@ -971,7 +971,7 @@ try {
   check("completion trigger @", caps.completionProvider.triggerCharacters.includes("@"));
   const expectedIntrinsics = [
     "align_cast", "align_of", "bit_cast", "byte_swap", "clz", "ctz",
-    "import", "int_cast", "is_error", "offset_of", "pop_count",
+    "import", "int_cast", "is_error", "name_of", "offset_of", "pop_count",
     "ptr_cast", "rotate_left", "rotate_right", "size_of", "truncate",
     "type_info", "unaligned_load", "unaligned_store", "unchecked_index",
     "volatile_load", "volatile_store",
@@ -1022,7 +1022,7 @@ try {
     return request("textDocument/hover", at({ uri: uri("defs.va") }, line, character));
   }
   const sizeHover = await hoverAt("@size_of(Local)", 2);
-  check("hover on @size_of", JSON.stringify(sizeHover).includes("@size_of(T): usize"),
+  check("hover on @size_of", JSON.stringify(sizeHover).includes("@size_of(T: type): usize"),
     JSON.stringify(sizeHover));
   const ptrHover = await hoverAt("@ptr_cast(&p)", 2);
   check("hover on unsafe @ptr_cast",
@@ -1058,6 +1058,103 @@ try {
   check("rejected intrinsic diagnostic",
     rejectedDiag?.params.diagnostics.some((d) => d.message.includes("unknown intrinsic")),
     JSON.stringify(rejectedDiag));
+
+  // Intrinsic signatures are complete: typed parameters and an
+  // explicit return type on every catalogue entry, in completion
+  // detail, hover, and signature help alike.
+  {
+    const cataloguePath = resolve(here, "..", "..", "..", "src", "driver",
+      "driver_lsp_intrinsics.ml");
+    let catalogue = "";
+    try { catalogue = readFileSync(cataloguePath, "utf8"); } catch { catalogue = ""; }
+    if (catalogue) {
+      const signatures = [...catalogue.matchAll(/~signature:"([^"]+)"/g)]
+        .map((m) => m[1]);
+      check("every intrinsic signature has typed params and a return type",
+        signatures.length === expectedIntrinsics.length
+          && signatures.every((sig) => /^@[a-z_]+\([^)]*: [^)]+\): .+$/.test(sig)),
+        JSON.stringify(signatures));
+    }
+    const text = defsText;
+    const idx = text.indexOf("const size = @") + "const size = @".length;
+    const before = text.slice(0, idx);
+    const line = before.split("\n").length - 1;
+    const character = idx - (before.lastIndexOf("\n") + 1);
+    const items = await request("textDocument/completion",
+      at({ uri: uri("defs.va") }, line, character));
+    const list = Array.isArray(items) ? items : items.items;
+    check("intrinsic completion detail shows typed signature with return type",
+      list.every((i) => /^@[a-z_]+\([^)]*: [^)]+\): .+$/.test(i.detail)),
+      JSON.stringify(list.map((i) => i.detail)));
+    const clzItem = list.find((i) => i.label === "clz");
+    check("clz signature is typed with return type",
+      clzItem?.detail === "@clz(x: T): T", JSON.stringify(clzItem));
+    const typeInfoItem = list.find((i) => i.label === "type_info");
+    check("type_info signature names its record result",
+      typeInfoItem?.detail === "@type_info(T: type): { size: usize, align: usize }",
+      JSON.stringify(typeInfoItem));
+    const sizeHover2 = await hoverAt("@size_of(Local)", 2);
+    check("hover on @size_of shows typed parameter",
+      JSON.stringify(sizeHover2).includes("@size_of(T: type): usize"),
+      JSON.stringify(sizeHover2));
+
+    const hintsText = 'const fmt = @import("fmt")\n\nenum Color { Red, Green, Blue }\n\nstruct Point {\n    pub x: i32,\n    pub y: i32\n}\n\nfn main(): i32 {\n    const value: u32 = 5\n    const rotated = @rotate_left(value, 3)\n    const color = Color.Green\n    const name = @name_of(color)\n    const off = @offset_of(Point, y)\n    const x: u32 = 1\n    const zeros = @clz(x)\n    _ = fmt.println("{} {} {}", [rotated, name, off])\n    return i32(zeros)\n}\n';
+    writeFileSync(join(dir, "intrinsics_hints.va"), hintsText);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("intrinsics_hints.va"), languageId: "va", version: 1, text: hintsText },
+    });
+    await sleep(300);
+    const hintList = await request("textDocument/inlayHint", {
+      textDocument: { uri: uri("intrinsics_hints.va") },
+      range: { start: pos(0, 0), end: pos(30, 0) },
+    });
+    const hintAt = (needle, offsetInNeedle) => {
+      const index = hintsText.indexOf(needle) + offsetInNeedle;
+      const beforeText = hintsText.slice(0, index);
+      const line = beforeText.split("\n").length - 1;
+      const character = index - (beforeText.lastIndexOf("\n") + 1);
+      return hintList.find((h) => h.position.line === line
+        && h.position.character === character);
+    };
+    check("intrinsic inlay hint names first rotate_left parameter",
+      hintAt("@rotate_left(value", 13)?.label === "x:"
+        && hintAt("@rotate_left(value", 13)?.kind === 2,
+      JSON.stringify(hintList));
+    check("intrinsic inlay hint names second rotate_left parameter",
+      hintAt("value, 3)", 7)?.label === "n:", JSON.stringify(hintList));
+    check("intrinsic inlay hint names name_of parameter",
+      hintAt("@name_of(color)", 9)?.label === "value:",
+      JSON.stringify(hintList));
+    check("intrinsic inlay hints name offset_of type and field",
+      hintAt("@offset_of(Point", 11)?.label === "T:"
+        && hintAt("Point, y)", 7)?.label === "field:",
+      JSON.stringify(hintList));
+    check("no intrinsic inlay hint for @import path",
+      hintAt('@import("fmt")', 8) === undefined, JSON.stringify(hintList));
+    check("no intrinsic inlay hint when argument spells parameter name",
+      hintAt("@clz(x)", 5) === undefined, JSON.stringify(hintList));
+    const rotateIdx = hintsText.indexOf("@rotate_left(value, ") + "@rotate_left(value, ".length;
+    const rotateBefore = hintsText.slice(0, rotateIdx);
+    const rotateSig = await request("textDocument/signatureHelp",
+      at({ uri: uri("intrinsics_hints.va") },
+        rotateBefore.split("\n").length - 1,
+        rotateIdx - (rotateBefore.lastIndexOf("\n") + 1)));
+    check("signature help shows typed intrinsic parameters",
+      rotateSig?.signatures?.[0]?.label === "@rotate_left(x: T, n: integer): T"
+        && rotateSig.signatures[0].parameters.map((p) => p.label).join(",")
+          === "x: T,n: integer"
+        && rotateSig.activeParameter === 1,
+      JSON.stringify(rotateSig));
+    const nameIdx = hintsText.indexOf("@name_of(color)") + 2;
+    const nameBefore = hintsText.slice(0, nameIdx);
+    const nameHover = await request("textDocument/hover",
+      at({ uri: uri("intrinsics_hints.va") },
+        nameBefore.split("\n").length - 1,
+        nameIdx - (nameBefore.lastIndexOf("\n") + 1)));
+    check("hover on @name_of shows typed signature",
+      JSON.stringify(nameHover).includes("@name_of(value: enum): str"),
+      JSON.stringify(nameHover));
+  }
 
 
   // Inferred types: hover, inlay hints, completion detail, symbols.
@@ -2493,6 +2590,396 @@ fn main(): i32 {
       (await hoverAtComp("comp_shorthand.va", "c = .Green", 7)) ===
         "```va\nGreen: Color = 5\n```");
   }
+
+  // ---- Code actions: quick fixes, refactors, source actions ----
+  {
+    check("code action kinds advertised",
+      JSON.stringify(caps.codeActionProvider.codeActionKinds) ===
+        JSON.stringify(["quickfix", "refactor", "refactor.extract",
+          "refactor.inline", "source.fixAll", "source.format",
+          "source.organizeImports"])
+        && caps.codeActionProvider.resolveProvider === false,
+      JSON.stringify(caps.codeActionProvider));
+
+    const posOf = (text, index) => {
+      const before = text.slice(0, index);
+      return {
+        line: before.split("\n").length - 1,
+        character: index - (before.lastIndexOf("\n") + 1),
+      };
+    };
+    const offsetOf = (text, position) => {
+      const lines = text.split("\n");
+      let offset = 0;
+      for (let i = 0; i < position.line; i++) offset += lines[i].length + 1;
+      return offset + position.character;
+    };
+    const applyAction = (text, file, action) => {
+      const edits = [...(action.edit.changes[uri(file)] ?? [])]
+        .sort((a, b) => offsetOf(text, b.range.start) - offsetOf(text, a.range.start));
+      let result = text;
+      for (const edit of edits) {
+        result = result.slice(0, offsetOf(result, edit.range.start))
+          + edit.newText + result.slice(offsetOf(result, edit.range.end));
+      }
+      return result;
+    };
+    let actionVersion = 100;
+    const openActionDoc = async (file, text) => {
+      const since = notifications.length;
+      notify("textDocument/didOpen", {
+        textDocument: { uri: uri(file), languageId: "va", version: 1, text },
+      });
+      await sleep(250);
+      const published = notifications.slice(since).filter(
+        (n) => n.method === "textDocument/publishDiagnostics"
+          && n.params.uri === uri(file));
+      return published[published.length - 1]?.params.diagnostics ?? [];
+    };
+    const changeActionDoc = async (file, text) => {
+      const since = notifications.length;
+      notify("textDocument/didChange", {
+        textDocument: { uri: uri(file), version: ++actionVersion },
+        contentChanges: [{ text }],
+      });
+      await sleep(250);
+      const published = notifications.slice(since).filter(
+        (n) => n.method === "textDocument/publishDiagnostics"
+          && n.params.uri === uri(file));
+      return published[published.length - 1]?.params.diagnostics ?? [];
+    };
+    const actionsAt = (file, text, needle, offsetInNeedle = 0, only) => {
+      const index = text.indexOf(needle) + offsetInNeedle;
+      const position = posOf(text, index);
+      return request("textDocument/codeAction", {
+        textDocument: { uri: uri(file) },
+        range: { start: position, end: position },
+        context: { diagnostics: [], ...(only ? { only } : {}) },
+      });
+    };
+    const actionsForRange = (file, text, needle, only) => {
+      const index = text.indexOf(needle);
+      return request("textDocument/codeAction", {
+        textDocument: { uri: uri(file) },
+        range: { start: posOf(text, index), end: posOf(text, index + needle.length) },
+        context: { diagnostics: [], ...(only ? { only } : {}) },
+      });
+    };
+    const findAction = (actions, title) => actions.find((a) => a.title === title);
+
+    // Unused import, constant, parameter, and function.
+    const unusedText = 'const fmt = @import("fmt")\nconst helper = @import("./helper")\n\nconst unused_const = 2\n\nfn unused_fn(unused_param: i32): i32 {\n    return 3\n}\n\nfn main(): i32 {\n    return 0\n}\n';
+    const unusedDiags = await openActionDoc("actions_unused.va", unusedText);
+    check("unused diagnostics present for code actions",
+      unusedDiags.filter((d) => d.code === "W0001").length === 5,
+      JSON.stringify(unusedDiags));
+    const unusedActions = await actionsAt("actions_unused.va", unusedText, "const fmt", 7);
+    const removeImport = findAction(unusedActions, "Remove unused import `fmt`");
+    check("quick fix removes unused import",
+      removeImport?.kind === "quickfix"
+        && applyAction(unusedText, "actions_unused.va", removeImport)
+          === unusedText.replace('const fmt = @import("fmt")\n', ""),
+      JSON.stringify(unusedActions.map((a) => a.title)));
+    const constActions = await actionsAt("actions_unused.va", unusedText, "unused_const", 2);
+    check("quick fix renames unused constant with underscore",
+      applyAction(unusedText, "actions_unused.va",
+        findAction(constActions, "Rename unused constant `unused_const` to `_unused_const`"))
+        === unusedText.replace("unused_const", "_unused_const"),
+      JSON.stringify(constActions.map((a) => a.title)));
+    const paramActions = await actionsAt("actions_unused.va", unusedText, "unused_param", 2);
+    check("quick fix renames unused parameter with underscore",
+      Boolean(findAction(paramActions,
+        "Rename unused parameter `unused_param` to `_unused_param`")),
+      JSON.stringify(paramActions.map((a) => a.title)));
+    const fnActions = await actionsAt("actions_unused.va", unusedText, "unused_fn", 2);
+    check("quick fix removes unused function",
+      applyAction(unusedText, "actions_unused.va",
+        findAction(fnActions, "Remove unused function `unused_fn`"))
+        === unusedText.replace("fn unused_fn(unused_param: i32): i32 {\n    return 3\n}\n", ""),
+      JSON.stringify(fnActions.map((a) => a.title)));
+    const fixAllActions = await request("textDocument/codeAction", {
+      textDocument: { uri: uri("actions_unused.va") },
+      range: { start: pos(0, 0), end: pos(0, 0) },
+      context: { diagnostics: [], only: ["source.fixAll"] },
+    });
+    check("source.fixAll removes only the unused imports",
+      fixAllActions.length === 1
+        && fixAllActions[0].kind === "source.fixAll"
+        && fixAllActions[0].title === "Fix all safe problems"
+        && applyAction(unusedText, "actions_unused.va", fixAllActions[0])
+          === unusedText
+            .replace('const fmt = @import("fmt")\n', "")
+            .replace('const helper = @import("./helper")\n', ""),
+      JSON.stringify(fixAllActions.map((a) => a.title)));
+    const afterFixAll = applyAction(unusedText, "actions_unused.va", fixAllActions[0]);
+    const afterFixAllDiags = await changeActionDoc("actions_unused.va", afterFixAll);
+    check("unused import diagnostics gone after fixAll",
+      !afterFixAllDiags.some((d) => d.message.includes("unused import")),
+      JSON.stringify(afterFixAllDiags));
+
+    // Typo corrections and missing imports.
+    const typoText = "fn main(): i32 {\n    const total = 41\n    return totl + 1\n}\n";
+    await openActionDoc("actions_typo.va", typoText);
+    const typoActions = await actionsAt("actions_typo.va", typoText, "totl", 1);
+    const typoFix = findAction(typoActions, "Change `totl` to `total`");
+    check("quick fix corrects unknown name typo",
+      typoFix?.kind === "quickfix"
+        && applyAction(typoText, "actions_typo.va", typoFix)
+          === typoText.replace("totl", "total"),
+      JSON.stringify(typoActions.map((a) => a.title)));
+    const typoDiags = await changeActionDoc("actions_typo.va",
+      applyAction(typoText, "actions_typo.va", typoFix));
+    check("unknown name diagnostic gone after typo fix",
+      !typoDiags.some((d) => d.code === "E0200"), JSON.stringify(typoDiags));
+
+    const autoImportText = 'fn main(): i32 {\n    println("hi")\n    return 0\n}\n';
+    await openActionDoc("actions_autoimport.va", autoImportText);
+    const autoImportActions = await actionsAt(
+      "actions_autoimport.va", autoImportText, "println", 1);
+    const autoImportFix = findAction(autoImportActions,
+      'Import "fmt" and use `fmt.println`');
+    check("quick fix imports module for unknown member name",
+      Boolean(autoImportFix)
+        && applyAction(autoImportText, "actions_autoimport.va", autoImportFix)
+          === 'const fmt = @import("fmt")\nfn main(): i32 {\n    fmt.println("hi")\n    return 0\n}\n',
+      JSON.stringify(autoImportActions.map((a) => a.title)));
+    const autoImportDiags = await changeActionDoc("actions_autoimport.va",
+      applyAction(autoImportText, "actions_autoimport.va", autoImportFix));
+    check("auto-import fix leaves no errors",
+      !autoImportDiags.some((d) => d.severity === 1),
+      JSON.stringify(autoImportDiags));
+
+    const missingModuleText = "fn main(): i32 {\n    const xs = collections.list_init(i32)\n    return 0\n}\n";
+    await openActionDoc("actions_module.va", missingModuleText);
+    const moduleActions = await actionsAt(
+      "actions_module.va", missingModuleText, "collections", 1);
+    const moduleFix = findAction(moduleActions,
+      'Add import `const collections = @import("collections")`');
+    check("quick fix adds missing module import",
+      Boolean(moduleFix)
+        && applyAction(missingModuleText, "actions_module.va", moduleFix)
+          .startsWith('const collections = @import("collections")\n'),
+      JSON.stringify(moduleActions.map((a) => a.title)));
+
+    const memberText = 'const fmt = @import("fmt")\n\nenum Color { Red, Green, Blue }\n\nstruct Point {\n    pub width: i32,\n    pub height: i32\n}\n\nfn main(): i32 {\n    fmt.printlin("hi")\n    const c = Color.Redd\n    const d: Color = .Gren\n    const p = Point { width: 1, height: 2 }\n    const z: Pooint = p\n    return p.widt + z.width\n}\n';
+    await openActionDoc("actions_member.va", memberText);
+    const memberActions = await actionsAt("actions_member.va", memberText, "printlin", 1);
+    check("quick fix corrects module member typo",
+      Boolean(findAction(memberActions, "Change `printlin` to `println`")),
+      JSON.stringify(memberActions.map((a) => a.title)));
+    const variantActions = await actionsAt("actions_member.va", memberText, "Redd", 1);
+    check("quick fix corrects variant typo",
+      Boolean(findAction(variantActions, "Change `Redd` to `Red`")),
+      JSON.stringify(variantActions.map((a) => a.title)));
+    const shorthandActions = await actionsAt("actions_member.va", memberText, ".Gren", 2);
+    check("quick fix corrects shorthand variant typo",
+      Boolean(findAction(shorthandActions, "Change `Gren` to `Green`")),
+      JSON.stringify(shorthandActions.map((a) => a.title)));
+    const fieldActions = await actionsAt("actions_member.va", memberText, "p.widt", 3);
+    check("quick fix corrects field typo",
+      Boolean(findAction(fieldActions, "Change `widt` to `width`")),
+      JSON.stringify(fieldActions.map((a) => a.title)));
+    const typeActions = await actionsAt("actions_member.va", memberText, "Pooint", 1);
+    check("quick fix corrects unknown type typo",
+      Boolean(findAction(typeActions, "Change `Pooint` to `Point`")),
+      JSON.stringify(typeActions.map((a) => a.title)));
+
+    // Missing switch arms: enum, payload enum, error enum, error
+    // union, and optional.
+    const switchText = 'enum Color { Red, Green, Blue }\n\nenum Shape {\n    Circle(radius: f64),\n    Unit\n}\n\nenum(error) LoadError { Missing, Denied }\n\nfn load(ok: bool): i32 | LoadError {\n    if ok { return 42 }\n    return LoadError.Missing\n}\n\nfn code(c: Color): i32 {\n    return switch c {\n        case Color.Red { 1 }\n        case Color.Green { 2 }\n    }\n}\n\nfn area(s: Shape): f64 {\n    return switch s {\n        case Shape.Unit { 0.0 }\n    }\n}\n\nfn describe(e: LoadError): i32 {\n    return switch e {\n        case LoadError.Missing { 1 }\n    }\n}\n\nfn optional_code(m: ?i32): i32 {\n    switch m {\n        case i32 => |v| { return v }\n    }\n}\n\nfn main(): i32 {\n    const r = load(true)\n    switch r {\n        case i32 => |v| { return v }\n    }\n    return code(Color.Red)\n}\n';
+    await openActionDoc("actions_switch.va", switchText);
+    const enumArmActions = await actionsAt("actions_switch.va", switchText, "switch c", 1);
+    const enumArmFix = findAction(enumArmActions,
+      "Add missing switch arms with `unreachable` placeholder");
+    check("quick fix adds missing enum arm",
+      Boolean(enumArmFix)
+        && applyAction(switchText, "actions_switch.va", enumArmFix)
+          .includes("        case Color.Blue { unreachable }\n"),
+      JSON.stringify(enumArmActions.map((a) => a.title)));
+    const payloadArmActions = await actionsAt("actions_switch.va", switchText, "switch s", 1);
+    const payloadArmFix = findAction(payloadArmActions,
+      "Add missing switch arms with `unreachable` placeholder");
+    check("quick fix adds missing payload arm with binding",
+      Boolean(payloadArmFix)
+        && applyAction(switchText, "actions_switch.va", payloadArmFix)
+          .includes("        case Shape.Circle => |_radius| { unreachable }\n"),
+      JSON.stringify(payloadArmActions.map((a) => a.title)));
+    const errorArmActions = await actionsAt("actions_switch.va", switchText, "switch e", 1);
+    const errorArmFix = findAction(errorArmActions,
+      "Add missing switch arms with `unreachable` placeholder");
+    check("quick fix adds missing error-enum arm",
+      Boolean(errorArmFix)
+        && applyAction(switchText, "actions_switch.va", errorArmFix)
+          .includes("        case LoadError.Denied { unreachable }\n"),
+      JSON.stringify(errorArmActions.map((a) => a.title)));
+    const unionArmActions = await actionsAt("actions_switch.va", switchText, "switch r", 1);
+    const unionArmFix = findAction(unionArmActions,
+      "Add missing switch arms with `unreachable` placeholder");
+    check("quick fix adds missing error-union arm",
+      Boolean(unionArmFix)
+        && applyAction(switchText, "actions_switch.va", unionArmFix)
+          .includes("        case LoadError => |_value| { unreachable }\n"),
+      JSON.stringify(unionArmActions.map((a) => a.title)));
+    const optionalArmActions = await actionsAt("actions_switch.va", switchText, "switch m", 1);
+    const optionalArmFix = findAction(optionalArmActions,
+      "Add else arm with `unreachable` placeholder");
+    check("quick fix adds else arm for optional switch",
+      Boolean(optionalArmFix)
+        && applyAction(switchText, "actions_switch.va", optionalArmFix)
+          .includes("        else { unreachable }\n"),
+      JSON.stringify(optionalArmActions.map((a) => a.title)));
+    let fixedSwitch = switchText;
+    for (const fix of [optionalArmFix, unionArmFix, errorArmFix, payloadArmFix, enumArmFix]) {
+      fixedSwitch = applyAction(fixedSwitch, "actions_switch.va", fix);
+    }
+    const switchDiags = await changeActionDoc("actions_switch.va", fixedSwitch);
+    check("non-exhaustive diagnostics gone after arm fixes",
+      !switchDiags.some((d) => d.code === "E0316"),
+      JSON.stringify(switchDiags));
+
+    // Return placeholders, unreachable statement, duplicate arm.
+    const returnText = "fn f(x: i32): i32 {\n    if x > 0 { return x }\n}\n\nfn g(): i32 {\n    return\n}\n\nfn main(): i32 {\n    return f(1) + g()\n}\n";
+    await openActionDoc("actions_return.va", returnText);
+    const finishActions = await actionsAt("actions_return.va", returnText, "fn f", 3);
+    const finishFix = findAction(finishActions,
+      "Add placeholder `return unreachable` at the end");
+    check("quick fix adds placeholder return at end of function",
+      Boolean(finishFix)
+        && applyAction(returnText, "actions_return.va", finishFix)
+          .includes("    return unreachable\n}\n"),
+      JSON.stringify(finishActions.map((a) => a.title)));
+    const bareReturnActions = await actionsAt(
+      "actions_return.va", returnText, "    return\n", 6);
+    const bareReturnFix = findAction(bareReturnActions,
+      "Add placeholder return value `unreachable`");
+    check("quick fix adds placeholder return value",
+      Boolean(bareReturnFix)
+        && applyAction(returnText, "actions_return.va", bareReturnFix)
+          .includes("    return unreachable\n"),
+      JSON.stringify(bareReturnActions.map((a) => a.title)));
+    const fixedReturn = applyAction(
+      applyAction(returnText, "actions_return.va", bareReturnFix),
+      "actions_return.va", finishFix);
+    const returnDiags = await changeActionDoc("actions_return.va", fixedReturn);
+    check("missing return diagnostics gone after placeholder fixes",
+      !returnDiags.some((d) => d.code === "E0314"),
+      JSON.stringify(returnDiags));
+
+    const unreachableText = "fn main(): i32 {\n    return 0\n    const y = 1\n    return y\n}\n";
+    await openActionDoc("actions_unreachable.va", unreachableText);
+    const unreachableActions = await actionsAt(
+      "actions_unreachable.va", unreachableText, "const y", 7);
+    const unreachableFix = findAction(unreachableActions,
+      "Remove unreachable statement");
+    check("quick fix removes unreachable statement",
+      Boolean(unreachableFix)
+        && applyAction(unreachableText, "actions_unreachable.va", unreachableFix)
+          === "fn main(): i32 {\n    return 0\n    return y\n}\n",
+      JSON.stringify(unreachableActions.map((a) => a.title)));
+
+    const duplicateText = "enum Color { Red, Green }\n\nfn code(c: Color): i32 {\n    return switch c {\n        case Color.Red { 1 }\n        case Color.Red { 2 }\n        case Color.Green { 3 }\n    }\n}\n\nfn main(): i32 {\n    return code(Color.Red)\n}\n";
+    await openActionDoc("actions_duplicate.va", duplicateText);
+    const duplicateActions = await actionsAt(
+      "actions_duplicate.va", duplicateText, "case Color.Red { 2 }", 6);
+    const duplicateFix = findAction(duplicateActions,
+      "Remove duplicate switch arm");
+    check("quick fix removes duplicate switch arm",
+      Boolean(duplicateFix)
+        && applyAction(duplicateText, "actions_duplicate.va", duplicateFix)
+          === duplicateText.replace("        case Color.Red { 2 }\n", ""),
+      JSON.stringify(duplicateActions.map((a) => a.title)));
+
+    // Refactors: annotations, extract variable, inline variable.
+    const refactorText = 'enum Color { Red, Green, Blue }\n\nenum(error) LoadError { Missing, Denied }\n\nfn load(ok: bool): i32 | LoadError {\n    if ok { return 42 }\n    return LoadError.Missing\n}\n\nfn divmod(a: i32, b: i32): [i32, i32] {\n    return [a / b, a % b]\n}\n\nfn add(a: i32, b: i32) {\n    return a + b\n}\n\nfn main(): i32 {\n    const total = 40 + 2\n    const color = Color.Green\n    const result = load(true)\n    const [q, r] = divmod(47, 5)\n    const annotated: i32 = 1\n    const widened: i64 = 1\n    return total + q + r + annotated + i32(widened) + add(1, 2)\n}\n';
+    await openActionDoc("actions_refactor.va", refactorText);
+    const annotateActions = await actionsAt(
+      "actions_refactor.va", refactorText, "const total", 7, ["refactor"]);
+    const annotateFix = findAction(annotateActions, "Add type annotation `: i32`");
+    check("refactor adds inferred type annotation",
+      annotateFix?.kind === "refactor"
+        && applyAction(refactorText, "actions_refactor.va", annotateFix)
+          .includes("const total: i32 = 40 + 2"),
+      JSON.stringify(annotateActions.map((a) => a.title)));
+    const enumAnnotateActions = await actionsAt(
+      "actions_refactor.va", refactorText, "const color", 7, ["refactor"]);
+    check("refactor adds enum type annotation",
+      Boolean(findAction(enumAnnotateActions, "Add type annotation `: Color`")),
+      JSON.stringify(enumAnnotateActions.map((a) => a.title)));
+    const unionAnnotateActions = await actionsAt(
+      "actions_refactor.va", refactorText, "const result", 7, ["refactor"]);
+    check("refactor adds error-union type annotation",
+      Boolean(findAction(unionAnnotateActions,
+        "Add type annotation `: i32 | LoadError`")),
+      JSON.stringify(unionAnnotateActions.map((a) => a.title)));
+    const destructureActions = await actionsAt(
+      "actions_refactor.va", refactorText, "const [q, r]", 8, ["refactor"]);
+    const destructureFix = findAction(destructureActions,
+      "Add type annotation `: [i32, i32]`");
+    check("refactor annotates destructuring pattern as a whole",
+      Boolean(destructureFix)
+        && applyAction(refactorText, "actions_refactor.va", destructureFix)
+          .includes("const [q, r]: [i32, i32] = divmod(47, 5)"),
+      JSON.stringify(destructureActions.map((a) => a.title)));
+    const returnTypeActions = await actionsAt(
+      "actions_refactor.va", refactorText, "fn add", 3, ["refactor"]);
+    const returnTypeFix = findAction(returnTypeActions, "Add return type `: i32`");
+    check("refactor adds inferred return type",
+      Boolean(returnTypeFix)
+        && applyAction(refactorText, "actions_refactor.va", returnTypeFix)
+          .includes("fn add(a: i32, b: i32): i32 {"),
+      JSON.stringify(returnTypeActions.map((a) => a.title)));
+    const redundantActions = await actionsAt(
+      "actions_refactor.va", refactorText, "const annotated", 7, ["refactor"]);
+    const redundantFix = findAction(redundantActions,
+      "Remove redundant type annotation");
+    check("refactor removes redundant annotation",
+      Boolean(redundantFix)
+        && applyAction(refactorText, "actions_refactor.va", redundantFix)
+          .includes("const annotated = 1"),
+      JSON.stringify(redundantActions.map((a) => a.title)));
+    const widenedActions = await actionsAt(
+      "actions_refactor.va", refactorText, "const widened", 7, ["refactor"]);
+    check("refactor keeps annotation that determines the type",
+      !findAction(widenedActions, "Remove redundant type annotation"),
+      JSON.stringify(widenedActions.map((a) => a.title)));
+    check("no extract function action is offered",
+      ![...annotateActions, ...returnTypeActions]
+        .some((a) => a.title.includes("Extract function")));
+
+    const extractText = "fn compute(a: i32, b: i32, c: i32): i32 {\n    return (a + b) * c\n}\n\nfn main(): i32 {\n    return compute(1, 2, 3)\n}\n";
+    await openActionDoc("actions_extract.va", extractText);
+    const extractActions = await actionsForRange(
+      "actions_extract.va", extractText, "a + b", ["refactor"]);
+    const extractFix = findAction(extractActions, "Extract variable `extracted`");
+    check("refactor extracts selected expression into a const",
+      extractFix?.kind === "refactor.extract"
+        && applyAction(extractText, "actions_extract.va", extractFix)
+          === "fn compute(a: i32, b: i32, c: i32): i32 {\n    const extracted = a + b\n    return (extracted) * c\n}\n\nfn main(): i32 {\n    return compute(1, 2, 3)\n}\n",
+      JSON.stringify(extractActions.map((a) => a.title)));
+    const extractDiags = await changeActionDoc("actions_extract.va",
+      applyAction(extractText, "actions_extract.va", extractFix));
+    check("extract variable leaves no errors",
+      !extractDiags.some((d) => d.severity === 1),
+      JSON.stringify(extractDiags));
+
+    const inlineText = "fn compute(a: i32, b: i32): i32 {\n    const total = a + b\n    return total * 2\n}\n\nfn main(): i32 {\n    return compute(1, 2)\n}\n";
+    await openActionDoc("actions_inline.va", inlineText);
+    const inlineActions = await actionsAt(
+      "actions_inline.va", inlineText, "const total", 7, ["refactor"]);
+    const inlineFix = findAction(inlineActions, "Inline variable `total`");
+    check("refactor inlines single-use pure binding",
+      inlineFix?.kind === "refactor.inline"
+        && applyAction(inlineText, "actions_inline.va", inlineFix)
+          === "fn compute(a: i32, b: i32): i32 {\n    return (a + b) * 2\n}\n\nfn main(): i32 {\n    return compute(1, 2)\n}\n",
+      JSON.stringify(inlineActions.map((a) => a.title)));
+
+    const onlyQuickfix = await actionsAt(
+      "actions_refactor.va", refactorText, "const total", 7, ["quickfix"]);
+    check("only filter keeps refactor actions out of quickfix requests",
+      onlyQuickfix.every((a) => a.kind === "quickfix"),
+      JSON.stringify(onlyQuickfix.map((a) => a.kind)));
+  }
+
 
   await request("shutdown", null);
   notify("exit", null);

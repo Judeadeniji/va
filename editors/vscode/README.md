@@ -17,7 +17,8 @@ client for the `va lsp` language server that ships with the VA toolchain.
   type definition, find references, rename with prepare rename, completion
   (see below), signature help (triggered by `(` and `,`),
   document symbols, workspace symbols, document highlight, folding ranges,
-  selection ranges, semantic tokens, inlay hints, and code actions.
+  selection ranges, semantic tokens, inlay hints, and code actions
+  (quick fixes, refactors, and source actions, below).
 - Inferred types, from the typechecker rather than guesswork: an
   unannotated declaration shows its type next to the name as an inlay
   hint (`const scores: [3]i32` with the `: [3]i32` part rendered by
@@ -45,6 +46,39 @@ client for the `va lsp` language server that ships with the VA toolchain.
   a rest parameter with its element type (`...xs: i32`).
   `va.inlayHints.parameterNames` turns the call-site names off on
   their own.
+- Intrinsics are first-class in the editor, with complete typed
+  signatures in hover, completion, and signature help:
+  `@offset_of(T: type, field: name): usize`, `@clz(x: T): T`,
+  `@name_of(value: enum): str`. Where a cast target comes from the
+  expected type, the signature names it `T` and the hover says where
+  `T` comes from. Intrinsic arguments get parameter-name inlay hints
+  like function calls (`@rotate_left(x: value, n: 3)` with the names
+  rendered by the editor, `@offset_of(T: Point, field: y)`), with the
+  same noise rules and the same `va.inlayHints.parameterNames`
+  switch; `@import` gets no hint, since its string literal path
+  needs no label.
+- Code actions in the lightbulb, the refactor menu, and the source
+  action menu. Quick fixes cover the diagnostics with one honest
+  mechanical fix: remove an unused import or function, rename an
+  unused constant or parameter with a leading underscore, correct a
+  name, module member, field, variant, or type to the one near
+  candidate, import the module that exports a missing name (or add a
+  missing module import), add the missing switch arms for an enum,
+  error enum, error union, or optional with an `unreachable`
+  placeholder body, add a placeholder `return unreachable`, remove a
+  duplicate switch arm, and remove a statement after a diverging
+  one. Refactors add a type annotation or return type from the
+  inferred type (a destructuring pattern is annotated as a whole),
+  remove a redundant annotation only when the type stays the same
+  without it, extract a selected expression into a `const` before
+  its statement, and inline a single-use pure binding. Every
+  refactor is probed against the compiler before it is offered, so
+  an edit that would change a type or break the file is not shown.
+  Source actions are fix all safe problems (removing unused imports,
+  the safe subset), format document, and organize imports. Extract
+  function is not offered yet: the editor cannot yet prove
+  free-variable types, mutation, and control flow for a top-level
+  function, so it does not guess.
 - Enums and error enums are first-class in the editor. Hovering a
   variant, at its declaration, a qualified use (`Color.Green`), a
   shorthand use (`.Green`), a switch pattern, or a payload constructor
@@ -220,6 +254,9 @@ and manifest dependencies.
 | `VA: Check` | Runs `va check` as a task: type-check without building. |
 | `VA: Test` | Runs `va test` as a task: runs `test "..."` blocks. |
 | `VA: Format Document` | Formats with the language server, using `va fmt` rules. |
+| `VA: Quick Fix` | Opens the quick fix menu at the cursor. |
+| `VA: Refactor` | Opens the refactor menu at the cursor or selection. |
+| `VA: Source Action` | Opens the source action menu (fix all, format, organize imports). |
 | `VA: Restart Language Server` | Stops and restarts `va lsp`. |
 | `VA: Show Language Server Output` | Opens the VA output channel. |
 | `VA: Show Version` | Runs `va --version` and shows the result. |
@@ -357,6 +394,16 @@ up as features:
   and a shorthand error member returned from an error-union function;
   the editor resolves those names for hover and rename, but the
   diagnostic stands until the compiler accepts the form.
+- Code actions only cover what the editor can prove. There is no
+  extract function, inline only handles a single-use pure binding,
+  extract variable only handles a selection that can move before its
+  statement without changing what runs, and a diagnostic with no
+  mechanical fix (a wrong argument count, a type mismatch, a
+  deprecated name whose replacement is free text) gets no quick fix
+  rather than a guess. Local variables get no unused warning from
+  the compiler today, so there is no unused-local quick fix either.
+  An optional switch gets an `else` arm for the null case, because
+  `case null` does not parse in VA today.
 - The publisher id in `package.json` is the placeholder `va-lang`. It must
   be replaced with the real marketplace publisher before publishing.
 - One server process serves the whole window. Multi-root workspaces with a
