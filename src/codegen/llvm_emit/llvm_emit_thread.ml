@@ -16,7 +16,7 @@ let errno_symbol (t : Target.t) =
   match t.os with
   | Target.Macos | Target.Freebsd -> Some "__error"
   | Target.Linux -> Some "__errno_location"
-  | Target.Windows | Target.Freestanding -> None
+  | Target.Windows | Target.Wasi | Target.Freestanding -> None
 
 let emit (t : Target.t) =
   let tls = if is_linux_x86_64 t then "thread_local(localexec) " else "" in

@@ -306,7 +306,7 @@ let check_fn target decls out_params (fn : Mir.fn) =
                 | Mir.Zero _ | Mir.Alloca _ | Mir.Convert _ -> None
                 | _ ->
                     let severity, code =
-                      match target.Target.mode with
+                      match target.Target.optimize with
                       | Target.Debug -> (Diagnostic.Warning, "W0503")
                       | Target.Release_safe | Target.Release_fast
                       | Target.Release_small ->

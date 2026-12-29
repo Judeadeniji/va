@@ -51,12 +51,48 @@ let check_assignable ctx span src dst what =
 
 let path_names path = List.map (fun (id : Ast.ident) -> id.name) path
 
+(* The closed [builtin] enum surface. Variant order is the runtime
+   tag order, so append new variants only at the end of a list whose
+   order is not already fixed by the language definition. *)
 let builtin_variants = function
   | [ "builtin"; "Os" ] ->
-      Some [ "linux"; "macos"; "windows"; "freebsd"; "freestanding" ]
+      Some [ "linux"; "macos"; "windows"; "freebsd"; "wasi"; "freestanding" ]
   | [ "builtin"; "Arch" ] ->
       Some [ "x86_64"; "aarch64"; "riscv64"; "x86"; "arm"; "wasm32" ]
+  | [ "builtin"; "Abi" ] -> Some [ "gnu"; "musl"; "msvc"; "none" ]
   | [ "builtin"; "Endian" ] -> Some [ "little"; "big" ]
-  | [ "builtin"; "BuildMode" ] ->
-      Some [ "debug"; "release_safe"; "release_fast" ]
+  | [ "builtin"; "Optimize" ] ->
+      Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
   | _ -> None
+
+let builtin_type_names = Typeck_stdlib.builtin_type_names
+
+let edit_distance a b =
+  let la = String.length a and lb = String.length b in
+  let prev = Array.init (lb + 1) (fun j -> j) in
+  for i = 1 to la do
+    let cur = Array.make (lb + 1) i in
+    for j = 1 to lb do
+      let cost = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+      cur.(j) <- min (min (prev.(j) + 1) (cur.(j - 1) + 1)) (prev.(j - 1) + cost)
+    done;
+    Array.blit cur 0 prev 0 (lb + 1)
+  done;
+  prev.(lb)
+
+let suggestion env name =
+  let candidates =
+    Name_res.in_scope_names env
+    @ [ "panic"; "assert"; "debug_assert"; "builtin" ]
+  in
+  let best =
+    List.fold_left
+      (fun acc cand ->
+        let d = edit_distance name cand in
+        match acc with Some (_, bd) when bd <= d -> acc | _ -> Some (cand, d))
+      None candidates
+  in
+  match best with
+  | Some (cand, d) when d <= 2 && cand <> name ->
+      ". Did you mean `" ^ cand ^ "`?"
+  | _ -> ". Check the spelling, or declare it before this point"

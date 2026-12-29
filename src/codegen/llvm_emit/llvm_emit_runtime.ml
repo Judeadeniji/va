@@ -121,7 +121,8 @@ let syscall3 (t : Target.t) : syscall3 option =
           exit_nr = 1;
           wide = false;
         }
-  | (X86_64 | Aarch64 | Riscv64 | X86 | Arm | Wasm32), (Windows | Freestanding)
+  | ( (X86_64 | Aarch64 | Riscv64 | X86 | Arm | Wasm32),
+      (Windows | Wasi | Freestanding) )
   | Wasm32, (Linux | Macos | Freebsd)
   | (X86 | Arm | Riscv64), Macos ->
       None
@@ -170,7 +171,8 @@ entry:
 }
 |}
         bits bits
-  | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> (
+  | Target.Linux | Target.Macos | Target.Freebsd | Target.Wasi
+  | Target.Freestanding -> (
       match syscall3 t with
       | Some sys when sys.wide ->
           Printf.sprintf
@@ -286,7 +288,7 @@ entry:
 }
 |}
       )
-  | Freestanding ->
+  | Wasi | Freestanding ->
       {|
 define internal i1 @__va_stderr_isatty() {
 entry:
@@ -451,7 +453,7 @@ let emit ?(sanitize = []) (t : Target.t) =
     else ""
   in
   let debug_assert_body =
-    match t.mode with
+    match t.optimize with
     | Target.Release_fast -> "  ret void\n"
     | Target.Debug | Target.Release_safe | Target.Release_small ->
         Printf.sprintf

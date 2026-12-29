@@ -1,7 +1,11 @@
 let default_target = Va_base.Target.default
 
 let windows_target =
-  { Va_base.Target.default with Va_base.Target.os = Va_base.Target.Windows }
+  {
+    Va_base.Target.default with
+    Va_base.Target.os = Va_base.Target.Windows;
+    abi = Va_base.Target.Msvc;
+  }
 
 let fail_with diags =
   failwith (String.concat "; " (List.map Va_base.Diagnostic.show diags))

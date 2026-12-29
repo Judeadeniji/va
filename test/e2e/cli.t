@@ -66,8 +66,8 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   
   Meta:
     completions    Print shell completions
-    env            Show compiler environment paths
-    targets        List supported target triples
+    env            Show compiler environment paths and target facts
+    targets        List supported targets with ABI and optimize
     help           Show help
     version        Show the version
   
@@ -127,8 +127,8 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   
   Meta:
     completions    Print shell completions
-    env            Show compiler environment paths
-    targets        List supported target triples
+    env            Show compiler environment paths and target facts
+    targets        List supported targets with ABI and optimize
     help           Show help
     version        Show the version
   

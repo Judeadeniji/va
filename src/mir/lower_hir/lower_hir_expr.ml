@@ -254,9 +254,45 @@ and lower_name _ops st e path =
             B.emit_value st name e.Hir.ety Mir.Prov_unknown
               (Mir.Aggregate (Mir.Agg_variant path, []))
               span)
-  | [ "builtin"; "compiler_version" ] ->
-      B.emit_value st "compiler_version" Hir.Ty_str Mir.Prov_static
-        (Mir.Const (Hir.Lit_string, "\"0.1.0\""))
+  | [ "builtin"; member ] -> (
+      (* Runtime reads of [builtin] facts materialize as constants:
+         enum facts as their variant tag, [ptr_bits] as an integer,
+         and the string facts as string literals. *)
+      let target = st.B.target in
+      let variant name =
+        B.emit_value st ("builtin." ^ member) e.Hir.ety Mir.Prov_static
+          (Mir.Aggregate (Mir.Agg_variant [ name ], []))
+          span
+      in
+      let text value =
+        B.emit_value st ("builtin." ^ member) Hir.Ty_str Mir.Prov_static
+          (Mir.Const (Hir.Lit_string, "\"" ^ String.escaped value ^ "\""))
+          span
+      in
+      match member with
+      | "os" -> variant (Target.os_to_string target.Target.os)
+      | "arch" -> variant (Target.arch_to_string target.Target.arch)
+      | "abi" -> variant (Target.abi_to_string target.Target.abi)
+      | "endian" -> variant (Target.endian_to_string target.Target.endian)
+      | "optimize" -> variant (Target.optimize_to_string target.Target.optimize)
+      | "ptr_bits" ->
+          B.emit_value st "builtin.ptr_bits" (Hir.Ty_int Hir.U8) Mir.Prov_static
+            (Mir.Const (Hir.Lit_int, string_of_int target.Target.ptr_bits))
+            span
+      | "compiler_version" -> text Target.compiler_version
+      | "target_name" -> text (Target.target_name target)
+      | _ -> zero st e.Hir.ety span)
+  | [ "builtin"; (("compiler_version" | "target_name") as member); "len" ] ->
+      let value =
+        if member = "compiler_version" then Target.compiler_version
+        else Target.target_name st.B.target
+      in
+      B.emit_value st "builtin.len" (Hir.Ty_int Hir.Usize) Mir.Prov_static
+        (Mir.Const (Hir.Lit_int, string_of_int (String.length value)))
+        span
+  | [ "builtin"; _type_name; variant ] ->
+      B.emit_value st "variant" e.Hir.ety Mir.Prov_static
+        (Mir.Aggregate (Mir.Agg_variant [ variant ], []))
         span
   | _ -> (
       match e.Hir.ety with
@@ -466,6 +502,7 @@ and lower_binary ops st e op lhs rhs =
 and lower_field ops st e base field =
   let span = e.Hir.espan in
   match base.Hir.ety with
+  | Hir.Ty_module "builtin" -> lower_name ops st e [ "builtin"; field ]
   | Hir.Ty_module path -> (
       match e.Hir.ety with
       | Hir.Ty_fn _ ->

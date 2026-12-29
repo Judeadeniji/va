@@ -290,20 +290,66 @@ x86_64
 64-bit pointers
 ```
 
-`builtin` also exposes `endian`, `mode` (debug or release), and
-`compiler_version`. Status note: use these values in branch
-conditions, as above. Printing `builtin.arch` or `builtin.ptr_bits`
-as a runtime value currently fails in code generation, and comparing
-`builtin.compiler_version` does too. The constants exist for
-conditional compilation; treating them as ordinary runtime data is
-not yet reliable.
+The full fact list is `os`, `arch`, `abi`, `endian`, `ptr_bits`,
+`optimize`, `compiler_version`, and `target_name`, plus
+`builtin.os.is_unix()`, which is true for linux, macos, and freebsd
+and false for windows, wasi, and freestanding. The enum types are
+closed: `Os` is linux, macos, windows, freebsd, wasi, or freestanding,
+`Abi` is gnu, musl, msvc, or none, and `Optimize` is debug,
+release_safe, release_fast, or release_small. There is no
+`builtin.mode`. The fact is `builtin.optimize`, even though the
+command line flag is still spelled `--mode`.
 
-Targets are named as architecture and operating system pairs, such as
-`x86_64-linux` or `aarch64-macos`. `va targets` lists them, and
-`--target` selects one:
+The facts are also ordinary values. They materialize as constants, so
+you can store them, switch on them, and print them. A switch over a
+builtin enum must cover every variant, or have an `else` arm:
+
+```va
+const fmt = @import("fmt")
+const builtin = @import("builtin")
+
+fn os_name(os: builtin.Os): str {
+    return switch os {
+        case Os.linux { "linux" }
+        case Os.macos { "macos" }
+        case Os.windows { "windows" }
+        case Os.freebsd { "freebsd" }
+        case Os.wasi { "wasi" }
+        case Os.freestanding { "freestanding" }
+    }
+}
+
+fn main(): void | io.IoError {
+    fmt.println("{} {} {} {}", [os_name(builtin.os), builtin.ptr_bits, builtin.target_name, builtin.abi == .none])?
+    return
+}
+```
+
+Output, on 64-bit x86 Linux with the default target:
+
+```text
+linux 64 x86_64-linux-none true
+```
+
+Printing an enum fact directly, such as `builtin.arch`, prints its
+tag number, like any other enum. Switch on it, as above, when you
+want a name.
+
+Targets are named architecture, operating system, and optionally ABI,
+such as `x86_64-linux`, `x86_64-linux-gnu`, `x86_64-windows-none`, or
+`wasm32-wasi`. The ABI is the C ABI your program opted into. The
+default is `none` everywhere except Windows, where it is currently
+`msvc`: VA links no libc by default, and on Linux you ask for one
+explicitly with a `gnu` or `musl` target and a link flag. The
+canonical target name always shows the ABI, as in
+`x86_64-linux-none`. `va targets` lists the targets with their ABI,
+`va env` shows the selected one, and `va dump --builtin` prints every
+fact for a target and mode without needing a source file:
 
 ```sh
 va targets
+va dump --builtin
+va dump --builtin --target x86_64-linux-gnu --mode release-fast
 va build --target aarch64-linux prog.va
 ```
 
@@ -450,8 +496,9 @@ should accompany each one explaining why the operation is sound.
 - Writing `asm volatile(...)` or declaring a `volatile` variable.
   Neither keyword exists. Asm has side effects by default, and
   volatile access is `@volatile_load` / `@volatile_store`.
-- Printing `builtin.arch` to see what you are running on. Branch on
-  it instead; the value form is not reliable yet.
+- Printing `builtin.arch` and expecting a name. Enums print as tag
+  numbers; switch on the fact to print a name, or print
+  `builtin.target_name`.
 - Letting `unsafe` blocks grow. One call per block, results assigned
   out, reasoning in a comment.
 
@@ -467,9 +514,12 @@ should accompany each one explaining why the operation is sound.
   foreign call. Convert it to your own error type in the wrapper.
 - `#[c]` gives a struct the platform C layout; `#[packed]` removes
   padding. Check layouts with `@size_of`, `@align_of`, `@offset_of`.
-- `builtin.os`, `builtin.arch`, `builtin.ptr_bits`, `builtin.endian`,
-  and `builtin.mode` drive conditional compilation through ordinary
-  `if`, with dead branches pruned. Branch on them; do not print them.
+- `builtin.os`, `builtin.arch`, `builtin.abi`, `builtin.ptr_bits`,
+  `builtin.endian`, `builtin.optimize`, `builtin.compiler_version`,
+  and `builtin.target_name` are per-compilation facts. They drive
+  conditional compilation through ordinary `if`, with dead branches
+  pruned, and they also work as ordinary runtime values. There is no
+  `builtin.mode`; the `--mode` flag keeps its name.
 - `asm("...")` is inline assembly inside `unsafe`, with side effects
   assumed and no `volatile` keyword. SIMD is planned; asm is the path
   until then.

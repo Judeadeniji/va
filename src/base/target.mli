@@ -1,33 +1,57 @@
-(** Compile target description. Pure data; no host probing and no I/O. *)
+(** Compile target description. Pure data; no host probing and no I/O.
 
-type os = Linux | Macos | Windows | Freebsd | Freestanding
+    The [abi] fact names the C ABI a program opted into, if any. The default is
+    no C ABI on Linux, macOS, FreeBSD, WASI, and freestanding targets, and
+    [Msvc] on Windows. Selecting an ABI is how a program asks for libc or CRT
+    interop; nothing links a C library by default. *)
+
+type os = Linux | Macos | Windows | Freebsd | Wasi | Freestanding
 type arch = X86_64 | Aarch64 | Riscv64 | X86 | Arm | Wasm32
+type abi = Gnu | Musl | Msvc | Abi_none
 type endian = Little | Big
-type mode = Debug | Release_safe | Release_fast | Release_small
+type optimize = Debug | Release_safe | Release_fast | Release_small
 
 type t = {
   os : os;
   arch : arch;
+  abi : abi;
   endian : endian;
   ptr_bits : int;
-  mode : mode;
+  optimize : optimize;
   freestanding : bool;
 }
 
+val compiler_version : string
 val all_os : os list
 val all_arch : arch list
+val all_abi : abi list
 val is_unix : os -> bool
 val entry_symbol : os -> string
+val default_abi : os -> abi
 
 (** Canonical LLVM target triple for this target. *)
 
 val triple : t -> string
 val os_to_string : os -> string
 val arch_to_string : arch -> string
-val mode_to_string : mode -> string
+val abi_to_string : abi -> string
+val endian_to_string : endian -> string
+val optimize_to_string : optimize -> string
 
-(** [parse "<arch>-<os>"] returns a debug, non-freestanding target. *)
+(** Canonical VA target name, [<arch>-<os>-<abi>]. *)
+
+val target_name : t -> string
+val make : arch:arch -> os:os -> abi:abi -> t
+
+(** [parse "<arch>-<os>"] uses the default ABI for the OS;
+    [parse "<arch>-<os>-<abi>"] selects one explicitly. Both return a debug,
+    non-freestanding target. *)
 
 val parse : string -> t option
 val default : t
 val show : t -> string
+
+(** The [builtin] facts for this target, one [name: value] per line. This is
+    exactly what [va dump --builtin] prints. *)
+
+val builtin_facts : t -> string

@@ -162,7 +162,7 @@ let classify ctx ty =
         match ctx.T.target.Va_base.Target.os with
         | Va_base.Target.Windows -> classify_win64 ctx ty
         | Va_base.Target.Linux | Va_base.Target.Macos | Va_base.Target.Freebsd
-        | Va_base.Target.Freestanding ->
+        | Va_base.Target.Wasi | Va_base.Target.Freestanding ->
             classify_sysv ctx ty)
     | Va_base.Target.Aarch64 -> classify_aapcs ctx ty
     | Va_base.Target.Riscv64 | Va_base.Target.X86 | Va_base.Target.Arm
@@ -186,7 +186,7 @@ let byval_attr ctx ty =
       match ctx.T.target.Va_base.Target.os with
       | Va_base.Target.Windows -> ""
       | Va_base.Target.Linux | Va_base.Target.Macos | Va_base.Target.Freebsd
-      | Va_base.Target.Freestanding ->
+      | Va_base.Target.Wasi | Va_base.Target.Freestanding ->
           Printf.sprintf " byval(%s)" (T.llvm_ty ctx ty))
   | Va_base.Target.Aarch64 | Va_base.Target.Riscv64 | Va_base.Target.X86
   | Va_base.Target.Arm | Va_base.Target.Wasm32 ->

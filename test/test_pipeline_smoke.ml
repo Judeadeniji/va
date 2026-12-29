@@ -18,7 +18,7 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
          in
          go 0))
     [
-      "target triple = \"x86_64-unknown-linux-gnu\"";
+      "target triple = \"x86_64-unknown-linux\"";
       "define i32 @main()";
       "ret i32 42";
       "define i32 @__va_main_entry()";
@@ -39,7 +39,7 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
       %v0: i32 = const 42
       return %v0
     }
-    ll has target triple = "x86_64-unknown-linux-gnu": true
+    ll has target triple = "x86_64-unknown-linux": true
     ll has define i32 @main(): true
     ll has ret i32 42: true
     ll has define i32 @__va_main_entry(): true
@@ -58,7 +58,8 @@ let contains ~needle haystack =
   in
   go 0
 
-let target arch os = { Va_base.Target.default with arch; os }
+let target arch os =
+  { Va_base.Target.default with arch; os; abi = Va_base.Target.default_abi os }
 
 let%expect_test "target-specific entry stubs" =
   let cases =
@@ -66,7 +67,7 @@ let%expect_test "target-specific entry stubs" =
       ( "linux-x86_64",
         target Va_base.Target.X86_64 Va_base.Target.Linux,
         [
-          "target triple = \"x86_64-unknown-linux-gnu\"";
+          "target triple = \"x86_64-unknown-linux\"";
           "define void @_start()";
           "\"syscall\"";
           "i64 231";
@@ -133,15 +134,28 @@ let%expect_test "target parsing" =
       | None -> print_endline (s ^ " -> invalid"))
     [
       "x86_64-linux";
+      "x86_64-linux-gnu";
+      "x86_64-linux-musl";
+      "x86_64-windows";
+      "x86_64-windows-none";
       "aarch64-macos";
+      "wasm32-wasi";
       "wasm32-freestanding";
+      "x86_64-linux-plan9";
       "mips-linux";
       "x86_64";
     ];
   [%expect
     {|
-    x86_64-linux -> x86_64-linux/debug 64b
-    aarch64-macos -> aarch64-macos/debug 64b
-    wasm32-freestanding -> wasm32-freestanding/debug 32b
+    x86_64-linux -> x86_64-linux-none/debug 64b
+    x86_64-linux-gnu -> x86_64-linux-gnu/debug 64b
+    x86_64-linux-musl -> x86_64-linux-musl/debug 64b
+    x86_64-windows -> x86_64-windows-msvc/debug 64b
+    x86_64-windows-none -> x86_64-windows-none/debug 64b
+    aarch64-macos -> aarch64-macos-none/debug 64b
+    wasm32-wasi -> wasm32-wasi-none/debug 32b
+    wasm32-freestanding -> wasm32-freestanding-none/debug 32b
+    x86_64-linux-plan9 -> invalid
     mips-linux -> invalid
-    x86_64 -> invalid |}]
+    x86_64 -> invalid
+    |}]

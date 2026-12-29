@@ -103,12 +103,12 @@ let unix_syscall (t : Target.t) : syscall option =
   | ( (Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86 | Target.Arm),
       Target.Windows )
   | ( (Target.X86_64 | Target.Aarch64 | Target.Riscv64 | Target.X86 | Target.Arm),
-      Target.Freestanding )
+      (Target.Wasi | Target.Freestanding) )
   | Target.Wasm32, (Target.Linux | Target.Macos | Target.Freebsd)
   | Target.X86, Target.Macos
   | Target.Arm, Target.Macos
   | Target.Riscv64, Target.Macos
-  | Target.Wasm32, (Target.Windows | Target.Freestanding) ->
+  | Target.Wasm32, (Target.Windows | Target.Wasi | Target.Freestanding) ->
       None
 
 let unix_entry (sys : syscall) =
@@ -209,7 +209,7 @@ let emit (t : Target.t) =
   | None -> (
       match t.os with
       | Target.Windows -> windows_entry ()
-      | Target.Freestanding -> trap_entry ()
+      | Target.Wasi | Target.Freestanding -> trap_entry ()
       | Target.Linux | Target.Macos | Target.Freebsd -> (
           match unix_syscall t with
           | Some sys -> unix_entry sys

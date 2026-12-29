@@ -3,7 +3,31 @@
    io.sink(). No libc: raw write syscall / WriteFile, like __va_write. *)
 open Va_base
 
-let emit (t : Target.t) ~(syscall : (string * string * int * bool) option) =
+(* On 32-bit targets a template [sext i32 %x to i32] is not a valid
+   cast; rewrite same-width sign extensions as an add of zero. *)
+let fix_same_width_casts text =
+  let needle = "sext i32 %" in
+  let n = String.length text and m = String.length needle in
+  let buf = Buffer.create n in
+  let rec go i =
+    if i >= n then Buffer.contents buf
+    else if i + m <= n && String.sub text i m = needle then (
+      match String.index_from_opt text (i + m) ' ' with
+      | Some j when j + 8 <= n && String.sub text j 8 = " to i32\n" ->
+          Buffer.add_string buf "add i32 %";
+          Buffer.add_string buf (String.sub text (i + m) (j - i - m));
+          Buffer.add_string buf ", 0\n";
+          go (j + 8)
+      | _ ->
+          Buffer.add_char buf text.[i];
+          go (i + 1))
+    else (
+      Buffer.add_char buf text.[i];
+      go (i + 1))
+  in
+  go 0
+
+let emit_raw (t : Target.t) ~(syscall : (string * string * int * bool) option) =
   let bits = t.ptr_bits in
   let write_fd =
     match t.os with
@@ -49,7 +73,8 @@ err:
 }
 |}
           bits bits bits bits bits bits bits bits bits bits bits bits bits
-    | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> (
+    | Target.Linux | Target.Macos | Target.Freebsd | Target.Wasi
+    | Target.Freestanding -> (
         match syscall with
         | Some (asm, constraints, write_nr, true) ->
             Printf.sprintf
@@ -167,7 +192,7 @@ done:
 |}
     | _ -> (
         match t.os with
-        | Target.Windows | Target.Freestanding ->
+        | Target.Windows | Target.Wasi | Target.Freestanding ->
             {|
 define void @__va_flush_libc(i32 %status) {
 entry:
@@ -198,7 +223,9 @@ done:
     | Target.Windows ->
         "@_fltused = global i32 0\n"
         ^ "define void @__chkstk() {\nentry:\n  ret void\n}\n"
-    | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> "")
+    | Target.Linux | Target.Macos | Target.Freebsd | Target.Wasi
+    | Target.Freestanding ->
+        "")
   ^ write_fd ^ flush_libc
   ^ Printf.sprintf
       {|
@@ -742,3 +769,5 @@ entry:
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits bits bits bits bits bits bits bits bits bits bits bits bits bits
       bits bits bits bits bits bits bits bits bits bits bits
+
+let emit t ~syscall = fix_same_width_casts (emit_raw t ~syscall)

@@ -112,7 +112,7 @@ let checked_binop st op ty =
   match op with
   | Div | Rem | Shl | Shr -> true
   | Add | Sub | Mul -> (
-      match (ty, st.B.target.Target.mode) with
+      match (ty, st.B.target.Target.optimize) with
       | Hir.Ty_int _, Target.Release_fast -> false
       | Hir.Ty_int _, _ -> true
       | _ -> false)

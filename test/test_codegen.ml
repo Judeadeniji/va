@@ -86,7 +86,7 @@ fn main(): i32 { return unsafe { va_add(20, 22) } - 42 }|}
 
 let%expect_test "codegen release-fast still bounds checks" =
   let target =
-    { Test_harness.default_target with mode = Va_base.Target.Release_fast }
+    { Test_harness.default_target with optimize = Va_base.Target.Release_fast }
   in
   let ll =
     Test_harness.llvm_ir_of_string ~target

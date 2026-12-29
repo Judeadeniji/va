@@ -138,7 +138,8 @@ let rec check_pattern_kind checker ctx env ty mutable_ decl (pat : Ast.pattern)
           | None -> (
               let builtin_path =
                 match enum_path with
-                | [ (("Os" | "Arch" | "Endian" | "BuildMode") as name) ] ->
+                | [ (("Os" | "Arch" | "Abi" | "Endian" | "Optimize") as name) ]
+                  ->
                     Some [ "builtin"; name ]
                 | [ "builtin"; _ ] -> Some enum_path
                 | _ -> None

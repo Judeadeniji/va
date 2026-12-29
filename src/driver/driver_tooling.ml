@@ -12,7 +12,7 @@ let target_of_config (config : Cli.config) =
   let base =
     match config.target with Some target -> target | None -> Target.default
   in
-  { base with mode = config.mode; freestanding = config.freestanding }
+  { base with optimize = config.optimize; freestanding = config.freestanding }
 
 let doc config =
   match config.Cli.source with

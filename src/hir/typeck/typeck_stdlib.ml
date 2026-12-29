@@ -11,14 +11,17 @@ let fn_ty params ret : Hir.ty =
 
 let param name ty = (Some name, ty, false)
 let rest_param name ty = (Some name, Hir.Ty_slice (ty, true), true)
+let builtin_type_names = [ "Os"; "Arch"; "Abi"; "Endian"; "Optimize" ]
 
 let builtin_member_ty = function
   | "os" -> Some (Hir.Ty_named [ "builtin"; "Os" ])
   | "arch" -> Some (Hir.Ty_named [ "builtin"; "Arch" ])
+  | "abi" -> Some (Hir.Ty_named [ "builtin"; "Abi" ])
   | "endian" -> Some (Hir.Ty_named [ "builtin"; "Endian" ])
-  | "mode" -> Some (Hir.Ty_named [ "builtin"; "BuildMode" ])
+  | "optimize" -> Some (Hir.Ty_named [ "builtin"; "Optimize" ])
   | "ptr_bits" -> Some (Hir.Ty_int Hir.U8)
   | "compiler_version" -> Some Hir.Ty_str
+  | "target_name" -> Some Hir.Ty_str
   | _ -> None
 
 let io_error = Hir.Ty_named [ "io"; "IoError" ]
@@ -135,6 +138,7 @@ let module_member_ty module_name member =
 
 let method_ty ~struct_fields ctx ty name =
   match (ty, name) with
+  | Hir.Ty_named [ "builtin"; "Os" ], "is_unix" -> Some (fn_ty [] Hir.Ty_bool)
   | Hir.Ty_join_handle inner, "join" ->
       Some
         (fn_ty [] (Hir.Ty_error_union (inner, [ [ "thread"; "PanicError" ] ])))

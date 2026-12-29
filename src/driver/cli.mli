@@ -33,11 +33,12 @@ type config = {
   command : command;
   target : Va_base.Target.t option;
   freestanding : bool;
-  mode : Va_base.Target.mode;
+  optimize : Va_base.Target.optimize;
   source : string option;
   dump_mir : bool;
   dump_llvm : bool;
   dump_asm : bool;
+  dump_builtin : bool;
   message_format : [ `Human | `Json ];
   error_limit : int;
   filter : string option;

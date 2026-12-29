@@ -24,7 +24,7 @@ exit nonzero with diagnostics.
   $ ../../src/main.exe dump --asm main.va | grep -cE '^main:'
   1
   $ ../../src/main.exe dump --llvm --asm main.va; echo "exit=$?"
-  error: choose only one of --mir, --llvm, or --asm for `va dump`
+  error: choose only one of --mir, --llvm, --asm, or --builtin for `va dump`
   Try `va help` for the list of commands.
   exit=2
   $ ../../src/main.exe build --llvm main.va; echo "exit=$?"
@@ -32,7 +32,7 @@ exit nonzero with diagnostics.
   Try `va help` for the list of commands.
   exit=2
   $ ../../src/main.exe help dump | grep -E -- '--llvm|--asm'
-    va dump [ENTRY] [--mir | --llvm | --asm] [-o FILE]
+    va dump [ENTRY] [--mir | --llvm | --asm | --builtin] [-o FILE]
     va dump --llvm -o main.ll main.va
     va dump --llvm main.va
     va dump --asm main.va

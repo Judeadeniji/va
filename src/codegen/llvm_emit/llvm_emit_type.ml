@@ -67,12 +67,36 @@ let struct_fields ctx ty =
   | Hir.Ty_invalid ->
       None
 
+(* The closed [builtin] enums have no declaration in the module, so
+   their variant lists live here for tag computation. Order matches
+   the language definition and the HIR surface table. *)
+let builtin_variant_names = function
+  | [ "builtin"; "Os" ] ->
+      Some [ "linux"; "macos"; "windows"; "freebsd"; "wasi"; "freestanding" ]
+  | [ "builtin"; "Arch" ] ->
+      Some [ "x86_64"; "aarch64"; "riscv64"; "x86"; "arm"; "wasm32" ]
+  | [ "builtin"; "Abi" ] -> Some [ "gnu"; "musl"; "msvc"; "none" ]
+  | [ "builtin"; "Endian" ] -> Some [ "little"; "big" ]
+  | [ "builtin"; "Optimize" ] ->
+      Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
+  | _ -> None
+
 let enum_variants ctx ty =
   match resolve_alias ctx ty with
   | Hir.Ty_named path -> (
       match decl_of ctx path with
       | Some (Mir.Decl_enum (_, _, _, variants)) -> Some variants
-      | Some (Mir.Decl_struct _) | Some (Mir.Decl_alias _) | None -> None)
+      | Some (Mir.Decl_struct _) | Some (Mir.Decl_alias _) -> None
+      | None ->
+          Option.map
+            (List.map (fun vname ->
+                 {
+                   Hir.vname;
+                   vpayload = [];
+                   vdiscriminant = None;
+                   vspan = Va_base.Span.dummy;
+                 }))
+            (builtin_variant_names path))
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
   | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
@@ -411,7 +435,7 @@ let rec llvm_ty ctx ty =
       | Some (Mir.Decl_alias (_, inner)) -> llvm_ty ctx inner
       | None -> (
           match path with
-          | [ "builtin"; _ ] -> "i32"
+          | [ "builtin"; _ ] -> "{ i32, [0 x i8] }"
           | [ "mem"; "Allocator" ]
           | [ "io"; "Reader" ]
           | [ "io"; "Writer" ]

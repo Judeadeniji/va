@@ -145,8 +145,8 @@ let emit_instr st (instr : Mir.instr) =
         V.convert st index (S.operand st index) (Hir.Ty_int Hir.Isize)
       in
       assign_typed st result
-        (Printf.sprintf "getelementptr %s, ptr %s, i64 %s" (T.llvm_ty ctx elem)
-           ptr idx)
+        (Printf.sprintf "getelementptr %s, ptr %s, i%d %s" (T.llvm_ty ctx elem)
+           ptr (T.ptr_bits ctx) idx)
   | Mir.Binary (op, a, b, checked) -> Ops.binary st result op a b checked unwind
   | Mir.Unary (op, a) -> (
       let ll = T.llvm_ty ctx a.Mir.vty in
@@ -322,8 +322,8 @@ let emit_instr st (instr : Mir.instr) =
           in
           let start_ptr = S.fresh st in
           S.line st
-            (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 %s" start_ptr
-               (T.llvm_ty ctx elem) ptr start_op);
+            (Printf.sprintf "  %s = getelementptr %s, ptr %s, i%d %s" start_ptr
+               (T.llvm_ty ctx elem) ptr (T.ptr_bits ctx) start_op);
           let len_op =
             V.convert st len (S.operand st len) (Hir.Ty_int Hir.Usize)
           in

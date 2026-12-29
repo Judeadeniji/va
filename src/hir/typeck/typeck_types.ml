@@ -295,6 +295,19 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                     re-export a module, and the type must be `pub`. Import the \
                     defining module directly");
               Hir.Ty_named names)
+      | [ alias; type_name ]
+        when alias = "builtin" || module_id_of_alias ctx alias = "builtin" ->
+          if List.mem type_name Typeck_stdlib.builtin_type_names then
+            Hir.Ty_named [ "builtin"; type_name ]
+          else (
+            error ctx "E0320" ty.tspan
+              (if type_name = "BuildMode" then
+                 "`builtin.BuildMode` does not exist. Use `builtin.Optimize`"
+               else
+                 "module `builtin` has no type `" ^ type_name
+                 ^ "`. The builtin types are: "
+                 ^ String.concat ", " Typeck_stdlib.builtin_type_names);
+            Hir.Ty_named [ "builtin"; type_name ])
       | [ "thread"; "JoinHandle" ] ->
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";

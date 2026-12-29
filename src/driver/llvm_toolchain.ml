@@ -101,7 +101,7 @@ let link ?(libs = []) (target : Target.t) ~obj ~output =
         [ "--no-entry"; "--export-all"; "--allow-undefined"; "-o"; output; obj ]
   | _, _ -> (
       match target.os with
-      | Target.Linux | Target.Freebsd | Target.Freestanding ->
+      | Target.Linux | Target.Freebsd | Target.Wasi | Target.Freestanding ->
           run_command "ld.lld"
             ([ "-e"; Target.entry_symbol target.os; "-o"; output; obj ]
             @ (if libs <> [] && target.arch = Target.X86_64 then
@@ -195,7 +195,7 @@ let build ~libs ~(target : Target.t) ~llvm_ir ~output =
                         (run_command "llc"
                            [
                              "-filetype=obj";
-                             (match target.mode with
+                             (match target.optimize with
                              | Target.Debug -> "-O0"
                              | Target.Release_safe -> "-O2"
                              | Target.Release_fast -> "-O3"

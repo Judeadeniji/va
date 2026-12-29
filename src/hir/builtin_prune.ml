@@ -38,8 +38,24 @@ let member_value (target : Target.t) = function
         (match target.endian with
         | Target.Little -> "little"
         | Target.Big -> "big")
-  | "mode" -> Some (Target.mode_to_string target.mode)
+  | "abi" -> Some (Target.abi_to_string target.abi)
+  | "optimize" -> Some (Target.optimize_to_string target.optimize)
   | "ptr_bits" -> Some (string_of_int target.ptr_bits)
+  | "compiler_version" -> Some ("\"" ^ Target.compiler_version ^ "\"")
+  | "target_name" -> Some ("\"" ^ Target.target_name target ^ "\"")
+  | _ -> None
+
+(* Valid compared values per member. A misspelled variant must not
+   fold to false and vanish: the condition stays unpruned so type
+   checking reports the spelling. *)
+let valid_values = function
+  | "os" ->
+      Some [ "linux"; "macos"; "windows"; "freebsd"; "wasi"; "freestanding" ]
+  | "arch" -> Some [ "x86_64"; "aarch64"; "riscv64"; "x86"; "arm"; "wasm32" ]
+  | "abi" -> Some [ "gnu"; "musl"; "msvc"; "none" ]
+  | "endian" -> Some [ "little"; "big" ]
+  | "optimize" ->
+      Some [ "debug"; "release_safe"; "release_fast"; "release_small" ]
   | _ -> None
 
 let builtin_member ~aliases (e : Ast.expr) =
@@ -81,10 +97,14 @@ let rec eval_condition (target : Target.t) ~aliases (e : Ast.expr) =
       let attempt x y =
         match (builtin_member ~aliases x, compared_value y) with
         | Some member, Some value -> (
-            match member_value target member with
-            | Some actual ->
-                Some (if op = Ast.Eq then actual = value else actual <> value)
-            | None -> None)
+            match valid_values member with
+            | Some values when not (List.mem value values) -> None
+            | _ -> (
+                match member_value target member with
+                | Some actual ->
+                    Some
+                      (if op = Ast.Eq then actual = value else actual <> value)
+                | None -> None))
         | _ -> None
       in
       match attempt a b with Some _ as r -> r | None -> attempt b a)
@@ -160,7 +180,27 @@ let rec prune_expr (target : Target.t) ~aliases (e : Ast.expr) : Ast.expr =
                     ife.if_else;
               })
     | Ast.Expr_switch (scrut, arms) -> (
-        match switch_value target ~aliases scrut with
+        let arms_valid =
+          match builtin_member ~aliases scrut with
+          | Some member -> (
+              match valid_values member with
+              | Some values ->
+                  List.for_all
+                    (fun (arm : Ast.arm) ->
+                      match arm.arm_pat with
+                      | None -> true
+                      | Some { Ast.pat_desc = Ast.Pat_path path; _ } -> (
+                          match List.rev path with
+                          | last :: _ -> List.mem last.name values
+                          | [] -> false)
+                      | Some _ -> true)
+                    arms
+              | None -> true)
+          | None -> true
+        in
+        match
+          if arms_valid then switch_value target ~aliases scrut else None
+        with
         | Some value -> (
             let rec pick = function
               | [] -> None

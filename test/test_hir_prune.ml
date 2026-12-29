@@ -99,3 +99,94 @@ fn switched(flag: bool): i32 {
 }
 |};
   [%expect {| ok |}]
+
+let%expect_test "abi and optimize facts prune, mode is gone" =
+  Test_harness.print_hir_errors
+    {|const builtin = @import("builtin")
+fn abi(): i32 {
+    return if builtin.abi == .none { 1 } else { missing_libc_value() }
+}
+fn opt(): i32 {
+    return if builtin.optimize == builtin.Optimize.debug { 2 } else { missing_release_value() }
+}
+fn wasi(): i32 {
+    return if builtin.os == .wasi { missing_wasi_value() } else { 3 }
+}
+|};
+  Test_harness.print_hir_errors
+    {|const builtin = @import("builtin")
+fn f(): i32 {
+    const m = builtin.mode
+    return 0
+}
+|};
+  [%expect {|
+    ok
+    E0202: `builtin.mode` does not exist. Use `builtin.optimize`, which is one of `builtin.Optimize.debug`, `release_safe`, `release_fast`, or `release_small`. The `--mode` command line flag keeps its name
+    |}]
+
+let%expect_test "misspelled builtin variant errors instead of pruning" =
+  Test_harness.print_hir_errors
+    {|const builtin = @import("builtin")
+fn f(): i32 {
+    return if builtin.os == builtin.Os.linx { 1 } else { 0 }
+}
+|};
+  Test_harness.print_hir_errors
+    {|const builtin = @import("builtin")
+fn f(os: builtin.Os): i32 {
+    return switch os {
+        case Os.linux { 1 }
+        case Os.macos { 2 }
+        case Os.windows { 3 }
+        case Os.freebsd { 4 }
+        case Os.wasi { 5 }
+        case Os.freestanding { 6 }
+    }
+}
+fn g(abi: builtin.Abi): i32 {
+    return switch abi {
+        case Abi.gnu { 1 }
+    }
+}
+|};
+  [%expect {|
+    E0203: `linx` is not a variant of builtin.Os. The variants are: linux, macos, windows, freebsd, wasi, freestanding
+    E0316: non-exhaustive switch over builtin.Abi: missing musl, msvc, none. Add a case for each missing variant, or an else arm
+    |}]
+
+let%expect_test "builtin facts materialize as MIR constants" =
+  Test_harness.print_mir
+    {|const builtin = @import("builtin")
+fn bits(): u8 { return builtin.ptr_bits }
+fn target(): str { return builtin.target_name }
+fn unix(): bool { return builtin.os.is_unix() }
+|};
+  [%expect {|
+    global builtin: (module builtin)
+
+    fn init.builtin(): (module builtin) {
+    bb0 entry:
+      %v0: str = const "builtin"
+      %v1: (module builtin) = intrinsic @import(%v0)
+      return %v1
+    }
+
+    fn bits(): u8 {
+    bb0 entry:
+      %v0: u8 = const 64
+      return %v0
+    }
+
+    fn target(): str {
+    bb0 entry:
+      %v0: str = const "x86_64-linux-none"
+      return %v0
+    }
+
+    fn unix(): bool {
+    bb0 entry:
+      %v0: bool = const true
+      return %v0
+    }
+    |}]

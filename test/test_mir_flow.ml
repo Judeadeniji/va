@@ -73,7 +73,7 @@ let%expect_test "unreachable code" =
   let target =
     {
       Test_harness.default_target with
-      Va_base.Target.mode = Va_base.Target.Release_safe;
+      Va_base.Target.optimize = Va_base.Target.Release_safe;
     }
   in
   print_endline "unreachable after return:";

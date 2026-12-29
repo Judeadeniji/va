@@ -214,8 +214,17 @@ fmt.println("value {}", [42])?
   the source; filter with `--filter TEXT`.
 - `va dump` is the one dump mechanism: `va dump prog.va` for MIR,
   `va dump --llvm prog.va`, `va dump --asm prog.va`, `-o FILE` to write a
-  file. There are no `--emit-*` flags; using one is an error pointing at
-  the `va dump` equivalent for the common spellings.
+  file. `va dump --builtin` prints the builtin target facts for the
+  selected `--target` and `--mode` and needs no entry file. There are
+  no `--emit-*` flags; using one is an error pointing at the `va dump`
+  equivalent for the common spellings.
+- Builtin facts are `builtin.os` (including `wasi`), `builtin.arch`,
+  `builtin.abi` (gnu, musl, msvc, or none), `builtin.endian`,
+  `builtin.ptr_bits`, `builtin.optimize`, `builtin.compiler_version`,
+  and `builtin.target_name`. There is no `builtin.mode` or
+  `builtin.BuildMode`; the `--mode` flag keeps its name. Targets are
+  `ARCH-OS[-ABI]`; the default ABI is `none` except on Windows
+  (`msvc`), and VA links no libc by default.
 - Binary naming: `prog.va` builds `prog` (`prog.exe` on Windows,
   `prog.wasm` for wasm), never `a.out`. `-o NAME` overrides. Package builds
   use the package name.

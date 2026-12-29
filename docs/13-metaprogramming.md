@@ -87,9 +87,16 @@ comptime if (builtin.os == .linux) {
 }
 ```
 
-`builtin` exposes `os`, `arch`, `endian`, `mode` (debug/release), and
-`compiler_version`. Anything else comes from the manifest as a compile-time
-constant.
+`builtin` exposes `os` (including `wasi`), `arch`, `abi`, `endian`,
+`ptr_bits`, `optimize` (debug or a release flavour; there is no
+`builtin.mode`, though the `--mode` flag keeps its name),
+`compiler_version`, and `target_name`. The enums are closed, the facts
+are per compilation, and they are not user-settable. A branch may skip
+typechecking only when the target facts alone prove it dead; a
+non-target part of a mixed condition is unknown, so
+`TRACE && builtin.os == .linux` is skipped on Windows and checked on
+Linux even if `TRACE` is false at runtime (decision 0079). Anything
+else comes from the manifest as a compile-time constant.
 
 **Why.** A textual preprocessor is a second language with its own scoping and
 its own error messages. Compile-time `if` uses the real parser and the real

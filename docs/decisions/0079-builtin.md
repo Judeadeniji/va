@@ -1,0 +1,187 @@
+# 0079: Builtin target facts, ABI selection, and no libc by default
+
+Status: Accepted (user rulings 2026-12-29; M1 implemented 2026-12-29)
+
+## Context
+
+`builtin` exposed `os`, `arch`, `endian`, `ptr_bits`, `mode`, and
+`compiler_version` as branch conditions, but the values did not
+materialize at runtime: printing `builtin.arch` or `builtin.ptr_bits`
+produced invalid LLVM, and there was no way to ask which C ABI a
+program had opted into, because the target had no ABI dimension at
+all. Linux targets silently used the `unknown-linux-gnu` LLVM triple
+even though VA links no libc by default. This decision settles the
+fact surface, the defaults, and the pruning rule that later slices
+implement in full.
+
+The governing principle is unchanged and now explicit: **no libc by
+default, libc opt-in.** A VA program links no C library unless the
+programmer asks for one, by selecting a C ABI target and linking the
+library. A default Linux build that depends on libc is a bug.
+
+## Decision
+
+### D1: WASI is an OS, and the ABI is its own fact
+
+`builtin.Os` is `{ linux, macos, windows, freebsd, wasi, freestanding }`.
+WASI is an operating system value, not an ABI value and not a flavour
+of freestanding. `builtin.Abi` is a separate closed enum:
+`{ gnu, musl, msvc, none }`. The ABI fact names the C ABI the program
+opted into. `none` means no C ABI was selected and no C library is
+implied.
+
+### D2: `builtin.optimize`, not `builtin.mode`
+
+The build-mode fact is `builtin.optimize`, of type
+`builtin.Optimize { debug, release_safe, release_fast, release_small }`.
+`builtin.mode` and `builtin.BuildMode` do not exist; using either is a
+plain diagnostic that names `builtin.optimize` or `builtin.Optimize`.
+The `--mode` command line flag and the `--release-safe`,
+`--release-fast`, and `--release-small` flags keep their names. Only
+the language surface was renamed.
+
+### D3: Pruning must be proven by target facts alone
+
+A branch may skip type checking only when the target facts alone
+prove it dead. Any non-target part of the condition is treated as
+unknown, not as true or false, and the reasoning is three-valued:
+a known false conjunct kills a conjunction, a known true disjunct
+settles a disjunction, and anything else is unknown and checked.
+
+The example that fixes the semantics is
+`if TRACE && builtin.os == .linux`, where `TRACE` is an ordinary
+runtime value. On Windows the OS fact is false, so the conjunction is
+false whatever `TRACE` is, and the branch body is skipped without
+type checking. On Linux the OS fact is true and `TRACE` is unknown,
+so the branch is checked, even if `TRACE` happens to be false at
+runtime. The rule is not causal and does not ask why the branch would
+run; it asks only what the target facts prove.
+
+M1 implements the constants and keeps the existing pruning, which
+only folds conditions made entirely of builtin facts. The general
+three-valued rule for mixed conditions is M2. Until M2, a mixed
+condition is simply checked, which is the safe side of the rule.
+
+### D4: Facts are not user-settable
+
+There is no flag, manifest key, or source form that overrides a
+builtin fact. The facts describe the compilation the compiler is
+actually performing. To compile for different facts, compile for a
+different target or mode.
+
+### D5: The enums are closed
+
+`Os`, `Arch`, `Abi`, `Endian`, and `Optimize` are closed. Users
+cannot add variants, and a `switch` over one must cover every variant
+or have an `else` arm. A misspelled variant is an error that lists
+the real variants; it never folds to false and disappears. Adding a
+variant is a language change, because it can break exhaustive
+switches in existing code.
+
+### D6: Facts are per compilation
+
+Facts are fixed for one compilation: one target, one ABI, one
+optimize value. A multi-target build is several compilations, each
+with its own facts. There is no runtime query that could disagree
+with the compile-time facts, because runtime reads materialize as
+the same constants.
+
+### D7: Declared targets and unspecified dependencies
+
+A package may declare the targets it supports. A dependency that
+does not specify targets applies to every declared target. Building
+several declared targets happens sequentially first (M3); a parallel
+build matrix is a later optimization, not part of the semantics.
+
+### D8: Default ABIs, and what they link
+
+| OS | Default ABI | Explicit alternatives |
+| --- | --- | --- |
+| linux | `none` | `gnu`, `musl` |
+| windows | `msvc` | `none` |
+| macos | `none` | none |
+| freebsd | `none` | none |
+| wasi | `none` | none |
+| freestanding | `none` | none |
+
+Targets are written `<arch>-<os>` or `<arch>-<os>-<abi>`, for example
+`x86_64-linux`, `x86_64-linux-gnu`, `x86_64-windows-none`, and
+`wasm32-wasi`. The canonical target name always includes the ABI:
+`x86_64-linux-none`. The LLVM triple follows the ABI:
+`x86_64-unknown-linux` for `none`, `x86_64-unknown-linux-gnu` and
+`x86_64-unknown-linux-musl` for the libc ABIs, and
+`x86_64-pc-windows-msvc` or `x86_64-pc-windows` on Windows.
+
+Selecting `gnu`, `musl`, or `msvc` records the C ABI the program is
+built for. In M1 it does not by itself link a C library; linking is
+still explicit, for example `-lc`. Automatic libc or CRT linking for
+an opted-in ABI belongs to the C interop design, which is design
+only at this point and follows the same principle: the C library is
+a guest the program invites, never a default dependency.
+
+macOS is the documented exception in form, not in principle. Raw
+syscalls are not a stable interface on macOS, so `libSystem` is the
+OS interface, in the same role as raw syscalls on Linux and
+`kernel32` on Windows. Using it is not a libc dependence in the VA
+sense, and the macOS ABI fact remains `none`.
+
+## The fact surface
+
+`@import("builtin")` exposes, per compilation:
+
+- `builtin.os: builtin.Os`
+- `builtin.arch: builtin.Arch`
+- `builtin.abi: builtin.Abi`
+- `builtin.endian: builtin.Endian`
+- `builtin.ptr_bits: u8` (32 or 64)
+- `builtin.optimize: builtin.Optimize`
+- `builtin.compiler_version: str`
+- `builtin.target_name: str` (the canonical `<arch>-<os>-<abi>` name)
+- `builtin.os.is_unix(): bool`, true for linux, macos, and freebsd,
+  false for windows, wasi, and freestanding
+
+All of these are ordinary values as well as branch conditions.
+Runtime reads materialize as constants: enum facts as their variant
+tag in declaration order, `ptr_bits` as an integer, and the string
+facts as string literals. `va dump --builtin` prints the facts for
+the selected target and mode and needs no entry file. `va targets`
+lists targets with their ABI and the selected optimize value, and
+`va env` shows the selected target, ABI, and optimize value.
+
+## Findings recorded with M1
+
+Linux: a hello-world build is statically linked with no dynamic
+section and no `NEEDED` entries. It does not depend on libc. The
+runtime keeps a weak reference to C `exit` so that a program which
+does link libc flushes C stdio on the way out; a weak reference
+pulls in no library by itself.
+
+Windows: the entry symbol is named `WinMainCRTStartup`, which is
+conventionally the CRT entry point, so the name implies a CRT. The
+link does not pull one in. VA defines that symbol itself, links with
+`/nodefaultlib`, and imports only `kernel32` through a synthesized
+import library. No CRT library is linked. The proposal, for a later
+slice, is to make the Windows default ABI `none` with the `kernel32`
+interface and a VA-named entry symbol, keeping `msvc` as the opt-in
+for programs that want the CRT. M1 keeps the `msvc` default value so
+the fact does not change under existing Windows builds before that
+slice lands.
+
+WASI: the target parses, the facts report `wasi`, and a wasm32-wasi
+build produces a WebAssembly module. The hosted WASI runtime layer
+(fd writes through the WASI syscalls) does not exist yet, so output
+on that target is currently a no-op, like freestanding. That is a
+recorded limitation, not a silent promise.
+
+## Consequences
+
+- Conditional compilation can branch on the C ABI, so libc-specific
+  code is gated on the opt-in that enables it.
+- Printing or storing a builtin fact works, and exhaustive switches
+  over `Os` and `Abi` are checked.
+- The Linux default triple no longer claims a GNU libc the program
+  does not link.
+- Adding an OS or ABI variant later is a breaking change for
+  exhaustive switches, by design (D5).
+- M2 owes the three-valued mixed-condition pruning rule (D3), and M3
+  owes declared-target builds, sequential first (D7).

@@ -110,7 +110,15 @@ let eval_cfg (target : Va_base.Target.t) text =
     in
     match name with
     | "os" | "target_os" ->
-        known (words "linux macos windows freebsd freestanding") os
+        known (words "linux macos windows freebsd wasi freestanding") os
+    | "abi" | "target_abi" ->
+        known
+          (words "gnu musl msvc none")
+          (Va_base.Target.abi_to_string target.abi)
+    | "optimize" ->
+        known
+          (words "debug release_safe release_fast release_small")
+          (Va_base.Target.optimize_to_string target.optimize)
     | "arch" | "target_arch" ->
         known (words "x86_64 aarch64 riscv64 x86 arm wasm32") arch
     | "family" | "target_family" ->
@@ -223,9 +231,17 @@ let classify_section (target : Va_base.Target.t) header errors =
             (* Cargo-style triple: [target.x86_64-linux.dependencies]. *)
             match Va_base.Target.parse middle with
             | Some wanted ->
+                let abi_matches =
+                  (* An ABI in the section name must match; without one,
+                     any ABI for that arch and OS matches. *)
+                  match String.split_on_char '-' middle with
+                  | [ _; _; _ ] -> wanted.abi = target.Va_base.Target.abi
+                  | _ -> true
+                in
                 Deps
                   ( wanted.os = target.Va_base.Target.os
-                    && wanted.arch = target.Va_base.Target.arch,
+                    && wanted.arch = target.Va_base.Target.arch
+                    && abi_matches,
                     Some middle )
             | None -> unsupported ())
       else unsupported ()

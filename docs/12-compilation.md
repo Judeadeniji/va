@@ -79,8 +79,9 @@ or not they exist.
 
 ### D-CMP-5 — Cross-compilation
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Targets are named by triple (`x86_64-linux-gnu`,
-`aarch64-linux-gnu`, `x86_64-windows-msvc`). `va build --target` selects one.
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Targets are named `<arch>-<os>[-<abi>]` (`x86_64-linux`,
+`x86_64-linux-gnu`, `x86_64-windows-msvc`, `wasm32-wasi`); the
+canonical name always includes the ABI, as in `x86_64-linux-none`. `va build --target` selects one.
 The standard library is compiled per target from source; there are no prebuilt
 target libraries in v0.
 
@@ -111,12 +112,30 @@ description via typed compile-time target constants (pruned in MIR/lowering)
 rather than unparsed preprocessor blocks, ensuring all platform branches remain
 syntax- and type-checked.
 
+**Targets and ABI (decision 0079).** A target is `<arch>-<os>` or
+`<arch>-<os>-<abi>`, where the OS is one of linux, macos, windows,
+freebsd, wasi, or freestanding and the ABI is one of `gnu`, `musl`,
+`msvc`, or `none`. No libc by default, libc opt-in: the Linux default
+ABI is `none` (LLVM triple `x86_64-unknown-linux`, no libc linked, and
+a default Linux build depending on libc is a bug), with `gnu` and
+`musl` explicit. macOS, FreeBSD, WASI, and freestanding default to
+`none`; on macOS `libSystem` is the OS interface only, not a libc
+dependence. Windows currently defaults to `msvc` as a fact, but the
+link pulls in no CRT (`/nodefaultlib`, `kernel32` only, VA defines the
+entry symbol itself); the recorded proposal is a future `none` plus
+`kernel32` default with `msvc` as the CRT opt-in. The facts are
+exposed as `builtin.os`, `builtin.arch`, `builtin.abi`,
+`builtin.endian`, `builtin.ptr_bits`, `builtin.optimize`,
+`builtin.compiler_version`, and `builtin.target_name`, are closed and
+per compilation, and are not user-settable. `va dump --builtin` prints
+them for the selected target and mode.
+
 **Why.** Minimum cross-platform support from day 1 without forcing prebuilt
 libraries. Separates target-specific concerns into a target description layer.
 
 ### D-CMP-6 — Build modes
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Three modes selected by distinct flags:
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Three modes selected by distinct flags. The language fact is `builtin.optimize` (`builtin.Optimize`); there is no `builtin.mode`, though the `--mode` flag keeps its name (decision 0079, D2):
 
 | Mode | Flags | Safety checks | Debug info |
 | --- | --- | --- | --- |

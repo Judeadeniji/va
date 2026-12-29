@@ -8,6 +8,7 @@ let macos_aarch64 = target Target.Aarch64 Target.Macos
 let freebsd_x86_64 = target Target.X86_64 Target.Freebsd
 let windows_x86_64 = target Target.X86_64 Target.Windows
 let freestanding_wasm32 = target Target.Wasm32 Target.Freestanding
+let wasi_wasm32 = target Target.Wasm32 Target.Wasi
 
 let accept target path =
   Printf.sprintf "%s -> %b" path (Discovery.accepts target path)
@@ -15,12 +16,13 @@ let accept target path =
 let%expect_test "suffixes_for excludes _unix on non-unix targets" =
   List.iter
     (fun t -> print_endline (String.concat " " (Discovery.suffixes_for t)))
-    [ linux_x86_64; windows_x86_64; freestanding_wasm32 ];
+    [ linux_x86_64; windows_x86_64; freestanding_wasm32; wasi_wasm32 ];
   [%expect
     {|
     _linux_x86_64.va _linux.va _x86_64.va _unix_x86_64.va _unix.va .va
     _windows_x86_64.va _windows.va _x86_64.va .va
-    _freestanding_wasm32.va _freestanding.va _wasm32.va .va |}]
+    _freestanding_wasm32.va _freestanding.va _wasm32.va .va
+    _wasi_wasm32.va _wasi.va _wasm32.va .va |}]
 
 let%expect_test "os suffixes" =
   List.iter

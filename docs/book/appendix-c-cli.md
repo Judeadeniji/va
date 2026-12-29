@@ -43,8 +43,8 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 
 | Option | Meaning |
 | --- | --- |
-| `-t`, `--target <ARCH-OS>` | Target triple, default host. See `va targets`. Also on `lex` and `lsp`. |
-| `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. |
+| `-t`, `--target <ARCH-OS[-ABI]>` | Target, for example `x86_64-linux`, `x86_64-linux-gnu`, or `wasm32-wasi`. Default host. See `va targets`. Also on `lex`, `lsp`, and `env`. |
+| `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. The language fact is `builtin.optimize`; there is no `builtin.mode`. |
 | `--release-safe` | Optimized, all safety checks kept. |
 | `--release-fast` | Optimized for speed, costly checks dropped, no undefined behavior emitted. |
 | `--release-small` | Optimized for size, safety checks kept. Currently fails in the backend; see chapter 14. |
@@ -81,7 +81,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 | `fix` | `va fix <FILE> [--dry-run]` | Format, then report lint warnings. `--dry-run` writes nothing. Also accepts `--check`. | 0 clean, 1 warnings with `--check`, 2 usage |
 | `lint` | `va lint <FILE> [--check]` | Report lint warnings (`L` codes). Without `--check`, warnings still exit 0. | 0 clean, 1 warnings with `--check`, 2 usage |
 | `doc` | `va doc <FILE> [--message-format=json]` | Generate API documentation from `///` comments. HTML on stdout, or a JSON array of `name`/`kind`/`doc` objects. | 0, 1, 2, 101 |
-| `dump` | `va dump [ENTRY] [--mir \| --llvm \| --asm] [-o FILE]` | Print MIR (default), LLVM IR (`--llvm`, alias `--llvm-ir`), or assembly. Choose only one. There are no `--emit-*` flags. | 0, 1, 2, 101 |
+| `dump` | `va dump [ENTRY] [--mir \| --llvm \| --asm \| --builtin] [-o FILE]` | Print MIR (default), LLVM IR (`--llvm`, alias `--llvm-ir`), assembly, or the builtin target facts (`--builtin`, no entry needed). Choose only one. There are no `--emit-*` flags. | 0, 1, 2, 101 |
 | `lex` | `va lex <FILE>` | Print the token stream with byte offsets. Accepts `-t`. | 0, 1, 2, 101 |
 | `explain` | `va explain <CODE>` | Explain a diagnostic code, for example `va explain E0307`. Unknown code exits 1. | 0, 1, 2, 101 |
 | `lsp` | `va lsp` | Language server over stdio. Accepts `-t`. Editors launch this. | 0, 1, 2, 101 |
@@ -103,14 +103,17 @@ the current directory.
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
 | `completions` | `va completions <bash\|zsh\|fish>` | Print shell completions to stdout. Other shell names exit 2. | 0, 1, 2, 101 |
-| `env` | `va env` | Print version, lib path, std path, cache dir, host target. | 0, 1, 2, 101 |
-| `targets` | `va targets` | List supported target triples, one per line. | 0, 1, 2, 101 |
+| `env` | `va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>]` | Print version, lib path, std path, cache dir, and the selected target, ABI, and optimize value. | 0, 1, 2, 101 |
+| `targets` | `va targets [--mode <MODE>]` | List supported targets with ABI and optimize, one per line. | 0, 1, 2, 101 |
 | `help` | `va help [COMMAND]` | Grouped help, or one command's help. Unknown command exits 2. | 0, 1, 2, 101 |
 | `version` | `va version` | Print the version. Same as `va -V` and `va --version`. | 0, 1, 2, 101 |
 
 Supported targets: `x86_64`, `aarch64`, `riscv64`, `x86`, `arm`, and
-`wasm32`, each for `linux`, `macos`, `windows`, `freebsd`, and
-`freestanding`, written as `ARCH-OS` (for example `aarch64-linux`).
+`wasm32`, each for `linux`, `macos`, `windows`, `freebsd`, `wasi`, and
+`freestanding`, written as `ARCH-OS` or `ARCH-OS-ABI` (for example
+`aarch64-linux`, `x86_64-linux-gnu`, `wasm32-wasi`). The ABI is `gnu`,
+`musl`, `msvc`, or `none`. The default is `none` everywhere except
+Windows (`msvc`): VA links no libc by default.
 
 ## Exit codes, summarized
 

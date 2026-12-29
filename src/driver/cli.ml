@@ -26,11 +26,12 @@ type config = {
   command : command;
   target : Va_base.Target.t option;
   freestanding : bool;
-  mode : Va_base.Target.mode;
+  optimize : Va_base.Target.optimize;
   source : string option;
   dump_mir : bool;
   dump_llvm : bool;
   dump_asm : bool;
+  dump_builtin : bool;
   message_format : [ `Human | `Json ];
   error_limit : int;
   filter : string option;
@@ -51,7 +52,7 @@ type config = {
 
 type outcome = Config of config | Help | Version | Invalid_cli
 
-let version = "0.1.0"
+let version = Va_base.Target.compiler_version
 
 let command_name = function
   | Build -> "build"
@@ -107,11 +108,12 @@ let default_config command =
     command;
     target = None;
     freestanding = false;
-    mode = Va_base.Target.Debug;
+    optimize = Va_base.Target.Debug;
     source = None;
     dump_mir = false;
     dump_llvm = false;
     dump_asm = false;
+    dump_builtin = false;
     message_format = `Human;
     error_limit = 20;
     filter = None;
@@ -166,6 +168,7 @@ let bool_flags =
     "mir";
     "llvm";
     "asm";
+    "builtin";
     "help";
     "version";
   ]
@@ -221,23 +224,25 @@ let apply_flag config name value =
       | None ->
           usage_error
             ("invalid --target value `" ^ value
-           ^ "`: expected <arch>-<os>, for example x86_64-linux"))
+           ^ "`: expected <arch>-<os> or <arch>-<os>-<abi>, for \
+              example               x86_64-linux, x86_64-linux-gnu, or \
+              wasm32-wasi. Run `va               targets` to list them"))
   | "mode" -> (
       match need_value () with
-      | "debug" -> { config with mode = Va_base.Target.Debug }
+      | "debug" -> { config with optimize = Va_base.Target.Debug }
       | "release-safe" | "release_safe" ->
-          { config with mode = Va_base.Target.Release_safe }
+          { config with optimize = Va_base.Target.Release_safe }
       | "release-fast" | "release_fast" ->
-          { config with mode = Va_base.Target.Release_fast }
+          { config with optimize = Va_base.Target.Release_fast }
       | "release-small" | "release_small" ->
-          { config with mode = Va_base.Target.Release_small }
+          { config with optimize = Va_base.Target.Release_small }
       | other ->
           usage_error
             ("invalid --mode value `" ^ other
            ^ "`: expected debug, release-safe, release-fast, or release-small"))
-  | "release-safe" -> { config with mode = Va_base.Target.Release_safe }
-  | "release-fast" -> { config with mode = Va_base.Target.Release_fast }
-  | "release-small" -> { config with mode = Va_base.Target.Release_small }
+  | "release-safe" -> { config with optimize = Va_base.Target.Release_safe }
+  | "release-fast" -> { config with optimize = Va_base.Target.Release_fast }
+  | "release-small" -> { config with optimize = Va_base.Target.Release_small }
   | "freestanding" -> { config with freestanding = true }
   | "sanitize" -> { config with sanitize = Some (need_value ()) }
   | "debug-info" -> { config with debug_info = true }
@@ -256,18 +261,22 @@ let apply_flag config name value =
   | "check" -> { config with check_only = true }
   | "dry-run" -> { config with dry_run = true }
   | "registry" -> { config with registry = Some (need_value ()) }
-  | "mir" ->
-      if config.dump_llvm || config.dump_asm then
-        usage_error "choose only one of --mir, --llvm, or --asm for `va dump`"
-      else { config with dump_mir = true }
-  | "llvm" ->
-      if config.dump_mir || config.dump_asm then
-        usage_error "choose only one of --mir, --llvm, or --asm for `va dump`"
-      else { config with dump_llvm = true }
-  | "asm" ->
-      if config.dump_mir || config.dump_llvm then
-        usage_error "choose only one of --mir, --llvm, or --asm for `va dump`"
-      else { config with dump_asm = true }
+  | "mir" | "llvm" | "asm" | "builtin" -> (
+      let chosen =
+        (if config.dump_mir then 1 else 0)
+        + (if config.dump_llvm then 1 else 0)
+        + (if config.dump_asm then 1 else 0)
+        + if config.dump_builtin then 1 else 0
+      in
+      if chosen > 0 then
+        usage_error
+          "choose only one of --mir, --llvm, --asm, or --builtin for `va dump`"
+      else
+        match name with
+        | "mir" -> { config with dump_mir = true }
+        | "llvm" -> { config with dump_llvm = true }
+        | "asm" -> { config with dump_asm = true }
+        | _ -> { config with dump_builtin = true })
   | "help" | "version" -> config
   | _ -> usage_error ("unknown option --" ^ name)
 

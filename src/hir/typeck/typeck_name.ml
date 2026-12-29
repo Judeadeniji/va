@@ -3,36 +3,6 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
-let edit_distance a b =
-  let la = String.length a and lb = String.length b in
-  let prev = Array.init (lb + 1) (fun j -> j) in
-  for i = 1 to la do
-    let cur = Array.make (lb + 1) i in
-    for j = 1 to lb do
-      let cost = if a.[i - 1] = b.[j - 1] then 0 else 1 in
-      cur.(j) <- min (min (prev.(j) + 1) (cur.(j - 1) + 1)) (prev.(j - 1) + cost)
-    done;
-    Array.blit cur 0 prev 0 (lb + 1)
-  done;
-  prev.(lb)
-
-let suggestion env name =
-  let candidates =
-    Name_res.in_scope_names env
-    @ [ "panic"; "assert"; "debug_assert"; "builtin" ]
-  in
-  let best =
-    List.fold_left
-      (fun acc cand ->
-        let d = edit_distance name cand in
-        match acc with Some (_, bd) when bd <= d -> acc | _ -> Some (cand, d))
-      None candidates
-  in
-  match best with
-  | Some (cand, d) when d <= 2 && cand <> name ->
-      ". Did you mean `" ^ cand ^ "`?"
-  | _ -> ". Check the spelling, or declare it before this point"
-
 let is_direct_only_builtin module_name member =
   match (module_name, member) with
   | "thread", ("spawn" | "scope") -> true
@@ -191,171 +161,187 @@ and check_module_path ctx module_name rest names span =
     if trusted then String.sub module_name 1 (String.length module_name - 1)
     else module_name
   in
-  match rest with
-  | [ member ] -> (
-      match List.assoc_opt module_name ctx.user_modules with
-      | Some members -> (
-          match
-            List.find_opt (fun (m : Hir.member) -> m.mem_name = member) members
-          with
-          | Some { Hir.mem_vis; _ }
-            when trusted || mem_vis = Hir.Pub || mem_vis = Hir.Pub_package ->
-              (* Module-field shape: MIR lowering loads the member global
+  (* [builtin] facts are compiler constants with one canonical
+     spelling in HIR, whatever alias the source used, so MIR lowering
+     materializes them without knowing the alias. *)
+  let names = if module_name = "builtin" then "builtin" :: rest else names in
+  match
+    if module_name = "builtin" then Typeck_builtin.check_path ctx rest span
+    else None
+  with
+  | Some expr -> expr
+  | None -> (
+      match rest with
+      | [ member ] -> (
+          match List.assoc_opt module_name ctx.user_modules with
+          | Some members -> (
+              match
+                List.find_opt
+                  (fun (m : Hir.member) -> m.mem_name = member)
+                  members
+              with
+              | Some { Hir.mem_vis; _ }
+                when trusted || mem_vis = Hir.Pub || mem_vis = Hir.Pub_package
+                ->
+                  (* Module-field shape: MIR lowering loads the member global
                  (or references the function) from this form. *)
-              field_of ctx
-                (mk
-                   (Hir.Ty_module
-                      (if trusted then "\x00" ^ module_name else module_name))
-                   (Hir.Expr_name [ module_name ]) span)
-                { Ast.name = member; nspan = span }
-                span
-          | Some _ ->
-              error ctx "E0202" span
-                ("`" ^ member ^ "` is private to module `" ^ module_name
-               ^ "`, so it cannot be used here. Mark it `pub` in that module \
-                  if it should be shared");
-              mk Hir.Ty_invalid (Hir.Expr_name names) span
-          | None ->
-              error ctx "E0202" span
-                ("module `" ^ module_name ^ "` has no member `" ^ member ^ "`");
-              mk Hir.Ty_invalid (Hir.Expr_name names) span)
-      | None -> (
-          match T.module_member_ty module_name member with
-          | Some ty ->
-              check_direct_only ctx module_name member span;
-              mk ty (Hir.Expr_name names) span
-          | None ->
-              error ctx "E0202" span
-                ("module `" ^ module_name ^ "` has no member `" ^ member
-               ^ "`. Check the spelling against what that module provides");
-              mk Hir.Ty_invalid (Hir.Expr_name names) span))
-  | member :: (_ :: _ as more) when module_name <> "builtin" -> (
-      (* Re-export chain [mid.lib2.N] and enum variant [lib.Color.Red]:
+                  field_of ctx
+                    (mk
+                       (Hir.Ty_module
+                          (if trusted then "\x00" ^ module_name else module_name))
+                       (Hir.Expr_name [ module_name ]) span)
+                    { Ast.name = member; nspan = span }
+                    span
+              | Some _ ->
+                  error ctx "E0202" span
+                    ("`" ^ member ^ "` is private to module `" ^ module_name
+                   ^ "`, so it cannot be used here. Mark it `pub` in that \
+                      module if it should be shared");
+                  mk Hir.Ty_invalid (Hir.Expr_name names) span
+              | None ->
+                  error ctx "E0202" span
+                    ("module `" ^ module_name ^ "` has no member `" ^ member
+                   ^ "`");
+                  mk Hir.Ty_invalid (Hir.Expr_name names) span)
+          | None -> (
+              match T.module_member_ty module_name member with
+              | Some ty ->
+                  check_direct_only ctx module_name member span;
+                  mk ty (Hir.Expr_name names) span
+              | None ->
+                  error ctx "E0202" span
+                    (if module_name = "builtin" then
+                       "module `builtin` has no member `" ^ member
+                       ^ "`. The builtin facts are: os, arch, abi, endian, \
+                          ptr_bits, optimize, compiler_version, target_name"
+                     else
+                       "module `" ^ module_name ^ "` has no member `" ^ member
+                       ^ "`. Check the spelling against what that module \
+                          provides");
+                  mk Hir.Ty_invalid (Hir.Expr_name names) span))
+      | member :: (_ :: _ as more) when module_name <> "builtin" -> (
+          (* Re-export chain [mid.lib2.N] and enum variant [lib.Color.Red]:
          resolve through the member kind, not by guessing from names. *)
-      match List.assoc_opt module_name ctx.user_modules with
-      | Some members -> (
-          match
-            List.find_opt (fun (m : Hir.member) -> m.mem_name = member) members
-          with
-          | Some
-              {
-                Hir.mem_kind =
-                  Hir.Member_binding { breexport = Some canonical; _ };
-                mem_vis;
-                _;
-              } -> (
-              match mem_vis with
-              | Hir.Private ->
+          match List.assoc_opt module_name ctx.user_modules with
+          | Some members -> (
+              match
+                List.find_opt
+                  (fun (m : Hir.member) -> m.mem_name = member)
+                  members
+              with
+              | Some
+                  {
+                    Hir.mem_kind =
+                      Hir.Member_binding { breexport = Some canonical; _ };
+                    mem_vis;
+                    _;
+                  } -> (
+                  match mem_vis with
+                  | Hir.Private ->
+                      error ctx "E0202" span
+                        ("`" ^ member
+                       ^ "` is private to its module, so it cannot be used \
+                          here. Mark it `pub` there if it should be shared");
+                      mk Hir.Ty_invalid (Hir.Expr_name names) span
+                  | Hir.Pub_package when not (T.is_same_package ctx module_name)
+                    ->
+                      error ctx "E0202" span
+                        ("`" ^ member
+                       ^ "` is pub(package), so it can only be used inside its \
+                          own package. Mark it `pub` if other packages need it"
+                        );
+                      mk Hir.Ty_invalid (Hir.Expr_name names) span
+                  | Hir.Pub | Hir.Pub_package ->
+                      check_module_path ctx canonical more names span)
+              | Some
+                  {
+                    Hir.mem_kind = Hir.Member_enum (_, variants);
+                    mem_vis = Hir.Private;
+                    _;
+                  } ->
                   error ctx "E0202" span
                     ("`" ^ member
                    ^ "` is private to its module, so it cannot be used here. \
                       Mark it `pub` there if it should be shared");
                   mk Hir.Ty_invalid (Hir.Expr_name names) span
-              | Hir.Pub_package when not (T.is_same_package ctx module_name) ->
-                  error ctx "E0202" span
-                    ("`" ^ member
-                   ^ "` is pub(package), so it can only be used inside its own \
-                      package. Mark it `pub` if other packages need it");
-                  mk Hir.Ty_invalid (Hir.Expr_name names) span
-              | Hir.Pub | Hir.Pub_package ->
-                  check_module_path ctx canonical more names span)
-          | Some
-              {
-                Hir.mem_kind = Hir.Member_enum (_, variants);
-                mem_vis = Hir.Private;
-                _;
-              } ->
-              error ctx "E0202" span
-                ("`" ^ member
-               ^ "` is private to its module, so it cannot be used here. Mark \
-                  it `pub` there if it should be shared");
-              mk Hir.Ty_invalid (Hir.Expr_name names) span
-          | Some { Hir.mem_kind = Hir.Member_enum (_, variants); _ } -> (
-              match more with
-              | [ variant ] -> (
-                  match
-                    List.find_opt
-                      (fun (v : Hir.variant) -> v.vname = variant)
-                      variants
-                  with
-                  | Some v ->
-                      let canonical =
-                        match List.assoc_opt module_name ctx.module_ids with
-                        | Some c -> c
-                        | None -> module_name
-                      in
-                      let named = Hir.Ty_named [ canonical; member ] in
-                      let ty =
-                        if v.Hir.vpayload = [] then named
-                        else
-                          Hir.Ty_fn
-                            {
-                              Hir.params =
-                                List.map
-                                  (fun (f : Hir.field) ->
-                                    (Some f.Hir.fname, f.Hir.fty, false))
-                                  v.Hir.vpayload;
-                              ret = named;
-                              variadic = false;
-                              comptime_params = [];
-                            }
-                      in
-                      mk ty (Hir.Expr_name [ canonical; member; variant ]) span
-                  | None ->
-                      error ctx "E0203" span
-                        ("`" ^ variant ^ "` is not a variant of " ^ member);
+              | Some { Hir.mem_kind = Hir.Member_enum (_, variants); _ } -> (
+                  match more with
+                  | [ variant ] -> (
+                      match
+                        List.find_opt
+                          (fun (v : Hir.variant) -> v.vname = variant)
+                          variants
+                      with
+                      | Some v ->
+                          let canonical =
+                            match List.assoc_opt module_name ctx.module_ids with
+                            | Some c -> c
+                            | None -> module_name
+                          in
+                          let named = Hir.Ty_named [ canonical; member ] in
+                          let ty =
+                            if v.Hir.vpayload = [] then named
+                            else
+                              Hir.Ty_fn
+                                {
+                                  Hir.params =
+                                    List.map
+                                      (fun (f : Hir.field) ->
+                                        (Some f.Hir.fname, f.Hir.fty, false))
+                                      v.Hir.vpayload;
+                                  ret = named;
+                                  variadic = false;
+                                  comptime_params = [];
+                                }
+                          in
+                          mk ty
+                            (Hir.Expr_name [ canonical; member; variant ])
+                            span
+                      | None ->
+                          error ctx "E0203" span
+                            ("`" ^ variant ^ "` is not a variant of " ^ member);
+                          mk Hir.Ty_invalid (Hir.Expr_name names) span)
+                  | _ ->
+                      error ctx "E0202" span
+                        ("unknown module path `" ^ String.concat "." names ^ "`");
                       mk Hir.Ty_invalid (Hir.Expr_name names) span)
+              | Some
+                  {
+                    Hir.mem_ty = ty;
+                    mem_vis = Hir.Pub | Hir.Pub_package;
+                    mem_kind =
+                      Hir.Member_binding { breexport = None; _ } | Hir.Member_fn;
+                    _;
+                  } ->
+                  (* Field of a module-level value: [lib.REC.x]. Keep the
+                 module-field shape so comptime folding sees the member. *)
+                  let _ = ty in
+                  let base =
+                    field_of ctx
+                      (mk (Hir.Ty_module module_name)
+                         (Hir.Expr_name [ module_name ]) span)
+                      { Ast.name = member; nspan = span }
+                      span
+                  in
+                  List.fold_left
+                    (fun acc field ->
+                      field_of ctx acc { Ast.name = field; nspan = span } span)
+                    base more
               | _ ->
                   error ctx "E0202" span
-                    ("unknown module path `" ^ String.concat "." names ^ "`");
+                    ("unknown module path `" ^ String.concat "." names
+                   ^ "`. Check each step: a module member, then a member of a \
+                      re-exported module, an enum variant, or a field of a \
+                      module-level value");
                   mk Hir.Ty_invalid (Hir.Expr_name names) span)
-          | Some
-              {
-                Hir.mem_ty = ty;
-                mem_vis = Hir.Pub | Hir.Pub_package;
-                mem_kind =
-                  Hir.Member_binding { breexport = None; _ } | Hir.Member_fn;
-                _;
-              } ->
-              (* Field of a module-level value: [lib.REC.x]. Keep the
-                 module-field shape so comptime folding sees the member. *)
-              let _ = ty in
-              let base =
-                field_of ctx
-                  (mk (Hir.Ty_module module_name)
-                     (Hir.Expr_name [ module_name ]) span)
-                  { Ast.name = member; nspan = span }
-                  span
-              in
-              List.fold_left
-                (fun acc field ->
-                  field_of ctx acc { Ast.name = field; nspan = span } span)
-                base more
-          | _ ->
+          | None ->
               error ctx "E0202" span
-                ("unknown module path `" ^ String.concat "." names
-               ^ "`. Check each step: a module member, then a member of a \
-                  re-exported module, an enum variant, or a field of a \
-                  module-level value");
+                ("unknown module path `" ^ String.concat "." names ^ "`");
               mk Hir.Ty_invalid (Hir.Expr_name names) span)
-      | None ->
+      | _ ->
           error ctx "E0202" span
             ("unknown module path `" ^ String.concat "." names ^ "`");
           mk Hir.Ty_invalid (Hir.Expr_name names) span)
-  | [ "os"; "is_unix" ] when module_name = "builtin" ->
-      mk
-        (Hir.Ty_fn
-           {
-             Hir.params = [];
-             ret = Hir.Ty_bool;
-             variadic = false;
-             comptime_params = [];
-           })
-        (Hir.Expr_name names) span
-  | _ ->
-      error ctx "E0202" span
-        ("unknown module path `" ^ String.concat "." names ^ "`");
-      mk Hir.Ty_invalid (Hir.Expr_name names) span
 
 and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
   let ty =
@@ -413,9 +399,15 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 match T.module_member_ty module_name id.name with
                 | Some t -> t
                 | None ->
-                    error ctx "E0202" span
-                      ("module `" ^ module_name ^ "` has no member `" ^ id.name
-                     ^ "`");
+                    if module_name = "builtin" && id.name = "mode" then
+                      error ctx "E0202" span
+                        "`builtin.mode` does not exist. Use `builtin.optimize` \
+                         instead. The `--mode` command line flag keeps its \
+                         name"
+                    else
+                      error ctx "E0202" span
+                        ("module `" ^ module_name ^ "` has no member `"
+                       ^ id.name ^ "`");
                     Hir.Ty_invalid))
         | None -> (
             match T.module_member_ty module_name id.name with
@@ -423,9 +415,14 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 check_direct_only ctx module_name id.name span;
                 t
             | None ->
-                error ctx "E0202" span
-                  ("module `" ^ module_name ^ "` has no member `" ^ id.name
-                 ^ "`");
+                if module_name = "builtin" && id.name = "mode" then
+                  error ctx "E0202" span
+                    "`builtin.mode` does not exist. Use `builtin.optimize` \
+                     instead. The `--mode` command line flag keeps its name"
+                else
+                  error ctx "E0202" span
+                    ("module `" ^ module_name ^ "` has no member `" ^ id.name
+                   ^ "`");
                 Hir.Ty_invalid))
     | Hir.Ty_named path -> (
         (* Granular field visibility: imported struct fields are private
@@ -507,7 +504,9 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
              ^ "`");
             Hir.Ty_invalid)
   in
-  mk ty (Hir.Expr_field (recv, id.name)) span
+  match recv.ety with
+  | Hir.Ty_module "builtin" -> mk ty (Hir.Expr_name [ "builtin"; id.name ]) span
+  | _ -> mk ty (Hir.Expr_field (recv, id.name)) span
 
 and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
   (* Qualified enum variant / module member written with dots parses as
@@ -525,17 +524,20 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
   match flatten recv with
   | Some path
     when List.length path >= 2
-         &&
-         match Name_res.lookup env (List.hd path).Ast.name with
-         | Some sym -> (
-             match sym.Name_res.sty with
-             | Hir.Ty_module m -> List.mem_assoc m ctx.user_modules
-             | _ -> false)
-         | None ->
-             List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
-             && List.mem_assoc
-                  (T.module_id_of_alias ctx (List.hd path).Ast.name)
-                  ctx.user_modules ->
+         && (List.mem (List.hd path).Ast.name ctx.builtin_aliases
+            || (List.hd path).Ast.name = "builtin"
+            ||
+            match Name_res.lookup env (List.hd path).Ast.name with
+            | Some sym -> (
+                match sym.Name_res.sty with
+                | Hir.Ty_module m ->
+                    m = "builtin" || List.mem_assoc m ctx.user_modules
+                | _ -> false)
+            | None ->
+                List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
+                && List.mem_assoc
+                     (T.module_id_of_alias ctx (List.hd path).Ast.name)
+                     ctx.user_modules) ->
       check_name ctx env (path @ [ id ]) span
   | _ -> (
       match recv.Ast.edesc with
@@ -548,6 +550,11 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
                || List.mem head ctx.builtin_aliases
                || head = "builtin"
                || T.enum_variants ctx [ head ] <> None)
+            || List.mem head ctx.builtin_aliases
+            ||
+            match Name_res.lookup env head with
+            | Some sym -> sym.Name_res.sty = Hir.Ty_module "builtin"
+            | None -> false
           then check_name ctx env (path @ [ id ]) span
           else
             let hrecv = check_expr ctx env ~expected:None recv in

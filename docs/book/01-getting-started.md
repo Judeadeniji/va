@@ -294,9 +294,11 @@ release mode, and choose `release-safe` unless you have measured a reason not to
 ### Inspecting your program
 
 `va dump` prints an intermediate representation of your program. It takes
-exactly one of three flags: `va dump --mir` prints the mid level representation,
-`va dump --llvm` the LLVM form, and `va dump --asm` assembly. You will not need
-these while learning, but the compiler will show its work when asked.
+exactly one of four flags: `va dump --mir` prints the mid level representation,
+`va dump --llvm` the LLVM form, `va dump --asm` assembly, and
+`va dump --builtin` the target facts for the selected target and mode, with
+no source file needed. You will not need these while learning, but the
+compiler will show its work when asked.
 
 ## Exit codes and the shapes of `main`
 

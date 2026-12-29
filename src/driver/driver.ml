@@ -4,7 +4,7 @@ let target_of_config (config : Cli.config) =
   let base =
     match config.target with Some target -> target | None -> Target.default
   in
-  { base with mode = config.mode; freestanding = config.freestanding }
+  { base with optimize = config.optimize; freestanding = config.freestanding }
 
 let canonical_path path =
   match Driver_modules.stdlib_identity_of_path path with
@@ -276,7 +276,7 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
         let merged = Driver_merge.merge_mir mirs in
         let debug_info =
           match config with
-          | Some c -> c.Cli.debug_info || c.Cli.mode = Target.Debug
+          | Some c -> c.Cli.debug_info || c.Cli.optimize = Target.Debug
           | None -> false
         in
         let sanitize =
@@ -301,8 +301,9 @@ let exe_extension (target : Target.t) =
     -> (
       match target.Target.os with
       | Target.Windows -> ".exe"
-      | Target.Linux | Target.Macos | Target.Freebsd | Target.Freestanding -> ""
-      )
+      | Target.Linux | Target.Macos | Target.Freebsd | Target.Wasi
+      | Target.Freestanding ->
+          "")
 
 let default_output ~target ~file ~package_build =
   let stem =
@@ -336,81 +337,95 @@ let entry_path config ~command ~allow_lib =
 
 let dump config =
   let target = target_of_config config in
-  let file = entry_path config ~command:"dump" ~allow_lib:true in
-  let source =
-    match read_source file with
-    | Ok source -> source
-    | Error msg -> fail config msg
-  in
-  match config.Cli.output with
-  | Some output
-    when (if Filename.is_relative output then
-            Filename.concat (Sys.getcwd ()) output
-          else output)
-         =
-         if Filename.is_relative file then Filename.concat (Sys.getcwd ()) file
-         else file ->
-      fail config
-        ("output `" ^ output ^ "` would overwrite the source file `" ^ file
-       ^ "`. Choose a different -o name")
-  | _ -> (
-      match load_hir ~config ~target ~visited:[] ~file source with
+  if config.Cli.dump_builtin then
+    (* Facts only: no entry file is needed, and an entry argument, if
+       given, does not change the facts for the selected target. *)
+    match config.Cli.output with
+    | None -> print_string (Va_base.Target.builtin_facts target)
+    | Some output -> (
+        try
+          Out_channel.with_open_bin output (fun oc ->
+              Out_channel.output_string oc (Va_base.Target.builtin_facts target))
+        with Sys_error msg -> fail config msg)
+  else
+    let file = entry_path config ~command:"dump" ~allow_lib:true in
+    let source =
+      match read_source file with
+      | Ok source -> source
       | Error msg -> fail config msg
-      | Ok (_hir, mirs, _imports) ->
-          let mir = Driver_merge.merge_mir mirs in
-          (* Heading goes to stderr and only when color is enabled (a tty
+    in
+    match config.Cli.output with
+    | Some output
+      when (if Filename.is_relative output then
+              Filename.concat (Sys.getcwd ()) output
+            else output)
+           =
+           if Filename.is_relative file then
+             Filename.concat (Sys.getcwd ()) file
+           else file ->
+        fail config
+          ("output `" ^ output ^ "` would overwrite the source file `" ^ file
+         ^ "`. Choose a different -o name")
+    | _ -> (
+        match load_hir ~config ~target ~visited:[] ~file source with
+        | Error msg -> fail config msg
+        | Ok (_hir, mirs, _imports) ->
+            let mir = Driver_merge.merge_mir mirs in
+            (* Heading goes to stderr and only when color is enabled (a tty
              or --color=always), so stdout stays plain for piping. *)
-          let heading label =
-            let on = Driver_style.enabled config.Cli.color Unix.stderr in
-            if on && not config.Cli.quiet then
-              prerr_endline (Driver_style.accent on label ^ " " ^ file)
-          in
-          let deliver label contents =
-            heading label;
-            match config.Cli.output with
-            | None -> print_string contents
-            | Some output -> (
-                try
-                  Out_channel.with_open_bin output (fun oc ->
-                      Out_channel.output_string oc contents)
-                with Sys_error msg -> fail config msg)
-          in
-          if not (config.Cli.dump_llvm || config.Cli.dump_asm) then
-            deliver "MIR for" (Va_mir.Mir_pp.module_to_string mir ^ "\n")
-          else
-            let ir =
-              Va_codegen.emit_module ~source:(file, source)
-                ~debug_info:
-                  (config.Cli.debug_info || config.Cli.mode = Target.Debug)
-                ~sanitize:(sanitize_set config) ~target mir
+            let heading label =
+              let on = Driver_style.enabled config.Cli.color Unix.stderr in
+              if on && not config.Cli.quiet then
+                prerr_endline (Driver_style.accent on label ^ " " ^ file)
             in
-            (match Va_codegen.check_llvm_ir ir with
-            | Error msg -> fail config msg
-            | Ok () -> ());
-            if config.Cli.dump_asm then
+            let deliver label contents =
+              heading label;
               match config.Cli.output with
+              | None -> print_string contents
               | Some output -> (
-                  heading "Assembly for";
-                  match Llvm_toolchain.emit_asm ~target ~llvm_ir:ir ~output with
-                  | Error msg -> fail config msg
-                  | Ok () -> ())
-              | None ->
-                  let output = Filename.temp_file "va-dump" ".s" in
-                  Fun.protect
-                    ~finally:(fun () ->
-                      try Sys.remove output with Sys_error _ -> ())
-                    (fun () ->
-                      match
-                        Llvm_toolchain.emit_asm ~target ~llvm_ir:ir ~output
-                      with
-                      | Error msg -> fail config msg
-                      | Ok () -> (
-                          match read_source output with
-                          | Error msg -> fail config msg
-                          | Ok asm -> deliver "Assembly for" asm))
+                  try
+                    Out_channel.with_open_bin output (fun oc ->
+                        Out_channel.output_string oc contents)
+                  with Sys_error msg -> fail config msg)
+            in
+            if not (config.Cli.dump_llvm || config.Cli.dump_asm) then
+              deliver "MIR for" (Va_mir.Mir_pp.module_to_string mir ^ "\n")
             else
-              deliver "LLVM IR for"
-                (if String.ends_with ~suffix:"\n" ir then ir else ir ^ "\n"))
+              let ir =
+                Va_codegen.emit_module ~source:(file, source)
+                  ~debug_info:
+                    (config.Cli.debug_info || config.Cli.optimize = Target.Debug)
+                  ~sanitize:(sanitize_set config) ~target mir
+              in
+              (match Va_codegen.check_llvm_ir ir with
+              | Error msg -> fail config msg
+              | Ok () -> ());
+              if config.Cli.dump_asm then
+                match config.Cli.output with
+                | Some output -> (
+                    heading "Assembly for";
+                    match
+                      Llvm_toolchain.emit_asm ~target ~llvm_ir:ir ~output
+                    with
+                    | Error msg -> fail config msg
+                    | Ok () -> ())
+                | None ->
+                    let output = Filename.temp_file "va-dump" ".s" in
+                    Fun.protect
+                      ~finally:(fun () ->
+                        try Sys.remove output with Sys_error _ -> ())
+                      (fun () ->
+                        match
+                          Llvm_toolchain.emit_asm ~target ~llvm_ir:ir ~output
+                        with
+                        | Error msg -> fail config msg
+                        | Ok () -> (
+                            match read_source output with
+                            | Error msg -> fail config msg
+                            | Ok asm -> deliver "Assembly for" asm))
+              else
+                deliver "LLVM IR for"
+                  (if String.ends_with ~suffix:"\n" ir then ir else ir ^ "\n"))
 
 let lex_source config path =
   match read_source path with
@@ -455,7 +470,7 @@ let build (config : Cli.config) =
       prerr_endline
         (Driver_style.accent on "Compiling"
         ^ " " ^ file ^ " (" ^ Va_base.Target.show target ^ ", "
-        ^ Va_base.Target.mode_to_string config.Cli.mode
+        ^ Va_base.Target.optimize_to_string config.Cli.optimize
         ^ ")");
     let source = read_source file in
     validate_sanitize config;
@@ -597,9 +612,11 @@ let run () =
   | Cli.Invalid_cli -> exit 2 (* D-RUN-3 usage error *)
   | Cli.Config config -> (
       if
-        (config.dump_mir || config.dump_llvm || config.dump_asm)
+        (config.dump_mir || config.dump_llvm || config.dump_asm
+       || config.dump_builtin)
         && config.command <> Cli.Dump
-      then fail config "--mir/--llvm/--asm are only valid with va dump";
+      then
+        fail config "--mir/--llvm/--asm/--builtin are only valid with va dump";
       match config.command with
       | Cli.Build -> (
           match build config with Ok () -> () | Error msg -> fail config msg)
@@ -649,22 +666,40 @@ let run () =
           Printf.printf "lib: %s\n" lib;
           Printf.printf "std: %s\n" (Filename.concat lib "std");
           Printf.printf "cache: %s\n" cache;
-          Printf.printf "target: %s-%s\n"
-            (Va_base.Target.arch_to_string Va_base.Target.default.arch)
-            (Va_base.Target.os_to_string Va_base.Target.default.os)
+          let target = target_of_config config in
+          Printf.printf "target: %s\n" (Va_base.Target.target_name target);
+          Printf.printf "abi: %s\n" (Va_base.Target.abi_to_string target.abi);
+          Printf.printf "optimize: %s\n"
+            (Va_base.Target.optimize_to_string target.optimize)
       | Cli.Targets ->
+          (* Every arch/OS pair with its default ABI, plus the explicit
+             libc and no-CRT variants a program can opt into. The
+             optimize value is the one selected for this invocation. *)
+          let optimize =
+            Va_base.Target.optimize_to_string config.Cli.optimize
+          in
           List.iter
             (fun arch ->
               List.iter
                 (fun os ->
-                  let name =
-                    Va_base.Target.arch_to_string arch
-                    ^ "-"
-                    ^ Va_base.Target.os_to_string os
+                  let abis =
+                    match os with
+                    | Va_base.Target.Linux ->
+                        [ Va_base.Target.Abi_none; Gnu; Musl ]
+                    | Va_base.Target.Windows ->
+                        [ Va_base.Target.Msvc; Abi_none ]
+                    | Va_base.Target.Macos | Va_base.Target.Freebsd
+                    | Va_base.Target.Wasi | Va_base.Target.Freestanding ->
+                        [ Va_base.Target.Abi_none ]
                   in
-                  match Va_base.Target.parse name with
-                  | Some _ -> print_endline name
-                  | None -> ())
+                  List.iter
+                    (fun abi ->
+                      let target = Va_base.Target.make ~arch ~os ~abi in
+                      Printf.printf "%s (abi: %s, optimize: %s)\n"
+                        (Va_base.Target.target_name target)
+                        (Va_base.Target.abi_to_string abi)
+                        optimize)
+                    abis)
                 Va_base.Target.all_os)
             Va_base.Target.all_arch
       | Cli.Completions -> (

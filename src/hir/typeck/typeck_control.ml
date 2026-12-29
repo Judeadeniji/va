@@ -300,7 +300,19 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
               ^ ": missing "
               ^ String.concat ", " (List.map (fun v -> v.Hir.vname) missing)
               ^ "")
-      | None -> ())
+      | None -> (
+          match builtin_variants path with
+          | Some variants ->
+              let missing =
+                List.filter (fun v -> not (List.mem v !seen_variants)) variants
+              in
+              if missing <> [] && not !has_catchall then
+                error ctx "E0316" span
+                  ("non-exhaustive switch over "
+                  ^ Hir_pp.ty_to_string hscrut.ety
+                  ^ ": missing " ^ String.concat ", " missing
+                  ^ ". Add a case for each missing variant, or an else arm")
+          | None -> ()))
   | Hir.Ty_bool ->
       if
         (not !has_catchall)

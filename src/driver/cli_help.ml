@@ -85,15 +85,17 @@ let commands =
       [ "va init"; "va init myapp" ]
       [] 0 1 "NAME";
     info "Source tools" "dump" "Print the intermediate representation"
-      "va dump [ENTRY] [--mir | --llvm | --asm] [-o FILE]"
+      "va dump [ENTRY] [--mir | --llvm | --asm | --builtin] [-o FILE]"
       [
         "va dump main.va";
         "va dump --mir main.va";
         "va dump --llvm -o main.ll main.va";
         "va dump --llvm main.va";
         "va dump --asm main.va";
+        "va dump --builtin";
+        "va dump --builtin --target x86_64-linux-gnu --mode release-fast";
       ]
-      (compile_flags @ [ "mir"; "llvm"; "llvm-ir"; "asm"; "output" ])
+      (compile_flags @ [ "mir"; "llvm"; "llvm-ir"; "asm"; "builtin"; "output" ])
       0 1 "ENTRY";
     info "Source tools" "lex" "Print the token stream" "va lex <FILE>"
       [ "va lex main.va" ] [ "target" ] 1 1 "FILE";
@@ -116,10 +118,16 @@ let commands =
       "va completions <bash|zsh|fish>"
       [ "va completions bash > ~/.local/share/bash-completion/completions/va" ]
       [] 1 1 "SHELL";
-    info "Meta" "env" "Show compiler environment paths" "va env" [ "va env" ] []
+    info "Meta" "env" "Show compiler environment paths and target facts"
+      "va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>]"
+      [ "va env"; "va env --target wasm32-wasi" ]
+      [ "target"; "mode"; "release-safe"; "release-fast"; "release-small" ]
       0 0 "";
-    info "Meta" "targets" "List supported target triples" "va targets"
-      [ "va targets" ] [] 0 0 "";
+    info "Meta" "targets" "List supported targets with ABI and optimize"
+      "va targets [--mode <MODE>]"
+      [ "va targets"; "va targets --mode release-fast" ]
+      [ "mode"; "release-safe"; "release-fast"; "release-small" ]
+      0 0 "";
     info "Meta" "help" "Show help" "va help [COMMAND]"
       [ "va help"; "va help build" ]
       [] 0 1 "COMMAND";
@@ -141,8 +149,8 @@ let flag_docs =
     ("verbose", "-v, --verbose  Show progress and timing");
     ("quiet", "-q, --quiet  Suppress informational output and warnings");
     ( "target",
-      "-t, --target <ARCH-OS>  Target triple (default: host; see `va targets`)"
-    );
+      "-t, --target <ARCH-OS[-ABI]>  Target, for example x86_64-linux, \
+       x86_64-linux-gnu, or wasm32-wasi (default: host; see `va targets`)" );
     ( "mode",
       "--mode <debug|release-safe|release-fast|release-small>  Build mode \
        (default: debug)" );
@@ -172,6 +180,9 @@ let flag_docs =
       "--llvm, --llvm-ir  Dump LLVM IR (default: stdout; -o writes a file)" );
     ("llvm-ir", "--llvm-ir  Alias for --llvm");
     ("asm", "--asm  Dump assembly (default: stdout; -o writes a file)");
+    ( "builtin",
+      "--builtin  Dump the builtin target facts for the selected target and \
+       mode; no entry file is needed" );
     ("help", "-h, --help  Show help");
     ("version", "-V, --version  Show the version");
   ]
@@ -236,7 +247,7 @@ let flag_group = function
       "General"
   | "lib" | "output" -> "Link"
   | "filter" -> "Test"
-  | "mir" | "llvm" | "llvm-ir" | "asm" -> "Dump"
+  | "mir" | "llvm" | "llvm-ir" | "asm" | "builtin" -> "Dump"
   | "registry" | "dry-run" | "check" -> "Package"
   | _ -> "Compile"
 

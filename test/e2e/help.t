@@ -37,10 +37,12 @@ Grouped help, subcommand help for every command, env/targets/version, emit flags
   std: X
   cache: X
   target: X
+  abi: X
+  optimize: X
   $ ../../src/main.exe targets | head -3
-  x86_64-linux
-  x86_64-macos
-  x86_64-windows
+  x86_64-linux-none (abi: none, optimize: debug)
+  x86_64-linux-gnu (abi: gnu, optimize: debug)
+  x86_64-linux-musl (abi: musl, optimize: debug)
   $ ../../src/main.exe version
   va 0.1.0
   $ ../../src/main.exe biuld >/dev/null 2>err.txt; echo exit=$?; cat err.txt

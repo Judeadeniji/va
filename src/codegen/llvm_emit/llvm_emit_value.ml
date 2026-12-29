@@ -97,6 +97,22 @@ let rec convert st (v : Mir.value) operand target =
         let r = S.fresh st in
         S.line st (Printf.sprintf "  %s = add i32 %s, %d" r tag (base + 1));
         r
+    | Hir.Ty_named _, Hir.Ty_int _ when T.enum_variants ctx src <> None ->
+        (* Enum to integer is the discriminant tag, extracted and
+           resized. Loading the aggregate as a wider integer would
+           read padding bytes. *)
+        let tag = extract_idx st src_ll operand 0 in
+        let db = Option.value (T.int_bits ctx target) ~default:32 in
+        if db = 32 then tag
+        else
+          let r = S.fresh st in
+          let op =
+            if db < 32 then "trunc"
+            else if T.is_signed_int target then "sext"
+            else "zext"
+          in
+          S.line st (Printf.sprintf "  %s = %s i32 %s to %s" r op tag dst_ll);
+          r
     | _, Hir.Ty_union members
       when List.for_all
              (function Hir.Ty_literal _ -> true | _ -> false)
