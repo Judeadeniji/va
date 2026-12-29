@@ -557,6 +557,42 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                 ("@" ^ name ^ " cannot convert "
                 ^ Hir_pp.ty_to_string arg.ety
                 ^ " to " ^ Hir_pp.ty_to_string t);
+            if name = "bit_cast" then (
+              let size ty =
+                Option.map fst (Typeck_layout.size_align_of_ty ctx ty)
+              in
+              (match (size arg.ety, size t) with
+              | Some a, Some b when a <> b ->
+                  error ctx "E0318" span
+                    (Printf.sprintf
+                       "@bit_cast requires same-size types, got %s (%d \
+                        bytes)                         and %s (%d bytes)"
+                       (Hir_pp.ty_to_string arg.ety)
+                       a (Hir_pp.ty_to_string t) b)
+              | _ -> ());
+              if ctx.unsafe_depth = 0 then
+                let verdicts =
+                  [
+                    Typeck_mem_gate.any_bits_valid ctx arg.ety;
+                    Typeck_mem_gate.any_bits_valid ctx t;
+                    Typeck_mem_gate.no_padding ctx arg.ety;
+                    Typeck_mem_gate.no_padding ctx t;
+                  ]
+                in
+                if
+                  List.exists
+                    (function
+                      | Typeck_mem_gate.Invalid _ -> true
+                      | Typeck_mem_gate.Valid | Typeck_mem_gate.Unknown -> false)
+                    verdicts
+                  || size arg.ety = None
+                  || size t = None
+                then
+                  error ctx "E0400" span
+                    "@bit_cast in safe code requires same-size types \
+                     where                      every bit pattern is valid and \
+                     neither type has padding.                      Wrap it in \
+                     `unsafe` to assert the forged value is valid");
             t
         | Some _, None ->
             error ctx "E0318" span

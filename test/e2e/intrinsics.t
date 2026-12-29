@@ -149,3 +149,50 @@ argument mismatch leaks out of an unevaluated operand.
   5 |     const b = @name_of(takes(side))
     |                        ^^^^^^^^^^^
   exit=1
+
+Safe @bit_cast cannot forge invalid values or expose padding.
+
+  $ cat > bitcast_safe.va <<'EOF'
+  > struct Tight { pub a: u32, pub b: u32 }
+  > fn main(): i32 {
+  >     const f: f32 = @bit_cast(u32(1065353216))
+  >     const bytes: [4]u8 = @bit_cast(u32(42))
+  >     const tight: Tight = @bit_cast(u64(42))
+  >     if f == 1.0 && bytes[0] == 42 && tight.a == 42 { return 42 }
+  >     return 1
+  > }
+  > EOF
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode bitcast_safe.va; echo "$mode exit=$?"; done
+  debug exit=42
+  release-safe exit=42
+  release-fast exit=42
+  release-small exit=42
+  $ cat > bitcast_bad.va <<'EOF'
+  > enum Color { Red, Green }
+  > struct Padded { pub a: u8, pub b: u32 }
+  > fn main(): i32 {
+  >     const a: bool = @bit_cast(u8(2))
+  >     const b: Color = @bit_cast(u32(99))
+  >     const c: *i32 = @bit_cast(usize(16))
+  >     const d: []i32 = @bit_cast(u64(16))
+  >     const e: Padded = @bit_cast(u64(0))
+  >     _ = a
+  >     _ = b
+  >     _ = c
+  >     _ = d
+  >     _ = e
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check bitcast_bad.va 2>&1 | grep -c 'error\[E0400\]'; echo "exit=$?"
+  5
+  exit=0
+  $ cat > bitcast_unsafe.va <<'EOF'
+  > fn main(): i32 {
+  >     const b: bool = unsafe { @bit_cast(u8(1)) }
+  >     if b { return 42 }
+  >     return 1
+  > }
+  > EOF
+  $ ../../src/main.exe run bitcast_unsafe.va; echo "exit=$?"
+  exit=42
