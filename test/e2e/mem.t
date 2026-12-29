@@ -365,7 +365,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = alloc.alloc(alloc.ctx, 16, 8)
+  >     var raw = mem.allocator_raw_alloc(alloc, 16, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_vtable_alloc.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_vtable_alloc.va 2>/dev/null; echo exit=$?
@@ -380,7 +380,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
-  >     const ok = alloc.resize(alloc.ctx, raw, 16, 32, 8)
+  >     const ok = mem.allocator_raw_resize(alloc, raw, 16, 32, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_vtable_resize.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_vtable_resize.va 2>/dev/null; echo exit=$?
@@ -395,7 +395,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
-  >     var moved = alloc.remap(alloc.ctx, raw, 16, 32, 8)
+  >     var moved = mem.allocator_raw_remap(alloc, raw, 16, 32, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_vtable_remap.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_vtable_remap.va 2>/dev/null; echo exit=$?
@@ -410,7 +410,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
-  >     alloc.free(alloc.ctx, raw, 16, 8)
+  >     mem.allocator_raw_free(alloc, raw, 16, 8)
   >     return 42 }
   > EOF
   $ ../../src/main.exe check gate_vtable_free.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check gate_vtable_free.va 2>/dev/null; echo exit=$?
@@ -435,13 +435,13 @@ The same operations inside unsafe compile:
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
   >     var alloc = fx.allocator()
-  >     var raw = unsafe { alloc.alloc(alloc.ctx, 16, 8) }
+  >     var raw = unsafe { mem.allocator_raw_alloc(alloc, 16, 8) }
   >     if @is_error(raw) { return 1 }
   >     var xs = unsafe { mem.slice_from_ptr(u8, raw, 16) }
   >     xs[0] = 104
   >     const s = unsafe { mem.str_from_bytes_unchecked(xs[0..1]) }
   >     if s != "h" { return 2 }
-  >     unsafe { alloc.free(alloc.ctx, raw, 16, 8) }
+  >     unsafe { mem.allocator_raw_free(alloc, raw, 16, 8) }
   >     return 42
   > }
   > EOF
@@ -481,5 +481,67 @@ naming both types, with no address-of needed at any call site:
   >     return 42 }
   > EOF
   $ ../../src/main.exe check alloc_by_value.va 2>&1 | grep -c "expected mem.Allocator, found \*mem.Allocator"; ../../src/main.exe check alloc_by_value.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+
+Allocator fields are private: a forged struct literal is rejected naming
+the raw constructor, direct field reads are rejected naming the raw
+dispatch, and owner fields are rejected naming their accessor. Plain
+data (GpaStats, DebugConfig) keeps public fields:
+  $ cat > forged_allocator.va <<'EOF'
+  > const mem = @import("mem")
+  > fn my_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+  >     return mem.AllocError.OutOfMemory
+  > }
+  > fn my_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool { return false }
+  > fn my_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 { return null }
+  > fn my_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void { return }
+  > fn main(): i32 {
+  >     var ctx: [1]u8
+  >     var alloc = mem.Allocator { ctx: &ctx[0], alloc: my_alloc, resize: my_resize, remap: my_remap, free: my_free }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check forged_allocator.va 2>&1 | grep -c "cannot be forged with a struct literal.*allocator_from_raw"; ../../src/main.exe check forged_allocator.va 2>/dev/null; echo exit=$?
+  5
+  exit=1
+  $ cat > raw_allocator_ok.va <<'EOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var storage: [256]u8
+  >     var fx = heap.fixed(storage[0..256])
+  >     var alloc = fx.allocator()
+  >     var raw = unsafe { mem.allocator_raw_alloc(alloc, 16, 8) }
+  >     if @is_error(raw) { return 1 }
+  >     unsafe { mem.allocator_raw_free(alloc, raw, 16, 8) }
+  >     var stats = heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
+  >     if stats.live_bytes + stats.live_allocations + stats.pages_held != 6 { return 2 }
+  >     var config = heap.DebugConfig { poison: true, canary: false }
+  >     if !config.poison || config.canary { return 3 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run raw_allocator_ok.va 2>/dev/null; echo exit=$?
+  exit=42
+  $ cat > private_field.va <<'EOF'
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var dbg = heap.debug(heap.page())
+  >     return i32(dbg.violations)
+  > }
+  > EOF
+  $ ../../src/main.exe check private_field.va 2>&1 | grep -c "field .violations. of .DebugAllocator. is private.*violations.* accessor"; ../../src/main.exe check private_field.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > private_ctx.va <<'EOF'
+  > const heap = @import("heap")
+  > fn main(): i32 {
+  >     var alloc = heap.page()
+  >     var ctx = alloc.ctx
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe check private_ctx.va 2>&1 | grep -c "field .ctx. of .Allocator. is private.*allocator_from_raw"; ../../src/main.exe check private_ctx.va 2>/dev/null; echo exit=$?
   1
   exit=1

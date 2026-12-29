@@ -197,8 +197,10 @@ fmt.println("value {}", [42])?
   single-threaded; `page`/`gpa` are thread-safe; freestanding builds
   reject `page`/`page_size`/`gpa`. Allocation failure is `mem.AllocError`. Use the typed `mem`
   helpers (`alloc_slice`, `resize_slice`, `remap_slice`, `grow_slice`,
-  `create`, `destroy`, `dupe`, `free_slice`); direct vtable field calls,
-  raw byte helpers other than `alloc_bytes`, uninitialized forms, and
+  `create`, `destroy`, `dupe`, `free_slice`), always passing the
+  allocator by value; raw allocator construction and dispatch
+  (`allocator_from_raw`, `allocator_raw_alloc` and siblings), raw byte
+  helpers other than `alloc_bytes`, uninitialized forms, and
   forged view constructors require `unsafe`. `resize_slice` and
   `remap_slice` return `?[]T`; after success the old slice is dead, after
   failure it is still valid. `mem.copy` needs equal lengths and panics

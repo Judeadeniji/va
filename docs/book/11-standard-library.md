@@ -48,8 +48,11 @@ Chapter 8 introduced the allocator idea: a function that allocates takes a
 the caller chooses where the memory comes from. Now the concrete pieces
 exist. `mem.Allocator` is an interface value in the style of chapter 6: a
 context pointer plus four function fields, `alloc`, `resize`, `remap`,
-and `free`. Calling a field directly requires `unsafe`, because the raw
-vtable hands out uninitialized memory. Safe code uses the `mem` helpers,
+and `free`, all private: an allocator cannot be forged with a struct
+literal, and raw construction and dispatch (`mem.allocator_from_raw`,
+`mem.allocator_raw_alloc` and siblings) require `unsafe`, because the
+raw vtable hands out uninitialized memory. Safe code uses the `mem`
+helpers,
 which initialize: `mem.alloc_bytes` zeroes what it returns, and the typed
 helpers (`alloc_slice`, `create`, `dupe`, `grow_slice`, `resize_slice`,
 `remap_slice`, `free_slice`, `destroy`) manage element types for you.

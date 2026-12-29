@@ -462,7 +462,35 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 Hir.Ty_invalid))
     | Hir.Ty_named path -> (
         (* Granular field visibility: imported struct fields are private
-           unless pub (user ruling 2026-12-28). *)
+           unless pub (user ruling 2026-12-28). When an accessor method
+           carries the field's name, name it instead of suggesting the
+           field be widened. *)
+        let accessor_hint sname =
+          if sname = "Allocator" then
+            ". Build one with `mem.allocator_from_raw` inside `unsafe`, \
+             dispatch raw through `mem.allocator_raw_alloc` and its siblings \
+             inside `unsafe`, or use the `mem` helpers"
+          else if
+            List.exists
+              (fun (_module_id, members) ->
+                List.exists
+                  (fun (m : Hir.member) ->
+                    (m.mem_name = id.name
+                    || m.mem_vis = Hir.Pub_package
+                       && String.ends_with ~suffix:("_" ^ id.name) m.mem_name)
+                    && (m.mem_vis = Hir.Pub || m.mem_vis = Hir.Pub_package)
+                    &&
+                    match (m.mem_kind, m.mem_ty) with
+                    | Hir.Member_fn, Hir.Ty_fn fn_ty -> (
+                        match fn_ty.Hir.params with
+                        | (Some "self", _, _) :: _ -> true
+                        | _ -> false)
+                    | _ -> false)
+                  members)
+              ctx.user_modules
+          then ". Use the `" ^ id.name ^ "()` accessor instead"
+          else ". Mark the field `pub` if it should be shared"
+        in
         (match path with
         | [ module_id; sname ] -> (
             (* Qualified imported type: fields are private unless pub;
@@ -479,8 +507,8 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                   when not (T.is_instantiation_of ctx module_id) ->
                     error ctx "E0202" span
                       ("field `" ^ id.name ^ "` of `" ^ sname
-                     ^ "` is private, so it cannot be read here. Mark the \
-                        field `pub` if it should be shared")
+                     ^ "` is private, so it cannot be read here"
+                     ^ accessor_hint sname)
                 | Some { Hir.fvis = Hir.Pub_package; _ }
                   when not (T.is_same_package ctx module_id) ->
                     error ctx "E0202" span
@@ -505,8 +533,8 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 | Some { Hir.fvis = Hir.Private; _ } ->
                     error ctx "E0202" span
                       ("field `" ^ id.name ^ "` of `" ^ sname
-                     ^ "` is private, so it cannot be read here. Mark the \
-                        field `pub` if it should be shared")
+                     ^ "` is private, so it cannot be read here"
+                     ^ accessor_hint sname)
                 | _ -> ())
             | None -> ())
         | _ -> ());

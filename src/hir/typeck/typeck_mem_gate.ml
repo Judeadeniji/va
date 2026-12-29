@@ -376,6 +376,11 @@ let unsafe_mem_fns =
     "bytes_as_slice_unchecked";
     "slice_as_bytes_unchecked";
     "thread_safe_allocator_unchecked";
+    "allocator_from_raw";
+    "allocator_raw_alloc";
+    "allocator_raw_resize";
+    "allocator_raw_remap";
+    "allocator_raw_free";
     "ptr_from_slice";
   ]
 

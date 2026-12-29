@@ -54,13 +54,13 @@ fn failing_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     if failing_should_fail(self) { return mem.AllocError.OutOfMemory }
     var backing = self.backing
-    return unsafe { backing.alloc(backing.ctx, len, align) }
+    return unsafe { mem.allocator_raw_alloc(backing, len, align) }
 }
 
 fn failing_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     var backing = self.backing
-    return unsafe { backing.resize(backing.ctx, buf, old, new, align) }
+    return unsafe { mem.allocator_raw_resize(backing, buf, old, new, align) }
 }
 
 fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
@@ -78,26 +78,26 @@ fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[
     }
     // In-place growth allocates nothing and is never injected.
     var backing = self.backing
-    if unsafe { backing.resize(backing.ctx, buf, old, new, align) } {
+    if unsafe { mem.allocator_raw_resize(backing, buf, old, new, align) } {
         return buf
     }
     // A moving remap allocates, so it counts and can fail; null
     // leaves the original block valid and owned.
     if failing_should_fail(self) { return null }
-    return unsafe { backing.remap(backing.ctx, buf, old, new, align) }
+    return unsafe { mem.allocator_raw_remap(backing, buf, old, new, align) }
 }
 
 fn failing_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     var backing = self.backing
-    unsafe { backing.free(backing.ctx, buf, len, align) }
+    unsafe { mem.allocator_raw_free(backing, buf, len, align) }
     return
 }
 
 /// The `mem.Allocator` view of this failing allocator.
 pub(package) fn failing_allocator(self: *FailingAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: failing_alloc, resize: failing_resize, remap: failing_remap, free: failing_free }
+    return unsafe { mem.allocator_from_raw(ctx, failing_alloc, failing_resize, failing_remap, failing_free) }
 }
 
 /// Successful allocations so far (moving remaps included).

@@ -135,9 +135,15 @@ The allocator interface, `mem.Allocator`, is a struct with a context
 pointer plus four function fields, the interface-as-value pattern from
 [Structs, enums, and methods](06-structs-enums-methods.md): `alloc` hands
 out bytes, `resize` tries to grow or shrink a buffer in place, `remap`
-grows or shrinks and may move the buffer, and `free` releases one.
-Calling those fields directly requires `unsafe`, because the raw vtable
-hands out uninitialized memory. Safe code uses the `mem` package helpers,
+grows or shrinks and may move the buffer, and `free` releases one. The
+fields are private, so safe code cannot forge an allocator from a
+mismatched context and function set or call the raw vtable, which hands
+out uninitialized memory. A concrete allocator builds one with
+`mem.allocator_from_raw` inside `unsafe`, and an allocator wrapping a
+backing allocator dispatches through `mem.allocator_raw_alloc`,
+`mem.allocator_raw_resize`, `mem.allocator_raw_remap`, and
+`mem.allocator_raw_free`, also inside `unsafe`. Safe code uses the `mem`
+package helpers,
 which initialize what they return, and the `heap` package provides the
 allocators themselves: `heap.fixed(buf)` bumps through a caller-provided
 buffer and rewinds it whole with `reset()`, `heap.arena(backing,
@@ -372,7 +378,7 @@ fn main(): i32 {
 error[E0400]: raw pointer dereference requires an unsafe block
 ```
 
-A `*T` cannot be offset: pointer arithmetic on a single-item pointer is rejected, in `unsafe` too. Pointer-plus-length work belongs in slices, which carry their bounds with them. The many-item pointer `[*]T`, which is what `alloc.alloc` returns, is the raw form for memory whose length the program tracks itself; indexing it is an `unsafe` operation, and getting the length wrong is on you. Prefer `[]T` everywhere a length exists.
+A `*T` cannot be offset: pointer arithmetic on a single-item pointer is rejected, in `unsafe` too. Pointer-plus-length work belongs in slices, which carry their bounds with them. The many-item pointer `[*]T`, which is what raw allocation returns, is the raw form for memory whose length the program tracks itself; indexing it is an `unsafe` operation, and getting the length wrong is on you. Prefer `[]T` everywhere a length exists.
 
 Absence is expressed with optionals, as in [Errors and optionals](07-errors-and-optionals.md): a pointer that may not exist is `?*T`, either `null` or a `*T` value. Check for `null` first, or unwrap with the binding form; `maybe.?` yields the `*T` and panics if the optional is `null`. Assigning `null` where a plain `*T` is expected is a compile error, so safe code has no null pointers to check for, because the type system already asked. `?*T` occupies one pointer, with `null` as address 0.
 
@@ -446,8 +452,10 @@ This program exits with code 42: the addition wraps to the most negative `i32`, 
 
 - Dereferencing raw pointers, `*p` and `*p = v`.
 - Reading and writing mutable module globals.
-- Calling allocator vtable fields directly, the raw byte helpers other
-  than `mem.alloc_bytes`, and the uninitialized allocation forms.
+- Building an allocator from raw parts and dispatching through it
+  (`mem.allocator_from_raw`, `mem.allocator_raw_alloc` and siblings),
+  the raw byte helpers other than `mem.alloc_bytes`, and the
+  uninitialized allocation forms.
 - Forging views from raw parts: `mem.slice_from_ptr`,
   `mem.str_from_bytes_unchecked`, and the unchecked byte
   reinterpretations.
@@ -493,7 +501,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 - Memory is explicit: no garbage collector, no hidden allocator, no reference counting. Locals live in a per-call frame region that is reclaimed whole on return.
 - Arrays and structs copy by value. Slices `[]T` and strings `str` are pointer-plus-length views that alias their backing memory.
 - Passing views downward into a call is always fine. Letting a view of frame memory escape, by return, by store, or inside a closure, is a compile error (E0510). The fixes are returning a copy, writing into caller-provided memory, or allocating.
-- Allocators are explicit `mem.Allocator` values with a context pointer plus `alloc`, `resize`, `remap`, and `free`; calling the fields directly requires `unsafe`, and safe code uses the initializing `mem` helpers. Allocation failure is `mem.AllocError`, an error value. `heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass.
+- Allocators are explicit `mem.Allocator` values passed by value, with private vtable fields; raw construction and dispatch require `unsafe`, and safe code uses the initializing `mem` helpers. Allocator owner state (`Fixed`, `Arena`, `Gpa`, `DebugAllocator`, `FailingAllocator`) is private too, reached through receiver methods; plain data such as `heap.GpaStats` and `heap.DebugConfig` keeps public fields. Allocation failure is `mem.AllocError`, an error value. `heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass.
 - `resize_slice` and `remap_slice` return `?[]T`: after success the old slice is dead, after failure the original is still valid. Empty allocations are dangling, never null. Overflow is `OutOfMemory`. `mem.copy` needs equal lengths and panics otherwise in every mode.
 - Closures capture copies and are passed downward. `fn[alloc]` is the intended escaping form and is not yet implemented.
 - `&x` is safe; `*p` needs `unsafe`. `*T` cannot be offset and is never null in safe code; absence is `?*T`.

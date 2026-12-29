@@ -6,9 +6,11 @@
 ///
 /// The contract, in short:
 ///
-/// - The raw vtable (`alloc`, `resize`, `remap`, `free` fields) is
-///   the unsafe layer: `alloc` returns uninitialized memory, so
-///   calling a vtable field requires an `unsafe` block. The helpers
+/// - The raw vtable is private and unsafe: raw allocation returns
+///   uninitialized memory, so building an allocator from raw parts
+///   and dispatching through it (`allocator_from_raw`,
+///   `allocator_raw_alloc` and siblings) require an `unsafe` block.
+///   The helpers
 ///   in this package are the safe boundary: every allocation they
 ///   return is initialized, either zeroed (only for types where
 ///   all-zero bytes are a valid value, checked at compile time),
@@ -47,10 +49,13 @@
 
 pub enum(error) AllocError { OutOfMemory, InvalidAlignment }
 
-/// A vtable allocator. `ctx` points at the concrete allocator state
-/// (it may be null for a stateless allocator) and is passed to each
-/// operation. Calling a field directly requires `unsafe`, because
-/// `alloc` returns uninitialized memory; prefer the helpers below.
+/// A vtable allocator. The fields are private: safe code cannot
+/// forge an allocator from a mismatched context and function set,
+/// and cannot call the raw vtable, which hands out uninitialized
+/// memory. Concrete allocators build one with `allocator_from_raw`
+/// inside `unsafe`; raw dispatch for allocator implementations is
+/// `allocator_raw_alloc` and its siblings, also `unsafe`. Everyone
+/// else uses the helpers below, which initialize what they return.
 ///
 /// `resize` tries to change a block's size in place and returns
 /// whether it did; `false` leaves the block untouched. `remap`
@@ -59,11 +64,47 @@ pub enum(error) AllocError { OutOfMemory, InvalidAlignment }
 /// Newly grown space from the raw vtable is uninitialized; the
 /// typed helpers zero or fill it.
 pub struct Allocator {
-    pub ctx: *u8,
-    pub alloc: fn(ctx: *u8, len: usize, align: usize): ([*]u8 | AllocError),
-    pub resize: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool,
-    pub remap: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8,
-    pub free: fn(ctx: *u8, buf: [*]u8, len: usize, align: usize): void
+    ctx: *u8,
+    alloc: fn(ctx: *u8, len: usize, align: usize): ([*]u8 | AllocError),
+    resize: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool,
+    remap: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8,
+    free: fn(ctx: *u8, buf: [*]u8, len: usize, align: usize): void
+}
+
+/// Build an `Allocator` from raw vtable parts. `ctx` points at the
+/// concrete allocator state (it may be null for a stateless
+/// allocator) and is passed to each operation. This is the
+/// constructor concrete allocators use; a context that does not
+/// match its functions is a contract violation the compiler cannot
+/// see, so it requires `unsafe`.
+pub fn allocator_from_raw(ctx: *u8, alloc: fn(ctx: *u8, len: usize, align: usize): ([*]u8 | AllocError), resize: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool, remap: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8, free: fn(ctx: *u8, buf: [*]u8, len: usize, align: usize): void): Allocator {
+    return Allocator { ctx: ctx, alloc: alloc, resize: resize, remap: remap, free: free }
+}
+
+/// Raw vtable dispatch for allocator implementations wrapping a
+/// backing allocator. The result is uninitialized; the typed
+/// helpers below are the safe boundary. Requires `unsafe`.
+pub fn allocator_raw_alloc(alloc: Allocator, len: usize, align: usize): [*]u8 | AllocError {
+    return unsafe { alloc.alloc(alloc.ctx, len, align) }
+}
+
+/// Raw in-place resize through the vtable; grown space is
+/// uninitialized. Requires `unsafe`.
+pub fn allocator_raw_resize(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    return unsafe { alloc.resize(alloc.ctx, buf, old, new, align) }
+}
+
+/// Raw remap through the vtable; grown space is uninitialized and
+/// `null` leaves the original block valid. Requires `unsafe`.
+pub fn allocator_raw_remap(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    return unsafe { alloc.remap(alloc.ctx, buf, old, new, align) }
+}
+
+/// Raw free through the vtable. Length and alignment must match
+/// the allocation. Requires `unsafe`.
+pub fn allocator_raw_free(alloc: Allocator, buf: [*]u8, len: usize, align: usize): void {
+    unsafe { alloc.free(alloc.ctx, buf, len, align) }
+    return
 }
 
 /// The largest alignment a typed allocation can require: at least

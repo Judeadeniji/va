@@ -125,10 +125,17 @@ let check_field_vis ctx path (field : Hir.field) span =
       in
       match field.fvis with
       | Hir.Private when not (is_instantiation_of ctx module_id) ->
+          let hint =
+            match path with
+            | [ _; "Allocator" ] ->
+                ". An `Allocator` cannot be forged with a struct literal; \
+                 build one with `mem.allocator_from_raw` inside `unsafe`, or \
+                 take one from a concrete allocator"
+            | _ -> ". Mark the field `pub` in its struct if it should be shared"
+          in
           error ctx "E0202" span
-            ("field `" ^ field.fname
-           ^ "` is private, so it cannot be used here. Mark the field `pub` in \
-              its struct if it should be shared")
+            ("field `" ^ field.fname ^ "` is private, so it cannot be used here"
+           ^ hint)
       | Hir.Pub_package when not (is_same_package ctx module_id) ->
           error ctx "E0202" span
             ("field `" ^ field.fname

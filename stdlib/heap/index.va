@@ -227,7 +227,7 @@ fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// Individual frees do nothing; `reset` reclaims everything.
 pub fn allocator(self: *Fixed): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: fixed_alloc, resize: fixed_resize, remap: fixed_remap, free: fixed_free }
+    return unsafe { mem.allocator_from_raw(ctx, fixed_alloc, fixed_resize, fixed_remap, fixed_free) }
 }
 
 /// Bytes handed out so far, including alignment padding.
@@ -456,7 +456,7 @@ fn page_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// Hosted only: using it in a freestanding build is an error.
 pub fn page(): mem.Allocator {
     var ctx: *u8 = unsafe { @ptr_cast(0) }
-    return mem.Allocator { ctx: ctx, alloc: page_alloc, resize: page_resize, remap: page_remap, free: page_free }
+    return unsafe { mem.allocator_from_raw(ctx, page_alloc, page_resize, page_remap, page_free) }
 }
 
 /// The page allocator as a `mem.ThreadSafeAllocator`: stateless and
@@ -516,7 +516,7 @@ fn arena_new_chunk(self: *Arena, capacity: usize): bool {
     const total = checked_add(capacity, ARENA_HEADER)
     if total == null { return false }
     var backing = self.backing
-    const raw = unsafe { backing.alloc(backing.ctx, total.?, 16) }
+    const raw = unsafe { mem.allocator_raw_alloc(backing, total.?, 16) }
     if @is_error(raw) { return false }
     const base = addr_of(raw)
     store_usize(base, addr_of(self.chunk))
@@ -621,7 +621,7 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// nothing; reset or deinit reclaims everything at once.
 pub(package) fn arena_allocator(self: *Arena): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: arena_alloc, resize: arena_resize, remap: arena_remap, free: arena_free }
+    return unsafe { mem.allocator_from_raw(ctx, arena_alloc, arena_resize, arena_remap, arena_free) }
 }
 
 fn arena_first_chunk(self: *Arena): void {
@@ -781,7 +781,7 @@ fn gpa_chunk_pages(): usize {
 fn gpa_alloc_locked(self: *Gpa, len: usize, align: usize): [*]u8 | mem.AllocError {
     if gpa_page_path(len, align) {
         var pages = page()
-        const raw = unsafe { pages.alloc(pages.ctx, len, align) }
+        const raw = unsafe { mem.allocator_raw_alloc(pages, len, align) }
         if @is_error(raw) { return raw }
         self.live_bytes = self.live_bytes + len
         self.live_allocations = self.live_allocations + 1
@@ -801,7 +801,7 @@ fn gpa_alloc_locked(self: *Gpa, len: usize, align: usize): [*]u8 | mem.AllocErro
         return slot
     }
     var pages = page()
-    const raw = unsafe { pages.alloc(pages.ctx, GPA_CHUNK, GPA_CHUNK) }
+    const raw = unsafe { mem.allocator_raw_alloc(pages, GPA_CHUNK, GPA_CHUNK) }
     if @is_error(raw) { return raw }
     const base = addr_of(raw)
     store_usize(base, class)
@@ -968,7 +968,7 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// remap moves otherwise, and `null` leaves the original valid.
 pub(package) fn gpa_allocator(self: *Gpa): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: gpa_alloc, resize: gpa_resize, remap: gpa_remap, free: gpa_free }
+    return unsafe { mem.allocator_from_raw(ctx, gpa_alloc, gpa_resize, gpa_remap, gpa_free) }
 }
 
 /// This GPA as a `mem.ThreadSafeAllocator`. The GPA state must
@@ -1247,7 +1247,7 @@ fn debug_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
         return mem.AllocError.OutOfMemory
     }
     var backing = self.backing
-    const raw = unsafe { backing.alloc(backing.ctx, raw_len.?, align) }
+    const raw = unsafe { mem.allocator_raw_alloc(backing, raw_len.?, align) }
     if @is_error(raw) {
         unlock_word(&self.lock_word)
         return raw
@@ -1286,7 +1286,7 @@ fn debug_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     if self.poison { fill_bytes(ptr_of(record.ptr), record.len, 170) }
     self.records[index].state = 1
     var backing = self.backing
-    unsafe { backing.free(backing.ctx, ptr_of(record.raw_ptr), record.raw_len, record.align) }
+    unsafe { mem.allocator_raw_free(backing, ptr_of(record.raw_ptr), record.raw_len, record.align) }
     unlock_word(&self.lock_word)
     return
 }
@@ -1334,7 +1334,7 @@ fn debug_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): boo
         return false
     }
     var backing = self.backing
-    const ok = unsafe { backing.resize(backing.ctx, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
+    const ok = unsafe { mem.allocator_raw_resize(backing, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
     if !ok {
         unlock_word(&self.lock_word)
         return false
@@ -1405,7 +1405,7 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
         return null
     }
     var backing = self.backing
-    const moved = unsafe { backing.remap(backing.ctx, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
+    const moved = unsafe { mem.allocator_raw_remap(backing, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
     if moved == null {
         unlock_word(&self.lock_word)
         return null
@@ -1429,7 +1429,7 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
 /// locked; thread safety otherwise inherits the backing allocator.
 pub(package) fn debug_allocator(self: *DebugAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return mem.Allocator { ctx: ctx, alloc: debug_alloc, resize: debug_resize, remap: debug_remap, free: debug_free }
+    return unsafe { mem.allocator_from_raw(ctx, debug_alloc, debug_resize, debug_remap, debug_free) }
 }
 
 /// How many contract violations have been detected so far.
