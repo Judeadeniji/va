@@ -187,7 +187,7 @@ let dry_run_flag =
 let registry_opt =
   Arg.opt (Arg.some Arg.string) None
     (Arg.info [ "registry" ] ~docv:"DIR"
-       ~doc:"local registry directory (default: $VA_REGISTRY or ./registry)")
+       ~doc:"local registry directory (default: VA_REGISTRY environment variable or ./registry)")
 
 let ir_flag =
   Arg.flag
