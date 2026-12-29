@@ -62,7 +62,7 @@ def program(i):
                 f"    if n < 2 {{ n }} else {{ fib(n - 1) + fib(n - 2) }}\n}}\n"
                 f"fn main(): i32 {{ fib({n}) % 200 }}\n"), rem200(fib[n])
     vals = [rng.randint(0, 30) for _ in range(4)]
-    return (f"fn main(): i32 {{\n    xs: [4]i32 = [{', '.join(map(str, vals))}]\n"
+    return (f"fn main(): i32 {{\n    const xs: [4]i32 = [{', '.join(map(str, vals))}]\n"
             f"    (xs[0] + xs[1] + xs[2] + xs[3]) % 200\n}}\n"), rem200(sum(vals))
 
 

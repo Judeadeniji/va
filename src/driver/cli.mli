@@ -1,7 +1,9 @@
-open Va_base
+(** Command-line parsing for the [va] driver.
 
-(** CLI argument definitions using cmdliner. Evaluation reports an outcome;
-    process output and exit status live in [Driver]. *)
+    [va] with no arguments, [va help], [va -h], and [va --help] print help and
+    exit 0. [va help <command>] and [va <command> --help] print per-command
+    help. Unknown commands and flags get a did-you-mean suggestion; usage errors
+    exit 2. *)
 
 type command =
   | Build
@@ -16,18 +18,20 @@ type command =
   | Doc
   | Lint
   | New
+  | Init
   | Lsp
   | Fix
   | Add
   | Remove
   | Update
   | Publish
+  | Completions
 
 type config = {
   command : command;
-  target : Target.t option;
+  target : Va_base.Target.t option;
   freestanding : bool;
-  mode : Target.mode;
+  mode : Va_base.Target.mode;
   source : string option;
   dump_ir : bool;
   message_format : [ `Human | `Json ];
@@ -43,11 +47,15 @@ type config = {
   extra : string option;
   dry_run : bool;
   registry : string option;
+  verbose : bool;
+  quiet : bool;
+  run_args : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
 
 val show : config -> string
+val command_name : command -> string
 
 val eval : unit -> outcome
-(** Parse [Sys.argv] and report what the driver should do. *)
+(** Parse [Sys.argv], printing help/version/errors as needed. *)

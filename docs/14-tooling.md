@@ -25,22 +25,32 @@ throughout: one binary, no required plugins.
 **Alternatives.** Different command names for each operation, or a single command with subcommands. The current approach is simpler and more discoverable.
 
 ```
-va new <name>              create a package
-va build [--target T]      compile
-va run [-- args...]        compile and run
-va test [filter]           build and run tests
-va check                   typecheck only, no codegen
-va fmt [--check]           format or verify formatting
-va doc                     generate documentation
-va lint                    run the linter
-va add <pkg>               add a dependency
-va remove <pkg>            remove a dependency
-va update                  update the lockfile
-va explain <code>          explain a diagnostic code
-va lsp                     start the language server on stdio
+va                          print help (also va help, va -h, va --help)
+va help <command>           per-command help with examples
+va new <name>               create a package
+va init [name]              initialize a package in this directory
+va build [entry]            compile (entry optional: va.toml, else src/main.va)
+va run [entry] [-- args...] compile and run, forwarding args after --
+va test [--filter TEXT]     build and run tests
+va bench [--filter TEXT]    build and run benchmarks
+va check [entry]            typecheck only, no codegen
+va fmt <file> [--check]     format or verify formatting
+va fix <file> [--dry-run]   format, then report lint warnings
+va doc <file>               generate documentation
+va lint <file>              run the linter
+va add <name> <path>        add a path dependency
+va remove <name>            remove a dependency
+va update                   update the lockfile
+va publish [--dry-run]      publish to a registry
+va explain <code>           explain a diagnostic code
+va completions <shell>      print bash/zsh/fish completions
+va lsp                      start the language server on stdio
+va -V / va --version        print the version
 ```
 
-Global flags: `--verbose`, `--quiet`, `--color=auto|always|never`,
+Global flags: `-v/--verbose` (progress and timing), `-q/--quiet`
+(suppress informational output and warnings), `--color=auto|always|never`,
+`--json` (shorthand for `--message-format=json` on check/test/bench/doc/lint),
 `--message-format=human|json`.
 
 **Why.** `check` separate from `build` is what editors and CI need. `explain`

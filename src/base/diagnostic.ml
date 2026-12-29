@@ -81,9 +81,19 @@ let line_text source line_start =
     text;
   Buffer.contents buf
 
-let render_human ~file ~source d =
+let severity_code = function
+  | Error -> "1;31"
+  | Warning -> "1;33"
+  | Note -> "1;36"
+  | Help -> "1;32"
+
+let render_human ?(color = false) ~file ~source d =
+  let paint code text =
+    if color then "\027[" ^ code ^ "m" ^ text ^ "\027[0m" else text
+  in
+  let sev = paint (severity_code d.severity) (severity_string d.severity) in
   let headline =
-    Printf.sprintf "%s[%s]: %s" (severity_string d.severity) d.code d.message
+    Printf.sprintf "%s[%s]: %s" sev (paint "1" d.code) (paint "1" d.message)
   in
   if d.span.Span.file_id < 0 then headline
   else
@@ -110,38 +120,50 @@ let render_human ~file ~source d =
       !c
     in
     let label_suffix =
-      match d.label with Some label -> " " ^ label | None -> ""
+      match d.label with
+      | Some label -> " " ^ paint (severity_code d.severity) label
+      | None -> ""
     in
+    let gutter_text text = paint "1;34" text in
     let secondary_lines =
       List.concat_map
         (fun (span, label) ->
           if span.Span.file_id < 0 then
-            [ Printf.sprintf "%s = note: %s" pad label ]
+            [
+              Printf.sprintf "%s %s %s: %s" pad (gutter_text "=")
+                (paint "1;36" "note") label;
+            ]
           else
             let sline, scol, _ = line_col source span.Span.start_off in
             [
-              Printf.sprintf "%s --> %s:%d:%d" pad file sline scol;
-              Printf.sprintf "%s = note: %s" pad label;
+              Printf.sprintf "%s %s %s:%d:%d" pad (gutter_text "-->") file sline
+                scol;
+              Printf.sprintf "%s %s %s: %s" pad (gutter_text "=")
+                (paint "1;36" "note") label;
             ])
         d.secondary
     in
     let child_lines =
       List.map
         (fun child ->
-          Printf.sprintf "%s = %s: %s" pad
-            (severity_string child.severity)
+          Printf.sprintf "%s %s %s: %s" pad (gutter_text "=")
+            (paint
+               (severity_code child.severity)
+               (severity_string child.severity))
             child.message)
         d.children
     in
     String.concat "\n"
       ([
          headline;
-         Printf.sprintf "%s --> %s:%d:%d" pad file line col;
-         Printf.sprintf "%s |" pad;
-         Printf.sprintf "%d | %s" line text;
-         Printf.sprintf "%s | %s%s%s" pad
+         Printf.sprintf "%s %s %s:%d:%d" pad (gutter_text "-->") file line col;
+         Printf.sprintf "%s %s" pad (gutter_text "|");
+         Printf.sprintf "%s %s %s"
+           (gutter_text (string_of_int line))
+           (gutter_text "|") text;
+         Printf.sprintf "%s %s %s%s%s" pad (gutter_text "|")
            (String.make (expanded_col - 1) ' ')
-           (String.make caret_len '^')
+           (paint (severity_code d.severity) (String.make caret_len '^'))
            label_suffix;
        ]
       @ secondary_lines @ child_lines)

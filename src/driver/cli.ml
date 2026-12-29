@@ -1,5 +1,3 @@
-open Cmdliner
-
 type command =
   | Build
   | Run
@@ -13,12 +11,14 @@ type command =
   | Doc
   | Lint
   | New
+  | Init
   | Lsp
   | Fix
   | Add
   | Remove
   | Update
   | Publish
+  | Completions
 
 type config = {
   command : command;
@@ -40,268 +40,479 @@ type config = {
   extra : string option;
   dry_run : bool;
   registry : string option;
+  verbose : bool;
+  quiet : bool;
+  run_args : string list;
 }
 
 type outcome = Config of config | Help | Version | Invalid_cli
 
-let target_conv : Va_base.Target.t Arg.conv =
-  Arg.Conv.make ~docv:"ARCH-OS"
-    ~parser:(fun s ->
-      match Va_base.Target.parse s with
-      | Some t -> Ok t
-      | None ->
-          Error (Printf.sprintf "invalid target %S (expected <arch>-<os>)" s))
-    ~pp:(fun ppf t -> Format.pp_print_string ppf (Va_base.Target.show t))
-    ()
+let version = "0.1.0"
 
-let mode_conv : Va_base.Target.mode Arg.conv =
-  Arg.enum
-    [
-      ("debug", Va_base.Target.Debug);
-      ("release_safe", Va_base.Target.Release_safe);
-      ("release-safe", Va_base.Target.Release_safe);
-      ("release_fast", Va_base.Target.Release_fast);
-      ("release-fast", Va_base.Target.Release_fast);
-      ("release_small", Va_base.Target.Release_small);
-      ("release-small", Va_base.Target.Release_small);
-    ]
+let command_name = function
+  | Build -> "build"
+  | Run -> "run"
+  | Dump_ir -> "dump"
+  | Lex -> "lex"
+  | Check -> "check"
+  | Explain -> "explain"
+  | Test -> "test"
+  | Bench -> "bench"
+  | Fmt -> "fmt"
+  | Doc -> "doc"
+  | Lint -> "lint"
+  | New -> "new"
+  | Init -> "init"
+  | Lsp -> "lsp"
+  | Fix -> "fix"
+  | Add -> "add"
+  | Remove -> "remove"
+  | Update -> "update"
+  | Publish -> "publish"
+  | Completions -> "completions"
 
-let command_conv : command Arg.conv =
-  Arg.enum
-    [
-      ("build", Build);
-      ("run", Run);
-      ("dump", Dump_ir);
-      ("lex", Lex);
-      ("check", Check);
-      ("explain", Explain);
-      ("test", Test);
-      ("bench", Bench);
-      ("fmt", Fmt);
-      ("doc", Doc);
-      ("lint", Lint);
-      ("new", New);
-      ("lsp", Lsp);
-      ("fix", Fix);
-      ("add", Add);
-      ("remove", Remove);
-      ("update", Update);
-      ("publish", Publish);
-    ]
+let command_of_name = function
+  | "build" -> Some Build
+  | "run" -> Some Run
+  | "dump" -> Some Dump_ir
+  | "lex" -> Some Lex
+  | "check" -> Some Check
+  | "explain" -> Some Explain
+  | "test" -> Some Test
+  | "bench" -> Some Bench
+  | "fmt" -> Some Fmt
+  | "doc" -> Some Doc
+  | "lint" -> Some Lint
+  | "new" -> Some New
+  | "init" -> Some Init
+  | "lsp" -> Some Lsp
+  | "fix" -> Some Fix
+  | "add" -> Some Add
+  | "remove" -> Some Remove
+  | "update" -> Some Update
+  | "publish" -> Some Publish
+  | "completions" -> Some Completions
+  | _ -> None
 
-let target_opt =
-  Arg.opt (Arg.some' target_conv) None
-    (Arg.info [ "t"; "target" ] ~docv:"ARCH-OS"
-       ~doc:"target arch-os (e.g. x86_64-linux)")
-
-let freestanding_flag =
-  Arg.flag (Arg.info [ "freestanding" ] ~doc:"freestanding build (no libc)")
-
-let mode_opt =
-  Arg.opt mode_conv Va_base.Target.Debug
-    (Arg.info [ "mode" ] ~docv:"MODE"
-       ~doc:"debug|release_safe|release_fast|release_small")
-
-let command_arg =
-  Arg.pos 0 command_conv Build
-    (Arg.info [] ~docv:"COMMAND"
-       ~doc:
-         "build | run | dump | lex | check | explain | test | bench | fmt | \
-          doc | lint | new | lsp | fix | add | remove | update | publish")
-
-let source_arg =
-  Arg.pos 1 (Arg.some Arg.string) None
-    (Arg.info [] ~docv:"ENTRY"
-       ~doc:
-         "entry .va file; optional for build/run/check/test/bench, \
-          which           default to the package entry (va.toml `entry`, else \
-          src/main.va)")
-
-let extra_arg =
-  Arg.pos 2 (Arg.some Arg.string) None
-    (Arg.info [] ~docv:"EXTRA" ~doc:"extra argument (va add NAME PATH)")
-
-let message_format_opt =
-  Arg.opt
-    (Arg.enum [ ("human", `Human); ("json", `Json) ])
-    `Human
-    (Arg.info [ "message-format" ] ~docv:"FORMAT"
-       ~doc:"diagnostic format: human|json")
-
-let error_limit_opt =
-  Arg.opt Arg.int 20
-    (Arg.info [ "error-limit" ] ~docv:"N"
-       ~doc:"stop after N errors; 0 means unlimited")
-
-let filter_opt =
-  Arg.opt (Arg.some Arg.string) None
-    (Arg.info [ "filter" ] ~docv:"TEXT"
-       ~doc:"only run tests/benches whose name contains TEXT")
-
-let output_opt =
-  Arg.opt (Arg.some Arg.string) None
-    (Arg.info [ "o"; "output" ] ~docv:"FILE" ~doc:"output executable path")
-
-let libs_opt =
-  Arg.opt_all Arg.string []
-    (Arg.info [ "l" ] ~docv:"LIB" ~doc:"link against library LIB (FFI)")
-
-let release_safe_flag =
-  Arg.flag (Arg.info [ "release-safe" ] ~doc:"release_safe mode")
-
-let release_fast_flag =
-  Arg.flag (Arg.info [ "release-fast" ] ~doc:"release_fast mode")
-
-let release_small_flag =
-  Arg.flag (Arg.info [ "release-small" ] ~doc:"release_small mode")
-
-let check_flag =
-  Arg.flag (Arg.info [ "check" ] ~doc:"verify formatting only (va fmt --check)")
-
-let color_opt =
-  Arg.opt
-    (Arg.enum [ ("auto", `Auto); ("always", `Always); ("never", `Never) ])
-    `Auto
-    (Arg.info [ "color" ] ~docv:"WHEN"
-       ~doc:"diagnostic color: auto|always|never")
-
-let sanitize_opt =
-  Arg.opt (Arg.some Arg.string) None
-    (Arg.info [ "sanitize" ] ~docv:"KIND"
-       ~doc:
-         "enable sanitizer checks: address, leak, thread, undefined \
-          (comma-separated)")
-
-let debug_info_flag =
-  Arg.flag (Arg.info [ "debug-info"; "g" ] ~doc:"emit DWARF debug info")
-
-let warn_opt =
-  Arg.opt_all Arg.string []
-    (Arg.info [ "W" ] ~docv:"WARN"
-       ~doc:"warning policy: -Werror, -Wno-unused, -Wno-unreachable")
-
-let dry_run_flag =
-  Arg.flag
-    (Arg.info [ "dry-run" ]
-       ~doc:"validate and list what would be published, without writing")
-
-let registry_opt =
-  Arg.opt (Arg.some Arg.string) None
-    (Arg.info [ "registry" ] ~docv:"DIR"
-       ~doc:
-         "local registry directory (default: VA_REGISTRY environment variable \
-          or ./registry)")
-
-let ir_flag =
-  Arg.flag
-    (Arg.info [ "ir" ]
-       ~doc:"dump the intermediate representation (va dump --ir SOURCE)")
-
-let term =
-  Term.(
-    const
-      (fun
-        command
-        target
-        freestanding
-        mode
-        source
-        dump_ir
-        message_format
-        error_limit
-        filter
-        check_only
-        output
-        libs
-        release_safe
-        release_fast
-        release_small
-        color
-        sanitize
-        debug_info
-        warn
-        extra
-        dry_run
-        registry
-      ->
-        let mode =
-          if release_fast then Va_base.Target.Release_fast
-          else if release_small then Va_base.Target.Release_small
-          else if release_safe then Va_base.Target.Release_safe
-          else mode
-        in
-        {
-          command;
-          target;
-          freestanding;
-          mode;
-          source;
-          dump_ir;
-          message_format;
-          error_limit;
-          filter;
-          check_only;
-          output;
-          libs;
-          color;
-          sanitize;
-          debug_info;
-          warn;
-          extra;
-          dry_run;
-          registry;
-        })
-    $ Arg.value command_arg $ Arg.value target_opt
-    $ Arg.value freestanding_flag
-    $ Arg.value mode_opt $ Arg.value source_arg $ Arg.value ir_flag
-    $ Arg.value message_format_opt
-    $ Arg.value error_limit_opt $ Arg.value filter_opt $ Arg.value check_flag
-    $ Arg.value output_opt $ Arg.value libs_opt
-    $ Arg.value release_safe_flag
-    $ Arg.value release_fast_flag
-    $ Arg.value release_small_flag
-    $ Arg.value color_opt $ Arg.value sanitize_opt $ Arg.value debug_info_flag
-    $ Arg.value warn_opt $ Arg.value extra_arg $ Arg.value dry_run_flag
-    $ Arg.value registry_opt)
-
-let cmd = Cmd.v (Cmd.info "va" ~version:"0.1.0" ~doc:"VA compiler driver") term
+let default_config command =
+  {
+    command;
+    target = None;
+    freestanding = false;
+    mode = Va_base.Target.Debug;
+    source = None;
+    dump_ir = false;
+    message_format = `Human;
+    error_limit = 20;
+    filter = None;
+    check_only = false;
+    output = None;
+    libs = [];
+    color = `Auto;
+    sanitize = None;
+    debug_info = false;
+    warn = [];
+    extra = None;
+    dry_run = false;
+    registry = None;
+    verbose = false;
+    quiet = false;
+    run_args = [];
+  }
 
 let show config =
-  let target_str =
-    match config.target with
-    | Some t -> Va_base.Target.show t
-    | None -> "<host default>"
+  Printf.sprintf "command=%s source=%s"
+    (command_name config.command)
+    (Option.value config.source ~default:"<none>")
+
+(* Flag table: canonical name, takes a value. *)
+let value_flags =
+  [
+    "color";
+    "message-format";
+    "target";
+    "mode";
+    "sanitize";
+    "error-limit";
+    "output";
+    "filter";
+    "registry";
+    "lib";
+    "warn";
+  ]
+
+let bool_flags =
+  [
+    "verbose";
+    "quiet";
+    "json";
+    "release-safe";
+    "release-fast";
+    "release-small";
+    "freestanding";
+    "debug-info";
+    "check";
+    "dry-run";
+    "ir";
+    "help";
+    "version";
+  ]
+
+let canonical_flag = function
+  | "t" -> Some "target"
+  | "o" -> Some "output"
+  | "l" -> Some "lib"
+  | "g" -> Some "debug-info"
+  | "v" -> Some "verbose"
+  | "q" -> Some "quiet"
+  | "h" -> Some "help"
+  | "V" -> Some "version"
+  | name when List.mem name value_flags || List.mem name bool_flags -> Some name
+  | _ -> None
+
+exception Usage of string
+
+let usage_error message = raise (Usage message)
+
+let apply_flag config name value =
+  let need_value () =
+    match value with
+    | Some v -> v
+    | None -> usage_error ("option --" ^ name ^ " needs a value")
   in
-  let source_str =
-    match config.source with Some path -> path | None -> "<none>"
+  match name with
+  | "color" -> (
+      match need_value () with
+      | "auto" -> { config with color = `Auto }
+      | "always" -> { config with color = `Always }
+      | "never" -> { config with color = `Never }
+      | other ->
+          usage_error
+            ("invalid --color value `" ^ other
+           ^ "`: expected auto, always, or never"))
+  | "message-format" -> (
+      match need_value () with
+      | "human" -> { config with message_format = `Human }
+      | "json" -> { config with message_format = `Json }
+      | other ->
+          usage_error
+            ("invalid --message-format value `" ^ other
+           ^ "`: expected human or json"))
+  | "json" -> { config with message_format = `Json }
+  | "verbose" -> { config with verbose = true }
+  | "quiet" -> { config with quiet = true }
+  | "target" -> (
+      let value = need_value () in
+      match Va_base.Target.parse value with
+      | Some target -> { config with target = Some target }
+      | None ->
+          usage_error
+            ("invalid --target value `" ^ value
+           ^ "`: expected <arch>-<os>, for example x86_64-linux"))
+  | "mode" -> (
+      match need_value () with
+      | "debug" -> { config with mode = Va_base.Target.Debug }
+      | "release-safe" | "release_safe" ->
+          { config with mode = Va_base.Target.Release_safe }
+      | "release-fast" | "release_fast" ->
+          { config with mode = Va_base.Target.Release_fast }
+      | "release-small" | "release_small" ->
+          { config with mode = Va_base.Target.Release_small }
+      | other ->
+          usage_error
+            ("invalid --mode value `" ^ other
+           ^ "`: expected debug, release-safe, release-fast, or release-small"))
+  | "release-safe" -> { config with mode = Va_base.Target.Release_safe }
+  | "release-fast" -> { config with mode = Va_base.Target.Release_fast }
+  | "release-small" -> { config with mode = Va_base.Target.Release_small }
+  | "freestanding" -> { config with freestanding = true }
+  | "sanitize" -> { config with sanitize = Some (need_value ()) }
+  | "debug-info" -> { config with debug_info = true }
+  | "lib" -> { config with libs = config.libs @ [ need_value () ] }
+  | "warn" -> { config with warn = config.warn @ [ need_value () ] }
+  | "error-limit" -> (
+      let value = need_value () in
+      match int_of_string_opt value with
+      | Some n when n >= 0 -> { config with error_limit = n }
+      | _ ->
+          usage_error
+            ("invalid --error-limit value `" ^ value
+           ^ "`: expected a number, 0 for no limit"))
+  | "output" -> { config with output = Some (need_value ()) }
+  | "filter" -> { config with filter = Some (need_value ()) }
+  | "check" -> { config with check_only = true }
+  | "dry-run" -> { config with dry_run = true }
+  | "registry" -> { config with registry = Some (need_value ()) }
+  | "ir" -> { config with dump_ir = true }
+  | "help" | "version" -> config
+  | _ -> usage_error ("unknown option --" ^ name)
+
+let color_of_args args =
+  (* Pre-scan so help/errors honor --color wherever it appears. *)
+  let rec go = function
+    | [] -> `Auto
+    | "--color=always" :: _ -> `Always
+    | "--color=never" :: _ -> `Never
+    | "--color" :: "always" :: _ -> `Always
+    | "--color" :: "never" :: _ -> `Never
+    | _ :: rest -> go rest
   in
-  Printf.sprintf "command=%s target=%s freestanding=%b mode=%s source=%s"
-    (match config.command with
-    | Build -> "build"
-    | Run -> "run"
-    | Dump_ir -> "dump"
-    | Lex -> "lex"
-    | Check -> "check"
-    | Explain -> "explain"
-    | Test -> "test"
-    | Bench -> "bench"
-    | Fmt -> "fmt"
-    | Doc -> "doc"
-    | Lint -> "lint"
-    | New -> "new"
-    | Lsp -> "lsp"
-    | Fix -> "fix"
-    | Add -> "add"
-    | Remove -> "remove"
-    | Update -> "update"
-    | Publish -> "publish")
-    target_str config.freestanding
-    (Va_base.Target.mode_to_string config.mode)
-    source_str
+  go args
+
+let print_help color_choice topic =
+  let on = Driver_style.enabled color_choice Unix.stdout in
+  match topic with
+  | None -> print_string (Cli_help.render_main ~color:on)
+  | Some name -> (
+      match Cli_help.find name with
+      | Some info -> print_string (Cli_help.render_command ~color:on info)
+      | None ->
+          let err_on = Driver_style.enabled color_choice Unix.stderr in
+          prerr_endline
+            (Driver_style.error err_on "error:"
+            ^ " unknown command `" ^ name ^ "`"
+            ^
+            match
+              Cli_help.suggest name
+                (List.map
+                   (fun (c : Cli_help.command_info) -> c.name)
+                   Cli_help.commands)
+            with
+            | Some suggestion -> ". Did you mean `" ^ suggestion ^ "`?"
+            | None -> "");
+          print_string (Cli_help.render_main ~color:on);
+          exit 2)
+
+let parse args =
+  let color_choice = color_of_args args in
+  let err_on = Driver_style.enabled color_choice Unix.stderr in
+  try
+    (* Split run args after -- (only meaningful for va run). *)
+    let rec split acc = function
+      | [] -> (List.rev acc, [])
+      | "--" :: rest -> (List.rev acc, rest)
+      | arg :: rest -> split (arg :: acc) rest
+    in
+    let args, run_args = split [] args in
+    (* Global flags may surround help/version: va --color=always help,
+       va help --color=always, va -V --color=never. *)
+    let stripped =
+      List.filter
+        (fun arg ->
+          not
+            (String.starts_with ~prefix:"--color" arg
+            || arg = "--verbose" || arg = "--quiet" || arg = "-v" || arg = "-q"
+            ))
+        args
+    in
+    match stripped with
+    | [] ->
+        print_help color_choice None;
+        Help
+    | [ ("-h" | "--help" | "help") ] ->
+        print_help color_choice None;
+        Help
+    | [ ("-V" | "--version" | "version") ] ->
+        Printf.printf "va %s\n" version;
+        Version
+    | "help" :: topic :: _ ->
+        print_help color_choice (Some topic);
+        Help
+    | _ ->
+        (* Flags may precede the command (va --check fmt file). *)
+        let rec find_command pre = function
+          | [] -> (List.rev pre, None, [])
+          | arg :: rest -> (
+              match command_of_name arg with
+              | Some command -> (List.rev pre, Some command, rest)
+              | None ->
+                  if String.starts_with ~prefix:"-" arg then
+                    find_command (arg :: pre) rest
+                  else (List.rev pre, None, arg :: rest))
+        in
+        let pre, command, rest = find_command [] args in
+        let command, rest =
+          match (command, rest) with
+          | Some command, rest -> (command, rest)
+          | None, first :: _ when Filename.check_suffix first ".va" ->
+              (Build, rest)
+          | None, first :: _ ->
+              let suggestion =
+                Cli_help.suggest first
+                  (List.map
+                     (fun (c : Cli_help.command_info) -> c.name)
+                     Cli_help.commands)
+              in
+              usage_error
+                ("unknown command `" ^ first ^ "`"
+                ^
+                match suggestion with
+                | Some s -> ". Did you mean `" ^ s ^ "`?"
+                | None -> "")
+          | None, [] ->
+              (* Only flags: va --verbose builds the package entry. *)
+              (Build, [])
+        in
+        let info = Option.get (Cli_help.find (command_name command)) in
+        if List.mem "-h" (pre @ rest) || List.mem "--help" (pre @ rest) then (
+          print_help color_choice (Some (command_name command));
+          Help)
+        else if List.mem "-V" (pre @ rest) || List.mem "--version" (pre @ rest)
+        then (
+          Printf.printf "va %s\n" version;
+          Version)
+        else
+          let config = ref (default_config command) in
+          let positionals = ref [] in
+          let rec consume = function
+            | [] -> ()
+            | arg :: rest ->
+                if String.starts_with ~prefix:"--" arg then (
+                  let body = String.sub arg 2 (String.length arg - 2) in
+                  let name, inline_value =
+                    match String.index_opt body '=' with
+                    | Some i ->
+                        ( String.sub body 0 i,
+                          Some
+                            (String.sub body (i + 1)
+                               (String.length body - i - 1)) )
+                    | None -> (body, None)
+                  in
+                  match canonical_flag name with
+                  | None ->
+                      let suggestion =
+                        Cli_help.suggest name Cli_help.all_flags
+                      in
+                      usage_error
+                        ("unknown option --" ^ name ^ " for `va "
+                       ^ command_name command ^ "`"
+                        ^
+                        match suggestion with
+                        | Some s -> ". Did you mean --" ^ s ^ "?"
+                        | None -> "")
+                  | Some canonical ->
+                      if
+                        (not (List.mem canonical info.flags))
+                        && canonical <> "json"
+                      then
+                        usage_error
+                          ("option --" ^ canonical ^ " does not apply to `va "
+                         ^ command_name command ^ "`. Try `va help "
+                         ^ command_name command ^ "`");
+                      let value, rest =
+                        if List.mem canonical value_flags then
+                          match inline_value with
+                          | Some v -> (Some v, rest)
+                          | None -> (
+                              match rest with
+                              | value :: rest -> (Some value, rest)
+                              | [] ->
+                                  usage_error
+                                    ("option --" ^ canonical
+                                   ^ " needs a value, for example --"
+                                   ^ canonical ^ "=<value>"))
+                        else (inline_value, rest)
+                      in
+                      config := apply_flag !config canonical value;
+                      consume rest)
+                else if String.starts_with ~prefix:"-" arg && arg <> "-" then
+                  (* Short flags: -o FILE, -oFILE, -Werror, -Wno-unused,
+                     -g, -v, -q, combined booleans like -gq. *)
+                  let body = String.sub arg 1 (String.length arg - 1) in
+                  let rec shorts i rest =
+                    if i >= String.length body then consume rest
+                    else
+                      let letter = String.make 1 body.[i] in
+                      if letter = "W" then (
+                        let value =
+                          String.sub body (i + 1) (String.length body - i - 1)
+                        in
+                        if value = "" then
+                          usage_error
+                            "option -W needs a value, for example -Werror";
+                        config := apply_flag !config "warn" (Some value);
+                        consume rest)
+                      else if letter = "l" then (
+                        let attached =
+                          String.sub body (i + 1) (String.length body - i - 1)
+                        in
+                        let value, rest =
+                          if attached <> "" then (attached, rest)
+                          else
+                            match rest with
+                            | value :: rest -> (value, rest)
+                            | [] -> usage_error "option -l needs a library name"
+                        in
+                        config := apply_flag !config "lib" (Some value);
+                        consume rest)
+                      else
+                        match canonical_flag letter with
+                        | None ->
+                            usage_error
+                              ("unknown option -" ^ letter ^ " for `va "
+                             ^ command_name command ^ "`")
+                        | Some canonical ->
+                            if not (List.mem canonical info.flags) then
+                              usage_error
+                                ("option -" ^ letter ^ " does not apply to `va "
+                               ^ command_name command ^ "`. Try `va help "
+                               ^ command_name command ^ "`");
+                            if List.mem canonical value_flags then (
+                              let attached =
+                                String.sub body (i + 1)
+                                  (String.length body - i - 1)
+                              in
+                              let value, rest =
+                                if attached <> "" then (attached, rest)
+                                else
+                                  match rest with
+                                  | value :: rest -> (value, rest)
+                                  | [] ->
+                                      usage_error
+                                        ("option -" ^ letter ^ " needs a value")
+                              in
+                              config :=
+                                apply_flag !config canonical (Some value);
+                              consume rest)
+                            else (
+                              config := apply_flag !config canonical None;
+                              shorts (i + 1) rest)
+                  in
+                  shorts 0 rest
+                else (
+                  positionals := arg :: !positionals;
+                  consume rest)
+          in
+          consume (pre @ rest);
+          let positionals = List.rev !positionals in
+          if List.length positionals < info.min_args then
+            usage_error
+              ("`va " ^ command_name command ^ "` needs " ^ info.arg_name
+             ^ ".\nUsage: " ^ info.usage ^ "\nExample: " ^ List.hd info.examples
+              );
+          if List.length positionals > info.max_args then
+            usage_error
+              ("too many arguments for `va " ^ command_name command
+             ^ "`.\nUsage: " ^ info.usage);
+          if run_args <> [] && command <> Run then
+            usage_error
+              ("arguments after -- are only forwarded by `va run`.\nUsage: "
+             ^ info.usage);
+          let config =
+            {
+              !config with
+              source = List.nth_opt positionals 0;
+              extra = List.nth_opt positionals 1;
+              run_args;
+            }
+          in
+          Config config
+  with Usage message ->
+    prerr_endline (Driver_style.error err_on "error:" ^ " " ^ message);
+    prerr_endline
+      (Driver_style.dim err_on "Try `va help` for the list of commands.");
+    Invalid_cli
 
 let eval () =
-  match Cmd.eval_value cmd with
-  | Ok (`Ok config) -> Config config
-  | Ok `Help -> Help
-  | Ok `Version -> Version
-  | Error (`Parse | `Term | `Exn) -> Invalid_cli
+  let args = List.tl (Array.to_list Sys.argv) in
+  parse args

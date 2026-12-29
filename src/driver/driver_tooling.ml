@@ -6,12 +6,7 @@ let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error msg -> Error msg
 
-let fail msg =
-  if
-    String.starts_with ~prefix:"error" msg || String.starts_with ~prefix:"{" msg
-  then prerr_endline msg
-  else prerr_endline ("error: " ^ msg);
-  exit 1
+let fail config msg = Driver_style.fail_with config.Cli.color msg
 
 let target_of_config (config : Cli.config) =
   let base =
@@ -22,14 +17,18 @@ let target_of_config (config : Cli.config) =
 let doc config =
   match config.Cli.source with
   | None ->
-      prerr_endline "error: va doc requires a SOURCE file";
+      prerr_endline
+        "error: va doc needs a SOURCE file, for example `va doc main.va`";
       exit 2
   | Some path -> (
       match read_source path with
-      | Error msg -> fail msg
+      | Error msg -> fail config msg
       | Ok source -> (
           let target = target_of_config config in
-          let file, _ = Va_syntax.Parser.parse_file_recover target source in
+          let file, diags = Va_syntax.Parser.parse_file_recover target source in
+          if diags <> [] then
+            fail config
+              (Driver_diag.format_diagnostics ~config ~file:path ~source diags);
           let esc s =
             String.concat ""
               (List.map
@@ -155,25 +154,47 @@ let lint_source path source =
 let lint config =
   match config.Cli.source with
   | None ->
-      prerr_endline "error: va lint requires a SOURCE file";
+      prerr_endline
+        "error: va lint needs a SOURCE file, for example `va lint main.va`";
       exit 2
   | Some path -> (
       match read_source path with
-      | Error msg -> fail msg
+      | Error msg -> fail config msg
       | Ok source ->
           let warnings = lint_source path source in
-          List.iter print_endline warnings;
-          if warnings <> [] && config.Cli.check_only then exit 1)
+          if config.Cli.message_format = `Json then
+            List.iter
+              (fun warning ->
+                Printf.printf "{\"warning\":\"%s\"}\n"
+                  (String.concat "\\\"" (String.split_on_char '"' warning)))
+              warnings
+          else
+            let on = Driver_style.enabled config.Cli.color Unix.stdout in
+            List.iter
+              (fun warning ->
+                (* Style the severity word inside the lint line. *)
+                let styled =
+                  match String.index_opt warning '[' with
+                  | Some i when i >= 7 ->
+                      String.sub warning 0 (i - 7)
+                      ^ Driver_style.warning on "warning"
+                      ^ String.sub warning i (String.length warning - i)
+                  | _ -> warning
+                in
+                print_endline styled)
+              warnings;
+            if warnings <> [] && config.Cli.check_only then exit 1)
 
 let new_package config =
   match config.Cli.source with
   | None ->
-      prerr_endline "error: va new requires a package NAME";
+      prerr_endline
+        "error: va new needs a package NAME, for example `va new myapp`";
       exit 2
   | Some name ->
       if not (Driver_package.valid_package_name name) then
-        fail ("error: invalid package name `" ^ name ^ "`");
-      if Sys.file_exists name then fail ("error: " ^ name ^ " already exists");
+        fail config ("invalid package name `" ^ name ^ "`");
+      if Sys.file_exists name then fail config (name ^ " already exists");
       Unix.mkdir name 0o755;
       Unix.mkdir (Filename.concat name "src") 0o755;
       Out_channel.with_open_bin (Filename.concat name "va.toml") (fun oc ->
@@ -185,5 +206,45 @@ let new_package config =
             name);
       Out_channel.with_open_bin
         (Filename.concat (Filename.concat name "src") "main.va")
-        (fun oc -> Out_channel.output_string oc "fn main(): i32 { 0 }\n");
-      Printf.printf "created package %s\n" name
+        (fun oc ->
+          Out_channel.output_string oc
+            "fn main(): i32 {\n    const answer = 42\n    answer - 42\n}\n");
+      let on = Driver_style.enabled config.Cli.color Unix.stdout in
+      Printf.printf "%s %s\n"
+        (Driver_style.success on "created package")
+        (Driver_style.bold on name);
+      if not config.Cli.quiet then
+        Printf.printf "%s\n"
+          (Driver_style.dim on ("next: cd " ^ name ^ " && va run"))
+
+let init_package config =
+  let name =
+    match config.Cli.source with
+    | Some name -> name
+    | None -> Filename.basename (Sys.getcwd ())
+  in
+  if not (Driver_package.valid_package_name name) then
+    fail config
+      ("invalid package name `" ^ name
+     ^ "`: use lowercase letters, digits, `-`, or `_`, starting with a letter");
+  if Sys.file_exists "va.toml" then
+    fail config "va.toml already exists in this directory";
+  Out_channel.with_open_bin "va.toml" (fun oc ->
+      Printf.fprintf oc
+        "name = \"%s\"\n\
+         version = \"0.1.0\"\n\
+         edition = \"2026\"\n\n\
+         [dependencies]\n"
+        name);
+  if not (Sys.file_exists "src") then Unix.mkdir "src" 0o755;
+  let main_path = Filename.concat "src" "main.va" in
+  if not (Sys.file_exists main_path) then
+    Out_channel.with_open_bin main_path (fun oc ->
+        Out_channel.output_string oc
+          "fn main(): i32 {\n    const answer = 42\n    answer - 42\n}\n");
+  let on = Driver_style.enabled config.Cli.color Unix.stdout in
+  Printf.printf "%s %s\n"
+    (Driver_style.success on "initialized package")
+    (Driver_style.bold on name);
+  if not config.Cli.quiet then
+    Printf.printf "%s\n" (Driver_style.dim on "next: va run")

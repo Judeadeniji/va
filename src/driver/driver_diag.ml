@@ -34,27 +34,25 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
           diags,
         true )
   in
+  let use_color =
+    match config with
+    | Some { Cli.message_format = `Json; _ } -> false
+    | Some c -> Driver_style.enabled c.Cli.color Unix.stderr
+    | None -> Driver_style.enabled `Auto Unix.stderr
+  in
   let render d =
     match config with
     | Some { Cli.message_format = `Json; _ } ->
         Diagnostic.render_json ~file ~source d
-    | _ -> Diagnostic.render_human ~file ~source d
+    | _ -> Diagnostic.render_human ~color:use_color ~file ~source d
   in
   let body = String.concat "\n" (List.map render shown) in
-  let use_color =
-    match config with
-    | Some { Cli.color = `Always; Cli.message_format = `Human; _ } -> true
-    | Some { Cli.color = `Auto; Cli.message_format = `Human; _ } ->
-        Sys.getenv_opt "NO_COLOR" = None
-        && (Sys.getenv_opt "CLICOLOR_FORCE" <> None || Unix.isatty Unix.stderr)
-    | _ -> false
-  in
-  let body = if use_color then "\027[31m" ^ body ^ "\027[0m" else body in
   if truncated then
-    body
-    ^ Printf.sprintf
-        "\naborting due to %d errors; pass --error-limit=0 to show all"
-        (List.length errors)
+    body ^ "\n"
+    ^ Driver_style.error use_color
+        (Printf.sprintf
+           "aborting due to %d errors; pass --error-limit=0 to show all"
+           (List.length errors))
   else body
 
 let warning_name_of_code = function

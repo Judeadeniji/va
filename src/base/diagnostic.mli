@@ -37,8 +37,10 @@ val with_secondary : t -> Span.t -> string -> t
 val with_child : t -> t -> t
 val show : t -> string
 
-val render_human : file:string -> source:string -> t -> string
-(** D-DIA-1 human format with source snippet and caret span. *)
+val render_human : ?color:bool -> file:string -> source:string -> t -> string
+(** Human format with source snippet and caret span. With [~color:true],
+    severity, gutter, carets, and labels are styled per segment; the source text
+    itself stays plain. *)
 
 val render_json : file:string -> source:string -> t -> string
 (** D-DIA-4 NDJSON record, schema 1. *)

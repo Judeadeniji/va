@@ -108,13 +108,14 @@ let rec load_hir ?config ~(target : Target.t) ~visited ~file source =
                 let kept, promoted =
                   Driver_diag.apply_warning_policy config all_warnings
                 in
-                if kept <> [] then
+                let quiet =
+                  match config with Some c -> c.Cli.quiet | None -> false
+                in
+                if kept <> [] && not quiet then
                   prerr_endline
                     (Driver_diag.format_diagnostics ?config ~file ~source kept);
                 if promoted then
-                  Error
-                    (Driver_diag.format_diagnostics ?config ~file ~source kept
-                    ^ "\nerror: warnings promoted to errors by -Werror")
+                  Error "error: warnings promoted to errors by -Werror"
                 else
                   let canonical = canonical_path in
                   let dep_mirs =
@@ -280,13 +281,7 @@ let compile_source ?config ?(file = "<input>") ~(target : Target.t) source =
         | Ok () -> Ok (ir, merged.Va_mir.Mir.mlink_libs))
 
 let default_output () = if Sys.win32 then "a.exe" else "a.out"
-
-let fail msg =
-  if
-    String.starts_with ~prefix:"error" msg || String.starts_with ~prefix:"{" msg
-  then prerr_endline msg
-  else prerr_endline ("error: " ^ msg);
-  exit 1
+let fail config msg = Driver_style.fail_with config.Cli.color msg
 
 (* Entry point: an explicit file argument wins; with none, the package
    default is used (va.toml `entry`, else src/main.va, else src/lib.va
@@ -309,10 +304,12 @@ let dump_ir config =
   let target = target_of_config config in
   let file = entry_path config ~command:"dump" ~allow_lib:true in
   let source =
-    match read_source file with Ok source -> source | Error msg -> fail msg
+    match read_source file with
+    | Ok source -> source
+    | Error msg -> fail config msg
   in
   match load_hir ~config ~target ~visited:[] ~file source with
-  | Error msg -> fail msg
+  | Error msg -> fail config msg
   | Ok (_hir, mirs, _imports) ->
       let mir = Driver_merge.merge_mir mirs in
       if Sys.getenv_opt "VA_DUMP_LLVM" = Some "1" then
@@ -325,7 +322,7 @@ let dump_ir config =
 
 let lex_source config path =
   match read_source path with
-  | Error msg -> fail msg
+  | Error msg -> fail config msg
   | Ok source -> (
       let out =
         Va_syntax.Lexer.tokenize_recover (target_of_config config) source
@@ -337,14 +334,21 @@ let lex_source config path =
       match out.diagnostics with
       | [] -> ()
       | diags ->
-          List.iter
-            (fun (diag : Diagnostic.t) -> prerr_endline (Diagnostic.show diag))
-            diags;
+          prerr_endline
+            (Driver_diag.format_diagnostics ~config ~file:path ~source diags);
           exit 1)
 
 let build (config : Cli.config) =
+  let started = Unix.gettimeofday () in
   let target = target_of_config config in
   let file = entry_path config ~command:"build" ~allow_lib:false in
+  let on = Driver_style.enabled config.Cli.color Unix.stderr in
+  if config.Cli.verbose then
+    prerr_endline
+      (Driver_style.accent on "Compiling"
+      ^ " " ^ file ^ " (" ^ Va_base.Target.show target ^ ", "
+      ^ Va_base.Target.mode_to_string config.Cli.mode
+      ^ ")");
   let source = read_source file in
   validate_sanitize config;
   match
@@ -357,20 +361,31 @@ let build (config : Cli.config) =
               (compile_source ~config ~file ~target source))
   with
   | Error _ as err -> err
-  | Ok (llvm_ir, link_libs) ->
+  | Ok (llvm_ir, link_libs) -> (
       let output =
         match config.Cli.output with Some o -> o | None -> default_output ()
       in
-      Llvm_toolchain.build
-        ~libs:(config.Cli.libs @ link_libs)
-        ~target ~llvm_ir ~output
+      match
+        Llvm_toolchain.build
+          ~libs:(config.Cli.libs @ link_libs)
+          ~target ~llvm_ir ~output
+      with
+      | Ok () ->
+          if config.Cli.verbose then
+            prerr_endline
+              (Driver_style.success on "Finished"
+              ^ " " ^ output
+              ^ Printf.sprintf " in %.2fs" (Unix.gettimeofday () -. started));
+          Ok ()
+      | Error _ as err -> err)
 
-let run_program path =
+let run_program ?(args = []) path =
   let absolute = Filename.concat (Sys.getcwd ()) path in
   try
     let pid =
-      Unix.create_process absolute [| absolute |] Unix.stdin Unix.stdout
-        Unix.stderr
+      Unix.create_process absolute
+        (Array.of_list (absolute :: args))
+        Unix.stdin Unix.stdout Unix.stderr
     in
     match snd (Unix.waitpid [] pid) with
     | Unix.WEXITED code -> code
@@ -386,25 +401,37 @@ let check config =
   let target = target_of_config config in
   let path = entry_path config ~command:"check" ~allow_lib:true in
   match read_source path with
-  | Error msg -> fail msg
+  | Error msg -> fail config msg
   | Ok source -> (
       match Driver_modules.manifest_check ~target path with
-      | Error msg -> fail msg
+      | Error msg -> fail config msg
       | Ok _ -> (
           match load_hir ~config ~target ~visited:[] ~file:path source with
-          | Error msg -> fail msg
+          | Error msg -> fail config msg
           | Ok _ -> ()))
 
 let explain config =
   match config.Cli.source with
   | None ->
-      prerr_endline "error: va explain requires a diagnostic CODE";
+      prerr_endline
+        "error: va explain needs a diagnostic CODE, for example `va explain \
+         E0307`";
       exit 2
   | Some code -> (
       match Diagnostic.explain code with
-      | Some text -> print_endline text
+      | Some text ->
+          let on = Driver_style.enabled config.Cli.color Unix.stdout in
+          Printf.printf "%s\n%s\n" (Driver_style.bold on code) text
       | None ->
-          prerr_endline ("error: unknown diagnostic code " ^ code);
+          let suggestion =
+            Cli_help.suggest code Va_base.Diagnostic.known_codes
+          in
+          prerr_endline
+            ("error: unknown diagnostic code " ^ code
+            ^
+            match suggestion with
+            | Some s -> ". Did you mean " ^ s ^ "?"
+            | None -> "");
           exit 1)
 
 (* Test/bench runner (D-TOO-3): each test/bench item is renamed to a
@@ -414,97 +441,14 @@ let test_items = Driver_cases_parse.test_items
 let rename_tests = Driver_cases_parse.rename_tests
 
 let run_cases config ~bench =
-  validate_sanitize config;
-  let target = target_of_config config in
-  let path =
-    entry_path config
-      ~command:(if bench then "bench" else "test")
-      ~allow_lib:true
-  in
-  match read_source path with
-  | Error msg -> fail msg
-  | Ok source ->
-      let items =
-        List.filter
-          (fun (kind, name, tags) ->
-            (kind = if bench then "bench" else "test")
-            &&
-            match config.Cli.filter with
-            | None -> true
-            | Some f ->
-                let rec contains i =
-                  i + String.length f <= String.length name
-                  && (String.sub name i (String.length f) = f
-                     || contains (i + 1))
-                in
-                contains 0 || List.mem f tags)
-          (test_items source)
-      in
-      if items = [] then (
-        Printf.printf "0 %s\n" (if bench then "benches" else "tests");
-        exit 0);
-      let renamed = rename_tests source in
-      let all_items = test_items source in
-      let failures = ref 0 in
-      List.iter
-        (fun (_, name, _) ->
-          let idx =
-            let rec find i = function
-              | [] -> 0
-              | (_, n, _) :: rest ->
-                  if n = name then i + 1 else find (i + 1) rest
-            in
-            find 0 all_items
-          in
-          let main_src =
-            if bench then
-              Printf.sprintf
-                "\n\
-                 fn main(): i32 {\n\
-                \    var i: i32 = 0\n\
-                \    while i < 1000 {\n\
-                \        __va_case_%d()\n\
-                \        i = i + 1\n\
-                \    }\n\
-                \    0\n\
-                 }\n"
-                idx
-            else
-              Printf.sprintf "\nfn main(): i32 { __va_case_%d()\n    0\n}\n" idx
-          in
-          match
-            compile_source ~config ~file:path ~target (renamed ^ main_src)
-          with
-          | Error msg ->
-              incr failures;
-              Printf.printf "FAIL %s (compile)\n%s\n" name msg
-          | Ok (ir, link_libs) -> (
-              let output = default_output () in
-              match
-                Llvm_toolchain.build ~libs:link_libs ~target ~llvm_ir:ir ~output
-              with
-              | Error msg ->
-                  incr failures;
-                  Printf.printf "FAIL %s (link) %s\n" name msg
-              | Ok () ->
-                  let started = Unix.gettimeofday () in
-                  let code = run_program output in
-                  let elapsed = Unix.gettimeofday () -. started in
-                  if code = 0 then
-                    if bench then
-                      Printf.printf "bench %s: %.3f ms/iter (1000 iters)\n" name
-                        (elapsed *. 1000.0 /. 1000.0)
-                    else Printf.printf "ok %s\n" name
-                  else (
-                    incr failures;
-                    Printf.printf "FAIL %s (exit %d)\n" name code)))
-        items;
-      Printf.printf "%d passed, %d failed\n"
-        (List.length items - !failures)
-        !failures;
-      if !failures > 0 then exit 1
+  Driver_runner.run_cases ~validate_sanitize ~target_of_config ~entry_path
+    ~read_source ~fail
+    ~compile_source:(fun ~config ~file ~target source ->
+      compile_source ~config ~file ~target source)
+    ~default_output ~run_program config ~bench
 
-let fmt config = Driver_fmt_cmd.fmt ~target_of_config ~read_source ~fail config
+let fmt config =
+  Driver_fmt_cmd.fmt ~target_of_config ~read_source ~fail:(fail config) config
 
 (* Tooling (D-TOO-1/6/8/9): doc generation, lint, package scaffold,
    minimal LSP over stdio, and fix (formatter + machine-applicable
@@ -515,20 +459,20 @@ let lsp config =
 
 let run () =
   match Cli.eval () with
-  | Cli.Help | Cli.Version -> exit Cmdliner.Cmd.Exit.ok
+  | Cli.Help | Cli.Version -> exit 0
   | Cli.Invalid_cli -> exit 2 (* D-RUN-3 usage error *)
   | Cli.Config config -> (
       if config.dump_ir && config.command <> Cli.Dump_ir then
-        fail "--ir is only valid with va dump";
+        fail config "--ir is only valid with va dump";
       match config.command with
       | Cli.Build -> (
-          match build config with Ok () -> () | Error msg -> fail msg)
+          match build config with Ok () -> () | Error msg -> fail config msg)
       | Cli.Run -> (
           match build config with
-          | Error msg -> fail msg
+          | Error msg -> fail config msg
           | Ok () ->
               exit
-                (run_program
+                (run_program ~args:config.Cli.run_args
                    (match config.Cli.output with
                    | Some o -> o
                    | None -> default_output ())))
@@ -536,7 +480,9 @@ let run () =
       | Cli.Lex -> (
           match config.source with
           | None ->
-              prerr_endline "error: va lex requires a SOURCE file";
+              prerr_endline
+                "error: va lex needs a SOURCE file, for example `va lex \
+                 main.va`";
               exit 2
           | Some path -> lex_source config path)
       | Cli.Check -> check config
@@ -547,36 +493,56 @@ let run () =
       | Cli.Doc -> Driver_tooling.doc config
       | Cli.Lint -> Driver_tooling.lint config
       | Cli.New -> Driver_tooling.new_package config
+      | Cli.Init -> Driver_tooling.init_package config
+      | Cli.Completions -> (
+          match config.Cli.source with
+          | Some shell -> (
+              match Cli_complete.script shell with
+              | Some script -> print_string script
+              | None ->
+                  prerr_endline
+                    ("error: unknown shell `" ^ shell
+                   ^ "`: expected bash, zsh, or fish");
+                  exit 2)
+          | None ->
+              prerr_endline
+                "error: va completions needs a shell: bash, zsh, or fish";
+              exit 2)
       | Cli.Lsp -> lsp config
       | Cli.Fix ->
           fmt config;
-          Driver_tooling.lint config
+          Driver_tooling.lint config;
+          if config.Cli.dry_run && not config.Cli.quiet then
+            prerr_endline "dry run: no files were changed"
       | Cli.Add -> (
           match (config.Cli.source, config.Cli.extra) with
           | Some name, Some path -> (
               match Driver_package_ops.add_dep (Sys.getcwd ()) name path with
               | Ok msg -> print_endline msg
-              | Error msg -> fail msg)
+              | Error msg -> fail config msg)
           | _ ->
-              prerr_endline "error: va add requires NAME and PATH";
+              prerr_endline
+                "error: va add needs NAME and PATH, for example `va add mylib \
+                 ../mylib`";
               exit 2)
       | Cli.Remove -> (
           match config.Cli.source with
           | Some name -> (
               match Driver_package_ops.remove_dep (Sys.getcwd ()) name with
               | Ok msg -> print_endline msg
-              | Error msg -> fail msg)
+              | Error msg -> fail config msg)
           | None ->
-              prerr_endline "error: va remove requires NAME";
+              prerr_endline
+                "error: va remove needs NAME, for example `va remove mylib`";
               exit 2)
       | Cli.Update -> (
           match Driver_package_ops.update (Sys.getcwd ()) with
           | Ok msg -> print_endline msg
-          | Error msg -> fail msg)
+          | Error msg -> fail config msg)
       | Cli.Publish -> (
           match
             Driver_registry.publish ~cwd:(Sys.getcwd ())
               ~dry_run:config.Cli.dry_run ~registry:config.Cli.registry
           with
           | Ok msg -> print_endline msg
-          | Error msg -> fail msg))
+          | Error msg -> fail config msg))

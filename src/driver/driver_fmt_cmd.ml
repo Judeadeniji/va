@@ -24,9 +24,15 @@ let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
   | Some "-" ->
       let source = In_channel.input_all In_channel.stdin in
       let formatted = format_one "<stdin>" source in
-      if config.Cli.check_only then (
+      if config.Cli.dry_run then (
+        if formatted <> source then
+          prerr_endline "would format stdin (dry run, nothing written)")
+      else if config.Cli.check_only then (
         if formatted <> source then (
-          prerr_endline "stdin is not formatted";
+          prerr_endline
+            (Driver_style.warning
+               (Driver_style.enabled config.Cli.color Unix.stderr)
+               "stdin is not formatted");
           exit 1))
       else print_string formatted
   | Some path when Sys.is_directory path ->
@@ -45,15 +51,23 @@ let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
           | Error msg -> ignore (fail msg)
           | Ok source ->
               let formatted = format_one file source in
-              if config.Cli.check_only then (
+              if config.Cli.check_only || config.Cli.dry_run then (
                 if formatted <> source then unformatted := file :: !unformatted)
               else if formatted <> source then
                 Out_channel.with_open_bin file (fun oc ->
                     Out_channel.output_string oc formatted))
         (collect path);
-      if !unformatted <> [] then (
+      if !unformatted <> [] && config.Cli.dry_run then
         List.iter
-          (fun file -> prerr_endline (file ^ " is not formatted"))
+          (fun file -> prerr_endline ("would format " ^ file ^ " (dry run)"))
+          (List.rev !unformatted)
+      else if !unformatted <> [] then (
+        List.iter
+          (fun file ->
+            prerr_endline
+              (Driver_style.warning
+                 (Driver_style.enabled config.Cli.color Unix.stderr)
+                 (file ^ " is not formatted")))
           (List.rev !unformatted);
         exit 1)
   | Some path -> (
@@ -61,9 +75,15 @@ let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
       | Error msg -> ignore (fail msg)
       | Ok source ->
           let formatted = format_one path source in
-          if config.Cli.check_only then (
+          if config.Cli.dry_run then (
+            if formatted <> source then
+              prerr_endline ("would format " ^ path ^ " (dry run)"))
+          else if config.Cli.check_only then (
             if formatted <> source then (
-              prerr_endline (path ^ " is not formatted");
+              prerr_endline
+                (Driver_style.warning
+                   (Driver_style.enabled config.Cli.color Unix.stderr)
+                   (path ^ " is not formatted"));
               exit 1))
           else
             Out_channel.with_open_bin path (fun oc ->

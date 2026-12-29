@@ -36,13 +36,20 @@ Recover from lexical errors while still printing diagnostics.
   =("=") f0:6..7
   newline("\n") f0:13..14
   eof("") f0:14..14
-  error[E0103]: unterminated string literal (f0:8..9)
+  error[E0103]: unterminated string literal
+    --> bad.va:1:9
+    |
+  1 | var x = "oops
+    |         ^
   exit=1
 
 Missing source file is rejected.
 
   $ ../../src/main.exe lex 2>&1; echo "exit=$?"
-  error: va lex requires a SOURCE file
+  error: `va lex` needs FILE.
+  Usage: va lex <FILE>
+  Example: va lex main.va
+  Try `va help` for the list of commands.
   exit=2
 
 Build accepts a source path (Phase 4).
