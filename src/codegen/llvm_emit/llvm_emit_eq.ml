@@ -138,8 +138,35 @@ and combine st = function
       S.line st (Printf.sprintf "  %s = and i1 %s, %s" r x y);
       r
 
-let aggregate_eq st (v : Mir.value) a b negate =
-  let eq = leaf_eq st v.Mir.vty a b in
+let aggregate_eq st (v : Mir.value) (w : Mir.value) a b negate =
+  let ctx = st.S.env.ctx in
+  (* A union compared with one of its error enums: the enum value
+     is {i32, [0 x i8]} while the union payload is the success
+     type, so extracting the payload from both is ill-typed.
+     Tag equality decides: an ok union's tag differs from every
+     error tag, and an error union's tag is the variant's tag. *)
+  let eq =
+    match (v.Mir.vty, w.Mir.vty) with
+    | (Hir.Ty_union _ | Hir.Ty_error_union _), Hir.Ty_named path
+    | Hir.Ty_named path, (Hir.Ty_union _ | Hir.Ty_error_union _) ->
+        (* Union tags are base + discriminant + 1; the enum value
+           carries the bare discriminant. *)
+        let union_tag, enum_tag =
+          match v.Mir.vty with
+          | Hir.Ty_union _ | Hir.Ty_error_union _ ->
+              ( extract_idx st (T.llvm_ty ctx v.Mir.vty) a 0,
+                extract_idx st (T.llvm_ty ctx w.Mir.vty) b 0 )
+          | _ ->
+              ( extract_idx st (T.llvm_ty ctx w.Mir.vty) b 0,
+                extract_idx st (T.llvm_ty ctx v.Mir.vty) a 0 )
+        in
+        let adjusted = S.fresh st in
+        S.line st
+          (Printf.sprintf "  %s = add i32 %s, %d" adjusted enum_tag
+             (T.error_tag_base ctx (Mir.decl_key path) + 1));
+        leaf_eq st Hir.Ty_error union_tag adjusted
+    | _ -> leaf_eq st v.Mir.vty a b
+  in
   if not negate then eq
   else
     let r = S.fresh st in

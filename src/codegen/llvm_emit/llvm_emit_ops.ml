@@ -261,7 +261,7 @@ let binary st result op a b checked unwind =
           (Printf.sprintf "icmp %s %s %s, %s"
              (if op = Ast.Eq then "eq" else "ne")
              ll aop bop)
-      else assign st result (V.aggregate_eq st a aop bop (op = Ast.Not_eq))
+      else assign st result (V.aggregate_eq st a b aop bop (op = Ast.Not_eq))
   | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge ->
       let aop = S.operand st a and bop = S.operand st b in
       let ll = T.llvm_ty ctx a.Mir.vty in

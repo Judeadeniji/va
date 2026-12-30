@@ -29,7 +29,13 @@ val extract :
 (** [extract st base operand field result_ty] *)
 
 val aggregate_eq :
-  Llvm_emit_state.state -> Mir.value -> string -> string -> bool -> string
+  Llvm_emit_state.state ->
+  Mir.value ->
+  Mir.value ->
+  string ->
+  string ->
+  bool ->
+  string
 (** Equality/inequality for aggregate values via leaf comparison. *)
 
 val unescape_string : Hir.literal_kind -> string -> string
