@@ -294,8 +294,11 @@ let cached_decls cache ~uri target text compute =
 let declarations_uncached ~uri target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
   List.concat_map
-    (fun (item : A.item) ->
-      let doc = clean_doc item.idocs in
+    (fun (index, item) ->
+      let docs =
+        if index = 0 then snd (split_module_doc text item) else item.idocs
+      in
+      let doc = clean_doc docs in
       match item.idesc with
       | A.Item_fn f ->
           let params = List.map render_param f.fsig.params in
@@ -412,7 +415,7 @@ let declarations_uncached ~uri target text =
               ~doc ();
           ]
       | A.Item_comptime _ | A.Item_invalid -> [])
-    file.fitems
+    (List.mapi (fun index item -> (index, item)) file.fitems)
 
 let declarations ?(uri = "") target text =
   cached_decls declarations_cache ~uri target text declarations_uncached

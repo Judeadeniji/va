@@ -188,9 +188,23 @@ let hover ~cache ~roots ~documents ~target ~uri text offset =
                     | enriched :: _ -> enriched
                     | [] -> decl
                   in
-                  let members =
+                  let module_doc_part, members =
                     match decl.dkind with
                     | KModule -> (
+                        let doc_part =
+                          match decl.dimport with
+                          | Some literal -> (
+                              match
+                                Driver_lsp_resolve.module_text ~roots ~documents
+                                  ~uri literal
+                              with
+                              | Some (_, dep_text) -> (
+                                  match module_doc target dep_text with
+                                  | "" -> ""
+                                  | doc -> "\n\n" ^ doc)
+                              | None -> "")
+                          | None -> ""
+                        in
                         let names =
                           (match decl.dimport with
                             | Some literal ->
@@ -202,34 +216,35 @@ let hover ~cache ~roots ~documents ~target ~uri text offset =
                           |> List.map (fun member -> member.dname)
                           |> List.sort_uniq String.compare
                         in
-                        match names with
-                        | [] -> ""
-                        | _ -> (
-                            let shown, rest =
-                              let rec take n = function
-                                | [] -> ([], [])
-                                | x :: xs ->
-                                    if n <= 0 then ([], x :: xs)
-                                    else
-                                      let shown, rest = take (n - 1) xs in
-                                      (x :: shown, rest)
+                        ( doc_part,
+                          match names with
+                          | [] -> ""
+                          | _ -> (
+                              let shown, rest =
+                                let rec take n = function
+                                  | [] -> ([], [])
+                                  | x :: xs ->
+                                      if n <= 0 then ([], x :: xs)
+                                      else
+                                        let shown, rest = take (n - 1) xs in
+                                        (x :: shown, rest)
+                                in
+                                take 12 names
                               in
-                              take 12 names
-                            in
-                            "\n\n" ^ String.concat ", " shown
-                            ^
-                            match rest with
-                            | [] -> ""
-                            | _ ->
-                                ", ... ("
-                                ^ string_of_int (List.length rest)
-                                ^ " more)"))
-                    | _ -> ""
+                              "\n\n" ^ String.concat ", " shown
+                              ^
+                              match rest with
+                              | [] -> ""
+                              | _ ->
+                                  ", ... ("
+                                  ^ string_of_int (List.length rest)
+                                  ^ " more)") ))
+                    | _ -> ("", "")
                   in
                   let value =
                     "```va\n"
                     ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
-                    ^ "\n```" ^ members
+                    ^ "\n```" ^ module_doc_part ^ members
                     ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
                   in
                   let start, stop = info.Driver_lsp_refs.word_span in

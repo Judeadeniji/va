@@ -104,7 +104,19 @@ val type_path : Va_syntax.Ast.ty -> string list option
     slices, and applied type functions. *)
 
 val clean_doc : Va_syntax.Ast.doc list -> string
-(** Doc comment text with markers stripped, lines joined. *)
+(** Doc comment text as markdown: markers stripped, paragraph breaks, list
+    markers, and indentation kept. *)
+
+val split_module_doc :
+  string ->
+  Va_syntax.Ast.item ->
+  Va_syntax.Ast.doc list * Va_syntax.Ast.doc list
+(** For the first item of a file, split its doc comments into (module docs,
+    declaration docs). A doc block at the top of the file separated from what
+    follows by a blank line documents the module. *)
+
+val module_doc : Va_base.Target.t -> string -> string
+(** The module doc of one document, empty when there is none. *)
 
 val is_pub : Va_syntax.Ast.visibility -> bool
 (** [pub] and [pub(package)] both count as visible to importers here. *)

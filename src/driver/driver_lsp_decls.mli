@@ -9,7 +9,9 @@ val uri_of_path : string -> string
 
 val declarations : ?uri:string -> Va_base.Target.t -> string -> decl list
 (** Top-level declarations of one document, including test and bench blocks and
-    import bindings as [KModule]. *)
+    import bindings as [KModule]. A doc block at the top of the file separated
+    from the first declaration by a blank line is the module doc, not that
+    declaration's doc; see [module_doc]. *)
 
 val locals : ?uri:string -> Va_base.Target.t -> string -> decl list
 (** Parameters and local bindings anywhere in the document. [dfull] is the
