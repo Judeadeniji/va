@@ -140,51 +140,13 @@ let synthetic_members ~uri ~locatable literal =
         ]
   | _ -> []
 
-(* A single-item re-export ([pub const Pt = inner.Point]) is another
-   name for the original declaration: definition, hover, and type
-   resolution land on the original, under the re-exported name. *)
-let rec follow_reexport ~roots ~documents target dep_uri dep_text decl =
-  match (decl.dkind, decl.dinit) with
-  | KConst, Some (Init_name (alias :: (_ :: _ as rest))) -> (
-      match
-        List.find_opt
-          (fun (name, _, _) -> name = alias)
-          (import_bindings target dep_text)
-      with
-      | Some (_, literal, _) -> (
-          let rec step members = function
-            | [ name ] -> List.find_opt (fun d -> d.dname = name) members
-            | name :: more -> (
-                match List.find_opt (fun d -> d.dname = name) members with
-                | Some d when d.dkind = KModule -> (
-                    match d.dimport with
-                    | Some lit ->
-                        step
-                          (members_of_literal ~roots ~documents ~uri:d.duri
-                             target lit)
-                          more
-                    | None -> None)
-                | _ -> None)
-            | [] -> None
-          in
-          match
-            step
-              (members_of_literal ~roots ~documents ~uri:dep_uri target literal)
-              rest
-          with
-          | Some original -> { original with dname = decl.dname }
-          | None -> decl)
-      | None -> decl)
-  | _ -> decl
-
-and members_of_literal ?(roots = []) ~documents ~uri target literal =
+let members_of_literal ?(roots = []) ~documents ~uri target literal =
   let located = module_text ~roots ~documents ~uri literal in
   let from_source =
     match located with
     | Some (dep_uri, dep_text) ->
         declarations ~uri:dep_uri target dep_text
         |> List.filter (fun d -> d.dpub && d.dmethod = None)
-        |> List.map (follow_reexport ~roots ~documents target dep_uri dep_text)
     | None -> []
   in
   let synthetic_uri, locatable =
@@ -384,10 +346,7 @@ and resolve_chain_fuel ~roots ~documents ~uri target text ~at fuel chain =
   in
   match chain with
   | [] -> None
-  | [ name ] ->
-      Option.map
-        (follow_reexport ~roots ~documents target uri text)
-        (head_named name)
+  | [ name ] -> head_named name
   | head :: rest -> (
       let start =
         match head_named head with

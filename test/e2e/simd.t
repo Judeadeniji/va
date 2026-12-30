@@ -591,3 +591,58 @@ operation and is not comptime evaluable.
   > EOF2
   $ ../../src/main.exe check vecctload.va 2>&1 | head -1
   error[E0318]: comptime const `v` must be known at compile time, but its initializer is not compile-time evaluable. Use literals, other comptime consts, @size_of/@align_of/@offset_of, or a plain `const` for a runtime value
+
+SIMD stage 3, part 4: builtin.simd_bits and narrow-target
+legalization. The fact is the widest native vector register in
+bits for the target as configured (128 on x86_64 and aarch64, 0
+where vectors scalarize), it prunes branches like other target
+facts, and wide vectors compile, build, and run on wasm32 and
+freestanding targets with unchanged size and alignment.
+
+  $ cat > vecbits.va <<'EOF2'
+  > const builtin = @import("builtin")
+  > fn main(): i32 {
+  >     if builtin.simd_bits >= 128 {
+  >         return 42
+  >     } else {
+  >         return missing_scalar_fallback()
+  >     }
+  > }
+  > EOF2
+  $ ../../src/main.exe run vecbits.va; echo "exit=$?"
+  exit=42
+  $ cat > vecbits0.va <<'EOF2'
+  > const builtin = @import("builtin")
+  > fn main(): i32 {
+  >     if builtin.simd_bits == 0 {
+  >         return 42
+  >     } else {
+  >         return missing_wide_path()
+  >     }
+  > }
+  > EOF2
+  $ ../../src/main.exe check --target wasm32-wasi vecbits0.va; echo "exit=$?"
+  exit=0
+  $ ../../src/main.exe dump --builtin --target aarch64-linux | grep '^simd_bits:'
+  simd_bits: 128
+  $ ../../src/main.exe dump --builtin --target riscv64-linux | grep '^simd_bits:'
+  simd_bits: 0
+  $ cat > vecwide.va <<'EOF2'
+  > fn f(v: vec(f64, 16)): vec(f64, 16) { return v + @splat(vec(f64, 16), 1.0) }
+  > fn main(): i32 {
+  >     const v = f(@splat(vec(f64, 16), 2.0))
+  >     const w = @shuffle(v, v, [0, 1, 2, 3, 4, 5, 6, 7])
+  >     if @reduce_add(w) != 24.0 { return 1 }
+  >     if @size_of(vec(f64, 8)) != 64 || @align_of(vec(f64, 8)) != 64 { return 2 }
+  >     if @size_of(vec(bool, 64)) != 8 || @align_of(vec(bool, 64)) != 1 { return 3 }
+  >     return 42
+  > }
+  > EOF2
+  $ for t in wasm32-wasi wasm32-freestanding x86_64-freestanding aarch64-linux riscv64-linux arm-linux x86-linux; do ../../src/main.exe check --target $t vecwide.va || echo "check $t failed"; done; echo checked
+  checked
+  $ ../../src/main.exe build --target wasm32-wasi vecwide.va -o vecwide.wasm && test -s vecwide.wasm && echo wasm-ok
+  wasm-ok
+  $ ../../src/main.exe build --target wasm32-freestanding vecwide.va -o vecwide_fs.wasm && test -s vecwide_fs.wasm && echo wasm-fs-ok
+  wasm-fs-ok
+  $ ../../src/main.exe build --target x86_64-freestanding vecwide.va -o vecwide_fs && ./vecwide_fs; echo "exit=$?"
+  exit=42

@@ -474,8 +474,39 @@ fn main(): i32 {
 }
 ```
 
-This exits with status 42. The second reduction is the tree at
-work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
+A vector type is always legal, on every target. The width you
+write is the value's semantics, not a hardware register size: on a
+target with narrower registers, or none at all, the compiler splits
+or scalarizes the operation behind the scenes, and the size,
+alignment, and layout of the type do not change. `vec(f64, 16)`
+compiles and runs the same on wasm32 and freestanding targets as on
+x86_64. When you want to pick a width or a path based on the
+hardware, `builtin.simd_bits` is the widest native vector register
+in bits for the target as configured, as a `u16`: 128 on x86_64 and
+aarch64, and 0 on targets with no baseline vector unit (wasm32,
+riscv64, arm, x86), where vectors scalarize. It is a target fact,
+so a branch on it prunes like a branch on `builtin.os`, and it
+never changes what a vector type means:
+
+```va
+const builtin = @import("builtin")
+
+fn main(): i32 {
+    if @size_of(vec(f64, 8)) != 64 || @align_of(vec(f64, 8)) != 64 {
+        return 1
+    }
+    if builtin.simd_bits >= 128 {
+        const v = @splat(vec(f64, 16), 2.0) + @splat(vec(f64, 16), 1.0)
+        if @reduce_add(v) != 48.0 { return 2 }
+    } else {
+        if builtin.simd_bits != 0 { return 3 }
+    }
+    return 42
+}
+```
+
+This exits with status 42 on every target. The second reduction in
+the earlier example is the tree at work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
 left-to-right sum would give `1.0`. Common mistakes are assuming
 hardware width (a vector is a value, not a register size; the
 compiler legalizes it for the target), expecting a left-to-right

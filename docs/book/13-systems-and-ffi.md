@@ -294,7 +294,7 @@ exist on that platform. That combination is what makes one source
 tree work across targets.
 
 Only target facts earn that skipping: `os`, `arch`, `abi`, `endian`,
-and `ptr_bits`, including through aliases like
+`ptr_bits`, and `simd_bits`, including through aliases like
 `const os = builtin.os` and helpers like
 `fn is_linux(): bool { return builtin.os == builtin.Os.linux }`.
 Everything else is treated as unknown when the compiler asks whether
@@ -382,14 +382,20 @@ x86_64
 ```
 
 The full fact list is `os`, `arch`, `abi`, `endian`, `ptr_bits`,
-`optimize`, `compiler_version`, and `target_name`, plus
+`simd_bits`, `optimize`, `compiler_version`, and `target_name`, plus
 `builtin.os.is_unix()`, which is true for linux, macos, and freebsd
 and false for windows, wasi, and freestanding. The enum types are
 closed: `Os` is linux, macos, windows, freebsd, wasi, or freestanding,
 `Abi` is gnu, musl, msvc, or none, and `Optimize` is debug,
 release_safe, release_fast, or release_small. There is no
 `builtin.mode`. The fact is `builtin.optimize`, even though the
-command line flag is still spelled `--mode`.
+command line flag is still spelled `--mode`. `builtin.simd_bits`
+is the widest native vector register in bits for the target as
+configured, as a `u16`: 128 on x86_64 and aarch64, 0 on targets
+with no baseline vector unit (wasm32, riscv64, arm, x86), where
+vectors scalarize. Branch on it to pick a vector width or path; it
+never changes a vector type's size, alignment, or layout (see
+[Types](04-types.md)).
 
 The facts are also ordinary values. They materialize as constants, so
 you can store them, switch on them, and print them. A switch over a
@@ -796,7 +802,8 @@ should accompany each one explaining why the operation is sound.
 - `#[c]` gives a struct the platform C layout; `#[packed]` removes
   padding. Check layouts with `@size_of`, `@align_of`, `@offset_of`.
 - `builtin.os`, `builtin.arch`, `builtin.abi`, `builtin.ptr_bits`,
-  `builtin.endian`, `builtin.optimize`, `builtin.compiler_version`,
+  `builtin.simd_bits`, `builtin.endian`, `builtin.optimize`,
+  `builtin.compiler_version`,
   and `builtin.target_name` are per-compilation facts. They drive
   conditional compilation through ordinary `if`, with dead branches
   pruned, and they also work as ordinary runtime values. There is no
