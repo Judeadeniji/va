@@ -6,6 +6,10 @@ const collections = @import("collections")
 const handle = @import("./handle")
 const internal = @import("./internal")
 
+const File = handle.File
+const FsError = handle.FsError
+const BackdropError = backdrop.BackdropError
+
 
 /// True when `path` exists.
 pub fn exists(bd: backdrop.Backdrop, path: str): bool | backdrop.BackdropError {
@@ -93,6 +97,20 @@ test "fs round trip" {
     assert(!@is_error(exists(bd, path)), "exists ok")
     assert(!@is_error(round_trip_open(bd, path)), "open and read")
     assert(!@is_error(remove(bd, path)), "remove")
-    assert(@is_error(handle.open(bd, path)), "gone")
-    assert(@is_error(handle.open(bd, path)), "open missing errors")
+    switch handle.open(bd, path) {
+        case File => |f| {
+            assert(false, "gone")
+            _ = f.close()
+        }
+        case FsError => |e| { _ = e }
+        case BackdropError => |e| { _ = e }
+    }
+    switch handle.open(bd, path) {
+        case File => |f| {
+            assert(false, "open missing errors")
+            _ = f.close()
+        }
+        case FsError => |e| { _ = e }
+        case BackdropError => |e| { _ = e }
+    }
 }

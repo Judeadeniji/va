@@ -374,7 +374,15 @@ too-small allocator is AllocError rather than a panic.
   >     var tiny_storage: [16]u8
   >     var tiny = heap.fixed(tiny_storage[0..16])
   >     const failed = backdrop.with_cancel(tiny.allocator())
-  >     const oom = failed == mem.AllocError.OutOfMemory
+  >     var oom = false
+  >     if @is_error(failed) {
+  >         oom = failed == mem.AllocError.OutOfMemory
+  >     } else {
+  >         const fo = failed.0
+  >         const fs = failed.1
+  >         fo.close()
+  >         fs.close()
+  >     }
   >     fmt.println("clone live {} final {} original live {} final2 {} source {} oom {}", [clone_live, final_cancels, original_live, final_cancels2, source_cancels, oom])?
   >     return
   > }

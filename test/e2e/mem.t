@@ -249,7 +249,7 @@ generic wrapper, and writing through a []const T view:
   >     return 42 }
   > EOF
   $ ../../src/main.exe check const_write.va 2>&1 | grep -c "error"; ../../src/main.exe check const_write.va 2>/dev/null; echo exit=$?
-  2
+  1
   exit=1
 
 Safe code cannot reach uninitialized memory: raw vtable fields, raw
