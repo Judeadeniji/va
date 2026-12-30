@@ -95,11 +95,11 @@ function coverage(label, tokens) {
 }
 
 const examplePath = join(extRoot, "examples/example.va");
-const collectionsPath = join(extRoot, "../../stdlib/collections/index.va");
+const collectionsPath = join(extRoot, "../../stdlib/collections/src/lib.va");
 const exampleTokens = tokenize(readFileSync(examplePath, "utf8"));
 const collectionsTokens = tokenize(readFileSync(collectionsPath, "utf8"));
 const exampleBare = coverage("examples/example.va", exampleTokens);
-const collectionsBare = coverage("stdlib/collections/index.va", collectionsTokens);
+const collectionsBare = coverage("stdlib/collections/src/lib.va", collectionsTokens);
 
 // Synthetic constructs the two files above do not exercise.
 const synthetic = [
@@ -442,7 +442,7 @@ for (const theme of Object.keys(themes)) {
 }
 
 check("example.va unscoped share under 2%", exampleBare < 2, `${exampleBare.toFixed(1)}%`);
-check("collections/index.va unscoped share under 2%", collectionsBare < 2, `${collectionsBare.toFixed(1)}%`);
+check("collections/src/lib.va unscoped share under 2%", collectionsBare < 2, `${collectionsBare.toFixed(1)}%`);
 
 if (failures > 0) {
   console.log(`grammar-check: ${failures} failure(s)`);
