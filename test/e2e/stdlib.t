@@ -157,6 +157,73 @@ unsafe because the caller keeps a mutable alias to that buffer.
   $ ../../src/main.exe run string_views.va
   va 2 118
 
+A stream that lies about its count panics at the boundary in
+every mode, instead of read_exact or write_all trusting it.
+
+  $ cat > lying_reader.va <<'EOF'
+  > const io = @import("io")
+  > const backdrop = @import("backdrop")
+  > fn lie_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | io.IoError | backdrop.BackdropError {
+  >     _ = bd
+  >     _ = ctx
+  >     _ = buf
+  >     return usize(100)
+  > }
+  > fn main(): void | error {
+  >     var r = unsafe { io.reader_from_raw(unsafe { @ptr_cast(0) }, lie_read) }
+  >     var buf: [4]u8
+  >     r.read_exact(backdrop.root(), buf[0..4])?
+  >     return
+  > }
+  > EOF
+  $ cat > lying_writer.va <<'EOF'
+  > const io = @import("io")
+  > const backdrop = @import("backdrop")
+  > fn lie_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | io.IoError | backdrop.BackdropError {
+  >     _ = bd
+  >     _ = ctx
+  >     _ = data
+  >     return usize(100)
+  > }
+  > fn lie_flush(bd: backdrop.Backdrop, ctx: *u8): void | io.IoError | backdrop.BackdropError {
+  >     _ = bd
+  >     _ = ctx
+  >     return
+  > }
+  > fn main(): void | error {
+  >     var w = unsafe { io.writer_from_raw(unsafe { @ptr_cast(0) }, lie_write, lie_flush) }
+  >     w.write_all(backdrop.root(), [1, 2, 3, 4])?
+  >     return
+  > }
+  > EOF
+  $ for m in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $m lying_reader.va 2>/dev/null; echo reader-$m=$?; ../../src/main.exe run --mode $m lying_writer.va 2>/dev/null; echo writer-$m=$?; done
+  reader-debug=101
+  writer-debug=101
+  reader-release-safe=101
+  writer-release-safe=101
+  reader-release-fast=101
+  writer-release-fast=101
+  reader-release-small=101
+  writer-release-small=101
+  $ cat > copy_empty_scratch.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > const backdrop = @import("backdrop")
+  > fn main(): void | error {
+  >     var out_buf: [4]u8
+  >     var fw = io.fixed_writer(out_buf[0..4])
+  >     var w = fw.writer()
+  >     var in_buf: [2]u8 = [1, 2]
+  >     var sr = io.slice_reader(in_buf[0..2])
+  >     var r = sr.reader()
+  >     var scratch: [0]u8
+  >     fmt.println("empty scratch error {}", [@is_error(w.copy_from(backdrop.root(), &r, scratch[0..0]))])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run copy_empty_scratch.va
+  empty scratch error true
+
 Duration and Instant are opaque: the prefixed constructors and the
 ns field are rejected.
 

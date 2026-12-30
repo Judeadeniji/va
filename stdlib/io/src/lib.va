@@ -68,14 +68,24 @@ pub fn writer_from_raw(ctx: *u8, write: fn(bd: backdrop.Backdrop, ctx: *u8, data
     return Writer { ctx: ctx, write_fn: write, flush_fn: flush }
 }
 
-/// Read up to `buf.len` bytes. Zero means end of input.
+/// Read up to `buf.len` bytes. Zero means end of input. A count
+/// larger than the buffer is a broken stream implementation: it
+/// panics here, at the boundary, instead of reaching callers as
+/// progress they would trust.
 pub fn Reader.read(self: *Reader, bd: backdrop.Backdrop, buf: []u8): usize | IoError | backdrop.BackdropError {
-    return self.read_fn(bd, self.ctx, buf)
+    const n = self.read_fn(bd, self.ctx, buf)?
+    assert(n <= buf.len, "io.Reader returned a count larger than the buffer it was given")
+    return n
 }
 
-/// Write some of `data`; the result may be a short count.
+/// Write some of `data`; the result may be a short count. A
+/// count larger than `data` is a broken stream implementation:
+/// it panics here, at the boundary, instead of reaching callers
+/// as progress they would trust.
 pub fn Writer.write(self: *Writer, bd: backdrop.Backdrop, data: []const u8): usize | IoError | backdrop.BackdropError {
-    return self.write_fn(bd, self.ctx, data)
+    const n = self.write_fn(bd, self.ctx, data)?
+    assert(n <= data.len, "io.Writer returned a count larger than the data it was given")
+    return n
 }
 
 /// Push buffered bytes out now.
@@ -235,6 +245,7 @@ pub fn Reader.read_exact(self: *Reader, bd: backdrop.Backdrop, buf: []u8): void 
 /// Copy from `src` through caller-provided `scratch`.
 /// Returns the total number of bytes copied.
 pub fn Writer.copy_from(self: *Writer, bd: backdrop.Backdrop, src: *Reader, scratch: []u8): usize | IoError | backdrop.BackdropError {
+    if scratch.len == 0 { return IoError.NoSpaceLeft }
     var total: usize = 0
     while true {
         const n = src.read(bd, scratch)?
@@ -263,7 +274,7 @@ fn fd_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdr
     const r = unsafe { __va_host_read_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 { return IoError.ReadFailed }
+    if r < 0 || r > i64(buf.len) { return IoError.ReadFailed }
     return usize(r)
 }
 
@@ -272,7 +283,7 @@ fn fd_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoError 
     const r = unsafe { __va_host_write_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 { return IoError.WriteFailed }
+    if r < 0 || r > i64(data.len) { return IoError.WriteFailed }
     return usize(r)
 }
 

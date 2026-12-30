@@ -559,6 +559,14 @@ hidden buffering:
   `io.zero()` is a reader that fills every buffer with zero bytes,
   forever. Both readers check the backdrop the same way.
 
+A stream implementation that returns a count larger than the
+buffer or data it was given is broken, and `read` and `write`
+panic on it at the boundary instead of letting helpers trust the
+count as progress. A zero count is not progress either:
+`write_all` reports `IoError.WriteFailed`, `read_exact` reports
+`IoError.UnexpectedEof`, and `copy_from` with an empty scratch
+buffer reports `IoError.NoSpaceLeft`.
+
 On top of those, `w.write_all(bd, data)` retries short writes until
 all of `data` is out, `r.read_exact(bd, buf)` reads until the buffer
 is full or returns `UnexpectedEof`, and

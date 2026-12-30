@@ -126,6 +126,7 @@ pub fn read(bd: backdrop.Backdrop, self: File, buf: []u8): usize | FsError | bac
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
     if r < 0 { return map_error(r) }
+    if r > i64(buf.len) { return FsError.Other }
     return usize(r)
 }
 
@@ -138,7 +139,7 @@ pub fn write(bd: backdrop.Backdrop, self: File, data: []const u8): void | FsErro
         const r = unsafe { __va_host_write_bd(bd.raw_node(), self.fd, mem.ptr_from_slice(u8, chunk), i64(chunk.len)) }
         if r == -10001 { return backdrop.BackdropError.Canceled }
         if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-        if r <= 0 { return FsError.Other }
+        if r <= 0 || r > i64(chunk.len) { return FsError.Other }
         offset = offset + usize(r)
     }
     if data.len == 0 { check_bd(bd)? }
@@ -259,7 +260,7 @@ fn file_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | io.IoError | b
     const r = unsafe { __va_host_read_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 { return io.IoError.ReadFailed }
+    if r < 0 || r > i64(buf.len) { return io.IoError.ReadFailed }
     return usize(r)
 }
 
@@ -268,7 +269,7 @@ fn file_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | io.IoE
     const r = unsafe { __va_host_write_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 { return io.IoError.WriteFailed }
+    if r < 0 || r > i64(data.len) { return io.IoError.WriteFailed }
     return usize(r)
 }
 
