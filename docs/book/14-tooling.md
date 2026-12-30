@@ -679,6 +679,18 @@ the highlighting layer: diagnostics, hover, and navigation in any editor still c
 its LSP client at `va lsp`, which reuses the compiler frontend, so what the editor reports matches
 `va check` exactly.
 
+### Highlighting on GitHub
+
+GitHub highlights code through Linguist, and VA is not in Linguist yet, so `.va` files and `va`
+code fences on GitHub render as plain text for now. Linguist adds a language only after its
+extension has wide real-world usage on GitHub (at least 2000 files in the last year, excluding
+forks, spread across many repositories, with the language owner's own repositories filtered
+out), which VA does not have yet. The submission package is prepared in
+`editors/github-linguist/`: the standalone TextMate grammar, real standard library samples, and
+the checklist with the exact language entry and current usage numbers. There is no honest
+`.gitattributes` shortcut in the meantime; naming a language Linguist does not know does
+nothing, and mapping `.va` to a similar language would misclassify the files.
+
 ## Packages, briefly
 
 Package commands are covered in chapter 10. The short version:
