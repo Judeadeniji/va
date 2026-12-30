@@ -25,6 +25,11 @@ val resolve : Cli.config -> (resolution, string) result
 
 val target_of_config : Cli.config -> Va_base.Target.t
 
+val target_of_config_lenient : Cli.config -> Va_base.Target.t
+(** Resolve, falling back to the host target on error instead of exiting. For
+    the language server, where an invalid workspace manifest must not prevent
+    startup. *)
+
 (** Provenance and linkage lines for [va env]. *)
 
 val describe : resolution -> string list

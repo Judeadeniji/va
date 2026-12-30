@@ -1,6 +1,7 @@
 open Va_base
 
 let target_of_config = Driver_target.target_of_config
+let target_of_config_lenient = Driver_target.target_of_config_lenient
 
 let canonical_path path =
   match Driver_modules.stdlib_entry_identity_of_path path with
@@ -862,7 +863,7 @@ let fmt config =
    minimal LSP over stdio, and fix (formatter + machine-applicable
    lint fixes). *)
 let lsp config =
-  Driver_lsp.run ~target:(target_of_config config)
+  Driver_lsp.run ~target:(target_of_config_lenient config)
     ~format_source:Driver_format.format_source
 
 let run () =

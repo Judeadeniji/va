@@ -170,6 +170,22 @@ let target_of_config config =
       prerr_endline msg;
       exit 2
 
+(* For the language server: an invalid workspace manifest is a
+   diagnostic to show in the editor, not a reason to refuse to
+   start. Fall back to the host target; manifest errors still
+   surface through manifest diagnostics. *)
+let target_of_config_lenient config =
+  match resolve config with
+  | Ok r -> r.target
+  | Error _ ->
+      {
+        (host_target ()) with
+        Target.optimize = config.optimize;
+        freestanding = config.freestanding;
+        link_static = config.link_static;
+        cpu = config.cpu;
+      }
+
 let describe r =
   let t = r.target in
   [
