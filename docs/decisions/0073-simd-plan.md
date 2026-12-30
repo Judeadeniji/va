@@ -1,6 +1,6 @@
 # 0073: SIMD plan
 
-**Status:** Accepted (user-ratified 2026-12-29)
+**Status:** Accepted (user-ratified 2026-12-29); open parts superseded by [0092](0093-simd-v1.md), which records SIMD v1 as landed
 
 ## Decision
 

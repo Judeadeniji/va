@@ -188,11 +188,12 @@ extern declarations themselves are safe to write.)
   everything linked as one translation unit set with whole-program knowledge?
 - **Q-SYS-5** Does `#[c]` layout apply to enums as well as structs?
 - **Q-SYS-6** (Closed 2026-12-29 by
-  [0073](decisions/0073-simd-plan.md)) SIMD types and intrinsics are in
-  scope, sequenced after the standard library is stable: fixed-size
-  `vec(T, N)` types lowering to LLVM vectors, elementwise operators,
-  shuffle/reduce intrinsics, gated on target features. Inline assembly
-  is the SIMD path until then.
+  [0073](decisions/0073-simd-plan.md); landed as SIMD v1, recorded in
+  [0092](decisions/0093-simd-v1.md)) Fixed-size `vec(T, N)` types
+  lowering to LLVM vectors, elementwise operators, shuffle/reduce
+  intrinsics, legalized on narrow targets with `builtin.simd_bits`
+  reporting the native width. Inline assembly remains available but
+  is no longer the only SIMD path.
 - **Q-SYS-7** How are C untagged unions represented at the FFI boundary now
   that `union` is not a type keyword (D-SYN-5, Q-TYP-12)? Validated byte
   buffers plus accessor functions, or a dedicated layout form?
