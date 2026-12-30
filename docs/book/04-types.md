@@ -18,20 +18,22 @@ conversion can lose information and the loss should be visible where it happens.
 | `isize` `usize` | signed and unsigned integers the width of a pointer |
 | `f32` `f64` | 32-bit and 64-bit floating point |
 | `bool` | `true` or `false` |
+| `char` | one Unicode scalar value, 4 bytes |
 | `str` | immutable UTF-8 text: a pointer plus a byte length |
 | `void` | the unit type, mostly for functions that return nothing |
 
 `isize` and `usize` are for sizes, lengths, and indexes. They are distinct types, not aliases for `i64` and `u64`, so
 code that typechecks on a 64-bit host does not silently depend on that width. Wider types such as 128-bit integers
-are not part of the language today. `bool` has exactly two values and no conversion to or from integers, so the C
-habit of treating `0` as false does not compile; conditions must be `bool` (see
+are not part of the language today. `bool` has exactly two values and no implicit conversion to or from integers, so
+the C habit of treating `0` as false does not compile; conditions must be `bool` (see
 [Functions and control flow](05-functions-and-control-flow.md)). `void` is the type of a function that returns nothing
 useful, as in `fn main(): void`; it is also a value, so `return void` is allowed.
 
 ## Literals
 
 Integer literals can be decimal, hexadecimal, octal, or binary, and underscores may separate digit groups. Float
-literals use a decimal point or an exponent. Character literals use single quotes and hold the character's code.
+literals use a decimal point or an exponent. Character literals use single quotes, have type `char`, and hold one
+Unicode scalar value, so `'é'` is one `char` even though it is two bytes in UTF-8; cast with `i32(c)` for its code.
 String literals use double quotes, have type `str`, and support the usual escapes: `\n`, `\t`, `\"`, `\\`, `\0` for a
 NUL byte, and `\x` plus two hex digits for a raw byte.
 
@@ -173,8 +175,8 @@ true true false
 
 ## Overflow and bounds checks panic
 
-In the default debug build mode, integer overflow is checked. Adding past the largest value of a type does not wrap
-and does not produce undefined behavior: the program panics, prints where it happened, and exits with code 101.
+In the default debug build mode, and in release-safe and release-small, integer overflow is checked. Adding past
+the largest value of a type does not wrap: the program panics, prints where it happened, and exits with code 101.
 
 ```va
 const fmt = @import("fmt")
@@ -213,8 +215,15 @@ backtrace, and exits with status 101.
 
 A panic is a bug report, not control flow: the program reached a state the programmer did not intend, and stopping
 loudly beats continuing with a wrapped number or a read from the wrong memory. Expected failures are values handled
-with error unions and optionals, not panics. Build modes can trade some checks for speed (see the tooling chapter),
-but no mode ever emits undefined behavior.
+with error unions and optionals, not panics.
+
+Release-fast trades the overflow check for speed: the overflow program above prints `-128` there instead of
+panicking, because the addition wraps. Bounds checks, division by zero, and out-of-range shift counts still panic
+in release-fast. When wrapping or clamping is what you mean, say so in any mode: the wrapping operators `+%`, `-%`,
+and `*%` wrap integer arithmetic, and the saturating operators `+|`, `-|`, and `*|` clamp at the type's limits, as
+in `x +| 1` for an `i8` holding 127 staying at 127. Both families are integer-only. None of this changes the
+manual ownership contract from chapter 1: safe VA code can still double free and use freed memory through a manual
+allocator, in every mode.
 
 ## Arrays and slices
 
@@ -292,8 +301,8 @@ Output:
 
 Slices are the right parameter type for "some number of elements": the length travels with the pointer, so no separate
 count can disagree with it (see [Functions and control flow](05-functions-and-control-flow.md)). Status note: reading
-`.len` directly on an array currently hits a compiler code generation bug, so the examples avoid it; taking a slice
-first gives a `.len` that works today.
+`.len` directly on an array currently fails to build because of a compiler code generation bug, so the examples
+avoid it; taking a slice first gives a `.len` that works today.
 
 ## Vectors
 
@@ -320,7 +329,8 @@ fn main(): i32 {
 This exits with status 42. Arithmetic follows the scalar overflow
 rules lane by lane: in debug and release-safe builds any lane that
 overflows panics, division by a zero lane panics, and out-of-range
-shift counts panic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
+shift counts panic. In release-fast builds plain integer lanes wrap,
+exactly like scalar release-fast arithmetic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
 every mode, and saturating operators (`+|`, `-|`, `*|`, including
 compound forms like `v -|= w`) clamp integer lanes and never panic.
 Comparisons produce a mask, `vec(bool, N)`, and `&&`/`||` on masks
@@ -329,10 +339,32 @@ are elementwise with no short-circuit.
 A mask is packed bits in memory: `vec(bool, 16)` is 2 bytes with
 alignment 1, lane `i` is bit `i % 8` of byte `i / 8`, and
 `@bit_cast` to a same-size integer or byte array exposes exactly
-that layout on every target. A numeric vector's size is `N` times
+that layout on every target. Bits past lane `N - 1` in the last byte
+are padding: every operation that produces a mask zeroes them, so
+`@bit_cast` of `vec(bool, 4) { true, false, true, false }` to
+`[1]u8` gives exactly `5`. A numeric vector's size is `N` times
 the lane size and its alignment is that size up to 64 bytes, the
-same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned.
-Allocators honor alignments up to `mem.max_align`, which is 64.
+same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned. That
+alignment applies inside structs too: a struct holding a
+`vec(f64, 8)` field is itself 64-aligned, with padding before the
+field when earlier fields leave it misaligned. Allocators honor
+alignments up to `mem.max_align`, which is 64 (see
+[Memory](08-memory.md)).
+
+Passing a vector to a function copies it, at every size, exactly
+like passing a struct: a parameter holds the value the argument had
+when it was evaluated, so a later argument, a global, or another
+pointer writing the source during the call cannot change it.
+Vectors up to 64 bytes travel as register values inside VA, wider
+vectors travel through a caller-owned copy behind the scenes, and
+either way the copy you wrote is the copy you get. Closures capture
+vectors by copy, and a vector can be sent to a spawned thread as an
+argument and returned from it, because it is plain copied data with
+no pointers inside. Vectors are not C types, though: a vector
+parameter or return on an `extern "c"` function, including an
+exported `pub extern "c"` function, is a compile error. Pass a
+pointer to the lanes or an array instead (see
+[Systems programming and FFI](13-systems-and-ffi.md)).
 
 Moving lanes between memory and a vector in safe code goes through
 a slice. `@vec_load(vec(T, N), xs, offset)` reads `N` lanes starting
@@ -441,13 +473,99 @@ fn main(): i32 {
 }
 ```
 
-This exits with status 42. The second reduction is the tree at
-work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
-left-to-right sum would give `1.0`. Common mistakes are assuming
-hardware width (a vector is a value, not a register size; the
-compiler legalizes it for the target), expecting a left-to-right
-reduction, and expecting scalar min/max NaN behavior from
-`@reduce_min` and `@reduce_max`.
+A worked example: a dot product over slices, eight lanes at a time.
+The accumulator is a vector, the loads are bounds-checked slice
+loads, and one reduction at the end collapses the lanes. This
+program is checked on every target the book checker covers, and the
+result is the same on each, because the lane count is the value's
+semantics, not the hardware's:
+
+```va
+fn dot(xs: []const f32, ys: []const f32): f32 {
+    var acc = @splat(vec(f32, 8), 0.0)
+    var i: usize = 0
+    while i + 8 <= xs.len {
+        acc = acc + @vec_load(vec(f32, 8), xs, i) * @vec_load(vec(f32, 8), ys, i)
+        i = i + 8
+    }
+    return @reduce_add(acc)
+}
+
+fn main(): i32 {
+    var xs: [16]f32
+    var ys: [16]f32
+    var i: usize = 0
+    while i < 16 {
+        xs[i] = f32(i + 1)
+        ys[i] = 2.0
+        i = i + 1
+    }
+    if dot(xs[0..16], ys[0..16]) != 272.0 { return 1 }
+    return 42
+}
+```
+
+This exits with status 42. Note what is not in the loop: no pointer
+arithmetic, no alignment assumption, and no manual bounds proof.
+`@vec_load` checks `i + 8` against the slice length on every
+iteration, in every build mode.
+
+Vectors are compile-time values too. Literals, `@splat`,
+`@shuffle`, masks, elementwise and saturating operations,
+`@select`, and reductions on compile-time vectors evaluate at
+compile time, with exactly the same pairwise tree and overflow
+rules: a lane or reduction node that would panic at runtime is a
+compile error instead. Loading lanes from a slice with
+`@vec_load` is a runtime operation, not a compile-time one.
+
+```va
+comptime const V = vec(i32, 4) { 1, 2, 3, 4 } + @splat(vec(i32, 4), 10)
+comptime const S = @reduce_add(V)
+
+fn main(): i32 {
+    if V[1] != 12 || S != 50 { return 1 }
+    return 42
+}
+```
+
+A vector type is always legal, on every target. The width you
+write is the value's semantics, not a hardware register size: on a
+target with narrower registers, or none at all, the compiler splits
+or scalarizes the operation behind the scenes, and the size,
+alignment, and layout of the type do not change. `vec(f64, 16)`
+compiles and runs the same on wasm32 and freestanding targets as on
+x86_64. When you want to pick a width or a path based on the
+hardware, `builtin.simd_bits` is the widest native vector register
+in bits for the target as configured, as a `u16`: 128 on x86_64 and
+aarch64, and 0 on targets with no baseline vector unit (wasm32,
+riscv64, arm, x86), where vectors scalarize. It is a target fact,
+so a branch on it prunes like a branch on `builtin.os`, and it
+never changes what a vector type means:
+
+```va
+const builtin = @import("builtin")
+
+fn main(): i32 {
+    if @size_of(vec(f64, 8)) != 64 || @align_of(vec(f64, 8)) != 64 {
+        return 1
+    }
+    if builtin.simd_bits >= 128 {
+        const v = @splat(vec(f64, 16), 2.0) + @splat(vec(f64, 16), 1.0)
+        if @reduce_add(v) != 48.0 { return 2 }
+    } else {
+        if builtin.simd_bits != 0 { return 3 }
+    }
+    return 42
+}
+```
+
+This exits with status 42 on every target. The second reduction in
+the earlier example is the tree at work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
+left-to-right sum would give `1.0`. Common mistakes are writing `v + 1` and expecting a broadcast
+(write `v + @splat(vec(i32, 4), 1)`), assuming hardware width (a
+vector is a value, not a register size; the compiler legalizes it
+for the target), expecting a left-to-right reduction, and expecting
+scalar min/max NaN behavior from `@reduce_min` and `@reduce_max`.
 
 ## Strings are not byte slices
 
@@ -477,6 +595,8 @@ el
 indexes can land mid-character, so real text processing iterates over code points with the `string`
 package helpers (`char_count`, `decode`, `encode`) covered in [The standard library](11-standard-library.md). Slicing is a
 view of the same bytes, with no copying and no terminator. NUL-terminated C strings are a separate FFI concern.
+Status note: slicing at a bound inside a character does panic with exit code 101 today, but the panic message is
+currently blank; the location it prints is the useful part.
 
 ## Tuples
 
@@ -490,8 +610,7 @@ short-lived groupings, most often returning two values from a function.
 const fmt = @import("fmt")
 
 fn divmod(a: i32, b: i32): [i32, i32] {
-    const result: [i32, i32] = [a / b, a % b]
-    return result
+    return [a / b, a % b]
 }
 
 fn main(): void {
@@ -501,7 +620,7 @@ fn main(): void {
     _ = fmt.println("{} {}", [n, word])
     const mixed = [42, "answer"]
     _ = fmt.println("{} {}", [mixed.0, mixed.1])
-    const qr: [i32, i32] = divmod(43, 10)
+    const qr = divmod(43, 10)
     _ = fmt.println("{} {}", [qr.0, qr.1])
 }
 ```
@@ -515,10 +634,10 @@ Output:
 4 3
 ```
 
-Status note: the annotated `const result` in `divmod` is load-bearing today. Returning the bracket literal directly
-currently infers an array instead of the declared tuple type, so the caller sees `[2]i32`; binding the annotated
-constant first is the workaround. Annotate tuple bindings generally. And when a grouping outlives one function,
-prefer a named `struct` with named fields; tuples are for the quick, local case.
+The declared return type is what makes the bracket literal in `divmod` a tuple rather than an array, and the
+caller can bind the result without an annotation. Annotate a tuple binding when the annotation helps the reader.
+When a grouping outlives one function, prefer a named `struct` with named fields; tuples are for the quick, local
+case.
 
 ## A preview of optionals
 
@@ -635,8 +754,23 @@ const view: []const i32 = buf[0..3]
 view[0] = 9
 ```
 
-The assignment is a compile error. Keep a mutable `[]T` view if you need
-to write, and hand out `[]const T` when you do not.
+```text
+error[E0307]: assignment through an immutable slice is not allowed
+```
+
+Keep a mutable `[]T` view if you need to write, and hand out `[]const T`
+when you do not.
+
+Adding a scalar to a vector and expecting it to broadcast. Vectors combine lane by lane, so splat first:
+
+```va-fragment
+const v = vec(i32, 4) { 1, 2, 3, 4 }
+const w = v + 1
+```
+
+```text
+error[E0305]: cannot add i32 to vec(i32, 4). Broadcast the scalar first: v + @splat(vec(i32, 4), 1)
+```
 
 Each diagnostic names the rule and usually spells out the fix; `va explain E0300` gives the longer version. The
 compact reference for every type form here is [Appendix A](appendix-a-syntax.md).
@@ -646,12 +780,13 @@ compact reference for every type form here is [Appendix A](appendix-a-syntax.md)
 - Integers are sized and explicit: `i8` to `i64`, `u8` to `u64`, plus `isize` and `usize`. Floats are `f32` and `f64`. There is no `int` and no `number`.
 - Literals come in decimal, hex `0x2A`, octal `0o52`, and binary `0b101010`, with `_` separators. Unannotated, integers are `i32` and floats are `f64`. Character literals hold a code; string literals are `str`.
 - There are no implicit numeric conversions. Convert with a cast, `T(x)`. Float to integer casts truncate toward zero, and narrowing integer casts keep the low bits.
-- `bool` is separate from integers. Logic is `&&`, `||`, and `!`; bitwise operators are `&`, `|`, `^`, `~`, `<<`, and `>>`.
+- `bool` is separate from integers, and `char` is one Unicode scalar value. Logic is `&&`, `||`, and `!`; bitwise operators are `&`, `|`, `^`, `~`, `<<`, and `>>`.
 - Integer division truncates toward zero: `-7 / 2` is `-3` and `-7 % 2` is `-1`.
-- Overflow, division by zero, and out-of-bounds indexing panic with exit code 101 in debug builds. They never wrap silently and never invoke undefined behavior.
+- Overflow panics with exit code 101 in debug, release-safe, and release-small builds, and wraps in release-fast. Division by zero and out-of-bounds indexing panic in every mode. Wrapping (`+%`) and saturating (`+|`) operators say so explicitly in any mode.
 - `[N]T` is an array value with the length in the type. `[]T` is a slice: a checked view with pointer and length. `[]const T` is the read-only form; `[]T` converts to it implicitly. `xs[lo..hi]` slices, half-open.
 - `str` is immutable UTF-8 text, not `[]u8`. Its `.len` counts bytes and indexing yields a byte.
-- `[T, U]` is a tuple, read with `.0` and `.1` or destructured. Annotate tuple bindings so literals are not inferred as arrays.
+- `[T, U]` is a tuple, read with `.0` and `.1` or destructured. The expected type decides whether a bracket literal is a tuple or an array.
+- `vec(T, N)` is a fixed-size vector value with power-of-two lanes. Arithmetic is elementwise with no scalar broadcast, `@vec_load` and `@vec_store` move lanes through slices with bounds checks in every mode, `@shuffle` and `@select` rearrange lanes, and reductions combine in a fixed pairwise tree.
 - `?T` is an optional, tested and unwrapped with `if (v) |x|`. `*T` is a non-null pointer, and raw dereference needs `unsafe`.
 
 Next, [Functions and control flow](05-functions-and-control-flow.md) puts these values to work: defining functions,
@@ -664,3 +799,4 @@ branching, and looping.
 3. Build an array of five `i32` scores, take a slice of the middle three, and print the slice length and its first element. Then write through the slice and print the original array element to prove they share storage.
 4. Write a `divmod` function that returns a tuple, destructure the result in `main`, and print both parts for `-7` and `2`. Check the signs against the division rules in this chapter.
 5. Declare a `?i32` that starts as `null`, print a message for each branch of an `if (v) |x|` test, then assign it a value and test again.
+6. Load four `f32` lanes from an eight-element array at offset 1 with `@vec_load`, add a splatted `10.0`, store the result back at offset 4 with `@vec_store`, and print the array through a slice. Then reduce the loaded vector with `@reduce_add` and check the sum by hand, pairwise.
