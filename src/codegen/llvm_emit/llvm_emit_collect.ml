@@ -495,6 +495,34 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                           let intr = "llvm.ctpop." ^ ll in
                           add intr
                             (Printf.sprintf "declare %s @%s(%s)\n" ll intr ll)
+                      | "reduce_add" | "reduce_mul" -> (
+                          match a.Mir.vty with
+                          | Hir.Ty_vec ((Hir.Ty_int _ as lane), _) ->
+                              let lane_ll = T.llvm_ty ctx lane in
+                              let intr =
+                                Printf.sprintf "llvm.%s%s.with.overflow.%s"
+                                  (if T.is_signed_int lane then "s" else "u")
+                                  (if name = "reduce_add" then "add" else "mul")
+                                  lane_ll
+                              in
+                              add intr
+                                (Printf.sprintf
+                                   "declare { %s, i1 } @%s(%s, %s)\n" lane_ll
+                                   intr lane_ll lane_ll)
+                          | _ -> ())
+                      | "reduce_min" | "reduce_max" -> (
+                          match a.Mir.vty with
+                          | Hir.Ty_vec ((Hir.Ty_float _ as lane), _) ->
+                              let lane_ll = T.llvm_ty ctx lane in
+                              let intr =
+                                (if name = "reduce_min" then "llvm.minimum."
+                                 else "llvm.maximum.")
+                                ^ lane_ll
+                              in
+                              add intr
+                                (Printf.sprintf "declare %s @%s(%s, %s)\n"
+                                   lane_ll intr lane_ll lane_ll)
+                          | _ -> ())
                       | _ -> ())
                   | [] -> ())
               | Mir.Binary _ | Mir.Const _ | Mir.Null | Mir.Zero _

@@ -7,6 +7,9 @@ let expected_args name ty_arg expected =
   | "vec_load" -> Some [ None; Some (Hir.Ty_int Hir.Usize) ]
   | "vec_store" -> Some [ None; Some (Hir.Ty_int Hir.Usize); None ]
   | "shuffle" -> Some [ None; None; None ]
+  | "reduce_add" | "reduce_mul" | "reduce_min" | "reduce_max" | "reduce_and"
+  | "reduce_or" | "reduce_xor" ->
+      Some [ None ]
   | "select" -> Some [ None; expected; expected ]
   | "splat" -> (
       match ty_arg with
@@ -186,10 +189,40 @@ let check_select ctx span (hargs : Hir.expr list) =
       arity ctx span "select" 3 (List.length hargs);
       (Hir.Ty_invalid, None, hargs)
 
+let check_reduce ctx span name (hargs : Hir.expr list) =
+  match hargs with
+  | [ v ] -> (
+      match v.ety with
+      | Hir.Ty_vec (lane, _) ->
+          let ok, requirement =
+            match name with
+            | "reduce_add" | "reduce_mul" | "reduce_min" | "reduce_max" ->
+                (T.is_numeric lane, "numeric")
+            | _ -> (T.is_int lane || lane = Hir.Ty_bool, "integer or bool")
+          in
+          if not ok then
+            error ctx "E0318" span
+              (Printf.sprintf "@%s takes a vector of %s lanes, got %s" name
+                 requirement
+                 (Hir_pp.ty_to_string v.ety));
+          (lane, None, hargs)
+      | _ ->
+          error ctx "E0318" span
+            (Printf.sprintf "@%s takes one vector, for example @%s(v), got %s"
+               name name
+               (Hir_pp.ty_to_string v.ety));
+          (Hir.Ty_invalid, None, hargs))
+  | _ ->
+      arity ctx span name 1 (List.length hargs);
+      (Hir.Ty_invalid, None, hargs)
+
 let check ctx span name ty_arg original_args hargs =
   match name with
   | "vec_load" -> Some (check_load ctx span ty_arg hargs)
   | "vec_store" -> Some (check_store ctx span hargs)
   | "shuffle" -> Some (check_shuffle ctx span original_args hargs)
   | "select" -> Some (check_select ctx span hargs)
+  | "reduce_add" | "reduce_mul" | "reduce_min" | "reduce_max" | "reduce_and"
+  | "reduce_or" | "reduce_xor" ->
+      Some (check_reduce ctx span name hargs)
   | _ -> None

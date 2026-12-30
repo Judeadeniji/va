@@ -661,11 +661,6 @@ with a comment explaining the contract, and prefer an intrinsic from
 such as `@clz` and `@pop_count` map to single instructions without
 leaving the language.
 
-Status note: vector types, elementwise operations, safe slice
-loads and stores, shuffle, and select work today (chapter 4).
-Reductions are not implemented yet; inline assembly remains the
-path for those.
-
 ## Volatile access
 
 Hardware registers and memory shared with devices change outside the
@@ -799,8 +794,8 @@ should accompany each one explaining why the operation is sound.
   pruned, and they also work as ordinary runtime values. There is no
   `builtin.mode`; the `--mode` flag keeps its name.
 - `asm("...")` is inline assembly inside `unsafe`, with side effects
-  assumed and no `volatile` keyword. Vectors cover elementwise work; asm is the path
-  until then.
+  assumed and no `volatile` keyword. Vectors cover elementwise work,
+  shuffle, select, and reductions (chapter 4).
 - `@volatile_load` and `@volatile_store` are the volatile accesses.
 - `--freestanding` builds without a hosted runtime. The runtime and
   standard library never link libc; C is a guest you invite per

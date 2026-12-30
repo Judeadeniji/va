@@ -177,6 +177,44 @@ let all =
         "Pick each lane from a where the mask lane is true, and from b where \
          it is false."
       ~snippet:"select($1, $2, $3)" ();
+    make ~name:"reduce_add" ~signature:"@reduce_add(v: vec(T, N)): T"
+      ~doc:
+        "Sum the lanes in a fixed pairwise tree: adjacent pairs combine level \
+         by level. Integer nodes are checked except in release-fast, where \
+         they wrap; a node can overflow and panic even when the total would \
+         fit."
+      ~snippet:"reduce_add($1)" ();
+    make ~name:"reduce_mul" ~signature:"@reduce_mul(v: vec(T, N)): T"
+      ~doc:
+        "Multiply the lanes in a fixed pairwise tree: adjacent pairs combine \
+         level by level. Integer nodes are checked except in release-fast, \
+         where they wrap."
+      ~snippet:"reduce_mul($1)" ();
+    make ~name:"reduce_min" ~signature:"@reduce_min(v: vec(T, N)): T"
+      ~doc:
+        "Smallest lane, combined in a fixed pairwise tree. For float lanes a \
+         NaN lane makes the result NaN, and min of -0 and +0 is -0."
+      ~snippet:"reduce_min($1)" ();
+    make ~name:"reduce_max" ~signature:"@reduce_max(v: vec(T, N)): T"
+      ~doc:
+        "Largest lane, combined in a fixed pairwise tree. For float lanes a \
+         NaN lane makes the result NaN, and max of -0 and +0 is +0."
+      ~snippet:"reduce_max($1)" ();
+    make ~name:"reduce_and" ~signature:"@reduce_and(v: vec(T, N)): T"
+      ~doc:
+        "Bitwise AND of integer or bool lanes, combined in a fixed pairwise \
+         tree."
+      ~snippet:"reduce_and($1)" ();
+    make ~name:"reduce_or" ~signature:"@reduce_or(v: vec(T, N)): T"
+      ~doc:
+        "Bitwise OR of integer or bool lanes, combined in a fixed pairwise \
+         tree."
+      ~snippet:"reduce_or($1)" ();
+    make ~name:"reduce_xor" ~signature:"@reduce_xor(v: vec(T, N)): T"
+      ~doc:
+        "Bitwise XOR of integer or bool lanes, combined in a fixed pairwise \
+         tree."
+      ~snippet:"reduce_xor($1)" ();
     make ~name:"ptr_cast"
       ~signature:"@ptr_cast(p: *U or integer): *T or integer"
       ~doc:
