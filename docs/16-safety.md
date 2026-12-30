@@ -785,12 +785,8 @@ child; the retry sits below the exit-status decoding, so a child
 killed by signal 4 still reports `Exited` with code -4 and is not
 mistaken for an interruption. A stream close is a single close
 operation with no retry, including after interruption, and consumes
-the stream on error. Remaining holes, stated plainly: the owning
-stream implementation is present, but its runtime proof tests are
-blocked at this head by a pre-existing hosted-handle return defect
-that also breaks plain `fs.open` and `process.spawn` before any
-stream is constructed, so O11 stays partial until those tests pass
-with none blocked; must-consume element types in the containers
+the stream on error. Remaining holes, stated plainly:
+must-consume element types in the containers
 named under the E0517 rule are rejected at formation, while full
 container ownership semantics are proposed future behavior, not
 implemented; non-Linux duplication returns `FsError.Other` and
@@ -805,13 +801,14 @@ forgotten file, forged `File` and `Child` (in safe code and inside
 killing, and waiting in safe code and reaping a signal-4 death as
 `Exited` -4, in `test/e2e/stdlib.t`; thread-crossing and storage
 rejection with positive extraction in `test/e2e/handle_storage.t`;
-owning-stream proof tests in `test/e2e/file_streams.t`, whose runtime
-cases are blocked by the pre-existing hosted-handle return defect
-named above; commits `9c5bc60`, `148726d`, `6b46282`. UB ledger O11
-triggers (double close, forged `File{fd: 1}`, wait/kill twice) are
-compile errors or consumed-handle errors under this implementation.
-The stale stream view route is removed by construction, but O11 is
-not closed until the stream proof tests pass.
+owning-stream proof tests in `test/e2e/file_streams.t`, runtime cases
+included, passing 2026-12-30 after the hosted-handle union ABI and
+error-union equality fixes across package re-exports; commits
+`9c5bc60`, `148726d`, `6b46282`. UB ledger O11 triggers (double
+close, forged `File{fd: 1}`, wait/kill twice) are compile errors or
+consumed-handle errors under this implementation. The stale stream
+view route is removed by construction and verified at runtime, so
+O11 is closed. The overall no-UB promise is still not met.
 
 ## Errors, panics, and assertions
 
@@ -1081,7 +1078,7 @@ investigation.
 | Pointer provenance model | Blocked pending full design document, no implementation authorized |
 | Send/Sync split | Deferred, decision 0086 single classification authoritative |
 | Close/wait consume-on-error (O11) | Implemented, must-consume handles, commits `9c5bc60`, `148726d`, `6b46282` |
-| File streams outliving close (O11) | Owning duplicated-descriptor `FileReader`/`FileWriter` implemented 2026-12-30, stale erased view removed; O11 partial because runtime proof tests are blocked by the pre-existing hosted-handle return defect at this head |
+| File streams outliving close (O11) | Closed 2026-12-30: owning duplicated-descriptor `FileReader`/`FileWriter`, stale erased view removed, runtime proof tests in `test/e2e/file_streams.t` passing with none blocked |
 | Containers of must-consume handles | Rejection implemented 2026-12-30 (E0517) for List, Map, Entry, Mutex, RwLock, OnceValue, Frozen, View, and channels for File/Child containment; `Channel(CancelSource)` stays legal; full container ownership is proposed future behavior, not implemented |
 | `Map.entries()` mutable view | Implemented 2026-12-30: `[]const Entry(K, V)`, field writes through it rejected, growth quarantine and unsafe `deinit` lifetime as documented under Slices |
 | Allocator owner copies | Open: Gpa copies share one locked state today; Fixed/Arena/Debug copies alias state; owner move semantics approved as direction 2026-12-30, design draft first, not implemented |
