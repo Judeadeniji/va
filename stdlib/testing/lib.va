@@ -1,0 +1,25 @@
+/// Testing helpers. Today this package provides the failing
+/// allocator used to exercise out-of-memory paths; the wider
+/// testing framework (leak-checked test allocator, exhaustive OOM
+/// runner, property helpers) is designed but not built yet.
+///
+/// `failing(backing, n)` wraps another allocator and fails the
+/// allocation after `n` successful ones: allocations `0` through
+/// `n - 1` go through, allocation `n` and every later allocation
+/// return `mem.AllocError.OutOfMemory`. A remap that has to move
+/// counts as an allocation; an in-place resize never fails by
+/// injection, because it allocates nothing. Free always goes
+/// through. Single-threaded, like the fixed and arena allocators.
+///
+/// The intended use is exhaustive: run the code under test with
+/// `n = 0, 1, 2, ...` until it succeeds, and check that every
+/// failure path cleans up (a `heap.debug` wrapper underneath makes
+/// leaks visible). Counters are exposed so a test can assert how
+/// many allocations a path makes.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const _failing = @import("./src/failing")
+
+pub const FailingAllocator = _failing.FailingAllocator
+pub const failing = _failing.failing
