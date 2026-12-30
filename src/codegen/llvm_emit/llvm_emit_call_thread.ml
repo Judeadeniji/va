@@ -101,8 +101,8 @@ let emit_thread_call st (result : Mir.value) origin args =
            ]
          else [])
         @ "ptr %env"
-          :: List.mapi
-               (fun i (ty, _, off) ->
+          :: List.concat_map
+               (fun (i, (ty, _, off)) ->
                  line
                    (Printf.sprintf
                       "  %%argp%d = getelementptr i8, ptr %%state, i64 %d" i off);
@@ -116,20 +116,36 @@ let emit_thread_call st (result : Mir.value) origin args =
                    line
                      (Printf.sprintf "  store %s %%arg%d, ptr %%argc%d"
                         (T.llvm_ty ctx ty) i i);
-                   Printf.sprintf "ptr noalias readonly %%argc%d" i)
+                   [ Printf.sprintf "ptr noalias readonly %%argc%d" i ])
+                 else if Abi.is_two_word ty then (
+                   line
+                     (Printf.sprintf "  %%arg%d = load %s, ptr %%argp%d" i
+                        (T.llvm_ty ctx ty) i);
+                   line
+                     (Printf.sprintf
+                        "  %%arg%d.ptr = extractvalue %s %%arg%d, 0" i
+                        (T.llvm_ty ctx ty) i);
+                   line
+                     (Printf.sprintf
+                        "  %%arg%d.len = extractvalue %s %%arg%d, 1" i
+                        (T.llvm_ty ctx ty) i);
+                   [
+                     Printf.sprintf "ptr %%arg%d.ptr" i;
+                     Printf.sprintf "i%d %%arg%d.len" (T.ptr_bits ctx) i;
+                   ])
                  else (
                    line
                      (Printf.sprintf "  %%arg%d = load %s, ptr %%argp%d" i
                         (T.llvm_ty ctx ty) i);
-                   Printf.sprintf "%s %%arg%d" (T.llvm_ty ctx ty) i))
-               arg_offsets
+                   [ Printf.sprintf "%s %%arg%d" (T.llvm_ty ctx ty) i ]))
+               (List.mapi (fun i a -> (i, a)) arg_offsets)
       in
       let params_text =
         String.concat ", "
           ((if large_ret then [ "ptr" ] else [])
           @ "ptr"
-            :: List.map
-                 (fun (_, t, _) -> Abi.internal_param_ty ctx t)
+            :: List.concat_map
+                 (fun (_, t, _) -> Abi.internal_param_tys ctx t)
                  fn_ty.Hir.params)
       in
       (match fn_ty.Hir.ret with
@@ -509,8 +525,8 @@ let emit_thread_call st (result : Mir.value) origin args =
         String.concat ", "
           ((if large_ret then [ "ptr" ] else [])
           @ "ptr"
-            :: List.map
-                 (fun (_, _, pty) -> Abi.internal_param_ty ctx pty)
+            :: List.concat_map
+                 (fun (_, _, pty) -> Abi.internal_param_tys ctx pty)
                  param_args)
       in
       let vals =
@@ -523,15 +539,26 @@ let emit_thread_call st (result : Mir.value) origin args =
                  ]
              | None -> [])
           @ ("ptr " ^ env_op)
-            :: List.map
+            :: List.concat_map
                  (fun (ty, v, pty) ->
                    if Abi.is_large_internal ctx pty then (
                      let slot = S.fresh st in
                      S.line st (Printf.sprintf "  %s = alloca %s" slot ty);
                      S.line st
                        (Printf.sprintf "  store %s %s, ptr %s" ty v slot);
-                     Printf.sprintf "ptr noalias readonly %s" slot)
-                   else ty ^ " " ^ v)
+                     [ Printf.sprintf "ptr noalias readonly %s" slot ])
+                   else if Abi.is_two_word pty then (
+                     let p = S.fresh st in
+                     S.line st
+                       (Printf.sprintf "  %s = extractvalue %s %s, 0" p ty v);
+                     let n = S.fresh st in
+                     S.line st
+                       (Printf.sprintf "  %s = extractvalue %s %s, 1" n ty v);
+                     [
+                       Printf.sprintf "ptr %s" p;
+                       Printf.sprintf "i%d %s" (T.ptr_bits ctx) n;
+                     ])
+                   else [ ty ^ " " ^ v ])
                  param_args)
       in
       let ret_val =

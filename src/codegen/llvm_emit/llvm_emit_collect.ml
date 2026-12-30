@@ -360,26 +360,79 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                             | _ -> ([], callee.Mir.vty)
                           in
                           let large_ret = Abi.is_large_internal ctx ret in
-                          let param_ll =
-                            List.map (Abi.internal_param_ty ctx) params
+                          (* The thunk receives the internal transport,
+                             two-word pieces included. A target that is
+                             only an extern declaration keeps the
+                             aggregate descriptor, so repack for it. *)
+                          let target_extern_decl =
+                            List.exists
+                              (fun (f : Mir.fn) ->
+                                (f.Mir.fname = joined
+                                || f.Mir.fname = String.concat "\x00" path)
+                                && f.Mir.fextern <> None && not f.Mir.fhas_body)
+                              m.Mir.mfns
                           in
                           let args =
-                            List.mapi
-                              (fun i ll ->
-                                if Abi.is_large_internal ctx (List.nth params i)
-                                then
-                                  Printf.sprintf "ptr noalias readonly %%a%d" i
-                                else Printf.sprintf "%s %%a%d" ll i)
-                              param_ll
+                            List.concat_map
+                              (fun (i, ty) ->
+                                if Abi.is_large_internal ctx ty then
+                                  [
+                                    Printf.sprintf "ptr noalias readonly %%a%d"
+                                      i;
+                                  ]
+                                else if Abi.is_two_word ty then
+                                  [
+                                    Printf.sprintf "ptr %%a%d.ptr" i;
+                                    Printf.sprintf "i%d %%a%d.len"
+                                      (T.ptr_bits ctx) i;
+                                  ]
+                                else
+                                  [
+                                    Printf.sprintf "%s %%a%d" (T.llvm_ty ctx ty)
+                                      i;
+                                  ])
+                              (List.mapi (fun i ty -> (i, ty)) params)
+                          in
+                          let repack =
+                            List.concat_map
+                              (fun (i, ty) ->
+                                if target_extern_decl && Abi.is_two_word ty then
+                                  let ll = T.llvm_ty ctx ty in
+                                  [
+                                    Printf.sprintf
+                                      "  %%a%d.piece = insertvalue %s \
+                                       zeroinitializer, ptr %%a%d.ptr, 0\n"
+                                      i ll i;
+                                    Printf.sprintf
+                                      "  %%a%d = insertvalue %s %%a%d.piece, \
+                                       i%d %%a%d.len, 1\n"
+                                      i ll i (T.ptr_bits ctx) i;
+                                  ]
+                                else [])
+                              (List.mapi (fun i ty -> (i, ty)) params)
                           in
                           let call_args =
-                            List.mapi
-                              (fun i ll ->
-                                if Abi.is_large_internal ctx (List.nth params i)
+                            List.concat_map
+                              (fun (i, ty) ->
+                                if Abi.is_large_internal ctx ty then
+                                  [
+                                    Printf.sprintf "ptr noalias readonly %%a%d"
+                                      i;
+                                  ]
+                                else if
+                                  Abi.is_two_word ty && not target_extern_decl
                                 then
-                                  Printf.sprintf "ptr noalias readonly %%a%d" i
-                                else Printf.sprintf "%s %%a%d" ll i)
-                              param_ll
+                                  [
+                                    Printf.sprintf "ptr %%a%d.ptr" i;
+                                    Printf.sprintf "i%d %%a%d.len"
+                                      (T.ptr_bits ctx) i;
+                                  ]
+                                else
+                                  [
+                                    Printf.sprintf "%s %%a%d" (T.llvm_ty ctx ty)
+                                      i;
+                                  ])
+                              (List.mapi (fun i ty -> (i, ty)) params)
                           in
                           let ret_ll = Abi.internal_ret_ty ctx ret in
                           let sret_arg =
@@ -391,6 +444,8 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                             else []
                           in
                           let body =
+                            String.concat "" repack
+                            ^
                             if large_ret then
                               Printf.sprintf "  call void @%s(%s)\n  ret void\n"
                                 target

@@ -615,9 +615,28 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                 && not st.S.env.sanitize_thread
               in
               let elided_ptrs = ref [] in
+              (* Two-word split applies to VA definitions and function
+                 values. A callee that is only an extern declaration
+                 (runtime or host helper) keeps the aggregate
+                 descriptor its declaration spells. *)
+              let split_ok =
+                match origin with
+                | Some joined -> (
+                    match
+                      S.resolve_local_name st.S.env.local_fns
+                        (String.split_on_char '.' joined)
+                    with
+                    | Some name -> (
+                        match List.assoc_opt name st.S.env.local_fns with
+                        | Some fn ->
+                            not (fn.Mir.fextern <> None && not fn.Mir.fhas_body)
+                        | None -> true)
+                    | None -> true)
+                | None -> true
+              in
               let arg_texts =
-                List.mapi
-                  (fun i (arg : Mir.value) ->
+                List.concat_map
+                  (fun (i, (arg : Mir.value)) ->
                     let op =
                       if arg.Mir.vid = -2 then env_op else S.operand st arg
                     in
@@ -633,43 +652,74 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                                = T.llvm_ty ctx param_ty
                                && not (List.mem ptr !elided_ptrs) ->
                             elided_ptrs := ptr :: !elided_ptrs;
-                            Printf.sprintf "ptr noalias readonly %s" ptr
+                            [ Printf.sprintf "ptr noalias readonly %s" ptr ]
                         | Some _ | None ->
                             let converted = V.convert st arg op param_ty in
                             let slot = abi_store_agg st param_ty converted in
                             copy_slots :=
                               (slot, fst (T.size_align ctx param_ty))
                               :: !copy_slots;
-                            Printf.sprintf "ptr noalias readonly %s" slot)
+                            [ Printf.sprintf "ptr noalias readonly %s" slot ])
+                    | Some param_ty when split_ok && Abi.is_two_word param_ty ->
+                        let converted = V.convert st arg op param_ty in
+                        let ll = T.llvm_ty ctx param_ty in
+                        let bits = T.ptr_bits ctx in
+                        let p = S.fresh st in
+                        S.line st
+                          (Printf.sprintf "  %s = extractvalue %s %s, 0" p ll
+                             converted);
+                        let n = S.fresh st in
+                        S.line st
+                          (Printf.sprintf "  %s = extractvalue %s %s, 1" n ll
+                             converted);
+                        [
+                          Printf.sprintf "ptr %s" p;
+                          Printf.sprintf "i%d %s" bits n;
+                        ]
                     | Some param_ty ->
                         let converted = V.convert st arg op param_ty in
-                        Printf.sprintf "%s %s" (T.llvm_ty ctx param_ty)
-                          converted
+                        [
+                          Printf.sprintf "%s %s" (T.llvm_ty ctx param_ty)
+                            converted;
+                        ]
                     | None ->
-                        Printf.sprintf "%s %s" (T.llvm_ty ctx arg.Mir.vty) op)
-                  args
+                        [
+                          Printf.sprintf "%s %s" (T.llvm_ty ctx arg.Mir.vty) op;
+                        ])
+                  (List.mapi (fun i arg -> (i, arg)) args)
               in
               let arg_texts =
                 if List.length args < List.length sig_.params then
                   arg_texts
-                  @ List.filteri
-                      (fun i _ -> i >= List.length args)
-                      (List.map
-                         (fun p ->
-                           if Abi.is_large_internal ctx p then (
-                             let slot = abi_store_agg st p (T.zero ctx p) in
-                             copy_slots :=
-                               (slot, fst (T.size_align ctx p)) :: !copy_slots;
-                             Printf.sprintf "ptr noalias readonly %s" slot)
-                           else
-                             Printf.sprintf "%s %s" (T.llvm_ty ctx p)
-                               (T.zero ctx p))
-                         sig_.params)
+                  @ List.concat_map
+                      (fun (i, p) ->
+                        if i < List.length args then []
+                        else if Abi.is_large_internal ctx p then (
+                          let slot = abi_store_agg st p (T.zero ctx p) in
+                          copy_slots :=
+                            (slot, fst (T.size_align ctx p)) :: !copy_slots;
+                          [ Printf.sprintf "ptr noalias readonly %s" slot ])
+                        else if split_ok && Abi.is_two_word p then
+                          [
+                            "ptr null"; Printf.sprintf "i%d 0" (T.ptr_bits ctx);
+                          ]
+                        else
+                          [
+                            Printf.sprintf "%s %s" (T.llvm_ty ctx p)
+                              (T.zero ctx p);
+                          ])
+                      (List.mapi (fun i p -> (i, p)) sig_.params)
                 else arg_texts
               in
               let large_ret = Abi.is_large_internal ctx sig_.ret in
               let params_text =
-                Abi.internal_params_text ctx sig_.params sig_.ret
+                (if split_ok then
+                   Abi.internal_params_text ctx sig_.params sig_.ret
+                 else
+                   String.concat ", "
+                     ((if Abi.is_large_internal ctx sig_.ret then [ "ptr" ]
+                       else [])
+                     @ List.map (Abi.internal_param_ty ctx) sig_.params))
                 ^ if sig_.variadic then ", ..." else ""
               in
               let ret_ll = Abi.internal_ret_ty ctx sig_.ret in

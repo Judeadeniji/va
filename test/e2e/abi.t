@@ -94,3 +94,35 @@ elides at most once. Snapshot semantics above are unchanged.
   call i64 (ptr) @va.leaf(ptr noalias readonly %slot.x.0)
   $ ../../src/main.exe dump --mode release-fast --llvm elide.va 2>/dev/null | grep -o 'call i64 (ptr, ptr) @va.both(ptr noalias readonly %slot.big.0, ptr noalias readonly %t[0-9]*)'
   call i64 (ptr, ptr) @va.both(ptr noalias readonly %slot.big.0, ptr noalias readonly %t7)
+
+Two-word transport: slice and str parameters travel internally as
+pointer and length pieces. Layout, semantics, and the C boundary are
+unchanged; empty and const slices, returned strings, closures, and
+function values keep working in every mode.
+
+  $ cat > twoword.va <<'EOF2'
+  > const fmt = @import("fmt")
+  > fn sum(xs: []i64): i64 {
+  >     var t: i64 = 0
+  >     for x in xs { t = t +% x }
+  >     return t
+  > }
+  > fn greet(s: str): str { return s }
+  > fn empty_len(xs: []const i64): i64 { return i64(xs.len) }
+  > fn main(): void | error {
+  >     var xs: [4]i64 = [1, 2, 3, 4]
+  >     const f = fn(s: str): i64 { return i64(s.len) }
+  >     const g = sum
+  >     fmt.println("{} {} {} {} {}", [sum(xs[0..4]), greet("héllo").len, empty_len(xs[0..0]), f("abc"), g(xs[1..3])])?
+  >     return
+  > }
+  > EOF2
+  $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode twoword.va; done
+  10 6 0 3 5
+  10 6 0 3 5
+  10 6 0 3 5
+  10 6 0 3 5
+  $ ../../src/main.exe dump --mode release-fast --llvm twoword.va 2>/dev/null | grep -o 'define i64 @va.sum(ptr %v0.ptr, i64 %v0.len)'
+  define i64 @va.sum(ptr %v0.ptr, i64 %v0.len)
+  $ ../../src/main.exe dump --mode release-fast --llvm twoword.va 2>/dev/null | grep -o 'define { ptr, i64 } @va.greet(ptr %v0.ptr, i64 %v0.len)'
+  define { ptr, i64 } @va.greet(ptr %v0.ptr, i64 %v0.len)

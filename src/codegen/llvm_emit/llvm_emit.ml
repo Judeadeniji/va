@@ -216,26 +216,40 @@ let extern_thunks (env : S.env) (m : Mir.module_) =
               param_tys
           in
           let va_args =
-            List.mapi
-              (fun i ty ->
+            List.concat_map
+              (fun (i, ty) ->
+                let value_text = List.nth va_args i in
+                let value =
+                  String.sub value_text
+                    (String.length (T.llvm_ty ctx ty) + 1)
+                    (String.length value_text
+                    - String.length (T.llvm_ty ctx ty)
+                    - 1)
+                in
                 if Abi.is_large_internal ctx ty then (
                   let slot = fresh () in
-                  let value_text = List.nth va_args i in
-                  let value =
-                    String.sub value_text
-                      (String.length (T.llvm_ty ctx ty) + 1)
-                      (String.length value_text
-                      - String.length (T.llvm_ty ctx ty)
-                      - 1)
-                  in
                   line
                     (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
                   line
                     (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty)
                        value slot);
-                  Printf.sprintf "ptr noalias readonly %s" slot)
-                else List.nth va_args i)
-              param_tys
+                  [ Printf.sprintf "ptr noalias readonly %s" slot ])
+                else if Abi.is_two_word ty then (
+                  (* C boundary keeps the aggregate descriptor; the
+                     internal impl receives pointer and length pieces. *)
+                  let ll = T.llvm_ty ctx ty in
+                  let p = fresh () in
+                  line
+                    (Printf.sprintf "  %s = extractvalue %s %s, 0" p ll value);
+                  let n = fresh () in
+                  line
+                    (Printf.sprintf "  %s = extractvalue %s %s, 1" n ll value);
+                  [
+                    Printf.sprintf "ptr %s" p;
+                    Printf.sprintf "i%d %s" (T.ptr_bits ctx) n;
+                  ])
+                else [ value_text ])
+              (List.mapi (fun i ty -> (i, ty)) param_tys)
           in
           let args = String.concat ", " va_args in
           let ret_ll = T.llvm_ty ctx fn.Mir.fret in

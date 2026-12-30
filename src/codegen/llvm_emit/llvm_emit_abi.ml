@@ -239,6 +239,31 @@ let is_large_internal ctx ty =
   if String.length ll > 1 && ll.[0] = '<' && ll.[1] <> '{' then size > 64
   else size > 16 && String.length ll > 0 && (ll.[0] = '{' || ll.[0] = '[')
 
+(* Two-word descriptors: a slice or [str] parameter travels internally
+   as separate pointer and length pieces, not one first-class
+   aggregate, so forwarding chains keep both words in registers
+   without insert/extract shuffling at every hop. Memory layout is
+   unchanged (pointer then length), results already return as the
+   two-register [{ ptr, iN }] struct, and the C boundary above keeps
+   its platform classification: pieces never leak into an extern
+   signature. The descriptor is copied by value; backing storage is
+   shared exactly as before. *)
+let is_two_word = function
+  | Hir.Ty_slice _ | Hir.Ty_str -> true
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_named _ | Hir.Ty_optional _ | Hir.Ty_pointer _
+  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _
+  | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
+  | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_error
+  | Hir.Ty_join_handle _ | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _
+  | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+let internal_param_tys ctx ty =
+  if is_large_internal ctx ty then [ "ptr" ]
+  else if is_two_word ty then [ "ptr"; Printf.sprintf "i%d" (T.ptr_bits ctx) ]
+  else [ T.llvm_ty ctx ty ]
+
 let internal_param_ty ctx ty =
   if is_large_internal ctx ty then "ptr" else T.llvm_ty ctx ty
 
@@ -247,4 +272,4 @@ let internal_ret_ty ctx ty =
 
 let internal_params_text ctx params ret =
   let sret = if is_large_internal ctx ret then [ "ptr" ] else [] in
-  String.concat ", " (sret @ List.map (internal_param_ty ctx) params)
+  String.concat ", " (sret @ List.concat_map (internal_param_tys ctx) params)

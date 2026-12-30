@@ -26,7 +26,13 @@ ABI steps; copy means copy).
   through pointers, address-taken locals, debug and sanitizer
   builds) keeps the caller copy. Read-only statics and
   no-write-callee elision remain future work and are not claimed.
-  Scalarizing aggregates of 16 bytes or less is also future work.
+- Two-word split (landed 2026-12-30): slice and `str` parameters
+  travel internally as separate pointer and length pieces across
+  definitions, direct and indirect calls, thunks, and thread
+  trampolines. Memory layout is unchanged, results already return
+  as the two-register struct, and the pieces never leak into an
+  extern signature. Scalarizing other aggregates of 16 bytes or
+  less remains future work.
 - The C boundary is unchanged: platform classification, `byval`,
   and `sret` as before. Exported VA functions keep the C ABI.
 - VA has no implicit context, so there is no context register.

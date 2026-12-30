@@ -159,11 +159,17 @@ let emit_fn env (fn : Mir.fn) =
     in
     String.concat ", "
       (sret
-      @ List.map
+      @ List.concat_map
           (fun (p : Mir.value) ->
             if Abi.is_large_internal ctx p.Mir.vty then
-              Printf.sprintf "ptr noalias readonly %%v%d.ptr" p.Mir.vid
-            else Printf.sprintf "%s %%v%d" (T.llvm_ty ctx p.Mir.vty) p.Mir.vid)
+              [ Printf.sprintf "ptr noalias readonly %%v%d.ptr" p.Mir.vid ]
+            else if Abi.is_two_word p.Mir.vty then
+              [
+                Printf.sprintf "ptr %%v%d.ptr" p.Mir.vid;
+                Printf.sprintf "i%d %%v%d.len" (T.ptr_bits ctx) p.Mir.vid;
+              ]
+            else
+              [ Printf.sprintf "%s %%v%d" (T.llvm_ty ctx p.Mir.vty) p.Mir.vid ])
           fn.Mir.fparams)
   in
   let hint_attrs =
@@ -197,7 +203,19 @@ let emit_fn env (fn : Mir.fn) =
               if Abi.is_large_internal ctx p.Mir.vty then
                 S.line st
                   (Printf.sprintf "  %%v%d = load %s, ptr %%v%d.ptr" p.Mir.vid
-                     (T.llvm_ty ctx p.Mir.vty) p.Mir.vid))
+                     (T.llvm_ty ctx p.Mir.vty) p.Mir.vid)
+              else if Abi.is_two_word p.Mir.vty then (
+                let ll = T.llvm_ty ctx p.Mir.vty in
+                let bits = T.ptr_bits ctx in
+                S.line st
+                  (Printf.sprintf
+                     "  %%v%d.piece = insertvalue %s zeroinitializer, \
+                      ptr                       %%v%d.ptr, 0"
+                     p.Mir.vid ll p.Mir.vid);
+                S.line st
+                  (Printf.sprintf
+                     "  %%v%d = insertvalue %s %%v%d.piece, i%d %%v%d.len, 1"
+                     p.Mir.vid ll p.Mir.vid bits p.Mir.vid)))
             fn.Mir.fparams;
           (* Only recorded frames pay the push/pop; see
              [Llvm_emit_state.frame_push_fns]. Sanitizer checks can

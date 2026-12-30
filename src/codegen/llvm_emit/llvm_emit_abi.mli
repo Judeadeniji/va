@@ -37,9 +37,17 @@ val param_type_texts : Llvm_emit_type.ctx -> Mir.ty list -> string list
 val is_large_internal : Llvm_emit_type.ctx -> Mir.ty -> bool
 (** Internal convention: aggregates over 16 bytes pass by pointer to a
     caller-owned copy ([noalias readonly]) and return through a caller slot
-    ([noalias sret]). Vectors up to 64 bytes are exempt and pass and return
-    as first-class vector values; wider vectors take the caller-copy path.
-    Copy semantics hold at every size. *)
+    ([noalias sret]). Vectors up to 64 bytes are exempt and pass and return as
+    first-class vector values; wider vectors take the caller-copy path. Copy
+    semantics hold at every size. *)
+
+val is_two_word : Mir.ty -> bool
+(** Slice and [str] descriptors, which travel internally as separate pointer and
+    length parameter pieces. Memory layout and the C boundary are unchanged. *)
+
+val internal_param_tys : Llvm_emit_type.ctx -> Mir.ty -> string list
+(** Internal parameter LLVM types for one VA parameter: one entry, or pointer
+    and length pieces for a two-word descriptor. *)
 
 val internal_param_ty : Llvm_emit_type.ctx -> Mir.ty -> string
 val internal_ret_ty : Llvm_emit_type.ctx -> Mir.ty -> string
