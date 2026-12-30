@@ -101,17 +101,29 @@ let decl_type ~declaration decl =
    There is no static or deprecated modifier: VA has no static
    members, and declaration records do not carry deprecation yet, so
    advertising either would be a guess. *)
+(* Whether a declaration lives in the standard library tree, cached
+   per uri: this was a path decode and split for every token. *)
+let stdlib_uri_cache = Hashtbl.create 32
+
+let is_stdlib_uri uri =
+  match Hashtbl.find_opt stdlib_uri_cache uri with
+  | Some answer -> answer
+  | None ->
+      let answer =
+        Driver_lsp_pos.path_of_uri uri
+        |> String.split_on_char '/' |> List.mem "stdlib"
+      in
+      if Hashtbl.length stdlib_uri_cache > 512 then
+        Hashtbl.clear stdlib_uri_cache;
+      Hashtbl.replace stdlib_uri_cache uri answer;
+      answer
+
 let decl_mods ~declaration decl =
   (if declaration then m_declaration else 0)
   lor (match decl.dkind with
     | KConst | KModule | KVariant -> m_readonly
     | _ -> 0)
-  lor
-  if
-    Driver_lsp_pos.path_of_uri decl.duri
-    |> String.split_on_char '/' |> List.mem "stdlib"
-  then m_default_library
-  else 0
+  lor if is_stdlib_uri decl.duri then m_default_library else 0
 
 let is_capitalized name =
   String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z'
@@ -128,26 +140,58 @@ let tokens_of ~uri target text =
   let local = locals ~uri target text in
   let children = List.concat_map (fun d -> d.dchildren) own in
   let all_own = own @ children @ local in
-  let decl_at start =
-    List.find_opt (fun d -> d.dspan.Span.start_off = start) all_own
-  in
+  (* Indexes built once per request. The linear scans they replace
+     ran per identifier token, so classification was quadratic in
+     the number of declarations and locals. First declaration wins,
+     matching the previous [List.find_opt] order. *)
+  let decl_by_start = Hashtbl.create 256 in
+  List.iter
+    (fun d ->
+      if not (Hashtbl.mem decl_by_start d.dspan.Span.start_off) then
+        Hashtbl.replace decl_by_start d.dspan.Span.start_off d)
+    all_own;
+  let decl_at start = Hashtbl.find_opt decl_by_start start in
+  let own_by_name = Hashtbl.create 64 in
+  List.iter
+    (fun d ->
+      if not (Hashtbl.mem own_by_name d.dname) then
+        Hashtbl.replace own_by_name d.dname d)
+    own;
+  let variant_names = Hashtbl.create 32 in
+  List.iter
+    (fun d ->
+      if d.dkind = KVariant then Hashtbl.replace variant_names d.dname ())
+    children;
+  let locals_by_name = Hashtbl.create 64 in
+  List.iter
+    (fun d ->
+      let existing =
+        Option.value (Hashtbl.find_opt locals_by_name d.dname) ~default:[]
+      in
+      Hashtbl.replace locals_by_name d.dname (d :: existing))
+    local;
   let aliases =
     List.filter_map
       (fun d -> if d.dkind = KModule then Some d.dname else None)
       own
   in
   let member_cache = Hashtbl.create 8 in
-  let members_of alias =
-    match Hashtbl.find_opt member_cache alias with
-    | Some members -> members
-    | None ->
-        let members =
+  let member_named alias name =
+    let by_name =
+      match Hashtbl.find_opt member_cache alias with
+      | Some by_name -> by_name
+      | None ->
+          let by_name = Hashtbl.create 64 in
           Driver_lsp_resolve.module_members
             ~documents:[ (uri, text) ]
             ~uri target text alias
-        in
-        Hashtbl.replace member_cache alias members;
-        members
+          |> List.iter (fun d ->
+              if not (Hashtbl.mem by_name d.dname) then
+                Hashtbl.replace by_name d.dname d);
+          Hashtbl.replace member_cache alias by_name;
+          by_name
+    in
+    Hashtbl.find_opt by_name name
   in
   let toks = Driver_lsp_scan.tokens target text in
   let arr = Array.of_list toks in
@@ -205,14 +249,24 @@ let tokens_of ~uri target text =
   (* The top-level item containing an offset, from declaration spans.
      A local binding's [dfull] is only its own statement, so scope is
      bounded by the enclosing item instead. *)
+  (* Top-level items are in source order and do not overlap, so the
+     enclosing item is the last one starting at or before [offset]. *)
+  let own_arr = Array.of_list own in
   let top_item_start offset =
-    own
-    |> List.find_opt (fun d ->
-        d.dfull.Span.start_off <= offset && offset < d.dfull.Span.end_off)
-    |> Option.map (fun d -> d.dfull.Span.start_off)
+    let lo = ref (-1) and hi = ref (Array.length own_arr - 1) in
+    while !lo < !hi do
+      let mid = (!lo + !hi + 1) / 2 in
+      if own_arr.(mid).dfull.Span.start_off <= offset then lo := mid
+      else hi := mid - 1
+    done;
+    if !lo < 0 then None
+    else
+      let d = own_arr.(!lo) in
+      if offset < d.dfull.Span.end_off then Some d.dfull.Span.start_off
+      else None
   in
   let scoped_local name offset =
-    local
+    Option.value (Hashtbl.find_opt locals_by_name name) ~default:[]
     |> List.filter (fun d ->
         d.dname = name
         && d.dspan.Span.start_off < offset
@@ -274,9 +328,7 @@ let tokens_of ~uri target text =
             Some
               (match receiver with
               | Some alias when List.mem alias aliases -> (
-                  match
-                    members_of alias |> List.find_opt (fun d -> d.dname = name)
-                  with
+                  match member_named alias name with
                   | Some decl ->
                       ( decl_type ~declaration:false decl,
                         decl_mods ~declaration:false decl )
@@ -286,7 +338,7 @@ let tokens_of ~uri target text =
                       else if called then (t_function, 0)
                       else (t_variable, m_readonly))
               | Some type_name when is_capitalized type_name -> (
-                  match List.find_opt (fun d -> d.dname = type_name) own with
+                  match Hashtbl.find_opt own_by_name type_name with
                   | Some decl
                     when List.exists (fun c -> c.dname = name) decl.dchildren ->
                       let child =
@@ -311,7 +363,7 @@ let tokens_of ~uri target text =
                   ( decl_type ~declaration:false decl,
                     decl_mods ~declaration:false decl )
             | None -> (
-                match List.find_opt (fun d -> d.dname = name) own with
+                match Hashtbl.find_opt own_by_name name with
                 | Some decl ->
                     Some
                       ( decl_type ~declaration:false decl,
@@ -321,10 +373,7 @@ let tokens_of ~uri target text =
                     else if (name = "panic" || name = "assert") && called then
                       Some (t_function, m_default_library)
                     else if
-                      is_capitalized name
-                      && List.exists
-                           (fun d -> d.dkind = KVariant && d.dname = name)
-                           children
+                      is_capitalized name && Hashtbl.mem variant_names name
                     then Some (t_enum_member, m_readonly)
                     else if
                       is_punct T.Colon (next i)
@@ -399,12 +448,15 @@ let tokens_of ~uri target text =
    unchanged, and the editor reads line deltas from the document
    start even for a range response. *)
 let encode text sems =
+  let index = Driver_lsp_pos.line_index_of_text text in
   let data = ref [] in
   let prev_line = ref 0 in
   let prev_char = ref 0 in
   List.iter
     (fun sem ->
-      let line, character = Driver_lsp_pos.position_of_offset text sem.sstart in
+      let line, character =
+        Driver_lsp_pos.position_of_offset_indexed index sem.sstart
+      in
       let length = Driver_lsp_pos.utf16_length text sem.sstart sem.sstop in
       if length > 0 then (
         let delta_line = line - !prev_line in
@@ -430,12 +482,24 @@ type cache = {
 }
 
 let create_cache () = { entries = ref []; counter = ref 0 }
+let forget cache ~uri = cache.entries := List.remove_assoc uri !(cache.entries)
 
 let remember cache ~uri data =
   incr cache.counter;
   let result_id = string_of_int !(cache.counter) in
-  cache.entries :=
-    (uri, (result_id, data)) :: List.remove_assoc uri !(cache.entries);
+  let entries =
+    (uri, (result_id, data)) :: List.remove_assoc uri !(cache.entries)
+  in
+  (* One entry per open document is the design; cap the list so a
+     session that opens and closes many files cannot retain every
+     token array it ever produced. The oldest entries go first: a
+     delta request naming one falls back to the full array. *)
+  let rec take n = function
+    | [] -> []
+    | _ when n <= 0 -> []
+    | x :: xs -> x :: take (n - 1) xs
+  in
+  cache.entries := take 64 entries;
   result_id
 
 let full cache ~uri target text =

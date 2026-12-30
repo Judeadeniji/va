@@ -458,8 +458,11 @@ let hint_sites target text =
 
 let inlay_hints ~cache ~roots ~documents ~uri ~target text ~range:(lo, hi) =
   let analysis = analysis_of ~cache ~roots ~documents ~uri target text in
+  let index = Driver_lsp_pos.line_index_of_text text in
   let hint offset label kind padding_right =
-    let line, character = Driver_lsp_pos.position_of_offset text offset in
+    let line, character =
+      Driver_lsp_pos.position_of_offset_indexed index offset
+    in
     JObj
       [
         ( "position",

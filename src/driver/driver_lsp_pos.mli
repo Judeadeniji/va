@@ -10,6 +10,14 @@ val position_of_offset : string -> int -> int * int
 (** [position_of_offset text offset] is the (line, UTF-16 character) pair for a
     byte offset. *)
 
+type line_index
+(** Line-start index for converting many offsets in one document without
+    rescanning from byte zero for each one. *)
+
+val line_index_of_text : string -> line_index
+val position_of_offset_indexed : line_index -> int -> int * int
+val range_json_indexed : line_index -> int -> int -> Driver_lsp_json.json
+
 val utf16_length : string -> int -> int -> int
 (** UTF-16 code units in [text] between two byte offsets on one line. *)
 

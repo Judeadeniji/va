@@ -72,6 +72,52 @@ let position_of_offset text offset =
   in
   (!line, units !line_start 0)
 
+(* A line-start index for converting many offsets in one document.
+   [position_of_offset] rescans from byte zero, so converting every
+   semantic token, inlay hint, or symbol range in a file was
+   quadratic in the file size. Building the index is one pass; each
+   lookup is a binary search plus the UTF-16 width of one line
+   prefix. *)
+type line_index = { text : string; starts : int array }
+
+let line_index_of_text text =
+  let starts = ref [ 0 ] in
+  String.iteri (fun i c -> if c = '\n' then starts := (i + 1) :: !starts) text;
+  { text; starts = Array.of_list (List.rev !starts) }
+
+let position_of_offset_indexed index offset =
+  let text = index.text in
+  let offset = max 0 (min offset (String.length text)) in
+  let starts = index.starts in
+  let lo = ref 0 and hi = ref (Array.length starts - 1) in
+  while !lo < !hi do
+    let mid = (!lo + !hi + 1) / 2 in
+    if starts.(mid) <= offset then lo := mid else hi := mid - 1
+  done;
+  let line = !lo in
+  let rec units i acc =
+    if i >= offset then acc
+    else
+      let cp, len = decode text i in
+      if i + len > offset then acc else units (i + len) (acc + utf16_units cp)
+  in
+  (line, units starts.(line) 0)
+
+let position_json_indexed index offset =
+  let line, character = position_of_offset_indexed index offset in
+  JObj
+    [
+      ("line", JNum (float_of_int line));
+      ("character", JNum (float_of_int character));
+    ]
+
+let range_json_indexed index start_off end_off =
+  JObj
+    [
+      ("start", position_json_indexed index start_off);
+      ("end", position_json_indexed index (max start_off end_off));
+    ]
+
 let utf16_length text start stop =
   let stop = min stop (String.length text) in
   let rec go i acc =

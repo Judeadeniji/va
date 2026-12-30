@@ -16,7 +16,7 @@ let symbol_kind = function
   | KParam -> 13
   | KTest -> 12
 
-let rec document_symbol text (decl : decl) =
+let rec document_symbol index (decl : decl) =
   JObj
     ([
        (* DocumentSymbol.name must be non-empty; VS Code rejects the
@@ -25,22 +25,23 @@ let rec document_symbol text (decl : decl) =
        ("detail", JStr decl.ddetail);
        ("kind", JNum (float_of_int (symbol_kind decl.dkind)));
        ( "range",
-         Driver_lsp_pos.range_json text decl.dfull.Span.start_off
+         Driver_lsp_pos.range_json_indexed index decl.dfull.Span.start_off
            decl.dfull.end_off );
        ( "selectionRange",
-         Driver_lsp_pos.range_json text decl.dspan.Span.start_off
+         Driver_lsp_pos.range_json_indexed index decl.dspan.Span.start_off
            decl.dspan.end_off );
      ]
     @
     match decl.dchildren with
     | [] -> []
     | children ->
-        [ ("children", JArr (List.map (document_symbol text) children)) ])
+        [ ("children", JArr (List.map (document_symbol index) children)) ])
 
 let document_symbols ~cache ?(roots = []) ~documents ~uri target text =
+  let index = Driver_lsp_pos.line_index_of_text text in
   declarations ~uri target text
   |> Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
-  |> List.map (document_symbol text)
+  |> List.map (document_symbol index)
 
 let contains_ci haystack needle =
   let haystack = String.lowercase_ascii haystack in

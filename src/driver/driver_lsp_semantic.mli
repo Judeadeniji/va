@@ -12,6 +12,9 @@ type cache
 
 val create_cache : unit -> cache
 
+val forget : cache -> uri:string -> unit
+(** Drop a closed document's cached response. *)
+
 val full :
   cache -> uri:string -> Va_base.Target.t -> string -> Driver_lsp_json.json
 (** LSP SemanticTokens value with delta-encoded data and a result id the client

@@ -221,6 +221,7 @@ let run ~target ~format_source =
         versions := List.remove_assoc uri !versions;
         kinds := List.remove_assoc uri !kinds;
         Driver_lsp_lens.invalidate lens_cache;
+        Driver_lsp_semantic.forget semantic_cache ~uri;
         Driver_lsp_publish.dependents publisher ~send ~roots:!roots
           ~documents:!documents ~target ~changed_uri:uri;
         Driver_lsp_publish.forget publisher ~uri;
