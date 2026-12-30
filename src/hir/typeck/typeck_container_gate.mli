@@ -18,6 +18,8 @@
     container without a formation this module saw. *)
 
 val template_is : string -> string -> Typeck_generic_state.template -> bool
+
+val template_in_package : string -> Typeck_generic_state.template -> bool
 (** [template_is pkg name template] is true when [template] is the standard
     library definition [name] of package [pkg], identified by canonical defining
     module under any spelling, alias, or re-export. *)

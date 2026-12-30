@@ -10,7 +10,16 @@ let is_direct_only_builtin module_name member =
   | "os", "errno" -> true
   | _ -> false
 
+(* Canonical package identity for compiler-backed surface members:
+   an implementation module ([thread/src/parallel.va]) spells the
+   same surface as its package entry ([thread]). *)
+let surface_module_name module_name =
+  match String.split_on_char '/' module_name with
+  | pkg :: _ :: _ when T.is_stdlib_module pkg -> pkg
+  | _ -> module_name
+
 let check_direct_only ctx module_name member span =
+  let module_name = surface_module_name module_name in
   if is_direct_only_builtin module_name member && not ctx.direct_builtin_call
   then
     error ctx "E0300" span
@@ -289,9 +298,21 @@ and check_module_path ctx module_name rest names span =
                       match T.module_member_ty module_name member with
                       | Some ty ->
                           check_direct_only ctx module_name member span;
-                          mk ty (Hir.Expr_name [ module_name; member ]) span
+                          mk ty (Hir.Expr_name [ surface_module_name module_name; member ]) span
                       | None -> (
-                          match legacy_method_of members member with
+                          match
+                            legacy_method_of
+                              (members
+                              @ List.concat_map
+                                  (fun (mid, ms) ->
+                                    if
+                                      String.starts_with
+                                        ~prefix:(module_name ^ "/") mid
+                                    then ms
+                                    else [])
+                                  ctx.user_modules)
+                              member
+                          with
                           | Some method_name ->
                               error ctx "E0202" span
                                 ("`" ^ member
@@ -308,7 +329,7 @@ and check_module_path ctx module_name rest names span =
               match T.module_member_ty module_name member with
               | Some ty ->
                   check_direct_only ctx module_name member span;
-                  mk ty (Hir.Expr_name [ module_name; member ]) span
+                  mk ty (Hir.Expr_name [ surface_module_name module_name; member ]) span
               | None ->
                   error ctx "E0202" span
                     (if module_name = "builtin" then

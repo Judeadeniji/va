@@ -331,7 +331,8 @@ let qualify_path st names =
             match t.tmodule with
             | Some canonical
               when List.mem name t.tenv_members
-                   || canonical = "thread"
+                   || (canonical = "thread"
+                      || String.starts_with ~prefix:"thread/" canonical)
                       && (name = "spawn" || name = "scope") ->
                 (* [spawn]/[scope] are compiler forms of the thread
                    package itself, so a generic defined there names

@@ -32,6 +32,20 @@ let slice_u8 = Hir.Ty_slice (Hir.Ty_int Hir.U8, false)
 let const_slice_u8 = Hir.Ty_slice (Hir.Ty_int Hir.U8, true)
 
 let module_member_ty module_name member =
+  (* An implementation module identity ([thread/src/parallel.va])
+     names the same package surface as the entry ([thread]). *)
+  let module_name =
+    match String.split_on_char '/' module_name with
+    | pkg :: _ :: _
+      when List.mem pkg
+             [
+               "backdrop"; "collections"; "debug"; "fmt"; "fs"; "heap"; "io";
+               "math"; "mem"; "os"; "process"; "string"; "sync"; "sys";
+               "testing"; "thread"; "time";
+             ] ->
+        pkg
+    | _ -> module_name
+  in
   match (module_name, member) with
   | "builtin", m -> builtin_member_ty m
   | "mem", "Allocator" -> Some (Hir.Ty_named [ "mem"; "Allocator" ])

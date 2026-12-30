@@ -234,11 +234,65 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                       | None -> ())
                   | _ -> ()
                 in
+                (* Receiver/self identity across a package split: the
+                   method's self type is spelled bare in its defining
+                   module ([Writer] in io/src/core.va) while the
+                   receiver carries the qualified identity
+                   ([core.Writer] or [io.Writer] through the entry).
+                   The owner name plus the defining module's package
+                   identity decide; a same-named owner in another
+                   package does not match. *)
+                let self_matches module_id self_ty =
+                  T.assignable ctx recv_ty self_ty
+                  || self_ty = Hir.Ty_pointer recv_ty
+                  || recv_ty = Hir.Ty_pointer self_ty
+                  ||
+                  let owner_of = function
+                    | Hir.Ty_named [ owner ] -> Some (None, owner)
+                    | Hir.Ty_pointer (Hir.Ty_named [ owner ]) ->
+                        Some (None, owner)
+                    | Hir.Ty_named [ head; owner ] -> Some (Some head, owner)
+                    | Hir.Ty_pointer (Hir.Ty_named [ head; owner ]) ->
+                        Some (Some head, owner)
+                    | _ -> None
+                  in
+                  let module_id =
+                    Option.value
+                      (List.assoc_opt module_id ctx.module_ids)
+                      ~default:module_id
+                  in
+                  (* A head names the defining module when it resolves
+                     to it, is its package entry identity, or is another
+                     module of the same standard library package. A bare
+                     owner is the defining module's own spelling. *)
+                  let head_matches = function
+                    | None -> true
+                    | Some head ->
+                        let canonical = T.module_id_of_alias ctx head in
+                        canonical = module_id
+                        || String.starts_with ~prefix:(canonical ^ "/")
+                             module_id
+                        ||
+                        (match
+                           ( String.split_on_char '/' canonical,
+                             String.split_on_char '/' module_id )
+                         with
+                        | pkg :: _ :: _, pkg2 :: _ :: _
+                          when pkg = pkg2 && T.is_stdlib_module pkg ->
+                            true
+                        | _ -> false)
+                  in
+                  match (owner_of self_ty, owner_of recv_ty) with
+                  | Some (self_head, owner), Some (recv_head, recv_owner) ->
+                      owner = recv_owner && head_matches self_head
+                      && head_matches recv_head
+                  | _ -> false
+                in
                 (* A real imported method wins over the compiler surface
                table (backdrop/thread packages now define theirs). *)
                 let has_cross_module_method =
                   List.exists
-                    (fun (_module_id, members) ->
+                    (fun (module_id, members) ->
                       List.exists
                         (fun (m : Hir.member) ->
                           match (m.mem_kind, m.mem_ty, m.mem_vis) with
@@ -250,9 +304,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                                       m.mem_name -> (
                               match fn_ty.Hir.params with
                               | (Some "self", self_ty, _) :: _ ->
-                                  T.assignable ctx recv_ty self_ty
-                                  || self_ty = Hir.Ty_pointer recv_ty
-                                  || recv_ty = Hir.Ty_pointer self_ty
+                                  self_matches module_id self_ty
                               | _ -> false)
                           | _ -> false)
                         members)
@@ -393,10 +445,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                                     -> (
                                       match fn_ty.Hir.params with
                                       | (Some "self", self_ty, _) :: _
-                                        when T.assignable ctx recv_ty self_ty
-                                             || self_ty = Hir.Ty_pointer recv_ty
-                                             || recv_ty = Hir.Ty_pointer self_ty
-                                        ->
+                                        when self_matches module_id self_ty ->
                                           Some
                                             ( module_id,
                                               m.mem_name,
@@ -522,6 +571,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
               let is_thread member =
                 let head_is_thread head =
                   head = "\x00thread"
+                  || String.starts_with ~prefix:"\x00thread/" head
                   ||
                   match Name_res.lookup env head with
                   | Some sym -> sym.sty = Hir.Ty_module "thread"

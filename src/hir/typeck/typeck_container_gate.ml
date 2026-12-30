@@ -61,6 +61,8 @@ let template_pkg (t : template) =
 let template_is pkg name (t : template) =
   t.tname = name && template_pkg t = Some pkg
 
+let template_in_package pkg (t : template) = template_pkg t = Some pkg
+
 (* The module identity a written path prefix resolves to: an import
    alias, the defining template's import alias, an internal canonical
    segment, or the name as written when nothing resolves it. *)
