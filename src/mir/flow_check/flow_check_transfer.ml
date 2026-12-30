@@ -605,6 +605,28 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
     | Mir.Make_error_union (v, _) | Mir.Make_optional (Some v) ->
         consume_value ctx st v span
     | Mir.Extract (v, field) -> (
+        (* Extracting a variant payload discharges the enum or
+           union obligation itself: the matched variant is the one
+           present on this path, so a plain payload proves no
+           handle is inside, and a handle payload carries its own
+           fresh obligation as the result. Containers are
+           different: siblings stay available below. *)
+        let st =
+          let is_enum_or_union =
+            match v.Mir.vty with
+            | Hir.Ty_union _ -> true
+            | Hir.Ty_named path ->
+                List.exists
+                  (function
+                    | Mir.Decl_enum (n, _, _, _) -> n = Mir.decl_key path
+                    | _ -> false)
+                  ctx.decls
+            | _ -> false
+          in
+          if is_enum_or_union && must_consume ctx v.Mir.vty then
+            consume_value ctx st v span
+          else st
+        in
         (* Taking a must-consume element out of a container records
            that element as taken; sibling elements stay available, so
            [pair.0] then [pair.1] works and a second [pair.0] fails. *)

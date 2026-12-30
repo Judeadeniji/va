@@ -200,8 +200,9 @@ captured by a scope child allocates safely beside the parent.
   >     unsafe { mem.free_slice(u8, alloc, a_owned) }
   >     unsafe { mem.free_slice(u8, alloc, first) }
   >     if unsafe { state.deinit() } != 0 { return 4 }
-  >     return total
+  >     if total != 1000 { return 5 }
+  >     return 42
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run gpa_copy_scope.va; echo $?
-  1000
+  42

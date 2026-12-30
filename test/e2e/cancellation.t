@@ -186,27 +186,27 @@ with an already-expired deadline.
   >             fmt.println("wait exited {}", [code])?
   >         }
   >         case process.WaitOutcome.Cancelled => |returned| {
-  >             unsafe { returned.kill(9) }?
+  >             _ = unsafe { returned.kill(9) }
   >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
   >             switch reaped {
   >                 case process.WaitOutcome.Exited => |code| {
   >                     fmt.println("wait cancelled")?
   >                     fmt.println("reaped signal {}", [code])?
   >                 }
-  >                 case process.WaitOutcome.Cancelled => |again| { _ = again }
-  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = again }
+  >                 case process.WaitOutcome.Cancelled => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
   >             }
   >         }
   >         case process.WaitOutcome.DeadlineExceeded => |returned| {
-  >             unsafe { returned.kill(9) }?
+  >             _ = unsafe { returned.kill(9) }
   >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
   >             switch reaped {
   >                 case process.WaitOutcome.Exited => |code| {
   >                     fmt.println("wait deadline true")?
   >                     fmt.println("reaped signal {}", [code])?
   >                 }
-  >                 case process.WaitOutcome.Cancelled => |again| { _ = again }
-  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = again }
+  >                 case process.WaitOutcome.Cancelled => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
   >             }
   >         }
   >     }

@@ -177,8 +177,15 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
             (template, List.map (fun (v, c) -> (qv v, c)) operands, clobbers)
       | Mir.Fn_ref [ name ] when not (String.contains name '/') ->
           Mir.Fn_ref [ prefix; name ]
+      | Mir.Fn_ref [ name; variant ] when List.mem name type_names ->
+          (* A payload variant constructor defined in this module:
+             qualify it like the enum declaration, or codegen
+             cannot tell it from an external function. *)
+          Mir.Fn_ref [ prefix; name; variant ]
       | Mir.Fn_value [ name ] when not (String.contains name '/') ->
           Mir.Fn_value [ prefix; name ]
+      | Mir.Fn_value [ name; variant ] when List.mem name type_names ->
+          Mir.Fn_value [ prefix; name; variant ]
       | Mir.Global_ref [ name ] when not (String.contains name '/') ->
           Mir.Global_ref [ prefix; name ]
       | (Mir.Fn_ref _ | Mir.Fn_value _ | Mir.Global_ref _) as d -> d
