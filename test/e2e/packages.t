@@ -172,3 +172,17 @@ with a dependency, or refer to itself:
   $ printf 'const loop = @import("loop")\nfn main(): i32 { return 0 }\n' > app6/src/nested/main.va
   $ ../../src/main.exe check app6/src/nested/main.va 2>&1 | grep -c 'refers to itself'; true
   1
+
+A dependency package's [link] libs reach the final link, so a
+library shipping a system-library requirement cannot silently fail
+to link in its consumers. A bogus library in the dependency fails
+the consumer build at link time:
+
+  $ mkdir -p linklib linkapp
+  $ printf 'name = "linklib"\nversion = "0.1.0"\nedition = "2026"\nentry = "lib.va"\n\n[link]\nlibs = ["nonexistentgate6"]\n' > linklib/va.toml
+  $ printf 'pub fn answer(): i32 { return 42 }\n' > linklib/lib.va
+  $ printf 'name = "linkapp"\nversion = "0.1.0"\nedition = "2026"\n\n[dependencies]\nlinklib = { path = "../linklib" }\n' > linkapp/va.toml
+  $ printf 'const l = @import("linklib")\nfn main(): i32 { return l.answer() - 42 }\n' > linkapp/main.va
+  $ cd linkapp && ../../../src/main.exe update > /dev/null && ../../../src/main.exe build -o linkapp-bin 2>&1 | grep -c 'unable to find library -lnonexistentgate6'; true
+  1
+  $ cd ..

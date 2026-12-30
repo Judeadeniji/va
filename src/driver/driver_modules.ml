@@ -1097,8 +1097,38 @@ let verify_lockfile manifest_path =
                  file content has changed since it was written. Run `va \
                  update` to refresh va.lock, or restore the locked code")
 
-(* Manifest validation + native libs for the package containing [file],
-   plus the import-graph checks above and va.lock verification. *)
+(* [link] libs for a package and, recursively, every package it
+   depends on: a library shipping a system-library requirement must
+   not silently fail to link in its consumers. Each package root is
+   visited once, so diamond dependencies contribute their libs once. *)
+let collect_link_libs ?target manifest_path =
+  let visited = ref [] in
+  let rec go manifest_path =
+    let root = Filename.dirname manifest_path in
+    let key = normalize_path root in
+    if List.mem key !visited then []
+    else (
+      visited := key :: !visited;
+      match Driver_package.parse_manifest ?target manifest_path with
+      | Error _ -> []
+      | Ok (manifest, _) ->
+          manifest.Driver_package.mnative_libs
+          @ List.concat_map
+              (fun (_name, dep_path) ->
+                let dep_root =
+                  if Filename.is_relative dep_path then
+                    Filename.concat root dep_path
+                  else dep_path
+                in
+                let dep_manifest = Filename.concat dep_root "va.toml" in
+                if is_file dep_manifest then go dep_manifest else [])
+              (manifest_deps ?target manifest_path))
+  in
+  go manifest_path
+
+(* Manifest validation + [link] libs for the package containing
+   [file] and its dependencies, plus the import-graph checks above
+   and va.lock verification. *)
 let manifest_check ?target file =
   match find_manifest file with
   | None ->
@@ -1162,7 +1192,7 @@ let manifest_check ?target file =
                 end
           in
           Result.map
-            (fun () -> manifest.Driver_package.mnative_libs)
+            (fun () -> collect_link_libs ?target manifest_path)
             (Result.bind
                (Result.bind validated (fun () ->
                     check_import_graph ?target
