@@ -29,25 +29,23 @@
 /// affected. A regular file is read and written in chunks; one
 /// in-flight chunk cannot be cancelled.
 
-const mem = @import("mem")
-const backdrop = @import("backdrop")
-const _stdio = @import("./src/stdio")
-const _core = @import("./src/core")
-const _memory = @import("./src/memory")
+const stdio = @import("./src/stdio")
+const core = @import("./src/core")
+const memory = @import("./src/memory")
 
-pub const stdin = _stdio.stdin
-pub const stdout = _stdio.stdout
-pub const stderr = _stdio.stderr
-pub const IoError = _core.IoError
-pub const Reader = _core.Reader
-pub const Writer = _core.Writer
-pub const sink = _core.sink
-pub const empty = _core.empty
-pub const zero = _core.zero
-pub const SliceReader = _memory.SliceReader
-pub const slice_reader = _memory.slice_reader
-pub const FixedWriter = _memory.FixedWriter
-pub const fixed_writer = _memory.fixed_writer
-pub const flush_stdout = _stdio.flush_stdout
-pub const reader_from_raw = _core.reader_from_raw
-pub const writer_from_raw = _core.writer_from_raw
+pub const stdin = stdio.stdin
+pub const stdout = stdio.stdout
+pub const stderr = stdio.stderr
+pub const IoError = core.IoError
+pub const Reader = core.Reader
+pub const Writer = core.Writer
+pub const sink = core.sink
+pub const empty = core.empty
+pub const zero = core.zero
+pub const SliceReader = memory.SliceReader
+pub const slice_reader = memory.slice_reader
+pub const FixedWriter = memory.FixedWriter
+pub const fixed_writer = memory.fixed_writer
+pub const flush_stdout = stdio.flush_stdout
+pub const reader_from_raw = core.reader_from_raw
+pub const writer_from_raw = core.writer_from_raw
