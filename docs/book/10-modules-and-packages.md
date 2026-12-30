@@ -378,8 +378,11 @@ edition = "2026"
 - `edition` is the language edition the package is written against.
   The language versions separately from packages, so a package keeps
   compiling under the rules it declared.
-- `[dependencies]` lists the packages yours depends on. It starts
-  empty.
+- `[dependencies]` lists the third-party and local packages yours
+  depends on. It starts empty. Standard library packages are never
+  declared here: `@import("mem")` and the rest resolve by name with
+  no manifest entry, and a dependency entry named like a standard
+  library package is an error.
 
 The manifest says where the package starts. `entry` is the module
 other packages import, `bin` is the executable root, and they can be
@@ -398,18 +401,9 @@ executable only when it defines `main`; otherwise the package is
 library-only and `va run` says so. `va package --json` prints the
 resolved root, entry, and bin. Unknown manifest keys warn with a
 spelling suggestion; tool keys starting with `x-` are ignored.
-The standard library packages each have their own `va.toml`, and
-sibling packages they import are path dependencies in the manifest.
-
-Status note on linking declarations. The manifest section for
-everything linked into the final binary is ruled to be `[link]`,
-holding `assembly` files, `libs` system libraries, and later
-`objects`. That rename is not implemented yet: today the compiler
-still accepts the old `[native]` section with a `libs` key and does
-not accept `[link]`. New designs use `[link]`; once the rename
-lands, `[native]` becomes an error naming the fix.
-
-A single `.va` file with a `main` function also runs without
+The standard library packages each have their own `va.toml` with no
+dependency entries: they import each other by name, the same way
+your code imports them. A single `.va` file with a `main` function also runs without
 any manifest, as every example so far has; you only need a package
 when you want dependencies or a library others can import.
 
@@ -434,7 +428,9 @@ greeter = { path = "../greeter" }
 Now `@import("greeter")` resolves to that package's entry module.
 The dependency key is an alias local to your manifest: it may differ
 from the package's own name, which is how two packages with the same
-name coexist under different aliases. Imports reach the entry only,
+name coexist under different aliases. The alias may not be a standard
+library package name, because that name already means the standard
+library package. Imports reach the entry only,
 never files inside the package. Relative imports stay inside one
 package; a nested `va.toml` starts a new package that must be declared
 as a dependency to import.

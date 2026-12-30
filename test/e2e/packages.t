@@ -109,3 +109,17 @@ before unpacking, and the verified archive hash lands in va.lock:
   1
   $ ../../src/main.exe check app4/src/main.va; echo $?
   0
+
+Standard library packages need no declaration, and a dependency entry
+named like one is an error: dependencies are for third-party and
+local packages, not aliases for the standard library.
+
+  $ mkdir -p app5/src
+  $ printf 'const mem = @import("mem")\nfn main(): i32 { _ = mem.AllocError.OutOfMemory\n return 0 }\n' > app5/src/main.va
+  $ printf 'name = "app5"\nversion = "0.1.0"\n' > app5/va.toml
+  $ ../../src/main.exe check app5/src/main.va; echo $?
+  0
+  $ printf 'name = "app5"\nversion = "0.1.0"\n[dependencies]\nmem = { path = "../mem" }\n' > app5/va.toml
+  $ ../../src/main.exe check app5/src/main.va 2>&1 | grep -c 'names a standard library package'; ../../src/main.exe check app5/src/main.va 2>/dev/null; echo exit=$?
+  1
+  exit=1

@@ -398,6 +398,27 @@ let stdlib_entry_identity_of_path path =
       else None
 
 let import_error ?target ~from_file literal =
+  (* A dependency entry named like a standard library package makes
+     the import both a stdlib import and a declared alias.
+     Dependencies are for third-party and local packages; standard
+     library packages need no declaration. *)
+  let head =
+    match String.split_on_char '/' literal with h :: _ -> h | [] -> literal
+  in
+  if
+    List.mem head stdlib_names
+    && dep_base ?target ~from_file literal <> None
+  then
+    Some
+      (Printf.sprintf
+         "error[E0202]: dependency `%s` in va.toml names a standard \
+          library package. Standard library packages need no \
+          declaration: remove this entry and import it directly with \
+          @import(\"%s\"). Dependencies are for third-party and local \
+          packages; to depend on a different package, give it an \
+          alias that is not a standard library name"
+         head head)
+  else
   match import_escape_error ~from_file literal with
   | Some _ as msg -> msg
   | None -> (
@@ -838,10 +859,15 @@ let manifest_check ?target file =
                 if List.mem dep.dname stdlib_names then
                   Some
                     (Printf.sprintf
-                       "error[E0202]: dependency alias `%s` in va.toml shadows \
-                        the standard library package of that name. Rename the \
-                        alias"
-                       dep.dname)
+                       "error[E0202]: dependency `%s` in va.toml names a \
+                        standard library package. Standard library \
+                        packages need no declaration: remove this entry \
+                        and import it directly with @import(\"%s\"). \
+                        Dependencies are for third-party and local \
+                        packages; to depend on a different package, \
+                        give it an alias that is not a standard \
+                        library name"
+                       dep.dname dep.dname)
                 else if Some dep.dname = manifest.mname then
                   Some
                     (Printf.sprintf

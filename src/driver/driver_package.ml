@@ -455,6 +455,47 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
             let value = String.concat "=" rest in
             match !section with
             | Deps (included, predicate) ->
+                (* Standard library packages resolve by name with no
+                   declaration. A dependency entry named like one is
+                   both a stdlib import and a declared alias, which
+                   made resolution depend on which rule fired first;
+                   dependencies are for third-party and local
+                   packages, so this is an error, not an alias. *)
+                (if
+                   List.mem key
+                     [
+                       "builtin";
+                       "mem";
+                       "heap";
+                       "collections";
+                       "string";
+                       "fmt";
+                       "io";
+                       "fs";
+                       "math";
+                       "os";
+                       "process";
+                       "time";
+                       "thread";
+                       "sync";
+                       "backdrop";
+                       "testing";
+                       "debug";
+                       "sys";
+                     ]
+                 then
+                   errors :=
+                     Printf.sprintf
+                       "error[E0202]: dependency `%s` in va.toml names a \
+                        standard library package. Standard library \
+                        packages need no declaration: remove this entry \
+                        and import it directly with @import(\"%s\"). \
+                        Dependencies are for third-party and local \
+                        packages; to depend on a different package, \
+                        give it an alias that is not a standard \
+                        library name"
+                       key key
+                     :: !errors);
                 let dep =
                   { (parse_dep errors key value) with dtarget = predicate }
                 in
