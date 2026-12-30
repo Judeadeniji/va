@@ -99,4 +99,22 @@ for (const setting of readSettings) {
   check(`setting ${setting} is declared`, covered);
 }
 
+// Manifest scope audit: the client must match va.toml only, never
+// TOML generally. Other TOML files belong to the user's TOML
+// extension; VA snippets and grammar are for the va language only.
+const selector = /documentSelector:\s*\[([\s\S]*?)\]/m.exec(clientText)?.[1] ?? "";
+check("document selector matches va.toml exactly",
+  selector.includes('pattern: "**/va.toml"'), selector);
+check("document selector never matches TOML generally",
+  !selector.includes('"**/*.toml"') && !/\{\s*scheme:\s*"file",\s*language:\s*"toml"\s*\}/.test(selector),
+  selector);
+check("no toml language, grammar, or snippets contribution",
+  pkg.contributes.languages.every((l) => l.id !== "toml")
+    && (pkg.contributes.grammars ?? []).every((g) => g.language !== "toml")
+    && (pkg.contributes.snippets ?? []).every((s) => s.language === "va"),
+  JSON.stringify(pkg.contributes.snippets));
+check("activation does not claim TOML files",
+  ![...activation].some((e) => e === "onLanguage:toml" || e.includes("*.toml")),
+  [...activation].join(", "));
+
 console.log(`\n${passed} checks passed`);

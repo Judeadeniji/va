@@ -178,8 +178,12 @@ client for the `va lsp` language server that ships with the VA toolchain.
   dependency package, and quick fixes such as renaming `[native]`
   to `[link]`. Diagnostics use the manifest resolver's own wording,
   because the schema is data in the compiler shared by the resolver
-  and the server. Only files named `va.toml` are claimed; other
-  TOML files stay with your TOML extension. There is no manifest
+  and the server. Hover and completion documentation show a
+  concrete example under the description of every section and key.
+  Only files named `va.toml` are claimed, in the client selector
+  and again in the server; other TOML files get nothing from this
+  server and stay with your TOML extension, and a manifest buffer
+  never gets VA language suggestions. There is no manifest
   formatter, on purpose: reformatting would destroy comments and
   layout choices.
 - Snippets for functions, structs, enums, error enums, control flow, `test`

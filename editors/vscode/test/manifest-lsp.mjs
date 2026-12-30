@@ -168,6 +168,160 @@ try {
   check("half-typed section header still completes",
     half.items.some((i) => i.label === "targets"),
     JSON.stringify(half.items.map((i) => i.label)));
+  // ---- symbol names are never empty ----
+  // VS Code rejects the whole documentSymbol response over one
+  // falsy name ("name must not be falsy"), so every symbol in every
+  // fixture, recursively, must carry a non-empty name.
+  const symbolNames = (syms) =>
+    (syms ?? []).flatMap((s) => [s.name, ...symbolNames(s.children)]);
+  const openDoc = async (name, languageId, text) => {
+    writeFileSync(join(dir, name), text);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri(name), languageId, version: 1, text },
+    });
+    await sleep(150);
+    return uri(name);
+  };
+  const manifestFixtures = {
+    root: 'name = "app"\nversion = "0.1.0"\n',
+    sections: 'name = "app"\n[dependencies]\nfoo = { path = "x" }\n[link]\nlibs = ["m"]\n',
+    nested: "[target.'cfg(os = \"linux\")'.dependencies]\nfoo = { path = \"x\" }\n",
+    empty: "",
+    half: "[tar",
+    emptyKey: '"" = 1\nname = "app"\n',
+    emptySection: '[]\nname = "app"\n[ ]\n',
+    dottedEmpty: 'a."" = 1\n[dependencies.""]\n',
+  };
+  for (const [label, text] of Object.entries(manifestFixtures)) {
+    mkdirSync(join(dir, label), { recursive: true });
+    const docUri = await openDoc(`${label}/va.toml`, "toml", text);
+    const syms = await request("textDocument/documentSymbol",
+      { textDocument: { uri: docUri } });
+    check(`manifest symbols named: ${label}`,
+      symbolNames(syms).every((n) => typeof n === "string" && n !== ""),
+      JSON.stringify(symbolNames(syms)));
+  }
+  const vaUri = await openDoc("unnamed.va", "va",
+    'test "" {\n}\nbench "" {\n}\npub fn main(): void {\n}\n');
+  const vaSymbols = await request("textDocument/documentSymbol",
+    { textDocument: { uri: vaUri } });
+  check("unnamed test and bench symbols are named",
+    symbolNames(vaSymbols).includes("(unnamed test)")
+      && symbolNames(vaSymbols).includes("(unnamed bench)")
+      && symbolNames(vaSymbols).every((n) => n !== ""),
+    JSON.stringify(symbolNames(vaSymbols)));
+
+  // ---- va.toml gets manifest suggestions only, never VA syntax ----
+  const vaLabels = ["fn", "const", "var", "struct", "enum", "@import"];
+  for (const [label, line, character] of [
+    ["root", 0, 0], ["section header", 3, 1], ["dependency value", 4, 12],
+  ]) {
+    // Reopen the full manifest buffer state from the start of the test.
+    notify("textDocument/didChange", {
+      textDocument: { uri: uri("va.toml"), version: 3 },
+      contentChanges: [{ text: manifest }],
+    });
+    await sleep(150);
+    const items = (await request("textDocument/completion", at(line, character))).items;
+    check(`va.toml completion has no VA items: ${label}`,
+      items.every((i) => !vaLabels.includes(i.label) && !i.label.startsWith("@")),
+      JSON.stringify(items.map((i) => i.label)));
+  }
+  const manifestSig = await request("textDocument/signatureHelp", at(0, 4));
+  check("va.toml signature help is null", manifestSig === null,
+    JSON.stringify(manifestSig));
+  const manifestHints = await request("textDocument/inlayHint", {
+    textDocument: { uri: uri("va.toml") },
+    range: { start: { line: 0, character: 0 }, end: { line: 15, character: 0 } },
+  });
+  check("va.toml inlay hints are empty", manifestHints.length === 0,
+    JSON.stringify(manifestHints));
+  const manifestTokens = await request("textDocument/semanticTokens/full",
+    { textDocument: { uri: uri("va.toml") } });
+  check("va.toml semantic tokens are empty",
+    (manifestTokens?.data ?? []).length === 0, JSON.stringify(manifestTokens));
+  const manifestHighlight = await request("textDocument/documentHighlight", at(0, 1));
+  check("va.toml document highlight is empty", manifestHighlight.length === 0,
+    JSON.stringify(manifestHighlight));
+  const manifestLens = await request("textDocument/codeLens",
+    { textDocument: { uri: uri("va.toml") } });
+  check("va.toml code lenses are empty", manifestLens.length === 0,
+    JSON.stringify(manifestLens));
+
+  // ---- hover and completion docs carry an example under the prose ----
+  const aliasHover = await request("textDocument/hover", at(6, 2));
+  const aliasText = aliasHover?.contents?.value ?? "";
+  check("alias hover shows example under prose",
+    aliasText.includes("Import-path shorthand")
+      && aliasText.indexOf("```toml") > aliasText.indexOf("Import-path shorthand")
+      && aliasText.includes("[alias]")
+      && aliasText.includes('helpers = "src/helpers"')
+      && aliasText.includes('@import("helpers")'),
+    aliasText);
+  const linkHover = await request("textDocument/hover", at(9, 2));
+  check("native hover example teaches link",
+    (linkHover?.contents?.value ?? "").includes("[link]"),
+    JSON.stringify(linkHover));
+  const nameHover = await request("textDocument/hover", at(0, 1));
+  const nameText = nameHover?.contents?.value ?? "";
+  check("key hover shows example under prose",
+    nameText.indexOf("Package name") >= 0
+      && nameText.indexOf("```toml") > nameText.indexOf("Package name")
+      && nameText.includes('name = "app"'),
+    nameText);
+  const rootItems = (await request("textDocument/completion", at(0, 0))).items;
+  const aliasItem = rootItems.find((i) => i.label === "[alias]");
+  check("alias completion documentation shows example",
+    (aliasItem?.documentation?.value ?? "").includes('helpers = "src/helpers"'),
+    JSON.stringify(aliasItem));
+
+  // ---- other TOML files get nothing from this server ----
+  for (const foreign of ["Cargo.toml", "pyproject.toml", "random.toml"]) {
+    const text = '[package]\nname = "x"\nfn = "y"\n';
+    const docUri = await openDoc(foreign, "toml", text);
+    await sleep(200);
+    const diags = [...notifications].reverse().find(
+      (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === docUri,
+    );
+    check(`${foreign} gets no VA diagnostics`,
+      (diags?.params.diagnostics ?? []).length === 0,
+      JSON.stringify(diags?.params.diagnostics));
+    const pos = { textDocument: { uri: docUri }, position: { line: 1, character: 0 } };
+    const completion = await request("textDocument/completion", pos);
+    check(`${foreign} completion is empty`, completion.items.length === 0,
+      JSON.stringify(completion.items.map((i) => i.label)));
+    const hover = await request("textDocument/hover", pos);
+    check(`${foreign} hover is null`, hover === null, JSON.stringify(hover));
+    const syms = await request("textDocument/documentSymbol",
+      { textDocument: { uri: docUri } });
+    check(`${foreign} symbols are empty`, syms.length === 0, JSON.stringify(syms));
+    const sig = await request("textDocument/signatureHelp", pos);
+    check(`${foreign} signature help is null`, sig === null, JSON.stringify(sig));
+    const hints = await request("textDocument/inlayHint", {
+      textDocument: { uri: docUri },
+      range: { start: { line: 0, character: 0 }, end: { line: 3, character: 0 } },
+    });
+    check(`${foreign} inlay hints are empty`, hints.length === 0,
+      JSON.stringify(hints));
+    const tokens = await request("textDocument/semanticTokens/full",
+      { textDocument: { uri: docUri } });
+    check(`${foreign} semantic tokens are empty`,
+      (tokens?.data ?? []).length === 0, JSON.stringify(tokens));
+    const actions = await request("textDocument/codeAction", {
+      textDocument: { uri: docUri },
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 4 } },
+      context: { diagnostics: [] },
+    });
+    check(`${foreign} code actions are empty`, actions.length === 0,
+      JSON.stringify(actions));
+    const formatting = await request("textDocument/formatting", {
+      textDocument: { uri: docUri },
+      options: { tabSize: 2, insertSpaces: true },
+    });
+    check(`${foreign} formatting is empty`, formatting.length === 0,
+      JSON.stringify(formatting));
+  }
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(200);

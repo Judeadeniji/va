@@ -4470,10 +4470,55 @@ fn main(): i32 {
     const otherDiag = [...notifications].reverse().find(
       (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri("other.toml"),
     );
-    check("non-manifest toml gets no manifest diagnostics",
-      !(otherDiag?.params.diagnostics ?? []).some(
-        (d) => d.message.includes("Rename the section")),
+    check("non-manifest toml gets no diagnostics at all",
+      (otherDiag?.params.diagnostics ?? []).length === 0,
       JSON.stringify(otherDiag?.params.diagnostics));
+    const otherCompletion = await request("textDocument/completion",
+      at({ uri: uri("other.toml") }, 0, 0));
+    check("non-manifest toml completion is empty",
+      (otherCompletion.items ?? otherCompletion).length === 0,
+      JSON.stringify(otherCompletion));
+    const otherSymbols = await request("textDocument/documentSymbol",
+      { textDocument: { uri: uri("other.toml") } });
+    check("non-manifest toml symbols are empty", otherSymbols.length === 0,
+      JSON.stringify(otherSymbols));
+    // Symbol names are never empty: VS Code rejects the whole
+    // response over one falsy name. Nameless manifest sections and
+    // keys are skipped; an unnamed test is named plainly.
+    const allNames = (syms) =>
+      (syms ?? []).flatMap((s) => [s.name, ...allNames(s.children)]);
+    check("manifest symbol names are all non-empty",
+      allNames(mSymbols).every((n) => typeof n === "string" && n !== ""),
+      JSON.stringify(allNames(mSymbols)));
+    notify("textDocument/didChange", {
+      textDocument: { uri: uri("va.toml"), version: 3 },
+      contentChanges: [{ text: '"" = 1\n[]\nname = "app"\n[alias]\nhelpers = "src/helpers"\n' }],
+    });
+    await sleep(200);
+    const namelessSymbols = await request("textDocument/documentSymbol",
+      { textDocument: { uri: uri("va.toml") } });
+    check("nameless manifest section and key produce no empty symbol",
+      allNames(namelessSymbols).every((n) => n !== "")
+        && allNames(namelessSymbols).includes("alias"),
+      JSON.stringify(allNames(namelessSymbols)));
+    const aliasHover = await request("textDocument/hover",
+      at({ uri: uri("va.toml") }, 3, 2));
+    const aliasText = aliasHover?.contents?.value ?? "";
+    check("alias hover shows example under prose",
+      aliasText.includes("Import-path shorthand")
+        && aliasText.indexOf("```toml") > aliasText.indexOf("Import-path shorthand")
+        && aliasText.includes('helpers = "src/helpers"')
+        && aliasText.includes('@import("helpers")'),
+      aliasText);
+    const manifestTokens = await request("textDocument/semanticTokens/full",
+      { textDocument: { uri: uri("va.toml") } });
+    check("va.toml semantic tokens are empty",
+      (manifestTokens?.data ?? []).length === 0,
+      JSON.stringify(manifestTokens));
+    const manifestSig = await request("textDocument/signatureHelp",
+      at({ uri: uri("va.toml") }, 2, 4));
+    check("va.toml signature help is null", manifestSig === null,
+      JSON.stringify(manifestSig));
   }
 
   await request("shutdown", null);

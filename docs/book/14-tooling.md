@@ -652,11 +652,15 @@ Opening `va.toml` gives manifest intellisense automatically, with no
 schema declaration to write: section and key completion with
 documentation, enum and target-triple values, path completion,
 hover, symbols, go to definition into dependency packages, and
-quick fixes. The schema is data in the compiler, shared by the
-manifest resolver and the language server, so completion and
-diagnostics cannot drift from what the compiler accepts; chapter 10
-covers the manifest itself. Only files named `va.toml` are claimed,
-so other TOML files stay with your TOML extension, and there is no
+quick fixes. Hover and completion documentation show a concrete
+example under the description of every section and key. The schema
+is data in the compiler, shared by the manifest resolver and the
+language server, so completion and diagnostics cannot drift from
+what the compiler accepts; chapter 10 covers the manifest itself.
+Only files named `va.toml` are claimed, in the client selector and
+again in the server: other TOML files get no VA diagnostics,
+completion, or symbols and stay with your TOML extension, and a
+`va.toml` buffer never gets VA language suggestions. There is no
 manifest formatter, because reformatting would destroy comments and
 layout choices.
 
