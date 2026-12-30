@@ -467,6 +467,24 @@ type imported = {
    comptime consts are seeded under ["alias.NAME"] keys, following
    re-export chains (["alias.reexport.NAME"]). *)
 let process_imports ~user_modules ~import_aliases =
+  (* Transitive imports arrive once per import path, so a diamond
+     graph duplicates modules exponentially: importing sync and
+     thread handed the user module 6992 entries and 306k members
+     for about forty real modules, and every name lookup scanned
+     them. One entry per (literal, canonical) pair is exact: the
+     same module under two spellings keeps both keys, duplicates
+     of the same spelling carry identical members. *)
+  let user_modules =
+    let seen = Hashtbl.create 256 in
+    List.filter
+      (fun (literal, canonical, _, _) ->
+        let key = (literal, canonical) in
+        if Hashtbl.mem seen key then false
+        else (
+          Hashtbl.add seen key ();
+          true))
+      user_modules
+  in
   let modules =
     List.map
       (fun (literal, canonical, same_package, members) ->
@@ -518,9 +536,29 @@ let process_imports ~user_modules ~import_aliases =
       user_modules
   in
   let user_modules =
+    let seen = Hashtbl.create 256 in
     List.concat_map
       (fun (literal, canonical, same_package, members) ->
-        [ (literal, members); (canonical, members) ])
+        ignore same_package;
+        List.filter_map
+          (fun key ->
+            if Hashtbl.mem seen key then None
+            else (
+              Hashtbl.add seen key ();
+              Some (key, members)))
+          [ literal; canonical ])
+      modules
+  in
+  (* Derived tables are keyed by canonical identity, so one entry
+     per canonical module is exact there. *)
+  let modules_by_canonical =
+    let seen = Hashtbl.create 256 in
+    List.filter
+      (fun (_, canonical, _, _) ->
+        if Hashtbl.mem seen canonical then false
+        else (
+          Hashtbl.add seen canonical ();
+          true))
       modules
   in
   let module_ids =
@@ -559,7 +597,7 @@ let process_imports ~user_modules ~import_aliases =
                 | _ -> None)
             | _ -> None)
           members)
-      modules
+      modules_by_canonical
   in
   let struct_layouts =
     List.concat_map
@@ -576,7 +614,7 @@ let process_imports ~user_modules ~import_aliases =
                 | _ -> None)
             | _ -> None)
           members)
-      modules
+      modules_by_canonical
   in
   let imported_enums =
     List.concat_map
@@ -603,7 +641,7 @@ let process_imports ~user_modules ~import_aliases =
                 | _ -> None)
             | _ -> None)
           members)
-      modules
+      modules_by_canonical
   in
   let imported_aliases =
     List.concat_map
@@ -626,7 +664,7 @@ let process_imports ~user_modules ~import_aliases =
                 | _ -> None)
             | _ -> None)
           members)
-      modules
+      modules_by_canonical
   in
   let members_of_canonical canonical =
     List.find_map
@@ -694,7 +732,7 @@ let process_imports ~user_modules ~import_aliases =
       List.filter_map
         (fun (_, canonical, same_package, _) ->
           if same_package then Some canonical else None)
-        modules;
+        modules_by_canonical;
     imported_structs;
     imported_enums;
     imported_aliases;
@@ -723,7 +761,7 @@ let process_imports ~user_modules ~import_aliases =
               | Hir.Member_alias | Hir.Member_template _ ->
                   None)
             members)
-        modules;
+        modules_by_canonical;
   }
 
 (* Type-function templates reachable from this module's imports.
