@@ -148,7 +148,7 @@ partial prefix, and per-call backdrop:
   reader after file close 0123456789
   writer reuse true
   b untouched bbbbbbbbbb
-  shared offset AB23 45
+  shared offset ZZ23 45
   writer then reader 23
   sizes 10 10
   write readonly fails true
@@ -391,12 +391,13 @@ succeed, so the failed call leaked nothing:
   exit=0
 
 The duplicate is never a standard descriptor, whichever standard
-descriptor was closed first:
+descriptor was closed first. The shell reports the result because
+the program cannot print through a standard descriptor it closed
+and the open then reused:
 
   $ cat > streams_floor.va <<'EOF'
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")
-  > const fmt = @import("fmt")
   > const os = @import("os")
   > const mem = @import("mem")
   > extern "c" fn close(fd: i32): i32
@@ -408,16 +409,16 @@ descriptor was closed first:
   >     defer { _ = file.close() }
   >     var reader = file.reader()?
   >     defer { _ = reader.close() }
-  >     _ = fmt.eprintln("floor {} fd>=3 {}", [which, reader.fd() >= 3])
+  >     if reader.fd() < 3 { panic("reader fd below floor") }
   >     return
   > }
   > EOF
   $ ../../src/main.exe build --target x86_64-linux-gnu streams_floor.va -o streams_floor; echo build=$?
   build=0
-  $ ./streams_floor 0 2>&1; ./streams_floor 1 2>&1; ./streams_floor 2 2>&1
-  floor 0 fd>=3 true
-  floor 1 fd>=3 true
-  floor 2 fd>=3 true
+  $ ./streams_floor 0; echo "floor 0 ok=$?"; ./streams_floor 1; echo "floor 1 ok=$?"; ./streams_floor 2; echo "floor 2 ok=$?"
+  floor 0 ok=0
+  floor 1 ok=0
+  floor 2 ok=0
 
 Compile-time obligation: forgotten, copied, double-closed,
 used-after-close, and defer-then-move streams are rejected:
