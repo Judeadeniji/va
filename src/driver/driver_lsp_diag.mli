@@ -58,3 +58,16 @@ val analysis_of :
     analysis, unchanged. [~recover:false] skips partial analysis for
     workspace-wide requests that would otherwise pay recovery rounds for every
     broken file they touch. *)
+
+val cached_type_analysis :
+  cache -> string -> Driver_lsp_binding_tys.analysis option
+(** Editor type display cached under a caller-computed fingerprint of everything
+    the analysis read. *)
+
+val store_type_analysis :
+  cache -> string -> Driver_lsp_binding_tys.analysis -> unit
+
+val invalidate_type_analyses : cache -> unit
+(** Drop cached type display. The server calls this when files change on disk or
+    workspace folders move, the two events a content fingerprint of the open
+    buffers cannot see. *)

@@ -44,6 +44,16 @@ type cache = {
          text, the open buffers, and every dependency's contents, so
          repeated hover and hint requests on a broken file do not
          re-run the recovery rounds. *)
+  type_analyses : (string, Driver_lsp_binding_tys.analysis) Hashtbl.t;
+      (* Editor type display (hover types, inlay hints) keyed by a
+         fingerprint of the document, every open buffer, the roots,
+         and the target. Computing it re-resolves the import graph
+         and re-reads every imported package's declarations, which
+         measured over a second per request on a file importing
+         collections; hover and inlay hints ask for it on every
+         mouse move and keystroke. Buffer edits change the key, and
+         [invalidate_type_analyses] drops it when files change on
+         disk, so a hit is never stale. *)
 }
 
 let create_cache () =
@@ -51,7 +61,17 @@ let create_cache () =
     table = Hashtbl.create 128;
     facts = Driver_lsp_facts.create_table ();
     recovered = Hashtbl.create 32;
+    type_analyses = Hashtbl.create 32;
   }
+
+let cached_type_analysis cache key = Hashtbl.find_opt cache.type_analyses key
+
+let store_type_analysis cache key analysis =
+  if Hashtbl.length cache.type_analyses > 64 then
+    Hashtbl.clear cache.type_analyses;
+  Hashtbl.replace cache.type_analyses key analysis
+
+let invalidate_type_analyses cache = Hashtbl.clear cache.type_analyses
 
 type broken = {
   hir : Va_hir.Hir.module_ option;

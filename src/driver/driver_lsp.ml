@@ -227,6 +227,8 @@ let run ~target ~format_source =
         send (empty_diagnostics uri)
     | "workspace/didChangeWorkspaceFolders" ->
         roots := Driver_lsp_pos.apply_workspace_folder_change !roots params;
+        Driver_lsp_diag.invalidate_type_analyses
+          (Driver_lsp_publish.cache publisher);
         Driver_lsp_publish.republish_all publisher ~send ~roots:!roots
           ~documents:!documents ~target
     | "workspace/didChangeWatchedFiles" ->
@@ -239,6 +241,8 @@ let run ~target ~format_source =
           Driver_lsp_publish.watched publisher ~send ~roots:!roots
             ~documents:!documents ~target changes
         then (
+          Driver_lsp_diag.invalidate_type_analyses
+            (Driver_lsp_publish.cache publisher);
           Driver_lsp_lens.invalidate lens_cache;
           (* Highlights, hints, and lens counts may all have moved
              with the files on disk; ask the client to re-request
