@@ -1,0 +1,41 @@
+/// Hosted file operations over raw OS syscalls, no libc.
+///
+/// Blocking operations take a `backdrop.Backdrop` first. Paths are
+/// `str`; the runtime copies them to a NUL-terminated buffer for
+/// the kernel. Errors are values: `FsError.NotFound`,
+/// `PermissionDenied`, `AlreadyExists`, `IsDirectory`,
+/// `NotDirectory`, `InvalidPath`, and `Other` for the rest, with
+/// the raw code available from `last_errno` after a failure.
+/// Cancellation is the canonical `backdrop.BackdropError` beside
+/// `FsError`, never an `FsError` variant. Reads and writes wake on
+/// cancel or deadline for pipes, sockets, and terminals; a regular
+/// file moves in chunks and one in-flight chunk cannot be
+/// cancelled. Metadata operations check the backdrop before and
+/// after; a hung network filesystem block in the kernel cannot be
+/// cancelled. `close()` takes no backdrop: it is cleanup.
+
+const mem = @import("mem")
+const io = @import("io")
+const backdrop = @import("backdrop")
+const collections = @import("collections")
+const _internal = @import("./src/internal")
+const _handle = @import("./src/handle")
+const _whole = @import("./src/whole")
+
+pub const FsError = _handle.FsError
+pub const File = _handle.File
+pub const open = _handle.open
+pub const create = _handle.create
+pub const append = _handle.append
+pub const open_rw = _handle.open_rw
+pub const read = _handle.read
+pub const write = _handle.write
+pub const SeekFrom = _handle.SeekFrom
+pub const seek = _handle.seek
+pub const exists = _whole.exists
+pub const remove = _whole.remove
+pub const remove_dir = _whole.remove_dir
+pub const make_dir = _whole.make_dir
+pub const rename = _whole.rename
+pub const read_file = _whole.read_file
+pub const write_file = _whole.write_file

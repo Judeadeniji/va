@@ -588,7 +588,21 @@ let template_of_path st names =
   | head :: rest -> (
       let by_key canonical =
         match rest with
-        | [ name ] -> template_of_key st (canonical ^ "\x00" ^ name)
+        | [ name ] -> (
+            match template_of_key st (canonical ^ "\x00" ^ name) with
+            | Some _ as t -> t
+            | None ->
+                (* Re-exported from an implementation module of the
+                   package: defining module is [canonical/src/...]. *)
+                List.find_opt
+                  (fun t ->
+                    t.tname = name
+                    && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package)
+                    &&
+                    match t.tmodule with
+                    | Some m -> String.starts_with ~prefix:(canonical ^ "/") m
+                    | None -> false)
+                  st.templates)
         | _ -> None
       in
       if String.length head > 0 && head.[0] = '\x00' then

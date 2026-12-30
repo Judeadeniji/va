@@ -1,0 +1,97 @@
+/// fs package: whole module.
+
+const mem = @import("mem")
+const backdrop = @import("backdrop")
+const collections = @import("collections")
+const handle = @import("./handle")
+const internal = @import("./internal")
+
+
+/// True when `path` exists.
+pub fn exists(bd: backdrop.Backdrop, path: str): bool | backdrop.BackdropError {
+    handle.check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { internal.__va_host_exists(mem.ptr_from_slice(u8, bytes), i64(bytes.len)) }
+    handle.check_bd(bd)?
+    return r == 0
+}
+
+/// Remove a file.
+pub fn remove(bd: backdrop.Backdrop, path: str): void | handle.FsError | backdrop.BackdropError {
+    handle.check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { internal.__va_host_unlink(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 0) }
+    if r < 0 { return handle.map_error(r) }
+    return
+}
+
+/// Remove an empty directory.
+pub fn remove_dir(bd: backdrop.Backdrop, path: str): void | handle.FsError | backdrop.BackdropError {
+    handle.check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { internal.__va_host_unlink(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 512) }
+    if r < 0 { return handle.map_error(r) }
+    return
+}
+
+/// Create a directory.
+pub fn make_dir(bd: backdrop.Backdrop, path: str): void | handle.FsError | backdrop.BackdropError {
+    handle.check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { internal.__va_host_mkdir(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 493) }
+    if r < 0 { return handle.map_error(r) }
+    return
+}
+
+/// Rename or move a file.
+pub fn rename(bd: backdrop.Backdrop, from: str, to: str): void | handle.FsError | backdrop.BackdropError {
+    handle.check_bd(bd)?
+    const from_bytes = mem.bytes_from_str(from)
+    const to_bytes = mem.bytes_from_str(to)
+    const r = unsafe { internal.__va_host_rename(mem.ptr_from_slice(u8, from_bytes), i64(from_bytes.len), mem.ptr_from_slice(u8, to_bytes), i64(to_bytes.len)) }
+    if r < 0 { return handle.map_error(r) }
+    return
+}
+
+/// Read a whole file into allocator-backed bytes.
+pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collections.List(u8) | handle.FsError | mem.AllocError | backdrop.BackdropError {
+    const file = handle.open(bd, path)?
+    defer { _ = unsafe { file.close() } }
+    var out: collections.List(u8) = collections.List(u8).init(alloc)
+    errdefer { unsafe { out.deinit() } }
+    var buf: [4096]u8
+    while true {
+        const n = handle.read(bd, file, buf[0..4096])?
+        if n == 0 { break }
+        out.append(buf[0..n])?
+    }
+    return out
+}
+
+/// Write `data` to `path`, creating or truncating it.
+pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | handle.FsError | backdrop.BackdropError {
+    const file = handle.create(bd, path)?
+    const result = handle.write(bd, file, data)
+    _ = unsafe { file.close() }
+    return result
+}
+
+test "fs round trip" {
+    const bd = backdrop.root()
+    const path = "/tmp/va-fs-test.txt"
+    assert(!@is_error(write_file(bd, path, mem.bytes_from_str("hello fs"))), "write_file")
+    assert(!@is_error(exists(bd, path)), "exists ok")
+    const file = handle.open(bd, path)
+    assert(!@is_error(file), "open")
+    if !@is_error(file) {
+        var buf: [16]u8
+        const n = handle.read(bd, file, buf[0..16])
+        assert(!@is_error(n), "read ok")
+        if !@is_error(n) { assert(n == 8, "read count") }
+        assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
+        assert(!@is_error(unsafe { file.close() }), "close")
+    }
+    assert(!@is_error(remove(bd, path)), "remove")
+    assert(@is_error(handle.open(bd, path)), "gone")
+    assert(@is_error(handle.open(bd, path)), "open missing errors")
+}

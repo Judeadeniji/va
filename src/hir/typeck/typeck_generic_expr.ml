@@ -244,7 +244,15 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                              module and look the template up there. *)
                           match ctor_path with
                           | head :: [ ctor ] -> (
-                              match List.assoc_opt [ head ] st.alias_paths with
+                              (* Owner reached through a re-export:
+                                 its defining module is the owner
+                                 template's module, not the entry. *)
+                              let canonical =
+                                match template_of_path st path with
+                                | Some owner_t -> owner_t.tmodule
+                                | None -> List.assoc_opt [ head ] st.alias_paths
+                              in
+                              match canonical with
                               | Some canonical -> (
                                   match
                                     template_of_key st
