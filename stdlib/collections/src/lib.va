@@ -215,6 +215,12 @@ pub struct String {
     bytes: List(u8)
 }
 
+/// A string writing into caller-provided `buf`. Requires
+/// `unsafe`: the caller keeps a mutable alias to the storage, so
+/// the caller asserts the buffer is not written through that alias
+/// while the string or any `str` view of it is live, and that the
+/// buffer outlives them. Writing through the alias could put
+/// invalid UTF-8 behind a live `str`.
 pub fn String.on_buf(buf: []u8): String {
     return String { bytes: List(u8).on_buf(buf) }
 }
@@ -240,9 +246,11 @@ pub fn String.is_empty(self: String): bool {
     return self.bytes.len() == 0
 }
 
-/// The live bytes as a slice. It aliases the string storage.
-pub fn String.as_bytes(self: String): []u8 {
-    return self.bytes.view()
+/// The live bytes as a read-only slice. It aliases the string
+/// storage; it cannot be mutated through this view, so safe code
+/// cannot put invalid UTF-8 behind `as_str()`.
+pub fn String.as_bytes(self: String): []const u8 {
+    return mem.bytes_from_str(self.as_str())
 }
 
 pub fn String.as_str(self: String): str {
@@ -569,10 +577,11 @@ test "map on buffer" {
 
 test "string builder" {
     var buf: [32]u8
-    var s = String.on_buf(buf[0..32])
+    var s = unsafe { String.on_buf(buf[0..32]) }
     assert(!@is_error(s.push_str("hello ")), "push_str hello")
     assert(!@is_error(s.push_str("world")), "push_str world")
     assert(s.as_str() == "hello world", "string contents")
+    assert(s.as_bytes().len == 11 && s.as_bytes()[0] == 104, "string bytes view")
     assert(s.len() == 11, "string len")
 }
 
@@ -589,7 +598,7 @@ test "map growth and string append" {
     assert(m.get(4).? == 99, "map replaced value")
     assert(m.len() == 5, "map len after replace")
     var buf: [64]u8
-    var s = String.on_buf(buf[0..64])
+    var s = unsafe { String.on_buf(buf[0..64]) }
     var n: usize = 0
     while n < 6 {
         assert(!@is_error(s.push_str("hello va ")), "push_str repeat")

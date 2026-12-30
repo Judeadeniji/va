@@ -112,6 +112,51 @@ spellings and field reads are rejected, naming the method form.
   len()
   exit=1
 
+String cannot be made invalid through its public API: the byte
+view is read-only, and building one over a caller buffer requires
+unsafe because the caller keeps a mutable alias to that buffer.
+
+  $ cat > string_as_bytes_write.va <<'EOF'
+  > const heap = @import("heap")
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var state = heap.gpa()
+  >     var s = collections.String.init(state.allocator())
+  >     s.push_str("a")?
+  >     var b = s.as_bytes()
+  >     b[0] = 255
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check string_as_bytes_write.va 2>&1 | grep -c "immutable"; ../../src/main.exe check string_as_bytes_write.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > string_on_buf_safe.va <<'EOF'
+  > const collections = @import("collections")
+  > fn main(): i32 {
+  >     var buf: [8]u8
+  >     var s = collections.String.on_buf(buf[0..8])
+  >     _ = s
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check string_on_buf_safe.va 2>&1 | grep -c "requires an unsafe block"; ../../src/main.exe check string_on_buf_safe.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > string_views.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var buf: [8]u8
+  >     var s = unsafe { collections.String.on_buf(buf[0..8]) }
+  >     s.push_str("va")?
+  >     fmt.println("{} {} {}", [s.as_str(), s.as_bytes().len, s.as_bytes()[0]])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run string_views.va
+  va 2 118
+
 Duration and Instant are opaque: the prefixed constructors and the
 ns field are rejected.
 

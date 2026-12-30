@@ -500,6 +500,56 @@ let check_process_wait ctx env callee span =
        you are asserting this handle is the unique owning use and no copy is \
        waited on or signalled afterwards"
 
+(* [String.on_buf] writes into a caller-provided buffer the caller
+   keeps a mutable alias to. Writing through that alias could put
+   invalid UTF-8 behind a live [str] view, so construction is an
+   unsafe assertion: no writes through the alias while the string
+   or a view of it is live, and the buffer outlives them. A
+   user-defined [String] type in the current module is not gated. *)
+let check_string_on_buf ctx env callee span =
+  if ctx.unsafe_depth > 0 then ()
+  else
+    let head_is_collections head =
+      strip_internal head = "collections"
+      || List.assoc_opt head ctx.import_aliases = Some "collections"
+      || T.canonical_of ctx head = "collections"
+      ||
+      match Name_res.lookup env head with
+      | Some sym -> sym.Name_res.sty = Hir.Ty_module "collections"
+      | None -> false
+    in
+    let is_string_on_buf =
+      match callee.Ast.edesc with
+      | Ast.Expr_field
+          ( {
+              Ast.edesc =
+                Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, ty);
+              _;
+            },
+            member ) ->
+          member.name = "on_buf" && ty.name = "String"
+          && head_is_collections head.name
+      | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member) ->
+          member.name = "on_buf" && head.name = "String"
+          && not (List.exists (fun (n, _, _) -> n = "String") ctx.decls.structs)
+      | Ast.Expr_name [ head; ty; member ] ->
+          member.name = "on_buf" && ty.name = "String"
+          && head_is_collections head.name
+      | Ast.Expr_name [ head; member ] ->
+          (* Associated constructors are rewritten to the prefixed
+             defining name under an internal module segment before
+             this gate runs. *)
+          (member.name = "string_on_buf" || member.name = "String$on_buf")
+          && head_is_collections head.name
+      | _ -> false
+    in
+    if is_string_on_buf then
+      error ctx "E0400" span
+        "`String.on_buf` requires an unsafe block: you keep a mutable alias to \
+         the buffer, so you are asserting it is not written through that alias \
+         while the string or a `str` view of it is live, and that the buffer \
+         outlives them. Use `String.init(alloc)` for storage the string owns"
+
 (* Invalidation methods, by owner type. Reset, deinit, close, and
    kill release or reuse storage and handles that aliases may
    still point into; the compiler cannot track copies, so the
@@ -592,6 +642,7 @@ let check_container_deinit ctx callee span =
 let check_call ctx env callee args span =
   check_io_call ctx env callee span;
   check_process_wait ctx env callee span;
+  check_string_on_buf ctx env callee span;
   check_container_deinit ctx callee span;
   match mem_member ctx env callee with
   | None -> ()

@@ -374,12 +374,18 @@ method calls such as `bytes.push(...)` do not resolve today, while
 the annotated binding works. That is a compiler limitation to write
 around, not a rule of the API.
 `collections.String` is a growable UTF-8 string built on a byte
-list: `collections.String.on_buf(buf)` or
-`collections.String.init(alloc)` creates one, `push_str(s)` appends
-text, `as_str()` views the contents as a `str`, `as_bytes()` views
-the live bytes, `len()` and `cap()` report the byte length and
-capacity, and `deinit()` releases allocator-backed storage. Text appended with `push_str` is already valid
-UTF-8 because it starts as `str`, so `as_str()` needs no validation pass.
+list: `collections.String.init(alloc)` creates one over an
+allocator, and `collections.String.on_buf(buf)` creates one over a
+caller-provided buffer inside `unsafe`, because the caller keeps a
+mutable alias to that buffer and must assert it is not written
+through the alias while the string or a view of it is live.
+`push_str(s)` appends text, `as_str()` views the contents as a
+`str`, `as_bytes()` views the live bytes read-only as `[]const u8`,
+`len()` and `cap()` report the byte length and capacity, and
+`deinit()` releases allocator-backed storage. Text appended with
+`push_str` is already valid UTF-8 because it starts as `str`, and
+the byte view cannot be mutated, so `as_str()` needs no validation
+pass and safe code cannot put invalid UTF-8 behind it.
 
 ```va
 const fmt = @import("fmt")
@@ -388,7 +394,7 @@ const collections = @import("collections")
 
 fn main(): void | error {
     var sbuf: [32]u8
-    var s = collections.String.on_buf(sbuf[0..32])
+    var s = unsafe { collections.String.on_buf(sbuf[0..32]) }
     s.push_str("hello ")?
     s.push_str("va")?
     fmt.println("string {} len {}", [s.as_str(), s.len()])?
