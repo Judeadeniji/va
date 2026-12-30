@@ -76,6 +76,14 @@ error[E0400]: call to extern function `puts` requires an unsafe block
 The declaration itself is safe to write. Only the call needs the
 fence, which keeps the dangerous moment local and greppable.
 
+Not every VA type can cross. A vector is not a C type, so a
+`vec(f32, 4)` parameter or return on an `extern "c"` declaration
+is a compile error, and so is a vector hiding inside a struct,
+array, or callback signature in that declaration, or passed as a
+variadic argument. The diagnostic names the fix: pass a pointer
+to the lanes or an array instead. The same rule applies in the
+other direction to exported functions, below.
+
 Return values cross the boundary as ordinary VA values. `strlen`
 returns a `usize`, which is C's `size_t`:
 

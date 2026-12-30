@@ -343,7 +343,11 @@ vectors travel through a caller-owned copy behind the scenes, and
 either way the copy you wrote is the copy you get. Closures capture
 vectors by copy, and a vector can be sent to a spawned thread as an
 argument and returned from it, because it is plain copied data with
-no pointers inside.
+no pointers inside. Vectors are not C types, though: a vector
+parameter or return on an `extern "c"` function, including an
+exported `pub extern "c"` function, is a compile error. Pass a
+pointer to the lanes or an array instead (see
+[Systems programming and FFI](13-systems-and-ffi.md)).
 
 Moving lanes between memory and a vector in safe code goes through
 a slice. `@vec_load(vec(T, N), xs, offset)` reads `N` lanes starting
