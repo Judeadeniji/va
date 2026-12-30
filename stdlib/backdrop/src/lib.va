@@ -1,0 +1,300 @@
+/// Cancellation and deadlines.
+///
+/// A `Backdrop` is a non-owning view handed to blocking operations
+/// as their first parameter. It is copyable within its frame and
+/// has no `clone()`: copying the view is the cheap form of sharing.
+/// `backdrop.root()` is never cancelled, and `child()`,
+/// `with_deadline(ns)`, and `with_timeout(ns)` derive views whose
+/// children see a parent cancel.
+///
+/// `with_cancel(alloc)` is the owning form. It allocates the
+/// cancellation node from `alloc` and returns an `OwnedBackdrop`
+/// plus the `CancelSource` that cancels it. The owned handle is
+/// must-consume: `close()` it exactly once. `clone()` adds one
+/// ownership reference (an atomic count on the node); closing one
+/// clone leaves the others fully usable, and only the final close
+/// initiates cancellation. `owned.backdrop()` derives the view to
+/// hand to a blocking call. The source has no `clone()`: there is
+/// one cancelling authority. `src.cancel()` fires the signal
+/// without consuming the source, and `src.close()` consumes it and
+/// cancels immediately, even while owned clones are still live.
+///
+/// Logical closure is not memory reclamation. `close()` releases
+/// one ownership reference (the final one cancels and wakes
+/// watchers; the OS wake resource is released once watchers drain),
+/// but the node storage is quarantined: it is never freed by
+/// `close()` and is reclaimed only when the allocator that provided
+/// it is torn down. That retained node is the cost of the design,
+/// and it is why a view copy used after the final close observes
+/// Canceled instead of dangling. The allocator must therefore
+/// outlive every `OwnedBackdrop`, `CancelSource`, derived view, and
+/// watcher for the node, and unsafe allocator teardown (deinit,
+/// reset, free) must not run while any of them is live. Moving a
+/// handle does not extend the allocator's lifetime.
+
+const mem = @import("mem")
+
+extern "c" fn __va_backdrop_new(parent: *u8, deadline: i64): *u8
+extern "c" fn __va_backdrop_init(node: *u8, parent: *u8, deadline: i64, refs: i64): void
+extern "c" fn __va_backdrop_retain(node: *u8): void
+extern "c" fn __va_backdrop_release(node: *u8): void
+extern "c" fn __va_backdrop_cancel(node: *u8): void
+extern "c" fn __va_backdrop_close(node: *u8): void
+extern "c" fn __va_backdrop_is_done(node: *u8): bool
+extern "c" fn __va_backdrop_done_kind(node: *u8): i32
+extern "c" fn __va_now_ns(): i64
+
+pub enum(error) BackdropError {
+    Canceled,
+    DeadlineExceeded
+}
+
+/// A cancellation view. Fields are private: a forged node would
+/// cancel or close someone else's operation.
+pub struct Backdrop {
+    node: *u8,
+    reserved: *u8
+}
+
+/// One ownership reference to a cancellation node. Must be closed
+/// exactly once; the compiler tracks that consumption. `clone()`
+/// makes another reference, `backdrop()` derives the view to hand
+/// out, and only the final `close()` cancels. Fields are private.
+/// `#[synchronized]`: internally synchronized and safely
+/// transferable across threads by move or clone; the compiler
+/// validates the complete safe interface at this declaration.
+#[synchronized]
+pub struct OwnedBackdrop {
+    node: *u8,
+    reserved: *u8
+}
+
+/// The cancelling authority for a node. Must be closed exactly
+/// once; the compiler tracks that consumption. There is no
+/// `clone()`. Fields are private. `#[synchronized]`: internally
+/// synchronized and safely transferable across threads by move;
+/// the compiler validates the complete safe interface here.
+#[synchronized]
+pub struct CancelSource {
+    node: *u8,
+    reserved: *u8
+}
+
+/// The root backdrop: never cancelled, no deadline.
+pub fn root(): Backdrop {
+    return Backdrop { node: unsafe { @ptr_cast(0) }, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// An owned backdrop plus the source that cancels it. The node
+/// storage (64 bytes, retained until `alloc` is torn down) comes
+/// from `alloc` through its raw allocation entry; allocation
+/// failure is `mem.AllocError`, never a panic or a hidden fallback
+/// allocation.
+pub fn with_cancel(alloc: mem.Allocator): [OwnedBackdrop, CancelSource] | mem.AllocError {
+    const raw = unsafe { mem.allocator_raw_alloc(alloc, 64, 8) }?
+    const node: *u8 = unsafe { @ptr_cast(raw) }
+    unsafe { __va_backdrop_init(node, @ptr_cast(0), 0, 1) }
+    const owned = OwnedBackdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
+    const src = CancelSource { node: node, reserved: unsafe { @ptr_cast(0) } }
+    return [owned, src]
+}
+
+/// The view to hand to a blocking operation. Borrowing: the owned
+/// handle stays live and must still be closed exactly once.
+pub(package) fn owned_backdrop_backdrop(self: OwnedBackdrop): Backdrop {
+    return Backdrop { node: self.node, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// Another ownership reference to the same node. Borrowing: the
+/// receiver stays live, and each clone must be closed exactly once.
+pub(package) fn owned_backdrop_clone(self: OwnedBackdrop): OwnedBackdrop {
+    unsafe { __va_backdrop_retain(self.node) }
+    return self
+}
+
+/// Logical closure of one ownership reference. Only the final
+/// close cancels; the node storage stays quarantined in its
+/// allocator until that allocator is torn down.
+pub(package) fn owned_backdrop_close(self: OwnedBackdrop): void {
+    unsafe { __va_backdrop_release(self.node) }
+    return
+}
+
+pub(package) fn backdrop_child(self: Backdrop): Backdrop {
+    const node = unsafe { __va_backdrop_new(self.node, 0) }
+    return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// A child that is done once monotonic time reaches `deadline_ns`.
+pub(package) fn backdrop_with_deadline(self: Backdrop, deadline_ns: i64): Backdrop {
+    const node = unsafe { __va_backdrop_new(self.node, deadline_ns) }
+    return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
+}
+
+/// A child that is done after `timeout_ns` nanoseconds.
+pub(package) fn backdrop_with_timeout(self: Backdrop, timeout_ns: i64): Backdrop {
+    const now = unsafe { __va_now_ns() }
+    return self.with_deadline(now + timeout_ns)
+}
+
+/// The runtime node pointer, for standard library blocking
+/// helpers that hand it to the cancellation runtime. The pointer
+/// is opaque: dereferencing it, or building a backdrop from one,
+/// is an unsafe contract the compiler cannot check.
+pub(package) fn backdrop_raw_node(self: Backdrop): *u8 {
+    return self.node
+}
+
+pub(package) fn backdrop_is_done(self: Backdrop): bool {
+    return unsafe { __va_backdrop_is_done(self.node) }
+}
+
+/// Ok while the backdrop is live; the error says why it finished.
+pub(package) fn backdrop_check(self: Backdrop): void | BackdropError {
+    const kind = unsafe { __va_backdrop_done_kind(self.node) }
+    if kind == 1 { return BackdropError.Canceled }
+    if kind == 2 { return BackdropError.DeadlineExceeded }
+    return
+}
+
+/// Fire the signal without consuming the source. Idempotent.
+pub(package) fn cancel_source_cancel(self: CancelSource): void {
+    unsafe { __va_backdrop_cancel(self.node) }
+    return
+}
+
+/// Consume the source and cancel immediately, even while owned
+/// clones of the node are still live.
+pub(package) fn cancel_source_close(self: CancelSource): void {
+    unsafe { __va_backdrop_close(self.node) }
+    return
+}
+
+// Test support: this package cannot import `heap` without making
+// every backdrop user depend on it, so the tests build a minimal
+// bump allocator over a caller buffer through the raw vtable.
+struct TestBump {
+    buf: []u8,
+    offset: usize
+}
+
+fn test_bump_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    var state: *TestBump = unsafe { @ptr_cast(ctx) }
+    if state.buf.len == 0 { return mem.AllocError.OutOfMemory }
+    const base: usize = unsafe { @ptr_cast(&state.buf[0]) }
+    const aligned = mem.align_up_checked(base + state.offset, align)
+    if aligned == null { return mem.AllocError.OutOfMemory }
+    const start = aligned.? - base
+    if start > state.buf.len || len > state.buf.len - start {
+        return mem.AllocError.OutOfMemory
+    }
+    state.offset = start + len
+    var out: [*]u8 = unsafe { @ptr_cast(aligned.?) }
+    return out
+}
+
+fn test_bump_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    _ = ctx
+    _ = buf
+    _ = old
+    _ = new
+    _ = align
+    return false
+}
+
+fn test_bump_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    _ = ctx
+    _ = buf
+    _ = old
+    _ = new
+    _ = align
+    return null
+}
+
+fn test_bump_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    _ = ctx
+    _ = buf
+    _ = len
+    _ = align
+    return
+}
+
+fn test_allocator(state: *TestBump): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(state) }
+    return unsafe { mem.allocator_from_raw(ctx, test_bump_alloc, test_bump_resize, test_bump_remap, test_bump_free) }
+}
+
+test "backdrop cancel" {
+    var storage: [512]u8
+    var bump = TestBump { buf: storage[0..512], offset: 0 }
+    const pair = with_cancel(test_allocator(&bump))
+    assert(!@is_error(pair), "with_cancel allocates")
+    if @is_error(pair) { return }
+    const owned = pair.0
+    const src = pair.1
+    const bd = owned.backdrop()
+    assert(!bd.is_done(), "live before cancel")
+    assert(!@is_error(bd.check()), "check ok before cancel")
+    src.cancel()
+    assert(bd.is_done(), "done after cancel")
+    assert(@is_error(bd.check()), "check errors after cancel")
+    src.close()
+    owned.close()
+    assert(!root().is_done(), "root never done")
+}
+
+test "owned backdrop clones close in any order" {
+    var storage: [512]u8
+    var bump = TestBump { buf: storage[0..512], offset: 0 }
+    const alloc = test_allocator(&bump)
+
+    // Closing the original first: the clone stays usable and only
+    // its close cancels. The source is closed last here, after the
+    // final owned close already cancelled.
+    const pair = with_cancel(alloc)
+    assert(!@is_error(pair), "with_cancel allocates")
+    if @is_error(pair) { return }
+    const owned = pair.0
+    const src = pair.1
+    const clone = owned.clone()
+    const bd = clone.backdrop()
+    owned.close()
+    assert(!bd.is_done(), "clone live after original close")
+    assert(!clone.backdrop().is_done(), "clone view usable after original close")
+    clone.close()
+    assert(bd.is_done(), "final owned close cancels")
+    src.close()
+
+    // Closing the clone first: the original stays usable and only
+    // its close cancels.
+    const pair2 = with_cancel(alloc)
+    assert(!@is_error(pair2), "with_cancel allocates again")
+    if @is_error(pair2) { return }
+    const owned2 = pair2.0
+    const src2 = pair2.1
+    const clone2 = owned2.clone()
+    const bd2 = owned2.backdrop()
+    clone2.close()
+    assert(!bd2.is_done(), "original live after clone close")
+    owned2.close()
+    assert(bd2.is_done(), "final owned close cancels again")
+    src2.close()
+}
+
+test "cancel source close cancels despite clones" {
+    var storage: [512]u8
+    var bump = TestBump { buf: storage[0..512], offset: 0 }
+    const pair = with_cancel(test_allocator(&bump))
+    assert(!@is_error(pair), "with_cancel allocates")
+    if @is_error(pair) { return }
+    const owned = pair.0
+    const src = pair.1
+    const clone = owned.clone()
+    const bd = clone.backdrop()
+    src.close()
+    assert(bd.is_done(), "source close cancels immediately")
+    owned.close()
+    clone.close()
+    assert(bd.is_done(), "still done after owned closes")
+}
