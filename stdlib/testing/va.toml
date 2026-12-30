@@ -1,0 +1,7 @@
+name = "testing"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+heap = { path = "../heap" }
+mem = { path = "../mem" }
