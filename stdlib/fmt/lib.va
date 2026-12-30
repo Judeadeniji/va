@@ -1,0 +1,21 @@
+/// Formatting helpers that write into caller-provided buffers and
+/// `io.Writer` values.
+///
+/// The `fmt.print` family (`print`, `println`, `eprint`,
+/// `eprintln`, `write`, `writeln`) is provided by the compiler,
+/// which checks format strings at compile time. The functions in
+/// this file are the freestanding building blocks underneath:
+/// format one value into a buffer, or write one value to a writer,
+/// with no allocation and no hosted imports.
+
+const mem = @import("mem")
+const io = @import("io")
+const backdrop = @import("backdrop")
+const format = @import("./src/format")
+const write = @import("./src/write")
+
+pub const format_u64 = format.format_u64
+pub const format_usize = format.format_usize
+pub const format_i64 = format.format_i64
+pub const format_bool = format.format_bool
+pub const format_f64_fixed = format.format_f64_fixed

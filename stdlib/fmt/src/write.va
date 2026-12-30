@@ -1,0 +1,58 @@
+/// fmt package: write module.
+
+const mem = @import("mem")
+const io = @import("io")
+const backdrop = @import("backdrop")
+const format = @import("./format")
+
+
+pub fn write_str(bd: backdrop.Backdrop, w: *io.Writer, s: str): void | io.IoError | backdrop.BackdropError {
+    w.write_all(bd, mem.bytes_from_str(s))?
+    return
+}
+
+pub fn write_bytes(bd: backdrop.Backdrop, w: *io.Writer, data: []const u8): void | io.IoError | backdrop.BackdropError {
+    w.write_all(bd, data)?
+    return
+}
+
+pub fn write_i64(bd: backdrop.Backdrop, w: *io.Writer, value: i64): void | io.IoError | backdrop.BackdropError {
+    var buf: [24]u8
+    const text = format.format_i64(buf[0..24], value)
+    if @is_error(text) { return io.IoError.WriteFailed }
+    write_str(bd, w, text)?
+    return
+}
+
+pub fn write_u64(bd: backdrop.Backdrop, w: *io.Writer, value: u64): void | io.IoError | backdrop.BackdropError {
+    var buf: [24]u8
+    const text = format.format_u64(buf[0..24], value)
+    if @is_error(text) { return io.IoError.WriteFailed }
+    write_str(bd, w, text)?
+    return
+}
+
+pub fn write_bool(bd: backdrop.Backdrop, w: *io.Writer, value: bool): void | io.IoError | backdrop.BackdropError {
+    write_str(bd, w, if value { "true" } else { "false" })?
+    return
+}
+
+test "fmt helpers" {
+    var buf: [32]u8
+    const a = format.format_i64(buf[0..32], -42)
+    assert(!@is_error(a), "format_i64 ok")
+    if !@is_error(a) { assert(a == "-42", "format_i64 text") }
+    const b = format.format_u64(buf[0..32], 123456789)
+    if !@is_error(b) { assert(b == "123456789", "format_u64 text") }
+    const c = format.format_bool(buf[0..32], true)
+    if !@is_error(c) { assert(c == "true", "format_bool text") }
+    const d = format.format_f64_fixed(buf[0..32], 3.14159, 2)
+    if !@is_error(d) { assert(d == "3.14", "format_f64_fixed text") }
+
+    var out_buf: [16]u8
+    var fw = io.fixed_writer(out_buf[0..16])
+    var w = fw.writer()
+    assert(!@is_error(write_str(backdrop.root(), &w, "n=")), "write_str")
+    assert(!@is_error(write_i64(backdrop.root(), &w, 42)), "write_i64")
+    assert(unsafe { mem.str_from_bytes_unchecked(fw.written()) } == "n=42", "writer text")
+}
