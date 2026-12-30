@@ -1,0 +1,316 @@
+/// Hosted file operations over raw OS syscalls, no libc.
+///
+/// Blocking operations take a `backdrop.Backdrop` first. Paths are
+/// `str`; the runtime copies them to a NUL-terminated buffer for
+/// the kernel. Errors are values: `FsError.NotFound`,
+/// `PermissionDenied`, `AlreadyExists`, `IsDirectory`,
+/// `NotDirectory`, `InvalidPath`, and `Other` for the rest, with
+/// the raw code available from `last_errno` after a failure.
+/// Cancellation is the canonical `backdrop.BackdropError` beside
+/// `FsError`, never an `FsError` variant. Reads and writes wake on
+/// cancel or deadline for pipes, sockets, and terminals; a regular
+/// file moves in chunks and one in-flight chunk cannot be
+/// cancelled. Metadata operations check the backdrop before and
+/// after; a hung network filesystem block in the kernel cannot be
+/// cancelled. `close()` takes no backdrop: it is cleanup.
+
+const mem = @import("mem")
+const io = @import("io")
+const backdrop = @import("backdrop")
+const collections = @import("collections")
+
+extern "c" fn __va_host_open(path: [*]u8, len: i64, flags: i64, mode: i64): i64
+extern "c" fn __va_host_close(fd: i64): i64
+extern "c" fn __va_host_read(fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_read_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_write_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_flush_bd(node: *u8, fd: i64): i64
+extern "c" fn __va_host_write(fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_lseek(fd: i64, off: i64, whence: i64): i64
+extern "c" fn __va_host_unlink(path: [*]u8, len: i64, flags: i64): i64
+extern "c" fn __va_host_mkdir(path: [*]u8, len: i64, mode: i64): i64
+extern "c" fn __va_host_rename(from: [*]u8, from_len: i64, to: [*]u8, to_len: i64): i64
+extern "c" fn __va_host_exists(path: [*]u8, len: i64): i64
+extern "c" fn __va_host_file_size(fd: i64): i64
+
+pub enum(error) FsError {
+    NotFound,
+    PermissionDenied,
+    AlreadyExists,
+    IsDirectory,
+    NotDirectory,
+    InvalidPath,
+    Other
+}
+
+/// An open file. The descriptor is private: read it with `fd()`
+/// for FFI, but a forged descriptor would read, write, or close
+/// someone else's file, so there is no public field or literal.
+pub struct File {
+    fd: i64
+}
+
+/// The operating system descriptor, for FFI interop.
+pub(package) fn file_fd(self: File): i64 {
+    return self.fd
+}
+
+fn map_error(code: i64): FsError {
+    const errno = -code
+    if errno == 2 { return FsError.NotFound }
+    if errno == 13 || errno == 1 { return FsError.PermissionDenied }
+    if errno == 17 { return FsError.AlreadyExists }
+    if errno == 21 { return FsError.IsDirectory }
+    if errno == 20 { return FsError.NotDirectory }
+    if errno == 22 || errno == 36 { return FsError.InvalidPath }
+    return FsError.Other
+}
+
+fn check_bd(bd: backdrop.Backdrop): void | backdrop.BackdropError {
+    bd.check()?
+    return
+}
+
+// Linux open flags. Other targets return FsError.Other from the
+// runtime until their hosted layer lands.
+const O_RDONLY: i64 = 0
+const O_WRONLY: i64 = 1
+const O_RDWR: i64 = 2
+const O_CREAT: i64 = 64
+const O_TRUNC: i64 = 512
+const O_APPEND: i64 = 1024
+const O_CLOEXEC: i64 = 524288
+
+fn open_flags(bd: backdrop.Backdrop, path: str, flags: i64): File | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const fd = unsafe { __va_host_open(mem.ptr_from_slice(u8, bytes), i64(bytes.len), flags | O_CLOEXEC, 420) }
+    if fd < 0 { return map_error(fd) }
+    if bd.is_done() {
+        _ = unsafe { __va_host_close(fd) }
+        check_bd(bd)?
+    }
+    return File { fd: fd }
+}
+
+/// Open an existing file for reading.
+pub fn open(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.BackdropError {
+    return open_flags(bd, path, O_RDONLY)
+}
+
+/// Create or truncate a file for writing.
+pub fn create(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.BackdropError {
+    return open_flags(bd, path, O_WRONLY | O_CREAT | O_TRUNC)
+}
+
+/// Open for appending, creating the file if needed.
+pub fn append(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.BackdropError {
+    return open_flags(bd, path, O_WRONLY | O_CREAT | O_APPEND)
+}
+
+/// Open for reading and writing without truncating.
+pub fn open_rw(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.BackdropError {
+    return open_flags(bd, path, O_RDWR)
+}
+
+pub(package) fn file_close(self: File): void | FsError {
+    const r = unsafe { __va_host_close(self.fd) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+/// Read up to `buf.len` bytes. Zero means end of file. Partial
+/// progress returns its count; the next call reports the backdrop.
+pub fn read(bd: backdrop.Backdrop, self: File, buf: []u8): usize | FsError | backdrop.BackdropError {
+    const r = unsafe { __va_host_read_bd(bd.raw_node(), self.fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return map_error(r) }
+    return usize(r)
+}
+
+/// Write all of `data`, retrying short writes. Bytes written
+/// before a cancel stay written.
+pub fn write(bd: backdrop.Backdrop, self: File, data: []const u8): void | FsError | backdrop.BackdropError {
+    var offset: usize = 0
+    while offset < data.len {
+        const chunk = data[offset..data.len]
+        const r = unsafe { __va_host_write_bd(bd.raw_node(), self.fd, mem.ptr_from_slice(u8, chunk), i64(chunk.len)) }
+        if r == -10001 { return backdrop.BackdropError.Canceled }
+        if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+        if r <= 0 { return FsError.Other }
+        offset = offset + usize(r)
+    }
+    if data.len == 0 { check_bd(bd)? }
+    return
+}
+
+pub enum SeekFrom {
+    Start,
+    Current,
+    End
+}
+
+/// Move the file position; returns the new absolute offset.
+pub fn seek(bd: backdrop.Backdrop, self: File, from: SeekFrom, offset: i64): i64 | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    var whence: i64 = 0
+    switch from {
+        case SeekFrom.Start { whence = 0 }
+        case SeekFrom.Current { whence = 1 }
+        case SeekFrom.End { whence = 2 }
+    }
+    const r = unsafe { __va_host_lseek(self.fd, offset, whence) }
+    if r < 0 { return map_error(r) }
+    return r
+}
+
+/// Size of an open file in bytes.
+pub fn size(self: File): i64 | FsError {
+    const r = unsafe { __va_host_file_size(self.fd) }
+    if r < 0 { return map_error(r) }
+    return r
+}
+
+/// True when `path` exists.
+pub fn exists(bd: backdrop.Backdrop, path: str): bool | backdrop.BackdropError {
+    check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { __va_host_exists(mem.ptr_from_slice(u8, bytes), i64(bytes.len)) }
+    check_bd(bd)?
+    return r == 0
+}
+
+/// Remove a file.
+pub fn remove(bd: backdrop.Backdrop, path: str): void | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { __va_host_unlink(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 0) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+/// Remove an empty directory.
+pub fn remove_dir(bd: backdrop.Backdrop, path: str): void | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { __va_host_unlink(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 512) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+/// Create a directory.
+pub fn make_dir(bd: backdrop.Backdrop, path: str): void | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    const bytes = mem.bytes_from_str(path)
+    const r = unsafe { __va_host_mkdir(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 493) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+/// Rename or move a file.
+pub fn rename(bd: backdrop.Backdrop, from: str, to: str): void | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    const from_bytes = mem.bytes_from_str(from)
+    const to_bytes = mem.bytes_from_str(to)
+    const r = unsafe { __va_host_rename(mem.ptr_from_slice(u8, from_bytes), i64(from_bytes.len), mem.ptr_from_slice(u8, to_bytes), i64(to_bytes.len)) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+/// Read a whole file into allocator-backed bytes.
+pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collections.List(u8) | FsError | mem.AllocError | backdrop.BackdropError {
+    const file = open(bd, path)?
+    defer { _ = unsafe { file.close() } }
+    var out: collections.List(u8) = collections.List(u8).init(alloc)
+    errdefer { unsafe { out.deinit() } }
+    var buf: [4096]u8
+    while true {
+        const n = read(bd, file, buf[0..4096])?
+        if n == 0 { break }
+        out.append(buf[0..n])?
+    }
+    return out
+}
+
+/// Write `data` to `path`, creating or truncating it.
+pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | FsError | backdrop.BackdropError {
+    const file = create(bd, path)?
+    const result = write(bd, file, data)
+    _ = unsafe { file.close() }
+    return result
+}
+
+/// File descriptors ride in the reader/writer context pointer.
+/// Convert through the pointer-sized integer type, not i64, so
+/// this checks on 32-bit targets such as wasm32 as well.
+fn fd_from_ctx(ctx: *u8): i64 {
+    const addr: usize = unsafe { @ptr_cast(ctx) }
+    return i64(addr)
+}
+
+fn ctx_from_fd(fd: i64): *u8 {
+    const ctx: *u8 = unsafe { @ptr_cast(usize(fd)) }
+    return ctx
+}
+
+fn file_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | io.IoError | backdrop.BackdropError {
+    const fd = fd_from_ctx(ctx)
+    const r = unsafe { __va_host_read_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return io.IoError.ReadFailed }
+    return usize(r)
+}
+
+fn file_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | io.IoError | backdrop.BackdropError {
+    const fd = fd_from_ctx(ctx)
+    const r = unsafe { __va_host_write_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return io.IoError.WriteFailed }
+    return usize(r)
+}
+
+fn file_flush(bd: backdrop.Backdrop, ctx: *u8): void | io.IoError | backdrop.BackdropError {
+    const r = unsafe { __va_host_flush_bd(bd.raw_node(), fd_from_ctx(ctx)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return io.IoError.WriteFailed }
+    return
+}
+
+/// The `io.Reader` view of this file. The file must stay open
+/// while the reader is in use. The backdrop is per call, passed
+/// to `read(bd, buf)`; it is never stored in the reader.
+pub(package) fn file_reader(self: File): io.Reader {
+    const ctx = ctx_from_fd(self.fd)
+    return unsafe { io.reader_from_raw(ctx, file_read) }
+}
+
+/// The `io.Writer` view of this file. The backdrop is per call,
+/// passed to `write(bd, data)` and `flush(bd)`; never stored.
+pub(package) fn file_writer(self: File): io.Writer {
+    const ctx = ctx_from_fd(self.fd)
+    return unsafe { io.writer_from_raw(ctx, file_write, file_flush) }
+}
+
+test "fs round trip" {
+    const bd = backdrop.root()
+    const path = "/tmp/va-fs-test.txt"
+    assert(!@is_error(write_file(bd, path, mem.bytes_from_str("hello fs"))), "write_file")
+    assert(!@is_error(exists(bd, path)), "exists ok")
+    const file = open(bd, path)
+    assert(!@is_error(file), "open")
+    if !@is_error(file) {
+        var buf: [16]u8
+        const n = read(bd, file, buf[0..16])
+        assert(!@is_error(n), "read ok")
+        if !@is_error(n) { assert(n == 8, "read count") }
+        assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
+        assert(!@is_error(unsafe { file.close() }), "close")
+    }
+    assert(!@is_error(remove(bd, path)), "remove")
+    assert(@is_error(open(bd, path)), "gone")
+    assert(@is_error(open(bd, path)), "open missing errors")
+}
