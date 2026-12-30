@@ -311,7 +311,10 @@ edition = "2026"
   empty.
 
 The entry point is `src/main.va` for a program and `src/lib.va` for a
-library. A single `.va` file with a `main` function also runs without
+library. The standard library packages are built this way too: each one
+is a directory such as `stdlib/mem/` with its own `va.toml` and
+`src/lib.va`, and sibling packages it imports are path dependencies in
+its manifest. A single `.va` file with a `main` function also runs without
 any manifest, as every example so far has; you only need a package
 when you want dependencies or a library others can import.
 
