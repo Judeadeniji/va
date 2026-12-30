@@ -284,6 +284,10 @@ type ctx = {
      through as must-consume out-parameters (D-CTL-9). *)
   out_params : (string * int list) list;
   borrow_receiver : bool;
+  (* Inside a channel instantiation, loading the queued value out
+     of its slot is the move the channel exists to make; the
+     storage rejection applies to user storage, not the queue. *)
+  channel_internal : bool;
   (* Value ids derived from this function's parameters, so a store
      through an out-parameter address is a tracked transfer to the
      caller's slot rather than untracked pointer storage. *)
@@ -933,7 +937,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
            duplicates the obligation: the element stays in place and
            can be copied out and finished again. *)
         match instr.Mir.iresult with
-        | Some result when must_consume ctx result.Mir.vty ->
+        | Some result
+          when must_consume ctx result.Mir.vty && not ctx.channel_internal ->
             report ctx
               (storage_diag span "a slice, array, or pointer element"
                  result.Mir.vty);

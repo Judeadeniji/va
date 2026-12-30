@@ -518,6 +518,13 @@ claim #[synchronized].
   >     const src4 = pair4.1
   >     const bd4 = owned4.backdrop()
   >     const sent = tx.send(backdrop.root(), src4)
+  >     var channel_sent = false
+  >     if sent == null {
+  >         channel_sent = true
+  >     } else {
+  >         const returned = sent.?.value
+  >         returned.close()
+  >     }
   >     const got = rx.recv(backdrop.root())
   >     if @is_error(got) {
   >         owned4.close()
@@ -526,7 +533,7 @@ claim #[synchronized].
   >     const received = got
   >     received.cancel()
   >     received.close()
-  >     const channel_canceled = sent == null && bd4.is_done()
+  >     const channel_canceled = channel_sent && bd4.is_done()
   >     owned4.close()
   >     // Scope capture of a clone; parent keeps the original.
   >     const pair5 = backdrop.with_cancel(alloc)?

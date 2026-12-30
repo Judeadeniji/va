@@ -282,6 +282,10 @@ let check_fn target decls out_params (fn : Mir.fn) =
         diags = [];
         out_params;
         borrow_receiver;
+        channel_internal =
+          List.exists
+            (fun prefix -> String.starts_with ~prefix fn.Mir.fname)
+            [ "Sender$"; "Receiver$"; "channel_" ];
         param_values = snd (param_derived decls fn);
       }
     in

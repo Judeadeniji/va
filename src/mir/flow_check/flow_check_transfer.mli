@@ -33,6 +33,7 @@ type ctx = {
   mutable diags : Diagnostic.t list;
   out_params : (string * int list) list;
   borrow_receiver : bool;
+  channel_internal : bool;
   param_values : int list;
 }
 
