@@ -1,0 +1,1799 @@
+/// Allocators: fixed buffer, growing arena, page, general-purpose,
+/// and debug.
+///
+/// There is no global allocator and no hidden heap. Every allocator
+/// is an explicit value the caller creates, keeps alive while its
+/// allocations live, and tears down explicitly.
+///
+/// - `fixed(buf)` bumps through a caller-provided buffer.
+/// - `arena(backing, capacity)` bumps through chunks from a backing
+///   allocator, growing by adding chunks, and releases everything
+///   at once with `reset()` or `deinit()` on the arena.
+/// - `page()` asks the operating system for whole pages, one
+///   mapping per allocation. Stateless and thread-safe. Hosted
+///   only; rejected in freestanding builds.
+/// - `gpa()` is a general-purpose size-class allocator over the
+///   page allocator, locked, thread-safe. Hosted only.
+/// - `debug(backing)` wraps another allocator and detects double
+///   free, foreign free, length/alignment mismatch, use of a freed
+///   block in resize/remap, canary corruption, and leaks at
+///   `deinit()` on the debug allocator. Detection is not prevention: it reports
+///   contract violations, it does not make them impossible.
+///
+/// `fixed` and `arena` are single-threaded: do not share one, or an
+/// `Allocator` value made from one, across threads without external
+/// synchronization. `page` and `gpa` are thread-safe. `debug`
+/// locks its bookkeeping and inherits its backing allocator's
+/// limits. Reset, deinit, and free invalidate allocations exactly
+/// as documented per allocator; using an invalidated allocation is
+/// a contract violation that can corrupt memory.
+///
+/// No libc is used by default: page mappings come from raw OS
+/// interfaces (Linux syscalls, Windows `VirtualAlloc`, macOS and
+/// FreeBSD `mmap` through the OS library), never `malloc`.
+
+const mem = @import("mem")
+const builtin = @import("builtin")
+
+extern "c" fn __va_host_page_size(): i64
+extern "c" fn __va_host_mmap(len: i64): [*]u8
+extern "c" fn __va_host_munmap(p: [*]u8, len: i64): i64
+extern "c" fn __va_host_mremap(p: [*]u8, old: i64, new: i64): [*]u8
+extern "c" fn __va_host_lock(word: *i32): void
+extern "c" fn __va_host_unlock(word: *i32): void
+
+fn addr_of(p: [*]u8): usize {
+    const addr: usize = unsafe { @ptr_cast(p) }
+    return addr
+}
+
+fn ptr_of(addr: usize): [*]u8 {
+    var p: [*]u8 = unsafe { @ptr_cast(addr) }
+    return p
+}
+
+fn load_usize(addr: usize): usize {
+    var slot: [*]usize = unsafe { @ptr_cast(addr) }
+    return unsafe { slot[0] }
+}
+
+fn store_usize(addr: usize, value: usize): void {
+    var slot: [*]usize = unsafe { @ptr_cast(addr) }
+    unsafe { slot[0] = value }
+    return
+}
+
+// Word-at-a-time copy and fill, mirroring mem's primitives: the
+// byte loops these replace made debug poison fills and remap
+// copies cost a byte per iteration. Callers copy into a fresh
+// allocation, so the regions never overlap.
+fn copy_bytes(dst: [*]u8, src: [*]u8, len: usize): void {
+    const dst_addr = addr_of(dst)
+    const src_addr = addr_of(src)
+    var i: usize = 0
+    while i + 32 <= len {
+        const s0: *u64 = unsafe { @ptr_cast(src_addr + i) }
+        const s1: *u64 = unsafe { @ptr_cast(src_addr + i + 8) }
+        const s2: *u64 = unsafe { @ptr_cast(src_addr + i + 16) }
+        const s3: *u64 = unsafe { @ptr_cast(src_addr + i + 24) }
+        const d0: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+        const d1: *u64 = unsafe { @ptr_cast(dst_addr + i + 8) }
+        const d2: *u64 = unsafe { @ptr_cast(dst_addr + i + 16) }
+        const d3: *u64 = unsafe { @ptr_cast(dst_addr + i + 24) }
+        unsafe { @unaligned_store(d0, @unaligned_load(s0)) }
+        unsafe { @unaligned_store(d1, @unaligned_load(s1)) }
+        unsafe { @unaligned_store(d2, @unaligned_load(s2)) }
+        unsafe { @unaligned_store(d3, @unaligned_load(s3)) }
+        i = i + 32
+    }
+    while i + 8 <= len {
+        const sp: *u64 = unsafe { @ptr_cast(src_addr + i) }
+        const dp: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+        unsafe { @unaligned_store(dp, @unaligned_load(sp)) }
+        i = i + 8
+    }
+    while i < len {
+        unsafe { dst[i] = src[i] }
+        i = i + 1
+    }
+    return
+}
+
+fn fill_bytes(dst: [*]u8, len: usize, value: u8): void {
+    const pattern = u64(value) * 0x0101010101010101
+    const dst_addr = addr_of(dst)
+    var i: usize = 0
+    while i + 32 <= len {
+        const d0: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+        const d1: *u64 = unsafe { @ptr_cast(dst_addr + i + 8) }
+        const d2: *u64 = unsafe { @ptr_cast(dst_addr + i + 16) }
+        const d3: *u64 = unsafe { @ptr_cast(dst_addr + i + 24) }
+        unsafe { @unaligned_store(d0, pattern) }
+        unsafe { @unaligned_store(d1, pattern) }
+        unsafe { @unaligned_store(d2, pattern) }
+        unsafe { @unaligned_store(d3, pattern) }
+        i = i + 32
+    }
+    while i + 8 <= len {
+        const dp: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+        unsafe { @unaligned_store(dp, pattern) }
+        i = i + 8
+    }
+    while i < len {
+        unsafe { dst[i] = value }
+        i = i + 1
+    }
+    return
+}
+
+fn checked_add(a: usize, b: usize): ?usize {
+    if a > ~usize(0) - b { return null }
+    return a + b
+}
+
+fn null_ctx(): *u8 {
+    var ctx: *u8 = unsafe { @ptr_cast(0) }
+    return ctx
+}
+
+fn lock_word(word: *i32): void {
+    unsafe { __va_host_lock(word) }
+    return
+}
+
+fn unlock_word(word: *i32): void {
+    unsafe { __va_host_unlock(word) }
+    return
+}
+
+// ---------------------------------------------------------------------
+// Fixed buffer allocator
+// ---------------------------------------------------------------------
+
+pub struct Fixed {
+    buf: []u8,
+    offset: usize
+}
+
+pub fn fixed(buf: []u8): Fixed {
+    return Fixed { buf: buf, offset: 0 }
+}
+
+fn fixed_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var state: *Fixed = unsafe { @ptr_cast(ctx) }
+    if state.buf.len == 0 { return mem.AllocError.OutOfMemory }
+    const base: usize = unsafe { @ptr_cast(&state.buf[0]) }
+    if state.offset > ~usize(0) - base { return mem.AllocError.OutOfMemory }
+    const aligned = mem.align_up_checked(base + state.offset, align)
+    if aligned == null { return mem.AllocError.OutOfMemory }
+    const start = aligned.? - base
+    if start > state.buf.len || len > state.buf.len - start {
+        return mem.AllocError.OutOfMemory
+    }
+    state.offset = start + len
+    var out: [*]u8 = unsafe { @ptr_cast(aligned.?) }
+    return out
+}
+
+fn fixed_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !mem.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    var state: *Fixed = unsafe { @ptr_cast(ctx) }
+    if state.buf.len == 0 { return false }
+    const base: usize = unsafe { @ptr_cast(&state.buf[0]) }
+    const start: usize = unsafe { @ptr_cast(buf) }
+    if start < base { return false }
+    const rel = start - base
+    if rel > state.offset { return false }
+    if old != state.offset - rel { return false }
+    if new > state.buf.len - rel { return false }
+    state.offset = rel + new
+    return true
+}
+
+fn fixed_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !mem.is_power_of_two(align) { return null }
+    if new == 0 {
+        if old > 0 { _ = fixed_resize(ctx, buf, old, 0, align) }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    if old == 0 {
+        const fresh = fixed_alloc(ctx, new, align)
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    if fixed_resize(ctx, buf, old, new, align) { return buf }
+    return null
+}
+
+fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    _ = ctx
+    _ = buf
+    _ = len
+    _ = align
+    return
+}
+
+/// The `mem.Allocator` view of this fixed buffer. The allocator
+/// borrows the `Fixed` value, so keep it alive while in use.
+/// Resize and remap only work for the most recent allocation;
+/// remap of anything else returns null and leaves it valid.
+/// Individual frees do nothing; `reset` reclaims everything.
+pub fn allocator(self: *Fixed): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return unsafe { mem.allocator_from_raw(ctx, fixed_alloc, fixed_resize, fixed_remap, fixed_free) }
+}
+
+/// Bytes handed out so far, including alignment padding.
+pub fn used(self: *Fixed): usize {
+    return self.offset
+}
+
+/// Bytes not yet handed out. Alignment padding comes out of this,
+/// so an allocation can fail with bytes still remaining.
+pub fn remaining(self: *Fixed): usize {
+    if self.offset >= self.buf.len { return 0 }
+    return self.buf.len - self.offset
+}
+
+/// True when `ptr` points inside this fixed buffer. A debugging
+/// aid; it says nothing about whether the pointer is a live
+/// allocation.
+pub fn owns(self: *Fixed, ptr: [*]u8): bool {
+    if self.buf.len == 0 { return false }
+    const base: usize = unsafe { @ptr_cast(&self.buf[0]) }
+    const addr = addr_of(ptr)
+    return addr >= base && addr < base + self.buf.len
+}
+
+/// Rewind to the start. Everything allocated so far is invalidated.
+pub fn reset(self: *Fixed): void {
+    self.offset = 0
+    return
+}
+
+// ---------------------------------------------------------------------
+// Page allocator
+//
+// One OS mapping per allocation. The mapping base, its length, and
+// the usable capacity are stored in a 32-byte header immediately
+// before the returned pointer, never recomputed from the length
+// and alignment the caller passes back: for an over-aligned
+// allocation the offset from the mapping base varies with the
+// address the OS chose. On Linux, unused head pages before the
+// header page are trimmed at allocation time and tail pages are
+// released when a shrink crosses a page boundary. On Windows the
+// mapping is released with `VirtualFree` at the exact stored base
+// (`MEM_RELEASE` allows no partial release), so the mapping is
+// kept whole until free; shrink only changes the recorded length.
+// ---------------------------------------------------------------------
+
+const PAGE_MAGIC: usize = 0x56415047454d454d
+
+struct PageHeader {
+    base: usize,
+    map_len: usize,
+    capacity: usize,
+    ok: bool
+}
+
+fn page_header_write(user: usize, base: usize, map_len: usize, capacity: usize): void {
+    store_usize(user - 32, base)
+    store_usize(user - 24, map_len)
+    store_usize(user - 16, capacity)
+    store_usize(user - 8, PAGE_MAGIC)
+    return
+}
+
+fn page_header_read(user: usize): PageHeader {
+    var header: PageHeader
+    if user < 32 { return header }
+    if load_usize(user - 8) != PAGE_MAGIC { return header }
+    header.base = load_usize(user - 32)
+    header.map_len = load_usize(user - 24)
+    header.capacity = load_usize(user - 16)
+    header.ok = header.base != 0 && header.map_len != 0 && header.base <= user - 32
+    return header
+}
+
+/// The operating system page size in bytes, or 0 where it cannot
+/// be determined. On Linux this is read from the auxiliary vector;
+/// on Windows from `GetSystemInfo`.
+pub fn page_size(): usize {
+    const size = unsafe { __va_host_page_size() }
+    if size <= 0 { return 0 }
+    return usize(size)
+}
+
+fn page_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    _ = ctx
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    const ps = page_size()
+    if ps == 0 { return mem.AllocError.OutOfMemory }
+    // Room for the header, the alignment waste, and the block.
+    const with_header = checked_add(len, 32)
+    if with_header == null { return mem.AllocError.OutOfMemory }
+    const total = checked_add(with_header.?, align)
+    if total == null { return mem.AllocError.OutOfMemory }
+    const rounded = mem.align_up_checked(total.?, ps)
+    if rounded == null { return mem.AllocError.OutOfMemory }
+    const map_len = rounded.?
+    if map_len > 9223372036854775807 { return mem.AllocError.OutOfMemory }
+    const raw = unsafe { __va_host_mmap(i64(map_len)) }
+    if raw == null { return mem.AllocError.OutOfMemory }
+    var base = addr_of(raw)
+    var kept_len = map_len
+    const user = mem.align_up(base + 32, align)
+    if builtin.os == builtin.Os.linux {
+        // Trim whole unused pages before the header page.
+        const head_end = mem.align_down(user - 32, ps)
+        if head_end > base {
+            _ = unsafe { __va_host_munmap(ptr_of(base), i64(head_end - base)) }
+            kept_len = kept_len - (head_end - base)
+            base = head_end
+        }
+    }
+    const capacity = base + kept_len - user
+    page_header_write(user, base, kept_len, capacity)
+    return ptr_of(user)
+}
+
+fn page_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    _ = ctx
+    if !mem.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    const user = addr_of(buf)
+    var header = page_header_read(user)
+    if !header.ok { return false }
+    if new > header.capacity { return false }
+    if new < old && builtin.os == builtin.Os.linux {
+        // Release tail pages the shrink no longer needs. The
+        // capacity shrinks with them, so growing back past the
+        // trim point needs remap, not resize. On Windows the
+        // mapping is kept whole: MEM_RELEASE cannot trim.
+        const ps = page_size()
+        if ps != 0 {
+            const keep_end = mem.align_up(user + new, ps)
+            const map_end = header.base + header.map_len
+            if keep_end < map_end && keep_end >= user {
+                _ = unsafe { __va_host_munmap(ptr_of(keep_end), i64(map_end - keep_end)) }
+                header.map_len = keep_end - header.base
+                header.capacity = keep_end - user
+                page_header_write(user, header.base, header.map_len, header.capacity)
+            }
+        }
+    }
+    return true
+}
+
+fn page_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    _ = ctx
+    if !mem.is_power_of_two(align) { return null }
+    if new == 0 {
+        if old > 0 { page_free(ctx, buf, old, align) }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    if old == 0 {
+        const fresh = page_alloc(ctx, new, align)
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    const user = addr_of(buf)
+    const header = page_header_read(user)
+    if !header.ok { return null }
+    if new <= header.capacity {
+        _ = page_resize(ctx, buf, old, new, align)
+        return buf
+    }
+    const ps = page_size()
+    if ps != 0 && align <= ps && builtin.os == builtin.Os.linux {
+        // Grow the mapping itself where the OS allows it. The
+        // header offset from the base is preserved by mremap, but
+        // the kernel only page-aligns the new base, so this path
+        // can only promise alignment up to the page size. An
+        // over-aligned block that mremap moves would land at an
+        // arbitrary page offset and lose its alignment; those
+        // grows take the allocate-copy-free path below, which
+        // constructs the alignment from scratch.
+        const offset = user - header.base
+        const need = checked_add(offset, new)
+        if need != null {
+            const rounded = mem.align_up_checked(need.?, ps)
+            if rounded != null && rounded.? <= 9223372036854775807 {
+                const moved = unsafe { __va_host_mremap(ptr_of(header.base), i64(header.map_len), i64(rounded.?)) }
+                if moved != null {
+                    const new_base = addr_of(moved)
+                    const new_user = new_base + offset
+                    page_header_write(new_user, new_base, rounded.?, new_base + rounded.? - new_user)
+                    return ptr_of(new_user)
+                }
+            }
+        }
+    }
+    // Fallback: allocate, copy, free. Null leaves the original
+    // allocation valid and owned by the caller.
+    const fresh = page_alloc(ctx, new, align)
+    if @is_error(fresh) { return null }
+    var keep = old
+    if new < old { keep = new }
+    copy_bytes(fresh, buf, keep)
+    page_free(ctx, buf, old, align)
+    return fresh
+}
+
+fn page_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    _ = ctx
+    _ = align
+    if len == 0 { return }
+    const header = page_header_read(addr_of(buf))
+    if !header.ok { return }
+    // Release at the stored mapping base, which on Windows is the
+    // exact VirtualAlloc base MEM_RELEASE requires, and on Linux
+    // is the base after any head trim.
+    _ = unsafe { __va_host_munmap(ptr_of(header.base), i64(header.map_len)) }
+    return
+}
+
+/// A stateless, thread-safe allocator that asks the operating
+/// system for whole pages: one mapping per allocation, rounded up
+/// to a page multiple. Alignment above the page size is served by
+/// over-mapping; the mapping base is stored in a header before the
+/// block, so free and remap never recompute it from length and
+/// alignment. Fresh pages are zeroed by the OS. This is the
+/// allocator to back an arena or the GPA with, and the right tool
+/// for large blocks; for many small allocations use `gpa`.
+/// Hosted only: using it in a freestanding build is an error.
+pub fn page(): mem.Allocator {
+    var ctx: *u8 = unsafe { @ptr_cast(0) }
+    return unsafe { mem.allocator_from_raw(ctx, page_alloc, page_resize, page_remap, page_free) }
+}
+
+/// The page allocator as a `mem.ThreadSafeAllocator`: stateless and
+/// thread-safe, so synchronization primitives accept it.
+pub fn page_thread_safe(): mem.ThreadSafeAllocator {
+    return unsafe { mem.thread_safe_allocator_unchecked(page()) }
+}
+
+// ---------------------------------------------------------------------
+// Growing arena
+//
+// A chain of chunks from a backing allocator. Each chunk carries a
+// 64-byte header (previous/next chunk pointer and length) before
+// its usable space. Allocation bumps through the current chunk;
+// when it fills, the arena moves to the next retained chunk or
+// allocates a new one, doubling the chunk size up to 1 MiB.
+// Individual frees do nothing. `reset()` rewinds to the first
+// chunk and keeps the chain for reuse; `reset_free()` releases
+// every chunk but the first; `deinit()` releases all of them.
+// ---------------------------------------------------------------------
+
+const ARENA_HEADER: usize = 64
+const ARENA_MAX_CHUNK: usize = 1048576
+
+pub struct Arena {
+    backing: mem.Allocator,
+    chunk: [*]u8,
+    chunk_len: usize,
+    inner: Fixed,
+    next_capacity: usize
+}
+
+fn arena_chunk_prev(chunk: [*]u8): [*]u8 {
+    return ptr_of(load_usize(addr_of(chunk)))
+}
+
+fn arena_chunk_prev_len(chunk: [*]u8): usize {
+    return load_usize(addr_of(chunk) + 8)
+}
+
+fn arena_chunk_next(chunk: [*]u8): [*]u8 {
+    return ptr_of(load_usize(addr_of(chunk) + 16))
+}
+
+fn arena_chunk_own_len(chunk: [*]u8): usize {
+    return load_usize(addr_of(chunk) + 32)
+}
+
+fn arena_set_inner(self: *Arena): void {
+    const usable = if self.chunk_len > ARENA_HEADER { self.chunk_len - ARENA_HEADER } else { usize(0) }
+    const view = unsafe { mem.slice_from_ptr(u8, ptr_of(addr_of(self.chunk) + ARENA_HEADER), usable) }
+    self.inner = fixed(view)
+    return
+}
+
+fn arena_new_chunk(self: *Arena, capacity: usize): bool {
+    const total = checked_add(capacity, ARENA_HEADER)
+    if total == null { return false }
+    var backing = self.backing
+    const raw = unsafe { mem.allocator_raw_alloc(backing, total.?, 16) }
+    if @is_error(raw) { return false }
+    const base = addr_of(raw)
+    store_usize(base, addr_of(self.chunk))
+    store_usize(base + 8, self.chunk_len)
+    store_usize(base + 16, 0)
+    store_usize(base + 24, 0)
+    store_usize(base + 32, total.?)
+    if self.chunk != null {
+        store_usize(addr_of(self.chunk) + 16, base)
+        store_usize(addr_of(self.chunk) + 24, total.?)
+    }
+    self.chunk = raw
+    self.chunk_len = total.?
+    arena_set_inner(self)
+    var doubled = capacity * 2
+    if doubled < capacity || doubled > ARENA_MAX_CHUNK { doubled = ARENA_MAX_CHUNK }
+    if capacity > ARENA_MAX_CHUNK { doubled = ARENA_MAX_CHUNK }
+    self.next_capacity = doubled
+    return true
+}
+
+/// An arena whose first chunk holds `capacity` usable bytes from
+/// `backing`. A zero capacity defers the first chunk to the first
+/// allocation. The arena grows by adding chunks as needed, so
+/// capacity is a starting size, not a limit.
+pub fn arena(backing: mem.Allocator, capacity: usize): Arena | mem.AllocError {
+    var state: Arena
+    state.backing = backing
+    state.chunk = ptr_of(0)
+    state.chunk_len = 0
+    state.inner = fixed(mem.empty_slice(u8))
+    state.next_capacity = if capacity > 256 { capacity } else { 256 }
+    if capacity > 0 {
+        if !arena_new_chunk(&state, capacity) {
+            return mem.AllocError.OutOfMemory
+        }
+    }
+    return state
+}
+
+fn arena_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    var attempts: usize = 0
+    while attempts < 64 {
+        attempts = attempts + 1
+        if state.chunk != null {
+            const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+            const result = fixed_alloc(inner, len, align)
+            if !@is_error(result) { return result }
+            // Current chunk is full. Reuse a retained next chunk
+            // when one exists (the reset path), else grow.
+            const next = arena_chunk_next(state.chunk)
+            if next != null {
+                state.chunk = next
+                state.chunk_len = arena_chunk_own_len(next)
+                arena_set_inner(state)
+                continue
+            }
+        }
+        var capacity = state.next_capacity
+        const need = checked_add(len, align)
+        if need == null { return mem.AllocError.OutOfMemory }
+        if capacity < need.? { capacity = need.? }
+        if !arena_new_chunk(state, capacity) {
+            return mem.AllocError.OutOfMemory
+        }
+    }
+    return mem.AllocError.OutOfMemory
+}
+
+fn arena_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    if state.chunk == null { return false }
+    const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+    return fixed_resize(inner, buf, old, new, align)
+}
+
+fn arena_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    if state.chunk == null { return null }
+    const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+    return fixed_remap(inner, buf, old, new, align)
+}
+
+fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    _ = ctx
+    _ = buf
+    _ = len
+    _ = align
+    return
+}
+
+/// The `mem.Allocator` view of this arena. Resize and remap only
+/// work for the most recent allocation in the current chunk;
+/// anything else reports failure and stays valid, so containers
+/// grow through the allocate-copy path. Individual frees do
+/// nothing; reset or deinit reclaims everything at once.
+pub(package) fn arena_allocator(self: *Arena): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return unsafe { mem.allocator_from_raw(ctx, arena_alloc, arena_resize, arena_remap, arena_free) }
+}
+
+fn arena_first_chunk(self: *Arena): void {
+    while self.chunk != null {
+        const prev = arena_chunk_prev(self.chunk)
+        if prev == null { break }
+        self.chunk_len = arena_chunk_prev_len(self.chunk)
+        self.chunk = prev
+    }
+    if self.chunk != null { arena_set_inner(self) }
+    return
+}
+
+/// Total bytes reserved from the backing allocator across every
+/// chunk, headers included.
+pub(package) fn arena_reserved(self: *Arena): usize {
+    if self.chunk == null { return 0 }
+    var total: usize = 0
+    var chunk = self.chunk
+    var len = self.chunk_len
+    while true {
+        total = total + len
+        const prev = arena_chunk_prev(chunk)
+        if prev == null { break }
+        len = arena_chunk_prev_len(chunk)
+        chunk = prev
+    }
+    chunk = arena_chunk_next(self.chunk)
+    while chunk != null {
+        total = total + arena_chunk_own_len(chunk)
+        chunk = arena_chunk_next(chunk)
+    }
+    return total
+}
+
+/// Rewind to the first chunk, keeping every chunk for reuse.
+/// Everything allocated from the arena is invalidated.
+pub(package) fn arena_reset(self: *Arena): void {
+    arena_first_chunk(self)
+    if self.chunk != null {
+        var doubled = (self.chunk_len - ARENA_HEADER) * 2
+        if doubled > ARENA_MAX_CHUNK { doubled = ARENA_MAX_CHUNK }
+        if doubled < 256 { doubled = 256 }
+        self.next_capacity = doubled
+    }
+    return
+}
+
+/// Rewind and release every chunk except the first back to the
+/// backing allocator. Everything allocated is invalidated.
+pub(package) fn arena_reset_free(self: *Arena): void {
+    arena_first_chunk(self)
+    if self.chunk == null { return }
+    var backing = self.backing
+    var chunk = arena_chunk_next(self.chunk)
+    while chunk != null {
+        const next = arena_chunk_next(chunk)
+        const len = arena_chunk_own_len(chunk)
+        unsafe { mem.free_bytes(backing, chunk, len, 16) }
+        chunk = next
+    }
+    store_usize(addr_of(self.chunk) + 16, 0)
+    store_usize(addr_of(self.chunk) + 24, 0)
+    arena_reset(self)
+    return
+}
+
+/// Release every chunk to the backing allocator. Everything
+/// allocated from the arena is invalidated, and the arena must
+/// not be used again.
+pub(package) fn arena_deinit(self: *Arena): void {
+    arena_first_chunk(self)
+    var backing = self.backing
+    var chunk = self.chunk
+    var len = self.chunk_len
+    while chunk != null {
+        const next = arena_chunk_next(chunk)
+        const next_len = if next != null { arena_chunk_own_len(next) } else { usize(0) }
+        unsafe { mem.free_bytes(backing, chunk, len, 16) }
+        chunk = next
+        len = next_len
+    }
+    self.chunk = ptr_of(0)
+    self.chunk_len = 0
+    self.inner = fixed(mem.empty_slice(u8))
+    return
+}
+
+// ---------------------------------------------------------------------
+// General-purpose allocator
+//
+// Size-class free lists over the page allocator. Classes are
+// powers of two from 16 to 32 KiB; each class carves 64 KiB chunks
+// (aligned to their size, so a slot's chunk header is found by
+// aligning the slot address down) into slots. Requests above
+// 32 KiB, or with alignment above 16, go straight to the page
+// allocator. One lock guards the class lists; there are no
+// per-thread caches. Empty chunks are returned to the OS once a
+// class holds more than one of them, bounding retained memory.
+// ---------------------------------------------------------------------
+
+const GPA_CLASSES: usize = 12
+const GPA_MAX_CLASS: usize = 32768
+const GPA_CHUNK: usize = 65536
+const GPA_HEADER: usize = 64
+
+pub struct Gpa {
+    lock_word: i32,
+    free_lists: [12][*]u8,
+    empty_chunks: [12]usize,
+    chunks: [*]u8,
+    live_bytes: usize,
+    live_allocations: usize,
+    pages_held: usize
+}
+
+/// Live counters for a `Gpa`: bytes and allocations currently
+/// handed out, and OS pages held in carved chunks.
+pub struct GpaStats {
+    pub live_bytes: usize,
+    pub live_allocations: usize,
+    pub pages_held: usize
+}
+
+/// A fresh general-purpose allocator. Keep the value alive while
+/// its allocations live; call `deinit()` to return its chunks.
+pub fn gpa(): Gpa {
+    var state: Gpa
+    return state
+}
+
+// Size classes are powers of two from 16 (index 0) to 32 KiB
+// (index 11), so the index is one bit count, not a search loop
+// on every alloc and free.
+fn gpa_class_index_for_len(len: usize): usize {
+    if len <= 16 { return 0 }
+    return 60 - @clz(len - 1)
+}
+
+fn gpa_class_index(class: usize): usize {
+    if class <= 16 { return 0 }
+    const index = @ctz(class) - 4
+    if index >= GPA_CLASSES { return GPA_CLASSES - 1 }
+    return index
+}
+
+fn gpa_page_path(len: usize, align: usize): bool {
+    return len > GPA_MAX_CLASS || align > 16
+}
+
+fn gpa_chunk_pages(): usize {
+    const ps = page_size()
+    if ps == 0 { return 16 }
+    return GPA_CHUNK / ps
+}
+
+fn gpa_alloc_locked(self: *Gpa, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if gpa_page_path(len, align) {
+        var pages = page()
+        const raw = unsafe { mem.allocator_raw_alloc(pages, len, align) }
+        if @is_error(raw) { return raw }
+        self.live_bytes = self.live_bytes + len
+        self.live_allocations = self.live_allocations + 1
+        return raw
+    }
+    const index = gpa_class_index_for_len(len)
+    const class = usize(16) << index
+    if self.free_lists[index] != null {
+        const slot = self.free_lists[index]
+        self.free_lists[index] = ptr_of(load_usize(addr_of(slot)))
+        const chunk = mem.align_down(addr_of(slot), GPA_CHUNK)
+        const live = load_usize(chunk + 8)
+        if live == 0 { self.empty_chunks[index] = self.empty_chunks[index] - 1 }
+        store_usize(chunk + 8, live + 1)
+        self.live_bytes = self.live_bytes + len
+        self.live_allocations = self.live_allocations + 1
+        return slot
+    }
+    var pages = page()
+    const raw = unsafe { mem.allocator_raw_alloc(pages, GPA_CHUNK, GPA_CHUNK) }
+    if @is_error(raw) { return raw }
+    const base = addr_of(raw)
+    store_usize(base, class)
+    store_usize(base + 8, 1)
+    store_usize(base + 16, addr_of(self.chunks))
+    self.chunks = raw
+    self.pages_held = self.pages_held + gpa_chunk_pages()
+    // Push every slot after the first onto the free list.
+    var offset = GPA_HEADER + class
+    while offset + class <= GPA_CHUNK {
+        const slot = base + offset
+        store_usize(slot, addr_of(self.free_lists[index]))
+        self.free_lists[index] = ptr_of(slot)
+        offset = offset + class
+    }
+    self.live_bytes = self.live_bytes + len
+    self.live_allocations = self.live_allocations + 1
+    return ptr_of(base + GPA_HEADER)
+}
+
+fn gpa_release_chunk(self: *Gpa, chunk: usize, index: usize): void {
+    // Remove this chunk's slots from the class free list.
+    var kept: [*]u8 = ptr_of(0)
+    var slot = self.free_lists[index]
+    while slot != null {
+        const next = ptr_of(load_usize(addr_of(slot)))
+        if mem.align_down(addr_of(slot), GPA_CHUNK) != chunk {
+            store_usize(addr_of(slot), addr_of(kept))
+            kept = slot
+        }
+        slot = next
+    }
+    self.free_lists[index] = kept
+    // Unlink from the chunk chain.
+    var link = addr_of(self.chunks)
+    var previous: usize = 0
+    while link != 0 {
+        const next = load_usize(link + 16)
+        if link == chunk {
+            if previous == 0 {
+                self.chunks = ptr_of(next)
+            } else {
+                store_usize(previous + 16, next)
+            }
+            break
+        }
+        previous = link
+        link = next
+    }
+    self.pages_held = self.pages_held - gpa_chunk_pages()
+    page_free(null_ctx(), ptr_of(chunk), GPA_CHUNK, GPA_CHUNK)
+    return
+}
+
+fn gpa_free_locked(self: *Gpa, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    if self.live_bytes >= len { self.live_bytes = self.live_bytes - len } else { self.live_bytes = 0 }
+    if self.live_allocations > 0 { self.live_allocations = self.live_allocations - 1 }
+    if gpa_page_path(len, align) {
+        page_free(null_ctx(), buf, len, align)
+        return
+    }
+    const chunk = mem.align_down(addr_of(buf), GPA_CHUNK)
+    const class = load_usize(chunk)
+    const index = gpa_class_index(class)
+    store_usize(addr_of(buf), addr_of(self.free_lists[index]))
+    self.free_lists[index] = buf
+    const live = load_usize(chunk + 8)
+    if live <= 1 {
+        store_usize(chunk + 8, 0)
+        self.empty_chunks[index] = self.empty_chunks[index] + 1
+        if self.empty_chunks[index] > 1 {
+            self.empty_chunks[index] = self.empty_chunks[index] - 1
+            gpa_release_chunk(self, chunk, index)
+        }
+    } else {
+        store_usize(chunk + 8, live - 1)
+    }
+    return
+}
+
+fn gpa_resize_locked(self: *Gpa, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if gpa_page_path(old, align) {
+        if !gpa_page_path(new, align) { return false }
+        if !page_resize(null_ctx(), buf, old, new, align) { return false }
+    } else {
+        if new > GPA_MAX_CLASS { return false }
+        const chunk = mem.align_down(addr_of(buf), GPA_CHUNK)
+        const class = load_usize(chunk)
+        if new > class { return false }
+    }
+    if new >= old {
+        self.live_bytes = self.live_bytes + (new - old)
+    } else {
+        self.live_bytes = self.live_bytes - (old - new)
+    }
+    return true
+}
+
+fn gpa_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    lock_word(&state.lock_word)
+    const result = gpa_alloc_locked(state, len, align)
+    unlock_word(&state.lock_word)
+    return result
+}
+
+fn gpa_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !mem.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    lock_word(&state.lock_word)
+    const result = gpa_resize_locked(state, buf, old, new, align)
+    unlock_word(&state.lock_word)
+    return result
+}
+
+fn gpa_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !mem.is_power_of_two(align) { return null }
+    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    if new == 0 {
+        if old > 0 { gpa_free(ctx, buf, old, align) }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    lock_word(&state.lock_word)
+    if old > 0 && gpa_resize_locked(state, buf, old, new, align) {
+        unlock_word(&state.lock_word)
+        return buf
+    }
+    const fresh = gpa_alloc_locked(state, new, align)
+    if @is_error(fresh) {
+        unlock_word(&state.lock_word)
+        return null
+    }
+    if old > 0 {
+        var keep = old
+    if new < old { keep = new }
+        copy_bytes(fresh, buf, keep)
+        gpa_free_locked(state, buf, old, align)
+    }
+    unlock_word(&state.lock_word)
+    return fresh
+}
+
+fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    lock_word(&state.lock_word)
+    gpa_free_locked(state, buf, len, align)
+    unlock_word(&state.lock_word)
+    return
+}
+
+/// The `mem.Allocator` view of this GPA. Thread-safe: the value
+/// may be shared across threads, and allocations may be freed on a
+/// different thread than they were made on. Resize succeeds when
+/// the new size fits the same size class (or the page mapping);
+/// remap moves otherwise, and `null` leaves the original valid.
+pub(package) fn gpa_allocator(self: *Gpa): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return unsafe { mem.allocator_from_raw(ctx, gpa_alloc, gpa_resize, gpa_remap, gpa_free) }
+}
+
+/// This GPA as a `mem.ThreadSafeAllocator`. The GPA state must
+/// outlive every allocation made through it.
+pub fn thread_safe_allocator(self: *Gpa): mem.ThreadSafeAllocator {
+    return unsafe { mem.thread_safe_allocator_unchecked(gpa_allocator(self)) }
+}
+
+/// Current live bytes, live allocations, and OS pages held.
+pub(package) fn gpa_stats(self: *Gpa): GpaStats {
+    lock_word(&self.lock_word)
+    const stats = GpaStats { live_bytes: self.live_bytes, live_allocations: self.live_allocations, pages_held: self.pages_held }
+    unlock_word(&self.lock_word)
+    return stats
+}
+
+/// Return every carved chunk to the operating system and report
+/// how many allocations were still live. Live size-class
+/// allocations are invalidated; live page-path allocations (above
+/// 32 KiB or over-aligned) are not tracked by chunk and remain the
+/// caller's to free before deinit. The GPA must not be used again.
+pub(package) fn gpa_deinit(self: *Gpa): usize {
+    lock_word(&self.lock_word)
+    const leaked = self.live_allocations
+    var chunk = self.chunks
+    while chunk != null {
+        const next = ptr_of(load_usize(addr_of(chunk) + 16))
+        page_free(null_ctx(), chunk, GPA_CHUNK, GPA_CHUNK)
+        chunk = next
+    }
+    var index: usize = 0
+    while index < GPA_CLASSES {
+        self.free_lists[index] = ptr_of(0)
+        self.empty_chunks[index] = 0
+        index = index + 1
+    }
+    self.chunks = ptr_of(0)
+    self.live_bytes = 0
+    self.live_allocations = 0
+    self.pages_held = 0
+    unlock_word(&self.lock_word)
+    return leaked
+}
+
+// ---------------------------------------------------------------------
+// Debug allocator
+//
+// A wrapper that records every live allocation and checks the
+// allocator contract on the way back in. It detects double free,
+// foreign free, length and alignment mismatch, resize/remap of a
+// freed or foreign block, and canary corruption, and reports
+// leaks at deinit. A detected violation is counted, remembered in
+// `last_violation()`, and the offending operation is refused
+// or completed with the recorded values, so the backing allocator
+// is not corrupted by the mistake being reported. Poison fills
+// fresh allocations with 0xCD (before the safe helpers zero them,
+// catching reliance on uninitialized reads through unsafe paths)
+// and freed allocations with 0xAA. Canaries guard both ends.
+//
+// This is detection, not prevention, and not proof: use after
+// free through a stale slice is only caught when the poisoned
+// bytes are noticed, and a clean run proves nothing about other
+// inputs. Records are retained until deinit so double frees stay
+// detectable; long-running debug builds pay memory for that. A
+// hash index from pointer to its latest record keeps lookup
+// constant-time instead of scanning every retained record on
+// each free, resize, and remap.
+// ---------------------------------------------------------------------
+
+pub enum DebugViolation {
+    None,
+    DoubleFree,
+    ForeignFree,
+    ForeignOperation,
+    LengthMismatch,
+    AlignmentMismatch,
+    ResizeFreed,
+    RemapFreed,
+    CanaryCorrupted,
+    Leak
+}
+
+/// Debug allocator options: poison fills, and guard canaries.
+pub struct DebugConfig {
+    pub poison: bool,
+    pub canary: bool
+}
+
+struct DebugRecord {
+    ptr: usize,
+    raw_ptr: usize,
+    len: usize,
+    raw_len: usize,
+    align: usize,
+    offset: usize,
+    state: usize
+}
+
+pub struct DebugAllocator {
+    backing: mem.Allocator,
+    lock_word: i32,
+    records: []DebugRecord,
+    record_count: usize,
+    index: []usize,
+    index_used: usize,
+    poison: bool,
+    canary: bool,
+    violations: usize,
+    last_violation: DebugViolation
+}
+
+/// Wrap `backing` with contract checking, poison, and canaries.
+pub fn debug(backing: mem.Allocator): DebugAllocator {
+    return debug_with_config(backing, DebugConfig { poison: true, canary: true })
+}
+
+/// Wrap `backing` with explicit debug options.
+pub fn debug_with_config(backing: mem.Allocator, config: DebugConfig): DebugAllocator {
+    var state: DebugAllocator
+    state.backing = backing
+    state.records = mem.empty_slice(DebugRecord)
+    state.index = mem.empty_slice(usize)
+    state.poison = config.poison
+    state.canary = config.canary
+    state.last_violation = DebugViolation.None
+    return state
+}
+
+fn debug_note(self: *DebugAllocator, kind: DebugViolation): void {
+    self.violations = self.violations + 1
+    self.last_violation = kind
+    return
+}
+
+// The index maps a pointer to its latest record (stored as
+// record index + 1; 0 is empty, all-ones is a tombstone left by
+// a remap that moved). Only the latest record for a pointer can
+// be live, and earlier records for the same pointer are all
+// freed, so one entry per pointer answers both the live lookup
+// and the double-free lookup exactly as a full scan did.
+fn debug_index_slot(self: *DebugAllocator, table: []usize, ptr: usize): usize {
+    const mask = table.len - 1
+    var h = (ptr >> 4) *% 11400714819323198485
+    h = h ^ (h >> 29)
+    var slot = h & mask
+    var tombstone: ?usize = null
+    while true {
+        const entry = table[slot]
+        if entry == 0 {
+            if tombstone != null { return tombstone.? }
+            return slot
+        }
+        if entry == ~usize(0) {
+            if tombstone == null { tombstone = slot }
+        } else if self.records[entry - 1].ptr == ptr {
+            return slot
+        }
+        slot = (slot + 1) & mask
+    }
+    return 0
+}
+
+fn debug_index_put(self: *DebugAllocator, ptr: usize, record: usize): void {
+    const slot = debug_index_slot(self, self.index, ptr)
+    if self.index[slot] == 0 { self.index_used = self.index_used + 1 }
+    self.index[slot] = record + 1
+    return
+}
+
+fn debug_index_remove(self: *DebugAllocator, ptr: usize): void {
+    if self.index.len == 0 { return }
+    const slot = debug_index_slot(self, self.index, ptr)
+    const entry = self.index[slot]
+    if entry != 0 && entry != ~usize(0) {
+        self.index[slot] = ~usize(0)
+    }
+    return
+}
+
+fn debug_index_ensure(self: *DebugAllocator): bool {
+    if self.index.len > 0 && (self.index_used + 1) * 10 <= self.index.len * 7 {
+        return true
+    }
+    var capacity = self.index.len * 2
+    if capacity < 128 { capacity = 128 }
+    var backing = self.backing
+    const table = mem.alloc_slice(usize, backing, capacity)
+    if @is_error(table) { return false }
+    var fresh = table
+    var used: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        const slot = debug_index_slot(self, fresh, self.records[i].ptr)
+        if fresh[slot] == 0 { used = used + 1 }
+        fresh[slot] = i + 1
+        i = i + 1
+    }
+    const old = self.index
+    self.index = fresh
+    self.index_used = used
+    unsafe { mem.free_slice(usize, backing, old) }
+    return true
+}
+
+fn debug_find(self: *DebugAllocator, ptr: usize, state: usize): ?usize {
+    if self.index.len == 0 { return null }
+    const slot = debug_index_slot(self, self.index, ptr)
+    const entry = self.index[slot]
+    if entry == 0 || entry == ~usize(0) { return null }
+    if self.records[entry - 1].state != state { return null }
+    return entry - 1
+}
+
+fn debug_ensure_capacity(self: *DebugAllocator): bool {
+    if self.record_count >= self.records.len {
+        var capacity = self.records.len * 2
+        if capacity < 64 { capacity = 64 }
+        var backing = self.backing
+        const grown = unsafe { mem.grow_slice(DebugRecord, backing, self.records, capacity) }
+        if @is_error(grown) { return false }
+        self.records = grown
+    }
+    return debug_index_ensure(self)
+}
+
+fn debug_offset(self: *DebugAllocator, align: usize): usize {
+    if !self.canary { return 0 }
+    if align > 16 { return align }
+    return 16
+}
+
+fn debug_tail(self: *DebugAllocator): usize {
+    if self.canary { return 16 }
+    return 0
+}
+
+fn debug_canary_write(self: *DebugAllocator, user: usize, len: usize): void {
+    if !self.canary { return }
+    fill_bytes(ptr_of(user - 16), 16, 199)
+    fill_bytes(ptr_of(user + len), 16, 199)
+    return
+}
+
+fn debug_canary_ok(self: *DebugAllocator, user: usize, len: usize): bool {
+    if !self.canary { return true }
+    var i: usize = 0
+    while i < 16 {
+        if unsafe { ptr_of(user - 16)[i] } != 199 { return false }
+        if unsafe { ptr_of(user + len)[i] } != 199 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn debug_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    lock_word(&self.lock_word)
+    if !debug_ensure_capacity(self) {
+        unlock_word(&self.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
+    const offset = debug_offset(self, align)
+    const with_offset = checked_add(len, offset)
+    if with_offset == null {
+        unlock_word(&self.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
+    const raw_len = checked_add(with_offset.?, debug_tail(self))
+    if raw_len == null {
+        unlock_word(&self.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
+    var backing = self.backing
+    const raw = unsafe { mem.allocator_raw_alloc(backing, raw_len.?, align) }
+    if @is_error(raw) {
+        unlock_word(&self.lock_word)
+        return raw
+    }
+    const user = addr_of(raw) + offset
+    if self.poison { fill_bytes(ptr_of(user), len, 205) }
+    debug_canary_write(self, user, len)
+    self.records[self.record_count] = DebugRecord { ptr: user, raw_ptr: addr_of(raw), len: len, raw_len: raw_len.?, align: align, offset: offset, state: 0 }
+    debug_index_put(self, user, self.record_count)
+    self.record_count = self.record_count + 1
+    unlock_word(&self.lock_word)
+    return ptr_of(user)
+}
+
+fn debug_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    lock_word(&self.lock_word)
+    const found = debug_find(self, addr_of(buf), 0)
+    if found == null {
+        if debug_find(self, addr_of(buf), 1) != null {
+            debug_note(self, DebugViolation.DoubleFree)
+        } else {
+            debug_note(self, DebugViolation.ForeignFree)
+        }
+        unlock_word(&self.lock_word)
+        return
+    }
+    const index = found.?
+    const record = self.records[index]
+    if len != record.len { debug_note(self, DebugViolation.LengthMismatch) }
+    if align != record.align { debug_note(self, DebugViolation.AlignmentMismatch) }
+    if !debug_canary_ok(self, record.ptr, record.len) {
+        debug_note(self, DebugViolation.CanaryCorrupted)
+    }
+    if self.poison { fill_bytes(ptr_of(record.ptr), record.len, 170) }
+    self.records[index].state = 1
+    var backing = self.backing
+    unsafe { mem.allocator_raw_free(backing, ptr_of(record.raw_ptr), record.raw_len, record.align) }
+    unlock_word(&self.lock_word)
+    return
+}
+
+fn debug_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !mem.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    lock_word(&self.lock_word)
+    const found = debug_find(self, addr_of(buf), 0)
+    if found == null {
+        if debug_find(self, addr_of(buf), 1) != null {
+            debug_note(self, DebugViolation.ResizeFreed)
+        } else {
+            debug_note(self, DebugViolation.ForeignOperation)
+        }
+        unlock_word(&self.lock_word)
+        return false
+    }
+    const index = found.?
+    const record = self.records[index]
+    if old != record.len {
+        debug_note(self, DebugViolation.LengthMismatch)
+        unlock_word(&self.lock_word)
+        return false
+    }
+    if align != record.align {
+        debug_note(self, DebugViolation.AlignmentMismatch)
+        unlock_word(&self.lock_word)
+        return false
+    }
+    if !debug_canary_ok(self, record.ptr, record.len) {
+        debug_note(self, DebugViolation.CanaryCorrupted)
+        unlock_word(&self.lock_word)
+        return false
+    }
+    const with_offset = checked_add(new, record.offset)
+    if with_offset == null {
+        unlock_word(&self.lock_word)
+        return false
+    }
+    const new_raw_len = checked_add(with_offset.?, debug_tail(self))
+    if new_raw_len == null {
+        unlock_word(&self.lock_word)
+        return false
+    }
+    var backing = self.backing
+    const ok = unsafe { mem.allocator_raw_resize(backing, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
+    if !ok {
+        unlock_word(&self.lock_word)
+        return false
+    }
+    if self.poison && new > old {
+        fill_bytes(ptr_of(record.ptr + old), new - old, 205)
+    }
+    self.records[index].len = new
+    self.records[index].raw_len = new_raw_len.?
+    debug_canary_write(self, record.ptr, new)
+    unlock_word(&self.lock_word)
+    return true
+}
+
+fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !mem.is_power_of_two(align) { return null }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    if new == 0 {
+        if old > 0 { debug_free(ctx, buf, old, align) }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    if old == 0 {
+        const fresh = debug_alloc(ctx, new, align)
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    lock_word(&self.lock_word)
+    const found = debug_find(self, addr_of(buf), 0)
+    if found == null {
+        if debug_find(self, addr_of(buf), 1) != null {
+            debug_note(self, DebugViolation.RemapFreed)
+        } else {
+            debug_note(self, DebugViolation.ForeignOperation)
+        }
+        unlock_word(&self.lock_word)
+        return null
+    }
+    const index = found.?
+    const record = self.records[index]
+    if old != record.len {
+        debug_note(self, DebugViolation.LengthMismatch)
+        unlock_word(&self.lock_word)
+        return null
+    }
+    if align != record.align {
+        debug_note(self, DebugViolation.AlignmentMismatch)
+        unlock_word(&self.lock_word)
+        return null
+    }
+    if !debug_canary_ok(self, record.ptr, record.len) {
+        debug_note(self, DebugViolation.CanaryCorrupted)
+        unlock_word(&self.lock_word)
+        return null
+    }
+    const with_offset = checked_add(new, record.offset)
+    if with_offset == null {
+        unlock_word(&self.lock_word)
+        return null
+    }
+    const new_raw_len = checked_add(with_offset.?, debug_tail(self))
+    if new_raw_len == null {
+        unlock_word(&self.lock_word)
+        return null
+    }
+    if !debug_index_ensure(self) {
+        unlock_word(&self.lock_word)
+        return null
+    }
+    var backing = self.backing
+    const moved = unsafe { mem.allocator_raw_remap(backing, ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
+    if moved == null {
+        unlock_word(&self.lock_word)
+        return null
+    }
+    const user = addr_of(moved.?) + record.offset
+    if self.poison && new > old {
+        fill_bytes(ptr_of(user + old), new - old, 205)
+    }
+    if user != record.ptr { debug_index_remove(self, record.ptr) }
+    self.records[index].ptr = user
+    if user != record.ptr { debug_index_put(self, user, index) }
+    self.records[index].raw_ptr = addr_of(moved.?)
+    self.records[index].len = new
+    self.records[index].raw_len = new_raw_len.?
+    debug_canary_write(self, user, new)
+    unlock_word(&self.lock_word)
+    return ptr_of(user)
+}
+
+/// The `mem.Allocator` view of this debug wrapper. Bookkeeping is
+/// locked; thread safety otherwise inherits the backing allocator.
+pub(package) fn debug_allocator(self: *DebugAllocator): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return unsafe { mem.allocator_from_raw(ctx, debug_alloc, debug_resize, debug_remap, debug_free) }
+}
+
+/// How many contract violations have been detected so far.
+pub(package) fn debug_violations(self: *DebugAllocator): usize {
+    lock_word(&self.lock_word)
+    const count = self.violations
+    unlock_word(&self.lock_word)
+    return count
+}
+
+/// The most recent violation detected, or `DebugViolation.None`.
+pub(package) fn debug_last_violation(self: *DebugAllocator): DebugViolation {
+    lock_word(&self.lock_word)
+    const kind = self.last_violation
+    unlock_word(&self.lock_word)
+    return kind
+}
+
+/// Allocations currently live through this wrapper.
+pub(package) fn debug_live_count(self: *DebugAllocator): usize {
+    lock_word(&self.lock_word)
+    var count: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        if self.records[i].state == 0 { count = count + 1 }
+        i = i + 1
+    }
+    unlock_word(&self.lock_word)
+    return count
+}
+
+/// Bytes currently live through this wrapper, as requested by
+/// callers (canary and offset bytes are not counted).
+pub(package) fn debug_live_bytes(self: *DebugAllocator): usize {
+    lock_word(&self.lock_word)
+    var total: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        if self.records[i].state == 0 { total = total + self.records[i].len }
+        i = i + 1
+    }
+    unlock_word(&self.lock_word)
+    return total
+}
+
+/// End debugging: report how many allocations leaked (still live),
+/// count a leak as a violation when there are any, and release the
+/// bookkeeping. Leaked blocks themselves are not freed; they stay
+/// owned by whoever leaked them. The wrapper must not be used again.
+pub(package) fn debug_deinit(self: *DebugAllocator): usize {
+    lock_word(&self.lock_word)
+    var live: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        if self.records[i].state == 0 { live = live + 1 }
+        i = i + 1
+    }
+    if live > 0 { debug_note(self, DebugViolation.Leak) }
+    const records = self.records
+    const index = self.index
+    self.records = mem.empty_slice(DebugRecord)
+    self.index = mem.empty_slice(usize)
+    self.record_count = 0
+    self.index_used = 0
+    var backing = self.backing
+    unlock_word(&self.lock_word)
+    unsafe { mem.free_slice(DebugRecord, backing, records) }
+    unsafe { mem.free_slice(usize, backing, index) }
+    return live
+}
+
+test "fixed and arena allocators" {
+    var backing: [256]u8
+    var fx = fixed(backing[0..256])
+    var alloc = fx.allocator()
+    assert(mem.is_valid_allocator(alloc), "fixed allocator is valid")
+    const raw = mem.alloc_bytes(alloc, 16, 8)
+    assert(!@is_error(raw), "fixed alloc succeeds")
+    assert(fx.used() >= 16, "fixed tracks use")
+    assert(fx.remaining() <= 240, "fixed tracks remaining")
+    if !@is_error(raw) { assert(fx.owns(raw), "fixed owns its block") }
+    const too_big = mem.alloc_bytes(alloc, 1000, 8)
+    assert(@is_error(too_big), "fixed alloc out of memory")
+    const bad_align = mem.alloc_bytes(alloc, 4, 3)
+    assert(@is_error(bad_align), "fixed alloc bad alignment")
+    unsafe { fx.reset() }
+    assert(fx.used() == 0, "fixed reset rewinds")
+    var items = mem.alloc_slice(i32, alloc, 2)
+    assert(!@is_error(items), "typed alloc succeeds")
+    if !@is_error(items) {
+        var owned_items = items
+        owned_items[0] = 40
+        owned_items[1] = 2
+        var grown = unsafe { mem.resize_slice(i32, alloc, owned_items, 4) }
+        assert(grown != null, "resize last block in place")
+        if grown != null {
+            assert(grown.?[0] + grown.?[1] == 42, "resize keeps values")
+            assert(grown.?[3] == 0, "resize zeroes grown")
+            var shrunk = unsafe { mem.remap_slice(i32, alloc, grown.?, 1) }
+            assert(shrunk != null && shrunk.?[0] == 40, "remap shrink")
+        }
+    }
+    unsafe { fx.reset() }
+    var ar = arena(alloc, 128)
+    assert(!@is_error(ar), "arena creation succeeds")
+    if !@is_error(ar) {
+        var owned = ar
+        var view = owned.allocator()
+        const block = mem.alloc_bytes(view, 32, 8)
+        assert(!@is_error(block), "arena alloc succeeds")
+        unsafe { owned.reset() }
+        unsafe { owned.deinit() }
+    }
+}
+
+test "arena grows, resets, and releases chunks" {
+    var pages = page()
+    var ar = arena(pages, 64)
+    assert(!@is_error(ar), "arena over page succeeds")
+    if @is_error(ar) { return }
+    var owned = ar
+    var view = owned.allocator()
+    var i: usize = 0
+    while i < 40 {
+        var block = mem.alloc_slice(u64, view, 16)
+        assert(!@is_error(block), "arena growth alloc succeeds")
+        if !@is_error(block) { block[15] = u64(i) }
+        i = i + 1
+    }
+    assert(owned.reserved() > 64, "arena reserved grew")
+    const reserved = owned.reserved()
+    unsafe { owned.reset() }
+    var again = mem.alloc_slice(u64, view, 16)
+    assert(!@is_error(again), "arena alloc after reset")
+    assert(owned.reserved() == reserved, "reset keeps chunks")
+    unsafe { owned.reset_free() }
+    assert(owned.reserved() < reserved, "reset_free releases chunks")
+    var large = mem.alloc_bytes(view, 200000, 16)
+    assert(!@is_error(large), "arena large dedicated chunk")
+    unsafe { owned.deinit() }
+}
+
+test "page allocator alignment, resize, remap, free" {
+    assert(page_size() >= 4096, "page size is sane")
+    var pages = page()
+    assert(mem.is_valid_allocator(pages), "page allocator is valid")
+    var small = mem.alloc_slice(u64, pages, 4)
+    assert(!@is_error(small), "page alloc succeeds")
+    if !@is_error(small) {
+        var small_owned = small
+        small_owned[0] = 40
+        small_owned[3] = 2
+        var grown = unsafe { mem.remap_slice(u64, pages, small_owned, 8192) }
+        assert(grown != null, "page remap grows")
+        if grown != null {
+            assert(grown.?[0] + grown.?[3] == 42, "page remap keeps values")
+            assert(grown.?[8191] == 0, "page remap zeroes grown")
+            unsafe { mem.free_slice(u64, pages, grown.?) }
+        }
+    }
+    // Over-aligned: alignment above the page size, freed and
+    // remapped through the stored mapping base.
+    const ps = page_size()
+    var over = mem.alloc_bytes(pages, 64, ps * 16)
+    assert(!@is_error(over), "over-aligned page alloc succeeds")
+    if !@is_error(over) {
+        var over_owned = over
+        assert(mem.ptr_is_aligned(u8, over_owned, ps * 16), "over-aligned pointer is aligned")
+        unsafe { over_owned[0] = 7 }
+        var moved = unsafe { mem.remap_bytes(pages, over_owned, 64, ps * 4, ps * 16) }
+        assert(moved != null, "over-aligned remap succeeds")
+        if moved != null {
+            assert(mem.ptr_is_aligned(u8, moved.?, ps * 16), "remapped pointer stays aligned")
+            assert(unsafe { moved.?[0] } == 7, "over-aligned remap keeps bytes")
+            unsafe { mem.free_bytes(pages, moved.?, ps * 4, ps * 16) }
+        }
+    }
+    var over2 = mem.alloc_bytes(pages, 128, ps * 2)
+    assert(!@is_error(over2), "second over-aligned alloc succeeds")
+    if !@is_error(over2) {
+        var over2_owned = over2
+        assert(mem.ptr_is_aligned(u8, over2_owned, ps * 2), "second over-aligned pointer is aligned")
+        unsafe { mem.free_bytes(pages, over2_owned, 128, ps * 2) }
+    }
+    const bad = mem.alloc_bytes(pages, 16, 3)
+    assert(@is_error(bad), "page bad alignment rejected")
+}
+
+test "gpa size classes, stats, page path" {
+    var state = gpa()
+    var alloc = state.allocator()
+    assert(mem.is_valid_allocator(alloc), "gpa allocator is valid")
+    var a = mem.alloc_slice(u8, alloc, 24)
+    var b = mem.alloc_slice(u8, alloc, 100)
+    var c = mem.alloc_slice(u64, alloc, 1000)
+    assert(!@is_error(a) && !@is_error(b) && !@is_error(c), "gpa allocs succeed")
+    if !@is_error(a) { a[0] = 1 }
+    if !@is_error(b) { b[99] = 2 }
+    if !@is_error(c) { c[999] = 3 }
+    var stats = state.stats()
+    assert(stats.live_allocations == 3, "gpa counts live allocations")
+    assert(stats.live_bytes == 24 + 100 + 8000, "gpa counts live bytes")
+    assert(stats.pages_held > 0, "gpa holds pages")
+    if !@is_error(a) {
+        var grown = unsafe { mem.resize_slice(u8, alloc, a, 32) }
+        assert(grown != null, "gpa resize within class")
+        if grown != null { unsafe { mem.free_slice(u8, alloc, grown.?) } }
+    }
+    if !@is_error(b) {
+        var moved = unsafe { mem.remap_slice(u8, alloc, b, 5000) }
+        assert(moved != null, "gpa remap across classes")
+        if moved != null {
+            assert(moved.?[99] == 2, "gpa remap keeps bytes")
+            unsafe { mem.free_slice(u8, alloc, moved.?) }
+        }
+    }
+    if !@is_error(c) { unsafe { mem.free_slice(u64, alloc, c) } }
+    var big = mem.alloc_bytes(alloc, 100000, 16)
+    assert(!@is_error(big), "gpa page path alloc")
+    if !@is_error(big) {
+        var big_owned = big
+        unsafe { big_owned[99999] = 9 }
+        unsafe { mem.free_bytes(alloc, big_owned, 100000, 16) }
+    }
+    var over = mem.alloc_bytes(alloc, 64, 4096)
+    assert(!@is_error(over), "gpa over-aligned page path")
+    if !@is_error(over) {
+        var over_owned = over
+        assert(mem.ptr_is_aligned(u8, over_owned, 4096), "gpa over-aligned pointer")
+        unsafe { mem.free_bytes(alloc, over_owned, 64, 4096) }
+    }
+    stats = state.stats()
+    assert(stats.live_allocations == 0, "gpa all freed")
+    assert(stats.live_bytes == 0, "gpa no live bytes")
+    // Every size-class boundary, plus one byte past it: alloc,
+    // check alignment and zeroing, write both ends, free, and
+    // confirm the freed slot serves the next request of its class.
+    var size: usize = 16
+    while size <= 32768 {
+        var rounds: usize = 0
+        while rounds < 2 {
+            const want = size + rounds
+            var block = mem.alloc_slice(u8, alloc, want)
+            assert(!@is_error(block), "gpa boundary alloc succeeds")
+            if !@is_error(block) {
+                var owned = block
+                assert(mem.ptr_is_aligned(u8, unsafe { mem.ptr_from_slice(u8, owned) }, 16), "gpa block is 16-aligned")
+                assert(owned[0] == 0 && owned[want - 1] == 0, "gpa block is zeroed")
+                owned[0] = 1
+                owned[want - 1] = 2
+                assert(owned[0] + owned[want - 1] == 3, "gpa block ends are writable")
+                unsafe { mem.free_slice(u8, alloc, owned) }
+            }
+            rounds = rounds + 1
+        }
+        size = size * 2
+    }
+    stats = state.stats()
+    assert(stats.live_allocations == 0, "gpa boundary all freed")
+    assert(stats.live_bytes == 0, "gpa boundary no live bytes")
+    assert(unsafe { state.deinit() } == 0, "gpa deinit no leaks")
+}
+
+test "debug allocator detects contract violations" {
+    var pages = page()
+    var state = debug(pages)
+    var alloc = state.allocator()
+    var xs = mem.alloc_slice(i32, alloc, 4)
+    assert(!@is_error(xs), "debug alloc succeeds")
+    if @is_error(xs) { return }
+    var xs_owned = xs
+    xs_owned[0] = 42
+    assert(state.live_count() == 1, "debug counts live")
+    assert(state.live_bytes() == 16, "debug counts live bytes")
+    var grown = unsafe { mem.remap_slice(i32, alloc, xs_owned, 64) }
+    assert(grown != null, "debug remap succeeds")
+    if grown == null { return }
+    assert(grown.?[0] == 42, "debug remap keeps values")
+    unsafe { mem.free_slice(i32, alloc, grown.?) }
+    assert(state.violations() == 0, "no violations yet")
+    // Double free is detected and refused.
+    unsafe { mem.free_slice(i32, alloc, grown.?) }
+    assert(state.violations() == 1, "double free detected")
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free named")
+    // Foreign free is detected and refused.
+    var storage: [64]u8
+    var storage_ptr: [*]u8 = unsafe { @ptr_cast(&storage[0]) }
+    var foreign = unsafe { mem.slice_from_ptr(u8, storage_ptr, 64) }
+    unsafe { mem.free_slice(u8, alloc, foreign) }
+    assert(state.last_violation() == DebugViolation.ForeignFree, "foreign free detected")
+    // Length mismatch is detected; the block is still released.
+    var ys = mem.alloc_slice(i32, alloc, 4)
+    assert(!@is_error(ys), "debug second alloc")
+    if !@is_error(ys) {
+        var wrong = unsafe { mem.slice_from_ptr(i32, mem.ptr_from_slice(i32, ys), 2) }
+        unsafe { mem.free_slice(i32, alloc, wrong) }
+        assert(state.last_violation() == DebugViolation.LengthMismatch, "length mismatch detected")
+    }
+    // Resize of a freed block is detected.
+    var zs = mem.alloc_slice(i32, alloc, 2)
+    assert(!@is_error(zs), "debug third alloc")
+    if !@is_error(zs) {
+        unsafe { mem.free_slice(i32, alloc, zs) }
+        var resized = unsafe { mem.resize_slice(i32, alloc, zs, 8) }
+        assert(resized == null, "resize freed refused")
+        assert(state.last_violation() == DebugViolation.ResizeFreed, "resize freed detected")
+    }
+    // Canary corruption is detected at free.
+    var ws = mem.alloc_slice(u8, alloc, 8)
+    assert(!@is_error(ws), "debug fourth alloc")
+    if !@is_error(ws) {
+        var raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(u8, ws)) }
+        unsafe { raw[8] = 0 }
+        unsafe { mem.free_slice(u8, alloc, ws) }
+        assert(state.last_violation() == DebugViolation.CanaryCorrupted, "canary detected")
+    }
+    // Leak is reported at deinit.
+    var leaked = mem.alloc_slice(i32, alloc, 1)
+    assert(!@is_error(leaked), "debug leak alloc")
+    assert(unsafe { state.deinit() } == 1, "leak reported")
+    assert(state.last_violation() == DebugViolation.Leak, "leak named")
+}
+
+test "debug allocator churn keeps detection" {
+    var pages = page()
+    var state = debug(pages)
+    var alloc = state.allocator()
+    // Many live blocks at once, freed in allocation order: the
+    // pointer index grows and every lookup still finds its record.
+    var blocks: [1000][]u8
+    var i: usize = 0
+    while i < 1000 {
+        var block = mem.alloc_slice(u8, alloc, 32)
+        assert(!@is_error(block), "debug churn alloc succeeds")
+        if @is_error(block) { return }
+        var owned = block
+        owned[0] = u8(i % 251)
+        owned[31] = 7
+        blocks[i] = owned
+        i = i + 1
+    }
+    assert(state.live_count() == 1000, "debug churn counts live")
+    i = 0
+    while i < 1000 {
+        assert(blocks[i][31] == 7, "debug churn block intact")
+        unsafe { mem.free_slice(u8, alloc, blocks[i]) }
+        i = i + 1
+    }
+    assert(state.live_count() == 0, "debug churn all freed")
+    assert(state.violations() == 0, "debug churn no violations")
+    // A double free after churn is still detected, and a remap
+    // that moves re-keys the record so freeing the moved block
+    // works and freeing it again is detected.
+    unsafe { mem.free_slice(u8, alloc, blocks[500]) }
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free after churn detected")
+    var xs = mem.alloc_slice(u8, alloc, 32)
+    assert(!@is_error(xs), "debug remap alloc succeeds")
+    if @is_error(xs) { return }
+    var moved = unsafe { mem.remap_slice(u8, alloc, xs, 8192) }
+    assert(moved != null, "debug remap grows")
+    if moved == null { return }
+    unsafe { mem.free_slice(u8, alloc, moved.?) }
+    assert(state.live_count() == 0, "debug remapped block freed")
+    unsafe { mem.free_slice(u8, alloc, moved.?) }
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free of moved block detected")
+    assert(unsafe { state.deinit() } == 0, "debug churn no leaks")
+}
