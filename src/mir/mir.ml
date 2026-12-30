@@ -303,6 +303,29 @@ let rec ty_contains decls seen pred ty =
 
 let is_must_consume_ty_in decls ty = ty_contains decls [] is_must_consume_ty ty
 
+(* Resource handles whose obligation is finishing the operating
+   system object exactly once: an open file and a spawned child.
+   These are the handles that may not cross threads or be retained
+   in storage the checker cannot track, until failure cleanup and
+   container ownership are designed. *)
+let is_resource_handle_ty ty =
+  is_package_ty "fs" "File" ty || is_package_ty "process" "Child" ty
+
+let contains_resource_handle_ty_in decls ty =
+  ty_contains decls [] is_resource_handle_ty ty
+
+(* An optional or error-union node wrapping a resource handle.
+   Transient fallible returns are fine; retaining one in a binding,
+   field, payload, or parameter is not, because extraction is the
+   only step that creates a tracked obligation. *)
+let is_retained_handle_form decls = function
+  | Hir.Ty_optional inner | Hir.Ty_error_union (inner, _) ->
+      contains_resource_handle_ty_in decls inner
+  | _ -> false
+
+let contains_retained_handle_form_in decls ty =
+  ty_contains decls [] (is_retained_handle_form decls) ty
+
 (* Types whose values can carry frame provenance: views, pointers,
    strings, function values, and aggregates containing them. A
    scalar loaded from a slice carries no provenance. *)

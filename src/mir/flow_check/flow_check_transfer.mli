@@ -32,6 +32,7 @@ type ctx = {
   mutable diags : Diagnostic.t list;
   out_params : (string * int list) list;
   borrow_receiver : bool;
+  param_values : int list;
 }
 
 val empty_state : state
@@ -41,6 +42,7 @@ val value_oblig : state -> Mir.value -> oblig_state
 val join_state : state -> state -> state
 val state_equal : state -> state -> bool
 val diag : string -> Span.t -> string -> Diagnostic.t
+val storage_diag : Span.t -> string -> Hir.ty -> Diagnostic.t
 val ty_name : Hir.ty -> string
 val report : ctx -> Diagnostic.t -> unit
 val transfer_instr : ctx -> state -> Mir.instr -> state

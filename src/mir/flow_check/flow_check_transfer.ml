@@ -256,6 +256,10 @@ type ctx = {
      through as must-consume out-parameters (D-CTL-9). *)
   out_params : (string * int list) list;
   borrow_receiver : bool;
+  (* Value ids derived from this function's parameters, so a store
+     through an out-parameter address is a tracked transfer to the
+     caller's slot rather than untracked pointer storage. *)
+  param_values : int list;
 }
 
 let must_consume ctx ty = Mir.is_must_consume_ty_in ctx.decls ty
@@ -271,6 +275,20 @@ let report ctx d =
               && e.span.start_off = d.span.start_off)
             ctx.diags)
   then ctx.diags <- d :: ctx.diags
+
+(* Storage that cannot preserve the obligation to finish a resource
+   handle exactly once is rejected wherever it appears, including
+   inside [unsafe]: the boundary is storage and retention, not
+   transient fallible return and immediate extraction. *)
+let storage_diag span form ty =
+  diag "E0518" span
+    (Printf.sprintf
+       "a `%s` cannot be kept in %s yet: that storage cannot preserve the \
+        obligation to finish the handle exactly once, so it could be forgotten \
+        there or copied out and finished twice. Keep the handle in its own \
+        named binding and finish it explicitly, extracting a fallible result \
+        immediately with `?` or `switch`"
+       (ty_name ty) form)
 
 let check_value_use ctx st v span =
   match value_oblig st v with
@@ -369,6 +387,18 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         then set_slot st slot.Mir.sid { ss with oblig = Consumed }
         else st
     | Mir.Store (slot, v) ->
+        if
+          (match slot.Mir.sty with
+            | Hir.Ty_optional _ | Hir.Ty_error_union _ -> true
+            | _ -> false)
+          && Mir.contains_resource_handle_ty_in ctx.decls slot.Mir.sty
+        then
+          report ctx
+            (storage_diag span
+               (match slot.Mir.sty with
+               | Hir.Ty_optional _ -> "a retained optional binding"
+               | _ -> "a retained error-union binding")
+               slot.Mir.sty);
         let ss = slot_state st slot.Mir.sid in
         (match List.assoc_opt slot.Mir.sid st.slot_depths with
         | Some d
@@ -566,7 +596,24 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               if not (List.mem i outs) then acc
               else
                 match List.assoc_opt arg.Mir.vid acc.addr_slots with
-                | None -> acc
+                | None ->
+                    (* Writing a resource handle through an address that
+                       is not a local slot (or this function's own
+                       out-parameter) is pointer storage: no tracked
+                       obligation is created for the caller. *)
+                    let pointee =
+                      match arg.Mir.vty with
+                      | Hir.Ty_pointer inner -> inner
+                      | ty -> ty
+                    in
+                    if
+                      Mir.contains_resource_handle_ty_in ctx.decls pointee
+                      && not (List.mem arg.Mir.vid ctx.param_values)
+                    then
+                      report ctx
+                        (storage_diag span "heap slice or pointer storage"
+                           pointee);
+                    acc
                 | Some sid ->
                     let ss = slot_state acc sid in
                     (match ss.oblig with
@@ -634,9 +681,25 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             (diag "E0501" span
                "a handle stored in a mutable global can be forgotten and never \
                 finished. Keep it in a local binding and finish it with \
-                `join()` or `close()`");
+                `join()` or `close()`")
+        else if
+          Mir.contains_resource_handle_ty_in ctx.decls v.Mir.vty
+          && (not (List.mem_assoc addr.Mir.vid st.addr_slots))
+          && not (List.mem addr.Mir.vid ctx.param_values)
+        then
+          report ctx
+            (storage_diag span "heap slice or pointer storage" v.Mir.vty);
         consume_value ctx st v span
     | Mir.Aggregate (_, vs) ->
+        (match instr.Mir.iresult with
+        | Some result
+          when Mir.contains_retained_handle_form_in ctx.decls result.Mir.vty ->
+            report ctx
+              (storage_diag span
+                 "a struct, tuple, or enum payload as an optional or error \
+                  union"
+                 result.Mir.vty)
+        | Some _ | None -> ());
         List.iter
           (fun v ->
             match (v.Mir.vty, value_oblig st v) with
@@ -756,6 +819,13 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             check_value_use ctx st v span;
             st)
     | Mir.Closure (_, captures) ->
+        List.iter
+          (fun v ->
+            if Mir.contains_retained_handle_form_in ctx.decls v.Mir.vty then
+              report ctx
+                (storage_diag span
+                   "a closure capture as an optional or error union" v.Mir.vty))
+          captures;
         List.fold_left (fun acc v -> consume_value ctx acc v span) st captures
     | _ ->
         List.iter

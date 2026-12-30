@@ -132,7 +132,7 @@ let edge_state decls st args params =
 (* Summary: parameter indices a function writes a must-consume value
    through (out-parameters). Derived by tracking which parameter each
    Store_ptr address originates from. *)
-let out_param_summary decls (fn : Mir.fn) =
+let param_derived decls (fn : Mir.fn) =
   let param_index =
     List.mapi (fun i (param : Mir.value) -> (param.Mir.vid, i)) fn.Mir.fparams
   in
@@ -169,15 +169,18 @@ let out_param_summary decls (fn : Mir.fn) =
         | _ -> ())
       instrs
   done;
-  List.sort_uniq compare
-    (List.filter_map
-       (fun (instr : Mir.instr) ->
-         match instr.Mir.idesc with
-         | Mir.Store_ptr (addr, v)
-           when Mir.is_must_consume_ty_in decls v.Mir.vty ->
-             List.assoc_opt addr.Mir.vid !value_param
-         | _ -> None)
-       instrs)
+  ( List.sort_uniq compare
+      (List.filter_map
+         (fun (instr : Mir.instr) ->
+           match instr.Mir.idesc with
+           | Mir.Store_ptr (addr, v)
+             when Mir.is_must_consume_ty_in decls v.Mir.vty ->
+               List.assoc_opt addr.Mir.vid !value_param
+           | _ -> None)
+         instrs),
+    List.map fst !value_param )
+
+let out_param_summary decls fn = fst (param_derived decls fn)
 
 let check_fn target decls out_params (fn : Mir.fn) =
   let fn_refs =
@@ -272,7 +275,15 @@ let check_fn target decls out_params (fn : Mir.fn) =
         ]
     in
     let ctx =
-      { fn_refs; decls; collect; diags = []; out_params; borrow_receiver }
+      {
+        fn_refs;
+        decls;
+        collect;
+        diags = [];
+        out_params;
+        borrow_receiver;
+        param_values = snd (param_derived decls fn);
+      }
     in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
     let unwind_edges = ref [] in
@@ -350,6 +361,30 @@ let check_fn target decls out_params (fn : Mir.fn) =
             let _, d, _ = run_block true block in
             d)
       fn.Mir.fblocks
+  in
+  (* A parameter retaining a resource handle inside an optional,
+     error union, or aggregate containing one is the same untracked
+     storage as a retained local binding. A bare handle parameter is
+     a by-value transfer and stays legal. *)
+  let diags =
+    List.filter_map
+      (fun (param : Mir.value) ->
+        if
+          Mir.contains_retained_handle_form_in decls param.Mir.vty
+          &&
+          match param.Mir.vty with
+          | Hir.Ty_optional _ | Hir.Ty_error_union _ ->
+              (* The entry store into the parameter slot already
+                    reports the direct form. *)
+              false
+          | _ -> true
+        then
+          Some
+            (Flow_check_transfer.storage_diag param.Mir.vspan
+               "a parameter as an optional or error union" param.Mir.vty)
+        else None)
+      fn.Mir.fparams
+    @ diags
   in
   (* Reachability (D-CTL-7). *)
   let reachable = ref [] in

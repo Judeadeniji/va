@@ -533,7 +533,58 @@ let report st (t : template) formation args span ~backstop =
               then st.diags <- diag :: st.diags))
     args
 
+(* Allocating heap storage for a resource handle is the formation
+   half of heap slice and pointer storage: the allocation itself
+   creates a place a handle can be retained where no tracked
+   obligation exists. The store half is rejected in MIR flow
+   checking. Only [fs.File] and [process.Child] count here; other
+   must-consume handles keep their existing storage rules. *)
+let alloc_formation_names =
+  [
+    "alloc_slice";
+    "alloc_slice_init";
+    "alloc_slice_uninit";
+    "create";
+    "create_init";
+    "create_uninit";
+  ]
+
+let check_alloc_formation st (t : template) args span =
+  if template_pkg t = Some "mem" && List.mem t.tname alloc_formation_names then
+    match args with
+    | arg :: _ when not (contains_unresolved st arg) -> (
+        match find_handle st true arg with
+        | Some handle ->
+            let span = effective_span st span in
+            let key = "mem." ^ t.tname ^ "(" ^ encode_ty arg ^ ")" in
+            if
+              not
+                (List.exists (fun (k, _, _) -> k = key) st.reported_formations)
+            then (
+              st.reported_formations <-
+                (key, span, encode_ty arg) :: st.reported_formations;
+              let diag =
+                Va_base.Diagnostic.error ~code:"E0518" ~span
+                  ("allocating heap storage for `" ^ handle.display
+                 ^ "` is not supported yet: heap slice or pointer storage \
+                    cannot preserve the obligation to finish the handle \
+                    exactly once, so it could be forgotten there or copied out \
+                    and finished twice. Keep the handle in its own named \
+                    binding and finish it explicitly")
+              in
+              if
+                not
+                  (List.exists
+                     (fun (d : Va_base.Diagnostic.t) ->
+                       d.code = diag.code && d.message = diag.message
+                       && d.span = diag.span)
+                     st.diags)
+              then st.diags <- diag :: st.diags)
+        | None -> ())
+    | _ -> ()
+
 let check_formation st (t : template) args span =
+  check_alloc_formation st t args span;
   match formation_of_template t with
   | Some formation -> report st t formation args span ~backstop:false
   | None -> ()
@@ -543,6 +594,7 @@ let check_formation st (t : template) args span =
    container's own arguments; extra arguments, such as the result
    type of [Mutex.with], are not payload. *)
 let check_operation st (t : template) args span =
+  check_alloc_formation st t args span;
   match String.split_on_char '$' t.tname with
   | [ owner; _method ] -> (
       let owner_template = { t with tname = owner } in

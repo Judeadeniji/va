@@ -441,6 +441,12 @@ let registry =
        out and finished twice. Keep each handle in its own named binding, or \
        in a struct or tuple with a named field for each handle, and finish \
        each one explicitly." );
+    ( "E0518",
+      "This handle cannot be stored or moved there yet, because the obligation \
+       to finish it exactly once could be lost: it could be forgotten, left \
+       queued or unclosed when an operation fails, or copied out and finished \
+       twice. Keep it in its own named binding on this thread, extract it \
+       immediately with `?` or `switch`, and finish it explicitly." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

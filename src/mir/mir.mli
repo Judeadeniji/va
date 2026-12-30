@@ -199,6 +199,18 @@ val is_must_consume_ty : ty -> bool
 val decl_key : string list -> string
 val decl_fields : type_decl list -> string list -> ty list option
 val is_must_consume_ty_in : type_decl list -> ty -> bool
+
+val is_resource_handle_ty : ty -> bool
+(** [fs.File] and [process.Child]: handles that finish an operating system
+    object exactly once and may not cross threads or be retained in untracked
+    storage. *)
+
+val contains_resource_handle_ty_in : type_decl list -> ty -> bool
+
+val contains_retained_handle_form_in : type_decl list -> ty -> bool
+(** True when the type contains an optional or error-union node wrapping a
+    resource handle, at any depth through aggregates and named declarations. *)
+
 val has_ref_ty_in : type_decl list -> ty -> bool
 val has_mut_ref_ty_in : type_decl list -> string list list -> ty -> bool
 val is_synchronized_ty_in : type_decl list -> string list list -> ty -> bool

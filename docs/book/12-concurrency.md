@@ -207,7 +207,17 @@ A closure may capture values into an unscoped spawn when every capture moves by 
 scalars, aggregates of scalars, and synchronized handles (below). The capture
 environment is copied into the spawn, so your frame may return before the child runs.
 Capturing a must-consume handle consumes it, exactly like passing it as an argument:
-clone first if you need to keep one.
+clone first if you need to keep one. Two handle kinds are the exception and do not
+cross at all yet: an `fs.File` and a `process.Child`, whether passed as a spawn
+argument, captured by a spawn or `thread.scope` child closure, returned from a
+child, or sent through a channel. The reason is failure cleanup, not data race:
+if starting the child fails, nobody would finish a handle moved into it, and a
+file or child left queued in a channel could be discarded without being closed
+or waited on. The compiler rejects the move with error E0518 (E0517 for channel
+formations), including inside `unsafe`, because `unsafe` asserts synchronization
+and cannot assert an obligation away. Keep the handle on the thread that made
+it and finish it there, or send plain data to the child and open the file or
+spawn the process there.
 
 What still cannot cross unscoped is anything that points into your frame or into
 mutable storage another thread could write: a `var`, a slice, a pointer, or a
@@ -346,6 +356,11 @@ once, or is internally synchronized. In practice:
   parameter or a struct field is rejected in safe code.
 - The child's return value crosses back through `join()` under the
   same rule, so returning a slice is rejected at the spawn site.
+- An `fs.File` or `process.Child` never crosses in this version, in
+  either direction and including inside a struct, tuple, optional,
+  or error union, for the failure-cleanup reason above. This is a
+  current limitation, not a claim that handles are inherently
+  thread-bound.
 - Mutable module globals require `unsafe` at every access,
   including inside a named function a child calls, so indirect
   calls cannot launder a global access into safe code.
@@ -527,6 +542,23 @@ dropped, such as `backdrop.CancelSource` and
 `backdrop.OwnedBackdrop`, can be sent: `sync.Channel(backdrop.CancelSource)`
 is supported. Keep each file or child in its own named binding and
 finish it explicitly.
+
+The same obligation rule limits where a file or child can be kept
+on one thread. A retained optional or error-union binding, a
+parameter or struct field wrapping the handle in an optional or
+error union, and heap slice or pointer storage (including
+allocating that storage with `mem.alloc_slice(fs.File, ...)` or
+`mem.create(fs.File, ...)`) are rejected with error E0518,
+including inside `unsafe`, because none of those forms creates a
+tracked obligation: the handle could be forgotten there or copied
+out and finished twice. What stays legal is the transient form:
+a fallible constructor result extracted immediately with `?` or
+`switch`, a helper returning that fallible result for the caller
+to extract, passing the bare handle by value to a helper that
+finishes it, handing a child back inside a payload such as
+`process.WaitOutcome` for the caller to finish, and a plain
+struct or tuple field finished through the aggregate. Extract
+first, then keep the bare handle in its own named binding.
 
 The rest of the surface, with the exact constructor shapes:
 `Mutex(T)` also has `get(bd)`, `set(bd, value)`,

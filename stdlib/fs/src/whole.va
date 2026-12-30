@@ -81,15 +81,26 @@ test "fs round trip" {
     const path = "/tmp/va-fs-test.txt"
     assert(!@is_error(write_file(bd, path, mem.bytes_from_str("hello fs"))), "write_file")
     assert(!@is_error(exists(bd, path)), "exists ok")
-    const file = handle.open(bd, path)
-    assert(!@is_error(file), "open")
-    if !@is_error(file) {
-        var buf: [16]u8
-        const n = handle.read(bd, file, buf[0..16])
-        assert(!@is_error(n), "read ok")
-        if !@is_error(n) { assert(n == 8, "read count") }
-        assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
-        assert(!@is_error(file.close()), "close")
+    const File = handle.File
+    const FsError = handle.FsError
+    const BackdropError = backdrop.BackdropError
+    switch handle.open(bd, path) {
+        case File => |file| {
+            var buf: [16]u8
+            const n = handle.read(bd, file, buf[0..16])
+            assert(!@is_error(n), "read ok")
+            if !@is_error(n) { assert(n == 8, "read count") }
+            assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
+            assert(!@is_error(file.close()), "close")
+        }
+        case FsError => |e| {
+            _ = e
+            assert(false, "open")
+        }
+        case BackdropError => |e| {
+            _ = e
+            assert(false, "open")
+        }
     }
     assert(!@is_error(remove(bd, path)), "remove")
     assert(@is_error(handle.open(bd, path)), "gone")

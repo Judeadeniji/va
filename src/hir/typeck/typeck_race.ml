@@ -92,6 +92,82 @@ let exempt ctx ~in_scope path =
   || is_sync_handle_path (canonical ctx path)
   || (in_scope && is_named ctx path [ [ "backdrop"; "Backdrop" ] ])
 
+(* Resource handles (an open file, a spawned child) do not cross
+   threads in this slice, by spawn argument, spawn or scope-child
+   capture, child return, parallel element, or channel payload.
+   The reason is failure cleanup, not data race: if starting the
+   child fails, nobody finishes a handle moved into it, and a
+   queued handle can be discarded when a receiver closes. This
+   classification is explicit and fires inside [unsafe] too, like
+   the backdrop sink rule, because [unsafe] asserts synchronization
+   and cannot assert an obligation away. *)
+let handle_names = [ [ "fs"; "File" ]; [ "process"; "Child" ] ]
+
+let rec contains_handle ctx ~seen ty =
+  match ty with
+  | Hir.Ty_named path -> (
+      if is_named ctx path handle_names then true
+      else if List.mem path seen then false
+      else
+        let seen = path :: seen in
+        match T.struct_fields ctx path with
+        | Some fields ->
+            List.exists
+              (fun (f : Hir.field) -> contains_handle ctx ~seen f.fty)
+              fields
+        | None -> (
+            match T.enum_variants ctx path with
+            | Some (_, variants) ->
+                List.exists
+                  (fun (v : Hir.variant) ->
+                    List.exists
+                      (fun (f : Hir.field) -> contains_handle ctx ~seen f.fty)
+                      v.vpayload)
+                  variants
+            | None -> (
+                match
+                  List.find_opt
+                    (fun (n, _, _) -> [ n ] = path)
+                    ctx.imported_aliases
+                with
+                | Some (_, target, _) -> contains_handle ctx ~seen target
+                | None -> (
+                    match path with
+                    | [ name ] -> (
+                        match List.assoc_opt name ctx.decls.aliases with
+                        | Some ast_ty ->
+                            contains_handle ctx ~seen (T.resolve_ty ctx ast_ty)
+                        | None -> false)
+                    | _ -> false))))
+  | Hir.Ty_optional inner
+  | Hir.Ty_range inner
+  | Hir.Ty_array (_, inner)
+  | Hir.Ty_vec (inner, _)
+  | Hir.Ty_error_union (inner, _)
+  | Hir.Ty_join_handle inner ->
+      contains_handle ctx ~seen inner
+  | Hir.Ty_tuple members | Hir.Ty_union members ->
+      List.exists (contains_handle ctx ~seen) members
+  | Hir.Ty_record fields ->
+      List.exists (fun (_, fty, _) -> contains_handle ctx ~seen fty) fields
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
+  | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_fn _ | Hir.Ty_error
+  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
+  | Hir.Ty_invalid ->
+      false
+
+let handle_reason =
+  "it is or contains an `fs.File` or `process.Child` handle, and handles do \
+   not cross threads yet: if starting the child fails, nobody would finish a \
+   handle moved into it, so the obligation to finish it exactly once cannot be \
+   preserved. Keep the handle on this thread and finish it here, or send plain \
+   data to the child and open the file or spawn the process there"
+
+let report_handle ctx span what =
+  error ctx "E0518" span
+    (what ^ " cannot move to another thread, because " ^ handle_reason)
+
 let rec classify ctx ~in_scope ~seen ty : string option =
   (* [None] = may cross; [Some why] = first reason it may not. *)
   match ty with
@@ -140,7 +216,8 @@ let rec classify ctx ~in_scope ~seen ty : string option =
   | Hir.Ty_join_handle inner -> classify ctx ~in_scope ~seen inner
   | Hir.Ty_module _ | Hir.Ty_type -> Some "it is not a runtime value"
   | Hir.Ty_named path -> (
-      if exempt ctx ~in_scope path then None
+      if is_named ctx path handle_names then Some handle_reason
+      else if exempt ctx ~in_scope path then None
       else if List.mem path seen then None
       else
         let seen = path :: seen in
@@ -202,7 +279,9 @@ let is_static_str ctx env (e : Hir.expr) =
   | _ -> false
 
 let check_value ctx env ~in_scope what (e : Hir.expr) =
-  if (not in_scope) && Typeck_backdrop.contains ctx e.Hir.ety then
+  if contains_handle ctx ~seen:[] e.Hir.ety then
+    report_handle ctx e.Hir.espan what
+  else if (not in_scope) && Typeck_backdrop.contains ctx e.Hir.ety then
     Typeck_backdrop.report ctx e.Hir.espan
       "passed to an unscoped `thread.spawn`"
   else if ctx.unsafe_depth > 0 then ()
@@ -220,7 +299,9 @@ let check_capture ctx env ~in_scope (name, ty) span =
   let exempt_ty =
     match ty with Hir.Ty_named path -> exempt ctx ~in_scope path | _ -> false
   in
-  if (not in_scope) && Typeck_backdrop.contains ctx ty then
+  if contains_handle ctx ~seen:[] ty then
+    report_handle ctx span ("captured variable `" ^ name ^ "`")
+  else if (not in_scope) && Typeck_backdrop.contains ctx ty then
     Typeck_backdrop.report ctx span
       "captured by a closure handed to an unscoped `thread.spawn`"
   else if ctx.unsafe_depth > 0 then ()
@@ -265,40 +346,38 @@ let check_spawn ctx env span args =
      is an owned handle, not an unsafe assertion. Other race checks
      stay no-ops inside [unsafe]. *)
   let in_scope = ctx.thread_scope_depth > 0 in
-  if ctx.unsafe_depth > 0 && in_scope then ()
-  else
-    match args with
-    | [] -> ()
-    | f :: rest -> (
-        (match f.Hir.edesc with
-        | Hir.Expr_closure (_, _, captures, _) ->
-            (* Captures classify in both forms: scope children borrow
+  match args with
+  | [] -> ()
+  | f :: rest -> (
+      (match f.Hir.edesc with
+      | Hir.Expr_closure (_, _, captures, _) ->
+          (* Captures classify in both forms: scope children borrow
                the frame, unscoped children receive a moved copy of
                the capture environment (escape analysis admits only
                move-crossable captures there). A backdrop view is
                admitted in scope only. *)
-            List.iter
-              (fun cap -> check_capture ctx env ~in_scope cap f.Hir.espan)
-              captures
-        | _ ->
-            if ctx.unsafe_depth = 0 && not (is_named_fn ctx env f) then
-              report ctx f.Hir.espan "this function value"
-                "a function type does not show what the function captures, so \
-                 the compiler cannot prove its captures are safe to share. \
-                 Spawn a named function or a closure literal, whose captures \
-                 the compiler can check");
-        List.iter
-          (fun a -> check_value ctx env ~in_scope "this argument" a)
-          rest;
-        match f.Hir.ety with
-        | Hir.Ty_fn fn_ty -> (
-            if Typeck_backdrop.contains ctx fn_ty.ret then
-              Typeck_backdrop.report ctx span "returned from a spawned child"
-            else if ctx.unsafe_depth = 0 then
-              match classify ctx ~in_scope:false ~seen:[] fn_ty.ret with
-              | Some why -> report ctx span "the child's return value" why
-              | None -> ())
-        | _ -> ())
+          List.iter
+            (fun cap -> check_capture ctx env ~in_scope cap f.Hir.espan)
+            captures
+      | _ ->
+          if ctx.unsafe_depth = 0 && not (is_named_fn ctx env f) then
+            report ctx f.Hir.espan "this function value"
+              "a function type does not show what the function captures, so \
+               the compiler cannot prove its captures are safe to share. Spawn \
+               a named function or a closure literal, whose captures the \
+               compiler can check");
+      List.iter (fun a -> check_value ctx env ~in_scope "this argument" a) rest;
+      match f.Hir.ety with
+      | Hir.Ty_fn fn_ty -> (
+          if contains_handle ctx ~seen:[] fn_ty.ret then
+            report_handle ctx span "the child's return value"
+          else if Typeck_backdrop.contains ctx fn_ty.ret then
+            Typeck_backdrop.report ctx span "returned from a spawned child"
+          else if ctx.unsafe_depth = 0 then
+            match classify ctx ~in_scope:false ~seen:[] fn_ty.ret with
+            | Some why -> report ctx span "the child's return value" why
+            | None -> ())
+      | _ -> ())
 
 (* [thread.parallel_chunks]: input elements are shared read-only and
    output elements are written in disjoint chunks, so both element
@@ -306,6 +385,28 @@ let check_spawn ctx env span args =
    could alias storage outside its chunk). The worker follows the
    spawn function rule. *)
 let check_parallel ctx env span (fn_ty : Hir.fn_ty) args =
+  let slice_elems_all =
+    List.filter_map
+      (fun (_, ty, _) ->
+        match ty with Hir.Ty_slice (elem, _) -> Some elem | _ -> None)
+      fn_ty.Hir.params
+  in
+  List.iter
+    (fun elem ->
+      if contains_handle ctx ~seen:[] elem then
+        report_handle ctx span "this parallel_chunks element type")
+    slice_elems_all;
+  (match List.rev args with
+  | f :: _ -> (
+      match f.Hir.edesc with
+      | Hir.Expr_closure (_, _, captures, _) ->
+          List.iter
+            (fun (name, ty) ->
+              if contains_handle ctx ~seen:[] ty then
+                report_handle ctx span ("captured variable `" ^ name ^ "`"))
+            captures
+      | _ -> ())
+  | [] -> ());
   if ctx.unsafe_depth > 0 then ()
   else
     let slice_elems =
@@ -401,6 +502,7 @@ let rec payload_classify ctx kind ~seen ty : string option =
             bad
               ("it contains a synchronized handle (`" ^ String.concat "." path
              ^ "`), which moves once and cannot be copied into a payload")
+      else if is_named ctx path handle_names then bad handle_reason
       else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
         bad
           "it contains a Backdrop view, which is frame-bound and cannot be \
@@ -453,7 +555,8 @@ let rec payload_classify ctx kind ~seen ty : string option =
 let sync_error ctx span msg = error ctx "E0515" span msg
 
 let check_payload ctx span what kind ty =
-  if Typeck_backdrop.contains ctx ty then
+  if contains_handle ctx ~seen:[] ty then report_handle ctx span what
+  else if Typeck_backdrop.contains ctx ty then
     Typeck_backdrop.report ctx span
       "stored in a channel or synchronization payload"
   else if ctx.unsafe_depth > 0 then ()

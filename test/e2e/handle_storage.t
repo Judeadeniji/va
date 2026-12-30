@@ -1,0 +1,196 @@
+Resource handles (fs.File and process.Child) do not cross threads
+and cannot be retained in storage that cannot preserve the
+obligation to finish each handle exactly once. Spawn arguments,
+spawn and scope-child captures, child return values, retained
+optional and error-union bindings, heap slice and pointer storage
+(including the allocation that creates it), and aggregates
+wrapping a handle in an optional or error union are error E0518,
+including inside unsafe. Channel formations stay E0517. Transient
+fallible returns with immediate ? or switch extraction, handing a
+child back through a WaitOutcome-style payload, by-value transfer,
+and a struct field finished through the struct keep working.
+
+Thread crossing, every form in one file:
+
+  $ cat > thread_cross.va <<'EOF'
+  > const fs = @import("fs")
+  > const backdrop = @import("backdrop")
+  > const thread = @import("thread")
+  > const process = @import("process")
+  > pub struct Holder { pub f: fs.File }
+  > fn work(f: fs.File): void { _ = f.close() }
+  > fn make(): fs.File { unreachable }
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     const a = fs.open(bd, "/etc/hosts")?
+  >     const h1 = thread.spawn(work, [a])
+  >     _ = h1.join()
+  >     const b = fs.open(bd, "/etc/hosts")?
+  >     const h2 = thread.spawn(fn(): void { _ = b.close() })
+  >     _ = h2.join()
+  >     const c = fs.open(bd, "/etc/hosts")?
+  >     thread.scope {
+  >         const h3 = thread.spawn(fn(): void { _ = c.close() })
+  >         _ = h3.join()
+  >     }
+  >     const h4 = thread.spawn(make)
+  >     _ = h4.join()
+  >     var args_storage: [0]str
+  >     const child = process.spawn(bd, "/bin/true", args_storage[0..0])?
+  >     const h5 = thread.spawn(fn(): void { _ = process.wait(bd, child) })
+  >     _ = h5.join()
+  >     const d = fs.open(bd, "/etc/hosts")?
+  >     const holder = Holder { f: d }
+  >     const h6 = thread.spawn(fn(): void { _ = holder.f.close() })
+  >     _ = h6.join()
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check thread_cross.va 2>&1 | grep -ac 'error\[E0518\]'
+  6
+  $ ../../src/main.exe check thread_cross.va 2>&1 | grep -am 1 -o 'if starting the child fails, nobody would finish a handle moved into it'
+  if starting the child fails, nobody would finish a handle moved into it
+
+The same rejection fires inside unsafe, because unsafe asserts
+synchronization and cannot assert an obligation away:
+
+  $ cat > thread_unsafe.va <<'EOF'
+  > const fs = @import("fs")
+  > const backdrop = @import("backdrop")
+  > const thread = @import("thread")
+  > fn work(f: fs.File): void { _ = f.close() }
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     const a = fs.open(bd, "/etc/hosts")?
+  >     const h = unsafe { thread.spawn(work, [a]) }
+  >     _ = h.join()
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check thread_unsafe.va 2>&1 | grep -ac 'error\[E0518\]'
+  1
+
+Retained optional and error-union bindings, a retained parameter,
+and an aggregate wrapping the handle in an optional:
+
+  $ cat > retained.va <<'EOF'
+  > const fs = @import("fs")
+  > const backdrop = @import("backdrop")
+  > pub struct Holder { pub f: ?fs.File }
+  > fn take(r: fs.File | fs.FsError): void { _ = r }
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     const retained = fs.open(bd, "/etc/hosts")
+  >     _ = retained
+  >     const f = fs.open(bd, "/etc/hosts")?
+  >     var maybe: ?fs.File = f
+  >     _ = maybe
+  >     const g = fs.open(bd, "/etc/hosts")?
+  >     const holder = Holder { f: g }
+  >     _ = holder
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check retained.va 2>&1 | grep -ac 'error\[E0518\]'
+  4
+  $ ../../src/main.exe check retained.va 2>&1 | grep -am 1 -o 'extracting a fallible result immediately with `?` or `switch`'
+  extracting a fallible result immediately with `?` or `switch`
+
+Heap slice and pointer storage, and the allocation that creates
+the storage, including a store inside unsafe:
+
+  $ cat > heap_store.va <<'EOF'
+  > const fs = @import("fs")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const mem = @import("mem")
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     var storage: [4096]u8
+  >     var fixed = heap.fixed(storage[0..4096])
+  >     var alloc = fixed.allocator()
+  >     var xs = mem.alloc_slice(fs.File, alloc, 1)?
+  >     const f = fs.open(bd, "/etc/hosts")?
+  >     xs[0] = f
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check heap_store.va 2>&1 | grep -ac 'error\[E0518\]'
+  1
+  $ cat > ptr_store.va <<'EOF'
+  > const fs = @import("fs")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const mem = @import("mem")
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     var storage: [4096]u8
+  >     var fixed = heap.fixed(storage[0..4096])
+  >     var alloc = fixed.allocator()
+  >     const slot = mem.create(fs.File, alloc)?
+  >     const f = fs.open(bd, "/etc/hosts")?
+  >     unsafe { *slot = f }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check ptr_store.va 2>&1 | grep -ac 'error\[E0518\]'
+  1
+
+Positive controls compile and run: immediate ? extraction, switch
+extraction, a helper returning the fallible result, by-value
+transfer, a struct field finished through the struct, and a child
+handed back through a payload and finished by the caller. Plain
+spawn and a channel of cancel sources stay legal:
+
+  $ cat > positive.va <<'EOF'
+  > const fs = @import("fs")
+  > const backdrop = @import("backdrop")
+  > const thread = @import("thread")
+  > const sync = @import("sync")
+  > const process = @import("process")
+  > const fmt = @import("fmt")
+  > const File = fs.File
+  > const FsError = fs.FsError
+  > const BackdropError = backdrop.BackdropError
+  > pub struct Holder { pub f: fs.File }
+  > fn open_it(bd: backdrop.Backdrop): fs.File | fs.FsError | backdrop.BackdropError {
+  >     return fs.open(bd, "/etc/hosts")
+  > }
+  > fn finish(f: fs.File): void { _ = f.close() }
+  > fn work(): i32 { return 7 }
+  > pub fn chan_ok(c: sync.Channel(backdrop.CancelSource)): void { _ = c }
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     const a = open_it(bd)?
+  >     finish(a)
+  >     switch fs.open(bd, "/etc/hosts") {
+  >         case File => |f| { _ = f.close() }
+  >         case FsError => |e| { _ = e }
+  >         case BackdropError => |e| { _ = e }
+  >     }
+  >     const holder = Holder { f: fs.open(bd, "/etc/hosts")? }
+  >     _ = holder.f.close()
+  >     var args_storage: [0]str
+  >     const child = process.spawn(bd, "/bin/true", args_storage[0..0])?
+  >     const outcome = process.wait(bd, child)?
+  >     switch outcome {
+  >         case process.WaitOutcome.Exited => |code| { fmt.println("child {}", [code])? }
+  >         case process.WaitOutcome.Cancelled => |returned| { _ = process.wait(bd, returned) }
+  >         case process.WaitOutcome.DeadlineExceeded => |returned| { _ = process.wait(bd, returned) }
+  >     }
+  >     const h = thread.spawn(work)
+  >     const joined = h.join()?
+  >     fmt.println("spawn {}", [joined])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run positive.va; echo exit=$?
+  child 0
+  spawn 7
+  exit=0
+
+The explanation names the fix without internal identifiers:
+
+  $ ../../src/main.exe explain E0518
+  E0518
+  E0518: This handle cannot be stored or moved there yet, because the obligation to finish it exactly once could be lost: it could be forgotten, left queued or unclosed when an operation fails, or copied out and finished twice. Keep it in its own named binding on this thread, extract it immediately with `?` or `switch`, and finish it explicitly.
