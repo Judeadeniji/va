@@ -226,12 +226,18 @@ let param_type_texts ctx params =
    copy marked noalias readonly, never as a pointer into the
    caller's variable, so the callee observes the call-time value
    even if the source is written during the call. Large results
-   travel through a caller slot marked noalias sret. The C
-   boundary above is unchanged. *)
+   travel through a caller slot marked noalias sret. Vectors are
+   the one exemption: up to 64 bytes they pass and return as
+   first-class LLVM vector values (register values, legalized by
+   the target), and only wider vectors take the caller-copy path.
+   A packed struct also lowers to a [<{ ... }>] spelling, so the
+   vector test excludes that prefix. The C boundary above is
+   unchanged. *)
 let is_large_internal ctx ty =
   let size, _ = T.size_align ctx ty in
   let ll = T.llvm_ty ctx ty in
-  size > 16 && String.length ll > 0 && (ll.[0] = '{' || ll.[0] = '[')
+  if String.length ll > 1 && ll.[0] = '<' && ll.[1] <> '{' then size > 64
+  else size > 16 && String.length ll > 0 && (ll.[0] = '{' || ll.[0] = '[')
 
 let internal_param_ty ctx ty =
   if is_large_internal ctx ty then "ptr" else T.llvm_ty ctx ty

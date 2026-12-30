@@ -37,7 +37,9 @@ val param_type_texts : Llvm_emit_type.ctx -> Mir.ty list -> string list
 val is_large_internal : Llvm_emit_type.ctx -> Mir.ty -> bool
 (** Internal convention: aggregates over 16 bytes pass by pointer to a
     caller-owned copy ([noalias readonly]) and return through a caller slot
-    ([noalias sret]). Copy semantics hold at every size. *)
+    ([noalias sret]). Vectors up to 64 bytes are exempt and pass and return
+    as first-class vector values; wider vectors take the caller-copy path.
+    Copy semantics hold at every size. *)
 
 val internal_param_ty : Llvm_emit_type.ctx -> Mir.ty -> string
 val internal_ret_ty : Llvm_emit_type.ctx -> Mir.ty -> string

@@ -334,6 +334,17 @@ the lane size and its alignment is that size up to 64 bytes, the
 same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned.
 Allocators honor alignments up to `mem.max_align`, which is 64.
 
+Passing a vector to a function copies it, at every size, exactly
+like passing a struct: a parameter holds the value the argument had
+when it was evaluated, so a later argument, a global, or another
+pointer writing the source during the call cannot change it.
+Vectors up to 64 bytes travel as register values inside VA, wider
+vectors travel through a caller-owned copy behind the scenes, and
+either way the copy you wrote is the copy you get. Closures capture
+vectors by copy, and a vector can be sent to a spawned thread as an
+argument and returned from it, because it is plain copied data with
+no pointers inside.
+
 Moving lanes between memory and a vector in safe code goes through
 a slice. `@vec_load(vec(T, N), xs, offset)` reads `N` lanes starting
 at `offset`, and `@vec_store(xs, offset, v)` writes them back. Both
