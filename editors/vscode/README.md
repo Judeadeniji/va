@@ -301,7 +301,9 @@ code --install-extension --force va-lang-0.1.1.vsix
 ```
 
 For development, open this folder in VS Code and press F5 to launch an
-Extension Development Host.
+Extension Development Host. `npm run compile` produces the minified
+bundle that ships in the `.vsix`; `npm run watch` rebuilds the same
+entry point unminified, which is easier to read while debugging.
 
 To verify the client and server together without VS Code, build the
 compiler at the repository root, then run the integration test. It spawns

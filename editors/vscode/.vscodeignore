@@ -9,3 +9,5 @@ tsconfig.json
 examples/**
 package-lock.json
 test/**
+# Source artwork for images/icon.png; nothing at runtime loads it.
+images/icon.svg
