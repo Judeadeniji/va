@@ -154,6 +154,15 @@ thread.JoinHandle(i32) exactly once, for example with `join()`,
 `detach()`, or `close()`
 ```
 
+The rule follows the handle into aggregates. A struct, tuple, optional, or union
+containing a must-consume handle moves as a whole when it is copied, passed, or
+returned, so the original cannot be used afterwards. Taking one handle out of an
+aggregate and then copying the whole aggregate is also rejected, because the copy
+would duplicate the taken handle. Copying a handle out of a slice, array, or
+pointer element is rejected for the same reason. Reading plain fields first, and
+borrowing a handle inside an aggregate (for example signalling a cancel source)
+more than once before finishing it, stay legal.
+
 Discarding the handle explicitly does not help. `_ = thread.spawn(work)` is rejected
 with the same diagnostic: a thread you cannot account for is exactly what the rule
 exists to prevent.
