@@ -197,7 +197,7 @@ re-exports and aliases, and same-name imported types can nest:
   $ printf 'pub const lib = @import("alib")\n' > amid.va
   $ printf 'const mid = @import("amid")\nfn main(): i32 { var h: mid.lib.Hidden = mid.lib.Hidden { x: 42 }\n    return h.x }\n' > apriv.va
   $ ../../src/main.exe check apriv.va 2>&1 | grep -c 'is private'; true
-  1
+  2
   $ cat > amain.va <<'EOF2'
   > const mid = @import("amid")
   > const lib = @import("alib")
@@ -286,3 +286,67 @@ defining module; private methods stay private:
   > EOF2
   $ ../../src/main.exe check cpriv.va 2>&1 | head -1
   error[E0203]: type counter.Counter has no field `hidden`
+
+Single-item re-exports alias the original declaration: identity for
+structs, error enums, aliases, generics, type functions, comptime
+aggregates, methods, rename, chain, and diamond; no widening:
+
+  $ cat > rinner.va <<'EOF2'
+  > pub struct Point { pub x: i32, pub y: i32 }
+  > pub fn sum(self: Point): i32 { return self.x + self.y }
+  > pub fn answer(): i32 { return 42 }
+  > pub comptime const REC = { x: 20, y: 22 }
+  > pub comptime const K: usize = 3
+  > pub enum(error) Bad { Nope, Worse }
+  > pub type Meters = f64
+  > pub fn max(T: type, a: T, b: T): T { if a > b { return a } return b }
+  > pub fn List(T: type): type { return struct { pub len: usize } }
+  > EOF2
+  $ cat > rentry.va <<'EOF2'
+  > const inner = @import("./rinner")
+  > pub const Point = inner.Point
+  > pub const Pt = inner.Point
+  > pub const answer = inner.answer
+  > pub const REC = inner.REC
+  > pub const K = inner.K
+  > pub const Bad = inner.Bad
+  > pub const Meters = inner.Meters
+  > pub const max = inner.max
+  > pub const List = inner.List
+  > EOF2
+  $ cat > router.va <<'EOF2'
+  > const e = @import("./rentry")
+  > pub const Point = e.Point
+  > pub const answer = e.answer
+  > pub const max = e.max
+  > EOF2
+  $ cat > rmain.va <<'EOF2'
+  > const e = @import("./rentry")
+  > const o = @import("./router")
+  > const inner = @import("./rinner")
+  > fn fail(): i32 | e.Bad { return e.Bad.Nope }
+  > fn main(): i32 {
+  >     const p: e.Pt = inner.Point { x: 20, y: 22 }
+  >     const q: inner.Point = o.Point { x: 1, y: 1 }
+  >     const m: e.Meters = 1.5
+  >     var arr: [e.K]i32 = [40, 1, 1]
+  >     const xs: e.List(i32) = { len: 1 }
+  >     var total = p.sum() + q.x + arr[0] + e.REC.x + e.max(i32, 1, 2)
+  >     total = total + o.max(i32, 1, 2) + i32(xs.len) - 68
+  >     if m > 1.0 { total = total + 1 }
+  >     const v = fail()
+  >     if @is_error(v) {
+  >         switch v {
+  >             case inner.Bad.Nope { total = total + 1 }
+  >             case e.Bad.Worse { total = total + 100 }
+  >         }
+  >     }
+  >     return total + e.answer() + o.answer() - 84
+  > }
+  > EOF2
+  $ ../../src/main.exe run rmain.va; echo exit=$?
+  exit=42
+  $ printf 'pub(package) fn secret(): i32 { return 42 }\n' > rsecret.va
+  $ printf 'const s = @import("./rsecret")\npub const secret = s.secret\n' > rwiden.va
+  $ ../../src/main.exe check rwiden.va 2>&1 | grep -o 'error\[E0202\].*widen' | head -1
+  error[E0202]: `secret` re-exports `secret`, which is not `pub` in its defining module, so                           re-exporting it as `pub` would widen
