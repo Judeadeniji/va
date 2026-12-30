@@ -1,0 +1,9 @@
+name = "thread"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+backdrop = { path = "../backdrop" }
+mem = { path = "../mem" }
+os = { path = "../os" }
+time = { path = "../time" }
