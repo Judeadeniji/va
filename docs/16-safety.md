@@ -773,8 +773,9 @@ killed by signal 4 still reports `Exited` with code -4 and is not
 mistaken for an interruption. Remaining holes, stated plainly:
 `File.reader()` and `File.writer()` views hold the descriptor number and
 can outlive close in safe code, so a reused descriptor can be read or
-written through a stale view; containers of must-consume handles are not
-clean and can leak the obligation; descriptor inheritance across spawn
+written through a stale view; must-consume element types in the containers named under
+the E0517 rule are rejected at formation, while full container
+ownership semantics are proposed future behavior, not implemented; descriptor inheritance across spawn
 and close during panic unwind beyond `defer` are not separately audited.
 
 **Verification.** Rejection tests for double close, copy-then-close-both,
@@ -1056,14 +1057,14 @@ investigation.
 | Pointer provenance model | Blocked pending full design document, no implementation authorized |
 | Send/Sync split | Deferred, decision 0086 single classification authoritative |
 | Close/wait consume-on-error (O11) | Implemented, must-consume handles, commits `9c5bc60`, `148726d`, `6b46282` |
-| File stream views outliving close | Open, fd-reuse through stale `reader()`/`writer()` view, design pending ruling |
-| Containers of must-consume handles | Open, obligation can leak, rejection or container design pending ruling |
+| File stream views outliving close (O11) | Open and O11 partial: fd-reuse through stale `reader()`/`writer()` view; duplicated-descriptor owning stream design approved 2026-12-30, not implemented or tested |
+| Containers of must-consume handles | Rejection implemented 2026-12-30 (E0517) for List, Map, Entry, Mutex, RwLock, OnceValue, Frozen, View, and channels for File/Child containment; `Channel(CancelSource)` stays legal; full container ownership is proposed future behavior, not implemented |
 | `Map.entries()` mutable view | Implemented 2026-12-30: `[]const Entry(K, V)`, field writes through it rejected, growth quarantine and unsafe `deinit` lifetime as documented under Slices |
-| Fixed/Arena/Debug owner copies | Open, alias state by copy, general owner-copy rule pending ruling |
-| Unsafe gate on close/wait/kill | Retained pending ruling now that must-consume exists |
+| Allocator owner copies | Open: Gpa copies share one locked state today; Fixed/Arena/Debug copies alias state; owner move semantics approved as direction 2026-12-30, design draft first, not implemented |
+| Unsafe gate on close/wait/kill | Removed 2026-12-30: safe code, must-consume verifies the contract; raw descriptor/pid construction has no safe or unsafe spelling today |
 | `verify_ub_free` coverage | Exists in codegen and smoke tests, not all e2e or optimized IR |
 | O13 large-frame `llc` crash (64 KiB, 256 KiB) | Open compiler defect, fix or plain diagnostic |
-| Reader/Writer returned-count validation | Implemented, panic at io boundary all modes, commit `b3b529a`; error variant pending ruling |
+| Reader/Writer returned-count validation | Implemented and confirmed 2026-12-30: panic at io boundary all modes, commit `b3b529a`; revisit only if safe user-defined streams become possible |
 | Owning allocation versus borrowed view | Design open, affects `mem` API |
 | Shared container quarantine and statistics | Design open, per-container today |
 | Unsafe contract table conformance | Audit open |

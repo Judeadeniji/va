@@ -91,7 +91,18 @@ heap to fall back on: each one is a value you create and keep alive.
   locked and thread-safe, so one GPA can serve every thread in a
   program. `stats()` reports live bytes, live allocations, and pages
   held; `deinit()` returns its chunks and reports how many
-  allocations were still live.
+  allocations were still live. A `Gpa` value is a handle to shared
+  state: copying it copies the handle, not the allocator, so every
+  copy shares one lock and one set of free lists, and allocations
+  from different copies never alias. `deinit()` through any copy
+  shuts the shared state down; allocating afterwards reports
+  out-of-memory instead of handing out stale slots, and a second
+  `deinit()` reports zero. The zero `Gpa` value is not a usable
+  allocator and panics with a message pointing at `heap.gpa()`.
+  This describes the GPA as it works today. A general rule that
+  every allocator owner moves instead of copying is approved as a
+  direction but not implemented, so do not rely on it for `fixed`,
+  `arena`, or `debug` yet.
 - `heap.debug(backing)` wraps another allocator and checks the contract
   on the way back in: double free, foreign free, length or alignment
   mismatch, resize or remap of a freed block, and canary corruption are
