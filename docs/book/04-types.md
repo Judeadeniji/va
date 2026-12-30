@@ -403,9 +403,51 @@ This exits with status 42. A mask index outside `-1` to `2N-1`, a
 mask that is not known at compile time, or a mask length that is
 not a power of two is a compile error naming the problem.
 
-Status note: reductions are not implemented yet. Elementwise
-operations, literals, splat, indexing, masks, `@bit_cast`, safe
-slice loads and stores, shuffle, and select work today.
+Reductions collapse lanes to one scalar: `@reduce_add`,
+`@reduce_mul`, `@reduce_min`, `@reduce_max`, `@reduce_and`,
+`@reduce_or`, and `@reduce_xor`. They combine in one fixed pairwise
+tree, adjacent pairs level by level, so four lanes reduce as
+`(0 OP 1) OP (2 OP 3)`. That order is the semantics on every target
+and in every mode; it is not left-to-right, and the compiler does
+not reassociate. For float lanes each node is one IEEE operation
+with no fused multiply-add, so the result is bit-identical across
+targets. A NaN lane makes `@reduce_add` and `@reduce_mul` NaN, and
+`@reduce_min` and `@reduce_max` also propagate NaN regardless of
+where the NaN lane sits, unlike the scalar `math.min` and
+`math.max`. Signed zero follows the tree: a sum of all `-0.0` lanes
+is `-0.0`, `min(-0.0, +0.0)` is `-0.0`, and `max(-0.0, +0.0)` is
+`+0.0`.
+
+Integer `@reduce_add` and `@reduce_mul` check every node in debug
+and release-safe builds: if any node overflows, the reduction
+panics, even when the mathematical total would fit. Reducing
+`vec(i64, 4) { 9223372036854775807, 1, -1, 0 }` panics at the first
+node, `9223372036854775807 + 1`. Use a wider lane type when the
+total needs the room. In release-fast each node wraps, like scalar
+arithmetic there, and that example returns
+`9223372036854775807`. `@reduce_and`, `@reduce_or`, and
+`@reduce_xor` take integer or bool lanes; the other reductions
+take numeric lanes.
+
+```va
+fn main(): i32 {
+    const a = vec(f32, 4) { 1.0, 2.0, 3.0, 4.0 }
+    const b = vec(f32, 4) { 5.0, 6.0, 7.0, 8.0 }
+    const dot = @reduce_add(a * b)
+    if dot != 70.0 { return 1 }
+    const v = vec(f64, 4) { 1e20, 1.0, -1e20, 1.0 }
+    if @reduce_add(v) != 0.0 { return 2 }
+    return 42
+}
+```
+
+This exits with status 42. The second reduction is the tree at
+work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
+left-to-right sum would give `1.0`. Common mistakes are assuming
+hardware width (a vector is a value, not a register size; the
+compiler legalizes it for the target), expecting a left-to-right
+reduction, and expecting scalar min/max NaN behavior from
+`@reduce_min` and `@reduce_max`.
 
 ## Strings are not byte slices
 

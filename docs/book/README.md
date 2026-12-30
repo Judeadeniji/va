@@ -100,6 +100,9 @@ What works today:
   through its import binding, including re-exported generics, and methods,
   ordinary and generic, resolve with dot syntax across module boundaries,
   as chapters 6 and 9 show.
+- Vectors: `vec(T, N)` values with elementwise operations,
+  bounds-checked slice loads and stores, shuffle, select, and
+  fixed-tree reductions, as chapter 4 shows.
 - The standard library: fourteen packages of ordinary VA source
   (`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`,
   `testing`, and the hosted `fs`, `os`, `process`, `thread`,
@@ -113,9 +116,6 @@ What does not exist yet:
   The hosted packages that exist run on Linux; other targets are
   check-only until their platform layers land. Chapter 11 lists exactly
   what is missing.
-- SIMD reductions. Vector types, elementwise operations,
-  bounds-checked slice loads and stores, shuffle, and select work
-  (chapter 4); reducing lanes to a scalar does not exist yet.
 
 The practical consequence: VA today is a language you can learn, build small and
 medium programs in, and evaluate seriously, but not yet one with a mature

@@ -260,3 +260,78 @@ SIMD stage 2, part 2: shuffle with a -1 zero lane, and select.
   > EOF
   $ ../../src/main.exe check oddmask.va 2>&1 | head -1
   error[E0318]: vector lane count must be a power of two between 2 and 64, got 3
+
+SIMD stage 2, part 3: reductions in the fixed pairwise tree. The
+first program is the design's section 12 test 4; the overflow
+program is its companion.
+
+  $ cat > reduce.va <<'EOF'
+  > const math = @import("math")
+  > fn main(): i32 {
+  >     const v = vec(f64, 4) { 1e20, 1.0, -1e20, 1.0 }
+  >     if @reduce_add(v) != 0.0 { return 1 }
+  >     const w = vec(f64, 4) { 1.0, 0.0 / 0.0, 2.0, 3.0 }
+  >     if !math.is_nan(@reduce_min(w)) { return 2 }
+  >     if !math.is_nan(@reduce_max(w)) { return 3 }
+  >     const z = vec(f64, 4) { 0.0, -0.0, 1.0, 2.0 }
+  >     if @reduce_min(z) != 0.0 { return 4 }
+  >     if 1.0 / @reduce_min(z) > 0.0 { return 5 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run reduce.va; echo "exit=$?"
+  exit=42
+  $ ../../src/main.exe run --mode release-fast reduce.va; echo "exit=$?"
+  exit=42
+  $ cat > reduce2.va <<'EOF'
+  > const math = @import("math")
+  > fn main(): i32 {
+  >     const w = vec(f64, 4) { 1.0, 0.0 / 0.0, 2.0, 3.0 }
+  >     if !math.is_nan(@reduce_add(w)) { return 1 }
+  >     if !math.is_nan(@reduce_mul(w)) { return 2 }
+  >     const z = vec(f64, 4) { -0.0, 0.0, 1.0, 2.0 }
+  >     if 1.0 / @reduce_max(z) < 0.0 { return 3 }
+  >     const negzero = vec(f64, 4) { -0.0, -0.0, -0.0, -0.0 }
+  >     if 1.0 / @reduce_add(negzero) > 0.0 { return 4 }
+  >     const a = vec(i32, 8) { 1, 2, 3, 4, 5, 6, 7, 8 }
+  >     if @reduce_add(a) != 36 { return 5 }
+  >     if @reduce_mul(vec(i32, 4) { 2, 3, 4, 5 }) != 120 { return 6 }
+  >     if @reduce_min(a) != 1 || @reduce_max(a) != 8 { return 7 }
+  >     if @reduce_and(vec(u8, 4) { 15, 7, 3, 1 }) != 1 { return 8 }
+  >     if @reduce_or(vec(u8, 4) { 1, 2, 4, 8 }) != 15 { return 9 }
+  >     if @reduce_xor(vec(u8, 4) { 1, 2, 3, 4 }) != 4 { return 10 }
+  >     const m = vec(bool, 4) { true, true, false, true }
+  >     if @reduce_and(m) { return 11 }
+  >     if !@reduce_or(m) { return 12 }
+  >     if !@reduce_xor(m) { return 13 }
+  >     const dot = @reduce_add(vec(f32, 4) { 1.0, 2.0, 3.0, 4.0 } * vec(f32, 4) { 5.0, 6.0, 7.0, 8.0 })
+  >     if dot != 70.0 { return 14 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run reduce2.va; echo "exit=$?"
+  exit=42
+  $ cat > redover.va <<'EOF'
+  > fn main(): i32 {
+  >     const v = vec(i64, 4) { 9223372036854775807, 1, -1, 0 }
+  >     if @reduce_add(v) != 9223372036854775807 { return 1 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run redover.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: integer overflow at redover.va:3:8
+  $ ../../src/main.exe run --mode release-safe redover.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: integer overflow at redover.va:3:8
+  $ ../../src/main.exe run --mode release-fast redover.va; echo "exit=$?"
+  exit=42
+  $ cat > badreduce.va <<'EOF'
+  > fn main(): i32 {
+  >     const m = vec(bool, 4) { true, false, true, false }
+  >     _ = @reduce_add(m)
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check badreduce.va 2>&1 | head -1
+  error[E0318]: @reduce_add takes a vector of numeric lanes, got vec(bool, 4)
