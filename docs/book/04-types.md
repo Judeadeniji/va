@@ -329,7 +329,8 @@ fn main(): i32 {
 This exits with status 42. Arithmetic follows the scalar overflow
 rules lane by lane: in debug and release-safe builds any lane that
 overflows panics, division by a zero lane panics, and out-of-range
-shift counts panic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
+shift counts panic. In release-fast builds plain integer lanes wrap,
+exactly like scalar release-fast arithmetic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
 every mode, and saturating operators (`+|`, `-|`, `*|`, including
 compound forms like `v -|= w`) clamp integer lanes and never panic.
 Comparisons produce a mask, `vec(bool, N)`, and `&&`/`||` on masks
@@ -338,10 +339,17 @@ are elementwise with no short-circuit.
 A mask is packed bits in memory: `vec(bool, 16)` is 2 bytes with
 alignment 1, lane `i` is bit `i % 8` of byte `i / 8`, and
 `@bit_cast` to a same-size integer or byte array exposes exactly
-that layout on every target. A numeric vector's size is `N` times
+that layout on every target. Bits past lane `N - 1` in the last byte
+are padding: every operation that produces a mask zeroes them, so
+`@bit_cast` of `vec(bool, 4) { true, false, true, false }` to
+`[1]u8` gives exactly `5`. A numeric vector's size is `N` times
 the lane size and its alignment is that size up to 64 bytes, the
-same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned.
-Allocators honor alignments up to `mem.max_align`, which is 64.
+same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned. That
+alignment applies inside structs too: a struct holding a
+`vec(f64, 8)` field is itself 64-aligned, with padding before the
+field when earlier fields leave it misaligned. Allocators honor
+alignments up to `mem.max_align`, which is 64 (see
+[Memory](08-memory.md)).
 
 Passing a vector to a function copies it, at every size, exactly
 like passing a struct: a parameter holds the value the argument had
@@ -465,6 +473,43 @@ fn main(): i32 {
 }
 ```
 
+A worked example: a dot product over slices, eight lanes at a time.
+The accumulator is a vector, the loads are bounds-checked slice
+loads, and one reduction at the end collapses the lanes. This
+program is checked on every target the book checker covers, and the
+result is the same on each, because the lane count is the value's
+semantics, not the hardware's:
+
+```va
+fn dot(xs: []const f32, ys: []const f32): f32 {
+    var acc = @splat(vec(f32, 8), 0.0)
+    var i: usize = 0
+    while i + 8 <= xs.len {
+        acc = acc + @vec_load(vec(f32, 8), xs, i) * @vec_load(vec(f32, 8), ys, i)
+        i = i + 8
+    }
+    return @reduce_add(acc)
+}
+
+fn main(): i32 {
+    var xs: [16]f32
+    var ys: [16]f32
+    var i: usize = 0
+    while i < 16 {
+        xs[i] = f32(i + 1)
+        ys[i] = 2.0
+        i = i + 1
+    }
+    if dot(xs[0..16], ys[0..16]) != 272.0 { return 1 }
+    return 42
+}
+```
+
+This exits with status 42. Note what is not in the loop: no pointer
+arithmetic, no alignment assumption, and no manual bounds proof.
+`@vec_load` checks `i + 8` against the slice length on every
+iteration, in every build mode.
+
 Vectors are compile-time values too. Literals, `@splat`,
 `@shuffle`, masks, elementwise and saturating operations,
 `@select`, and reductions on compile-time vectors evaluate at
@@ -516,11 +561,11 @@ fn main(): i32 {
 
 This exits with status 42 on every target. The second reduction in
 the earlier example is the tree at work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
-left-to-right sum would give `1.0`. Common mistakes are assuming
-hardware width (a vector is a value, not a register size; the
-compiler legalizes it for the target), expecting a left-to-right
-reduction, and expecting scalar min/max NaN behavior from
-`@reduce_min` and `@reduce_max`.
+left-to-right sum would give `1.0`. Common mistakes are writing `v + 1` and expecting a broadcast
+(write `v + @splat(vec(i32, 4), 1)`), assuming hardware width (a
+vector is a value, not a register size; the compiler legalizes it
+for the target), expecting a left-to-right reduction, and expecting
+scalar min/max NaN behavior from `@reduce_min` and `@reduce_max`.
 
 ## Strings are not byte slices
 

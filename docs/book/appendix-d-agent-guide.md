@@ -28,7 +28,7 @@ run `va check`, and read the diagnostic: it states the fix in plain language
 | join or detach every `JoinHandle` | `_ = thread.spawn(...)` |
 | `share()` a `sync` handle, `deinit()` or `close()` each exactly once | copying a handle to share it, or `close()` then `deinit()` |
 | pass allocators by value, call methods on the receiver | `&alloc` where `mem.Allocator` is expected, reaching into private fields |
-| `vec(i32, 4) { 1, 2, 3, 4 }`, `@splat`, `@vec_load`/`@vec_store` | `v + 1` broadcast, raw vector pointer access in safe code |
+| `vec(i32, 4) { 1, 2, 3, 4 }`, `@splat`, `@vec_load`/`@vec_store`, `@shuffle`/`@select`, `@reduce_add` pairwise tree, `builtin.simd_bits` to branch on hardware width | `v + 1` broadcast, raw vector pointer access in safe code, assuming the lane count is the hardware register width, expecting left-to-right reduction |
 | explicit allocator, `fn[alloc]` | assuming a global allocator |
 | `unsafe { ... }` for raw pointers | dereferencing outside `unsafe` |
 | `va check prog.va` to verify | assuming code compiles because it looks right |
