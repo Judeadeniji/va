@@ -51,6 +51,8 @@ them are ratified. Treat them as a design notebook with stable addresses.
 | 17 | [Runtime](17-runtime.md) | Entry point, startup, exit codes, panics, arguments, environment |
 | 18 | [Specification and ecosystem](18-specification-and-ecosystem.md) | Spec, grammar, examples, editor support, compatibility policy |
 | roadmap | [Roadmap](roadmap.md) | Seven-phase end-to-end compiler build pipeline |
+| package-migration | [Package migration notes](package-migration.md) | Before-and-after list for package layout and `va.toml` changes |
+| release-checklist | [Release checklist](release-checklist.md) | Evidence gates checked before a release is announced |
 
 
 ## Standalone decision records

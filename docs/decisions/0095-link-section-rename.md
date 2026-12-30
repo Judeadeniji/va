@@ -1,7 +1,9 @@
 # 0095: The manifest linking section is `[link]`, not `[native]`
 
-Status: accepted 2026-12-30 (user ruling). Implementation pending:
-the compiler still accepts only the old `[native]` spelling today.
+Status: accepted 2026-12-30 (user ruling). Implemented for `libs`:
+the compiler accepts `[link]`, honors dependency packages' entries,
+and rejects `[native]` with an error naming the fix. `assembly` and
+`objects` remain planned, not implemented.
 This record amends the manifest spelling in
 [0059](0059-D-MOD-12-build-hook.md); the no-build-script decision in
 0059 stands.
@@ -30,13 +32,12 @@ rename the section to `[link]`.
 
 ## Status today
 
-Ruled, not yet implemented. The compiler code still parses
-`[native]` with a `libs` key and does not accept `[link]` yet.
-Until the implementation slice lands, existing manifests keep
-working as they do today, but new code, new docs, and new design
-work must use `[link]` and must not present `[native]` as the
-current or future spelling. Mentions of `[native]` from here on
-are historical only: the old name, pending rename.
+Implemented for `libs`. The compiler parses `[link]` with a `libs`
+key, collects libs from the root package and recursively from its
+dependencies, and rejects `[native]` as a plain error naming the
+fix, with no alias. `assembly` and `objects` keys are reserved by
+this decision and not implemented; naming them does not make them
+work. Mentions of `[native]` are historical only: the old name.
 
 The zero-UB promise is not fully met yet; nothing here changes that
 status.
