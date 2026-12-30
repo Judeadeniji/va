@@ -22,30 +22,25 @@
 /// from a stream to the copyable erased `io.Reader` or
 /// `io.Writer`.
 
-const mem = @import("mem")
-const io = @import("io")
-const backdrop = @import("backdrop")
-const collections = @import("collections")
-const _internal = @import("./src/internal")
-const _handle = @import("./src/handle")
-const _whole = @import("./src/whole")
+const handle = @import("./src/handle")
+const whole = @import("./src/whole")
 
-pub const FsError = _handle.FsError
-pub const File = _handle.File
-pub const FileReader = _handle.FileReader
-pub const FileWriter = _handle.FileWriter
-pub const open = _handle.open
-pub const create = _handle.create
-pub const append = _handle.append
-pub const open_rw = _handle.open_rw
-pub const read = _handle.read
-pub const write = _handle.write
-pub const SeekFrom = _handle.SeekFrom
-pub const seek = _handle.seek
-pub const exists = _whole.exists
-pub const remove = _whole.remove
-pub const remove_dir = _whole.remove_dir
-pub const make_dir = _whole.make_dir
-pub const rename = _whole.rename
-pub const read_file = _whole.read_file
-pub const write_file = _whole.write_file
+pub const FsError = handle.FsError
+pub const File = handle.File
+pub const FileReader = handle.FileReader
+pub const FileWriter = handle.FileWriter
+pub const open = handle.open
+pub const create = handle.create
+pub const append = handle.append
+pub const open_rw = handle.open_rw
+pub const read = handle.read
+pub const write = handle.write
+pub const SeekFrom = handle.SeekFrom
+pub const seek = handle.seek
+pub const exists = whole.exists
+pub const remove = whole.remove
+pub const remove_dir = whole.remove_dir
+pub const make_dir = whole.make_dir
+pub const rename = whole.rename
+pub const read_file = whole.read_file
+pub const write_file = whole.write_file
