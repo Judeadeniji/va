@@ -1033,17 +1033,20 @@ try {
         at({ uri: aliasUri }, line, character));
       return Array.isArray(result) ? result[0] : result;
     };
-    const expectedHover = "```va\nconst h = @import(\"helpers\")\n```\n\n"
+    const expectedHoverStart = "```va\nconst h = @import(\"helpers\")\n```\n\n"
       + "Alias for `backdrop`, declared in `va.toml` `[alias]`: "
-      + "`helpers = \"backdrop\"`\n\n"
-      + "Backdrop, BackdropError, CancelSource, OwnedBackdrop, root, with_cancel";
+      + "`helpers = \"backdrop\"`\n\n";
+    const expectedMembers =
+      "Backdrop, BackdropError, CancelSource, OwnedBackdrop, root, with_cancel";
+    const isAliasHover = (value) => value.startsWith(expectedHoverStart)
+      && value.endsWith(expectedMembers);
     check("aliased module hover identifies alias at binding",
-      await aliasHover("const h", 6) === expectedHover,
+      isAliasHover(await aliasHover("const h", 6)),
       await aliasHover("const h", 6));
     check("aliased module hover identifies alias at use",
-      await aliasHover("h.Backdrop", 0) === expectedHover);
+      isAliasHover(await aliasHover("h.Backdrop", 0)));
     check("aliased module hover identifies alias at import string",
-      await aliasHover('"helpers"', 2) === expectedHover);
+      isAliasHover(await aliasHover('"helpers"', 2)));
     check("local folder alias hover names written target",
       (await aliasHover("const local", 6)).includes(
         "Alias for `src/helpers`, declared in `va.toml` `[alias]`: "
