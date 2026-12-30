@@ -1,0 +1,8 @@
+name = "sync"
+version = "0.1.0"
+edition = "2026"
+
+[dependencies]
+backdrop = { path = "../backdrop" }
+heap = { path = "../heap" }
+mem = { path = "../mem" }
