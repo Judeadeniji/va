@@ -444,13 +444,90 @@ let llc_level (target : Target.t) =
   | Target.Release_fast -> "-O3"
   | Target.Release_small -> "-O1"
 
-let opt_passes (target : Target.t) =
+(* Whole-program internalize for executable builds. Every VA,
+   stdlib, and runtime function is emitted with external linkage,
+   so without this the default pipeline cannot delete dead runtime
+   code or devirtualize across the program. A [va build] is a whole
+   program in one module, so internalizing is safe exactly when
+   the symbols something outside the module can name stay external:
+   the entry point and [main] shim, [pub extern "c"] exports (the
+   only user defines without a [va.]/[__va_] prefix), the weak
+   memcpy-family and string symbols linked C code may call, and
+   non-VA globals such as [_fltused]. Symbols named only from
+   inline asm ([__va_start], the TLS block) stay resolvable as
+   local symbols in the same object. There is no library or shared
+   build to protect yet; wasm is skipped because it links with
+   [--export-all], and debug keeps every symbol so backtraces and
+   external debuggers see the program as written. *)
+let preserve_symbols (target : Target.t) llvm_ir =
+  let symbol_at line =
+    match String.index_opt line '@' with
+    | None -> None
+    | Some at ->
+        let start = at + 1 in
+        let rec stop i =
+          if i >= String.length line then i
+          else
+            match line.[i] with
+            | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '.' | '$' | '-' ->
+                stop (i + 1)
+            | _ -> i
+        in
+        let stop = stop start in
+        if stop = start then None
+        else Some (String.sub line start (stop - start))
+  in
+  let va_owned name =
+    String.starts_with ~prefix:"va." name
+    || String.starts_with ~prefix:"__va_" name
+    || String.starts_with ~prefix:"llvm." name
+  in
+  let from_line line =
+    if String.starts_with ~prefix:"define " line then
+      match symbol_at line with
+      | None -> None
+      | Some name ->
+          let weak =
+            String.starts_with ~prefix:"define weak " line
+            || String.starts_with ~prefix:"define linkonce" line
+          in
+          if weak || not (va_owned name) then Some name else None
+    else if String.starts_with ~prefix:"@" line && String.contains line '=' then
+      match symbol_at line with
+      | Some name when not (va_owned name) ->
+          (* Global definition: [@name = ... global/constant ...]
+             with external linkage (no [internal]/[private]). *)
+          let words = String.split_on_char ' ' line in
+          if
+            (List.mem "global" words || List.mem "constant" words)
+            && not (List.mem "internal" words || List.mem "private" words)
+          then Some name
+          else None
+      | Some _ | None -> None
+    else None
+  in
+  let found = String.split_on_char '\n' llvm_ir |> List.filter_map from_line in
+  List.sort_uniq String.compare (Target.entry_symbol target :: "main" :: found)
+
+let internalize_pass (target : Target.t) llvm_ir =
+  match (target.optimize, target.arch) with
+  | Target.Debug, _ | _, Target.Wasm32 -> ""
+  | (Target.Release_safe | Target.Release_fast | Target.Release_small), _ ->
+      let preserve =
+        preserve_symbols target llvm_ir
+        |> List.map (fun name -> "preserve-gv=" ^ name)
+        |> String.concat ";"
+      in
+      "internalize<" ^ preserve ^ ">,"
+
+let opt_passes (target : Target.t) llvm_ir =
+  let internalize = internalize_pass target llvm_ir in
   match target.optimize with
   | Target.Debug ->
       "-passes=sroa,mem2reg,instcombine<no-verify-fixpoint>,simplifycfg,verify"
-  | Target.Release_safe -> "-passes=default<O2>"
-  | Target.Release_fast -> "-passes=default<O3>"
-  | Target.Release_small -> "-passes=default<O1>"
+  | Target.Release_safe -> "-passes=" ^ internalize ^ "default<O2>"
+  | Target.Release_fast -> "-passes=" ^ internalize ^ "default<O3>"
+  | Target.Release_small -> "-passes=" ^ internalize ^ "default<O1>"
 
 (* Object cache: [opt] + [llc] output keyed by the exact IR text,
    target, mode, and the identity (path, size, mtime) of the LLVM
@@ -495,7 +572,7 @@ let cache_key target llvm_ir =
             Target.triple target;
             Option.value target.cpu ~default:"";
             Target.optimize_to_string target.optimize;
-            opt_passes target;
+            opt_passes target llvm_ir;
             llc_level target;
             tool_stamp "opt";
             tool_stamp "llc";
@@ -562,7 +639,7 @@ let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
                                (run_command "opt"
                                   (cpu_args target
                                   @ [
-                                      opt_passes target;
+                                      opt_passes target llvm_ir;
                                       "-S";
                                       input_ll;
                                       "-o";
@@ -594,7 +671,8 @@ let emit_asm ~target ~llvm_ir ~output =
           match
             cpu_error target
               (run_command "opt"
-                 (cpu_args target @ [ opt_passes target; "-S"; ll; "-o"; ll ]))
+                 (cpu_args target
+                 @ [ opt_passes target llvm_ir; "-S"; ll; "-o"; ll ]))
           with
           | Error _ as e -> e
           | Ok () ->

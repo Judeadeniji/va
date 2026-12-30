@@ -111,3 +111,22 @@ declared, and the expression form yields the output value:
   $ ../../src/main.exe check asm_att.va >att.out 2>&1; echo "exit=$?"; grep -c "AT&T syntax" att.out
   exit=1
   1
+
+Release builds internalize the whole program but preserve the entry
+point and pub extern "c" exports as external symbols.
+
+  $ cat > export_answer.va <<'EOF'
+  > pub extern "c" fn va_answer(): i32 {
+  >     return 42
+  > }
+  > fn main(): i32 {
+  >     return unsafe { va_answer() }
+  > }
+  > EOF
+  $ ../../src/main.exe build --release-fast export_answer.va -o export_answer && ./export_answer; echo exit=$?
+  exit=42
+  $ ../../src/main.exe dump --asm --release-fast export_answer.va > export_answer.s && grep -E '^(_start|main|va_answer|memcpy):' export_answer.s | sed 's/:.*//'
+  memcpy
+  main
+  va_answer
+  _start
