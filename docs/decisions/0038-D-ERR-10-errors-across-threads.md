@@ -26,7 +26,7 @@ Error values need to cross thread boundaries via channels, mutex-protected state
 - **Pass-by-value cross-thread semantics:** Because error tags are plain integers and error payloads carry no thread-local state or destructors, `T | E` moves across channels, mutex-protected shared state, and task `join()` results identically to any other value type.
 - **Process-scoped tag uniqueness and opacity (D-ERR-12 reconciliation):**
   - Error tag IDs are guaranteed unique and consistent across all threads **within a single compiled binary/process**.
-  - Tag values remain strictly **opaque and ABI-unstable** across separate builds, compiler versions, and FFI boundaries. Tag integers are never exposed as stable public constants, and external/FFI boundaries still require explicit conversion per D-ERR-12.
+  - Tag values remain strictly **opaque** across separate builds, compiler versions, and FFI boundaries, and are outside the versioned VA internal calling convention (decision [0094](0094-versioned-internal-abi.md)). Tag integers are never exposed as stable public constants, and external/FFI boundaries still require explicit conversion per D-ERR-12.
 - **Incremental-friendly link-time resolution (D-CMP-7 reconciliation):**
   - During separate/per-module compilation, the compiler emits canonical symbolic error identities rather than hardcoding global integers, preserving content-addressed incremental build caches across unrelated modules.
   - Final process-wide unique integer tag IDs are assigned at **link time** (via link-time tag table consolidation / linker symbol resolution).

@@ -193,6 +193,38 @@ are fenced uniformly. If a panic unwinds into an exported function,
 it stops at the boundary and ends the process with exit code 101
 rather than unwinding through C frames.
 
+## Two calling conventions
+
+VA has two calling conventions, and they make different promises.
+
+Calls between VA functions use VA's own internal convention. It is
+documented and versioned: the current form is internal ABI version
+1. Within one ABI version it is stable, so compilation units built
+for the same version and target agree on how arguments and results
+travel. It never changes silently. Before VA 1.0 it may change, but
+only with an explicit ABI version bump that says what changed and
+what breaks; at 1.0 it freezes. One honest limit: the compiler does
+not expose or check the ABI version yet. There is no `va env` field
+for it and no marker in object files, so today the version is a
+documented promise, not something the linker verifies. Note that
+this internal ABI version is not the `gnu`, `musl`, `msvc`, or
+`none` choice in a target triple. That choice names which C library
+you opted into, and `builtin.abi` reports it.
+
+Calls across the C boundary use the platform C convention, which is
+stable per platform. That is the convention `extern "c"` declares
+and exported functions follow, in both directions.
+
+Two things the internal ABI version does not promise. The default
+layout of a VA struct or union can still change between compiler
+releases; `#[c]` is how you ask for the platform layout. And the
+standard library's internal binary form is not stable across
+releases either, because it is compiled from source with your
+program. When file-level assembly arrives, assembly written
+against the internal convention will be tied to an ABI version,
+while assembly written against `extern "c"` will follow the
+platform C convention.
+
 ## errno
 
 C reports many failures through `errno`. VA captures it immediately

@@ -39,5 +39,15 @@ ABI steps; copy means copy).
   Backdrop and allocator parameters are ordinary explicit
   parameters.
 
+## Stability
+
+This convention is internal ABI version 1 under
+[0094](0094-versioned-internal-abi.md): documented and versioned,
+stable within the version, and changeable before 1.0 only with an
+explicit ABI version bump recorded in a decision. It does not
+change silently or as a side effect of unrelated work. No compiler
+mechanism exposes or checks the version yet; 0094 records that as
+follow-up work.
+
 The zero-UB promise is not fully met yet; nothing here changes
 that status.

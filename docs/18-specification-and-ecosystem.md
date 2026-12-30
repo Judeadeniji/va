@@ -149,8 +149,11 @@ users.
 | Thing | Stability |
 | --- | --- |
 | Language syntax and semantics | Semver after 1.0; editions for breaks |
-| Standard library API | Semver, independently versioned after 1.0 |
-| `std` ABI | Not stable |
+| Standard library API | Ships with the toolchain; 1.x additive, edition-gated breaks |
+| VA internal calling convention | Documented, versioned ABI (decision 0094); stable within an ABI version, explicit bump to change before 1.0, frozen at 1.0 |
+| C / OS FFI ABI (`extern "c"`, `#[c]`) | Stable per target platform description |
+| `std` ABI | Not stable across compiler releases |
+| Default struct/union layout | Not stable across compiler releases; `#[c]` layout is the platform promise |
 | Package manifest format | Stable after 1.0, additive changes only |
 | Diagnostic codes | Stable; codes are never reused |
 | CLI flags | Stable; new flags additive |

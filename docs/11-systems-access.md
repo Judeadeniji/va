@@ -60,7 +60,10 @@ clobber. Each block carries a stack bound or a configured default, and
 switch stacks, except in the runtime. The no-undefined-behavior guarantee does
 not extend into unsafe or asm: the compiler can list every asm block. A block
 for the wrong target architecture is a compile error. File-level assembly is
-deferred.
+deferred. When it lands, assembly written against the VA internal calling
+convention is tied to an internal ABI version (decision 0094) and must be
+revisited when that version bumps, while assembly written against
+`extern "c"` follows the platform C ABI.
 
 ```asm
 asm("nop")
@@ -180,12 +183,19 @@ extern declarations themselves are safe to write.)
 ## Open questions
 
 - **Q-SYS-1** (Closed 2026-12-19) `unsafe` is a block (D-SYS-8).
-- **Q-SYS-2** (Closed 2026-12-20 by D-ECO-6) Yes, there is a stable exported ABI and header generator.
-  and a header generator?
+- **Q-SYS-2** (Closed 2026-12-20 by D-ECO-6) Yes, the exported boundary is the
+  platform C ABI (`pub extern "c"`), stable per target platform description.
+  A header generator is separate future work.
 - **Q-SYS-3** Are C variadic functions callable from VA (`printf`-style), or
   only declarable?
-- **Q-SYS-4** (Closed 2026-12-20 by D-ECO-6) There is a stable ABI between VA compilation units.
-  everything linked as one translation unit set with whole-program knowledge?
+- **Q-SYS-4** (Closed 2026-12-20 by D-ECO-6; amended 2026-12-30 by decision
+  [0094](decisions/0094-versioned-internal-abi.md)) The VA internal calling
+  convention is a documented, versioned ABI, currently internal ABI
+  version 1: compilation units built for the same ABI version and target
+  interoperate at the VA-to-VA call boundary, it never changes silently,
+  and before 1.0 it changes only with an explicit ABI version bump
+  recorded in a decision. It freezes at 1.0. Default layout and std ABI
+  are outside this promise and remain not stable across releases.
 - **Q-SYS-5** Does `#[c]` layout apply to enums as well as structs?
 - **Q-SYS-6** (Closed 2026-12-29 by
   [0073](decisions/0073-simd-plan.md); landed as SIMD v1, recorded in
