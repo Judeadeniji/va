@@ -1,0 +1,200 @@
+/// sync package: once module.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const handle = @import("./handle")
+
+
+pub struct Once {
+    pub(package) token: handle.HandleToken
+}
+
+pub fn Once.init(alloc: mem.ThreadSafeAllocator): Once | mem.AllocError {
+    const state = handle.alloc_state(alloc, 256, 16)?
+    return Once { token: handle.HandleToken { state: state } }
+}
+
+pub fn Once.init_page(): Once | mem.AllocError {
+    return Once.init(heap.page_thread_safe())
+}
+
+pub fn Once.share(self: Once): Once {
+    handle.share_state(self.token.state)
+    return self
+}
+
+pub fn Once.deinit(self: Once): void {
+    handle.decref_state(self.token.state)
+    return
+}
+
+pub fn Once.is_done(self: Once): bool {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const done = unsafe { (*handle.hdr(state)).a } == 2
+    handle.internal_unlock(state)
+    return done
+}
+
+pub fn Once.call(self: Once, bd: backdrop.Backdrop, f: fn(): void): void | backdrop.BackdropError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    bd.check()?
+    const tid = handle.current_tid()
+    while true {
+        handle.internal_lock(state)
+        const h = handle.hdr(state)
+        if unsafe { (*h).a } == 2 {
+            handle.internal_unlock(state)
+            return
+        }
+        if unsafe { (*h).a } == 1 {
+            if unsafe { (*h).owner } == tid {
+                handle.internal_unlock(state)
+                panic("once re-entered by the thread running its initializer")
+            }
+            var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: tid }
+            handle.enqueue(state, 0, &node)
+            handle.internal_unlock(state)
+            const granted = handle.wait_node(bd, &node)
+            handle.internal_lock(state)
+            if !granted && handle.remove_node(state, 0, &node) {
+                handle.internal_unlock(state)
+                return bd.check()
+            }
+            handle.internal_unlock(state)
+            continue
+        }
+        unsafe {
+            (*h).a = 1
+            (*h).owner = tid
+        }
+        handle.internal_unlock(state)
+        unsafe { (*h).b = 0 }
+        defer {
+            if unsafe { (*handle.hdr(state)).b } == 0 {
+                handle.internal_lock(state)
+                const hh = handle.hdr(state)
+                unsafe {
+                    (*hh).a = 0
+                    (*hh).owner = 0
+                }
+                handle.grant_head(state, 0)
+                handle.internal_unlock(state)
+            }
+        }
+        f()
+        unsafe { (*handle.hdr(state)).b = 1 }
+        handle.internal_lock(state)
+        const hh = handle.hdr(state)
+        unsafe {
+            (*hh).a = 2
+            (*hh).owner = 0
+        }
+        handle.grant_all(state, 0)
+        handle.internal_unlock(state)
+        return
+    }
+    return
+}
+
+pub fn OnceValue(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+fn once_value_state(T: type, self: OnceValue(T)): *u8 {
+    return self.token.state
+}
+
+pub fn OnceValue(T).init(T: type, alloc: mem.ThreadSafeAllocator): OnceValue(T) | mem.AllocError {
+    const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
+    const state = handle.alloc_state(alloc, total, 16)?
+    const M: type = OnceValue(T)
+    return M { token: handle.HandleToken { state: state } }
+}
+
+pub fn OnceValue(T).init_page(T: type): OnceValue(T) | mem.AllocError {
+    return OnceValue(T).init( heap.page_thread_safe())
+}
+
+pub fn OnceValue(T).share(T: type, self: OnceValue(T)): OnceValue(T) {
+    handle.share_state(once_value_state(T, self))
+    return self
+}
+
+pub fn OnceValue(T).deinit(T: type, self: OnceValue(T)): void {
+    handle.decref_state(once_value_state(T, self))
+    return
+}
+
+pub fn OnceValue(T).get_or_init(T: type, self: OnceValue(T), bd: backdrop.Backdrop, f: fn(): T): T | backdrop.BackdropError {
+    const state = once_value_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    bd.check()?
+    const tid = handle.current_tid()
+    while true {
+        handle.internal_lock(state)
+        const h = handle.hdr(state)
+        if unsafe { (*h).a } == 2 {
+            var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+            const value = unsafe { *slot }
+            handle.internal_unlock(state)
+            return value
+        }
+        if unsafe { (*h).a } == 1 {
+            if unsafe { (*h).owner } == tid {
+                handle.internal_unlock(state)
+                panic("once value re-entered by the thread running its initializer")
+            }
+            var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: tid }
+            handle.enqueue(state, 0, &node)
+            handle.internal_unlock(state)
+            const granted = handle.wait_node(bd, &node)
+            handle.internal_lock(state)
+            if !granted && handle.remove_node(state, 0, &node) {
+                handle.internal_unlock(state)
+                return bd.check()
+            }
+            handle.internal_unlock(state)
+            continue
+        }
+        unsafe {
+            (*h).a = 1
+            (*h).owner = tid
+        }
+        handle.internal_unlock(state)
+        unsafe { (*h).b = 0 }
+        defer {
+            if unsafe { (*handle.hdr(state)).b } == 0 {
+                handle.internal_lock(state)
+                const hh = handle.hdr(state)
+                unsafe {
+                    (*hh).a = 0
+                    (*hh).owner = 0
+                }
+                handle.grant_head(state, 0)
+                handle.internal_unlock(state)
+            }
+        }
+        const value = f()
+        var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+        unsafe { *slot = value }
+        unsafe { (*handle.hdr(state)).b = 1 }
+        handle.internal_lock(state)
+        const hh = handle.hdr(state)
+        unsafe {
+            (*hh).a = 2
+            (*hh).owner = 0
+        }
+        handle.grant_all(state, 0)
+        handle.internal_unlock(state)
+        return value
+    }
+    return f()
+}
+

@@ -1,0 +1,102 @@
+/// sync package: semaphore module.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const handle = @import("./handle")
+
+
+pub struct Semaphore {
+    pub(package) token: handle.HandleToken
+}
+
+pub fn Semaphore.init(alloc: mem.ThreadSafeAllocator, permits: i64, max: i64): Semaphore | mem.AllocError {
+    if max < 1 || permits < 0 || permits > max {
+        panic("semaphore requires max >= 1 and 0 <= permits <= max")
+    }
+    const state = handle.alloc_state(alloc, 256, 16)?
+    const h = handle.hdr(state)
+    unsafe {
+        (*h).a = permits
+        (*h).b = max
+    }
+    return Semaphore { token: handle.HandleToken { state: state } }
+}
+
+pub fn Semaphore.init_page(permits: i64, max: i64): Semaphore | mem.AllocError {
+    return Semaphore.init(heap.page_thread_safe(), permits, max)
+}
+
+pub fn Semaphore.share(self: Semaphore): Semaphore {
+    handle.share_state(self.token.state)
+    return self
+}
+
+pub fn Semaphore.deinit(self: Semaphore): void {
+    handle.decref_state(self.token.state)
+    return
+}
+
+pub fn Semaphore.acquire(self: Semaphore, bd: backdrop.Backdrop): void | backdrop.BackdropError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    bd.check()?
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).a } > 0 && handle.queue_head(state, 0) == 0 {
+        unsafe { (*h).a = (*h).a - 1 }
+        handle.internal_unlock(state)
+        return
+    }
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: handle.current_tid() }
+    handle.enqueue(state, 0, &node)
+    handle.internal_unlock(state)
+    const granted = handle.wait_node(bd, &node)
+    handle.internal_lock(state)
+    if !granted && handle.remove_node(state, 0, &node) {
+        handle.internal_unlock(state)
+        return bd.check()
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+pub fn Semaphore.try_acquire(self: Semaphore): bool {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).a } > 0 && handle.queue_head(state, 0) == 0 {
+        unsafe { (*h).a = (*h).a - 1 }
+        handle.internal_unlock(state)
+        return true
+    }
+    handle.internal_unlock(state)
+    return false
+}
+
+pub fn Semaphore.release(self: Semaphore): void {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if handle.grant_head(state, 0) {
+        handle.internal_unlock(state)
+        return
+    }
+    if unsafe { (*h).a } >= unsafe { (*h).b } {
+        handle.internal_unlock(state)
+        panic("semaphore released more permits than its maximum")
+    }
+    unsafe { (*h).a = (*h).a + 1 }
+    handle.internal_unlock(state)
+    return
+}
+
+pub fn Semaphore.available(self: Semaphore): i64 {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const value = unsafe { (*handle.hdr(state)).a }
+    handle.internal_unlock(state)
+    return value
+}
+

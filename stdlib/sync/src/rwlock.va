@@ -1,0 +1,246 @@
+/// sync package: rwlock module.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const handle = @import("./handle")
+
+
+pub fn RwLock(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+fn rwlock_state(T: type, self: RwLock(T)): *u8 {
+    return self.token.state
+}
+
+pub fn RwLock(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): RwLock(T) | mem.AllocError {
+    const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
+    const state = handle.alloc_state(alloc, total, 16)?
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    unsafe { *slot = value }
+    const M: type = RwLock(T)
+    return M { token: handle.HandleToken { state: state } }
+}
+
+pub fn RwLock(T).init_page(T: type, value: T): RwLock(T) | mem.AllocError {
+    return RwLock(T).init( heap.page_thread_safe(), value)
+}
+
+pub fn RwLock(T).share(T: type, self: RwLock(T)): RwLock(T) {
+    handle.share_state(rwlock_state(T, self))
+    return self
+}
+
+pub fn RwLock(T).deinit(T: type, self: RwLock(T)): void {
+    handle.decref_state(rwlock_state(T, self))
+    return
+}
+
+fn rwlock_check_reentry(state: *u8, tid: i64): void {
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } == tid {
+        panic("rwlock re-entered by the thread that holds it")
+    }
+    var cur = unsafe { (*h).g }
+    while cur != 0 {
+        const node = handle.waiter_ptr(usize(cur))
+        if unsafe { (*node).tid } == tid {
+            panic("rwlock re-entered by a thread that is reading it")
+        }
+        cur = i64(unsafe { (*node).next })
+    }
+    return
+}
+
+fn rwlock_acquire_read(state: *u8, bd: backdrop.Backdrop, node: *handle.Waiter): void | backdrop.BackdropError {
+    bd.check()?
+    const tid = handle.current_tid()
+    handle.internal_lock(state)
+    rwlock_check_reentry(state, tid)
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } == 0 && unsafe { (*h).b } == 0 && handle.queue_head(state, 0) == 0 {
+        unsafe { (*h).a = (*h).a + 1 }
+        unsafe { (*node).tid = tid }
+        unsafe { (*node).next = usize((*h).g) }
+        unsafe { (*h).g = i64(handle.waiter_addr(node)) }
+        handle.internal_unlock(state)
+        return
+    }
+    unsafe { (*node).tid = tid }
+    handle.enqueue(state, 2 - 2 + 1, node)
+    handle.internal_unlock(state)
+    const granted = handle.wait_node(bd, node)
+    handle.internal_lock(state)
+    if !granted && handle.remove_node(state, 1, node) {
+        handle.internal_unlock(state)
+        return bd.check()
+    }
+    unsafe { (*h).a = (*h).a + 1 }
+    unsafe { (*node).next = usize((*h).g) }
+    unsafe { (*h).g = i64(handle.waiter_addr(node)) }
+    handle.internal_unlock(state)
+    return
+}
+
+fn rwlock_release_read(state: *u8, node: *handle.Waiter): void {
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    var prev: i64 = 0
+    var cur = unsafe { (*h).g }
+    while cur != 0 {
+        const cur_node = handle.waiter_ptr(usize(cur))
+        const next = i64(unsafe { (*cur_node).next })
+        if cur_node == node {
+            if prev == 0 {
+                unsafe { (*h).g = next }
+            } else {
+                const prev_node = handle.waiter_ptr(usize(prev))
+                unsafe { (*prev_node).next = usize(next) }
+            }
+            break
+        }
+        prev = cur
+        cur = next
+    }
+    unsafe { (*h).a = (*h).a - 1 }
+    if unsafe { (*h).a } == 0 && unsafe { (*h).owner } == 0 {
+        if handle.grant_head(state, 0) {
+            unsafe { (*h).b = (*h).b - 1 }
+        }
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+fn rwlock_acquire_write(state: *u8, bd: backdrop.Backdrop): void | backdrop.BackdropError {
+    bd.check()?
+    const tid = handle.current_tid()
+    handle.internal_lock(state)
+    rwlock_check_reentry(state, tid)
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } == 0 && unsafe { (*h).a } == 0 && handle.queue_head(state, 0) == 0 {
+        unsafe { (*h).owner = tid }
+        handle.internal_unlock(state)
+        return
+    }
+    unsafe { (*h).b = (*h).b + 1 }
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: tid }
+    handle.enqueue(state, 0, &node)
+    handle.internal_unlock(state)
+    const granted = handle.wait_node(bd, &node)
+    handle.internal_lock(state)
+    if !granted && handle.remove_node(state, 0, &node) {
+        unsafe { (*h).b = (*h).b - 1 }
+        if unsafe { (*h).b } == 0 && unsafe { (*h).owner } == 0 {
+            handle.grant_all(state, 1)
+        }
+        handle.internal_unlock(state)
+        return bd.check()
+    }
+    unsafe { (*h).owner = tid }
+    handle.internal_unlock(state)
+    return
+}
+
+fn rwlock_release_write(state: *u8): void {
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).owner = 0 }
+    if handle.queue_head(state, 0) != 0 {
+        if handle.grant_head(state, 0) {
+            unsafe { (*h).b = (*h).b - 1 }
+        }
+    } else {
+        handle.grant_all(state, 1)
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+pub fn RwLock(T).read(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(value: T): R): R | backdrop.BackdropError {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: 0 }
+    rwlock_acquire_read(state, bd, &node)?
+    defer rwlock_release_read(state, &node)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(unsafe { *slot })
+}
+
+pub fn RwLock(T).get(T: type, self: RwLock(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: 0 }
+    rwlock_acquire_read(state, bd, &node)?
+    defer rwlock_release_read(state, &node)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return unsafe { *slot }
+}
+
+pub fn RwLock(T).write(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    rwlock_acquire_write(state, bd)?
+    defer rwlock_release_write(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(slot)
+}
+
+pub fn RwLock(T).set(T: type, self: RwLock(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    rwlock_acquire_write(state, bd)?
+    defer rwlock_release_write(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    unsafe { *slot = value }
+    return
+}
+
+pub fn RwLock(T).try_read(T: type, R: type, self: RwLock(T), f: fn(value: T): R): R | handle.WouldBlock {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    const tid = handle.current_tid()
+    handle.internal_lock(state)
+    rwlock_check_reentry(state, tid)
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } != 0 || unsafe { (*h).b } != 0 || handle.queue_head(state, 0) != 0 {
+        handle.internal_unlock(state)
+        return handle.WouldBlock.WouldBlock
+    }
+    unsafe { (*h).a = (*h).a + 1 }
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: tid }
+    unsafe { (*node).next = usize((*h).g) }
+    unsafe { (*h).g = i64(handle.waiter_addr(&node)) }
+    handle.internal_unlock(state)
+    defer rwlock_release_read(state, &node)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(unsafe { *slot })
+}
+
+pub fn RwLock(T).try_write(T: type, R: type, self: RwLock(T), f: fn(place: *T): R): R | handle.WouldBlock {
+    const state = rwlock_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    const tid = handle.current_tid()
+    handle.internal_lock(state)
+    rwlock_check_reentry(state, tid)
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } != 0 || unsafe { (*h).a } != 0 || handle.queue_head(state, 0) != 0 {
+        handle.internal_unlock(state)
+        return handle.WouldBlock.WouldBlock
+    }
+    unsafe { (*h).owner = tid }
+    handle.internal_unlock(state)
+    defer rwlock_release_write(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(slot)
+}
+

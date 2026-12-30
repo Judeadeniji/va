@@ -1,0 +1,640 @@
+/// sync package: channel module.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const handle = @import("./handle")
+
+
+pub enum SendErrorKind {
+    Closed,
+    Canceled,
+    Full,
+    OutOfMemory
+}
+
+pub fn SendError(T: type): type {
+    return struct {
+        pub kind: SendErrorKind,
+        pub value: T
+    }
+}
+
+pub enum(error) RecvError {
+    Closed,
+    Canceled
+}
+
+pub fn Sender(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+pub fn Receiver(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+pub fn Channel(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+pub fn UnboundedChannel(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+fn sender_state(T: type, self: Sender(T)): *u8 {
+    return self.token.state
+}
+
+fn receiver_state(T: type, self: Receiver(T)): *u8 {
+    return self.token.state
+}
+
+fn channel_stride(T: type): usize {
+    const size = handle.align_up_usize(@size_of(T), @align_of(T))
+    if size < 8 { return 8 }
+    return size
+}
+
+fn channel_slot(T: type, state: *u8, index: i64): *T {
+    const addr: usize = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    var slot: *T = unsafe { @ptr_cast(addr + usize(index) * channel_stride(T)) }
+    return slot
+}
+
+pub fn Channel(T).init(T: type, alloc: mem.ThreadSafeAllocator, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
+    if capacity < 1 {
+        panic("channel capacity must be at least 1")
+    }
+    const stride = channel_stride(T)
+    if capacity > 9223372036854775807 / stride {
+        return mem.AllocError.OutOfMemory
+    }
+    const total = 256 + capacity * stride
+    const state = handle.alloc_state(alloc, total, 16)?
+    const h = handle.hdr(state)
+    unsafe {
+        (*h).refcount = 2
+        (*h).d = 1
+        (*h).e = 1
+        (*h).f = i64(capacity)
+    }
+    const S: type = Sender(T)
+    const R: type = Receiver(T)
+    return [S { token: handle.HandleToken { state: state } }, R { token: handle.HandleToken { state: state } }]
+}
+
+pub fn Channel(T).init_page(T: type, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
+    return Channel(T).init( heap.page_thread_safe(), capacity)
+}
+
+pub fn Sender(T).share(T: type, self: Sender(T)): Sender(T) {
+    const state = sender_state(T, self)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).d = (*h).d + 1 }
+    handle.internal_unlock(state)
+    handle.share_state(state)
+    return self
+}
+
+pub fn Receiver(T).share(T: type, self: Receiver(T)): Receiver(T) {
+    const state = receiver_state(T, self)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).e = (*h).e + 1 }
+    handle.internal_unlock(state)
+    handle.share_state(state)
+    return self
+}
+
+pub fn Sender(T).close(T: type, self: Sender(T)): void {
+    const state = sender_state(T, self)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).d = (*h).d - 1 }
+    if unsafe { (*h).d } == 0 {
+        handle.grant_all(state, 1)
+    }
+    handle.internal_unlock(state)
+    handle.decref_state(state)
+    return
+}
+
+pub fn Sender(T).deinit(T: type, self: Sender(T)): void {
+    sender_close(T, self)
+    return
+}
+
+pub fn Receiver(T).deinit(T: type, self: Receiver(T)): void {
+    const state = receiver_state(T, self)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).e = (*h).e - 1 }
+    if unsafe { (*h).e } == 0 {
+        handle.grant_all(state, 0)
+        if unsafe { (*h).g } == 0 {
+            var i: i64 = 0
+            while i < unsafe { (*h).c } {
+                const index = (unsafe { (*h).a } + i) % unsafe { (*h).f }
+                const slot = channel_slot(T, state, index)
+                const value = unsafe { *slot }
+                unsafe { @drop_value(T, value) }
+                i = i + 1
+            }
+            unsafe { (*h).c = 0 }
+        }
+    }
+    handle.internal_unlock(state)
+    handle.decref_state(state)
+    return
+}
+
+pub fn Receiver(T).close(T: type, self: Receiver(T)): void {
+    receiver_deinit(T, self)
+    return
+}
+
+fn send_error(T: type, kind: SendErrorKind, value: T): SendError(T) {
+    const E: type = SendError(T)
+    return E { kind: kind, value: value }
+}
+
+pub fn Sender(T).send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T): ?SendError(T) {
+    const state = sender_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    if bd.is_done() {
+        return send_error(T, SendErrorKind.Canceled, value)
+    }
+    var priority = false
+    while true {
+        handle.internal_lock(state)
+        const h = handle.hdr(state)
+        if unsafe { (*h).e } == 0 {
+            handle.internal_unlock(state)
+            return send_error(T, SendErrorKind.Closed, value)
+        }
+        if unsafe { (*h).g } == 1 {
+            const alloc = unsafe { (*h).alloc }
+            var inner = alloc
+            const node_total = 16 + channel_stride(T)
+            const raw = mem.alloc_bytes(inner, node_total, 16)
+            if @is_error(raw) {
+                handle.internal_unlock(state)
+                return send_error(T, SendErrorKind.OutOfMemory, value)
+            }
+            var node: *u8 = unsafe { @ptr_cast(raw) }
+            const node_addr: usize = unsafe { @ptr_cast(node) }
+            var elem: *T = unsafe { @ptr_cast(node_addr + 16) }
+            unsafe { *elem = value }
+            if unsafe { (*h).b } == 0 {
+                unsafe { (*h).a = i64(node_addr) }
+            } else {
+                var tail: *u8 = unsafe { @ptr_cast(usize((*h).b)) }
+                var next_slot: *usize = unsafe { @ptr_cast(tail) }
+                unsafe { *next_slot = node_addr }
+            }
+            unsafe {
+                (*h).b = i64(node_addr)
+                (*h).c = (*h).c + 1
+            }
+            handle.grant_head(state, 1)
+            handle.internal_unlock(state)
+            return null
+        }
+        if unsafe { (*h).c } < unsafe { (*h).f } && (priority || handle.queue_head(state, 0) == 0) {
+            const slot = channel_slot(T, state, unsafe { (*h).b })
+            unsafe { *slot = value }
+            unsafe {
+                (*h).b = ((*h).b + 1) % (*h).f
+                (*h).c = (*h).c + 1
+            }
+            handle.grant_head(state, 1)
+            handle.internal_unlock(state)
+            return null
+        }
+        var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: handle.current_tid() }
+        handle.enqueue(state, 0, &node)
+        handle.internal_unlock(state)
+        const granted = handle.wait_node(bd, &node)
+        handle.internal_lock(state)
+        if !granted && handle.remove_node(state, 0, &node) {
+            handle.internal_unlock(state)
+            return send_error(T, SendErrorKind.Canceled, value)
+        }
+        handle.internal_unlock(state)
+        priority = true
+    }
+    return send_error(T, SendErrorKind.Closed, value)
+}
+
+pub fn Sender(T).try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
+    const state = sender_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).e } == 0 {
+        handle.internal_unlock(state)
+        return send_error(T, SendErrorKind.Closed, value)
+    }
+    if unsafe { (*h).g } == 1 {
+        handle.internal_unlock(state)
+        return sender_send(T, self, backdrop.root(), value)
+    }
+    if unsafe { (*h).c } >= unsafe { (*h).f } || handle.queue_head(state, 0) != 0 {
+        handle.internal_unlock(state)
+        return send_error(T, SendErrorKind.Full, value)
+    }
+    const slot = channel_slot(T, state, unsafe { (*h).b })
+    unsafe { *slot = value }
+    unsafe {
+        (*h).b = ((*h).b + 1) % (*h).f
+        (*h).c = (*h).c + 1
+    }
+    handle.grant_head(state, 1)
+    handle.internal_unlock(state)
+    return null
+}
+
+pub fn Receiver(T).recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | RecvError {
+    const state = receiver_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    if bd.is_done() {
+        return RecvError.Canceled
+    }
+    var priority = false
+    while true {
+        handle.internal_lock(state)
+        const h = handle.hdr(state)
+        if unsafe { (*h).c } > 0 && (priority || handle.queue_head(state, 1) == 0) {
+            if unsafe { (*h).g } == 1 {
+                var node: *u8 = unsafe { @ptr_cast(usize((*h).a)) }
+                var next_slot: *usize = unsafe { @ptr_cast(node) }
+                const next = unsafe { *next_slot }
+                const node_addr: usize = unsafe { @ptr_cast(node) }
+                var elem: *T = unsafe { @ptr_cast(node_addr + 16) }
+                const value = unsafe { *elem }
+                unsafe {
+                    (*h).a = i64(next)
+                    if next == 0 { (*h).b = 0 }
+                    (*h).c = (*h).c - 1
+                }
+                var alloc = unsafe { (*h).alloc }
+                handle.internal_unlock(state)
+                unsafe { mem.free_bytes(alloc, @ptr_cast(node), 16 + channel_stride(T), 16) }
+                return value
+            }
+            const slot = channel_slot(T, state, unsafe { (*h).a })
+            const value = unsafe { *slot }
+            unsafe {
+                (*h).a = ((*h).a + 1) % (*h).f
+                (*h).c = (*h).c - 1
+            }
+            handle.grant_head(state, 0)
+            handle.internal_unlock(state)
+            return value
+        }
+        if unsafe { (*h).d } == 0 {
+            handle.internal_unlock(state)
+            return RecvError.Closed
+        }
+        var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: handle.current_tid() }
+        handle.enqueue(state, 1, &node)
+        handle.internal_unlock(state)
+        const granted = handle.wait_node(bd, &node)
+        handle.internal_lock(state)
+        if !granted && handle.remove_node(state, 1, &node) {
+            handle.internal_unlock(state)
+            return RecvError.Canceled
+        }
+        handle.internal_unlock(state)
+        priority = true
+    }
+    return RecvError.Closed
+}
+
+pub fn Receiver(T).try_recv(T: type, self: Receiver(T)): ?T | RecvError {
+    const state = receiver_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).c } == 0 || handle.queue_head(state, 1) != 0 {
+        const closed = unsafe { (*h).d } == 0 && unsafe { (*h).c } == 0
+        handle.internal_unlock(state)
+        if closed { return RecvError.Closed }
+        return null
+    }
+    if unsafe { (*h).g } == 1 {
+        handle.internal_unlock(state)
+        const value = receiver_recv(T, self, backdrop.root())?
+        return value
+    }
+    const slot = channel_slot(T, state, unsafe { (*h).a })
+    const value = unsafe { *slot }
+    unsafe {
+        (*h).a = ((*h).a + 1) % (*h).f
+        (*h).c = (*h).c - 1
+    }
+    handle.grant_head(state, 0)
+    handle.internal_unlock(state)
+    return value
+}
+
+pub fn unbounded_channel_init(T: type, alloc: mem.ThreadSafeAllocator): [Sender(T), Receiver(T)] | mem.AllocError {
+    const state = handle.alloc_state(alloc, 256, 16)?
+    const h = handle.hdr(state)
+    unsafe {
+        (*h).refcount = 2
+        (*h).d = 1
+        (*h).e = 1
+        (*h).g = 1
+    }
+    const S: type = Sender(T)
+    const R: type = Receiver(T)
+    return [S { token: handle.HandleToken { state: state } }, R { token: handle.HandleToken { state: state } }]
+}
+
+pub fn unbounded_channel_init_page(T: type): [Sender(T), Receiver(T)] | mem.AllocError {
+    return unbounded_Channel(T).init( heap.page_thread_safe())
+}
+
+pub enum BytesSendError {
+    Closed,
+    Canceled,
+    TooLarge,
+    Full,
+    OutOfMemory
+}
+
+pub enum(error) BytesRecvError {
+    Closed,
+    Canceled,
+    TooSmall
+}
+
+pub struct BytesSender {
+    pub(package) token: handle.HandleToken
+}
+
+pub struct BytesReceiver {
+    pub(package) token: handle.HandleToken
+}
+
+pub struct BytesChannel {
+    pub(package) token: handle.HandleToken
+}
+
+fn bytes_stride(max_message: i64): usize {
+    return 16 + handle.align_up_usize(usize(max_message), 8)
+}
+
+fn bytes_slot(state: *u8, index: i64, max_message: i64): *u8 {
+    const addr: usize = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    var slot: *u8 = unsafe { @ptr_cast(addr + usize(index) * bytes_stride(max_message)) }
+    return slot
+}
+
+pub fn BytesChannel.init(alloc: mem.ThreadSafeAllocator, capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
+    if capacity < 1 || max_message < 1 {
+        panic("bytes channel capacity and max message must be at least 1")
+    }
+    const stride = bytes_stride(i64(max_message))
+    if capacity > 9223372036854775807 / stride {
+        return mem.AllocError.OutOfMemory
+    }
+    const state = handle.alloc_state(alloc, 256 + capacity * stride, 16)?
+    const h = handle.hdr(state)
+    unsafe {
+        (*h).refcount = 2
+        (*h).d = 1
+        (*h).e = 1
+        (*h).f = i64(capacity)
+        (*h).g = i64(max_message)
+    }
+    return [BytesSender { token: handle.HandleToken { state: state } }, BytesReceiver { token: handle.HandleToken { state: state } }]
+}
+
+pub fn BytesChannel.init_page(capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
+    return BytesChannel.init(heap.page_thread_safe(), capacity, max_message)
+}
+
+pub fn BytesSender.share(self: BytesSender): BytesSender {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).d = (*h).d + 1 }
+    handle.internal_unlock(state)
+    handle.share_state(state)
+    return self
+}
+
+pub fn BytesReceiver.share(self: BytesReceiver): BytesReceiver {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).e = (*h).e + 1 }
+    handle.internal_unlock(state)
+    handle.share_state(state)
+    return self
+}
+
+pub fn BytesSender.close(self: BytesSender): void {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).d = (*h).d - 1 }
+    if unsafe { (*h).d } == 0 {
+        handle.grant_all(state, 1)
+    }
+    handle.internal_unlock(state)
+    handle.decref_state(state)
+    return
+}
+
+pub fn BytesSender.deinit(self: BytesSender): void {
+    self.close()
+    return
+}
+
+pub fn BytesReceiver.deinit(self: BytesReceiver): void {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).e = (*h).e - 1 }
+    if unsafe { (*h).e } == 0 {
+        handle.grant_all(state, 0)
+    }
+    handle.internal_unlock(state)
+    handle.decref_state(state)
+    return
+}
+
+pub fn BytesReceiver.close(self: BytesReceiver): void {
+    self.deinit()
+    return
+}
+
+fn bytes_store(state: *u8, message: []const u8): void {
+    const h = handle.hdr(state)
+    const slot = bytes_slot(state, unsafe { (*h).b }, unsafe { (*h).g })
+    var len_slot: *i64 = unsafe { @ptr_cast(slot) }
+    unsafe { *len_slot = i64(message.len) }
+    const slot_addr: usize = unsafe { @ptr_cast(slot) }
+    var dst: [*]u8 = unsafe { @ptr_cast(slot_addr + 16) }
+    const dst_slice = unsafe { mem.slice_from_ptr(u8, dst, message.len) }
+    mem.copy(u8, dst_slice, message)
+    unsafe {
+        (*h).b = ((*h).b + 1) % (*h).f
+        (*h).c = (*h).c + 1
+    }
+    handle.grant_head(state, 1)
+    return
+}
+
+pub fn BytesSender.send(self: BytesSender, bd: backdrop.Backdrop, message: []const u8): ?BytesSendError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    if bd.is_done() { return BytesSendError.Canceled }
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if i64(message.len) > unsafe { (*h).g } {
+        handle.internal_unlock(state)
+        return BytesSendError.TooLarge
+    }
+    handle.internal_unlock(state)
+    var priority = false
+    while true {
+        handle.internal_lock(state)
+        if unsafe { (*h).e } == 0 {
+            handle.internal_unlock(state)
+            return BytesSendError.Closed
+        }
+        if unsafe { (*h).c } < unsafe { (*h).f } && (priority || handle.queue_head(state, 0) == 0) {
+            bytes_store(state, message)
+            handle.internal_unlock(state)
+            return null
+        }
+        var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: handle.current_tid() }
+        handle.enqueue(state, 0, &node)
+        handle.internal_unlock(state)
+        const granted = handle.wait_node(bd, &node)
+        handle.internal_lock(state)
+        if !granted && handle.remove_node(state, 0, &node) {
+            handle.internal_unlock(state)
+            return BytesSendError.Canceled
+        }
+        handle.internal_unlock(state)
+        priority = true
+    }
+    return BytesSendError.Closed
+}
+
+pub fn BytesSender.try_send(self: BytesSender, message: []const u8): ?BytesSendError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if i64(message.len) > unsafe { (*h).g } {
+        handle.internal_unlock(state)
+        return BytesSendError.TooLarge
+    }
+    if unsafe { (*h).e } == 0 {
+        handle.internal_unlock(state)
+        return BytesSendError.Closed
+    }
+    if unsafe { (*h).c } >= unsafe { (*h).f } || handle.queue_head(state, 0) != 0 {
+        handle.internal_unlock(state)
+        return BytesSendError.Full
+    }
+    bytes_store(state, message)
+    handle.internal_unlock(state)
+    return null
+}
+
+pub fn BytesReceiver.recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8): usize | BytesRecvError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    if bd.is_done() { return BytesRecvError.Canceled }
+    var priority = false
+    while true {
+        handle.internal_lock(state)
+        const h = handle.hdr(state)
+        if unsafe { (*h).c } > 0 && (priority || handle.queue_head(state, 1) == 0) {
+            const slot = bytes_slot(state, unsafe { (*h).a }, unsafe { (*h).g })
+            var len_slot: *i64 = unsafe { @ptr_cast(slot) }
+            const needed = unsafe { *len_slot }
+            if i64(buf.len) < needed {
+                unsafe { (*h).h = needed }
+                handle.internal_unlock(state)
+                return BytesRecvError.TooSmall
+            }
+            const slot_addr: usize = unsafe { @ptr_cast(slot) }
+            var src: [*]u8 = unsafe { @ptr_cast(slot_addr + 16) }
+            const src_slice = unsafe { mem.slice_from_ptr(u8, src, usize(needed)) }
+            const dst_slice = buf[0..usize(needed)]
+            mem.copy(u8, dst_slice, src_slice)
+            unsafe {
+                (*h).a = ((*h).a + 1) % (*h).f
+                (*h).c = (*h).c - 1
+            }
+            handle.grant_head(state, 0)
+            handle.internal_unlock(state)
+            return usize(needed)
+        }
+        if unsafe { (*h).d } == 0 {
+            handle.internal_unlock(state)
+            return BytesRecvError.Closed
+        }
+        var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: handle.current_tid() }
+        handle.enqueue(state, 1, &node)
+        handle.internal_unlock(state)
+        const granted = handle.wait_node(bd, &node)
+        handle.internal_lock(state)
+        if !granted && handle.remove_node(state, 1, &node) {
+            handle.internal_unlock(state)
+            return BytesRecvError.Canceled
+        }
+        handle.internal_unlock(state)
+        priority = true
+    }
+    return BytesRecvError.Closed
+}
+
+pub fn BytesReceiver.try_recv(self: BytesReceiver, buf: []u8): ?usize | BytesRecvError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).c } == 0 || handle.queue_head(state, 1) != 0 {
+        const closed = unsafe { (*h).d } == 0 && unsafe { (*h).c } == 0
+        handle.internal_unlock(state)
+        if closed { return BytesRecvError.Closed }
+        return null
+    }
+    handle.internal_unlock(state)
+    const value = self.recv(backdrop.root(), buf)?
+    return value
+}
+
+pub fn BytesReceiver.needed(self: BytesReceiver): i64 {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const value = unsafe { (*handle.hdr(state)).h }
+    handle.internal_unlock(state)
+    return value
+}

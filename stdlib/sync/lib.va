@@ -1,0 +1,89 @@
+/// Synchronization primitives that are safe to share between threads.
+///
+/// This package provides the concrete atomic types, `fence`, and
+/// the blocking primitives: `Mutex`, `RwLock`, `Frozen`, bounded and
+/// unbounded channels, `BytesChannel`, `Once`, `OnceValue`,
+/// `Semaphore`, `WaitGroup`, and `Condvar`. Handles are
+/// must-consume: copy is a move, `share()` makes another handle, and
+/// `deinit()` or `close()` finishes one exactly once. Storage comes
+/// from an explicit thread-safe allocator or the page allocator;
+/// nothing allocates hiddenly.
+///
+/// An atomic value must stay at one address while threads use it.
+/// Declare it as a `var`, bind `const shared = &counter`, and let
+/// `thread.scope` children capture `shared`: every child then
+/// operates on the same object, and the scope joins them before
+/// `counter` can go away. Capturing or copying the atomic value
+/// itself makes a separate atomic object, so it does not share
+/// updates. The compiler treats a pointer to one of these concrete
+/// types as internally synchronized for scope-child crossing
+/// checks; an unscoped spawn still cannot take it, because nothing
+/// would join the child before the atomic's storage ends.
+///
+/// Every operation takes an explicit `Ordering`. Write it as an enum
+/// variant at the call site, for example
+/// `counter.load(sync.Ordering.acquire)`, so the compiler can reject
+/// an ordering that is invalid for that operation. There is no
+/// default ordering.
+
+const builtin = @import("builtin")
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const _atomics = @import("./src/atomics")
+const _handle = @import("./src/handle")
+const _mutex = @import("./src/mutex")
+const _rwlock = @import("./src/rwlock")
+const _once = @import("./src/once")
+const _semaphore = @import("./src/semaphore")
+const _waitgroup = @import("./src/waitgroup")
+const _condvar = @import("./src/condvar")
+const _channel = @import("./src/channel")
+const _frozen = @import("./src/frozen")
+
+pub const Ordering = _atomics.Ordering
+pub const fence = _atomics.fence
+pub const AtomicBool = _atomics.AtomicBool
+pub const atomic_bool = _atomics.atomic_bool
+pub const AtomicU8 = _atomics.AtomicU8
+pub const atomic_u8 = _atomics.atomic_u8
+pub const AtomicU32 = _atomics.AtomicU32
+pub const atomic_u32 = _atomics.atomic_u32
+pub const AtomicU64 = _atomics.AtomicU64
+pub const atomic_u64 = _atomics.atomic_u64
+pub const AtomicUsize = _atomics.AtomicUsize
+pub const atomic_usize = _atomics.atomic_usize
+pub const AtomicI32 = _atomics.AtomicI32
+pub const atomic_i32 = _atomics.atomic_i32
+pub const AtomicI64 = _atomics.AtomicI64
+pub const atomic_i64 = _atomics.atomic_i64
+pub const AtomicIsize = _atomics.AtomicIsize
+pub const atomic_isize = _atomics.atomic_isize
+pub const AtomicPtr = _atomics.AtomicPtr
+pub const atomic_ptr = _atomics.atomic_ptr
+pub const WouldBlock = _handle.WouldBlock
+pub const FreezeError = _handle.FreezeError
+pub const Mutex = _mutex.Mutex
+pub const RwLock = _rwlock.RwLock
+pub const Once = _once.Once
+pub const OnceValue = _once.OnceValue
+pub const Semaphore = _semaphore.Semaphore
+pub const WaitGroup = _waitgroup.WaitGroup
+pub const Condvar = _condvar.Condvar
+pub const SendErrorKind = _channel.SendErrorKind
+pub const SendError = _channel.SendError
+pub const RecvError = _channel.RecvError
+pub const Sender = _channel.Sender
+pub const Receiver = _channel.Receiver
+pub const Channel = _channel.Channel
+pub const UnboundedChannel = _channel.UnboundedChannel
+pub const unbounded_channel_init = _channel.unbounded_channel_init
+pub const unbounded_channel_init_page = _channel.unbounded_channel_init_page
+pub const BytesSendError = _channel.BytesSendError
+pub const BytesRecvError = _channel.BytesRecvError
+pub const BytesSender = _channel.BytesSender
+pub const BytesReceiver = _channel.BytesReceiver
+pub const BytesChannel = _channel.BytesChannel
+pub const View = _frozen.View
+pub const Frozen = _frozen.Frozen
+pub const frozen_size = _frozen.frozen_size

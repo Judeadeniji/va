@@ -1,0 +1,78 @@
+/// sync package: frozen module.
+
+const atomics = @import("./atomics")
+
+const mem = @import("mem")
+const heap = @import("heap")
+const handle = @import("./handle")
+
+
+pub fn View(T: type): type {
+    return T
+}
+
+pub fn Frozen(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+fn frozen_state(T: type, self: Frozen(T)): *u8 {
+    return self.token.state
+}
+
+pub fn frozen_size(T: type, value: T): usize | handle.FreezeError {
+    var copy = value
+    const size = @frozen_size(T, &copy)
+    if size == -1 { return handle.FreezeError.Cyclic }
+    if size < 0 { return handle.FreezeError.OutOfMemory }
+    return usize(size)
+}
+
+pub fn Frozen(T).freeze(T: type, alloc: mem.ThreadSafeAllocator, value: T): Frozen(T) | handle.FreezeError {
+    var copy = value
+    const size = @frozen_size(T, &copy)
+    if size == -1 { return handle.FreezeError.Cyclic }
+    if size < 0 { return handle.FreezeError.OutOfMemory }
+    const allocated = handle.alloc_state(alloc, 256 + usize(size), 16)
+    if @is_error(allocated) { return handle.FreezeError.OutOfMemory }
+    const state = allocated
+    @frozen_copy(T, &copy, handle.payload_ptr(state))
+    const M: type = Frozen(T)
+    return M { token: handle.HandleToken { state: state } }
+}
+
+pub fn Frozen(T).freeze_page(T: type, value: T): Frozen(T) | handle.FreezeError {
+    return Frozen(T).freeze( heap.page_thread_safe(), value)
+}
+
+pub fn Frozen(T).share(T: type, self: Frozen(T)): Frozen(T) {
+    handle.share_state(frozen_state(T, self))
+    return self
+}
+
+pub fn Frozen(T).deinit(T: type, self: Frozen(T)): void {
+    handle.decref_state(frozen_state(T, self))
+    return
+}
+
+pub fn Frozen(T).read(T: type, R: type, self: Frozen(T), f: fn(view: View(T)): R): R {
+    const state = frozen_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    var slot: *View(T) = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(unsafe { *slot })
+}
+
+test "atomics" {
+    var counter = atomics.atomic_i64(40)
+    assert(counter.load( atomics.Ordering.acquire) == 40, "atomic load")
+    assert(counter.fetch_add( 2, atomics.Ordering.acq_rel) == 40, "atomic fetch_add old")
+    assert(counter.load( atomics.Ordering.seq_cst) == 42, "atomic fetch_add new")
+    const swapped = counter.compare_exchange( 42, 7, atomics.Ordering.acq_rel, atomics.Ordering.acquire)
+    assert(swapped.0 == 42 && swapped.1, "atomic compare_exchange")
+    var flag = atomics.atomic_bool(false)
+    assert(!flag.swap( true, atomics.Ordering.acq_rel), "atomic bool swap")
+    atomics.fence(atomics.Ordering.seq_cst)
+}
+

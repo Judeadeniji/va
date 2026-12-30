@@ -1,0 +1,209 @@
+/// sync package: mutex module.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const condvar = @import("./condvar")
+const handle = @import("./handle")
+
+
+pub fn Mutex(T: type): type {
+    return struct {
+        pub(package) token: handle.HandleToken
+    }
+}
+
+fn mutex_state(T: type, self: Mutex(T)): *u8 {
+    return self.token.state
+}
+
+pub fn Mutex(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) | mem.AllocError {
+    const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
+    const state = handle.alloc_state(alloc, total, 16)?
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    unsafe { *slot = value }
+    const M: type = Mutex(T)
+    return M { token: handle.HandleToken { state: state } }
+}
+
+pub fn Mutex(T).init_page(T: type, value: T): Mutex(T) | mem.AllocError {
+    return Mutex(T).init( heap.page_thread_safe(), value)
+}
+
+pub fn Mutex(T).share(T: type, self: Mutex(T)): Mutex(T) {
+    handle.share_state(mutex_state(T, self))
+    return self
+}
+
+pub fn Mutex(T).deinit(T: type, self: Mutex(T)): void {
+    handle.decref_state(mutex_state(T, self))
+    return
+}
+
+fn mutex_acquire(state: *u8, bd: backdrop.Backdrop): void | backdrop.BackdropError {
+    bd.check()?
+    const tid = handle.current_tid()
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } == tid {
+        handle.internal_unlock(state)
+        panic("mutex re-entered by the thread that holds it")
+    }
+    if unsafe { (*h).a } == 0 && handle.queue_head(state, 0) == 0 {
+        unsafe {
+            (*h).a = 1
+            (*h).owner = tid
+        }
+        handle.internal_unlock(state)
+        return
+    }
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: tid }
+    handle.enqueue(state, 0, &node)
+    handle.internal_unlock(state)
+    const granted = handle.wait_node(bd, &node)
+    handle.internal_lock(state)
+    if !granted && handle.remove_node(state, 0, &node) {
+        handle.internal_unlock(state)
+        return bd.check()
+    }
+    unsafe {
+        (*h).a = 1
+        (*h).owner = tid
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+fn mutex_release(state: *u8): void {
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    unsafe { (*h).owner = 0 }
+    if !handle.grant_head(state, 0) {
+        unsafe { (*h).a = 0 }
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+fn mutex_try_acquire(state: *u8): bool {
+    const tid = handle.current_tid()
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).owner } == tid {
+        handle.internal_unlock(state)
+        panic("mutex re-entered by the thread that holds it")
+    }
+    if unsafe { (*h).a } == 0 && handle.queue_head(state, 0) == 0 {
+        unsafe {
+            (*h).a = 1
+            (*h).owner = tid
+        }
+        handle.internal_unlock(state)
+        return true
+    }
+    handle.internal_unlock(state)
+    return false
+}
+
+pub fn Mutex(T).with(T: type, R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
+    const state = mutex_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    mutex_acquire(state, bd)?
+    defer mutex_release(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(slot)
+}
+
+pub fn Mutex(T).try_with(T: type, R: type, self: Mutex(T), f: fn(place: *T): R): R | handle.WouldBlock {
+    const state = mutex_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    if !mutex_try_acquire(state) { return handle.WouldBlock.WouldBlock }
+    defer mutex_release(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return f(slot)
+}
+
+pub fn Mutex(T).get(T: type, self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
+    const state = mutex_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    mutex_acquire(state, bd)?
+    defer mutex_release(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    return unsafe { *slot }
+}
+
+pub fn Mutex(T).set(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
+    const state = mutex_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    mutex_acquire(state, bd)?
+    defer mutex_release(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    unsafe { *slot = value }
+    return
+}
+
+pub fn Mutex(T).replace(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
+    const state = mutex_state(T, self)
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    mutex_acquire(state, bd)?
+    defer mutex_release(state)
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const old = unsafe { *slot }
+    unsafe { *slot = value }
+    return old
+}
+
+pub fn Mutex(T).wait_until(T: type, self: Mutex(T), bd: backdrop.Backdrop, cond: condvar.Condvar, pred: fn(place: *T): bool): void | backdrop.BackdropError {
+    const state = mutex_state(T, self)
+    const cond_state = cond.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    handle.share_state(cond_state)
+    defer handle.decref_state(cond_state)
+    mutex_acquire(state, bd)?
+    defer {
+        handle.internal_lock(state)
+        const is_owner = unsafe { (*handle.hdr(state)).owner } == handle.current_tid()
+        handle.internal_unlock(state)
+        if is_owner { mutex_release(state) }
+    }
+    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    while true {
+        if pred(slot) {
+            mutex_release(state)
+            return
+        }
+        if bd.is_done() {
+            mutex_release(state)
+            return bd.check()
+        }
+        var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: handle.current_tid() }
+        handle.internal_lock(cond_state)
+        handle.enqueue(cond_state, 0, &node)
+        handle.internal_unlock(cond_state)
+        mutex_release(state)
+        const granted = handle.wait_node(bd, &node)
+        if !granted {
+            handle.internal_lock(cond_state)
+            const removed = handle.remove_node(cond_state, 0, &node)
+            handle.internal_unlock(cond_state)
+            if removed {
+                mutex_acquire(state, backdrop.root())?
+                if pred(slot) {
+                            mutex_release(state)
+                    return
+                }
+                    mutex_release(state)
+                return bd.check()
+            }
+        }
+        mutex_acquire(state, backdrop.root())?
+    }
+    return
+}
+

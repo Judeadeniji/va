@@ -1,0 +1,112 @@
+/// sync package: waitgroup module.
+
+const mem = @import("mem")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const handle = @import("./handle")
+
+
+pub struct WaitGroup {
+    pub(package) token: handle.HandleToken
+}
+
+pub fn WaitGroup.init(alloc: mem.ThreadSafeAllocator): WaitGroup | mem.AllocError {
+    const state = handle.alloc_state(alloc, 256, 16)?
+    return WaitGroup { token: handle.HandleToken { state: state } }
+}
+
+pub fn WaitGroup.init_page(): WaitGroup | mem.AllocError {
+    return WaitGroup.init(heap.page_thread_safe())
+}
+
+pub fn WaitGroup.share(self: WaitGroup): WaitGroup {
+    handle.share_state(self.token.state)
+    return self
+}
+
+pub fn WaitGroup.deinit(self: WaitGroup): void {
+    handle.decref_state(self.token.state)
+    return
+}
+
+pub fn WaitGroup.add(self: WaitGroup, n: i64): void {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).a } == 0 && unsafe { (*h).c } > 0 && n != 0 {
+        handle.internal_unlock(state)
+        panic("wait group add at zero while waiters are parked")
+    }
+    const next = unsafe { (*h).a } + n
+    if next < 0 {
+        handle.internal_unlock(state)
+        panic("wait group count went below zero")
+    }
+    unsafe { (*h).a = next }
+    if next == 0 {
+        unsafe {
+            (*h).b = (*h).b + 1
+            (*h).c = 0
+        }
+        handle.grant_all(state, 0)
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+pub fn WaitGroup.done(self: WaitGroup): void {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).a } <= 0 {
+        handle.internal_unlock(state)
+        panic("wait group done called more times than add")
+    }
+    unsafe { (*h).a = (*h).a - 1 }
+    if unsafe { (*h).a } == 0 {
+        unsafe {
+            (*h).b = (*h).b + 1
+            (*h).c = 0
+        }
+        handle.grant_all(state, 0)
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+pub fn WaitGroup.wait(self: WaitGroup, bd: backdrop.Backdrop): void | backdrop.BackdropError {
+    const state = self.token.state
+    handle.share_state(state)
+    defer handle.decref_state(state)
+    bd.check()?
+    handle.internal_lock(state)
+    const h = handle.hdr(state)
+    if unsafe { (*h).a } == 0 {
+        handle.internal_unlock(state)
+        return
+    }
+    unsafe { (*h).c = (*h).c + 1 }
+    var node = handle.Waiter { next: 0, granted: 0, state: 0, tid: unsafe { (*h).b } }
+    handle.enqueue(state, 0, &node)
+    handle.internal_unlock(state)
+    const granted = handle.wait_node(bd, &node)
+    handle.internal_lock(state)
+    if node.tid == unsafe { (*h).b } {
+        unsafe { (*h).c = (*h).c - 1 }
+    }
+    if !granted && handle.remove_node(state, 0, &node) {
+        handle.internal_unlock(state)
+        return bd.check()
+    }
+    handle.internal_unlock(state)
+    return
+}
+
+pub fn WaitGroup.try_wait(self: WaitGroup): bool {
+    const state = self.token.state
+    handle.internal_lock(state)
+    const done = unsafe { (*handle.hdr(state)).a } == 0
+    handle.internal_unlock(state)
+    return done
+}
+
