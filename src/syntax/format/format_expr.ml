@@ -149,10 +149,9 @@ and expr_desc p st ~ctx (e : Ast.expr) =
                build = (fun () -> expr p st ~ctx:0 elem);
              })
            elems)
-  | Ast.Expr_vec (elem_ty, lanes) ->
-      D.text "vec("
-      ^^ p.T.ty st ~ctx:T.Ty_top elem_ty
-      ^^ D.text (", " ^ string_of_int (List.length lanes) ^ ") ")
+  | Ast.Expr_vec (vec_ty, lanes) ->
+      p.T.ty st ~ctx:T.Ty_top vec_ty
+      ^^ D.text " "
       ^^ T.comma_list st ~open_:"{" ~close:"}" ~pad:true ~first_inline:true
            ~after_off:e.Ast.espan.Span.start_off ~close_char:'}'
            (List.map

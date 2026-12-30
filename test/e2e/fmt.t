@@ -68,3 +68,11 @@ longer parsed.
   > EOF
   $ VA_STDLIB_DIR=$PWD/stdlibfmt ../../src/main.exe run usestd.va; echo exit=$?
   exit=42
+
+Vector literals keep their type once when formatted.
+
+  $ printf 'fn main(): i32 { const v = vec(i32, 4) { 1, 2, 3, 4 } return v[0] }\n' | ../../src/main.exe fmt -
+  fn main(): i32 {
+      const v = vec(i32, 4) { 1, 2, 3, 4 }
+      return v[0]
+  }
