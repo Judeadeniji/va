@@ -1,0 +1,144 @@
+/// io package: core module.
+
+const backdrop = @import("backdrop")
+
+pub enum(error) IoError {
+    WriteFailed,
+    ReadFailed,
+    UnexpectedEof,
+    NoSpaceLeft
+}
+
+pub struct Reader {
+    pub(package) ctx: *u8,
+    pub(package) read_fn: fn(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdrop.BackdropError
+}
+
+pub struct Writer {
+    pub(package) ctx: *u8,
+    pub(package) write_fn: fn(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoError | backdrop.BackdropError,
+    pub(package) flush_fn: fn(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.BackdropError
+}
+
+/// Build a `Reader` from raw vtable parts. A context that does
+/// not match its function is a contract violation the compiler
+/// cannot see, so this requires `unsafe`. This is the constructor
+/// custom stream implementations use.
+pub fn reader_from_raw(ctx: *u8, read: fn(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdrop.BackdropError): Reader {
+    return Reader { ctx: ctx, read_fn: read }
+}
+
+/// Build a `Writer` from raw vtable parts. Requires `unsafe`,
+/// like `reader_from_raw`.
+pub fn writer_from_raw(ctx: *u8, write: fn(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoError | backdrop.BackdropError, flush: fn(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.BackdropError): Writer {
+    return Writer { ctx: ctx, write_fn: write, flush_fn: flush }
+}
+
+/// Read up to `buf.len` bytes. Zero means end of input. A count
+/// larger than the buffer is a broken stream implementation: it
+/// panics here, at the boundary, instead of reaching callers as
+/// progress they would trust.
+pub fn Reader.read(self: *Reader, bd: backdrop.Backdrop, buf: []u8): usize | IoError | backdrop.BackdropError {
+    const n = self.read_fn(bd, self.ctx, buf)?
+    assert(n <= buf.len, "io.Reader returned a count larger than the buffer it was given")
+    return n
+}
+
+/// Write some of `data`; the result may be a short count. A
+/// count larger than `data` is a broken stream implementation:
+/// it panics here, at the boundary, instead of reaching callers
+/// as progress they would trust.
+pub fn Writer.write(self: *Writer, bd: backdrop.Backdrop, data: []const u8): usize | IoError | backdrop.BackdropError {
+    const n = self.write_fn(bd, self.ctx, data)?
+    assert(n <= data.len, "io.Writer returned a count larger than the data it was given")
+    return n
+}
+
+/// Push buffered bytes out now.
+pub fn Writer.flush(self: *Writer, bd: backdrop.Backdrop): void | IoError | backdrop.BackdropError {
+    return self.flush_fn(bd, self.ctx)
+}
+
+fn sink_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoError | backdrop.BackdropError {
+    _ = ctx
+    bd.check()?
+    return data.len
+}
+
+fn sink_flush(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.BackdropError {
+    _ = ctx
+    bd.check()?
+    return
+}
+
+/// A writer that discards everything and always succeeds.
+pub fn sink(): Writer {
+    return Writer { ctx: unsafe { @ptr_cast(0) }, write_fn: sink_write, flush_fn: sink_flush }
+}
+
+fn empty_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdrop.BackdropError {
+    _ = ctx
+    _ = buf
+    bd.check()?
+    return usize(0)
+}
+
+/// A reader that is always at end of input.
+pub fn empty(): Reader {
+    return Reader { ctx: unsafe { @ptr_cast(0) }, read_fn: empty_read }
+}
+
+fn zero_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdrop.BackdropError {
+    _ = ctx
+    bd.check()?
+    var i: usize = 0
+    while i < buf.len {
+        buf[i] = 0
+        i = i + 1
+    }
+    return buf.len
+}
+
+/// A reader that fills every buffer with zero bytes, forever.
+pub fn zero(): Reader {
+    return Reader { ctx: unsafe { @ptr_cast(0) }, read_fn: zero_read }
+}
+
+/// Write all of `data`, retrying short writes. Bytes written
+/// before a cancel stay written; the error reports the backdrop.
+pub fn Writer.write_all(self: *Writer, bd: backdrop.Backdrop, data: []const u8): void | IoError | backdrop.BackdropError {
+    var offset: usize = 0
+    while offset < data.len {
+        const n = self.write(bd, data[offset..data.len])?
+        if n == 0 { return IoError.WriteFailed }
+        offset = offset + n
+    }
+    return
+}
+
+/// Read until `buf` is full or input ends. End of input before
+/// `buf` is full returns `IoError.UnexpectedEof`.
+pub fn Reader.read_exact(self: *Reader, bd: backdrop.Backdrop, buf: []u8): void | IoError | backdrop.BackdropError {
+    var offset: usize = 0
+    while offset < buf.len {
+        const n = self.read(bd, buf[offset..buf.len])?
+        if n == 0 { return IoError.UnexpectedEof }
+        offset = offset + n
+    }
+    return
+}
+
+/// Copy from `src` through caller-provided `scratch`.
+/// Returns the total number of bytes copied.
+pub fn Writer.copy_from(self: *Writer, bd: backdrop.Backdrop, src: *Reader, scratch: []u8): usize | IoError | backdrop.BackdropError {
+    if scratch.len == 0 { return IoError.NoSpaceLeft }
+    var total: usize = 0
+    while true {
+        const n = src.read(bd, scratch)?
+        if n == 0 { return total }
+        self.write_all(bd, scratch[0..n])?
+        total = total + n
+    }
+    return total
+}
+

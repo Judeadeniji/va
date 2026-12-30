@@ -1,0 +1,87 @@
+/// io package: stdio module.
+
+const mem = @import("mem")
+const backdrop = @import("backdrop")
+const core = @import("./core")
+
+
+extern "c" fn __va_host_read_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_write_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
+extern "c" fn __va_host_flush_bd(node: *u8, fd: i64): i64
+
+/// File descriptors ride in the reader/writer context pointer.
+/// Convert through the pointer-sized integer type, not i64, so
+/// this checks on 32-bit targets such as wasm32 as well.
+fn fd_from_ctx(ctx: *u8): i64 {
+    const addr: usize = unsafe { @ptr_cast(ctx) }
+    return i64(addr)
+}
+
+fn ctx_from_fd(fd: i64): *u8 {
+    const ctx: *u8 = unsafe { @ptr_cast(usize(fd)) }
+    return ctx
+}
+
+fn fd_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | core.IoError | backdrop.BackdropError {
+    const fd = fd_from_ctx(ctx)
+    const r = unsafe { __va_host_read_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 || r > i64(buf.len) { return core.IoError.ReadFailed }
+    return usize(r)
+}
+
+fn fd_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | core.IoError | backdrop.BackdropError {
+    const fd = fd_from_ctx(ctx)
+    const r = unsafe { __va_host_write_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 || r > i64(data.len) { return core.IoError.WriteFailed }
+    return usize(r)
+}
+
+fn fd_flush(bd: backdrop.Backdrop, ctx: *u8): void | core.IoError | backdrop.BackdropError {
+    const r = unsafe { __va_host_flush_bd(bd.raw_node(), fd_from_ctx(ctx)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return core.IoError.WriteFailed }
+    return
+}
+
+/// Flushes buffered stdout to the operating system. Stdout is
+/// line-buffered on a terminal and block-buffered otherwise, so
+/// call this before a raw fd write that must not overtake buffered
+/// output, or whenever the bytes must be visible now. Flushing is
+/// automatic on normal exit, on error return from main, and before
+/// a panic message. Stderr is never buffered.
+pub fn flush_stdout(bd: backdrop.Backdrop): void | core.IoError | backdrop.BackdropError {
+    const r = unsafe { __va_host_flush_bd(bd.raw_node(), 1) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return core.IoError.WriteFailed }
+    return
+}
+
+fn fd_writer(fd: i64): core.Writer {
+    const ctx = ctx_from_fd(fd)
+    return core.Writer { ctx: ctx, write_fn: fd_write, flush_fn: fd_flush }
+}
+
+/// The process standard input as a `core.Reader`.
+pub fn stdin(): core.Reader {
+    const ctx = ctx_from_fd(0)
+    return core.Reader { ctx: ctx, read_fn: fd_read }
+}
+
+/// The process standard output as a `core.Writer`. Buffered:
+/// line-buffered on a terminal, block-buffered otherwise. Its
+/// `flush` and `flush_stdout()` push buffered bytes out now.
+pub fn stdout(): core.Writer {
+    return fd_writer(1)
+}
+
+/// The process standard error as a `core.Writer`. Never buffered.
+pub fn stderr(): core.Writer {
+    return fd_writer(2)
+}
+

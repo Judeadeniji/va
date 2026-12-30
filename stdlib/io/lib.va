@@ -1,0 +1,50 @@
+/// Byte stream interfaces and in-memory adapters.
+///
+/// `Reader` and `Writer` are explicit vtables with private fields:
+/// a context pointer plus function pointers that safe code cannot
+/// forge or call directly. Custom streams build one with
+/// `reader_from_raw` or `writer_from_raw` inside `unsafe`, exactly
+/// like `mem.allocator_from_raw`; everyone else calls
+/// `read(bd, buf)`, `write(bd, data)`, `flush(bd)`,
+/// `write_all(bd, data)`, `read_exact(bd, buf)`, and
+/// `copy_from(bd, src, scratch)` on the value. The backdrop leads,
+/// like every blocking operation, and errors are the canonical
+/// `IoError | backdrop.BackdropError`: a cancelled or expired
+/// backdrop is `BackdropError.Canceled` or
+/// `BackdropError.DeadlineExceeded`, never an `IoError` variant.
+/// Partial progress returns its count; the next call reports the
+/// backdrop error. In-memory adapters check the backdrop before
+/// touching memory, so a fired backdrop fails even a sink write.
+/// The adapters work over caller-provided buffers with no
+/// buffering of their own: there is no `BufReader` or `BufWriter`
+/// yet. The one buffered stream is the process stdout:
+/// line-buffered on a terminal, block-buffered otherwise, flushed
+/// on exit, on error return from main, before a panic message,
+/// and by an explicit flush. A cancelled stdout flush leaves the
+/// unwritten suffix buffered for a later flush.
+/// `stdin()`, `stdout()`, and `stderr()` are the hosted streams.
+/// On Linux a blocked pipe, socket, or terminal read or write
+/// wakes on cancel or deadline without changing the descriptor's
+/// flags, so inherited stdio shared with other processes is not
+/// affected. A regular file is read and written in chunks; one
+/// in-flight chunk cannot be cancelled.
+
+const mem = @import("mem")
+const backdrop = @import("backdrop")
+const stdio = @import("./src/stdio")
+const core = @import("./src/core")
+const memory = @import("./src/memory")
+
+pub const stdin = stdio.stdin
+pub const stdout = stdio.stdout
+pub const stderr = stdio.stderr
+pub const IoError = core.IoError
+pub const Reader = core.Reader
+pub const Writer = core.Writer
+pub const sink = core.sink
+pub const empty = core.empty
+pub const zero = core.zero
+pub const SliceReader = memory.SliceReader
+pub const slice_reader = memory.slice_reader
+pub const FixedWriter = memory.FixedWriter
+pub const fixed_writer = memory.fixed_writer

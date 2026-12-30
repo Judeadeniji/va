@@ -1,0 +1,125 @@
+/// io package: memory module.
+
+const backdrop = @import("backdrop")
+const core = @import("./core")
+
+
+/// Reads from a caller-provided byte slice.
+pub struct SliceReader {
+    buf: []u8,
+    offset: usize
+}
+
+pub fn slice_reader(buf: []u8): SliceReader {
+    return SliceReader { buf: buf, offset: 0 }
+}
+
+fn slice_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | core.IoError | backdrop.BackdropError {
+    bd.check()?
+    var state: *SliceReader = unsafe { @ptr_cast(ctx) }
+    var n: usize = 0
+    while n < buf.len && state.offset < state.buf.len {
+        buf[n] = state.buf[state.offset]
+        state.offset = state.offset + 1
+        n = n + 1
+    }
+    return n
+}
+
+pub fn SliceReader.reader(self: *SliceReader): core.Reader {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return core.Reader { ctx: ctx, read_fn: slice_read }
+}
+
+pub fn SliceReader.remaining(self: SliceReader): usize {
+    return self.buf.len - self.offset
+}
+
+/// Writes into a caller-provided byte slice. Writing past the end
+/// returns `core.IoError.NoSpaceLeft` after filling what fits.
+pub struct FixedWriter {
+    buf: []u8,
+    len: usize
+}
+
+pub fn fixed_writer(buf: []u8): FixedWriter {
+    return FixedWriter { buf: buf, len: 0 }
+}
+
+fn fixed_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | core.IoError | backdrop.BackdropError {
+    bd.check()?
+    var state: *FixedWriter = unsafe { @ptr_cast(ctx) }
+    var n: usize = 0
+    while n < data.len && state.len < state.buf.len {
+        state.buf[state.len] = data[n]
+        state.len = state.len + 1
+        n = n + 1
+    }
+    // Partial progress returns its count; the next call reports
+    // NoSpaceLeft instead of the caller retrying bytes already in.
+    if n == 0 && data.len > 0 { return core.IoError.NoSpaceLeft }
+    return n
+}
+
+fn fixed_flush(bd: backdrop.Backdrop, ctx: *u8): void | core.IoError | backdrop.BackdropError {
+    _ = ctx
+    bd.check()?
+    return
+}
+
+pub fn FixedWriter.writer(self: *FixedWriter): core.Writer {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return core.Writer { ctx: ctx, write_fn: fixed_write, flush_fn: fixed_flush }
+}
+
+/// The bytes written so far.
+pub fn FixedWriter.written(self: FixedWriter): []u8 {
+    return self.buf[0..self.len]
+}
+
+/// Empty the writer, keeping the buffer. Bytes already viewed
+/// through `written()` keep their contents until overwritten.
+pub fn FixedWriter.reset(self: *FixedWriter): void {
+    self.len = 0
+    return
+}
+
+test "io adapters" {
+    const bd = backdrop.root()
+    var out_buf: [16]u8
+    var fw = fixed_writer(out_buf[0..16])
+    var w = fw.writer()
+    assert(!@is_error(w.write_all(bd, [104, 105])), "write_all hi")
+    assert(fw.written().len == 2, "written len")
+    assert(fw.written()[0] == 104, "written byte")
+
+    var in_buf: [4]u8 = [1, 2, 3, 4]
+    var sr = slice_reader(in_buf[0..4])
+    var r = sr.reader()
+    var got: [4]u8
+    assert(!@is_error(r.read_exact(bd, got[0..4])), "read_exact")
+    assert(got[3] == 4, "read byte")
+    assert(sr.remaining() == 0, "remaining")
+
+    var sink_w = core.sink()
+    assert(!@is_error(sink_w.write_all(bd, [1, 2, 3])), "sink write")
+
+    var zero_r = core.zero()
+    var zeros: [3]u8 = [9, 9, 9]
+    assert(!@is_error(zero_r.read_exact(bd, zeros[0..3])), "zero read")
+    assert(zeros[0] == 0 && zeros[2] == 0, "zero bytes")
+
+    // In-memory adapters precheck: a fired backdrop fails even a
+    // core.sink write, and partial fixed-writer progress returns its
+    // count before NoSpaceLeft.
+    const fired = backdrop.root().with_timeout(0)
+    assert(@is_error(sink_w.write_all(fired, [1])), "sink precheck")
+    assert(@is_error(zero_r.read_exact(fired, zeros[0..1])), "zero precheck")
+    var tiny_buf: [2]u8
+    var tiny = fixed_writer(tiny_buf[0..2])
+    var tiny_w = tiny.writer()
+    const partial = tiny_w.write(bd, [1, 2, 3])
+    assert(!@is_error(partial), "partial ok")
+    if !@is_error(partial) { assert(partial == 2, "partial count") }
+    assert(@is_error(tiny_w.write(bd, [4])), "nospace after partial")
+}
