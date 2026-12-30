@@ -393,6 +393,14 @@ entry = "lib.va"
 bin = "main.va"
 ```
 
+The manifest is TOML, parsed as TOML: literal and multiline strings,
+dotted keys, quoted keys, arrays spanning lines, and comments after a
+value all mean what they mean in TOML. A manifest that is not valid
+TOML, a duplicate key or table for example, is an error naming the
+line and column. Keys the schema does not know warn instead, and
+`x-` extension keys are ignored, so tools can keep their own data in
+the manifest.
+
 The convention is entry files beside `va.toml` with implementation
 modules in `src/`, but layout is not enforced: flat directories work.
 Without `entry`, the defaults `src/main.va`, `src/lib.va`, `main.va`,
