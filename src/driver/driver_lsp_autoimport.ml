@@ -59,10 +59,12 @@ let sanitize_alias name =
   else mapped
 
 (* Workspace modules the document could import: sibling files and
-   subdirectories with an [index.va], the same set import-path
-   completion offers, plus files under the workspace roots in the
-   document's own directory tree. The literal is relative to the
-   document, as VA imports are. *)
+   subdirectories that resolve as a module import, the same set
+   import-path completion offers, plus files under the workspace
+   roots in the document's own directory tree. Whether a directory
+   is an importable module is [Driver_modules] resolution, not a
+   local entry-file probe. The literal is relative to the document,
+   as VA imports are. *)
 let workspace_modules ~uri =
   let dir = Filename.dirname (path_of_uri uri) in
   let current = Filename.basename (path_of_uri uri) in
@@ -88,8 +90,12 @@ let workspace_modules ~uri =
                       Filename.chop_suffix entry ".va" );
                   ]
               else if Sys.is_directory path then
-                if Sys.file_exists (Filename.concat path "index.va") then
-                  [ ("./" ^ prefix ^ entry, entry) ]
+                if
+                  Driver_modules.resolve_import_path
+                    ~from_file:(path_of_uri uri)
+                    ("./" ^ prefix ^ entry)
+                  <> None
+                then [ ("./" ^ prefix ^ entry, entry) ]
                 else walk (depth + 1) path (prefix ^ entry ^ "/")
               else [])
       with Sys_error _ -> []

@@ -105,7 +105,9 @@ let import_items ~uri =
                  ~kind:17 ~detail:"local module" ())
           else if
             Sys.is_directory path
-            && Sys.file_exists (Filename.concat path "index.va")
+            && Driver_modules.resolve_import_path ~from_file:(path_of_uri uri)
+                 ("./" ^ entry)
+               <> None
           then
             Some
               (Driver_lsp_item.item ~label:("./" ^ entry) ~kind:19

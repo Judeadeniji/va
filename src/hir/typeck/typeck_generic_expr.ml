@@ -837,7 +837,7 @@ and infer_method ops st depth subst locals (t : template) recv args span :
           if not matched then (
             error st span
               ("method `" ^ t.tname ^ "` does not apply to a receiver of type `"
-             ^ pretty_ty recv_ty ^ "`. Check the `self` parameter type of `"
+             ^ pretty_ty st recv_ty ^ "`. Check the `self` parameter type of `"
              ^ t.tname ^ "`");
             None)
           else

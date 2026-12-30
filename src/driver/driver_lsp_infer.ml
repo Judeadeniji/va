@@ -226,12 +226,12 @@ let decl_of_named ~roots ~documents ~uri target text path =
         | Some i -> String.sub rendered 0 i
         | None -> rendered
       in
-      let hint =
+      let module_segment =
         match rest with
-        | module_segment :: _ ->
-            Some (Driver_lsp_render.display_segment module_segment)
+        | module_segment :: _ -> Some module_segment
         | [] -> None
       in
+      let hint = Option.map Driver_lsp_render.display_segment module_segment in
       let is_type decl =
         match decl.dkind with
         | KStruct | KEnum | KType | KFn -> decl.dname = base
@@ -259,17 +259,32 @@ let decl_of_named ~roots ~documents ~uri target text path =
               (a.duri, a.dspan.Span.start_off)
               (b.duri, b.dspan.Span.start_off))
       in
+      (* A candidate is the hinted module when the name in scope for
+         it matches, when its file's standard library identity is
+         the hint, or when its file is the canonical identity the
+         HIR path itself carries. The entry file name is not
+         consulted. *)
+      let same_file a b =
+        let canonical path =
+          try Unix.realpath path
+          with Unix.Unix_error _ -> Driver_modules.normalize_path path
+        in
+        canonical a = canonical b
+      in
       let hinted =
         match hint with
         | None -> []
         | Some hint ->
             List.filter
               (fun (alias, literal, decl) ->
+                let decl_path = path_of_uri decl.duri in
                 alias = Some hint || literal = Some hint
-                || String.ends_with
-                     ~suffix:("/" ^ hint ^ "/index.va")
-                     (path_of_uri decl.duri)
-                || Filename.basename (path_of_uri decl.duri) = hint ^ ".va")
+                || Driver_modules.stdlib_identity_of_path decl_path = Some hint
+                || (match module_segment with
+                  | Some segment when String.contains segment '/' ->
+                      same_file decl_path segment
+                  | Some _ | None -> false)
+                || Filename.basename decl_path = hint ^ ".va")
               candidates
       in
       let pick = function

@@ -66,55 +66,99 @@ let ident name span : Ast.ident = { Ast.name; nspan = span }
 let ty_name name span : Ast.ty =
   { Ast.tdesc = Ast.Ty_name [ ident name span ]; tspan = span }
 
-let pretty_segment name =
-  if (String.length name > 0 && name.[0] = '\x00') || String.contains name '/'
-  then
-    let canonical =
-      if String.length name > 0 && name.[0] = '\x00' then
-        String.sub name 1 (String.length name - 1)
-      else name
-    in
-    match List.rev (String.split_on_char '/' canonical) with
-    | "index.va" :: dir :: _ -> dir
-    | "lib.va" :: "src" :: dir :: _ -> dir
-    | file :: _ ->
-        if String.ends_with ~suffix:".va" file then
-          String.sub file 0 (String.length file - 3)
-        else file
-    | [] -> canonical
-  else name
+(* Display name for one path segment. A segment that is a canonical
+   module identity (internal [\x00]-prefixed, or a defining path)
+   displays as the name that identity is known by here: the import
+   alias path that resolves to it, the defining template's import
+   alias for it, or a visible template's display prefix. The entry
+   file name is never consulted, so a package displays as its alias
+   whatever its entry file is called. A canonical identity with no
+   known name here (a transitive module nothing in scope names)
+   falls back to its file stem; the identity itself carries no
+   display name to do better with. *)
+let pretty_segment st name =
+  let canonical =
+    if String.length name > 0 && name.[0] = '\x00' then
+      Some (String.sub name 1 (String.length name - 1))
+    else if String.contains name '/' then Some name
+    else None
+  in
+  match canonical with
+  | None -> name
+  | Some canonical -> (
+      let alias_display =
+        st.alias_paths
+        |> List.filter_map (fun (prefix, target) ->
+            if target = canonical then Some prefix else None)
+        |> List.sort (fun a b -> compare (List.length a) (List.length b))
+        |> function
+        | prefix :: _ -> Some (String.concat "." prefix)
+        | [] -> None
+      in
+      let env_display =
+        match st.env with
+        | Some t ->
+            List.find_map
+              (fun (alias, target) ->
+                if target = canonical then Some alias else None)
+              t.tenv_imports
+        | None -> None
+      in
+      let template_display =
+        List.find_map
+          (fun t ->
+            if t.tmodule = Some canonical then
+              match String.rindex_opt t.tdisplay '.' with
+              | Some i -> Some (String.sub t.tdisplay 0 i)
+              | None -> None
+            else None)
+          st.templates
+      in
+      match (alias_display, env_display, template_display) with
+      | Some display, _, _ | None, Some display, _ | None, None, Some display ->
+          display
+      | None, None, None ->
+          let base =
+            match List.rev (String.split_on_char '/' canonical) with
+            | file :: _ -> file
+            | [] -> canonical
+          in
+          if String.ends_with ~suffix:".va" base then
+            String.sub base 0 (String.length base - 3)
+          else base)
 
-let rec pretty_ty (ty : Ast.ty) : string =
+let rec pretty_ty st (ty : Ast.ty) : string =
   match ty.tdesc with
   | Ast.Ty_name path ->
-      String.concat "." (List.map (fun i -> pretty_segment i.Ast.name) path)
+      String.concat "." (List.map (fun i -> pretty_segment st i.Ast.name) path)
   | Ast.Ty_error -> "error"
-  | Ast.Ty_optional t -> "?" ^ pretty_ty t
-  | Ast.Ty_pointer t -> "*" ^ pretty_ty t
-  | Ast.Ty_many_pointer t -> "[*]" ^ pretty_ty t
-  | Ast.Ty_sentinel_pointer (_, t) -> "[*:0]" ^ pretty_ty t
+  | Ast.Ty_optional t -> "?" ^ pretty_ty st t
+  | Ast.Ty_pointer t -> "*" ^ pretty_ty st t
+  | Ast.Ty_many_pointer t -> "[*]" ^ pretty_ty st t
+  | Ast.Ty_sentinel_pointer (_, t) -> "[*:0]" ^ pretty_ty st t
   | Ast.Ty_slice (is_const, t) ->
-      (if is_const then "[]const " else "[]") ^ pretty_ty t
+      (if is_const then "[]const " else "[]") ^ pretty_ty st t
   | Ast.Ty_array (len, t) ->
       "["
       ^ (match len.edesc with Ast.Expr_literal lit -> lit.ltext | _ -> "_")
-      ^ "]" ^ pretty_ty t
-  | Ast.Ty_tuple ts -> "[" ^ String.concat ", " (List.map pretty_ty ts) ^ "]"
+      ^ "]" ^ pretty_ty st t
+  | Ast.Ty_tuple ts ->
+      "[" ^ String.concat ", " (List.map (pretty_ty st) ts) ^ "]"
   | Ast.Ty_record fields ->
       "{ "
       ^ String.concat ", "
           (List.map
-             (fun (f : Ast.field) -> f.fname.name ^ ": " ^ pretty_ty f.fty)
+             (fun (f : Ast.field) -> f.fname.name ^ ": " ^ pretty_ty st f.fty)
              fields)
       ^ " }"
   | Ast.Ty_fn _ -> "fn(...)"
-  | Ast.Ty_union ts -> String.concat " | " (List.map pretty_ty ts)
+  | Ast.Ty_union ts -> String.concat " | " (List.map (pretty_ty st) ts)
   | Ast.Ty_literal lit -> lit.ltext
   | Ast.Ty_null -> "null"
   | Ast.Ty_applied (path, args) ->
-      String.concat "." (List.map (fun i -> pretty_segment i.Ast.name) path)
+      String.concat "." (List.map (fun i -> pretty_segment st i.Ast.name) path)
       ^ "("
-      ^ String.concat ", " (List.map pretty_ty args)
+      ^ String.concat ", " (List.map (pretty_ty st) args)
       ^ ")"
   | Ast.Ty_invalid -> "_"
 
@@ -178,8 +222,8 @@ let rec encode_ty (ty : Ast.ty) : string =
 
 let mangled name args = name ^ "$" ^ String.concat "$" (List.map encode_ty args)
 
-let display name args =
-  name ^ "(" ^ String.concat ", " (List.map pretty_ty args) ^ ")"
+let display st name args =
+  name ^ "(" ^ String.concat ", " (List.map (pretty_ty st) args) ^ ")"
 
 let mangled_template t args =
   match t.tmodule with
@@ -188,7 +232,7 @@ let mangled_template t args =
       let hash = String.sub (Digest.to_hex (Digest.string canonical)) 0 8 in
       t.tname ^ "$" ^ hash ^ "$" ^ String.concat "$" (List.map encode_ty args)
 
-let display_template t args = display t.tdisplay args
+let display_template st t args = display st t.tdisplay args
 let internal_segment canonical = "\x00" ^ canonical
 
 (* Rewrite a name path written inside a template body so it resolves in

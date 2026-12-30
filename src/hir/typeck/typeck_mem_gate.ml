@@ -63,16 +63,29 @@ let alias_target ctx path =
         name
   | _ -> None
 
-let is_mem_path segment =
-  segment = "mem"
-  || String.ends_with ~suffix:"/mem/index.va" segment
-  || String.ends_with ~suffix:"/mem/src/lib.va" segment
-  || String.ends_with ~suffix:"/mem" segment
-
 let strip_internal segment =
   if String.length segment > 0 && segment.[0] = '\x00' then
     String.sub segment 1 (String.length segment - 1)
   else segment
+
+(* Whether [segment] names the module whose canonical identity is
+   [expected]. The segment may be that identity itself (internal
+   [\x00]-prefixed from template expansion, or bare in a named type)
+   or an import alias, which [module_id_of_alias] resolves through
+   the import literal to the canonical identity the driver supplied.
+   A standard library package's identity is its package name however
+   it was imported, by name or by a path into the stdlib tree, so no
+   entry-file path shape is consulted: a module that merely lives at
+   a [mem]-shaped path has a different identity and is not [mem]. *)
+let segment_is_module ctx expected segment =
+  strip_internal segment = expected || module_id_of_alias ctx segment = expected
+
+let head_is_module ctx env expected head =
+  segment_is_module ctx expected head
+  ||
+  match Name_res.lookup env head with
+  | Some sym -> sym.Name_res.sty = Hir.Ty_module expected
+  | None -> false
 
 (* Discriminant values in declaration order: explicit values reset
    the sequence, later variants auto-increment. [None] for a variant
@@ -420,14 +433,7 @@ let any_bits_mem_fns = [ "bytes_as_slice"; "slice_as_bytes" ]
 (* The member name when [callee] is a [mem.<member>] call, however
    the mem package was imported or qualified by template expansion. *)
 let mem_member ctx env (callee : Ast.expr) =
-  let head_is_mem head =
-    is_mem_path (strip_internal head)
-    || List.assoc_opt head ctx.import_aliases = Some "mem"
-    ||
-    match Name_res.lookup env head with
-    | Some sym -> sym.Name_res.sty = Hir.Ty_module "mem"
-    | None -> false
-  in
+  let head_is_mem head = head_is_module ctx env "mem" head in
   match callee.Ast.edesc with
   | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member)
     when head_is_mem head.name ->
@@ -449,14 +455,7 @@ let mem_member ctx env (callee : Ast.expr) =
    [mem.allocator_from_raw]: a mismatched context and function set
    is a contract violation only the unsafe site can assert away. *)
 let check_io_call ctx env callee span =
-  let head_is_io head =
-    strip_internal head = "io"
-    || List.assoc_opt head ctx.import_aliases = Some "io"
-    ||
-    match Name_res.lookup env head with
-    | Some sym -> sym.Name_res.sty = Hir.Ty_module "io"
-    | None -> false
-  in
+  let head_is_io head = head_is_module ctx env "io" head in
   let member =
     match callee.Ast.edesc with
     | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member)
@@ -485,14 +484,7 @@ let check_io_call ctx env callee span =
    and stay safe, as do [sync] deinits, which are not in this
    family. *)
 let check_process_wait ctx env callee span =
-  let head_is_process head =
-    strip_internal head = "process"
-    || List.assoc_opt head ctx.import_aliases = Some "process"
-    ||
-    match Name_res.lookup env head with
-    | Some sym -> sym.Name_res.sty = Hir.Ty_module "process"
-    | None -> false
-  in
+  let head_is_process head = head_is_module ctx env "process" head in
   let is_wait =
     match callee.Ast.edesc with
     | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member)
@@ -550,11 +542,7 @@ let check_invalidation_method ctx recv_ty method_name span =
                  its own module is where the method is defined. *)
               String.contains last '$'
               || not (List.exists (fun (n, _, _) -> n = last) ctx.decls.structs)
-          | [ head; _ ] ->
-              let head = strip_internal head in
-              head = expected
-              || List.assoc_opt head ctx.import_aliases = Some expected
-              || T.canonical_of ctx head = expected
+          | [ head; _ ] -> segment_is_module ctx expected head
           | _ -> false
         in
         match
@@ -680,9 +668,7 @@ let check_call ctx env callee args span =
             | Valid | Unknown -> ()))
 
 let is_allocator_ty ctx = function
-  | Hir.Ty_named [ head; "Allocator" ] ->
-      is_mem_path (strip_internal head)
-      || List.assoc_opt head ctx.import_aliases = Some "mem"
+  | Hir.Ty_named [ head; "Allocator" ] -> segment_is_module ctx "mem" head
   | Hir.Ty_named [ "Allocator" ] ->
       (* A bare Allocator only reaches here through the compiler
          surface table for mem; a user struct of the same name has

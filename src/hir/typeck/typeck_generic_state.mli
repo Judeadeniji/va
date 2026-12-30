@@ -86,9 +86,9 @@ val type_params_of : Ast.fn_sig -> (string * int) list
 val ret_is_type : Ast.fn_sig -> bool
 val ident : string -> Va_base.Span.t -> Ast.ident
 val ty_name : string -> Va_base.Span.t -> Ast.ty
-val pretty_ty : Ast.ty -> string
+val pretty_ty : state -> Ast.ty -> string
 val mangled : string -> Ast.ty list -> string
-val display : string -> Ast.ty list -> string
+val display : state -> string -> Ast.ty list -> string
 val value_nodes : Typeck_comptime.value -> int
 val ty_has_pointer : Ast.ty -> bool
 
@@ -99,7 +99,7 @@ val template_of : state -> string -> template option
 val template_of_key : state -> string -> template option
 val template_of_path : state -> string list -> template option
 val mangled_template : template -> Ast.ty list -> string
-val display_template : template -> Ast.ty list -> string
+val display_template : state -> template -> Ast.ty list -> string
 val qualify_path : state -> string list -> string list
 val check_cap : state -> Va_base.Span.t -> string -> bool
 val is_materializable_ret : state -> Ast.ty -> bool

@@ -131,14 +131,14 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
       let name = mangled_template t targs in
       st.cache <- (key, name) :: st.cache;
       st.instantiations <-
-        (name, display_template t targs, span) :: st.instantiations;
+        (name, display_template st t targs, span) :: st.instantiations;
       if depth > max_depth then
         error st span
           ("type function instantiation is nested too deeply at `"
-         ^ display_template t targs
-         ^ "`. This usually means a generic function calls itself with a \
-            bigger type each time")
-      else if check_cap st span (display_template t targs) then (
+          ^ display_template st t targs
+          ^ "`. This usually means a generic function calls itself with a \
+             bigger type each time")
+      else if check_cap st span (display_template st t targs) then (
         st.count <- st.count + 1;
         let subst =
           List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
@@ -421,12 +421,12 @@ and instantiate_type ops st depth (t : template) (targs : Ast.ty list) span :
         if depth > max_depth then (
           error st span
             ("type function instantiation is nested too deeply at `"
-           ^ display_template t targs
-           ^ "`. This usually means a type function keeps creating bigger \
-              types, for example by containing itself with a bigger type \
-              argument each time");
+            ^ display_template st t targs
+            ^ "`. This usually means a type function keeps creating bigger \
+               types, for example by containing itself with a bigger type \
+               argument each time");
           ty_name "i32" span)
-        else if not (check_cap st span (display_template t targs)) then
+        else if not (check_cap st span (display_template st t targs)) then
           ty_name "i32" span
         else (
           st.count <- st.count + 1;
@@ -482,7 +482,7 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
           st.struct_insts <-
             (name, (t.tkey, List.map snd subst)) :: st.struct_insts;
           st.instantiations <-
-            (name, display_template t (List.map snd subst), span)
+            (name, display_template st t (List.map snd subst), span)
             :: st.instantiations;
           let fields = List.map (ops.field st (depth + 1) subst) fields in
           st.structs <-

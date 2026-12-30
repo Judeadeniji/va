@@ -137,19 +137,12 @@ let read_source ctx path =
 
 (* An import of a file that exists only as an unsaved open buffer:
    filesystem resolution cannot see it yet, so check the candidate
-   spellings against the buffer map before giving up. *)
+   spellings [Driver_modules] resolution would probe against the
+   buffer map before giving up. *)
 let buffer_candidate ctx ~from_file literal =
-  let dir = Filename.dirname from_file in
-  let candidates =
-    [
-      Filename.concat dir (literal ^ ".va");
-      Filename.concat (Filename.concat dir literal) "index.va";
-      Filename.concat dir literal;
-    ]
-  in
   List.find_opt
     (fun path -> List.mem_assoc (normalize_path path) ctx.buffers)
-    candidates
+    (Driver_modules.import_candidates ~from_file literal)
 
 type resolution =
   | Resolved of string * string (* path, canonical *)

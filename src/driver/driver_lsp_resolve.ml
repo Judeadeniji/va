@@ -19,63 +19,29 @@ let text_of_uri ~documents uri =
       try Some (In_channel.with_open_bin (path_of_uri uri) In_channel.input_all)
       with Sys_error _ -> None)
 
-(* Standard library lookup beyond the compiler's own search. The
-   compiler finds stdlib/<pkg>/src/lib.va relative to the executable or
-   the working directory. A server started by an editor has neither
-   guarantee: the binary may be copied on its own, and the working
-   directory is wherever the editor was launched. The workspace roots
-   from initialize, the document's own ancestors, and the
-   executable's ancestors are all places a toolchain tree can
-   honestly be, marked by stdlib/mem/src/lib.va the same way the
-   compiler marks it. *)
-let ancestors dir =
-  let rec go dir acc =
-    let parent = Filename.dirname dir in
-    if parent = dir || List.length acc >= 12 then List.rev (dir :: acc)
-    else go parent (dir :: acc)
-  in
-  go dir []
-
-let stdlib_package_in root literal =
-  let entry base =
-    let lib = Filename.concat base "src/lib.va" in
-    let index = Filename.concat base "index.va" in
-    if Sys.file_exists lib then Some lib
-    else if Sys.file_exists index then Some index
-    else None
-  in
-  let marked marker =
-    Sys.file_exists (Filename.concat marker "mem/src/lib.va")
-    || Sys.file_exists (Filename.concat marker "mem/index.va")
-  in
-  if marked (Filename.concat root "stdlib") then
-    entry (Filename.concat (Filename.concat root "stdlib") literal)
-  else if Filename.basename root = "stdlib" && marked root then
-    entry (Filename.concat root literal)
-  else None
-
+(* Standard library lookup. Entry-file probing and the search over
+   workspace roots, the document's ancestors, and the executable's
+   ancestors live in [Driver_modules], the same resolution the
+   compiler uses; the server keeps no parallel copy of the stdlib
+   layout. [builtin] is compiler-generated with no source file;
+   returning a path for it would let a stray folder shadow the
+   synthetic members that hover and completion use. *)
 let find_stdlib_package ~roots ~from_file literal =
-  (* builtin is compiler-generated with no source file; returning a
-     path here would let a stray folder shadow the synthetic
-     members that hover and completion use. *)
   if literal = "builtin" then None
   else if not (List.mem literal Driver_modules.stdlib_names) then None
-  else
-    match Driver_modules.stdlib_package_path literal with
-    | Some _ as found -> found
-    | None ->
-        let starts =
-          roots
-          @ ancestors (Filename.dirname from_file)
-          @ ancestors (Filename.dirname Sys.executable_name)
-        in
-        List.find_map (fun root -> stdlib_package_in root literal) starts
+  else Driver_modules.stdlib_package_path_from ~roots ~from_file literal
 
+(* The file an import literal names, in the compiler's order:
+   relative to the importing file, then a manifest dependency, then
+   a standard library package. *)
 let module_path ~roots ~uri literal =
   let from_file = path_of_uri uri in
   match Driver_modules.resolve_import_path ~from_file literal with
-  | Some path -> Some path
-  | None -> find_stdlib_package ~roots ~from_file literal
+  | Some _ as found -> found
+  | None -> (
+      match Driver_modules.resolve_manifest_import ~from_file literal with
+      | Some _ as found -> found
+      | None -> find_stdlib_package ~roots ~from_file literal)
 
 let module_text ?(roots = []) ~documents ~uri literal =
   match module_path ~roots ~uri literal with
