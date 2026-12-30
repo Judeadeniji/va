@@ -594,8 +594,12 @@ container, closure, or another thread) is used afterwards:
   released, are violations of the same assertion. The concrete allocator
   state must outlive every allocation and every copy of the `Allocator`
   value.
-- The handle operations in "Resource handles" (`File.close`,
-  `Child.kill`, `process.wait`).
+
+The handle operations in "Resource handles" (`File.close`,
+`Child.kill`, `process.wait`) are not in this family. Their
+descriptor and pid fields are private and must-consume checking
+enforces exactly one consuming use, so there is no unverifiable
+contract for an `unsafe` block to assert and the calls are safe.
 
 Container growth is the exception that stays safe: when `List`, `Map`, or
 `String` growth replaces its buffer, the old buffer is quarantined,
@@ -618,8 +622,9 @@ development; detection is not prevention or proof.
 **Implementation status.** Implemented: the gate lists in
 `src/hir/typeck/typeck_mem_gate.ml` cover the `mem` invalidation functions,
 the heap owner reset/deinit methods, container deinit (including the
-instantiated generic names), `fs.File.close`, `process.Child.kill`, and
-`process.wait`, all as E0400 outside `unsafe`; quarantine and
+instantiated generic names), all as E0400 outside `unsafe`;
+`fs.File.close`, `process.Child.kill`, and `process.wait` are not
+gated, for the reason given above. Quarantine and
 `retained_bytes()` are in `stdlib/collections/src/lib.va`. Not implemented:
 must-consume allocation handles (decision 0081 item 10 remains open), the
 owning-versus-borrowed view distinction, and shared quarantine statistics.
@@ -733,14 +738,21 @@ platforms the descriptor state after a failed close is ambiguous (the
 descriptor may already be released and its number reused), and platform
 descriptor differences must not expose ambiguous ownership to VA programs.
 After consumption, any copy of the handle is dead: using it to read, write,
-close again, wait again, or signal is a contract violation. Handles are
-must-consume types, so the compiler enforces consumption; close, kill,
-and wait additionally require an `unsafe` site for now, pending a ruling
-on whether that gate remains once must-consume exists. Backdrop
-cancellation or deadline during `wait` does not reap the child and does
-not consume the handle: the handle is handed back inside the wait outcome
-and stays waitable. Only a wait that reaches the operating system and
-completes or errors consumes.
+close again, wait again, or signal is a compile error. Handles are
+must-consume types, so the compiler enforces consumption, and close,
+kill, and wait are safe code with no `unsafe` site: `unsafe` is only
+for a contract the compiler cannot verify, and private descriptor
+fields plus must-consume checking leave no such contract here.
+Forging a descriptor or pid stays impossible in safe and unsafe code
+alike, because the fields are private and there is no raw
+constructor. The child is consumed when it is successfully reaped,
+not when a wait is attempted. Backdrop cancellation or deadline
+during `wait` does not reap the child and does not consume the
+handle: the handle is handed back inside the wait outcome and stays
+waitable, and an interrupted wait preserves ownership, with a wait
+interrupted by a signal retried inside the runtime rather than
+abandoning the child. Only a wait that reaches the operating system
+and completes or errors consumes.
 
 **Implementation status.** Implemented: `fs.File` and `process.Child` are
 must-consume handles with private descriptor fields. Copy-then-use,
@@ -751,7 +763,14 @@ seek, size, descriptor and pid access, stream adapters, kill) do not
 consume. Close and wait consume regardless of OS success or error, and
 the error is returned without restoring the handle. `process.wait`
 returns a `WaitOutcome` (`Exited`, `Cancelled`, `DeadlineExceeded`), with
-the latter two handing the `Child` back. Remaining holes, stated plainly:
+the latter two handing the `Child` back. Close, kill, and wait compile
+in safe code with no `unsafe` block. A wait interrupted by a signal
+(EINTR) is retried inside the runtime, in both the Linux cancellable
+wait loop, which rechecks the backdrop before retrying, and the
+blocking wait helper, so an interrupted wait never abandons the
+child; the retry sits below the exit-status decoding, so a child
+killed by signal 4 still reports `Exited` with code -4 and is not
+mistaken for an interruption. Remaining holes, stated plainly:
 `File.reader()` and `File.writer()` views hold the descriptor number and
 can outlive close in safe code, so a reused descriptor can be read or
 written through a stale view; containers of must-consume handles are not
@@ -759,9 +778,12 @@ clean and can leak the obligation; descriptor inheritance across spawn
 and close during panic unwind beyond `defer` are not separately audited.
 
 **Verification.** Rejection tests for double close, copy-then-close-both,
-forgotten file, forged `File` and `Child`, and double wait in
-`test/e2e/stdlib.t`; cancellation suite output unchanged in
-`test/e2e/cancellation.t`; commits `9c5bc60`, `148726d`, `6b46282`. UB
+forgotten file, forged `File` and `Child` (in safe code and inside
+`unsafe`), double wait, and kill after wait, plus a run test closing,
+killing, and waiting in safe code and reaping a signal-4 death as
+`Exited` -4, in `test/e2e/stdlib.t`; cancellation suite output
+unchanged in `test/e2e/cancellation.t`; commits `9c5bc60`, `148726d`,
+`6b46282`. UB
 ledger O11 triggers (double close, forged `File{fd: 1}`, wait/kill twice)
 are compile errors or consumed-handle errors under this implementation,
 except the stale stream view named above.

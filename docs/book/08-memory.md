@@ -501,12 +501,15 @@ This program exits with code 42: the addition wraps to the most negative `i32`, 
   building a stream the same way (`io.reader_from_raw`,
   `io.writer_from_raw`), the raw byte helpers other than
   `mem.alloc_bytes`, and the uninitialized allocation forms.
-- Invalidating storage or a handle that aliases may still point
-  into: `mem.free_slice`, `mem.destroy`, `mem.free_str`, a successful
+- Invalidating storage that aliases may still point into:
+  `mem.free_slice`, `mem.destroy`, `mem.free_str`, a successful
   `mem.resize_slice`, `mem.remap_slice`, or `mem.grow_slice` (and
-  their `_init` forms), `reset()` and `deinit()` on allocator owners
-  and containers, and the handle-closing operations chapter 13
-  covers.
+  their `_init` forms), and `reset()` and `deinit()` on allocator
+  owners and containers. Closing a file, waiting on a child, and
+  signalling a child are not on this list: those handles have
+  private descriptor and pid fields and must-consume checking, so
+  `file.close()`, `process.wait(bd, child)`, and
+  `child.kill(signal)` are safe code.
 - Forging views from raw parts: `mem.slice_from_ptr`,
   `mem.ptr_from_slice`, `mem.str_from_bytes_unchecked`, and the
   unchecked byte reinterpretations.

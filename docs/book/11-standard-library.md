@@ -192,14 +192,19 @@ Things to notice:
   `mem.destroy`, `mem.free_str`, and the successful forms of
   `mem.resize_slice`, `mem.remap_slice`, and `mem.grow_slice` (with
   their `_init` variants) require `unsafe`, as do `reset()`,
-  `reset_free()`, and `deinit()` on the heap owners, `deinit()` on
-  `List`, `Map`, `Bytes`, and `String`, `file.close()`,
-  `process.wait`, and `child.kill(signal)`. The compiler cannot
-  track copies of a slice or a handle, so the `unsafe` block is
-  your assertion: this is the unique owning use, through the
-  matching allocator or handle, and no alias taken beforehand is
-  used afterwards. A wrong assertion is undefined behavior at the
-  unsafe site. Say it plainly: safe VA code can still double free
+  `reset_free()`, and `deinit()` on the heap owners and `deinit()`
+  on `List`, `Map`, `Bytes`, and `String`. The compiler cannot
+  track copies of a slice, so the `unsafe` block is your
+  assertion: this is the unique owning use, through the matching
+  allocator, and no alias taken beforehand is used afterwards. A
+  wrong assertion is undefined behavior at the unsafe site.
+  Closing a file, waiting on a child, and signalling a child are
+  not in this list: `file.close()`, `process.wait(bd, child)`, and
+  `child.kill(signal)` are safe code with no `unsafe` block. The
+  descriptor and pid fields are private, so safe code cannot
+  forge a handle, and the compiler enforces exactly one consuming
+  close or wait, so there is no unverifiable contract left for an
+  `unsafe` block to assert. Say it plainly: safe VA code can still double free
   and use freed memory, so VA does not yet promise that safe code
   alone cannot reach undefined behavior. `mem.free_bytes` takes the
   length and alignment back and requires `unsafe` for the same
@@ -858,9 +863,18 @@ before and after, because a block inside the kernel, such as a hung
 network filesystem, cannot be cancelled. `fs.exists(bd, path)`
 returns `bool | backdrop.BackdropError`. Cancelling
 `process.wait(bd, child)` stops waiting and never kills the child,
-which stays waitable afterwards. `thread.sleep(bd, duration)` wakes
+which stays waitable afterwards: the child is consumed when it is
+successfully reaped, not when a wait is attempted, so a cancelled
+or deadline-expired wait hands the handle back inside the
+`WaitOutcome`, and an interrupted wait preserves ownership. A wait
+that reaches the operating system and completes or errors consumes
+the handle either way, with the error returned and the handle not
+restored. `thread.sleep(bd, duration)` wakes
 on cancel or deadline. `file.close()` takes no backdrop: closing is
-cleanup. `File.fd` and
+cleanup, and it consumes the handle whether the operating system
+reports success or an error. `file.close()`,
+`process.wait(bd, child)`, and `child.kill(signal)` need no
+`unsafe` block. `File.fd` and
 `Child.pid` are private, read through `file.fd()` and `child.pid()`
 when FFI or logging needs the number, so safe code cannot forge a
 descriptor or a pid. `backdrop.Backdrop`, `backdrop.OwnedBackdrop`,
@@ -903,7 +917,7 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     var buf: [64]u8
     const file = fs.open(bd, "/tmp/va-book.txt")?
     const n = fs.read(bd, file, buf[0..64])?
-    _ = unsafe { file.close() }
+    _ = file.close()
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
     fmt.write(bd, &out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?

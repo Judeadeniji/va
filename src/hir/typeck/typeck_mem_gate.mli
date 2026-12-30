@@ -41,9 +41,11 @@ val check_call :
 
 val check_invalidation_method :
   ctx -> Hir.ty -> string -> Va_base.Span.t -> unit
-(** Invalidation methods ([reset]/[deinit]/[close]/[kill] on the allocator
-    owners, containers, [fs.File], and [process.Child]) require an unsafe block
-    asserting unique owning provenance. *)
+(** Invalidation methods ([reset]/[deinit] on the allocator owners and
+    containers) require an unsafe block asserting unique owning provenance.
+    [fs.File.close], [process.Child.kill], and [process.wait] are safe: their
+    descriptor and pid fields are private and must-consume checking enforces
+    exactly one consuming use. *)
 
 val check_allocator_field : ctx -> Hir.ty -> string -> Va_base.Span.t -> unit
 (** Direct vtable field access on [mem.Allocator] ([alloc], [resize], [remap],

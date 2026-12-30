@@ -180,33 +180,33 @@ with an already-expired deadline.
   >     var no_args_storage: [1]str = ["5"]
   >     const child = process.spawn(backdrop.root(), "/bin/sleep", no_args_storage[0..1])?
   >     const wait_bd = backdrop.root().with_timeout(100000000)
-  >     const waited = unsafe { process.wait(wait_bd, child) }?
+  >     const waited = process.wait(wait_bd, child)?
   >     switch waited {
   >         case process.WaitOutcome.Exited => |code| {
   >             fmt.println("wait exited {}", [code])?
   >         }
   >         case process.WaitOutcome.Cancelled => |returned| {
-  >             _ = unsafe { returned.kill(9) }
-  >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
+  >             _ = returned.kill(9)
+  >             const reaped = process.wait(backdrop.root(), returned)?
   >             switch reaped {
   >                 case process.WaitOutcome.Exited => |code| {
   >                     fmt.println("wait cancelled")?
   >                     fmt.println("reaped signal {}", [code])?
   >                 }
-  >                 case process.WaitOutcome.Cancelled => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
-  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
+  >                 case process.WaitOutcome.Cancelled => |again| { _ = process.wait(backdrop.root(), again) }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = process.wait(backdrop.root(), again) }
   >             }
   >         }
   >         case process.WaitOutcome.DeadlineExceeded => |returned| {
-  >             _ = unsafe { returned.kill(9) }
-  >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
+  >             _ = returned.kill(9)
+  >             const reaped = process.wait(backdrop.root(), returned)?
   >             switch reaped {
   >                 case process.WaitOutcome.Exited => |code| {
   >                     fmt.println("wait deadline true")?
   >                     fmt.println("reaped signal {}", [code])?
   >                 }
-  >                 case process.WaitOutcome.Cancelled => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
-  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = unsafe { process.wait(backdrop.root(), again) } }
+  >                 case process.WaitOutcome.Cancelled => |again| { _ = process.wait(backdrop.root(), again) }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = process.wait(backdrop.root(), again) }
   >             }
   >         }
   >     }
@@ -247,7 +247,7 @@ backdrop writes nothing.
   >     defer owned.close()
   >     src.cancel()
   >     const file = fs.open(bd, path)?
-  >     defer { _ = unsafe { file.close() } }
+  >     defer { _ = file.close() }
   >     var buf: [16]u8
   >     const blocked = fs.read(fired, file, buf[0..16])
   >     if @is_error(blocked) {

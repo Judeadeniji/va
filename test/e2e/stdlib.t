@@ -329,15 +329,18 @@ every mode, instead of read_exact or write_all trusting it.
 
 File and Child are must-consume handles: close and wait consume
 exactly once, copies move, and forgetting one is an error.
-Borrowing operations do not consume.
+Borrowing operations do not consume. Close, wait, and kill are
+safe code, with no unsafe block: the descriptor and pid fields
+are private, so a handle cannot be forged, and must-consume
+checking enforces the single consuming use.
 
   $ cat > file_double_close.va <<'EOF'
   > const backdrop = @import("backdrop")
   > const fs = @import("fs")
   > fn main(): void | error {
   >     const file = fs.open(backdrop.root(), "main.va")?
-  >     _ = unsafe { file.close() }
-  >     _ = unsafe { file.close() }
+  >     _ = file.close()
+  >     _ = file.close()
   >     return
   > }
   > EOF
@@ -350,8 +353,8 @@ Borrowing operations do not consume.
   > fn main(): void | error {
   >     const file = fs.open(backdrop.root(), "main.va")?
   >     const copy = file
-  >     _ = unsafe { copy.close() }
-  >     _ = unsafe { file.close() }
+  >     _ = copy.close()
+  >     _ = file.close()
   >     return
   > }
   > EOF
@@ -386,8 +389,8 @@ Borrowing operations do not consume.
   > fn main(): void | error {
   >     var args: [0]str
   >     const child = process.spawn(backdrop.root(), "/bin/true", args[0..0])?
-  >     _ = unsafe { process.wait(backdrop.root(), child) }
-  >     _ = unsafe { process.wait(backdrop.root(), child) }
+  >     _ = process.wait(backdrop.root(), child)
+  >     _ = process.wait(backdrop.root(), child)
   >     return
   > }
   > EOF
@@ -404,6 +407,93 @@ Borrowing operations do not consume.
   $ ../../src/main.exe check child_forged.va 2>&1 | grep -c "private"; ../../src/main.exe check child_forged.va 2>/dev/null; echo exit=$?
   1
   exit=1
+  $ cat > handle_safe_ops.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > const process = @import("process")
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     const file = fs.open(bd, "main.va")?
+  >     fmt.println("close safe {}", [!@is_error(file.close())])?
+  >     var sleep_args: [1]str = ["5"]
+  >     const child = process.spawn(bd, "/bin/sleep", sleep_args[0..1])?
+  >     const kill_ok = !@is_error(child.kill(9))
+  >     const waited = process.wait(bd, child)?
+  >     switch waited {
+  >         case process.WaitOutcome.Exited => |code| {
+  >             fmt.println("kill safe {}", [kill_ok])?
+  >             fmt.println("wait safe {}", [code])?
+  >         }
+  >         case process.WaitOutcome.Cancelled => |returned| {
+  >             _ = process.wait(bd, returned)
+  >             fmt.println("wait cancelled")?
+  >         }
+  >         case process.WaitOutcome.DeadlineExceeded => |returned| {
+  >             _ = process.wait(bd, returned)
+  >             fmt.println("wait deadline")?
+  >         }
+  >     }
+  >     var sh_args: [2]str = ["-c", "kill -ILL $$"]
+  >     const ill = process.spawn(bd, "/bin/sh", sh_args[0..2])?
+  >     const ill_waited = process.wait(bd, ill)?
+  >     switch ill_waited {
+  >         case process.WaitOutcome.Exited => |code| {
+  >             fmt.println("sigill reaped {}", [code])?
+  >         }
+  >         case process.WaitOutcome.Cancelled => |returned| {
+  >             _ = process.wait(bd, returned)
+  >             fmt.println("sigill cancelled")?
+  >         }
+  >         case process.WaitOutcome.DeadlineExceeded => |returned| {
+  >             _ = process.wait(bd, returned)
+  >             fmt.println("sigill deadline")?
+  >         }
+  >     }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run handle_safe_ops.va; echo exit=$?
+  close safe true
+  kill safe true
+  wait safe -9
+  sigill reaped -4
+  exit=0
+  $ cat > child_kill_after_wait.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const process = @import("process")
+  > fn main(): void | error {
+  >     var args: [0]str
+  >     const child = process.spawn(backdrop.root(), "/bin/true", args[0..0])?
+  >     _ = process.wait(backdrop.root(), child)
+  >     _ = child.kill(9)
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check child_kill_after_wait.va 2>/dev/null; echo exit=$?
+  exit=1
+  $ cat > file_forged_unsafe.va <<'EOF'
+  > const fs = @import("fs")
+  > fn main(): i32 {
+  >     const file = unsafe { fs.File { fd: 1 } }
+  >     _ = file
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check file_forged_unsafe.va 2>&1 | grep -c "private"; ../../src/main.exe check file_forged_unsafe.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > child_forged_unsafe.va <<'EOF'
+  > const process = @import("process")
+  > fn main(): i32 {
+  >     const child = unsafe { process.Child { pid: 1 } }
+  >     _ = child
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check child_forged_unsafe.va 2>&1 | grep -c "private"; ../../src/main.exe check child_forged_unsafe.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
   $ cat > file_borrow_then_close.va <<'EOF'
   > const fmt = @import("fmt")
   > const backdrop = @import("backdrop")
@@ -411,7 +501,7 @@ Borrowing operations do not consume.
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     const file = fs.open(bd, "main.va")?
-  >     defer { _ = unsafe { file.close() } }
+  >     defer { _ = file.close() }
   >     var buf: [4]u8
   >     const n = fs.read(bd, file, buf[0..4])?
   >     fmt.println("borrowed {} fd {}", [n, file.fd() >= 0])?

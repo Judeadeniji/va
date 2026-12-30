@@ -475,30 +475,6 @@ let check_io_call ctx env callee span =
            name)
   | _ -> ()
 
-(* [process.wait] reaps the pid: a copied [Child] waited twice
-   can reap a reused pid, so it is gated like [close] and [kill].
-   Must-consume handles would need a non-copyable handle redesign;
-   until then the unsafe block is the assertion. [backdrop]
-   [CancelSource.close] and [thread] join are already must-consume
-   and stay safe, as do [sync] deinits, which are not in this
-   family. *)
-let check_process_wait ctx env callee span =
-  let head_is_process head = head_is_module ctx env "process" head in
-  let is_wait =
-    match callee.Ast.edesc with
-    | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ head ]; _ }, member)
-      when head_is_process head.name ->
-        member.name = "wait"
-    | Ast.Expr_name [ head; member ] when head_is_process head.name ->
-        member.name = "wait"
-    | _ -> false
-  in
-  if is_wait && ctx.unsafe_depth = 0 then
-    error ctx "E0400" span
-      "`process.wait` requires an unsafe block: waiting reaps the child, so \
-       you are asserting this handle is the unique owning use and no copy is \
-       waited on or signalled afterwards"
-
 (* [String.on_buf] writes into a caller-provided buffer the caller
    keeps a mutable alias to. Writing through that alias could put
    invalid UTF-8 behind a live [str] view, so construction is an
@@ -549,12 +525,17 @@ let check_string_on_buf ctx env callee span =
          while the string or a `str` view of it is live, and that the buffer \
          outlives them. Use `String.init(alloc)` for storage the string owns"
 
-(* Invalidation methods, by owner type. Reset, deinit, close, and
-   kill release or reuse storage and handles that aliases may
-   still point into; the compiler cannot track copies, so the
-   unsafe block asserts unique owning provenance and no alias use
-   afterwards. A wrong assertion is undefined behavior at the
-   unsafe site. *)
+(* Invalidation methods, by owner type. Reset and deinit release
+   or reuse storage that aliases may still point into; the
+   compiler cannot track copies, so the unsafe block asserts
+   unique owning provenance and no alias use afterwards. A wrong
+   assertion is undefined behavior at the unsafe site.
+   [fs.File.close], [process.Child.kill], and [process.wait] are
+   not in this family: the descriptor and pid fields are private,
+   so safe code cannot forge a handle, and must-consume flow
+   checking enforces exactly one consuming use. There is no
+   unverifiable contract left for an unsafe block to assert, so
+   those calls are safe. *)
 let invalidation_owners =
   [
     ("heap", "Fixed", [ "reset" ]);
@@ -564,8 +545,6 @@ let invalidation_owners =
     ("collections", "List", [ "deinit" ]);
     ("collections", "Map", [ "deinit" ]);
     ("collections", "String", [ "deinit" ]);
-    ("fs", "File", [ "close" ]);
-    ("process", "Child", [ "kill" ]);
   ]
 
 let check_invalidation_method ctx recv_ty method_name span =
@@ -638,7 +617,6 @@ let check_container_deinit ctx callee span =
 
 let check_call ctx env callee args span =
   check_io_call ctx env callee span;
-  check_process_wait ctx env callee span;
   check_string_on_buf ctx env callee span;
   check_container_deinit ctx callee span;
   match mem_member ctx env callee with

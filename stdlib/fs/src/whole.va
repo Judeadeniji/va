@@ -56,7 +56,7 @@ pub fn rename(bd: backdrop.Backdrop, from: str, to: str): void | handle.FsError 
 /// Read a whole file into allocator-backed bytes.
 pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collections.List(u8) | handle.FsError | mem.AllocError | backdrop.BackdropError {
     const file = handle.open(bd, path)?
-    defer { _ = unsafe { file.close() } }
+    defer { _ = file.close() }
     var out: collections.List(u8) = collections.List(u8).init(alloc)
     errdefer { unsafe { out.deinit() } }
     var buf: [4096]u8
@@ -72,7 +72,7 @@ pub fn read_file(bd: backdrop.Backdrop, alloc: mem.Allocator, path: str): collec
 pub fn write_file(bd: backdrop.Backdrop, path: str, data: []const u8): void | handle.FsError | backdrop.BackdropError {
     const file = handle.create(bd, path)?
     const result = handle.write(bd, file, data)
-    _ = unsafe { file.close() }
+    _ = file.close()
     return result
 }
 
@@ -89,7 +89,7 @@ test "fs round trip" {
         assert(!@is_error(n), "read ok")
         if !@is_error(n) { assert(n == 8, "read count") }
         assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
-        assert(!@is_error(unsafe { file.close() }), "close")
+        assert(!@is_error(file.close()), "close")
     }
     assert(!@is_error(remove(bd, path)), "remove")
     assert(@is_error(handle.open(bd, path)), "gone")

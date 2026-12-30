@@ -94,8 +94,9 @@ pub fn open_rw(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.Back
 /// system reports success or an error: the error is returned
 /// without restoring the handle, because an error does not prove
 /// the descriptor is still open, and a reused descriptor number
-/// must never be closed through a stale copy. Requires `unsafe`
-/// at the call site for now.
+/// must never be closed through a stale copy. This is safe code:
+/// the descriptor field is private, so a handle cannot be forged,
+/// and the compiler enforces exactly one consuming close.
 pub fn File.close(self: File): void | FsError {
     const r = unsafe { internal.__va_host_close(self.fd) }
     if r < 0 { return map_error(r) }

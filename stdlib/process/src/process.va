@@ -1,4 +1,20 @@
 /// process package: process module.
+///
+/// Child processes: spawn, wait, and signal.
+///
+/// `spawn` runs an executable directly, with no shell. The child
+/// inherits this process's environment and standard streams.
+/// `wait` takes a backdrop first. The `Child` handle is consumed
+/// when the child is successfully reaped, not when a wait is
+/// attempted: a wait that reaches the operating system and
+/// completes or errors does not give the handle back, so the
+/// child cannot be waited on or signalled twice through a copy,
+/// while an interrupted wait preserves ownership. Cancelling
+/// `wait` stops waiting; it never kills the child, and the
+/// outcome hands the handle back so the child stays waitable
+/// afterwards. `wait` and `kill` are safe code: the pid field is
+/// private, so a handle cannot be forged, and the compiler
+/// enforces exactly one consuming wait.
 
 const mem = @import("mem")
 const backdrop = @import("backdrop")
@@ -53,24 +69,29 @@ pub fn spawn(bd: backdrop.Backdrop, path: str, args: []str): Child | ProcessErro
     return Child { pid: pid }
 }
 
-/// The outcome of a consuming `wait`. `Exited` carries the exit
-/// code, or the negative signal number when the child was killed
-/// by a signal. `Cancelled` and `DeadlineExceeded` hand the
-/// handle back: the child was not reaped and stays waitable, and
-/// the returned handle carries the same must-consume obligation.
+/// The outcome of a `wait`. `Exited` carries the exit code, or
+/// the negative signal number when the child was killed by a
+/// signal; the child has been reaped and the handle is consumed.
+/// `Cancelled` and `DeadlineExceeded` hand the handle back: the
+/// wait was interrupted before reaping, ownership is preserved,
+/// the child stays waitable, and the returned handle carries the
+/// same must-consume obligation.
 pub enum WaitOutcome {
     Exited(code: i32),
     Cancelled(child: Child),
     DeadlineExceeded(child: Child)
 }
 
-/// Wait for the child to finish, consuming the handle. Requires
-/// `unsafe` at the call site for now. A wait that reaches the
-/// operating system and completes or errors consumes the handle
-/// either way: the error is returned without restoring it, so a
-/// reused pid cannot be reaped through a stale copy. Only backdrop
-/// cancellation or deadline, which never reap the child, hand the
-/// handle back inside the outcome.
+/// Wait for the child to finish. The handle is consumed when
+/// the child is successfully reaped, not when the wait is
+/// attempted. A wait that reaches the operating system and
+/// completes or errors consumes the handle either way: the error
+/// is returned without restoring it, so a reused pid cannot be
+/// reaped through a stale copy. An interrupted wait preserves
+/// ownership: backdrop cancellation or deadline, which never reap
+/// the child, hand the handle back inside the outcome, and a wait
+/// interrupted by a signal is retried inside the runtime rather
+/// than abandoning the child.
 pub fn wait(bd: backdrop.Backdrop, self: Child): WaitOutcome | ProcessError {
     const r = unsafe { __va_host_wait_bd(bd.raw_node(), self.pid) }
     if r == -10001 { return WaitOutcome.Cancelled(child: self) }
@@ -81,7 +102,7 @@ pub fn wait(bd: backdrop.Backdrop, self: Child): WaitOutcome | ProcessError {
 
 /// Send signal `signal` to the child, borrowing the handle so it
 /// can still be waited on afterwards. 15 is SIGTERM, 9 is SIGKILL
-/// on Linux. Requires `unsafe` at the call site for now.
+/// on Linux.
 pub fn Child.kill(self: Child, signal: i32): void | ProcessError {
     const r = unsafe { __va_host_kill(self.pid, i64(signal)) }
     if r < 0 { return map_error(r) }
@@ -93,7 +114,7 @@ pub fn Child.kill(self: Child, signal: i32): void | ProcessError {
 fn reap(child: Child): void | ProcessError {
     var current = child
     while true {
-        const outcome = unsafe { wait(backdrop.root(), current) }?
+        const outcome = wait(backdrop.root(), current)?
         switch outcome {
             case WaitOutcome.Exited => |code| {
                 _ = code
@@ -112,7 +133,7 @@ fn reap(child: Child): void | ProcessError {
 pub fn run(bd: backdrop.Backdrop, path: str, args: []str): i32 | ProcessError | backdrop.BackdropError {
     var child = spawn(bd, path, args)?
     while true {
-        const outcome = unsafe { wait(bd, child) }?
+        const outcome = wait(bd, child)?
         switch outcome {
             case WaitOutcome.Exited => |code| { return code }
             case WaitOutcome.Cancelled => |returned| {

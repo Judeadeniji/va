@@ -305,7 +305,12 @@ define i64 @__va_host_wait(i64 %%pid) {
 entry:
   %%status = alloca i32
   %%status_i = ptrtoint ptr %%status to i64
+  br label %%loop
+loop:
   %%r = call i64 @__va_host_sys6(i64 %d, i64 %%pid, i64 %%status_i, i64 0, i64 0, i64 0, i64 0)
+  %%intr = icmp eq i64 %%r, -4
+  br i1 %%intr, label %%loop, label %%check
+check:
   %%failed = icmp slt i64 %%r, 0
   br i1 %%failed, label %%err, label %%ok
 err:
