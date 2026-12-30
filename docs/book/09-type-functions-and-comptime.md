@@ -9,7 +9,7 @@ VA takes a simpler route. Types are values that exist at compile time, and a fun
 can take a type as an ordinary parameter and return a type as an ordinary result. That
 is the whole mechanism. There is no angle bracket syntax and no separate generic
 language. This chapter covers type functions, compile-time constants with `comptime`,
-and the intrinsics that inspect types. A later section shows type functions crossing
+and the intrinsics that inspect types and name declarations and variants. A later section shows type functions crossing
 module boundaries; modules themselves are the subject of
 [Chapter 10](10-modules-and-packages.md).
 
@@ -110,7 +110,7 @@ error[E0305]: ordered comparison of P and P (in instantiation `max(P)`)
   |
 4 |     if a > b { return a }
   |        ^^^^^
-  --> main.va:10:15
+  --> main.va:13:15
   = note: instantiated here
 ```
 
@@ -189,12 +189,9 @@ Output:
 ```
 
 Different instantiations are different types, and VA does not convert between them.
-Assigning a `List(i32)` where a `List(str)` is expected is an ordinary type error:
-
-```text
-error[E0300]: binding: expected List(str), found List(i32). These are
-different types and VA does not convert between them automatically
-```
+Assigning a `List(i32)` where a `List(str)` is expected is an ordinary type error
+that names both instantiations and says VA does not convert between them
+automatically.
 
 A type function can take more than one type parameter:
 
@@ -400,8 +397,8 @@ initializer uses a runtime value. Use literals, other comptime consts,
 ## Inspecting types with intrinsics
 
 Intrinsics are compiler-provided operations prefixed with `@`. They are not functions:
-they cannot be shadowed, passed around, or stored. Four of them inspect types, and all
-four are compile-time constants:
+they cannot be shadowed, passed around, or stored. Four of them inspect type layout,
+and all four are compile-time constants:
 
 ```va
 const fmt = @import("fmt")
@@ -431,7 +428,45 @@ Output:
 
 These are the tools systems code uses to check layout assumptions at compile time
 instead of discovering them at runtime. Chapter 13 uses them alongside the C layout
-attribute. The full intrinsic list, including casts and bit operations, is in [Appendix
+attribute.
+
+Two more intrinsics produce names at compile time. `@name_of` takes a declaration,
+written but not evaluated, and returns its last identifier as a `str`. `@variant_of`
+takes an enum value and returns the name of its variant:
+
+```va
+const fmt = @import("fmt")
+const io = @import("io")
+
+enum Color { Red, Green }
+
+fn List(T: type): type {
+    return struct { items: []T, len: usize }
+}
+
+fn main(): void | io.IoError {
+    const color = Color.Green
+    fmt.println("{} {} {} {}", [@name_of(color), @variant_of(color), @name_of(List(i32)), @name_of(Color.Green)])?
+    return
+}
+```
+
+Output:
+
+```text
+color Green List Green
+```
+
+Read the four results in order. `@name_of(color)` names the binding, so it is
+`"color"`, while `@variant_of(color)` names the value it holds, `"Green"`.
+`@name_of(List(i32))` names the type function, `"List"`, not the instantiation.
+`@name_of(Color.Green)` is `"Green"`, the last identifier as written. Both work in
+`comptime const` position, which makes them useful for generated labels and error
+messages that stay in step with the code. `@name_of` needs a declaration: a literal
+or a call result is rejected, with a diagnostic suggesting the declaration form.
+`@variant_of` needs an enum value; error enums and the `builtin` target enums count.
+
+The full intrinsic list, including casts and bit operations, is in [Appendix
 B](appendix-b-intrinsics.md).
 
 ## Type functions across modules
@@ -548,15 +583,17 @@ where the other place expects it.
   structs, materializes into the program. Runtime values and pointers
   cannot participate.
 - `@size_of`, `@align_of`, `@offset_of`, and `@type_info` inspect
-  types at compile time.
+  type layout at compile time. `@name_of` names a declaration and
+  `@variant_of` names an enum value's variant, both as compile-time
+  `str` values.
 - Type functions cross modules like other exported items: mark them
   `pub`, then call `helper.max(i32, ...)` or bind
   `helper.List(i32)`. Generic methods keep dot syntax, as ordinary
   imported methods do, private templates stay private, and a public
   template body may use its own module's private helpers. The same
   instantiation is the same type however it is reached. The standard
-  library collections in chapter 11 are type functions used exactly
-  this way.
+  library collections in chapter 11 and the `sync` containers in
+  chapter 12 are type functions used exactly this way.
 
 ## Exercises
 

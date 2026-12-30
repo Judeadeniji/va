@@ -3,7 +3,7 @@
 Every program is, at bottom, values with names. This chapter is about how names come into existence in VA, what you
 are allowed to do with them, and where they stop existing. The types those values can have are the subject of
 [Types](04-types.md), the next chapter. Here we only need a handful: `i32` (a 32-bit signed integer), `f64` (a 64-bit
-float), `bool`, and `str` (text).
+float), `bool`, `char` (one Unicode scalar value), and `str` (text).
 
 VA is strict about declarations, on purpose. In many languages `x = 42` might declare `x` or might reassign it,
 depending on what came before, and a typo can silently create a new variable while the one you meant to update keeps
@@ -108,16 +108,18 @@ hi 3 42
 
 Here `max_items` and `greeting` are declared at module scope, outside any function. Module-scope `const` and
 `comptime const` declarations are visible throughout the module regardless of order, so file layout is a style choice
-rather than a semantic one. A plain `const` like `greeting` cannot be an array length, because the compiler does not
-evaluate it early. That separation is the point: `comptime const` costs nothing at runtime and is available to the
-compiler, while `const` is a runtime value with a promise attached.
+rather than a semantic one. The compiler also folds some plain `const` initializers early, so a plain
+`const n = 3` can serve as an array length today; `comptime const` is the spelling that guarantees the value is
+known at compile time and is checked that way, so use it where the compiler needs the value. A plain `const`
+initialized from a runtime value cannot be an array length, and the diagnostic there asks for a literal or a
+`comptime const`.
 
-If a `comptime const` initializer reaches for a runtime value, the compiler says so. This fragment is a common
-mistake:
+If a `comptime const` initializer reaches for a runtime value, the compiler says so. This fragment, inside a
+function, is a common mistake:
 
 ```va-fragment
-var n = 40
-comptime const x = n + 2
+    var n = 40
+    comptime const x = n + 2
 ```
 
 ```text
@@ -313,11 +315,14 @@ enclosing block, and nowhere else. Reading a name outside its block is an error:
 
 ```va-fragment
 const fmt = @import("fmt")
-if true {
-    const inside = 42
+fn main(): void {
+    if true {
+        const inside = 42
+        _ = fmt.println("{}", [inside])
+    }
     _ = fmt.println("{}", [inside])
+    return
 }
-_ = fmt.println("{}", [inside])
 ```
 
 ```text
@@ -492,6 +497,7 @@ optionals and pointers.
 2. Take the shadowing example and remove the inner block so both `const x` declarations sit in the same scope. Run
    it, read the diagnostic, and fix it two ways: once by renaming, once by shadowing in a block.
 3. Declare a `comptime const` for the sides on a die and use it as the length of an array of roll counts. Print the
-   sum of the counts. What happens if you change `comptime const` to `const`?
+   sum of the counts. Then try to make the length depend on a `var` instead, once through a plain `const` and once
+   through a `comptime const`, and read both diagnostics.
 4. Declare `var total: i32` with no initializer, add three numbers with `+=`, and print it. Then try the same with
    `const` and explain the error in your own words.

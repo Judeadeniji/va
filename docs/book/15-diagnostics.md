@@ -125,7 +125,7 @@ error[E0307]: cannot assign to `x` because it was declared with `const`. Declare
   --> d.va:3:5
   |
 3 |     x = 2
-  |     ^^^^
+  |     ^^^^^
 ```
 
 Same code, different summary: the code names the family (you cannot assign
@@ -206,9 +206,9 @@ fn main(): i32 {
 
 ```text
 error[E0501]: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
-  --> d.va:7:5
+  --> d.va:9:5
   |
-7 |     return 0
+9 |     return 0
   |     ^^^^^^^^
 ```
 
@@ -231,9 +231,9 @@ fn code(c: Color): i32 {
 
 ```text
 error[E0316]: non-exhaustive switch over Color: missing Blue
-  --> d.va:3:12
+  --> d.va:4:12
   |
-3 |     return switch c {
+4 |     return switch c {
   |            ^^^^^^^^^^
 ```
 
@@ -272,7 +272,8 @@ E0307: You cannot assign to this. Only `var` bindings, fields of mutable values,
 ```
 
 Warnings and lints explain the same way (`va explain W0001`). An unknown
-code exits 1, with a suggestion when a near code exists. Codes are never
+code exits 1: `va explain E9999` prints
+`error: unknown diagnostic code E9999` and nothing else. Codes are never
 renumbered or reused, so a code you learn today means the same thing in the
 next release, and a code in a search result or an old log stays meaningful.
 
@@ -347,9 +348,9 @@ Using a deprecated declaration, `W0002` (declared with
 
 ```text
 warning[W0002]: `old_fn` is deprecated: use new_fn instead. It still works, but new code should not use it
-  --> dep.va:7:12
+  --> dep.va:6:12
   |
-7 |     return old_fn() - 1
+6 |     return old_fn() - 1
   |            ^^^^^^
 ```
 
@@ -405,7 +406,7 @@ stack backtrace:
 Checked arithmetic panics the same way, with the operation named:
 
 ```text
-thread 0 panicked: integer overflow at ovf.va:3:9
+thread 0 panicked: integer overflow at ovf.va:3:12
 
 stack backtrace:
    0: main
@@ -433,6 +434,7 @@ let them decide.
 | `expected i32, found str` (E0300) | Wrong type, or a missing conversion. | Fix the value, or convert explicitly with `T(x)` or `@int_cast(x)`. |
 | `points into the current function call` (E0510) | Returning a slice or pointer into the frame. | Return a copy, or allocate with an allocator that outlives the call. |
 | `never finished on the exit path` (E0501) | Dropped `JoinHandle`, `OwnedBackdrop`, or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
+| `a backdrop.Backdrop view is frame-bound` (E0511) | Returning, storing, sending, or capturing a `Backdrop` view. | Keep the view in its frame and pass it down, or store an `OwnedBackdrop` and derive the view where it is used (chapter 12). |
 | `non-exhaustive switch` (E0316) | A case is missing. | Add the named case, or an `else` arm. |
 | `can finish without returning` (E0314) | A path falls off the end. | Add `return ...` on every path. |
 | `unknown intrinsic` (E0318) | Invented or misspelled `@name`. | The intrinsic set is closed; see appendix B. |

@@ -4,7 +4,7 @@ Programs fail in two different ways. Sometimes failure is expected: the input is
 
 VA keeps those two apart. There are no exceptions, and there is no `try`/`catch`. A function that can fail says so in its return type, the caller decides what to do at each call site, and every exit path is visible in the source. This chapter covers error unions, propagation, cleanup with `errdefer`, panics, general unions, and optionals. Structs and enums are in [Structs, enums, and methods](06-structs-enums-methods.md); the memory behind slices and pointers is in [Memory](08-memory.md).
 
-Examples either print their result or return it as the process exit code. When a program returns `42`, that is the answer to check. Later fragments build on definitions from earlier examples in the same section.
+Examples either print their result or return it as the process exit code. When a program returns `42`, that is the answer to check. Later fragments build on definitions from earlier examples in the same section, except fragments that show imports or a `main`, which are copyable as shown apart from companion files the prose names.
 
 ## Errors are values
 
@@ -51,7 +51,15 @@ There is also a universal error type, spelled `error`. Any error enum value is a
 
 `@is_error(x)` is a compiler intrinsic, listed with the others in [Appendix B: Intrinsics](appendix-b-intrinsics.md). It takes an error union and returns a `bool`, and the compiler narrows the type of `x` in each branch: where it is true, `x` has the error type; where it is false, `x` has the success type. That narrowing is what lets the first example print `v` without a cast, and what lets you return a checked value directly:
 
-```va-fragment
+```va
+enum(error) ParseError { Empty, TooBig }
+
+fn parse(n: i32): i32 | ParseError {
+    if n == 0 { return ParseError.Empty }
+    if n > 100 { return ParseError.TooBig }
+    return n * 2
+}
+
 fn main(): i32 {
     const v = parse(21)
     if @is_error(v) { return 1 }
@@ -59,7 +67,7 @@ fn main(): i32 {
 }
 ```
 
-After the `if`, the only way to reach `return v` is the success path, so `v` is an `i32` there. An `else` branch narrows the same way when you write one. Passing a plain non-union value to `@is_error` is an error (`error[E0318]: @is_error on non-error-union type i32`), not `false`.
+This program exits with code 42. After the `if`, the only way to reach `return v` is the success path, so `v` is an `i32` there. An `else` branch narrows the same way when you write one. Passing a plain non-union value to `@is_error` is an error (`error[E0318]: @is_error on non-error-union type i32`), not `false`.
 
 Because the error set is closed, `switch` over a narrowed error value must cover every variant:
 
@@ -172,7 +180,7 @@ fn both(n: i32): i32 | A | B {
 
 Here `both(42)` succeeds with 42, while `both(1)` or `both(2)` returns the corresponding error to the caller. Merging is how error sets grow as calls nest, while staying closed and named at every level.
 
-> Status note: at the time of writing, `switch` over a narrowed merged error set such as `A | B` does not compile cleanly: the compiler asks for an `else` arm and then fails during code generation. Handle merged errors with `@is_error` for now, or translate them into one error enum of your own before switching.
+> Status note: at the time of writing, `switch` over a narrowed merged error set such as `A | B` does not compile cleanly, even when every variant is listed: the compiler asks for an `else` arm (``error[E0316]: this switch needs an `else` arm to cover errors it does not name``), and adding one then fails during code generation. Handle merged errors with `@is_error` for now, or translate them into one error enum of your own before switching. Switching over the whole `i32 | A | B` value by member type, as in the general unions section below, does work.
 
 ## Functions that return only success or failure
 
@@ -253,7 +261,7 @@ fn main(): void {
 error[E0310]: this value can be an error ((i32 | E)), and the last expression of a function body is not returned automatically, so the error would be silently dropped. Propagate it with `?`, handle it with `switch`, or write `return` in front of it, or change the return type to `(i32 | E)`
 ```
 
-Handle the error, propagate it with `?`, or check it with `@is_error`; silently dropping a failure is how programs end up in states nobody can explain.
+The statement form with more code after it, `f()` on its own line followed by other statements, is the same `E0310` error, as is discarding a `void | E` result. Handle the error, propagate it with `?`, or check it with `@is_error`; silently dropping a failure is how programs end up in states nobody can explain. The explicit `_ = f()` remains available for the rare case where dropping the failure is truly intended, and it is spelled out so a reviewer can see the decision.
 
 ## Panics: when continuing is wrong
 
@@ -287,13 +295,14 @@ Output, with the panic report on standard error:
 
 ```text
 defer ran g=1
-thread 0 panicked: boom
+thread 0 panicked: boom at prog.va:15:5
+
 stack backtrace:
    0: boom
    1: main
 ```
 
-The process exits with code 101. Note what ran and what did not: `defer` ran during the unwind, `errdefer` did not, because a panic is not an error return. (The `unsafe` blocks around the mutable global `g` are explained in [Memory](08-memory.md).)
+The process exits with code 101, and the file name in the report is whatever you saved the program as. Note what ran and what did not: `defer` ran during the unwind, `errdefer` did not, because a panic is not an error return. The same holds when a checked operation panics (overflow, an out-of-bounds index, division by zero, a `null` unwrap, a failed `assert`): `defer` runs, `errdefer` does not. (The `unsafe` blocks around the mutable global `g` are explained in [Memory](08-memory.md).)
 
 Choosing between an error and a panic:
 
@@ -462,7 +471,7 @@ This program exits with code 42. Check `@is_error` first; where it is false, the
 - **Switching non-exhaustively.** Closed error sets and unions both demand every case or an `else`. When the compiler names a missing case, prefer adding the case over adding `else`, so the next new variant gets a decision too.
 - **Using `panic` for expected failure.** A panic cannot be caught, so a library that panics on bad input takes the whole program down with it. Return an error and let the caller choose.
 - **Using `.?` for expected absence.** Same shape, smaller scale: if `null` can legitimately arrive, bind it with `if (maybe) |v|` and handle both sides.
-- **Discarding an error union.** The last-expression form is a compile error (E0310); the statement form is currently accepted but is still a bug in your program. Every error deserves a decision.
+- **Discarding an error union.** Both the last-expression form and the plain statement form are compile errors (E0310). Every error deserves a decision: handle it, propagate it, or write `_ = ...` to discard it explicitly.
 
 ## Summary
 
@@ -470,7 +479,7 @@ This program exits with code 42. Check `@is_error` first; where it is false, the
 - `@is_error(x)` checks an error union and narrows `x` in each branch. `switch` over a narrowed error must be exhaustive.
 - Postfix `?` propagates an error to the caller, and requires the enclosing function to return an error union that carries it. Error sets merge with `|`, as in `i32 | A | B`.
 - `void | E` is success-or-failure with no payload. `main` may return it; an error reaching the top prints `error: main returned an error` and exits with code 1.
-- `defer` runs on every exit, including panic; `errdefer` runs only on error return. Both run last-in, first-out.
+- `defer` runs on every exit, including panics from checked operations; `errdefer` runs only on error return. Both run last-in, first-out. Discarding an error union as a statement is a compile error (E0310); `_ = ...` is the explicit discard.
 - `panic` and `assert` are for bugs, exit with code 101, and cannot be caught.
 - General unions narrow by member type in `switch` and with `if x is T`; assigning to a narrowed name ends the narrowing.
 - `?T` is a value or `null`. Read it with `if (maybe) |v|`; assert with `.?` only when absence would be a bug. Pointers express absence as `?*T`, never as a null `*T`.

@@ -28,10 +28,13 @@ Imports are resolved at compile time, so the binding is a compile-time
 constant like any other `const`.
 
 Standard library packages use short top-level paths. It is
-`@import("fmt")`, `@import("collections")`, `@import("thread")`. The
-freestanding core packages are `mem`, `heap`, `collections`, `io`, `fmt`,
-`math`, `time`, and `string`, toured in chapter 11; `thread` and
-`backdrop` are runtime-provided. There is no
+`@import("fmt")`, `@import("collections")`, `@import("thread")`. Fifteen
+packages exist, all toured in chapter 11. Eleven can be imported in a
+freestanding build (`mem`, `heap`, `collections`, `sync`, `backdrop`,
+`io`, `fmt`, `math`, `time`, `string`, and `testing`), although some
+operations inside them, such as the page allocator and the clocks, are
+hosted. Four are hosted only and are rejected in a freestanding build:
+`fs`, `os`, `process`, and `thread`. There is no
 `std.` prefix to type, and no wildcard import that dumps names into
 your file. Every name from another module is qualified by its import
 binding, so a reader can always tell where a name came from. There is
@@ -71,10 +74,17 @@ Output:
 A relative path imports a sibling file. `@import("./helper")` loads
 `helper.va` in the same directory as the importing file. The `.va`
 extension is left off. A directory can also be a module:
-`@import("./geo")` loads every selected `.va` file in `geo/` as one
-module, with `index.va` as the primary file when present. File name
-suffixes select target variants inside the directory exactly as
-they do for a stem import; chapter 13 covers the suffix rules.
+`@import("./geo")` loads every selected `.va` file in the directory as
+one module. If the directory has the package layout, `geo/src/lib.va`,
+the selected files are the ones in `geo/src/` and `lib.va` is the
+primary file. Otherwise the selected files are the ones directly in
+`geo/`, with `index.va` as the primary file when present. The
+`src/lib.va` form is the package convention, and it is how every
+standard library package is laid out. File name suffixes select
+target variants inside the directory exactly as they do for a stem
+import; chapter 13 covers the suffix rules. If both `geo.va` and the
+`geo/` directory exist, the import is ambiguous and the compiler
+refuses to guess: remove or rename one of them.
 
 Files that nothing imports are not compiled. The compiler follows the
 import graph from the entry file, so a stray file in the directory
@@ -95,7 +105,8 @@ almost always the right shape anyway.
 
 Everything in a module is private unless marked `pub`. In the example
 above, `answer` is exported because it is declared `pub fn`. Remove
-the `pub` and the import still works, but the member does not:
+the `pub`, rename it to `secret` in `helper.va` beside the program,
+and the import still works, but the member does not:
 
 ```va-fragment
 const helper = @import("./helper")
@@ -146,7 +157,13 @@ Output:
 
 The same call from another package is refused, with a diagnostic that
 names both files and explains the two ways out: mark it `pub`, or move
-the caller into the package.
+the caller into the package. One exception matters when you read
+library source: an owner-prefixed `pub(package)` function with a
+`self` parameter, such as `pub(package) fn arena_reset(self: *Arena)`,
+is a method definition (Chapter 6). Other packages call it with
+receiver syntax, `arena.reset()`, while the prefixed spelling stays
+package-internal. That is how the standard library gives several
+types in one package methods with the same name.
 
 Visibility is per item, and for struct fields it is per field
 (Chapter 6). A `pub struct` with private fields can be named and
@@ -310,13 +327,22 @@ edition = "2026"
 - `[dependencies]` lists the packages yours depends on. It starts
   empty.
 
-The entry point is `src/main.va` for a program and `src/lib.va` for a
-library. The standard library packages are built this way too: each one
-is a directory such as `stdlib/mem/` with its own `va.toml` and
+With no file argument, `va build` and `va run` use the `entry` key in
+`va.toml` if present, else `src/main.va`. The `entry` key names a file
+relative to the package root, for example `entry = "app/start.va"`,
+and it wins over `src/main.va`. Naming a file on the command line
+wins over both. A library package puts its public API in
+`src/lib.va`; `va check`, `va test`, `va bench`, and `va dump` accept
+that file with no argument, but `va run` and `va build` do not treat
+it as a program entry, so a library needs no `main`.
+
+The standard library packages are built this way too: each one is a
+directory such as `stdlib/mem/` with its own `va.toml` and
 `src/lib.va`, and sibling packages it imports are path dependencies in
-its manifest. A single `.va` file with a `main` function also runs without
-any manifest, as every example so far has; you only need a package
-when you want dependencies or a library others can import.
+its manifest. All fifteen follow that layout; none of them is a lone
+`index.va`. A single `.va` file with a `main` function also runs
+without any manifest, as every example so far has; you only need a
+package when you want dependencies or a library others can import.
 
 ## Dependencies
 
@@ -336,7 +362,14 @@ lockfile:
 greeter = { path = "../greeter" }
 ```
 
-Now `@import("greeter")` resolves to that package's entry module:
+Now `@import("greeter")` resolves to that package's library entry,
+`src/lib.va`. A dependency is imported through `src/lib.va` by
+convention; the `entry` key in its `va.toml` controls running that
+package itself, not importing it, so a library that only sets
+`entry` to a custom file does not resolve as an import. Keep the
+public API in `src/lib.va`. If a dependency has both `src/lib.va` and
+`src/main.va`, importing it by name is ambiguous and the compiler
+says so rather than picking one:
 
 ```va-fragment
 const fmt = @import("fmt")
@@ -358,16 +391,22 @@ SHA-256 content hash per dependency:
 
 ```text
 # va.lock v2 - generated by va update; do not edit. Hashes are SHA-256.
-greeter 0.1.0 path:../greeter sha256:f6046707...
+greeter 0.1.0 path:../greeter sha256:<full 64-digit hash>
 ```
 
 Commit `va.lock`. It is what makes a build reproducible: the same
 manifest and lockfile resolve to the same code, and the hash proves
-the code did not change under you. `va update` re-resolves
-dependencies and rewrites the lockfile. `va remove NAME` drops a
-dependency from both files. Builds themselves are offline; the network
-is only touched by the commands that fetch, never by `va build` or
-`va run`.
+the code did not change under you. If the code on disk no longer
+matches the lockfile, the build stops and tells you to run
+`va update` rather than silently using different code. `va update`
+re-resolves dependencies and rewrites the lockfile. `va remove NAME`
+drops a dependency from both files. Path dependencies and a local
+registry directory need no network. Dependencies fetched from a git
+remote, a tarball URL, or an HTTP registry are downloaded into a
+local cache under `.va-deps/`; `va update` is the command that
+fetches them, and a later build reuses the cache, although resolving
+a version dependency against an HTTP registry can still contact that
+registry during `va run`.
 
 Other dependency forms exist in the manifest. A version dependency,
 `greeter = "0.1.0"`, resolves from a registry (next section). A git
@@ -386,10 +425,10 @@ the download can be verified before it is trusted:
 greeter = { url = "https://example.com/greeter.tar.gz", sha256 = "<hash>" }
 ```
 
-Status note: path dependencies and the local registry below work end
-to end today. The git and tarball forms are parsed, pinned, and
-locked, but fetching and importing through them is not yet reliable;
-prefer a path dependency or the local registry for now.
+All of these forms work end to end today: path, version, pinned git,
+and hashed tarball dependencies resolve, lock, fetch, and import. The
+pin and the hash are the point. They are what let `va.lock` prove the
+code you built against is the code you resolved.
 
 ## Publishing and the registry
 
@@ -401,8 +440,8 @@ va publish --dry-run
 ```
 
 ```text
-dry run: would publish greeter 0.1.0 (2 files, hash f6046707...) to
-registry/greeter/0.1.0
+dry run: would publish greeter 0.1.0 (2 files, hash <full hash>) to
+<package directory>/registry/greeter/0.1.0
 src/lib.va
 va.toml
 ```
@@ -430,13 +469,21 @@ it with its hash, the same as a path dependency. If the version is
 not in the registry, the error tells you where it looked and what to
 do: publish it there, set `VA_REGISTRY`, or use a path dependency.
 
-Status note: the registry protocol and the local, directory-based
-registry work today, which is enough for a team to share packages
-from a shared folder or a checked-in directory. There is no official
-hosted registry yet; that deployment comes later. Until then, path
-dependencies and local registries are the supported routes. One known
-rough edge: `va update --registry DIR` accepts the flag but does not
-honor it yet, so use `VA_REGISTRY` as shown above.
+The registry can also be served over HTTP. Point `VA_REGISTRY` at an
+`http://` or `https://` registry you operate, and `va publish
+--registry <url>` uploads the package archive there while consumers
+resolve and download it through the same variable. A reference
+registry server ships with the toolchain sources for self-hosting
+and testing.
+
+Status note: there is no official hosted registry yet; that
+deployment comes later, so do not expect a public registry to
+publish to or resolve from today. The supported routes are path
+dependencies, git and tarball dependencies, a local registry
+directory, and a registry you host yourself. One known rough edge:
+`va update --registry DIR` accepts the flag but does not honor it
+yet, so use `VA_REGISTRY` as shown above, for both `va update` and
+`va run`.
 
 ## Common mistakes
 
@@ -461,11 +508,14 @@ honor it yet, so use `VA_REGISTRY` as shown above.
 - A file is a module, a directory with `va.toml` is a package, and
   `@import` binds a module as a `const` value under a name you choose.
 - Standard library paths are short: `@import("fmt")`, never a `std.`
-  prefix. Local files use relative paths: `@import("./helper")`, and a
-  directory module is imported through its `index.va`.
+  prefix. Local files use relative paths: `@import("./helper")`. A
+  directory module loads its selected files as one module, through
+  `src/lib.va` in the package layout, or `index.va` in a plain
+  directory.
 - Everything is private unless marked `pub`. `pub(package)` shares
-  within your package only. Visibility is per item and per struct
-  field.
+  within your package only, except owner-prefixed method definitions,
+  which other packages call with receiver syntax. Visibility is per
+  item and per struct field.
 - Unknown imports, unknown members, private members, ambiguous
   shadowing, and import cycles each have a diagnostic that names the
   problem and the fix.
@@ -474,17 +524,21 @@ honor it yet, so use `VA_REGISTRY` as shown above.
   too, including through re-exports: `helper.max(i32, ...)`,
   `helper.List(i32)`, and methods, ordinary and generic, with dot
   syntax (Chapters 6 and 9).
-- Standard library packages import by short name with no `std.`
-  prefix. The freestanding core (`mem`, `heap`, `collections`, `io`,
-  `fmt`, `math`, `time`, `string`) is chapter 11.
+- All fifteen standard library packages import by short name with no
+  `std.` prefix: eleven import in freestanding builds, and `fs`, `os`,
+  `process`, and `thread` are hosted only (chapter 11).
 - `va new` and `va init` create packages. The manifest carries name,
-  version, edition, and dependencies.
+  version, edition, and dependencies. With no file argument, the
+  `entry` key wins, else `src/main.va`; libraries expose
+  `src/lib.va`, which is also how dependencies are imported.
 - `va add NAME PATH`, `va remove NAME`, and `va update` manage
-  dependencies. `va.lock` pins resolutions with SHA-256 hashes; commit
-  it. Builds are offline.
+  dependencies. Path, version, pinned git, and hashed tarball
+  dependencies all resolve and import. `va.lock` pins resolutions
+  with SHA-256 hashes; commit it.
 - `va publish --dry-run` previews a publish; `va publish --registry
-  DIR` writes to a local registry, and consumers resolve version
-  dependencies through `VA_REGISTRY`. No official hosted registry yet.
+  DIR` writes to a local registry, or uploads to an HTTP registry you
+  host, and consumers resolve version dependencies through
+  `VA_REGISTRY`. No official hosted registry yet.
 
 ## Exercises
 

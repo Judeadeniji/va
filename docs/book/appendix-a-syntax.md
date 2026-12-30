@@ -34,13 +34,17 @@ fn inferred(x: i32) {           // return type may be omitted and inferred
 
 type Meters = f64               // type alias
 extern "c" fn abs(x: i32): i32  // foreign function, call inside unsafe
+pub extern "c" fn answer(): i32 {  // exported to C under its plain name
+    return 42
+}
 ```
 
 Rules that bite: there is no `let` and no `val`. `const` and
 `comptime const` require an initializer. A bare `name = expr` only reassigns
 an existing `var`. Type declarations (`struct`, `enum`, `type`) take no
 binding keyword. `main` may return `void`, an integer exit code, or
-`void | SomeError`.
+`void | SomeError` (not `i32 | SomeError`; wrap that in a helper and
+unwrap it in `main`).
 
 ## Types
 
@@ -58,11 +62,15 @@ binding keyword. `main` may return `void`, an integer exit code, or
 | `[]T` | Slice: view over elements with a length. |
 | `[]const T` | Read-only slice view. `[]T` converts to it implicitly; slicing a `const` array yields it. |
 | `[T, U]` | Tuple. |
-| `?T` | Optional: a T or `null`. |
+| `?T` | Optional: a T or `null`. A plain `T` converts to `?T` implicitly. |
 | `*T` | Pointer to one T. Never null; use `?*T` if it may be absent. |
+| `?*T` | Optional pointer: a `*T` or `null`. This is the nullable pointer. |
 | `[*]T` | Pointer to many T. |
+| `[*:0]T` | Sentinel-terminated many-pointer, for C strings (`[*:0]u8`). |
+| `vec(T, N)` | Fixed-size vector of N lanes. T is a numeric scalar or `bool`; N is a power of two from 2 to 64. Literal: `vec(i32, 4) { 1, 2, 3, 4 }`. |
 | `T \| E` | Error union, or general union of member types. |
 | `fn (x: i32): i32` | Function type. |
+| `fn[alloc](x: i32): i32` | Closure type with an allocated environment. Accepted in type position; returning a capturing closure is not yet implemented (chapter 8). |
 | `type` | The type of types, for type functions. |
 
 No implicit numeric conversion, ever. `i32` is not `i64`, an integer is not a
@@ -107,8 +115,8 @@ comparison, fixing the classic C precedence trap.
 | --- | --- | --- |
 | 1 | `()` call, `[]` index, `.` member, postfix `?` propagate | left |
 | 2 | unary `-` `!` `~` `&` address, `*` dereference | prefix |
-| 3 | `*` `/` `%` remainder | left |
-| 4 | `+` `-` | left |
+| 3 | `*` `/` `%` remainder, `*%` wrapping, `*\|` saturating | left |
+| 4 | `+` `-`, `+%` `-%` wrapping, `+\|` `-\|` saturating | left |
 | 5 | `<<` `>>` shifts | left |
 | 6 | `&` bitwise and | left |
 | 7 | `^` bitwise xor | left |
@@ -117,13 +125,23 @@ comparison, fixing the classic C precedence trap.
 | 10 | `&&` | left |
 | 11 | `\|\|` | left |
 | 12 | `..` exclusive range, `..=` inclusive range | non-associative |
-| 13 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` | right, statement only |
+| 13 | `=` `+=` `-=` `*=` `/=` `%=` `&=` `\|=` `^=` `<<=` `>>=` `+\|=` `-\|=` `*\|=` | right, statement only |
 
 Comparisons do not chain: `a < b < c` is a syntax error. Assignment is a
 statement, not an expression, so `if (x = y)` cannot be written. `&&` and
 `||` short-circuit. Evaluation order is left to right, each subexpression
 exactly once. `x.?` asserts an optional is present and panics if it is null.
-`is` tests union membership: `if x is i32 { ... }`.
+`is` tests union membership: `if x is i32 { ... }`. Plain `+`, `-`,
+and `*` are checked and panic on overflow in debug and release-safe
+builds. The wrapping forms (`+%`, `-%`, `*%`) wrap in every mode, and
+the saturating forms (`+|`, `-|`, `*|`, with compound `+|=`, `-|=`,
+`*|=`) clamp integer lanes and values and never panic. There is no
+implicit scalar broadcast to a vector: `v + 1` is an error naming
+`@splat`. Vector comparisons produce a `vec(bool, N)` mask, and `&&`
+and `||` on masks are elementwise with no short-circuit. Status note:
+the optional fallback form `v || fallback` currently panics with
+`unwrap of null optional` when `v` is `null` instead of yielding the
+fallback; use the if-binding (below) until that is fixed.
 
 ## Control flow
 
@@ -351,11 +369,16 @@ const helper = @import("./helper")  // sibling file, relative path
 ```
 
 `@import` is a compiler intrinsic returning a module namespace; bind it with
-`const`. There is no `import` keyword and no `std.` prefix. Only `pub` items
-are visible across modules. Standard library packages that exist today:
-`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`
-(freestanding core, chapter 11), plus runtime-provided `thread` and
-`backdrop` (chapter 12).
+`const` at file scope. There is no `import` keyword and no `std.` prefix.
+Only `pub` items are visible across modules, and nothing is imported
+implicitly: every package a file names needs its own `@import` in that
+file. The fifteen standard library packages that exist today are `mem`,
+`heap`, `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`, `math`,
+`os`, `process`, `string`, `testing`, `thread`, and `time`, each a real
+package with its own `va.toml` and `src/lib.va` (chapters 11 and 12).
+There is no `net` or `debug` package. A package entry is `src/main.va`
+for a program and `src/lib.va` for a library, or the file named by an
+`entry = "..."` key in `va.toml`.
 
 ## Attributes versus intrinsics
 
@@ -385,8 +408,17 @@ struct CLayout { x: i32, y: i64 }
 ```
 
 An unknown attribute, or a known attribute on the wrong kind of declaration,
-is an error naming both. `#[tag("slow")]` marks a test or bench for
-filtering by tag in tooling that supports it.
+is an error naming both. The full set the compiler accepts today:
+`#[deprecated("...")]` and `#[allow(name)]` on declarations,
+`#[packed]`, `#[c]`, and `#[align(N)]` (power of two, 1 to 4096) on
+structs, `#[inline]`, `#[inline(always)]`, `#[inline(never)]`,
+`#[cold]`, `#[callconv("...")]`, and `#[link("lib")]` on functions,
+and `#[tag("slow")]` on a test or bench. `#[synchronized]` on a struct
+is standard-library-only in this version: a user type cannot claim it.
+Recognized but not yet implemented attributes (`#[blocking]`,
+`#[naked]`, `#[interrupt]`, `#[no_rt]`, `#[max_stack]`,
+`#[thread_local]`, field `#[align]`, enum `#[repr]`) are compile
+errors rather than being silently ignored.
 
 ## Test and bench blocks
 
@@ -455,9 +487,10 @@ unsafe {
 ```
 
 Checked operations in VA panic instead of invoking undefined behavior.
-Manual allocator ownership is a contract, not a proof: double free, use
-after free, and mismatched allocator, length, or alignment can corrupt
-memory. Raw pointer dereference, `extern` calls, direct allocator vtable
+Manual allocator ownership is a contract, not a proof: safe VA code
+can still double free and use freed memory, and mismatched allocator,
+length, or alignment can corrupt memory. No zero-undefined-behavior
+claim is made for safe code today. Raw pointer dereference, `extern` calls, direct allocator vtable
 field calls, uninitialized allocation, forged view constructors, and
 unchecked intrinsics live behind `unsafe { ... }`. Keep blocks
 small and comment why the operation is sound. Forgetting the block is error

@@ -26,6 +26,9 @@ run `va check`, and read the diagnostic: it states the fix in plain language
 | `#[attr]` attributes, `@intrinsic` | `@attr`, `#[intrinsic]` |
 | handle or `?` every error union | silently dropping errors |
 | join or detach every `JoinHandle` | `_ = thread.spawn(...)` |
+| `share()` a `sync` handle, `deinit()` or `close()` each exactly once | copying a handle to share it, or `close()` then `deinit()` |
+| pass allocators by value, call methods on the receiver | `&alloc` where `mem.Allocator` is expected, reaching into private fields |
+| `vec(i32, 4) { 1, 2, 3, 4 }`, `@splat`, `@vec_load`/`@vec_store` | `v + 1` broadcast, raw vector pointer access in safe code |
 | explicit allocator, `fn[alloc]` | assuming a global allocator |
 | `unsafe { ... }` for raw pointers | dereferencing outside `unsafe` |
 | `va check prog.va` to verify | assuming code compiles because it looks right |
@@ -46,11 +49,23 @@ Both imports are needed: `fmt` for printing, `io` for the `io.IoError` in
 the return type. `fmt.println` takes a template string and an argument list
 in brackets. `{name}` inside the template interpolates a local directly:
 
-```va-fragment
-const name = "va"
-fmt.println("hello {name}", [])?
-fmt.println("value {}", [42])?
+```va
+const fmt = @import("fmt")
+const io = @import("io")
+
+fn main(): void | io.IoError {
+    const name = "va"
+    fmt.println("hello {name}", [])?
+    fmt.println("value {}", [42])?
+    return
+}
 ```
+
+That program prints `hello va` and `value 42`. Nothing is imported
+implicitly: a fragment or program that names `fmt`, `io.IoError`, or
+any other package member needs that package's `@import` in the same
+file, and a fragment showing imports or a `main` should be copyable
+apart from companion files the prose names.
 
 ## Bindings
 
@@ -184,6 +199,27 @@ fmt.println("value {}", [42])?
 - Values cross threads by copy or move. A type containing a mutable
   pointer or slice cannot be passed to `spawn` in safe code,
   unless it is a synchronized type above.
+- `sync` is a full package, not atomics only. Atomics
+  (`sync.AtomicI64` and siblings, `sync.fence`) take an explicit
+  `sync.Ordering` written at the call site. The blocking primitives
+  are `Mutex(T)`, `RwLock(T)`, `Frozen(T)`, bounded `Channel(T)`,
+  `UnboundedChannel(T)`, `BytesChannel`, `Once`, `OnceValue(T)`,
+  `Semaphore`, `WaitGroup`, and `Condvar`. Construct them method-first
+  (`sync.Mutex(i64).init_page(41)?`, `sync.Channel(i32).init_page(2)?`)
+  or through an explicit `mem.ThreadSafeAllocator` with `init`.
+  Handles are must-consume: copying moves, `share()` is the only way
+  to get another handle, and `deinit()` or `close()` finishes one
+  exactly once on every path, so defer the finish right after
+  creation. `close()` then `deinit()` on the same handle is a
+  compile error, not cleanup. Blocking operations take the backdrop
+  first (`counter.get(bd)?`, `tx.send(bd, value)`, `rx.recv(bd)?`);
+  the `try_*` forms never block. `Mutex.with(bd, f)` hands the
+  callback a `*T` place that cannot escape it. Container values such
+  as `collections.List(T)` cannot be channel elements or mutex
+  payloads yet. The blocking primitives run on Linux; on other
+  targets the wait path is unverified, and `thread.spawn` and
+  `thread.scope` are compile errors naming the target off Linux.
+  Joining is not cancellable yet: there is no `join(bd)` form.
 
 ## Imports and the standard library
 
@@ -191,10 +227,16 @@ fmt.println("value {}", [42])?
   keyword. Standard library packages use short paths (`"fmt"`, `"io"`,
   `"thread"`, `"backdrop"`); there is no `std.` prefix. Local files import
   by relative path: `@import("./helper")`. Only `pub` items cross modules.
-- The freestanding standard library core is real VA source under
-  `stdlib/`: `mem`, `heap`, `io`, `fmt` helpers, `collections`
-  (`List(T)` and `Map(K, V)` type functions), `math`, `time`, `string`,
-  and `testing` (failing allocator). Chapter 11 is the tour. Patterns that work:
+- The standard library is fifteen real packages of VA source, each
+  with its own `va.toml` and `src/lib.va` under `stdlib/`: `mem`,
+  `heap`, `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`,
+  `math`, `os`, `process`, `string`, `testing`, `thread`, and `time`.
+  There is no `net` or `debug` package, and `testing` is only the
+  failing allocator. Chapter 11 is the tour, chapter 12 the
+  concurrency packages. Fields are private by default across the
+  library: use the method surface (`len()`, `view()`, `written()`,
+  `share()`, `deinit()`) and never construct a library type by naming
+  its fields or read storage behind a method's back. Patterns that work:
   `var fixed = heap.fixed(storage[0..N])`, `var alloc =
   fixed.allocator()`, `var xs: collections.List(i32) =
   collections.List(i32).init(alloc)`, `xs.push(v)?`, `unsafe { xs.deinit() }`;
@@ -225,14 +267,20 @@ fmt.println("value {}", [42])?
   failure it is still valid. `mem.copy` needs equal lengths and panics
   otherwise in every mode. Resetting a fixed buffer or arena invalidates
   everything allocated from it.
-- Status notes: `collections.Map(i64, V).int_on_buf(entries)` fails
-  to link, use `Map(K, V).on_buf`/`Map(K, V).init` with hash and eq
-  closures. `fmt.buf_print`
-  is not implemented, use `fmt.format_*` and `fmt.write_*` building
-  blocks. `io.stdout()` is a real `Writer` value for `write_all(bd, ...)`
-  and a `fmt.write(bd, ...)` target. Hosted packages such
-  as `net` are not written yet; `sync` has atomics only, and
-  `thread.spawn`/`thread.scope` are compiler forms. Do not invent package APIs: if you
+- Status notes: `collections.Map(i64, V).int_on_buf(entries)` and
+  `Map(str, V).str_on_buf(entries)` work; other key types use
+  `Map(K, V).on_buf`/`Map(K, V).init` with hash and eq closures.
+  `fmt.buf_print(buf, template, ...)` exists as a compiler-checked
+  print form alongside `fmt.format_*` and `fmt.write_*`. Stdout is
+  buffered: line-buffered on a terminal, block-buffered otherwise,
+  flushed on normal exit, on error return from `main`, and before a
+  panic message. `io.stdout()` is a real `Writer` value for
+  `write_all(bd, ...)` and a `fmt.write(bd, ...)` target, and
+  `io.flush_stdout(bd)` (or the writer's `flush`) pushes buffered
+  bytes out before a raw fd write that must not overtake them.
+  Stderr is never buffered, and there is no `BufReader` or
+  `BufWriter` type in `io` yet. Hosted packages run on Linux; `net`
+  does not exist. Do not invent package APIs: if you
   have not seen it in this book, in `stdlib/<pkg>/src/lib.va`, or
   verified it with `va check`, it probably does not exist. An unknown
   import is one clear diagnostic (E0202), and an unknown member is
@@ -240,8 +288,27 @@ fmt.println("value {}", [42])?
 
 ## Tooling facts
 
-- `va` alone prints grouped help (or builds the package entry inside a
-  package). `va help <cmd>` is per-command help and the authority.
+- `va` alone prints grouped help and exits 0, inside a package too.
+  It never builds. `va ENTRY` builds that entry file, `va build` and
+  `va run` build the package entry. `va help <cmd>` is per-command
+  help and the authority.
+- Package entry resolution as implemented today: an explicit entry
+  argument wins, then an `entry = "..."` key in `va.toml`, then
+  `src/main.va`, with `check`, `test`, `bench`, and `dump` also
+  accepting `src/lib.va`. That is the whole mechanism. There is no
+  redesigned manifest entry form to write: do not invent `[lib]` or
+  `[bin]` sections or other entry declarations, because the compiler
+  does not read them. A library package is `va.toml` plus
+  `src/lib.va`, which is also the layout of every standard library
+  package.
+- Registry: `va publish [--dry-run] [--registry DIR]` writes to a
+  local registry directory, consumers resolve version dependencies
+  through `VA_REGISTRY`, and `va.lock` pins resolutions with SHA-256
+  hashes. There is no hosted registry yet. `va update --registry DIR`
+  accepts the flag but does not honor it yet; set `VA_REGISTRY`.
+  Path dependencies (`va add NAME PATH`) work end to end; git and
+  tarball dependencies are parsed and locked but fetching through
+  them is not yet reliable.
 - Verify with `va check prog.va` before claiming code works. `va run
   prog.va` compiles and runs. `va test` and `va bench` run the blocks in
   the source; filter with `--filter TEXT`.
@@ -276,15 +343,24 @@ fmt.println("value {}", [42])?
 ## Attributes versus intrinsics
 
 - Attributes: `#[deprecated("use new_fn instead")]`, `#[allow(unused)]`,
-  `#[align(16)]`, `#[packed]`, `#[c]`, `#[tag("slow")]`. They attach to
+  `#[align(16)]`, `#[packed]`, `#[c]`, `#[tag("slow")]`,
+  `#[inline]`, `#[inline(always)]`, `#[inline(never)]`, `#[cold]`,
+  `#[callconv("...")]`, `#[link("lib")]`. They attach to
   declarations. An unknown attribute, or one on the wrong declaration kind,
-  is an error.
+  is an error. `#[synchronized]` is standard-library-only. Recognized
+  but unimplemented attributes (`#[blocking]`, `#[naked]`,
+  `#[interrupt]`, `#[no_rt]`, `#[max_stack]`, `#[thread_local]`,
+  field `#[align]`, enum `#[repr]`) are compile errors, never ignored.
 - Intrinsics: `@import`, `@size_of`, `@int_cast`, `@is_error`, and the rest
   of the closed list in appendix B. An unknown `@name` is E0318. Do not
   invent intrinsics.
 - `unsafe { ... }` gates raw pointer dereference, `extern` calls, and
   unchecked intrinsics such as `@ptr_cast` and `@unchecked_index`. Keep the
   block as small as possible. Forgetting it is E0400 naming the operation.
+  Safety wording, exact: safe VA code can still double free and use
+  freed memory through the manual allocator contract. Never claim
+  zero undefined behavior for safe code, in code comments, docs, or
+  commit messages. Checked operations panic; ownership is a contract.
 
 ## Working method
 

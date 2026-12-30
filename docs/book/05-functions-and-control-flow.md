@@ -33,13 +33,13 @@ fn main(): void | io.IoError {
 va x3
 ```
 
-Read `add`'s signature left to right: parameters `a: i32` and `b: i32`, then `: i32` is the return type. There is no arrow. Parameters always carry a type annotation, and they are immutable bindings, like `const`; assigning to a parameter is a compile error that says so plainly. If a function needs a changing local, it declares a `var` inside the body. A call-site name that matches no parameter is also an error: the compiler reports `no parameter named` followed by the name you wrote.
+Read `add`'s signature left to right: parameters `a: i32` and `b: i32`, then `: i32` is the return type. There is no arrow. Parameters always carry a type annotation, and they are immutable bindings, like `const`; assigning to a parameter is a compile error (``error[E0307]: cannot assign to `a` because it is immutable. Declare it as `var a = ...` if it needs to change``, for a parameter named `a`). If a function needs a changing local, it declares a `var` inside the body. A call-site name that matches no parameter is also an error: for `f(b: 1)` where `f` has no parameter `b`, the compiler reports ``error[E0302]: no parameter named `b```.
 
 Return-type inference is a convenience, not the house style. Write the annotation in code other people read, and always in a public API: the signature is documentation, and an annotation is checked against every `return`, so a wrong-typed return is caught where it is written.
 
 ### No default arguments, but rest parameters exist
 
-VA has no default parameter values: `fn f(a: i32 = 1)` is rejected by the parser with `error[E0108]: expected ',' or ')' in parameter list, found '='` (backticks around the punctuation in the real message; that signature is a fragment, not a program). If a parameter is sometimes absent, say so in the type with an optional ([Errors and optionals](07-errors-and-optionals.md)), or write two functions. A hidden default is exactly the invisible behavior VA avoids.
+VA has no default parameter values: `fn f(a: i32 = 1)` is rejected by the parser with ``error[E0108]: expected `,` or `)` in parameter list, found `=``` (that signature is a fragment, not a program). If a parameter is sometimes absent, say so in the type with an optional ([Errors and optionals](07-errors-and-optionals.md)), or write two functions. A hidden default is exactly the invisible behavior VA avoids.
 
 What VA does have is a rest parameter: `...name: T` as the final parameter collects any number of trailing arguments of type `T`. Inside the function, the name behaves like a read-only slice you can iterate:
 
@@ -61,7 +61,7 @@ fn main(): void | io.IoError {
 6 0 42
 ```
 
-Rest parameters are homogeneous, there is at most one, and it comes last. Status note: forwarding an existing slice with a spread call such as `total(...xs)` is not usable in the current compiler, so pass arguments one by one for now. Untyped C-style variadics exist only on `extern` declarations for FFI, never on ordinary VA functions.
+Rest parameters are homogeneous, there is at most one, and it comes last. Status note: forwarding an existing slice with a spread call such as `total(...xs)` compiles in the current compiler but crashes at runtime with a segmentation fault panic, so do not use it; pass arguments one by one for now. The compiler also does not yet reject a rest parameter that is not last, and calling such a function can crash or produce a garbage result, so always write the rest parameter last. Untyped C-style variadics exist only on `extern` declarations for FFI, never on ordinary VA functions.
 
 A function can return more than one value as a tuple, written with bracket types and bracket literals (`fn divmod(a: i32, b: i32): [i32, i32]`, returning `[a / b, a % b]`, destructured as `const [q, r] = divmod(47, 5)`; fragments). Tuples suit small, obvious groupings; once values need names to be understood, return a struct instead ([Structs, enums, and methods](06-structs-enums-methods.md)). Functions may call themselves, with no guaranteed tail-call optimization, so deep recursion uses stack like any other call chain. The `fib` in the exercises is a good first check.
 
@@ -242,7 +242,7 @@ In the first nest, `continue :outer` abandons the rest of the inner loop as soon
 
 ### Strings and bytes
 
-Indexing a string gives its bytes as `u8` values, so `i32(s[0])` for `s = "abc"` is 97, and likewise 98 and 99 for the next two bytes. Status note: iterating a string directly with `for c in "abc"` does not yield the right values in the current compiler. Use indexing, or iterate a byte slice, until that is fixed. Memory, slices, and string layout are covered in [Memory](08-memory.md).
+Indexing a string gives its bytes as `u8` values, so `i32(s[0])` for `s = "abc"` is 97, and likewise 98 and 99 for the next two bytes. Status note: iterating a string directly with `for c in "abc"` does not yield the right values in the current compiler: every iteration produces the same wrong value instead of the next byte. Use indexing, or iterate a byte slice, until that is fixed. Memory, slices, and string layout are covered in [Memory](08-memory.md).
 
 ## `defer` and `errdefer`
 
@@ -399,6 +399,8 @@ stack backtrace:
 
 `assert(condition, "message")` panics with your message when the condition is false and does nothing when it is true, so `assert(1 + 1 == 2, "math works")` is a no-op that documents an invariant. `unreachable` marks a path that cannot happen; reaching it is an ordinary panic ("impossible branch reached"), not undefined behavior, and it counts as an exit path for return checking, which makes it the right ending for a function whose earlier branches already excluded every other case.
 
+The same cleanup rule applies when a checked operation panics instead of an explicit `panic` call: integer overflow, an out-of-bounds index or slice, division by zero, unwrapping a `null` optional, a failed `assert`, and a reached `unreachable` all run the enclosing `defer` blocks on the way out, and none of them runs `errdefer`, because none of them is an error return.
+
 Use `assert` for invariants you can state, `unreachable` for branches your own logic has already excluded, and error unions (chapter 7) for failures a caller might reasonably handle. A panic is for "this program is wrong", never for "this input was bad".
 
 ## Common mistakes
@@ -442,6 +444,9 @@ fn main(): i32 { return code(Color.Red) }
 ```text
 error[E0316]: non-exhaustive switch over Color: missing Blue
   --> prog.va:3:12
+  |
+3 |     return switch c {
+  |            ^^^^^^^^^^
 ```
 
 Add the missing arm, or an `else` arm if the remaining cases truly share a result. Prefer listing every variant: the day someone adds a fourth color, this error is how they find your switch.
@@ -463,6 +468,9 @@ fn main(): i32 { return f() }
 ```text
 error[E0315]: return inside defer is an error
   --> prog.va:3:9
+  |
+3 |         return 1
+  |         ^^^^^^^^
 ```
 
 If cleanup needs to influence the result, compute the result after cleanup in ordinary code, or restructure so the value is decided before the `defer` is registered.
@@ -496,7 +504,10 @@ fn main(): void {
 
 ```text
 error[E0311]: postfix `?` is not allowed inside defer
-   --> prog.va:8:19
+  --> prog.va:8:19
+  |
+8 |         const x = may_fail()?
+  |                   ^^^^^^^^^^^
 ```
 
 Handle the result inside the block with a `switch`, or discard it explicitly with `_ = may_fail()` when ignoring the failure is the intended behavior. The explicit discard is the point: silence should be a decision, not an accident.
@@ -511,7 +522,7 @@ Handle the result inside the block with a `switch`, or discard it explicitly wit
 - Loops are `for x in iterable`, `for i in range`, and `while cond`. `break` and `continue` take optional `:label`s, and `break` in a `while` may carry a value.
 - `defer` runs at scope exit on every path, last in first out, including panic unwinding. `errdefer` runs only on error exit. Neither may contain `return`, `break`, `continue`, or `?`.
 - Closures capture locals by copy and are ordinary values. Heap capture is explicit and belongs to [Memory](08-memory.md).
-- `panic`, failed `assert`, and reached `unreachable` abort with a backtrace and exit code 101. Expected failures belong in error unions, next in [Errors and optionals](07-errors-and-optionals.md).
+- `panic`, failed `assert`, reached `unreachable`, and panicking checked operations abort with a backtrace and exit code 101, running `defer` but not `errdefer`. Expected failures belong in error unions, next in [Errors and optionals](07-errors-and-optionals.md).
 
 ## Exercises
 

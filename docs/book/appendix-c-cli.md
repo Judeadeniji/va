@@ -9,7 +9,7 @@ commands; this appendix is for looking things up. If this appendix and
 
 | Form | Meaning |
 | --- | --- |
-| `va` | Print grouped help. Inside a package, build the package entry. |
+| `va` | Print grouped help and exit 0. It does this inside a package too; use `va build` or `va run` to build the package entry. |
 | `va ENTRY` | Build the entry file, like `va build ENTRY`. |
 | `va <command> [arguments] [options]` | Run a command. |
 | `va help [COMMAND]` | Grouped help, or one command's help. |
@@ -61,8 +61,8 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
-| `new` | `va new <NAME>` | Create package `NAME` with `va.toml` and `src/main.va`. Prints `created package NAME` and the next step. | 0 success, 1 failure, 2 usage |
-| `init` | `va init [NAME]` | Initialize a package in this directory. Name defaults to the directory name. | 0, 1, 2 |
+| `new` | `va new <NAME>` | Create package `NAME` with `va.toml` and `src/main.va`. Prints `created package NAME` and the next step. | 0, 1, 2, 101 |
+| `init` | `va init [NAME]` | Initialize a package in this directory. Name defaults to the directory name. | 0, 1, 2, 101 |
 
 ## Compile commands
 
@@ -78,7 +78,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
-| `fmt` | `va fmt <FILE\|DIR\|-> [--check]` | Format a file, a directory of `.va` files, or stdin (`-`, printed to stdout). `--check` verifies only. | 0 clean, 1 not formatted, 2 usage |
+| `fmt` | `va fmt <FILE\|DIR\|-> [--check]` | Format a file, a directory of `.va` files, or stdin (`-`, printed to stdout). `--check` verifies only. | 0 clean, 1 not formatted or warnings with `--check`, 2 usage |
 | `fix` | `va fix <FILE> [--dry-run]` | Format, then report lint warnings. `--dry-run` writes nothing. Also accepts `--check`. | 0 clean, 1 warnings with `--check`, 2 usage |
 | `lint` | `va lint <FILE> [--check]` | Report lint warnings (`L` codes). Without `--check`, warnings still exit 0. | 0 clean, 1 warnings with `--check`, 2 usage |
 | `doc` | `va doc <FILE> [--message-format=json]` | Generate API documentation from `///` comments. HTML on stdout, or a JSON array of `name`/`kind`/`doc` objects. | 0, 1, 2, 101 |
@@ -96,7 +96,7 @@ the current directory.
 | --- | --- | --- | --- |
 | `add` | `va add <NAME> <PATH>` | Add a path dependency. Updates `va.toml` and `va.lock`. | 0, 1, 2, 101 |
 | `remove` | `va remove <NAME>` | Remove a dependency. | 0, 1, 2, 101 |
-| `update` | `va update [--registry DIR]` | Resolve and lock dependencies in `va.lock`. | 0, 1, 2, 101 |
+| `update` | `va update [--registry DIR]` | Resolve and lock dependencies in `va.lock`. Status note: `--registry` is accepted but not honored yet; set `VA_REGISTRY` to choose the registry directory. There is no hosted registry yet, only the local directory form. | 0, 1, 2, 101 |
 | `publish` | `va publish [--dry-run] [--registry DIR]` | Publish this package to a registry directory. `--dry-run` previews files and hash, writes nothing. | 0, 1, 2, 101 |
 
 ## Meta commands
@@ -104,8 +104,8 @@ the current directory.
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
 | `completions` | `va completions <bash\|zsh\|fish>` | Print shell completions to stdout. Other shell names exit 2. | 0, 1, 2, 101 |
-| `env` | `va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>] [--static]` | Print version, lib path, std path, cache dir, the resolved target with the source of each part, linkage, and whether libc is linked. | 0, 1, 2, 101 |
-| `targets` | `va targets [--mode <MODE>]` | List supported targets with ABI and optimize, one per line. | 0, 1, 2, 101 |
+| `env` | `va env [--target <ARCH-OS[-ABI]>] [--mode <MODE>] [--release-safe\|--release-fast\|--release-small] [--static]` | Print version, lib path, std path, cache dir, the resolved target with the source of each part, linkage, and whether libc is linked. | 0, 1, 2, 101 |
+| `targets` | `va targets [--mode <MODE>] [--release-safe\|--release-fast\|--release-small]` | List supported targets with ABI and optimize, one per line. Every arch and OS pair is listed with its default ABI plus the explicit libc and no-CRT variants. Listing a target does not mean the hosted runtime runs there; see chapters 11 and 12. | 0, 1, 2, 101 |
 | `help` | `va help [COMMAND]` | Grouped help, or one command's help. Unknown command exits 2. | 0, 1, 2, 101 |
 | `version` | `va version` | Print the version. Same as `va -V` and `va --version`. | 0, 1, 2, 101 |
 
@@ -142,3 +142,10 @@ libc. Without it, the usual multiarch and musl prefixes are searched.
 | --- | --- |
 | `NO_COLOR` | Non-empty disables color when no `--color` flag is given. |
 | `VA_BACKTRACE` | `0` suppresses panic backtraces. `1` or `full` shows them (the default). |
+| `VA_REGISTRY` | Registry directory for resolving version dependencies. Without it, a `registry` directory beside the package root is used. |
+| `VA_CACHE_DIR` | Where the build cache lives. Without it, `$XDG_CACHE_HOME/va`, else `~/.cache/va`. |
+| `VA_NO_CACHE` | `1` disables the build cache. |
+| `VA_STDLIB_DIR` | Directory holding the standard library packages (`<dir>/mem/src/lib.va` and siblings), overriding the toolchain layout search. |
+| `VA_LIB` | Library directory `va env` reports, and from which it derives the reported std path. |
+| `VA_LLVM_DIR` | Directory holding the LLVM tools (`opt`, `llc`, `lld`) the compiler invokes. |
+| `VA_CHECK_PROFILE` | Set to print where `va check` spends its time, per target. |

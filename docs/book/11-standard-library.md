@@ -6,10 +6,15 @@ and so on. There is no `std.` prefix and no prelude. If a program uses a
 package, the import line at the top says so, which is the same honesty rule
 the rest of the language follows: dependencies are visible in the source.
 
-Fourteen packages exist today. Nine are the freestanding core
-(including `testing`, whose failing allocator is below), and five
-are the hosted layer (`fs`, `os`, `process`, `thread`, `backdrop`) over
-raw operating system calls. None of them links against libc or libm,
+Fifteen packages exist today, each one a real package with its own
+`va.toml` manifest and `src/lib.va` entry, importing its siblings as
+path dependencies (Chapter 10). Eleven can be imported in a
+freestanding build: `mem`, `heap`, `collections`, `sync`, `backdrop`,
+`io`, `fmt`, `math`, `time`, `string`, and `testing`. Some operations
+inside those eleven are still hosted, such as the page allocator, the
+clocks, and parking a thread on a lock. Four packages are hosted only
+and are rejected in a freestanding build: `fs`, `os`, `process`, and
+`thread`. None of them links against libc or libm by default,
 none of them allocates behind your back, and most of them work over
 memory you provide. That last point shapes every API
 in this chapter. A container either writes into a caller-provided buffer or
@@ -21,25 +26,27 @@ error value in the signature.
 | --- | --- |
 | `mem` | The `Allocator` interface, allocation helpers, slice copy/fill/compare |
 | `heap` | Allocators: fixed, growing arena, page, GPA, debug |
-| `testing` | Failing allocator for out-of-memory tests |
-| `collections` | `List(T)`, `Map(K, V)`, `String`, and `Bytes` type functions |
+| `testing` | Failing allocator for out-of-memory tests, with allocation counters |
+| `collections` | `List(T)` and `Map(K, V)` type functions, plus `String` and the `Bytes` alias |
 | `io` | `Reader` and `Writer` interfaces, in-memory adapters, stream helpers |
 | `fmt` | The print family, plus formatting into buffers and writers |
 | `math` | Integer and float helpers with no libm dependency |
 | `time` | Duration and calendar arithmetic, plus monotonic and wall clock reads |
 | `string` | UTF-8 validation, decoding, and text helpers |
-| `fs` | Hosted files: open, read, write, seek, rename, remove |
-| `os` | Arguments, environment, `cpu_count()`, `errno()`, exit |
+| `fs` | Hosted files: open, read, write, seek, rename, remove, directories, whole-file helpers |
+| `os` | Arguments, environment, working directory, `cpu_count()`, `pid()`, `errno()`, exit |
 | `process` | Spawn child processes, wait, signal |
-| `thread` | Thread surface: `sleep`, `yield_now`, `worker_count()`, `parallel_chunks` |
-| `sync` | Atomics, `fence`, Mutex, RwLock, Frozen, channels, Once, Semaphore, WaitGroup, Condvar |
-| `backdrop` | Cancellation and deadlines |
+| `thread` | Thread surface: `sleep`, `yield_now`, `worker_count()`, `current_id()`, `parallel_chunks`, plus the `spawn` and `scope` compiler forms |
+| `sync` | Atomics, `fence`, Mutex, RwLock, Frozen, channels including BytesChannel, Once, OnceValue, Semaphore, WaitGroup, Condvar |
+| `backdrop` | Cancellation and deadlines: the `Backdrop` view, `OwnedBackdrop`, and `CancelSource` |
 
 `thread.spawn` and `thread.scope` remain compiler forms, covered in
-[Concurrency](12-concurrency.md); the rest of `thread` and all of
-`backdrop` are ordinary VA source like the other packages. Packages
-that do not exist yet are listed at the end of this chapter, so you do
-not go looking for them.
+[Concurrency](12-concurrency.md), and that chapter is also where
+`sync`, `thread`, and `backdrop` get their full treatment. This
+chapter tours the other packages in depth and summarizes those three
+near the end, so the table above is the complete list either way.
+Packages that do not exist yet are listed at the end of this chapter,
+so you do not go looking for them.
 
 ## Allocators: `mem` and `heap`
 
@@ -96,7 +103,17 @@ Ask each one for its interface value with a method call:
 `fixed.allocator()`, `arena.allocator()`, `gpa.allocator()`,
 `debug.allocator()`; `heap.page()` already returns one. The
 interface value borrows the allocator state, so the binding must outlive
-every use of the `Allocator` you derived from it. In practice that means
+every use of the `Allocator` you derived from it. An `Allocator` is
+passed by value: copying it copies the interface, not the storage, so
+every copy still depends on the same concrete allocator state staying
+alive. Where thread safety has to be part of the type, there is
+`mem.ThreadSafeAllocator`, with private fields so safe code cannot
+forge one from a single-threaded allocator. `heap.page_thread_safe()`
+returns one directly, and `gpa.thread_safe_allocator()` derives one
+from a GPA. The `sync` primitives require this type, because their
+storage may be freed by whichever thread finishes the last share.
+Downgrading is always allowed: `ts.allocator()` gives back the plain
+`mem.Allocator` view. In practice that means
 declaring the storage first, then the allocator, then the things that
 allocate, and tearing down in reverse order. `fixed` and `arena` are
 single-threaded; `page` and `gpa` may be shared across threads; `debug`
@@ -181,8 +198,9 @@ Things to notice:
   your assertion: this is the unique owning use, through the
   matching allocator or handle, and no alias taken beforehand is
   used afterwards. A wrong assertion is undefined behavior at the
-  unsafe site, and VA does not yet promise that safe code alone
-  cannot reach undefined behavior. `mem.free_bytes` takes the
+  unsafe site. Say it plainly: safe VA code can still double free
+  and use freed memory, so VA does not yet promise that safe code
+  alone cannot reach undefined behavior. `mem.free_bytes` takes the
   length and alignment back and requires `unsafe` for the same
   reason. Freeing needs no
   hidden bookkeeping in the allocation itself, but it does mean the caller
@@ -198,8 +216,11 @@ Things to notice:
   partial copy. These helpers move memory a machine word at a time, so
   bulk copies and fills do not need a hand-written loop to be fast.
 - `mem.align_up(value, align)` and `mem.is_power_of_two(n)` are the small
-  arithmetic helpers allocator authors need. `align_up` returns the value
-  unchanged for a bad alignment rather than guessing.
+  arithmetic helpers allocator authors need. `align_up` requires a
+  power-of-two alignment; when that is in doubt, `align_up_checked`
+  returns an optional instead, null for a bad alignment or on
+  overflow. `align_down` and `align_down_checked` are the downward
+  pair.
 
 A complete program over the page and GPA allocators, with the debug
 wrapper catching a double free:
@@ -258,12 +279,13 @@ and the choice is the storage story:
   explicit `mem.Allocator`, doubling capacity as needed. Call
   `unsafe { xs.deinit() }` to return the storage.
 
-One spelling rule matters immediately: **annotate the binding**.
-`var xs: collections.List(i32) = collections.List(i32).init(alloc)` is the
-form to write. Without the annotation, method calls on the result do not
-resolve in the current compiler, and you get an error saying it cannot
-tell the type argument for the method from the receiver. The annotation is
-load-bearing today, for lists and maps alike.
+Annotating the binding, as in
+`var xs: collections.List(i32) = collections.List(i32).init(alloc)`, is
+clear and always works, and the examples in this chapter write it that
+way. It is not required for a direct `List(T)` or `Map(K, V)`
+construction: `var xs = collections.List(i32).init(alloc)` resolves
+`xs.push(42)` from the receiver. The one place the annotation is still
+load-bearing is the `collections.Bytes` alias, covered below.
 
 The methods are what you would expect, with VA's error and optional
 discipline: `push(value)` and `append(values)` return
@@ -345,9 +367,12 @@ the arena and every list built on it is reclaimed at once, which is the
 per-request arena pattern from chapter 8 made concrete.
 
 Two specializations cover the common byte and text cases.
-`collections.Bytes` is `List(u8)`, created with
-`collections.Bytes.on_buf(buf)` or `collections.Bytes.init(alloc)`
-(annotate the binding as `collections.List(u8)`, as above).
+`collections.Bytes` is an alias for `List(u8)`, created with
+`collections.Bytes.on_buf(buf)` or `collections.Bytes.init(alloc)`.
+Annotate that binding as `collections.List(u8)`: through the alias,
+method calls such as `bytes.push(...)` do not resolve today, while
+the annotated binding works. That is a compiler limitation to write
+around, not a rule of the API.
 `collections.String` is a growable UTF-8 string built on a byte
 list: `collections.String.on_buf(buf)` or
 `collections.String.init(alloc)` creates one, `push_str(s)` appends
@@ -399,13 +424,16 @@ construction. For the common cases there are ready-made constructors:
 
 - `collections.Map(str, V).str_on_buf(entries)` for `str` keys over a
   caller-provided entry buffer.
+- `collections.Map(i64, V).int_on_buf(entries)` for `i64` keys over a
+  caller-provided entry buffer.
 - `collections.Map(K, V).on_buf(entries, hash, eq)` and
   `collections.Map(K, V).init(alloc, hash, eq)` for any key type, over a
   buffer or growing through an allocator.
 
 The entry buffer is an array of `collections.Entry(K, V)`, zeroed, with a
-length that should be a power of two for even probing. Annotate the
-binding, as with lists. `put(key, value)` inserts or replaces and returns
+length that should be a power of two for even probing. Annotating the
+binding is optional for a direct `Map(K, V)` construction, as with
+lists. `put(key, value)` inserts or replaces and returns
 `void | mem.AllocError`; `get(key)` returns `?V`, null when absent;
 `contains(key)` and `remove(key)` report presence; `len()`, `cap()`,
 and `is_empty()` report the state, and `entries()` exposes the entry
@@ -471,11 +499,11 @@ fn main(): void | error {
 grown len 100 cap 256 get 42
 ```
 
-Status note: `collections.Map(i64, V).int_on_buf(entries)`, the
-ready-made `i64`-keyed buffer constructor, currently fails to link.
-Use `Map(K, V).on_buf(entries, hash, eq)` or
-`Map(K, V).init(alloc, hash, eq)` with your own hash and equality
-closures, as above, until that is fixed.
+For `i64` keys over a buffer, `collections.Map(i64, V).int_on_buf(entries)`
+is the ready-made constructor, with the hash and equality supplied for
+you, exactly as `str_on_buf` does for `str` keys. Reach for the
+explicit `on_buf` and `init` forms when your key type is neither, or
+when you want a hash of your own.
 
 ## Streams: `io` and `fmt`
 
@@ -519,9 +547,11 @@ hidden buffering:
   `Writer` view, `written()` returns the bytes so far, and
   `reset()` empties it. Writing past the end fills what fits and
   returns that count; the next write returns `IoError.NoSpaceLeft`.
-- `io.sink()` is a writer that discards everything and always succeeds.
-  `io.empty()` is a reader already at end of input. `io.zero()` is a
-  reader that fills every buffer with zero bytes, forever.
+- `io.sink()` is a writer that discards everything. It still checks
+  the backdrop first, so a fired backdrop fails even a sink write, as
+  noted above. `io.empty()` is a reader already at end of input.
+  `io.zero()` is a reader that fills every buffer with zero bytes,
+  forever. Both readers check the backdrop the same way.
 
 On top of those, `w.write_all(bd, data)` retries short writes until
 all of `data` is out, `r.read_exact(bd, buf)` reads until the buffer
@@ -617,8 +647,11 @@ fn main(): void | error {
     var w3 = fw3.writer()
     fmt.println("nospace {}", [@is_error(w3.write_all(bd, [1, 2, 3]))])?
 
-    var buf: [32]u8
-    fmt.println("fmt {} {} {} {}", [fmt.format_i64(buf[0..32], -42)?, fmt.format_u64(buf[0..32], 123456789)?, fmt.format_bool(buf[0..32], true)?, fmt.format_f64_fixed(buf[0..32], 3.14159, 2)?])?
+    var buf1: [32]u8
+    var buf2: [32]u8
+    var buf3: [32]u8
+    var buf4: [32]u8
+    fmt.println("fmt {} {} {} {}", [fmt.format_i64(buf1[0..32], -42)?, fmt.format_u64(buf2[0..32], 123456789)?, fmt.format_bool(buf3[0..32], true)?, fmt.format_f64_fixed(buf4[0..32], 3.14159, 2)?])?
     return
 }
 ```
@@ -631,6 +664,11 @@ eof error true
 nospace true
 fmt -42 123456789 true 3.14
 ```
+
+Each formatted value above gets its own buffer, because a formatted
+`str` views the buffer it was written into. Formatting four values
+into one shared buffer in a single argument list would leave all four
+views looking at whichever bytes were written last.
 
 `mem.str_from_bytes_unchecked(bytes)` views bytes as `str` without
 checking UTF-8. It is the right tool for bytes your own code just wrote as
@@ -748,7 +786,8 @@ fn main(): void | error {
     fmt.println("instant diff s {}", [t1.diff(t0).seconds()])?
 
     var buf: [32]u8
-    fmt.println("upper {} lower {} count {}", [string.ascii_upper(buf[0..32], "va")?, string.ascii_lower(buf[0..32], "VA")?, string.char_count("hello")])?
+    var buf2: [32]u8
+    fmt.println("upper {} lower {} count {}", [string.ascii_upper(buf[0..32], "va")?, string.ascii_lower(buf2[0..32], "VA")?, string.char_count("hello")])?
     fmt.println("starts {} ends {} index {}", [string.starts_with("hello", "he"), string.ends_with("hello", "lo"), string.index_of("hello", "ll").?])?
     fmt.println("valid {} invalid {} from {}", [string.is_valid([104, 105]), string.is_valid([0xFF]), string.from_bytes([104, 105])?])?
     const decoded = string.decode("A", 0).?
@@ -859,13 +898,68 @@ frame 42
 child 0 clock true
 ```
 
+## Threads, synchronization, and cancellation: `thread`, `sync`, `backdrop`
+
+These three packages are the subject of
+[Concurrency](12-concurrency.md); here is the shape of each, so the
+table at the top of this chapter is complete. `thread` is hosted
+only. `thread.spawn` and `thread.scope` are compiler forms that start
+1:1 OS threads and join them; the package around them provides
+`sleep(bd, duration)`, `yield_now()`, `worker_count()`,
+`current_id()`, and `parallel_chunks`. There is no hidden thread pool
+and no async runtime.
+
+`sync` provides the concrete atomic types with explicit `Ordering`
+values, `fence`, and the blocking primitives: `Mutex(T)`, `RwLock(T)`,
+`Frozen(T)`, bounded and unbounded channels, `BytesChannel`, `Once`,
+`OnceValue(T)`, `Semaphore`, `WaitGroup`, and `Condvar`. Their storage
+comes from an explicit `mem.ThreadSafeAllocator`, or from the page
+allocator through the `init_page` constructors; nothing allocates
+hiddenly. Handles are must-consume: copying one is a move, `share()`
+makes another handle, and `deinit()` or `close()` finishes each handle
+exactly once. Those finishing calls are sinks, so a `?` on an exit path
+between creating a handle and finishing it is rejected; defer the
+finish right after creation, as here:
+
+```va
+const fmt = @import("fmt")
+const sync = @import("sync")
+const backdrop = @import("backdrop")
+
+fn main(): void | error {
+    var m = sync.Mutex(i32).init_page(41)?
+    defer m.deinit()
+    const value = m.get(backdrop.root())?
+    fmt.println("{}", [value + 1])?
+    return
+}
+```
+
+```text
+42
+```
+
+`backdrop` is the cancellation package. A `backdrop.Backdrop` is a
+non-owning, copyable view: it is what blocking functions take as their
+first parameter, `backdrop.root()` is never cancelled, and `child()`,
+`with_timeout`, and `with_deadline` derive views from it. Ownership
+lives in the split pair from `backdrop.with_cancel(alloc)`: an
+`OwnedBackdrop` handle, which can be cloned and must be closed
+exactly once, and the single `CancelSource`, which fires the signal
+with `cancel()` and is finished with `close()`. Only the final owned
+close cancels on its own; an explicit source cancel or close cancels
+immediately. Chapter 12 has the full ownership story, including why
+the node storage is retained until its allocator is torn down.
+
 Status note: the hosted layer is implemented on Linux (x86_64 and
 aarch64) over raw syscalls, including cancellation wake for pipes,
 sockets, terminals, sleep, and process wait. On macOS, Windows, and
 WASI the signatures check, but cancellation wake behaviour is
 unverified: a blocked read, write, or wait there may not wake until
-it completes on its own. Freestanding targets get backdrop checks and
-the in-memory adapters, with hosted calls returning errors. There is
+it completes on its own, and the same applies to parking and waking
+in the `sync` primitives. Freestanding targets get backdrop checks
+and the in-memory adapters; the hosted-only packages (`fs`, `os`,
+`process`, `thread`) are rejected at import time there. There is
 no `net` package: networking is deferred by design, not merely
 unwritten.
 
@@ -873,7 +967,8 @@ unwritten.
 
 Honest status, so you do not design around packages that do not exist:
 
-- No `net` package, and no hosted layer beyond Linux yet, as noted
+- No `net` package. The hosted layer is implemented on Linux;
+  macOS, Windows, and WASI cancellation wake is unverified, as noted
   above.
 - The `sync` package has atomics and the blocking primitives, as
   [Concurrency](12-concurrency.md) says. Container values cannot
@@ -881,7 +976,10 @@ Honest status, so you do not design around packages that do not exist:
 - No `debug` package, and `testing` is only the failing allocator so
   far. Test and bench blocks are language and tooling features
   (chapter 14).
-- No buffered reader or writer in `io`; streams are unbuffered.
+- No buffered reader or writer in `io`: there is no `BufReader` or
+  `BufWriter` yet. Stdout is the one buffered stream, line-buffered
+  on a terminal and block-buffered otherwise, flushed on exit, on
+  error return from `main`, and before a panic message.
 
 When a package you need is missing, the options are the ones this book
 has used throughout: build the small piece you need from slices, structs,
@@ -890,12 +988,11 @@ and explicit allocators, or cross to the operating system through FFI
 
 ## Common mistakes
 
-- **Forgetting the type annotation on a list or map binding.**
-  `var xs = collections.List(i32).init(alloc)` compiles, but `xs.push(42)`
-  then fails because the compiler cannot tell the type argument from the
-  receiver. Write `var xs: collections.List(i32) = ...`. Same for
-  `Map(K, V)` and for `collections.Bytes.init(alloc)`, annotated as
-  `collections.List(u8)`.
+- **Forgetting the type annotation on a `Bytes` binding.** A direct
+  `var xs = collections.List(i32).init(alloc)` resolves `xs.push(42)`
+  from the receiver, and so does a direct `Map(K, V)` construction.
+  Through the `collections.Bytes` alias it does not: annotate
+  `var bytes: collections.List(u8) = collections.Bytes.init(alloc)`.
 - **Letting the allocator state die first.** The `Allocator` value borrows
   the `Fixed` or `Arena` it came from, and containers borrow the
   allocator. Declare storage, then allocator, then containers, and tear
@@ -910,7 +1007,8 @@ and explicit allocators, or cross to the operating system through FFI
   `view()` is the live elements, `len()` the count, and `cap()` the
   capacity. Iterate `view()` or index below `len()`.
 - **Expecting a default hash.** `Map` construction takes hash and
-  equality explicitly, or uses the `str` constructor. There is no
+  equality explicitly, or uses the `str` or `i64` buffer
+  constructors. There is no
   hashing of arbitrary keys behind your back, and the entry buffer for
   the buffer-backed forms must be zeroed and preferably a power of two
   in length.
@@ -925,20 +1023,23 @@ and explicit allocators, or cross to the operating system through FFI
 ## Summary
 
 - The library is VA source imported by short names, with no prelude and
-  no `std.` prefix. Fourteen packages exist: the freestanding `mem`,
-  `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`, and
-  `testing`, and the hosted `fs`, `os`, `process`, `thread`, and
-  `backdrop`.
+  no `std.` prefix. Fifteen packages exist, each a `va.toml` plus
+  `src/lib.va` package: `mem`, `heap`, `collections`, `sync`,
+  `backdrop`, `io`, `fmt`, `math`, `time`, `string`, and `testing`
+  import in freestanding builds, and `fs`, `os`, `process`, and
+  `thread` are hosted only.
 - Allocators are explicit values: `heap.fixed` over your buffer,
   `heap.arena` growing over a backing allocator, `heap.page` asking the
   OS for pages, `heap.gpa` for general use across threads, and
   `heap.debug` checking the contract during development.
   `testing.failing` injects out-of-memory failures. Failure is
-  `mem.AllocError`, never null.
+  `mem.AllocError`, never null. `mem.ThreadSafeAllocator` puts thread
+  safety in the type for the `sync` primitives.
 - `collections.List(T)` and `collections.Map(K, V)` are type functions.
-  Annotate the binding, choose buffer-backed or allocator-backed storage,
-  and call `deinit()` for allocator-backed storage. `String`
-  and `Bytes` cover growable text and bytes.
+  Choose buffer-backed or allocator-backed storage, and call
+  `deinit()` inside `unsafe` for allocator-backed storage. `String`
+  and `Bytes` cover growable text and bytes; annotate a `Bytes`
+  binding as `collections.List(u8)`.
 - `io.Reader` and `io.Writer` are explicit interface values with
   in-memory adapters and hosted standard streams; `fmt` formats into
   buffers, frames, allocators, and any writer under the
@@ -946,7 +1047,12 @@ and explicit allocators, or cross to the operating system through FFI
 - `math` needs no libm and says its accuracy plainly. `time` does
   calendar and duration arithmetic and reads both clocks. `string` is
   the checked UTF-8 boundary between bytes and text.
-- Hosted `fs`, `os`, and `process` exist on Linux; `net` and
+- `thread`, `sync`, and `backdrop` are chapter 12 in full: OS threads
+  with must-consume handles, atomics and blocking primitives over an
+  explicit thread-safe allocator, and cancellation through the
+  `Backdrop` view and `OwnedBackdrop` pair.
+- Hosted `fs`, `os`, `process`, and `thread` exist on Linux, with
+  macOS, Windows, and WASI wake behaviour unverified; `net` and
   `debug` do not exist yet, and `testing` is only the failing
   allocator.
 

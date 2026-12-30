@@ -15,8 +15,8 @@ once, semaphore, wait groups, and condition variables.
 
 Status note: the thread runtime exists on Linux x86_64 and aarch64
 today. On Windows, macOS, WASI, and freestanding targets,
-`thread.spawn` and `thread.scope` are compile errors naming the
-target, so the examples in this chapter check and run on Linux and
+`thread.spawn`, `thread.scope`, and `thread.parallel_chunks` are
+compile errors naming the target, so the examples in this chapter check and run on Linux and
 are rejected plainly elsewhere until those runtimes land. Declaring
 the targets in `[targets] supported` (chapter 13) makes that
 visible on any machine.
@@ -301,7 +301,10 @@ as a scope: it is the form the compiler can reason about best.
 
 ## What may cross to another thread
 
-Safe code cannot construct a data race. A value may cross to a child
+The crossing rules below are how safe code avoids constructing a
+data race through shared mutable storage. That is not a zero-UB
+claim: safe VA code can still double free and use freed memory
+through manual allocator ownership (chapter 8). A value may cross to a child
 thread only when every byte reachable from it is copied with no
 mutable storage behind it, is immutable static data, is transferred
 once, or is internally synchronized. In practice:
@@ -475,8 +478,16 @@ Output:
 42
 ```
 
-Share a handle with `counter.share()` before spawning, and let each
-child `deinit()` its share. `RwLock(T)` is the same shape with
+Share a handle with `counter.share()` before spawning a
+`thread.scope` child, and let each child `deinit()` its share.
+Status note: in this version `sync` handles cross into scope
+children, where the scope joins them before the frame ends, but
+capturing one into an unscoped `thread.spawn` is rejected. That
+rejection currently names a private implementation type instead of
+explaining the scope rule, which is a diagnostic bug; the fix on
+your side is to use `thread.scope` for shared primitives, or move
+an `OwnedBackdrop` or `CancelSource` when the child must be
+unscoped. `RwLock(T)` is the same shape with
 `read` (the callback gets a copy), `write` (the callback gets the
 place), and writer preference. Re-entering a primitive you already
 hold panics instead of deadlocking.
@@ -497,11 +508,68 @@ messages up to a fixed maximum. Container values such as
 yet; send elements, use `BytesChannel`, or share a `Frozen`
 snapshot.
 
-`Once` and `OnceValue(T)` run an initializer exactly once, retrying
-after an initializer panic. `Semaphore` bounds concurrency and
-panics on over-release. `WaitGroup` waits for a count to reach
-zero. `Condvar` pairs with `Mutex.wait_until(bd, cond, pred)`:
-`signal` wakes one waiter, `broadcast` wakes all of them.
+The rest of the surface, with the exact constructor shapes:
+`Mutex(T)` also has `get(bd)`, `set(bd, value)`,
+`replace(bd, value)`, and `try_with(f)`. `RwLock(T)` also has
+`get(bd)`, `set(bd, value)`, `try_read(f)`, and `try_write(f)`.
+`Frozen(T).freeze(alloc, value)` and `Frozen(T).freeze_page(value)`
+return `Frozen(T) | sync.FreezeError`. `Once.init_page()` and
+`OnceValue(T).init_page()` pair with `call(bd, f)` and
+`get_or_init(bd, f)`; `Once` also has `is_done()`.
+`Semaphore.init_page(permits, max)` pairs with `acquire(bd)`,
+`try_acquire()`, `release()`, and `available()`.
+`WaitGroup.init_page()` pairs with `add(n)`, `done()`, `wait(bd)`,
+and `try_wait()`. `Condvar.init_page()` pairs with
+`Mutex.wait_until(bd, cond, pred)`: `signal()` wakes one waiter,
+`broadcast()` wakes all of them. Every handle above also has
+`share()` and `deinit()`, and an `init(alloc, ...)` form taking a
+thread-safe allocator where `init_page` is shown. `Once` and
+`OnceValue(T)` run an initializer exactly once, retrying after an
+initializer panic. `Semaphore` bounds concurrency and panics on
+over-release. `WaitGroup` waits for a count to reach zero.
+
+A channel between scope children looks like this. The sender moves
+into the child and closes there; the receiver stays in the parent
+and is finished by the deferred `deinit()`:
+
+```va
+const sync = @import("sync")
+const backdrop = @import("backdrop")
+const thread = @import("thread")
+const fmt = @import("fmt")
+
+fn main(): void | error {
+    const pair = sync.Channel(i32).init_page(2)?
+    const tx = pair.0
+    const rx = pair.1
+    defer rx.deinit()
+    var got: i32 = 0
+    thread.scope {
+        const h = thread.spawn(fn(): void {
+            const sent = tx.send(backdrop.root(), 42)
+            _ = sent
+            tx.close()
+            return
+        })
+        const r = rx.recv(backdrop.root())
+        if !@is_error(r) { got = r }
+        _ = h.join()
+    }
+    fmt.println("{}", [got])?
+    return
+}
+```
+
+Output:
+
+```text
+42
+```
+
+`UnboundedChannel(T).init_page()` takes no capacity and returns
+the same sender and receiver pair. `BytesChannel.init_page(capacity, max_message)`
+returns a `BytesSender` and `BytesReceiver`; its `recv(bd, buf)`
+copies into your buffer and returns the byte count.
 
 ## Parallel chunks
 
@@ -600,6 +668,30 @@ false false
 cancelling a child does not affect the parent. A `Backdrop` is a non-owning view: it
 is copyable within its frame, it is what blocking functions take first, and it has no
 `clone()` because copying the view is already the cheap form of sharing.
+
+The view is frame-bound, and the compiler enforces that by type,
+at any depth. A `Backdrop`, or a struct, tuple, array, optional,
+or union containing one, cannot be returned, stored in an
+aggregate or a global, put in a container or on the heap, sent
+through a channel, captured by a closure or an unscoped spawn, or
+passed to an `extern` function. Each of those sinks is error
+`E0511` naming the fix. What stays legal is the downward flow:
+local use, passing the view as an argument to a callee, capturing
+it in a `thread.scope` child, and handing it to joined
+`parallel_chunks` workers. Returning a plain value derived from
+the view, such as `bd.is_done()`, is fine.
+
+```va-fragment
+const backdrop = @import("backdrop")
+
+fn bad(): backdrop.Backdrop {
+    return backdrop.root()
+}
+```
+
+```text
+error[E0511]: a `backdrop.Backdrop` view is frame-bound and cannot be returned from a function. Keep the view in this frame and pass it down to callees, or store and send a `backdrop.OwnedBackdrop` and derive the view with `owned.backdrop()` where it is used
+```
 
 To get a backdrop you can cancel, call `backdrop.with_cancel(alloc)`. The node behind
 the backdrop is allocated from `alloc`, so the call can fail: it returns
@@ -863,16 +955,26 @@ One limit to know. Joining a thread is not cancellable yet:
 `h.join()` consumes the handle, and handing the handle back on
 cancel needs an ownership shape the language does not have yet, so
 there is no `join(bd)` form. On macOS, Windows, and WASI these
-signatures check but wake behaviour is unverified.
+signatures check, but wake behaviour is unverified: the macOS
+kqueue terminal path is designed but not implemented, and the
+other hosted targets use precheck-plus-blocking fallbacks rather
+than the Linux readiness wait. Do not rely on prompt cancellation
+wakeups there yet.
 
 ## Status: what is not here yet
 
 Honest status, so you do not go looking for pieces that do not exist:
 
-- The blocking `sync` primitives exist on Linux, where waiters
-  park on futexes. On other targets the wait path is unverified.
-  Cancellation wakes a parked waiter within a bounded timeout
-  slice rather than instantly.
+- The blocking `sync` primitives exist on Linux x86_64 and
+  aarch64, where waiters park on futexes. On other targets there
+  is no thread runtime to spawn into, and the parking primitive
+  itself is a no-op stub, so a wait there polls in bounded slices
+  instead of parking; that path is unverified. Cancellation wakes
+  a parked waiter within a bounded timeout slice rather than
+  instantly.
+- `sync` handles cross into `thread.scope` children only in this
+  version. Unscoped capture is rejected, with a diagnostic that
+  names a private implementation type; that wording is a bug.
 - There is no async runtime, no task pool, and no netpoller. Threads
   are OS threads. Lightweight tasks, if they come, will live inside
   an explicitly created executor with an explicit allocator, never a

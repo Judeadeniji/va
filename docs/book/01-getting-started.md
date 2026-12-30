@@ -36,14 +36,17 @@ are not fire and forget. Chapter 12 explains the model.
 support code for things like panic reporting. There is no background thread
 pool you did not start.
 
-**Checked operations panic, and no libc.** Integer overflow, out of bounds
-indexing, and similar hazards the compiler checks panic cleanly instead of
-corrupting memory. Manual allocator ownership is a contract, not a proof:
-double free, use after free, and freeing with the wrong allocator, length,
-or alignment can corrupt memory, because the compiler does not track heap
-ownership. Unsafe operations exist but are fenced off and visible
-(chapter 13), and chapter 8 states the exact guarantee. The runtime does not depend on the C library; hosted
-programs talk to the operating system directly, so VA also works freestanding.
+**Checked operations panic, and no libc.** In debug, release-safe, and
+release-small builds, integer overflow panics cleanly instead of wrapping;
+out of bounds indexing panics in every build mode. Manual allocator
+ownership is a contract, not a proof: safe VA code can still double free
+and use freed memory, and freeing with the wrong allocator, length, or
+alignment can corrupt memory, because the compiler does not track heap
+ownership. VA does not claim zero undefined behavior for safe code today.
+Unsafe operations exist but are fenced off and visible (chapter 13), and
+chapter 8 states the exact guarantee. The runtime does not depend on the C
+library; hosted programs talk to the operating system directly, so VA also
+works freestanding.
 
 ## Building the compiler
 
@@ -84,18 +87,21 @@ commands are grouped by purpose:
 - Project: `va new` creates a package in a new directory, `va init` initializes
   one in the current directory.
 - Compile: `va build` compiles to an executable, `va run` compiles and runs, `va
-  check` type checks without building, `va test` runs test blocks, and `va
-  bench` runs bench blocks.
+  check` type checks the declared targets without building, `va test` runs
+  test blocks, and `va bench` runs bench blocks.
 - Source tools: `va fmt` (format), `va fix`, `va lint`, `va doc`, `va dump`
   (intermediate representation), `va lex`, `va explain` (diagnostic codes), and
   `va lsp` (language server).
-- Packages: `va add`, `va remove`, `va update`, and `va publish` manage
-  dependencies and publishing.
+- Packages: `va add` adds a path dependency, `va remove` removes one, `va
+  update` resolves and locks dependencies, and `va publish` publishes the
+  package to a registry.
 - Meta: `va completions`, `va env`, `va targets`, `va help`, and `va version`
   describe the tool itself.
 
 Every command has its own help: `va help run` shows the run options, and so on.
 That help, with appendix C, is the reference for options this book only names.
+Running `va` with no arguments prints the help, and `va hello.va` is shorthand
+for building that entry file.
 
 Two habits will serve you well: `va check` is the fast feedback loop, and when
 a diagnostic carries a code such as `E0307`, `va explain E0307` explains it.
@@ -140,19 +146,29 @@ standard library packages, imported by short name; chapter 11 tours the
 library, and chapter 10 explains the import mechanism itself.
 
 ```va-fragment
+const io = @import("io")
 fn main(): void | io.IoError {
+    return
+}
 ```
 
-This fragment is the entry point signature. Every VA program has a `main`. The
+This fragment is the entry point signature, with a body that does nothing.
+Every VA program has a `main`. The
 return type `void | io.IoError` reads as "either nothing, or an I/O error":
 `void` is no useful value, and `|` builds an error union. Failure is part of
 the type, visible to every caller, and `main` is no exception.
 
 ```va-fragment
+const fmt = @import("fmt")
+const io = @import("io")
+fn main(): void | io.IoError {
     fmt.println("hello {}", [42])?
+    return
+}
 ```
 
-This fragment does the printing. `fmt.println` takes a format string and an
+This fragment is the whole program again, and its printing line does the
+work. `fmt.println` takes a format string and an
 array of arguments. The `{}` in the string is a placeholder, and `42` fills it,
 which is why the output is `hello 42` and not `hello {}`. `println` adds a
 newline at the end.
@@ -163,13 +179,24 @@ continue; on failure, return the error from the current function immediately.
 That is why `main` declares `io.IoError`: the signature must admit what `?` can
 hand back. Chapter 7 explains this properly.
 
+Standard output is buffered: line-buffered on a terminal, so each line
+appears as it is printed, and block-buffered when it is piped or redirected
+to a file. The buffer is flushed when the program exits, when `main` returns
+an error, and before a panic message, so output is not lost. Standard error
+is never buffered. One visible consequence: if you redirect both streams to
+the same file, an error line can appear before earlier standard output lines
+that were still in the buffer. Chapter 2 shows this with a program that
+prints to both.
+
 Note what is missing: there is no semicolon. VA statements end at the newline.
+
 ```va-fragment
+fn main(): void {
     return
 }
 ```
 
-The final fragment returns from `main` with no value, matching the `void` half
+This fragment returns from `main` with no value, matching the `void` half
 of the return type. Returns are always explicit in VA: a function does not
 quietly return its last expression. If a function returns something, a `return`
 statement says what.
@@ -216,6 +243,14 @@ code. `42 - 42` is `0`, success, which is why `va run` printed nothing. The
 scaffold is deliberately minimal. Replace it with the hello world program and
 `va run` prints `hello 42`.
 
+A library package has the same manifest and a different entry file:
+`src/lib.va` instead of `src/main.va`, holding `pub` declarations other
+packages can use. The standard library packages are laid out exactly this
+way, each with its own `va.toml` and `src/lib.va`. A package that depends on
+a library names it in the `[dependencies]` table of its `va.toml` (for a
+local library, `mylib = { path = "../mylib" }`) and imports it by name with
+`@import("mylib")`. Chapter 10 covers packages and imports in full.
+
 ## The everyday commands
 
 With a package in place, five commands cover daily work.
@@ -257,27 +292,35 @@ va test
 Chapter 2 adds real tests and shows the output when they pass.
 
 `va fmt` formats source files in place, in the canonical style this book
-follows. `va fmt --check` only reports, exiting with a failure code if anything
-would change, which suits continuous integration.
+follows. It needs a path: `va fmt src` formats a directory of source files,
+and `va fmt main.va` formats one file. `va fmt --check src` only reports,
+exiting with a failure code if anything would change, which suits continuous
+integration.
 
 ### Which file is the entry point?
 
 Without a file argument, the entry point is the `entry` key in `va.toml` if
 present, else `src/main.va`. Check, test, bench, and dump also accept
-`src/lib.va`, so a library package needs no `main`. Naming a file always wins:
-`va run hello.va` runs that file regardless of any manifest.
+`src/lib.va` when there is no `src/main.va`, so a library package needs no
+`main`; `va build` and `va run` still need a `main` entry and say so if
+there is none. If both files exist, `src/main.va` is the entry, and the
+library file is only checked when something imports it. Naming a file always
+wins: `va run hello.va` runs that file regardless of any manifest.
 
 ### Build modes
 
-By default, `va build` and `va run` use the debug mode: light cleanup only
-(no inlining), and every safety check switched on. Three release modes trade those properties
-differently, selected with a flag of the same name or with `--mode`:
+By default, `va build` and `va run` use the debug mode: no optimization,
+and every safety check switched on. Three release modes trade those
+properties differently, selected with a flag of the same name or with
+`--mode`:
 
 - `--release-safe`: optimized, with all safety checks kept, including overflow
   and bounds checks.
-- `--release-fast`: optimized for speed, and safety checks that cost speed are
-  dropped. Undefined behavior is still never emitted; the checks that remain are
-  the ones that are free or nearly so.
+- `--release-fast`: optimized for speed, and safety checks that cost speed
+  are dropped. Integer overflow wraps instead of panicking in this mode, so
+  `127 + 1` in an `i8` is `-128`. Bounds checks, division by zero, and
+  out-of-range shift counts still panic. The manual ownership contract above
+  applies in every mode.
 - `--release-small`: optimized for size, with safety checks kept.
 
 For example:
@@ -296,12 +339,12 @@ release mode, and choose `release-safe` unless you have measured a reason not to
 
 ### Inspecting your program
 
-`va dump` prints an intermediate representation of your program. It takes
-exactly one of four flags: `va dump --mir` prints the mid level representation,
-`va dump --llvm` the LLVM form, `va dump --asm` assembly, and
-`va dump --builtin` the target facts for the selected target and mode, with
-no source file needed. You will not need these while learning, but the
-compiler will show its work when asked.
+`va dump` prints an intermediate representation of your program. With no
+flag, or with `--mir`, it prints the mid level representation. The other
+flags are `--llvm` for the LLVM form, `--asm` for assembly, and `--builtin`
+for the target facts for the selected target and mode, with no source file
+needed. Pass at most one of the four. You will not need these while
+learning, but the compiler will show its work when asked.
 
 ## Exit codes and the shapes of `main`
 
@@ -417,9 +460,10 @@ error[E0115]: `let` is not VA syntax. Write `const x = 42` for a value that neve
   |     ^^^
 ```
 
-VA has exactly two binding keywords. `const` binds a value that never changes,
-and `var` binds one that can. Chapter 3 explains the difference and why the
-language forces you to choose. When in doubt, start with `const`; the compiler
+VA bindings start with `const` or `var` (plus `comptime const` for
+compile-time values, in chapter 3). `const` binds a value that never
+changes, and `var` binds one that can. Chapter 3 explains the difference
+and why the language forces you to choose. When in doubt, start with `const`; the compiler
 will tell you if the value needed to change.
 
 ## Summary
@@ -429,11 +473,16 @@ concurrency, no hidden runtime or allocator, checked operations that panic inste
 corrupting memory, manual ownership stated as a contract, and no libc
 dependency. The compiler is a single tool, `va`, built
 from a checkout with `dune build`. `va new` creates a package with a `va.toml`
-manifest and a `src/main.va` entry point. `va run`, `va build`, `va check`, `va
-test`, and `va fmt` are the daily commands. The entry point comes from the
-manifest's `entry` key or defaults to `src/main.va`, executables are named after
+manifest and a `src/main.va` entry point; a library package uses
+`src/lib.va` instead. `va run`, `va build`, `va check`, `va test`, and
+`va fmt` are the daily commands. The entry point comes from the manifest's
+`entry` key or defaults to `src/main.va` (with `src/lib.va` accepted by
+check, test, bench, and dump), executables are named after
 the file or package unless you pass `-o`, and build modes range from debug to
-release-fast. `main` returns `void`, an integer exit code, or an error union,
+release-fast, where integer overflow wraps instead of panicking. Standard
+output is line-buffered on a terminal and block-buffered otherwise, flushed
+on exit; standard error is never buffered. `main` returns `void`, an integer
+exit code, or an error union,
 and exit codes are `0`, `1`, `2`, and `101`. Statements end at newlines,
 bindings are `const` or `var`, and printing is a fallible operation whose error
 you propagate with `?`.

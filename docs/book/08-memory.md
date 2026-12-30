@@ -146,12 +146,21 @@ backing allocator dispatches through `mem.allocator_raw_alloc`,
 package helpers,
 which initialize what they return, and the `heap` package provides the
 allocators themselves: `heap.fixed(buf)` bumps through a caller-provided
-buffer and rewinds it whole with `reset()`, `heap.arena(backing,
-capacity)` bumps through growing chunks from another allocator,
-`heap.page()` asks the operating system for whole pages, `heap.gpa()`
-is the thread-safe general-purpose allocator over those pages, and
-`heap.debug(backing)` wraps an allocator and detects contract
-violations during development. There is still no global heap: every
+buffer and rewinds it whole with `unsafe { fixed.reset() }`,
+`heap.arena(backing, capacity)` bumps through growing chunks from
+another allocator and returns `Arena | mem.AllocError`, because
+taking the first chunk can fail, `heap.page()` asks the operating
+system for whole pages, `heap.gpa()` is the thread-safe
+general-purpose allocator over those pages, and `heap.debug(backing)`
+wraps an allocator and detects contract violations during
+development. Owner state is private and reached through receiver
+methods: `fixed.allocator()`, `arena.allocator()`, `gpa.allocator()`,
+and `debug.allocator()` hand out the `mem.Allocator` value. Where an
+allocator must be shared across threads, the type says so:
+`heap.page_thread_safe()` and `gpa.thread_safe_allocator()` produce a
+`mem.ThreadSafeAllocator`, whose fields are private so a
+single-threaded allocator cannot be dressed up as one in safe code,
+and `.allocator()` on it gives the plain `mem.Allocator` view. There is still no global heap: every
 allocator is a value you create, pass around, and tear down. Every
 `mem` helper takes it by value, `mem.alloc_slice(i32, alloc, 4)`,
 never by pointer: copying the interface value is cheap, and the copy
@@ -197,9 +206,10 @@ This program exits with code 42. The rules that matter:
   all-zero bytes are a valid value: integers, floats, `bool`, slices,
   optionals, and structs of zero-valid fields qualify; pointers, function
   values, and enums with no variant at discriminant 0 do not. The
-  compiler rejects `mem.zeroed(*i32)` and friends at compile time, naming
-  the type or field, and `@is_zero_valid(T)` asks the same question
-  directly (Appendix B). Types that are not zero-valid use the `_init`
+  compiler rejects a zeroing form for such a type at compile time,
+  naming the type or field (for example `mem.zeroed(F)` where `F` has
+  no variant with discriminant 0), and `@is_zero_valid(T)` asks the
+  same question directly (Appendix B). Types that are not zero-valid use the `_init`
   forms, such as `mem.alloc_slice_init`, with an explicit starting value.
   The uninitialized forms, `mem.alloc_slice_uninit` and
   `mem.create_uninit`, require `unsafe`, and reading that memory before
@@ -212,9 +222,15 @@ This program exits with code 42. The rules that matter:
   copies. The unsafe block asserts unique owning provenance, the
   matching allocator, and no alias use afterwards; a wrong
   assertion is undefined behavior at that site. Allocation and
-  container growth stay safe: growth quarantines the old buffer
-  until `deinit()`, at the retained-memory cost chapter 11
-  measures.
+  container growth stay safe, unlike `mem.grow_slice`, which is in
+  the unsafe family above: when a `List`, `Map`, or `String` grows,
+  the replaced buffer is quarantined, retained until
+  `unsafe { xs.deinit() }`, so a view taken before growth still
+  points at valid memory, with stale contents, instead of dangling.
+  The cost is retained memory, roughly one extra current capacity
+  for doubling growth, and `retained_bytes()` on the container
+  reports the current plus quarantined storage. Chapter 11 measures
+  it.
 - `mem.resize_slice` and `mem.remap_slice` return `?[]T`. Resize only
   succeeds in place; remap may move the block. After a successful resize,
   remap, or `mem.grow_slice`, the old slice value must not be used again:
@@ -237,15 +253,22 @@ This program exits with code 42. The rules that matter:
   itself, but the caller must remember what it asked for, and freeing
   with a mismatched allocator, length, or alignment is a contract
   violation that can corrupt memory. With a fixed or arena allocator,
-  individual frees do nothing and `reset()` is the real reclamation,
-  invalidating everything allocated so far at once.
+  individual frees do nothing and `unsafe { fixed.reset() }` or
+  `unsafe { arena.reset() }` is the real reclamation, invalidating
+  everything allocated so far at once.
 - Ownership is manual. Whoever holds a slice or pointer from an allocator
   frees it with the same allocator, or hands that duty to someone else
   explicitly. The `Allocator` value borrows the allocator state it came
   from: declare the storage first, then the `Fixed` or `Arena`, then the
   things that allocate, and tear down in reverse order. `heap.fixed` and
   `heap.arena` are single-threaded; do not share one across threads
-  without synchronization of your own.
+  without synchronization of your own. The same lifetime rule covers
+  handles that quarantine their storage in an allocator: an
+  `OwnedBackdrop` node from `backdrop.with_cancel(alloc)` is retained
+  until `alloc` is torn down, so the allocator must outlive every
+  owned backdrop, cancel source, and derived `Backdrop` view, and
+  unsafe teardown must not run while any of them is live
+  ([Concurrency](12-concurrency.md) teaches the handles).
 - `mem.copy(T, dst, src)` copies between equal-length slices, is
   overlap-safe, and returns nothing. Unequal lengths panic, in every
   optimize mode including release-fast, like an out-of-bounds index.
@@ -263,8 +286,9 @@ This program exits with code 42. The rules that matter:
   never exposed. The unchecked forms, `bytes_as_slice_unchecked` and
   `slice_as_bytes_unchecked`, require `unsafe` and put validity on you.
   Forging a view from raw parts is likewise unsafe:
-  `mem.slice_from_ptr` and `mem.str_from_bytes_unchecked` require an
-  `unsafe` block. Alignment helpers (`align_up`, `align_up_checked`,
+  `mem.slice_from_ptr`, `mem.str_from_bytes_unchecked`, and
+  `mem.ptr_from_slice`, which turns a slice back into a many-item
+  pointer, all require an `unsafe` block. Alignment helpers (`align_up`, `align_up_checked`,
   `align_down`, `is_power_of_two`, `is_aligned`) and endian read/write
   helpers (`read_u32_le`, `write_u64_be`, and the rest) round out the
   package; endian reads and writes panic on a too-short buffer, like
@@ -280,10 +304,11 @@ Most code should not allocate raw bytes. It should pass the allocator to
 something that manages storage, above all the collections in
 [The standard library](11-standard-library.md): a
 `collections.List(i32)` created with `collections.List(i32).init(alloc)` grows
-through the allocator and returns its storage with `deinit()`. The
-cleanup idiom is explicit: call `deinit()` when the container is done, or
-reset the arena or fixed buffer underneath it and reclaim everything at
-once. There are no destructors, so an allocator-backed container that is
+through the allocator and returns its storage with
+`unsafe { xs.deinit() }`. The cleanup idiom is explicit: deinit the
+container inside `unsafe` when it is done, asserting no view taken
+from it is used afterwards, or reset the arena or fixed buffer
+underneath it, also inside `unsafe`, and reclaim everything at once. There are no destructors, so an allocator-backed container that is
 never deinited holds its storage until the backing allocator is reset.
 That is a design choice to make per program, not a leak to discover
 later: per-request arenas exist precisely so that nothing inside the
@@ -444,6 +469,8 @@ fn main(): i32 {
 - Division by zero, panicking with `division by zero`.
 - Unwrapping a `null` optional with `.?`, panicking with `unwrap of null optional` (see [Errors and optionals](07-errors-and-optionals.md)).
 
+Each of these panics runs the enclosing `defer` blocks before the report, and none runs `errdefer`, exactly as an explicit `panic` does (chapter 5).
+
 When wraparound is what you actually mean, say so with the wrapping operators `+%`, `-%`, and `*%`:
 
 ```va
@@ -465,11 +492,18 @@ This program exits with code 42: the addition wraps to the most negative `i32`, 
 - Reading and writing mutable module globals.
 - Building an allocator from raw parts and dispatching through it
   (`mem.allocator_from_raw`, `mem.allocator_raw_alloc` and siblings),
-  the raw byte helpers other than `mem.alloc_bytes`, and the
-  uninitialized allocation forms.
+  building a stream the same way (`io.reader_from_raw`,
+  `io.writer_from_raw`), the raw byte helpers other than
+  `mem.alloc_bytes`, and the uninitialized allocation forms.
+- Invalidating storage or a handle that aliases may still point
+  into: `mem.free_slice`, `mem.destroy`, `mem.free_str`, a successful
+  `mem.resize_slice`, `mem.remap_slice`, or `mem.grow_slice` (and
+  their `_init` forms), `reset()` and `deinit()` on allocator owners
+  and containers, and the handle-closing operations chapter 13
+  covers.
 - Forging views from raw parts: `mem.slice_from_ptr`,
-  `mem.str_from_bytes_unchecked`, and the unchecked byte
-  reinterpretations.
+  `mem.ptr_from_slice`, `mem.str_from_bytes_unchecked`, and the
+  unchecked byte reinterpretations.
 - Calling foreign functions and the other systems operations covered in [Systems and FFI](13-systems-and-ffi.md).
 
 Everything else keeps its checks. Overflow still panics inside `unsafe`, bounds are still checked inside `unsafe`, and escape analysis still rejects dangling frame views inside `unsafe`, as the global-stash fragment earlier showed. This fragment panics with `integer overflow`, exactly as it would without the block:
@@ -492,7 +526,7 @@ const value = unsafe { *p }
 
 A codebase can be audited by grepping for `unsafe`, and each hit should answer one question in its comment: why is this sound? If the answer needs a paragraph, the block is probably too big or the design is hiding a slice, an optional, or a parameter that would make it safe. The intrinsics that bypass individual checks, such as unchecked indexing, are listed in [Appendix B: Intrinsics](appendix-b-intrinsics.md) and carry the same comment obligation.
 
-Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Resetting a fixed buffer or arena while a list still views its storage is use-after-free, even though every line looks safe. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. The `heap.debug` allocator detects some of these mistakes during development (double free, foreign free, mismatched length or alignment, canary corruption, leaks), and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
+Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Safe VA code can still double free and use freed memory: resetting a fixed buffer or arena inside `unsafe` while a list still views its storage, then reading through that view in ordinary code, is use-after-free. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. The `heap.debug` allocator detects some of these mistakes during development (double free, foreign free, mismatched length or alignment, canary corruption, leaks), and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
 
 ## Common mistakes
 
@@ -502,7 +536,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 - **Reaching for a global to avoid a parameter.** The `unsafe` tax on every access is the language telling you the dependency belongs in the signature.
 - **Wrapping an `unsafe` block around a whole function.** It permits nothing extra beyond the listed operations, and it destroys the audit value. Shrink it to the dereference or the global access.
 - **Assuming `unsafe` disables checks.** Overflow, bounds, and escape analysis all still apply. If you want wrapping arithmetic, write `+%`; if you want unchecked indexing, use the named intrinsic and comment why.
-- **Sharing a single-threaded allocator across threads.** `heap.fixed` and `heap.arena` have no locking; sharing one across threads without synchronization of your own is a data race. `heap.page` and `heap.gpa` are the thread-safe pair.
+- **Sharing a single-threaded allocator across threads.** `heap.fixed` and `heap.arena` have no locking; sharing one across threads without synchronization of your own is a data race. `heap.page` and `heap.gpa` are the thread-safe pair, and `mem.ThreadSafeAllocator` is how that class is carried in a type.
 - **Using the old slice after a successful resize or remap.** The returned slice replaces it; the old value may point at moved or released memory. After a failed resize or remap, the original is still valid.
 - **Copying between different lengths.** `mem.copy` panics on unequal lengths in every mode. Slice the longer side down first.
 - **Zeroing a type whose zero bytes are not a value.** Pointers, function values, and enums with no zero variant are rejected at compile time. Use an `_init` form with an explicit value.
@@ -512,7 +546,7 @@ Here is the exact guarantee. Compiler-checked operations (bounds, slicing, check
 - Memory is explicit: no garbage collector, no hidden allocator, no reference counting. Locals live in a per-call frame region that is reclaimed whole on return.
 - Arrays and structs copy by value. Slices `[]T` and strings `str` are pointer-plus-length views that alias their backing memory.
 - Passing views downward into a call is always fine. Letting a view of frame memory escape, by return, by store, or inside a closure, is a compile error (E0510). The fixes are returning a copy, writing into caller-provided memory, or allocating.
-- Allocators are explicit `mem.Allocator` values passed by value, with private vtable fields; raw construction and dispatch require `unsafe`, and safe code uses the initializing `mem` helpers. Allocator owner state (`Fixed`, `Arena`, `Gpa`, `DebugAllocator`, `FailingAllocator`) is private too, reached through receiver methods; plain data such as `heap.GpaStats` and `heap.DebugConfig` keeps public fields. Allocation failure is `mem.AllocError`, an error value. `heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass.
+- Allocators are explicit `mem.Allocator` values passed by value, with private vtable fields; raw construction and dispatch require `unsafe`, and safe code uses the initializing `mem` helpers. Allocator owner state (`Fixed`, `Arena`, `Gpa`, `DebugAllocator`, `FailingAllocator`) is private too, reached through receiver methods; plain data such as `heap.GpaStats` and `heap.DebugConfig` keeps public fields. Allocation failure is `mem.AllocError`, an error value. `heap` provides fixed, growing arena, page, general-purpose, and debug allocators, and the collections in chapter 11 grow through whichever one you pass. Container growth quarantines the replaced buffer until `unsafe { xs.deinit() }`, so an older view stays valid with stale contents; invalidation itself always requires `unsafe`.
 - `resize_slice` and `remap_slice` return `?[]T`: after success the old slice is dead, after failure the original is still valid. Empty allocations are dangling, never null. Overflow is `OutOfMemory`. `mem.copy` needs equal lengths and panics otherwise in every mode.
 - Closures capture copies and are passed downward. `fn[alloc]` is the intended escaping form and is not yet implemented.
 - `&x` is safe; `*p` needs `unsafe`. `*T` cannot be offset and is never null in safe code; absence is `?*T`.

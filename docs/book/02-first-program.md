@@ -155,9 +155,10 @@ Inside `average`, `total` and `count` are declared with `var`, because they
 change on every iteration. That is the whole difference between `const` and
 `var`, and the compiler enforces it: assign to a `const` and you get an error,
 shown in the common mistakes section. Their types are written explicitly, `var
-total: i32 = 0`, because the starting value `0` alone does not say which integer
-type the accumulator should be, and the scores being added are `i32`. When
-inference cannot know, say it.
+total: i32 = 0`, even though inference would also pick `i32` for a bare `0`:
+the annotation says at the declaration which integer type the accumulator
+has, matching the `i32` scores being added. Annotate when the type matters
+to a reader, not only when inference needs help.
 
 The last line of `average` calls `divide` with named arguments, deliberately
 in the opposite order from the parameter list: `divide(count: count, total:
@@ -252,7 +253,12 @@ one bad score does not kill the program. Propagate with `?` or handle on the
 spot is the central decision of VA error handling (chapter 7).
 
 Note the split: grades go to standard output, complaints to standard error. A
-terminal interleaves them, but a script can separate results from complaints.
+terminal interleaves them in the order shown, because standard output is
+line-buffered there. A script can separate results from complaints by
+redirecting the streams apart. If both are redirected to the same file or
+pipe, the complaint can appear first: standard output is block-buffered when
+it is not a terminal and is flushed on exit, while standard error is never
+buffered (chapter 1). Nothing is lost; only the interleaving changes.
 
 ## Stage 4: tests, and the finished program
 
@@ -356,9 +362,9 @@ simply fails that test, and the remaining tests still run.
 The tests cover the happy path, the error path, and the arithmetic. Note also
 that the average uses a separate `valid` array rather than filtering `scores`:
 filtering needs a growable collection. The standard library has one,
-`collections.List(T)`, but it needs an allocator and several ideas this
-chapter has not introduced yet. Writing the valid scores out is the honest
-small program solution for now; chapter 8 covers explicit memory and
+`collections.List(T)`, but it needs an allocator or a caller-provided buffer
+and several ideas this chapter has not introduced yet. Writing the valid
+scores out is the honest small program solution for now; chapter 8 covers explicit memory and
 chapter 11 the collections built on it.
 
 ## Common mistakes
@@ -446,7 +452,8 @@ next chapters take each of these ideas in turn and give you the full rules.
    as well by writing a second function, `remainder`, and print both. Hint: VA's
    remainder operator is `%`, and `total % count` is what integer division
    throws away.
-5. Make `report` print the grade in words for an `F`, such as `60: D` staying as
-   it is but a failing score printing a warning to standard error as well. Hint:
-   you already have `@is_error` for failure; compare the grade string with `==`
-   for the warning.
+5. Make `report` print a warning to standard error as well when the grade is
+   an `F`, leaving other grades as they are. Add a valid failing score such
+   as `50` to `scores` to see it. Hint: compare the grade string with `==`
+   for the warning, and keep the warning on standard error so the grades on
+   standard output stay clean.

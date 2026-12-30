@@ -84,17 +84,21 @@ pub fn funds(self: *Account): i32 {
 }
 ```
 
-And the fragment for a caller in another module:
+And the fragment for a caller in another module, saved beside `account.va`:
 
 ```va-fragment
 const fmt = @import("fmt")
+const io = @import("io")
 const account = @import("./account")
 
-var a = account.open("va", 42)
-_ = fmt.println("{} {}", [a.name, a.funds()])
+fn main(): void | io.IoError {
+    var a = account.open("va", 42)
+    fmt.println("{} {}", [a.name, a.funds()])?
+    return
+}
 ```
 
-That prints `va 42`. Reading `a.balance` from the caller instead fails with `error[E0202]: field 'balance' of 'Account' is private, so it cannot be read here. Mark the field 'pub' if it should be shared` (backticks in the real message). The method call is the interesting part: `a.funds()` resolves across the module boundary, because the receiver's type knows which module defined it. Ordinary and generic methods both keep dot syntax when imported, as [Type functions and comptime](09-type-functions-and-comptime.md) shows for the generic case, and the qualified spelling `account.funds(&a)` remains available when you want to name the module explicitly. Visibility still applies: the method must be `pub` to be callable from another module at all. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).
+That prints `va 42`. Reading `a.balance` from the caller instead fails with ``error[E0202]: field `balance` of `Account` is private, so it cannot be read here. Mark the field `pub` if it should be shared``. The method call is the interesting part: `a.funds()` resolves across the module boundary, because the receiver's type knows which module defined it. Ordinary and generic methods both keep dot syntax when imported, as [Type functions and comptime](09-type-functions-and-comptime.md) shows for the generic case, and the qualified spelling `account.funds(&a)` remains available when you want to name the module explicitly. Visibility still applies: the method must be `pub` to be callable from another module at all. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).
 
 ## Methods
 
@@ -135,9 +139,11 @@ fn main(): void | io.IoError {
 
 `p.sum()` is sugar for `sum(&p)`: the dot form takes the address for you, in a single step between `T` and `*T`. Both spellings are shown because both are real; the dot form is the one to write. `bump` shows the mutating case: `self` is a pointer, so `self.n += 1` changes the caller's counter. A by-value receiver, `self: Point`, is also allowed for small copyable types when a copy is what you mean.
 
+Status note: a pointer-receiver method call on a `const` binding currently compiles even when the method mutates through `self`, so `const c = Counter { n: 41 }` followed by `c.bump()` changes `c.n` to 42. Taking the address explicitly, `bump(&c)`, is rejected because a mutable pointer to a `const` value requires `unsafe`. Until the method-call form is checked the same way, declare a binding `var` when you call a mutating method on it, so the source says the value changes.
+
 That is the whole method system. There are no `impl` blocks: methods are declared where functions are declared, and any function with a `self` first parameter is callable with dot syntax on that type. There is no inheritance, no overriding, and no implicit dynamic dispatch. A method call is a function call whose target is known at compile time. A field and a method may share a name when the field is not a function: `a.balance` reads the field and `a.balance()` calls the method, which is how an accessor can carry the name of the private field it reports.
 
-When several types in one module share a method name, such as `allocator()`, `reset()`, and `deinit()` on the heap allocator owners, the defining functions cannot all carry that name. Those definitions are written owner-prefixed and marked `pub(package)`, for example `pub(package) fn arena_reset(self: *Arena)`, and the receiver type selects the right one for `arena.reset()`. The prefixed spelling is package-internal: `heap.arena_reset` from another package is an error naming the method form. Generic methods work the same way with `self` after the type parameters, and their definitions are owner-prefixed `pub(package)` too (`list_deinit`, `map_get`), so `xs.deinit()` and `m.get(key)` are the spellings and the prefixed forms are package-internal. Constructors for container and sync types are associated: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. The defining functions are the same owner-prefixed `pub(package)` definitions, reached only through the type. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`.
+When several types in one module share a method name, such as `allocator()`, `reset()`, and `deinit()` on the heap allocator owners, the defining functions cannot all carry that name. Most of those definitions are written owner-prefixed and marked `pub(package)`, for example `pub(package) fn arena_reset(self: *Arena)`, and the receiver type selects the right one for `arena.reset()`. The prefixed spelling is package-internal: `heap.arena_reset` from another package is an error naming the method form. Generic methods work the same way with `self` after the type parameters, and their definitions are owner-prefixed `pub(package)` too (`list_deinit`, `map_get`), so `xs.deinit()` and `m.get(key)` are the spellings and the prefixed forms are package-internal. A few definitions keep plain `pub` names because the name is unique in their module, such as `heap.allocator(&fixed)` and `heap.reset(&fixed)` for a `Fixed`; the receiver spellings `fixed.allocator()` and `fixed.reset()` are still the ones to write. Constructors for container and sync types are associated: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. The defining functions are the same owner-prefixed `pub(package)` definitions, reached only through the type. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`. Two of these constructors can fail and return an error union you must handle: `heap.arena(...)` returns `Arena | mem.AllocError` and `sync.Mutex(i64).init_page(0)` returns `Mutex(i64) | mem.AllocError`, while the container `init` and `on_buf` forms above return the container directly.
 
 ## Interfaces as explicit values
 
@@ -173,7 +179,7 @@ log: ready
 
 `emit` knows nothing about consoles or prefixes. It takes a `Sink` value and calls the function inside it. The closure captures `prefix` by copy, as closures do (chapter 5), so the state an interface value needs travels inside its function fields.
 
-The cost of explicitness is a small adapter per implementation: you write the function and construct the value. The benefit is that there is no hidden control flow. When you read `sink.write(msg)`, the function being called is the one stored in `sink`, put there by code you can find. Nothing is matched structurally behind your back, and there is no vtable you did not build. Standard library interfaces follow this same pattern: `io.Reader` and `io.Writer` are structs of function fields with a context pointer, constructed explicitly by adapter functions, and `mem.Allocator` is the same shape with private fields, built by concrete allocators through an unsafe raw constructor so safe code cannot forge one. The allocator interface is the worked example in [Memory](08-memory.md), and the library chapter, [The standard library](11-standard-library.md), uses all three.
+The cost of explicitness is a small adapter per implementation: you write the function and construct the value. The benefit is that there is no hidden control flow. When you read `sink.write(msg)`, the function being called is the one stored in `sink`, put there by code you can find. Nothing is matched structurally behind your back, and there is no vtable you did not build. Standard library interfaces follow this same pattern, with private fields so safe code cannot forge one from a mismatched context and function set: `io.Reader` and `io.Writer` are structs with a context pointer plus function fields, built by adapter functions or, for a custom stream, by `io.reader_from_raw` and `io.writer_from_raw` inside `unsafe`, and called through receiver methods that take a backdrop first, such as `writer.write(bd, data)`. `mem.Allocator` is the same shape, built by concrete allocators through `mem.allocator_from_raw` inside `unsafe`. The allocator interface is the worked example in [Memory](08-memory.md), and the library chapter, [The standard library](11-standard-library.md), uses all three.
 
 ## Enums
 
@@ -240,7 +246,7 @@ true
 
 The last line is the explicit conversion: `i32(c)` asks for the discriminant on purpose, counting from 0 in declaration order. What you cannot do is use a `Color` where an `i32` is expected and have it convert silently. That, too, is in "Common mistakes".
 
-Formatting an enum with `{}` prints that same backing integer, so `fmt.println("{}", [Color.Green])` prints `1`, and printing `builtin.os` on Linux prints `0`. When you want the variant name instead, ask explicitly with the `@variant_of` intrinsic: `@variant_of(Color.Green)` is `"Green"`, and `@variant_of(builtin.os)` is `"linux"` on a Linux target. (`@name_of` is the declaration-name intrinsic: `@name_of(Color.Green)` is also `"Green"`, because it names the variant declaration, but `@name_of(color)` for an enum local is `"color"`.) It works for payload enums and error enums too. Appendix B has the details.
+Formatting an enum with `{}` prints that same backing integer, so `fmt.println("{}", [Color.Green])` prints `1`, and printing `builtin.os` on Linux prints `0` (with `const builtin = @import("builtin")` in the file, as with every package). When you want the variant name instead, ask explicitly with the `@variant_of` intrinsic: `@variant_of(Color.Green)` is `"Green"`, and `@variant_of(builtin.os)` is `"linux"` on a Linux target. (`@name_of` is the declaration-name intrinsic: `@name_of(Color.Green)` is also `"Green"`, because it names the variant declaration, but `@name_of(color)` for an enum local is `"color"`.) It works for payload enums and error enums too. Appendix B has the details.
 
 ### Error sets are enums
 
@@ -352,7 +358,7 @@ size Point 8
 align 8
 ```
 
-`Mixed` is 24 bytes, not 10: `a` takes one byte, then seven bytes of padding so `b` starts at offset 8, its natural alignment, then `c` at offset 16 and trailing padding to a multiple of the struct alignment, 8. Field order is therefore a size decision. Grouping fields from largest alignment to smallest usually shrinks a struct, and `@size_of` is how you check instead of guessing. Layout is deterministic for a given compilation, but it is not a C ABI promise. Interop with C, hardware registers, and wire formats needs an explicit layout attribute; that, and the full intrinsic list, belong to [Type functions and comptime](09-type-functions-and-comptime.md) and [Appendix A: syntax](appendix-a-syntax.md).
+`Mixed` is 24 bytes, not 10: `a` takes one byte, then seven bytes of padding so `b` starts at offset 8, its natural alignment, then `c` at offset 16 and trailing padding to a multiple of the struct alignment, 8. Field order is therefore a size decision. Grouping fields from largest alignment to smallest usually shrinks a struct, and `@size_of` is how you check instead of guessing. Layout is deterministic for a given compilation, but it is not a C ABI promise. Interop with C needs an explicit layout attribute, `#[c]`, covered in [Systems and FFI](13-systems-and-ffi.md); the full intrinsic list belongs to [Type functions and comptime](09-type-functions-and-comptime.md) and [Appendix A: syntax](appendix-a-syntax.md).
 
 ## Attributes
 
@@ -384,13 +390,22 @@ fn main(): void | io.IoError {
 }
 ```
 
-With the deprecation warning on standard error, the output is:
+That prints:
 
 ```text
 42
 42
 42
+```
+
+and the compiler emits this warning on standard error while building it:
+
+```text
 warning[W0002]: `twice` is deprecated: use double instead. It still works, but new code should not use it
+   --> prog.va:20:24
+   |
+20 |     fmt.println("{}", [twice(21)])?
+   |                        ^^^^^
 ```
 
 Deprecation is a warning, not an error, so old code keeps building while new code gets steered away. `handler` shows the typical `#[allow(...)]` case: an unused parameter that a signature forces on you. Without the attribute it earns a `W0001` unused warning; with it, the intent is recorded and the build stays quiet. Allow the narrowest thing that covers the case; a broad allow hides the next real warning too.
@@ -442,7 +457,7 @@ error[E0307]: field assignment on immutable binding `p`
   |     ^^^^^^^^
 ```
 
-Change `const` to `var`, or build a new value. The same rule applies to method calls that mutate through `self`: the receiver binding has to allow it.
+Change `const` to `var`, or build a new value. Method calls are the current exception, status-noted in the methods section above: a mutating pointer-receiver method on a `const` binding compiles today, so write `var` for a receiver you mutate and do not rely on `const` to stop a method from changing it.
 
 ### An unnamed enum payload
 

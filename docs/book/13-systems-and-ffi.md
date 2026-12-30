@@ -4,8 +4,8 @@ VA is a systems language, which means it can talk to the machine and
 to foreign code: C libraries, inline assembly, raw memory, volatile
 device registers. It also means those powers are fenced. The safe
 subset of VA panics on the hazards the compiler checks, instead of
-corrupting memory. Manual allocator ownership is a contract, not a proof:
-double free, use after free, mismatched allocator, length, or alignment,
+corrupting memory. Manual allocator ownership is a contract, not a proof: safe VA
+code can still double free and use freed memory. Double free, use after free, mismatched allocator, length, or alignment,
 reading uninitialized memory obtained through `unsafe`, and forged views
 can corrupt memory. Every operation that needs a fact the compiler cannot
 prove sits behind an `unsafe` block where a reviewer can find it. Chapter 8, [Memory](08-memory.md), introduced `unsafe`; this chapter puts it to
@@ -109,6 +109,40 @@ Run with `va run --target x86_64-linux-gnu prog.va`. Output:
 5
 ```
 
+A variadic C function is declared with a trailing `...`, and the
+extra arguments are passed as written:
+
+```va
+extern "c" fn printf(fmt: [*:0]u8, ...): i32
+
+fn main(): i32 {
+    unsafe {
+        _ = printf("n=%d\n", 42)
+    }
+    return 0
+}
+```
+
+Run with `va run --target x86_64-linux-gnu prog.va`. Output:
+
+```text
+n=42
+```
+
+Status note on what `extern` does not do yet. There are no
+`extern` variables: `extern "c" var x: i32` is a parse error, so a
+C global is reached through a C accessor function or not at all.
+There is no C header import and no binding generator; every
+declaration is written by hand, so a signature that disagrees with
+the C side is your bug and the compiler cannot catch it. Passing a
+VA function value as a C callback is not supported in this
+version: a VA function value is not a plain C function pointer,
+and handing one to a C function that calls it crashes instead of
+being rejected. Wrap the callback direction in C, or restructure
+so VA calls C and not the reverse. A `#[c]` struct (below) can be
+passed and returned by value; that path is exercised against libc
+on Linux `gnu`, and is unverified on the other ABIs.
+
 Keep the `unsafe` block as small as the call itself, as above: compute
 inside, assign out, and do the rest of your work in safe code. Say why
 the call is sound in a comment when it is not obvious: which pointers
@@ -117,8 +151,8 @@ are valid, who owns the memory, and what the foreign side promises.
 Memory returned by C is explicit memory. If a C function hands you a
 pointer, it is freed by the matching C function, never by VA's
 allocator, and the pairing belongs in your wrapper where a reader can
-see it. The no-undefined-behavior guarantee does not extend across
-the boundary. Inside `unsafe`, and on the far side of an `extern`
+see it. VA does not claim zero undefined behavior for safe code, and
+nothing at all is guaranteed across the boundary. Inside `unsafe`, and on the far side of an `extern`
 call, you are responsible for the invariants the compiler normally
 checks.
 
@@ -170,17 +204,26 @@ const fmt = @import("fmt")
 const os = @import("os")
 const io = @import("io")
 
+extern "c" fn access(path: [*:0]u8, mode: i32): i32
+
 fn main(): void | io.IoError {
-    fmt.println("{}", [os.errno()])?
+    var r: i32 = 0
+    unsafe {
+        r = access("/nonexistent-va-probe", 0)
+    }
+    fmt.println("{} {}", [r, os.errno()])?
     return
 }
 ```
 
-Output:
+Run with `va run --target x86_64-linux-gnu prog.va`. Output:
 
 ```text
-0
+-1 2
 ```
+
+The call failed with `-1`, and `os.errno()` is `2`, the captured
+`ENOENT`. Before any foreign call it reads `0`.
 
 `os.errno()` returns an `i32`: the captured value from the most recent
 foreign call on this thread, or zero if there has not been one. Read
@@ -767,6 +810,8 @@ should accompany each one explaining why the operation is sound.
 
 ## Common mistakes
 
+- Passing a VA function as a C callback. It is not a C function
+  pointer in this version and crashes when C calls it.
 - Calling an `extern` function outside `unsafe`. The diagnostic is
   E0400 and names the function; wrap the call, tightly.
 - Forgetting the ABI opt-in and chasing the undefined symbol error.

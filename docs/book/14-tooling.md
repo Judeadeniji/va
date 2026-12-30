@@ -32,9 +32,10 @@ error: unknown command `biuld`. Did you mean `build`?
 Try `va help` for the list of commands.
 ```
 
-Two forms are not commands at all. Bare `va` inside a package builds the package entry, and `va
-ENTRY` builds that entry file, exactly like `va build ENTRY`. Outside a package, bare `va` just
-prints help and exits 0.
+One form is not a command at all: `va ENTRY` builds that entry file, exactly like `va build
+ENTRY`. Bare `va` prints help and exits 0, inside a package as well as outside one; it does not
+build the package entry in this version, whatever the usage line's second form suggests. Use
+`va build` for that.
 
 ## Global options
 
@@ -179,7 +180,7 @@ va check -Wno-unused unimp.va
 
 An invalid target or mode value is a usage error, exit code 2, with the expected form spelled out:
 
-For example: ``error: invalid --target value `bogus-triple`: expected <arch>-<os>, for example x86_64-linux``.
+For example: ``error: invalid --target value `bogus-triple`: expected <arch>-<os> or <arch>-<os>-<abi>, for example x86_64-linux, x86_64-linux-gnu, or wasm32-wasi. Run `va targets` to list them``, followed by a `Try `va help`` line.
 
 Cross-compiling works for the listed triples (building for `aarch64-linux` on x86_64 produces an ARM
 executable). VA ships no debugger: `-g` emits DWARF and you use `gdb` or `lldb`.
@@ -195,7 +196,12 @@ va dump --mir tiny.va
 va dump --llvm tiny.va
 va dump --asm tiny.va
 va dump --mir -o tiny.mir tiny.va
+va dump --builtin
 ```
+
+`--llvm-ir` is an alias for `--llvm`. `--builtin` prints the
+generated `builtin` target facts for the selected target and mode
+(chapter 13) and needs no entry file.
 
 MIR is the default. For this program:
 
@@ -230,7 +236,7 @@ carries its overflow check in the IR, where you can see it. `--llvm` prints LLVM
 `; VA module` comment and the target triple), and `--asm` prints target assembly. Choose only one of
 the three; asking for two is a usage error:
 
-The error is ``error: choose only one of --mir, --llvm, or --asm for `va dump` `` and the exit code is 2.
+The error is ``error: choose only one of --mir, --llvm, --asm, or --builtin for `va dump` ``, followed by a `Try `va help`` line, and the exit code is 2.
 
 There are no `--emit-*` build flags. Using one is an error, and the common spellings point at the
 `va dump` equivalent:
@@ -286,7 +292,8 @@ unused.va:2: warning[L0001]: unused variable `unused_value`
 ```
 
 Plain `va lint` exits 0 even with warnings; `va lint --check` exits 1, for CI. `va fix FILE`
-formats, then reports lint warnings. `va fix --dry-run` shows what would happen and writes nothing:
+formats, then reports lint warnings. `va fix --check` is the CI form: it writes nothing and exits
+1 when formatting would change the file or a lint fires. `va fix --dry-run` shows what would happen and writes nothing:
 
 ```text
 $ va fix fixme.va --dry-run
@@ -340,6 +347,16 @@ $ va bench calc.va
 bench add: 0.000 ms/iter (1000 iters)
 1 passed, 0 failed
 ```
+
+Status note on testing completeness. `va test` runs the `test`
+blocks in the entry file and its imports; there is no separate
+test-file discovery, no setup or teardown, and no assertion
+library beyond `assert(condition, "message")` and `panic`. The
+`testing` package today is one helper, a failing allocator for
+allocation-failure tests. The compiler's own coverage is mostly
+inline snapshot tests and end-to-end cram suites; its dedicated
+unit-test directory is still empty, so do not read a green
+`va test` as proof that every layer is unit tested.
 
 The bench timing is a sample; your number will differ. Contributors measuring the compiler and
 standard library themselves use the suite in the repository's `bench/` directory
@@ -618,9 +635,12 @@ output channel says which one the window server uses. There is no debugger integ
 Test Explorer integration: test and bench blocks run through tasks and code lenses, and debugging
 is `va build -g` plus `gdb` or `lldb`.
 
-Install it from a packaged file with `code --install-extension va-lang-0.1.1.vsix`, then reload
-the window. To package it
-yourself, from `editors/vscode/`:
+No prebuilt `.vsix` is committed in the repository. Package it
+yourself (below), then install the result with
+`code --install-extension va-lang-0.1.1.vsix` and reload the
+window. The extension version is `0.1.1`; it is not bumped on
+every fix, so a rebuilt package keeps the same filename. To
+package it, from `editors/vscode/`:
 
 ```sh
 npm install
@@ -677,13 +697,13 @@ publishes to a registry directory, with `--dry-run` to preview and `--registry D
 
 ```text
 version: 0.1.0
-lib: /tmp/va-head/_build/default/lib/va
-std: /tmp/va-head/_build/default/lib/va/std
-cache: /home/hatch/.cache/va
+lib: /path/to/va/lib/va
+std: /path/to/va/lib/va/std
+cache: /home/you/.cache/va
 target: x86_64-linux-none
-arch: x86_64 (from host default (no manifest default))
-os: linux (from host default (no manifest default))
-abi: none (from host default (no manifest default))
+arch: x86_64 (from host default)
+os: linux (from host default)
+abi: none (from host default (no libc unless opted in))
 optimize: debug
 linkage: static, no libc, direct syscalls
 libc: not linked
@@ -697,9 +717,16 @@ default is for the same OS, else the OS default `none`; with no flag,
 the manifest `[targets] default` in `va.toml` (a full triple, ABI
 included); with no manifest default, the host with ABI `none`.
 
-`va targets` lists supported target triples, one per line: `x86_64`, `aarch64`, `riscv64`, `x86`,
-`arm`, and `wasm32` across `linux`, `macos`, `windows`, `freebsd`, and `freestanding`. Pass one to
-`-t` to cross-compile.
+`va targets` lists supported targets, one per line, each with its
+ABI and optimize value, for example
+`x86_64-linux-none (abi: none, optimize: debug)`. The list is the
+full cross product the compiler accepts: `x86_64`, `aarch64`,
+`riscv64`, `x86`, `arm`, and `wasm32` across `linux`, `macos`,
+`windows`, `freebsd`, `wasi`, and `freestanding`, with the ABIs
+that apply to each. Listing a target means the compiler accepts
+the triple; it does not mean linking or running there is verified
+(chapter 13). `va targets --mode release-fast` shows that mode in
+each line. Pass a triple to `-t` to cross-compile.
 
 `va completions` prints shell completions for `bash`, `zsh`, or `fish`:
 
