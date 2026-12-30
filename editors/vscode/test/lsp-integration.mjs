@@ -1193,6 +1193,139 @@ try {
       JSON.stringify(nameHover));
   }
 
+  // The panic family: compiler-known, no declaration, no import.
+  // Hover, signature help, and completion come from the catalogue;
+  // definition stays null, and a user declaration shadows the name.
+  {
+    const panicText = [
+      "fn check(ok: bool): i32 {",
+      '    assert(ok, "must hold")',
+      '    debug_assert(ok, "debug only")',
+      '    if (!ok) { panic("broken") }',
+      "    return 0",
+      "}",
+      "fn impossible(): i32 {",
+      "    unreachable",
+      "}",
+      'test "asserts" {',
+      '    assert(1 + 1 == 2, "math")',
+      "}",
+      "struct Holder {",
+      "    pub assert: i32",
+      "}",
+      "fn field(h: Holder): i32 {",
+      "    return h.assert",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "panic_family.va"), panicText);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("panic_family.va"), languageId: "va", version: 1, text: panicText },
+    });
+    await sleep(300);
+    const panicAt = (needle, offsetInNeedle) => {
+      const index = panicText.indexOf(needle) + offsetInNeedle;
+      const before = panicText.slice(0, index);
+      return at({ uri: uri("panic_family.va") },
+        before.split("\n").length - 1,
+        index - (before.lastIndexOf("\n") + 1));
+    };
+    const hoverCases = [
+      ["hover on assert shows signature", "assert(ok", 1,
+        "fn assert(cond: bool, msg: str): void"],
+      ["hover on debug_assert shows signature", "debug_assert(ok", 1,
+        "fn debug_assert(cond: bool, msg: str): void"],
+      ["hover on panic shows signature", 'panic("broken")', 1,
+        "fn panic(msg: str): never"],
+      ["hover on unreachable shows type", "    unreachable", 5,
+        "unreachable: never"],
+      ["hover on assert in test body", "assert(1 + 1", 1,
+        "fn assert(cond: bool, msg: str): void"],
+    ];
+    for (const [name, needle, off, signature] of hoverCases) {
+      const hover = await request("textDocument/hover", panicAt(needle, off));
+      check(name,
+        hover?.contents?.value?.includes("```va\n" + signature + "\n```"),
+        JSON.stringify(hover));
+    }
+    const fieldHover = await request("textDocument/hover",
+      panicAt("return h.assert", 10));
+    check("hover on field named assert is not the builtin",
+      !JSON.stringify(fieldHover).includes("fn assert(cond"),
+      JSON.stringify(fieldHover));
+    const assertSig = await request("textDocument/signatureHelp",
+      panicAt("assert(ok, ", 11));
+    check("signature help inside assert call",
+      assertSig?.signatures?.[0]?.label
+        === "fn assert(cond: bool, msg: str): void"
+        && assertSig.signatures[0].parameters.map((p) => p.label).join(",")
+          === "cond: bool,msg: str"
+        && assertSig.activeParameter === 1,
+      JSON.stringify(assertSig));
+    const panicHints = await request("textDocument/inlayHint", {
+      textDocument: { uri: uri("panic_family.va") },
+      range: { start: pos(0, 0), end: pos(20, 0) },
+    });
+    check("parameter hints at assert call site",
+      panicHints.some((h) => h.label === "cond:" && h.kind === 2)
+        && panicHints.some((h) => h.label === "msg:" && h.kind === 2),
+      JSON.stringify(panicHints));
+    const panicCompletion = await request("textDocument/completion",
+      panicAt("assert(ok", 3));
+    const panicItems = panicCompletion.items ?? panicCompletion;
+    for (const label of ["assert", "debug_assert", "panic", "unreachable"]) {
+      check(`completion offers ${label}`,
+        panicItems.some((item) => item.label === label),
+        JSON.stringify(panicItems.map((item) => item.label)));
+    }
+    const assertItem = panicItems.find((item) => item.label === "assert");
+    check("assert completion detail is its signature",
+      assertItem?.detail === "fn assert(cond: bool, msg: str): void",
+      JSON.stringify(assertItem));
+    const assertResolved = await request("completionItem/resolve", assertItem);
+    check("assert completion resolves documentation",
+      JSON.stringify(assertResolved).includes("Always checked"),
+      JSON.stringify(assertResolved));
+
+    // A user declaration with the same name shadows the builtin:
+    // hover and definition go to the declaration, and completion
+    // offers the name once.
+    const shadowText = [
+      "/// Mine, not the builtin.",
+      "fn assert(x: i32): i32 {",
+      "    return x + 1",
+      "}",
+      "fn main(): i32 {",
+      "    return assert(1)",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "shadow_assert.va"), shadowText);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("shadow_assert.va"), languageId: "va", version: 1, text: shadowText },
+    });
+    await sleep(300);
+    const shadowIndex = shadowText.indexOf("return assert(1)") + 8;
+    const shadowBefore = shadowText.slice(0, shadowIndex);
+    const shadowAt = at({ uri: uri("shadow_assert.va") },
+      shadowBefore.split("\n").length - 1,
+      shadowIndex - (shadowBefore.lastIndexOf("\n") + 1));
+    const shadowHover = await request("textDocument/hover", shadowAt);
+    check("hover on shadowing assert shows the declaration",
+      JSON.stringify(shadowHover).includes("fn assert(x: i32): i32")
+        && JSON.stringify(shadowHover).includes("Mine, not the builtin."),
+      JSON.stringify(shadowHover));
+    const shadowDef = await request("textDocument/definition", shadowAt);
+    check("definition on shadowing assert lands on declaration",
+      (Array.isArray(shadowDef) ? shadowDef[0] : shadowDef)?.uri
+        === uri("shadow_assert.va"),
+      JSON.stringify(shadowDef));
+    const shadowCompletion = await request("textDocument/completion", shadowAt);
+    const shadowItems = shadowCompletion.items ?? shadowCompletion;
+    check("completion offers shadowed assert once",
+      shadowItems.filter((item) => item.label === "assert").length === 1,
+      JSON.stringify(shadowItems.map((item) => item.label)));
+  }
 
   // Inferred types: hover, inlay hints, completion detail, symbols.
   {
