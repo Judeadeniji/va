@@ -32,27 +32,24 @@
 /// interfaces (Linux syscalls, Windows `VirtualAlloc`, macOS and
 /// FreeBSD `mmap` through the OS library), never `malloc`.
 
-const mem = @import("mem")
-const builtin = @import("builtin")
-const _internal = @import("./src/internal")
-const _fixed = @import("./src/fixed")
-const _page = @import("./src/page")
-const _arena = @import("./src/arena")
-const _gpa = @import("./src/gpa")
-const _debug = @import("./src/debug")
+const fixed_alloc = @import("./src/fixed")
+const page_alloc = @import("./src/page")
+const arena_alloc = @import("./src/arena")
+const gpa_alloc = @import("./src/gpa")
+const debug_alloc = @import("./src/debug")
 
-pub const Fixed = _fixed.Fixed
-pub const fixed = _fixed.fixed
-pub const page_size = _page.page_size
-pub const page = _page.page
-pub const page_thread_safe = _page.page_thread_safe
-pub const Arena = _arena.Arena
-pub const Gpa = _gpa.Gpa
-pub const GpaStats = _gpa.GpaStats
-pub const gpa = _gpa.gpa
-pub const DebugViolation = _debug.DebugViolation
-pub const DebugConfig = _debug.DebugConfig
-pub const DebugAllocator = _debug.DebugAllocator
-pub const arena = _arena.arena
-pub const debug = _debug.debug
-pub const debug_with_config = _debug.debug_with_config
+pub const Fixed = fixed_alloc.Fixed
+pub const fixed = fixed_alloc.fixed
+pub const page_size = page_alloc.page_size
+pub const page = page_alloc.page
+pub const page_thread_safe = page_alloc.page_thread_safe
+pub const Arena = arena_alloc.Arena
+pub const Gpa = gpa_alloc.Gpa
+pub const GpaStats = gpa_alloc.GpaStats
+pub const gpa = gpa_alloc.gpa
+pub const DebugViolation = debug_alloc.DebugViolation
+pub const DebugConfig = debug_alloc.DebugConfig
+pub const DebugAllocator = debug_alloc.DebugAllocator
+pub const arena = arena_alloc.arena
+pub const debug = debug_alloc.debug
+pub const debug_with_config = debug_alloc.debug_with_config
