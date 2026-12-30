@@ -245,10 +245,60 @@ This is how a package presents one entry module that gathers its
 parts: `src/lib.va` re-exports the submodules that make up the public
 API, and the rest stay private.
 
-Status note: re-exporting a single function by value, as in
-`pub const answer = inner.answer`, does not compile correctly today.
-Re-export the module, as above, or write a small `pub fn` wrapper that
-calls through.
+A module can also re-export a single declaration. The re-exported
+name is another name for the original declaration, not a copy:
+functions, structs, enums, error enums, type aliases, constants
+(including `comptime const` aggregates), generic functions, and type
+functions all keep their original identity, so a value built through
+one name is usable through the other with no conversion. Renaming on
+re-export is allowed and changes nothing about identity, and chains
+of re-exports resolve to the original declaration.
+
+```va
+const fmt = @import("fmt")
+const middle = @import("./middle")
+const io = @import("io")
+
+fn main(): void | io.IoError {
+    const p: middle.Pt = middle.Point { x: 20, y: 22 }
+    fmt.println("{}", [p.x + p.y + middle.answer() - 42])?
+    return
+}
+```
+
+with `middle.va` and `inner.va` beside it:
+
+```va
+const inner = @import("./inner")
+
+pub const Point = inner.Point
+pub const Pt = inner.Point
+pub const answer = inner.answer
+```
+
+```va
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub fn answer(): i32 {
+    return 42
+}
+```
+
+Output:
+
+```text
+42
+```
+
+Re-export cannot widen visibility. Publishing a declaration requires
+it to be `pub` where it is defined; re-exporting a `pub(package)` or
+private declaration as `pub` is an error naming the fix. A
+`pub(package)` re-export stays inside the package, like any other
+`pub(package)` declaration. Methods on a re-exported type are reached
+exactly as through the defining name.
 
 Diamond imports are fine. If `a.va` and `b.va` both import
 `shared.va`, and `main.va` imports both, there is one `shared` module,
