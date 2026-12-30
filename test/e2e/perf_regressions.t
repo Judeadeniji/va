@@ -552,3 +552,31 @@ runtime frame names and still work.
      0: inner
      1: outer
      2: main
+
+Self tail recursion is a loop, not a call chain: ten million
+iterations run in constant stack. A defer in the function keeps
+ordinary calls, so the cleanup still runs once per logical call.
+
+  $ cat > tailrec.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn loop(n: i64, acc: u64): u64 {
+  >     if n == 0 { return acc }
+  >     return loop(n - 1, acc +% u64(n))
+  > }
+  > fn with_defer(n: i64, acc: *i64): void {
+  >     defer { unsafe { acc[0] = acc[0] + 1 } }
+  >     if n == 0 { return }
+  >     with_defer(n - 1, acc)
+  >     return
+  > }
+  > fn main(): void | error {
+  >     var d: i64 = 0
+  >     with_defer(1000, &d)
+  >     fmt.println("{} {}", [loop(10000000, 0), d])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast tailrec.va
+  50000005000000 1001
+  $ ../../src/main.exe run tailrec.va
+  50000005000000 1001
