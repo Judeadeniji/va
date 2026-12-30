@@ -693,8 +693,7 @@ let transform_name_of ops st depth subst locals (e : Ast.expr) args =
         List.exists
           (fun t ->
             (t.tname = method_id.name
-            || t.tvis = Ast.Pub_package
-               && String.ends_with ~suffix:("_" ^ method_id.name) t.tname)
+            || String.ends_with ~suffix:("$" ^ method_id.name) t.tname)
             && (not t.tret_type)
             && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
                || t.tmodule = st.current_module

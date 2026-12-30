@@ -28,7 +28,8 @@ declaration
   | test-decl
   | comptime-if-item ;
 
-fn-decl = "fn" , ident , params , [ ":" , type ] , block ;
+fn-decl = [ "unsafe" ] , "fn" , [ owner , "." ] , ident , params , [ ":" , type ] , block ;
+owner = ident , [ "(" , type , { "," , type } , ")" ] ;
   (* Type parameters are ordinary parameters of type "type":
      fn List(T: type): type. No angle brackets, and no comptime
      keyword on a type parameter. *)

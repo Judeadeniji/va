@@ -289,6 +289,8 @@ and item = {
 and item_desc =
   | Item_fn of {
       fname : ident;
+      fowner : ty option;
+      funsafe : bool;
       fvis : visibility;
       fsig : fn_sig;
       fextern : string option;
@@ -317,3 +319,6 @@ and item_desc =
   | Item_invalid
 
 type file = { fitems : item list; fspan : Span.t }
+
+val owner_base_name : ty option -> string option
+val fn_symbol_name : ty option -> ident -> string

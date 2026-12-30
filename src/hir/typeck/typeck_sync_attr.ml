@@ -83,15 +83,12 @@ let validate ctx items =
               let display =
                 match fn.fparams with
                 | (Some "self", _) :: _ ->
-                    let suffix_prefix =
-                      (* owned_backdrop_close displays as close *)
-                      match String.rindex_opt fn.fname '_' with
-                      | Some i when fn.fvis = Hir.Pub_package ->
-                          String.sub fn.fname (i + 1)
-                            (String.length fn.fname - i - 1)
+                    let method_name =
+                      match String.split_on_char '$' fn.fname with
+                      | [ _; m ] -> m
                       | _ -> fn.fname
                     in
-                    sname ^ "." ^ suffix_prefix
+                    sname ^ "." ^ method_name
                 | _ -> fn.fname
               in
               let reject reason =

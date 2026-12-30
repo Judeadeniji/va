@@ -51,7 +51,7 @@ pub struct File {
 }
 
 /// The operating system descriptor, for FFI interop.
-pub(package) fn file_fd(self: File): i64 {
+pub fn File.fd(self: File): i64 {
     return self.fd
 }
 
@@ -113,7 +113,7 @@ pub fn open_rw(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.Back
     return open_flags(bd, path, O_RDWR)
 }
 
-pub(package) fn file_close(self: File): void | FsError {
+pub fn File.close(self: File): void | FsError {
     const r = unsafe { __va_host_close(self.fd) }
     if r < 0 { return map_error(r) }
     return
@@ -166,7 +166,7 @@ pub fn seek(bd: backdrop.Backdrop, self: File, from: SeekFrom, offset: i64): i64
 }
 
 /// Size of an open file in bytes.
-pub fn size(self: File): i64 | FsError {
+pub fn File.size(self: File): i64 | FsError {
     const r = unsafe { __va_host_file_size(self.fd) }
     if r < 0 { return map_error(r) }
     return r
@@ -283,14 +283,14 @@ fn file_flush(bd: backdrop.Backdrop, ctx: *u8): void | io.IoError | backdrop.Bac
 /// The `io.Reader` view of this file. The file must stay open
 /// while the reader is in use. The backdrop is per call, passed
 /// to `read(bd, buf)`; it is never stored in the reader.
-pub(package) fn file_reader(self: File): io.Reader {
+pub fn File.reader(self: File): io.Reader {
     const ctx = ctx_from_fd(self.fd)
     return unsafe { io.reader_from_raw(ctx, file_read) }
 }
 
 /// The `io.Writer` view of this file. The backdrop is per call,
 /// passed to `write(bd, data)` and `flush(bd)`; never stored.
-pub(package) fn file_writer(self: File): io.Writer {
+pub fn File.writer(self: File): io.Writer {
     const ctx = ctx_from_fd(self.fd)
     return unsafe { io.writer_from_raw(ctx, file_write, file_flush) }
 }

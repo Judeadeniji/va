@@ -185,6 +185,7 @@ and item_desc =
       fret : ty;
       fvariadic : bool;
       fextern : string option;
+      funsafe : bool;
       flink_libs : string list;
       finline : string option;
       fcold : bool;
@@ -264,6 +265,7 @@ type member = {
   mem_ty : ty;
   mem_vis : visibility;
   mem_kind : member_kind;
+  mem_unsafe : bool;
 }
 
 type module_ = {

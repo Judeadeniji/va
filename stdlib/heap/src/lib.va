@@ -225,19 +225,19 @@ fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// Resize and remap only work for the most recent allocation;
 /// remap of anything else returns null and leaves it valid.
 /// Individual frees do nothing; `reset` reclaims everything.
-pub fn allocator(self: *Fixed): mem.Allocator {
+pub fn Fixed.allocator(self: *Fixed): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, fixed_alloc, fixed_resize, fixed_remap, fixed_free) }
 }
 
 /// Bytes handed out so far, including alignment padding.
-pub fn used(self: *Fixed): usize {
+pub fn Fixed.used(self: *Fixed): usize {
     return self.offset
 }
 
 /// Bytes not yet handed out. Alignment padding comes out of this,
 /// so an allocation can fail with bytes still remaining.
-pub fn remaining(self: *Fixed): usize {
+pub fn Fixed.remaining(self: *Fixed): usize {
     if self.offset >= self.buf.len { return 0 }
     return self.buf.len - self.offset
 }
@@ -245,7 +245,7 @@ pub fn remaining(self: *Fixed): usize {
 /// True when `ptr` points inside this fixed buffer. A debugging
 /// aid; it says nothing about whether the pointer is a live
 /// allocation.
-pub fn owns(self: *Fixed, ptr: [*]u8): bool {
+pub fn Fixed.owns(self: *Fixed, ptr: [*]u8): bool {
     if self.buf.len == 0 { return false }
     const base: usize = unsafe { @ptr_cast(&self.buf[0]) }
     const addr = addr_of(ptr)
@@ -253,7 +253,7 @@ pub fn owns(self: *Fixed, ptr: [*]u8): bool {
 }
 
 /// Rewind to the start. Everything allocated so far is invalidated.
-pub fn reset(self: *Fixed): void {
+pub fn Fixed.reset(self: *Fixed): void {
     self.offset = 0
     return
 }
@@ -619,7 +619,7 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// anything else reports failure and stays valid, so containers
 /// grow through the allocate-copy path. Individual frees do
 /// nothing; reset or deinit reclaims everything at once.
-pub(package) fn arena_allocator(self: *Arena): mem.Allocator {
+pub fn Arena.allocator(self: *Arena): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, arena_alloc, arena_resize, arena_remap, arena_free) }
 }
@@ -637,7 +637,7 @@ fn arena_first_chunk(self: *Arena): void {
 
 /// Total bytes reserved from the backing allocator across every
 /// chunk, headers included.
-pub(package) fn arena_reserved(self: *Arena): usize {
+pub fn Arena.reserved(self: *Arena): usize {
     if self.chunk == null { return 0 }
     var total: usize = 0
     var chunk = self.chunk
@@ -659,7 +659,7 @@ pub(package) fn arena_reserved(self: *Arena): usize {
 
 /// Rewind to the first chunk, keeping every chunk for reuse.
 /// Everything allocated from the arena is invalidated.
-pub(package) fn arena_reset(self: *Arena): void {
+pub fn Arena.reset(self: *Arena): void {
     arena_first_chunk(self)
     if self.chunk != null {
         var doubled = (self.chunk_len - ARENA_HEADER) * 2
@@ -672,7 +672,7 @@ pub(package) fn arena_reset(self: *Arena): void {
 
 /// Rewind and release every chunk except the first back to the
 /// backing allocator. Everything allocated is invalidated.
-pub(package) fn arena_reset_free(self: *Arena): void {
+pub fn Arena.reset_free(self: *Arena): void {
     arena_first_chunk(self)
     if self.chunk == null { return }
     var backing = self.backing
@@ -685,14 +685,14 @@ pub(package) fn arena_reset_free(self: *Arena): void {
     }
     store_usize(addr_of(self.chunk) + 16, 0)
     store_usize(addr_of(self.chunk) + 24, 0)
-    arena_reset(self)
+    self.reset()
     return
 }
 
 /// Release every chunk to the backing allocator. Everything
 /// allocated from the arena is invalidated, and the arena must
 /// not be used again.
-pub(package) fn arena_deinit(self: *Arena): void {
+pub fn Arena.deinit(self: *Arena): void {
     arena_first_chunk(self)
     var backing = self.backing
     var chunk = self.chunk
@@ -966,19 +966,19 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// different thread than they were made on. Resize succeeds when
 /// the new size fits the same size class (or the page mapping);
 /// remap moves otherwise, and `null` leaves the original valid.
-pub(package) fn gpa_allocator(self: *Gpa): mem.Allocator {
+pub fn Gpa.allocator(self: *Gpa): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, gpa_alloc, gpa_resize, gpa_remap, gpa_free) }
 }
 
 /// This GPA as a `mem.ThreadSafeAllocator`. The GPA state must
 /// outlive every allocation made through it.
-pub fn thread_safe_allocator(self: *Gpa): mem.ThreadSafeAllocator {
-    return unsafe { mem.thread_safe_allocator_unchecked(gpa_allocator(self)) }
+pub fn Gpa.thread_safe_allocator(self: *Gpa): mem.ThreadSafeAllocator {
+    return unsafe { mem.thread_safe_allocator_unchecked(self.allocator()) }
 }
 
 /// Current live bytes, live allocations, and OS pages held.
-pub(package) fn gpa_stats(self: *Gpa): GpaStats {
+pub fn Gpa.stats(self: *Gpa): GpaStats {
     lock_word(&self.lock_word)
     const stats = GpaStats { live_bytes: self.live_bytes, live_allocations: self.live_allocations, pages_held: self.pages_held }
     unlock_word(&self.lock_word)
@@ -990,7 +990,7 @@ pub(package) fn gpa_stats(self: *Gpa): GpaStats {
 /// allocations are invalidated; live page-path allocations (above
 /// 32 KiB or over-aligned) are not tracked by chunk and remain the
 /// caller's to free before deinit. The GPA must not be used again.
-pub(package) fn gpa_deinit(self: *Gpa): usize {
+pub fn Gpa.deinit(self: *Gpa): usize {
     lock_word(&self.lock_word)
     const leaked = self.live_allocations
     var chunk = self.chunks
@@ -1427,13 +1427,13 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
 
 /// The `mem.Allocator` view of this debug wrapper. Bookkeeping is
 /// locked; thread safety otherwise inherits the backing allocator.
-pub(package) fn debug_allocator(self: *DebugAllocator): mem.Allocator {
+pub fn DebugAllocator.allocator(self: *DebugAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, debug_alloc, debug_resize, debug_remap, debug_free) }
 }
 
 /// How many contract violations have been detected so far.
-pub(package) fn debug_violations(self: *DebugAllocator): usize {
+pub fn DebugAllocator.violations(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     const count = self.violations
     unlock_word(&self.lock_word)
@@ -1441,7 +1441,7 @@ pub(package) fn debug_violations(self: *DebugAllocator): usize {
 }
 
 /// The most recent violation detected, or `DebugViolation.None`.
-pub(package) fn debug_last_violation(self: *DebugAllocator): DebugViolation {
+pub fn DebugAllocator.last_violation(self: *DebugAllocator): DebugViolation {
     lock_word(&self.lock_word)
     const kind = self.last_violation
     unlock_word(&self.lock_word)
@@ -1449,7 +1449,7 @@ pub(package) fn debug_last_violation(self: *DebugAllocator): DebugViolation {
 }
 
 /// Allocations currently live through this wrapper.
-pub(package) fn debug_live_count(self: *DebugAllocator): usize {
+pub fn DebugAllocator.live_count(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     var count: usize = 0
     var i: usize = 0
@@ -1463,7 +1463,7 @@ pub(package) fn debug_live_count(self: *DebugAllocator): usize {
 
 /// Bytes currently live through this wrapper, as requested by
 /// callers (canary and offset bytes are not counted).
-pub(package) fn debug_live_bytes(self: *DebugAllocator): usize {
+pub fn DebugAllocator.live_bytes(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     var total: usize = 0
     var i: usize = 0
@@ -1479,7 +1479,7 @@ pub(package) fn debug_live_bytes(self: *DebugAllocator): usize {
 /// count a leak as a violation when there are any, and release the
 /// bookkeeping. Leaked blocks themselves are not freed; they stay
 /// owned by whoever leaked them. The wrapper must not be used again.
-pub(package) fn debug_deinit(self: *DebugAllocator): usize {
+pub fn DebugAllocator.deinit(self: *DebugAllocator): usize {
     lock_word(&self.lock_word)
     var live: usize = 0
     var i: usize = 0

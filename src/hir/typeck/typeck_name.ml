@@ -18,6 +18,34 @@ let check_direct_only ctx module_name member span =
      ^ "` can only be called directly, for example `" ^ module_name ^ "."
      ^ member ^ "(...)`. It cannot be stored in a variable or passed around")
 
+let legacy_method_of members id_name =
+  List.find_map
+    (fun (m : Hir.member) ->
+      match String.split_on_char '$' m.mem_name with
+      | [ owner; method_name ] ->
+          let snake =
+            let buf = Buffer.create 16 in
+            String.iteri
+              (fun i c ->
+                if c >= 'A' && c <= 'Z' then (
+                  if i > 0 then Buffer.add_char buf '_';
+                  Buffer.add_char buf (Char.lowercase_ascii c))
+                else Buffer.add_char buf c)
+              owner;
+            Buffer.contents buf
+          in
+          let short =
+            if String.starts_with ~prefix:"from_" method_name then
+              String.sub method_name 5 (String.length method_name - 5)
+            else method_name
+          in
+          if
+            snake ^ "_" ^ method_name = id_name || snake ^ "_" ^ short = id_name
+          then Some method_name
+          else None
+      | _ -> None)
+    members
+
 let rec check_name ctx env path span =
   let names = path_names path in
   match names with
@@ -233,11 +261,19 @@ and check_module_path ctx module_name rest names span =
                   | Some ty ->
                       check_direct_only ctx module_name member span;
                       mk ty (Hir.Expr_name [ module_name; member ]) span
-                  | None ->
-                      error ctx "E0202" span
-                        ("module `" ^ module_name ^ "` has no member `" ^ member
-                       ^ "`");
-                      mk Hir.Ty_invalid (Hir.Expr_name names) span))
+                  | None -> (
+                      match legacy_method_of members member with
+                      | Some method_name ->
+                          error ctx "E0202" span
+                            ("`" ^ member
+                           ^ "` is not a module member: it is a method; call \
+                              it on its receiver as `" ^ method_name ^ "()`");
+                          mk Hir.Ty_invalid (Hir.Expr_name names) span
+                      | None ->
+                          error ctx "E0202" span
+                            ("module `" ^ module_name ^ "` has no member `"
+                           ^ member ^ "`");
+                          mk Hir.Ty_invalid (Hir.Expr_name names) span)))
           | None -> (
               match T.module_member_ty module_name member with
               | Some ty ->
@@ -572,9 +608,7 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     List.exists
                       (fun (m : Hir.member) ->
                         (m.mem_name = id.name
-                        || m.mem_vis = Hir.Pub_package
-                           && String.ends_with ~suffix:("_" ^ id.name)
-                                m.mem_name)
+                        || String.ends_with ~suffix:("$" ^ id.name) m.mem_name)
                         && (m.mem_vis = Hir.Pub || m.mem_vis = Hir.Pub_package)
                         &&
                         match m.mem_ty with

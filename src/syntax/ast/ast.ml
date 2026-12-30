@@ -289,6 +289,8 @@ and item = {
 and item_desc =
   | Item_fn of {
       fname : ident;
+      fowner : ty option;
+      funsafe : bool;
       fvis : visibility;
       fsig : fn_sig;
       fextern : string option;
@@ -317,3 +319,17 @@ and item_desc =
   | Item_invalid
 
 type file = { fitems : item list; fspan : Span.t }
+
+let owner_base_name = function
+  | None -> None
+  | Some { tdesc = Ty_name path | Ty_applied (path, _); _ } -> (
+      match List.rev path with last :: _ -> Some last.name | [] -> None)
+  | Some _ -> None
+
+(* Compiler-owned backing symbol for an owner-qualified method. The
+   [$] makes it unspellable in source; identity is refined by the
+   receiver/owner type at resolution, never by this spelling alone. *)
+let fn_symbol_name fowner fname =
+  match owner_base_name fowner with
+  | Some owner -> owner ^ "$" ^ fname.name
+  | None -> fname.name

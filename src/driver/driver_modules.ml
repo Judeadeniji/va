@@ -485,64 +485,13 @@ let read_source path =
 
 (* Members of a file marked pub(package): visible inside its package,
    rejected from any other package. *)
-(* Each member with its receiver method name when it is a method-only
-   definition: a [pub(package)] owner-prefixed function with a [self]
-   parameter, first or after type parameters ([arena_reset] is
-   called as [arena.reset()], [list_deinit] as [xs.deinit()]). *)
-let method_name_of fname self_ty =
-  let snake =
-    let buf = Buffer.create (String.length self_ty + 4) in
-    String.iteri
-      (fun i c ->
-        if c >= 'A' && c <= 'Z' then (
-          if i > 0 then Buffer.add_char buf '_';
-          Buffer.add_char buf (Char.lowercase_ascii c))
-        else Buffer.add_char buf c)
-      self_ty;
-    Buffer.contents buf
-  in
-  let prefix = snake ^ "_" in
-  if String.starts_with ~prefix fname then
-    Some
-      (String.sub fname (String.length prefix)
-         (String.length fname - String.length prefix))
-  else if String.contains fname '_' then
-    let i = String.index fname '_' in
-    Some (String.sub fname (i + 1) (String.length fname - i - 1))
-  else None
-
 let pub_package_members_of_items items =
   List.filter_map
     (fun (item : Va_syntax.Ast.item) ->
       let open Va_syntax.Ast in
       match item.idesc with
-      | Item_fn { fname; fvis = Pub_package; fsig; _ } ->
-          let method_name =
-            let self_param =
-              List.find_opt
-                (fun (param : param) ->
-                  match param.pdesc with
-                  | Param_name id -> id.name = "self"
-                  | Param_pattern _ | Param_variadic -> false)
-                fsig.params
-            in
-            match self_param with
-            | Some { pty = Some ty; _ } -> (
-                let rec base (ty : ty) =
-                  match ty.tdesc with
-                  | Ty_pointer inner | Ty_many_pointer inner -> base inner
-                  | Ty_name path | Ty_applied (path, _) -> (
-                      match List.rev path with
-                      | last :: _ -> Some last.name
-                      | [] -> None)
-                  | _ -> None
-                in
-                match base ty with
-                | Some self_ty -> method_name_of fname.name self_ty
-                | None -> None)
-            | _ -> None
-          in
-          Some (fname.name, method_name)
+      | Item_fn { fname; fowner = None; fvis = Pub_package; _ } ->
+          Some (fname.name, None)
       | Item_struct { sname; svis = Pub_package; _ } -> Some (sname.name, None)
       | Item_enum { ename; evis = Pub_package; _ } -> Some (ename.name, None)
       | Item_type_alias { tname; tvis = Pub_package; _ } ->

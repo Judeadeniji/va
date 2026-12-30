@@ -95,25 +95,25 @@ fn failing_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 }
 
 /// The `mem.Allocator` view of this failing allocator.
-pub(package) fn failing_allocator(self: *FailingAllocator): mem.Allocator {
+pub fn FailingAllocator.allocator(self: *FailingAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, failing_alloc, failing_resize, failing_remap, failing_free) }
 }
 
 /// Successful allocations so far (moving remaps included).
-pub(package) fn failing_allocations(self: *FailingAllocator): usize {
+pub fn FailingAllocator.allocations(self: *FailingAllocator): usize {
     return self.allocations
 }
 
 /// Injected failures so far.
-pub(package) fn failing_failures(self: *FailingAllocator): usize {
+pub fn FailingAllocator.failures(self: *FailingAllocator): usize {
     return self.failures
 }
 
 /// Move the failure point. Setting it above the current allocation
 /// count lets later allocations succeed again, which is how an
 /// exhaustive OOM loop reuses one wrapper.
-pub(package) fn failing_set_fail_after(self: *FailingAllocator, fail_after: usize): void {
+pub fn FailingAllocator.set_fail_after(self: *FailingAllocator, fail_after: usize): void {
     self.fail_after = fail_after
     return
 }

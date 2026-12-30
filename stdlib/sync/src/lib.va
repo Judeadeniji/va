@@ -79,40 +79,40 @@ fn atomic_bool_encode(v: bool): u64 {
     return if v { u64(1) } else { u64(0) }
 }
 
-pub fn atomic_bool_load(self: *AtomicBool, load_ordering: Ordering): bool {
+pub fn AtomicBool.load(self: *AtomicBool, load_ordering: Ordering): bool {
     return atomic_bool_decode(unsafe { __va_atomic_load(atomic_bool_ptr(self), i32(1), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_bool_store(self: *AtomicBool, value: bool, store_ordering: Ordering): void {
+pub fn AtomicBool.store(self: *AtomicBool, value: bool, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_bool_ptr(self), i32(1), atomic_bool_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_bool_swap(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
+pub fn AtomicBool.swap(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
     return atomic_bool_decode(unsafe { __va_atomic_swap(atomic_bool_ptr(self), i32(1), atomic_bool_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_bool_compare_exchange(self: *AtomicBool, expected: bool, desired: bool, success: Ordering, failure: Ordering): [bool, bool] {
+pub fn AtomicBool.compare_exchange(self: *AtomicBool, expected: bool, desired: bool, success: Ordering, failure: Ordering): [bool, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_bool_ptr(self), i32(1), atomic_bool_encode(expected), atomic_bool_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_bool_decode(raw), ok != 0]
 }
 
-pub fn atomic_bool_compare_exchange_weak(self: *AtomicBool, expected: bool, desired: bool, success: Ordering, failure: Ordering): [bool, bool] {
+pub fn AtomicBool.compare_exchange_weak(self: *AtomicBool, expected: bool, desired: bool, success: Ordering, failure: Ordering): [bool, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_bool_ptr(self), i32(1), atomic_bool_encode(expected), atomic_bool_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_bool_decode(raw), ok != 0]
 }
 
-pub fn atomic_bool_fetch_and(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
+pub fn AtomicBool.fetch_and(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
     return atomic_bool_decode(unsafe { __va_atomic_fetch(atomic_bool_ptr(self), i32(1), 2, atomic_bool_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_bool_fetch_or(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
+pub fn AtomicBool.fetch_or(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
     return atomic_bool_decode(unsafe { __va_atomic_fetch(atomic_bool_ptr(self), i32(1), 3, atomic_bool_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_bool_fetch_xor(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
+pub fn AtomicBool.fetch_xor(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
     return atomic_bool_decode(unsafe { __va_atomic_fetch(atomic_bool_ptr(self), i32(1), 4, atomic_bool_encode(value), ordering_code(rmw_ordering)) })
 }
 
@@ -137,48 +137,48 @@ fn atomic_u8_encode(v: u8): u64 {
     return u64(v)
 }
 
-pub fn atomic_u8_load(self: *AtomicU8, load_ordering: Ordering): u8 {
+pub fn AtomicU8.load(self: *AtomicU8, load_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_load(atomic_u8_ptr(self), i32(1), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_u8_store(self: *AtomicU8, value: u8, store_ordering: Ordering): void {
+pub fn AtomicU8.store(self: *AtomicU8, value: u8, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_u8_ptr(self), i32(1), atomic_u8_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_u8_swap(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
+pub fn AtomicU8.swap(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_swap(atomic_u8_ptr(self), i32(1), atomic_u8_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u8_compare_exchange(self: *AtomicU8, expected: u8, desired: u8, success: Ordering, failure: Ordering): [u8, bool] {
+pub fn AtomicU8.compare_exchange(self: *AtomicU8, expected: u8, desired: u8, success: Ordering, failure: Ordering): [u8, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u8_ptr(self), i32(1), atomic_u8_encode(expected), atomic_u8_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_u8_decode(raw), ok != 0]
 }
 
-pub fn atomic_u8_compare_exchange_weak(self: *AtomicU8, expected: u8, desired: u8, success: Ordering, failure: Ordering): [u8, bool] {
+pub fn AtomicU8.compare_exchange_weak(self: *AtomicU8, expected: u8, desired: u8, success: Ordering, failure: Ordering): [u8, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u8_ptr(self), i32(1), atomic_u8_encode(expected), atomic_u8_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_u8_decode(raw), ok != 0]
 }
 
-pub fn atomic_u8_fetch_add(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
+pub fn AtomicU8.fetch_add(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_fetch(atomic_u8_ptr(self), i32(1), 0, atomic_u8_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u8_fetch_sub(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
+pub fn AtomicU8.fetch_sub(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_fetch(atomic_u8_ptr(self), i32(1), 1, atomic_u8_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u8_fetch_and(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
+pub fn AtomicU8.fetch_and(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_fetch(atomic_u8_ptr(self), i32(1), 2, atomic_u8_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u8_fetch_or(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
+pub fn AtomicU8.fetch_or(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_fetch(atomic_u8_ptr(self), i32(1), 3, atomic_u8_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u8_fetch_xor(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
+pub fn AtomicU8.fetch_xor(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
     return atomic_u8_decode(unsafe { __va_atomic_fetch(atomic_u8_ptr(self), i32(1), 4, atomic_u8_encode(value), ordering_code(rmw_ordering)) })
 }
 
@@ -203,48 +203,48 @@ fn atomic_u32_encode(v: u32): u64 {
     return u64(v)
 }
 
-pub fn atomic_u32_load(self: *AtomicU32, load_ordering: Ordering): u32 {
+pub fn AtomicU32.load(self: *AtomicU32, load_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_load(atomic_u32_ptr(self), i32(4), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_u32_store(self: *AtomicU32, value: u32, store_ordering: Ordering): void {
+pub fn AtomicU32.store(self: *AtomicU32, value: u32, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_u32_ptr(self), i32(4), atomic_u32_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_u32_swap(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
+pub fn AtomicU32.swap(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_swap(atomic_u32_ptr(self), i32(4), atomic_u32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u32_compare_exchange(self: *AtomicU32, expected: u32, desired: u32, success: Ordering, failure: Ordering): [u32, bool] {
+pub fn AtomicU32.compare_exchange(self: *AtomicU32, expected: u32, desired: u32, success: Ordering, failure: Ordering): [u32, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u32_ptr(self), i32(4), atomic_u32_encode(expected), atomic_u32_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_u32_decode(raw), ok != 0]
 }
 
-pub fn atomic_u32_compare_exchange_weak(self: *AtomicU32, expected: u32, desired: u32, success: Ordering, failure: Ordering): [u32, bool] {
+pub fn AtomicU32.compare_exchange_weak(self: *AtomicU32, expected: u32, desired: u32, success: Ordering, failure: Ordering): [u32, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u32_ptr(self), i32(4), atomic_u32_encode(expected), atomic_u32_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_u32_decode(raw), ok != 0]
 }
 
-pub fn atomic_u32_fetch_add(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
+pub fn AtomicU32.fetch_add(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_fetch(atomic_u32_ptr(self), i32(4), 0, atomic_u32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u32_fetch_sub(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
+pub fn AtomicU32.fetch_sub(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_fetch(atomic_u32_ptr(self), i32(4), 1, atomic_u32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u32_fetch_and(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
+pub fn AtomicU32.fetch_and(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_fetch(atomic_u32_ptr(self), i32(4), 2, atomic_u32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u32_fetch_or(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
+pub fn AtomicU32.fetch_or(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_fetch(atomic_u32_ptr(self), i32(4), 3, atomic_u32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_u32_fetch_xor(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
+pub fn AtomicU32.fetch_xor(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
     return atomic_u32_decode(unsafe { __va_atomic_fetch(atomic_u32_ptr(self), i32(4), 4, atomic_u32_encode(value), ordering_code(rmw_ordering)) })
 }
 
@@ -269,7 +269,7 @@ fn atomic_u64_encode(v: u64): u64 {
     return v
 }
 
-pub fn atomic_u64_load(self: *AtomicU64, load_ordering: Ordering): u64 {
+pub fn AtomicU64.load(self: *AtomicU64, load_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_load(atomic_u64_ptr(self), i32(8), ordering_code(load_ordering)) })
     } else {
@@ -277,7 +277,7 @@ pub fn atomic_u64_load(self: *AtomicU64, load_ordering: Ordering): u64 {
     }
 }
 
-pub fn atomic_u64_store(self: *AtomicU64, value: u64, store_ordering: Ordering): void {
+pub fn AtomicU64.store(self: *AtomicU64, value: u64, store_ordering: Ordering): void {
     if builtin.ptr_bits == 64 {
         unsafe { __va_atomic_store(atomic_u64_ptr(self), i32(8), atomic_u64_encode(value), ordering_code(store_ordering)) }
         return
@@ -286,7 +286,7 @@ pub fn atomic_u64_store(self: *AtomicU64, value: u64, store_ordering: Ordering):
     }
 }
 
-pub fn atomic_u64_swap(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
+pub fn AtomicU64.swap(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_swap(atomic_u64_ptr(self), i32(8), atomic_u64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -294,7 +294,7 @@ pub fn atomic_u64_swap(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u6
     }
 }
 
-pub fn atomic_u64_compare_exchange(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
+pub fn AtomicU64.compare_exchange(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
     if builtin.ptr_bits == 64 {
         var ok: i32 = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
@@ -304,7 +304,7 @@ pub fn atomic_u64_compare_exchange(self: *AtomicU64, expected: u64, desired: u64
     }
 }
 
-pub fn atomic_u64_compare_exchange_weak(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
+pub fn AtomicU64.compare_exchange_weak(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
     if builtin.ptr_bits == 64 {
         var ok: i32 = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
@@ -314,7 +314,7 @@ pub fn atomic_u64_compare_exchange_weak(self: *AtomicU64, expected: u64, desired
     }
 }
 
-pub fn atomic_u64_fetch_add(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
+pub fn AtomicU64.fetch_add(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 0, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -322,7 +322,7 @@ pub fn atomic_u64_fetch_add(self: *AtomicU64, value: u64, rmw_ordering: Ordering
     }
 }
 
-pub fn atomic_u64_fetch_sub(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
+pub fn AtomicU64.fetch_sub(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 1, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -330,7 +330,7 @@ pub fn atomic_u64_fetch_sub(self: *AtomicU64, value: u64, rmw_ordering: Ordering
     }
 }
 
-pub fn atomic_u64_fetch_and(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
+pub fn AtomicU64.fetch_and(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 2, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -338,7 +338,7 @@ pub fn atomic_u64_fetch_and(self: *AtomicU64, value: u64, rmw_ordering: Ordering
     }
 }
 
-pub fn atomic_u64_fetch_or(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
+pub fn AtomicU64.fetch_or(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 3, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -346,7 +346,7 @@ pub fn atomic_u64_fetch_or(self: *AtomicU64, value: u64, rmw_ordering: Ordering)
     }
 }
 
-pub fn atomic_u64_fetch_xor(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
+pub fn AtomicU64.fetch_xor(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64 {
     if builtin.ptr_bits == 64 {
         return atomic_u64_decode(unsafe { __va_atomic_fetch(atomic_u64_ptr(self), i32(8), 4, atomic_u64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -375,48 +375,48 @@ fn atomic_usize_encode(v: usize): u64 {
     return u64(v)
 }
 
-pub fn atomic_usize_load(self: *AtomicUsize, load_ordering: Ordering): usize {
+pub fn AtomicUsize.load(self: *AtomicUsize, load_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_load(atomic_usize_ptr(self), i32(@size_of(usize)), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_usize_store(self: *AtomicUsize, value: usize, store_ordering: Ordering): void {
+pub fn AtomicUsize.store(self: *AtomicUsize, value: usize, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_usize_swap(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
+pub fn AtomicUsize.swap(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_swap(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_usize_compare_exchange(self: *AtomicUsize, expected: usize, desired: usize, success: Ordering, failure: Ordering): [usize, bool] {
+pub fn AtomicUsize.compare_exchange(self: *AtomicUsize, expected: usize, desired: usize, success: Ordering, failure: Ordering): [usize, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(expected), atomic_usize_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_usize_decode(raw), ok != 0]
 }
 
-pub fn atomic_usize_compare_exchange_weak(self: *AtomicUsize, expected: usize, desired: usize, success: Ordering, failure: Ordering): [usize, bool] {
+pub fn AtomicUsize.compare_exchange_weak(self: *AtomicUsize, expected: usize, desired: usize, success: Ordering, failure: Ordering): [usize, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(expected), atomic_usize_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_usize_decode(raw), ok != 0]
 }
 
-pub fn atomic_usize_fetch_add(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
+pub fn AtomicUsize.fetch_add(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_fetch(atomic_usize_ptr(self), i32(@size_of(usize)), 0, atomic_usize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_usize_fetch_sub(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
+pub fn AtomicUsize.fetch_sub(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_fetch(atomic_usize_ptr(self), i32(@size_of(usize)), 1, atomic_usize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_usize_fetch_and(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
+pub fn AtomicUsize.fetch_and(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_fetch(atomic_usize_ptr(self), i32(@size_of(usize)), 2, atomic_usize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_usize_fetch_or(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
+pub fn AtomicUsize.fetch_or(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_fetch(atomic_usize_ptr(self), i32(@size_of(usize)), 3, atomic_usize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_usize_fetch_xor(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
+pub fn AtomicUsize.fetch_xor(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
     return atomic_usize_decode(unsafe { __va_atomic_fetch(atomic_usize_ptr(self), i32(@size_of(usize)), 4, atomic_usize_encode(value), ordering_code(rmw_ordering)) })
 }
 
@@ -441,48 +441,48 @@ fn atomic_i32_encode(v: i32): u64 {
     return u64(i64(v))
 }
 
-pub fn atomic_i32_load(self: *AtomicI32, load_ordering: Ordering): i32 {
+pub fn AtomicI32.load(self: *AtomicI32, load_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_load(atomic_i32_ptr(self), i32(4), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_i32_store(self: *AtomicI32, value: i32, store_ordering: Ordering): void {
+pub fn AtomicI32.store(self: *AtomicI32, value: i32, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_i32_ptr(self), i32(4), atomic_i32_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_i32_swap(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
+pub fn AtomicI32.swap(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_swap(atomic_i32_ptr(self), i32(4), atomic_i32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_i32_compare_exchange(self: *AtomicI32, expected: i32, desired: i32, success: Ordering, failure: Ordering): [i32, bool] {
+pub fn AtomicI32.compare_exchange(self: *AtomicI32, expected: i32, desired: i32, success: Ordering, failure: Ordering): [i32, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_i32_ptr(self), i32(4), atomic_i32_encode(expected), atomic_i32_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_i32_decode(raw), ok != 0]
 }
 
-pub fn atomic_i32_compare_exchange_weak(self: *AtomicI32, expected: i32, desired: i32, success: Ordering, failure: Ordering): [i32, bool] {
+pub fn AtomicI32.compare_exchange_weak(self: *AtomicI32, expected: i32, desired: i32, success: Ordering, failure: Ordering): [i32, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_i32_ptr(self), i32(4), atomic_i32_encode(expected), atomic_i32_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_i32_decode(raw), ok != 0]
 }
 
-pub fn atomic_i32_fetch_add(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
+pub fn AtomicI32.fetch_add(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_fetch(atomic_i32_ptr(self), i32(4), 0, atomic_i32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_i32_fetch_sub(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
+pub fn AtomicI32.fetch_sub(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_fetch(atomic_i32_ptr(self), i32(4), 1, atomic_i32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_i32_fetch_and(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
+pub fn AtomicI32.fetch_and(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_fetch(atomic_i32_ptr(self), i32(4), 2, atomic_i32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_i32_fetch_or(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
+pub fn AtomicI32.fetch_or(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_fetch(atomic_i32_ptr(self), i32(4), 3, atomic_i32_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_i32_fetch_xor(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
+pub fn AtomicI32.fetch_xor(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
     return atomic_i32_decode(unsafe { __va_atomic_fetch(atomic_i32_ptr(self), i32(4), 4, atomic_i32_encode(value), ordering_code(rmw_ordering)) })
 }
 
@@ -507,7 +507,7 @@ fn atomic_i64_encode(v: i64): u64 {
     return u64(v)
 }
 
-pub fn atomic_i64_load(self: *AtomicI64, load_ordering: Ordering): i64 {
+pub fn AtomicI64.load(self: *AtomicI64, load_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_load(atomic_i64_ptr(self), i32(8), ordering_code(load_ordering)) })
     } else {
@@ -515,7 +515,7 @@ pub fn atomic_i64_load(self: *AtomicI64, load_ordering: Ordering): i64 {
     }
 }
 
-pub fn atomic_i64_store(self: *AtomicI64, value: i64, store_ordering: Ordering): void {
+pub fn AtomicI64.store(self: *AtomicI64, value: i64, store_ordering: Ordering): void {
     if builtin.ptr_bits == 64 {
         unsafe { __va_atomic_store(atomic_i64_ptr(self), i32(8), atomic_i64_encode(value), ordering_code(store_ordering)) }
         return
@@ -524,7 +524,7 @@ pub fn atomic_i64_store(self: *AtomicI64, value: i64, store_ordering: Ordering):
     }
 }
 
-pub fn atomic_i64_swap(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
+pub fn AtomicI64.swap(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_swap(atomic_i64_ptr(self), i32(8), atomic_i64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -532,7 +532,7 @@ pub fn atomic_i64_swap(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i6
     }
 }
 
-pub fn atomic_i64_compare_exchange(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
+pub fn AtomicI64.compare_exchange(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
     if builtin.ptr_bits == 64 {
         var ok: i32 = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
@@ -542,7 +542,7 @@ pub fn atomic_i64_compare_exchange(self: *AtomicI64, expected: i64, desired: i64
     }
 }
 
-pub fn atomic_i64_compare_exchange_weak(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
+pub fn AtomicI64.compare_exchange_weak(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
     if builtin.ptr_bits == 64 {
         var ok: i32 = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
@@ -552,7 +552,7 @@ pub fn atomic_i64_compare_exchange_weak(self: *AtomicI64, expected: i64, desired
     }
 }
 
-pub fn atomic_i64_fetch_add(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
+pub fn AtomicI64.fetch_add(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 0, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -560,7 +560,7 @@ pub fn atomic_i64_fetch_add(self: *AtomicI64, value: i64, rmw_ordering: Ordering
     }
 }
 
-pub fn atomic_i64_fetch_sub(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
+pub fn AtomicI64.fetch_sub(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 1, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -568,7 +568,7 @@ pub fn atomic_i64_fetch_sub(self: *AtomicI64, value: i64, rmw_ordering: Ordering
     }
 }
 
-pub fn atomic_i64_fetch_and(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
+pub fn AtomicI64.fetch_and(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 2, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -576,7 +576,7 @@ pub fn atomic_i64_fetch_and(self: *AtomicI64, value: i64, rmw_ordering: Ordering
     }
 }
 
-pub fn atomic_i64_fetch_or(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
+pub fn AtomicI64.fetch_or(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 3, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -584,7 +584,7 @@ pub fn atomic_i64_fetch_or(self: *AtomicI64, value: i64, rmw_ordering: Ordering)
     }
 }
 
-pub fn atomic_i64_fetch_xor(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
+pub fn AtomicI64.fetch_xor(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64 {
     if builtin.ptr_bits == 64 {
         return atomic_i64_decode(unsafe { __va_atomic_fetch(atomic_i64_ptr(self), i32(8), 4, atomic_i64_encode(value), ordering_code(rmw_ordering)) })
     } else {
@@ -613,48 +613,48 @@ fn atomic_isize_encode(v: isize): u64 {
     return u64(i64(v))
 }
 
-pub fn atomic_isize_load(self: *AtomicIsize, load_ordering: Ordering): isize {
+pub fn AtomicIsize.load(self: *AtomicIsize, load_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_load(atomic_isize_ptr(self), i32(@size_of(usize)), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_isize_store(self: *AtomicIsize, value: isize, store_ordering: Ordering): void {
+pub fn AtomicIsize.store(self: *AtomicIsize, value: isize, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_isize_swap(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
+pub fn AtomicIsize.swap(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_swap(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_isize_compare_exchange(self: *AtomicIsize, expected: isize, desired: isize, success: Ordering, failure: Ordering): [isize, bool] {
+pub fn AtomicIsize.compare_exchange(self: *AtomicIsize, expected: isize, desired: isize, success: Ordering, failure: Ordering): [isize, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(expected), atomic_isize_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_isize_decode(raw), ok != 0]
 }
 
-pub fn atomic_isize_compare_exchange_weak(self: *AtomicIsize, expected: isize, desired: isize, success: Ordering, failure: Ordering): [isize, bool] {
+pub fn AtomicIsize.compare_exchange_weak(self: *AtomicIsize, expected: isize, desired: isize, success: Ordering, failure: Ordering): [isize, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(expected), atomic_isize_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_isize_decode(raw), ok != 0]
 }
 
-pub fn atomic_isize_fetch_add(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
+pub fn AtomicIsize.fetch_add(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_fetch(atomic_isize_ptr(self), i32(@size_of(usize)), 0, atomic_isize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_isize_fetch_sub(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
+pub fn AtomicIsize.fetch_sub(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_fetch(atomic_isize_ptr(self), i32(@size_of(usize)), 1, atomic_isize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_isize_fetch_and(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
+pub fn AtomicIsize.fetch_and(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_fetch(atomic_isize_ptr(self), i32(@size_of(usize)), 2, atomic_isize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_isize_fetch_or(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
+pub fn AtomicIsize.fetch_or(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_fetch(atomic_isize_ptr(self), i32(@size_of(usize)), 3, atomic_isize_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_isize_fetch_xor(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
+pub fn AtomicIsize.fetch_xor(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
     return atomic_isize_decode(unsafe { __va_atomic_fetch(atomic_isize_ptr(self), i32(@size_of(usize)), 4, atomic_isize_encode(value), ordering_code(rmw_ordering)) })
 }
 
@@ -683,38 +683,38 @@ fn atomic_ptr_encode(v: ?*u8): u64 {
     return u64(addr)
 }
 
-pub fn atomic_ptr_load(self: *AtomicPtr, load_ordering: Ordering): ?*u8 {
+pub fn AtomicPtr.load(self: *AtomicPtr, load_ordering: Ordering): ?*u8 {
     return atomic_ptr_decode(unsafe { __va_atomic_load(atomic_ptr_ptr(self), i32(@size_of(usize)), ordering_code(load_ordering)) })
 }
 
-pub fn atomic_ptr_store(self: *AtomicPtr, value: ?*u8, store_ordering: Ordering): void {
+pub fn AtomicPtr.store(self: *AtomicPtr, value: ?*u8, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(value), ordering_code(store_ordering)) }
     return
 }
 
-pub fn atomic_ptr_swap(self: *AtomicPtr, value: ?*u8, rmw_ordering: Ordering): ?*u8 {
+pub fn AtomicPtr.swap(self: *AtomicPtr, value: ?*u8, rmw_ordering: Ordering): ?*u8 {
     return atomic_ptr_decode(unsafe { __va_atomic_swap(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(value), ordering_code(rmw_ordering)) })
 }
 
-pub fn atomic_ptr_compare_exchange(self: *AtomicPtr, expected: ?*u8, desired: ?*u8, success: Ordering, failure: Ordering): [?*u8, bool] {
+pub fn AtomicPtr.compare_exchange(self: *AtomicPtr, expected: ?*u8, desired: ?*u8, success: Ordering, failure: Ordering): [?*u8, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(expected), atomic_ptr_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_ptr_decode(raw), ok != 0]
 }
 
-pub fn atomic_ptr_compare_exchange_weak(self: *AtomicPtr, expected: ?*u8, desired: ?*u8, success: Ordering, failure: Ordering): [?*u8, bool] {
+pub fn AtomicPtr.compare_exchange_weak(self: *AtomicPtr, expected: ?*u8, desired: ?*u8, success: Ordering, failure: Ordering): [?*u8, bool] {
     var ok: i32 = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(expected), atomic_ptr_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_ptr_decode(raw), ok != 0]
 }
 
 /// Add a byte offset to the stored pointer and return the old value.
-pub fn atomic_ptr_fetch_add(self: *AtomicPtr, offset: usize, rmw_ordering: Ordering): ?*u8 {
+pub fn AtomicPtr.fetch_add(self: *AtomicPtr, offset: usize, rmw_ordering: Ordering): ?*u8 {
     return atomic_ptr_decode(unsafe { __va_atomic_fetch(atomic_ptr_ptr(self), i32(@size_of(usize)), 0, u64(offset), ordering_code(rmw_ordering)) })
 }
 
 /// Subtract a byte offset from the stored pointer and return the old value.
-pub fn atomic_ptr_fetch_sub(self: *AtomicPtr, offset: usize, rmw_ordering: Ordering): ?*u8 {
+pub fn AtomicPtr.fetch_sub(self: *AtomicPtr, offset: usize, rmw_ordering: Ordering): ?*u8 {
     return atomic_ptr_decode(unsafe { __va_atomic_fetch(atomic_ptr_ptr(self), i32(@size_of(usize)), 1, u64(offset), ordering_code(rmw_ordering)) })
 }
 
@@ -1006,7 +1006,7 @@ fn mutex_state(T: type, self: Mutex(T)): *u8 {
     return self.token.state
 }
 
-pub fn mutex_init(T: type, alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) | mem.AllocError {
+pub fn Mutex(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) | mem.AllocError {
     const total = 256 + align_up_usize(@size_of(T), @align_of(T))
     const state = alloc_state(alloc, total, 16)?
     var slot: *T = unsafe { @ptr_cast(payload_ptr(state)) }
@@ -1015,16 +1015,16 @@ pub fn mutex_init(T: type, alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) |
     return M { token: HandleToken { state: state } }
 }
 
-pub fn mutex_init_page(T: type, value: T): Mutex(T) | mem.AllocError {
-    return mutex_init(T, heap.page_thread_safe(), value)
+pub fn Mutex(T).init_page(T: type, value: T): Mutex(T) | mem.AllocError {
+    return Mutex(T).init( heap.page_thread_safe(), value)
 }
 
-pub fn mutex_share(T: type, self: Mutex(T)): Mutex(T) {
+pub fn Mutex(T).share(T: type, self: Mutex(T)): Mutex(T) {
     share_state(mutex_state(T, self))
     return self
 }
 
-pub fn mutex_deinit(T: type, self: Mutex(T)): void {
+pub fn Mutex(T).deinit(T: type, self: Mutex(T)): void {
     decref_state(mutex_state(T, self))
     return
 }
@@ -1094,7 +1094,7 @@ fn mutex_try_acquire(state: *u8): bool {
     return false
 }
 
-pub fn mutex_with(T: type, R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
+pub fn Mutex(T).with(T: type, R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
     const state = mutex_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1104,7 +1104,7 @@ pub fn mutex_with(T: type, R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn
     return f(slot)
 }
 
-pub fn mutex_try_with(T: type, R: type, self: Mutex(T), f: fn(place: *T): R): R | WouldBlock {
+pub fn Mutex(T).try_with(T: type, R: type, self: Mutex(T), f: fn(place: *T): R): R | WouldBlock {
     const state = mutex_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1114,7 +1114,7 @@ pub fn mutex_try_with(T: type, R: type, self: Mutex(T), f: fn(place: *T): R): R 
     return f(slot)
 }
 
-pub fn mutex_get(T: type, self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
+pub fn Mutex(T).get(T: type, self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
     const state = mutex_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1124,7 +1124,7 @@ pub fn mutex_get(T: type, self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.B
     return unsafe { *slot }
 }
 
-pub fn mutex_set(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
+pub fn Mutex(T).set(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
     const state = mutex_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1135,7 +1135,7 @@ pub fn mutex_set(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): void
     return
 }
 
-pub fn mutex_replace(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
+pub fn Mutex(T).replace(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
     const state = mutex_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1157,7 +1157,7 @@ fn rwlock_state(T: type, self: RwLock(T)): *u8 {
     return self.token.state
 }
 
-pub fn rwlock_init(T: type, alloc: mem.ThreadSafeAllocator, value: T): RwLock(T) | mem.AllocError {
+pub fn RwLock(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): RwLock(T) | mem.AllocError {
     const total = 256 + align_up_usize(@size_of(T), @align_of(T))
     const state = alloc_state(alloc, total, 16)?
     var slot: *T = unsafe { @ptr_cast(payload_ptr(state)) }
@@ -1166,16 +1166,16 @@ pub fn rwlock_init(T: type, alloc: mem.ThreadSafeAllocator, value: T): RwLock(T)
     return M { token: HandleToken { state: state } }
 }
 
-pub fn rwlock_init_page(T: type, value: T): RwLock(T) | mem.AllocError {
-    return rwlock_init(T, heap.page_thread_safe(), value)
+pub fn RwLock(T).init_page(T: type, value: T): RwLock(T) | mem.AllocError {
+    return RwLock(T).init( heap.page_thread_safe(), value)
 }
 
-pub fn rwlock_share(T: type, self: RwLock(T)): RwLock(T) {
+pub fn RwLock(T).share(T: type, self: RwLock(T)): RwLock(T) {
     share_state(rwlock_state(T, self))
     return self
 }
 
-pub fn rwlock_deinit(T: type, self: RwLock(T)): void {
+pub fn RwLock(T).deinit(T: type, self: RwLock(T)): void {
     decref_state(rwlock_state(T, self))
     return
 }
@@ -1301,7 +1301,7 @@ fn rwlock_release_write(state: *u8): void {
     return
 }
 
-pub fn rwlock_read(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(value: T): R): R | backdrop.BackdropError {
+pub fn RwLock(T).read(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(value: T): R): R | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1312,7 +1312,7 @@ pub fn rwlock_read(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: 
     return f(unsafe { *slot })
 }
 
-pub fn rwlock_get(T: type, self: RwLock(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
+pub fn RwLock(T).get(T: type, self: RwLock(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1323,7 +1323,7 @@ pub fn rwlock_get(T: type, self: RwLock(T), bd: backdrop.Backdrop): T | backdrop
     return unsafe { *slot }
 }
 
-pub fn rwlock_write(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
+pub fn RwLock(T).write(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1333,7 +1333,7 @@ pub fn rwlock_write(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f:
     return f(slot)
 }
 
-pub fn rwlock_set(T: type, self: RwLock(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
+pub fn RwLock(T).set(T: type, self: RwLock(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1344,7 +1344,7 @@ pub fn rwlock_set(T: type, self: RwLock(T), bd: backdrop.Backdrop, value: T): vo
     return
 }
 
-pub fn rwlock_try_read(T: type, R: type, self: RwLock(T), f: fn(value: T): R): R | WouldBlock {
+pub fn RwLock(T).try_read(T: type, R: type, self: RwLock(T), f: fn(value: T): R): R | WouldBlock {
     const state = rwlock_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1366,7 +1366,7 @@ pub fn rwlock_try_read(T: type, R: type, self: RwLock(T), f: fn(value: T): R): R
     return f(unsafe { *slot })
 }
 
-pub fn rwlock_try_write(T: type, R: type, self: RwLock(T), f: fn(place: *T): R): R | WouldBlock {
+pub fn RwLock(T).try_write(T: type, R: type, self: RwLock(T), f: fn(place: *T): R): R | WouldBlock {
     const state = rwlock_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1389,26 +1389,26 @@ pub struct Once {
     pub(package) token: HandleToken
 }
 
-pub fn once_init(alloc: mem.ThreadSafeAllocator): Once | mem.AllocError {
+pub fn Once.init(alloc: mem.ThreadSafeAllocator): Once | mem.AllocError {
     const state = alloc_state(alloc, 256, 16)?
     return Once { token: HandleToken { state: state } }
 }
 
-pub fn once_init_page(): Once | mem.AllocError {
-    return once_init(heap.page_thread_safe())
+pub fn Once.init_page(): Once | mem.AllocError {
+    return Once.init(heap.page_thread_safe())
 }
 
-pub fn once_share(self: Once): Once {
+pub fn Once.share(self: Once): Once {
     share_state(self.token.state)
     return self
 }
 
-pub fn once_deinit(self: Once): void {
+pub fn Once.deinit(self: Once): void {
     decref_state(self.token.state)
     return
 }
 
-pub fn once_is_done(self: Once): bool {
+pub fn Once.is_done(self: Once): bool {
     const state = self.token.state
     internal_lock(state)
     const done = unsafe { (*hdr(state)).a } == 2
@@ -1416,7 +1416,7 @@ pub fn once_is_done(self: Once): bool {
     return done
 }
 
-pub fn once_call(self: Once, bd: backdrop.Backdrop, f: fn(): void): void | backdrop.BackdropError {
+pub fn Once.call(self: Once, bd: backdrop.Backdrop, f: fn(): void): void | backdrop.BackdropError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -1489,28 +1489,28 @@ fn once_value_state(T: type, self: OnceValue(T)): *u8 {
     return self.token.state
 }
 
-pub fn once_value_init(T: type, alloc: mem.ThreadSafeAllocator): OnceValue(T) | mem.AllocError {
+pub fn OnceValue(T).init(T: type, alloc: mem.ThreadSafeAllocator): OnceValue(T) | mem.AllocError {
     const total = 256 + align_up_usize(@size_of(T), @align_of(T))
     const state = alloc_state(alloc, total, 16)?
     const M: type = OnceValue(T)
     return M { token: HandleToken { state: state } }
 }
 
-pub fn once_value_init_page(T: type): OnceValue(T) | mem.AllocError {
-    return once_value_init(T, heap.page_thread_safe())
+pub fn OnceValue(T).init_page(T: type): OnceValue(T) | mem.AllocError {
+    return OnceValue(T).init( heap.page_thread_safe())
 }
 
-pub fn once_value_share(T: type, self: OnceValue(T)): OnceValue(T) {
+pub fn OnceValue(T).share(T: type, self: OnceValue(T)): OnceValue(T) {
     share_state(once_value_state(T, self))
     return self
 }
 
-pub fn once_value_deinit(T: type, self: OnceValue(T)): void {
+pub fn OnceValue(T).deinit(T: type, self: OnceValue(T)): void {
     decref_state(once_value_state(T, self))
     return
 }
 
-pub fn once_value_get_or_init(T: type, self: OnceValue(T), bd: backdrop.Backdrop, f: fn(): T): T | backdrop.BackdropError {
+pub fn OnceValue(T).get_or_init(T: type, self: OnceValue(T), bd: backdrop.Backdrop, f: fn(): T): T | backdrop.BackdropError {
     const state = once_value_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -1581,7 +1581,7 @@ pub struct Semaphore {
     pub(package) token: HandleToken
 }
 
-pub fn semaphore_init(alloc: mem.ThreadSafeAllocator, permits: i64, max: i64): Semaphore | mem.AllocError {
+pub fn Semaphore.init(alloc: mem.ThreadSafeAllocator, permits: i64, max: i64): Semaphore | mem.AllocError {
     if max < 1 || permits < 0 || permits > max {
         panic("semaphore requires max >= 1 and 0 <= permits <= max")
     }
@@ -1594,21 +1594,21 @@ pub fn semaphore_init(alloc: mem.ThreadSafeAllocator, permits: i64, max: i64): S
     return Semaphore { token: HandleToken { state: state } }
 }
 
-pub fn semaphore_init_page(permits: i64, max: i64): Semaphore | mem.AllocError {
-    return semaphore_init(heap.page_thread_safe(), permits, max)
+pub fn Semaphore.init_page(permits: i64, max: i64): Semaphore | mem.AllocError {
+    return Semaphore.init(heap.page_thread_safe(), permits, max)
 }
 
-pub fn semaphore_share(self: Semaphore): Semaphore {
+pub fn Semaphore.share(self: Semaphore): Semaphore {
     share_state(self.token.state)
     return self
 }
 
-pub fn semaphore_deinit(self: Semaphore): void {
+pub fn Semaphore.deinit(self: Semaphore): void {
     decref_state(self.token.state)
     return
 }
 
-pub fn semaphore_acquire(self: Semaphore, bd: backdrop.Backdrop): void | backdrop.BackdropError {
+pub fn Semaphore.acquire(self: Semaphore, bd: backdrop.Backdrop): void | backdrop.BackdropError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -1633,7 +1633,7 @@ pub fn semaphore_acquire(self: Semaphore, bd: backdrop.Backdrop): void | backdro
     return
 }
 
-pub fn semaphore_try_acquire(self: Semaphore): bool {
+pub fn Semaphore.try_acquire(self: Semaphore): bool {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -1646,7 +1646,7 @@ pub fn semaphore_try_acquire(self: Semaphore): bool {
     return false
 }
 
-pub fn semaphore_release(self: Semaphore): void {
+pub fn Semaphore.release(self: Semaphore): void {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -1663,7 +1663,7 @@ pub fn semaphore_release(self: Semaphore): void {
     return
 }
 
-pub fn semaphore_available(self: Semaphore): i64 {
+pub fn Semaphore.available(self: Semaphore): i64 {
     const state = self.token.state
     internal_lock(state)
     const value = unsafe { (*hdr(state)).a }
@@ -1675,26 +1675,26 @@ pub struct WaitGroup {
     pub(package) token: HandleToken
 }
 
-pub fn waitgroup_init(alloc: mem.ThreadSafeAllocator): WaitGroup | mem.AllocError {
+pub fn WaitGroup.init(alloc: mem.ThreadSafeAllocator): WaitGroup | mem.AllocError {
     const state = alloc_state(alloc, 256, 16)?
     return WaitGroup { token: HandleToken { state: state } }
 }
 
-pub fn waitgroup_init_page(): WaitGroup | mem.AllocError {
-    return waitgroup_init(heap.page_thread_safe())
+pub fn WaitGroup.init_page(): WaitGroup | mem.AllocError {
+    return WaitGroup.init(heap.page_thread_safe())
 }
 
-pub fn waitgroup_share(self: WaitGroup): WaitGroup {
+pub fn WaitGroup.share(self: WaitGroup): WaitGroup {
     share_state(self.token.state)
     return self
 }
 
-pub fn waitgroup_deinit(self: WaitGroup): void {
+pub fn WaitGroup.deinit(self: WaitGroup): void {
     decref_state(self.token.state)
     return
 }
 
-pub fn waitgroup_add(self: WaitGroup, n: i64): void {
+pub fn WaitGroup.add(self: WaitGroup, n: i64): void {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -1719,7 +1719,7 @@ pub fn waitgroup_add(self: WaitGroup, n: i64): void {
     return
 }
 
-pub fn waitgroup_done(self: WaitGroup): void {
+pub fn WaitGroup.done(self: WaitGroup): void {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -1739,7 +1739,7 @@ pub fn waitgroup_done(self: WaitGroup): void {
     return
 }
 
-pub fn waitgroup_wait(self: WaitGroup, bd: backdrop.Backdrop): void | backdrop.BackdropError {
+pub fn WaitGroup.wait(self: WaitGroup, bd: backdrop.Backdrop): void | backdrop.BackdropError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -1767,7 +1767,7 @@ pub fn waitgroup_wait(self: WaitGroup, bd: backdrop.Backdrop): void | backdrop.B
     return
 }
 
-pub fn waitgroup_try_wait(self: WaitGroup): bool {
+pub fn WaitGroup.try_wait(self: WaitGroup): bool {
     const state = self.token.state
     internal_lock(state)
     const done = unsafe { (*hdr(state)).a } == 0
@@ -1779,26 +1779,26 @@ pub struct Condvar {
     pub(package) token: HandleToken
 }
 
-pub fn condvar_init(alloc: mem.ThreadSafeAllocator): Condvar | mem.AllocError {
+pub fn Condvar.init(alloc: mem.ThreadSafeAllocator): Condvar | mem.AllocError {
     const state = alloc_state(alloc, 256, 16)?
     return Condvar { token: HandleToken { state: state } }
 }
 
-pub fn condvar_init_page(): Condvar | mem.AllocError {
-    return condvar_init(heap.page_thread_safe())
+pub fn Condvar.init_page(): Condvar | mem.AllocError {
+    return Condvar.init(heap.page_thread_safe())
 }
 
-pub fn condvar_share(self: Condvar): Condvar {
+pub fn Condvar.share(self: Condvar): Condvar {
     share_state(self.token.state)
     return self
 }
 
-pub fn condvar_deinit(self: Condvar): void {
+pub fn Condvar.deinit(self: Condvar): void {
     decref_state(self.token.state)
     return
 }
 
-pub fn condvar_signal(self: Condvar): void {
+pub fn Condvar.signal(self: Condvar): void {
     const state = self.token.state
     internal_lock(state)
     grant_head(state, 0)
@@ -1806,7 +1806,7 @@ pub fn condvar_signal(self: Condvar): void {
     return
 }
 
-pub fn condvar_broadcast(self: Condvar): void {
+pub fn Condvar.broadcast(self: Condvar): void {
     const state = self.token.state
     internal_lock(state)
     grant_all(state, 0)
@@ -1814,7 +1814,7 @@ pub fn condvar_broadcast(self: Condvar): void {
     return
 }
 
-pub fn mutex_wait_until(T: type, self: Mutex(T), bd: backdrop.Backdrop, cond: Condvar, pred: fn(place: *T): bool): void | backdrop.BackdropError {
+pub fn Mutex(T).wait_until(T: type, self: Mutex(T), bd: backdrop.Backdrop, cond: Condvar, pred: fn(place: *T): bool): void | backdrop.BackdropError {
     const state = mutex_state(T, self)
     const cond_state = cond.token.state
     share_state(state)
@@ -1926,7 +1926,7 @@ fn channel_slot(T: type, state: *u8, index: i64): *T {
     return slot
 }
 
-pub fn channel_init(T: type, alloc: mem.ThreadSafeAllocator, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
+pub fn Channel(T).init(T: type, alloc: mem.ThreadSafeAllocator, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
     if capacity < 1 {
         panic("channel capacity must be at least 1")
     }
@@ -1948,11 +1948,11 @@ pub fn channel_init(T: type, alloc: mem.ThreadSafeAllocator, capacity: usize): [
     return [S { token: HandleToken { state: state } }, R { token: HandleToken { state: state } }]
 }
 
-pub fn channel_init_page(T: type, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
-    return channel_init(T, heap.page_thread_safe(), capacity)
+pub fn Channel(T).init_page(T: type, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
+    return Channel(T).init( heap.page_thread_safe(), capacity)
 }
 
-pub fn sender_share(T: type, self: Sender(T)): Sender(T) {
+pub fn Sender(T).share(T: type, self: Sender(T)): Sender(T) {
     const state = sender_state(T, self)
     internal_lock(state)
     const h = hdr(state)
@@ -1962,7 +1962,7 @@ pub fn sender_share(T: type, self: Sender(T)): Sender(T) {
     return self
 }
 
-pub fn receiver_share(T: type, self: Receiver(T)): Receiver(T) {
+pub fn Receiver(T).share(T: type, self: Receiver(T)): Receiver(T) {
     const state = receiver_state(T, self)
     internal_lock(state)
     const h = hdr(state)
@@ -1972,7 +1972,7 @@ pub fn receiver_share(T: type, self: Receiver(T)): Receiver(T) {
     return self
 }
 
-pub fn sender_close(T: type, self: Sender(T)): void {
+pub fn Sender(T).close(T: type, self: Sender(T)): void {
     const state = sender_state(T, self)
     internal_lock(state)
     const h = hdr(state)
@@ -1985,12 +1985,12 @@ pub fn sender_close(T: type, self: Sender(T)): void {
     return
 }
 
-pub fn sender_deinit(T: type, self: Sender(T)): void {
+pub fn Sender(T).deinit(T: type, self: Sender(T)): void {
     sender_close(T, self)
     return
 }
 
-pub fn receiver_deinit(T: type, self: Receiver(T)): void {
+pub fn Receiver(T).deinit(T: type, self: Receiver(T)): void {
     const state = receiver_state(T, self)
     internal_lock(state)
     const h = hdr(state)
@@ -2014,7 +2014,7 @@ pub fn receiver_deinit(T: type, self: Receiver(T)): void {
     return
 }
 
-pub fn receiver_close(T: type, self: Receiver(T)): void {
+pub fn Receiver(T).close(T: type, self: Receiver(T)): void {
     receiver_deinit(T, self)
     return
 }
@@ -2024,7 +2024,7 @@ fn send_error(T: type, kind: SendErrorKind, value: T): SendError(T) {
     return E { kind: kind, value: value }
 }
 
-pub fn sender_send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T): ?SendError(T) {
+pub fn Sender(T).send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T): ?SendError(T) {
     const state = sender_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -2093,7 +2093,7 @@ pub fn sender_send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T): ?
     return send_error(T, SendErrorKind.Closed, value)
 }
 
-pub fn sender_try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
+pub fn Sender(T).try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
     const state = sender_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -2122,7 +2122,7 @@ pub fn sender_try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
     return null
 }
 
-pub fn receiver_recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | RecvError {
+pub fn Receiver(T).recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | RecvError {
     const state = receiver_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -2180,7 +2180,7 @@ pub fn receiver_recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | Rec
     return RecvError.Closed
 }
 
-pub fn receiver_try_recv(T: type, self: Receiver(T)): ?T | RecvError {
+pub fn Receiver(T).try_recv(T: type, self: Receiver(T)): ?T | RecvError {
     const state = receiver_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -2223,7 +2223,7 @@ pub fn unbounded_channel_init(T: type, alloc: mem.ThreadSafeAllocator): [Sender(
 }
 
 pub fn unbounded_channel_init_page(T: type): [Sender(T), Receiver(T)] | mem.AllocError {
-    return unbounded_channel_init(T, heap.page_thread_safe())
+    return unbounded_Channel(T).init( heap.page_thread_safe())
 }
 
 pub enum BytesSendError {
@@ -2262,7 +2262,7 @@ fn bytes_slot(state: *u8, index: i64, max_message: i64): *u8 {
     return slot
 }
 
-pub fn bytes_channel_init(alloc: mem.ThreadSafeAllocator, capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
+pub fn BytesChannel.init(alloc: mem.ThreadSafeAllocator, capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
     if capacity < 1 || max_message < 1 {
         panic("bytes channel capacity and max message must be at least 1")
     }
@@ -2282,11 +2282,11 @@ pub fn bytes_channel_init(alloc: mem.ThreadSafeAllocator, capacity: usize, max_m
     return [BytesSender { token: HandleToken { state: state } }, BytesReceiver { token: HandleToken { state: state } }]
 }
 
-pub fn bytes_channel_init_page(capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
-    return bytes_channel_init(heap.page_thread_safe(), capacity, max_message)
+pub fn BytesChannel.init_page(capacity: usize, max_message: usize): [BytesSender, BytesReceiver] | mem.AllocError {
+    return BytesChannel.init(heap.page_thread_safe(), capacity, max_message)
 }
 
-pub fn bytes_sender_share(self: BytesSender): BytesSender {
+pub fn BytesSender.share(self: BytesSender): BytesSender {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -2296,7 +2296,7 @@ pub fn bytes_sender_share(self: BytesSender): BytesSender {
     return self
 }
 
-pub fn bytes_receiver_share(self: BytesReceiver): BytesReceiver {
+pub fn BytesReceiver.share(self: BytesReceiver): BytesReceiver {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -2306,7 +2306,7 @@ pub fn bytes_receiver_share(self: BytesReceiver): BytesReceiver {
     return self
 }
 
-pub fn bytes_sender_close(self: BytesSender): void {
+pub fn BytesSender.close(self: BytesSender): void {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -2319,12 +2319,12 @@ pub fn bytes_sender_close(self: BytesSender): void {
     return
 }
 
-pub fn bytes_sender_deinit(self: BytesSender): void {
-    bytes_sender_close(self)
+pub fn BytesSender.deinit(self: BytesSender): void {
+    self.close()
     return
 }
 
-pub fn bytes_receiver_deinit(self: BytesReceiver): void {
+pub fn BytesReceiver.deinit(self: BytesReceiver): void {
     const state = self.token.state
     internal_lock(state)
     const h = hdr(state)
@@ -2337,8 +2337,8 @@ pub fn bytes_receiver_deinit(self: BytesReceiver): void {
     return
 }
 
-pub fn bytes_receiver_close(self: BytesReceiver): void {
-    bytes_receiver_deinit(self)
+pub fn BytesReceiver.close(self: BytesReceiver): void {
+    self.deinit()
     return
 }
 
@@ -2359,7 +2359,7 @@ fn bytes_store(state: *u8, message: []const u8): void {
     return
 }
 
-pub fn bytes_sender_send(self: BytesSender, bd: backdrop.Backdrop, message: []const u8): ?BytesSendError {
+pub fn BytesSender.send(self: BytesSender, bd: backdrop.Backdrop, message: []const u8): ?BytesSendError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -2398,7 +2398,7 @@ pub fn bytes_sender_send(self: BytesSender, bd: backdrop.Backdrop, message: []co
     return BytesSendError.Closed
 }
 
-pub fn bytes_sender_try_send(self: BytesSender, message: []const u8): ?BytesSendError {
+pub fn BytesSender.try_send(self: BytesSender, message: []const u8): ?BytesSendError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -2421,7 +2421,7 @@ pub fn bytes_sender_try_send(self: BytesSender, message: []const u8): ?BytesSend
     return null
 }
 
-pub fn bytes_receiver_recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8): usize | BytesRecvError {
+pub fn BytesReceiver.recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8): usize | BytesRecvError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -2471,7 +2471,7 @@ pub fn bytes_receiver_recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8
     return BytesRecvError.Closed
 }
 
-pub fn bytes_receiver_try_recv(self: BytesReceiver, buf: []u8): ?usize | BytesRecvError {
+pub fn BytesReceiver.try_recv(self: BytesReceiver, buf: []u8): ?usize | BytesRecvError {
     const state = self.token.state
     share_state(state)
     defer decref_state(state)
@@ -2484,7 +2484,7 @@ pub fn bytes_receiver_try_recv(self: BytesReceiver, buf: []u8): ?usize | BytesRe
         return null
     }
     internal_unlock(state)
-    const value = bytes_receiver_recv(self, backdrop.root(), buf)?
+    const value = self.recv(backdrop.root(), buf)?
     return value
 }
 
@@ -2510,7 +2510,7 @@ pub fn frozen_size(T: type, value: T): usize | FreezeError {
     return usize(size)
 }
 
-pub fn frozen_freeze(T: type, alloc: mem.ThreadSafeAllocator, value: T): Frozen(T) | FreezeError {
+pub fn Frozen(T).freeze(T: type, alloc: mem.ThreadSafeAllocator, value: T): Frozen(T) | FreezeError {
     var copy = value
     const size = @frozen_size(T, &copy)
     if size == -1 { return FreezeError.Cyclic }
@@ -2523,21 +2523,21 @@ pub fn frozen_freeze(T: type, alloc: mem.ThreadSafeAllocator, value: T): Frozen(
     return M { token: HandleToken { state: state } }
 }
 
-pub fn frozen_freeze_page(T: type, value: T): Frozen(T) | FreezeError {
-    return frozen_freeze(T, heap.page_thread_safe(), value)
+pub fn Frozen(T).freeze_page(T: type, value: T): Frozen(T) | FreezeError {
+    return Frozen(T).freeze( heap.page_thread_safe(), value)
 }
 
-pub fn frozen_share(T: type, self: Frozen(T)): Frozen(T) {
+pub fn Frozen(T).share(T: type, self: Frozen(T)): Frozen(T) {
     share_state(frozen_state(T, self))
     return self
 }
 
-pub fn frozen_deinit(T: type, self: Frozen(T)): void {
+pub fn Frozen(T).deinit(T: type, self: Frozen(T)): void {
     decref_state(frozen_state(T, self))
     return
 }
 
-pub fn frozen_read(T: type, R: type, self: Frozen(T), f: fn(view: View(T)): R): R {
+pub fn Frozen(T).read(T: type, R: type, self: Frozen(T), f: fn(view: View(T)): R): R {
     const state = frozen_state(T, self)
     share_state(state)
     defer decref_state(state)
@@ -2545,7 +2545,7 @@ pub fn frozen_read(T: type, R: type, self: Frozen(T), f: fn(view: View(T)): R): 
     return f(unsafe { *slot })
 }
 
-pub fn bytes_receiver_needed(self: BytesReceiver): i64 {
+pub fn BytesReceiver.needed(self: BytesReceiver): i64 {
     const state = self.token.state
     internal_lock(state)
     const value = unsafe { (*hdr(state)).h }

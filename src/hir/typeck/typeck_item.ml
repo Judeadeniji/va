@@ -125,7 +125,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
                         Typeck_attrs.attr_name_arg attr
                       else None)
                     item.iattrs;
-                current_item = f.fname.name;
+                current_item = Ast.fn_symbol_name f.fowner f.fname;
                 current_comptime_params =
                   List.filter_map
                     (fun (p : Ast.param) ->
@@ -202,12 +202,13 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
       mk
         (Hir.Item_fn
            {
-             fname = f.fname.name;
+             fname = Ast.fn_symbol_name f.fowner f.fname;
              fvis = Typeck_decls.visibility f.fvis;
              fparams = List.rev !hparams_ref;
              fret = ret;
              fvariadic = variadic;
              fextern = f.fextern;
+             funsafe = f.funsafe;
              flink_libs = Typeck_attrs.link_libs_of_attrs item.iattrs;
              finline = Typeck_attrs.inline_of_attrs item.iattrs;
              fcold = Typeck_attrs.cold_of_attrs item.iattrs;

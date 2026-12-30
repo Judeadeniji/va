@@ -35,7 +35,7 @@ pub struct Child {
 }
 
 /// The operating system process id.
-pub(package) fn child_pid(self: Child): i64 {
+pub fn Child.pid(self: Child): i64 {
     return self.pid
 }
 
@@ -70,7 +70,7 @@ pub fn wait(bd: backdrop.Backdrop, self: Child): i32 | ProcessError | backdrop.B
 
 /// Send signal `signal` to the child. 15 is SIGTERM, 9 is SIGKILL
 /// on Linux.
-pub(package) fn child_kill(self: Child, signal: i32): void | ProcessError {
+pub fn Child.kill(self: Child, signal: i32): void | ProcessError {
     const r = unsafe { __va_host_kill(self.pid, i64(signal)) }
     if r < 0 { return map_error(r) }
     return

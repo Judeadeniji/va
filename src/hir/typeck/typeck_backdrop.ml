@@ -123,21 +123,21 @@ let report ctx span sink =
    lawful element to put in it, so building it is the sink. *)
 let container_bases =
   [
-    "list_init";
-    "list_on_buf";
-    "list_push";
-    "list_append";
-    "list_set";
-    "list_pop";
-    "list_get";
-    "list_view";
-    "map_init";
-    "map_on_buf";
-    "map_str_on_buf";
-    "map_int_on_buf";
-    "map_put";
-    "map_get";
-    "map_entries";
+    "List$init";
+    "List$on_buf";
+    "List$push";
+    "List$append";
+    "List$set";
+    "List$pop";
+    "List$get";
+    "List$view";
+    "Map$init";
+    "Map$on_buf";
+    "Map$str_on_buf";
+    "Map$int_on_buf";
+    "Map$put";
+    "Map$get";
+    "Map$entries";
     "alloc_slice";
     "alloc_slice_init";
     "alloc_slice_uninit";
@@ -154,8 +154,9 @@ let in_stdlib_instantiation ctx =
      container helpers internally; the outer call site in user code
      is where the sink is reported. A user generic wrapper keeps
      its own hash, so its container calls are still checked. *)
-  match String.split_on_char '$' ctx.current_item with
-  | _ :: hash :: _ ->
+  let segments = String.split_on_char '$' ctx.current_item in
+  List.exists
+    (fun hash ->
       List.exists
         (fun m -> hash = String.sub (Digest.to_hex (Digest.string m)) 0 8)
         [
@@ -174,8 +175,8 @@ let in_stdlib_instantiation ctx =
           "testing";
           "thread";
           "time";
-        ]
-  | _ -> false
+        ])
+    segments
 
 let check_container_call ctx span base (fn_ty : Hir.fn_ty) =
   if ctx.module_name = "backdrop" || in_stdlib_instantiation ctx then ()
@@ -193,9 +194,11 @@ let check_container_call ctx span base (fn_ty : Hir.fn_ty) =
    instantiation. *)
 let check_container_name ctx span name fn_ty =
   match String.split_on_char '$' name with
+  | owner :: method_name :: hash :: _
+    when hash = String.sub (Digest.to_hex (Digest.string "collections")) 0 8 ->
+      check_container_call ctx span (owner ^ "$" ^ method_name) fn_ty
   | base :: hash :: _
-    when hash = String.sub (Digest.to_hex (Digest.string "collections")) 0 8
-         || hash = String.sub (Digest.to_hex (Digest.string "mem")) 0 8 ->
+    when hash = String.sub (Digest.to_hex (Digest.string "mem")) 0 8 ->
       check_container_call ctx span base fn_ty
   | _ -> ()
 

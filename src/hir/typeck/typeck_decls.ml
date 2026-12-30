@@ -86,7 +86,24 @@ let collect_decls ctx (file : Ast.file) : decls =
       | Ast.Item_type_alias a ->
           declare `Type a.tname.name a.tname.nspan;
           aliases := (a.tname.name, a.tty) :: !aliases
-      | Ast.Item_fn f -> declare `Value f.fname.name f.fname.nspan
+      | Ast.Item_fn f ->
+          (match (f.fowner, f.fvis) with
+          | None, Ast.Pub_package
+            when List.exists
+                   (fun (param : Ast.param) ->
+                     match param.pdesc with
+                     | Ast.Param_name id -> id.name = "self"
+                     | Ast.Param_pattern _ | Ast.Param_variadic -> false)
+                   f.fsig.params ->
+              warn ctx "W0003" f.fname.nspan
+                ("legacy method definition `" ^ f.fname.name
+               ^ "`: methods are now defined owner-qualified, for \
+                  example                   `pub fn Owner.method(self: \
+                  Owner)`. Run `va fix` for an                   unambiguous \
+                  conversion, or convert it manually; it is \
+                  no                   longer discovered from its name")
+          | _ -> ());
+          declare `Value (Ast.fn_symbol_name f.fowner f.fname) f.fname.nspan
       | Ast.Item_binding b -> (
           match b.bpattern.pat_desc with
           | Ast.Pat_name id -> declare `Value id.name id.nspan
@@ -254,11 +271,12 @@ let fn_symbol ctx (item : Ast.item) =
       in
       Some
         {
-          Name_res.sname = f.fname.name;
+          Name_res.sname = Ast.fn_symbol_name f.fowner f.fname;
           sty = Hir.Ty_fn fn_ty;
           smutable = false;
           skind =
             (if f.fextern <> None then Name_res.Extern_fn
+             else if f.funsafe then Name_res.Unsafe_fn
              else Name_res.Module_fn);
           sdecl = Name_res.Decl_other;
           svis = visibility f.fvis;

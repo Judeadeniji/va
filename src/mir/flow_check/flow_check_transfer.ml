@@ -154,7 +154,7 @@ let sync_method_base path =
   let last = match List.rev path with x :: _ -> x | [] -> "" in
   let base, hash =
     match String.split_on_char '$' last with
-    | b :: h :: _ -> (b, Some h)
+    | owner :: method_name :: h :: _ -> (owner ^ "$" ^ method_name, Some h)
     | _ -> (last, None)
   in
   let sync_hash = String.sub (Digest.to_hex (Digest.string "sync")) 0 8 in
@@ -405,24 +405,24 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                  close() is still owed, while the clone result is a
                  fresh must-consume value. *)
               if
-                (last = "cancel" || last = "cancel_source_cancel")
+                (last = "cancel" || last = "CancelSource$cancel")
                 && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
                 || (last = "clone"
-                   || last = "owned_backdrop_clone"
+                   || last = "OwnedBackdrop$clone"
                    || last = "backdrop"
-                   || last = "owned_backdrop_backdrop")
+                   || last = "OwnedBackdrop$backdrop")
                    && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
                 ||
                 match sync_method_base path with
                 | Some base
                   when (not
-                          (String.ends_with ~suffix:"_deinit" base
+                          (String.ends_with ~suffix:"$deinit" base
                           || base = "deinit"
-                          || String.ends_with ~suffix:"_close" base
+                          || String.ends_with ~suffix:"$close" base
                           || base = "close"))
                        && Mir.is_sync_handle_ty arg.Mir.vty
                        && (arg_index = 0
-                          || String.ends_with ~suffix:"_wait_until" base
+                          || String.ends_with ~suffix:"$wait_until" base
                              && arg_index = 2) ->
                     true
                 | _ -> false
@@ -457,8 +457,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                     ||
                     match sync_method_base path with
                     | Some base ->
-                        String.ends_with ~suffix:"_deinit" base
-                        || String.ends_with ~suffix:"_close" base
+                        String.ends_with ~suffix:"$deinit" base
+                        || String.ends_with ~suffix:"$close" base
                     | None -> false
                   in
                   match value_oblig acc arg with

@@ -577,10 +577,8 @@ let check_container_deinit ctx callee span =
           String.sub (Digest.to_hex (Digest.string "collections")) 0 8
         in
         match String.split_on_char '$' id.name with
-        | base :: hash :: _
-          when hash = collections_hash
-               && (base = "list_deinit" || base = "map_deinit") ->
-            let owner = if base = "list_deinit" then "List" else "Map" in
+        | owner :: "deinit" :: hash :: _
+          when hash = collections_hash && (owner = "List" || owner = "Map") ->
             error ctx "E0400" span
               (Printf.sprintf
                  "`%s.deinit()` requires an unsafe block: it invalidates \

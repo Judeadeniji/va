@@ -221,7 +221,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
           when Typeck_generic_state.type_params_of f.fsig <> [] ->
             Some
               {
-                Hir.mem_name = f.fname.name;
+                Hir.mem_name = Va_syntax.Ast.fn_symbol_name f.fowner f.fname;
                 mem_ty =
                   (if Typeck_generic_state.ret_is_type f.fsig then Hir.Ty_type
                    else Hir.Ty_invalid);
@@ -231,6 +231,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                   | Va_syntax.Ast.Pub -> Hir.Pub
                   | Va_syntax.Ast.Pub_package -> Hir.Pub_package);
                 mem_kind = Hir.Member_template (item, template_env);
+                mem_unsafe = false;
               }
         | _ -> None)
       templates
@@ -239,7 +240,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
   @ List.filter_map
       (fun (item : Hir.item) ->
         match item.Hir.idesc with
-        | Hir.Item_fn { fname; fparams; fret; fvariadic; fvis; _ } ->
+        | Hir.Item_fn { fname; fparams; fret; fvariadic; fvis; funsafe; _ } ->
             Some
               {
                 Hir.mem_name = fname;
@@ -261,6 +262,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                     };
                 mem_vis = fvis;
                 mem_kind = Hir.Member_fn;
+                mem_unsafe = funsafe;
               }
         | Hir.Item_binding { bkind; bpattern; bty; binit; bvis } -> (
             match bpattern.Hir.pdesc with
@@ -317,6 +319,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                             }
                       | None ->
                           Hir.Member_binding { bkind; binit; bconst; breexport });
+                    mem_unsafe = false;
                   }
             | _ -> None)
         | Hir.Item_struct { sname; svis; sfields; slayout; ssynchronized } ->
@@ -326,6 +329,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_ty = Hir.Ty_type;
                 mem_vis = svis;
                 mem_kind = Hir.Member_struct (sfields, slayout, ssynchronized);
+                mem_unsafe = false;
               }
         | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
             Some
@@ -334,6 +338,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_ty = Hir.Ty_type;
                 mem_vis = evis;
                 mem_kind = Hir.Member_enum (eerror, evariants);
+                mem_unsafe = false;
               }
         | Hir.Item_type_alias { tname; tvis; tty } ->
             Some
@@ -342,6 +347,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_ty = tty;
                 mem_vis = tvis;
                 mem_kind = Hir.Member_alias;
+                mem_unsafe = false;
               }
         | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid -> None)
       items

@@ -995,6 +995,7 @@ let run () =
               if config.Cli.dry_run then print_string fixed
               else Driver_package.write_file path fixed)
       | Cli.Fix ->
+          Driver_tooling.fix_methods config;
           fmt config;
           Driver_tooling.lint config;
           if config.Cli.dry_run && not config.Cli.quiet then

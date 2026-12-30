@@ -200,49 +200,25 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
      [duration_from_seconds]) in the type's module and are
      [pub(package)], so the prefixed spelling is not a public
      free function. *)
-  let assoc_prefix = function
-    | "Mutex" -> Some "mutex"
-    | "RwLock" -> Some "rwlock"
-    | "Frozen" -> Some "frozen"
-    | "Channel" -> Some "channel"
-    | "UnboundedChannel" -> Some "unbounded_channel"
-    | "BytesChannel" -> Some "bytes_channel"
-    | "Once" -> Some "once"
-    | "OnceValue" -> Some "once_value"
-    | "Semaphore" -> Some "semaphore"
-    | "WaitGroup" -> Some "waitgroup"
-    | "Condvar" -> Some "condvar"
-    | "List" -> Some "list"
-    | "Map" -> Some "map"
-    | "Bytes" -> Some "bytes"
-    | "String" -> Some "string"
-    | "Duration" -> Some "duration"
-    | "Instant" -> Some "instant"
-    | "Date" -> Some "date"
-    | _ -> None
-  in
   let assoc_call =
     match callee.edesc with
     | Ast.Expr_field (recv, method_id)
-      when List.mem method_id.name
-             [
-               "init";
-               "init_page";
-               "freeze";
-               "freeze_page";
-               "on_buf";
-               "str_on_buf";
-               "int_on_buf";
-               "from_nanos";
-               "from_micros";
-               "from_millis";
-               "from_seconds";
-               "from_days";
-             ] -> (
-        let ctor_name type_name =
-          assoc_prefix type_name
-          |> Option.map (fun p -> p ^ "_" ^ method_id.name)
-        in
+      when match recv.edesc with
+           | Ast.Expr_call _ -> true
+           | _ -> (
+               match path_of_expr recv with
+               | Some path when List.length path >= 2 ->
+                   let owner =
+                     match List.rev path with x :: _ -> x | [] -> ""
+                   in
+                   String.length owner > 0
+                   && owner.[0] >= 'A'
+                   && owner.[0] <= 'Z'
+               | Some [ name ] ->
+                   List.mem_assoc name st.structs
+                   || List.mem_assoc name st.aliases
+               | _ -> false) -> (
+        let ctor_name type_name = Some (type_name ^ "$" ^ method_id.name) in
         match recv.edesc with
         | Ast.Expr_call (type_callee, type_call_args) -> (
             match path_of_expr type_callee with
@@ -418,9 +394,8 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                          one. They are [pub(package)], so the
                          prefixed spelling is not a public free
                          function. *)
-                          (t.tmodule = Some "sync" || t.tvis = Ast.Pub_package)
-                          && String.ends_with ~suffix:("_" ^ method_id.name)
-                               t.tname)
+                          String.ends_with ~suffix:("$" ^ method_id.name)
+                            t.tname)
                           && (not t.tret_type)
                           && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
                              || t.tmodule = st.current_module
@@ -556,51 +531,91 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
           tspan = recv.espan;
         }
   | Ast.Expr_call (callee, args) -> (
-      match path_of_expr callee with
-      | Some [ name ] when String.contains name '$' -> (
-          match String.split_on_char '$' name with
-          | base :: _hash :: encoded -> (
-              match List.find_opt (fun t -> t.tname = base) st.templates with
-              | Some t when List.length encoded = List.length t.ttype_params ->
+      (* Associated constructor [Owner(T).init(...)]: the result type
+         is the owner type, so locals inferred from it carry the type
+         arguments for later method calls. *)
+      match callee.edesc with
+      | Ast.Expr_field (base, _method) -> (
+          match base.edesc with
+          | Ast.Expr_call (type_callee, type_args) -> (
+              match path_of_expr type_callee with
+              | Some path ->
                   let targs =
-                    List.map
-                      (fun seg ->
-                        {
-                          Ast.tdesc = Ast.Ty_name [ ident seg recv.espan ];
-                          tspan = recv.espan;
-                        })
-                      encoded
+                    List.filter_map
+                      (fun (a : Ast.arg) ->
+                        match a.arg_expr.edesc with
+                        | Ast.Expr_type ty -> Some ty
+                        | Ast.Expr_name p ->
+                            Some
+                              {
+                                Ast.tdesc = Ast.Ty_name p;
+                                tspan = a.arg_expr.espan;
+                              }
+                        | _ -> None)
+                      type_args
                   in
-                  let subst =
-                    List.map2
-                      (fun (pname, _) arg -> (pname, arg))
-                      t.ttype_params targs
-                  in
-                  let saved = st.env in
-                  st.env <- Some t;
-                  let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
-                  st.env <- saved;
-                  result
-              | _ -> None)
-          | _ -> None)
-      | Some path -> (
-          match template_of_path st path with
-          | Some t when not t.tret_type -> (
-              match ops.type_args st 0 [] t args recv.espan with
-              | Some targs ->
-                  let subst =
-                    List.map2
-                      (fun (pname, _) arg -> (pname, arg))
-                      t.ttype_params targs
-                  in
-                  let saved = st.env in
-                  st.env <- Some t;
-                  let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
-                  st.env <- saved;
-                  result
+                  if targs = [] then None
+                  else
+                    Some
+                      {
+                        Ast.tdesc =
+                          Ast.Ty_applied
+                            (List.map (fun n -> ident n recv.espan) path, targs);
+                        tspan = recv.espan;
+                      }
               | None -> None)
           | _ -> None)
-      | None -> None)
+      | _ -> (
+          match path_of_expr callee with
+          | Some [ name ] when String.contains name '$' -> (
+              match String.split_on_char '$' name with
+              | owner :: method_name :: _hash :: encoded -> (
+                  match
+                    List.find_opt
+                      (fun t -> t.tname = owner ^ "$" ^ method_name)
+                      st.templates
+                  with
+                  | Some t when List.length encoded = List.length t.ttype_params
+                    ->
+                      let targs =
+                        List.map
+                          (fun seg ->
+                            {
+                              Ast.tdesc = Ast.Ty_name [ ident seg recv.espan ];
+                              tspan = recv.espan;
+                            })
+                          encoded
+                      in
+                      let subst =
+                        List.map2
+                          (fun (pname, _) arg -> (pname, arg))
+                          t.ttype_params targs
+                      in
+                      let saved = st.env in
+                      st.env <- Some t;
+                      let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
+                      st.env <- saved;
+                      result
+                  | _ -> None)
+              | _ -> None)
+          | Some path -> (
+              match template_of_path st path with
+              | Some t when not t.tret_type -> (
+                  match ops.type_args st 0 [] t args recv.espan with
+                  | Some targs ->
+                      let subst =
+                        List.map2
+                          (fun (pname, _) arg -> (pname, arg))
+                          t.ttype_params targs
+                      in
+                      let saved = st.env in
+                      st.env <- Some t;
+                      let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
+                      st.env <- saved;
+                      result
+                  | None -> None)
+              | _ -> None)
+          | None -> None))
   | Ast.Expr_field (recv2, field) -> (
       (* Field receiver such as [self.bytes.push(x)]: resolve the
          field type from the struct registry when the base type is

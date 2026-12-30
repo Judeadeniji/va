@@ -69,17 +69,17 @@ pub fn writer_from_raw(ctx: *u8, write: fn(bd: backdrop.Backdrop, ctx: *u8, data
 }
 
 /// Read up to `buf.len` bytes. Zero means end of input.
-pub(package) fn reader_read(self: *Reader, bd: backdrop.Backdrop, buf: []u8): usize | IoError | backdrop.BackdropError {
+pub fn Reader.read(self: *Reader, bd: backdrop.Backdrop, buf: []u8): usize | IoError | backdrop.BackdropError {
     return self.read_fn(bd, self.ctx, buf)
 }
 
 /// Write some of `data`; the result may be a short count.
-pub(package) fn writer_write(self: *Writer, bd: backdrop.Backdrop, data: []const u8): usize | IoError | backdrop.BackdropError {
+pub fn Writer.write(self: *Writer, bd: backdrop.Backdrop, data: []const u8): usize | IoError | backdrop.BackdropError {
     return self.write_fn(bd, self.ctx, data)
 }
 
 /// Push buffered bytes out now.
-pub(package) fn writer_flush(self: *Writer, bd: backdrop.Backdrop): void | IoError | backdrop.BackdropError {
+pub fn Writer.flush(self: *Writer, bd: backdrop.Backdrop): void | IoError | backdrop.BackdropError {
     return self.flush_fn(bd, self.ctx)
 }
 
@@ -150,12 +150,12 @@ fn slice_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | bac
     return n
 }
 
-pub(package) fn slice_reader_reader(self: *SliceReader): Reader {
+pub fn SliceReader.reader(self: *SliceReader): Reader {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return Reader { ctx: ctx, read_fn: slice_read }
 }
 
-pub(package) fn slice_reader_remaining(self: SliceReader): usize {
+pub fn SliceReader.remaining(self: SliceReader): usize {
     return self.buf.len - self.offset
 }
 
@@ -191,26 +191,26 @@ fn fixed_flush(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.Backd
     return
 }
 
-pub(package) fn fixed_writer_writer(self: *FixedWriter): Writer {
+pub fn FixedWriter.writer(self: *FixedWriter): Writer {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return Writer { ctx: ctx, write_fn: fixed_write, flush_fn: fixed_flush }
 }
 
 /// The bytes written so far.
-pub(package) fn fixed_writer_written(self: FixedWriter): []u8 {
+pub fn FixedWriter.written(self: FixedWriter): []u8 {
     return self.buf[0..self.len]
 }
 
 /// Empty the writer, keeping the buffer. Bytes already viewed
 /// through `written()` keep their contents until overwritten.
-pub(package) fn fixed_writer_reset(self: *FixedWriter): void {
+pub fn FixedWriter.reset(self: *FixedWriter): void {
     self.len = 0
     return
 }
 
 /// Write all of `data`, retrying short writes. Bytes written
 /// before a cancel stay written; the error reports the backdrop.
-pub(package) fn writer_write_all(self: *Writer, bd: backdrop.Backdrop, data: []const u8): void | IoError | backdrop.BackdropError {
+pub fn Writer.write_all(self: *Writer, bd: backdrop.Backdrop, data: []const u8): void | IoError | backdrop.BackdropError {
     var offset: usize = 0
     while offset < data.len {
         const n = self.write(bd, data[offset..data.len])?
@@ -222,7 +222,7 @@ pub(package) fn writer_write_all(self: *Writer, bd: backdrop.Backdrop, data: []c
 
 /// Read until `buf` is full or input ends. End of input before
 /// `buf` is full returns `IoError.UnexpectedEof`.
-pub(package) fn reader_read_exact(self: *Reader, bd: backdrop.Backdrop, buf: []u8): void | IoError | backdrop.BackdropError {
+pub fn Reader.read_exact(self: *Reader, bd: backdrop.Backdrop, buf: []u8): void | IoError | backdrop.BackdropError {
     var offset: usize = 0
     while offset < buf.len {
         const n = self.read(bd, buf[offset..buf.len])?
@@ -234,7 +234,7 @@ pub(package) fn reader_read_exact(self: *Reader, bd: backdrop.Backdrop, buf: []u
 
 /// Copy from `src` through caller-provided `scratch`.
 /// Returns the total number of bytes copied.
-pub(package) fn writer_copy_from(self: *Writer, bd: backdrop.Backdrop, src: *Reader, scratch: []u8): usize | IoError | backdrop.BackdropError {
+pub fn Writer.copy_from(self: *Writer, bd: backdrop.Backdrop, src: *Reader, scratch: []u8): usize | IoError | backdrop.BackdropError {
     var total: usize = 0
     while true {
         const n = src.read(bd, scratch)?

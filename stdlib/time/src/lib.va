@@ -21,54 +21,54 @@ pub struct Duration {
 }
 
 /// `Duration.from_nanos(ns)`.
-pub(package) fn duration_from_nanos(ns: i64): Duration {
+pub fn Duration.from_nanos(ns: i64): Duration {
     return Duration { ns: ns }
 }
 
 /// `Duration.from_micros(us)`.
-pub(package) fn duration_from_micros(us: i64): Duration {
+pub fn Duration.from_micros(us: i64): Duration {
     return Duration { ns: us * NANOS_PER_MICRO }
 }
 
 /// `Duration.from_millis(ms)`.
-pub(package) fn duration_from_millis(ms: i64): Duration {
+pub fn Duration.from_millis(ms: i64): Duration {
     return Duration { ns: ms * NANOS_PER_MILLI }
 }
 
 /// `Duration.from_seconds(s)`.
-pub(package) fn duration_from_seconds(s: i64): Duration {
+pub fn Duration.from_seconds(s: i64): Duration {
     return Duration { ns: s * NANOS_PER_SECOND }
 }
 
 /// Total nanoseconds.
-pub(package) fn duration_nanos(self: Duration): i64 {
+pub fn Duration.nanos(self: Duration): i64 {
     return self.ns
 }
 
 /// Total whole microseconds, truncating toward zero.
-pub(package) fn duration_micros(self: Duration): i64 {
+pub fn Duration.micros(self: Duration): i64 {
     return self.ns / NANOS_PER_MICRO
 }
 
 /// Total whole milliseconds, truncating toward zero.
-pub(package) fn duration_millis(self: Duration): i64 {
+pub fn Duration.millis(self: Duration): i64 {
     return self.ns / NANOS_PER_MILLI
 }
 
 /// Total whole seconds, truncating toward zero.
-pub(package) fn duration_seconds(self: Duration): i64 {
+pub fn Duration.seconds(self: Duration): i64 {
     return self.ns / NANOS_PER_SECOND
 }
 
-pub(package) fn duration_add(self: Duration, other: Duration): Duration {
+pub fn Duration.add(self: Duration, other: Duration): Duration {
     return Duration { ns: self.ns + other.ns }
 }
 
-pub(package) fn duration_sub(self: Duration, other: Duration): Duration {
+pub fn Duration.sub(self: Duration, other: Duration): Duration {
     return Duration { ns: self.ns - other.ns }
 }
 
-pub(package) fn duration_is_zero(self: Duration): bool {
+pub fn Duration.is_zero(self: Duration): bool {
     return self.ns == 0
 }
 
@@ -81,23 +81,23 @@ pub struct Instant {
 
 /// `Instant.from_nanos(ns)`: an instant at `ns` on the caller's
 /// clock scale, for tests and for values read from elsewhere.
-pub(package) fn instant_from_nanos(ns: i64): Instant {
+pub fn Instant.from_nanos(ns: i64): Instant {
     return Instant { ns: ns }
 }
 
 /// Nanoseconds since the clock's epoch. Only meaningful against
 /// instants from the same clock.
-pub(package) fn instant_nanos(self: Instant): i64 {
+pub fn Instant.nanos(self: Instant): i64 {
     return self.ns
 }
 
-pub(package) fn instant_add(self: Instant, d: Duration): Instant {
+pub fn Instant.add(self: Instant, d: Duration): Instant {
     return Instant { ns: self.ns + d.ns }
 }
 
 /// How long after `other` this instant is: `a.diff(b)` is
 /// positive when `a` is after `b`.
-pub(package) fn instant_diff(self: Instant, other: Instant): Duration {
+pub fn Instant.diff(self: Instant, other: Instant): Duration {
     return Duration { ns: self.ns - other.ns }
 }
 
@@ -162,7 +162,7 @@ pub fn days_from_civil(year: i32, month: u8, day: u8): i64 {
 
 /// `Date.from_days(days)`: the civil date `days` after
 /// 1970-01-01.
-pub(package) fn date_from_days(days: i64): Date {
+pub fn Date.from_days(days: i64): Date {
     const z = days + 719468
     const era = floor_div(z, 146097)
     const doe = z - era * 146097
@@ -177,22 +177,22 @@ pub(package) fn date_from_days(days: i64): Date {
 }
 
 /// Days since 1970-01-01.
-pub(package) fn date_to_days(self: Date): i64 {
+pub fn Date.to_days(self: Date): i64 {
     return days_from_civil(self.year, self.month, self.day)
 }
 
-pub(package) fn date_add_days(self: Date, days: i64): Date {
-    return date_from_days(self.to_days() + days)
+pub fn Date.add_days(self: Date, days: i64): Date {
+    return Date.from_days(self.to_days() + days)
 }
 
 /// Days from `other` to this date: positive when this date is
 /// after `other`.
-pub(package) fn date_diff_days(self: Date, other: Date): i64 {
+pub fn Date.diff_days(self: Date, other: Date): i64 {
     return self.to_days() - other.to_days()
 }
 
 /// Day of week, 0 for Sunday through 6 for Saturday.
-pub(package) fn date_weekday(self: Date): u8 {
+pub fn Date.weekday(self: Date): u8 {
     return u8(floor_mod(self.to_days() + 4, 7))
 }
 
@@ -209,7 +209,7 @@ fn put_digits(buf: []u8, offset: usize, value: i64, width: usize): usize {
 
 /// Format as `YYYY-MM-DD` into `buf`. Years outside 0 to 9999
 /// still format with four digits, truncating higher digits.
-pub(package) fn date_format_iso(self: Date, buf: []u8): str | mem.AllocError {
+pub fn Date.format_iso(self: Date, buf: []u8): str | mem.AllocError {
     const date = self
     if buf.len < 10 { return mem.AllocError.OutOfMemory }
     var year = i64(date.year)

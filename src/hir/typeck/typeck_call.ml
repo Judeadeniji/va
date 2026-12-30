@@ -73,105 +73,161 @@ let rec check checker ctx env ~expected (callee : Ast.expr) args span
 
 and check_general checker ctx env ~expected callee args span ~check_expr =
   ignore expected;
-  (* Method sugar: recv.method(args) *)
-  let method_attempt =
+  (* Associated form [Owner.name(args)] for a non-generic
+     owner-qualified definition without a receiver. Generic
+     associated forms are rewritten during generic expansion. *)
+  let assoc_attempt =
     match callee.edesc with
     | Ast.Expr_field (recv, id) -> (
-        let hrecv = check_expr ctx env ~expected:None recv in
-        Typeck_mem_gate.check_invalidation_method ctx hrecv.ety id.name span;
-        match hrecv.ety with
-        | Hir.Ty_module _ -> None
-        | recv_ty
-          when match recv_ty with
-               | Hir.Ty_named path -> (
-                   match T.struct_fields ctx path with
-                   | Some fields ->
-                       List.exists
-                         (fun f ->
-                           f.Hir.fname = id.name
-                           &&
-                           match f.Hir.fty with
-                           | Hir.Ty_fn _ -> true
-                           | _ -> false)
-                         fields
-                   | None -> false)
-               | Hir.Ty_record fields ->
-                   List.exists
-                     (fun (n, ty, _) ->
-                       n = id.name
-                       && match ty with Hir.Ty_fn _ -> true | _ -> false)
-                     fields
-               | _ -> false ->
-            (* A function-typed field is called as a value, not a method. *)
-            None
-        | recv_ty -> (
-            (* A pointer-receiver method implicitly takes the
-               receiver's address; that must not reach into an
-               optional payload. *)
-            let check_receiver (fn_ty : Hir.fn_ty) =
-              match fn_ty.Hir.params with
-              | (_, self_ty, _) :: _
-                when self_ty = Hir.Ty_pointer recv_ty && through_optional recv
-                ->
-                  error_pointer_into_optional ctx recv.espan
-              | (_, self_ty, _) :: _ when self_ty = Hir.Ty_pointer recv_ty -> (
-                  match union_payload_place ctx env ~root_counts:true recv with
-                  | Some kind -> error_pointer_into_union ctx recv.espan kind
-                  | None -> ())
-              | _ -> ()
+        let path =
+          match recv.edesc with
+          | Ast.Expr_name path -> Some (List.map (fun i -> i.Ast.name) path)
+          | _ -> None
+        in
+        match path with
+        | Some path when path <> [] -> (
+            let owner = match List.rev path with x :: _ -> x | [] -> "" in
+            let symbol = owner ^ "$" ^ id.name in
+            let local =
+              match Name_res.lookup_module env symbol with
+              | Some sym -> (
+                  match sym.sty with
+                  | Hir.Ty_fn fn_ty
+                    when not
+                           (match fn_ty.Hir.params with
+                           | (Some "self", _, _) :: _ -> true
+                           | _ -> false) ->
+                      Some (symbol, fn_ty, sym.skind = Name_res.Unsafe_fn)
+                  | _ -> None)
+              | None -> None
             in
-            (* A real imported method wins over the compiler surface
-               table (backdrop/thread packages now define theirs). *)
-            let has_cross_module_method =
-              List.exists
-                (fun (_module_id, members) ->
-                  List.exists
-                    (fun (m : Hir.member) ->
-                      match (m.mem_kind, m.mem_ty, m.mem_vis) with
-                      | ( Hir.Member_fn,
-                          Hir.Ty_fn fn_ty,
-                          (Hir.Pub | Hir.Pub_package) )
-                        when m.mem_name = id.name
-                             || m.mem_vis = Hir.Pub_package
-                                && String.ends_with ~suffix:("_" ^ id.name)
-                                     m.mem_name -> (
-                          match fn_ty.Hir.params with
-                          | (Some "self", self_ty, _) :: _ ->
-                              T.assignable ctx recv_ty self_ty
-                              || self_ty = Hir.Ty_pointer recv_ty
-                              || recv_ty = Hir.Ty_pointer self_ty
-                          | _ -> false)
-                      | _ -> false)
-                    members)
-                ctx.user_modules
-            in
-            match
-              if has_cross_module_method then None
-              else T.method_ty ctx recv_ty id.name
-            with
-            | Some (Hir.Ty_fn fn_ty) ->
-                check_receiver fn_ty;
+            match local with
+            | Some (fname, fn_ty, is_unsafe) ->
+                if is_unsafe && ctx.unsafe_depth = 0 then
+                  error ctx "E0400" span
+                    ("call to unsafe method `" ^ id.name
+                   ^ "` requires an unsafe block");
                 let hargs =
-                  {
-                    Hir.aname = None;
-                    aspread = false;
-                    aexpr = hrecv;
-                    aspan = recv.espan;
-                  }
-                  :: check_args_against ctx env span fn_ty args ~check_expr
-                       ~skip_first:false
+                  check_args_against ctx env span fn_ty args ~check_expr
+                    ~skip_first:false
                 in
                 Some
                   (Typeck_call_fmt.mk fn_ty.Hir.ret
                      (Hir.Expr_call
-                        ( Hir.Call_method,
+                        ( Hir.Call_normal,
                           Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
-                            (Hir.Expr_field (hrecv, id.name))
-                            callee.espan,
+                            (Hir.Expr_name [ fname ]) callee.espan,
                           hargs ))
                      span)
-            | Some _ | None -> (
-                (* Free function with self first parameter (D-FUN-4/6).
+            | None -> None)
+        | _ -> None)
+    | _ -> None
+  in
+  match assoc_attempt with
+  | Some result -> result
+  | None -> (
+      (* Method sugar: recv.method(args) *)
+      let method_attempt =
+        match callee.edesc with
+        | Ast.Expr_field (recv, id) -> (
+            let hrecv = check_expr ctx env ~expected:None recv in
+            Typeck_mem_gate.check_invalidation_method ctx hrecv.ety id.name span;
+            match hrecv.ety with
+            | Hir.Ty_module _ -> None
+            | recv_ty
+              when match recv_ty with
+                   | Hir.Ty_named path -> (
+                       match T.struct_fields ctx path with
+                       | Some fields ->
+                           List.exists
+                             (fun f ->
+                               f.Hir.fname = id.name
+                               &&
+                               match f.Hir.fty with
+                               | Hir.Ty_fn _ -> true
+                               | _ -> false)
+                             fields
+                       | None -> false)
+                   | Hir.Ty_record fields ->
+                       List.exists
+                         (fun (n, ty, _) ->
+                           n = id.name
+                           && match ty with Hir.Ty_fn _ -> true | _ -> false)
+                         fields
+                   | _ -> false ->
+                (* A function-typed field is called as a value, not a method. *)
+                None
+            | recv_ty -> (
+                (* A pointer-receiver method implicitly takes the
+               receiver's address; that must not reach into an
+               optional payload. *)
+                let check_receiver (fn_ty : Hir.fn_ty) =
+                  match fn_ty.Hir.params with
+                  | (_, self_ty, _) :: _
+                    when self_ty = Hir.Ty_pointer recv_ty
+                         && through_optional recv ->
+                      error_pointer_into_optional ctx recv.espan
+                  | (_, self_ty, _) :: _ when self_ty = Hir.Ty_pointer recv_ty
+                    -> (
+                      match
+                        union_payload_place ctx env ~root_counts:true recv
+                      with
+                      | Some kind ->
+                          error_pointer_into_union ctx recv.espan kind
+                      | None -> ())
+                  | _ -> ()
+                in
+                (* A real imported method wins over the compiler surface
+               table (backdrop/thread packages now define theirs). *)
+                let has_cross_module_method =
+                  List.exists
+                    (fun (_module_id, members) ->
+                      List.exists
+                        (fun (m : Hir.member) ->
+                          match (m.mem_kind, m.mem_ty, m.mem_vis) with
+                          | ( Hir.Member_fn,
+                              Hir.Ty_fn fn_ty,
+                              (Hir.Pub | Hir.Pub_package) )
+                            when m.mem_name = id.name
+                                 || String.ends_with ~suffix:("$" ^ id.name)
+                                      m.mem_name -> (
+                              match fn_ty.Hir.params with
+                              | (Some "self", self_ty, _) :: _ ->
+                                  T.assignable ctx recv_ty self_ty
+                                  || self_ty = Hir.Ty_pointer recv_ty
+                                  || recv_ty = Hir.Ty_pointer self_ty
+                              | _ -> false)
+                          | _ -> false)
+                        members)
+                    ctx.user_modules
+                in
+                match
+                  if has_cross_module_method then None
+                  else T.method_ty ctx recv_ty id.name
+                with
+                | Some (Hir.Ty_fn fn_ty) ->
+                    check_receiver fn_ty;
+                    let hargs =
+                      {
+                        Hir.aname = None;
+                        aspread = false;
+                        aexpr = hrecv;
+                        aspan = recv.espan;
+                      }
+                      :: check_args_against ctx env span fn_ty args ~check_expr
+                           ~skip_first:false
+                    in
+                    Some
+                      (Typeck_call_fmt.mk fn_ty.Hir.ret
+                         (Hir.Expr_call
+                            ( Hir.Call_method,
+                              Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
+                                (Hir.Expr_field (hrecv, id.name))
+                                callee.espan,
+                              hargs ))
+                         span)
+                | Some _ | None -> (
+                    (* Free function with self first parameter (D-FUN-4/6).
                    When several owners in one module share a method
                    name ([allocator], [reset], [deinit]) the defining
                    functions cannot all carry that name, so a
@@ -179,168 +235,65 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                    prefixed by owner ([arena_reset]); the receiver
                    type selects it, here and across modules. The
                    prefixed name is not a public free function. *)
-                let local_candidate =
-                  let matches ~require_self (sym : Name_res.symbol) =
-                    match sym.sty with
-                    | Hir.Ty_fn fn_ty -> (
-                        match fn_ty.Hir.params with
-                        | (pname, self_ty, _) :: _
-                          when ((not require_self) || pname = Some "self")
-                               && (T.assignable ctx recv_ty self_ty
-                                  || self_ty = Hir.Ty_pointer recv_ty
-                                  || recv_ty = Hir.Ty_pointer self_ty) ->
-                            Some (sym.sname, fn_ty)
-                        | _ -> None)
-                    | _ -> None
-                  in
-                  match Name_res.lookup_module env id.name with
-                  | Some sym -> (
-                      match matches ~require_self:false sym with
-                      | Some _ as hit -> hit
+                    let local_candidate =
+                      let matches ~require_self (sym : Name_res.symbol) =
+                        match sym.sty with
+                        | Hir.Ty_fn fn_ty -> (
+                            match fn_ty.Hir.params with
+                            | (pname, self_ty, _) :: _
+                              when ((not require_self) || pname = Some "self")
+                                   && (T.assignable ctx recv_ty self_ty
+                                      || self_ty = Hir.Ty_pointer recv_ty
+                                      || recv_ty = Hir.Ty_pointer self_ty) ->
+                                Some
+                                  ( sym.sname,
+                                    fn_ty,
+                                    sym.skind = Name_res.Unsafe_fn )
+                            | _ -> None)
+                        | _ -> None
+                      in
+                      match Name_res.lookup_module env id.name with
+                      | Some sym -> (
+                          match matches ~require_self:false sym with
+                          | Some _ as hit -> hit
+                          | None ->
+                              List.find_map
+                                (fun (sym : Name_res.symbol) ->
+                                  if
+                                    String.ends_with ~suffix:("$" ^ id.name)
+                                      sym.sname
+                                  then matches ~require_self:true sym
+                                  else None)
+                                (Name_res.module_symbols env))
                       | None ->
                           List.find_map
-                            (fun sym ->
+                            (fun (sym : Name_res.symbol) ->
                               if
-                                sym.Name_res.svis = Hir.Pub_package
-                                && String.ends_with ~suffix:("_" ^ id.name)
-                                     sym.sname
+                                String.ends_with ~suffix:("$" ^ id.name)
+                                  sym.sname
                               then matches ~require_self:true sym
                               else None)
-                            (Name_res.module_symbols env))
-                  | None ->
-                      List.find_map
-                        (fun sym ->
-                          if
-                            sym.Name_res.svis = Hir.Pub_package
-                            && String.ends_with ~suffix:("_" ^ id.name)
-                                 sym.sname
-                          then matches ~require_self:true sym
-                          else None)
-                        (Name_res.module_symbols env)
-                in
-                match local_candidate with
-                | Some (fname, fn_ty) ->
-                    check_receiver fn_ty;
-                    Typeck_backdrop.check_container_name ctx span fname fn_ty;
-                    let hargs =
-                      check_args_against ctx env span fn_ty args ~check_expr
-                        ~skip_first:true
+                            (Name_res.module_symbols env)
                     in
-                    Some
-                      (Typeck_call_fmt.mk fn_ty.Hir.ret
-                         (Hir.Expr_call
-                            ( Hir.Call_method,
-                              Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
-                                (Hir.Expr_field (hrecv, fname))
-                                callee.espan,
-                              {
-                                Hir.aname = None;
-                                aspread = false;
-                                aexpr = hrecv;
-                                aspan = recv.espan;
-                              }
-                              :: hargs ))
-                         span)
-                | None -> (
-                    (* Cross-module method: a pub free function in an
-                       imported module whose first parameter is [self]
-                       of the receiver type. Identity is the defining
-                       module, carried in the field name for MIR. *)
-                    let name_matches (m : Hir.member) =
-                      let mname = m.mem_name in
-                      mname = id.name
-                      || m.mem_vis = Hir.Pub_package
-                         && String.ends_with ~suffix:("_" ^ id.name) mname
-                      ||
-                      (* Concrete sync atomic types share method names
-                         ([load], [fetch_add], ...) that VA free
-                         functions cannot overload, so their defining
-                         functions are prefixed by type
-                         ([atomic_i64_load]) and selected here by the
-                         receiver type. *)
-                      (match
-                         match recv_ty with
-                         | Hir.Ty_pointer inner -> inner
-                         | other -> other
-                       with
-                        | Hir.Ty_named path ->
-                            (* Sync types share method names ([with],
-                               [deinit], [share], ...) that VA free
-                               functions cannot overload, so defining
-                               functions are prefixed by type
-                               ([mutex_with], [once_call], atomics
-                               likewise) and selected by receiver. *)
-                            List.mem "sync" path
-                            || List.exists
-                                 (fun n ->
-                                   String.contains n '$'
-                                   &&
-                                   let base =
-                                     String.sub n 0 (String.index n '$')
-                                   in
-                                   List.mem base
-                                     [
-                                       "Mutex";
-                                       "RwLock";
-                                       "Frozen";
-                                       "Sender";
-                                       "Receiver";
-                                       "OnceValue";
-                                     ])
-                                 path
-                        | _ -> false)
-                      && String.length mname > String.length id.name + 1
-                      && String.sub mname
-                           (String.length mname - String.length id.name - 1)
-                           (String.length id.name + 1)
-                         = "_" ^ id.name
-                    in
-                    let candidates =
-                      List.concat_map
-                        (fun (module_id, members) ->
-                          List.filter_map
-                            (fun (m : Hir.member) ->
-                              match (m.mem_kind, m.mem_ty, m.mem_vis) with
-                              | ( Hir.Member_fn,
-                                  Hir.Ty_fn fn_ty,
-                                  (Hir.Pub | Hir.Pub_package) )
-                                when name_matches m -> (
-                                  match fn_ty.Hir.params with
-                                  | (Some "self", self_ty, _) :: _
-                                    when T.assignable ctx recv_ty self_ty
-                                         || self_ty = Hir.Ty_pointer recv_ty
-                                         || recv_ty = Hir.Ty_pointer self_ty ->
-                                      Some (module_id, m.mem_name, fn_ty)
-                                  | _ -> None)
-                              | _ -> None)
-                            members)
-                        ctx.user_modules
-                    in
-                    match candidates with
-                    | (module_id, mem_name, fn_ty) :: _ ->
+                    match local_candidate with
+                    | Some (fname, fn_ty, is_unsafe) ->
+                        if is_unsafe && ctx.unsafe_depth = 0 then
+                          error ctx "E0400" span
+                            ("call to unsafe method `" ^ id.name
+                           ^ "` requires an unsafe block");
                         check_receiver fn_ty;
-                        let ctx =
-                          if List.mem mem_name Typeck_race.sync_callback_bases
-                          then { ctx with callback_place = true }
-                          else ctx
-                        in
-                        Typeck_backdrop.check_container_call ctx span mem_name
+                        Typeck_backdrop.check_container_name ctx span fname
                           fn_ty;
                         let hargs =
                           check_args_against ctx env span fn_ty args ~check_expr
                             ~skip_first:true
                         in
-                        if String.contains module_id 's' then
-                          Typeck_race.check_sync ctx env span mem_name fn_ty
-                            (hrecv
-                            :: List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
                         Some
                           (Typeck_call_fmt.mk fn_ty.Hir.ret
                              (Hir.Expr_call
                                 ( Hir.Call_method,
                                   Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
-                                    (Hir.Expr_field
-                                       (hrecv, module_id ^ "\x00" ^ mem_name))
+                                    (Hir.Expr_field (hrecv, fname))
                                     callee.espan,
                                   {
                                     Hir.aname = None;
@@ -350,245 +303,340 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                                   }
                                   :: hargs ))
                              span)
-                    | [] -> None))))
-    | _ -> None
-  in
-  match method_attempt with
-  | Some result -> result
-  | None -> (
-      let hcallee =
-        check_expr
-          { ctx with direct_builtin_call = true }
-          env ~expected:None callee
+                    | None -> (
+                        (* Cross-module method: a pub free function in an
+                       imported module whose first parameter is [self]
+                       of the receiver type. Identity is the defining
+                       module, carried in the field name for MIR. *)
+                        let name_matches (m : Hir.member) =
+                          m.mem_name = id.name
+                          || String.ends_with ~suffix:("$" ^ id.name) m.mem_name
+                        in
+                        let candidates =
+                          List.concat_map
+                            (fun (module_id, members) ->
+                              List.filter_map
+                                (fun (m : Hir.member) ->
+                                  match (m.mem_kind, m.mem_ty, m.mem_vis) with
+                                  | ( Hir.Member_fn,
+                                      Hir.Ty_fn fn_ty,
+                                      (Hir.Pub | Hir.Pub_package) )
+                                    when name_matches m
+                                         && (m.mem_vis = Hir.Pub
+                                            || T.is_same_package ctx module_id)
+                                    -> (
+                                      match fn_ty.Hir.params with
+                                      | (Some "self", self_ty, _) :: _
+                                        when T.assignable ctx recv_ty self_ty
+                                             || self_ty = Hir.Ty_pointer recv_ty
+                                             || recv_ty = Hir.Ty_pointer self_ty
+                                        ->
+                                          Some
+                                            ( module_id,
+                                              m.mem_name,
+                                              fn_ty,
+                                              m.mem_unsafe )
+                                      | _ -> None)
+                                  | _ -> None)
+                                members)
+                            ctx.user_modules
+                        in
+                        match candidates with
+                        | (module_id, mem_name, fn_ty, is_unsafe) :: _ ->
+                            if is_unsafe && ctx.unsafe_depth = 0 then
+                              error ctx "E0400" span
+                                ("call to unsafe method `" ^ id.name
+                               ^ "` requires an unsafe block");
+                            check_receiver fn_ty;
+                            let ctx =
+                              if
+                                List.mem mem_name
+                                  Typeck_race.sync_callback_bases
+                              then { ctx with callback_place = true }
+                              else ctx
+                            in
+                            Typeck_backdrop.check_container_call ctx span
+                              mem_name fn_ty;
+                            let hargs =
+                              check_args_against ctx env span fn_ty args
+                                ~check_expr ~skip_first:true
+                            in
+                            if String.contains module_id 's' then
+                              Typeck_race.check_sync ctx env span mem_name fn_ty
+                                (hrecv
+                                :: List.map (fun (a : Hir.arg) -> a.aexpr) hargs
+                                );
+                            Some
+                              (Typeck_call_fmt.mk fn_ty.Hir.ret
+                                 (Hir.Expr_call
+                                    ( Hir.Call_method,
+                                      Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
+                                        (Hir.Expr_field
+                                           (hrecv, module_id ^ "\x00" ^ mem_name))
+                                        callee.espan,
+                                      {
+                                        Hir.aname = None;
+                                        aspread = false;
+                                        aexpr = hrecv;
+                                        aspan = recv.espan;
+                                      }
+                                      :: hargs ))
+                                 span)
+                        | [] -> None))))
+        | _ -> None
       in
-      let callee_kind =
-        match callee.edesc with
-        | Ast.Expr_name [ id ] -> (
-            match Name_res.lookup env id.name with
-            | Some sym when sym.skind = Name_res.Extern_fn ->
-                if ctx.unsafe_depth = 0 then
-                  error ctx "E0400" span
-                    ("call to extern function `" ^ id.name
-                   ^ "` requires an unsafe block");
-                Hir.Call_extern
-            | _ -> Hir.Call_normal)
-        | _ -> Hir.Call_normal
-      in
-      (* Comptime parameter arguments must be compile-time evaluable,
+      match method_attempt with
+      | Some result -> result
+      | None -> (
+          let hcallee =
+            check_expr
+              { ctx with direct_builtin_call = true }
+              env ~expected:None callee
+          in
+          let callee_kind =
+            match callee.edesc with
+            | Ast.Expr_name [ id ] -> (
+                match Name_res.lookup env id.name with
+                | Some sym when sym.skind = Name_res.Unsafe_fn ->
+                    if ctx.unsafe_depth = 0 then
+                      error ctx "E0400" span
+                        ("call to unsafe function `" ^ id.name
+                       ^ "` requires an unsafe block");
+                    Hir.Call_normal
+                | Some sym when sym.skind = Name_res.Extern_fn ->
+                    if ctx.unsafe_depth = 0 then
+                      error ctx "E0400" span
+                        ("call to extern function `" ^ id.name
+                       ^ "` requires an unsafe block");
+                    Hir.Call_extern
+                | _ -> Hir.Call_normal)
+            | _ -> Hir.Call_normal
+          in
+          (* Comptime parameter arguments must be compile-time evaluable,
          however the callee was reached: direct, aliased, imported, or
          method. The callee type carries the comptime flags. *)
-      (match hcallee.ety with
-      | Hir.Ty_fn fn_ty ->
-          List.iteri
-            (fun i (a : Ast.arg) ->
-              let param =
-                match a.arg_name with
-                | Some nid ->
-                    List.find_opt
-                      (fun (n, _, _) -> n = Some nid.name)
-                      fn_ty.Hir.params
-                | None -> List.nth_opt fn_ty.Hir.params i
-              in
-              match param with
-              | Some (Some n, _, _) when List.mem n fn_ty.Hir.comptime_params
-                -> (
-                  match
-                    ( a.arg_expr.Ast.edesc,
-                      Typeck_stmt_const.eval_const_init ctx a.arg_expr )
-                  with
-                  | Ast.Expr_name [ id ], _
-                    when List.mem id.name ctx.current_comptime_params ->
-                      ()
-                  | _, Ok _ -> ()
-                  | _, Error reason ->
-                      error ctx "E0318" a.arg_span
-                        (match reason with
-                        | Some msg ->
-                            "argument for comptime parameter `" ^ n
-                            ^ "` cannot be computed at compile time: " ^ msg
-                        | None ->
-                            "argument for comptime parameter `" ^ n
-                            ^ "` must be compile-time evaluable"))
-              | _ -> ())
-            args
-      | _ -> ());
-      match hcallee.ety with
-      | Hir.Ty_fn fn_ty ->
-          (* thread.spawn / thread.scope return-type refinement *)
-          let is_thread member =
-            let head_is_thread head =
-              head = "\x00thread"
-              ||
-              match Name_res.lookup env head with
-              | Some sym -> sym.sty = Hir.Ty_module "thread"
-              | None -> List.assoc_opt head ctx.import_aliases = Some "thread"
-            in
-            match callee.edesc with
-            | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, m) ->
-                head_is_thread id.name && m.name = member
-            | Ast.Expr_name [ a; b ] -> head_is_thread a.name && b.name = member
-            | Ast.Expr_name [ a ] when member = "parallel_chunks" -> (
-                (* Generic expansion rewrites [thread.parallel_chunks]
+          (match hcallee.ety with
+          | Hir.Ty_fn fn_ty ->
+              List.iteri
+                (fun i (a : Ast.arg) ->
+                  let param =
+                    match a.arg_name with
+                    | Some nid ->
+                        List.find_opt
+                          (fun (n, _, _) -> n = Some nid.name)
+                          fn_ty.Hir.params
+                    | None -> List.nth_opt fn_ty.Hir.params i
+                  in
+                  match param with
+                  | Some (Some n, _, _)
+                    when List.mem n fn_ty.Hir.comptime_params -> (
+                      match
+                        ( a.arg_expr.Ast.edesc,
+                          Typeck_stmt_const.eval_const_init ctx a.arg_expr )
+                      with
+                      | Ast.Expr_name [ id ], _
+                        when List.mem id.name ctx.current_comptime_params ->
+                          ()
+                      | _, Ok _ -> ()
+                      | _, Error reason ->
+                          error ctx "E0318" a.arg_span
+                            (match reason with
+                            | Some msg ->
+                                "argument for comptime parameter `" ^ n
+                                ^ "` cannot be computed at compile time: " ^ msg
+                            | None ->
+                                "argument for comptime parameter `" ^ n
+                                ^ "` must be compile-time evaluable"))
+                  | _ -> ())
+                args
+          | _ -> ());
+          match hcallee.ety with
+          | Hir.Ty_fn fn_ty ->
+              (* thread.spawn / thread.scope return-type refinement *)
+              let is_thread member =
+                let head_is_thread head =
+                  head = "\x00thread"
+                  ||
+                  match Name_res.lookup env head with
+                  | Some sym -> sym.sty = Hir.Ty_module "thread"
+                  | None ->
+                      List.assoc_opt head ctx.import_aliases = Some "thread"
+                in
+                match callee.edesc with
+                | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, m) ->
+                    head_is_thread id.name && m.name = member
+                | Ast.Expr_name [ a; b ] ->
+                    head_is_thread a.name && b.name = member
+                | Ast.Expr_name [ a ] when member = "parallel_chunks" -> (
+                    (* Generic expansion rewrites [thread.parallel_chunks]
                    to its mangled instantiation name
                    [parallel_chunks$<module-hash>$...] before this
                    check, so recognize that form too. The hash
                    segment distinguishes it from a user generic of
                    the same name in the caller's module. *)
-                match String.split_on_char '$' a.name with
-                | "parallel_chunks" :: hash :: _ :: _ ->
-                    String.length hash = 8
-                    && String.for_all
-                         (fun c ->
-                           (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
-                         hash
-                | _ -> false)
-            | _ -> false
-          in
-          if
-            (is_thread "spawn" || is_thread "scope"
-            || is_thread "parallel_chunks")
-            && not
-                 ((ctx.target.Va_base.Target.arch = Va_base.Target.X86_64
-                  || ctx.target.Va_base.Target.arch = Va_base.Target.Aarch64)
-                 && ctx.target.Va_base.Target.os = Va_base.Target.Linux)
-          then
-            error ctx "E0300" span
-              "threads are only supported on Linux x86_64 and aarch64 for now. \
-               This target has no thread runtime yet, so thread.spawn, \
-               thread.scope, and thread.parallel_chunks cannot run here";
-          if is_thread "spawn" then (
-            let hargs =
-              List.map
-                (fun (a : Ast.arg) ->
-                  {
-                    Hir.aname = None;
-                    aspread = a.arg_spread;
-                    aexpr = check_expr ctx env ~expected:None a.arg_expr;
-                    aspan = a.arg_span;
-                  })
-                args
-            in
-            Typeck_race.check_spawn ctx env span
-              (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
-            let inner =
-              match hargs with
-              | { Hir.aexpr = { Hir.ety = Hir.Ty_fn f; _ }; _ } :: _ ->
-                  f.Hir.ret
-              | _ -> Hir.Ty_void
-            in
-            let callee_ty =
-              Hir.Ty_fn
-                {
-                  Hir.params =
-                    List.mapi
-                      (fun i (a : Hir.arg) ->
-                        ( Some (if i = 0 then "f" else "args"),
-                          a.Hir.aexpr.ety,
-                          false ))
-                      hargs;
-                  ret = Hir.Ty_join_handle inner;
-                  variadic = false;
-                  comptime_params = [];
-                }
-            in
-            Typeck_call_fmt.mk (Hir.Ty_join_handle inner)
-              (Hir.Expr_call
-                 (Hir.Call_normal, { hcallee with Hir.ety = callee_ty }, hargs))
-              span)
-          else if is_thread "scope" then
-            let ctx =
-              { ctx with thread_scope_depth = ctx.thread_scope_depth + 1 }
-            in
-            let hargs =
-              List.map
-                (fun (a : Ast.arg) ->
-                  {
-                    Hir.aname = None;
-                    aspread = a.arg_spread;
-                    aexpr = check_expr ctx env ~expected:None a.arg_expr;
-                    aspan = a.arg_span;
-                  })
-                args
-            in
-            let ret =
-              match hargs with
-              | { Hir.aexpr = { Hir.ety = Hir.Ty_fn f; _ }; _ } :: _ ->
-                  f.Hir.ret
-              | { Hir.aexpr; _ } :: _ -> aexpr.Hir.ety
-              | [] -> Hir.Ty_void
-            in
-            let callee_ty =
-              Hir.Ty_fn
-                {
-                  Hir.params =
-                    List.map
-                      (fun (a : Hir.arg) -> (Some "f", a.Hir.aexpr.ety, false))
-                      hargs;
-                  ret;
-                  variadic = false;
-                  comptime_params = [];
-                }
-            in
-            Typeck_call_fmt.mk ret
-              (Hir.Expr_call
-                 (Hir.Call_normal, { hcallee with Hir.ety = callee_ty }, hargs))
-              span
-          else
-            let sync_base = Typeck_race.sync_base_of_callee callee in
-            let ctx =
-              match sync_base with
-              | Some base when List.mem base Typeck_race.sync_callback_bases ->
-                  { ctx with callback_place = true }
-              | _ -> ctx
-            in
-            let hargs =
-              check_args_against ctx env span fn_ty args ~check_expr
-                ~skip_first:false
-            in
-            (* A bare [...] variadic exists only on extern
+                    match String.split_on_char '$' a.name with
+                    | "parallel_chunks" :: hash :: _ :: _ ->
+                        String.length hash = 8
+                        && String.for_all
+                             (fun c ->
+                               (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+                             hash
+                    | _ -> false)
+                | _ -> false
+              in
+              if
+                (is_thread "spawn" || is_thread "scope"
+                || is_thread "parallel_chunks")
+                && not
+                     ((ctx.target.Va_base.Target.arch = Va_base.Target.X86_64
+                      || ctx.target.Va_base.Target.arch = Va_base.Target.Aarch64
+                      )
+                     && ctx.target.Va_base.Target.os = Va_base.Target.Linux)
+              then
+                error ctx "E0300" span
+                  "threads are only supported on Linux x86_64 and aarch64 for \
+                   now. This target has no thread runtime yet, so \
+                   thread.spawn, thread.scope, and thread.parallel_chunks \
+                   cannot run here";
+              if is_thread "spawn" then (
+                let hargs =
+                  List.map
+                    (fun (a : Ast.arg) ->
+                      {
+                        Hir.aname = None;
+                        aspread = a.arg_spread;
+                        aexpr = check_expr ctx env ~expected:None a.arg_expr;
+                        aspan = a.arg_span;
+                      })
+                    args
+                in
+                Typeck_race.check_spawn ctx env span
+                  (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
+                let inner =
+                  match hargs with
+                  | { Hir.aexpr = { Hir.ety = Hir.Ty_fn f; _ }; _ } :: _ ->
+                      f.Hir.ret
+                  | _ -> Hir.Ty_void
+                in
+                let callee_ty =
+                  Hir.Ty_fn
+                    {
+                      Hir.params =
+                        List.mapi
+                          (fun i (a : Hir.arg) ->
+                            ( Some (if i = 0 then "f" else "args"),
+                              a.Hir.aexpr.ety,
+                              false ))
+                          hargs;
+                      ret = Hir.Ty_join_handle inner;
+                      variadic = false;
+                      comptime_params = [];
+                    }
+                in
+                Typeck_call_fmt.mk (Hir.Ty_join_handle inner)
+                  (Hir.Expr_call
+                     ( Hir.Call_normal,
+                       { hcallee with Hir.ety = callee_ty },
+                       hargs ))
+                  span)
+              else if is_thread "scope" then
+                let ctx =
+                  { ctx with thread_scope_depth = ctx.thread_scope_depth + 1 }
+                in
+                let hargs =
+                  List.map
+                    (fun (a : Ast.arg) ->
+                      {
+                        Hir.aname = None;
+                        aspread = a.arg_spread;
+                        aexpr = check_expr ctx env ~expected:None a.arg_expr;
+                        aspan = a.arg_span;
+                      })
+                    args
+                in
+                let ret =
+                  match hargs with
+                  | { Hir.aexpr = { Hir.ety = Hir.Ty_fn f; _ }; _ } :: _ ->
+                      f.Hir.ret
+                  | { Hir.aexpr; _ } :: _ -> aexpr.Hir.ety
+                  | [] -> Hir.Ty_void
+                in
+                let callee_ty =
+                  Hir.Ty_fn
+                    {
+                      Hir.params =
+                        List.map
+                          (fun (a : Hir.arg) ->
+                            (Some "f", a.Hir.aexpr.ety, false))
+                          hargs;
+                      ret;
+                      variadic = false;
+                      comptime_params = [];
+                    }
+                in
+                Typeck_call_fmt.mk ret
+                  (Hir.Expr_call
+                     ( Hir.Call_normal,
+                       { hcallee with Hir.ety = callee_ty },
+                       hargs ))
+                  span
+              else
+                let sync_base = Typeck_race.sync_base_of_callee callee in
+                let ctx =
+                  match sync_base with
+                  | Some base when List.mem base Typeck_race.sync_callback_bases
+                    ->
+                      { ctx with callback_place = true }
+                  | _ -> ctx
+                in
+                let hargs =
+                  check_args_against ctx env span fn_ty args ~check_expr
+                    ~skip_first:false
+                in
+                (* A bare [...] variadic exists only on extern
                declarations, so arguments past the fixed parameters
                cross the C boundary with no declared type to check
                at the declaration. Reject vectors there directly. *)
-            if fn_ty.Hir.variadic then
-              List.iteri
-                (fun i (a : Hir.arg) ->
-                  if i >= List.length fn_ty.Hir.params then
-                    match
-                      Typeck_attrs.vec_in_type ctx [] a.Hir.aexpr.Hir.ety
-                    with
-                    | Some vec_ty ->
-                        error ctx "E0300" a.Hir.aspan
-                          (Typeck_attrs.vec_c_boundary_message vec_ty)
-                    | None -> ())
-                hargs;
-            (match sync_base with
-            | Some base ->
-                Typeck_race.check_sync ctx env span base fn_ty
-                  (List.map (fun (a : Hir.arg) -> a.aexpr) hargs)
-            | None -> ());
-            Typeck_backdrop.check_container_callee ctx span callee fn_ty;
-            if is_thread "parallel_chunks" then
-              Typeck_race.check_parallel ctx env span fn_ty
-                (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
-            Typeck_call_fmt.mk fn_ty.Hir.ret
-              (Hir.Expr_call (callee_kind, hcallee, hargs))
-              span
-      | Hir.Ty_invalid ->
-          let hargs =
-            List.map
-              (fun (a : Ast.arg) ->
-                {
-                  Hir.aname = None;
-                  aspread = a.arg_spread;
-                  aexpr = check_expr ctx env ~expected:None a.arg_expr;
-                  aspan = a.arg_span;
-                })
-              args
-          in
-          Typeck_call_fmt.mk Hir.Ty_invalid
-            (Hir.Expr_call (callee_kind, hcallee, hargs))
-            span
-      | t ->
-          error ctx "E0301" callee.espan
-            ("value of type " ^ Hir_pp.ty_to_string t ^ " is not callable");
-          Typeck_call_fmt.mk Hir.Ty_invalid Hir.Expr_invalid span)
+                if fn_ty.Hir.variadic then
+                  List.iteri
+                    (fun i (a : Hir.arg) ->
+                      if i >= List.length fn_ty.Hir.params then
+                        match
+                          Typeck_attrs.vec_in_type ctx [] a.Hir.aexpr.Hir.ety
+                        with
+                        | Some vec_ty ->
+                            error ctx "E0300" a.Hir.aspan
+                              (Typeck_attrs.vec_c_boundary_message vec_ty)
+                        | None -> ())
+                    hargs;
+                (match sync_base with
+                | Some base ->
+                    Typeck_race.check_sync ctx env span base fn_ty
+                      (List.map (fun (a : Hir.arg) -> a.aexpr) hargs)
+                | None -> ());
+                Typeck_backdrop.check_container_callee ctx span callee fn_ty;
+                if is_thread "parallel_chunks" then
+                  Typeck_race.check_parallel ctx env span fn_ty
+                    (List.map (fun (a : Hir.arg) -> a.aexpr) hargs);
+                Typeck_call_fmt.mk fn_ty.Hir.ret
+                  (Hir.Expr_call (callee_kind, hcallee, hargs))
+                  span
+          | Hir.Ty_invalid ->
+              let hargs =
+                List.map
+                  (fun (a : Ast.arg) ->
+                    {
+                      Hir.aname = None;
+                      aspread = a.arg_spread;
+                      aexpr = check_expr ctx env ~expected:None a.arg_expr;
+                      aspan = a.arg_span;
+                    })
+                  args
+              in
+              Typeck_call_fmt.mk Hir.Ty_invalid
+                (Hir.Expr_call (callee_kind, hcallee, hargs))
+                span
+          | t ->
+              error ctx "E0301" callee.espan
+                ("value of type " ^ Hir_pp.ty_to_string t ^ " is not callable");
+              Typeck_call_fmt.mk Hir.Ty_invalid Hir.Expr_invalid span))

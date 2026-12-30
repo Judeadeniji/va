@@ -101,13 +101,13 @@ pub fn with_cancel(alloc: mem.Allocator): [OwnedBackdrop, CancelSource] | mem.Al
 
 /// The view to hand to a blocking operation. Borrowing: the owned
 /// handle stays live and must still be closed exactly once.
-pub(package) fn owned_backdrop_backdrop(self: OwnedBackdrop): Backdrop {
+pub fn OwnedBackdrop.backdrop(self: OwnedBackdrop): Backdrop {
     return Backdrop { node: self.node, reserved: unsafe { @ptr_cast(0) } }
 }
 
 /// Another ownership reference to the same node. Borrowing: the
 /// receiver stays live, and each clone must be closed exactly once.
-pub(package) fn owned_backdrop_clone(self: OwnedBackdrop): OwnedBackdrop {
+pub fn OwnedBackdrop.clone(self: OwnedBackdrop): OwnedBackdrop {
     unsafe { __va_backdrop_retain(self.node) }
     return self
 }
@@ -115,42 +115,47 @@ pub(package) fn owned_backdrop_clone(self: OwnedBackdrop): OwnedBackdrop {
 /// Logical closure of one ownership reference. Only the final
 /// close cancels; the node storage stays quarantined in its
 /// allocator until that allocator is torn down.
-pub(package) fn owned_backdrop_close(self: OwnedBackdrop): void {
+pub fn OwnedBackdrop.close(self: OwnedBackdrop): void {
     unsafe { __va_backdrop_release(self.node) }
     return
 }
 
-pub(package) fn backdrop_child(self: Backdrop): Backdrop {
+pub fn Backdrop.child(self: Backdrop): Backdrop {
     const node = unsafe { __va_backdrop_new(self.node, 0) }
     return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
 }
 
 /// A child that is done once monotonic time reaches `deadline_ns`.
-pub(package) fn backdrop_with_deadline(self: Backdrop, deadline_ns: i64): Backdrop {
+pub fn Backdrop.with_deadline(self: Backdrop, deadline_ns: i64): Backdrop {
     const node = unsafe { __va_backdrop_new(self.node, deadline_ns) }
     return Backdrop { node: node, reserved: unsafe { @ptr_cast(0) } }
 }
 
 /// A child that is done after `timeout_ns` nanoseconds.
-pub(package) fn backdrop_with_timeout(self: Backdrop, timeout_ns: i64): Backdrop {
+pub fn Backdrop.with_timeout(self: Backdrop, timeout_ns: i64): Backdrop {
     const now = unsafe { __va_now_ns() }
     return self.with_deadline(now + timeout_ns)
 }
 
-/// The runtime node pointer, for standard library blocking
-/// helpers that hand it to the cancellation runtime. The pointer
-/// is opaque: dereferencing it, or building a backdrop from one,
-/// is an unsafe contract the compiler cannot check.
-pub(package) fn backdrop_raw_node(self: Backdrop): *u8 {
+/// The runtime node pointer. Unsafe contract: the pointer is
+/// opaque and valid only while this backdrop's owning node is
+/// live (the OwnedBackdrop or root that produced this view has
+/// not been finally closed); it may be null for the root. The
+/// only permitted use is handing it to the cancellation runtime
+/// helpers that accept a backdrop node. Dereferencing it, doing
+/// arithmetic on it, storing it past the owner's lifetime, or
+/// building a backdrop from it is undefined behavior the
+/// compiler cannot check.
+pub unsafe fn Backdrop.raw_node(self: Backdrop): *u8 {
     return self.node
 }
 
-pub(package) fn backdrop_is_done(self: Backdrop): bool {
+pub fn Backdrop.is_done(self: Backdrop): bool {
     return unsafe { __va_backdrop_is_done(self.node) }
 }
 
 /// Ok while the backdrop is live; the error says why it finished.
-pub(package) fn backdrop_check(self: Backdrop): void | BackdropError {
+pub fn Backdrop.check(self: Backdrop): void | BackdropError {
     const kind = unsafe { __va_backdrop_done_kind(self.node) }
     if kind == 1 { return BackdropError.Canceled }
     if kind == 2 { return BackdropError.DeadlineExceeded }
@@ -158,14 +163,14 @@ pub(package) fn backdrop_check(self: Backdrop): void | BackdropError {
 }
 
 /// Fire the signal without consuming the source. Idempotent.
-pub(package) fn cancel_source_cancel(self: CancelSource): void {
+pub fn CancelSource.cancel(self: CancelSource): void {
     unsafe { __va_backdrop_cancel(self.node) }
     return
 }
 
 /// Consume the source and cancel immediately, even while owned
 /// clones of the node are still live.
-pub(package) fn cancel_source_close(self: CancelSource): void {
+pub fn CancelSource.close(self: CancelSource): void {
     unsafe { __va_backdrop_close(self.node) }
     return
 }

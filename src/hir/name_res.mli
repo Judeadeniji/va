@@ -15,6 +15,7 @@ type symbol_kind =
   | Module_fn
   | Module_binding
   | Extern_fn
+  | Unsafe_fn
   | Import
   | Builtin_value
 

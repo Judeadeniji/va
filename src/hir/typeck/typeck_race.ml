@@ -479,42 +479,42 @@ let check_sync ctx env span base (fn_ty : Hir.fn_ty) args =
     in
     let callback_bases =
       [
-        "mutex_with";
-        "mutex_try_with";
-        "mutex_wait_until";
-        "rwlock_read";
-        "rwlock_try_read";
-        "rwlock_write";
-        "rwlock_try_write";
-        "frozen_read";
-        "once_call";
-        "once_value_get_or_init";
+        "Mutex$with";
+        "Mutex$try_with";
+        "Mutex$wait_until";
+        "RwLock$read";
+        "RwLock$try_read";
+        "RwLock$write";
+        "RwLock$try_write";
+        "Frozen$read";
+        "Once$call";
+        "OnceValue$get_or_init";
       ]
     in
     (match base with
-    | "mutex_init" | "rwlock_init" ->
+    | "Mutex$init" | "RwLock$init" ->
         Option.iter
           (check_payload ctx span "this Mutex/RwLock payload" Crossable)
           (arg_ty 1)
-    | "mutex_init_page" | "rwlock_init_page" ->
+    | "Mutex$init_page" | "RwLock$init_page" ->
         Option.iter
           (check_payload ctx span "this Mutex/RwLock payload" Crossable)
           (arg_ty 0)
-    | "mutex_set" | "mutex_replace" | "rwlock_set" ->
+    | "Mutex$set" | "Mutex$replace" | "RwLock$set" ->
         Option.iter (check_payload ctx span "this payload" Crossable) (arg_ty 2)
-    | "frozen_freeze" ->
+    | "Frozen$freeze" ->
         Option.iter
           (check_payload ctx span "this Frozen value" Deep_copyable)
           (arg_ty 1)
-    | "frozen_freeze_page" | "frozen_frozen_size" ->
+    | "Frozen$freeze_page" | "frozen_frozen_size" ->
         Option.iter
           (check_payload ctx span "this Frozen value" Deep_copyable)
           (arg_ty 0)
-    | "sender_send" ->
+    | "Sender$send" ->
         Option.iter
           (check_payload ctx span "this channel element" Transferable)
           (arg_ty 2)
-    | "sender_try_send" ->
+    | "Sender$try_send" ->
         Option.iter
           (check_payload ctx span "this channel element" Transferable)
           (arg_ty 1)
@@ -540,14 +540,14 @@ let check_sync ctx env span base (fn_ty : Hir.fn_ty) args =
 
 let sync_callback_bases =
   [
-    "mutex_with";
-    "mutex_try_with";
-    "mutex_wait_until";
-    "rwlock_read";
-    "rwlock_try_read";
-    "rwlock_write";
-    "rwlock_try_write";
-    "frozen_read";
+    "Mutex$with";
+    "Mutex$try_with";
+    "Mutex$wait_until";
+    "RwLock$read";
+    "RwLock$try_read";
+    "RwLock$write";
+    "RwLock$try_write";
+    "Frozen$read";
   ]
 
 let sync_base_of_callee (callee : Ast.expr) =
@@ -555,7 +555,8 @@ let sync_base_of_callee (callee : Ast.expr) =
   match callee.edesc with
   | Ast.Expr_name [ id ] -> (
       match String.split_on_char '$' id.name with
-      | base :: hash :: _ when hash = sync_hash -> Some base
+      | owner :: method_name :: hash :: _ when hash = sync_hash ->
+          Some (owner ^ "$" ^ method_name)
       | _ -> None)
   | Ast.Expr_name [ a; b ] when a.name = "sync" -> Some b.name
   | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ a ]; _ }, b)

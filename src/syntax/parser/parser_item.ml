@@ -97,12 +97,74 @@ let parse_bare_pattern_declaration ps st vis tok =
      A bare pattern only reassigns existing `var` names";
   parse_binding ps st Ast.Bind_const vis
 
+(* Owner-qualified method definition: [fn Arena.reset(self: *Arena)],
+   [fn List(T).init(...)], [fn mem.Allocator.reset(...)]. Returns
+   (owner type, method name); owner [None] for a plain function. *)
+let parse_fn_name ps st =
+  let first = S.expect_ident st "a function name" in
+  if S.at_punct st Token.LParen then
+    (* Could be [List(T).init(] or plain [name(]; look past the parens
+       for a dot. Scan tokens: balanced parens then Dot. *)
+    let rec scan depth i =
+      match S.peek_n_kind st i with
+      | Token.Punct Token.LParen -> scan (depth + 1) (i + 1)
+      | Token.Punct Token.RParen ->
+          if depth = 1 then
+            match S.peek_n_kind st (i + 1) with
+            | Token.Punct Token.Dot -> true
+            | _ -> false
+          else scan (depth - 1) (i + 1)
+      | Token.Eof -> false
+      | _ -> scan depth (i + 1)
+    in
+    if scan 0 0 then (
+      ignore (S.advance st);
+      let rec params acc =
+        S.skip_newlines st;
+        if S.eat_punct st Token.RParen then List.rev acc
+        else
+          let ty = ps.S.p_type st in
+          S.skip_newlines st;
+          ignore (S.eat_punct st Token.Comma);
+          params (ty :: acc)
+      in
+      let targs = params [] in
+      ignore (S.expect_punct st Token.Dot "` .` after the owner type");
+      let fname = S.expect_ident st "a method name" in
+      ( Some
+          {
+            Ast.tdesc = Ast.Ty_applied ([ first ], targs);
+            tspan = first.Ast.nspan;
+          },
+        fname ))
+    else (None, first)
+  else if S.at_punct st Token.Dot then
+    let rec collect acc =
+      if S.eat_punct st Token.Dot then
+        let id = S.expect_ident st "a method name" in
+        collect (id :: acc)
+      else List.rev acc
+    in
+    match collect [ first ] with
+    | [] | [ _ ] -> (None, first)
+    | path ->
+        let rec split = function
+          | [ last ] -> ([], last)
+          | x :: rest ->
+              let owner, last = split rest in
+              (x :: owner, last)
+          | [] -> ([], first)
+        in
+        let owner_path, fname = split path in
+        ( Some { Ast.tdesc = Ast.Ty_name owner_path; tspan = first.Ast.nspan },
+          fname )
+  else (None, first)
+
 let rec parse_item ps st =
   let docs, attrs = collect_docs_attrs ps st in
   let start = (S.peek st).Token.span in
   let vis = parse_visibility st in
   if vis <> Ast.Private then S.skip_newlines st;
-  let tok = S.peek st in
   let finish desc end_span =
     {
       Ast.idesc = desc;
@@ -111,10 +173,13 @@ let rec parse_item ps st =
       idocs = docs;
     }
   in
+  let funsafe = S.eat_keyword st Token.Unsafe in
+  if funsafe then S.skip_newlines st;
+  let tok = S.peek st in
   match tok.Token.kind with
   | Token.Keyword Token.Fn ->
       ignore (S.advance st);
-      let fname = S.expect_ident st "a function name" in
+      let fowner, fname = parse_fn_name ps st in
       Parser_type.reject_generics st "a function";
       let params = ps.S.p_params st in
       let fsig = ps.S.p_fn_sig_tail st params in
@@ -122,7 +187,15 @@ let rec parse_item ps st =
       let body = ps.S.p_block st in
       finish
         (Ast.Item_fn
-           { fname; fvis = vis; fsig; fextern = None; fbody = Some body })
+           {
+             fname;
+             fowner;
+             funsafe;
+             fvis = vis;
+             fsig;
+             fextern = None;
+             fbody = Some body;
+           })
         body.Ast.bspan
   | Token.Keyword Token.Extern ->
       ignore (S.advance st);
@@ -158,7 +231,15 @@ let rec parse_item ps st =
         in
         finish
           (Ast.Item_fn
-             { fname; fvis = vis; fsig; fextern = linkage; fbody = body })
+             {
+               fname;
+               fowner = None;
+               funsafe = false;
+               fvis = vis;
+               fsig;
+               fextern = linkage;
+               fbody = body;
+             })
           end_span)
       else (
         S.error_here st ~code:"E0109" "expected `fn` after `extern \"...\"`";

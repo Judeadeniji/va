@@ -315,9 +315,15 @@ and item_to_string item =
   in
   let body =
     match item.Ast.idesc with
-    | Ast.Item_fn { fname; fvis; fsig; fextern; fbody } ->
+    | Ast.Item_fn { fname; fowner; funsafe; fvis; fsig; fextern; fbody } ->
         paren "fn"
-          ([ visibility fvis; fname.Ast.name ]
+          ([
+             visibility fvis;
+             (match fowner with
+             | Some o -> ty o ^ "." ^ fname.Ast.name
+             | None -> fname.Ast.name);
+           ]
+          @ (if funsafe then [ "unsafe" ] else [])
           @ (match fextern with
             | Some linkage -> [ paren "extern" [ linkage ] ]
             | None -> [])

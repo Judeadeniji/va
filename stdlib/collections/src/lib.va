@@ -44,35 +44,35 @@ fn empty_retired_list(T: type): []RetiredList(T) {
 
 /// `List(T).on_buf(buf)`: a list writing into `buf`. It cannot
 /// grow past `buf.len`.
-pub(package) fn list_on_buf(T: type, buf: []T): List(T) {
+pub fn List(T).on_buf(T: type, buf: []T): List(T) {
     return { items: buf, len: 0, cap: buf.len, alloc: null, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 
 /// `List(T).init(alloc)`: an empty list that grows through
 /// `alloc`.
-pub(package) fn list_init(T: type, alloc: mem.Allocator): List(T) {
+pub fn List(T).init(T: type, alloc: mem.Allocator): List(T) {
     const empty: []T = unsafe { mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0) }
     return { items: empty, len: 0, cap: 0, alloc: alloc, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 
-pub(package) fn list_is_empty(T: type, self: List(T)): bool {
+pub fn List(T).is_empty(T: type, self: List(T)): bool {
     return self.len == 0
 }
 
 /// Number of live elements.
-pub(package) fn list_len(T: type, self: List(T)): usize {
+pub fn List(T).len(T: type, self: List(T)): usize {
     return self.len
 }
 
 /// Element capacity of the current storage.
-pub(package) fn list_cap(T: type, self: List(T)): usize {
+pub fn List(T).cap(T: type, self: List(T)): usize {
     return self.cap
 }
 
 /// Bytes held by the current storage plus every quarantined
 /// buffer and the quarantine records. Buffer-backed lists report
 /// their buffer size.
-pub(package) fn list_retained_bytes(T: type, self: List(T)): usize {
+pub fn List(T).retained_bytes(T: type, self: List(T)): usize {
     var total = self.cap * @size_of(T)
     var i: usize = 0
     while i < self.retired_len {
@@ -122,7 +122,7 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
 
 /// Append `value`, growing through the allocator when needed.
 #[inline(always)]
-pub(package) fn list_push(T: type, self: *List(T), value: T): void | mem.AllocError {
+pub fn List(T).push(T: type, self: *List(T), value: T): void | mem.AllocError {
     list_grow(T, self, self.len + 1)?
     self.items[self.len] = value
     self.len = self.len + 1
@@ -131,7 +131,7 @@ pub(package) fn list_push(T: type, self: *List(T), value: T): void | mem.AllocEr
 
 /// Append every element of `values`.
 #[inline(always)]
-pub(package) fn list_append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
+pub fn List(T).append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
     list_grow(T, self, self.len + values.len)?
     mem.copy(T, self.items[self.len..self.len + values.len], values)
     self.len = self.len + values.len
@@ -139,39 +139,39 @@ pub(package) fn list_append(T: type, self: *List(T), values: []const T): void | 
 }
 
 /// Remove and return the last element, or null when empty.
-pub(package) fn list_pop(T: type, self: *List(T)): ?T {
+pub fn List(T).pop(T: type, self: *List(T)): ?T {
     if self.len == 0 { return null }
     self.len = self.len - 1
     return self.items[self.len]
 }
 
 /// The element at `index`, or null when out of bounds.
-pub(package) fn list_get(T: type, self: List(T), index: usize): ?T {
+pub fn List(T).get(T: type, self: List(T), index: usize): ?T {
     if index >= self.len { return null }
     return self.items[index]
 }
 
 /// Replace the element at `index`. Returns false when out of bounds.
-pub(package) fn list_set(T: type, self: *List(T), index: usize, value: T): bool {
+pub fn List(T).set(T: type, self: *List(T), index: usize, value: T): bool {
     if index >= self.len { return false }
     self.items[index] = value
     return true
 }
 
 /// Drop all elements, keeping the storage.
-pub(package) fn list_clear(T: type, self: *List(T)): void {
+pub fn List(T).clear(T: type, self: *List(T)): void {
     self.len = 0
     return
 }
 
 /// The live elements as a slice.
-pub(package) fn list_view(T: type, self: List(T)): []T {
+pub fn List(T).view(T: type, self: List(T)): []T {
     return self.items[0..self.len]
 }
 
 /// Return allocator-backed storage. A buffer-backed list does
 /// nothing here; the caller still owns the buffer.
-pub(package) fn list_deinit(T: type, self: *List(T)): void {
+pub fn List(T).deinit(T: type, self: *List(T)): void {
     if self.alloc != null {
         var alloc = self.alloc.?
         if self.cap > 0 {
@@ -201,12 +201,12 @@ pub(package) fn list_deinit(T: type, self: *List(T)): void {
 /// `Bytes.on_buf(buf)`, with the `List(u8)` receiver methods.
 pub const Bytes = List(u8)
 
-pub(package) fn bytes_on_buf(buf: []u8): List(u8) {
-    return list_on_buf(u8, buf)
+pub fn Bytes.on_buf(buf: []u8): List(u8) {
+    return List(u8).on_buf(buf)
 }
 
-pub(package) fn bytes_init(alloc: mem.Allocator): List(u8) {
-    return list_init(u8, alloc)
+pub fn Bytes.init(alloc: mem.Allocator): List(u8) {
+    return List(u8).init(alloc)
 }
 
 /// A growable UTF-8 string. Text appended with `push_str` is
@@ -215,47 +215,47 @@ pub struct String {
     bytes: List(u8)
 }
 
-pub(package) fn string_on_buf(buf: []u8): String {
-    return String { bytes: list_on_buf(u8, buf) }
+pub fn String.on_buf(buf: []u8): String {
+    return String { bytes: List(u8).on_buf(buf) }
 }
 
-pub(package) fn string_init(alloc: mem.Allocator): String {
-    return String { bytes: list_init(u8, alloc) }
+pub fn String.init(alloc: mem.Allocator): String {
+    return String { bytes: List(u8).init(alloc) }
 }
 
-pub(package) fn string_retained_bytes(self: String): usize {
+pub fn String.retained_bytes(self: String): usize {
     return self.bytes.retained_bytes()
 }
 
-pub(package) fn string_len(self: String): usize {
+pub fn String.len(self: String): usize {
     return self.bytes.len()
 }
 
 /// Byte capacity of the current storage.
-pub(package) fn string_cap(self: String): usize {
+pub fn String.cap(self: String): usize {
     return self.bytes.cap()
 }
 
-pub(package) fn string_is_empty(self: String): bool {
+pub fn String.is_empty(self: String): bool {
     return self.bytes.len() == 0
 }
 
 /// The live bytes as a slice. It aliases the string storage.
-pub(package) fn string_as_bytes(self: String): []u8 {
+pub fn String.as_bytes(self: String): []u8 {
     return self.bytes.view()
 }
 
-pub(package) fn string_as_str(self: String): str {
+pub fn String.as_str(self: String): str {
     return unsafe { mem.str_from_bytes_unchecked(self.bytes.view()) }
 }
 
 #[inline(always)]
-pub(package) fn string_push_str(self: *String, s: str): void | mem.AllocError {
+pub fn String.push_str(self: *String, s: str): void | mem.AllocError {
     self.bytes.append(mem.bytes_from_str(s))?
     return
 }
 
-pub(package) fn string_deinit(self: *String): void {
+pub fn String.deinit(self: *String): void {
     unsafe { self.bytes.deinit() }
     return
 }
@@ -300,13 +300,13 @@ fn empty_retired_map(K: type, V: type): []RetiredMap(K, V) {
 /// `Map(K, V).on_buf(entries, hash, eq)`: a map writing into a
 /// caller-provided, zeroed entry buffer. The
 /// buffer length should be a power of two for even probing.
-pub(package) fn map_on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
+pub fn Map(K, V).on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
 
 /// `Map(K, V).init(alloc, hash, eq)`: an empty map that grows
 /// through `alloc`.
-pub(package) fn map_init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
+pub fn Map(K, V).init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     const empty: []Entry(K, V) = unsafe { mem.slice_from_ptr(Entry(K, V), unsafe { @ptr_cast(0) }, 0) }
     return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
@@ -350,7 +350,7 @@ fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K)
 
 /// Bytes held by the current entry storage plus every
 /// quarantined buffer and the quarantine records.
-pub(package) fn map_retained_bytes(K: type, V: type, self: Map(K, V)): usize {
+pub fn Map(K, V).retained_bytes(K: type, V: type, self: Map(K, V)): usize {
     var total = self.cap * @size_of(Entry(K, V))
     var i: usize = 0
     while i < self.retired_len {
@@ -411,28 +411,28 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
 }
 
 /// Number of live entries.
-pub(package) fn map_len(K: type, V: type, self: Map(K, V)): usize {
+pub fn Map(K, V).len(K: type, V: type, self: Map(K, V)): usize {
     return self.len
 }
 
 /// Entry capacity of the current storage.
-pub(package) fn map_cap(K: type, V: type, self: Map(K, V)): usize {
+pub fn Map(K, V).cap(K: type, V: type, self: Map(K, V)): usize {
     return self.cap
 }
 
-pub(package) fn map_is_empty(K: type, V: type, self: Map(K, V)): bool {
+pub fn Map(K, V).is_empty(K: type, V: type, self: Map(K, V)): bool {
     return self.len == 0
 }
 
 /// The entry storage, for iteration. Entries with `used` true and
 /// `deleted` false are live. It aliases the map storage.
-pub(package) fn map_entries(K: type, V: type, self: Map(K, V)): []Entry(K, V) {
+pub fn Map(K, V).entries(K: type, V: type, self: Map(K, V)): []Entry(K, V) {
     return self.entries
 }
 
 /// Insert or replace the value for `key`.
 #[inline(always)]
-pub(package) fn map_put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.AllocError {
+pub fn Map(K, V).put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.AllocError {
     if self.cap == 0 || (self.len + 1) * 10 > self.cap * 7 {
         if self.cap > 0 {
             const existing = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
@@ -454,7 +454,7 @@ pub(package) fn map_put(K: type, V: type, self: *Map(K, V), key: K, value: V): v
 
 /// The value for `key`, or null when absent.
 #[inline(always)]
-pub(package) fn map_get(K: type, V: type, self: Map(K, V), key: K): ?V {
+pub fn Map(K, V).get(K: type, V: type, self: Map(K, V), key: K): ?V {
     if self.cap == 0 { return null }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return null }
@@ -464,7 +464,7 @@ pub(package) fn map_get(K: type, V: type, self: Map(K, V), key: K): ?V {
 }
 
 #[inline(always)]
-pub(package) fn map_contains(K: type, V: type, self: Map(K, V), key: K): bool {
+pub fn Map(K, V).contains(K: type, V: type, self: Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return false }
@@ -473,7 +473,7 @@ pub(package) fn map_contains(K: type, V: type, self: Map(K, V), key: K): bool {
 }
 
 /// Remove `key`. Returns true when it was present.
-pub(package) fn map_remove(K: type, V: type, self: *Map(K, V), key: K): bool {
+pub fn Map(K, V).remove(K: type, V: type, self: *Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
     if slot >= self.cap { return false }
@@ -483,7 +483,7 @@ pub(package) fn map_remove(K: type, V: type, self: *Map(K, V), key: K): bool {
     return true
 }
 
-pub(package) fn map_deinit(K: type, V: type, self: *Map(K, V)): void {
+pub fn Map(K, V).deinit(K: type, V: type, self: *Map(K, V)): void {
     if self.alloc != null {
         var alloc = self.alloc.?
         if self.cap > 0 {
@@ -535,14 +535,14 @@ fn eq_i64(a: i64, b: i64): bool {
 
 /// `Map(str, V).str_on_buf(entries)`: a `str` keyed map over a
 /// caller-provided entry buffer.
-pub(package) fn map_str_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
-    return map_on_buf(str, V, entries, hash_str, eq_str)
+pub fn Map(str, V).str_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
+    return Map(str, V).on_buf(entries, hash_str, eq_str)
 }
 
 /// `Map(i64, V).int_on_buf(entries)`: an `i64` keyed map over a
 /// caller-provided entry buffer.
-pub(package) fn map_int_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
-    return map_on_buf(i64, V, entries, hash_i64, eq_i64)
+pub fn Map(i64, V).int_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
+    return Map(i64, V).on_buf(entries, hash_i64, eq_i64)
 }
 
 test "list on buffer and allocator" {

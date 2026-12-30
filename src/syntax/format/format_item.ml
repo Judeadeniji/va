@@ -127,13 +127,17 @@ let item p st (item : Ast.item) =
   in
   let body =
     match item.Ast.idesc with
-    | Ast.Item_fn { fname; fvis; fsig; fextern; fbody } -> (
+    | Ast.Item_fn { fname; fowner; funsafe; fvis; fsig; fextern; fbody } -> (
         let head =
           Format_type.visibility fvis
           ^^ (match fextern with
             | Some linkage -> D.text ("extern " ^ linkage ^ " ")
             | None -> D.empty)
+          ^^ (if funsafe then D.text "unsafe " else D.empty)
           ^^ D.text "fn "
+          ^^ (match fowner with
+            | Some owner -> p.T.ty st ~ctx:T.Ty_top owner ^^ D.text "."
+            | None -> D.empty)
           ^^ T.inline_before st fname.Ast.nspan.Span.start_off
           ^^ D.text fname.Ast.name
           ^^ Format_type.fn_sig p st ~after_off:fname.Ast.nspan.Span.end_off

@@ -197,26 +197,22 @@ let check_fn target decls out_params (fn : Mir.fn) =
     (* Sync method receivers borrow: the caller keeps the obligation.
        Only deinit/close consume their receiver. *)
     let borrow_receiver =
-      let base =
-        match String.split_on_char '$' fn.Mir.fname with
-        | b :: _ -> b
-        | [] -> fn.Mir.fname
-      in
+      let base = fn.Mir.fname in
       List.exists
         (fun prefix -> String.starts_with ~prefix base)
         [
-          "mutex_";
-          "rwlock_";
-          "frozen_";
-          "sender_";
-          "receiver_";
-          "once_";
-          "once_value_";
-          "semaphore_";
-          "waitgroup_";
-          "condvar_";
-          "bytes_sender_";
-          "bytes_receiver_";
+          "Mutex$";
+          "RwLock$";
+          "Frozen$";
+          "Sender$";
+          "Receiver$";
+          "Once$";
+          "OnceValue$";
+          "Semaphore$";
+          "WaitGroup$";
+          "Condvar$";
+          "BytesSender$";
+          "BytesReceiver$";
         ]
       (* deinit/close consume the receiver at the call site; inside
          the body the receiver obligation is the finish itself. *)
@@ -250,26 +246,22 @@ let check_fn target decls out_params (fn : Mir.fn) =
   | [] -> ());
   let run_block collect block =
     let borrow_receiver =
-      let base =
-        match String.split_on_char '$' fn.Mir.fname with
-        | b :: _ -> b
-        | [] -> fn.Mir.fname
-      in
+      let base = fn.Mir.fname in
       List.exists
         (fun prefix -> String.starts_with ~prefix base)
         [
-          "mutex_";
-          "rwlock_";
-          "frozen_";
-          "sender_";
-          "receiver_";
-          "once_";
-          "once_value_";
-          "semaphore_";
-          "waitgroup_";
-          "condvar_";
-          "bytes_sender_";
-          "bytes_receiver_";
+          "Mutex$";
+          "RwLock$";
+          "Frozen$";
+          "Sender$";
+          "Receiver$";
+          "Once$";
+          "OnceValue$";
+          "Semaphore$";
+          "WaitGroup$";
+          "Condvar$";
+          "BytesSender$";
+          "BytesReceiver$";
         ]
     in
     let ctx =

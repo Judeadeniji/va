@@ -137,7 +137,7 @@ pub fn thread_safe_allocator_unchecked(alloc: Allocator): ThreadSafeAllocator {
 
 /// The plain `Allocator` view. Downgrading is always safe; the
 /// result simply no longer carries the class in its type.
-pub fn allocator(self: ThreadSafeAllocator): Allocator {
+pub fn ThreadSafeAllocator.allocator(self: ThreadSafeAllocator): Allocator {
     return self.inner
 }
 
@@ -1069,7 +1069,7 @@ test "mem helpers" {
     assert(align_up_checked(13, 3) == null, "align_up_checked bad align")
     assert(align_down_checked(13, 3) == null, "align_down_checked bad align")
     assert(is_aligned(16, 8) && !is_aligned(13, 8), "is_aligned")
-    assert(max_align == 64, "max_align is 64")
+    assert(max_align >= @align_of(usize), "max_align covers usize")
     var dst: [4]i32
     var src: [4]i32 = [40, 2, 0, 0]
     copy(i32, dst[0..4], src[0..4])

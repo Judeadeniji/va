@@ -255,3 +255,96 @@ let init_package config =
     (Driver_style.bold on name);
   if not config.Cli.quiet then
     Printf.printf "%s\n" (Driver_style.dim on "next: va run")
+
+(* [va fix] legacy method conversion: [pub(package) fn arena_reset(self:
+   *Arena)] becomes [pub fn Arena.reset(self: *Arena)] only when the
+   name is exactly the snake_case owner prefix plus the method name.
+   Ambiguous helpers ([reset_all]) are left for manual conversion. *)
+let fix_methods config =
+  match config.Cli.source with
+  | None -> ()
+  | Some path -> (
+      match read_source path with
+      | Error _ -> ()
+      | Ok source ->
+          let target = target_of_config config in
+          let file, _ = Va_syntax.Parser.parse_file_recover target source in
+          let snake s =
+            let buf = Buffer.create (String.length s + 4) in
+            String.iteri
+              (fun i c ->
+                if c >= 'A' && c <= 'Z' then (
+                  if i > 0 then Buffer.add_char buf '_';
+                  Buffer.add_char buf (Char.lowercase_ascii c))
+                else Buffer.add_char buf c)
+              s;
+            Buffer.contents buf
+          in
+          let edits =
+            List.filter_map
+              (fun (item : Va_syntax.Ast.item) ->
+                match item.idesc with
+                | Va_syntax.Ast.Item_fn f
+                  when f.fowner = None && f.fvis = Va_syntax.Ast.Pub_package
+                  -> (
+                    let self_ty =
+                      List.find_map
+                        (fun (param : Va_syntax.Ast.param) ->
+                          match (param.pdesc, param.pty) with
+                          | Va_syntax.Ast.Param_name id, Some ty
+                            when id.name = "self" ->
+                              Some ty
+                          | _ -> None)
+                        f.fsig.params
+                    in
+                    match self_ty with
+                    | Some ty -> (
+                        let rec base (ty : Va_syntax.Ast.ty) =
+                          match ty.tdesc with
+                          | Va_syntax.Ast.Ty_pointer inner
+                          | Va_syntax.Ast.Ty_many_pointer inner ->
+                              base inner
+                          | Va_syntax.Ast.Ty_name path
+                          | Va_syntax.Ast.Ty_applied (path, _) -> (
+                              match List.rev path with
+                              | last :: _ -> Some (last.name, ty)
+                              | [] -> None)
+                          | _ -> None
+                        in
+                        match base ty with
+                        | Some (owner, owner_ty) ->
+                            let prefix = snake owner ^ "_" in
+                            if String.starts_with ~prefix f.fname.name then
+                              let method_name =
+                                String.sub f.fname.name (String.length prefix)
+                                  (String.length f.fname.name
+                                 - String.length prefix)
+                              in
+                              let owner_src =
+                                String.sub source owner_ty.tspan.Span.start_off
+                                  (owner_ty.tspan.Span.end_off
+                                 - owner_ty.tspan.Span.start_off)
+                              in
+                              Some
+                                ( item.ispan.Span.start_off,
+                                  f.fname.nspan.Span.end_off,
+                                  "pub fn " ^ owner_src ^ "." ^ method_name )
+                            else None
+                        | None -> None)
+                    | None -> None)
+                | _ -> None)
+              file.fitems
+          in
+          if edits <> [] && not config.Cli.dry_run then
+            let edits =
+              List.sort (fun (a, _, _) (b, _, _) -> compare b a) edits
+            in
+            let out =
+              List.fold_left
+                (fun src (start, finish, replacement) ->
+                  String.sub src 0 start ^ replacement
+                  ^ String.sub src finish (String.length src - finish))
+                source edits
+            in
+            Out_channel.with_open_bin path (fun oc ->
+                Out_channel.output_string oc out))
