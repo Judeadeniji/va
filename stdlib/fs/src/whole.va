@@ -92,7 +92,7 @@ fn round_trip_open(bd: backdrop.Backdrop, path: str): void | error {
 
 test "fs round trip" {
     const bd = backdrop.root()
-    const path = "/tmp/va-fs-test.txt"
+    const path = "va-fs-test.txt"
     assert(!@is_error(write_file(bd, path, mem.bytes_from_str("hello fs"))), "write_file")
     assert(!@is_error(exists(bd, path)), "exists ok")
     assert(!@is_error(round_trip_open(bd, path)), "open and read")

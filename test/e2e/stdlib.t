@@ -89,6 +89,16 @@ Per-package test blocks run through va test on each package entry:
   1 passed, 0 failed
   ok failing allocator injects out of memory
   1 passed, 0 failed
+  ok fs round trip
+  1 passed, 0 failed
+  ok os surface
+  1 passed, 0 failed
+  ok process run
+  1 passed, 0 failed
+  ok thread surface
+  1 passed, 0 failed
+  ok atomics
+  1 passed, 0 failed
 
 Collections are method-first with private fields: the prefixed
 spellings and field reads are rejected, naming the method form.
