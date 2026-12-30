@@ -1037,6 +1037,28 @@ fn main(): void | error {
 stream 8 streamed
 ```
 
+Closing a stream consumes it whether the operating system
+reports success or an error, and there is no retry: after a
+failed close the descriptor state is ambiguous, so the handle is
+not restored. Capture the results that matter before closing,
+then report the first failure:
+
+```va-fragment
+const wrote = writer.write_all(bd, data)
+const closed = writer.close()
+if @is_error(wrote) { return wrote }
+return closed
+```
+
+`writer.flush(bd)` is a documented no-op for a file writer: a
+`FileWriter` buffers nothing, so flush checks the backdrop and
+succeeds, catches no delayed write error, and is not durability.
+There is no `sync()` operation in this version, so nothing here
+promises data has reached stable storage. Deferring the close
+right after construction covers early returns and panic unwind,
+at the cost of discarding the close result, so use the explicit
+form when a close error must be reported.
+
 Formatted output to a file stream goes through a buffer, because
 `fmt.write` takes an erased `io.Writer` that a `FileWriter` is
 not: format with `fmt.buf_print` or `fmt.alloc_print`, then

@@ -754,13 +754,26 @@ interrupted by a signal retried inside the runtime rather than
 abandoning the child. Only a wait that reaches the operating system
 and completes or errors consumes.
 
-**Implementation status.** Implemented: `fs.File` and `process.Child` are
-must-consume handles with private descriptor fields. Copy-then-use,
-double close, double wait, and forgotten handles are compile errors;
-scope capture moves the obligation, so a copy cannot cross a thread
-boundary while the original stays usable. Borrow operations (read, write,
-seek, size, descriptor and pid access, stream adapters, kill) do not
-consume. Close and wait consume regardless of OS success or error, and
+**Implementation status.** Implemented: `fs.File`, `fs.FileReader`,
+`fs.FileWriter`, and `process.Child` are must-consume handles with
+private descriptor fields. `file.reader()` and `file.writer()` borrow
+the `File` and duplicate its descriptor, so each stream owns a
+separate descriptor over the same open file description: offset,
+file status flags, and access mode are shared, close-on-exec is set
+on the duplicate atomically with a minimum descriptor of 3 on Linux,
+and closing either handle does not close the other. Construction is
+fallible, every duplication failure is `FsError.Other`, the original
+is untouched on failure, and there is no fallible step after a
+successful duplication. There is no safe conversion from a stream to
+the erased `io.Reader` or `io.Writer`. Copy-then-use, double close,
+double wait, and forgotten handles are compile errors. `File`,
+`FileReader`, `FileWriter`, and `Child` do not cross threads by spawn
+argument, spawn or scope capture, child return, or channel, and
+retained optional or error-union bindings and heap slice or pointer
+storage of those handles are rejected, including inside `unsafe`,
+because no failure cleanup yet preserves the finishing obligation on
+those routes. Borrow operations (read, write, seek, size, descriptor
+and pid access, stream construction, kill) do not consume. Close and wait consume regardless of OS success or error, and
 the error is returned without restoring the handle. `process.wait`
 returns a `WaitOutcome` (`Exited`, `Cancelled`, `DeadlineExceeded`), with
 the latter two handing the `Child` back. Close, kill, and wait compile
@@ -770,24 +783,35 @@ wait loop, which rechecks the backdrop before retrying, and the
 blocking wait helper, so an interrupted wait never abandons the
 child; the retry sits below the exit-status decoding, so a child
 killed by signal 4 still reports `Exited` with code -4 and is not
-mistaken for an interruption. Remaining holes, stated plainly:
-`File.reader()` and `File.writer()` views hold the descriptor number and
-can outlive close in safe code, so a reused descriptor can be read or
-written through a stale view; must-consume element types in the containers named under
-the E0517 rule are rejected at formation, while full container
-ownership semantics are proposed future behavior, not implemented; descriptor inheritance across spawn
-and close during panic unwind beyond `defer` are not separately audited.
+mistaken for an interruption. A stream close is a single close
+operation with no retry, including after interruption, and consumes
+the stream on error. Remaining holes, stated plainly: the owning
+stream implementation is present, but its runtime proof tests are
+blocked at this head by a pre-existing hosted-handle return defect
+that also breaks plain `fs.open` and `process.spawn` before any
+stream is constructed, so O11 stays partial until those tests pass
+with none blocked; must-consume element types in the containers
+named under the E0517 rule are rejected at formation, while full
+container ownership semantics are proposed future behavior, not
+implemented; non-Linux duplication returns `FsError.Other` and
+macOS, FreeBSD, Windows, and WASI stream behavior is unverified or
+unsupported; descriptor inheritance across spawn beyond the
+close-on-exec behavior of `File` and its duplicates is not
+separately audited.
 
 **Verification.** Rejection tests for double close, copy-then-close-both,
 forgotten file, forged `File` and `Child` (in safe code and inside
 `unsafe`), double wait, and kill after wait, plus a run test closing,
 killing, and waiting in safe code and reaping a signal-4 death as
-`Exited` -4, in `test/e2e/stdlib.t`; cancellation suite output
-unchanged in `test/e2e/cancellation.t`; commits `9c5bc60`, `148726d`,
-`6b46282`. UB
-ledger O11 triggers (double close, forged `File{fd: 1}`, wait/kill twice)
-are compile errors or consumed-handle errors under this implementation,
-except the stale stream view named above.
+`Exited` -4, in `test/e2e/stdlib.t`; thread-crossing and storage
+rejection with positive extraction in `test/e2e/handle_storage.t`;
+owning-stream proof tests in `test/e2e/file_streams.t`, whose runtime
+cases are blocked by the pre-existing hosted-handle return defect
+named above; commits `9c5bc60`, `148726d`, `6b46282`. UB ledger O11
+triggers (double close, forged `File{fd: 1}`, wait/kill twice) are
+compile errors or consumed-handle errors under this implementation.
+The stale stream view route is removed by construction, but O11 is
+not closed until the stream proof tests pass.
 
 ## Errors, panics, and assertions
 
@@ -1057,7 +1081,7 @@ investigation.
 | Pointer provenance model | Blocked pending full design document, no implementation authorized |
 | Send/Sync split | Deferred, decision 0086 single classification authoritative |
 | Close/wait consume-on-error (O11) | Implemented, must-consume handles, commits `9c5bc60`, `148726d`, `6b46282` |
-| File stream views outliving close (O11) | Open and O11 partial: fd-reuse through stale `reader()`/`writer()` view; duplicated-descriptor owning stream design approved 2026-12-30, not implemented or tested |
+| File streams outliving close (O11) | Owning duplicated-descriptor `FileReader`/`FileWriter` implemented 2026-12-30, stale erased view removed; O11 partial because runtime proof tests are blocked by the pre-existing hosted-handle return defect at this head |
 | Containers of must-consume handles | Rejection implemented 2026-12-30 (E0517) for List, Map, Entry, Mutex, RwLock, OnceValue, Frozen, View, and channels for File/Child containment; `Channel(CancelSource)` stays legal; full container ownership is proposed future behavior, not implemented |
 | `Map.entries()` mutable view | Implemented 2026-12-30: `[]const Entry(K, V)`, field writes through it rejected, growth quarantine and unsafe `deinit` lifetime as documented under Slices |
 | Allocator owner copies | Open: Gpa copies share one locked state today; Fixed/Arena/Debug copies alias state; owner move semantics approved as direction 2026-12-30, design draft first, not implemented |
