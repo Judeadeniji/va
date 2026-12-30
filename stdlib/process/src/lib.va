@@ -1,0 +1,95 @@
+/// Child processes: spawn, wait, and signal.
+///
+/// `spawn` runs an executable directly, with no shell. The child
+/// inherits this process's environment and standard streams.
+/// `wait` takes a backdrop first and returns the exit code, or a
+/// negative signal number when the child was killed by a signal.
+/// Cancelling `wait` stops waiting; it never kills the child,
+/// which stays waitable afterwards. Cancellation is the canonical
+/// `backdrop.BackdropError` beside `ProcessError`.
+
+const mem = @import("mem")
+const backdrop = @import("backdrop")
+
+extern "c" fn __va_host_spawn(path: [*]u8, path_len: i64, args: [*]str, arg_count: i64): i64
+extern "c" fn __va_host_wait(pid: i64): i64
+extern "c" fn __va_host_wait_bd(node: *u8, pid: i64): i64
+extern "c" fn __va_host_kill(pid: i64, signal: i64): i64
+
+pub enum(error) ProcessError {
+    NotFound,
+    PermissionDenied,
+    Other
+}
+
+struct RawArgs {
+    pub ptr: [*]str,
+    pub len: usize
+}
+
+/// A spawned child. The pid is private: read it with `pid()`
+/// for logging or FFI, but a forged pid would signal or reap
+/// someone else's process.
+pub struct Child {
+    pid: i64
+}
+
+/// The operating system process id.
+pub(package) fn child_pid(self: Child): i64 {
+    return self.pid
+}
+
+fn map_error(code: i64): ProcessError {
+    const errno = -code
+    if errno == 2 { return ProcessError.NotFound }
+    if errno == 13 || errno == 1 { return ProcessError.PermissionDenied }
+    return ProcessError.Other
+}
+
+/// Spawn `path` with `args` (not including the program name).
+/// The path is used as given; there is no PATH search.
+pub fn spawn(bd: backdrop.Backdrop, path: str, args: []str): Child | ProcessError | backdrop.BackdropError {
+    bd.check()?
+    const bytes = mem.bytes_from_str(path)
+    const raw: RawArgs = unsafe { @bit_cast(args) }
+    const args_ptr: [*]str = raw.ptr
+    const pid = unsafe { __va_host_spawn(mem.ptr_from_slice(u8, bytes), i64(bytes.len), args_ptr, i64(args.len)) }
+    if pid < 0 { return map_error(pid) }
+    return Child { pid: pid }
+}
+
+/// Wait for the child to finish. Returns its exit code, or the
+/// negative signal number when it was killed by a signal.
+pub fn wait(bd: backdrop.Backdrop, self: Child): i32 | ProcessError | backdrop.BackdropError {
+    const r = unsafe { __va_host_wait_bd(bd.raw_node(), self.pid) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < -64 { return map_error(r) }
+    return i32(r)
+}
+
+/// Send signal `signal` to the child. 15 is SIGTERM, 9 is SIGKILL
+/// on Linux.
+pub(package) fn child_kill(self: Child, signal: i32): void | ProcessError {
+    const r = unsafe { __va_host_kill(self.pid, i64(signal)) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+/// Spawn and wait in one call.
+pub fn run(bd: backdrop.Backdrop, path: str, args: []str): i32 | ProcessError | backdrop.BackdropError {
+    const child = spawn(bd, path, args)?
+    return unsafe { wait(bd, child) }
+}
+
+test "process run" {
+    const bd = backdrop.root()
+    var no_args_storage: [0]str
+    const no_args: []str = no_args_storage[0..0]
+    const code = run(bd, "/bin/true", no_args)
+    assert(!@is_error(code), "true runs")
+    if !@is_error(code) { assert(code == 0, "true exits zero") }
+    const bad = run(bd, "/bin/false", no_args)
+    assert(!@is_error(bad), "false runs")
+    if !@is_error(bad) { assert(bad == 1, "false exits one") }
+}
