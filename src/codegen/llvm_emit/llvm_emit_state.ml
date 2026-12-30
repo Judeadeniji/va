@@ -8,6 +8,8 @@ type env = {
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
   can_panic : string list;
+  flag_set_blocks : (string * int) list;
+  flag_set_fns : string list;
   source : (string * string) option;
   pending_defs : Buffer.t;
   mutable tramp_counter : int;
@@ -30,6 +32,7 @@ type state = {
   mutable origins : (int * string) list;
   mutable direct : (int * string) list;
   mutable cur_label : string;
+  mutable cur_bid : int;
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
   mutable dbg_scope : int option;
@@ -47,6 +50,7 @@ let create env fn =
     origins = [];
     direct = [];
     cur_label = "entry";
+    cur_bid = 0;
     panic_edges = [];
     cur_span = Va_base.Span.dummy;
     dbg_scope = None;
@@ -212,13 +216,27 @@ let panic_branch st unwind msg =
   line st (Printf.sprintf "  %s = icmp ne i32 1, 0" cond);
   branch_on st cond unwind msg
 
+(* [was_clear] is the before-call flag state where it may already be
+   set (defer/unwind code and its callees); elsewhere the flag is
+   clear on entry by invariant and [None] skips the before-call load,
+   so one load after the call decides. *)
+let flag_may_be_set st =
+  List.mem st.fn.Mir.fname st.env.flag_set_fns
+  || List.mem (st.fn.Mir.fname, st.cur_bid) st.env.flag_set_blocks
+
 let call_panic_check st was_clear unwind =
   let flag = fresh st in
   line st (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
   let set_now = fresh st in
   line st (Printf.sprintf "  %s = icmp ne i32 %s, 0" set_now flag);
-  let both = fresh st in
-  line st (Printf.sprintf "  %s = and i1 %s, %s" both was_clear set_now);
+  let both =
+    match was_clear with
+    | None -> set_now
+    | Some was_clear ->
+        let both = fresh st in
+        line st (Printf.sprintf "  %s = and i1 %s, %s" both was_clear set_now);
+        both
+  in
   let panic_label = fresh_label st "unwind" in
   let cont_label = fresh_label st "cont" in
   line st
@@ -460,6 +478,129 @@ let can_panic_fns ctx (mfns : Mir.fn list) =
     if List.length grown = List.length can then can else fixpoint grown
   in
   fixpoint []
+
+(* Where may the panic flag already be set? Unwind cleanup blocks
+   (defer bodies running during panic propagation) and everything
+   reachable from them: a helper called from a defer is entered with
+   the flag set, and so are its callees. Indirect calls in such code
+   can reach any function whose address is taken. Everywhere else
+   the flag is clear on entry: main, extern thunks, and thread
+   trampolines clear it, and normal code only runs while it is
+   clear. Call sites outside this set need no before-call load. *)
+let flag_set_context (mfns : Mir.fn list) =
+  let local_fns = List.map (fun (f : Mir.fn) -> (f.Mir.fname, f)) mfns in
+  let origins_of (fn : Mir.fn) =
+    List.concat_map
+      (fun (block : Mir.block) ->
+        List.filter_map
+          (fun (instr : Mir.instr) ->
+            match (instr.Mir.idesc, instr.Mir.iresult) with
+            | (Mir.Fn_ref path | Mir.Fn_value path), Some r ->
+                Some (r.Mir.vid, path)
+            | _ -> None)
+          block.Mir.binstrs)
+      fn.Mir.fblocks
+  in
+  let address_taken =
+    List.concat_map
+      (fun (fn : Mir.fn) ->
+        List.concat_map
+          (fun (block : Mir.block) ->
+            List.filter_map
+              (fun (instr : Mir.instr) ->
+                match instr.Mir.idesc with
+                | Mir.Fn_value path -> resolve_local_name local_fns path
+                | Mir.Closure (name, _) ->
+                    if List.mem_assoc name local_fns then Some name else None
+                | _ -> None)
+              block.Mir.binstrs)
+          fn.Mir.fblocks)
+      mfns
+  in
+  let unwind_blocks (fn : Mir.fn) =
+    let by_bid =
+      List.map (fun (b : Mir.block) -> (b.Mir.bid, b)) fn.Mir.fblocks
+    in
+    let rec reach seen = function
+      | [] -> seen
+      | bid :: rest ->
+          if List.mem bid seen then reach seen rest
+          else
+            let next =
+              match List.assoc_opt bid by_bid with
+              | None -> []
+              | Some block ->
+                  Mir.successors block.Mir.bterm.Mir.tdesc
+                  @ List.filter_map
+                      (fun (i : Mir.instr) -> i.Mir.iunwind)
+                      block.Mir.binstrs
+            in
+            reach (bid :: seen) (next @ rest)
+    in
+    reach []
+      (List.filter_map
+         (fun (b : Mir.block) ->
+           if b.Mir.bname = "unwind" then Some b.Mir.bid else None)
+         fn.Mir.fblocks)
+  in
+  let blocks =
+    List.concat_map
+      (fun (fn : Mir.fn) ->
+        List.map (fun bid -> (fn.Mir.fname, bid)) (unwind_blocks fn))
+      mfns
+  in
+  let callees_of_blocks (fn : Mir.fn) bids =
+    let origins = origins_of fn in
+    List.concat_map
+      (fun (block : Mir.block) ->
+        if not (List.mem block.Mir.bid bids) then []
+        else
+          List.concat_map
+            (fun (instr : Mir.instr) ->
+              match instr.Mir.idesc with
+              | Mir.Call (callee, _, Mir.Call_indirect) -> (
+                  match List.assoc_opt callee.Mir.vid origins with
+                  | Some path -> (
+                      (* A statically known indirect target (panic,
+                         assert) is not a VA function value call. *)
+                      match resolve_local_name local_fns path with
+                      | Some name -> [ name ]
+                      | None -> address_taken)
+                  | None -> address_taken)
+              | Mir.Call (callee, _, (Mir.Call_direct | Mir.Call_method)) -> (
+                  match List.assoc_opt callee.Mir.vid origins with
+                  | Some path -> (
+                      match resolve_local_name local_fns path with
+                      | Some name -> [ name ]
+                      | None -> List.map fst local_fns)
+                  | None -> List.map fst local_fns)
+              | Mir.Call (_, _, Mir.Call_extern) -> []
+              | _ -> [])
+            block.Mir.binstrs)
+      fn.Mir.fblocks
+  in
+  let rec fixpoint marked =
+    let grown =
+      List.fold_left
+        (fun acc (fn : Mir.fn) ->
+          let bids =
+            if List.mem fn.Mir.fname acc then
+              List.map (fun (b : Mir.block) -> b.Mir.bid) fn.Mir.fblocks
+            else
+              List.filter_map
+                (fun (name, bid) ->
+                  if name = fn.Mir.fname then Some bid else None)
+                blocks
+          in
+          List.fold_left
+            (fun acc name -> if List.mem name acc then acc else name :: acc)
+            acc
+            (callees_of_blocks fn bids))
+        marked mfns
+    in
+    if List.length grown = List.length marked then marked else fixpoint grown
+  in
+  (blocks, fixpoint [])
 
 (* Copy and sret slots for the internal calling convention are
    allocated once in the entry block, not at the call site: an

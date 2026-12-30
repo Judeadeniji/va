@@ -361,12 +361,15 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
   let ctx = T.make ~target m in
   let strings = Llvm_emit_collect.collect_strings ?source m in
   let local_names = List.map (fun (fn : Mir.fn) -> fn.Mir.fname) m.Mir.mfns in
+  let flag_set_blocks, flag_set_fns = S.flag_set_context m.Mir.mfns in
   let env : S.env =
     {
       ctx;
       strings;
       local_fns = List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, fn)) m.Mir.mfns;
       can_panic = S.can_panic_fns ctx m.Mir.mfns;
+      flag_set_blocks;
+      flag_set_fns;
       source;
       pending_defs = Buffer.create 4096;
       tramp_counter = 0;

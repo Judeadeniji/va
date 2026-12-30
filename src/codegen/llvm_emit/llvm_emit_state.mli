@@ -8,6 +8,8 @@ type env = {
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
   can_panic : string list;
+  flag_set_blocks : (string * int) list;
+  flag_set_fns : string list;
   source : (string * string) option;
   pending_defs : Buffer.t;
   mutable tramp_counter : int;
@@ -30,6 +32,7 @@ type state = {
   mutable origins : (int * string) list;
   mutable direct : (int * string) list;
   mutable cur_label : string;
+  mutable cur_bid : int;
   mutable panic_edges : (int * string) list;
   mutable cur_span : Va_base.Span.t;
   mutable dbg_scope : int option;
@@ -83,9 +86,20 @@ val branch_on : state -> string -> int option -> string -> unit
 (** [branch_on st cond unwind msg]: if [cond] panic with [msg] following
     [unwind], else continue in a fresh block. *)
 
-val call_panic_check : state -> string -> int option -> unit
-(** After a VA call: if the panic flag was clear before ([was_clear] operand)
-    and is set now, follow [unwind] or propagate. *)
+val flag_may_be_set : state -> bool
+(** The panic flag may already be set at this point: defer/unwind blocks and
+    every function reachable from them. Only there does a call need the
+    before-call flag load; elsewhere the flag is clear on entry. *)
+
+val call_panic_check : state -> string option -> int option -> unit
+(** After a VA call: if the panic flag transitioned to set (or is set now, when
+    [was_clear] is [None] because it was provably clear before), follow [unwind]
+    or propagate. *)
+
+val flag_set_context : Mir.fn list -> (string * int) list * string list
+(** Blocks that execute with the panic flag possibly set (unwind cleanup
+    regions) and functions reachable from them, which may be entered with the
+    flag set. *)
 
 val is_magic_fn : string list -> Mir.value -> bool
 (** Compiler-intercepted builtin (thread/backdrop/os.errno), scoped by receiver

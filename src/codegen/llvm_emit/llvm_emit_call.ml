@@ -471,9 +471,21 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             | _ -> ());
             st.S.aliases <-
               (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
-            (* Panic/assert failure unwinds through cleanup like a call. *)
-            let was_clear = S.fresh st in
-            S.line st (Printf.sprintf "  %s = icmp eq i32 0, 0" was_clear);
+            (* Panic/assert failure unwinds through cleanup like a call.
+               In defer/unwind code the flag may already be set and a
+               passing assert must not re-trigger unwinding, so the
+               before state is loaded there; elsewhere it is clear. *)
+            let was_clear =
+              if S.flag_may_be_set st then (
+                let flag = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
+                let was_clear = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag);
+                Some was_clear)
+              else None
+            in
             S.call_panic_check st was_clear unwind
         | Some _ | None ->
             let sig_ = signature_of callee result args in
@@ -629,13 +641,23 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                 ^ if sig_.variadic then ", ..." else ""
               in
               let ret_ll = Abi.internal_ret_ty ctx sig_.ret in
-              let was_clear = S.fresh st in
-              if (not is_extern) && not callee_no_panic then (
-                let flag = S.fresh st in
-                S.line st
-                  (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
-                S.line st
-                  (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag));
+              (* Before-call flag load only where the flag may already
+                 be set (defer/unwind code and its callees); elsewhere
+                 it is clear on entry and the after-call load decides. *)
+              let was_clear =
+                if
+                  (not is_extern) && (not callee_no_panic)
+                  && S.flag_may_be_set st
+                then (
+                  let flag = S.fresh st in
+                  S.line st
+                    (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
+                  let was_clear = S.fresh st in
+                  S.line st
+                    (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag);
+                  Some was_clear)
+                else None
+              in
               if large_ret then (
                 let slot = S.entry_alloca st (T.llvm_ty ctx sig_.ret) in
                 S.line st

@@ -191,3 +191,36 @@ let%expect_test "codegen cold panic paths" =
     (contains ~needle:"@__va_frame_pop() cold" ll);
   [%expect
     {| weights=true prof=true panic_set_cold=true print_exit_cold=true frame_push_cold=false frame_pop_cold=false |}]
+
+(* The before-call panic-flag load is dropped where the flag is
+   provably clear on entry, and kept in defer/unwind code and its
+   callees, which may be entered with the flag set. *)
+let count_occurrences ~needle haystack =
+  let nlen = String.length needle and hlen = String.length haystack in
+  let rec go i acc =
+    if i + nlen > hlen then acc
+    else if String.sub haystack i nlen = needle then go (i + nlen) (acc + 1)
+    else go (i + 1) acc
+  in
+  go 0 0
+
+let%expect_test "codegen panic flag before-load elision" =
+  let ll =
+    Test_harness.llvm_ir_of_string ~target:Test_harness.default_target
+      {|fn inner(x: i64): i64 { return x + 1 }
+fn helper(x: i64): i64 { return inner(x) + 1 }
+fn plain(x: i64): i64 { return inner(x) + 1 }
+var log: i64 = 0
+fn cleanup(): void { unsafe { log = helper(1) } }
+fn boom(): i64 {
+    defer cleanup()
+    return panic("deep")
+}
+fn main(): i32 { return i32(plain(1) + boom()) }|}
+  in
+  Printf.printf "plain_flag_loads=%d helper_flag_loads=%d\n"
+    (count_occurrences ~needle:"load i32, ptr @__va_panic_flag"
+       (fn_body ll "va.plain"))
+    (count_occurrences ~needle:"load i32, ptr @__va_panic_flag"
+       (fn_body ll "va.helper"));
+  [%expect {| plain_flag_loads=1 helper_flag_loads=2 |}]

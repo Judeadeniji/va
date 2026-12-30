@@ -311,6 +311,8 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                           (fun (f : Mir.fn) -> (f.Mir.fname, f))
                           m.Mir.mfns;
                       can_panic = [];
+                      flag_set_blocks = [];
+                      flag_set_fns = [];
                       source = None;
                       pending_defs = Buffer.create 0;
                       tramp_counter = 0;

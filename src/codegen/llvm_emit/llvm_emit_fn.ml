@@ -186,6 +186,7 @@ let emit_fn env (fn : Mir.fn) =
     List.mapi
       (fun block_index (block : Mir.block) ->
         st.S.cur_label <- "bb" ^ string_of_int block.Mir.bid;
+        st.S.cur_bid <- block.Mir.bid;
         let start = Buffer.length st.S.buf in
         if block_index = 0 then (
           List.iter
