@@ -22,7 +22,8 @@ type value =
 
 and table = {
   mutable entries : (string * value) list;
-  index : (string, value) Hashtbl.t;
+  mutable count : int;
+  mutable index : (string, value) Hashtbl.t option;
 }
 (* During parsing [entries] is newest-first (cons, not append) and
    [index] mirrors it for O(1) lookup/duplicate checks; [finalize]
@@ -78,7 +79,7 @@ let key_repr key =
 type flag_node = {
   mutable flags : int list;
   mutable recursive_flags : int list;
-  nested : (string, flag_node) Hashtbl.t;
+  mutable nested : (string, flag_node) Hashtbl.t option;
 }
 
 type flags = {
@@ -93,8 +94,15 @@ let explicit_nest = 1
 let make_flags () =
   { root = Hashtbl.create 16; pending = []; pending_set = Hashtbl.create 16 }
 
-let make_node () =
-  { flags = []; recursive_flags = []; nested = Hashtbl.create 4 }
+let make_node () = { flags = []; recursive_flags = []; nested = None }
+
+let node_nested node =
+  match node.nested with
+  | Some nested -> nested
+  | None ->
+      let nested = Hashtbl.create 4 in
+      node.nested <- Some nested;
+      nested
 
 let flags_add_pending flags key flag =
   if not (Hashtbl.mem flags.pending_set (key, flag)) then (
@@ -134,7 +142,7 @@ let flags_set flags key flag ~recursive =
               Hashtbl.add nodes k node;
               node
         in
-        go node.nested rest
+        go (node_nested node) rest
   in
   go flags.root key
 
@@ -151,7 +159,8 @@ let flags_unset_all flags key =
     | [] -> Hashtbl.remove nodes stem
     | k :: rest -> (
         match Hashtbl.find_opt nodes k with
-        | Some node -> go node.nested rest
+        | Some node -> (
+            match node.nested with Some nested -> go nested rest | None -> ())
         | None -> ())
   in
   go flags.root parent
@@ -170,25 +179,55 @@ let flags_is flags key flag =
         | k :: rest -> (
             match Hashtbl.find_opt nodes k with
             | None -> false
-            | Some node ->
+            | Some node -> (
                 if List.mem flag node.recursive_flags then true
-                else go node.nested rest)
+                else
+                  match node.nested with
+                  | Some nested -> go nested rest
+                  | None -> false))
       in
       go flags.root parent
 
 type nested_dict = { dict : table; mutable list_arrays : (table * string) list }
 
-let make_table () = { entries = []; index = Hashtbl.create 8 }
+let make_table () = { entries = []; count = 0; index = None }
 let make_nested_dict () = { dict = make_table (); list_arrays = [] }
 
 (* Cons onto [entries] (newest-first during parsing) and mirror in
    [index]. Callers check duplicates via [table_mem] first. *)
+(* Small tables (most inline tables) skip the hash index entirely;
+   it is built once a table grows past [index_threshold]. *)
+let index_threshold = 16
+
 let table_add table key value =
   table.entries <- (key, value) :: table.entries;
-  Hashtbl.replace table.index key value
+  table.count <- table.count + 1;
+  match table.index with
+  | Some index -> Hashtbl.replace index key value
+  | None ->
+      if table.count > index_threshold then (
+        let index = Hashtbl.create (table.count * 2) in
+        List.iter (fun (k, v) -> Hashtbl.replace index k v) table.entries;
+        table.index <- Some index)
 
-let table_mem table key = Hashtbl.mem table.index key
-let table_find table key = Hashtbl.find_opt table.index key
+let table_mem table key =
+  match table.index with
+  | Some index -> Hashtbl.mem index key
+  | None -> List.mem_assoc key table.entries
+
+let table_find table key =
+  match table.index with
+  | Some index -> Hashtbl.find_opt index key
+  | None -> List.assoc_opt key table.entries
+
+let table_replace table key value =
+  match table.index with
+  | Some index -> Hashtbl.replace index key value
+  | None ->
+      let index = Hashtbl.create 8 in
+      List.iter (fun (k, v) -> Hashtbl.replace index k v) table.entries;
+      Hashtbl.replace index key value;
+      table.index <- Some index
 
 let get_or_create_nest nested key ~access_lists =
   let rec go (cont : table) = function
@@ -223,8 +262,7 @@ let append_nest_to_list nested key =
       | Some (Array values) ->
           (* Newest-first in [index] only; [entries] is synced by
              [finalize], so appending stays O(1). *)
-          Hashtbl.replace cont.index stem
-            (Array (Table (make_table ()) :: values));
+          table_replace cont stem (Array (Table (make_table ()) :: values));
           Ok ()
       | Some _ -> Error "An object other than list found behind this key"
       | None ->
@@ -241,7 +279,7 @@ let finalize nested =
       match table_find cont stem with
       | Some (Array values) ->
           let values = List.rev values in
-          Hashtbl.replace cont.index stem (Array values);
+          table_replace cont stem (Array values);
           cont.entries <-
             List.map
               (fun (name, value) ->

@@ -31,7 +31,8 @@ type value = Driver_toml_state.value =
 
 and table = Driver_toml_state.table = {
   mutable entries : (string * value) list;
-  index : (string, value) Hashtbl.t;
+  mutable count : int;
+  mutable index : (string, value) Hashtbl.t option;
 }
 
 type decode_error = Driver_toml_state.decode_error = {
@@ -128,14 +129,19 @@ let key_value_rule src pos out header =
   table_add nest key_stem value;
   pos
 
+(* Returns whether the document contains CR, so [loads] can skip
+   the CRLF conversion scan when there is none. *)
 (* tomli's load() decodes the file as UTF-8 before parsing; loads()
    takes an already-decoded string. This port takes bytes, so it
    validates UTF-8 itself and reports the first invalid byte. *)
 let validate_utf8 src =
   let len = String.length src in
+  let has_cr = ref false in
   let rec go i =
     if i < len then
-      if src.[i] < '\x80' then go (i + 1)
+      if src.[i] < '\x80' then (
+        if src.[i] = '\r' then has_cr := true;
+        go (i + 1))
       else
         let c = Char.code src.[i] in
         let width, min_value =
@@ -164,15 +170,16 @@ let validate_utf8 src =
           then raise_error "Invalid UTF-8 in TOML document" src i
           else go (i + width)
   in
-  go 0
+  go 0;
+  !has_cr
 
 let loads text =
   try
-    validate_utf8 text;
+    let has_cr = validate_utf8 text in
     (* The spec allows converting "\r\n" to "\n", even in string
        literals. Let's do so to simplify parsing. *)
     let src =
-      if not (String.contains text '\r') then text
+      if not has_cr then text
       else
         let buf = Buffer.create (String.length text) in
         let len = String.length text in

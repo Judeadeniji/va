@@ -28,7 +28,8 @@ type value =
 
 and table = {
   mutable entries : (string * value) list;
-  index : (string, value) Hashtbl.t;
+  mutable count : int;
+  mutable index : (string, value) Hashtbl.t option;
 }
 (** Insertion-ordered, like a Python [dict], once [finalize] has run. During
     parsing [entries] is newest-first and [index] mirrors it for O(1) lookup;

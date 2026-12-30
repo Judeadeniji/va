@@ -50,7 +50,8 @@ type value = Driver_toml_state.value =
 
 and table = Driver_toml_state.table = {
   mutable entries : (string * value) list;
-  index : (string, value) Hashtbl.t;
+  mutable count : int;
+  mutable index : (string, value) Hashtbl.t option;
 }
 
 type decode_error = Driver_toml_state.decode_error = {
