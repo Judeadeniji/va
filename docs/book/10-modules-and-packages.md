@@ -450,6 +450,29 @@ This program prints `42` when `greeter` exports an `answer` returning
 42. It is shown as a fragment because it needs the second package
 beside it; the path dependency round trip above is the way to run it.
 
+## Import aliases
+
+`[alias]` shortens a long import path. It is separate from
+`[dependencies]`: dependencies bring in third-party and local
+packages, standard library packages need no declaration at all, and
+an alias only gives a package, module, or folder a shorter spelling:
+
+```toml
+[alias]
+utils = "src/shared/deep/utils"
+shared = "./src/shared"
+memory = "mem"
+```
+
+Now `@import("utils")`, `@import("shared")`, and
+`@import("memory")` mean exactly the long forms. The target keeps
+its identity: a `memory.AllocError` is a `mem.AllocError`, because
+the alias is only a spelling. A folder target means its `index.va`,
+or the entry of the package rooted there when the folder has its
+own `va.toml`. Aliases may chain to other aliases. An alias may not
+shadow a standard library name, repeat, collide with a dependency
+name, or refer to itself; each of those is an error naming the fix.
+
 The lockfile, `va.lock`, records exactly what was resolved, with a
 SHA-256 content hash per dependency:
 

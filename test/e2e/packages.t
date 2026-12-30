@@ -123,3 +123,29 @@ local packages, not aliases for the standard library.
   $ ../../src/main.exe check app5/src/main.va 2>&1 | grep -c 'names a standard library package'; ../../src/main.exe check app5/src/main.va 2>/dev/null; echo exit=$?
   1
   exit=1
+
+[alias] is import shorthand for a package, module, or folder with a
+long path. It is separate from [dependencies]: dependencies bring in
+third-party and local packages, standard library packages need no
+declaration, and an alias only shortens the spelling. The target
+keeps its identity, so a value from the alias form is the same type
+as from the long form.
+
+  $ mkdir -p app6/src/shared/deep app6/src/nested
+  $ printf 'pub fn answer(): i32 { return 42 }\n' > app6/src/shared/deep/utils.va
+  $ printf 'pub fn folder_answer(): i32 { return 7 }\n' > app6/src/shared/index.va
+  $ printf 'name = "app6"\nversion = "0.1.0"\n[alias]\nutils = "src/shared/deep/utils"\nshared = "./src/shared"\nmemory = "mem"\n' > app6/va.toml
+  $ printf 'const utils = @import("utils")\nconst shared = @import("shared")\nconst memory = @import("memory")\nconst mem = @import("mem")\nfn main(): i32 { const e: memory.AllocError = mem.AllocError.OutOfMemory\n if e != memory.AllocError.OutOfMemory { return 1 }\n return utils.answer() + shared.folder_answer() - 49 }\n' > app6/src/nested/main.va
+  $ ../../src/main.exe run app6/src/nested/main.va; echo exit=$?
+  exit=0
+
+An alias may not shadow a standard library name, repeat, collide
+with a dependency, or refer to itself:
+
+  $ printf 'name = "app6"\nversion = "0.1.0"\n[alias]\nmem = "heap"\n' > app6/va.toml
+  $ ../../src/main.exe check app6/src/nested/main.va 2>&1 | grep -c 'names a standard library package'; true
+  1
+  $ printf 'name = "app6"\nversion = "0.1.0"\n[alias]\nloop = "loop"\n' > app6/va.toml
+  $ printf 'const loop = @import("loop")\nfn main(): i32 { return 0 }\n' > app6/src/nested/main.va
+  $ ../../src/main.exe check app6/src/nested/main.va 2>&1 | grep -c 'refers to itself'; true
+  1

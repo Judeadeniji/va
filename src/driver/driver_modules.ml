@@ -124,6 +124,28 @@ let package_identity file =
   | Some root -> canonical root
   | None -> "loose:" ^ canonical (Filename.dirname file)
 
+let stdlib_names =
+  [
+    "builtin";
+    "mem";
+    "heap";
+    "collections";
+    "string";
+    "fmt";
+    "io";
+    "fs";
+    "math";
+    "os";
+    "process";
+    "time";
+    "thread";
+    "sync";
+    "backdrop";
+    "testing";
+    "debug";
+    "sys";
+  ]
+
 let manifest_deps ?target manifest_path =
   let root = Filename.dirname manifest_path in
   match Driver_package.parse_manifest ?target manifest_path with
@@ -141,6 +163,126 @@ let manifest_deps ?target manifest_path =
                 | Some path -> Some (dep.dname, path)
                 | None -> None))
         manifest.mdeps
+
+(* [alias] import shorthand: a shorter spelling for a package,
+   module, or folder with a long import path. Expansion replaces the
+   import literal's head with the target before any resolution, so
+   the target keeps exactly the identity the long form would have:
+   an alias to "mem" is the mem package, an alias to a local module
+   is that module. Aliases may chain; cycles error. A relative or
+   package-root-relative target is rewritten relative to the
+   importing file, since the alias is written relative to the
+   manifest. A folder target with its own va.toml means that
+   package's entry; a plain folder means its index.va. *)
+let expand_alias ~from_file literal =
+  match find_manifest from_file with
+  | None -> Ok literal
+  | Some manifest_path -> (
+      match Driver_package.parse_manifest manifest_path with
+      | Error _ -> Ok literal
+      | Ok (manifest, _) ->
+          let aliases = manifest.Driver_package.maliases in
+          if aliases = [] then Ok literal
+          else
+            let root = Filename.dirname manifest_path in
+            let absolute path =
+              normalize_path
+                (if Filename.is_relative path then
+                   Filename.concat (Sys.getcwd ()) path
+                 else path)
+            in
+            let relative_literal target_abs =
+              let dir =
+                String.split_on_char '/'
+                  (absolute (Filename.dirname from_file))
+              in
+              let target = String.split_on_char '/' target_abs in
+              let rec common a b =
+                match (a, b) with
+                | x :: xs, y :: ys when x = y -> 1 + common xs ys
+                | _ -> 0
+              in
+              let shared = common dir target in
+              let ups = List.length dir - shared in
+              let rest =
+                List.filteri (fun i _ -> i >= shared) target
+              in
+              let parts =
+                List.init ups (fun _ -> "..") @ rest
+              in
+              let joined = String.concat "/" parts in
+              if ups = 0 then "./" ^ joined else joined
+            in
+            let local_target target =
+              (* Some absolute file/folder when [target] names code
+                 inside this package, by relative or root-relative
+                 path. *)
+              let candidate =
+                if
+                  String.starts_with ~prefix:"./" target
+                  || String.starts_with ~prefix:"../" target
+                then Some (absolute (Filename.concat root target))
+                else
+                  let head =
+                    match String.split_on_char '/' target with
+                    | h :: _ -> h
+                    | [] -> target
+                  in
+                  if
+                    List.mem head stdlib_names
+                    || List.mem_assoc head aliases
+                    || List.mem_assoc head (manifest_deps manifest_path)
+                  then None
+                  else
+                    let under_root = absolute (Filename.concat root target) in
+                    if
+                      Sys.file_exists under_root
+                      || Sys.file_exists (under_root ^ ".va")
+                      || Sys.file_exists
+                           (Filename.concat under_root "index.va")
+                    then Some under_root
+                    else None
+              in
+              Option.map
+                (fun path ->
+                  if Sys.file_exists (Filename.concat path "va.toml") then
+                    match Driver_package_model.resolve_root path with
+                    | Ok pkg -> (
+                        match pkg.Driver_package_model.pentry with
+                        | Some entry -> absolute entry
+                        | None -> path)
+                    | Error _ -> path
+                  else path)
+                candidate
+            in
+            let rec expand seen literal =
+              let head, suffix =
+                match String.split_on_char '/' literal with
+                | h :: rest -> (h, rest)
+                | [] -> (literal, [])
+              in
+              match List.assoc_opt head aliases with
+              | None -> Ok literal
+              | Some target ->
+                  if List.mem head seen then
+                    Error
+                      (Printf.sprintf
+                         "error[E0202]: import alias `%s` in va.toml \
+                          [alias] refers to itself through %s. Point \
+                          the alias at a package, module, or folder"
+                         head
+                         (String.concat " -> " (List.rev (head :: seen))))
+                  else
+                    let joined =
+                      match suffix with
+                      | [] -> target
+                      | _ -> target ^ "/" ^ String.concat "/" suffix
+                    in
+                    (match local_target joined with
+                    | Some path -> Ok (relative_literal path)
+                    | None -> expand (head :: seen) joined)
+            in
+            expand [] literal)
 
 let dep_base ?target ~from_file literal =
   match find_manifest from_file with
@@ -293,27 +435,6 @@ let manifest_ambiguous ?target ~from_file literal =
         | _ -> None
       else None
 
-let stdlib_names =
-  [
-    "builtin";
-    "mem";
-    "heap";
-    "collections";
-    "string";
-    "fmt";
-    "io";
-    "fs";
-    "math";
-    "os";
-    "process";
-    "time";
-    "thread";
-    "sync";
-    "backdrop";
-    "testing";
-    "debug";
-    "sys";
-  ]
 
 (* Standard library packages are ordinary VA sources under
    [stdlib/<pkg>/lib.va] in the toolchain root, entry beside
@@ -752,6 +873,11 @@ let check_import_graph ?target ~skip_manifest entry =
               @ List.map (fun (alias, _, _) -> alias) aliases)
           in
           let check_binding (name, literal) =
+            let literal =
+              match expand_alias ~from_file:file literal with
+              | Ok expanded -> expanded
+              | Error _ -> literal
+            in
             List.iter (Printf.eprintf "%s\n")
               (import_warnings ?target ~from_file:file literal);
             match import_escape_error ~from_file:file literal with
@@ -876,6 +1002,21 @@ let manifest_check ?target file =
                        dep.dname)
                 else None)
               manifest.mdeps
+            @ List.filter_map
+                (fun (name, _) ->
+                  if
+                    List.exists
+                      (fun (dep : Driver_package.dep) -> dep.dname = name)
+                      manifest.mdeps
+                  then
+                    Some
+                      (Printf.sprintf
+                         "error[E0202]: alias `%s` in va.toml [alias] has \
+                          the same name as a dependency, so @import(\"%s\") \
+                          would mean two things. Rename one of them"
+                         name name)
+                  else None)
+                manifest.maliases
           in
           let validated =
             match alias_errors with

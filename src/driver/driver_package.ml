@@ -32,6 +32,9 @@ type manifest = {
   mentry : string option;
   mbin : string option;
   mlegacy_package_entry : string option;
+  maliases : (string * string) list;
+  (* [alias] import shorthand: name -> long import target. An alias
+     is only a shorter spelling; the target keeps its identity. *)
   mwarnings : string list;
 }
 
@@ -188,6 +191,7 @@ type section =
   | Package
   | Deps of bool * string option
   | Native
+  | Alias
   | Targets
   | Unknown_section
 
@@ -197,7 +201,7 @@ let classify_section (target : Va_base.Target.t) header errors =
       Printf.sprintf
         "error[E0202]: unsupported section %s in va.toml, so nothing in it \
          would take effect. Supported sections are [package], [dependencies], \
-         [native], [targets], and target-specific dependencies like \
+         [alias], [native], [targets], and target-specific dependencies like \
          [target.'cfg(os = \"linux\")'.dependencies]"
         header
       :: !errors;
@@ -208,6 +212,7 @@ let classify_section (target : Va_base.Target.t) header errors =
   | h when String.starts_with ~prefix:"[x-" h -> Extension
   | "[dependencies]" -> Deps (true, None)
   | "[native]" -> Native
+  | "[alias]" -> Alias
   | "[targets]" -> Targets
   | _ ->
       let prefix = "[target." and suffix = ".dependencies]" in
@@ -407,6 +412,28 @@ let parse_dep errors key value =
   | _ -> ());
   dep
 
+let stdlib_names_for_manifest =
+  [
+    "builtin";
+    "mem";
+    "heap";
+    "collections";
+    "string";
+    "fmt";
+    "io";
+    "fs";
+    "math";
+    "os";
+    "process";
+    "time";
+    "thread";
+    "sync";
+    "backdrop";
+    "testing";
+    "debug";
+    "sys";
+  ]
+
 let parse_manifest_text ?(target = Va_base.Target.default) text =
   let section = ref Root in
   let entry = ref None and bin = ref None and legacy_entry = ref None in
@@ -433,7 +460,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
     | _ -> ""
   in
   let name = ref None and version = ref None and edition = ref None in
-  let deps = ref [] and all_deps = ref [] in
+  let deps = ref [] and all_deps = ref [] and aliases = ref [] in
   let native_libs = ref [] and errors = ref [] in
   let default_target = ref None and supported_targets = ref [] in
   let check_targets = ref None in
@@ -461,29 +488,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                    made resolution depend on which rule fired first;
                    dependencies are for third-party and local
                    packages, so this is an error, not an alias. *)
-                (if
-                   List.mem key
-                     [
-                       "builtin";
-                       "mem";
-                       "heap";
-                       "collections";
-                       "string";
-                       "fmt";
-                       "io";
-                       "fs";
-                       "math";
-                       "os";
-                       "process";
-                       "time";
-                       "thread";
-                       "sync";
-                       "backdrop";
-                       "testing";
-                       "debug";
-                       "sys";
-                     ]
-                 then
+                (if List.mem key stdlib_names_for_manifest then
                    errors :=
                      Printf.sprintf
                        "error[E0202]: dependency `%s` in va.toml names a \
@@ -514,6 +519,37 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                       :: !errors
                   else deps := dep :: !deps
                 else errors := dep_pin_errors dep @ !errors
+            | Alias -> (
+                (* Import shorthand only: [alias] name = "long/target".
+                   The name may not shadow a standard library package
+                   or repeat; dependency collisions are checked where
+                   both lists are known. *)
+                match quoted_values value with
+                | target :: _ when target <> "" ->
+                    if List.mem key stdlib_names_for_manifest then
+                      errors :=
+                        Printf.sprintf
+                          "error[E0202]: alias `%s` in va.toml names a \
+                           standard library package, so @import(\"%s\") \
+                           would mean two things. Rename the alias"
+                          key key
+                        :: !errors
+                    else if List.mem_assoc key !aliases then
+                      errors :=
+                        Printf.sprintf
+                          "error[E0202]: duplicate alias `%s` in va.toml \
+                           [alias]. Keep one target for the name"
+                          key
+                        :: !errors
+                    else aliases := (key, target) :: !aliases
+                | _ ->
+                    errors :=
+                      Printf.sprintf
+                        "error[E0202]: alias `%s` in va.toml [alias] must \
+                         be a quoted import target, for example %s = \
+                         \"src/shared/utils\" or %s = \"mem\""
+                        key key key
+                      :: !errors)
             | Native ->
                 if key = "libs" then native_libs := quoted_values value
                 else
@@ -695,6 +731,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       mentry = !entry;
       mbin = !bin;
       mlegacy_package_entry = !legacy_entry;
+      maliases = List.rev !aliases;
       mwarnings = List.rev !warnings;
     },
     List.rev !errors )

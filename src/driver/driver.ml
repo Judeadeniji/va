@@ -75,13 +75,26 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
               timed profile Driver_timing.Load ~stdlib (fun () ->
                   Driver_modules.imports_of_source target source)
             in
+            (* Pairs are (written literal, expanded literal): [alias]
+               shorthand resolves by the expanded form, but the
+               written form stays the import's key, and the target
+               keeps its own identity either way. *)
             let rec load_imports acc = function
               | [] -> Ok (List.rev acc)
-              | "builtin" :: rest ->
+              | (orig, literal) :: rest
+                when (match
+                        Driver_modules.expand_alias ~from_file:file literal
+                      with
+                      | Ok expanded -> expanded <> literal
+                      | Error _ -> true) -> (
+                  match Driver_modules.expand_alias ~from_file:file literal with
+                  | Error msg -> Error msg
+                  | Ok expanded -> load_imports acc ((orig, expanded) :: rest))
+              | (_, "builtin") :: rest ->
                   (* Compiler-generated per compilation; there is no
                  stdlib/builtin module to load or emit. *)
                   load_imports acc rest
-              | literal :: rest -> (
+              | (orig, literal) :: rest -> (
                   match
                     Driver_modules.import_error ~target ~from_file:file literal
                   with
@@ -151,7 +164,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                               | Error _ as e -> e
                               | Ok (dep_hir, dep_mirs, dep_imports) ->
                                   load_imports
-                                    (( literal,
+                                    (( orig,
                                        path,
                                        dep_hir,
                                        dep_mirs,
@@ -159,7 +172,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                     :: acc)
                                     rest))))
             in
-            match load_imports [] literals with
+            match load_imports [] (List.map (fun l -> (l, l)) literals) with
             | Error _ as e -> e
             | Ok deps -> (
                 let imports =

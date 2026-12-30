@@ -26,6 +26,9 @@ type manifest = {
   mentry : string option;
   mbin : string option;
   mlegacy_package_entry : string option;
+  maliases : (string * string) list;
+  (* [alias] import shorthand: name -> long import target. An alias
+     is only a shorter spelling; the target keeps its identity. *)
   mwarnings : string list;
 }
 

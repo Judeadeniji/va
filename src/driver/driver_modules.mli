@@ -20,6 +20,7 @@ val import_error :
   ?target:Va_base.Target.t -> from_file:string -> string -> string option
 
 val stdlib_names : string list
+val expand_alias : from_file:string -> string -> (string, string) result
 val stdlib_package_path : string -> string option
 
 val stdlib_identity_of_path : string -> string option
