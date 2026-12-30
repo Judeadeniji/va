@@ -47,3 +47,4 @@ val storage_diag : Span.t -> string -> Hir.ty -> Diagnostic.t
 val ty_name : Hir.ty -> string
 val report : ctx -> Diagnostic.t -> unit
 val transfer_instr : ctx -> state -> Mir.instr -> state
+val discharge_value_id : state -> int -> state

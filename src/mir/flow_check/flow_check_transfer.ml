@@ -335,11 +335,21 @@ let check_value_use ctx st v span =
               o.oname (ty_name o.oty)))
   | Live _ | No_oblig | Consumed | Maybe_live _ -> ()
 
-let consume_value ctx st v span =
+(* Extracting a sibling field from a partially taken container is
+   the legal continuation of the first extraction, even though the
+   container value itself was consumed by that extraction. A
+   repeated field is rejected by the taken check in [Extract]. *)
+let check_extract_use ctx st v span =
+  match List.assoc_opt v.Mir.vid st.origins with
+  | Some sid when List.exists (fun (s, _) -> s = sid) st.taken -> ()
+  | _ -> check_value_use ctx st v span
+
+let consume_value ?(allow_taken = false) ctx st v span =
   check_value_use ctx st v span;
   (match List.assoc_opt v.Mir.vid st.origins with
   | Some sid
     when must_consume ctx v.Mir.vty
+         && (not allow_taken)
          && List.exists (fun (s, _) -> s = sid) st.taken
          && not (is_bare_must_consume v.Mir.vty) ->
       report ctx
@@ -371,6 +381,43 @@ let consume_value ctx st v span =
       | None -> st)
   | No_oblig | Consumed -> st
 
+(* Proving the plain member of a union, error union, or optional is
+   present proves no handle is inside on this path. The obligation
+   is discharged, not consumed: later loads of the same binding on
+   this narrowed path stay legal, and no finish is owed at exit. *)
+let discharge_value st v =
+  let finished =
+    match value_oblig st v with
+    | Live o | Maybe_live o -> o.ospan :: st.finished
+    | No_oblig | Consumed -> st.finished
+  in
+  let st = { st with finished } in
+  let st = set_value st v No_oblig in
+  match List.assoc_opt v.Mir.vid st.origins with
+  | Some sid ->
+      let ss = slot_state st sid in
+      set_slot st sid { ss with oblig = No_oblig }
+  | None -> st
+
+let discharge_value_id st vid =
+  let finished =
+    match List.assoc_opt vid st.values with
+    | Some (Live o) | Some (Maybe_live o) -> o.ospan :: st.finished
+    | _ -> st.finished
+  in
+  let st =
+    {
+      st with
+      finished;
+      values = (vid, No_oblig) :: List.remove_assoc vid st.values;
+    }
+  in
+  match List.assoc_opt vid st.origins with
+  | Some sid ->
+      let ss = slot_state st sid in
+      set_slot st sid { ss with oblig = No_oblig }
+  | None -> st
+
 let operands_of = Flow_check_operands.operands_of
 
 let transfer_instr ctx st0 (instr : Mir.instr) =
@@ -398,7 +445,13 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         | Consumed
           when (must_consume ctx slot.Mir.sty
                || match slot.Mir.sty with Hir.Ty_fn _ -> true | _ -> false)
-               && not ss.deferred ->
+               && not ss.deferred
+               (* A container with some fields taken out may be loaded
+                  again to take a sibling field; extraction rejects a
+                  repeated field and whole-value copy rejects any
+                  taken field, so this cannot duplicate a handle. *)
+               && not (List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken)
+          ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
@@ -802,7 +855,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
             | _ -> false
           in
           if is_enum_or_union && must_consume ctx v.Mir.vty then
-            consume_value ctx st v span
+            match instr.Mir.iresult with
+            | Some result when must_consume ctx result.Mir.vty ->
+                consume_value ctx st v span
+            | Some _ | None -> discharge_value st v
           else st
         in
         (* Taking a must-consume element out of a container records
@@ -810,7 +866,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
            [pair.0] then [pair.1] works and a second [pair.0] fails. *)
         match instr.Mir.iresult with
         | Some result when must_consume ctx result.Mir.vty -> (
-            check_value_use ctx st v span;
+            check_extract_use ctx st v span;
             match List.assoc_opt v.Mir.vid st.origins with
             | Some sid ->
                 if List.mem (sid, field) st.taken then (
@@ -870,7 +926,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   else { st with taken }
             | None -> st)
         | Some _ | None ->
-            check_value_use ctx st v span;
+            check_extract_use ctx st v span;
             st)
     | Mir.Load_ptr v -> (
         (* Copying a handle out of slice, array, or pointer storage
@@ -888,7 +944,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
     | Mir.Unwrap_error v | Mir.Unwrap_optional v -> (
         match instr.Mir.iresult with
         | Some result when must_consume ctx result.Mir.vty ->
-            consume_value ctx st v span
+            consume_value ~allow_taken:true ctx st v span
+        | Some _ when must_consume ctx v.Mir.vty -> discharge_value st v
         | Some _ | None ->
             check_value_use ctx st v span;
             st)
@@ -898,9 +955,9 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
            conversion to a plain member proves the must-consume member
            is not present on this path. *)
         match instr.Mir.iresult with
-        | Some result
-          when must_consume ctx result.Mir.vty || must_consume ctx v.Mir.vty ->
-            consume_value ctx st v span
+        | Some result when must_consume ctx result.Mir.vty ->
+            consume_value ~allow_taken:true ctx st v span
+        | Some _ when must_consume ctx v.Mir.vty -> discharge_value st v
         | Some _ | None ->
             check_value_use ctx st v span;
             st)
@@ -951,7 +1008,18 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
          recover it from the pre-transfer state via result origin. *)
       let oblig =
         match instr.Mir.idesc with
-        | Mir.Load slot -> (slot_state st0 slot.Mir.sid).oblig
+        | Mir.Load slot -> (
+            match (slot_state st0 slot.Mir.sid).oblig with
+            | Consumed
+              when List.exists (fun (s, _) -> s = slot.Mir.sid) st.taken ->
+                Live
+                  {
+                    ospan = span;
+                    oname = slot.Mir.sname;
+                    oty = slot.Mir.sty;
+                    odepth = st.scope_depth;
+                  }
+            | oblig -> oblig)
         | _ -> oblig
       in
       let st = set_value st result oblig in
@@ -966,7 +1034,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   :: List.remove_assoc result.Mir.vid st.extracted;
               }
           | None -> st)
-      | Mir.Convert (v, _) -> (
+      | Mir.Convert (v, _) | Mir.Unwrap_error v | Mir.Unwrap_optional v -> (
           match List.assoc_opt v.Mir.vid st.origins with
           | Some sid ->
               {

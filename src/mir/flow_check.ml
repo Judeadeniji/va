@@ -300,24 +300,57 @@ let check_fn target decls out_params (fn : Mir.fn) =
     (st, ctx.diags, !unwind_edges)
   in
   let propagate block out_state unwind_states =
+    (* Branch refinement: on the true edge of an [is_error]/[is_null]
+       test the tested union/optional holds its error/null form, so
+       no handle obligation is live there. The false edge keeps it. *)
+    let discharge_on_true cond =
+      let defs =
+        List.filter_map
+          (fun instr ->
+            match instr.Mir.iresult with
+            | Some result -> Some (result.Mir.vid, instr.Mir.idesc)
+            | None -> None)
+          block.Mir.binstrs
+      in
+      let rec operand_of vid negated =
+        match List.assoc_opt vid defs with
+        | Some (Mir.Is_error v) | Some (Mir.Is_null v) ->
+            Some (v.Mir.vid, negated)
+        | Some (Mir.Intrinsic ("is_error", _, _, [ v ])) ->
+            Some (v.Mir.vid, negated)
+        | Some (Mir.Unary (Va_syntax.Ast.Not, v)) ->
+            operand_of v.Mir.vid (not negated)
+        | _ -> None
+      in
+      operand_of cond.Mir.vid false
+    in
     let edges =
       match block.Mir.bterm.Mir.tdesc with
-      | Mir.Jump (bid, args) -> [ (bid, args) ]
-      | Mir.Branch (_, t, targs, e, eargs) -> [ (t, targs); (e, eargs) ]
+      | Mir.Jump (bid, args) -> [ (bid, args, out_state) ]
+      | Mir.Branch (cond, t, targs, e, eargs) -> (
+          match discharge_on_true cond with
+          | Some (vid, false) ->
+              [ (t, targs, discharge_value_id out_state vid); (e, eargs, out_state) ]
+          | Some (vid, true) ->
+              [ (t, targs, out_state); (e, eargs, discharge_value_id out_state vid) ]
+          | None -> [ (t, targs, out_state); (e, eargs, out_state) ])
       | Mir.Switch (_, cases, default) ->
-          List.map (fun (_, bid) -> (bid, [])) cases @ [ (default, []) ]
+          List.map (fun (_, bid) -> (bid, [], out_state)) cases
+          @ [ (default, [], out_state) ]
       | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> []
     in
-    let unwind_edges = List.map (fun (bid, _) -> (bid, [])) unwind_states in
+    let unwind_edges =
+      List.map (fun (bid, _) -> (bid, [], out_state)) unwind_states
+    in
     List.fold_left
-      (fun changed (bid, args) ->
+      (fun changed (bid, args, edge_out) ->
         match List.assoc_opt bid blocks_by_id with
         | None -> changed
         | Some succ -> (
             let base_state =
               match List.assoc_opt bid unwind_states with
               | Some s when args = [] -> s
-              | _ -> out_state
+              | _ -> edge_out
             in
             let edge =
               if List.length args = List.length succ.Mir.bparams then
