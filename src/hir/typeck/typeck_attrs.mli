@@ -4,6 +4,14 @@ val validate_attributes :
 val layout_of_attrs : Va_syntax.Ast.attribute list -> Hir.layout
 val link_libs_of_attrs : Va_syntax.Ast.attribute list -> string list
 
+val vec_in_type :
+  Typeck_state.ctx -> string list -> Hir.ty -> Hir.ty option
+(** The first vector type reachable inside a type without crossing a
+    pointer. Vectors cannot cross the C boundary. *)
+
+val vec_c_boundary_message : Hir.ty -> string
+(** Plain diagnostic for a vector at the C boundary, naming the fix. *)
+
 val validate_extern :
   Typeck_state.ctx ->
   Va_base.Span.t ->

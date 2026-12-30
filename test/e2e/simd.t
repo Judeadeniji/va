@@ -466,3 +466,55 @@ earlier parameter, and the same local passed twice gets two copies.
   define <4 x double> @va.id32(<4 x double> %v0)
   define <8 x double> @va.id64(<8 x double> %v0)
   define void @va.id128(ptr noalias sret(<16 x double>) %sret, ptr noalias readonly %v0.ptr)
+
+SIMD stage 3, part 2: vectors are not C types. A vector parameter,
+return, or exported signature is rejected plainly, wherever the
+vector hides, including a variadic argument. A pointer to the
+lanes or an array crosses fine.
+
+  $ cat > cext.va <<'EOF2'
+  > extern "c" fn takes(v: vec(f32, 4)): void
+  > extern "c" fn gives(): vec(f32, 4)
+  > fn main(): i32 { return 0 }
+  > EOF2
+  $ ../../src/main.exe check cext.va 2>&1 | grep -c "cannot cross the C boundary"
+  2
+  $ ../../src/main.exe check cext.va 2>&1 | head -1
+  error[E0300]: vec(f32, 4) cannot cross the C boundary. Pass a pointer to the lanes or an array instead
+  $ cat > cexp.va <<'EOF2'
+  > pub extern "c" fn f(v: vec(f32, 4)): vec(f32, 4) { return v }
+  > fn main(): i32 { return 0 }
+  > EOF2
+  $ ../../src/main.exe check cexp.va 2>&1 | head -1
+  error[E0300]: vec(f32, 4) cannot cross the C boundary. Pass a pointer to the lanes or an array instead
+  $ cat > cnest.va <<'EOF2'
+  > type V = vec(f32, 4)
+  > extern "c" fn takes_alias(v: V): void
+  > struct S { v: vec(f32, 4) }
+  > extern "c" fn takes_struct(s: S): void
+  > extern "c" fn takes_array(a: [2]vec(f32, 4)): void
+  > extern "c" fn takes_callback(f: fn(v: vec(f32, 4)): void): void
+  > fn main(): i32 { return 0 }
+  > EOF2
+  $ ../../src/main.exe check cnest.va 2>&1 | grep -c "cannot cross the C boundary"
+  4
+  $ cat > cvar.va <<'EOF2'
+  > extern "c" fn logf(fmt: [*:0]u8, ...): i32
+  > fn main(): i32 {
+  >     const v = vec(f32, 4) { 1.0, 2.0, 3.0, 4.0 }
+  >     return unsafe { logf("x", v) }
+  > }
+  > EOF2
+  $ ../../src/main.exe check cvar.va 2>&1 | head -1
+  error[E0300]: vec(f32, 4) cannot cross the C boundary. Pass a pointer to the lanes or an array instead
+  $ cat > cok.va <<'EOF2'
+  > extern "c" fn takes_ptr(p: *vec(f32, 4)): void
+  > extern "c" fn takes_array(a: [4]f32): [4]f32
+  > pub extern "c" fn exported(p: *vec(f32, 4)): i32 {
+  >     _ = p
+  >     return 42
+  > }
+  > fn main(): i32 { return 0 }
+  > EOF2
+  $ ../../src/main.exe check cok.va; echo "exit=$?"
+  exit=0

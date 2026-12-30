@@ -179,6 +179,61 @@ let rec c_representable ctx seen ty =
    never silently ignored. Known-but-unimplemented attributes also error
    until their semantics land, except documented optimization hints. *)
 
+(* The first vector type reachable inside [ty] without crossing a
+   pointer, if any. Vectors are not C types, so a vector parameter,
+   return, or exported signature is rejected wherever it hides: in
+   a struct field, an array, a tuple, an optional, a union, an enum
+   payload, or a callback signature. A pointer to a vector is fine:
+   that is exactly the fix the diagnostic names. *)
+let rec vec_in_type ctx seen ty =
+  match ty with
+  | Hir.Ty_vec _ -> Some ty
+  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ ->
+      None
+  | Hir.Ty_optional inner | Hir.Ty_array (_, inner) | Hir.Ty_slice (inner, _)
+  | Hir.Ty_range inner | Hir.Ty_join_handle inner ->
+      vec_in_type ctx seen inner
+  | Hir.Ty_tuple elems | Hir.Ty_union elems ->
+      List.find_map (vec_in_type ctx seen) elems
+  | Hir.Ty_record fields ->
+      List.find_map (fun (_, t, _) -> vec_in_type ctx seen t) fields
+  | Hir.Ty_error_union (payload, _) -> vec_in_type ctx seen payload
+  | Hir.Ty_fn fn_ty -> (
+      match
+        List.find_map (fun (_, t, _) -> vec_in_type ctx seen t) fn_ty.Hir.params
+      with
+      | Some _ as found -> found
+      | None -> vec_in_type ctx seen fn_ty.Hir.ret)
+  | Hir.Ty_named path -> (
+      let name = match List.rev path with n :: _ -> n | [] -> "" in
+      if List.mem name seen then None
+      else
+        match T.struct_fields ctx path with
+        | Some fields ->
+            List.find_map
+              (fun (f : Hir.field) -> vec_in_type ctx (name :: seen) f.Hir.fty)
+              fields
+        | None -> (
+            match T.enum_variants ctx path with
+            | Some (_, variants) ->
+                List.find_map
+                  (fun (v : Hir.variant) ->
+                    List.find_map
+                      (fun (f : Hir.field) ->
+                        vec_in_type ctx (name :: seen) f.Hir.fty)
+                      v.Hir.vpayload)
+                  variants
+            | None -> None))
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_error | Hir.Ty_literal _ | Hir.Ty_null
+  | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      None
+
+let vec_c_boundary_message vec_ty =
+  Hir_pp.ty_to_string vec_ty
+  ^ " cannot cross the C boundary. Pass a pointer to the lanes or an array \
+     instead"
+
 let validate_extern ctx span (_item : Ast.item) linkage_opt param_tys ret_ty =
   (match linkage_opt with
   | Some linkage ->
@@ -205,10 +260,14 @@ let validate_extern ctx span (_item : Ast.item) linkage_opt param_tys ret_ty =
           ("unsupported calling convention \"" ^ linkage ^ "\" on this target");
       List.iter
         (fun ty ->
-          if not (c_representable ctx [] ty) then
-            error ctx "E0300" span
-              ("type " ^ Hir_pp.ty_to_string ty
-             ^ " is not C-representable at an extern boundary"))
+          match vec_in_type ctx [] ty with
+          | Some vec_ty ->
+              error ctx "E0300" span (vec_c_boundary_message vec_ty)
+          | None ->
+              if not (c_representable ctx [] ty) then
+                error ctx "E0300" span
+                  ("type " ^ Hir_pp.ty_to_string ty
+                 ^ " is not C-representable at an extern boundary"))
         (ret_ty :: param_tys)
   | None -> ());
   ()

@@ -545,6 +545,22 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
               check_args_against ctx env span fn_ty args ~check_expr
                 ~skip_first:false
             in
+            (* A bare [...] variadic exists only on extern
+               declarations, so arguments past the fixed parameters
+               cross the C boundary with no declared type to check
+               at the declaration. Reject vectors there directly. *)
+            if fn_ty.Hir.variadic then
+              List.iteri
+                (fun i (a : Hir.arg) ->
+                  if i >= List.length fn_ty.Hir.params then
+                    match
+                      Typeck_attrs.vec_in_type ctx [] a.Hir.aexpr.Hir.ety
+                    with
+                    | Some vec_ty ->
+                        error ctx "E0300" a.Hir.aspan
+                          (Typeck_attrs.vec_c_boundary_message vec_ty)
+                    | None -> ())
+                hargs;
             (match sync_base with
             | Some base ->
                 Typeck_race.check_sync ctx env span base fn_ty
