@@ -13,6 +13,7 @@ type t = {
   optimize : optimize;
   freestanding : bool;
   link_static : bool;
+  cpu : string option;
 }
 
 let compiler_version = "0.1.0"
@@ -176,6 +177,7 @@ let make ~arch ~os ~abi =
     optimize = Debug;
     freestanding = false;
     link_static = false;
+    cpu = None;
   }
 
 (* Parse keeping whether the ABI was written: precedence needs to
@@ -215,26 +217,34 @@ let default =
     optimize = Debug;
     freestanding = false;
     link_static = false;
+    cpu = None;
   }
 
 let show t =
-  Printf.sprintf "%s/%s %ib%s" (target_name t)
+  Printf.sprintf "%s/%s %ib%s%s" (target_name t)
     (optimize_to_string t.optimize)
     t.ptr_bits
     (if t.freestanding then " freestanding" else "")
+    (match t.cpu with Some cpu -> " cpu=" ^ cpu | None -> "")
 
 (* Widest native vector register in bits for the target as
-   configured. No CPU-feature option exists yet, so this is the
-   baseline the code generator actually emits for: SSE2 on x86_64
-   and NEON on aarch64 are 128-bit; the other targets scalarize
-   vectors (wasm32 has no SIMD128 feature enabled, riscv64 no V,
-   arm and x86 no baseline vector unit), so they report 0. Wider
-   vectors still compile everywhere by legalization; this fact only
-   lets programs branch on what is native. *)
+   configured. The default is the portable baseline the code
+   generator emits for without [--cpu]: SSE2 on x86_64 and NEON on
+   aarch64 are 128-bit; the other targets scalarize vectors
+   (wasm32 has no SIMD128 feature enabled, riscv64 no V, arm and
+   x86 no baseline vector unit), so they report 0. The x86-64
+   microarchitecture levels whose vector width is fixed by the
+   level report that width; any other [--cpu] name, [native]
+   included, keeps the baseline fact, because the exact host width
+   is not a target fact this pure module can know. Wider vectors
+   still compile everywhere by legalization; this fact only lets
+   programs branch on what is native. *)
 let simd_bits t =
-  match t.arch with
-  | X86_64 | Aarch64 -> 128
-  | Riscv64 | X86 | Arm | Wasm32 -> 0
+  match (t.arch, t.cpu) with
+  | X86_64, Some "x86-64-v3" -> 256
+  | X86_64, Some "x86-64-v4" -> 512
+  | X86_64, _ | Aarch64, _ -> 128
+  | (Riscv64 | X86 | Arm | Wasm32), _ -> 0
 
 let builtin_facts t =
   Printf.sprintf

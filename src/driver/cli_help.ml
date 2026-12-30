@@ -15,6 +15,7 @@ let global_flags = [ "color"; "message-format"; "verbose"; "quiet" ]
 let compile_flags =
   [
     "target";
+    "cpu";
     "mode";
     "release-safe";
     "release-fast";
@@ -128,6 +129,7 @@ let commands =
       [ "va env"; "va env --target wasm32-wasi" ]
       [
         "target";
+        "cpu";
         "mode";
         "release-safe";
         "release-fast";
@@ -164,6 +166,10 @@ let flag_docs =
       "-t, --target <ARCH-OS[-ABI]>  Target, for example x86_64-linux, \
        x86_64-linux-gnu, or wasm32-wasi (default: [targets] default in \
        va.toml, else host with abi none; see `va targets`)" );
+    ( "cpu",
+      "--cpu <CPU>  CPU to generate code for, for example generic,        \
+       x86-64-v3, or native (default: portable baseline for the target;        \
+       native and x86-64-v3 are opt-ins, the binary then needs that CPU)" );
     ( "mode",
       "--mode <debug|release-safe|release-fast|release-small>  Build mode \
        (default: debug)" );

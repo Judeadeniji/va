@@ -41,6 +41,7 @@ Grouped help, subcommand help for every command, env/targets/version, emit flags
   os: X
   abi: X
   optimize: X
+  cpu: X
   linkage: X
   libc: X
   $ ../../src/main.exe targets | head -3

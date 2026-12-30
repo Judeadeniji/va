@@ -45,6 +45,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 | --- | --- |
 | `-t`, `--target <ARCH-OS[-ABI]>` | Target, for example `x86_64-linux`, `x86_64-linux-gnu`, or `wasm32-wasi`. The ABI is the libc opt-in. Resolution: explicit ABI flag, then manifest ABI on OS match, then manifest `[targets] default`, then host with ABI `none`. See `va targets` and `va env`. Also on `lex`, `lsp`, and `env`. |
 | `--static` | Link libc statically (`gnu`/`musl` only; dynamic by default there). Linux `none` is already static. |
+| `--cpu <CPU>` | CPU to generate code for, for example `generic`, `x86-64-v3`, or `native`. Default is the portable baseline for the target. `native` and `x86-64-v3` are opt-ins: the binary then needs that CPU. Also on `env`. |
 | `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. The language fact is `builtin.optimize`; there is no `builtin.mode`. |
 | `--release-safe` | Optimized, all safety checks kept. |
 | `--release-fast` | Optimized for speed; same arithmetic and safety checks as every mode, `debug_assert` stripped. |

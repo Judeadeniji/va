@@ -35,6 +35,7 @@ type config = {
   target : Va_base.Target.t option;
   target_explicit_abi : bool;
   link_static : bool;
+  cpu : string option;
   freestanding : bool;
   optimize : Va_base.Target.optimize;
   source : string option;

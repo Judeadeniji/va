@@ -20,6 +20,11 @@ type t = {
   optimize : optimize;
   freestanding : bool;
   link_static : bool;
+  cpu : string option;
+      (** [--cpu] selection passed to the LLVM tools; [None] is the portable
+          baseline for the architecture. [native] and microarchitecture levels
+          such as [x86-64-v3] are explicit opt-ins, never defaults, because the
+          binary then requires that CPU. *)
 }
 
 val compiler_version : string

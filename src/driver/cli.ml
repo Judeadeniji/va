@@ -28,6 +28,7 @@ type config = {
   target : Va_base.Target.t option;
   target_explicit_abi : bool;
   link_static : bool;
+  cpu : string option;
   freestanding : bool;
   optimize : Va_base.Target.optimize;
   source : string option;
@@ -114,6 +115,7 @@ let default_config command =
     target = None;
     target_explicit_abi = false;
     link_static = false;
+    cpu = None;
     freestanding = false;
     optimize = Va_base.Target.Debug;
     source = None;
@@ -150,6 +152,7 @@ let value_flags =
     "color";
     "message-format";
     "target";
+    "cpu";
     "mode";
     "sanitize";
     "error-limit";
@@ -263,6 +266,21 @@ let apply_flag config name value =
   | "release-safe" -> { config with optimize = Va_base.Target.Release_safe }
   | "release-fast" -> { config with optimize = Va_base.Target.Release_fast }
   | "release-small" -> { config with optimize = Va_base.Target.Release_small }
+  | "cpu" ->
+      let value = need_value () in
+      let plain c =
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '-' || c = '_' || c = '.' || c = '+'
+      in
+      if value = "" || not (String.for_all plain value) then
+        usage_error
+          ("invalid --cpu value `" ^ value
+         ^ "`: expected a CPU name such as generic, x86-64-v3, or native. "
+         ^ "The default is the portable baseline for the target; native "
+         ^ "and x86-64-v3 are opt-ins because the binary then needs that CPU")
+      else { config with cpu = Some value }
   | "freestanding" -> { config with freestanding = true }
   | "static" -> { config with link_static = true }
   | "sanitize" -> { config with sanitize = Some (need_value ()) }

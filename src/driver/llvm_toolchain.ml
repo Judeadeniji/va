@@ -404,6 +404,30 @@ let rec link ?(libs = []) (target : Target.t) ~obj ~output =
                                     [])
                               @ List.map (fun l -> l ^ ".lib") libs))))))
 
+(* [--cpu] goes to both tools: the loop vectorizer picks its width
+   in [opt] from the CPU, so giving it only to [llc] changes
+   instruction selection but not vector width. No [--cpu] means no
+   flag at all, the portable baseline for the target; [native] and
+   levels like [x86-64-v3] are opt-ins the user asks for. *)
+let cpu_args (target : Target.t) =
+  match target.cpu with Some cpu -> [ "-mcpu=" ^ cpu ] | None -> []
+
+(* An unknown CPU name fails inside opt/llc with a bare exit status;
+   name the flag and the fix instead. *)
+let cpu_error (target : Target.t) = function
+  | Ok () -> Ok ()
+  | Error msg -> (
+      match target.cpu with
+      | None -> Error msg
+      | Some cpu ->
+          Error
+            (Printf.sprintf
+               "%s. The --cpu value `%s` may not be a CPU LLVM knows for \
+                target %s: use a name such as generic, x86-64-v3, or native, \
+                or drop --cpu for the portable baseline"
+               msg cpu
+               (Target.target_name target)))
+
 (* Release modes run the matching default opt pipeline (inlining,
    mem2reg, SROA) before llc. Debug runs only the cheap cleanup
    passes that promote parameter slots to registers and fold the
@@ -469,6 +493,7 @@ let cache_key target llvm_ir =
           [
             llvm_ir;
             Target.triple target;
+            Option.value target.cpu ~default:"";
             Target.optimize_to_string target.optimize;
             opt_passes target;
             llc_level target;
@@ -533,25 +558,29 @@ let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
                   Result.bind (write_file input_ll llvm_ir) (fun () ->
                       Result.bind
                         (timed Driver_timing.Opt (fun () ->
-                             run_command "opt"
-                               [
-                                 opt_passes target;
-                                 "-S";
-                                 input_ll;
-                                 "-o";
-                                 verified_ll;
-                               ]))
+                             cpu_error target
+                               (run_command "opt"
+                                  (cpu_args target
+                                  @ [
+                                      opt_passes target;
+                                      "-S";
+                                      input_ll;
+                                      "-o";
+                                      verified_ll;
+                                    ]))))
                         (fun () ->
                           Result.bind
                             (timed Driver_timing.Llc (fun () ->
-                                 run_command "llc"
-                                   [
-                                     "-filetype=obj";
-                                     llc_level target;
-                                     "-o";
-                                     obj;
-                                     verified_ll;
-                                   ]))
+                                 cpu_error target
+                                   (run_command "llc"
+                                      (cpu_args target
+                                      @ [
+                                          "-filetype=obj";
+                                          llc_level target;
+                                          "-o";
+                                          obj;
+                                          verified_ll;
+                                        ]))))
                             (fun () ->
                               cache_store target llvm_ir obj;
                               timed Driver_timing.Link (fun () ->
@@ -562,15 +591,21 @@ let emit_asm ~target ~llvm_ir ~output =
       match write_file ll llvm_ir with
       | Error _ as e -> e
       | Ok () -> (
-          match run_command "opt" [ opt_passes target; "-S"; ll; "-o"; ll ] with
+          match
+            cpu_error target
+              (run_command "opt"
+                 (cpu_args target @ [ opt_passes target; "-S"; ll; "-o"; ll ]))
+          with
           | Error _ as e -> e
           | Ok () ->
-              run_command "llc"
-                [
-                  "-mtriple=" ^ Target.triple target;
-                  llc_level target;
-                  "-filetype=asm";
-                  ll;
-                  "-o";
-                  output;
-                ]))
+              cpu_error target
+                (run_command "llc"
+                   (cpu_args target
+                   @ [
+                       "-mtriple=" ^ Target.triple target;
+                       llc_level target;
+                       "-filetype=asm";
+                       ll;
+                       "-o";
+                       output;
+                     ]))))

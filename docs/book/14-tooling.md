@@ -126,6 +126,24 @@ written, and saturating only where `+|`, `-|`, `*|` are written. What
 `release-fast` trades is optimization effort, debug information, and
 `debug_assert`, which it strips.
 
+The CPU is separate from the mode. Without `--cpu`, code generation targets
+the portable baseline for the architecture (SSE2-width vectors on x86_64), so
+the binary runs anywhere that architecture runs. `--cpu x86-64-v3` lets the
+optimizer plan for AVX2-width vectors, and `--cpu native` for the machine
+doing the build:
+
+```sh
+va build hello.va --release-fast --cpu x86-64-v3 -o hello-v3
+va build hello.va --release-fast --cpu native -o hello-native
+```
+
+Both are opt-ins, never the default: a binary built for `x86-64-v3` or
+`native` needs a CPU with those features and can crash on older hardware.
+`--cpu generic` names the baseline explicitly. An unknown CPU name is a
+plain error naming the flag, and `va env --cpu x86-64-v3` shows the
+selection. The choice is part of the object cache key, so switching CPUs
+never reuses an object built for another one.
+
 Only code reachable from `main`, global initializers, and exported `extern` definitions is
 emitted, in every mode: importing a package does not pull its unused functions into your binary
 or into the optimizer's workload. Reachability follows direct calls, function values such as

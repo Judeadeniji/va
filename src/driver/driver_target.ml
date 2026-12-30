@@ -134,6 +134,7 @@ let resolve (config : Cli.config) =
           Target.optimize = config.optimize;
           freestanding = config.freestanding;
           link_static = config.link_static;
+          cpu = config.cpu;
         }
       in
       if not (Target.valid_abi target.os target.abi) then
@@ -177,6 +178,11 @@ let describe r =
     "os: " ^ Target.os_to_string t.os ^ " (from " ^ r.os_source ^ ")";
     "abi: " ^ Target.abi_to_string t.abi ^ " (from " ^ r.abi_source ^ ")";
     "optimize: " ^ Target.optimize_to_string t.optimize;
+    ("cpu: "
+    ^
+    match t.cpu with
+    | Some cpu -> cpu ^ " (from --cpu flag)"
+    | None -> "portable baseline for the target (no --cpu given)");
     "linkage: " ^ Target.linkage t;
     (if Target.uses_libc t then
        "libc: linked (opted in by the " ^ Target.abi_to_string t.abi
@@ -349,6 +355,7 @@ let check_plan (config : Cli.config) =
                               Target.optimize = config.optimize;
                               freestanding = config.freestanding;
                               link_static = config.link_static;
+                              cpu = config.cpu;
                             })
                           (Target.parse triple))
                       declared
@@ -398,6 +405,7 @@ let check_plan (config : Cli.config) =
                               Target.optimize = config.optimize;
                               freestanding = config.freestanding;
                               link_static = config.link_static;
+                              cpu = config.cpu;
                             }
                           in
                           let skipped = not_checked [ host ] in

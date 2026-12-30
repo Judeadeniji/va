@@ -547,7 +547,8 @@ x86_64. When you want to pick a width or a path based on the
 hardware, `builtin.simd_bits` is the widest native vector register
 in bits for the target as configured, as a `u16`: 128 on x86_64 and
 aarch64, and 0 on targets with no baseline vector unit (wasm32,
-riscv64, arm, x86), where vectors scalarize. It is a target fact,
+riscv64, arm, x86), where vectors scalarize. `--cpu x86-64-v3`
+reports 256 and `--cpu x86-64-v4` reports 512 (chapter 14). It is a target fact,
 so a branch on it prunes like a branch on `builtin.os`, and it
 never changes what a vector type means:
 

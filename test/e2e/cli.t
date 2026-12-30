@@ -194,3 +194,25 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   src
   va.toml
   exit=0
+
+--cpu is opt-in plumbing to opt and llc; the default stays the portable
+baseline, and bad values fail plainly.
+
+  $ cd ..
+  $ ../../src/main.exe env --cpu x86-64-v3 | grep '^cpu:'
+  cpu: x86-64-v3 (from --cpu flag)
+  $ ../../src/main.exe env | grep '^cpu:'
+  cpu: portable baseline for the target (no --cpu given)
+  $ ../../src/main.exe dump --builtin --cpu x86-64-v3 | grep simd_bits
+  simd_bits: 256
+  $ ../../src/main.exe dump --builtin | grep simd_bits
+  simd_bits: 128
+  $ printf 'fn main(): i32 {\n return 42\n}\n' > cpu.va
+  $ ../../src/main.exe build --release-fast --cpu x86-64-v3 cpu.va -o cpu-v3 && ./cpu-v3; echo exit=$?
+  exit=42
+  $ ../../src/main.exe build --cpu 'bad name!' cpu.va -o cpu-bad 2>&1 | head -1; echo done
+  error: invalid --cpu value `bad name!`: expected a CPU name such as generic, x86-64-v3, or native. The default is the portable baseline for the target; native and x86-64-v3 are opt-ins because the binary then needs that CPU
+  done
+  $ ../../src/main.exe build --cpu banana cpu.va -o cpu-bad 2>&1 | grep -c 'may not be a CPU LLVM knows'; echo done
+  1
+  done

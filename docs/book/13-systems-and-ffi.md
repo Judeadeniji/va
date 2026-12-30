@@ -436,7 +436,10 @@ command line flag is still spelled `--mode`. `builtin.simd_bits`
 is the widest native vector register in bits for the target as
 configured, as a `u16`: 128 on x86_64 and aarch64, 0 on targets
 with no baseline vector unit (wasm32, riscv64, arm, x86), where
-vectors scalarize. Branch on it to pick a vector width or path; it
+vectors scalarize. `--cpu x86-64-v3` raises it to 256 and
+`--cpu x86-64-v4` to 512, because those levels fix the vector
+width; any other `--cpu` name, `native` included, keeps the
+baseline fact, since the exact host width is not a target fact. Branch on it to pick a vector width or path; it
 never changes a vector type's size, alignment, or layout (see
 [Types](04-types.md)).
 
