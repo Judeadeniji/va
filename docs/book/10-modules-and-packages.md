@@ -79,8 +79,12 @@ one module. If the directory has the package layout, `geo/src/lib.va`,
 the selected files are the ones in `geo/src/` and `lib.va` is the
 primary file. Otherwise the selected files are the ones directly in
 `geo/`, with `index.va` as the primary file when present. The
-`src/lib.va` form is the package convention, and it is how every
-standard library package is laid out. File name suffixes select
+`src/lib.va` form is one package convention. The standard library
+packages instead declare `entry = "lib.va"` in `va.toml`: the entry
+sits at the package root next to the manifest, implementation
+modules live in `src/`, and the entry re-exports their public
+declarations, so consumers import one name and never a submodule
+path. File name suffixes select
 target variants inside the directory exactly as they do for a stem
 import; chapter 13 covers the suffix rules. If both `geo.va` and the
 `geo/` directory exist, the import is ambiguous and the compiler
@@ -583,8 +587,9 @@ yet, so use `VA_REGISTRY` as shown above, for both `va update` and
   `process`, and `thread` are hosted only (chapter 11).
 - `va new` and `va init` create packages. The manifest carries name,
   version, edition, and dependencies. With no file argument, the
-  `entry` key wins, else `src/main.va`; libraries expose
-  `src/lib.va`, which is also how dependencies are imported.
+  `entry` key wins, else `src/main.va`; a library's entry is the
+  module dependencies import, whether it sits at the package root
+  (the standard library convention) or at the `src/lib.va` default.
 - `va add NAME PATH`, `va remove NAME`, and `va update` manage
   dependencies. Path, version, pinned git, and hashed tarball
   dependencies all resolve and import. `va.lock` pins resolutions

@@ -286,7 +286,7 @@ apart from companion files the prose names.
   Stderr is never buffered, and there is no `BufReader` or
   `BufWriter` type in `io` yet. Hosted packages run on Linux; `net`
   does not exist. Do not invent package APIs: if you
-  have not seen it in this book, in `stdlib/<pkg>/src/lib.va`, or
+  have not seen it in this book, in `stdlib/<pkg>/lib.va` and its `src/` modules, or
   verified it with `va check`, it probably does not exist. An unknown
   import is one clear diagnostic (E0202), and an unknown member is
   E0203; believe them and stop, do not guess a second spelling.

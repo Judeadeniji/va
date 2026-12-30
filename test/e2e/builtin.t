@@ -257,8 +257,8 @@ in a stdlib tree is ignored rather than loaded.
   os arch abi endian ptr_bits simd_bits optimize compiler_version target_name 
   $ ../../src/main.exe dump --builtin --target x86_64-windows-none | head -1
   os: windows
-  $ mkdir -p fakestd/builtin fakestd/mem/src
-  $ cp $STD/mem/src/lib.va fakestd/mem/src/lib.va
+  $ mkdir -p fakestd/builtin
+  $ cp -r $STD/mem fakestd/mem
   $ printf 'pub const os: i32 = 999\nthis is not va source\n' > fakestd/builtin/index.va
   $ VA_STDLIB_DIR=$PWD/fakestd ../../src/main.exe check decl.va; echo "check exit=$?"
   check exit=0

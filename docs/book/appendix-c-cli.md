@@ -145,7 +145,7 @@ libc. Without it, the usual multiarch and musl prefixes are searched.
 | `VA_REGISTRY` | Registry directory for resolving version dependencies. Without it, a `registry` directory beside the package root is used. |
 | `VA_CACHE_DIR` | Where the build cache lives. Without it, `$XDG_CACHE_HOME/va`, else `~/.cache/va`. |
 | `VA_NO_CACHE` | `1` disables the build cache. |
-| `VA_STDLIB_DIR` | Directory holding the standard library packages (`<dir>/mem/src/lib.va` and siblings), overriding the toolchain layout search. |
+| `VA_STDLIB_DIR` | Directory holding the standard library packages (`<dir>/mem/lib.va` and siblings), overriding the toolchain layout search. |
 | `VA_LIB` | Library directory `va env` reports, and from which it derives the reported std path. |
 | `VA_LLVM_DIR` | Directory holding the LLVM tools (`opt`, `llc`, `lld`) the compiler invokes. |
 | `VA_CHECK_PROFILE` | Set to print where `va check` spends its time, per target. |

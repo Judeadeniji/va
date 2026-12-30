@@ -54,7 +54,7 @@ compiler-backed fmt print family keeps working alongside them.
 
 Per-package test blocks run through va test on each package entry:
 
-  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap backdrop io fmt collections math time string testing; do ../../src/main.exe test "$root/$p/src/lib.va" || echo "FAIL $p"; done
+  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap backdrop io fmt collections math time string testing fs os process thread sync; do ../../src/main.exe test "$root/$p/lib.va" || echo "FAIL $p"; done
   ok mem helpers
   1 passed, 0 failed
   ok fixed and arena allocators
