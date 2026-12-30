@@ -8,19 +8,16 @@
 /// format one value into a buffer, or write one value to a writer,
 /// with no allocation and no hosted imports.
 
-const mem = @import("mem")
-const io = @import("io")
-const backdrop = @import("backdrop")
-const _format = @import("./src/format")
-const _write = @import("./src/write")
+const format = @import("./src/format")
+const write = @import("./src/write")
 
-pub const format_u64 = _format.format_u64
-pub const format_usize = _format.format_usize
-pub const format_i64 = _format.format_i64
-pub const format_bool = _format.format_bool
-pub const format_f64_fixed = _format.format_f64_fixed
-pub const write_str = _write.write_str
-pub const write_bytes = _write.write_bytes
-pub const write_i64 = _write.write_i64
-pub const write_u64 = _write.write_u64
-pub const write_bool = _write.write_bool
+pub const format_u64 = format.format_u64
+pub const format_usize = format.format_usize
+pub const format_i64 = format.format_i64
+pub const format_bool = format.format_bool
+pub const format_f64_fixed = format.format_f64_fixed
+pub const write_str = write.write_str
+pub const write_bytes = write.write_bytes
+pub const write_i64 = write.write_i64
+pub const write_u64 = write.write_u64
+pub const write_bool = write.write_bool
