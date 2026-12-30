@@ -15,36 +15,7 @@ type t = {
 }
 
 let compute (m : Mir.module_) =
-  (* Generic instantiations carry a [$hash$type] suffix; summaries
-     are keyed by the plain qualified name call sites resolve to. *)
-  let summary_key (fn : Mir.fn) =
-    match String.index_opt fn.Mir.fname '$' with
-    | Some i -> String.sub fn.Mir.fname 0 i
-    | None -> fn.Mir.fname
-  in
-  let fixpoint_summaries compute =
-    let rec go rounds current =
-      if rounds <= 0 then current
-      else
-        let indexed = Escape_summary.summaries_of_list current in
-        let next =
-          List.map
-            (fun (fn : Mir.fn) -> (summary_key fn, compute indexed fn))
-            m.Mir.mfns
-        in
-        if next = current then current else go (rounds - 1) next
-    in
-    Escape_summary.summaries_of_list
-      (go 8 (List.map (fun (fn : Mir.fn) -> (summary_key fn, [])) m.Mir.mfns))
-  in
-  let summaries =
-    fixpoint_summaries (fun current fn ->
-        Escape_summary.summary_of m.Mir.mdecls current fn)
-  in
-  let out_summaries =
-    fixpoint_summaries (fun current fn ->
-        Escape_summary.out_summary_of m.Mir.mdecls current fn)
-  in
+  let tables = Escape_summary.compute m.Mir.mdecls m.Mir.mfns in
   let scope_bodies =
     List.concat_map
       (fun (fn : Mir.fn) ->
@@ -79,19 +50,11 @@ let compute (m : Mir.module_) =
           fn.Mir.fblocks)
       m.Mir.mfns
   in
-  let global_summaries =
-    fixpoint_summaries (fun current fn ->
-        Escape_summary.global_escape_of m.Mir.mdecls current fn)
-  in
-  let unknown_summaries =
-    fixpoint_summaries (fun current fn ->
-        Escape_summary.unknown_summary_of m.Mir.mdecls current fn)
-  in
   {
-    summaries;
-    out_summaries;
-    global_summaries;
-    unknown_summaries;
+    summaries = tables.ret;
+    out_summaries = tables.out;
+    global_summaries = tables.global;
+    unknown_summaries = tables.unknown;
     scope_bodies;
   }
 

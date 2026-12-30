@@ -149,8 +149,16 @@ let transfer_instr ctx st (instr : Mir.instr) =
             escape_diag ctx span prov
               ("assignment to outer-frame variable `" ^ slot.Mir.sname ^ "`")
         | Some _ | None -> ());
-        set_slot st slot.Mir.sid prov
-    | Mir.Store_ptr (addr, v) -> (
+        let st = set_slot st slot.Mir.sid prov in
+        let st =
+          {
+            st with
+            external_slots =
+              IntMap.add slot.Mir.sid (is_external st v) st.external_slots;
+          }
+        in
+        record_alias st slot.Mir.sid (origins_of st v)
+    | Mir.Store_ptr (addr, v) ->
         let prov = value_prov st v in
         let addr_prov = value_prov st addr in
         (match (prov_depth prov, addr_prov) with
@@ -159,17 +167,22 @@ let transfer_instr ctx st (instr : Mir.instr) =
         | Some _, _ when contains_view ctx v.Mir.vty -> ()
         | Some _, _ -> escape_diag ctx span prov "store through pointer"
         | None, _ -> ());
-        match IntMap.find_opt addr.Mir.vid st.addr_slots with
-        | Some sid -> set_slot st sid (join_prov (slot_prov st sid) prov)
-        | None -> st)
+        let st =
+          match IntMap.find_opt addr.Mir.vid st.addr_slots with
+          | Some sid -> taint_origins st [ (sid, 0) ] prov
+          | None -> st
+        in
+        taint_origins st (origins_of st addr) prov
     | Mir.Call (callee, args, kind) ->
         let path =
           match IntMap.find_opt callee.Mir.vid st.fn_ids with
-          | Some p -> p
-          | None ->
-              Option.value
-                (IntMap.find_opt callee.Mir.vid ctx.fn_refs)
-                ~default:[ callee.Mir.vname ]
+          | Some p -> Some p
+          | None -> IntMap.find_opt callee.Mir.vid ctx.fn_refs
+        in
+        let lookup table =
+          match path with
+          | Some path -> Escape_summary.lookup_summary table path
+          | None -> None
         in
         if kind = Mir.Call_extern then
           List.iter
@@ -178,7 +191,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 report_sink ctx span "passed to an extern function"
                   (Some arg.Mir.vid))
             args;
-        if path = [ "thread"; "spawn" ] then
+        if path = Some [ "thread"; "spawn" ] then
           List.iter
             (fun arg ->
               if st.scope_depth = 0 && contains_view ctx arg.Mir.vty then
@@ -218,38 +231,13 @@ let transfer_instr ctx st (instr : Mir.instr) =
                      "mutable pointer/slice argument cannot be passed to \
                       unscoped thread.spawn"))
             args;
-        (match Escape_summary.lookup_summary ctx.out_summaries path with
-        | Some pairs ->
-            List.iter
-              (fun (src_i, out_i) ->
-                match (List.nth_opt args src_i, List.nth_opt args out_i) with
-                | Some src, Some out -> (
-                    let prov = value_prov st src in
-                    match prov_depth prov with
-                    | Some depth -> (
-                        match IntMap.find_opt out.Mir.vid st.addr_slots with
-                        | Some sid -> (
-                            ignore sid;
-                            (* Out slot depth unknown here; reject frame
-                               provenance stored through an out-parameter
-                               unless the address itself is frame-local at
-                               same-or-deeper depth. *)
-                            let addr_prov = value_prov st out in
-                            match addr_prov with
-                            | Mir.Prov_frame (_, addr_depth)
-                              when addr_depth >= depth ->
-                                ()
-                            | _ ->
-                                escape_diag ctx span prov
-                                  "store through an out-parameter")
-                        | None ->
-                            escape_diag ctx span prov
-                              "store through an out-parameter")
-                    | None -> ())
-                | _ -> ())
-              pairs
-        | None -> ());
-        (match Escape_summary.lookup_summary ctx.global_summaries path with
+        let st =
+          apply_out_pairs
+            ~report:(fun prov sink -> escape_diag ctx span prov sink)
+            ctx.out_summaries path args st
+        in
+        let st = taint_closure_call ctx.decls path callee args st in
+        (match lookup ctx.global_summaries with
         | Some idxs ->
             List.iter
               (fun i ->
@@ -264,7 +252,7 @@ let transfer_instr ctx st (instr : Mir.instr) =
            or unknown callee: not borrow-only, so it may be stashed. *)
         (let known =
            match IntMap.find_opt callee.Mir.vid ctx.fn_refs with
-           | Some _ -> Escape_summary.lookup_summary ctx.unknown_summaries path
+           | Some _ -> lookup ctx.unknown_summaries
            | None -> None
          in
          List.iteri
@@ -280,9 +268,9 @@ let transfer_instr ctx st (instr : Mir.instr) =
                         prove                         borrow-only")
              | _ -> ())
            args);
-        if path = [ "thread"; "scope_enter" ] then
+        if path = Some [ "thread"; "scope_enter" ] then
           { st with scope_depth = st.scope_depth + 1 }
-        else if path = [ "thread"; "scope_exit" ] then
+        else if path = Some [ "thread"; "scope_exit" ] then
           { st with scope_depth = max 0 (st.scope_depth - 1) }
         else st
     | Mir.Closure _ -> st
@@ -297,10 +285,20 @@ let transfer_instr ctx st (instr : Mir.instr) =
                 && not (List.mem result.Mir.vid !(ctx.reported_values)) ->
              ctx.reported_values := result.Mir.vid :: !(ctx.reported_values)
          | _ -> ());
+      let origins, is_ext =
+        result_origin_external ctx.fn_refs ctx.summaries st instr
+      in
       let st =
         set_value st result
           (result_prov ctx.decls ctx.synchronized ctx.fn_refs ctx.summaries st
              instr result)
+      in
+      let st =
+        {
+          st with
+          origin_slots = IntMap.add result.Mir.vid origins st.origin_slots;
+          external_values = IntMap.add result.Mir.vid is_ext st.external_values;
+        }
       in
       let track sid =
         { st with addr_slots = IntMap.add result.Mir.vid sid st.addr_slots }
@@ -350,7 +348,18 @@ let transfer_terminator ctx st term =
         then
           report_sink ctx term.Mir.tspan "returned from a function"
             (Some v.Mir.vid))
-      else escape_diag ctx term.Mir.tspan (value_prov st v) "return value"
+      else if
+        (* A defer body runs after the return value is materialized
+           but before the caller resumes, and may have tainted a
+           container the return value aliases. *)
+        Mir.has_ref_ty_in ctx.decls v.Mir.vty
+      then
+        let prov =
+          List.fold_left
+            (fun acc (sid, _) -> join_prov acc (slot_prov st sid))
+            (value_prov st v) (origins_of st v)
+        in
+        escape_diag ctx term.Mir.tspan prov "return value"
   | Mir.Return None
   | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ | Mir.Trap _ | Mir.Resume_panic ->
       ());
@@ -471,6 +480,17 @@ let check_fn module_name decls synchronized summaries out_summaries
                           }
                       | None -> acc
                     in
+                    let acc =
+                      {
+                        acc with
+                        origin_slots =
+                          IntMap.add param.Mir.vid (origins_of acc arg)
+                            acc.origin_slots;
+                        external_values =
+                          IntMap.add param.Mir.vid (is_external acc arg)
+                            acc.external_values;
+                      }
+                    in
                     match IntMap.find_opt arg.Mir.vid acc.fn_ids with
                     | Some path ->
                         {
@@ -499,6 +519,10 @@ let check_fn module_name decls synchronized summaries out_summaries
         {
           empty_state with
           scope_depth = (if List.mem fn.Mir.fname scope_bodies then 1 else 0);
+          external_values =
+            List.fold_left
+              (fun acc (param : Mir.value) -> IntMap.add param.Mir.vid true acc)
+              IntMap.empty fn.Mir.fparams;
         }
   | [] -> ());
   let rec iterate rounds =

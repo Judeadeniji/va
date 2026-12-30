@@ -1,18 +1,20 @@
 type 'a summaries
-(** Indexed summary table: exact qualified name, then last segment. *)
-
-val summaries_of_list : (string * 'a) list -> 'a summaries
-(** First entry wins, as with the association list it replaces. *)
+(** Indexed summary table: exact full function name (including any
+    generic-instantiation suffix), then last segment with colliding entries
+    merged conservatively. *)
 
 val lookup_summary : 'a summaries -> string list -> 'a option
-val is_mem_allocation_name : string -> bool
-val summary_of : Mir.type_decl list -> int list summaries -> Mir.fn -> int list
 
-val out_summary_of :
-  Mir.type_decl list -> (int * int) list summaries -> Mir.fn -> (int * int) list
+type tables = {
+  ret : int list summaries;
+  out : (int * int) list summaries;
+  global : int list summaries;
+  unknown : int list summaries;
+}
+(** The four interprocedural summaries: parameter indices flowing into the
+    return value, (source, destination) store pairs, parameter indices stored
+    into a module global, and parameter indices forwarded to a callee not proven
+    borrow-only. *)
 
-val global_escape_of :
-  Mir.type_decl list -> int list summaries -> Mir.fn -> int list
-
-val unknown_summary_of :
-  Mir.type_decl list -> int list summaries -> Mir.fn -> int list
+val compute : Mir.type_decl list -> Mir.fn list -> tables
+(** Compute all four summaries together to a fixpoint. *)

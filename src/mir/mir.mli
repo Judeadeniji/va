@@ -211,6 +211,7 @@ val contains_retained_handle_form_in : type_decl list -> ty -> bool
 (** True when the type contains an optional or error-union node wrapping a
     resource handle, at any depth through aggregates and named declarations. *)
 
+val has_fn_ty_in : type_decl list -> ty -> bool
 val has_ref_ty_in : type_decl list -> ty -> bool
 val has_mut_ref_ty_in : type_decl list -> string list list -> ty -> bool
 val is_synchronized_ty_in : type_decl list -> string list list -> ty -> bool

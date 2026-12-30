@@ -334,6 +334,9 @@ let contains_retained_handle_form_in decls ty =
 (* Types whose values can carry frame provenance: views, pointers,
    strings, function values, and aggregates containing them. A
    scalar loaded from a slice carries no provenance. *)
+let has_fn_ty_in decls ty =
+  ty_contains decls [] (function Hir.Ty_fn _ -> true | _ -> false) ty
+
 let has_ref_ty_in decls ty =
   ty_contains decls []
     (function
