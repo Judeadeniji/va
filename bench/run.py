@@ -60,6 +60,10 @@ RUNTIME = [
     ("fixed_churn_500k", "fixed_churn.va", "malloc_churn2.c", 3, False, None),
     ("list_push_10m", "list_push.va", "list_push.c", 3, False, None),
     ("map_1m_insert_lookup", "map_va.va", "map_c.c", 3, False, None),
+    ("simd_dot_1m_x200", "simd_dot.va", "simd_dot.c", 9, False, None),
+    ("simd_saxpy_1m_x200", "simd_saxpy.va", "simd_saxpy.c", 9, False, None),
+    ("simd_count_1m_x200", "simd_count.va", "simd_count.c", 9, False, None),
+    ("simd_mat4_2m", "simd_mat4.va", "simd_mat4.c", 9, False, None),
     ("startup_bare", "bare.va", None, 30, False, None),
     ("startup_hello", "hello.va", None, 30, True, None),
 ]

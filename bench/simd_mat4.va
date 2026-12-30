@@ -1,0 +1,65 @@
+const fmt = @import("fmt")
+const heap = @import("heap")
+const io = @import("io")
+const mem = @import("mem")
+
+fn mat4(a: [4]vec(f32, 4), b: [4]vec(f32, 4)): [4]vec(f32, 4) {
+    var r: [4]vec(f32, 4)
+    var i: usize = 0
+    while i < 4 {
+        var row = @splat(vec(f32, 4), a[i][0]) * b[0]
+        row = row + @splat(vec(f32, 4), a[i][1]) * b[1]
+        row = row + @splat(vec(f32, 4), a[i][2]) * b[2]
+        row = row + @splat(vec(f32, 4), a[i][3]) * b[3]
+        r[i] = row
+        i = i + 1
+    }
+    return r
+}
+
+fn main(): void | io.IoError {
+    const alloc = heap.page()
+    const n: usize = 1048576
+    const xs0 = mem.alloc_slice(f32, alloc, n)
+    const ys0 = mem.alloc_slice(f32, alloc, n)
+    const xi0 = mem.alloc_slice(i32, alloc, n)
+    const yi0 = mem.alloc_slice(i32, alloc, n)
+    const xb0 = mem.alloc_slice(u8, alloc, n)
+    if @is_error(xs0) { return }
+    var xs = xs0
+    if @is_error(ys0) { return }
+    var ys = ys0
+    if @is_error(xi0) { return }
+    var xi = xi0
+    if @is_error(yi0) { return }
+    var yi = yi0
+    if @is_error(xb0) { return }
+    var xb = xb0
+    var i: usize = 0
+    while i < n {
+        xs[i] = f32(i % 7) - 3.0
+        ys[i] = f32(i % 5) - 2.0
+        xi[i] = i32(i % 13) - 6
+        yi[i] = i32(i % 11) - 5
+        xb[i] = u8(i % 251)
+        i = i + 1
+    }
+    var a: [4]vec(f32, 4)
+    var b: [4]vec(f32, 4)
+    i = 0
+    while i < 4 {
+        a[i] = vec(f32, 4) { 1.0, 2.0, 3.0, 4.0 }
+        b[i] = vec(f32, 4) { 0.5, 1.0, 1.5, 2.0 }
+        i = i + 1
+    }
+    var s: f32 = 0.0
+    var rep: usize = 0
+    while rep < 2000000 {
+        a[0] = vec(f32, 4) { 1.0, 2.0, 3.0, 4.0 } + @splat(vec(f32, 4), f32(rep % 5) * 0.25)
+        const r = mat4(a, b)
+        s = s + @reduce_add(r[0]) + @reduce_add(r[3])
+        rep = rep + 1
+    }
+    fmt.println("mat4 {}", [i64(s * 1000.0)])?
+    return
+}

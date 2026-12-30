@@ -145,3 +145,31 @@ about 1,150 ms median. Now: initialize 12.2 ms median,
 cold diagnostics 442.7 ms median, warm-edit diagnostics
 344.6 ms median under load (130 to 170 ms in quieter
 spot checks the same day).
+
+## SIMD v1 (2026-12-30)
+
+`python3 bench/run.py runtime --only simd`, median of 9 runs,
+shared-CPU VM under parallel load, so absolutes are inflated and
+the back-to-back VA/C comparison is the signal. Both sides are
+baseline x86_64 (SSE2, 128-bit): VA reports
+`builtin.simd_bits == 128` for this target and has no CPU-feature
+flag yet, and the C baselines are clang 23.1.8 `-O2` with no
+`-march`, auto-vectorized scalar loops (the dot baseline uses eight
+scalar accumulators, since a single float accumulator cannot
+vectorize without reassociation). Outputs verified identical
+between VA release-safe, VA release-fast, and C for every kernel.
+
+| Kernel | VA release-safe | VA release-fast | C -O2 | Release-safe verdict | Release-fast verdict |
+| --- | ---: | ---: | ---: | --- | --- |
+| simd_dot_1m_x200 (f32 dot, vec(f32, 8)) | 305.2 ms | 302.5 ms | 221.9 ms | VA is 1.38x slower than C | VA is 1.36x slower than C |
+| simd_saxpy_1m_x200 (i32 saxpy, vec(i32, 8)) | 592.9 ms | 238.6 ms | 192.2 ms | VA is 3.09x slower than C | VA is 1.24x slower than C |
+| simd_count_1m_x200 (u8 compare-count, vec(u8, 32) mask + popcount) | 109.9 ms | 106.4 ms | 513.8 ms | VA is 4.67x faster than C | VA is 4.83x faster than C |
+| simd_mat4_2m (4x4 multiply, vec(f32, 4) rows) | 114.0 ms | 105.8 ms | 98.2 ms | VA is 1.16x slower than C | VA is 1.08x slower than C |
+
+Notes: the saxpy release-safe gap is the checked lane arithmetic
+(overflow checks on every multiply and add lane); release-fast
+wraps and closes most of it. The count kernel wins because the
+mask-to-bits `@bit_cast` plus `@pop_count` does in one instruction
+what the auto-vectorized C loop does with widening adds. Dot and
+mat4 are near parity at baseline width; neither side uses AVX on
+this configuration.

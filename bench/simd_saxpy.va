@@ -1,0 +1,55 @@
+const fmt = @import("fmt")
+const heap = @import("heap")
+const io = @import("io")
+const mem = @import("mem")
+
+fn saxpy(xs: []const i32, ys: []i32, a: i32): void {
+    const av = @splat(vec(i32, 8), a)
+    var i: usize = 0
+    while i + 8 <= xs.len {
+        @vec_store(ys, i, av * @vec_load(vec(i32, 8), xs, i) + @vec_load(vec(i32, 8), ys, i))
+        i = i + 8
+    }
+}
+
+fn main(): void | io.IoError {
+    const alloc = heap.page()
+    const n: usize = 1048576
+    const xs0 = mem.alloc_slice(f32, alloc, n)
+    const ys0 = mem.alloc_slice(f32, alloc, n)
+    const xi0 = mem.alloc_slice(i32, alloc, n)
+    const yi0 = mem.alloc_slice(i32, alloc, n)
+    const xb0 = mem.alloc_slice(u8, alloc, n)
+    if @is_error(xs0) { return }
+    var xs = xs0
+    if @is_error(ys0) { return }
+    var ys = ys0
+    if @is_error(xi0) { return }
+    var xi = xi0
+    if @is_error(yi0) { return }
+    var yi = yi0
+    if @is_error(xb0) { return }
+    var xb = xb0
+    var i: usize = 0
+    while i < n {
+        xs[i] = f32(i % 7) - 3.0
+        ys[i] = f32(i % 5) - 2.0
+        xi[i] = i32(i % 13) - 6
+        yi[i] = i32(i % 11) - 5
+        xb[i] = u8(i % 251)
+        i = i + 1
+    }
+    var rep: usize = 0
+    while rep < 200 {
+        saxpy(xi[0..n], yi[0..n], 3)
+        rep = rep + 1
+    }
+    var s: i64 = 0
+    i = 0
+    while i < n {
+        s = s + i64(yi[i])
+        i = i + 1
+    }
+    fmt.println("saxpy {}", [s])?
+    return
+}
