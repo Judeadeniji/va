@@ -1,0 +1,169 @@
+/// Formatting helpers that write into caller-provided buffers and
+/// `io.Writer` values.
+///
+/// The `fmt.print` family (`print`, `println`, `eprint`,
+/// `eprintln`, `write`, `writeln`) is provided by the compiler,
+/// which checks format strings at compile time. The functions in
+/// this file are the freestanding building blocks underneath:
+/// format one value into a buffer, or write one value to a writer,
+/// with no allocation and no hosted imports.
+
+const mem = @import("mem")
+const io = @import("io")
+const backdrop = @import("backdrop")
+
+fn digits_u64(buf: []u8, value: u64): usize | mem.AllocError {
+    var rev: [20]u8
+    var n: usize = 0
+    var v = value
+    if v == 0 {
+        rev[0] = u8('0')
+        n = 1
+    }
+    while v > 0 {
+        rev[n] = u8('0') + u8(v % 10)
+        n = n + 1
+        v = v / 10
+    }
+    if n > buf.len { return mem.AllocError.OutOfMemory }
+    var i: usize = 0
+    while i < n {
+        buf[i] = rev[n - 1 - i]
+        i = i + 1
+    }
+    return n
+}
+
+/// Format `value` in decimal into `buf`. Returns the written text,
+/// or `AllocError.OutOfMemory` when `buf` is too small.
+pub fn format_u64(buf: []u8, value: u64): str | mem.AllocError {
+    const n = digits_u64(buf, value)?
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }
+}
+
+pub fn format_usize(buf: []u8, value: usize): str | mem.AllocError {
+    return format_u64(buf, u64(value))
+}
+
+pub fn format_i64(buf: []u8, value: i64): str | mem.AllocError {
+    if value >= 0 { return format_u64(buf, u64(value)) }
+    if buf.len == 0 { return mem.AllocError.OutOfMemory }
+    buf[0] = u8('-')
+    const magnitude = u64(-(value + 1)) + 1
+    const rest = format_u64(buf[1..buf.len], magnitude)?
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..rest.len + 1]) }
+}
+
+pub fn format_bool(buf: []u8, value: bool): str | mem.AllocError {
+    const text = if value { "true" } else { "false" }
+    if text.len > buf.len { return mem.AllocError.OutOfMemory }
+    mem.copy(u8, buf[0..text.len], mem.bytes_from_str(text))
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..text.len]) }
+}
+
+/// Format `value` with `precision` digits after the decimal point.
+/// This is fixed-point formatting for display, not a shortest
+/// round-trip representation.
+pub fn format_f64_fixed(buf: []u8, value: f64, precision: usize): str | mem.AllocError {
+    var v = value
+    var offset: usize = 0
+    if v != v {
+        if buf.len < 3 { return mem.AllocError.OutOfMemory }
+        mem.copy(u8, buf[0..3], mem.bytes_from_str("NaN"))
+        return unsafe { mem.str_from_bytes_unchecked(buf[0..3]) }
+    }
+    if v < 0.0 {
+        if buf.len == 0 { return mem.AllocError.OutOfMemory }
+        buf[0] = u8('-')
+        offset = 1
+        v = -v
+    }
+    if v > 1.7976931348623157e308 {
+        if buf.len < offset + 3 { return mem.AllocError.OutOfMemory }
+        mem.copy(u8, buf[offset..offset + 3], mem.bytes_from_str("inf"))
+        return unsafe { mem.str_from_bytes_unchecked(buf[0..offset + 3]) }
+    }
+    var scale: f64 = 1.0
+    var i: usize = 0
+    while i < precision {
+        scale = scale * 10.0
+        i = i + 1
+    }
+    const scaled = v * scale + 0.5
+    const whole = u64(scaled / scale)
+    const frac = u64(scaled) - whole * u64(scale)
+    const whole_text = format_u64(buf[offset..buf.len], whole)?
+    offset = offset + whole_text.len
+    if precision == 0 {
+        return unsafe { mem.str_from_bytes_unchecked(buf[0..offset]) }
+    }
+    if offset >= buf.len { return mem.AllocError.OutOfMemory }
+    buf[offset] = u8('.')
+    offset = offset + 1
+    var divisor = u64(scale) / 10
+    var f = frac
+    i = 0
+    while i < precision {
+        if offset >= buf.len { return mem.AllocError.OutOfMemory }
+        const digit = if divisor == 0 { u64(0) } else { f / divisor }
+        buf[offset] = u8('0') + u8(digit)
+        offset = offset + 1
+        if divisor > 0 {
+            f = f - digit * divisor
+            divisor = divisor / 10
+        }
+        i = i + 1
+    }
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..offset]) }
+}
+
+pub fn write_str(bd: backdrop.Backdrop, w: *io.Writer, s: str): void | io.IoError | backdrop.BackdropError {
+    w.write_all(bd, mem.bytes_from_str(s))?
+    return
+}
+
+pub fn write_bytes(bd: backdrop.Backdrop, w: *io.Writer, data: []const u8): void | io.IoError | backdrop.BackdropError {
+    w.write_all(bd, data)?
+    return
+}
+
+pub fn write_i64(bd: backdrop.Backdrop, w: *io.Writer, value: i64): void | io.IoError | backdrop.BackdropError {
+    var buf: [24]u8
+    const text = format_i64(buf[0..24], value)
+    if @is_error(text) { return io.IoError.WriteFailed }
+    write_str(bd, w, text)?
+    return
+}
+
+pub fn write_u64(bd: backdrop.Backdrop, w: *io.Writer, value: u64): void | io.IoError | backdrop.BackdropError {
+    var buf: [24]u8
+    const text = format_u64(buf[0..24], value)
+    if @is_error(text) { return io.IoError.WriteFailed }
+    write_str(bd, w, text)?
+    return
+}
+
+pub fn write_bool(bd: backdrop.Backdrop, w: *io.Writer, value: bool): void | io.IoError | backdrop.BackdropError {
+    write_str(bd, w, if value { "true" } else { "false" })?
+    return
+}
+
+test "fmt helpers" {
+    var buf: [32]u8
+    const a = format_i64(buf[0..32], -42)
+    assert(!@is_error(a), "format_i64 ok")
+    if !@is_error(a) { assert(a == "-42", "format_i64 text") }
+    const b = format_u64(buf[0..32], 123456789)
+    if !@is_error(b) { assert(b == "123456789", "format_u64 text") }
+    const c = format_bool(buf[0..32], true)
+    if !@is_error(c) { assert(c == "true", "format_bool text") }
+    const d = format_f64_fixed(buf[0..32], 3.14159, 2)
+    if !@is_error(d) { assert(d == "3.14", "format_f64_fixed text") }
+
+    var out_buf: [16]u8
+    var fw = io.fixed_writer(out_buf[0..16])
+    var w = fw.writer()
+    assert(!@is_error(write_str(backdrop.root(), &w, "n=")), "write_str")
+    assert(!@is_error(write_i64(backdrop.root(), &w, 42)), "write_i64")
+    assert(unsafe { mem.str_from_bytes_unchecked(fw.written()) } == "n=42", "writer text")
+}
