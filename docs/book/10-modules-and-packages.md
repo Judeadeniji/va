@@ -393,6 +393,17 @@ entry = "lib.va"
 bin = "main.va"
 ```
 
+System libraries linked into the final binary are declared under
+`[link]`:
+
+```toml
+[link]
+libs = ["m"]
+```
+
+The old spelling `[native]` is an error naming the fix: rename the
+section to `[link]`.
+
 The manifest is TOML, parsed as TOML: literal and multiline strings,
 dotted keys, quoted keys, arrays spanning lines, and comments after a
 value all mean what they mean in TOML. A manifest that is not valid

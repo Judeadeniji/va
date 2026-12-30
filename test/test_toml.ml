@@ -159,7 +159,7 @@ let%expect_test "manifest schema over toml" =
      \"my-lib\" = \"^1.2\"\n\
      [alias]\n\
      utils = \"src/shared/utils\"\n\
-     [native]\n\
+     [link]\n\
      libs = [\n\
     \  \"m\", # comment\n\
     \  \"dl\",\n\
@@ -168,7 +168,8 @@ let%expect_test "manifest schema over toml" =
   show_manifest "entry = \"../outside.va\"\n";
   show_manifest "name = \"\"\n";
   show_manifest "[dependencies]\nmem = { path = \"../mem\" }\n";
-  show_manifest "libs = [\"m\"] # \"evil\"\n[native]\nlibs = [\"m\"]\n";
+  show_manifest "libs = [\"m\"] # \"evil\"\n[link]\nlibs = [\"m\"]\n";
+  show_manifest "[native]\nlibs = [\"m\"]\n";
   show_manifest "[dev-dependencies]\ny = { path = \"../dep\" }\n";
   show_manifest "name = 42\n";
   [%expect
@@ -184,8 +185,10 @@ let%expect_test "manifest schema over toml" =
     error[E0202]: dependency `mem` in va.toml names a standard library package. Standard library packages need no declaration: remove this entry and import it directly with @import("mem"). Dependencies are for third-party and local packages; to depend on a different package, give it an alias that is not a standard library name
     name=- entry=- deps= aliases= libs=m errs=0
     warning[W0202]: unknown key `libs` in va.toml. It is ignored; extension keys start with `x-`
+    name=- entry=- deps= aliases= libs=m errs=1
+    error[E0202]: [native] in va.toml is the old name for the linking section. Rename the section to [link]
     name=- entry=- deps= aliases= libs= errs=1
-    error[E0202]: unsupported section [dev-dependencies] in va.toml, so nothing in it would take effect. Supported sections are [package], [dependencies], [alias], [native], [targets], and target-specific dependencies like [target.'cfg(os = "linux")'.dependencies]
+    error[E0202]: unsupported section [dev-dependencies] in va.toml, so nothing in it would take effect. Supported sections are [package], [dependencies], [alias], [link], [targets], and target-specific dependencies like [target.'cfg(os = "linux")'.dependencies]
     name=- entry=- deps= aliases= libs= errs=1
     error[E0202]: `name` in va.toml must be a quoted string, not a value of type integer |}]
 
@@ -204,3 +207,71 @@ let%expect_test "manifest target dependencies dotted and cfg" =
     (List.length errs);
   List.iter print_endline errs;
   [%expect {| deps=lin all=lin,win errs=0 |}]
+
+(* Schema and resolver cannot drift: every schema entry is probed
+   against the resolver, and unknown names are rejected. *)
+let%expect_test "manifest schema matches resolver" =
+  let open Driver_manifest_schema in
+  let probe label text =
+    let _m, errs = Driver_package.parse_manifest_text text in
+    let unknown =
+      List.filter
+        (fun e ->
+          let rec contains i =
+            i + 7 <= String.length e
+            && (String.sub e i 7 = "unknown" || contains (i + 1))
+          in
+          contains 0)
+        errs
+    in
+    Printf.printf "%s unknown=%d errs=%d\n" label (List.length unknown)
+      (List.length errs)
+  in
+  List.iter (fun k -> probe ("root." ^ k.kname) (k.kexample ^ "\n")) root_keys;
+  List.iter
+    (fun s ->
+      if s.sdynamic = None then
+        List.iter
+          (fun k ->
+            probe
+              (s.sname ^ "." ^ k.kname)
+              ("[" ^ s.sname ^ "]\n" ^ k.kexample ^ "\n"))
+          s.skeys)
+    sections;
+  List.iter
+    (fun k ->
+      probe ("dependency." ^ k.kname)
+        ("[dependencies]\nfoo = { " ^ k.kexample ^ " }\n"))
+    dependency_keys;
+  probe "alias.dynamic" "[alias]\nutils = \"src/utils\"\n";
+  probe "root.bogus" "bogus = \"x\"\n";
+  probe "targets.bogus" "[targets]\nbogus = \"x\"\n";
+  probe "link.bogus" "[link]\nbogus = [\"m\"]\n";
+  [%expect
+    {|
+    root.name unknown=0 errs=0
+    root.version unknown=0 errs=0
+    root.edition unknown=0 errs=0
+    root.entry unknown=0 errs=0
+    root.bin unknown=0 errs=0
+    package.name unknown=0 errs=0
+    package.version unknown=0 errs=0
+    package.edition unknown=0 errs=0
+    package.entry unknown=0 errs=0
+    link.libs unknown=0 errs=0
+    native.libs unknown=0 errs=1
+    targets.default unknown=0 errs=0
+    targets.supported unknown=0 errs=0
+    targets.check unknown=0 errs=0
+    dependency.path unknown=0 errs=0
+    dependency.version unknown=0 errs=0
+    dependency.git unknown=0 errs=0
+    dependency.rev unknown=0 errs=1
+    dependency.tag unknown=0 errs=1
+    dependency.branch unknown=0 errs=1
+    dependency.url unknown=0 errs=0
+    dependency.sha256 unknown=0 errs=1
+    alias.dynamic unknown=0 errs=0
+    root.bogus unknown=0 errs=0
+    targets.bogus unknown=1 errs=1
+    link.bogus unknown=1 errs=1 |}]

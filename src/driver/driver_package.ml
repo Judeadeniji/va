@@ -215,27 +215,7 @@ let dep_pin_errors dep =
   in
   git_errors @ url_errors
 
-let stdlib_names_for_manifest =
-  [
-    "builtin";
-    "mem";
-    "heap";
-    "collections";
-    "string";
-    "fmt";
-    "io";
-    "fs";
-    "math";
-    "os";
-    "process";
-    "time";
-    "thread";
-    "sync";
-    "backdrop";
-    "testing";
-    "debug";
-    "sys";
-  ]
+let stdlib_names_for_manifest = Driver_manifest_schema.stdlib_names
 
 (* The manifest resolver proper. va.toml is parsed as TOML by
    Driver_toml (the tomli port); this walk checks the parsed table
@@ -358,7 +338,11 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
               if is_version_text bare then [ ("version", bare) ]
               else [ ("path", bare) ]
           | Driver_toml.Table table ->
-              let known = words "path version git rev tag branch url sha256" in
+              let known =
+                List.map
+                  (fun k -> k.Driver_manifest_schema.kname)
+                  Driver_manifest_schema.dependency_keys
+              in
               List.filter_map
                 (fun (k, v) ->
                   if not (List.mem k known) then (
@@ -461,7 +445,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
         error
           "error[E0202]: unsupported section %s in va.toml, so nothing in it \
            would take effect. Supported sections are [package], \
-           [dependencies], [alias], [native], [targets], and target-specific \
+           [dependencies], [alias], [link], [targets], and target-specific \
            dependencies like [target.'cfg(os = \"linux\")'.dependencies]"
           header
       in
@@ -684,18 +668,22 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                             alias alias alias)
                     table.entries
               | None -> ())
-          | "native", _ -> (
-              match as_table "native" value with
+          | (("link" | "native") as section), _ -> (
+              if section = "native" then
+                error
+                  "error[E0202]: [native] in va.toml is the old name for the \
+                   linking section. Rename the section to [link]";
+              match as_table section value with
               | Some table ->
                   List.iter
                     (fun (k, v) ->
                       if k = "libs" then native_libs := string_array "`libs`" v
                       else
                         error
-                          "error[E0202]: unknown key `%s` in [native] in \
-                           va.toml. The only supported key is libs, for \
-                           example libs = [\"m\"]"
-                          k)
+                          "error[E0202]: unknown key `%s` in [%s] in va.toml. \
+                           The only supported key is libs, for example libs = \
+                           [\"m\"]"
+                          k section)
                     table.entries
               | None -> ())
           | "targets", _ -> (

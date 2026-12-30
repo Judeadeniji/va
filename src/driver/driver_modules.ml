@@ -113,7 +113,7 @@ let within ~root path =
   || under (canonical root) (canonical path)
 
 (* va.toml manifest: [dependencies] name = { path = "..." } or
-   name = "..." path strings; [native] libs = ["m", ...]. *)
+   name = "..." path strings; [link] libs = ["m", ...]. *)
 let find_manifest from_file = Driver_package_model.nearest_manifest from_file
 let package_root_of_file file = Option.map Filename.dirname (find_manifest file)
 
