@@ -29,6 +29,7 @@ type numbers = {
   mmap : int;
   munmap : int;
   mremap : int;
+  fcntl : int;
 }
 
 let numbers (t : Target.t) =
@@ -59,6 +60,7 @@ let numbers (t : Target.t) =
           mmap = 9;
           munmap = 11;
           mremap = 25;
+          fcntl = 72;
         }
   | Target.Aarch64, Target.Linux ->
       Some
@@ -86,6 +88,7 @@ let numbers (t : Target.t) =
           mmap = 222;
           munmap = 215;
           mremap = 216;
+          fcntl = 25;
         }
   | _ -> None
 
@@ -162,6 +165,19 @@ entry:
 define i64 @__va_host_close(i64 %%fd) {
 entry:
   %%r = call i64 @__va_host_sys6(i64 %d, i64 %%fd, i64 0, i64 0, i64 0, i64 0, i64 0)
+  ret i64 %%r
+}
+
+; Duplicate a descriptor: fcntl(fd, F_DUPFD_CLOEXEC, 3) in one
+; host call, so close-on-exec is set atomically with no inherit
+; window and the duplicate never names a standard stream. On
+; failure the negative error code is returned, no descriptor is
+; created, and the original is untouched. Non-Linux hosted
+; targets reach the sys6 stub and return -38. There is no
+; fallible step after a successful duplication in the wrapper.
+define i64 @__va_host_dup_fd(i64 %%fd) {
+entry:
+  %%r = call i64 @__va_host_sys6(i64 %d, i64 %%fd, i64 1030, i64 3, i64 0, i64 0, i64 0)
   ret i64 %%r
 }
 
@@ -485,6 +501,7 @@ exec:
 |}
       (nr (fun x -> x.openat))
       (nr (fun x -> x.close))
+      (nr (fun x -> x.fcntl))
       (nr (fun x -> x.read))
       (if bits = 64 then "  %len_w = add i64 %len, 0\n"
        else Printf.sprintf "  %%len_w = trunc i64 %%len to i%d\n" bits)
@@ -764,6 +781,7 @@ let emit_stubs (_t : Target.t) =
       stub "ptr" "__va_host_copy_cstr" "ptr %buf, ptr %p, i64 %len";
       stub "i64" "__va_host_open" "ptr %path, i64 %len, i64 %flags, i64 %mode";
       stub "i64" "__va_host_close" "i64 %fd";
+      stub "i64" "__va_host_dup_fd" "i64 %fd";
       stub "i64" "__va_host_read" "i64 %fd, ptr %buf, i64 %len";
       stub "i64" "__va_host_write" "i64 %fd, ptr %buf, i64 %len";
       stub "i64" "__va_host_lseek" "i64 %fd, i64 %off, i64 %whence";
