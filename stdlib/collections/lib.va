@@ -1,0 +1,28 @@
+/// Growable containers with explicit storage.
+///
+/// `List(T)` and `Map(K, V)` are type functions. Storage is never
+/// hidden: a container either writes into a caller-provided buffer
+/// (`List(T).on_buf(buf)`, `Map(K, V).on_buf(entries, hash, eq)`;
+/// growth returns `AllocError.OutOfMemory` when full) or grows
+/// through an explicit `mem.Allocator` (`List(T).init(alloc)`,
+/// `Map(K, V).init(alloc, hash, eq)`). Fields are private; use
+/// `len()`, `cap()`, `view()`, and the other receiver methods.
+/// Call `deinit()` inside `unsafe` to return allocator-backed
+/// storage: it invalidates every view taken from the container.
+/// Growth never frees the old buffer: replaced buffers are
+/// quarantined, retained until `deinit()`, so a view taken before
+/// growth stays valid memory with stale contents instead of
+/// dangling. The cost is retained memory, about one extra current
+/// capacity for doubling growth; `retained_bytes()` reports the
+/// current plus quarantined storage.
+
+const mem = @import("mem")
+const list = @import("./src/list")
+const string = @import("./src/string")
+const map = @import("./src/map")
+
+pub const List = list.List
+pub const Bytes = list.Bytes
+pub const String = string.String
+pub const Entry = map.Entry
+pub const Map = map.Map

@@ -1,0 +1,65 @@
+/// collections package: string module.
+
+const mem = @import("mem")
+const list = @import("./list")
+
+
+/// A growable UTF-8 string. Text appended with `push_str` is
+/// already valid UTF-8 because it starts as `str`.
+pub struct String {
+    bytes: list.List(u8)
+}
+
+/// A string writing into caller-provided `buf`. Requires
+/// `unsafe`: the caller keeps a mutable alias to the storage, so
+/// the caller asserts the buffer is not written through that alias
+/// while the string or any `str` view of it is live, and that the
+/// buffer outlives them. Writing through the alias could put
+/// invalid UTF-8 behind a live `str`.
+pub fn String.on_buf(buf: []u8): String {
+    return String { bytes: list.List(u8).on_buf(buf) }
+}
+
+pub fn String.init(alloc: mem.Allocator): String {
+    return String { bytes: list.List(u8).init(alloc) }
+}
+
+pub fn String.retained_bytes(self: String): usize {
+    return self.bytes.retained_bytes()
+}
+
+pub fn String.len(self: String): usize {
+    return self.bytes.len()
+}
+
+/// Byte capacity of the current storage.
+pub fn String.cap(self: String): usize {
+    return self.bytes.cap()
+}
+
+pub fn String.is_empty(self: String): bool {
+    return self.bytes.len() == 0
+}
+
+/// The live bytes as a read-only slice. It aliases the string
+/// storage; it cannot be mutated through this view, so safe code
+/// cannot put invalid UTF-8 behind `as_str()`.
+pub fn String.as_bytes(self: String): []const u8 {
+    return mem.bytes_from_str(self.as_str())
+}
+
+pub fn String.as_str(self: String): str {
+    return unsafe { mem.str_from_bytes_unchecked(self.bytes.view()) }
+}
+
+#[inline(always)]
+pub fn String.push_str(self: *String, s: str): void | mem.AllocError {
+    self.bytes.append(mem.bytes_from_str(s))?
+    return
+}
+
+pub fn String.deinit(self: *String): void {
+    unsafe { self.bytes.deinit() }
+    return
+}
+

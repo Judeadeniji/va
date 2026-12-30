@@ -97,12 +97,61 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                            (match fn_ty.Hir.params with
                            | (Some "self", _, _) :: _ -> true
                            | _ -> false) ->
-                      Some (symbol, fn_ty, sym.skind = Name_res.Unsafe_fn)
+                      Some
+                        ( Hir.Expr_name [ symbol ],
+                          fn_ty,
+                          sym.skind = Name_res.Unsafe_fn )
                   | _ -> None)
               | None -> None
             in
+            let local =
+              match local with
+              | Some _ as found -> found
+              | None ->
+                  (* Owner defined in an imported module:
+                     [string.String.on_buf(...)] or through a type
+                     alias. The backing symbol lives in the defining
+                     module's members. *)
+                  let candidates =
+                    match path with
+                    | alias :: _ :: _ -> (
+                        match List.assoc_opt alias ctx.module_ids with
+                        | Some canonical -> [ canonical ]
+                        | None -> [ alias ])
+                    | _ -> List.map fst ctx.user_modules
+                  in
+                  List.find_map
+                    (fun module_id ->
+                      match List.assoc_opt module_id ctx.user_modules with
+                      | None -> None
+                      | Some members -> (
+                          match
+                            List.find_opt
+                              (fun (m : Hir.member) -> m.mem_name = symbol)
+                              members
+                          with
+                          | Some m -> (
+                              match (m.mem_ty, m.mem_vis) with
+                              | Hir.Ty_fn fn_ty, (Hir.Pub | Hir.Pub_package)
+                                when not
+                                       (match fn_ty.Hir.params with
+                                       | (Some "self", _, _) :: _ -> true
+                                       | _ -> false) ->
+                                  Some
+                                    ( Hir.Expr_field
+                                        ( Typeck_call_fmt.mk
+                                            (Hir.Ty_module module_id)
+                                            (Hir.Expr_name [ module_id ])
+                                            callee.espan,
+                                          symbol ),
+                                      fn_ty,
+                                      m.mem_unsafe )
+                              | _ -> None)
+                          | None -> None))
+                    candidates
+            in
             match local with
-            | Some (fname, fn_ty, is_unsafe) ->
+            | Some (callee_desc, fn_ty, is_unsafe) ->
                 if is_unsafe && ctx.unsafe_depth = 0 then
                   error ctx "E0400" span
                     ("call to unsafe method `" ^ id.name
@@ -115,8 +164,8 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                   (Typeck_call_fmt.mk fn_ty.Hir.ret
                      (Hir.Expr_call
                         ( Hir.Call_normal,
-                          Typeck_call_fmt.mk (Hir.Ty_fn fn_ty)
-                            (Hir.Expr_name [ fname ]) callee.espan,
+                          Typeck_call_fmt.mk (Hir.Ty_fn fn_ty) callee_desc
+                            callee.espan,
                           hargs ))
                      span)
             | None -> None)

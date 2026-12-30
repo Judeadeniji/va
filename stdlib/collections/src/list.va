@@ -1,0 +1,195 @@
+/// collections package: list module.
+
+const mem = @import("mem")
+
+pub fn List(T: type): type {
+    return struct {
+        items: []T,
+        len: usize,
+        cap: usize,
+        alloc: ?mem.Allocator,
+        retired: []RetiredList(T),
+        retired_len: usize,
+        retired_cap: usize
+    }
+}
+
+/// One quarantined buffer replaced by growth.
+fn RetiredList(T: type): type {
+    return struct {
+        items: []T,
+        cap: usize
+    }
+}
+
+fn empty_retired_list(T: type): []RetiredList(T) {
+    return unsafe { mem.slice_from_ptr(RetiredList(T), unsafe { @ptr_cast(0) }, 0) }
+}
+
+/// `List(T).on_buf(buf)`: a list writing into `buf`. It cannot
+/// grow past `buf.len`.
+pub fn List(T).on_buf(T: type, buf: []T): List(T) {
+    return { items: buf, len: 0, cap: buf.len, alloc: null, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
+}
+
+/// `List(T).init(alloc)`: an empty list that grows through
+/// `alloc`.
+pub fn List(T).init(T: type, alloc: mem.Allocator): List(T) {
+    const empty: []T = unsafe { mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0) }
+    return { items: empty, len: 0, cap: 0, alloc: alloc, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
+}
+
+pub fn List(T).is_empty(T: type, self: List(T)): bool {
+    return self.len == 0
+}
+
+/// Number of live elements.
+pub fn List(T).len(T: type, self: List(T)): usize {
+    return self.len
+}
+
+/// Element capacity of the current storage.
+pub fn List(T).cap(T: type, self: List(T)): usize {
+    return self.cap
+}
+
+/// Bytes held by the current storage plus every quarantined
+/// buffer and the quarantine records. Buffer-backed lists report
+/// their buffer size.
+pub fn List(T).retained_bytes(T: type, self: List(T)): usize {
+    var total = self.cap * @size_of(T)
+    var i: usize = 0
+    while i < self.retired_len {
+        total = total + self.retired[i].cap * @size_of(T)
+        i = i + 1
+    }
+    return total + self.retired_cap * @size_of(RetiredList(T))
+}
+
+fn list_reserve_retired(T: type, self: *List(T), alloc: mem.Allocator): void | mem.AllocError {
+    if self.retired_len < self.retired_cap { return }
+    var new_cap = self.retired_cap * 2
+    if new_cap < 4 { new_cap = 4 }
+    const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(RetiredList(T)), @align_of(RetiredList(T))) }?
+    var fresh: [*]RetiredList(T) = unsafe { @ptr_cast(raw) }
+    var fresh_slice = unsafe { mem.slice_from_ptr(RetiredList(T), fresh, new_cap) }
+    mem.copy(RetiredList(T), fresh_slice[0..self.retired_len], self.retired[0..self.retired_len])
+    if self.retired_cap > 0 {
+        const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(RetiredList(T), self.retired)) }
+        unsafe { mem.allocator_raw_free(alloc, old_raw, self.retired_cap * @size_of(RetiredList(T)), @align_of(RetiredList(T))) }
+    }
+    self.retired = fresh_slice
+    self.retired_cap = new_cap
+    return
+}
+
+fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
+    if needed <= self.cap { return }
+    if self.alloc == null { return mem.AllocError.OutOfMemory }
+    var alloc = self.alloc.?
+    var new_cap = self.cap * 2
+    if new_cap < 4 { new_cap = 4 }
+    while new_cap < needed { new_cap = new_cap * 2 }
+    if self.cap > 0 { list_reserve_retired(T, self, alloc)? }
+    const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(T), @align_of(T)) }?
+    var fresh: [*]T = unsafe { @ptr_cast(raw) }
+    var fresh_slice = unsafe { mem.slice_from_ptr(T, fresh, new_cap) }
+    mem.copy(T, fresh_slice[0..self.len], self.items[0..self.len])
+    if self.cap > 0 {
+        self.retired[self.retired_len] = { items: self.items, cap: self.cap }
+        self.retired_len = self.retired_len + 1
+    }
+    self.items = fresh_slice
+    self.cap = new_cap
+    return
+}
+
+/// Append `value`, growing through the allocator when needed.
+#[inline(always)]
+pub fn List(T).push(T: type, self: *List(T), value: T): void | mem.AllocError {
+    list_grow(T, self, self.len + 1)?
+    self.items[self.len] = value
+    self.len = self.len + 1
+    return
+}
+
+/// Append every element of `values`.
+#[inline(always)]
+pub fn List(T).append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
+    list_grow(T, self, self.len + values.len)?
+    mem.copy(T, self.items[self.len..self.len + values.len], values)
+    self.len = self.len + values.len
+    return
+}
+
+/// Remove and return the last element, or null when empty.
+pub fn List(T).pop(T: type, self: *List(T)): ?T {
+    if self.len == 0 { return null }
+    self.len = self.len - 1
+    return self.items[self.len]
+}
+
+/// The element at `index`, or null when out of bounds.
+pub fn List(T).get(T: type, self: List(T), index: usize): ?T {
+    if index >= self.len { return null }
+    return self.items[index]
+}
+
+/// Replace the element at `index`. Returns false when out of bounds.
+pub fn List(T).set(T: type, self: *List(T), index: usize, value: T): bool {
+    if index >= self.len { return false }
+    self.items[index] = value
+    return true
+}
+
+/// Drop all elements, keeping the storage.
+pub fn List(T).clear(T: type, self: *List(T)): void {
+    self.len = 0
+    return
+}
+
+/// The live elements as a slice.
+pub fn List(T).view(T: type, self: List(T)): []T {
+    return self.items[0..self.len]
+}
+
+/// Return allocator-backed storage. A buffer-backed list does
+/// nothing here; the caller still owns the buffer.
+pub fn List(T).deinit(T: type, self: *List(T)): void {
+    if self.alloc != null {
+        var alloc = self.alloc.?
+        if self.cap > 0 {
+            const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, self.items)) }
+            unsafe { mem.allocator_raw_free(alloc, raw, self.cap * @size_of(T), @align_of(T)) }
+        }
+        var i: usize = 0
+        while i < self.retired_len {
+            const old = self.retired[i]
+            const old_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(T, old.items)) }
+            unsafe { mem.allocator_raw_free(alloc, old_raw, old.cap * @size_of(T), @align_of(T)) }
+            i = i + 1
+        }
+        if self.retired_cap > 0 {
+            const rec_raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(RetiredList(T), self.retired)) }
+            unsafe { mem.allocator_raw_free(alloc, rec_raw, self.retired_cap * @size_of(RetiredList(T)), @align_of(RetiredList(T))) }
+        }
+    }
+    self.len = 0
+    self.cap = 0
+    self.retired_len = 0
+    self.retired_cap = 0
+    return
+}
+
+/// A growable byte buffer: `Bytes.init(alloc)` or
+/// `Bytes.on_buf(buf)`, with the `List(u8)` receiver methods.
+pub const Bytes = List(u8)
+
+pub fn Bytes.on_buf(buf: []u8): List(u8) {
+    return List(u8).on_buf(buf)
+}
+
+pub fn Bytes.init(alloc: mem.Allocator): List(u8) {
+    return List(u8).init(alloc)
+}
+
