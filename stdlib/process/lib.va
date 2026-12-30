@@ -1,0 +1,21 @@
+/// Child processes: spawn, wait, and signal.
+///
+/// `spawn` runs an executable directly, with no shell. The child
+/// inherits this process's environment and standard streams.
+/// `wait` takes a backdrop first and consumes the `Child` handle:
+/// a wait that reaches the operating system and completes or
+/// errors does not give the handle back, so the child cannot be
+/// waited on or signalled twice through a copy. Cancelling `wait`
+/// stops waiting; it never kills the child, and the outcome hands
+/// the handle back so the child stays waitable afterwards.
+
+const mem = @import("mem")
+const backdrop = @import("backdrop")
+const _process = @import("./src/process")
+
+pub const ProcessError = _process.ProcessError
+pub const Child = _process.Child
+pub const spawn = _process.spawn
+pub const WaitOutcome = _process.WaitOutcome
+pub const wait = _process.wait
+pub const run = _process.run
