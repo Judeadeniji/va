@@ -165,13 +165,7 @@ allocator is a value you create, pass around, and tear down. Every
 `mem` helper takes it by value, `mem.alloc_slice(i32, alloc, 4)`,
 never by pointer: copying the interface value is cheap, and the copy
 still points at the same allocator state, which must outlive every
-copy. Every allocator honors alignments up to `mem.max_align`, which
-is 64 bytes: a typed allocation of a 64-aligned type such as
-`vec(f64, 8)` comes back 64-aligned from the fixed, arena, page,
-general-purpose, debug, and failing allocators alike, padding inside
-the allocation when it must, and never returns a misaligned pointer
-instead of an error. This complete program allocates typed values
-through a fixed buffer:
+copy. This complete program allocates typed values through a fixed buffer:
 
 ```va
 const mem = @import("mem")
