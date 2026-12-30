@@ -21,6 +21,7 @@ type state = {
   slot_depths : (int * int) list;
   scope_depth : int;
   taken : (int * string) list;
+  extracted : (int * (int * string)) list;
   finished : Span.t list;
   covered : Span.t list;
 }

@@ -244,3 +244,143 @@ The explanation names the fix without internal identifiers:
   $ ../../src/main.exe explain E0517
   E0517
   E0517: This container cannot preserve the obligation to finish each handle it holds exactly once, so a handle inside it could be forgotten or copied out and finished twice. Keep each handle in its own named binding, or in a struct or tuple with a named field for each handle, and finish each one explicitly.
+
+Aggregates containing a must-consume handle move as a whole. Copying
+a struct, tuple, optional, or union that contains a handle moves the
+obligation, so using the original afterwards is E0502. This covers
+join handles, sync handles, cancel sources, files, and children.
+Copying a handle out of slice storage is E0518. Moving once, reading
+plain fields first, and borrowing a handle inside an aggregate more
+than once stay legal:
+
+  $ cat > agg_copy.va <<'EOF'
+  > const thread = @import("thread")
+  > const sync = @import("sync")
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > const process = @import("process")
+  > const heap = @import("heap")
+  > struct JBox { h: thread.JoinHandle(i32) }
+  > struct SBox { o: sync.Once }
+  > struct CBox { s: backdrop.CancelSource }
+  > struct FBox { f: fs.File }
+  > struct PBox { c: process.Child }
+  > fn main(): void | error {
+  >     var a = JBox { h: thread.spawn(fn(): i32 { return 1 }) }
+  >     var b = a
+  >     _ = b.h.join()
+  >     _ = a.h.join()
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check agg_copy.va 2>&1 | grep -ac 'error\[E0502\]'
+  1
+  $ cat > agg_matrix.va <<'EOF'
+  > const thread = @import("thread")
+  > const sync = @import("sync")
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > const process = @import("process")
+  > const heap = @import("heap")
+  > struct SBox { o: sync.Once }
+  > struct CBox { s: backdrop.CancelSource }
+  > struct FBox { f: fs.File }
+  > struct PBox { c: process.Child }
+  > fn tuple_copy(): void {
+  >     var a = [thread.spawn(fn(): i32 { return 1 }), 1]
+  >     var b = a
+  >     _ = b.0.join()
+  >     _ = a.0.join()
+  >     return
+  > }
+  > fn optional_copy(): void {
+  >     var a: ?thread.JoinHandle(i32) = thread.spawn(fn(): i32 { return 1 })
+  >     var b = a
+  >     _ = b.?.join()
+  >     _ = a.?.join()
+  >     return
+  > }
+  > fn union_copy(): void {
+  >     var a: thread.JoinHandle(i32) | i32 = thread.spawn(fn(): i32 { return 1 })
+  >     var b = a
+  >     switch b {
+  >         case thread.JoinHandle(i32) => |h| { _ = h.join() }
+  >         case i32 => |n| { _ = n }
+  >     }
+  >     switch a {
+  >         case thread.JoinHandle(i32) => |h| { _ = h.join() }
+  >         case i32 => |n| { _ = n }
+  >     }
+  >     return
+  > }
+  > fn sync_copy(): void | error {
+  >     var a = SBox { o: sync.Once.init_page()? }
+  >     var b = a
+  >     b.o.deinit()
+  >     a.o.deinit()
+  >     return
+  > }
+  > fn cancel_copy(): void | error {
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())?
+  >     pair.0.close()
+  >     var a = CBox { s: pair.1 }
+  >     var b = a
+  >     b.s.close()
+  >     a.s.close()
+  >     return
+  > }
+  > fn file_copy(): void | error {
+  >     var a = FBox { f: fs.open(backdrop.root(), "agg_matrix.va")? }
+  >     var b = a
+  >     b.f.close()?
+  >     a.f.close()?
+  >     return
+  > }
+  > fn child_copy(): void | error {
+  >     var args: [0]str
+  >     var a = PBox { c: process.spawn(backdrop.root(), "/bin/true", args[0..0])? }
+  >     var b = a
+  >     _ = process.wait(backdrop.root(), b.c)
+  >     _ = process.wait(backdrop.root(), a.c)
+  >     return
+  > }
+  > fn slice_copy(s: []thread.JoinHandle(i32)): void {
+  >     var h = s[0]
+  >     _ = h.join()
+  >     return
+  > }
+  > fn main(): i32 { return 0 }
+  > EOF
+  $ ../../src/main.exe check agg_matrix.va 2>&1 | grep -ac 'error\[E0502\]'
+  9
+  $ ../../src/main.exe check agg_matrix.va 2>&1 | grep -ac 'error\[E0518\]'
+  1
+  $ cat > agg_move.va <<'EOF'
+  > const thread = @import("thread")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > struct JBox { h: thread.JoinHandle(i32), n: i32 }
+  > struct CBox { s: backdrop.CancelSource }
+  > pub fn borrow_cancel(): void | error {
+  >     var storage: [512]u8
+  >     var fixed = heap.fixed(storage[0..512])
+  >     const pair = backdrop.with_cancel(fixed.allocator())?
+  >     pair.0.close()
+  >     var c = CBox { s: pair.1 }
+  >     c.s.cancel()
+  >     c.s.cancel()
+  >     c.s.close()
+  >     return
+  > }
+  > fn main(): i32 {
+  >     var a = JBox { h: thread.spawn(fn(): i32 { return 42 }), n: 1 }
+  >     const n = a.n
+  >     var b = a
+  >     const r = b.h.join()
+  >     return if (@is_error(r)) { 0 } else { r + n - 1 }
+  > }
+  > EOF
+  $ ../../src/main.exe run agg_move.va; echo exit=$?
+  exit=42
