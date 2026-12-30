@@ -5,17 +5,14 @@
 /// recent extern C call. VA's own hosted packages return error
 /// values instead; errno exists for FFI code.
 
-const mem = @import("mem")
-const backdrop = @import("backdrop")
-const string = @import("string")
-const _os = @import("./src/os")
+const os = @import("./src/os")
 
-pub const OsError = _os.OsError
-pub const errno = _os.errno
-pub const arg_count = _os.arg_count
-pub const arg = _os.arg
-pub const env = _os.env
-pub const cpu_count = _os.cpu_count
-pub const pid = _os.pid
-pub const cwd = _os.cwd
-pub const exit = _os.exit
+pub const OsError = os.OsError
+pub const errno = os.errno
+pub const arg_count = os.arg_count
+pub const arg = os.arg
+pub const env = os.env
+pub const cpu_count = os.cpu_count
+pub const pid = os.pid
+pub const cwd = os.cwd
+pub const exit = os.exit
