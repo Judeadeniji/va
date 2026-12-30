@@ -23,6 +23,7 @@ val stdlib_names : string list
 val stdlib_package_path : string -> string option
 
 val stdlib_identity_of_path : string -> string option
+val stdlib_entry_identity_of_path : string -> string option
 (** The one clear diagnostic for an import that cannot resolve because it is
     ambiguous or escapes its package, if any. Resolution itself never prints. *)
 

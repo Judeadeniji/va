@@ -3,7 +3,7 @@ open Va_base
 let target_of_config = Driver_target.target_of_config
 
 let canonical_path path =
-  match Driver_modules.stdlib_identity_of_path path with
+  match Driver_modules.stdlib_entry_identity_of_path path with
   | Some identity -> identity
   | None -> ( try Unix.realpath path with Unix.Unix_error _ -> path)
 

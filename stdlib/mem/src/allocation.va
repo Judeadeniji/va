@@ -1,0 +1,335 @@
+/// mem package: allocation module.
+
+const allocator = @import("./allocator")
+
+
+/// Allocate `len` allocator.zeroed bytes through `alloc`. A zero length
+/// returns a dangling aligned pointer and never calls the vtable.
+pub fn alloc_bytes(alloc: allocator.Allocator, len: usize, align: usize): [*]u8 | allocator.AllocError {
+    const raw = unsafe { alloc_bytes_uninit(alloc, len, align) }?
+    allocator.zero_bytes(raw, len)
+    return raw
+}
+
+/// Allocate `len` uninitialized bytes through `alloc`. The caller
+/// must initialize every byte before reading it.
+pub fn alloc_bytes_uninit(alloc: allocator.Allocator, len: usize, align: usize): [*]u8 | allocator.AllocError {
+    if !allocator.is_power_of_two(align) { return allocator.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    const result = unsafe { allocator.allocator_raw_alloc(alloc, len, align) }
+    const raw = result?
+    const addr: usize = unsafe { @ptr_cast(raw) }
+    if addr == 0 { return allocator.AllocError.OutOfMemory }
+    return raw
+}
+
+fn resize_bytes_raw(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !allocator.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    if new == 0 {
+        unsafe { allocator.allocator_raw_free(alloc, buf, old, align) }
+        return true
+    }
+    return unsafe { allocator.allocator_raw_resize(alloc, buf, old, new, align) }
+}
+
+/// Try to resize a byte block in place, zeroing any grown bytes.
+/// `false` leaves the original block valid and owned. Resizing to
+/// zero frees the block; resizing from empty to non-empty fails,
+/// because there is nothing to grow in place (use `remap_bytes`).
+pub fn resize_bytes(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !resize_bytes_raw(alloc, buf, old, new, align) { return false }
+    if new > old {
+        const base: usize = unsafe { @ptr_cast(buf) }
+        var grown: [*]u8 = unsafe { @ptr_cast(base + old) }
+        allocator.zero_bytes(grown, new - old)
+    }
+    return true
+}
+
+fn remap_bytes_raw(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !allocator.is_power_of_two(align) { return null }
+    if new == 0 {
+        if old > 0 { unsafe { allocator.allocator_raw_free(alloc, buf, old, align) } }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    if old == 0 {
+        const fresh = unsafe { alloc_bytes_uninit(alloc, new, align) }
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    return unsafe { allocator.allocator_raw_remap(alloc, buf, old, new, align) }
+}
+
+/// Resize a byte block, moving it if needed, and zero any grown
+/// bytes. `null` leaves the original block valid and owned. After
+/// a non-null result the old pointer must not be used again.
+/// Remapping from empty allocates fresh; remapping to zero frees
+/// and returns a dangling aligned pointer.
+pub fn remap_bytes(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    const moved = remap_bytes_raw(alloc, buf, old, new, align)
+    if moved == null { return null }
+    const raw = moved.?
+    if new > old {
+        const base: usize = unsafe { @ptr_cast(raw) }
+        var grown: [*]u8 = unsafe { @ptr_cast(base + old) }
+        allocator.zero_bytes(grown, new - old)
+    }
+    return raw
+}
+
+/// Free bytes allocated through `alloc`. The length and alignment
+/// must match the allocation. A zero length is a no-op and never
+/// reaches the vtable, so freeing an empty allocation is harmless.
+pub fn free_bytes(alloc: allocator.Allocator, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    if !allocator.is_power_of_two(align) { return }
+    unsafe { allocator.allocator_raw_free(alloc, buf, len, align) }
+    return
+}
+
+/// Allocate a slice of `n` allocator.zeroed elements. `T` must be a type
+/// where all-zero bytes are a valid value, checked at compile
+/// time; otherwise use `alloc_slice_init`.
+pub fn alloc_slice(T: type, alloc: allocator.Allocator, n: usize): []T | allocator.AllocError {
+    const byte_len = allocator.checked_mul(n, @size_of(T))
+    if byte_len == null { return allocator.out_of_memory() }
+    if byte_len.? == 0 {
+        return unsafe { allocator.slice_from_ptr(T, allocator.dangling_ptr(T), n) }
+    }
+    const raw = alloc_bytes(alloc, byte_len.?, @align_of(T))?
+    var ptr: [*]T = unsafe { @ptr_cast(raw) }
+    return unsafe { allocator.slice_from_ptr(T, ptr, n) }
+}
+
+/// Allocate a slice of `n` elements, each a allocator.copy of `value`.
+pub fn alloc_slice_init(T: type, alloc: allocator.Allocator, n: usize, value: T): []T | allocator.AllocError {
+    const items = unsafe { alloc_slice_uninit(T, alloc, n) }?
+    allocator.set(T, items, value)
+    return items
+}
+
+/// Allocate a slice of `n` uninitialized elements. The caller must
+/// initialize every element before reading it.
+pub fn alloc_slice_uninit(T: type, alloc: allocator.Allocator, n: usize): []T | allocator.AllocError {
+    const byte_len = allocator.checked_mul(n, @size_of(T))
+    if byte_len == null { return allocator.out_of_memory() }
+    if byte_len.? == 0 {
+        return unsafe { allocator.slice_from_ptr(T, allocator.dangling_ptr(T), n) }
+    }
+    const raw = unsafe { alloc_bytes_uninit(alloc, byte_len.?, @align_of(T)) }?
+    var ptr: [*]T = unsafe { @ptr_cast(raw) }
+    return unsafe { allocator.slice_from_ptr(T, ptr, n) }
+}
+
+fn resize_slice_impl(T: type, alloc: allocator.Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
+    if new_n == 0 {
+        unsafe { free_slice(T, alloc, items) }
+        return allocator.empty_slice(T)
+    }
+    if items.len == 0 { return null }
+    const old_bytes = allocator.checked_mul(items.len, @size_of(T))
+    const new_bytes = allocator.checked_mul(new_n, @size_of(T))
+    if old_bytes == null || new_bytes == null { return null }
+    if old_bytes.? == 0 || new_bytes.? == 0 {
+        return unsafe { allocator.slice_from_ptr(T, allocator.dangling_ptr(T), new_n) }
+    }
+    const buf: [*]u8 = unsafe { @ptr_cast(allocator.ptr_from_slice(T, items)) }
+    const ok = if fill {
+        resize_bytes_raw(alloc, buf, old_bytes.?, new_bytes.?, @align_of(T))
+    } else {
+        unsafe { resize_bytes(alloc, buf, old_bytes.?, new_bytes.?, @align_of(T)) }
+    }
+    if !ok { return null }
+    var out = unsafe { allocator.slice_from_ptr(T, allocator.ptr_from_slice(T, items), new_n) }
+    if fill && new_n > items.len {
+        allocator.set(T, out[items.len..new_n], value)
+    }
+    return out
+}
+
+/// Try to resize a slice in place, zeroing grown elements. `null`
+/// leaves the original slice valid and owned. After a non-null
+/// result the old slice must not be used again; its length no
+/// longer matches the allocation. Resizing to zero frees and
+/// returns an empty slice.
+pub fn resize_slice(T: type, alloc: allocator.Allocator, items: []T, new_n: usize): ?[]T {
+    return resize_slice_impl(T, alloc, items, new_n, false, allocator.zeroed(T))
+}
+
+/// `resize_slice`, filling grown elements with `value` instead of
+/// zero. Works for any `T`.
+pub fn resize_slice_init(T: type, alloc: allocator.Allocator, items: []T, new_n: usize, value: T): ?[]T {
+    return resize_slice_impl(T, alloc, items, new_n, true, value)
+}
+
+fn remap_slice_impl(T: type, alloc: allocator.Allocator, items: []T, new_n: usize, fill: bool, value: T): ?[]T {
+    if new_n == 0 {
+        unsafe { free_slice(T, alloc, items) }
+        return allocator.empty_slice(T)
+    }
+    if items.len == 0 {
+        const fresh = if fill {
+            alloc_slice_init(T, alloc, new_n, value)
+        } else {
+            alloc_slice(T, alloc, new_n)
+        }
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    const old_bytes = allocator.checked_mul(items.len, @size_of(T))
+    const new_bytes = allocator.checked_mul(new_n, @size_of(T))
+    if old_bytes == null || new_bytes == null { return null }
+    if old_bytes.? == 0 || new_bytes.? == 0 {
+        return unsafe { allocator.slice_from_ptr(T, allocator.dangling_ptr(T), new_n) }
+    }
+    const buf: [*]u8 = unsafe { @ptr_cast(allocator.ptr_from_slice(T, items)) }
+    const moved = if fill {
+        remap_bytes_raw(alloc, buf, old_bytes.?, new_bytes.?, @align_of(T))
+    } else {
+        unsafe { remap_bytes(alloc, buf, old_bytes.?, new_bytes.?, @align_of(T)) }
+    }
+    if moved == null { return null }
+    var ptr: [*]T = unsafe { @ptr_cast(moved.?) }
+    var out = unsafe { allocator.slice_from_ptr(T, ptr, new_n) }
+    if fill && new_n > items.len {
+        allocator.set(T, out[items.len..new_n], value)
+    }
+    return out
+}
+
+/// Resize a slice, moving it if needed, zeroing grown elements.
+/// `null` leaves the original slice valid and owned. After a
+/// non-null result the old slice must not be used again.
+/// Remapping from empty allocates fresh; remapping to zero frees
+/// and returns an empty slice.
+pub fn remap_slice(T: type, alloc: allocator.Allocator, items: []T, new_n: usize): ?[]T {
+    return remap_slice_impl(T, alloc, items, new_n, false, allocator.zeroed(T))
+}
+
+/// `remap_slice`, filling grown elements with `value` instead of
+/// zero. Works for any `T`.
+pub fn remap_slice_init(T: type, alloc: allocator.Allocator, items: []T, new_n: usize, value: T): ?[]T {
+    return remap_slice_impl(T, alloc, items, new_n, true, value)
+}
+
+/// Grow or shrink a slice to `new_n` elements, zeroing grown
+/// elements: resize in place if possible, else remap, else
+/// allocate, allocator.copy, and free. This is the container growth path.
+/// On failure the original slice is still valid and owned; after
+/// success the old slice must not be used again.
+pub fn grow_slice(T: type, alloc: allocator.Allocator, items: []T, new_n: usize): []T | allocator.AllocError {
+    const resized = unsafe { resize_slice(T, alloc, items, new_n) }
+    if resized != null { return resized.? }
+    const remapped = unsafe { remap_slice(T, alloc, items, new_n) }
+    if remapped != null { return remapped.? }
+    var fresh = alloc_slice(T, alloc, new_n)?
+    const keep = if items.len < new_n { items.len } else { new_n }
+    allocator.copy(T, fresh[0..keep], items[0..keep])
+    unsafe { free_slice(T, alloc, items) }
+    return fresh
+}
+
+/// `grow_slice`, filling grown elements with `value` instead of
+/// zero. Works for any `T`.
+pub fn grow_slice_init(T: type, alloc: allocator.Allocator, items: []T, new_n: usize, value: T): []T | allocator.AllocError {
+    const resized = unsafe { resize_slice_init(T, alloc, items, new_n, value) }
+    if resized != null { return resized.? }
+    const remapped = unsafe { remap_slice_init(T, alloc, items, new_n, value) }
+    if remapped != null { return remapped.? }
+    var fresh = alloc_slice_init(T, alloc, new_n, value)?
+    const keep = if items.len < new_n { items.len } else { new_n }
+    allocator.copy(T, fresh[0..keep], items[0..keep])
+    unsafe { free_slice(T, alloc, items) }
+    return fresh
+}
+
+/// Free a slice allocated through `alloc`. Length and alignment
+/// are derived from the slice and `T`. An empty slice is a no-op.
+/// Freeing the same slice twice, or using it after freeing, is a
+/// contract violation that can corrupt memory.
+pub fn free_slice(T: type, alloc: allocator.Allocator, items: []T): void {
+    if items.len == 0 { return }
+    const byte_len = allocator.checked_mul(items.len, @size_of(T))
+    if byte_len == null || byte_len.? == 0 { return }
+    const buf: [*]u8 = unsafe { @ptr_cast(allocator.ptr_from_slice(T, items)) }
+    unsafe { free_bytes(alloc, buf, byte_len.?, @align_of(T)) }
+    return
+}
+
+/// Allocate one allocator.zeroed `T`. `T` must be a type where all-zero
+/// bytes are a valid value, checked at compile time; otherwise
+/// use `create_init`. Pair with `destroy`.
+pub fn create(T: type, alloc: allocator.Allocator): *T | allocator.AllocError {
+    if @size_of(T) == 0 {
+        var out: *T = unsafe { @ptr_cast(@align_of(T)) }
+        return out
+    }
+    const raw = alloc_bytes(alloc, @size_of(T), @align_of(T))?
+    var out: *T = unsafe { @ptr_cast(raw) }
+    return out
+}
+
+/// Allocate one `T` initialized to `value`. Pair with `destroy`.
+pub fn create_init(T: type, alloc: allocator.Allocator, value: T): *T | allocator.AllocError {
+    const out = unsafe { create_uninit(T, alloc) }?
+    unsafe { *out = value }
+    return out
+}
+
+/// Allocate one uninitialized `T`. The caller must initialize it
+/// before reading. Pair with `destroy`.
+pub fn create_uninit(T: type, alloc: allocator.Allocator): *T | allocator.AllocError {
+    if @size_of(T) == 0 {
+        var out: *T = unsafe { @ptr_cast(@align_of(T)) }
+        return out
+    }
+    const raw = unsafe { alloc_bytes_uninit(alloc, @size_of(T), @align_of(T)) }?
+    var out: *T = unsafe { @ptr_cast(raw) }
+    return out
+}
+
+/// Free a pointer from the `create` family, through the same
+/// allocator. Destroying twice, or using the pointer afterwards,
+/// is a contract violation that can corrupt memory.
+pub fn destroy(T: type, alloc: allocator.Allocator, ptr: *T): void {
+    if @size_of(T) == 0 { return }
+    const addr: usize = unsafe { @ptr_cast(ptr) }
+    if addr == 0 { return }
+    const buf: [*]u8 = unsafe { @ptr_cast(ptr) }
+    unsafe { free_bytes(alloc, buf, @size_of(T), @align_of(T)) }
+    return
+}
+
+/// Copy `items` into a fresh allocation. An empty slice dupes to
+/// an empty slice without allocating. Pair with `free_slice`.
+pub fn dupe(T: type, alloc: allocator.Allocator, items: []const T): []T | allocator.AllocError {
+    if items.len == 0 { return allocator.empty_slice(T) }
+    const fresh = unsafe { alloc_slice_uninit(T, alloc, items.len) }?
+    allocator.copy(T, fresh, items)
+    return fresh
+}
+
+/// Copy `s` into a fresh allocation. Pair with `free_str`.
+pub fn dupe_str(alloc: allocator.Allocator, s: str): str | allocator.AllocError {
+    if s.len == 0 { return "" }
+    const raw = unsafe { alloc_bytes_uninit(alloc, s.len, 1) }?
+    const buf = unsafe { allocator.slice_from_ptr(u8, raw, s.len) }
+    allocator.copy(u8, buf, allocator.bytes_from_str(s))
+    return unsafe { allocator.str_from_bytes_unchecked(buf) }
+}
+
+/// Free a string from `dupe_str`, through the same allocator.
+/// Only for `dupe_str` results; freeing any other string is a
+/// contract violation.
+pub fn free_str(alloc: allocator.Allocator, s: str): void {
+    if s.len == 0 { return }
+    const buf: [*]u8 = unsafe { @ptr_cast(allocator.ptr_from_slice(u8, allocator.bytes_from_str(s))) }
+    unsafe { free_bytes(alloc, buf, s.len, 1) }
+    return
+}
+

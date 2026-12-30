@@ -14,9 +14,47 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
   match read_source path with
   | Error msg -> fail config msg
   | Ok source ->
+      (* Cases may live in implementation modules the entry imports
+         relatively (a package entry gathering src/ modules). Follow
+         relative imports inside the entry's directory tree so
+         [va test] on the entry runs the package's cases. *)
+      let sources =
+        let seen = ref [] in
+        let rec visit file src =
+          if List.mem file !seen then []
+          else (
+            seen := file :: !seen;
+            let dir = Filename.dirname file in
+            let imports =
+              String.split_on_char '\n' src
+              |> List.filter_map (fun line ->
+                  let line = String.trim line in
+                  match String.split_on_char '"' line with
+                  | _ :: lit :: _
+                    when String.starts_with ~prefix:"./" lit
+                         || String.starts_with ~prefix:"../" lit ->
+                      let target = Filename.concat dir (lit ^ ".va") in
+                      if Sys.file_exists target then Some target else None
+                  | _ -> None)
+            in
+            (file, src)
+            :: List.concat_map
+                 (fun target ->
+                   match read_source target with
+                   | Ok s -> visit target s
+                   | Error _ -> [])
+                 imports)
+        in
+        visit path source
+      in
       let items =
-        List.filter
-          (fun (kind, name, tags) ->
+        List.concat_map
+          (fun (file, src) ->
+            List.map
+              (fun (kind, name, tags) -> (file, src, kind, name, tags))
+              (Driver_cases_parse.test_items src))
+          sources
+        |> List.filter (fun (_, _, kind, name, tags) ->
             (kind = if bench then "bench" else "test")
             &&
             match config.Cli.filter with
@@ -28,7 +66,6 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
                      || contains (i + 1))
                 in
                 contains 0 || List.mem f tags)
-          (Driver_cases_parse.test_items source)
       in
       let color_out = Driver_style.enabled config.Cli.color Unix.stdout in
       let json = config.Cli.message_format = `Json in
@@ -44,11 +81,11 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
             (Driver_style.dim color_out
                (Printf.sprintf "0 %s" (if bench then "benches" else "tests")));
         exit 0);
-      let renamed = Driver_cases_parse.rename_tests source in
-      let all_items = Driver_cases_parse.test_items source in
       let failures = ref 0 in
       List.iter
-        (fun (_, name, _) ->
+        (fun (file, src, _, name, _) ->
+          let renamed = Driver_cases_parse.rename_tests src in
+          let all_items = Driver_cases_parse.test_items src in
           let idx =
             let rec find i = function
               | [] -> 0
@@ -74,16 +111,14 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
               Printf.sprintf
                 "\nfn main(): i32 { __va_case_%d()\n    return 0\n}\n" idx
           in
-          match
-            compile_source ~config ~file:path ~target (renamed ^ main_src)
-          with
+          match compile_source ~config ~file ~target (renamed ^ main_src) with
           | Error msg ->
               incr failures;
               Printf.printf "%s %s (compile)\n%s\n"
                 (Driver_style.error color_out "FAIL")
                 name msg
           | Ok (ir, link_libs) -> (
-              let output = default_output ~target ~file:path in
+              let output = default_output ~target ~file in
               match
                 Llvm_toolchain.build ~on_phase:None ~libs:link_libs ~target
                   ~llvm_ir:ir ~output

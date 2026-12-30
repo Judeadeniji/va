@@ -1,0 +1,390 @@
+/// mem package: allocator module.
+
+pub enum(error) AllocError { OutOfMemory, InvalidAlignment }
+
+/// A vtable allocator. The fields are private: safe code cannot
+/// forge an allocator from a mismatched context and function set,
+/// and cannot call the raw vtable, which hands out uninitialized
+/// memory. Concrete allocators build one with `allocator_from_raw`
+/// inside `unsafe`; raw dispatch for allocator implementations is
+/// `allocator_raw_alloc` and its siblings, also `unsafe`. Everyone
+/// else uses the helpers below, which initialize what they return.
+///
+/// `resize` tries to change a block's size in place and returns
+/// whether it did; `false` leaves the block untouched. `remap`
+/// returns a block of the new size, possibly moved, or `null`;
+/// `null` leaves the original block valid and owned by the caller.
+/// Newly grown space from the raw vtable is uninitialized; the
+/// typed helpers zero or fill it.
+pub struct Allocator {
+    ctx: *u8,
+    alloc: fn(ctx: *u8, len: usize, align: usize): ([*]u8 | AllocError),
+    resize: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool,
+    remap: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8,
+    free: fn(ctx: *u8, buf: [*]u8, len: usize, align: usize): void
+}
+
+/// Build an `Allocator` from raw vtable parts. `ctx` points at the
+/// concrete allocator state (it may be null for a stateless
+/// allocator) and is passed to each operation. This is the
+/// constructor concrete allocators use; a context that does not
+/// match its functions is a contract violation the compiler cannot
+/// see, so it requires `unsafe`.
+pub fn allocator_from_raw(ctx: *u8, alloc: fn(ctx: *u8, len: usize, align: usize): ([*]u8 | AllocError), resize: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool, remap: fn(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8, free: fn(ctx: *u8, buf: [*]u8, len: usize, align: usize): void): Allocator {
+    return Allocator { ctx: ctx, alloc: alloc, resize: resize, remap: remap, free: free }
+}
+
+/// Raw vtable dispatch for allocator implementations wrapping a
+/// backing allocator. The result is uninitialized; the typed
+/// helpers below are the safe boundary. Requires `unsafe`.
+pub fn allocator_raw_alloc(alloc: Allocator, len: usize, align: usize): [*]u8 | AllocError {
+    return unsafe { alloc.alloc(alloc.ctx, len, align) }
+}
+
+/// Raw in-place resize through the vtable; grown space is
+/// uninitialized. Requires `unsafe`.
+pub fn allocator_raw_resize(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    return unsafe { alloc.resize(alloc.ctx, buf, old, new, align) }
+}
+
+/// Raw remap through the vtable; grown space is uninitialized and
+/// `null` leaves the original block valid. Requires `unsafe`.
+pub fn allocator_raw_remap(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    return unsafe { alloc.remap(alloc.ctx, buf, old, new, align) }
+}
+
+/// Raw free through the vtable. Length and alignment must match
+/// the allocation. Requires `unsafe`.
+pub fn allocator_raw_free(alloc: Allocator, buf: [*]u8, len: usize, align: usize): void {
+    unsafe { alloc.free(alloc.ctx, buf, len, align) }
+    return
+}
+
+/// The largest alignment a typed allocation can require: at least
+/// the alignment of `usize`, and at least 16 for the widest scalar
+/// types. Allocators that serve typed allocations should honor
+/// alignments up to this value.
+pub const max_align: usize = 64
+
+/// An allocator whose thread-safety class is in the type: it may be
+/// shared across threads and freed from a different thread than the
+/// one that allocated. Only thread-safe concrete allocators can
+/// construct one (`heap.page_thread_safe()`,
+/// `gpa.thread_safe_allocator()`); the fields are private, so safe
+/// code cannot forge one from a fixed or arena allocator. The
+/// concrete allocator state must outlive every allocation, as with
+/// `Allocator`. Synchronization primitives require this type
+/// because their storage may be freed by whichever thread deinits
+/// the last share.
+pub struct ThreadSafeAllocator {
+    inner: Allocator
+}
+
+/// Wrap an allocator already known thread-safe. This is the
+/// constructor the concrete thread-safe allocators use; calling it
+/// on a single-threaded allocator is a contract violation the
+/// compiler cannot see, so it requires `unsafe`.
+pub fn thread_safe_allocator_unchecked(alloc: Allocator): ThreadSafeAllocator {
+    return ThreadSafeAllocator { inner: alloc }
+}
+
+/// The plain `Allocator` view. Downgrading is always safe; the
+/// result simply no longer carries the class in its type.
+pub fn ThreadSafeAllocator.allocator(self: ThreadSafeAllocator): Allocator {
+    return self.inner
+}
+
+pub fn is_power_of_two(n: usize): bool {
+    return n != 0 && (n & (n - 1)) == 0
+}
+
+/// Round `value` up to a multiple of `align`. `align` must be a
+/// power of two and the result must not overflow; use
+/// `align_up_checked` when either is in doubt.
+pub fn align_up(value: usize, align: usize): usize {
+    debug_assert(is_power_of_two(align), "align_up needs a power of two")
+    return (value +% (align -% 1)) & ~(align -% 1)
+}
+
+/// `align_up`, or null for a bad alignment or on overflow.
+pub fn align_up_checked(value: usize, align: usize): ?usize {
+    if !is_power_of_two(align) { return null }
+    if value > ~usize(0) - (align - 1) { return null }
+    return (value + (align - 1)) & ~(align - 1)
+}
+
+/// Round `value` down to a multiple of `align`, which must be a
+/// power of two.
+pub fn align_down(value: usize, align: usize): usize {
+    debug_assert(is_power_of_two(align), "align_down needs a power of two")
+    return value & ~(align -% 1)
+}
+
+/// `align_down`, or null for a bad alignment.
+pub fn align_down_checked(value: usize, align: usize): ?usize {
+    if !is_power_of_two(align) { return null }
+    return value & ~(align - 1)
+}
+
+/// True when `value` is a multiple of `align`. A bad alignment is
+/// never aligned.
+pub fn is_aligned(value: usize, align: usize): bool {
+    return is_power_of_two(align) && value % align == 0
+}
+
+/// True when `ptr` is aligned to `align`.
+pub fn ptr_is_aligned(T: type, ptr: [*]T, align: usize): bool {
+    const addr: usize = unsafe { @ptr_cast(ptr) }
+    return is_aligned(addr, align)
+}
+
+struct FnParts {
+    pub code: [*]u8,
+    pub env: [*]u8
+}
+
+/// True when all four vtable slots are non-null. `ctx` may be null
+/// for a stateless allocator, so it is not part of validity. This
+/// is a debug aid, not a proof that an allocator is correct.
+pub fn is_valid_allocator(alloc: Allocator): bool {
+    const a = unsafe { alloc.alloc }
+    const r = unsafe { alloc.resize }
+    const m = unsafe { alloc.remap }
+    const f = unsafe { alloc.free }
+    const ap: FnParts = unsafe { @bit_cast(a) }
+    const rp: FnParts = unsafe { @bit_cast(r) }
+    const mp: FnParts = unsafe { @bit_cast(m) }
+    const fp: FnParts = unsafe { @bit_cast(f) }
+    const a_code: usize = unsafe { @ptr_cast(ap.code) }
+    const r_code: usize = unsafe { @ptr_cast(rp.code) }
+    const m_code: usize = unsafe { @ptr_cast(mp.code) }
+    const f_code: usize = unsafe { @ptr_cast(fp.code) }
+    return a_code != 0 && r_code != 0 && m_code != 0 && f_code != 0
+}
+
+fn RawSlice(T: type): type {
+    return struct { pub ptr: [*]T, pub len: usize }
+}
+
+/// A dangling pointer aligned for `T`: non-null, never to be
+/// dereferenced. This is the pointer empty slices carry.
+pub fn dangling_ptr(T: type): [*]T {
+    var out: [*]T = unsafe { @ptr_cast(@align_of(T)) }
+    return out
+}
+
+/// The canonical empty slice of `T`, with a dangling aligned
+/// pointer.
+pub fn empty_slice(T: type): []T {
+    return unsafe { slice_from_ptr(T, dangling_ptr(T), 0) }
+}
+
+/// Build a slice from a raw pointer and a length. The caller is
+/// responsible for the pointer being valid for `len` elements for
+/// as long as the slice is used.
+pub fn slice_from_ptr(T: type, ptr: [*]T, len: usize): []T {
+    const raw: RawSlice(T) = { ptr: ptr, len: len }
+    const out: []T = unsafe { @bit_cast(raw) }
+    return out
+}
+
+/// The raw pointer behind a slice. An empty slice yields the
+/// dangling aligned pointer, never null.
+pub fn ptr_from_slice(T: type, items: []const T): [*]T {
+    if items.len == 0 { return dangling_ptr(T) }
+    const raw: RawSlice(T) = unsafe { @bit_cast(items) }
+    return raw.ptr
+}
+
+/// Word-at-a-time byte copy with memmove semantics. The byte loop
+/// this replaces ran about 80x slower than C memcpy; eight bytes per
+/// iteration lets the optimizer widen further.
+fn copy_bytes(dst: [*]u8, src: [*]u8, len: usize): void {
+    const dst_addr: usize = unsafe { @ptr_cast(dst) }
+    const src_addr: usize = unsafe { @ptr_cast(src) }
+    if dst_addr <= src_addr {
+        var i: usize = 0
+        while i + 32 <= len {
+            const s0: *u64 = unsafe { @ptr_cast(src_addr + i) }
+            const s1: *u64 = unsafe { @ptr_cast(src_addr + i + 8) }
+            const s2: *u64 = unsafe { @ptr_cast(src_addr + i + 16) }
+            const s3: *u64 = unsafe { @ptr_cast(src_addr + i + 24) }
+            const d0: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+            const d1: *u64 = unsafe { @ptr_cast(dst_addr + i + 8) }
+            const d2: *u64 = unsafe { @ptr_cast(dst_addr + i + 16) }
+            const d3: *u64 = unsafe { @ptr_cast(dst_addr + i + 24) }
+            unsafe { @unaligned_store(d0, @unaligned_load(s0)) }
+            unsafe { @unaligned_store(d1, @unaligned_load(s1)) }
+            unsafe { @unaligned_store(d2, @unaligned_load(s2)) }
+            unsafe { @unaligned_store(d3, @unaligned_load(s3)) }
+            i = i + 32
+        }
+        while i + 8 <= len {
+            const sp: *u64 = unsafe { @ptr_cast(src_addr + i) }
+            const dp: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+            unsafe { @unaligned_store(dp, @unaligned_load(sp)) }
+            i = i + 8
+        }
+        while i < len {
+            unsafe { dst[i] = src[i] }
+            i = i + 1
+        }
+    } else {
+        var i = len
+        while i >= 32 {
+            i = i - 32
+            const s0: *u64 = unsafe { @ptr_cast(src_addr + i) }
+            const s1: *u64 = unsafe { @ptr_cast(src_addr + i + 8) }
+            const s2: *u64 = unsafe { @ptr_cast(src_addr + i + 16) }
+            const s3: *u64 = unsafe { @ptr_cast(src_addr + i + 24) }
+            const d0: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+            const d1: *u64 = unsafe { @ptr_cast(dst_addr + i + 8) }
+            const d2: *u64 = unsafe { @ptr_cast(dst_addr + i + 16) }
+            const d3: *u64 = unsafe { @ptr_cast(dst_addr + i + 24) }
+            unsafe { @unaligned_store(d0, @unaligned_load(s0)) }
+            unsafe { @unaligned_store(d1, @unaligned_load(s1)) }
+            unsafe { @unaligned_store(d2, @unaligned_load(s2)) }
+            unsafe { @unaligned_store(d3, @unaligned_load(s3)) }
+        }
+        while i >= 8 {
+            i = i - 8
+            const sp: *u64 = unsafe { @ptr_cast(src_addr + i) }
+            const dp: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+            unsafe { @unaligned_store(dp, @unaligned_load(sp)) }
+        }
+        while i > 0 {
+            i = i - 1
+            unsafe { dst[i] = src[i] }
+        }
+    }
+    return
+}
+
+/// Word-at-a-time byte fill with a repeating 8-byte pattern.
+fn set_bytes(dst: [*]u8, pattern: u64, len: usize): void {
+    const dst_addr: usize = unsafe { @ptr_cast(dst) }
+    var i: usize = 0
+    while i + 32 <= len {
+        const d0: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+        const d1: *u64 = unsafe { @ptr_cast(dst_addr + i + 8) }
+        const d2: *u64 = unsafe { @ptr_cast(dst_addr + i + 16) }
+        const d3: *u64 = unsafe { @ptr_cast(dst_addr + i + 24) }
+        unsafe { @unaligned_store(d0, pattern) }
+        unsafe { @unaligned_store(d1, pattern) }
+        unsafe { @unaligned_store(d2, pattern) }
+        unsafe { @unaligned_store(d3, pattern) }
+        i = i + 32
+    }
+    while i + 8 <= len {
+        const dp: *u64 = unsafe { @ptr_cast(dst_addr + i) }
+        unsafe { @unaligned_store(dp, pattern) }
+        i = i + 8
+    }
+    while i < len {
+        unsafe { dst[i] = u8(pattern) }
+        i = i + 1
+    }
+    return
+}
+
+pub(package) fn zero_bytes(buf: [*]u8, len: usize): void {
+    set_bytes(buf, 0, len)
+    return
+}
+
+pub(package) fn out_of_memory(): AllocError {
+    return AllocError.OutOfMemory
+}
+
+pub(package) fn checked_mul(a: usize, b: usize): ?usize {
+    if a != 0 && b > ~usize(0) / a { return null }
+    return a * b
+}
+
+/// The all-zero value of `T`. Only types where all-zero bytes are
+/// a valid value are accepted, checked at compile time: integers,
+/// floats, bool, char, str, slices, optionals, and aggregates and
+/// enums built from those with a zero variant. Pointers, function
+/// values, and vtables are rejected.
+pub fn zeroed(T: type): T {
+    var out: T
+    return out
+}
+
+/// Fill every element of `dst` with the all-zero value of `T`.
+pub fn zero(T: type, dst: []T): void {
+    set(T, dst, zeroed(T))
+    return
+}
+
+/// Fill every element of `dst` with `value`.
+#[inline(always)]
+pub fn set(T: type, dst: []T, value: T): void {
+    if dst.len == 0 { return }
+    if @size_of(T) == 1 {
+        var v = value
+        const vp: *u8 = unsafe { @ptr_cast(&v) }
+        const byte: u8 = unsafe { *vp }
+        const pattern = u64(byte) * 0x0101010101010101
+        const dstp: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(T, dst)) }
+        set_bytes(dstp, pattern, dst.len)
+        return
+    }
+    dst[0] = value
+    const total = dst.len * @size_of(T)
+    var filled = @size_of(T)
+    const base: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(T, dst)) }
+    const base_addr: usize = unsafe { @ptr_cast(base) }
+    while filled < total {
+        var chunk = filled
+        if chunk > total - filled { chunk = total - filled }
+        const dstp: [*]u8 = unsafe { @ptr_cast(base_addr + filled) }
+        copy_bytes(dstp, base, chunk)
+        filled = filled + chunk
+    }
+    return
+}
+
+/// Copy `src` into `dst`. The lengths must be equal; unequal
+/// lengths panic in every optimize mode, like a bounds check.
+/// Overlapping slices are handled with memmove semantics.
+#[inline(always)]
+pub fn copy(T: type, dst: []T, src: []const T): void {
+    assert(dst.len == src.len, "mem.copy needs equal lengths")
+    if dst.len == 0 { return }
+    const dstp: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(T, dst)) }
+    const srcp: [*]u8 = unsafe { @ptr_cast(ptr_from_slice(T, src)) }
+    const total = dst.len * @size_of(T)
+    if total >= 8 && total <= 16 {
+        const src_addr: usize = unsafe { @ptr_cast(srcp) }
+        const dst_addr: usize = unsafe { @ptr_cast(dstp) }
+        const head: *u64 = unsafe { @ptr_cast(src_addr) }
+        const tail: *u64 = unsafe { @ptr_cast(src_addr + total - 8) }
+        const head_v = unsafe { @unaligned_load(head) }
+        const tail_v = unsafe { @unaligned_load(tail) }
+        const dhead: *u64 = unsafe { @ptr_cast(dst_addr) }
+        const dtail: *u64 = unsafe { @ptr_cast(dst_addr + total - 8) }
+        unsafe { @unaligned_store(dhead, head_v) }
+        unsafe { @unaligned_store(dtail, tail_v) }
+        return
+    }
+    copy_bytes(dstp, srcp, total)
+    return
+}
+
+/// View bytes as text without checking UTF-8. Only call this when
+/// the bytes are known to be valid UTF-8.
+pub fn str_from_bytes_unchecked(bytes: []const u8): str {
+    const out: str = unsafe { @bit_cast(bytes) }
+    return out
+}
+
+/// View text as read-only bytes. The result aliases the string;
+/// it cannot be mutated through this view. Copy it (for example
+/// with `dupe`) when mutable bytes are needed.
+pub fn bytes_from_str(s: str): []const u8 {
+    const raw: RawSlice(u8) = unsafe { @bit_cast(s) }
+    const out: []const u8 = unsafe { @bit_cast(raw) }
+    return out
+}
+

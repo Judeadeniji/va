@@ -316,7 +316,8 @@ let stdlib_names =
   ]
 
 (* Standard library packages are ordinary VA sources under
-   [stdlib/<pkg>/src/lib.va] in the toolchain root. Their canonical
+   [stdlib/<pkg>/lib.va] in the toolchain root, entry beside
+   [va.toml] with implementation modules in [src/]. Their canonical
    module identity is the package name itself, so nominal types are
    [mem.Allocator], [io.Writer], and so on everywhere. Packages
    without a source tree yet (builtin, sync, testing, debug, sys)
@@ -334,7 +335,8 @@ let stdlib_root () =
   in
   List.find_opt
     (fun dir ->
-      Sys.file_exists (Filename.concat dir "mem/src/lib.va")
+      Sys.file_exists (Filename.concat dir "mem/lib.va")
+      || Sys.file_exists (Filename.concat dir "mem/src/lib.va")
       || Sys.file_exists (Filename.concat dir "mem/index.va"))
     candidates
 
@@ -365,6 +367,29 @@ let stdlib_identity_of_path path =
         in
         match String.split_on_char '/' rest with
         | pkg :: _ when List.mem pkg stdlib_names -> Some pkg
+        | _ -> None
+      else None
+
+(* Canonical module identity: only the package entry carries the
+   package name. Implementation modules under [src/] are distinct
+   modules with their own paths; giving every file in the package
+   the package identity would collapse them into one cached module. *)
+let stdlib_entry_identity_of_path path =
+  match stdlib_root () with
+  | None -> None
+  | Some root ->
+      let root = try Unix.realpath root with Unix.Unix_error _ -> root in
+      let path = try Unix.realpath path with Unix.Unix_error _ -> path in
+      let prefix = root ^ Filename.dir_sep in
+      if String.starts_with ~prefix path then
+        let rest =
+          String.sub path (String.length prefix)
+            (String.length path - String.length prefix)
+        in
+        match String.split_on_char '/' rest with
+        | ([ pkg; "lib.va" ] | [ pkg; "index.va" ] | [ pkg; "src"; "lib.va" ])
+          when List.mem pkg stdlib_names ->
+            Some pkg
         | _ -> None
       else None
 

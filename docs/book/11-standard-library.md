@@ -7,7 +7,8 @@ package, the import line at the top says so, which is the same honesty rule
 the rest of the language follows: dependencies are visible in the source.
 
 Fifteen packages exist today, each one a real package with its own
-`va.toml` manifest and `src/lib.va` entry, importing its siblings as
+`va.toml` manifest and `lib.va` entry beside it, implementation
+modules in `src/`, importing its siblings as
 path dependencies (Chapter 10). Eleven can be imported in a
 freestanding build: `mem`, `heap`, `collections`, `sync`, `backdrop`,
 `io`, `fmt`, `math`, `time`, `string`, and `testing`. Some operations
@@ -88,16 +89,9 @@ heap to fall back on: each one is a value you create and keep alive.
   from 16 bytes to 32 KiB carved out of page chunks, with larger or
   over-aligned requests going straight to the page allocator. It is
   locked and thread-safe, so one GPA can serve every thread in a
-  program. A `Gpa` value is a handle: copying it copies the handle,
-  and every copy shares the one lock and set of free lists, so
-  copies can allocate concurrently without handing out the same
-  slot twice. `stats()` reports live bytes, live allocations, and
-  pages held; `deinit()` returns its chunks and reports how many
-  allocations were still live. Deinit through one copy deinits for
-  every copy: later allocation through any copy reports out of
-  memory instead of dangling, and a second deinit reports zero.
-  The shared state itself is one small allocation retained after
-  deinit so copied handles cannot dangle.
+  program. `stats()` reports live bytes, live allocations, and pages
+  held; `deinit()` returns its chunks and reports how many
+  allocations were still live.
 - `heap.debug(backing)` wraps another allocator and checks the contract
   on the way back in: double free, foreign free, length or alignment
   mismatch, resize or remap of a freed block, and canary corruption are
@@ -381,18 +375,12 @@ method calls such as `bytes.push(...)` do not resolve today, while
 the annotated binding works. That is a compiler limitation to write
 around, not a rule of the API.
 `collections.String` is a growable UTF-8 string built on a byte
-list: `collections.String.init(alloc)` creates one over an
-allocator, and `collections.String.on_buf(buf)` creates one over a
-caller-provided buffer inside `unsafe`, because the caller keeps a
-mutable alias to that buffer and must assert it is not written
-through the alias while the string or a view of it is live.
-`push_str(s)` appends text, `as_str()` views the contents as a
-`str`, `as_bytes()` views the live bytes read-only as `[]const u8`,
-`len()` and `cap()` report the byte length and capacity, and
-`deinit()` releases allocator-backed storage. Text appended with
-`push_str` is already valid UTF-8 because it starts as `str`, and
-the byte view cannot be mutated, so `as_str()` needs no validation
-pass and safe code cannot put invalid UTF-8 behind it.
+list: `collections.String.on_buf(buf)` or
+`collections.String.init(alloc)` creates one, `push_str(s)` appends
+text, `as_str()` views the contents as a `str`, `as_bytes()` views
+the live bytes, `len()` and `cap()` report the byte length and
+capacity, and `deinit()` releases allocator-backed storage. Text appended with `push_str` is already valid
+UTF-8 because it starts as `str`, so `as_str()` needs no validation pass.
 
 ```va
 const fmt = @import("fmt")
@@ -401,7 +389,7 @@ const collections = @import("collections")
 
 fn main(): void | error {
     var sbuf: [32]u8
-    var s = unsafe { collections.String.on_buf(sbuf[0..32]) }
+    var s = collections.String.on_buf(sbuf[0..32])
     s.push_str("hello ")?
     s.push_str("va")?
     fmt.println("string {} len {}", [s.as_str(), s.len()])?
@@ -565,14 +553,6 @@ hidden buffering:
   noted above. `io.empty()` is a reader already at end of input.
   `io.zero()` is a reader that fills every buffer with zero bytes,
   forever. Both readers check the backdrop the same way.
-
-A stream implementation that returns a count larger than the
-buffer or data it was given is broken, and `read` and `write`
-panic on it at the boundary instead of letting helpers trust the
-count as progress. A zero count is not progress either:
-`write_all` reports `IoError.WriteFailed`, `read_exact` reports
-`IoError.UnexpectedEof`, and `copy_from` with an empty scratch
-buffer reports `IoError.NoSpaceLeft`.
 
 On top of those, `w.write_all(bd, data)` retries short writes until
 all of `data` is out, `r.read_exact(bd, buf)` reads until the buffer
@@ -849,27 +829,11 @@ and `file.writer()`; the backdrop is passed per call and never
 stored in the adapter. Metadata operations check the backdrop
 before and after, because a block inside the kernel, such as a hung
 network filesystem, cannot be cancelled. `fs.exists(bd, path)`
-returns `bool | backdrop.BackdropError`. `File` and `Child` are
-must-consume handles: copying one moves it, and an error return
-between opening and closing does not finish it, so the usual shape
-is `defer { _ = unsafe { file.close() } }` right after opening.
-`file.close()` and
-`process.wait(bd, child)` consume it exactly once, and using it
-afterwards is a compile error. Reading, writing, seeking, sizing,
-adapting a file to a stream, `file.fd()`, `child.pid()`, and
-`child.kill(signal)` only borrow the handle. Close consumes the
-handle whether the operating system reports success or an error,
-and the error is returned without restoring it, because an error
-does not prove the descriptor is still open. Wait is the same when
-it reaches the operating system and completes or errors.
-Cancelling `process.wait(bd, child)` is different: it stops
-waiting, never kills the child, and the `process.WaitOutcome`
-hands the handle back in its `Cancelled` or `DeadlineExceeded`
-variant so the child stays waitable; the `Exited` variant carries
-the exit code or the negative signal number. Close, wait, and kill
-still require `unsafe` at the call site for now.
-`thread.sleep(bd, duration)` wakes on cancel or deadline.
-`file.close()` takes no backdrop: closing is cleanup. `File.fd` and
+returns `bool | backdrop.BackdropError`. Cancelling
+`process.wait(bd, child)` stops waiting and never kills the child,
+which stays waitable afterwards. `thread.sleep(bd, duration)` wakes
+on cancel or deadline. `file.close()` takes no backdrop: closing is
+cleanup. `File.fd` and
 `Child.pid` are private, read through `file.fd()` and `child.pid()`
 when FFI or logging needs the number, so safe code cannot forge a
 descriptor or a pid. `backdrop.Backdrop`, `backdrop.OwnedBackdrop`,
@@ -911,8 +875,8 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     fs.write_file(bd, "/tmp/va-book.txt", mem.bytes_from_str("hello files"))?
     var buf: [64]u8
     const file = fs.open(bd, "/tmp/va-book.txt")?
-    defer { _ = unsafe { file.close() } }
     const n = fs.read(bd, file, buf[0..64])?
+    _ = unsafe { file.close() }
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
     fmt.write(bd, &out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?
@@ -1061,7 +1025,7 @@ and explicit allocators, or cross to the operating system through FFI
 
 - The library is VA source imported by short names, with no prelude and
   no `std.` prefix. Fifteen packages exist, each a `va.toml` plus
-  `src/lib.va` package: `mem`, `heap`, `collections`, `sync`,
+  `lib.va` entry package: `mem`, `heap`, `collections`, `sync`,
   `backdrop`, `io`, `fmt`, `math`, `time`, `string`, and `testing`
   import in freestanding builds, and `fs`, `os`, `process`, and
   `thread` are hosted only.

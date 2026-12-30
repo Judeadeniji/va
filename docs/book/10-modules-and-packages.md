@@ -242,7 +242,7 @@ Output:
 ```
 
 This is how a package presents one entry module that gathers its
-parts: `src/lib.va` re-exports the submodules that make up the public
+parts: the entry module re-exports the submodules that make up the public
 API, and the rest stay private.
 
 A module can also re-export a single declaration. The re-exported

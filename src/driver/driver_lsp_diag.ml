@@ -101,7 +101,7 @@ let normalize_path path =
   "/" ^ String.concat "/" (List.rev parts)
 
 let canonical_of_path path =
-  match Driver_modules.stdlib_identity_of_path path with
+  match Driver_modules.stdlib_entry_identity_of_path path with
   | Some identity -> identity
   | None -> (
       try Unix.realpath path with Unix.Unix_error _ -> normalize_path path)
@@ -447,7 +447,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
                     Loaded (loaded, fingerprint))))
 
 let root_canonical ctx file =
-  match Driver_modules.stdlib_identity_of_path file with
+  match Driver_modules.stdlib_entry_identity_of_path file with
   | Some identity -> identity
   | None -> (
       (* Editing a standard library file found through the workspace

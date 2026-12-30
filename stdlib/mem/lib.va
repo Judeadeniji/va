@@ -1,0 +1,134 @@
+/// Memory: the allocator interface, typed allocation helpers, and
+/// slice and byte operations.
+///
+/// There is no global allocator. Anything that allocates takes an
+/// explicit `Allocator`, a caller-provided buffer, or frame storage.
+///
+/// The contract, in short:
+///
+/// - The raw vtable is private and unsafe: raw allocation returns
+///   uninitialized memory, so building an allocator from raw parts
+///   and dispatching through it (`allocator_from_raw`,
+///   `allocator_raw_alloc` and siblings) require an `unsafe` block.
+///   The helpers
+///   in this package are the safe boundary: every allocation they
+///   return is initialized, either zeroed (only for types where
+///   all-zero bytes are a valid value, checked at compile time),
+///   filled with a caller value (`_init` forms), or copied.
+///   Uninitialized forms are named `_uninit` and require `unsafe`.
+/// - Alignment arguments must be powers of two. Helpers validate
+///   before calling the vtable: bad alignment is
+///   `AllocError.InvalidAlignment` from allocation, `false` from
+///   resize, and `null` from remap. The alignment passed to
+///   resize, remap, and free must match the allocation.
+/// - Empty allocations never fail and never reach the vtable. An
+///   empty slice carries a dangling aligned pointer that is never
+///   dereferenced and never passed to a real free or remap.
+/// - Size arithmetic in helpers is checked; overflow is
+///   `AllocError.OutOfMemory`, never a wrap or a panic.
+/// - Ownership is manual. Whoever holds a slice or pointer from
+///   these helpers owns it and must free it exactly once, through
+///   the same allocator that made it. After a successful resize,
+///   remap, or grow, the old slice value must not be used again;
+///   use the returned slice. A failed resize or remap (false or
+///   null) leaves the original allocation valid and owned.
+/// - The interface makes no thread-safety promise. Each allocator
+///   declares whether it is single-threaded or thread-safe;
+///   sharing an `Allocator` value across threads is only valid for
+///   thread-safe allocators. The concrete allocator state must
+///   outlive every allocation and every copy of the `Allocator`
+///   value.
+///
+/// The compiler checks what it can: bounds, checked overflow, and
+/// frame escape panic or fail to compile instead of corrupting
+/// memory. Manual contract violations (double free, use after
+/// free, mismatched allocator, length, or alignment, reading
+/// uninitialized memory through an unsafe path, forged views) can
+/// still corrupt memory. `heap.debug` detects some of these
+/// during development; detection is not prevention or proof.
+
+const allocator = @import("./src/allocator")
+const allocation = @import("./src/allocation")
+const slice = @import("./src/slice")
+
+pub const AllocError = allocator.AllocError
+pub const Allocator = allocator.Allocator
+pub const allocator_from_raw = allocator.allocator_from_raw
+pub const allocator_raw_alloc = allocator.allocator_raw_alloc
+pub const allocator_raw_resize = allocator.allocator_raw_resize
+pub const allocator_raw_remap = allocator.allocator_raw_remap
+pub const allocator_raw_free = allocator.allocator_raw_free
+pub const max_align = allocator.max_align
+pub const ThreadSafeAllocator = allocator.ThreadSafeAllocator
+pub const thread_safe_allocator_unchecked = allocator.thread_safe_allocator_unchecked
+pub const is_power_of_two = allocator.is_power_of_two
+pub const align_up = allocator.align_up
+pub const align_up_checked = allocator.align_up_checked
+pub const align_down = allocator.align_down
+pub const align_down_checked = allocator.align_down_checked
+pub const is_aligned = allocator.is_aligned
+pub const ptr_is_aligned = allocator.ptr_is_aligned
+pub const is_valid_allocator = allocator.is_valid_allocator
+pub const dangling_ptr = allocator.dangling_ptr
+pub const empty_slice = allocator.empty_slice
+pub const slice_from_ptr = allocator.slice_from_ptr
+pub const ptr_from_slice = allocator.ptr_from_slice
+pub const zeroed = allocator.zeroed
+pub const zero = allocator.zero
+pub const set = allocator.set
+pub const copy = allocator.copy
+pub const str_from_bytes_unchecked = allocator.str_from_bytes_unchecked
+pub const bytes_from_str = allocator.bytes_from_str
+pub const alloc_bytes = allocation.alloc_bytes
+pub const alloc_bytes_uninit = allocation.alloc_bytes_uninit
+pub const resize_bytes = allocation.resize_bytes
+pub const remap_bytes = allocation.remap_bytes
+pub const free_bytes = allocation.free_bytes
+pub const alloc_slice = allocation.alloc_slice
+pub const alloc_slice_init = allocation.alloc_slice_init
+pub const alloc_slice_uninit = allocation.alloc_slice_uninit
+pub const resize_slice = allocation.resize_slice
+pub const resize_slice_init = allocation.resize_slice_init
+pub const remap_slice = allocation.remap_slice
+pub const remap_slice_init = allocation.remap_slice_init
+pub const grow_slice = allocation.grow_slice
+pub const grow_slice_init = allocation.grow_slice_init
+pub const free_slice = allocation.free_slice
+pub const create = allocation.create
+pub const create_init = allocation.create_init
+pub const create_uninit = allocation.create_uninit
+pub const destroy = allocation.destroy
+pub const dupe = allocation.dupe
+pub const dupe_str = allocation.dupe_str
+pub const free_str = allocation.free_str
+pub const eql = slice.eql
+pub const eql_bytes = slice.eql_bytes
+pub const index_of = slice.index_of
+pub const index_of_byte = slice.index_of_byte
+pub const index_of_slice = slice.index_of_slice
+pub const contains = slice.contains
+pub const starts_with = slice.starts_with
+pub const ends_with = slice.ends_with
+pub const count = slice.count
+pub const reverse = slice.reverse
+pub const swap = slice.swap
+pub const read_u16_le = slice.read_u16_le
+pub const read_u16_be = slice.read_u16_be
+pub const read_u32_le = slice.read_u32_le
+pub const read_u32_be = slice.read_u32_be
+pub const read_u64_le = slice.read_u64_le
+pub const read_u64_be = slice.read_u64_be
+pub const read_usize_le = slice.read_usize_le
+pub const read_usize_be = slice.read_usize_be
+pub const write_u16_le = slice.write_u16_le
+pub const write_u16_be = slice.write_u16_be
+pub const write_u32_le = slice.write_u32_le
+pub const write_u32_be = slice.write_u32_be
+pub const write_u64_le = slice.write_u64_le
+pub const write_u64_be = slice.write_u64_be
+pub const write_usize_le = slice.write_usize_le
+pub const write_usize_be = slice.write_usize_be
+pub const bytes_as_slice = slice.bytes_as_slice
+pub const slice_as_bytes = slice.slice_as_bytes
+pub const bytes_as_slice_unchecked = slice.bytes_as_slice_unchecked
+pub const slice_as_bytes_unchecked = slice.slice_as_bytes_unchecked
