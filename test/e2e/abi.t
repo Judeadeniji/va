@@ -62,3 +62,35 @@ argument, or another pointer writes the source during the call.
   both 6
   ret 203
   closure 20
+
+Copy elision: in release builds a large argument from a non-escaping
+local, a forwarded parameter, or a result temporary passes existing
+private memory instead of a fresh copy. The same source passed twice
+elides at most once. Snapshot semantics above are unchanged.
+
+  $ cat > elide.va <<'EOF2'
+  > const fmt = @import("fmt")
+  > struct Big { a: i64, b: i64, c: i64, d: i64 }
+  > #[inline(never)]
+  > fn leaf(x: Big): i64 { return x.a +% x.d }
+  > #[inline(never)]
+  > fn fwd(x: Big): i64 { return leaf(x) }
+  > #[inline(never)]
+  > fn both(x: Big, z: Big): i64 { return x.a +% z.d }
+  > #[inline(never)]
+  > fn make(v: i64): Big { return Big { a: v, b: v, c: v, d: v } }
+  > fn main(): void | error {
+  >     const big = Big { a: 1, b: 2, c: 3, d: 4 }
+  >     fmt.println("fwd {} both {} temp {}", [fwd(big), both(big, big), leaf(make(10))])?
+  >     return
+  > }
+  > EOF2
+  $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode elide.va; done
+  fwd 5 both 5 temp 20
+  fwd 5 both 5 temp 20
+  fwd 5 both 5 temp 20
+  fwd 5 both 5 temp 20
+  $ ../../src/main.exe dump --mode release-fast --llvm elide.va 2>/dev/null | grep -o 'call i64 (ptr) @va.leaf(ptr noalias readonly %slot.x.0)'
+  call i64 (ptr) @va.leaf(ptr noalias readonly %slot.x.0)
+  $ ../../src/main.exe dump --mode release-fast --llvm elide.va 2>/dev/null | grep -o 'call i64 (ptr, ptr) @va.both(ptr noalias readonly %slot.big.0, ptr noalias readonly %t[0-9]*)'
+  call i64 (ptr, ptr) @va.both(ptr noalias readonly %slot.big.0, ptr noalias readonly %t7)

@@ -596,6 +596,25 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                  when a later argument or the callee writes the
                  source. *)
               let copy_slots = ref [] in
+              (* Copy elision: a large argument loaded from a
+                 non-escaping slot, or produced into a caller result
+                 slot as a temporary, already lives in private memory
+                 no writer can reach during the call, so pass that
+                 memory instead of copying it again. The same source
+                 passed twice elides at most once: two [noalias]
+                 parameters must not denote the same memory, so later
+                 occurrences copy. Debug and sanitizer builds keep
+                 the copy. *)
+              let elision_ok =
+                (match ctx.T.target.Va_base.Target.optimize with
+                  | Va_base.Target.Debug -> false
+                  | Va_base.Target.Release_safe | Va_base.Target.Release_fast
+                  | Va_base.Target.Release_small ->
+                      true)
+                && (not st.S.env.sanitize_access)
+                && not st.S.env.sanitize_thread
+              in
+              let elided_ptrs = ref [] in
               let arg_texts =
                 List.mapi
                   (fun i (arg : Mir.value) ->
@@ -603,12 +622,25 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                       if arg.Mir.vid = -2 then env_op else S.operand st arg
                     in
                     match List.nth_opt sig_.params i with
-                    | Some param_ty when Abi.is_large_internal ctx param_ty ->
-                        let converted = V.convert st arg op param_ty in
-                        let slot = abi_store_agg st param_ty converted in
-                        copy_slots :=
-                          (slot, fst (T.size_align ctx param_ty)) :: !copy_slots;
-                        Printf.sprintf "ptr noalias readonly %s" slot
+                    | Some param_ty when Abi.is_large_internal ctx param_ty -> (
+                        match
+                          if elision_ok then
+                            List.assoc_opt arg.Mir.vid st.S.elide_origins
+                          else None
+                        with
+                        | Some ptr
+                          when T.llvm_ty ctx arg.Mir.vty
+                               = T.llvm_ty ctx param_ty
+                               && not (List.mem ptr !elided_ptrs) ->
+                            elided_ptrs := ptr :: !elided_ptrs;
+                            Printf.sprintf "ptr noalias readonly %s" ptr
+                        | Some _ | None ->
+                            let converted = V.convert st arg op param_ty in
+                            let slot = abi_store_agg st param_ty converted in
+                            copy_slots :=
+                              (slot, fst (T.size_align ctx param_ty))
+                              :: !copy_slots;
+                            Printf.sprintf "ptr noalias readonly %s" slot)
                     | Some param_ty ->
                         let converted = V.convert st arg op param_ty in
                         Printf.sprintf "%s %s" (T.llvm_ty ctx param_ty)
@@ -677,6 +709,13 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                 in
                 copy_slots :=
                   (slot, fst (T.size_align ctx sig_.ret)) :: !copy_slots;
+                (* A large result temporary already lives in this
+                   private slot; a later call may pass it on without
+                   copying (see elision above). Only when the value
+                   was not converted on the way out. *)
+                if T.llvm_ty ctx sig_.ret = T.llvm_ty ctx result.Mir.vty then
+                  st.S.elide_origins <-
+                    (result.Mir.vid, slot) :: st.S.elide_origins;
                 st.S.aliases <- (result.Mir.vid, converted) :: st.S.aliases)
               else
                 let call_text =

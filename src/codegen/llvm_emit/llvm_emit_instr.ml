@@ -93,6 +93,11 @@ let emit_instr st (instr : Mir.instr) =
   | Mir.Alloca slot -> assign st result (slot_name slot)
   | Mir.Addr_of slot -> assign st result (slot_name slot)
   | Mir.Load slot ->
+      (match result with
+      | Some r when not (List.mem slot.Mir.sid st.S.escaped_slots) ->
+          st.S.elide_origins <-
+            (r.Mir.vid, slot_name slot) :: st.S.elide_origins
+      | Some _ | None -> ());
       assign_typed st result
         (Printf.sprintf "load %s, ptr %s"
            (T.llvm_ty ctx slot.Mir.sty)
@@ -232,6 +237,10 @@ let emit_instr st (instr : Mir.instr) =
   | Mir.Intrinsic (name, ty_arg, field, args) ->
       Ops.intrinsic st result name ty_arg field args unwind
   | Mir.Convert (v, target) ->
+      (match (result, List.assoc_opt v.Mir.vid st.S.elide_origins) with
+      | Some r, Some ptr when T.llvm_ty ctx v.Mir.vty = T.llvm_ty ctx target ->
+          st.S.elide_origins <- (r.Mir.vid, ptr) :: st.S.elide_origins
+      | Some _, Some _ | Some _, None | None, Some _ | None, None -> ());
       assign st result
         (if T.is_float v.Mir.vty && T.int_bits ctx target <> None then
            V.convert_checked_int st v (S.operand st v) target unwind

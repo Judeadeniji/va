@@ -38,6 +38,8 @@ type state = {
   mutable cur_span : Va_base.Span.t;
   mutable dbg_scope : int option;
   mutable entry_allocas : string list;
+  mutable elide_origins : (int * string) list;
+  escaped_slots : int list;
 }
 
 val create : env -> Mir.fn -> state

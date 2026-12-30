@@ -38,7 +38,41 @@ type state = {
   mutable cur_span : Va_base.Span.t;
   mutable dbg_scope : int option;
   mutable entry_allocas : string list;
+  mutable elide_origins : (int * string) list;
+  escaped_slots : int list;
 }
+
+(* Slots whose address is taken somewhere in the function. A load from
+   any other slot may be passed to a callee by pointing at the slot
+   itself instead of a fresh copy (copy elision): the slot address has
+   never leaked, so no other argument, global, closure, or thread can
+   alias or write it during the call, and argument evaluation (which
+   has already happened) cannot write it either, since VA has no
+   assignment expressions and a later argument's calls cannot reach a
+   slot whose address was never taken. The snapshot the parameter
+   reads is therefore the call-time value, exactly as with a copy.
+   Writing through a forged or retained pointer to the slot is an
+   unsafe contract violation, as it is for the [readonly] copy. *)
+let escaped_slots_of (fn : Mir.fn) =
+  List.concat_map
+    (fun (block : Mir.block) ->
+      List.filter_map
+        (fun (instr : Mir.instr) ->
+          match instr.Mir.idesc with
+          | Mir.Addr_of slot -> Some slot.Mir.sid
+          | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
+          | Mir.Store _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Field_addr _
+          | Mir.Index_addr _ | Mir.Binary _ | Mir.Unary _ | Mir.Call _
+          | Mir.Intrinsic _ | Mir.Convert _ | Mir.Aggregate _ | Mir.Extract _
+          | Mir.Make_optional _ | Mir.Make_error_union _ | Mir.Is_error _
+          | Mir.Unwrap_error _ | Mir.Unwrap_optional _ | Mir.Is_null _
+          | Mir.Make_slice _ | Mir.Slice_len _ | Mir.Bounds_check _
+          | Mir.Utf8_boundary_check _ | Mir.Make_range _ | Mir.Closure _
+          | Mir.Asm _ | Mir.Global_ref _ | Mir.Fn_ref _ | Mir.Fn_value _
+          | Mir.Discriminant _ ->
+              None)
+        block.Mir.binstrs)
+    fn.Mir.fblocks
 
 let create env fn =
   {
@@ -56,6 +90,8 @@ let create env fn =
     cur_span = Va_base.Span.dummy;
     dbg_scope = None;
     entry_allocas = [];
+    elide_origins = [];
+    escaped_slots = escaped_slots_of fn;
   }
 
 let dbg_meta env text =

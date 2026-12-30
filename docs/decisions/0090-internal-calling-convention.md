@@ -10,18 +10,23 @@ ABI steps; copy means copy).
   a global write, or another pointer argument cannot change an
   earlier large parameter.
 - Aggregates over 16 bytes travel internally as `ptr noalias
-  readonly` to a caller-owned copy, never a pointer into the
-  caller's variable. The same local passed twice gets two copies.
-  Large results travel through a caller slot, `ptr noalias
-  sret(T)`, written directly by the callee.
-- Conservative first landing: the caller always copies. Copy
-  elision for temporaries, non-escaping locals, read-only data,
-  and callees that provably write nothing outside their frame is
-  future work and is not claimed. Scalarizing aggregates of 16
-  bytes or less and splitting two-word types into separate
-  register parameters are also future work; today they travel as
-  first-class LLVM aggregates, which the optimizer usually keeps
-  in registers.
+  readonly` to caller-owned memory. Large results travel through
+  a caller slot, `ptr noalias sret(T)`, written directly by the
+  callee.
+- Copy elision (landed 2026-12-30): in release builds, a large
+  argument loaded from a local or parameter slot whose address is
+  never taken, or produced into a caller result slot as a
+  temporary, is passed by pointing at that existing private memory
+  instead of copying it again. The proof is that the address never
+  leaked, so no other argument, global, closure, or thread can
+  alias or write it during the call, and argument evaluation
+  cannot write it either. The same source passed twice elides at
+  most once, so two `noalias` parameters never denote the same
+  memory; later occurrences copy. Anything else (globals, loads
+  through pointers, address-taken locals, debug and sanitizer
+  builds) keeps the caller copy. Read-only statics and
+  no-write-callee elision remain future work and are not claimed.
+  Scalarizing aggregates of 16 bytes or less is also future work.
 - The C boundary is unchanged: platform classification, `byval`,
   and `sret` as before. Exported VA functions keep the C ABI.
 - VA has no implicit context, so there is no context register.
