@@ -5,9 +5,7 @@ fast, predictable, and honest about what they cost: no hidden runtime doing work
 behind your back, no garbage collector pausing your program, no allocator
 quietly chosen for you, and checked operations that panic instead of
 corrupting memory. Manual memory ownership is a contract the compiler
-states plainly rather than a proof it pretends to have: safe VA code
-can still double free and use freed memory, and this book never claims
-otherwise. Memory is explicit. Errors are values you can see in a function
+states plainly rather than a proof it pretends to have. Memory is explicit. Errors are values you can see in a function
 signature. Concurrency is structured, so work you start has a clear owner and a
 clear end.
 
@@ -94,81 +92,31 @@ What works today:
   the safe subset.
 - The tooling: `va new`, `va run`, `va build`, `va check`, `va test`, `va fmt`,
   `va dump`, the language server, and the rest of the commands listed in chapter
-  1 and appendix C. Packages resolve from path dependencies and from a local,
-  directory-based registry (`va publish`, then `VA_REGISTRY` for consumers),
-  with resolutions pinned in `va.lock`.
+  1 and appendix C.
 - Formatted printing through the runtime: `fmt.println` and friends work, as
   chapter 1 shows, and errors from printing are ordinary error values you
-  propagate with `?`. Stdout is buffered (line-buffered on a terminal,
-  block-buffered otherwise, flushed on normal exit, on error return from
-  `main`, and before a panic message; `io.flush_stdout(bd)` flushes on
-  demand). Stderr is never buffered.
+  propagate with `?`.
 - Type functions and methods across modules: a `pub` generic instantiates
   through its import binding, including re-exported generics, and methods,
   ordinary and generic, resolve with dot syntax across module boundaries,
   as chapters 6 and 9 show.
-- Vectors: `vec(T, N)` values (numeric or `bool` lanes, `N` a power of
-  two from 2 to 64) with elementwise operations, wrapping (`+%`) and
-  saturating (`+|`) operators, bounds-checked slice loads and stores
-  (`@vec_load` and `@vec_store`), `@shuffle` with `-1` zero lanes,
-  `@select`, and fixed pairwise-tree reductions, as chapter 4 shows.
-  Vectors up to 64 bytes pass as register values inside VA; wider
-  vectors pass through a caller-owned copy. Either way a parameter
-  holds the value the argument had when it was evaluated.
-- Concurrency and cancellation: 1:1 OS threads with must-consume join
-  handles and structured scopes, `backdrop.Backdrop` views passed first
-  to blocking calls, and the owning `backdrop.OwnedBackdrop` plus
-  `CancelSource` pair from `backdrop.with_cancel(alloc)`, both
-  must-consume and movable across threads. The `sync` package has
-  atomics and the blocking primitives: `Mutex(T)`, `RwLock(T)`,
-  `Frozen(T)`, bounded, unbounded, and bytes channels, `Once`,
-  `OnceValue(T)`, `Semaphore`, `WaitGroup`, and `Condvar`, with
-  must-consume handles finished by `deinit()` or `close()` exactly
-  once, as chapter 12 shows.
-- C interop in both directions: `extern "c"` declarations called inside
-  `unsafe`, and `pub extern "c"` functions with bodies exported to C,
-  with libc linked only when a `gnu`, `musl`, or `msvc` ABI is selected,
-  as chapter 13 shows.
-- Test and bench blocks in source, run by `va test` and `va bench` with
-  `--filter`, as chapter 14 shows. There is no separate unit-test
-  framework to import; a test fails by panicking.
-- The standard library: fifteen packages of ordinary VA source, each a
-  real package with its own `va.toml` and `src/lib.va` (`mem`, `heap`,
-  `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`, `math`, `os`,
-  `process`, `string`, `testing`, `thread`, `time`) with explicit
-  allocators passed by value, including page, GPA, and debug, growable
-  `List(T)` and `Map(K, V)` collections, stream adapters, and calendar
-  and UTF-8 helpers, as chapter 11 shows. Fields are private by
-  default and operations are methods on the receiver, so the library
-  is used through its method surface, not by reaching into storage.
+- The standard library: fourteen packages of ordinary VA source
+  (`mem`, `heap`, `collections`, `io`, `fmt`, `math`, `time`, `string`,
+  `testing`, and the hosted `fs`, `os`, `process`, `thread`,
+  `backdrop`) with explicit allocators including page, GPA, and debug,
+  growable `List(T)` and `Map(K, V)` collections, stream adapters, and
+  calendar and UTF-8 helpers, as chapter 11 shows.
 
 What does not exist yet:
 
-- No `net` package: networking is deferred by design. No `debug`
-  package either, and `testing` is only the failing allocator so far.
-  There is no buffered reader or writer type in `io` yet; only stdout
-  itself is buffered, as noted above.
-- The hosted layer and the thread runtime run on Linux (x86_64 and
-  aarch64). On macOS, Windows, and WASI the hosted signatures check but
-  cancellation wake behaviour is unverified, and `thread.spawn` and
-  `thread.scope` are compile errors naming the target there and on
-  freestanding targets. Chapters 11 and 12 list exactly what is
-  missing.
-- No official hosted registry yet: the registry that works today is a
-  local directory. `va update --registry DIR` accepts the flag but does
-  not honor it yet, so consumers set `VA_REGISTRY`. Git and tarball
-  dependencies are parsed and locked, but fetching and importing
-  through them is not yet reliable; prefer path dependencies or the
-  local registry.
-- Returning a capturing closure is rejected even with an `fn[alloc]`
-  return type: the allocated-environment form is designed but not yet
-  implemented. Joining a thread is not cancellable yet, and container
-  values such as `collections.List(T)` cannot be channel elements or
-  mutex payloads yet.
-- The safety promise is not met yet. Checked operations panic instead
-  of invoking undefined behavior, but safe VA code can still double
-  free and use freed memory through the manual allocator contract, so
-  no zero-undefined-behavior claim is made for safe code today.
+- `net` and `sync`: no networking, and no mutex/channel package yet.
+  The hosted packages that exist run on Linux; other targets are
+  check-only until their platform layers land. Chapter 11 lists exactly
+  what is missing.
+- SIMD shuffle, select, and reductions. Vector types, elementwise
+  operations, and bounds-checked slice loads and stores work
+  (chapter 4); rearranging lanes and reducing them to a scalar do
+  not exist yet.
 
 The practical consequence: VA today is a language you can learn, build small and
 medium programs in, and evaluate seriously, but not yet one with a mature

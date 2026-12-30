@@ -389,11 +389,9 @@ let can_panic_fns ctx (mfns : Mir.fn list) =
               false)
     | Mir.Intrinsic (name, _, _, _) -> (
         match name with
-        | "splat" | "shuffle" | "select" | "vec_extract" | "vec_insert"
-        | "reduce_min" | "reduce_max" | "reduce_and" | "reduce_or"
-        | "reduce_xor" | "variant_of" | "truncate" | "bit_cast" | "ptr_cast"
-        | "byte_swap" | "clz" | "ctz" | "pop_count" | "rotate_left"
-        | "rotate_right" | "align_cast" | "unaligned_load" | "unaligned_store"
+        | "variant_of" | "truncate" | "bit_cast" | "ptr_cast" | "byte_swap"
+        | "clz" | "ctz" | "pop_count" | "rotate_left" | "rotate_right"
+        | "align_cast" | "unaligned_load" | "unaligned_store"
         | "unchecked_index" | "volatile_load" | "volatile_store" | "is_error"
         | "size_of" | "align_of" | "offset_of" | "type_info" ->
             false

@@ -40,18 +40,9 @@ expected type, the annotation or return type, and is required there.
 | `@splat` | `@splat(vec(T, N), x: T): vec(T, N)` | Vector with every lane equal to x. | no |
 | `@vec_load` | `@vec_load(vec(T, N), xs: []const T, offset: integer): vec(T, N)` | Load N lanes from a slice at offset. Bounds-checked in every mode; no alignment required. | no |
 | `@vec_store` | `@vec_store(xs: []T, offset: integer, v: vec(T, N)): void` | Store the lanes of v into a slice at offset. Bounds-checked in every mode; the slice must not be read-only; no alignment required. | no |
-| `@shuffle` | `@shuffle(a: vec(T, N), b: vec(T, N), mask: [M]i32): vec(T, M)` | Pick lanes from a and b by a compile-time mask; -1 is a zero lane. | no |
-| `@select` | `@select(mask: vec(bool, N), a: vec(T, N), b: vec(T, N)): vec(T, N)` | Lane-wise choice by mask. | no |
-| `@reduce_add` | `@reduce_add(v: vec(T, N)): T` | Sum lanes in a fixed pairwise tree. Integer nodes checked except in release-fast. | no |
-| `@reduce_mul` | `@reduce_mul(v: vec(T, N)): T` | Multiply lanes in a fixed pairwise tree. Integer nodes checked except in release-fast. | no |
-| `@reduce_min` | `@reduce_min(v: vec(T, N)): T` | Smallest lane. Float NaN propagates; min(-0, +0) is -0. | no |
-| `@reduce_max` | `@reduce_max(v: vec(T, N)): T` | Largest lane. Float NaN propagates; max(-0, +0) is +0. | no |
-| `@reduce_and` | `@reduce_and(v: vec(T, N)): T` | Bitwise AND of integer or bool lanes. | no |
-| `@reduce_or` | `@reduce_or(v: vec(T, N)): T` | Bitwise OR of integer or bool lanes. | no |
-| `@reduce_xor` | `@reduce_xor(v: vec(T, N)): T` | Bitwise XOR of integer or bool lanes. | no |
 | `@ptr_cast` | `@ptr_cast(p: *U or integer): *T or integer` | Reinterpret a pointer as pointing to a different type. | yes |
 | `@align_cast` | `@align_cast(p: *U): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
-| `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer of at least 16 bits. | no |
+| `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer. | no |
 | `@clz` | `@clz(x: T): T` | Count leading zero bits. | no |
 | `@ctz` | `@ctz(x: T): T` | Count trailing zero bits. | no |
 | `@pop_count` | `@pop_count(x: T): T` | Count set bits. | no |
@@ -61,13 +52,10 @@ expected type, the annotation or return type, and is required there.
 | `@unaligned_store` | `@unaligned_store(p: *T, value: T): void` | Store a value at a possibly unaligned address. | yes |
 | `@volatile_load` | `@volatile_load(p: *T): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
 | `@volatile_store` | `@volatile_store(p: *T, value: T): void` | Store that the compiler must not cache, merge, or elide. | no, see note |
-| `@is_error` | `@is_error(x: T \| E): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
+| `@is_error` | `@is_error(x: T | E): bool` | Test whether an error union holds an error. Narrows x in the branch. | no |
 | `@name_of` | `@name_of(decl: declaration): str` | Compile-time name of a declaration as a str: the last identifier as written, operand unevaluated. | no |
 | `@variant_of` | `@variant_of(value: enum): str` | Variant name of an enum value (error enums and `builtin` enums included). | no |
-| `@unchecked_index` | `@unchecked_index(xs: []T, i: integer): T` | Index a slice (or a `str`, giving a `u8`) with no bounds check. Out of range is on you. | yes |
-| `@frozen_size` | `@frozen_size(T: type, value: *T): i64` | Size in bytes of the deep copy `sync.Frozen(T)` would make of the value at `value`, or a negative code: -1 for a cyclic graph, another negative value for out of memory. | no |
-| `@frozen_copy` | `@frozen_copy(T: type, src: *T, dst: *T): void` | Deep-copy the value at `src` into the frozen storage at `dst`, relocating slices and pointers into it. The destination must hold `@frozen_size` bytes. | no |
-| `@drop_value` | `@drop_value(T: type, value: T): void` | Run the cleanup of a must-consume value of type T without using it, as channel teardown does for queued elements. | yes |
+| `@unchecked_index` | `@unchecked_index(xs: []T, i: integer): T` | Index a slice with no bounds check. Out of range is on you. | yes |
 
 Status notes, verified against the current compiler:
 
@@ -79,15 +67,6 @@ Status notes, verified against the current compiler:
   a bad access. This may tighten in a future release.
 - `@unchecked_index` works on slices. Indexing an array value directly
   currently fails in code generation; pass a slice (`xs[0..2]`) instead.
-- `@frozen_size`, `@frozen_copy`, and `@drop_value` are the machinery
-  under `sync.Frozen(T)` and channel teardown. They are accepted by the
-  compiler, so they are listed here for completeness, but ordinary code
-  should use the `sync` package instead of calling them directly. Their
-  first argument must currently be a type parameter: writing a concrete
-  type name there, as in `@frozen_size(i32, &x)`, is rejected with
-  `@frozen_size takes a type and a value`, while the same call inside a
-  type function with `T: type` compiles. That is a parser limitation,
-  not a rule to design around.
 
 ## Layout: size, align, offset, type info
 
@@ -315,38 +294,6 @@ work in `comptime const` position. `@name_of` on a literal, a closure,
 an anonymous type, or a bare `@import(...)` is a compile error
 suggesting the declaration form, and `@variant_of` on a non-enum value
 is a compile error.
-
-## Frozen values: frozen_size, frozen_copy, drop_value
-
-These three back `sync.Frozen(T)` (chapter 12). `@frozen_size(T, &copy)`
-measures the deep copy, `@frozen_copy(T, &copy, dst)` writes it into
-storage of that size, and `@drop_value(T, value)` finishes a
-must-consume value that will never be received, which is how a closed
-channel cleans up its queued elements. `@drop_value` requires
-`unsafe`; the other two do not, but a destination smaller than
-`@frozen_size` bytes is memory corruption the compiler cannot see, so
-treat all three as `sync` internals. Inside a type function they look
-like this:
-
-```va
-fn frozen_round_trip(T: type, value: T): T {
-    var copy = value
-    const size = @frozen_size(T, &copy)
-    if size <= 0 { panic("frozen size") }
-    var out: T
-    @frozen_copy(T, &copy, &out)
-    unsafe { @drop_value(T, copy) }
-    return out
-}
-
-fn main(): i32 {
-    return frozen_round_trip(i32, 42)
-}
-```
-
-This program exits with code 42. Prefer `sync.frozen_freeze` and
-`Frozen(T).read` in real code: they own the storage, check the size
-codes, and hand readers a view that cannot mutate or escape.
 
 ## Errors and imports
 
