@@ -1,0 +1,9 @@
+# GitHub Linguist overrides. VA is not in Linguist yet, so there is no
+# linguist-language entry here: naming an unknown language does nothing,
+# and mapping .va to a similar language would misclassify the files.
+# See editors/github-linguist/LINGUIST.md for the submission path.
+docs/** linguist-documentation
+editors/github-linguist/samples/** linguist-documentation
+editors/tree-sitter-va/src/parser.c linguist-generated
+editors/tree-sitter-va/src/tree_sitter/** linguist-generated
+*.vsix linguist-generated
