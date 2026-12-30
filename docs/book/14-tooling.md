@@ -648,6 +648,18 @@ the binary is older than the extension, the warning names only the features its 
 capabilities actually gate, down to sub-capabilities such as completion resolve and the code
 action kinds, and says what still works.
 
+Opening `va.toml` gives manifest intellisense automatically, with no
+schema declaration to write: section and key completion with
+documentation, enum and target-triple values, path completion,
+hover, symbols, go to definition into dependency packages, and
+quick fixes. The schema is data in the compiler, shared by the
+manifest resolver and the language server, so completion and
+diagnostics cannot drift from what the compiler accepts; chapter 10
+covers the manifest itself. Only files named `va.toml` are claimed,
+so other TOML files stay with your TOML extension, and there is no
+manifest formatter, because reformatting would destroy comments and
+layout choices.
+
 One server process serves the whole window, including every folder of a multi-root workspace.
 The client sends all workspace folders at startup and forwards folder additions and removals as
 they happen; the server resolves standard library sources against every root and republishes

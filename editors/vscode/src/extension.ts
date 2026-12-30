@@ -441,7 +441,13 @@ async function startServer(): Promise<void> {
     };
 
     const clientOptions: LanguageClientOptions = {
-      documentSelector: [{ scheme: "file", language: "va" }],
+      documentSelector: [
+        { scheme: "file", language: "va" },
+        // Manifest intellisense, scoped to va.toml only: other
+        // TOML files belong to whatever TOML extension the user
+        // has, and this server never sees them.
+        { scheme: "file", language: "toml", pattern: "**/va.toml" },
+      ],
       outputChannel: output,
       traceOutputChannel: output,
       initializationOptions: {
@@ -468,6 +474,9 @@ async function startServer(): Promise<void> {
         // remains. When enabled we pass through to the server, which
         // advertises semantic tokens (full, delta, and range).
         provideDocumentSemanticTokens: (document, token, next) => {
+          if (document.languageId !== "va") {
+            return null;
+          }
           const enabled = vscode.workspace
             .getConfiguration("va", document.uri)
             .get<boolean>("semanticHighlighting.enabled", true);
@@ -481,6 +490,9 @@ async function startServer(): Promise<void> {
         // semantic highlighting off would leave the visible range
         // colored.
         provideDocumentRangeSemanticTokens: (document, range, token, next) => {
+          if (document.languageId !== "va") {
+            return null;
+          }
           const enabled = vscode.workspace
             .getConfiguration("va", document.uri)
             .get<boolean>("semanticHighlighting.enabled", true);
@@ -505,6 +517,9 @@ async function startServer(): Promise<void> {
         // here. VS Code's own editor.inlayHints.enabled setting
         // still applies on top.
         provideInlayHints: async (document, viewPort, token, next) => {
+          if (document.languageId !== "va") {
+            return [];
+          }
           const config = vscode.workspace.getConfiguration(
             "va",
             document.uri,

@@ -101,7 +101,7 @@ let diagnostics text =
         in
         let fields =
           [
-            ("range", range text (span_for_message doc text message));
+            ("range", range text (span_for_message doc text body));
             ("severity", JNum (float_of_int severity));
             ("source", JStr "va");
             ("message", JStr body);

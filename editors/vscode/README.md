@@ -170,6 +170,18 @@ client for the `va lsp` language server that ships with the VA toolchain.
   already imported under another alias is offered qualified under that
   alias instead. The initial list is lean (label, kind, signature);
   highlighting an item resolves its documentation.
+- Automatic `va.toml` intellisense, with no schema declaration to
+  write. Opening a manifest gives section and key completion with
+  documentation, enum and target-triple values, path completion for
+  `entry`, `bin`, path dependencies, and alias targets, hover for
+  every section and key, document symbols, go to definition into a
+  dependency package, and quick fixes such as renaming `[native]`
+  to `[link]`. Diagnostics use the manifest resolver's own wording,
+  because the schema is data in the compiler shared by the resolver
+  and the server. Only files named `va.toml` are claimed; other
+  TOML files stay with your TOML extension. There is no manifest
+  formatter, on purpose: reformatting would destroy comments and
+  layout choices.
 - Snippets for functions, structs, enums, error enums, control flow, `test`
   and `bench` blocks, `defer` and `errdefer`, imports, unsafe blocks,
   comptime constants, type functions, extern functions, and error handling.

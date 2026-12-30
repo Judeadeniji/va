@@ -404,6 +404,9 @@ libs = ["m"]
 The old spelling `[native]` is an error naming the fix: rename the
 section to `[link]`.
 
+In the editor, `va.toml` completes and diagnoses itself from the
+same schema the compiler checks against; see chapter 14.
+
 The manifest is TOML, parsed as TOML: literal and multiline strings,
 dotted keys, quoted keys, arrays spanning lines, and comments after a
 value all mean what they mean in TOML. A manifest that is not valid
