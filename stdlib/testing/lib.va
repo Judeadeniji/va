@@ -17,9 +17,7 @@
 /// leaks visible). Counters are exposed so a test can assert how
 /// many allocations a path makes.
 
-const mem = @import("mem")
-const heap = @import("heap")
-const _failing = @import("./src/failing")
+const failing_alloc = @import("./src/failing")
 
-pub const FailingAllocator = _failing.FailingAllocator
-pub const failing = _failing.failing
+pub const FailingAllocator = failing_alloc.FailingAllocator
+pub const failing = failing_alloc.failing
