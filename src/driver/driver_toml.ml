@@ -31,6 +31,7 @@ type value = Driver_toml_state.value =
 
 and table = Driver_toml_state.table = {
   mutable entries : (string * value) list;
+  index : (string, value) Hashtbl.t;
 }
 
 type decode_error = Driver_toml_state.decode_error = {
@@ -93,17 +94,18 @@ let key_value_rule src pos out header =
   let abs_key_parent = header @ key_parent in
   (* Dotted-key containers in the relative path may not redefine an
      existing table, and cannot be opened later. *)
-  let rec check_relative i =
-    if i < List.length key then (
-      let cont_key = header @ List.filteri (fun j _ -> j < i) key in
-      if flags_is out.flags cont_key explicit_nest then
-        raise_error
-          (Printf.sprintf "Cannot redefine namespace %s" (key_repr cont_key))
-          src pos;
-      flags_add_pending out.flags cont_key explicit_nest;
-      check_relative (i + 1))
+  let rec check_relative prefix = function
+    | [] | [ _ ] -> ()
+    | part :: rest ->
+        let cont_key = prefix @ [ part ] in
+        if flags_is out.flags cont_key explicit_nest then
+          raise_error
+            (Printf.sprintf "Cannot redefine namespace %s" (key_repr cont_key))
+            src pos;
+        flags_add_pending out.flags cont_key explicit_nest;
+        check_relative cont_key rest
   in
-  check_relative 1;
+  check_relative header key;
   if flags_is out.flags abs_key_parent frozen then
     raise_error
       (Printf.sprintf "Cannot mutate immutable namespace %s"
@@ -114,14 +116,13 @@ let key_value_rule src pos out header =
     | Ok nest -> nest
     | Error _ -> raise_error "Cannot overwrite a value" src pos
   in
-  if List.mem_assoc key_stem nest.entries then
-    raise_error "Cannot overwrite a value" src pos;
+  if table_mem nest key_stem then raise_error "Cannot overwrite a value" src pos;
   (* Mark inline table and array namespaces recursively immutable *)
   (match value with
   | Table _ | Array _ ->
       flags_set out.flags (header @ key) frozen ~recursive:true
   | _ -> ());
-  nest.entries <- nest.entries @ [ (key_stem, value) ];
+  table_add nest key_stem value;
   pos
 
 (* tomli's load() decodes the file as UTF-8 before parsing; loads()
@@ -184,7 +185,9 @@ let loads text =
     let rec loop pos header =
       let pos = skip_chars src pos toml_ws in
       match char_at src pos with
-      | None -> out.data.dict
+      | None ->
+          finalize out.data;
+          out.data.dict
       | Some '\n' -> loop (pos + 1) header
       | Some c -> (
           let pos, header =
@@ -204,7 +207,9 @@ let loads text =
           in
           let pos = skip_comment src pos in
           match char_at src pos with
-          | None -> out.data.dict
+          | None ->
+              finalize out.data;
+              out.data.dict
           | Some '\n' -> loop (pos + 1) header
           | Some _ ->
               raise_error

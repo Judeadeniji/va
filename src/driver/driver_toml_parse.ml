@@ -208,21 +208,21 @@ let parse_key_part src pos =
 
 let parse_key src pos =
   let pos, key_part = parse_key_part src pos in
-  let rec go pos key =
+  let rec go pos key_rev count =
     let pos = skip_chars src pos toml_ws in
-    if char_at src pos <> Some '.' then (pos, key)
+    if char_at src pos <> Some '.' then (pos, List.rev key_rev)
     else
       let pos = skip_chars src (pos + 1) toml_ws in
       let pos, key_part = parse_key_part src pos in
-      let key = key @ [ key_part ] in
-      if List.length key > max_key_parts then
+      let key_rev = key_part :: key_rev in
+      if count + 1 > max_key_parts then
         raise_error
           (Printf.sprintf "TOML key has more than the allowed %d parts"
              max_key_parts)
           src pos;
-      go pos key
+      go pos key_rev (count + 1)
   in
-  go pos [ key_part ]
+  go pos [ key_part ] 1
 
 let rec parse_value src pos nest_lvl =
   if nest_lvl > max_inline_nesting then
@@ -288,16 +288,17 @@ and parse_array src pos nest_lvl =
   let pos = skip_comments_and_array_ws src (pos + 1) in
   if starts_with_at src pos "]" then (pos + 1, Array [])
   else
-    let rec go pos array =
+    let rec go pos array_rev =
       let pos, value = parse_value src pos (nest_lvl + 1) in
-      let array = array @ [ value ] in
+      let array_rev = value :: array_rev in
       let pos = skip_comments_and_array_ws src pos in
       match char_at src pos with
-      | Some ']' -> (pos + 1, Array array)
+      | Some ']' -> (pos + 1, Array (List.rev array_rev))
       | Some ',' ->
           let pos = skip_comments_and_array_ws src (pos + 1) in
-          if starts_with_at src pos "]" then (pos + 1, Array array)
-          else go pos array
+          if starts_with_at src pos "]" then
+            (pos + 1, Array (List.rev array_rev))
+          else go pos array_rev
       | _ -> raise_error "Unclosed array" src pos
     in
     go pos []
@@ -325,11 +326,11 @@ and parse_inline_table src pos nest_lvl =
         | Ok nest -> nest
         | Error _ -> raise_error "Cannot overwrite a value" src pos
       in
-      if List.mem_assoc key_stem nest.entries then
+      if table_mem nest key_stem then
         raise_error
           (Printf.sprintf "Duplicate inline table key %S" key_stem)
           src pos;
-      nest.entries <- nest.entries @ [ (key_stem, value) ];
+      table_add nest key_stem value;
       let pos = skip_comments_and_array_ws src pos in
       match char_at src pos with
       | Some '}' -> (pos + 1, Table nested_dict.dict)

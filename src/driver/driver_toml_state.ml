@@ -20,7 +20,15 @@ type value =
   | Array of value list
   | Table of table
 
-and table = { mutable entries : (string * value) list }
+and table = {
+  mutable entries : (string * value) list;
+  index : (string, value) Hashtbl.t;
+}
+(* During parsing [entries] is newest-first (cons, not append) and
+   [index] mirrors it for O(1) lookup/duplicate checks; [finalize]
+   reverses [entries] into insertion order before [loads] returns.
+   Array-of-tables values are likewise newest-first in [index] until
+   [finalize] reverses the arrays registered in [nested_dict]. *)
 
 type decode_error = {
   msg : string;
@@ -70,22 +78,28 @@ let key_repr key =
 type flag_node = {
   mutable flags : int list;
   mutable recursive_flags : int list;
-  mutable nested : (string * flag_node) list;
+  nested : (string, flag_node) Hashtbl.t;
 }
 
 type flags = {
-  mutable root : (string * flag_node) list;
+  root : (string, flag_node) Hashtbl.t;
   mutable pending : (key * int) list;
+  pending_set : (key * int, unit) Hashtbl.t;
 }
 
 let frozen = 0
 let explicit_nest = 1
-let make_flags () = { root = []; pending = [] }
-let make_node () = { flags = []; recursive_flags = []; nested = [] }
+
+let make_flags () =
+  { root = Hashtbl.create 16; pending = []; pending_set = Hashtbl.create 16 }
+
+let make_node () =
+  { flags = []; recursive_flags = []; nested = Hashtbl.create 4 }
 
 let flags_add_pending flags key flag =
-  if not (List.mem (key, flag) flags.pending) then
-    flags.pending <- (key, flag) :: flags.pending
+  if not (Hashtbl.mem flags.pending_set (key, flag)) then (
+    Hashtbl.add flags.pending_set (key, flag) ();
+    flags.pending <- (key, flag) :: flags.pending)
 
 let rec split_last = function
   | [] -> invalid_arg "split_last"
@@ -96,50 +110,51 @@ let rec split_last = function
 
 let flags_set flags key flag ~recursive =
   let rec go nodes = function
-    | [] -> nodes
+    | [] -> ()
     | [ stem ] ->
         let node =
-          match List.assoc_opt stem nodes with
+          match Hashtbl.find_opt nodes stem with
           | Some node -> node
-          | None -> make_node ()
+          | None ->
+              let node = make_node () in
+              Hashtbl.add nodes stem node;
+              node
         in
         if recursive then (
           if not (List.mem flag node.recursive_flags) then
             node.recursive_flags <- flag :: node.recursive_flags)
         else if not (List.mem flag node.flags) then
-          node.flags <- flag :: node.flags;
-        if List.mem_assoc stem nodes then nodes else nodes @ [ (stem, node) ]
+          node.flags <- flag :: node.flags
     | k :: rest ->
         let node =
-          match List.assoc_opt k nodes with
+          match Hashtbl.find_opt nodes k with
           | Some node -> node
-          | None -> make_node ()
+          | None ->
+              let node = make_node () in
+              Hashtbl.add nodes k node;
+              node
         in
-        node.nested <- go node.nested rest;
-        if List.mem_assoc k nodes then nodes else nodes @ [ (k, node) ]
+        go node.nested rest
   in
-  flags.root <- go flags.root key
+  go flags.root key
 
 let flags_finalize_pending flags =
   List.iter
     (fun (key, flag) -> flags_set flags key flag ~recursive:false)
     flags.pending;
-  flags.pending <- []
+  flags.pending <- [];
+  Hashtbl.clear flags.pending_set
 
 let flags_unset_all flags key =
   let parent, stem = split_last key in
   let rec go nodes = function
-    | [] -> List.filter (fun (name, _) -> name <> stem) nodes
-    | k :: rest ->
-        if not (List.mem_assoc k nodes) then nodes
-        else
-          List.map
-            (fun (name, n) ->
-              if name = k then (name, { n with nested = go n.nested rest })
-              else (name, n))
-            nodes
+    | [] -> Hashtbl.remove nodes stem
+    | k :: rest -> (
+        match Hashtbl.find_opt nodes k with
+        | Some node -> go node.nested rest
+        | None -> ())
   in
-  flags.root <- go flags.root parent
+  go flags.root parent
 
 let flags_is flags key flag =
   match key with
@@ -148,12 +163,12 @@ let flags_is flags key flag =
       let parent, stem = split_last key in
       let rec go nodes = function
         | [] -> (
-            match List.assoc_opt stem nodes with
+            match Hashtbl.find_opt nodes stem with
             | Some node ->
                 List.mem flag node.flags || List.mem flag node.recursive_flags
             | None -> false)
         | k :: rest -> (
-            match List.assoc_opt k nodes with
+            match Hashtbl.find_opt nodes k with
             | None -> false
             | Some node ->
                 if List.mem flag node.recursive_flags then true
@@ -161,26 +176,38 @@ let flags_is flags key flag =
       in
       go flags.root parent
 
-type nested_dict = { dict : table }
+type nested_dict = { dict : table; mutable list_arrays : (table * string) list }
 
-let make_nested_dict () = { dict = { entries = [] } }
+let make_table () = { entries = []; index = Hashtbl.create 8 }
+let make_nested_dict () = { dict = make_table (); list_arrays = [] }
+
+(* Cons onto [entries] (newest-first during parsing) and mirror in
+   [index]. Callers check duplicates via [table_mem] first. *)
+let table_add table key value =
+  table.entries <- (key, value) :: table.entries;
+  Hashtbl.replace table.index key value
+
+let table_mem table key = Hashtbl.mem table.index key
+let table_find table key = Hashtbl.find_opt table.index key
 
 let get_or_create_nest nested key ~access_lists =
   let rec go (cont : table) = function
     | [] -> Ok cont
     | k :: rest -> (
         let child =
-          match List.assoc_opt k cont.entries with
+          match table_find cont k with
           | Some value -> value
           | None ->
-              let value = Table { entries = [] } in
-              cont.entries <- cont.entries @ [ (k, value) ];
+              let value = Table (make_table ()) in
+              table_add cont k value;
               value
         in
         match child with
         | Table table -> go table rest
         | Array values when access_lists -> (
-            match List.rev values with
+            (* Array-of-tables values are newest-first during parsing,
+               so the current nest is the head. *)
+            match values with
             | Table table :: _ -> go table rest
             | _ -> Error "There is no nest behind this key")
         | _ -> Error "There is no nest behind this key")
@@ -192,21 +219,45 @@ let append_nest_to_list nested key =
   match get_or_create_nest nested parent ~access_lists:true with
   | Error _ as e -> e
   | Ok cont -> (
-      match List.assoc_opt stem cont.entries with
+      match table_find cont stem with
       | Some (Array values) ->
-          cont.entries <-
-            List.map
-              (fun (name, value) ->
-                if name = stem then
-                  (name, Array (values @ [ Table { entries = [] } ]))
-                else (name, value))
-              cont.entries;
+          (* Newest-first in [index] only; [entries] is synced by
+             [finalize], so appending stays O(1). *)
+          Hashtbl.replace cont.index stem
+            (Array (Table (make_table ()) :: values));
           Ok ()
       | Some _ -> Error "An object other than list found behind this key"
       | None ->
-          cont.entries <-
-            cont.entries @ [ (stem, Array [ Table { entries = [] } ]) ];
+          table_add cont stem (Array [ Table (make_table ()) ]);
+          nested.list_arrays <- (cont, stem) :: nested.list_arrays;
           Ok ())
+
+(* Restore insertion order everywhere: reverse each table's
+   [entries], reverse registered array-of-tables values (syncing
+   [entries] with [index]), and recurse into nested values. *)
+let finalize nested =
+  List.iter
+    (fun (cont, stem) ->
+      match table_find cont stem with
+      | Some (Array values) ->
+          let values = List.rev values in
+          Hashtbl.replace cont.index stem (Array values);
+          cont.entries <-
+            List.map
+              (fun (name, value) ->
+                if name = stem then (name, Array values) else (name, value))
+              cont.entries
+      | _ -> ())
+    nested.list_arrays;
+  let rec table t =
+    t.entries <- List.rev t.entries;
+    List.iter (fun (_, value) -> value_ value) t.entries
+  and value_ = function
+    | Table t -> table t
+    | Array values -> List.iter value_ values
+    | String _ | Integer _ | Float _ | Bool _ | Datetime _ -> ()
+  in
+  table nested.dict
 
 type output = { data : nested_dict; flags : flags }
 

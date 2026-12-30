@@ -26,9 +26,14 @@ type value =
   | Array of value list
   | Table of table
 
-and table = { mutable entries : (string * value) list }
-(** Insertion-ordered, like a Python [dict]. Entries are appended; replacing a
-    key is a parse error in TOML, so no entry is ever overwritten in place. *)
+and table = {
+  mutable entries : (string * value) list;
+  index : (string, value) Hashtbl.t;
+}
+(** Insertion-ordered, like a Python [dict], once [finalize] has run. During
+    parsing [entries] is newest-first and [index] mirrors it for O(1) lookup;
+    replacing a key is a parse error in TOML, so no entry is ever overwritten in
+    place. *)
 
 type decode_error = {
   msg : string;
@@ -88,9 +93,17 @@ val flags_is : flags -> key -> int -> bool
 
 (** {1 NestedDict and Output} *)
 
-type nested_dict = { dict : table }
+type nested_dict = { dict : table; mutable list_arrays : (table * string) list }
 
+val make_table : unit -> table
 val make_nested_dict : unit -> nested_dict
+val table_add : table -> string -> value -> unit
+val table_mem : table -> string -> bool
+val table_find : table -> string -> value option
+
+val finalize : nested_dict -> unit
+(** Restore insertion order after parsing; [loads] calls this before returning,
+    so callers only ever see ordered [entries]. *)
 
 val get_or_create_nest :
   nested_dict -> key -> access_lists:bool -> (table, string) result
