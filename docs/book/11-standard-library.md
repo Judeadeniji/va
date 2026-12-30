@@ -312,7 +312,10 @@ bounds, instead of panicking; `pop()` returns `?T`, null when empty;
 returns the live elements as a mutable `[]T` slice, so writing an
 element through it updates the list while the list keeps that
 storage; `clear()` drops the elements and keeps the storage;
-`is_empty()`, `len()`, and `cap()` report the state. The fields are private: there is no public backing slice to
+`is_empty()`, `len()`, and `cap()` report the state. A `push` or
+`append` that fits in the spare capacity takes an inline fast path
+and makes no growth call; only a full list pays for growing (or,
+on a buffer, for the `OutOfMemory` error). The fields are private: there is no public backing slice to
 forge or to mistake for the element count, so `view()` is how you
 reach the elements.
 

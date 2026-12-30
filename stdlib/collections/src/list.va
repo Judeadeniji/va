@@ -105,17 +105,31 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
 }
 
 /// Append `value`, growing through the allocator when needed.
+/// The common case is the fast path: spare capacity is checked
+/// inline, so a push that fits makes no grow call at all. Only a
+/// full list pays for `list_grow` (and its error union).
 #[inline(always)]
 pub fn List(T).push(T: type, self: *List(T), value: T): void | mem.AllocError {
+    if self.len < self.cap {
+        self.items[self.len] = value
+        self.len = self.len + 1
+        return
+    }
     list_grow(T, self, self.len + 1)?
     self.items[self.len] = value
     self.len = self.len + 1
     return
 }
 
-/// Append every element of `values`.
+/// Append every element of `values`. Same fast path as `push`:
+/// when the spare capacity already fits `values`, no grow call.
 #[inline(always)]
 pub fn List(T).append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
+    if self.len <= self.cap && values.len <= self.cap - self.len {
+        mem.copy(T, self.items[self.len..self.len + values.len], values)
+        self.len = self.len + values.len
+        return
+    }
     list_grow(T, self, self.len + values.len)?
     mem.copy(T, self.items[self.len..self.len + values.len], values)
     self.len = self.len + values.len
@@ -193,3 +207,14 @@ pub fn Bytes.init(alloc: mem.Allocator): List(u8) {
     return List(u8).init(alloc)
 }
 
+test "list push append spare capacity and growth" {
+    var buf: [4]i32
+    var xs: List(i32) = List(i32).on_buf(buf[0..4])
+    assert(!@is_error(xs.append([1, 2])), "append fits spare capacity")
+    assert(!@is_error(xs.push(3)), "push fits spare capacity")
+    assert(!@is_error(xs.append([4])), "append fills buffer exactly")
+    assert(xs.len() == 4 && xs.cap() == 4, "buffer list full")
+    assert(@is_error(xs.push(5)), "push past buffer errors")
+    assert(@is_error(xs.append([5])), "append past buffer errors")
+    assert(xs.len() == 4 && xs.get(3).? == 4, "failed growth changes nothing")
+}
