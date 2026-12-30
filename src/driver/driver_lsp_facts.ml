@@ -12,9 +12,9 @@ type t = {
   bindings : (string * string * Span.t) list;
 }
 
-type table = (string, t) Hashtbl.t
+type table = (string, t) Driver_lsp_cache.t
 
-let create_table () = Hashtbl.create 128
+let create_table () = Driver_lsp_cache.create ~cap:160
 
 let dedupe_literals literals =
   let seen = ref [] in
@@ -27,8 +27,12 @@ let dedupe_literals literals =
     literals
 
 let of_source table target source =
-  let key = Digest.to_hex (Digest.string source) in
-  match Hashtbl.find_opt table key with
+  let key =
+    Va_base.Target.target_name target
+    ^ "\x00"
+    ^ Digest.to_hex (Digest.string source)
+  in
+  match Driver_lsp_cache.find_opt table key with
   | Some facts -> facts
   | None ->
       let parsed, parse_diags =
@@ -57,6 +61,5 @@ let of_source table target source =
           bindings;
         }
       in
-      if Hashtbl.length table > 128 then Hashtbl.clear table;
-      Hashtbl.replace table key facts;
+      Driver_lsp_cache.replace table key facts;
       facts

@@ -569,3 +569,20 @@ let locals_uncached ~uri target text =
 
 let locals ?(uri = "") target text =
   cached_decls locals_cache ~uri target text locals_uncached
+
+(* Drop a closed document's cached declarations and locals. Entries
+   are content-keyed and bounded either way; forgetting returns the
+   memory sooner and keeps the cap for documents still open. *)
+let forget_uri uri =
+  let drop cache =
+    cache.order :=
+      List.filter
+        (fun ((_, entry_uri, _) as key) ->
+          if entry_uri = uri then (
+            Hashtbl.remove cache.table key;
+            false)
+          else true)
+        !(cache.order)
+  in
+  drop declarations_cache;
+  drop locals_cache

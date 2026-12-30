@@ -28,3 +28,6 @@ val pattern_names : Va_syntax.Ast.pattern -> Va_syntax.Ast.ident list
 
 val import_literal_of : Va_syntax.Ast.binding -> string option
 (** The literal of an [@import("...")] binding, when it is one. *)
+
+val forget_uri : string -> unit
+(** Drop a closed document's cached declarations and locals. *)

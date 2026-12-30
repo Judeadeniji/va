@@ -4,9 +4,16 @@ open Driver_lsp_json
 type t = {
   cache : Driver_lsp_diag.cache;
   dep_map : (string * string list) list ref;
+  last_compact_heap : int ref;
 }
 
-let create () = { cache = Driver_lsp_diag.create_cache (); dep_map = ref [] }
+let create () =
+  {
+    cache = Driver_lsp_diag.create_cache ();
+    dep_map = ref [];
+    last_compact_heap = ref 0;
+  }
+
 let cache t = t.cache
 
 let publish_one t ~send ~roots ~documents ~target ~uri text =
@@ -97,7 +104,20 @@ let republish_all t ~send ~roots ~documents ~target =
     (fun (uri, text) -> publish_one t ~send ~roots ~documents ~target ~uri text)
     documents
 
-let forget t ~uri = t.dep_map := List.remove_assoc uri !(t.dep_map)
+let forget t ~uri =
+  t.dep_map := List.remove_assoc uri !(t.dep_map);
+  Driver_lsp_diag.forget_document t.cache ~uri;
+  Driver_lsp_decls.forget_uri uri;
+  (* Closing documents frees analysis the caches no longer hold,
+     but the OCaml heap keeps the pages. Compact only once the heap
+     is large and has grown well past the last compaction, so
+     closing files in a small session never pays for it, closing
+     many files at once does not compact per file, and a large
+     session returns memory instead of holding the high-water mark. *)
+  let heap_words = (Gc.stat ()).Gc.heap_words in
+  if heap_words > 8_000_000 && heap_words > !(t.last_compact_heap) * 5 / 4 then (
+    Gc.compact ();
+    t.last_compact_heap := (Gc.stat ()).Gc.heap_words)
 
 (* Files changed on disk outside the editor: a dependency edited in
    another tool, a manifest change, a deleted or newly created

@@ -40,7 +40,8 @@ val recover :
     round cap. *)
 
 val cached :
-  table:(string, Va_hir.Hir.module_ option * Va_base.Span.t list) Hashtbl.t ->
+  table:
+    (string, Va_hir.Hir.module_ option * Va_base.Span.t list) Driver_lsp_cache.t ->
   Va_base.Target.t ->
   documents:(string * string) list ->
   uri:string ->

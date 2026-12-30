@@ -72,3 +72,7 @@ val invalidate_type_analyses : cache -> unit
 (** Drop cached type display. The server calls this when files change on disk or
     workspace folders move, the two events a content fingerprint of the open
     buffers cannot see. *)
+
+val forget_document : cache -> uri:string -> unit
+(** Release a closed document's own lowered modules, keeping dependency entries
+    for the next document that imports them. *)

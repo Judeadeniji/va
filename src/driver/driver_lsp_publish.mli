@@ -44,7 +44,7 @@ val republish_all :
     resolution everywhere, such as a manifest edit. *)
 
 val forget : t -> uri:string -> unit
-(** Drop the dependency record for a closed document. *)
+(** Drop the dependency record and cached analysis for a closed document. *)
 
 val watched :
   t ->

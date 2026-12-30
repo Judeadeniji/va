@@ -37,14 +37,15 @@ type loaded = {
 }
 
 type cache = {
-  table : (string, loaded) Hashtbl.t;
+  table : (string, loaded) Driver_lsp_cache.t;
   facts : Driver_lsp_facts.table;
-  recovered : (string, Va_hir.Hir.module_ option * Span.t list) Hashtbl.t;
+  recovered :
+    (string, Va_hir.Hir.module_ option * Span.t list) Driver_lsp_cache.t;
       (* Partial-analysis results keyed by a fingerprint of the root
          text, the open buffers, and every dependency's contents, so
          repeated hover and hint requests on a broken file do not
          re-run the recovery rounds. *)
-  type_analyses : (string, Driver_lsp_binding_tys.analysis) Hashtbl.t;
+  type_analyses : (string, Driver_lsp_binding_tys.analysis) Driver_lsp_cache.t;
       (* Editor type display (hover types, inlay hints) keyed by a
          fingerprint of the document, every open buffer, the roots,
          and the target. Computing it re-resolves the import graph
@@ -56,22 +57,27 @@ type cache = {
          disk, so a hit is never stale. *)
 }
 
+(* Caps are memory bounds, sized to keep the standard library graph
+   and the documents being edited resident while one-off entries
+   cycle out least-recently-used first. A lowered root module
+   carries its merged dependency declarations, so the module table
+   is the expensive one and gets the tightest cap relative to what
+   it holds. *)
 let create_cache () =
   {
-    table = Hashtbl.create 128;
+    table = Driver_lsp_cache.create ~cap:192;
     facts = Driver_lsp_facts.create_table ();
-    recovered = Hashtbl.create 32;
-    type_analyses = Hashtbl.create 32;
+    recovered = Driver_lsp_cache.create ~cap:32;
+    type_analyses = Driver_lsp_cache.create ~cap:32;
   }
 
-let cached_type_analysis cache key = Hashtbl.find_opt cache.type_analyses key
+let cached_type_analysis cache key =
+  Driver_lsp_cache.find_opt cache.type_analyses key
 
 let store_type_analysis cache key analysis =
-  if Hashtbl.length cache.type_analyses > 64 then
-    Hashtbl.clear cache.type_analyses;
-  Hashtbl.replace cache.type_analyses key analysis
+  Driver_lsp_cache.replace cache.type_analyses key analysis
 
-let invalidate_type_analyses cache = Hashtbl.clear cache.type_analyses
+let invalidate_type_analyses cache = Driver_lsp_cache.clear cache.type_analyses
 
 type broken = {
   hir : Va_hir.Hir.module_ option;
@@ -130,6 +136,17 @@ let canonical_of_path path =
   | Some identity -> identity
   | None -> (
       try Unix.realpath path with Unix.Unix_error _ -> normalize_path path)
+
+(* Release a closed document's own lowered modules. Dependency
+   entries stay: the next document importing the standard library
+   reuses them, which is the whole point of the cache. Keys are
+   [canonical ^ "\x00" ^ fingerprint], so the document's entries are
+   exactly those under its canonical prefix. *)
+let forget_document cache ~uri =
+  let path = Driver_lsp_decls.path_of_uri uri in
+  let canonical = canonical_of_path path in
+  Driver_lsp_cache.remove_where cache.table (fun key ->
+      String.starts_with ~prefix:(canonical ^ "\x00") key)
 
 let parse_import_error msg =
   (* Driver_modules.import_error returns a formatted
@@ -442,7 +459,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
       ^ (if depth = 0 then "\x00root" else "")
       ^ if depth = 0 && ctx.include_tests then "\x00tests" else ""
     in
-    match Hashtbl.find_opt ctx.cache.table cache_key with
+    match Driver_lsp_cache.find_opt ctx.cache.table cache_key with
     | Some loaded -> Loaded (loaded, fingerprint)
     | None -> (
         let imports =
@@ -504,9 +521,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
                       else []
                     in
                     let loaded = { hir; flat; mir_warnings; unused } in
-                    if Hashtbl.length ctx.cache.table > 512 then
-                      Hashtbl.clear ctx.cache.table;
-                    Hashtbl.replace ctx.cache.table cache_key loaded;
+                    Driver_lsp_cache.replace ctx.cache.table cache_key loaded;
                     Loaded (loaded, fingerprint))))
 
 let root_canonical ctx file =

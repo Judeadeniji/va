@@ -264,10 +264,9 @@ let cached ~table target ~documents ~uri ~dep_paths ~text ~analyze diags =
       key ~uri ~text ~buffers
         ~deps:(List.map (fun path -> (path, dep_text path)) dep_paths)
     in
-    match Hashtbl.find_opt table key with
+    match Driver_lsp_cache.find_opt table key with
     | Some result -> result
     | None ->
         let result = recover target ~text ~analyze diags in
-        if Hashtbl.length table > 128 then Hashtbl.clear table;
-        Hashtbl.replace table key result;
+        Driver_lsp_cache.replace table key result;
         result
