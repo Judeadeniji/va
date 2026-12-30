@@ -1,5 +1,6 @@
-(* Package manifest: va.toml parsing and SemVer checks. Registry
-   resolution, fetching, hashes, and va.lock: Driver_package_ops. *)
+(* Package manifest: va.toml schema checks over Driver_toml (the
+   tomli port), and SemVer checks. Registry resolution, fetching,
+   hashes, and va.lock: Driver_package_ops. *)
 
 type dep = {
   dname : string;
@@ -48,29 +49,6 @@ let write_file path text =
 let between c lo hi = c >= lo && c <= hi
 let words text = String.split_on_char ' ' text
 
-let quoted_values text =
-  let rec go acc = function
-    | _ :: v :: rest -> go (v :: acc) rest
-    | _ -> List.rev acc
-  in
-  go [] (String.split_on_char '"' text)
-
-let extract_key value key =
-  let rec go = function
-    | a :: b :: rest ->
-        let a = String.trim a in
-        if
-          String.ends_with ~suffix:(key ^ " =") a
-          || String.ends_with ~suffix:(key ^ "=") a
-        then Some b
-        else go (b :: rest)
-    | _ -> None
-  in
-  go (String.split_on_char '"' value)
-
-(* Target predicates in [target.'cfg(...)'.dependencies]: os/arch/
-   family/endian/pointer_width comparisons, bare unix/windows, and
-   all/any/not. Anything else errors plainly, never silently dropped. *)
 let eval_cfg (target : Va_base.Target.t) text =
   let os = Va_base.Target.os_to_string target.os in
   let arch = Va_base.Target.arch_to_string target.arch in
@@ -185,87 +163,6 @@ let eval_cfg (target : Va_base.Target.t) text =
 
 (* [Deps false]: target section not matching this target; entries are
    still parsed and checked, just not used for this build. *)
-type section =
-  | Root
-  | Extension
-  | Package
-  | Deps of bool * string option
-  | Native
-  | Alias
-  | Targets
-  | Unknown_section
-
-let classify_section (target : Va_base.Target.t) header errors =
-  let unsupported () =
-    errors :=
-      Printf.sprintf
-        "error[E0202]: unsupported section %s in va.toml, so nothing in it \
-         would take effect. Supported sections are [package], [dependencies], \
-         [alias], [native], [targets], and target-specific dependencies like \
-         [target.'cfg(os = \"linux\")'.dependencies]"
-        header
-      :: !errors;
-    Unknown_section
-  in
-  match header with
-  | "[package]" -> Package
-  | h when String.starts_with ~prefix:"[x-" h -> Extension
-  | "[dependencies]" -> Deps (true, None)
-  | "[native]" -> Native
-  | "[alias]" -> Alias
-  | "[targets]" -> Targets
-  | _ ->
-      let prefix = "[target." and suffix = ".dependencies]" in
-      if
-        String.starts_with ~prefix header
-        && String.ends_with ~suffix header
-        && String.length header > String.length prefix + String.length suffix
-      then
-        let middle =
-          String.trim
-            (String.sub header (String.length prefix)
-               (String.length header - String.length prefix
-              - String.length suffix))
-        in
-        let len = String.length middle in
-        let unquoted =
-          if
-            len >= 2
-            && ((middle.[0] = '\'' && middle.[len - 1] = '\'')
-               || (middle.[0] = '"' && middle.[len - 1] = '"'))
-          then Some (String.sub middle 1 (len - 2))
-          else None
-        in
-        match unquoted with
-        | Some inner
-          when String.starts_with ~prefix:"cfg(" inner
-               && String.ends_with ~suffix:")" inner -> (
-            match
-              eval_cfg target (String.sub inner 4 (String.length inner - 5))
-            with
-            | Ok matches -> Deps (matches, Some inner)
-            | Error msg ->
-                errors := msg :: !errors;
-                Unknown_section)
-        | _ -> (
-            (* Cargo-style triple: [target.x86_64-linux.dependencies]. *)
-            match Va_base.Target.parse middle with
-            | Some wanted ->
-                let abi_matches =
-                  (* An ABI in the section name must match; without one,
-                     any ABI for that arch and OS matches. *)
-                  match String.split_on_char '-' middle with
-                  | [ _; _; _ ] -> wanted.abi = target.Va_base.Target.abi
-                  | _ -> true
-                in
-                Deps
-                  ( wanted.os = target.Va_base.Target.os
-                    && wanted.arch = target.Va_base.Target.arch
-                    && abi_matches,
-                    Some middle )
-            | None -> unsupported ())
-      else unsupported ()
-
 let is_hex text =
   text <> ""
   && String.for_all
@@ -318,100 +215,6 @@ let dep_pin_errors dep =
   in
   git_errors @ url_errors
 
-let parse_dep errors key value =
-  let bare =
-    if String.contains value '{' then None
-    else match quoted_values value with v :: _ -> Some v | [] -> None
-  in
-  let is_version_text v =
-    v <> ""
-    && (between v.[0] '0' '9' || List.mem v.[0] [ '^'; '~'; '>'; '<'; '=' ])
-  in
-  let known = words "path version git rev tag branch url sha256" in
-  (if String.contains value '{' then
-     let inner =
-       match (String.index_opt value '{', String.rindex_opt value '}') with
-       | Some a, Some b when b > a -> String.sub value (a + 1) (b - a - 1)
-       | _ -> ""
-     in
-     List.iter
-       (fun part ->
-         match String.split_on_char '=' part with
-         | k :: _ ->
-             let k = String.trim k in
-             if k <> "" && not (List.mem k known) then
-               errors :=
-                 Printf.sprintf
-                   "error[E0202]: dependency `%s` has unknown key `%s` in \
-                    va.toml. Known keys: %s"
-                   key k (String.concat ", " known)
-                 :: !errors
-         | [] -> ())
-       (String.split_on_char ',' inner));
-  let rev = extract_key value "rev" and tag = extract_key value "tag" in
-  (match (rev, tag) with
-  | Some _, Some _ ->
-      errors :=
-        Printf.sprintf
-          "error[E0202]: dependency `%s` sets both rev and tag in va.toml. \
-           Keep only the one that should be checked out"
-          key
-        :: !errors
-  | _ -> ());
-  let dep =
-    {
-      dname = key;
-      dpath =
-        (match extract_key value "path" with
-        | Some _ as p -> p
-        | None -> (
-            match bare with
-            | Some v when is_version_text v -> None
-            | other -> other));
-      dversion_req =
-        (match extract_key value "version" with
-        | Some _ as r -> r
-        | None -> (
-            match bare with
-            | Some v when is_version_text v -> Some v
-            | _ -> None));
-      dgit = extract_key value "git";
-      drev = (match rev with Some _ as r -> r | None -> tag);
-      dbranch = extract_key value "branch";
-      durl = extract_key value "url";
-      dsha256 = extract_key value "sha256";
-      dtarget = None;
-    }
-  in
-  let sources =
-    List.filter_map
-      (fun (label, present) -> if present then Some label else None)
-      [
-        ("path", dep.dpath <> None);
-        ("git", dep.dgit <> None);
-        ("url", dep.durl <> None);
-      ]
-  in
-  (match sources with
-  | _ :: _ :: _ ->
-      errors :=
-        Printf.sprintf
-          "error[E0202]: dependency `%s` sets %s in va.toml, so it is not \
-           clear where it comes from. Keep only one source"
-          key
-          (String.concat " and " sources)
-        :: !errors
-  | [] when dep.dversion_req = None ->
-      errors :=
-        Printf.sprintf
-          "error[E0202]: dependency `%s` in va.toml does not say where it \
-           comes from. Give it a path, a version, a git URL with a pinned rev \
-           or tag, or a tarball url with a sha256"
-          key
-        :: !errors
-  | _ -> ());
-  dep
-
 let stdlib_names_for_manifest =
   [
     "builtin";
@@ -434,307 +237,506 @@ let stdlib_names_for_manifest =
     "sys";
   ]
 
+(* The manifest resolver proper. va.toml is parsed as TOML by
+   Driver_toml (the tomli port); this walk checks the parsed table
+   against the manifest schema. Unknown root keys warn, unknown
+   sections and wrong types error, and every diagnostic names the
+   fix. Dependencies are for third-party and local packages only:
+   standard library packages resolve by name with no declaration. *)
 let parse_manifest_text ?(target = Va_base.Target.default) text =
-  let section = ref Root in
-  let entry = ref None and bin = ref None and legacy_entry = ref None in
-  let warnings = ref [] in
-  let edit_distance a b =
-    let la = String.length a and lb = String.length b in
-    let prev = Array.init (lb + 1) (fun j -> j) in
-    for i = 1 to la do
-      let cur = Array.make (lb + 1) i in
-      for j = 1 to lb do
-        let cost = if a.[i - 1] = b.[j - 1] then 0 else 1 in
-        cur.(j) <-
-          min (min (prev.(j) + 1) (cur.(j - 1) + 1)) (prev.(j - 1) + cost)
-      done;
-      Array.blit cur 0 prev 0 (lb + 1)
-    done;
-    prev.(lb)
+  let empty_manifest warnings =
+    {
+      mname = None;
+      mversion = None;
+      medition = None;
+      mdeps = [];
+      mall_deps = [];
+      mnative_libs = [];
+      mdefault_target = None;
+      msupported_targets = [];
+      mcheck_targets = None;
+      mentry = None;
+      mbin = None;
+      mlegacy_package_entry = None;
+      maliases = [];
+      mwarnings = warnings;
+    }
   in
-  let suggest key known =
-    match
-      List.sort compare (List.map (fun k -> (edit_distance key k, k)) known)
-    with
-    | (d, k) :: _ when d <= 2 -> Printf.sprintf "; did you mean `%s`?" k
-    | _ -> ""
+  (* A UTF-8 byte order mark is common in editor-written files; TOML
+     itself does not allow one, so strip it before parsing. *)
+  let text =
+    if String.starts_with ~prefix:"\xef\xbb\xbf" text then
+      String.sub text 3 (String.length text - 3)
+    else text
   in
-  let name = ref None and version = ref None and edition = ref None in
-  let deps = ref [] and all_deps = ref [] and aliases = ref [] in
-  let native_libs = ref [] and errors = ref [] in
-  let default_target = ref None and supported_targets = ref [] in
-  let check_targets = ref None in
-  List.iter
-    (fun raw ->
-      let line = String.trim raw in
-      if line = "" || String.starts_with ~prefix:"#" line then ()
-      else if String.starts_with ~prefix:"[" line then
-        let header =
-          match String.rindex_opt line ']' with
-          | Some close -> String.sub line 0 (close + 1)
-          | None -> line
+  match Driver_toml.loads text with
+  | Error e ->
+      ( empty_manifest [],
+        [
+          Printf.sprintf "error[E0202]: invalid va.toml: %s"
+            (Driver_toml.format_error e);
+        ] )
+  | Ok root ->
+      let errors = ref [] and warnings = ref [] in
+      let error fmt =
+        Printf.ksprintf (fun msg -> errors := msg :: !errors) fmt
+      in
+      let name = ref None and version = ref None and edition = ref None in
+      let entry = ref None and bin = ref None and legacy_entry = ref None in
+      let deps = ref [] and all_deps = ref [] and aliases = ref [] in
+      let native_libs = ref [] in
+      let default_target = ref None and supported_targets = ref [] in
+      let check_targets = ref None in
+      let edit_distance a b =
+        let la = String.length a and lb = String.length b in
+        let prev = Array.init (lb + 1) (fun j -> j) in
+        for i = 1 to la do
+          let cur = Array.make (lb + 1) i in
+          for j = 1 to lb do
+            let cost = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+            cur.(j) <-
+              min (min (prev.(j) + 1) (cur.(j - 1) + 1)) (prev.(j - 1) + cost)
+          done;
+          Array.blit cur 0 prev 0 (lb + 1)
+        done;
+        prev.(lb)
+      in
+      let suggest key known =
+        match
+          List.sort compare (List.map (fun k -> (edit_distance key k, k)) known)
+        with
+        | (d, k) :: _ when d <= 2 -> Printf.sprintf "; did you mean `%s`?" k
+        | _ -> ""
+      in
+      let as_string what = function
+        | Driver_toml.String v -> Some v
+        | value ->
+            error
+              "error[E0202]: %s in va.toml must be a quoted string, not a \
+               value of type %s"
+              what
+              (Driver_toml.type_name value);
+            None
+      in
+      let set_string r key value =
+        match as_string (Printf.sprintf "`%s`" key) value with
+        | Some "" -> error "error[E0202]: `%s` in va.toml must not be empty" key
+        | Some v -> r := Some v
+        | None -> ()
+      in
+      (* entry/bin stay inside the package: a relative path whose
+         normalized form never climbs above the package root. *)
+      let set_path r label value =
+        match as_string (Printf.sprintf "`%s`" label) value with
+        | None -> ()
+        | Some v ->
+            let escapes =
+              let rec go depth = function
+                | [] -> false
+                | ("" | ".") :: rest -> go depth rest
+                | ".." :: rest -> depth = 0 || go (depth - 1) rest
+                | _ :: rest -> go (depth + 1) rest
+              in
+              go 0 (String.split_on_char '/' v)
+            in
+            if v = "" || (not (Filename.is_relative v)) || escapes then
+              error
+                "error[E0202]: `%s` in va.toml must be a quoted relative path \
+                 inside the package, for example %s = \"lib.va\""
+                label label
+            else r := Some v
+      in
+      let parse_dep key value =
+        let is_version_text v =
+          v <> ""
+          && (between v.[0] '0' '9'
+             || List.mem v.[0] [ '^'; '~'; '>'; '<'; '=' ])
         in
-        section := classify_section target header errors
-      else
-        match String.split_on_char '=' line with
-        | key :: rest -> (
-            let key = String.trim key in
-            let value = String.concat "=" rest in
-            match !section with
-            | Deps (included, predicate) ->
-                (* Standard library packages resolve by name with no
-                   declaration. A dependency entry named like one is
-                   both a stdlib import and a declared alias, which
-                   made resolution depend on which rule fired first;
-                   dependencies are for third-party and local
-                   packages, so this is an error, not an alias. *)
-                (if List.mem key stdlib_names_for_manifest then
-                   errors :=
-                     Printf.sprintf
-                       "error[E0202]: dependency `%s` in va.toml names a \
-                        standard library package. Standard library \
-                        packages need no declaration: remove this entry \
-                        and import it directly with @import(\"%s\"). \
-                        Dependencies are for third-party and local \
-                        packages; to depend on a different package, \
-                        give it an alias that is not a standard \
-                        library name"
-                       key key
-                     :: !errors);
-                let dep =
-                  { (parse_dep errors key value) with dtarget = predicate }
-                in
-                (* Every target's dependencies are recorded for the
-                   lockfile and pin-checked; only the active target's
-                   are built or resolved. *)
-                all_deps := dep :: !all_deps;
-                if included then
-                  if List.exists (fun d -> d.dname = key) !deps then
-                    errors :=
-                      Printf.sprintf
-                        "error[E0202]: duplicate dependency alias `%s` in \
-                         va.toml for this target. Rename one of them, or make \
-                         their target predicates disjoint"
-                        key
-                      :: !errors
-                  else deps := dep :: !deps
-                else errors := dep_pin_errors dep @ !errors
-            | Alias -> (
-                (* Import shorthand only: [alias] name = "long/target".
-                   The name may not shadow a standard library package
-                   or repeat; dependency collisions are checked where
-                   both lists are known. *)
-                match quoted_values value with
-                | target :: _ when target <> "" ->
-                    if List.mem key stdlib_names_for_manifest then
-                      errors :=
-                        Printf.sprintf
-                          "error[E0202]: alias `%s` in va.toml names a \
-                           standard library package, so @import(\"%s\") \
-                           would mean two things. Rename the alias"
-                          key key
-                        :: !errors
-                    else if List.mem_assoc key !aliases then
-                      errors :=
-                        Printf.sprintf
-                          "error[E0202]: duplicate alias `%s` in va.toml \
-                           [alias]. Keep one target for the name"
-                          key
-                        :: !errors
-                    else aliases := (key, target) :: !aliases
-                | _ ->
-                    errors :=
-                      Printf.sprintf
-                        "error[E0202]: alias `%s` in va.toml [alias] must \
-                         be a quoted import target, for example %s = \
-                         \"src/shared/utils\" or %s = \"mem\""
-                        key key key
-                      :: !errors)
-            | Native ->
-                if key = "libs" then native_libs := quoted_values value
-                else
-                  errors :=
-                    Printf.sprintf
-                      "error[E0202]: unknown key `%s` in [native] in va.toml. \
-                       The only supported key is libs, for example libs = \
-                       [\"m\"]"
-                      key
-                    :: !errors
-            | Targets -> (
-                match key with
-                | "default" -> (
-                    match quoted_values value with
-                    | v :: _ -> (
-                        match String.split_on_char '-' v with
-                        | [ _; _; _ ] -> (
-                            match Va_base.Target.parse v with
-                            | Some t when Va_base.Target.valid_abi t.os t.abi ->
-                                if !default_target <> None then
-                                  errors :=
-                                    "error[E0202]: [targets] default is \
-                                     set                                      \
-                                     twice in va.toml. Keep one \
-                                     default                                      \
-                                     target triple" :: !errors
-                                else default_target := Some v
-                            | Some _ ->
-                                errors :=
-                                  Printf.sprintf
-                                    "error[E0202]: [targets] default `%s` \
-                                     in                                      \
-                                     va.toml names an ABI that does \
-                                     not                                      \
-                                     exist for that OS. Linux takes \
-                                     gnu,                                      \
-                                     musl, or none; Windows takes msvc \
-                                     or                                      \
-                                     none; other systems take none"
-                                    v
-                                  :: !errors
-                            | None ->
-                                errors :=
-                                  Printf.sprintf
-                                    "error[E0202]: [targets] default `%s` \
-                                     in                                      \
-                                     va.toml is not a target triple. \
-                                     Write                                      \
-                                     a full triple, for example default \
-                                     =                                      \
-                                     \"x86_64-linux-gnu\""
-                                    v
-                                  :: !errors)
-                        | _ ->
-                            errors :=
-                              Printf.sprintf
-                                "error[E0202]: [targets] default `%s` \
-                                 in                                  va.toml \
-                                 must be a full triple \
-                                 including                                  \
-                                 the ABI, for example default \
-                                 =                                  \
-                                 \"x86_64-linux-gnu\" \
-                                 or                                  \
-                                 \"x86_64-linux-none\""
-                                v
-                              :: !errors)
-                    | [] ->
-                        errors :=
-                          "error[E0202]: [targets] default in va.toml \
-                           needs                            a quoted full \
-                           triple, for example default \
-                           =                            \"x86_64-linux-gnu\""
-                          :: !errors)
-                | "supported" ->
-                    supported_targets := quoted_values value;
-                    List.iter
-                      (fun v ->
+        let fields =
+          match value with
+          | Driver_toml.String bare ->
+              if is_version_text bare then [ ("version", bare) ]
+              else [ ("path", bare) ]
+          | Driver_toml.Table table ->
+              let known = words "path version git rev tag branch url sha256" in
+              List.filter_map
+                (fun (k, v) ->
+                  if not (List.mem k known) then (
+                    error
+                      "error[E0202]: dependency `%s` has unknown key `%s` in \
+                       va.toml. Known keys: %s"
+                      key k (String.concat ", " known);
+                    None)
+                  else
+                    match
+                      as_string
+                        (Printf.sprintf "dependency `%s` key `%s`" key k)
+                        v
+                    with
+                    | Some v -> Some (k, v)
+                    | None -> None)
+                table.entries
+          | value ->
+              error
+                "error[E0202]: dependency `%s` in va.toml must be a quoted \
+                 version or path, or a table like { path = \"../%s\" }, not a \
+                 %s"
+                key key
+                (Driver_toml.type_name value);
+              []
+        in
+        let field k = List.assoc_opt k fields in
+        let rev = field "rev" and tag = field "tag" in
+        (match (rev, tag) with
+        | Some _, Some _ ->
+            error
+              "error[E0202]: dependency `%s` sets both rev and tag in va.toml. \
+               Keep only the one that should be checked out"
+              key
+        | _ -> ());
+        let dep =
+          {
+            dname = key;
+            dpath = field "path";
+            dversion_req = field "version";
+            dgit = field "git";
+            drev = (match rev with Some _ as r -> r | None -> tag);
+            dbranch = field "branch";
+            durl = field "url";
+            dsha256 = field "sha256";
+            dtarget = None;
+          }
+        in
+        let sources =
+          List.filter_map
+            (fun (label, present) -> if present then Some label else None)
+            [
+              ("path", dep.dpath <> None);
+              ("git", dep.dgit <> None);
+              ("url", dep.durl <> None);
+            ]
+        in
+        (match sources with
+        | _ :: _ :: _ ->
+            error
+              "error[E0202]: dependency `%s` sets %s in va.toml, so it is not \
+               clear where it comes from. Keep only one source"
+              key
+              (String.concat " and " sources)
+        | [] when dep.dversion_req = None ->
+            error
+              "error[E0202]: dependency `%s` in va.toml does not say where it \
+               comes from. Give it a path, a version, a git URL with a pinned \
+               rev or tag, or a tarball url with a sha256"
+              key
+        | _ -> ());
+        dep
+      in
+      let add_deps ~included ~predicate table =
+        List.iter
+          (fun (key, value) ->
+            if List.mem key stdlib_names_for_manifest then
+              error
+                "error[E0202]: dependency `%s` in va.toml names a standard \
+                 library package. Standard library packages need no \
+                 declaration: remove this entry and import it directly with \
+                 @import(\"%s\"). Dependencies are for third-party and local \
+                 packages; to depend on a different package, give it an alias \
+                 that is not a standard library name"
+                key key;
+            let dep = { (parse_dep key value) with dtarget = predicate } in
+            all_deps := dep :: !all_deps;
+            if included then
+              if List.exists (fun d -> d.dname = key) !deps then
+                error
+                  "error[E0202]: duplicate dependency alias `%s` in va.toml \
+                   for this target. Rename one of them, or make their target \
+                   predicates disjoint"
+                  key
+              else deps := dep :: !deps
+            else errors := dep_pin_errors dep @ !errors)
+          table.Driver_toml.entries
+      in
+      let unsupported_section header =
+        error
+          "error[E0202]: unsupported section %s in va.toml, so nothing in it \
+           would take effect. Supported sections are [package], \
+           [dependencies], [alias], [native], [targets], and target-specific \
+           dependencies like [target.'cfg(os = \"linux\")'.dependencies]"
+          header
+      in
+      let as_table header = function
+        | Driver_toml.Table table -> Some table
+        | value ->
+            error
+              "error[E0202]: %s in va.toml must be a table, not a %s. Write it \
+               as a [%s] section"
+              header
+              (Driver_toml.type_name value)
+              header;
+            None
+      in
+      let string_array what = function
+        | Driver_toml.Array values ->
+            List.filter_map
+              (fun value ->
+                match value with
+                | Driver_toml.String v -> Some v
+                | value ->
+                    error
+                      "error[E0202]: %s in va.toml must be an array of quoted \
+                       strings, not %s values"
+                      what
+                      (Driver_toml.type_name value);
+                    None)
+              values
+        | value ->
+            error
+              "error[E0202]: %s in va.toml must be an array of quoted strings, \
+               for example %s = [\"m\"], not a %s"
+              what what
+              (Driver_toml.type_name value);
+            []
+      in
+      let handle_targets table =
+        List.iter
+          (fun (key, value) ->
+            match key with
+            | "default" -> (
+                match as_string "`default`" value with
+                | None -> ()
+                | Some v -> (
+                    match String.split_on_char '-' v with
+                    | [ _; _; _ ] -> (
                         match Va_base.Target.parse v with
-                        | Some t
-                          when List.length (String.split_on_char '-' v) = 3
-                               && Va_base.Target.valid_abi t.os t.abi ->
-                            ()
-                        | _ ->
-                            errors :=
-                              Printf.sprintf
-                                "error[E0202]: [targets] supported \
-                                 entry                                  `%s` \
-                                 in va.toml is not a valid full target triple \
-                                 including the ABI, for example \
-                                 \"x86_64-linux-gnu\" or \"x86_64-linux-none\""
-                                v
-                              :: !errors)
-                      !supported_targets
-                | "check" -> (
-                    match quoted_values value with
-                    | (("all" | "host" | "none") as v) :: _ ->
-                        check_targets := Some v
+                        | Some t when Va_base.Target.valid_abi t.os t.abi ->
+                            default_target := Some v
+                        | Some _ ->
+                            error
+                              "error[E0202]: [targets] default `%s` in va.toml \
+                               names an ABI that does not exist for that OS. \
+                               Linux takes gnu, musl, or none; Windows takes \
+                               msvc or none; other systems take none"
+                              v
+                        | None ->
+                            error
+                              "error[E0202]: [targets] default `%s` in va.toml \
+                               is not a target triple. Write a full triple, \
+                               for example default = \"x86_64-linux-gnu\""
+                              v)
                     | _ ->
-                        errors :=
-                          "error[E0202]: [targets] check in va.toml must be \
-                           \"all\", \"host\", or \"none\", for example check = \
-                           \"all\"" :: !errors)
-                | _ ->
-                    errors :=
-                      Printf.sprintf
-                        "error[E0202]: unknown key `%s` in [targets] \
-                         in                          va.toml. Supported keys \
-                         are default, supported, and \
-                         check,                          for example default = \
-                         \"x86_64-linux-gnu\""
-                        key
-                      :: !errors)
-            | Extension -> ()
-            | (Root | Package) as sec -> (
-                let known = words "name version edition entry bin" in
-                let quoted = quoted_values value in
-                let set_path r label =
-                  match quoted with
-                  | v :: _ when v <> "" && not (Filename.is_relative v = false)
-                    ->
-                      r := Some v
-                  | _ ->
-                      errors :=
-                        Printf.sprintf
-                          "error[E0202]: `%s` in va.toml must be a quoted \
-                           relative path inside the package, for example %s = \
-                           \"lib.va\""
-                          label label
-                        :: !errors
-                in
-                match key with
-                | "name" | "version" | "edition" -> (
-                    match quoted with
-                    | v :: _ -> (
-                        match key with
-                        | "name" -> name := Some v
-                        | "version" -> version := Some v
-                        | _ -> edition := Some v)
-                    | [] ->
-                        errors :=
-                          Printf.sprintf
-                            "error[E0202]: `%s` in va.toml must be a quoted \
-                             string"
-                            key
-                          :: !errors)
-                | "entry" when sec = Package ->
-                    (match quoted with
-                    | v :: _ -> legacy_entry := Some v
-                    | [] -> legacy_entry := Some "");
-                    warnings :=
-                      "warning[W0202]: `entry` under [package] in va.toml is \
-                       deprecated; entry belongs in the root table. Run `va \
-                       fix va.toml` to move it. This becomes an error in VA \
-                       0.2.0" :: !warnings
-                | "entry" -> set_path entry "entry"
-                | "bin" when sec = Root -> set_path bin "bin"
-                | _ when sec = Root && String.starts_with ~prefix:"x-" key -> ()
-                | _ ->
-                    warnings :=
-                      Printf.sprintf
-                        "warning[W0202]: unknown key `%s` in va.toml%s. It is \
-                         ignored; extension keys start with `x-`"
-                        key (suggest key known)
-                      :: !warnings)
-            | Unknown_section -> ())
-        | [] -> ())
-    (String.split_on_char '\n' text);
-  ( {
-      mname = !name;
-      mversion = !version;
-      medition = !edition;
-      mdeps = List.rev !deps;
-      mall_deps = List.rev !all_deps;
-      mnative_libs = !native_libs;
-      mdefault_target = !default_target;
-      msupported_targets = !supported_targets;
-      mcheck_targets = !check_targets;
-      mentry = !entry;
-      mbin = !bin;
-      mlegacy_package_entry = !legacy_entry;
-      maliases = List.rev !aliases;
-      mwarnings = List.rev !warnings;
-    },
-    List.rev !errors )
+                        error
+                          "error[E0202]: [targets] default `%s` in va.toml \
+                           must be a full triple including the ABI, for \
+                           example default = \"x86_64-linux-gnu\" or \
+                           \"x86_64-linux-none\""
+                          v))
+            | "supported" ->
+                supported_targets := string_array "`supported`" value;
+                List.iter
+                  (fun v ->
+                    match Va_base.Target.parse v with
+                    | Some t
+                      when List.length (String.split_on_char '-' v) = 3
+                           && Va_base.Target.valid_abi t.os t.abi ->
+                        ()
+                    | _ ->
+                        error
+                          "error[E0202]: [targets] supported entry `%s` in \
+                           va.toml is not a valid full target triple including \
+                           the ABI, for example \"x86_64-linux-gnu\" or \
+                           \"x86_64-linux-none\""
+                          v)
+                  !supported_targets
+            | "check" -> (
+                match as_string "`check`" value with
+                | Some (("all" | "host" | "none") as v) ->
+                    check_targets := Some v
+                | Some _ ->
+                    error
+                      "error[E0202]: [targets] check in va.toml must be \
+                       \"all\", \"host\", or \"none\", for example check = \
+                       \"all\""
+                | None -> ())
+            | _ ->
+                error
+                  "error[E0202]: unknown key `%s` in [targets] in va.toml. \
+                   Supported keys are default, supported, and check, for \
+                   example default = \"x86_64-linux-gnu\""
+                  key)
+          table.Driver_toml.entries
+      in
+      let handle_target_table table =
+        List.iter
+          (fun (key, value) ->
+            let included_and_predicate =
+              if
+                String.starts_with ~prefix:"cfg(" key
+                && String.ends_with ~suffix:")" key
+              then (
+                match
+                  eval_cfg target (String.sub key 4 (String.length key - 5))
+                with
+                | Ok matches -> Some (matches, Some key)
+                | Error msg ->
+                    errors := msg :: !errors;
+                    None)
+              else
+                (* Cargo-style triple: [target.x86_64-linux.dependencies]. *)
+                match Va_base.Target.parse key with
+                | Some wanted ->
+                    let abi_matches =
+                      match String.split_on_char '-' key with
+                      | [ _; _; _ ] -> wanted.abi = target.Va_base.Target.abi
+                      | _ -> true
+                    in
+                    Some
+                      ( wanted.os = target.Va_base.Target.os
+                        && wanted.arch = target.Va_base.Target.arch
+                        && abi_matches,
+                        Some key )
+                | None ->
+                    unsupported_section (Printf.sprintf "[target.%s]" key);
+                    None
+            in
+            match (included_and_predicate, as_table "target" value) with
+            | Some (included, predicate), Some sub ->
+                List.iter
+                  (fun (sub_key, sub_value) ->
+                    if sub_key = "dependencies" then
+                      match as_table "dependencies" sub_value with
+                      | Some deps_table ->
+                          add_deps ~included ~predicate deps_table
+                      | None -> ()
+                    else
+                      unsupported_section
+                        (Printf.sprintf "[target.%s.%s]" key sub_key))
+                  sub.entries
+            | _ -> ())
+          table.Driver_toml.entries
+      in
+      let handle_package table =
+        List.iter
+          (fun (key, value) ->
+            match key with
+            | "name" -> set_string name key value
+            | "version" -> set_string version key value
+            | "edition" -> set_string edition key value
+            | "entry" ->
+                (match as_string "`entry`" value with
+                | Some v -> legacy_entry := Some v
+                | None -> legacy_entry := Some "");
+                warnings :=
+                  "warning[W0202]: `entry` under [package] in va.toml is \
+                   deprecated; entry belongs in the root table. Run `va fix \
+                   va.toml` to move it. This becomes an error in VA 0.2.0"
+                  :: !warnings
+            | _ when String.starts_with ~prefix:"x-" key -> ()
+            | _ ->
+                warnings :=
+                  Printf.sprintf
+                    "warning[W0202]: unknown key `%s` in va.toml%s. It is \
+                     ignored; extension keys start with `x-`"
+                    key
+                    (suggest key (words "name version edition entry bin"))
+                  :: !warnings)
+          table.Driver_toml.entries
+      in
+      List.iter
+        (fun (key, value) ->
+          match (key, value) with
+          | "name", _ -> set_string name key value
+          | "version", _ -> set_string version key value
+          | "edition", _ -> set_string edition key value
+          | "entry", _ -> set_path entry "entry" value
+          | "bin", _ -> set_path bin "bin" value
+          | "package", _ -> (
+              match as_table "package" value with
+              | Some table -> handle_package table
+              | None -> ())
+          | "dependencies", _ -> (
+              match as_table "dependencies" value with
+              | Some table -> add_deps ~included:true ~predicate:None table
+              | None -> ())
+          | "alias", _ -> (
+              match as_table "alias" value with
+              | Some table ->
+                  List.iter
+                    (fun (alias, target_value) ->
+                      match
+                        as_string
+                          (Printf.sprintf "alias `%s`" alias)
+                          target_value
+                      with
+                      | Some target when target <> "" ->
+                          if List.mem alias stdlib_names_for_manifest then
+                            error
+                              "error[E0202]: alias `%s` in va.toml names a \
+                               standard library package, so @import(\"%s\") \
+                               would mean two things. Rename the alias"
+                              alias alias
+                          else aliases := (alias, target) :: !aliases
+                      | _ ->
+                          error
+                            "error[E0202]: alias `%s` in va.toml [alias] must \
+                             be a quoted import target, for example %s = \
+                             \"src/shared/utils\" or %s = \"mem\""
+                            alias alias alias)
+                    table.entries
+              | None -> ())
+          | "native", _ -> (
+              match as_table "native" value with
+              | Some table ->
+                  List.iter
+                    (fun (k, v) ->
+                      if k = "libs" then native_libs := string_array "`libs`" v
+                      else
+                        error
+                          "error[E0202]: unknown key `%s` in [native] in \
+                           va.toml. The only supported key is libs, for \
+                           example libs = [\"m\"]"
+                          k)
+                    table.entries
+              | None -> ())
+          | "targets", _ -> (
+              match as_table "targets" value with
+              | Some table -> handle_targets table
+              | None -> ())
+          | "target", _ -> (
+              match as_table "target" value with
+              | Some table -> handle_target_table table
+              | None -> ())
+          | _ when String.starts_with ~prefix:"x-" key -> ()
+          | _, Driver_toml.Table _ ->
+              unsupported_section (Printf.sprintf "[%s]" key)
+          | _, Driver_toml.Array (Driver_toml.Table _ :: _) ->
+              unsupported_section (Printf.sprintf "[[%s]]" key)
+          | _ ->
+              warnings :=
+                Printf.sprintf
+                  "warning[W0202]: unknown key `%s` in va.toml%s. It is \
+                   ignored; extension keys start with `x-`"
+                  key
+                  (suggest key (words "name version edition entry bin"))
+                :: !warnings)
+        root.entries;
+      ( {
+          mname = !name;
+          mversion = !version;
+          medition = !edition;
+          mdeps = List.rev !deps;
+          mall_deps = List.rev !all_deps;
+          mnative_libs = !native_libs;
+          mdefault_target = !default_target;
+          msupported_targets = !supported_targets;
+          mcheck_targets = !check_targets;
+          mentry = !entry;
+          mbin = !bin;
+          mlegacy_package_entry = !legacy_entry;
+          maliases = List.rev !aliases;
+          mwarnings = List.rev !warnings;
+        },
+        List.rev !errors )
 
 let parse_manifest ?target path =
   match read_file path with
