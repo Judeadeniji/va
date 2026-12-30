@@ -642,6 +642,7 @@ let emit ?(sanitize = []) (t : Target.t) =
        else Llvm_emit_runtime_host.emit t);
       Llvm_emit_runtime_cancel.emit t;
       Llvm_emit_runtime_tsan.emit ~sanitize t;
+      Llvm_emit_runtime_vec.emit t;
       Printf.sprintf
         {|define internal void @__va_write_str(ptr %%p, i%d %%n) {
 entry:

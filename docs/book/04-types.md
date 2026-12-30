@@ -334,9 +334,49 @@ the lane size and its alignment is that size up to 64 bytes, the
 same on every target: `vec(f64, 8)` is 64 bytes, 64-aligned.
 Allocators honor alignments up to `mem.max_align`, which is 64.
 
-Status note: safe slice loads and stores, shuffle, select, and
-reductions are not implemented yet. Elementwise operations,
-literals, splat, indexing, masks, and `@bit_cast` work today.
+Moving lanes between memory and a vector in safe code goes through
+a slice. `@vec_load(vec(T, N), xs, offset)` reads `N` lanes starting
+at `offset`, and `@vec_store(xs, offset, v)` writes them back. Both
+check that `offset + N` does not pass the end of the slice, in every
+build mode including release-fast, and panic with the offset, lane
+count, and slice length when it would. The offset needs no
+alignment: loading at offset 1 is defined behavior, not a panic and
+not undefined behavior. A load accepts a read-only slice
+(`[]const T`); a store needs a writable one, and storing into
+`[]const T` is a compile error. For a mask, the slice holds scalar
+`bool` values, one byte each: loading gathers them into packed
+lanes and storing scatters them back as exactly 0 or 1 bytes.
+
+```va
+fn main(): i32 {
+    var xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    const v = @vec_load(vec(f32, 4), xs[0..8], 1)
+    @vec_store(xs[0..8], 4, v + @splat(vec(f32, 4), 10.0))
+    if v[0] != 2.0 || v[3] != 5.0 { return 1 }
+    if xs[4] != 12.0 || xs[7] != 15.0 { return 2 }
+    return 42
+}
+```
+
+This exits with status 42. Loading four lanes from a three-element
+slice panics instead, in every mode:
+
+```text
+thread 0 panicked: index out of bounds: vector offset 0 with 4 lanes exceeds slice length 3
+```
+
+Raw vector access through a pointer (`*p`, `@unaligned_load`,
+`@unaligned_store`, and the volatile forms) requires an `unsafe`
+block, like scalar raw access, and the diagnostic names `@vec_load`
+or `@vec_store` as the safe alternative. Inside `unsafe` you own
+bounds, lifetime, and alignment: an aligned dereference of a
+misaligned vector pointer is undefined behavior under the usual
+unsafe rules, and `@unaligned_load` is the defined way to read
+misaligned memory.
+
+Status note: shuffle, select, and reductions are not implemented
+yet. Elementwise operations, literals, splat, indexing, masks,
+`@bit_cast`, and safe slice loads and stores work today.
 
 ## Strings are not byte slices
 

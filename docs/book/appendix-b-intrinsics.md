@@ -38,6 +38,8 @@ expected type, the annotation or return type, and is required there.
 | `@truncate` | `@truncate(x: integer): T` | Keep the low bits, discard the rest. Never panics. | no |
 | `@bit_cast` | `@bit_cast(x: U): T` | Reinterpret the bits of x as T. Same size required. Safe only when both types are valid for every bit pattern and have no padding; otherwise requires `unsafe`. | conditional |
 | `@splat` | `@splat(vec(T, N), x: T): vec(T, N)` | Vector with every lane equal to x. | no |
+| `@vec_load` | `@vec_load(vec(T, N), xs: []const T, offset: integer): vec(T, N)` | Load N lanes from a slice at offset. Bounds-checked in every mode; no alignment required. | no |
+| `@vec_store` | `@vec_store(xs: []T, offset: integer, v: vec(T, N)): void` | Store the lanes of v into a slice at offset. Bounds-checked in every mode; the slice must not be read-only; no alignment required. | no |
 | `@ptr_cast` | `@ptr_cast(p: *U or integer): *T or integer` | Reinterpret a pointer as pointing to a different type. | yes |
 | `@align_cast` | `@align_cast(p: *U): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
 | `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer. | no |
@@ -58,9 +60,11 @@ expected type, the annotation or return type, and is required there.
 Status notes, verified against the current compiler:
 
 - `@volatile_load` and `@volatile_store` do not currently require an
-  `unsafe` block, unlike the other raw-memory intrinsics. Treat them as
-  unsafe anyway: a volatile access through a bad pointer is still a bad
-  access. This may tighten in a future release.
+  `unsafe` block for scalar types, unlike the other raw-memory
+  intrinsics. A vector volatile load or store does require one; in
+  safe code use `@vec_load` and `@vec_store`. Treat the scalar forms
+  as unsafe anyway: a volatile access through a bad pointer is still
+  a bad access. This may tighten in a future release.
 - `@unchecked_index` works on slices. Indexing an array value directly
   currently fails in code generation; pass a slice (`xs[0..2]`) instead.
 

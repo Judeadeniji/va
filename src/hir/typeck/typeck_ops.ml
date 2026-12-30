@@ -122,7 +122,13 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
         in
         if ctx.unsafe_depth = 0 && not callback_place then
           error ctx "E0400" span
-            "raw pointer dereference requires an unsafe block";
+            (match hx.ety with
+            | Hir.Ty_pointer (Hir.Ty_vec _ as vty)
+            | Hir.Ty_many_pointer (Hir.Ty_vec _ as vty) ->
+                "raw pointer dereference of a " ^ Hir_pp.ty_to_string vty
+                ^ " requires an unsafe block. In safe code, move vectors \
+                   through a slice with @vec_load and @vec_store"
+            | _ -> "raw pointer dereference requires an unsafe block");
         match hx.ety with
         | Hir.Ty_pointer inner
         | Hir.Ty_many_pointer inner
@@ -610,6 +616,19 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | _ ->
             arity_error 2;
             (None, None, []))
+    | "vec_load" -> (
+        match args with
+        | [ a; xs; off ] -> (
+            match type_arg_of a with
+            | Some t -> (Some t, None, [ xs; off ])
+            | None ->
+                error ctx "E0318" span
+                  "@vec_load takes a vector type first, for example \
+                   @vec_load(vec(f32, 4), xs, 0)";
+                (None, None, [ xs; off ]))
+        | _ ->
+            arity_error 3;
+            (None, None, []))
     | "splat" | "drop_value" | "frozen_size" | "frozen_copy" -> (
         match args with
         | [ a; v ] -> (
@@ -629,10 +648,23 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
     | _ -> (None, None, args)
   in
   let hargs : Hir.expr list =
+    let expecteds = Typeck_ops_vec.expected_args name ty_arg expected in
     List.mapi
       (fun i a ->
-        check_expr ctx env ~expected:(if i = 0 then expected else None) a)
+        let arg_expected =
+          match expecteds with
+          | Some exps -> (
+              match List.nth_opt exps i with Some e -> e | None -> None)
+          | None -> if i = 0 then expected else None
+        in
+        check_expr ctx env ~expected:arg_expected a)
       value_args
+  in
+  let vec_result =
+    match name with
+    | "vec_load" | "vec_store" ->
+        Typeck_ops_vec.check ctx span name ty_arg args hargs
+    | _ -> None
   in
   let one_arg () =
     match hargs with
@@ -811,7 +843,14 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | None, _ -> Hir.Ty_invalid)
     | "unaligned_load" -> (
         if ctx.unsafe_depth = 0 then
-          error ctx "E0400" span "@unaligned_load requires an unsafe block";
+          error ctx "E0400" span
+            (match hargs with
+            | [ { ety = Hir.Ty_pointer (Hir.Ty_vec _ as vty); _ } ]
+            | [ { ety = Hir.Ty_many_pointer (Hir.Ty_vec _ as vty); _ } ] ->
+                "@unaligned_load of a " ^ Hir_pp.ty_to_string vty
+                ^ " requires an unsafe block. In safe code, load from a slice \
+                   with @vec_load(" ^ Hir_pp.ty_to_string vty ^ ", xs, offset)"
+            | _ -> "@unaligned_load requires an unsafe block");
         match one_arg () with
         | Some arg -> (
             match arg.ety with
@@ -822,7 +861,13 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | None -> Hir.Ty_invalid)
     | "unaligned_store" -> (
         if ctx.unsafe_depth = 0 then
-          error ctx "E0400" span "@unaligned_store requires an unsafe block";
+          error ctx "E0400" span
+            (match hargs with
+            | { ety = Hir.Ty_pointer (Hir.Ty_vec _); _ } :: _
+            | { ety = Hir.Ty_many_pointer (Hir.Ty_vec _); _ } :: _ ->
+                "@unaligned_store of a vector requires an unsafe block. In \
+                 safe code, store to a slice with @vec_store(xs, offset, v)"
+            | _ -> "@unaligned_store requires an unsafe block");
         match hargs with
         | [ _; _ ] -> Hir.Ty_void
         | _ ->
@@ -844,6 +889,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span "@drop_value requires an unsafe block";
         Hir.Ty_void
+    | "vec_load" | "vec_store" -> (
+        match vec_result with Some (t, _, _) -> t | None -> Hir.Ty_invalid)
     | "splat" -> (
         match (ty_arg, hargs) with
         | Some (Hir.Ty_vec (lane, _) as vty), [ arg ] ->
@@ -857,6 +904,16 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
     | "frozen_size" -> Hir.Ty_int Hir.I64
     | "frozen_copy" -> Hir.Ty_void
     | "volatile_load" -> (
+        (if ctx.unsafe_depth = 0 then
+           match hargs with
+           | [ { ety = Hir.Ty_pointer (Hir.Ty_vec _ as vty); _ } ]
+           | [ { ety = Hir.Ty_many_pointer (Hir.Ty_vec _ as vty); _ } ] ->
+               error ctx "E0400" span
+                 ("@volatile_load of a " ^ Hir_pp.ty_to_string vty
+                ^ " requires an unsafe block. In safe code, load from a slice \
+                   with @vec_load(" ^ Hir_pp.ty_to_string vty ^ ", xs, offset)"
+                 )
+           | _ -> ());
         match one_arg () with
         | Some arg -> (
             match arg.ety with
@@ -866,6 +923,14 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                 Hir.Ty_invalid)
         | None -> Hir.Ty_invalid)
     | "volatile_store" -> (
+        (if ctx.unsafe_depth = 0 then
+           match hargs with
+           | { ety = Hir.Ty_pointer (Hir.Ty_vec _); _ } :: _
+           | { ety = Hir.Ty_many_pointer (Hir.Ty_vec _); _ } :: _ ->
+               error ctx "E0400" span
+                 "@volatile_store of a vector requires an unsafe block. In \
+                  safe code, store to a slice with @vec_store(xs, offset, v)"
+           | _ -> ());
         match hargs with
         | [ ptr; value ] ->
             (match ptr.ety with
@@ -902,6 +967,11 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
           (if Typeck_mem_gate.intrinsic_value ctx name t then "true"
            else "false")
     | _ -> field
+  in
+  let field, hargs =
+    match vec_result with
+    | Some (_, vec_field, vec_hargs) -> (vec_field, vec_hargs)
+    | None -> (field, hargs)
   in
   let result_desc =
     match name_of_result with

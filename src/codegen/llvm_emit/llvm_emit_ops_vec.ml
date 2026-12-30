@@ -1,0 +1,159 @@
+open Va_hir
+open Va_mir
+module T = Llvm_emit_type
+module S = Llvm_emit_state
+module V = Llvm_emit_value
+
+let assign_typed st (result : Mir.value option) expr =
+  match result with
+  | None -> S.line st ("  " ^ expr)
+  | Some r -> S.line st (Printf.sprintf "  %%v%d = %s" r.Mir.vid expr)
+
+let assign st (result : Mir.value option) op =
+  match result with
+  | None -> ()
+  | Some r ->
+      if op = "%v" ^ string_of_int r.Mir.vid then ()
+      else if not (String.contains op ' ') then
+        st.S.aliases <- (r.Mir.vid, op) :: st.S.aliases
+      else assign_typed st result op
+
+let tsan_check st ptr_op is_write =
+  if st.S.env.sanitize_thread then
+    S.line st
+      (Printf.sprintf "  call void @__va_tsan_access(ptr %s, i32 %d)" ptr_op
+         (if is_write then 1 else 0))
+
+(* Slice pointer and length, with the length widened to i64 so the
+   bounds check below is exact for every offset type and target. *)
+let slice_parts st (xs : Mir.value) =
+  let ctx = st.S.env.ctx in
+  let ll = T.llvm_ty ctx xs.Mir.vty in
+  let ptr = S.fresh st in
+  S.line st
+    (Printf.sprintf "  %s = extractvalue %s %s, 0" ptr ll (S.operand st xs));
+  let len = S.fresh st in
+  S.line st
+    (Printf.sprintf "  %s = extractvalue %s %s, 1" len ll (S.operand st xs));
+  let len64 =
+    V.convert st
+      { xs with Mir.vty = Hir.Ty_int Hir.Usize }
+      len (Hir.Ty_int Hir.I64)
+  in
+  (ptr, len64)
+
+(* Bounds check for a vector slice access: [offset + lanes <= len],
+   checked in every mode. The comparison is done as
+   [len < lanes || offset > len - lanes] in unsigned i64, so a
+   negative signed offset (sign-extended, hence huge unsigned) and an
+   offset near the top of usize both panic instead of wrapping. *)
+let check_bounds st unwind offset lanes len64 =
+  let ctx = st.S.env.ctx in
+  let offset64 =
+    V.convert st offset (S.operand st offset) (Hir.Ty_int Hir.I64)
+  in
+  let too_short = S.fresh st in
+  S.line st (Printf.sprintf "  %s = icmp ult i64 %s, %d" too_short len64 lanes);
+  let room = S.fresh st in
+  S.line st (Printf.sprintf "  %s = sub i64 %s, %d" room len64 lanes);
+  let past = S.fresh st in
+  S.line st (Printf.sprintf "  %s = icmp ugt i64 %s, %s" past offset64 room);
+  let bad = S.fresh st in
+  S.line st (Printf.sprintf "  %s = or i1 %s, %s" bad too_short past);
+  S.branch_on_with st bad unwind (fun () ->
+      S.emit_panic_loc st;
+      S.line st
+        (Printf.sprintf
+           "  call void @__va_panic_set_vec_bounds%s(i64 %s, i64 %d, i64 %s, \
+            %s)"
+           (if T.is_signed_int offset.Mir.vty then "_signed" else "")
+           offset64 lanes len64 (S.fn_name_args st)));
+  ignore ctx;
+  offset64
+
+let elem_ptr st base lane offset64 index =
+  let ctx = st.S.env.ctx in
+  let at = S.fresh st in
+  S.line st (Printf.sprintf "  %s = add i64 %s, %d" at offset64 index);
+  let bits = T.ptr_bits ctx in
+  let at =
+    if bits = 64 then at
+    else
+      let narrow = S.fresh st in
+      S.line st (Printf.sprintf "  %s = trunc i64 %s to i%d" narrow at bits);
+      narrow
+  in
+  let lane = if lane = Hir.Ty_bool then Hir.Ty_int Hir.U8 else lane in
+  let ptr = S.fresh st in
+  S.line st
+    (Printf.sprintf "  %s = getelementptr %s, ptr %s, i%d %s" ptr
+       (T.llvm_ty ctx lane) base bits at);
+  ptr
+
+let vec_load st result ty_arg xs offset unwind =
+  let ctx = st.S.env.ctx in
+  match ty_arg with
+  | Some (Hir.Ty_vec (lane, lanes) as vty) ->
+      let base, len64 = slice_parts st xs in
+      let offset64 = check_bounds st unwind offset lanes len64 in
+      let start = elem_ptr st base lane offset64 0 in
+      tsan_check st start false;
+      if lane = Hir.Ty_bool then (
+        (* Gather: scalar bool is one byte, the mask is packed bits. *)
+        let acc = ref "zeroinitializer" in
+        for i = 0 to lanes - 1 do
+          let ptr = elem_ptr st base (Hir.Ty_int Hir.U8) offset64 i in
+          let byte = S.fresh st in
+          S.line st (Printf.sprintf "  %s = load i8, ptr %s, align 1" byte ptr);
+          let bit = S.fresh st in
+          S.line st (Printf.sprintf "  %s = icmp ne i8 %s, 0" bit byte);
+          let next = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = insertelement %s %s, i1 %s, i32 %d" next
+               (T.llvm_ty ctx vty) !acc bit i);
+          acc := next
+        done;
+        assign st result !acc)
+      else
+        (* Align 1: an unaligned offset is defined behavior. *)
+        assign_typed st result
+          (Printf.sprintf "load %s, ptr %s, align 1" (T.llvm_ty ctx vty) start)
+  | _ -> (
+      match result with
+      | Some r -> assign st result (T.zero ctx r.Mir.vty)
+      | None -> ())
+
+let vec_store st xs offset v unwind =
+  let ctx = st.S.env.ctx in
+  match v.Mir.vty with
+  | Hir.Ty_vec (lane, lanes) ->
+      let base, len64 = slice_parts st xs in
+      let offset64 = check_bounds st unwind offset lanes len64 in
+      let start = elem_ptr st base lane offset64 0 in
+      tsan_check st start true;
+      if lane = Hir.Ty_bool then
+        (* Scatter: write exactly 0 or 1 bytes. *)
+        for i = 0 to lanes - 1 do
+          let bit = S.fresh st in
+          S.line st
+            (Printf.sprintf "  %s = extractelement %s %s, i32 %d" bit
+               (T.llvm_ty ctx v.Mir.vty) (S.operand st v) i);
+          let byte = S.fresh st in
+          S.line st (Printf.sprintf "  %s = zext i1 %s to i8" byte bit);
+          let ptr = elem_ptr st base (Hir.Ty_int Hir.U8) offset64 i in
+          S.line st (Printf.sprintf "  store i8 %s, ptr %s, align 1" byte ptr)
+        done
+      else
+        S.line st
+          (Printf.sprintf "  store %s %s, ptr %s, align 1"
+             (T.llvm_ty ctx v.Mir.vty) (S.operand st v) start)
+  | _ -> ()
+
+let intrinsic st result name ty_arg _field args unwind =
+  match (name, args) with
+  | "vec_load", [ xs; offset ] -> vec_load st result ty_arg xs offset unwind
+  | "vec_store", [ xs; offset; v ] -> vec_store st xs offset v unwind
+  | _ -> (
+      match result with
+      | Some r -> assign st result (T.zero st.S.env.ctx r.Mir.vty)
+      | None -> ())

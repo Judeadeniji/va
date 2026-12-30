@@ -186,7 +186,8 @@ const intrinsicNames = [
   "truncate", "bit_cast", "ptr_cast", "align_cast", "byte_swap", "clz",
   "ctz", "pop_count", "rotate_left", "rotate_right", "volatile_load",
   "volatile_store", "unaligned_load", "unaligned_store", "unchecked_index",
-  "is_error", "frobnicate",
+  "is_error", "name_of", "variant_of", "splat", "vec_load", "vec_store",
+  "frobnicate",
 ];
 const intrinsicTokens = tokenize(
   intrinsicNames.map((n) => `const v_${n} = @${n}(x)`).join("\n"),

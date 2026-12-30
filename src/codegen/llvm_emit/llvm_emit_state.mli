@@ -67,6 +67,10 @@ val panic_branch : state -> int option -> string -> unit
     through to the returned continuation label. Caller emits the condition
     branch itself via [branch_on]. *)
 
+val branch_on_with : state -> string -> int option -> (unit -> unit) -> unit
+(** Like [branch_on], but the callback emits the panic-recording call in the
+    panic block, for messages built from runtime values. *)
+
 val branch_on : state -> string -> int option -> string -> unit
 (** [branch_on st cond unwind msg]: if [cond] panic with [msg] following
     [unwind], else continue in a fresh block. *)

@@ -103,3 +103,103 @@ elementwise and saturating ops, masks, bit_cast, alignment.
   > EOF
   $ ../../src/main.exe run broadcast.va 2>&1 | head -1
   error[E0305]: cannot add i32 to vec(i32, 4). Broadcast the scalar first: v + @splat(vec(i32, 4), 1)
+
+SIMD stage 2, part 1: safe slice load/store is bounds-checked in
+every mode, a read-only slice rejects stores, and raw or unaligned
+vector access requires unsafe. The bounds program is the design's
+section 12 test 1 (with io.IoError, the current error type name);
+the pass case is its unaligned-offset companion.
+
+  $ cat > loadstore.va <<'EOF'
+  > fn main(): i32 {
+  >     var xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+  >     const v = @vec_load(vec(f32, 4), xs[0..8], 1)
+  >     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+  >     @vec_store(xs[0..8], 2, vec(f32, 4) { 9.0, 10.0, 11.0, 12.0 })
+  >     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+  >     const w = @vec_load(vec(f32, 4), xs[0..8], 4)
+  >     if w[3] != 8.0 { return 3 }
+  >     var flags: [6]bool = [true, false, true, true, false, true]
+  >     const m = @vec_load(vec(bool, 4), flags[0..6], 1)
+  >     if m[0] || !m[1] || !m[2] || m[3] { return 4 }
+  >     @vec_store(flags[0..6], 2, vec(bool, 4) { false, false, true, false })
+  >     if flags[2] || flags[3] || !flags[4] || flags[5] { return 5 }
+  >     const ro: [4]f32 = [1.0, 2.0, 3.0, 4.0]
+  >     const u = @vec_load(vec(f32, 4), ro[0..4], 0)
+  >     if u[3] != 4.0 { return 6 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run loadstore.va; echo "exit=$?"
+  exit=42
+  $ ../../src/main.exe run --mode release-fast loadstore.va; echo "exit=$?"
+  exit=42
+  $ cat > vecbounds.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const io = @import("io")
+  > fn main(): void | io.IoError {
+  >     const xs: [3]f32 = [1.0, 2.0, 3.0]
+  >     const v = @vec_load(vec(f32, 4), xs[0..3], 0)
+  >     fmt.println("{}", [v[0]])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run vecbounds.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: index out of bounds: vector offset 0 with 4 lanes exceeds slice length 3 at vecbounds.va:5:15
+  $ ../../src/main.exe run --mode release-safe vecbounds.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: index out of bounds: vector offset 0 with 4 lanes exceeds slice length 3 at vecbounds.va:5:15
+  $ ../../src/main.exe run --mode release-fast vecbounds.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: index out of bounds: vector offset 0 with 4 lanes exceeds slice length 3 at vecbounds.va:5:15
+  $ cat > vecneg.va <<'EOF'
+  > fn main(): i32 {
+  >     const xs: [4]f32 = [1.0, 2.0, 3.0, 4.0]
+  >     const off: i32 = 0 - 1
+  >     const v = @vec_load(vec(f32, 4), xs[0..4], off)
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe run --mode release-fast vecneg.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: index out of bounds: vector offset -1 with 4 lanes exceeds slice length 4 at vecneg.va:4:15
+  $ cat > conststore.va <<'EOF'
+  > fn main(): i32 {
+  >     const xs: [4]f32 = [1.0, 2.0, 3.0, 4.0]
+  >     @vec_store(xs[0..4], 0, vec(f32, 4) { 5.0, 6.0, 7.0, 8.0 })
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check conststore.va 2>&1 | head -1
+  error[E0318]: cannot store into a read-only slice: @vec_store needs []f32, got []const f32
+  $ cat > rawload.va <<'EOF'
+  > fn main(): i32 {
+  >     var v = vec(f32, 4) { 1.0, 2.0, 3.0, 4.0 }
+  >     const p: *vec(f32, 4) = &v
+  >     const w = @unaligned_load(p)
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check rawload.va 2>&1 | head -1
+  error[E0400]: @unaligned_load of a vec(f32, 4) requires an unsafe block. In safe code, load from a slice with @vec_load(vec(f32, 4), xs, offset)
+  $ cat > rawok.va <<'EOF'
+  > fn main(): i32 {
+  >     var xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+  >     const p: *vec(f32, 4) = unsafe { @ptr_cast(&xs[1]) }
+  >     const v = unsafe { @unaligned_load(p) }
+  >     if v[0] != 2.0 || v[3] != 5.0 { return 1 }
+  >     unsafe { @unaligned_store(p, vec(f32, 4) { 9.0, 10.0, 11.0, 12.0 }) }
+  >     if xs[1] != 9.0 || xs[4] != 12.0 { return 2 }
+  >     var m = vec(bool, 16) { true, false, true, false, false, false, false, false, false, false, false, false, false, false, false, true }
+  >     var bytes: [2]u8 = [0, 0]
+  >     const bp: *vec(bool, 16) = unsafe { @ptr_cast(&bytes[0]) }
+  >     unsafe { @unaligned_store(bp, m) }
+  >     if bytes[0] != 5 || bytes[1] != 128 { return 3 }
+  >     const q = unsafe { *bp }
+  >     if !q[0] || !q[15] || q[1] { return 4 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run rawok.va; echo "exit=$?"
+  exit=42

@@ -434,6 +434,8 @@ let intrinsic st result name ty_arg field args unwind =
     r
   in
   match (name, args, result) with
+  | ("vec_load" | "vec_store"), _, _ ->
+      Llvm_emit_ops_vec.intrinsic st result name ty_arg field args unwind
   | "splat", [ a ], Some r -> (
       match r.Mir.vty with
       | Hir.Ty_vec (lane, n) ->

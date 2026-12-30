@@ -175,14 +175,14 @@ let propagate st =
     ret_zero ())
   else ret_zero ()
 
-let branch_on st cond unwind msg =
+let branch_on_with st cond unwind emit_panic =
   let panic_label = fresh_label st "panic" in
   let cont_label = fresh_label st "cont" in
   line st
     (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" cond panic_label
        cont_label);
   line st (panic_label ^ ":");
-  panic_set st msg;
+  emit_panic ();
   (match unwind with
   | Some bid ->
       st.panic_edges <- (bid, panic_label) :: st.panic_edges;
@@ -190,6 +190,9 @@ let branch_on st cond unwind msg =
   | None -> propagate st);
   line st (cont_label ^ ":");
   st.cur_label <- cont_label
+
+let branch_on st cond unwind msg =
+  branch_on_with st cond unwind (fun () -> panic_set st msg)
 
 let panic_branch st unwind msg =
   let cond = fresh st in

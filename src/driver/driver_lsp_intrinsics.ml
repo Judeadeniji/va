@@ -143,6 +143,26 @@ let all =
          from the expected type, the annotation or return type, and is \
          required. U and T must have the same size."
       ~snippet:"bit_cast($1)" ();
+    make ~name:"splat" ~signature:"@splat(vec(T, N), x: T): vec(T, N)"
+      ~doc:
+        "Vector with every lane equal to x. There is no implicit scalar \
+         broadcast; this is how a scalar becomes a vector."
+      ~snippet:"splat($1, $2)" ();
+    make ~name:"vec_load"
+      ~signature:
+        "@vec_load(vec(T, N), xs: []const T, offset: integer): vec(T, N)"
+      ~doc:
+        "Load N lanes from a slice starting at offset. Bounds-checked in every \
+         mode: offset + N must not exceed the slice length, or the program \
+         panics. No alignment is required; an unaligned offset is defined."
+      ~snippet:"vec_load($1, $2, $3)" ();
+    make ~name:"vec_store"
+      ~signature:"@vec_store(xs: []T, offset: integer, v: vec(T, N)): void"
+      ~doc:
+        "Store the lanes of v into a slice starting at offset. Bounds-checked \
+         in every mode, and the slice must not be read-only. No alignment is \
+         required; an unaligned offset is defined."
+      ~snippet:"vec_store($1, $2, $3)" ();
     make ~name:"ptr_cast"
       ~signature:"@ptr_cast(p: *U or integer): *T or integer"
       ~doc:
@@ -195,15 +215,17 @@ let all =
     make ~name:"volatile_load" ~signature:"@volatile_load(p: *T): T"
       ~doc:
         "Load through a pointer in a way the compiler must not cache, merge, \
-         or elide. For device registers. No unsafe block is required, but the \
-         pointer still has to be valid."
+         or elide. For device registers. No unsafe block is required for \
+         scalar types, but a vector load does require one; in safe code use \
+         @vec_load from a slice."
       ~snippet:"volatile_load($1)" ();
     make ~name:"volatile_store"
       ~signature:"@volatile_store(p: *T, value: T): void"
       ~doc:
         "Store through a pointer in a way the compiler must not cache, merge, \
-         or elide. For device registers. No unsafe block is required, but the \
-         pointer still has to be valid."
+         or elide. For device registers. No unsafe block is required for \
+         scalar types, but a vector store does require one; in safe code use \
+         @vec_store to a slice."
       ~snippet:"volatile_store($1, $2)" ();
     make ~name:"unchecked_index"
       ~signature:"@unchecked_index(xs: []T, i: integer): T"
