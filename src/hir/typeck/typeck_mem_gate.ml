@@ -146,6 +146,77 @@ let discriminant_values variants =
   in
   go (Some 0L) variants
 
+(* A struct field the current code could not name in a literal also
+   cannot be forged or inspected through its representation: zeroing,
+   byte reinterpretation, and safe [@bit_cast] would otherwise build
+   values the constructor never made (a forged [fs.File] descriptor, a
+   null sync token) or expose private state as bytes. Accessibility
+   mirrors [Typeck_types.check_field_vis]: private fields belong to
+   the defining module (including its generic instantiations),
+   [pub(package)] fields to the defining package. *)
+let field_accessible ctx path (field : Hir.field) =
+  let digest m = String.sub (Digest.to_hex (Digest.string m)) 0 8 in
+  let own_module head =
+    head = ctx.module_name || T.canonical_of ctx head = ctx.module_name
+  in
+  match field.Hir.fvis with
+  | Hir.Pub -> true
+  | Hir.Private -> (
+      match path with
+      | [ name ] -> (
+          match T.imported_instantiation_hash name with
+          | Some hash ->
+              T.in_instantiation ctx hash || hash = digest ctx.module_name
+          | None -> List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
+      | head :: _ :: _ -> T.is_instantiation_of ctx head || own_module head
+      | _ -> false)
+  | Hir.Pub_package -> (
+      match path with
+      | [ name ] -> (
+          match T.imported_instantiation_hash name with
+          | Some hash -> (
+              T.in_instantiation ctx hash
+              || List.exists
+                   (fun m -> digest m = hash)
+                   (ctx.module_name :: ctx.same_package_modules)
+              ||
+              match String.split_on_char '/' ctx.module_name with
+              | pkg :: _ :: _ -> hash_in_package ctx pkg hash
+              | _ -> false)
+          | None -> List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
+      | head :: _ :: _ -> T.is_same_package ctx head || own_module head
+      | _ -> false)
+
+let private_field_verdict ctx path ty fields =
+  match List.find_opt (fun f -> not (field_accessible ctx path f)) fields with
+  | Some field ->
+      Some
+        (invalid
+           "%s has a field that is not accessible here (`%s`), so its \
+            representation cannot be forged or inspected from this module; \
+            construct it through its constructor instead"
+           (ty_name ty) field.Hir.fname)
+  | None -> None
+
+(* A concrete generic instantiation whose fields are not visible at
+   this classification site cannot be proven forgeable or inspectable:
+   [Unknown] is reserved for type parameters, whose concrete type is
+   classified at instantiation. The defining module itself (and code
+   inside its instantiation) may still classify its own type. *)
+let bare_unknown_verdict ctx name ty =
+  match T.imported_instantiation_hash name with
+  | Some hash
+    when (not (T.in_instantiation ctx hash))
+         && hash
+            <> String.sub (Digest.to_hex (Digest.string ctx.module_name)) 0 8 ->
+      invalid
+        "%s is a generic instantiation whose fields are not visible \
+         here,          so its representation cannot be forged or inspected \
+         from this          module; construct it through its constructor \
+         instead"
+        (ty_name ty)
+  | _ -> Unknown
+
 let rec zero_valid_seen ctx seen ty =
   match ty with
   | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _ | Hir.Ty_char -> Valid
@@ -199,7 +270,10 @@ and zero_valid_named ctx seen path ty =
   else
     let seen = path :: seen in
     match T.struct_fields ctx path with
-    | Some fields -> field_verdicts (zero_valid_seen ctx seen) fields
+    | Some fields -> (
+        match private_field_verdict ctx path ty fields with
+        | Some verdict -> verdict
+        | None -> field_verdicts (zero_valid_seen ctx seen) fields)
     | None -> (
         match T.enum_variants ctx path with
         | Some (_is_error, variants) -> (
@@ -210,8 +284,14 @@ and zero_valid_named ctx seen path ty =
                 (List.combine variants values)
             in
             match zero_variant with
-            | Some (variant, _) ->
-                field_verdicts (zero_valid_seen ctx seen) variant.Hir.vpayload
+            | Some (variant, _) -> (
+                match
+                  private_field_verdict ctx path ty variant.Hir.vpayload
+                with
+                | Some verdict -> verdict
+                | None ->
+                    field_verdicts (zero_valid_seen ctx seen)
+                      variant.Hir.vpayload)
             | None ->
                 if List.exists (fun v -> v = None) values then
                   invalid
@@ -231,7 +311,7 @@ and zero_valid_named ctx seen path ty =
                 | Some _ -> Valid
                 | None -> (
                     match path with
-                    | [ _ ] -> Unknown
+                    | [ name ] -> bare_unknown_verdict ctx name ty
                     | [ "mem"; "Allocator" ]
                     | [ "io"; "Reader" ]
                     | [ "io"; "Writer" ]
@@ -284,7 +364,10 @@ and any_bits_named ctx seen path ty =
   else
     let seen = path :: seen in
     match T.struct_fields ctx path with
-    | Some fields -> field_verdicts (any_bits_seen ctx seen) fields
+    | Some fields -> (
+        match private_field_verdict ctx path ty fields with
+        | Some verdict -> verdict
+        | None -> field_verdicts (any_bits_seen ctx seen) fields)
     | None -> (
         match T.enum_variants ctx path with
         | Some _ ->
@@ -297,7 +380,7 @@ and any_bits_named ctx seen path ty =
             | Some target -> any_bits_seen ctx seen target
             | None -> (
                 match path with
-                | [ _ ] -> Unknown
+                | [ name ] -> bare_unknown_verdict ctx name ty
                 | _ ->
                     invalid
                       "%s is opaque here, so arbitrary bytes cannot be proven \
@@ -361,16 +444,20 @@ let rec no_padding_seen ctx seen ty =
         let seen = path :: seen in
         match T.struct_fields ctx path with
         | Some fields -> (
-            let tys = List.map (fun (f : Hir.field) -> f.Hir.fty) fields in
-            match fields_no_padding tys with
-            | Valid -> all_verdicts (List.map (no_padding_seen ctx seen) tys)
-            | v -> v)
+            match private_field_verdict ctx path ty fields with
+            | Some verdict -> verdict
+            | None -> (
+                let tys = List.map (fun (f : Hir.field) -> f.Hir.fty) fields in
+                match fields_no_padding tys with
+                | Valid ->
+                    all_verdicts (List.map (no_padding_seen ctx seen) tys)
+                | v -> v))
         | None -> (
             match alias_target ctx path with
             | Some target -> no_padding_seen ctx seen target
             | None -> (
                 match path with
-                | [ _ ] -> Unknown
+                | [ name ] -> bare_unknown_verdict ctx name ty
                 | _ ->
                     invalid
                       "%s is opaque here, so its padding cannot be proven \
@@ -637,7 +724,7 @@ let check_container_deinit ctx callee span =
         | owner :: "deinit" :: hash :: _
           when T.package_hash_matches ctx "collections" hash
                || hash_in_package ctx "collections" hash
-               && (owner = "List" || owner = "Map") ->
+                  && (owner = "List" || owner = "Map") ->
             error ctx "E0400" span
               (Printf.sprintf
                  "`%s.deinit()` requires an unsafe block: it invalidates \
