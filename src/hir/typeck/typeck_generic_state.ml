@@ -76,6 +76,7 @@ let pretty_segment name =
     in
     match List.rev (String.split_on_char '/' canonical) with
     | "index.va" :: dir :: _ -> dir
+    | "lib.va" :: "src" :: dir :: _ -> dir
     | file :: _ ->
         if String.ends_with ~suffix:".va" file then
           String.sub file 0 (String.length file - 3)

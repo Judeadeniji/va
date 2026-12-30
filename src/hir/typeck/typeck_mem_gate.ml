@@ -66,6 +66,7 @@ let alias_target ctx path =
 let is_mem_path segment =
   segment = "mem"
   || String.ends_with ~suffix:"/mem/index.va" segment
+  || String.ends_with ~suffix:"/mem/src/lib.va" segment
   || String.ends_with ~suffix:"/mem" segment
 
 let strip_internal segment =

@@ -119,9 +119,14 @@ let group_for_stem ~target ~literal ~dir ~stem =
     candidates
 
 let group_for_directory ~target ~literal ~dir =
-  group_of_candidates ~target ~literal
-    ~primary_hint:(Some (Filename.concat dir "index.va"))
-    (dir_va_files dir)
+  let lib = Filename.concat dir "src/lib.va" in
+  if Sys.file_exists lib then
+    group_of_candidates ~target ~literal ~primary_hint:(Some lib)
+      (dir_va_files (Filename.concat dir "src"))
+  else
+    group_of_candidates ~target ~literal
+      ~primary_hint:(Some (Filename.concat dir "index.va"))
+      (dir_va_files dir)
 
 (* Group around an already resolved file: entry points, dependency
    roots, and stdlib packages gain their target variants the same way

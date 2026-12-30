@@ -233,7 +233,7 @@ fmt.println("value {}", [42])?
   and a `fmt.write(bd, ...)` target. Hosted packages such
   as `net` are not written yet; `sync` has atomics only, and
   `thread.spawn`/`thread.scope` are compiler forms. Do not invent package APIs: if you
-  have not seen it in this book, in `stdlib/<pkg>/index.va`, or
+  have not seen it in this book, in `stdlib/<pkg>/src/lib.va`, or
   verified it with `va check`, it probably does not exist. An unknown
   import is one clear diagnostic (E0202), and an unknown member is
   E0203; believe them and stop, do not guess a second spelling.

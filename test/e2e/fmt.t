@@ -39,7 +39,7 @@ longer parsed.
   fmt=0
   $ ../../src/main.exe fmt --check stdlibfmt; echo check=$?
   check=0
-  $ grep -q "return struct" stdlibfmt/mem/index.va && grep -q "return struct" stdlibfmt/collections/index.va && echo struct-kept
+  $ grep -q "return struct" stdlibfmt/mem/src/lib.va && grep -q "return struct" stdlibfmt/collections/src/lib.va && echo struct-kept
   struct-kept
   $ cat > usestd.va <<'EOF'
   > const mem = @import("mem")
