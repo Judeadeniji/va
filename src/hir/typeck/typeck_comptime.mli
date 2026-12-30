@@ -6,6 +6,7 @@ type value =
   | VBool of bool
   | VStr of string
   | VArray of value list
+  | VVec of string option * value list
   | VRecord of string option * (string * value) list
 
 type fn_decl = string * Ast.fn_sig * Ast.block
@@ -17,6 +18,7 @@ val eval_result :
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
   ?type_pred:(string -> Ast.ty -> bool option) ->
+  ?vec_shape:(Ast.ty -> (string option * int) option) ->
   Ast.expr ->
   (value, string option) result
 (** D-MET-1 compile-time evaluation with step limit. [Error (Some msg)] is a
@@ -34,6 +36,7 @@ val eval :
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
   ?type_pred:(string -> Ast.ty -> bool option) ->
+  ?vec_shape:(Ast.ty -> (string option * int) option) ->
   Ast.expr ->
   value option
 
@@ -44,5 +47,6 @@ val eval_int :
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
   ?type_pred:(string -> Ast.ty -> bool option) ->
+  ?vec_shape:(Ast.ty -> (string option * int) option) ->
   Ast.expr ->
   int64 option

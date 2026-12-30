@@ -225,6 +225,7 @@ type const_value =
   | CBool of bool
   | CStr of string
   | CArray of const_value list
+  | CVec of string option * const_value list
   | CRecord of string option * (string * const_value) list
 
 (* What an exported name is. Bindings carry their kind, initializer, and

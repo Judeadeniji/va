@@ -293,6 +293,7 @@ let rec value_nodes = function
   | Typeck_comptime.VInt _ | VFloat _ | VBool _ -> 1
   | VStr s -> 1 + String.length s
   | VArray elems -> 1 + List.fold_left (fun a v -> a + value_nodes v) 0 elems
+  | VVec (_, elems) -> 1 + List.fold_left (fun a v -> a + value_nodes v) 0 elems
   | VRecord (_, fields) ->
       1 + List.fold_left (fun a (_, v) -> a + value_nodes v) 0 fields
 
@@ -355,6 +356,28 @@ let rec expr_of_value st span (ty : Ast.ty option) (v : Typeck_comptime.value) :
             (List.map2 (fun t e -> expr_of_value st span t e) elem_tys elems);
         espan = span;
       }
+  | VVec (_, elems) -> (
+      match ty with
+      | Some
+          ({ Ast.tdesc = Ast.Ty_applied ([ vec_id ], [ lane_ty; _ ]); _ } as
+           vec_ty)
+        when vec_id.name = "vec" ->
+          {
+            Ast.edesc =
+              Ast.Expr_vec
+                ( vec_ty,
+                  List.map
+                    (fun e -> expr_of_value st span (Some lane_ty) e)
+                    elems );
+            espan = span;
+          }
+      | _ ->
+          {
+            Ast.edesc =
+              Ast.Expr_list
+                (List.map (fun e -> expr_of_value st span None e) elems);
+            espan = span;
+          })
   | VRecord (Some "null", []) -> { Ast.edesc = Ast.Expr_null; espan = span }
   | VRecord (Some "void", []) -> name_expr [ "void" ]
   | VRecord (name, []) ->

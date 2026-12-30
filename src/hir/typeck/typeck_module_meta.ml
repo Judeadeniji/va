@@ -15,6 +15,8 @@ let rec const_of_value = function
   | Typeck_comptime.VBool b -> Hir.CBool b
   | Typeck_comptime.VStr s -> Hir.CStr s
   | Typeck_comptime.VArray values -> Hir.CArray (List.map const_of_value values)
+  | Typeck_comptime.VVec (lane, values) ->
+      Hir.CVec (lane, List.map const_of_value values)
   | Typeck_comptime.VRecord (name, fields) ->
       Hir.CRecord (name, List.map (fun (n, v) -> (n, const_of_value v)) fields)
 
@@ -24,6 +26,8 @@ let rec value_of_const = function
   | Hir.CBool b -> Typeck_comptime.VBool b
   | Hir.CStr s -> Typeck_comptime.VStr s
   | Hir.CArray values -> Typeck_comptime.VArray (List.map value_of_const values)
+  | Hir.CVec (lane, values) ->
+      Typeck_comptime.VVec (lane, List.map value_of_const values)
   | Hir.CRecord (name, fields) ->
       Typeck_comptime.VRecord
         (name, List.map (fun (n, v) -> (n, value_of_const v)) fields)

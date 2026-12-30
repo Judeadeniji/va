@@ -202,7 +202,18 @@ let emit_instr st (instr : Mir.instr) =
                  | _ -> "0")
                  aop)
       | Ast.Not | Ast.Bit_not ->
-          assign_typed st result (Printf.sprintf "xor %s %s, -1" ll aop)
+          let ones =
+            match a.Mir.vty with
+            | Hir.Ty_vec (lane, n) ->
+                "<"
+                ^ String.concat ", "
+                    (List.init n (fun _ ->
+                         T.llvm_ty ctx lane
+                         ^ if lane = Hir.Ty_bool then " true" else " -1"))
+                ^ ">"
+            | _ -> "-1"
+          in
+          assign_typed st result (Printf.sprintf "xor %s %s, %s" ll aop ones)
       | Ast.Addr | Ast.Deref -> assign st result aop)
   | Mir.Call (callee, args, kind) -> (
       match result with

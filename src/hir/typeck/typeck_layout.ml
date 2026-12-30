@@ -281,3 +281,32 @@ let layout_of_ast_ty ctx (ty : Ast.ty) =
 let offset_of_ast_ty ctx (ty : Ast.ty) field =
   let scratch = { ctx with diags = ref [] } in
   field_offset scratch (T.resolve_ty scratch ty) field
+
+(* Vector shape for the comptime evaluator: lane type name and lane
+   count of a written type, through aliases. *)
+let vec_shape_of_ast_ty ctx (ty : Ast.ty) =
+  let scratch = { ctx with diags = ref [] } in
+  match T.resolve_ty scratch ty with
+  | Hir.Ty_vec (lane, n) ->
+      let lane_name =
+        match lane with
+        | Hir.Ty_bool -> Some "bool"
+        | Hir.Ty_float 32 -> Some "f32"
+        | Hir.Ty_float _ -> Some "f64"
+        | Hir.Ty_int w ->
+            Some
+              (match w with
+              | Hir.I8 -> "i8"
+              | Hir.I16 -> "i16"
+              | Hir.I32 -> "i32"
+              | Hir.I64 -> "i64"
+              | Hir.Isize -> "isize"
+              | Hir.U8 -> "u8"
+              | Hir.U16 -> "u16"
+              | Hir.U32 -> "u32"
+              | Hir.U64 -> "u64"
+              | Hir.Usize -> "usize")
+        | _ -> None
+      in
+      Some (lane_name, n)
+  | _ -> None

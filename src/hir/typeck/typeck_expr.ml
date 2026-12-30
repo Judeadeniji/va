@@ -302,6 +302,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
             ~layout:(Typeck_layout.layout_of_ast_ty ctx)
             ~offset:(Typeck_layout.offset_of_ast_ty ctx)
             ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
+            ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
             { Ast.edesc = Ast.Expr_comptime block; espan = span }
       with
       | Ok (Typeck_comptime.VInt n) ->
@@ -593,6 +594,11 @@ and hir_of_comptime_value ~expected ty value span =
           (mk Hir.Ty_str
              (Hir.Expr_literal (Hir.Lit_string, Printf.sprintf "%S" str))
              span)
+    | Hir.Ty_vec (lane, _), Typeck_comptime.VVec (_, elems)
+    | Hir.Ty_vec (lane, _), Typeck_comptime.VArray elems ->
+        let helems = List.map (fun v -> go lane v) elems in
+        if List.exists Option.is_none helems then None
+        else Some (mk ty (Hir.Expr_list (List.filter_map Fun.id helems)) span)
     | Hir.Ty_array (n, elem), Typeck_comptime.VArray elems ->
         let helems = List.map (fun v -> go elem v) elems in
         if List.exists Option.is_none helems then None
@@ -631,7 +637,7 @@ and hir_of_comptime_value ~expected ty value span =
                   ( Option.map (String.split_on_char '.') name,
                     List.filter_map Fun.id hfields ))
                span)
-    | _, Typeck_comptime.VArray elems ->
+    | _, Typeck_comptime.VVec (_, elems) | _, Typeck_comptime.VArray elems ->
         let helems = List.map (fun v -> go Hir.Ty_invalid v) elems in
         if List.exists Option.is_none helems then None
         else

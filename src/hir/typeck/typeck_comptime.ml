@@ -10,15 +10,17 @@ type value = Typeck_comptime_env.value =
   | VBool of bool
   | VStr of string
   | VArray of value list
+  | VVec of string option * value list
   | VRecord of string option * (string * value) list
 
 type fn_decl = string * Ast.fn_sig * Ast.block
 
 open Typeck_comptime_arith
 open Typeck_comptime_env
+module CV = Typeck_comptime_vec
 
 let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
-    expr =
+    ?vec_shape expr =
   let steps = ref 0 in
   let step () =
     incr steps;
@@ -31,6 +33,46 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
     match List.assoc_opt name consts with
     | Some v -> Some (tag_width (List.assoc_opt name const_widths) (of_value v))
     | None -> None
+  in
+  (* Vector shape of a written type: the caller's resolver knows
+     aliases ([@splat(Wide, x)]), the written [vec(T, N)] form is
+     read directly. *)
+  let vec_shape_of_ty (ty : Ast.ty) =
+    match vec_shape with
+    | Some resolve -> (
+        match resolve ty with
+        | Some _ as shape -> shape
+        | None -> (
+            match ty.Ast.tdesc with
+            | Ast.Ty_applied
+                ( [ vec_id ],
+                  [
+                    { Ast.tdesc = Ast.Ty_name [ lane ]; _ };
+                    { Ast.tdesc = Ast.Ty_literal lit; _ };
+                  ] )
+              when vec_id.name = "vec" -> (
+                match int_of_string_opt lit.Ast.ltext with
+                | Some n ->
+                    Some
+                      ( (if is_lane_name lane.name then Some lane.name else None),
+                        n )
+                | None -> None)
+            | _ -> None))
+    | None -> (
+        match ty.Ast.tdesc with
+        | Ast.Ty_applied
+            ( [ vec_id ],
+              [
+                { Ast.tdesc = Ast.Ty_name [ lane ]; _ };
+                { Ast.tdesc = Ast.Ty_literal lit; _ };
+              ] )
+          when vec_id.name = "vec" -> (
+            match int_of_string_opt lit.Ast.ltext with
+            | Some n ->
+                Some
+                  ((if is_lane_name lane.name then Some lane.name else None), n)
+            | None -> None)
+        | _ -> None)
   in
   let rec eval_expr (env : env) (e : Ast.expr) : ivalue =
     step ();
@@ -115,6 +157,8 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
                 | Some w -> wrap_in_width w (Int64.lognot n)
                 | None -> Int64.lognot n),
                 width )
+        | (Ast.Neg | Ast.Not | Ast.Bit_not), IVec (lane, elems) ->
+            CV.vec_unary op lane elems
         | _ -> raise Fail)
     | Ast.Expr_binary (op, a, b) -> eval_binary env op a b
     | Ast.Expr_if { if_cond; if_then; if_else; _ } -> (
@@ -125,7 +169,8 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
             | Some (Ast.Else_block blk) -> eval_block env blk
             | Some (Ast.Else_if e2) -> eval_expr env e2
             | None -> IInt (0L, None))
-        | IInt _ | IFloat _ | IStr _ | IArray _ | IRecord _ -> raise Fail)
+        | IInt _ | IFloat _ | IStr _ | IArray _ | IVec _ | IRecord _ ->
+            raise Fail)
     | Ast.Expr_while (_, cond, _, body) -> (
         let rec loop () =
           step ();
@@ -134,7 +179,8 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
               (try ignore (eval_block env body) with Continue -> ());
               loop ()
           | IBool false -> IInt (0L, None)
-          | IInt _ | IFloat _ | IStr _ | IArray _ | IRecord _ -> raise Fail
+          | IInt _ | IFloat _ | IStr _ | IArray _ | IVec _ | IRecord _ ->
+              raise Fail
         in
         try loop () with Break (Some v) -> v | Break None -> IInt (0L, None))
     | Ast.Expr_block blk | Ast.Expr_comptime blk -> eval_block env blk
@@ -157,7 +203,7 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
                     IInt
                       (check_in_width id.name (Int64.of_float f), Some id.name)
                 | IBool b -> IInt ((if b then 1L else 0L), Some id.name)
-                | IStr _ | IArray _ | IRecord _ -> raise Fail)
+                | IStr _ | IArray _ | IVec _ | IRecord _ -> raise Fail)
             | _ -> raise Fail)
         | Ast.Expr_name [ id ]
           when id.name = "f32" || id.name = "f64" || id.name = "bool" -> (
@@ -192,7 +238,11 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
             | None -> raise Fail)
         | _ -> raise Fail)
     | Ast.Expr_list elems -> IArray (List.map (eval_expr env) elems)
-    | Ast.Expr_vec (_, elems) -> IArray (List.map (eval_expr env) elems)
+    | Ast.Expr_vec (ty, elems) ->
+        let lane =
+          match vec_shape_of_ty ty with Some (lane, _) -> lane | None -> None
+        in
+        IVec (lane, List.map (fun e -> tag_lane lane (eval_expr env e)) elems)
     | Ast.Expr_record (name, fields) ->
         IRecord
           ( Option.map
@@ -249,7 +299,17 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
         | IArray elems, IInt (i, _) -> (
             match List.nth_opt elems (Int64.to_int i) with
             | Some v -> v
-            | None -> raise Fail)
+            | None ->
+                fail_msg
+                  ("index " ^ Int64.to_string i
+                 ^ " is out of bounds at compile time"))
+        | IVec (_, elems), IInt (i, _) -> (
+            match List.nth_opt elems (Int64.to_int i) with
+            | Some v -> v
+            | None ->
+                fail_msg
+                  ("index " ^ Int64.to_string i
+                 ^ " is out of bounds at compile time"))
         | IStr str, IInt (i, _) ->
             let i = Int64.to_int i in
             if i < 0 || i >= String.length str then raise Fail
@@ -492,6 +552,28 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
         | Some pred -> (
             match pred name ty with Some b -> IBool b | None -> raise Fail)
         | None -> raise Fail)
+    | "splat", [ { Ast.edesc = Ast.Expr_type ty; _ }; x ] -> (
+        match vec_shape_of_ty ty with
+        | Some (lane, n) ->
+            let v = tag_lane lane (eval_expr env x) in
+            IVec (lane, List.init n (fun _ -> v))
+        | None -> raise Fail)
+    | "shuffle", [ a; b; mask ] -> (
+        match (eval_expr env a, eval_expr env b, eval_expr env mask) with
+        | IVec (lane, xs), IVec (_, ys), IArray indices ->
+            CV.shuffle_vec (lane, xs) ys indices
+        | _ -> raise Fail)
+    | "select", [ mask; a; b ] -> (
+        match (eval_expr env mask, eval_expr env a, eval_expr env b) with
+        | IVec (_, ms), IVec (lane, xs), IVec (_, ys) ->
+            CV.select_vec ms (lane, xs) ys
+        | _ -> raise Fail)
+    | ( ( "reduce_add" | "reduce_mul" | "reduce_min" | "reduce_max"
+        | "reduce_and" | "reduce_or" | "reduce_xor" ),
+        [ v ] ) -> (
+        match eval_expr env v with
+        | IVec (lane, elems) -> CV.reduce_vec name lane elems
+        | _ -> raise Fail)
     | _ -> raise Fail
   and eval_binary env op a b =
     match op with
@@ -499,41 +581,32 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
         match eval_expr env a with
         | IBool false -> IBool false
         | IBool true -> eval_expr env b
+        | IVec (lane, xs) -> (
+            match eval_expr env b with
+            | IVec (lane2, ys) -> CV.vec_binary op (lane, xs) (lane2, ys)
+            | _ -> raise Fail)
         | IInt _ | IFloat _ | IStr _ | IArray _ | IRecord _ -> raise Fail)
     | Ast.Or -> (
         match eval_expr env a with
         | IBool true -> IBool true
         | IBool false -> eval_expr env b
+        | IVec (lane, xs) -> (
+            match eval_expr env b with
+            | IVec (lane2, ys) -> CV.vec_binary op (lane, xs) (lane2, ys)
+            | _ -> raise Fail)
         | IInt _ | IFloat _ | IStr _ | IArray _ | IRecord _ -> raise Fail)
     | _ -> (
         match (eval_expr env a, eval_expr env b) with
-        | IInt (x, wx), IInt (y, wy) -> int_binary op (x, wx) (y, wy)
-        | IFloat x, IFloat y -> (
-            match op with
-            | Ast.Add -> IFloat (x +. y)
-            | Ast.Sub -> IFloat (x -. y)
-            | Ast.Mul -> IFloat (x *. y)
-            | Ast.Div -> IFloat (x /. y)
-            | Ast.Rem -> IFloat (mod_float x y)
-            | Ast.Eq -> IBool (x = y)
-            | Ast.Not_eq -> IBool (x <> y)
-            | Ast.Lt -> IBool (x < y)
-            | Ast.Le -> IBool (x <= y)
-            | Ast.Gt -> IBool (x > y)
-            | Ast.Ge -> IBool (x >= y)
-            | _ -> raise Fail)
-        | IBool x, IBool y -> (
-            match op with
-            | Ast.Eq -> IBool (x = y)
-            | Ast.Not_eq -> IBool (x <> y)
-            | _ -> raise Fail)
-        | IStr x, IStr y -> (
-            match op with
-            | Ast.Eq -> IBool (x = y)
-            | Ast.Not_eq -> IBool (x <> y)
-            | Ast.Add -> IStr (x ^ y)
-            | _ -> raise Fail)
-        | _ -> raise Fail)
+        | IVec (lane, xs), IVec (lane2, ys) ->
+            CV.vec_binary op (lane, xs) (lane2, ys)
+        | IVec (lane, xs), (IInt _ as count) when op = Ast.Shl || op = Ast.Shr
+          ->
+            IVec
+              ( lane,
+                List.map
+                  (fun x -> tag_lane lane (CV.scalar_binary op x count))
+                  xs )
+        | x, y -> CV.scalar_binary op x y)
   and eval_block (env : env) (blk : Ast.block) : ivalue =
     (* Names bound in this block go out of scope at its end; assignments
        to outer names persist. *)
@@ -583,32 +656,43 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
                          ^ id.name ^ " = ...` if it changes")
                   in
                   let rhs = eval_expr env e in
+                  let binop_of_assign = function
+                    | Ast.Assign -> None
+                    | Ast.Assign_add -> Some Ast.Add
+                    | Ast.Assign_sub -> Some Ast.Sub
+                    | Ast.Assign_mul -> Some Ast.Mul
+                    | Ast.Assign_div -> Some Ast.Div
+                    | Ast.Assign_rem -> Some Ast.Rem
+                    | Ast.Assign_bit_and -> Some Ast.Bit_and
+                    | Ast.Assign_bit_or -> Some Ast.Bit_or
+                    | Ast.Assign_bit_xor -> Some Ast.Bit_xor
+                    | Ast.Assign_shl -> Some Ast.Shl
+                    | Ast.Assign_shr -> Some Ast.Shr
+                    | Ast.Assign_add_sat -> Some Ast.Add_sat
+                    | Ast.Assign_sub_sat -> Some Ast.Sub_sat
+                    | Ast.Assign_mul_sat -> Some Ast.Mul_sat
+                  in
                   let next =
-                    match (op, cur, rhs) with
-                    | Ast.Assign, IInt (_, Some w), IInt (n, _) ->
+                    match (binop_of_assign op, cur, rhs) with
+                    | None, IInt (_, Some w), IInt (n, _) ->
                         IInt (check_in_width w n, Some w)
-                    | Ast.Assign, _, v -> v
-                    | Ast.Assign_add, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Add (x, wx) (y, wy)
-                    | Ast.Assign_sub, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Sub (x, wx) (y, wy)
-                    | Ast.Assign_mul, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Mul (x, wx) (y, wy)
-                    | Ast.Assign_div, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Div (x, wx) (y, wy)
-                    | Ast.Assign_rem, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Rem (x, wx) (y, wy)
-                    | Ast.Assign_bit_and, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Bit_and (x, wx) (y, wy)
-                    | Ast.Assign_bit_or, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Bit_or (x, wx) (y, wy)
-                    | Ast.Assign_bit_xor, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Bit_xor (x, wx) (y, wy)
-                    | Ast.Assign_shl, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Shl (x, wx) (y, wy)
-                    | Ast.Assign_shr, IInt (x, wx), IInt (y, wy) ->
-                        int_binary Ast.Shr (x, wx) (y, wy)
-                    | _ -> raise Fail
+                    | None, IVec (lane, _), IVec (lane2, elems) ->
+                        IVec
+                          ( (match lane with Some _ -> lane | None -> lane2),
+                            List.map (tag_lane lane) elems )
+                    | None, _, v -> v
+                    | Some bop, IVec (lane, xs), IVec (lane2, ys) ->
+                        CV.vec_binary bop (lane, xs) (lane2, ys)
+                    | ( Some ((Ast.Shl | Ast.Shr) as bop),
+                        IVec (lane, xs),
+                        (IInt _ as count) ) ->
+                        IVec
+                          ( lane,
+                            List.map
+                              (fun x ->
+                                tag_lane lane (CV.scalar_binary bop x count))
+                              xs )
+                    | Some bop, x, y -> CV.scalar_binary bop x y
                   in
                   env_assign env id.name next
               | Ast.Stmt_return (Some e) -> raise (Return (eval_expr env e))
@@ -646,6 +730,94 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
                            with Continue -> ());
                           env_restore env loop_depth)
                         str
+                  | _ -> raise Fail)
+              | Ast.Stmt_assign
+                  ( Ast.Target_expr
+                      {
+                        Ast.edesc =
+                          Ast.Expr_index
+                            ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, index);
+                        _;
+                      },
+                    op,
+                    e ) -> (
+                  match (env_lookup env id.name, eval_expr env index) with
+                  | Some (IVec (lane, elems)), IInt (i, _) ->
+                      let i = Int64.to_int i in
+                      if i < 0 || i >= List.length elems then
+                        fail_msg
+                          ("index " ^ string_of_int i
+                         ^ " is out of bounds at compile time")
+                      else
+                        let rhs = eval_expr env e in
+                        let value =
+                          match op with
+                          | Ast.Assign -> tag_lane lane rhs
+                          | Ast.Assign_add ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Add (List.nth elems i) rhs)
+                          | Ast.Assign_sub ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Sub (List.nth elems i) rhs)
+                          | Ast.Assign_mul ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Mul (List.nth elems i) rhs)
+                          | Ast.Assign_div ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Div (List.nth elems i) rhs)
+                          | Ast.Assign_rem ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Rem (List.nth elems i) rhs)
+                          | Ast.Assign_bit_and ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Bit_and (List.nth elems i)
+                                   rhs)
+                          | Ast.Assign_bit_or ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Bit_or (List.nth elems i)
+                                   rhs)
+                          | Ast.Assign_bit_xor ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Bit_xor (List.nth elems i)
+                                   rhs)
+                          | Ast.Assign_shl ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Shl (List.nth elems i) rhs)
+                          | Ast.Assign_shr ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Shr (List.nth elems i) rhs)
+                          | Ast.Assign_add_sat ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Add_sat (List.nth elems i)
+                                   rhs)
+                          | Ast.Assign_sub_sat ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Sub_sat (List.nth elems i)
+                                   rhs)
+                          | Ast.Assign_mul_sat ->
+                              tag_lane lane
+                                (CV.scalar_binary Ast.Mul_sat (List.nth elems i)
+                                   rhs)
+                        in
+                        env_assign env id.name
+                          (IVec
+                             ( lane,
+                               List.mapi
+                                 (fun j old -> if j = i then value else old)
+                                 elems ))
+                  | Some (IArray elems), IInt (i, _) when op = Ast.Assign ->
+                      let i = Int64.to_int i in
+                      if i < 0 || i >= List.length elems then
+                        fail_msg
+                          ("index " ^ string_of_int i
+                         ^ " is out of bounds at compile time")
+                      else
+                        let rhs = eval_expr env e in
+                        env_assign env id.name
+                          (IArray
+                             (List.mapi
+                                (fun j old -> if j = i then rhs else old)
+                                elems))
                   | _ -> raise Fail)
               | Ast.Stmt_assign
                   ( Ast.Target_expr
@@ -690,14 +862,18 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
   | Fail_msg msg -> Error (Some msg)
   | Fail | Return _ | Break _ | Continue -> Error None
 
-let eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr =
+let eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape expr =
   match
-    eval_result ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr
+    eval_result ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape
+      expr
   with
   | Ok v -> Some v
   | Error _ -> None
 
-let eval_int ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr =
-  match eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred expr with
+let eval_int ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape
+    expr =
+  match
+    eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape expr
+  with
   | Some (VInt n) -> Some n
   | Some _ | None -> None

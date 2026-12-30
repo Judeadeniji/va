@@ -8,6 +8,10 @@ type value =
   | VBool of bool
   | VStr of string
   | VArray of value list
+  | VVec of string option * value list
+      (** A vector value: lane type name ([i8], [f32], [bool], ...) when known,
+          so lane overflow, saturating clamps, shift limits, and f32 rounding
+          are checked at the lane width, plus the lanes. *)
   | VRecord of string option * (string * value) list
 
 exception Fail
@@ -23,6 +27,7 @@ type ivalue =
   | IBool of bool
   | IStr of string
   | IArray of ivalue list
+  | IVec of string option * ivalue list
   | IRecord of string option * (string * ivalue) list
 
 exception Return of ivalue
@@ -35,6 +40,7 @@ let rec of_value = function
   | VBool b -> IBool b
   | VStr s -> IStr s
   | VArray elems -> IArray (List.map of_value elems)
+  | VVec (lane, elems) -> IVec (lane, List.map of_value elems)
   | VRecord (name, fields) ->
       IRecord (name, List.map (fun (n, v) -> (n, of_value v)) fields)
 
@@ -44,6 +50,7 @@ let rec to_value = function
   | IBool b -> VBool b
   | IStr s -> VStr s
   | IArray elems -> VArray (List.map to_value elems)
+  | IVec (lane, elems) -> VVec (lane, List.map to_value elems)
   | IRecord (name, fields) ->
       VRecord (name, List.map (fun (n, v) -> (n, to_value v)) fields)
 
@@ -149,16 +156,47 @@ let char_literal_value text =
         in
         Some (Int64.of_int (go 1 (b0 land lead_mask)))
 
+let is_lane_name name =
+  int_range_of_name name <> None
+  || name = "f32" || name = "f64" || name = "bool"
+
 let width_of_ast_ty (ty : Ast.ty option) =
   match ty with
   | Some { Ast.tdesc = Ast.Ty_name [ id ]; _ }
     when int_range_of_name id.name <> None ->
       Some id.name
+  | Some
+      {
+        Ast.tdesc =
+          Ast.Ty_applied
+            ([ vec_id ], [ { Ast.tdesc = Ast.Ty_name [ lane ]; _ }; _ ]);
+        _;
+      }
+    when vec_id.name = "vec" && is_lane_name lane.name ->
+      (* A vector binding's width is its lane width. *)
+      Some lane.name
   | _ -> None
+
+(* Round to f32 precision, so a comptime vec(f32, N) operation rounds
+   exactly where the runtime lane operation rounds. *)
+let round_f32 f = Int32.float_of_bits (Int32.bits_of_float f)
+
+(* Tag one lane value with its lane type: integer lanes are range
+   checked and carry the width, f32 lanes are rounded. *)
+let tag_lane lane value =
+  match (lane, value) with
+  | Some w, IInt (n, _) when int_range_of_name w <> None ->
+      IInt (check_in_width w n, Some w)
+  | Some "f32", IFloat f -> IFloat (round_f32 f)
+  | Some "f32", IInt (n, _) -> IFloat (round_f32 (Int64.to_float n))
+  | Some "f64", IInt (n, _) -> IFloat (Int64.to_float n)
+  | _ -> value
 
 let tag_width width value =
   match (width, value) with
   | Some w, IInt (n, _) -> IInt (check_in_width w n, Some w)
+  | Some w, IVec (_, elems) when is_lane_name w ->
+      IVec (Some w, List.map (tag_lane (Some w)) elems)
   | _ -> value
 
 (* Width-checked integer binary operation. Checked ops fail where the

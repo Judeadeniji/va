@@ -518,3 +518,76 @@ lanes or an array crosses fine.
   > EOF2
   $ ../../src/main.exe check cok.va; echo "exit=$?"
   exit=0
+
+SIMD stage 3, part 3: comptime vector evaluation. Literals, splat,
+shuffle, masks, elementwise and saturating operations, select, and
+reductions evaluate at compile time with the same pairwise tree
+and overflow rules: a reduction node or lane that would panic at
+runtime is a compile error. Loading from a slice is a runtime
+operation and is not comptime evaluable.
+
+  $ cat > veccomptime.va <<'EOF2'
+  > comptime const V = vec(i32, 4) { 1, 2, 3, 4 } + @splat(vec(i32, 4), 10)
+  > comptime const S = @reduce_add(V)
+  > fn make(): vec(i32, 4) { return vec(i32, 4) { 1, 2, 3, 4 } }
+  > fn main(): i32 {
+  >     comptime const a = make()
+  >     comptime const b = @splat(vec(i32, 4), 10)
+  >     comptime const c = a + b
+  >     comptime const d = c * a - b
+  >     comptime const s = @shuffle(a, b, [0, 5, -1, 2])
+  >     comptime const m = a < b
+  >     comptime const picked = @select(m, a, b)
+  >     if V[1] != 12 || S != 50 { return 1 }
+  >     if c[0] != 11 || d[1] != 14 || s[1] != 10 || s[2] != 0 { return 2 }
+  >     if !m[3] || picked[2] != 3 { return 3 }
+  >     comptime const sat = vec(i8, 4) { 100, -100, 10, -10 } +| vec(i8, 4) { 100, -100, 5, -5 }
+  >     if sat[0] != 127 || sat[1] != -128 || sat[2] != 15 { return 4 }
+  >     comptime const mask = m && vec(bool, 4) { true, true, false, true }
+  >     comptime const nmask = !mask
+  >     if !mask[0] || mask[2] || nmask[0] || !nmask[2] { return 5 }
+  >     comptime const tree = @reduce_add(vec(f64, 4) { 1e20, 1.0, -1e20, 1.0 })
+  >     if tree != 0.0 { return 6 }
+  >     comptime const mn = @reduce_min(vec(f64, 4) { 0.0, -0.0, 1.0, 2.0 })
+  >     if 1.0 / mn > 0.0 { return 7 }
+  >     comptime const nan = @reduce_max(vec(f64, 4) { 1.0, 0.0 / 0.0, 2.0, 3.0 })
+  >     if nan == nan { return 8 }
+  >     const v: vec(i32, 4) = comptime {
+  >         var x = vec(i32, 4) { 1, 2, 3, 4 }
+  >         x += @splat(vec(i32, 4), 10)
+  >         x[1] = 99
+  >         x -|= @splat(vec(i32, 4), 1)
+  >         x
+  >     }
+  >     if v[0] != 10 || v[1] != 98 || v[3] != 13 { return 9 }
+  >     return 42
+  > }
+  > EOF2
+  $ ../../src/main.exe run veccomptime.va; echo "exit=$?"
+  exit=42
+  $ cat > vecctover.va <<'EOF2'
+  > fn main(): i32 {
+  >     comptime const s = @reduce_add(vec(i64, 4) { 9223372036854775807, 1, -1, 0 })
+  >     return i32(s)
+  > }
+  > EOF2
+  $ ../../src/main.exe check vecctover.va 2>&1 | head -1
+  error[E0318]: comptime const `s` cannot be computed at compile time: integer overflow: 9223372036854775807 + 1 is too large to compute at compile time
+  $ cat > veccti8.va <<'EOF2'
+  > fn main(): i32 {
+  >     comptime const a = vec(i8, 4) { 100, 0, 0, 0 }
+  >     comptime const b = a + a
+  >     return i32(b[0])
+  > }
+  > EOF2
+  $ ../../src/main.exe check veccti8.va 2>&1 | head -1
+  error[E0318]: comptime const `b` cannot be computed at compile time: integer overflow: value 200 does not fit in i8 at compile time
+  $ cat > vecctload.va <<'EOF2'
+  > fn main(): i32 {
+  >     comptime const xs: [4]i32 = [1, 2, 3, 4]
+  >     comptime const v = @vec_load(vec(i32, 4), xs[0..4], 0)
+  >     return v[2]
+  > }
+  > EOF2
+  $ ../../src/main.exe check vecctload.va 2>&1 | head -1
+  error[E0318]: comptime const `v` must be known at compile time, but its initializer is not compile-time evaluable. Use literals, other comptime consts, @size_of/@align_of/@offset_of, or a plain `const` for a runtime value

@@ -67,9 +67,10 @@ let eval_const_init ctx init =
     ~layout:(Typeck_layout.layout_of_ast_ty ctx)
     ~offset:(Typeck_layout.offset_of_ast_ty ctx)
     ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
+    ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
     init
 
-let width_name_of_ty = function
+let rec width_name_of_ty = function
   | Hir.Ty_int Hir.I8 -> Some "i8"
   | Hir.Ty_int Hir.I16 -> Some "i16"
   | Hir.Ty_int Hir.I32 -> Some "i32"
@@ -81,9 +82,34 @@ let width_name_of_ty = function
   | Hir.Ty_int Hir.U64 -> Some "u64"
   | Hir.Ty_int Hir.Usize -> Some "usize"
   | Hir.Ty_char -> Some "char"
+  | Hir.Ty_vec (lane, _) -> (
+      (* A vector binding's width is its lane width. *)
+      match lane with
+      | Hir.Ty_bool -> Some "bool"
+      | Hir.Ty_float 32 -> Some "f32"
+      | Hir.Ty_float _ -> Some "f64"
+      | _ -> width_name_of_ty lane)
   | _ -> None
 
 let check_const_range ctx span name annotated value =
+  (match (annotated, value) with
+  | Some (Hir.Ty_vec (lane, _)), Typeck_comptime.VVec (_, elems) -> (
+      match width_name_of_ty lane with
+      | Some width -> (
+          match Typeck_comptime_arith.int_range_of_name width with
+          | Some (lo, hi) ->
+              List.iter
+                (function
+                  | Typeck_comptime.VInt n when n < lo || n > hi ->
+                      error ctx "E0318" span
+                        ("comptime const `" ^ name ^ "` has a lane with value "
+                       ^ Int64.to_string n ^ ", which does not fit in " ^ width
+                       ^ ". Use a wider lane type or change the initializer")
+                  | _ -> ())
+                elems
+          | None -> ())
+      | None -> ())
+  | _ -> ());
   match (annotated, value) with
   | Some ty, Typeck_comptime.VInt n -> (
       match width_name_of_ty ty with
