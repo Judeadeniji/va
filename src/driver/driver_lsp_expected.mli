@@ -5,8 +5,8 @@
     parameter type, a record field type, a list element type, or the other side
     of a comparison. An error union contributes its error enum, so [.TooBig]
     completes in an [i32 | ParseError] position. When the context names no enum,
-    the result is empty and the caller falls back to a variant name only one
-    visible enum declares, or offers nothing rather than guessing. *)
+    the result is empty and callers offer and resolve nothing rather than
+    guessing a visible enum. *)
 
 val expected_enums_at :
   roots:string list ->

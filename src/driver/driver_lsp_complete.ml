@@ -402,27 +402,37 @@ let member_items ~cache ~roots ~documents ~uri target text dot partial_end =
                 ~doc:"")
             indices)
 
-(* Shorthand variants: [.Green] with no enum named. The expected type
-   decides when the context supplies one; otherwise every visible
-   enum's variants are offered with their qualified detail, so the
-   choice is visible instead of guessed. *)
+(* Shorthand variants: [.Green] with no enum named. Only an expected
+   enum type from the context decides; with no expected type the
+   shorthand is invalid, so nothing is offered rather than guessing
+   some visible enum the compiler would reject anyway. *)
 let shorthand_items ~roots ~documents ~uri target text dot =
   let expected =
-    Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri target text
-      (dot + 1)
+    match
+      Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri target text
+        (dot + 1)
+    with
+    | [] ->
+        (* A bare dot with no variant typed yet ([var x: Color = .])
+           does not parse as shorthand, so the expected-type walk
+           never reaches it. Insert a placeholder variant name and
+           ask again; the context, not a guess, still decides. *)
+        let placeholder = "__va_complete" in
+        let text =
+          String.sub text 0 (dot + 1)
+          ^ placeholder
+          ^ String.sub text (dot + 1) (String.length text - dot - 1)
+        in
+        Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri target text
+          (dot + 1)
+    | expected -> expected
   in
-  let enums =
-    match expected with
-    | [] -> Driver_lsp_infer.visible_enums ~roots ~documents ~uri target text
-    | _ -> expected
-  in
-  enums
+  expected
   |> List.concat_map (fun enum ->
       enum.dchildren
       |> List.filter (fun decl -> decl.dkind = KVariant)
       |> List.map (fun variant ->
-          Driver_lsp_item.decl_item variant
-            ~sort:((if expected = [] then "b" else "a") ^ variant.dname)))
+          Driver_lsp_item.decl_item variant ~sort:("a" ^ variant.dname)))
   |> List.sort_uniq (fun a b ->
       compare
         (field "detail" a, field "label" a)

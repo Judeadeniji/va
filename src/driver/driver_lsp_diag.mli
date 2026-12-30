@@ -10,8 +10,10 @@
 
     Deliberate divergences from [va check]: open buffers win over disk,
     dependency warnings are published on the dependency itself rather than on
-    importers, warning policy flags are not mirrored, and manifest/lockfile
-    validation is left to [va check]. *)
+    importers, warning policy flags are not mirrored, manifest/lockfile
+    validation is left to [va check], and the open document's [test]/[bench]
+    bodies are checked (as [va test] would) even though [va check] prunes
+    them. *)
 
 type cache
 (** Cross-call cache of lowered modules, keyed by canonical identity and a

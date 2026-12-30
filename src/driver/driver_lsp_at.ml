@@ -74,39 +74,21 @@ let declaration_site ~uri target text offset =
       && offset < d.dspan.end_off && d.dspan <> Span.dummy)
     all
 
-(* Dot shorthand: [.Green] with no type named in front of it. The
-   expected type decides in the compiler; here an expected type path
-   from a binding annotation or return type (an error union expects
-   its error enum) settles it first, and a variant name that exactly
-   one visible enum declares is unambiguous without one. Ambiguous
-   shorthand returns [None] rather than picking an enum at random. *)
+(* Dot shorthand: [.Green] with no type named in front of it. Only
+   the expected type decides, exactly as in the compiler: an
+   expected type path from a binding annotation or return type (an
+   error union expects its error enum) settles it, and without one
+   the shorthand is invalid and stays unresolved rather than
+   guessing whichever visible enum declares the name. *)
 let shorthand_variant ~roots ~documents ~uri target text ~expected word =
-  let enums_of decls = List.filter (fun d -> d.dkind = KEnum) decls in
-  let own_enums = enums_of (declarations ~uri target text) in
-  let imported_enums =
-    import_bindings target text
-    |> List.concat_map (fun (_, literal, _) ->
-        enums_of (members_of_literal ~roots ~documents ~uri target literal))
-  in
-  let candidates =
-    own_enums @ imported_enums
-    |> List.concat_map (fun enum ->
-        enum.dchildren
-        |> List.filter (fun d -> d.dkind = KVariant && d.dname = word))
-  in
-  let by_expected =
-    match expected with
-    | None -> None
-    | Some path -> (
-        match resolve_type_path ~roots ~documents ~uri target text path with
-        | Some enum ->
-            enum.dchildren
-            |> List.find_opt (fun d -> d.dkind = KVariant && d.dname = word)
-        | None -> None)
-  in
-  match by_expected with
-  | Some _ as found -> found
-  | None -> ( match candidates with [ variant ] -> Some variant | _ -> None)
+  match expected with
+  | None -> None
+  | Some path -> (
+      match resolve_type_path ~roots ~documents ~uri target text path with
+      | Some enum ->
+          enum.dchildren
+          |> List.find_opt (fun d -> d.dkind = KVariant && d.dname = word)
+      | None -> None)
 
 let field_context_at ~roots ~documents ~uri target text offset =
   (* Only an explicit [name:] counts. A shorthand [Point { x }] is a

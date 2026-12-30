@@ -40,7 +40,8 @@ val shorthand_variant :
   expected:string list option ->
   string ->
   decl option
-(** The variant a dot shorthand name refers to: the expected type path when one
-    is known, otherwise the only visible enum declaring that variant. [None]
-    when ambiguous. Signature help uses this for a shorthand payload
+(** The variant a dot shorthand name refers to, from the expected type path
+    alone, exactly as the compiler resolves it. [None] when no expected type
+    is known: the shorthand is invalid there and is never guessed from
+    visible enums. Signature help uses this for a shorthand payload
     constructor. *)

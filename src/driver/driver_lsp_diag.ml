@@ -126,10 +126,12 @@ type context = {
   identity_memo : (string, string) Hashtbl.t;
   dep_paths : string list ref;
   include_tests : bool;
-      (* Editor type display only: typecheck [test]/[bench] bodies in
-         the root document so hover and inlay hints work inside them.
-         Diagnostics keep [va check] semantics, which prune test
-         bodies, so this never reaches [diagnostics_of]. *)
+      (* Typecheck [test]/[bench] bodies in the root document.
+         [va check] prunes them, but the editor must not: a broken
+         test body is exactly what the author is looking at, and
+         [va test] would reject it, so diagnostics, hover, and
+         inlay hints all include them. Dependencies keep [va check]
+         semantics; only the root document's tests are checked. *)
 }
 
 let normalize_path path =
@@ -652,7 +654,8 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
 
 let diagnostics_of ~cache ~roots ~documents ~uri target text =
   let diags, dep_paths, _hir =
-    raw_analysis_of ~cache ~roots ~documents ~uri target text
+    raw_analysis_of ~include_tests:true ~cache ~roots ~documents ~uri target
+      text
   in
   (diags, dep_paths)
 
