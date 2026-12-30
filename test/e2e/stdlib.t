@@ -61,9 +61,10 @@ Per-package test blocks run through va test on each package entry:
   ok arena grows, resets, and releases chunks
   ok page allocator alignment, resize, remap, free
   ok gpa size classes, stats, page path
+  ok gpa copies share one allocator
   ok debug allocator detects contract violations
   ok debug allocator churn keeps detection
-  6 passed, 0 failed
+  7 passed, 0 failed
   ok backdrop cancel
   ok owned backdrop clones close in any order
   ok cancel source close cancels despite clones

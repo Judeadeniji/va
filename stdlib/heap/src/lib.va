@@ -728,14 +728,28 @@ const GPA_MAX_CLASS: usize = 32768
 const GPA_CHUNK: usize = 65536
 const GPA_HEADER: usize = 64
 
-pub struct Gpa {
+/// The shared GPA state behind every copy of a `Gpa` handle.
+/// Copies of the handle point at this one state, so they share
+/// the lock and the free lists instead of duplicating them over
+/// the same chunks.
+struct GpaState {
     lock_word: i32,
     free_lists: [12][*]u8,
     empty_chunks: [12]usize,
     chunks: [*]u8,
     live_bytes: usize,
     live_allocations: usize,
-    pages_held: usize
+    pages_held: usize,
+    dead: bool
+}
+
+/// A general-purpose allocator handle. Copying it copies the
+/// handle, not the allocator: every copy shares one lock and one
+/// set of free lists, so copies may be used concurrently and
+/// across threads. The zero value is not a usable allocator;
+/// create one with `gpa()`.
+pub struct Gpa {
+    state: *GpaState
 }
 
 /// Live counters for a `Gpa`: bytes and allocations currently
@@ -746,11 +760,26 @@ pub struct GpaStats {
     pub pages_held: usize
 }
 
-/// A fresh general-purpose allocator. Keep the value alive while
-/// its allocations live; call `deinit()` to return its chunks.
+/// A fresh general-purpose allocator. The shared state is one
+/// small allocation from the page allocator, retained after
+/// `deinit()` so a copied handle can never dangle into freed
+/// state; `deinit()` returns the carved chunks and reports how
+/// many allocations were still live.
 pub fn gpa(): Gpa {
-    var state: Gpa
-    return state
+    var zero: GpaState
+    const created = mem.create_init(GpaState, page(), zero)
+    assert(!@is_error(created), "heap.gpa could not allocate its shared state")
+    if @is_error(created) {
+        var empty: Gpa
+        return empty
+    }
+    return Gpa { state: created }
+}
+
+fn gpa_state(self: *Gpa): *GpaState {
+    const addr: usize = unsafe { @ptr_cast(self.state) }
+    assert(addr != 0, "heap.Gpa zero value is not an allocator; create one with heap.gpa()")
+    return self.state
 }
 
 // Size classes are powers of two from 16 (index 0) to 32 KiB
@@ -778,7 +807,7 @@ fn gpa_chunk_pages(): usize {
     return GPA_CHUNK / ps
 }
 
-fn gpa_alloc_locked(self: *Gpa, len: usize, align: usize): [*]u8 | mem.AllocError {
+fn gpa_alloc_locked(self: *GpaState, len: usize, align: usize): [*]u8 | mem.AllocError {
     if gpa_page_path(len, align) {
         var pages = page()
         const raw = unsafe { mem.allocator_raw_alloc(pages, len, align) }
@@ -822,7 +851,7 @@ fn gpa_alloc_locked(self: *Gpa, len: usize, align: usize): [*]u8 | mem.AllocErro
     return ptr_of(base + GPA_HEADER)
 }
 
-fn gpa_release_chunk(self: *Gpa, chunk: usize, index: usize): void {
+fn gpa_release_chunk(self: *GpaState, chunk: usize, index: usize): void {
     // Remove this chunk's slots from the class free list.
     var kept: [*]u8 = ptr_of(0)
     var slot = self.free_lists[index]
@@ -856,7 +885,7 @@ fn gpa_release_chunk(self: *Gpa, chunk: usize, index: usize): void {
     return
 }
 
-fn gpa_free_locked(self: *Gpa, buf: [*]u8, len: usize, align: usize): void {
+fn gpa_free_locked(self: *GpaState, buf: [*]u8, len: usize, align: usize): void {
     if len == 0 { return }
     if self.live_bytes >= len { self.live_bytes = self.live_bytes - len } else { self.live_bytes = 0 }
     if self.live_allocations > 0 { self.live_allocations = self.live_allocations - 1 }
@@ -883,7 +912,7 @@ fn gpa_free_locked(self: *Gpa, buf: [*]u8, len: usize, align: usize): void {
     return
 }
 
-fn gpa_resize_locked(self: *Gpa, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+fn gpa_resize_locked(self: *GpaState, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     if gpa_page_path(old, align) {
         if !gpa_page_path(new, align) { return false }
         if !page_resize(null_ctx(), buf, old, new, align) { return false }
@@ -907,8 +936,12 @@ fn gpa_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
         var empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
-    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
     lock_word(&state.lock_word)
+    if state.dead {
+        unlock_word(&state.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
     const result = gpa_alloc_locked(state, len, align)
     unlock_word(&state.lock_word)
     return result
@@ -917,8 +950,12 @@ fn gpa_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
 fn gpa_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     if !mem.is_power_of_two(align) { return false }
     if old == 0 { return new == 0 }
-    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
     lock_word(&state.lock_word)
+    if state.dead {
+        unlock_word(&state.lock_word)
+        return false
+    }
     const result = gpa_resize_locked(state, buf, old, new, align)
     unlock_word(&state.lock_word)
     return result
@@ -926,13 +963,17 @@ fn gpa_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool 
 
 fn gpa_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
     if !mem.is_power_of_two(align) { return null }
-    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
     if new == 0 {
         if old > 0 { gpa_free(ctx, buf, old, align) }
         var empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     lock_word(&state.lock_word)
+    if state.dead {
+        unlock_word(&state.lock_word)
+        return null
+    }
     if old > 0 && gpa_resize_locked(state, buf, old, new, align) {
         unlock_word(&state.lock_word)
         return buf
@@ -954,9 +995,9 @@ fn gpa_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8
 
 fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     if len == 0 { return }
-    var state: *Gpa = unsafe { @ptr_cast(ctx) }
+    var state: *GpaState = unsafe { @ptr_cast(ctx) }
     lock_word(&state.lock_word)
-    gpa_free_locked(state, buf, len, align)
+    if !state.dead { gpa_free_locked(state, buf, len, align) }
     unlock_word(&state.lock_word)
     return
 }
@@ -967,7 +1008,7 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// the new size fits the same size class (or the page mapping);
 /// remap moves otherwise, and `null` leaves the original valid.
 pub fn Gpa.allocator(self: *Gpa): mem.Allocator {
-    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    const ctx: *u8 = unsafe { @ptr_cast(gpa_state(self)) }
     return unsafe { mem.allocator_from_raw(ctx, gpa_alloc, gpa_resize, gpa_remap, gpa_free) }
 }
 
@@ -979,9 +1020,10 @@ pub fn Gpa.thread_safe_allocator(self: *Gpa): mem.ThreadSafeAllocator {
 
 /// Current live bytes, live allocations, and OS pages held.
 pub fn Gpa.stats(self: *Gpa): GpaStats {
-    lock_word(&self.lock_word)
-    const stats = GpaStats { live_bytes: self.live_bytes, live_allocations: self.live_allocations, pages_held: self.pages_held }
-    unlock_word(&self.lock_word)
+    var state = gpa_state(self)
+    lock_word(&state.lock_word)
+    const stats = GpaStats { live_bytes: state.live_bytes, live_allocations: state.live_allocations, pages_held: state.pages_held }
+    unlock_word(&state.lock_word)
     return stats
 }
 
@@ -989,11 +1031,21 @@ pub fn Gpa.stats(self: *Gpa): GpaStats {
 /// how many allocations were still live. Live size-class
 /// allocations are invalidated; live page-path allocations (above
 /// 32 KiB or over-aligned) are not tracked by chunk and remain the
-/// caller's to free before deinit. The GPA must not be used again.
+/// caller's to free before deinit. The shared state itself is
+/// retained and marked dead, so copied handles and allocator
+/// values made earlier fail definedly (allocation reports out of
+/// memory, free is a no-op) instead of dangling. Deinit through
+/// one copy deinits for every copy; a second deinit reports zero.
 pub fn Gpa.deinit(self: *Gpa): usize {
-    lock_word(&self.lock_word)
-    const leaked = self.live_allocations
-    var chunk = self.chunks
+    var state = gpa_state(self)
+    lock_word(&state.lock_word)
+    if state.dead {
+        unlock_word(&state.lock_word)
+        return usize(0)
+    }
+    state.dead = true
+    const leaked = state.live_allocations
+    var chunk = state.chunks
     while chunk != null {
         const next = ptr_of(load_usize(addr_of(chunk) + 16))
         page_free(null_ctx(), chunk, GPA_CHUNK, GPA_CHUNK)
@@ -1001,15 +1053,15 @@ pub fn Gpa.deinit(self: *Gpa): usize {
     }
     var index: usize = 0
     while index < GPA_CLASSES {
-        self.free_lists[index] = ptr_of(0)
-        self.empty_chunks[index] = 0
+        state.free_lists[index] = ptr_of(0)
+        state.empty_chunks[index] = 0
         index = index + 1
     }
-    self.chunks = ptr_of(0)
-    self.live_bytes = 0
-    self.live_allocations = 0
-    self.pages_held = 0
-    unlock_word(&self.lock_word)
+    state.chunks = ptr_of(0)
+    state.live_bytes = 0
+    state.live_allocations = 0
+    state.pages_held = 0
+    unlock_word(&state.lock_word)
     return leaked
 }
 
@@ -1691,6 +1743,34 @@ test "gpa size classes, stats, page path" {
     assert(stats.live_allocations == 0, "gpa boundary all freed")
     assert(stats.live_bytes == 0, "gpa boundary no live bytes")
     assert(unsafe { state.deinit() } == 0, "gpa deinit no leaks")
+}
+
+test "gpa copies share one allocator" {
+    var state = gpa()
+    var alloc = state.allocator()
+    var first = mem.alloc_slice(u8, alloc, 16)
+    assert(!@is_error(first), "gpa copy first alloc")
+    var copy = state
+    var copy_alloc = copy.allocator()
+    var a = mem.alloc_slice(u8, alloc, 16)
+    var b = mem.alloc_slice(u8, copy_alloc, 16)
+    assert(!@is_error(a) && !@is_error(b), "gpa copy allocs succeed")
+    if !@is_error(a) {
+        var a_owned = a
+        if !@is_error(b) {
+            var b_owned = b
+            a_owned[0] = 7
+            b_owned[0] = 9
+            assert(a_owned[0] == 7 && b_owned[0] == 9, "gpa copies do not alias live slots")
+            unsafe { mem.free_slice(u8, copy_alloc, a_owned) }
+            unsafe { mem.free_slice(u8, alloc, b_owned) }
+        }
+    }
+    if !@is_error(first) { unsafe { mem.free_slice(u8, alloc, first) } }
+    assert(state.stats().live_allocations == 0, "gpa copy stats are shared")
+    assert(unsafe { copy.deinit() } == 0, "gpa deinit through copy")
+    assert(@is_error(mem.alloc_slice(u8, alloc, 16)), "gpa alloc after deinit fails definedly")
+    assert(unsafe { state.deinit() } == 0, "gpa second deinit reports zero")
 }
 
 test "debug allocator detects contract violations" {

@@ -88,9 +88,16 @@ heap to fall back on: each one is a value you create and keep alive.
   from 16 bytes to 32 KiB carved out of page chunks, with larger or
   over-aligned requests going straight to the page allocator. It is
   locked and thread-safe, so one GPA can serve every thread in a
-  program. `stats()` reports live bytes, live allocations, and pages
-  held; `deinit()` returns its chunks and reports how many
-  allocations were still live.
+  program. A `Gpa` value is a handle: copying it copies the handle,
+  and every copy shares the one lock and set of free lists, so
+  copies can allocate concurrently without handing out the same
+  slot twice. `stats()` reports live bytes, live allocations, and
+  pages held; `deinit()` returns its chunks and reports how many
+  allocations were still live. Deinit through one copy deinits for
+  every copy: later allocation through any copy reports out of
+  memory instead of dangling, and a second deinit reports zero.
+  The shared state itself is one small allocation retained after
+  deinit so copied handles cannot dangle.
 - `heap.debug(backing)` wraps another allocator and checks the contract
   on the way back in: double free, foreign free, length or alignment
   mismatch, resize or remap of a freed block, and canary corruption are

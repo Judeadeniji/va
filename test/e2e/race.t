@@ -157,3 +157,51 @@ scope captures still run.
   42
   $ timeout 10 ../../src/main.exe run --mode release-small ok.va; echo $?
   42
+
+A copied GPA handle shares the one lock and free lists, so a copy
+captured by a scope child allocates safely beside the parent.
+
+  $ cat > gpa_copy_scope.va <<'VAEOF'
+  > const mem = @import("mem")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > fn main(): i32 {
+  >     var state = heap.gpa()
+  >     var alloc = state.allocator()
+  >     var first = mem.alloc_slice(u8, alloc, 16)
+  >     if @is_error(first) { return 1 }
+  >     const copy = state
+  >     var total = 0
+  >     thread.scope {
+  >         const h = thread.spawn(fn(): i32 {
+  >             var child_state = copy
+  >             var child_alloc = child_state.allocator()
+  >             var i: i32 = 0
+  >             var sum: i32 = 0
+  >             while i < 1000 {
+  >                 var block = mem.alloc_slice(u8, child_alloc, 16)
+  >                 if @is_error(block) { return 1 }
+  >                 var owned = block
+  >                 owned[0] = 1
+  >                 sum = sum + i32(owned[0])
+  >                 unsafe { mem.free_slice(u8, child_alloc, owned) }
+  >                 i = i + 1
+  >             }
+  >             return sum
+  >         })
+  >         const r = h.join()
+  >         total = if @is_error(r) { 1 } else { r }
+  >     }
+  >     var a = mem.alloc_slice(u8, alloc, 16)
+  >     if @is_error(a) { return 2 }
+  >     var a_owned = a
+  >     a_owned[0] = 7
+  >     if a_owned[0] != 7 { return 3 }
+  >     unsafe { mem.free_slice(u8, alloc, a_owned) }
+  >     unsafe { mem.free_slice(u8, alloc, first) }
+  >     if unsafe { state.deinit() } != 0 { return 4 }
+  >     return total
+  > }
+  > VAEOF
+  $ timeout 10 ../../src/main.exe run gpa_copy_scope.va; echo $?
+  1000
