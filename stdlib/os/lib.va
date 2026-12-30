@@ -1,0 +1,21 @@
+/// Hosted operating system surface: arguments, environment,
+/// process identity, working directory, and exit.
+///
+/// `errno()` is the errno captured immediately after the most
+/// recent extern C call. VA's own hosted packages return error
+/// values instead; errno exists for FFI code.
+
+const mem = @import("mem")
+const backdrop = @import("backdrop")
+const string = @import("string")
+const _os = @import("./src/os")
+
+pub const OsError = _os.OsError
+pub const errno = _os.errno
+pub const arg_count = _os.arg_count
+pub const arg = _os.arg
+pub const env = _os.env
+pub const cpu_count = _os.cpu_count
+pub const pid = _os.pid
+pub const cwd = _os.cwd
+pub const exit = _os.exit
