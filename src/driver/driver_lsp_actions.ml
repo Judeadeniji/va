@@ -1,3 +1,5 @@
+open Driver_lsp_json
+
 (* Code actions facade: quick fixes, refactors, and source.fixAll,
    filtered by the kinds the client asked for. Format and organize
    imports stay with the server loop, which owns the formatter. *)
@@ -28,3 +30,47 @@ let code_actions ~cache ~roots ~documents ~uri target text ~range ~only =
     else []
   in
   quick @ refactor @ fix_all
+
+let dispatch ~cache ~roots ~documents ~uri target text ~range ~only
+    ~format_source =
+  if Driver_lsp_manifest_parse.is_manifest_uri uri then
+    Driver_lsp_manifest.code_actions ~uri text range
+  else
+    let formatted = format_source text in
+    let format_actions =
+      if formatted = text || not (wanted only "source.format") then []
+      else
+        [
+          JObj
+            [
+              ("title", JStr "Format document");
+              ("kind", JStr "source.format");
+              ( "edit",
+                JObj
+                  [
+                    ( "changes",
+                      JObj
+                        [
+                          ( uri,
+                            JArr
+                              [
+                                JObj
+                                  [
+                                    ( "range",
+                                      Driver_lsp_pos.range_json text 0
+                                        (String.length text) );
+                                    ("newText", JStr formatted);
+                                  ];
+                              ] );
+                        ] );
+                  ] );
+            ];
+        ]
+    in
+    let organize_actions =
+      if wanted only "source.organizeImports" then
+        Driver_lsp_refs.organize_imports uri text
+      else []
+    in
+    code_actions ~cache ~roots ~documents ~uri target text ~range ~only
+    @ format_actions @ organize_actions

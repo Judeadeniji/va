@@ -218,18 +218,23 @@ let run ~target ~format_source =
               "workspace/codeLens/refresh";
             ])
     | "textDocument/formatting" ->
-        let _uri, text, _ = doc_params params in
-        let formatted = format_source text in
-        respond id
-          (JArr
-             [
-               JObj
-                 [
-                   ( "range",
-                     Driver_lsp_pos.range_json text 0 (String.length text) );
-                   ("newText", JStr formatted);
-                 ];
-             ])
+        let uri, text, _ = doc_params params in
+        (* No manifest formatter: reformatting user TOML would
+           destroy comments and layout choices. *)
+        if Driver_lsp_manifest_parse.is_manifest_uri uri then
+          respond id (JArr [])
+        else
+          let formatted = format_source text in
+          respond id
+            (JArr
+               [
+                 JObj
+                   [
+                     ( "range",
+                       Driver_lsp_pos.range_json text 0 (String.length text) );
+                     ("newText", JStr formatted);
+                   ];
+               ])
     | "textDocument/rangeFormatting" ->
         let _uri, text, _ = doc_params params in
         respond id
@@ -256,15 +261,21 @@ let run ~target ~format_source =
                 ~insert_spaces))
     | "textDocument/hover" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_goto.hover
-             ~cache:(Driver_lsp_publish.cache publisher)
-             ~roots:!roots ~documents:!documents ~target ~uri text offset)
+        if Driver_lsp_manifest_parse.is_manifest_uri uri then
+          respond id (Driver_lsp_manifest.hover ~uri text offset)
+        else
+          respond id
+            (Driver_lsp_goto.hover
+               ~cache:(Driver_lsp_publish.cache publisher)
+               ~roots:!roots ~documents:!documents ~target ~uri text offset)
     | "textDocument/definition" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_goto.definition ~roots:!roots ~documents:!documents
-             ~target ~uri text offset)
+        if Driver_lsp_manifest_parse.is_manifest_uri uri then
+          respond id (Driver_lsp_manifest.definition ~uri text offset)
+        else
+          respond id
+            (Driver_lsp_goto.definition ~roots:!roots ~documents:!documents
+               ~target ~uri text offset)
     | "textDocument/typeDefinition" ->
         let uri, text, offset = doc_params params in
         respond id
@@ -330,10 +341,13 @@ let run ~target ~format_source =
                ("isIncomplete", JBool false);
                ( "items",
                  JArr
-                   (Driver_lsp_complete.completion
-                      ~cache:(Driver_lsp_publish.cache publisher)
-                      ~roots:!roots ~documents:!documents ~uri target text
-                      offset) );
+                   (if Driver_lsp_manifest_parse.is_manifest_uri uri then
+                      Driver_lsp_manifest.completion ~uri text offset
+                    else
+                      Driver_lsp_complete.completion
+                        ~cache:(Driver_lsp_publish.cache publisher)
+                        ~roots:!roots ~documents:!documents ~uri target text
+                        offset) );
              ])
     | "completionItem/resolve" ->
         respond id
@@ -350,9 +364,12 @@ let run ~target ~format_source =
         let uri, text, _ = doc_params params in
         respond id
           (JArr
-             (Driver_lsp_symbols.document_symbols
-                ~cache:(Driver_lsp_publish.cache publisher)
-                ~roots:!roots ~documents:!documents ~uri target text))
+             (if Driver_lsp_manifest_parse.is_manifest_uri uri then
+                Driver_lsp_manifest.document_symbols text
+              else
+                Driver_lsp_symbols.document_symbols
+                  ~cache:(Driver_lsp_publish.cache publisher)
+                  ~roots:!roots ~documents:!documents ~uri target text))
     | "workspace/symbol" ->
         let query =
           Option.value
@@ -468,56 +485,13 @@ let run ~target ~format_source =
               | _ -> [])
           | None -> []
         in
-        let wanted kind =
-          only = []
-          || List.exists
-               (fun prefix ->
-                 kind = prefix || String.starts_with ~prefix:(prefix ^ ".") kind)
-               only
-        in
-        let formatted = format_source text in
-        let format_actions =
-          if formatted = text || not (wanted "source.format") then []
-          else
-            [
-              JObj
-                [
-                  ("title", JStr "Format document");
-                  ("kind", JStr "source.format");
-                  ( "edit",
-                    JObj
-                      [
-                        ( "changes",
-                          JObj
-                            [
-                              ( uri,
-                                JArr
-                                  [
-                                    JObj
-                                      [
-                                        ( "range",
-                                          Driver_lsp_pos.range_json text 0
-                                            (String.length text) );
-                                        ("newText", JStr formatted);
-                                      ];
-                                  ] );
-                            ] );
-                      ] );
-                ];
-            ]
-        in
-        let organize_actions =
-          if wanted "source.organizeImports" then
-            Driver_lsp_refs.organize_imports uri text
-          else []
-        in
-        let range = range_offsets text params in
-        let actions =
-          Driver_lsp_actions.code_actions
-            ~cache:(Driver_lsp_publish.cache publisher)
-            ~roots:!roots ~documents:!documents ~uri target text ~range ~only
-        in
-        respond id (JArr (actions @ format_actions @ organize_actions))
+        respond id
+          (JArr
+             (Driver_lsp_actions.dispatch
+                ~cache:(Driver_lsp_publish.cache publisher)
+                ~roots:!roots ~documents:!documents ~uri target text
+                ~range:(range_offsets text params)
+                ~only ~format_source))
     | "textDocument/prepareCallHierarchy" ->
         let uri, text, offset = doc_params params in
         respond id
