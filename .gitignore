@@ -25,3 +25,4 @@ fuzz[0-9]*
 !bench/**/*.md
 bench/bin/
 bench/va-bench-file*.bin
+!THIRD_PARTY_LICENSES.md
