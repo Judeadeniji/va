@@ -8,6 +8,7 @@ type env = {
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
   can_panic : string list;
+  frame_push : string list;
   flag_set_blocks : (string * int) list;
   flag_set_fns : string list;
   source : (string * string) option;
@@ -372,112 +373,151 @@ let resolve_local_name local_fns path =
     (fun name -> List.mem_assoc name local_fns)
     [ joined; stripped; String.concat "\x00" path ]
 
+let instr_can_panic ctx local_fns can consts origins (instr : Mir.instr) =
+  match instr.Mir.idesc with
+  | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
+  | Mir.Store _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Addr_of _
+  | Mir.Field_addr _ | Mir.Index_addr _ | Mir.Aggregate _ | Mir.Extract _
+  | Mir.Make_optional _ | Mir.Make_error_union _ | Mir.Is_error _
+  | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Make_slice _ | Mir.Slice_len _
+  | Mir.Make_range _ | Mir.Closure _ | Mir.Global_ref _ | Mir.Fn_ref _
+  | Mir.Fn_value _ | Mir.Discriminant _ ->
+      false
+  | Mir.Bounds_check _ | Mir.Utf8_boundary_check _ | Mir.Unwrap_optional _
+  | Mir.Asm _ ->
+      true
+  | Mir.Unary (op, a) -> (
+      match op with
+      | Va_syntax.Ast.Neg ->
+          T.int_bits ctx a.Mir.vty <> None && T.is_signed_int a.Mir.vty
+      | Va_syntax.Ast.Not | Va_syntax.Ast.Bit_not | Va_syntax.Ast.Addr
+      | Va_syntax.Ast.Deref ->
+          false)
+  | Mir.Convert (v, target) ->
+      T.is_float v.Mir.vty && T.int_bits ctx target <> None
+  | Mir.Binary (op, a, b, checked) -> (
+      if T.is_float a.Mir.vty then false
+      else
+        match op with
+        | Va_syntax.Ast.Add | Va_syntax.Ast.Sub | Va_syntax.Ast.Mul -> checked
+        | Va_syntax.Ast.Div | Va_syntax.Ast.Rem -> (
+            match List.assoc_opt b.Mir.vid consts with
+            | Some n -> n = 0L || n = -1L
+            | None -> true)
+        | Va_syntax.Ast.Shl | Va_syntax.Ast.Shr -> (
+            let bits = Option.value (T.int_bits ctx a.Mir.vty) ~default:64 in
+            match List.assoc_opt b.Mir.vid consts with
+            | Some n -> n < 0L || n >= Int64.of_int bits
+            | None -> true)
+        | Va_syntax.Ast.Add_wrap | Va_syntax.Ast.Sub_wrap
+        | Va_syntax.Ast.Mul_wrap | Va_syntax.Ast.Add_sat | Va_syntax.Ast.Sub_sat
+        | Va_syntax.Ast.Mul_sat | Va_syntax.Ast.Bit_and | Va_syntax.Ast.Bit_xor
+        | Va_syntax.Ast.Bit_or | Va_syntax.Ast.And | Va_syntax.Ast.Or
+        | Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq | Va_syntax.Ast.Lt
+        | Va_syntax.Ast.Le | Va_syntax.Ast.Gt | Va_syntax.Ast.Ge
+        | Va_syntax.Ast.Is_type ->
+            false)
+  | Mir.Intrinsic (name, _, _, _) -> (
+      match name with
+      | "splat" | "shuffle" | "select" | "vec_extract" | "vec_insert"
+      | "reduce_min" | "reduce_max" | "reduce_and" | "reduce_or" | "reduce_xor"
+      | "variant_of" | "truncate" | "bit_cast" | "ptr_cast" | "byte_swap"
+      | "clz" | "ctz" | "pop_count" | "rotate_left" | "rotate_right"
+      | "align_cast" | "unaligned_load" | "unaligned_store" | "unchecked_index"
+      | "volatile_load" | "volatile_store" | "is_error" | "size_of" | "align_of"
+      | "offset_of" | "type_info" ->
+          false
+      | _ -> true)
+  | Mir.Call (callee, _, kind) -> (
+      match (kind, List.assoc_opt callee.Mir.vid origins) with
+      | (Mir.Call_direct | Mir.Call_method), Some path -> (
+          if path = [ "os"; "errno" ] then false
+          else
+            match resolve_local_name local_fns path with
+            | Some name -> List.mem name can
+            | None -> true)
+      | ( ( Mir.Call_direct | Mir.Call_method | Mir.Call_indirect
+          | Mir.Call_extern ),
+          _ ) ->
+          true)
+
+let fn_can_panic ctx local_fns ?(direct = false) can (fn : Mir.fn) =
+  let consts = ref [] and origins = ref [] in
+  List.iter
+    (fun (block : Mir.block) ->
+      List.iter
+        (fun (instr : Mir.instr) ->
+          match (instr.Mir.idesc, instr.Mir.iresult) with
+          | Mir.Const (Hir.Lit_int, text), Some r -> (
+              match Int64.of_string_opt text with
+              | Some n -> consts := (r.Mir.vid, n) :: !consts
+              | None -> ())
+          | (Mir.Fn_ref path | Mir.Fn_value path), Some r ->
+              origins := (r.Mir.vid, path) :: !origins
+          | _ -> ())
+        block.Mir.binstrs)
+    fn.Mir.fblocks;
+  List.exists
+    (fun (block : Mir.block) ->
+      List.exists
+        (instr_can_panic ctx local_fns can !consts !origins)
+        block.Mir.binstrs
+      ||
+      match block.Mir.bterm.Mir.tdesc with
+      | Mir.Trap _ -> true
+      | Mir.Resume_panic -> not direct
+      | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ | Mir.Return _ -> false)
+    fn.Mir.fblocks
+
 let can_panic_fns ctx (mfns : Mir.fn list) =
   let local_fns = List.map (fun (f : Mir.fn) -> (f.Mir.fname, f)) mfns in
-  let instr_can_panic can consts origins (instr : Mir.instr) =
-    match instr.Mir.idesc with
-    | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
-    | Mir.Store _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Addr_of _
-    | Mir.Field_addr _ | Mir.Index_addr _ | Mir.Aggregate _ | Mir.Extract _
-    | Mir.Make_optional _ | Mir.Make_error_union _ | Mir.Is_error _
-    | Mir.Unwrap_error _ | Mir.Is_null _ | Mir.Make_slice _ | Mir.Slice_len _
-    | Mir.Make_range _ | Mir.Closure _ | Mir.Global_ref _ | Mir.Fn_ref _
-    | Mir.Fn_value _ | Mir.Discriminant _ ->
-        false
-    | Mir.Bounds_check _ | Mir.Utf8_boundary_check _ | Mir.Unwrap_optional _
-    | Mir.Asm _ ->
-        true
-    | Mir.Unary (op, a) -> (
-        match op with
-        | Va_syntax.Ast.Neg ->
-            T.int_bits ctx a.Mir.vty <> None && T.is_signed_int a.Mir.vty
-        | Va_syntax.Ast.Not | Va_syntax.Ast.Bit_not | Va_syntax.Ast.Addr
-        | Va_syntax.Ast.Deref ->
-            false)
-    | Mir.Convert (v, target) ->
-        T.is_float v.Mir.vty && T.int_bits ctx target <> None
-    | Mir.Binary (op, a, b, checked) -> (
-        if T.is_float a.Mir.vty then false
-        else
-          match op with
-          | Va_syntax.Ast.Add | Va_syntax.Ast.Sub | Va_syntax.Ast.Mul -> checked
-          | Va_syntax.Ast.Div | Va_syntax.Ast.Rem -> (
-              match List.assoc_opt b.Mir.vid consts with
-              | Some n -> n = 0L || n = -1L
-              | None -> true)
-          | Va_syntax.Ast.Shl | Va_syntax.Ast.Shr -> (
-              let bits = Option.value (T.int_bits ctx a.Mir.vty) ~default:64 in
-              match List.assoc_opt b.Mir.vid consts with
-              | Some n -> n < 0L || n >= Int64.of_int bits
-              | None -> true)
-          | Va_syntax.Ast.Add_wrap | Va_syntax.Ast.Sub_wrap
-          | Va_syntax.Ast.Mul_wrap | Va_syntax.Ast.Add_sat
-          | Va_syntax.Ast.Sub_sat | Va_syntax.Ast.Mul_sat
-          | Va_syntax.Ast.Bit_and | Va_syntax.Ast.Bit_xor | Va_syntax.Ast.Bit_or
-          | Va_syntax.Ast.And | Va_syntax.Ast.Or | Va_syntax.Ast.Eq
-          | Va_syntax.Ast.Not_eq | Va_syntax.Ast.Lt | Va_syntax.Ast.Le
-          | Va_syntax.Ast.Gt | Va_syntax.Ast.Ge | Va_syntax.Ast.Is_type ->
-              false)
-    | Mir.Intrinsic (name, _, _, _) -> (
-        match name with
-        | "splat" | "shuffle" | "select" | "vec_extract" | "vec_insert"
-        | "reduce_min" | "reduce_max" | "reduce_and" | "reduce_or"
-        | "reduce_xor" | "variant_of" | "truncate" | "bit_cast" | "ptr_cast"
-        | "byte_swap" | "clz" | "ctz" | "pop_count" | "rotate_left"
-        | "rotate_right" | "align_cast" | "unaligned_load" | "unaligned_store"
-        | "unchecked_index" | "volatile_load" | "volatile_store" | "is_error"
-        | "size_of" | "align_of" | "offset_of" | "type_info" ->
-            false
-        | _ -> true)
-    | Mir.Call (callee, _, kind) -> (
-        match (kind, List.assoc_opt callee.Mir.vid origins) with
-        | (Mir.Call_direct | Mir.Call_method), Some path -> (
-            if path = [ "os"; "errno" ] then false
-            else
-              match resolve_local_name local_fns path with
-              | Some name -> List.mem name can
-              | None -> true)
-        | ( ( Mir.Call_direct | Mir.Call_method | Mir.Call_indirect
-            | Mir.Call_extern ),
-            _ ) ->
-            true)
-  in
-  let fn_can_panic can (fn : Mir.fn) =
-    let consts = ref [] and origins = ref [] in
-    List.iter
-      (fun (block : Mir.block) ->
-        List.iter
-          (fun (instr : Mir.instr) ->
-            match (instr.Mir.idesc, instr.Mir.iresult) with
-            | Mir.Const (Hir.Lit_int, text), Some r -> (
-                match Int64.of_string_opt text with
-                | Some n -> consts := (r.Mir.vid, n) :: !consts
-                | None -> ())
-            | (Mir.Fn_ref path | Mir.Fn_value path), Some r ->
-                origins := (r.Mir.vid, path) :: !origins
-            | _ -> ())
-          block.Mir.binstrs)
-      fn.Mir.fblocks;
-    List.exists
-      (fun (block : Mir.block) ->
-        List.exists (instr_can_panic can !consts !origins) block.Mir.binstrs
-        ||
-        match block.Mir.bterm.Mir.tdesc with
-        | Mir.Trap _ | Mir.Resume_panic -> true
-        | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ | Mir.Return _ -> false)
-      fn.Mir.fblocks
-  in
   let rec fixpoint can =
     let grown =
       List.fold_left
         (fun acc (fn : Mir.fn) ->
-          if List.mem fn.Mir.fname acc || not (fn_can_panic acc fn) then acc
+          if
+            List.mem fn.Mir.fname acc || not (fn_can_panic ctx local_fns acc fn)
+          then acc
           else fn.Mir.fname :: acc)
         can mfns
     in
     if List.length grown = List.length can then can else fixpoint grown
   in
   fixpoint []
+
+(* Which functions record a backtrace frame. Debug builds record every
+   can-panic frame, so backtraces are literal. Release builds record
+   only functions that can panic in their own body (a checked operation,
+   a trap, or a call whose target is not a known local function: an
+   indirect, extern, runtime, or builtin call), plus entry roots
+   ([main], tests, and exported definitions). A pure forwarding frame
+   between two recorded frames is omitted from a release backtrace.
+   The transitive set still drives the panic-flag checks; this set only
+   decides the frame push/pop, whose serial TLS depth read-modify-write
+   is the dominant per-call cost on forwarding chains. Exact release
+   backtraces without per-call work need return-address walking (which
+   loses inlined frames) or a shadow-stack pointer kept in a reserved
+   register or hidden parameter; both need a design ruling, so this is
+   the contained form. *)
+let frame_push_fns ctx (mfns : Mir.fn list) =
+  let can = can_panic_fns ctx mfns in
+  match ctx.T.target.Va_base.Target.optimize with
+  | Va_base.Target.Debug -> can
+  | Va_base.Target.Release_safe | Va_base.Target.Release_fast
+  | Va_base.Target.Release_small ->
+      let local_fns = List.map (fun (f : Mir.fn) -> (f.Mir.fname, f)) mfns in
+      let is_root (fn : Mir.fn) =
+        fn.Mir.fname = "main" || fn.Mir.ftest
+        || (fn.Mir.fextern <> None && fn.Mir.fhas_body)
+      in
+      List.filter_map
+        (fun (fn : Mir.fn) ->
+          if
+            List.mem fn.Mir.fname can
+            && (is_root fn || fn_can_panic ctx local_fns ~direct:true [] fn)
+          then Some fn.Mir.fname
+          else None)
+        mfns
 
 (* Where may the panic flag already be set? Unwind cleanup blocks
    (defer bodies running during panic propagation) and everything

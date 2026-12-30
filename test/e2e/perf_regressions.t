@@ -553,6 +553,34 @@ runtime frame names and still work.
      1: outer
      2: main
 
+Release backtraces omit pure forwarding frames (recording every frame
+taxes every call); debug backtraces name every frame. The panicking
+function and main are always named.
+
+  $ cat > fwd_panic.va <<'EOF'
+  > #[inline(never)]
+  > fn leaf(x: i64): i64 {
+  >     var xs: [3]i64 = [1, 2, 3]
+  >     return xs[x]
+  > }
+  > #[inline(never)]
+  > fn fwd(x: i64): i64 { return leaf(x) }
+  > fn main(): i32 { return i32(fwd(5)) }
+  > EOF
+  $ ../../src/main.exe build fwd_panic.va -o fwd_dbg && ./fwd_dbg 2>&1 | tail -4; true
+  stack backtrace:
+     0: leaf
+     1: fwd
+     2: main
+  $ ../../src/main.exe build --release-fast fwd_panic.va -o fwd_fast && ./fwd_fast 2>&1 | tail -3; true
+  stack backtrace:
+     0: leaf
+     1: main
+  $ ../../src/main.exe build --release-safe fwd_panic.va -o fwd_safe && ./fwd_safe 2>&1 | tail -3; true
+  stack backtrace:
+     0: leaf
+     1: main
+
 Self tail recursion is a loop, not a call chain: ten million
 iterations run in constant stack. A defer in the function keeps
 ordinary calls, so the cleanup still runs once per logical call.

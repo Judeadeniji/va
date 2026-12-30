@@ -14,6 +14,11 @@ let assign = Ops.assign
 let assign_typed = Ops.assign_typed
 let emit_instr = Llvm_emit_instr.emit_instr
 
+(* Frame push and pop must agree exactly, or the recorded depth drifts. *)
+let pushes_frame env (fn : Mir.fn) =
+  List.mem fn.Mir.fname env.S.frame_push
+  || env.S.sanitize_access || env.S.sanitize_thread
+
 let emit_terminator st (term : Mir.terminator) =
   st.S.cur_span <- term.Mir.tspan;
   let ctx = st.S.env.ctx in
@@ -70,10 +75,8 @@ let emit_terminator st (term : Mir.terminator) =
         cases;
       S.line st "  ]"
   | Mir.Return value -> (
-      if
-        List.mem st.S.fn.Mir.fname st.S.env.can_panic
-        || st.S.env.sanitize_access || st.S.env.sanitize_thread
-      then S.line st "  call void @__va_frame_pop()";
+      if pushes_frame st.S.env st.S.fn then
+        S.line st "  call void @__va_frame_pop()";
       match (st.S.fn.Mir.fret, value) with
       | ret, Some v when Abi.is_large_internal ctx ret ->
           let op = V.convert st v (S.operand st v) ret in
@@ -196,14 +199,10 @@ let emit_fn env (fn : Mir.fn) =
                   (Printf.sprintf "  %%v%d = load %s, ptr %%v%d.ptr" p.Mir.vid
                      (T.llvm_ty ctx p.Mir.vty) p.Mir.vid))
             fn.Mir.fparams;
-          (* A function that cannot panic, even through a call, can
-             never appear in a backtrace snapshot, so it needs no
-             frame record. Sanitizer checks can panic from anywhere,
-             so they keep every frame. *)
-          if
-            List.mem fn.Mir.fname env.S.can_panic
-            || env.S.sanitize_access || env.S.sanitize_thread
-          then
+          (* Only recorded frames pay the push/pop; see
+             [Llvm_emit_state.frame_push_fns]. Sanitizer checks can
+             panic from anywhere, so they keep every frame. *)
+          if pushes_frame env fn then
             S.line st
               (Printf.sprintf "  call void @__va_frame_push(%s)"
                  (S.fn_name_args st));

@@ -8,6 +8,7 @@ type env = {
   strings : (string * string) list;
   local_fns : (string * Mir.fn) list;
   can_panic : string list;
+  frame_push : string list;
   flag_set_blocks : (string * int) list;
   flag_set_fns : string list;
   source : (string * string) option;
@@ -115,8 +116,12 @@ val resolve_local_name : (string * Mir.fn) list -> string list -> string option
 
 val can_panic_fns : Llvm_emit_type.ctx -> Mir.fn list -> string list
 (** Names of local functions that can set the panic flag, directly or through a
-    call. A function outside the set needs no frame push/pop (it can never
-    appear in a backtrace snapshot) and calls to it need no panic-flag check. *)
+    call. Calls to a function outside the set need no panic-flag check. *)
+
+val frame_push_fns : Llvm_emit_type.ctx -> Mir.fn list -> string list
+(** Names of local functions that record a backtrace frame: every can-panic
+    function in debug builds; in release builds only directly-panicking
+    functions and entry roots, so pure forwarding frames are omitted. *)
 
 val entry_alloca : state -> string -> string
 (** Fresh slot allocated in the function's entry block. *)

@@ -413,6 +413,10 @@ stack backtrace:
    0: main
 ```
 
+In a release build the backtrace names the panicking function, every ancestor that can panic in
+its own body, and `main`; a frame that only forwards a call to another function may be left out.
+A debug build names every frame.
+
 Set `VA_BACKTRACE=0` to suppress the backtrace when only the message matters,
 for example in test output. `VA_BACKTRACE=1` and `VA_BACKTRACE=full` show it;
 showing it is also the default. A panic in one test fails that test without

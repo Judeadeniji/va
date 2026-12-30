@@ -368,6 +368,7 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
       strings;
       local_fns = List.map (fun (fn : Mir.fn) -> (fn.Mir.fname, fn)) m.Mir.mfns;
       can_panic = S.can_panic_fns ctx m.Mir.mfns;
+      frame_push = S.frame_push_fns ctx m.Mir.mfns;
       flag_set_blocks;
       flag_set_fns;
       source;

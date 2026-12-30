@@ -154,13 +154,15 @@ generation, so small functions are inlined into their callers, parameter slots b
 and dead code is removed. Because a build is a whole program, release builds also internalize
 everything outside code cannot name: the entry point, `main`, and `pub extern "c"` exports stay
 external, while VA, standard library, and runtime functions become internal so unused runtime
-code is deleted and calls can be devirtualized. Debug builds keep every symbol. Panics, error unions, and backtraces keep working the same way in every
-mode; only the speed and size of the result change. Debug mode runs only light cleanup (parameter
-slots become registers, obvious folds) with no inlining, so the code you run maps closely to the
-code you wrote and backtraces stay literal, while tight loops do not pay for stack slots. Release
-binaries also drop the symbol table; panic backtraces are unaffected because they come from frame
-names the runtime records, not from symbols, but external debuggers and profilers see less, so use
-a debug build for those.
+code is deleted and calls can be devirtualized. Debug builds keep every symbol. Panics and error unions keep working the same way in every mode; only the speed and size of the
+result change. Debug mode runs only light cleanup (parameter slots become registers, obvious
+folds) with no inlining, so the code you run maps closely to the code you wrote and backtraces
+name every frame, while tight loops do not pay for stack slots. Release backtraces name the
+panicking function, every ancestor that can panic in its own body, and `main`; a pure forwarding
+frame that only passes a call through may be omitted, because recording every frame would tax
+every call. Release binaries also drop the symbol table; panic backtraces are unaffected because
+they come from frame names the runtime records, not from symbols, but external debuggers and
+profilers see less, so use a debug build for those.
 
 ### The object cache
 
