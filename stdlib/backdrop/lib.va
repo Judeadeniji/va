@@ -32,12 +32,11 @@
 /// reset, free) must not run while any of them is live. Moving a
 /// handle does not extend the allocator's lifetime.
 
-const mem = @import("mem")
-const _backdrop = @import("./src/backdrop")
+const backdrop = @import("./src/backdrop")
 
-pub const BackdropError = _backdrop.BackdropError
-pub const Backdrop = _backdrop.Backdrop
-pub const OwnedBackdrop = _backdrop.OwnedBackdrop
-pub const CancelSource = _backdrop.CancelSource
-pub const root = _backdrop.root
-pub const with_cancel = _backdrop.with_cancel
+pub const BackdropError = backdrop.BackdropError
+pub const Backdrop = backdrop.Backdrop
+pub const OwnedBackdrop = backdrop.OwnedBackdrop
+pub const CancelSource = backdrop.CancelSource
+pub const root = backdrop.root
+pub const with_cancel = backdrop.with_cancel
