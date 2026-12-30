@@ -289,10 +289,9 @@ let rec load_module ctx ~stack ~depth ~file ~canonical source =
 and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
   let facts = Driver_lsp_facts.of_source ctx.cache.facts ctx.target source in
   let literals = facts.literals in
-  let bindings = facts.bindings in
   let anchor_of literal =
-    match List.find_opt (fun (_, lit, _) -> lit = literal) bindings with
-    | Some (_, _, span) -> span
+    match List.find_opt (fun (lit, _) -> lit = literal) facts.import_sites with
+    | Some (_, span) -> span
     | None -> Span.make 0 0
   in
   let edge_diag literal (broken : broken) =

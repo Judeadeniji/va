@@ -10,8 +10,11 @@ let decode_import_literal text =
     Some (String.sub text 1 (n - 2))
   else None
 
-(* Import bindings in a file: (binding name, import literal) pairs,
-   including imports selected by a top-level [if]. *)
+(* Import bindings in a file: (binding name, import literal, literal
+   span) triples, including imports selected by a top-level [if]. The
+   span covers the quoted path string, quotes included: that string
+   is the token an import diagnostic blames, never the binding name
+   it is assigned to. *)
 let rec import_bindings_of_items items =
   List.concat_map
     (fun (item : Va_syntax.Ast.item) ->
@@ -26,17 +29,18 @@ let rec import_bindings_of_items items =
                     Va_syntax.Ast.Expr_intrinsic
                       ( { Va_syntax.Ast.name = "import"; _ },
                         [
-                          {
-                            Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_literal lit;
-                            _;
-                          };
+                          ({
+                             Va_syntax.Ast.edesc =
+                               Va_syntax.Ast.Expr_literal lit;
+                             _;
+                           } as arg);
                         ] );
                   _;
                 };
             _;
           } -> (
           match decode_import_literal lit.ltext with
-          | Some literal -> [ (id.name, literal) ]
+          | Some literal -> [ (id.name, literal, arg.espan) ]
           | None -> [])
       | Va_syntax.Ast.Item_comptime
           (_, { Va_syntax.Ast.edesc = Va_syntax.Ast.Expr_if ife; _ }) -> (
@@ -77,11 +81,25 @@ let import_bindings_of_source source =
    branches (constant flags, optimize) still load theirs. *)
 let imports_of_parsed target file =
   let pruned = Va_hir.Builtin_prune.prune_file target file in
-  List.map snd (import_bindings_of_items pruned.fitems)
+  List.map
+    (fun (_, literal, _) -> literal)
+    (import_bindings_of_items pruned.fitems)
 
 let imports_of_source target source =
   let file, _ = Va_syntax.Parser.parse_file_recover target source in
   imports_of_parsed target file
+
+(* Selected imports with the span of each quoted path string, for
+   diagnostics that blame the import itself. *)
+let imports_with_spans_of_parsed target file =
+  let pruned = Va_hir.Builtin_prune.prune_file target file in
+  List.map
+    (fun (_, literal, span) -> (literal, span))
+    (import_bindings_of_items pruned.fitems)
+
+let imports_with_spans_of_source target source =
+  let file, _ = Va_syntax.Parser.parse_file_recover target source in
+  imports_with_spans_of_parsed target file
 
 (* Lexically normalize to an absolute path, resolving "." and ".."
    without touching the filesystem. *)
@@ -858,7 +876,7 @@ let member_chains source binding_names =
    and pub(package) use across package boundaries. Dependency
    manifests met along the way are validated too, so a broken or
    unpinned transitive dependency is not silently carried along. *)
-let check_import_graph ?target ~skip_manifest entry =
+let check_import_graph ?config ?target ~skip_manifest entry =
   let visited = ref [] in
   let checked_manifests =
     ref (match skip_manifest with Some m -> [ canonical m ] | None -> [])
@@ -973,8 +991,10 @@ let check_import_graph ?target ~skip_manifest entry =
               match rest with
               | [] -> Ok ()
               | _ -> (
-                  match List.assoc_opt member target_bindings with
-                  | Some literal -> (
+                  match
+                    List.find_opt (fun (n, _, _) -> n = member) target_bindings
+                  with
+                  | Some (_, literal, _) -> (
                       let literal, alias_sanctioned =
                         match expand_alias ~from_file:target_file literal with
                         | Ok expanded -> expanded
@@ -1016,7 +1036,8 @@ let check_import_graph ?target ~skip_manifest entry =
                         (fun (part : Va_syntax.Ast.ident) -> part.name)
                         path
                     with
-                    | head :: members when List.mem_assoc head bindings ->
+                    | head :: members
+                      when List.exists (fun (n, _, _) -> n = head) bindings ->
                         Some (id.name, head, members)
                     | _ -> None)
                 | _ -> None)
@@ -1025,10 +1046,10 @@ let check_import_graph ?target ~skip_manifest entry =
           let caller_package = package_identity file in
           let all_chains =
             member_chains source
-              (List.map fst bindings
+              (List.map (fun (n, _, _) -> n) bindings
               @ List.map (fun (alias, _, _) -> alias) aliases)
           in
-          let check_binding (name, literal) =
+          let check_binding (name, literal, span) =
             let literal, alias_sanctioned =
               match expand_alias ~from_file:file literal with
               | Ok expanded -> expanded
@@ -1039,7 +1060,10 @@ let check_import_graph ?target ~skip_manifest entry =
             match
               import_escape_error ~alias_sanctioned ~from_file:file literal
             with
-            | Some msg -> Error msg
+            | Some msg ->
+                Error
+                  (Driver_diag.format_import_error ?config ~file ~source
+                     ~segments:[] ~span msg)
             | None -> (
                 match resolve ~alias_sanctioned ~from_file:file literal with
                 | None -> Ok ()
@@ -1156,12 +1180,12 @@ let collect_link_libs ?target manifest_path =
 (* Manifest validation + [link] libs for the package containing
    [file] and its dependencies, plus the import-graph checks above
    and va.lock verification. *)
-let manifest_check ?target file =
+let manifest_check ?config ?target file =
   match find_manifest file with
   | None ->
       Result.map
         (fun () -> [])
-        (check_import_graph ?target ~skip_manifest:None file)
+        (check_import_graph ?config ?target ~skip_manifest:None file)
   | Some manifest_path -> (
       match Driver_package.parse_manifest ?target manifest_path with
       | Error msg -> Error msg
@@ -1222,7 +1246,7 @@ let manifest_check ?target file =
             (fun () -> collect_link_libs ?target manifest_path)
             (Result.bind
                (Result.bind validated (fun () ->
-                    check_import_graph ?target
+                    check_import_graph ?config ?target
                       ~skip_manifest:(Some manifest_path) file))
                (fun () -> verify_lockfile manifest_path)))
 

@@ -9,7 +9,7 @@ type t = {
   parsed : Va_syntax.Ast.file;
   parse_diags : Diagnostic.t list;
   literals : string list;
-  bindings : (string * string * Span.t) list;
+  import_sites : (string * Span.t) list;
 }
 
 type table = (string, t) Driver_lsp_cache.t
@@ -38,19 +38,11 @@ let of_source table target source =
       let parsed, parse_diags =
         Va_syntax.Parser.parse_file_recover target source
       in
-      let bindings =
-        List.filter_map
-          (fun (item : Va_syntax.Ast.item) ->
-            match item.idesc with
-            | Va_syntax.Ast.Item_binding b -> (
-                match
-                  (b.bpattern.pat_desc, Driver_lsp_decls.import_literal_of b)
-                with
-                | Va_syntax.Ast.Pat_name id, Some literal ->
-                    Some (id.name, literal, id.nspan)
-                | _ -> None)
-            | _ -> None)
-          parsed.fitems
+      (* Anchor spans are the quoted path strings, matching the
+         compiler: an import diagnostic blames "@import(\"helpers\")"
+         at the string, not at the binding name. *)
+      let import_sites =
+        Driver_modules.imports_with_spans_of_parsed target parsed
       in
       let facts =
         {
@@ -58,7 +50,7 @@ let of_source table target source =
           parse_diags;
           literals =
             dedupe_literals (Driver_modules.imports_of_parsed target parsed);
-          bindings;
+          import_sites;
         }
       in
       Driver_lsp_cache.replace table key facts;

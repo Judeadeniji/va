@@ -9,8 +9,9 @@ type t = {
   parse_diags : Va_base.Diagnostic.t list;
   literals : string list;
       (** Import literals this target selects, deduplicated. *)
-  bindings : (string * string * Va_base.Span.t) list;
-      (** (alias, import literal, alias span) for top-level imports. *)
+  import_sites : (string * Va_base.Span.t) list;
+      (** (import literal, quoted path string span) for selected imports. Import
+          diagnostics anchor on the string, as in the compiler. *)
 }
 
 type table

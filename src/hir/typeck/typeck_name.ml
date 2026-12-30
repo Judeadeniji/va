@@ -235,6 +235,17 @@ and check_module_path ctx module_name rest names span =
   | None -> (
       match rest with
       | [ member ] -> (
+          (* The member is the last step of the path, so its span is
+             the tail of the whole path span: blame the member name,
+             not the module qualifier before it. *)
+          let member_span =
+            {
+              span with
+              Va_base.Span.start_off =
+                max span.Va_base.Span.start_off
+                  (span.Va_base.Span.end_off - String.length member);
+            }
+          in
           match List.assoc_opt module_name ctx.user_modules with
           | Some members -> (
               match
@@ -259,7 +270,7 @@ and check_module_path ctx module_name rest names span =
                     { Ast.name = member; nspan = span }
                     span
               | Some _ ->
-                  error ctx "E0202" span
+                  error ctx "E0202" member_span
                     ("`" ^ member ^ "` is private to module `" ^ module_name
                    ^ "`, so it cannot be used here. Mark it `pub` in that \
                       module if it should be shared");
@@ -298,7 +309,10 @@ and check_module_path ctx module_name rest names span =
                       match T.module_member_ty module_name member with
                       | Some ty ->
                           check_direct_only ctx module_name member span;
-                          mk ty (Hir.Expr_name [ surface_module_name module_name; member ]) span
+                          mk ty
+                            (Hir.Expr_name
+                               [ surface_module_name module_name; member ])
+                            span
                       | None -> (
                           match
                             legacy_method_of
@@ -314,14 +328,14 @@ and check_module_path ctx module_name rest names span =
                               member
                           with
                           | Some method_name ->
-                              error ctx "E0202" span
+                              error ctx "E0202" member_span
                                 ("`" ^ member
                                ^ "` is not a module member: it is a method; \
                                   call it on its receiver as `" ^ method_name
                                ^ "()`");
                               mk Hir.Ty_invalid (Hir.Expr_name names) span
                           | None ->
-                              error ctx "E0202" span
+                              error ctx "E0202" member_span
                                 ("module `" ^ module_name ^ "` has no member `"
                                ^ member ^ "`");
                               mk Hir.Ty_invalid (Hir.Expr_name names) span))))
@@ -329,9 +343,11 @@ and check_module_path ctx module_name rest names span =
               match T.module_member_ty module_name member with
               | Some ty ->
                   check_direct_only ctx module_name member span;
-                  mk ty (Hir.Expr_name [ surface_module_name module_name; member ]) span
+                  mk ty
+                    (Hir.Expr_name [ surface_module_name module_name; member ])
+                    span
               | None ->
-                  error ctx "E0202" span
+                  error ctx "E0202" member_span
                     (if module_name = "builtin" then
                        "module `builtin` has no member `" ^ member
                        ^ "`. The builtin facts are: os, arch, abi, endian, \

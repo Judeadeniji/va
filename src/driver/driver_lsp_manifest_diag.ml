@@ -52,6 +52,35 @@ let bracketed message =
       | Some j -> Some (String.sub message (i + 1) (j - i - 1))
       | None -> None)
 
+(* A message naming a quoted value that an entry actually holds (a
+   path that must be relative, an alias target, a pinned revision)
+   blames that value string, not the key. Example strings in the
+   message match no entry value, so they never steal the span. *)
+let quoted_value_span doc message =
+  let rec quoted_from i =
+    match String.index_from_opt message i '"' with
+    | None -> None
+    | Some open_ -> (
+        match String.index_from_opt message (open_ + 1) '"' with
+        | None -> None
+        | Some close -> (
+            let value = String.sub message (open_ + 1) (close - open_ - 1) in
+            (* An @import("...") spelling in the message names the
+               import, not a manifest value, even when a value happens
+               to spell the same string. *)
+            if open_ >= 8 && String.sub message (open_ - 8) 8 = "@import(" then
+              quoted_from (close + 1)
+            else
+              match
+                List.find_opt
+                  (fun e -> e.Parse.evalue = Some value)
+                  doc.Parse.entries
+              with
+              | Some entry -> Some entry.Parse.evalue_span
+              | None -> quoted_from (close + 1)))
+  in
+  quoted_from 0
+
 let span_for_message doc text message =
   let first_line = (0, min (String.length text) 1) in
   let section_span name =
@@ -71,17 +100,57 @@ let span_for_message doc text message =
       doc.Parse.entries
     |> Option.map (fun e -> e.Parse.ekey_span)
   in
-  match (bracketed message, backquoted message) with
-  | Some sec, Some name -> (
-      match key_span ~section:sec name with
-      | Some span -> span
-      | None -> (
-          match section_span sec with
+  (* A value complaint ("must be ...", "must not be empty") about a
+     named key blames the value written for it. *)
+  let value_complaint_span =
+    if
+      (not (String.contains message '\n'))
+      &&
+      let contains sub =
+        let n = String.length message and m = String.length sub in
+        let rec go i =
+          i + m <= n && (String.sub message i m = sub || go (i + 1))
+        in
+        go 0
+      in
+      contains "must be" || contains "must not"
+    then
+      let sec = bracketed message in
+      List.find_opt
+        (fun e ->
+          (match sec with
+            | Some sec -> String.concat "." e.Parse.esection = sec
+            | None -> true)
+          && List.exists
+               (fun key ->
+                 backquoted message = Some key
+                 || String.starts_with
+                      ~prefix:
+                        ("[" ^ Option.value sec ~default:"" ^ "] " ^ key ^ " ")
+                      message)
+               e.Parse.ekey)
+        doc.Parse.entries
+      |> Option.map (fun e -> e.Parse.evalue_span)
+    else None
+  in
+  match
+    match value_complaint_span with
+    | Some _ as span -> span
+    | None -> quoted_value_span doc message
+  with
+  | Some span -> span
+  | None -> (
+      match (bracketed message, backquoted message) with
+      | Some sec, Some name -> (
+          match key_span ~section:sec name with
           | Some span -> span
-          | None -> Option.value (key_span name) ~default:first_line))
-  | Some sec, None -> Option.value (section_span sec) ~default:first_line
-  | None, Some name -> Option.value (key_span name) ~default:first_line
-  | None, None -> first_line
+          | None -> (
+              match section_span sec with
+              | Some span -> span
+              | None -> Option.value (key_span name) ~default:first_line))
+      | Some sec, None -> Option.value (section_span sec) ~default:first_line
+      | None, Some name -> Option.value (key_span name) ~default:first_line
+      | None, None -> first_line)
 
 let diagnostics text =
   let doc = Parse.scan text in

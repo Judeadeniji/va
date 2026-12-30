@@ -38,7 +38,11 @@ let timed profile phase ~stdlib f =
    import path. *)
 let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
     ~(target : Target.t) ~visited ~file source =
-  if List.mem file visited then
+  (* Identity is canonical: the entry file spelled relative and the
+     same file reached through an import spelled absolute are one
+     module, so a cycle is caught at the import that closes it. *)
+  if List.exists (fun seen -> canonical_path seen = canonical_path file) visited
+  then
     Error
       (Printf.sprintf
          "error[E0203]: these files import each other in a circle involving \
@@ -74,7 +78,13 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
         | Ok (source, segments) -> (
             let literals =
               timed profile Driver_timing.Load ~stdlib (fun () ->
-                  Driver_modules.imports_of_source target source)
+                  Driver_modules.imports_with_spans_of_source target source)
+            in
+            (* Import errors anchor on the quoted path string. *)
+            let import_error span msg =
+              Error
+                (Driver_diag.format_import_error ?config ~file ~source ~segments
+                   ~span msg)
             in
             (* [alias] shorthand resolves by the expanded form, but
                the written form stays the import's key, and the
@@ -84,9 +94,9 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                import does not have. *)
             let rec load_imports acc = function
               | [] -> Ok (List.rev acc)
-              | (orig, written) :: rest -> (
+              | (orig, written, span) :: rest -> (
                   match Driver_modules.expand_alias ~from_file:file written with
-                  | Error msg -> Error msg
+                  | Error msg -> import_error span msg
                   | Ok ("builtin", _) ->
                       (* Compiler-generated per compilation; there is
                          no stdlib/builtin module to load or emit. *)
@@ -96,7 +106,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                         Driver_modules.import_error ~target ~alias_sanctioned
                           ~from_file:file literal
                       with
-                      | Some msg -> Error msg
+                      | Some msg -> import_error span msg
                       | None -> (
                           match
                             match
@@ -119,12 +129,12 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                 | Some path -> Ok (Some (path, None))
                                 | None -> Ok None)
                           with
-                          | Error msg -> Error msg
+                          | Error msg -> import_error span msg
                           | Ok None ->
                               if List.mem literal Driver_modules.stdlib_names
                               then load_imports acc rest
                               else
-                                Error
+                                import_error span
                                   (match
                                      Driver_modules.import_error ~target
                                        ~alias_sanctioned ~from_file:file literal
@@ -165,7 +175,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                       ~target ~visited:(file :: visited)
                                       ~file:path dep_source
                                   with
-                                  | Error _ as e -> e
+                                  | Error msg -> import_error span msg
                                   | Ok (dep_hir, dep_mirs, dep_imports) ->
                                       load_imports
                                         (( orig,
@@ -176,7 +186,10 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                         :: acc)
                                         rest)))))
             in
-            match load_imports [] (List.map (fun l -> (l, l)) literals) with
+            match
+              load_imports []
+                (List.map (fun (l, span) -> (l, l, span)) literals)
+            with
             | Error _ as e -> e
             | Ok deps -> (
                 let imports =
@@ -630,7 +643,7 @@ let build (config : Cli.config) =
       Result.bind source (fun source ->
           match
             timed profile Driver_timing.Manifest ~stdlib:false (fun () ->
-                Driver_modules.manifest_check ~target file)
+                Driver_modules.manifest_check ~config ~target file)
           with
           | Error msg -> Error msg
           | Ok native_libs ->
@@ -734,7 +747,7 @@ let check config =
               in
               let t0 = Unix.gettimeofday () in
               let manifest_result =
-                Driver_modules.manifest_check ~target path
+                Driver_modules.manifest_check ~config ~target path
               in
               let t1 = Unix.gettimeofday () in
               (match profile with
@@ -866,7 +879,8 @@ let fmt config =
    minimal LSP over stdio, and fix (formatter + machine-applicable
    lint fixes). *)
 let lsp config =
-  Driver_lsp.run ~target:(target_of_config_lenient config)
+  Driver_lsp.run
+    ~target:(target_of_config_lenient config)
     ~format_source:Driver_format.format_source
 
 let run () =

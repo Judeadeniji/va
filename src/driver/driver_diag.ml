@@ -136,6 +136,30 @@ let format_diagnostics ?(config : Cli.config option) ?(file = "<input>")
         (List.length errors)
   else body
 
+(* Import resolution reports plain [error[E0202]: ...] strings; the
+   span of the quoted path string is known only at the import site.
+   Render the message as a diagnostic anchored on that string, so
+   the CLI caret and the editor squiggle blame the same token: the
+   path, never the binding name it is assigned to. A message that
+   already carries a rendered snippet (a dependency's own error,
+   formatted where it arose) passes through unchanged. *)
+let format_import_error ?config ~file ~source ~segments ~span msg =
+  if String.contains msg '\n' then msg
+  else
+    let prefix = "error[" in
+    let code, message =
+      if String.starts_with ~prefix msg then
+        match String.index_opt msg ']' with
+        | Some close when close + 2 < String.length msg ->
+            ( String.sub msg 6 (close - 6),
+              String.trim
+                (String.sub msg (close + 2) (String.length msg - close - 2)) )
+        | _ -> ("E0202", msg)
+      else ("E0202", msg)
+    in
+    format_diagnostics ?config ~file ~source ~segments
+      [ Diagnostic.error ~code ~span message ]
+
 let warning_name_of_code = function
   | "W0001" -> Some "unused"
   | "W0503" -> Some "unreachable"

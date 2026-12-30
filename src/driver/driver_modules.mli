@@ -4,6 +4,16 @@ val imports_of_parsed : Va_base.Target.t -> Va_syntax.Ast.file -> string list
 (** [imports_of_source] on an already-parsed file, so callers that parsed for
     another reason do not parse again. *)
 
+val imports_with_spans_of_source :
+  Va_base.Target.t -> string -> (string * Va_base.Span.t) list
+(** Selected imports with the span of each quoted path string, quotes included.
+    Import diagnostics blame that string, never the binding name it is assigned
+    to. *)
+
+val imports_with_spans_of_parsed :
+  Va_base.Target.t -> Va_syntax.Ast.file -> (string * Va_base.Span.t) list
+(** [imports_with_spans_of_source] on an already-parsed file. *)
+
 type import_resolution =
   | Resolved of string
   | Not_found
@@ -66,7 +76,10 @@ val import_warnings :
   ?target:Va_base.Target.t -> from_file:string -> string -> string list
 
 val manifest_check :
-  ?target:Va_base.Target.t -> string -> (string list, string) result
+  ?config:Cli.config ->
+  ?target:Va_base.Target.t ->
+  string ->
+  (string list, string) result
 
 val resolve_entry : allow_lib:bool -> string option
 
