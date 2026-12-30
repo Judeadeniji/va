@@ -466,8 +466,10 @@ that the compiler resolves does not report a missing member in the editor, at an
 dependency itself is broken, the importing file shows one diagnostic on the import naming the
 cause, rather than a cascade of missing-member errors, and fixing the dependency clears the
 importer without touching it. Open buffers win over disk, so diagnostics can differ from
-`va check` until you save. Warning policy flags and manifest or lockfile validation remain
-`va check` concerns.
+`va check` until you save. The open file's `test` and `bench` bodies are checked too, as
+`va test` would check them, even though `va check` prunes them: an error inside a test is
+reported where you are writing it, not left for the next test run. Warning policy flags and
+manifest or lockfile validation remain `va check` concerns.
 
 Completion is more than a word list. After a dot it offers the members of an imported module and
 the fields, methods, and variants of the receiver's type, including when that type is only
@@ -477,7 +479,10 @@ whose method signatures show the substituted type arguments. A `str`, slice, or 
 offers `len`; an optional or error-union receiver offers nothing, because VA rejects member access
 on both, so unwrap with `.?` or `?` first and complete on the result. A leading dot offers
 shorthand variants from the expected type (a binding annotation, a return type, an assignment
-target, an argument's parameter type, a record field type, or an error union's error enum), and a
+target, an argument's parameter type, a record field type, or an error union's error enum).
+With no expected type it offers nothing, because the shorthand is invalid there and the editor
+does not guess an enum for you; a struct annotation offers nothing either, since leading-dot
+shorthand is for enum variants only, never methods. A
 payload constructor inserts its field names with a tab stop per value, as in
 `Circle(radius: $1)`. Inside a switch, arm completion offers the variants no case covers yet, in
 qualified form, because VA patterns do not parse shorthand. Named argument names, payload and
@@ -517,9 +522,9 @@ highlighted field follows the name you wrote, since named fields may be written 
 order. Document symbols nest variants under their enum, and workspace symbol search finds a
 variant by name with its enum as the container. Go to type definition from a variant lands
 on its enum. A shorthand variant resolves from the expected type a binding annotation,
-return type, assignment target, argument parameter, record field, or comparison supplies, or
-when exactly one visible enum declares that variant; where none of those names an enum and
-two visible enums declare the same variant name, it is left unresolved rather than guessed.
+return type, assignment target, argument parameter, record field, or comparison supplies.
+Where none of those names an enum it is left unresolved rather than guessed, matching the
+compiler, which rejects shorthand with no expected enum type.
 
 Rename and references search the whole workspace, including files that are not open: the
 workspace folders, the package containing the file (found through its `va.toml`, including path

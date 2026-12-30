@@ -167,7 +167,7 @@ fn main(): i32 {
     const maybe_p: ?Local = p
     const c = Color.Red
     const c2: Color = .Green
-    const c3 = .Calm
+    const c3: Mood = .Calm
     const shade = helper.Shade.Dark
     var total = local_fn(p.x) + q.y + r.x + hp.y + hp2.x
     total += p.sum_local()
@@ -939,7 +939,7 @@ try {
     ["enum variant imported", "helper.Shade.Dark", 13, "defs_helper.va", "enum Shade"],
     ["enum shorthand annotated", ".Green", 1, "defs.va", "enum Color"],
     ["enum shorthand return type", "return .Green", 8, "defs.va", "enum Color"],
-    ["enum shorthand unique", "= .Calm", 3, "defs.va", "enum Mood"],
+    ["enum shorthand annotated Mood", "= .Calm", 3, "defs.va", "enum Mood"],
     ["variant payload field name", "Shape.Rect(w:", 11, "defs.va", "Rect(w:"],
     ["method call inferred", "p.sum_local()", 2, "defs.va", "fn sum_local"],
     ["method call imported inferred", "hp.sum()", 3, "defs_helper.va", "fn sum"],
@@ -2034,11 +2034,10 @@ fn run_generics(): i32 | error {
 
 
   // ---- Inlay hints inside test and bench bodies ----
-  // va check prunes test bodies, so the diagnostics analysis never
-  // typechecks them; editor type display must still analyze them or
+  // va check prunes test bodies; the editor analyzes them anyway or
   // struct method calls in tests get neither type nor parameter
-  // hints. Diagnostics stay va check shaped: a broken test body
-  // publishes nothing.
+  // hints, and a broken test body would publish nothing even though
+  // va test rejects it.
   {
     const testText = `const collections = @import("collections")
 struct Point { pub x: i32, pub y: i32 }
@@ -2100,8 +2099,9 @@ test "broken" {
       .filter((n) => n.method === "textDocument/publishDiagnostics"
         && n.params.uri === uri("testhints.va"))
       .at(-1)?.params.diagnostics ?? [];
-    check("broken test body publishes no diagnostics, va check parity",
-      testDiags.length === 0, JSON.stringify(testDiags));
+    check("broken test body publishes diagnostics, va test parity",
+      testDiags.some((d) => d.message.includes("`undefined_thing` is not defined")),
+      JSON.stringify(testDiags));
   }
 
 
@@ -3076,9 +3076,8 @@ fn main(): i32 {
         JSON.stringify(["Empty", "TooBig"]),
       JSON.stringify(errArgItems));
     const anyItems = await completionAt("comp_scratch.va", "const any = .", 13);
-    check("shorthand completion without expected type offers visible variants",
-      anyItems.some((i) => i.label === "Green" && i.detail === "Color.Green")
-        && anyItems.some((i) => i.label === "Green" && i.detail === "Mood.Green"),
+    check("shorthand completion without expected type offers nothing",
+      anyItems.length === 0,
       JSON.stringify(anyItems));
     const shapeItems = await completionAt("comp_scratch.va", "const shape: Shape = .", 22);
     check("payload shorthand completion inserts field placeholders",

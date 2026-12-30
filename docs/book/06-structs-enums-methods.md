@@ -245,6 +245,13 @@ true
 
 The last line is the explicit conversion: `i32(c)` asks for the discriminant on purpose, counting from 0 in declaration order. What you cannot do is use a `Color` where an `i32` is expected and have it convert silently. That, too, is in "Common mistakes".
 
+Where the expected type is already known, a variant may be written as leading-dot shorthand:
+`var c: Color = .Green`, `return .Green` from a function returning `Color`, or `take(.Red)`
+where the parameter is a `Color`. The shorthand is only for enum variants and only with an
+expected enum type. `var c = .Green` is an error, because nothing names the enum, and there
+is no method shorthand: `var xs = .on_buf(buf)` and even `var p: Point = .make(1, 2)` are
+errors. Write the type explicitly, `collections.List(i32).on_buf(buf)` or `Point.make(1, 2)`.
+
 Formatting an enum with `{}` prints that same backing integer, so `fmt.println("{}", [Color.Green])` prints `1`, and printing `builtin.os` on Linux prints `0` (with `const builtin = @import("builtin")` in the file, as with every package). When you want the variant name instead, ask explicitly with the `@variant_of` intrinsic: `@variant_of(Color.Green)` is `"Green"`, and `@variant_of(builtin.os)` is `"linux"` on a Linux target. (`@name_of` is the declaration-name intrinsic: `@name_of(Color.Green)` is also `"Green"`, because it names the variant declaration, but `@name_of(color)` for an enum local is `"color"`.) It works for payload enums and error enums too. Appendix B has the details.
 
 ### Error sets are enums
