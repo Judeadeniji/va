@@ -1,0 +1,24 @@
+/// Calendar and duration arithmetic, plus clock reads.
+///
+/// Date and duration math is pure. `now_monotonic()` and
+/// `now_wall()` read the hosted clocks. `Duration` and `Instant`
+/// are opaque: build them with `Duration.from_seconds(2)` and
+/// friends, read them with `nanos()`, `millis()`, and `seconds()`,
+/// and combine them with receiver methods. There is no public
+/// nanosecond field to forge or to mix up between the two types.
+
+const mem = @import("mem")
+const calendar = @import("./src/calendar")
+const clock = @import("./src/clock")
+
+pub const Date = calendar.Date
+pub const is_leap = calendar.is_leap
+pub const days_in_month = calendar.days_in_month
+pub const days_from_civil = calendar.days_from_civil
+pub const NANOS_PER_MICRO = clock.NANOS_PER_MICRO
+pub const NANOS_PER_MILLI = clock.NANOS_PER_MILLI
+pub const NANOS_PER_SECOND = clock.NANOS_PER_SECOND
+pub const Duration = clock.Duration
+pub const Instant = clock.Instant
+pub const now_monotonic = clock.now_monotonic
+pub const now_wall = clock.now_wall

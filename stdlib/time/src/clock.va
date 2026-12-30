@@ -1,0 +1,141 @@
+/// time package: clock module.
+
+const calendar = @import("./calendar")
+
+
+pub const NANOS_PER_MICRO: i64 = 1000
+pub const NANOS_PER_MILLI: i64 = 1000000
+pub const NANOS_PER_SECOND: i64 = 1000000000
+
+/// A span of time. The representation is private.
+pub struct Duration {
+    ns: i64
+}
+
+/// `Duration.from_nanos(ns)`.
+pub fn Duration.from_nanos(ns: i64): Duration {
+    return Duration { ns: ns }
+}
+
+/// `Duration.from_micros(us)`.
+pub fn Duration.from_micros(us: i64): Duration {
+    return Duration { ns: us * NANOS_PER_MICRO }
+}
+
+/// `Duration.from_millis(ms)`.
+pub fn Duration.from_millis(ms: i64): Duration {
+    return Duration { ns: ms * NANOS_PER_MILLI }
+}
+
+/// `Duration.from_seconds(s)`.
+pub fn Duration.from_seconds(s: i64): Duration {
+    return Duration { ns: s * NANOS_PER_SECOND }
+}
+
+/// Total nanoseconds.
+pub fn Duration.nanos(self: Duration): i64 {
+    return self.ns
+}
+
+/// Total whole microseconds, truncating toward zero.
+pub fn Duration.micros(self: Duration): i64 {
+    return self.ns / NANOS_PER_MICRO
+}
+
+/// Total whole milliseconds, truncating toward zero.
+pub fn Duration.millis(self: Duration): i64 {
+    return self.ns / NANOS_PER_MILLI
+}
+
+/// Total whole seconds, truncating toward zero.
+pub fn Duration.seconds(self: Duration): i64 {
+    return self.ns / NANOS_PER_SECOND
+}
+
+pub fn Duration.add(self: Duration, other: Duration): Duration {
+    return Duration { ns: self.ns + other.ns }
+}
+
+pub fn Duration.sub(self: Duration, other: Duration): Duration {
+    return Duration { ns: self.ns - other.ns }
+}
+
+pub fn Duration.is_zero(self: Duration): bool {
+    return self.ns == 0
+}
+
+/// A point in time as nanoseconds since an unspecified epoch.
+/// Only differences between instants from the same clock are
+/// meaningful. The representation is private.
+pub struct Instant {
+    ns: i64
+}
+
+/// `Instant.from_nanos(ns)`: an instant at `ns` on the caller's
+/// clock scale, for tests and for values read from elsewhere.
+pub fn Instant.from_nanos(ns: i64): Instant {
+    return Instant { ns: ns }
+}
+
+/// Nanoseconds since the clock's epoch. Only meaningful against
+/// instants from the same clock.
+pub fn Instant.nanos(self: Instant): i64 {
+    return self.ns
+}
+
+pub fn Instant.add(self: Instant, d: Duration): Instant {
+    return Instant { ns: self.ns + d.ns }
+}
+
+/// How long after `other` this instant is: `a.diff(b)` is
+/// positive when `a` is after `b`.
+pub fn Instant.diff(self: Instant, other: Instant): Duration {
+    return Duration { ns: self.ns - other.ns }
+}
+
+/// Monotonic clock reading. Never goes backwards; use it for
+/// measuring elapsed time and deadlines.
+pub fn now_monotonic(): Instant {
+    return Instant { ns: unsafe { calendar.__va_host_clock_ns(1) } }
+}
+
+/// Wall clock reading, nanoseconds since the Unix epoch. It can
+/// jump when the system clock is adjusted; use it for timestamps,
+/// not for measuring durations.
+pub fn now_wall(): Instant {
+    return Instant { ns: unsafe { calendar.__va_host_clock_ns(0) } }
+}
+
+const Date = calendar.Date
+
+test "time calendar" {
+    assert(calendar.days_from_civil(1970, 1, 1) == 0, "epoch")
+    assert(calendar.days_from_civil(2000, 2, 29) == 11016, "leap day count")
+    const epoch = Date.from_days(0)
+    assert(epoch.year == 1970 && epoch.month == 1 && epoch.day == 1, "epoch civil")
+    const leap = Date.from_days(11016)
+    assert(leap.year == 2000 && leap.month == 2 && leap.day == 29, "leap civil")
+    assert(calendar.is_leap(2000) && !calendar.is_leap(1900) && calendar.is_leap(2024), "is_leap")
+    assert(calendar.days_in_month(2024, 2) == 29, "days_in_month")
+    assert(epoch.weekday() == 4, "epoch was Thursday")
+    const next = epoch.add_days(1)
+    assert(next.day == 2, "date_add_days")
+    assert(next.diff_days(epoch) == 1, "date_diff_days")
+    var buf: [16]u8
+    const text = leap.format_iso(buf[0..16])
+    if !@is_error(text) { assert(text == "2000-02-29", "format_iso") }
+    assert(Duration.from_seconds(2).add(Duration.from_millis(500)).seconds() == 2, "duration math")
+    assert(Duration.from_millis(2500).millis() == 2500, "duration millis")
+    assert(Duration.from_nanos(1500).micros() == 1, "duration micros")
+    assert(Instant.from_nanos(3000000000).diff(Instant.from_nanos(1000000000)).seconds() == 2, "instant diff")
+    const t0 = now_monotonic()
+    const t1 = now_monotonic()
+    assert(t1.nanos() >= t0.nanos(), "monotonic does not go backwards")
+    assert(now_wall().nanos() > 1700000000000000000, "wall clock after 2023")
+    var d: i64 = -100000
+    while d <= 100000 {
+        const date = Date.from_days(d)
+        assert(date.to_days() == d, "round trip")
+        d = d + 9973
+    }
+}
