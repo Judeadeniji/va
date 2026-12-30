@@ -297,7 +297,7 @@ let stdlib_names =
   ]
 
 (* Standard library packages are ordinary VA sources under
-   [stdlib/<pkg>/index.va] in the toolchain root. Their canonical
+   [stdlib/<pkg>/src/lib.va] in the toolchain root. Their canonical
    module identity is the package name itself, so nominal types are
    [mem.Allocator], [io.Writer], and so on everywhere. Packages
    without a source tree yet (builtin, sync, testing, debug, sys)
@@ -314,15 +314,19 @@ let stdlib_root () =
       ]
   in
   List.find_opt
-    (fun dir -> Sys.file_exists (Filename.concat dir "mem/index.va"))
+    (fun dir -> Sys.file_exists (Filename.concat dir "mem/src/lib.va") || Sys.file_exists (Filename.concat dir "mem/index.va"))
     candidates
 
 let stdlib_package_path literal =
   if List.mem literal stdlib_names then
     match stdlib_root () with
     | Some root ->
-        let path = Filename.concat (Filename.concat root literal) "index.va" in
-        if Sys.file_exists path then Some path else None
+        let pkg_dir = Filename.concat root literal in
+        let lib = Filename.concat pkg_dir "src/lib.va" in
+        let index = Filename.concat pkg_dir "index.va" in
+        if Sys.file_exists lib then Some lib
+        else if Sys.file_exists index then Some index
+        else None
     | None -> None
   else None
 

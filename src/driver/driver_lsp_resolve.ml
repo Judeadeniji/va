@@ -20,13 +20,13 @@ let text_of_uri ~documents uri =
       with Sys_error _ -> None)
 
 (* Standard library lookup beyond the compiler's own search. The
-   compiler finds stdlib/<pkg>/index.va relative to the executable or
+   compiler finds stdlib/<pkg>/src/lib.va relative to the executable or
    the working directory. A server started by an editor has neither
    guarantee: the binary may be copied on its own, and the working
    directory is wherever the editor was launched. The workspace roots
    from initialize, the document's own ancestors, and the
    executable's ancestors are all places a toolchain tree can
-   honestly be, marked by stdlib/mem/index.va the same way the
+   honestly be, marked by stdlib/mem/src/lib.va the same way the
    compiler marks it. *)
 let ancestors dir =
   let rec go dir acc =
@@ -37,21 +37,21 @@ let ancestors dir =
   go dir []
 
 let stdlib_package_in root literal =
-  let direct = Filename.concat (Filename.concat root literal) "index.va" in
-  let nested =
-    Filename.concat
-      (Filename.concat (Filename.concat root "stdlib") literal)
-      "index.va"
+  let entry base =
+    let lib = Filename.concat base "src/lib.va" in
+    let index = Filename.concat base "index.va" in
+    if Sys.file_exists lib then Some lib
+    else if Sys.file_exists index then Some index
+    else None
   in
-  if
-    Sys.file_exists (Filename.concat root "stdlib/mem/index.va")
-    && Sys.file_exists nested
-  then Some nested
-  else if
-    Filename.basename root = "stdlib"
-    && Sys.file_exists (Filename.concat root "mem/index.va")
-    && Sys.file_exists direct
-  then Some direct
+  let marked marker =
+    Sys.file_exists (Filename.concat marker "mem/src/lib.va")
+    || Sys.file_exists (Filename.concat marker "mem/index.va")
+  in
+  if marked (Filename.concat root "stdlib") then
+    entry (Filename.concat (Filename.concat root "stdlib") literal)
+  else if Filename.basename root = "stdlib" && marked root then
+    entry (Filename.concat root literal)
   else None
 
 let find_stdlib_package ~roots ~from_file literal =
