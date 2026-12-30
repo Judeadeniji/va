@@ -65,25 +65,40 @@ elementwise and saturating ops, masks, bit_cast, alignment.
   $ cat > align.va <<'EOF'
   > const heap = @import("heap")
   > const mem = @import("mem")
-  > fn aligned64(p: [*]u8): bool {
+  > const testing = @import("testing")
+  > fn check64(alloc: mem.Allocator): bool {
+  >     const a = mem.alloc_slice(vec(f64, 8), alloc, 1)
+  >     if @is_error(a) { return false }
+  >     const p: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(vec(f64, 8), a)) }
   >     const addr: usize = unsafe { @ptr_cast(p) }
   >     return addr % 64 == 0
   > }
   > fn main(): i32 {
-  >     if mem.max_align != 64 { return 3 }
+  >     if mem.max_align != 64 { return 1 }
+  >     var storage: [8192]u8
+  >     var fx = heap.fixed(storage[1..8192])
+  >     if !check64(fx.allocator()) { return 2 }
+  >     if !check64(heap.page()) { return 3 }
+  >     const ar0 = heap.arena(heap.page(), 128)
+  >     if @is_error(ar0) { return 4 }
+  >     var arena = ar0
+  >     if !check64(arena.allocator()) { return 5 }
   >     var gpa = heap.gpa()
-  >     const a = mem.alloc_slice(vec(f64, 8), gpa.allocator(), 1)
-  >     if @is_error(a) { return 4 }
-  >     const ap: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(vec(f64, 8), a)) }
-  >     if !aligned64(ap) { return 5 }
-  >     const b = mem.alloc_slice(vec(f64, 8), heap.page(), 1)
-  >     if @is_error(b) { return 6 }
-  >     const bp: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(vec(f64, 8), b)) }
-  >     if !aligned64(bp) { return 7 }
+  >     if !check64(gpa.allocator()) { return 6 }
+  >     var dbg = heap.debug(heap.page())
+  >     if !check64(dbg.allocator()) { return 7 }
+  >     var failing = testing.failing(heap.page(), 100)
+  >     if !check64(failing.allocator()) { return 8 }
   >     return 42
   > }
   > EOF
-  $ ../../src/main.exe run align.va; echo "exit=$?"
+  $ ../../src/main.exe run --mode debug align.va; echo "exit=$?"
+  exit=42
+  $ ../../src/main.exe run --mode release-safe align.va; echo "exit=$?"
+  exit=42
+  $ ../../src/main.exe run --mode release-fast align.va; echo "exit=$?"
+  exit=42
+  $ ../../src/main.exe run --mode release-small align.va; echo "exit=$?"
   exit=42
   $ cat > badlanes.va <<'EOF'
   > fn main(): i32 {
