@@ -978,8 +978,8 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     fs.write_file(bd, "/tmp/va-book.txt", mem.bytes_from_str("hello files"))?
     var buf: [64]u8
     const file = fs.open(bd, "/tmp/va-book.txt")?
+    defer { _ = file.close() }
     const n = fs.read(bd, file, buf[0..64])?
-    _ = file.close()
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
     fmt.write(bd, &out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?
