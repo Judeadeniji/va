@@ -1,0 +1,798 @@
+/// heap package: debug module.
+
+const arena = @import("./arena")
+const fixed = @import("./fixed")
+const gpa = @import("./gpa")
+const page = @import("./page")
+
+const mem = @import("mem")
+const internal = @import("./internal")
+
+
+pub enum DebugViolation {
+    None,
+    DoubleFree,
+    ForeignFree,
+    ForeignOperation,
+    LengthMismatch,
+    AlignmentMismatch,
+    ResizeFreed,
+    RemapFreed,
+    CanaryCorrupted,
+    Leak
+}
+
+/// Debug allocator options: poison fills, and guard canaries.
+pub struct DebugConfig {
+    pub poison: bool,
+    pub canary: bool
+}
+
+struct DebugRecord {
+    ptr: usize,
+    raw_ptr: usize,
+    len: usize,
+    raw_len: usize,
+    align: usize,
+    offset: usize,
+    state: usize
+}
+
+pub struct DebugAllocator {
+    backing: mem.Allocator,
+    lock_word: i32,
+    records: []DebugRecord,
+    record_count: usize,
+    index: []usize,
+    index_used: usize,
+    poison: bool,
+    canary: bool,
+    violations: usize,
+    last_violation: DebugViolation
+}
+
+/// Wrap `backing` with contract checking, poison, and canaries.
+pub fn debug(backing: mem.Allocator): DebugAllocator {
+    return debug_with_config(backing, DebugConfig { poison: true, canary: true })
+}
+
+/// Wrap `backing` with explicit debug options.
+pub fn debug_with_config(backing: mem.Allocator, config: DebugConfig): DebugAllocator {
+    var state: DebugAllocator
+    state.backing = backing
+    state.records = mem.empty_slice(DebugRecord)
+    state.index = mem.empty_slice(usize)
+    state.poison = config.poison
+    state.canary = config.canary
+    state.last_violation = DebugViolation.None
+    return state
+}
+
+fn debug_note(self: *DebugAllocator, kind: DebugViolation): void {
+    self.violations = self.violations + 1
+    self.last_violation = kind
+    return
+}
+
+// The index maps a pointer to its latest record (stored as
+// record index + 1; 0 is empty, all-ones is a tombstone left by
+// a remap that moved). Only the latest record for a pointer can
+// be live, and earlier records for the same pointer are all
+// freed, so one entry per pointer answers both the live lookup
+// and the double-free lookup exactly as a full scan did.
+fn debug_index_slot(self: *DebugAllocator, table: []usize, ptr: usize): usize {
+    const mask = table.len - 1
+    var h = (ptr >> 4) *% 11400714819323198485
+    h = h ^ (h >> 29)
+    var slot = h & mask
+    var tombstone: ?usize = null
+    while true {
+        const entry = table[slot]
+        if entry == 0 {
+            if tombstone != null { return tombstone.? }
+            return slot
+        }
+        if entry == ~usize(0) {
+            if tombstone == null { tombstone = slot }
+        } else if self.records[entry - 1].ptr == ptr {
+            return slot
+        }
+        slot = (slot + 1) & mask
+    }
+    return 0
+}
+
+fn debug_index_put(self: *DebugAllocator, ptr: usize, record: usize): void {
+    const slot = debug_index_slot(self, self.index, ptr)
+    if self.index[slot] == 0 { self.index_used = self.index_used + 1 }
+    self.index[slot] = record + 1
+    return
+}
+
+fn debug_index_remove(self: *DebugAllocator, ptr: usize): void {
+    if self.index.len == 0 { return }
+    const slot = debug_index_slot(self, self.index, ptr)
+    const entry = self.index[slot]
+    if entry != 0 && entry != ~usize(0) {
+        self.index[slot] = ~usize(0)
+    }
+    return
+}
+
+fn debug_index_ensure(self: *DebugAllocator): bool {
+    if self.index.len > 0 && (self.index_used + 1) * 10 <= self.index.len * 7 {
+        return true
+    }
+    var capacity = self.index.len * 2
+    if capacity < 128 { capacity = 128 }
+    var backing = self.backing
+    const table = mem.alloc_slice(usize, backing, capacity)
+    if @is_error(table) { return false }
+    var fresh = table
+    var used: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        const slot = debug_index_slot(self, fresh, self.records[i].ptr)
+        if fresh[slot] == 0 { used = used + 1 }
+        fresh[slot] = i + 1
+        i = i + 1
+    }
+    const old = self.index
+    self.index = fresh
+    self.index_used = used
+    unsafe { mem.free_slice(usize, backing, old) }
+    return true
+}
+
+fn debug_find(self: *DebugAllocator, ptr: usize, state: usize): ?usize {
+    if self.index.len == 0 { return null }
+    const slot = debug_index_slot(self, self.index, ptr)
+    const entry = self.index[slot]
+    if entry == 0 || entry == ~usize(0) { return null }
+    if self.records[entry - 1].state != state { return null }
+    return entry - 1
+}
+
+fn debug_ensure_capacity(self: *DebugAllocator): bool {
+    if self.record_count >= self.records.len {
+        var capacity = self.records.len * 2
+        if capacity < 64 { capacity = 64 }
+        var backing = self.backing
+        const grown = unsafe { mem.grow_slice(DebugRecord, backing, self.records, capacity) }
+        if @is_error(grown) { return false }
+        self.records = grown
+    }
+    return debug_index_ensure(self)
+}
+
+fn debug_offset(self: *DebugAllocator, align: usize): usize {
+    if !self.canary { return 0 }
+    if align > 16 { return align }
+    return 16
+}
+
+fn debug_tail(self: *DebugAllocator): usize {
+    if self.canary { return 16 }
+    return 0
+}
+
+fn debug_canary_write(self: *DebugAllocator, user: usize, len: usize): void {
+    if !self.canary { return }
+    internal.fill_bytes(internal.ptr_of(user - 16), 16, 199)
+    internal.fill_bytes(internal.ptr_of(user + len), 16, 199)
+    return
+}
+
+fn debug_canary_ok(self: *DebugAllocator, user: usize, len: usize): bool {
+    if !self.canary { return true }
+    var i: usize = 0
+    while i < 16 {
+        if unsafe { internal.ptr_of(user - 16)[i] } != 199 { return false }
+        if unsafe { internal.ptr_of(user + len)[i] } != 199 { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn debug_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    internal.lock_word(&self.lock_word)
+    if !debug_ensure_capacity(self) {
+        internal.unlock_word(&self.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
+    const offset = debug_offset(self, align)
+    const with_offset = internal.checked_add(len, offset)
+    if with_offset == null {
+        internal.unlock_word(&self.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
+    const raw_len = internal.checked_add(with_offset.?, debug_tail(self))
+    if raw_len == null {
+        internal.unlock_word(&self.lock_word)
+        return mem.AllocError.OutOfMemory
+    }
+    var backing = self.backing
+    const raw = unsafe { mem.allocator_raw_alloc(backing, raw_len.?, align) }
+    if @is_error(raw) {
+        internal.unlock_word(&self.lock_word)
+        return raw
+    }
+    const user = internal.addr_of(raw) + offset
+    if self.poison { internal.fill_bytes(internal.ptr_of(user), len, 205) }
+    debug_canary_write(self, user, len)
+    self.records[self.record_count] = DebugRecord { ptr: user, raw_ptr: internal.addr_of(raw), len: len, raw_len: raw_len.?, align: align, offset: offset, state: 0 }
+    debug_index_put(self, user, self.record_count)
+    self.record_count = self.record_count + 1
+    internal.unlock_word(&self.lock_word)
+    return internal.ptr_of(user)
+}
+
+fn debug_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    if len == 0 { return }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    internal.lock_word(&self.lock_word)
+    const found = debug_find(self, internal.addr_of(buf), 0)
+    if found == null {
+        if debug_find(self, internal.addr_of(buf), 1) != null {
+            debug_note(self, DebugViolation.DoubleFree)
+        } else {
+            debug_note(self, DebugViolation.ForeignFree)
+        }
+        internal.unlock_word(&self.lock_word)
+        return
+    }
+    const index = found.?
+    const record = self.records[index]
+    if len != record.len { debug_note(self, DebugViolation.LengthMismatch) }
+    if align != record.align { debug_note(self, DebugViolation.AlignmentMismatch) }
+    if !debug_canary_ok(self, record.ptr, record.len) {
+        debug_note(self, DebugViolation.CanaryCorrupted)
+    }
+    if self.poison { internal.fill_bytes(internal.ptr_of(record.ptr), record.len, 170) }
+    self.records[index].state = 1
+    var backing = self.backing
+    unsafe { mem.allocator_raw_free(backing, internal.ptr_of(record.raw_ptr), record.raw_len, record.align) }
+    internal.unlock_word(&self.lock_word)
+    return
+}
+
+fn debug_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if !mem.is_power_of_two(align) { return false }
+    if old == 0 { return new == 0 }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    internal.lock_word(&self.lock_word)
+    const found = debug_find(self, internal.addr_of(buf), 0)
+    if found == null {
+        if debug_find(self, internal.addr_of(buf), 1) != null {
+            debug_note(self, DebugViolation.ResizeFreed)
+        } else {
+            debug_note(self, DebugViolation.ForeignOperation)
+        }
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    const index = found.?
+    const record = self.records[index]
+    if old != record.len {
+        debug_note(self, DebugViolation.LengthMismatch)
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    if align != record.align {
+        debug_note(self, DebugViolation.AlignmentMismatch)
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    if !debug_canary_ok(self, record.ptr, record.len) {
+        debug_note(self, DebugViolation.CanaryCorrupted)
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    const with_offset = internal.checked_add(new, record.offset)
+    if with_offset == null {
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    const new_raw_len = internal.checked_add(with_offset.?, debug_tail(self))
+    if new_raw_len == null {
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    var backing = self.backing
+    const ok = unsafe { mem.allocator_raw_resize(backing, internal.ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
+    if !ok {
+        internal.unlock_word(&self.lock_word)
+        return false
+    }
+    if self.poison && new > old {
+        internal.fill_bytes(internal.ptr_of(record.ptr + old), new - old, 205)
+    }
+    self.records[index].len = new
+    self.records[index].raw_len = new_raw_len.?
+    debug_canary_write(self, record.ptr, new)
+    internal.unlock_word(&self.lock_word)
+    return true
+}
+
+fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if !mem.is_power_of_two(align) { return null }
+    var self: *DebugAllocator = unsafe { @ptr_cast(ctx) }
+    if new == 0 {
+        if old > 0 { debug_free(ctx, buf, old, align) }
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    if old == 0 {
+        const fresh = debug_alloc(ctx, new, align)
+        if @is_error(fresh) { return null }
+        return fresh
+    }
+    internal.lock_word(&self.lock_word)
+    const found = debug_find(self, internal.addr_of(buf), 0)
+    if found == null {
+        if debug_find(self, internal.addr_of(buf), 1) != null {
+            debug_note(self, DebugViolation.RemapFreed)
+        } else {
+            debug_note(self, DebugViolation.ForeignOperation)
+        }
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    const index = found.?
+    const record = self.records[index]
+    if old != record.len {
+        debug_note(self, DebugViolation.LengthMismatch)
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    if align != record.align {
+        debug_note(self, DebugViolation.AlignmentMismatch)
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    if !debug_canary_ok(self, record.ptr, record.len) {
+        debug_note(self, DebugViolation.CanaryCorrupted)
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    const with_offset = internal.checked_add(new, record.offset)
+    if with_offset == null {
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    const new_raw_len = internal.checked_add(with_offset.?, debug_tail(self))
+    if new_raw_len == null {
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    if !debug_index_ensure(self) {
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    var backing = self.backing
+    const moved = unsafe { mem.allocator_raw_remap(backing, internal.ptr_of(record.raw_ptr), record.raw_len, new_raw_len.?, record.align) }
+    if moved == null {
+        internal.unlock_word(&self.lock_word)
+        return null
+    }
+    const user = internal.addr_of(moved.?) + record.offset
+    if self.poison && new > old {
+        internal.fill_bytes(internal.ptr_of(user + old), new - old, 205)
+    }
+    if user != record.ptr { debug_index_remove(self, record.ptr) }
+    self.records[index].ptr = user
+    if user != record.ptr { debug_index_put(self, user, index) }
+    self.records[index].raw_ptr = internal.addr_of(moved.?)
+    self.records[index].len = new
+    self.records[index].raw_len = new_raw_len.?
+    debug_canary_write(self, user, new)
+    internal.unlock_word(&self.lock_word)
+    return internal.ptr_of(user)
+}
+
+/// The `mem.Allocator` view of this debug wrapper. Bookkeeping is
+/// locked; thread safety otherwise inherits the backing allocator.
+pub fn DebugAllocator.allocator(self: *DebugAllocator): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return unsafe { mem.allocator_from_raw(ctx, debug_alloc, debug_resize, debug_remap, debug_free) }
+}
+
+/// How many contract violations have been detected so far.
+pub fn DebugAllocator.violations(self: *DebugAllocator): usize {
+    internal.lock_word(&self.lock_word)
+    const count = self.violations
+    internal.unlock_word(&self.lock_word)
+    return count
+}
+
+/// The most recent violation detected, or `DebugViolation.None`.
+pub fn DebugAllocator.last_violation(self: *DebugAllocator): DebugViolation {
+    internal.lock_word(&self.lock_word)
+    const kind = self.last_violation
+    internal.unlock_word(&self.lock_word)
+    return kind
+}
+
+/// Allocations currently live through this wrapper.
+pub fn DebugAllocator.live_count(self: *DebugAllocator): usize {
+    internal.lock_word(&self.lock_word)
+    var count: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        if self.records[i].state == 0 { count = count + 1 }
+        i = i + 1
+    }
+    internal.unlock_word(&self.lock_word)
+    return count
+}
+
+/// Bytes currently live through this wrapper, as requested by
+/// callers (canary and offset bytes are not counted).
+pub fn DebugAllocator.live_bytes(self: *DebugAllocator): usize {
+    internal.lock_word(&self.lock_word)
+    var total: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        if self.records[i].state == 0 { total = total + self.records[i].len }
+        i = i + 1
+    }
+    internal.unlock_word(&self.lock_word)
+    return total
+}
+
+/// End debugging: report how many allocations leaked (still live),
+/// count a leak as a violation when there are any, and release the
+/// bookkeeping. Leaked blocks themselves are not freed; they stay
+/// owned by whoever leaked them. The wrapper must not be used again.
+pub fn DebugAllocator.deinit(self: *DebugAllocator): usize {
+    internal.lock_word(&self.lock_word)
+    var live: usize = 0
+    var i: usize = 0
+    while i < self.record_count {
+        if self.records[i].state == 0 { live = live + 1 }
+        i = i + 1
+    }
+    if live > 0 { debug_note(self, DebugViolation.Leak) }
+    const records = self.records
+    const index = self.index
+    self.records = mem.empty_slice(DebugRecord)
+    self.index = mem.empty_slice(usize)
+    self.record_count = 0
+    self.index_used = 0
+    var backing = self.backing
+    internal.unlock_word(&self.lock_word)
+    unsafe { mem.free_slice(DebugRecord, backing, records) }
+    unsafe { mem.free_slice(usize, backing, index) }
+    return live
+}
+
+test "fixed and arena allocators" {
+    var backing: [256]u8
+    var fx = fixed.fixed(backing[0..256])
+    var alloc = fx.allocator()
+    assert(mem.is_valid_allocator(alloc), "fixed allocator is valid")
+    const raw = mem.alloc_bytes(alloc, 16, 8)
+    assert(!@is_error(raw), "fixed alloc succeeds")
+    assert(fx.used() >= 16, "fixed tracks use")
+    assert(fx.remaining() <= 240, "fixed tracks remaining")
+    if !@is_error(raw) { assert(fx.owns(raw), "fixed owns its block") }
+    const too_big = mem.alloc_bytes(alloc, 1000, 8)
+    assert(@is_error(too_big), "fixed alloc out of memory")
+    const bad_align = mem.alloc_bytes(alloc, 4, 3)
+    assert(@is_error(bad_align), "fixed alloc bad alignment")
+    unsafe { fx.reset() }
+    assert(fx.used() == 0, "fixed reset rewinds")
+    var items = mem.alloc_slice(i32, alloc, 2)
+    assert(!@is_error(items), "typed alloc succeeds")
+    if !@is_error(items) {
+        var owned_items = items
+        owned_items[0] = 40
+        owned_items[1] = 2
+        var grown = unsafe { mem.resize_slice(i32, alloc, owned_items, 4) }
+        assert(grown != null, "resize last block in place")
+        if grown != null {
+            assert(grown.?[0] + grown.?[1] == 42, "resize keeps values")
+            assert(grown.?[3] == 0, "resize zeroes grown")
+            var shrunk = unsafe { mem.remap_slice(i32, alloc, grown.?, 1) }
+            assert(shrunk != null && shrunk.?[0] == 40, "remap shrink")
+        }
+    }
+    unsafe { fx.reset() }
+    var ar = arena.arena(alloc, 128)
+    assert(!@is_error(ar), "arena creation succeeds")
+    if !@is_error(ar) {
+        var owned = ar
+        var view = owned.allocator()
+        const block = mem.alloc_bytes(view, 32, 8)
+        assert(!@is_error(block), "arena alloc succeeds")
+        unsafe { owned.reset() }
+        unsafe { owned.deinit() }
+    }
+}
+
+test "arena grows, resets, and releases chunks" {
+    var pages = page.page()
+    var ar = arena.arena(pages, 64)
+    assert(!@is_error(ar), "arena over page succeeds")
+    if @is_error(ar) { return }
+    var owned = ar
+    var view = owned.allocator()
+    var i: usize = 0
+    while i < 40 {
+        var block = mem.alloc_slice(u64, view, 16)
+        assert(!@is_error(block), "arena growth alloc succeeds")
+        if !@is_error(block) { block[15] = u64(i) }
+        i = i + 1
+    }
+    assert(owned.reserved() > 64, "arena reserved grew")
+    const reserved = owned.reserved()
+    unsafe { owned.reset() }
+    var again = mem.alloc_slice(u64, view, 16)
+    assert(!@is_error(again), "arena alloc after reset")
+    assert(owned.reserved() == reserved, "reset keeps chunks")
+    unsafe { owned.reset_free() }
+    assert(owned.reserved() < reserved, "reset_free releases chunks")
+    var large = mem.alloc_bytes(view, 200000, 16)
+    assert(!@is_error(large), "arena large dedicated chunk")
+    unsafe { owned.deinit() }
+}
+
+test "page allocator alignment, resize, remap, free" {
+    assert(page.page_size() >= 4096, "page size is sane")
+    var pages = page.page()
+    assert(mem.is_valid_allocator(pages), "page allocator is valid")
+    var small = mem.alloc_slice(u64, pages, 4)
+    assert(!@is_error(small), "page alloc succeeds")
+    if !@is_error(small) {
+        var small_owned = small
+        small_owned[0] = 40
+        small_owned[3] = 2
+        var grown = unsafe { mem.remap_slice(u64, pages, small_owned, 8192) }
+        assert(grown != null, "page remap grows")
+        if grown != null {
+            assert(grown.?[0] + grown.?[3] == 42, "page remap keeps values")
+            assert(grown.?[8191] == 0, "page remap zeroes grown")
+            unsafe { mem.free_slice(u64, pages, grown.?) }
+        }
+    }
+    // Over-aligned: alignment above the page.page size, freed and
+    // remapped through the stored mapping base.
+    const ps = page.page_size()
+    var over = mem.alloc_bytes(pages, 64, ps * 16)
+    assert(!@is_error(over), "over-aligned page alloc succeeds")
+    if !@is_error(over) {
+        var over_owned = over
+        assert(mem.ptr_is_aligned(u8, over_owned, ps * 16), "over-aligned pointer is aligned")
+        unsafe { over_owned[0] = 7 }
+        var moved = unsafe { mem.remap_bytes(pages, over_owned, 64, ps * 4, ps * 16) }
+        assert(moved != null, "over-aligned remap succeeds")
+        if moved != null {
+            assert(mem.ptr_is_aligned(u8, moved.?, ps * 16), "remapped pointer stays aligned")
+            assert(unsafe { moved.?[0] } == 7, "over-aligned remap keeps bytes")
+            unsafe { mem.free_bytes(pages, moved.?, ps * 4, ps * 16) }
+        }
+    }
+    var over2 = mem.alloc_bytes(pages, 128, ps * 2)
+    assert(!@is_error(over2), "second over-aligned alloc succeeds")
+    if !@is_error(over2) {
+        var over2_owned = over2
+        assert(mem.ptr_is_aligned(u8, over2_owned, ps * 2), "second over-aligned pointer is aligned")
+        unsafe { mem.free_bytes(pages, over2_owned, 128, ps * 2) }
+    }
+    const bad = mem.alloc_bytes(pages, 16, 3)
+    assert(@is_error(bad), "page bad alignment rejected")
+}
+
+test "gpa size classes, stats, page path" {
+    var state = gpa.gpa()
+    var alloc = state.allocator()
+    assert(mem.is_valid_allocator(alloc), "gpa allocator is valid")
+    var a = mem.alloc_slice(u8, alloc, 24)
+    var b = mem.alloc_slice(u8, alloc, 100)
+    var c = mem.alloc_slice(u64, alloc, 1000)
+    assert(!@is_error(a) && !@is_error(b) && !@is_error(c), "gpa allocs succeed")
+    if !@is_error(a) { a[0] = 1 }
+    if !@is_error(b) { b[99] = 2 }
+    if !@is_error(c) { c[999] = 3 }
+    var stats = state.stats()
+    assert(stats.live_allocations == 3, "gpa counts live allocations")
+    assert(stats.live_bytes == 24 + 100 + 8000, "gpa counts live bytes")
+    assert(stats.pages_held > 0, "gpa holds pages")
+    if !@is_error(a) {
+        var grown = unsafe { mem.resize_slice(u8, alloc, a, 32) }
+        assert(grown != null, "gpa resize within class")
+        if grown != null { unsafe { mem.free_slice(u8, alloc, grown.?) } }
+    }
+    if !@is_error(b) {
+        var moved = unsafe { mem.remap_slice(u8, alloc, b, 5000) }
+        assert(moved != null, "gpa remap across classes")
+        if moved != null {
+            assert(moved.?[99] == 2, "gpa remap keeps bytes")
+            unsafe { mem.free_slice(u8, alloc, moved.?) }
+        }
+    }
+    if !@is_error(c) { unsafe { mem.free_slice(u64, alloc, c) } }
+    var big = mem.alloc_bytes(alloc, 100000, 16)
+    assert(!@is_error(big), "gpa page path alloc")
+    if !@is_error(big) {
+        var big_owned = big
+        unsafe { big_owned[99999] = 9 }
+        unsafe { mem.free_bytes(alloc, big_owned, 100000, 16) }
+    }
+    var over = mem.alloc_bytes(alloc, 64, 4096)
+    assert(!@is_error(over), "gpa over-aligned page path")
+    if !@is_error(over) {
+        var over_owned = over
+        assert(mem.ptr_is_aligned(u8, over_owned, 4096), "gpa over-aligned pointer")
+        unsafe { mem.free_bytes(alloc, over_owned, 64, 4096) }
+    }
+    stats = state.stats()
+    assert(stats.live_allocations == 0, "gpa all freed")
+    assert(stats.live_bytes == 0, "gpa no live bytes")
+    // Every size-class boundary, plus one byte past it: alloc,
+    // check alignment and zeroing, write both ends, free, and
+    // confirm the freed slot serves the next request of its class.
+    var size: usize = 16
+    while size <= 32768 {
+        var rounds: usize = 0
+        while rounds < 2 {
+            const want = size + rounds
+            var block = mem.alloc_slice(u8, alloc, want)
+            assert(!@is_error(block), "gpa boundary alloc succeeds")
+            if !@is_error(block) {
+                var owned = block
+                assert(mem.ptr_is_aligned(u8, unsafe { mem.ptr_from_slice(u8, owned) }, 16), "gpa block is 16-aligned")
+                assert(owned[0] == 0 && owned[want - 1] == 0, "gpa block is zeroed")
+                owned[0] = 1
+                owned[want - 1] = 2
+                assert(owned[0] + owned[want - 1] == 3, "gpa block ends are writable")
+                unsafe { mem.free_slice(u8, alloc, owned) }
+            }
+            rounds = rounds + 1
+        }
+        size = size * 2
+    }
+    stats = state.stats()
+    assert(stats.live_allocations == 0, "gpa boundary all freed")
+    assert(stats.live_bytes == 0, "gpa boundary no live bytes")
+    assert(unsafe { state.deinit() } == 0, "gpa deinit no leaks")
+}
+
+test "gpa copies share one allocator" {
+    var state = gpa.gpa()
+    var alloc = state.allocator()
+    var first = mem.alloc_slice(u8, alloc, 16)
+    assert(!@is_error(first), "gpa copy first alloc")
+    var copy = state
+    var copy_alloc = copy.allocator()
+    var a = mem.alloc_slice(u8, alloc, 16)
+    var b = mem.alloc_slice(u8, copy_alloc, 16)
+    assert(!@is_error(a) && !@is_error(b), "gpa copy allocs succeed")
+    if !@is_error(a) {
+        var a_owned = a
+        if !@is_error(b) {
+            var b_owned = b
+            a_owned[0] = 7
+            b_owned[0] = 9
+            assert(a_owned[0] == 7 && b_owned[0] == 9, "gpa copies do not alias live slots")
+            unsafe { mem.free_slice(u8, copy_alloc, a_owned) }
+            unsafe { mem.free_slice(u8, alloc, b_owned) }
+        }
+    }
+    if !@is_error(first) { unsafe { mem.free_slice(u8, alloc, first) } }
+    assert(state.stats().live_allocations == 0, "gpa copy stats are shared")
+    assert(unsafe { copy.deinit() } == 0, "gpa deinit through copy")
+    assert(@is_error(mem.alloc_slice(u8, alloc, 16)), "gpa alloc after deinit fails definedly")
+    assert(unsafe { state.deinit() } == 0, "gpa second deinit reports zero")
+}
+
+test "debug allocator detects contract violations" {
+    var pages = page.page()
+    var state = debug(pages)
+    var alloc = state.allocator()
+    var xs = mem.alloc_slice(i32, alloc, 4)
+    assert(!@is_error(xs), "debug alloc succeeds")
+    if @is_error(xs) { return }
+    var xs_owned = xs
+    xs_owned[0] = 42
+    assert(state.live_count() == 1, "debug counts live")
+    assert(state.live_bytes() == 16, "debug counts live bytes")
+    var grown = unsafe { mem.remap_slice(i32, alloc, xs_owned, 64) }
+    assert(grown != null, "debug remap succeeds")
+    if grown == null { return }
+    assert(grown.?[0] == 42, "debug remap keeps values")
+    unsafe { mem.free_slice(i32, alloc, grown.?) }
+    assert(state.violations() == 0, "no violations yet")
+    // Double free is detected and refused.
+    unsafe { mem.free_slice(i32, alloc, grown.?) }
+    assert(state.violations() == 1, "double free detected")
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free named")
+    // Foreign free is detected and refused.
+    var storage: [64]u8
+    var storage_ptr: [*]u8 = unsafe { @ptr_cast(&storage[0]) }
+    var foreign = unsafe { mem.slice_from_ptr(u8, storage_ptr, 64) }
+    unsafe { mem.free_slice(u8, alloc, foreign) }
+    assert(state.last_violation() == DebugViolation.ForeignFree, "foreign free detected")
+    // Length mismatch is detected; the block is still released.
+    var ys = mem.alloc_slice(i32, alloc, 4)
+    assert(!@is_error(ys), "debug second alloc")
+    if !@is_error(ys) {
+        var wrong = unsafe { mem.slice_from_ptr(i32, mem.ptr_from_slice(i32, ys), 2) }
+        unsafe { mem.free_slice(i32, alloc, wrong) }
+        assert(state.last_violation() == DebugViolation.LengthMismatch, "length mismatch detected")
+    }
+    // Resize of a freed block is detected.
+    var zs = mem.alloc_slice(i32, alloc, 2)
+    assert(!@is_error(zs), "debug third alloc")
+    if !@is_error(zs) {
+        unsafe { mem.free_slice(i32, alloc, zs) }
+        var resized = unsafe { mem.resize_slice(i32, alloc, zs, 8) }
+        assert(resized == null, "resize freed refused")
+        assert(state.last_violation() == DebugViolation.ResizeFreed, "resize freed detected")
+    }
+    // Canary corruption is detected at free.
+    var ws = mem.alloc_slice(u8, alloc, 8)
+    assert(!@is_error(ws), "debug fourth alloc")
+    if !@is_error(ws) {
+        var raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(u8, ws)) }
+        unsafe { raw[8] = 0 }
+        unsafe { mem.free_slice(u8, alloc, ws) }
+        assert(state.last_violation() == DebugViolation.CanaryCorrupted, "canary detected")
+    }
+    // Leak is reported at deinit.
+    var leaked = mem.alloc_slice(i32, alloc, 1)
+    assert(!@is_error(leaked), "debug leak alloc")
+    assert(unsafe { state.deinit() } == 1, "leak reported")
+    assert(state.last_violation() == DebugViolation.Leak, "leak named")
+}
+
+test "debug allocator churn keeps detection" {
+    var pages = page.page()
+    var state = debug(pages)
+    var alloc = state.allocator()
+    // Many live blocks at once, freed in allocation order: the
+    // pointer index grows and every lookup still finds its record.
+    var blocks: [1000][]u8
+    var i: usize = 0
+    while i < 1000 {
+        var block = mem.alloc_slice(u8, alloc, 32)
+        assert(!@is_error(block), "debug churn alloc succeeds")
+        if @is_error(block) { return }
+        var owned = block
+        owned[0] = u8(i % 251)
+        owned[31] = 7
+        blocks[i] = owned
+        i = i + 1
+    }
+    assert(state.live_count() == 1000, "debug churn counts live")
+    i = 0
+    while i < 1000 {
+        assert(blocks[i][31] == 7, "debug churn block intact")
+        unsafe { mem.free_slice(u8, alloc, blocks[i]) }
+        i = i + 1
+    }
+    assert(state.live_count() == 0, "debug churn all freed")
+    assert(state.violations() == 0, "debug churn no violations")
+    // A double free after churn is still detected, and a remap
+    // that moves re-keys the record so freeing the moved block
+    // works and freeing it again is detected.
+    unsafe { mem.free_slice(u8, alloc, blocks[500]) }
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free after churn detected")
+    var xs = mem.alloc_slice(u8, alloc, 32)
+    assert(!@is_error(xs), "debug remap alloc succeeds")
+    if @is_error(xs) { return }
+    var moved = unsafe { mem.remap_slice(u8, alloc, xs, 8192) }
+    assert(moved != null, "debug remap grows")
+    if moved == null { return }
+    unsafe { mem.free_slice(u8, alloc, moved.?) }
+    assert(state.live_count() == 0, "debug remapped block freed")
+    unsafe { mem.free_slice(u8, alloc, moved.?) }
+    assert(state.last_violation() == DebugViolation.DoubleFree, "double free of moved block detected")
+    assert(unsafe { state.deinit() } == 0, "debug churn no leaks")
+}

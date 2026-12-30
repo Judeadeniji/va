@@ -1,0 +1,249 @@
+/// heap package: arena module.
+
+const mem = @import("mem")
+const fixed = @import("./fixed")
+const internal = @import("./internal")
+
+
+pub struct Arena {
+    backing: mem.Allocator,
+    chunk: [*]u8,
+    chunk_len: usize,
+    inner: fixed.Fixed,
+    next_capacity: usize
+}
+
+fn arena_chunk_prev(chunk: [*]u8): [*]u8 {
+    return internal.ptr_of(internal.load_usize(internal.addr_of(chunk)))
+}
+
+fn arena_chunk_prev_len(chunk: [*]u8): usize {
+    return internal.load_usize(internal.addr_of(chunk) + 8)
+}
+
+fn arena_chunk_next(chunk: [*]u8): [*]u8 {
+    return internal.ptr_of(internal.load_usize(internal.addr_of(chunk) + 16))
+}
+
+fn arena_chunk_own_len(chunk: [*]u8): usize {
+    return internal.load_usize(internal.addr_of(chunk) + 32)
+}
+
+fn arena_set_inner(self: *Arena): void {
+    const usable = if self.chunk_len > internal.ARENA_HEADER { self.chunk_len - internal.ARENA_HEADER } else { usize(0) }
+    const view = unsafe { mem.slice_from_ptr(u8, internal.ptr_of(internal.addr_of(self.chunk) + internal.ARENA_HEADER), usable) }
+    self.inner = fixed.fixed(view)
+    return
+}
+
+fn arena_new_chunk(self: *Arena, capacity: usize): bool {
+    const total = internal.checked_add(capacity, internal.ARENA_HEADER)
+    if total == null { return false }
+    var backing = self.backing
+    const raw = unsafe { mem.allocator_raw_alloc(backing, total.?, 16) }
+    if @is_error(raw) { return false }
+    const base = internal.addr_of(raw)
+    internal.store_usize(base, internal.addr_of(self.chunk))
+    internal.store_usize(base + 8, self.chunk_len)
+    internal.store_usize(base + 16, 0)
+    internal.store_usize(base + 24, 0)
+    internal.store_usize(base + 32, total.?)
+    if self.chunk != null {
+        internal.store_usize(internal.addr_of(self.chunk) + 16, base)
+        internal.store_usize(internal.addr_of(self.chunk) + 24, total.?)
+    }
+    self.chunk = raw
+    self.chunk_len = total.?
+    arena_set_inner(self)
+    var doubled = capacity * 2
+    if doubled < capacity || doubled > internal.ARENA_MAX_CHUNK { doubled = internal.ARENA_MAX_CHUNK }
+    if capacity > internal.ARENA_MAX_CHUNK { doubled = internal.ARENA_MAX_CHUNK }
+    self.next_capacity = doubled
+    return true
+}
+
+/// An arena whose first chunk holds `capacity` usable bytes from
+/// `backing`. A zero capacity defers the first chunk to the first
+/// allocation. The arena grows by adding chunks as needed, so
+/// capacity is a starting size, not a limit.
+pub fn arena(backing: mem.Allocator, capacity: usize): Arena | mem.AllocError {
+    var state: Arena
+    state.backing = backing
+    state.chunk = internal.ptr_of(0)
+    state.chunk_len = 0
+    state.inner = fixed.fixed(mem.empty_slice(u8))
+    state.next_capacity = if capacity > 256 { capacity } else { 256 }
+    if capacity > 0 {
+        if !arena_new_chunk(&state, capacity) {
+            return mem.AllocError.OutOfMemory
+        }
+    }
+    return state
+}
+
+fn arena_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
+    if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
+    if len == 0 {
+        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        return empty
+    }
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    var attempts: usize = 0
+    while attempts < 64 {
+        attempts = attempts + 1
+        if state.chunk != null {
+            const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+            const result = fixed.fixed_alloc(inner, len, align)
+            if !@is_error(result) { return result }
+            // Current chunk is full. Reuse a retained next chunk
+            // when one exists (the reset path), else grow.
+            const next = arena_chunk_next(state.chunk)
+            if next != null {
+                state.chunk = next
+                state.chunk_len = arena_chunk_own_len(next)
+                arena_set_inner(state)
+                continue
+            }
+        }
+        var capacity = state.next_capacity
+        const need = internal.checked_add(len, align)
+        if need == null { return mem.AllocError.OutOfMemory }
+        if capacity < need.? { capacity = need.? }
+        if !arena_new_chunk(state, capacity) {
+            return mem.AllocError.OutOfMemory
+        }
+    }
+    return mem.AllocError.OutOfMemory
+}
+
+fn arena_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    if state.chunk == null { return false }
+    const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+    return fixed.fixed_resize(inner, buf, old, new, align)
+}
+
+fn arena_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    var state: *Arena = unsafe { @ptr_cast(ctx) }
+    if state.chunk == null { return null }
+    const inner: *u8 = unsafe { @ptr_cast(&state.inner) }
+    return fixed.fixed_remap(inner, buf, old, new, align)
+}
+
+fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
+    _ = ctx
+    _ = buf
+    _ = len
+    _ = align
+    return
+}
+
+/// The `mem.Allocator` view of this arena. Resize and remap only
+/// work for the most recent allocation in the current chunk;
+/// anything else reports failure and stays valid, so containers
+/// grow through the allocate-copy path. Individual frees do
+/// nothing; reset or deinit reclaims everything at once.
+pub fn Arena.allocator(self: *Arena): mem.Allocator {
+    const ctx: *u8 = unsafe { @ptr_cast(self) }
+    return unsafe { mem.allocator_from_raw(ctx, arena_alloc, arena_resize, arena_remap, arena_free) }
+}
+
+fn arena_first_chunk(self: *Arena): void {
+    while self.chunk != null {
+        const prev = arena_chunk_prev(self.chunk)
+        if prev == null { break }
+        self.chunk_len = arena_chunk_prev_len(self.chunk)
+        self.chunk = prev
+    }
+    if self.chunk != null { arena_set_inner(self) }
+    return
+}
+
+/// Total bytes reserved from the backing allocator across every
+/// chunk, headers included.
+pub fn Arena.reserved(self: *Arena): usize {
+    if self.chunk == null { return 0 }
+    var total: usize = 0
+    var chunk = self.chunk
+    var len = self.chunk_len
+    while true {
+        total = total + len
+        const prev = arena_chunk_prev(chunk)
+        if prev == null { break }
+        len = arena_chunk_prev_len(chunk)
+        chunk = prev
+    }
+    chunk = arena_chunk_next(self.chunk)
+    while chunk != null {
+        total = total + arena_chunk_own_len(chunk)
+        chunk = arena_chunk_next(chunk)
+    }
+    return total
+}
+
+/// Rewind to the first chunk, keeping every chunk for reuse.
+/// Everything allocated from the arena is invalidated.
+pub fn Arena.reset(self: *Arena): void {
+    arena_first_chunk(self)
+    if self.chunk != null {
+        var doubled = (self.chunk_len - internal.ARENA_HEADER) * 2
+        if doubled > internal.ARENA_MAX_CHUNK { doubled = internal.ARENA_MAX_CHUNK }
+        if doubled < 256 { doubled = 256 }
+        self.next_capacity = doubled
+    }
+    return
+}
+
+/// Rewind and release every chunk except the first back to the
+/// backing allocator. Everything allocated is invalidated.
+pub fn Arena.reset_free(self: *Arena): void {
+    arena_first_chunk(self)
+    if self.chunk == null { return }
+    var backing = self.backing
+    var chunk = arena_chunk_next(self.chunk)
+    while chunk != null {
+        const next = arena_chunk_next(chunk)
+        const len = arena_chunk_own_len(chunk)
+        unsafe { mem.free_bytes(backing, chunk, len, 16) }
+        chunk = next
+    }
+    internal.store_usize(internal.addr_of(self.chunk) + 16, 0)
+    internal.store_usize(internal.addr_of(self.chunk) + 24, 0)
+    self.reset()
+    return
+}
+
+/// Release every chunk to the backing allocator. Everything
+/// allocated from the arena is invalidated, and the arena must
+/// not be used again.
+pub fn Arena.deinit(self: *Arena): void {
+    arena_first_chunk(self)
+    var backing = self.backing
+    var chunk = self.chunk
+    var len = self.chunk_len
+    while chunk != null {
+        const next = arena_chunk_next(chunk)
+        const next_len = if next != null { arena_chunk_own_len(next) } else { usize(0) }
+        unsafe { mem.free_bytes(backing, chunk, len, 16) }
+        chunk = next
+        len = next_len
+    }
+    self.chunk = internal.ptr_of(0)
+    self.chunk_len = 0
+    self.inner = fixed.fixed(mem.empty_slice(u8))
+    return
+}
+
+// ---------------------------------------------------------------------
+// General-purpose allocator
+//
+// Size-class free lists over the page allocator. Classes are
+// powers of two from 16 to 32 KiB; each class carves 64 KiB chunks
+// (aligned to their size, so a slot's chunk header is found by
+// aligning the slot address down) into slots. Requests above
+// 32 KiB, or with alignment above 16, go straight to the page
+// allocator. One lock guards the class lists; there are no
+// per-thread caches. Empty chunks are returned to the OS once a
+// class holds more than one of them, bounding retained memory.
+// ---------------------------------------------------------------------
+

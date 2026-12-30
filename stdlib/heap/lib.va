@@ -1,0 +1,55 @@
+/// Allocators: fixed buffer, growing arena, page, general-purpose,
+/// and debug.
+///
+/// There is no global allocator and no hidden heap. Every allocator
+/// is an explicit value the caller creates, keeps alive while its
+/// allocations live, and tears down explicitly.
+///
+/// - `fixed(buf)` bumps through a caller-provided buffer.
+/// - `arena(backing, capacity)` bumps through chunks from a backing
+///   allocator, growing by adding chunks, and releases everything
+///   at once with `reset()` or `deinit()` on the arena.
+/// - `page()` asks the operating system for whole pages, one
+///   mapping per allocation. Stateless and thread-safe. Hosted
+///   only; rejected in freestanding builds.
+/// - `gpa()` is a general-purpose size-class allocator over the
+///   page allocator, locked, thread-safe. Hosted only.
+/// - `debug(backing)` wraps another allocator and detects double
+///   free, foreign free, length/alignment mismatch, use of a freed
+///   block in resize/remap, canary corruption, and leaks at
+///   `deinit()` on the debug allocator. Detection is not prevention: it reports
+///   contract violations, it does not make them impossible.
+///
+/// `fixed` and `arena` are single-threaded: do not share one, or an
+/// `Allocator` value made from one, across threads without external
+/// synchronization. `page` and `gpa` are thread-safe. `debug`
+/// locks its bookkeeping and inherits its backing allocator's
+/// limits. Reset, deinit, and free invalidate allocations exactly
+/// as documented per allocator; using an invalidated allocation is
+/// a contract violation that can corrupt memory.
+///
+/// No libc is used by default: page mappings come from raw OS
+/// interfaces (Linux syscalls, Windows `VirtualAlloc`, macOS and
+/// FreeBSD `mmap` through the OS library), never `malloc`.
+
+const mem = @import("mem")
+const builtin = @import("builtin")
+const internal = @import("./src/internal")
+const fixed = @import("./src/fixed")
+const page = @import("./src/page")
+const arena = @import("./src/arena")
+const gpa = @import("./src/gpa")
+const debug = @import("./src/debug")
+
+pub const Fixed = fixed.Fixed
+pub const fixed = fixed.fixed
+pub const page_size = page.page_size
+pub const page = page.page
+pub const page_thread_safe = page.page_thread_safe
+pub const Arena = arena.Arena
+pub const Gpa = gpa.Gpa
+pub const GpaStats = gpa.GpaStats
+pub const gpa = gpa.gpa
+pub const DebugViolation = debug.DebugViolation
+pub const DebugConfig = debug.DebugConfig
+pub const DebugAllocator = debug.DebugAllocator
