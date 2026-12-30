@@ -8,25 +8,56 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
     |> List.filter (fun (tok : T.t) -> tok.span.Va_base.Span.end_off <= offset)
   in
   let arr = Array.of_list toks in
-  let rec scan i depth commas =
-    if i < 0 then None
-    else
-      match arr.(i).T.kind with
-      | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
-          scan (i - 1) (depth + 1) commas
-      | T.Punct (T.LBracket | T.LBrace) ->
-          if depth > 0 then scan (i - 1) (depth - 1) commas
-          else scan (i - 1) depth commas
-      | T.Punct T.LParen ->
-          if depth = 0 then Some (i, commas)
-          else scan (i - 1) (depth - 1) commas
-      | T.Punct T.Comma when depth = 0 -> scan (i - 1) depth (commas + 1)
-      | _ -> scan (i - 1) depth commas
+  (* Find the unmatched opener the cursor sits inside. A brace
+     opener is a struct literal candidate; a paren opener is a
+     call. The brace scan runs first and only wins when the name
+     before it resolves to a struct, so a plain block inside a
+     call still gets the call's signature help. *)
+  let scan want_brace =
+    let rec go i depth commas =
+      if i < 0 then None
+      else
+        match arr.(i).T.kind with
+        | T.Punct (T.RParen | T.RBracket | T.RBrace) ->
+            go (i - 1) (depth + 1) commas
+        | T.Punct T.LBracket ->
+            if depth > 0 then go (i - 1) (depth - 1) commas
+            else go (i - 1) depth commas
+        | T.Punct T.LBrace ->
+            if depth > 0 then go (i - 1) (depth - 1) commas
+            else if want_brace then Some (i, commas)
+            else go (i - 1) depth commas
+        | T.Punct T.LParen ->
+            if depth > 0 then go (i - 1) (depth - 1) commas
+            else if want_brace then go (i - 1) depth commas
+            else Some (i, commas)
+        | T.Punct T.Comma when depth = 0 -> go (i - 1) depth (commas + 1)
+        | _ -> go (i - 1) depth commas
+    in
+    go (Array.length arr - 1) 0 0
   in
-  match scan (Array.length arr - 1) 0 0 with
+  let brace_candidate = scan true in
+  let paren_candidate = scan false in
+  (* The brace candidate counts only when it is nearer than the
+     paren candidate: inside [Point { x: f(|)] the call wins,
+     inside [f(Point { x: |)] the literal wins. *)
+  let opener =
+    match (brace_candidate, paren_candidate) with
+    | Some (brace_idx, brace_commas), Some (paren_idx, _)
+      when brace_idx > paren_idx ->
+        Some (brace_idx, brace_commas, true)
+    | Some (brace_idx, brace_commas), None ->
+        Some (brace_idx, brace_commas, true)
+    | _, Some (paren_idx, paren_commas) -> Some (paren_idx, paren_commas, false)
+    | None, None -> None
+  in
+  match opener with
   | None -> JNull
-  | Some (open_idx, commas) -> (
-      (* Callee chain immediately before the open paren. *)
+  | Some (open_idx, commas, is_brace) -> (
+      (* Callee chain immediately before the opener. A generic
+         struct literal writes the type arguments first
+         ([Box(i32) { value: 1 }]), so a brace preceded by a
+         closing paren chains from before the matching open paren. *)
       let rec chain i acc =
         if i < 0 then acc
         else
@@ -38,9 +69,27 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
               else acc
           | _ -> acc
       in
-      let callee = chain (open_idx - 1) [] in
+      let callee =
+        if
+          is_brace && open_idx >= 1
+          && arr.(open_idx - 1).T.kind = T.Punct T.RParen
+        then
+          let rec matching i depth =
+            if i < 0 then None
+            else
+              match arr.(i).T.kind with
+              | T.Punct T.RParen -> matching (i - 1) (depth + 1)
+              | T.Punct T.LParen ->
+                  if depth = 1 then Some i else matching (i - 1) (depth - 1)
+              | _ -> matching (i - 1) depth
+          in
+          match matching (open_idx - 1) 0 with
+          | Some paren_idx -> chain (paren_idx - 1) []
+          | None -> []
+        else chain (open_idx - 1) []
+      in
       let intrinsic =
-        if open_idx >= 1 then
+        if (not is_brace) && open_idx >= 1 then
           match arr.(open_idx - 1).T.kind with
           | T.Intrinsic ->
               let lexeme = arr.(open_idx - 1).T.lexeme in
@@ -128,8 +177,112 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                 Driver_lsp_resolve.resolve_chain ~roots ~at:offset ~documents
                   ~uri target text callee
           in
+          (* A struct literal is a constructor like any other: the
+             fields are its parameters, in declaration order, each
+             carrying its own doc comment, and the struct doc is
+             the signature documentation. A brace whose name does
+             not resolve to a struct with fields is a plain block
+             and gets nothing. *)
+          let struct_fields decl =
+            let own =
+              List.filter (fun child -> child.dkind = KField) decl.dchildren
+            in
+            let inherited =
+              Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target
+                text decl
+              |> List.filter (fun member ->
+                  member.dkind = KField
+                  && not
+                       (List.exists
+                          (fun field -> field.dname = member.dname)
+                          own))
+            in
+            own @ inherited
+          in
+          let signature_of decl =
+            if is_brace then
+              match decl.dkind with
+              | KStruct | KType | KFn -> (
+                  match struct_fields decl with
+                  | [] -> None
+                  | fields ->
+                      let params =
+                        List.map
+                          (fun field -> (field.ddetail, field.ddoc))
+                          fields
+                      in
+                      let label =
+                        decl.dname ^ " { "
+                        ^ String.concat ", " (List.map fst params)
+                        ^ " }"
+                      in
+                      Some (label, params))
+              | KEnum | KConst | KVar | KField | KVariant | KModule | KParam
+              | KTest ->
+                  None
+            else if decl.dkind = KFn || decl.dparams <> [] then
+              let params =
+                List.map
+                  (fun param ->
+                    let name =
+                      match String.index_opt param ':' with
+                      | Some colon -> String.trim (String.sub param 0 colon)
+                      | None -> param
+                    in
+                    let doc =
+                      match
+                        List.find_opt
+                          (fun child ->
+                            child.dkind = KField && child.dname = name)
+                          decl.dchildren
+                      with
+                      | Some field -> field.ddoc
+                      | None -> ""
+                    in
+                    (param, doc))
+                  decl.dparams
+              in
+              Some (decl.ddetail, params)
+            else None
+          in
+          (* A type and a constructor function may share a name
+             ([struct Meter] beside [fn Meter(v)]); chain
+             resolution returns the first declaration, but the
+             opener says which namespace is meant: a paren calls
+             the function, a brace constructs the struct. *)
+          let resolved =
+            match resolved with
+            | Some decl when signature_of decl <> None -> resolved
+            | _ -> (
+                match List.rev callee with
+                | [] -> resolved
+                | name :: _ -> (
+                    let candidates =
+                      declarations ~uri target text
+                      @
+                      match callee with
+                      | head :: _ :: _ ->
+                          Driver_lsp_resolve.module_members ~roots ~documents
+                            ~uri target text head
+                      | _ -> []
+                    in
+                    match
+                      List.find_opt
+                        (fun candidate ->
+                          candidate.dname = name
+                          && signature_of candidate <> None)
+                        candidates
+                    with
+                    | Some _ as found -> found
+                    | None -> resolved))
+          in
           match resolved with
-          | Some decl when decl.dkind = KFn || decl.dparams <> [] ->
+          | Some decl when signature_of decl <> None ->
+              let label, params =
+                match signature_of decl with
+                | Some signature -> signature
+                | None -> (decl.ddetail, [])
+              in
               let decl =
                 match
                   Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target
@@ -138,6 +291,7 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                 | enriched :: _ -> enriched
                 | [] -> decl
               in
+              let label = if is_brace then label else decl.ddetail in
               (* Named arguments may be written in any order, so the
                  argument the cursor is in names its own parameter:
                  [Shape.Rect(h: 2.0, w: |)] highlights [w]. The
@@ -168,17 +322,17 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                     | None -> param
                   in
                   List.find_index
-                    (fun param -> param_name param = name)
-                    decl.dparams
+                    (fun (param, _) -> param_name param = name)
+                    params
                 else None
               in
               let active =
                 match named_active with
                 | Some index -> index
                 | None -> (
-                    match decl.dparams with
+                    match params with
                     | [] -> 0
-                    | params -> min commas (List.length params - 1))
+                    | _ -> min commas (List.length params - 1))
               in
               JObj
                 [
@@ -187,13 +341,25 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                       [
                         JObj
                           ([
-                             ("label", JStr decl.ddetail);
+                             ("label", JStr label);
                              ( "parameters",
                                JArr
                                  (List.map
-                                    (fun param ->
-                                      JObj [ ("label", JStr param) ])
-                                    decl.dparams) );
+                                    (fun (param, doc) ->
+                                      JObj
+                                        ([ ("label", JStr param) ]
+                                        @
+                                        if doc = "" then []
+                                        else
+                                          [
+                                            ( "documentation",
+                                              JObj
+                                                [
+                                                  ("kind", JStr "markdown");
+                                                  ("value", JStr doc);
+                                                ] );
+                                          ]))
+                                    params) );
                            ]
                           @
                           let documentation =
@@ -221,7 +387,7 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                  catalogue answers unless a user declaration with
                  the same name shadowed it above. *)
               match callee with
-              | [ name ] -> (
+              | [ name ] when not is_brace -> (
                   match Driver_lsp_builtins.find name with
                   | Some builtin when builtin.params <> [] ->
                       let active =
