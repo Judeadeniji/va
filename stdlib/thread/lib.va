@@ -11,18 +11,14 @@
 /// handing it back on cancel needs an ownership shape the language
 /// does not have yet.
 
-const backdrop = @import("backdrop")
-const mem = @import("mem")
-const time = @import("time")
-const os = @import("os")
-const _internal = @import("./src/internal")
-const _core = @import("./src/core")
-const _parallel = @import("./src/parallel")
+const internal = @import("./src/internal")
+const core = @import("./src/core")
+const parallel = @import("./src/parallel")
 
-pub const PanicError = _internal.PanicError
-pub const ThreadError = _internal.ThreadError
-pub const sleep = _core.sleep
-pub const worker_count = _core.worker_count
-pub const yield_now = _core.yield_now
-pub const current_id = _core.current_id
-pub const parallel_chunks = _parallel.parallel_chunks
+pub const PanicError = internal.PanicError
+pub const ThreadError = internal.ThreadError
+pub const sleep = core.sleep
+pub const worker_count = core.worker_count
+pub const yield_now = core.yield_now
+pub const current_id = core.current_id
+pub const parallel_chunks = parallel.parallel_chunks
