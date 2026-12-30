@@ -11,6 +11,7 @@ module Escape_check = Escape_check
 module Mir_pp = Mir_pp
 module Mir_specialize = Mir_specialize
 module Mir_tail = Mir_tail
+module Mir_checked_loop = Mir_checked_loop
 
 val lower_fn : target:Target.t -> Hir.item -> Mir.fn
 

@@ -580,3 +580,49 @@ ordinary calls, so the cleanup still runs once per logical call.
   50000005000000 1001
   $ ../../src/main.exe run tailrec.va
   50000005000000 1001
+
+Checked slice sum and map loops are versioned: a runtime proof
+(element bound, accumulator headroom, alias check) selects a
+wrapping clone that vectorizes, and the original checked loop
+runs whenever the proof fails, so overflow still panics at the
+same element in every mode.
+
+  $ cat > checked_loop.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn sum(xs: []i64): i64 {
+  >     var total: i64 = 0
+  >     for i in 0..xs.len { total += xs[i] }
+  >     return total
+  > }
+  > fn map2(dst: []i64, src: []i64): void {
+  >     for i in 0..src.len { dst[i] = src[i] * 2 + 1 }
+  >     return
+  > }
+  > fn main(): void | error {
+  >     var buf: [1024]i64
+  >     var dst: [1024]i64
+  >     for i in 0..1024 { buf[i] = i64(i) - 512 }
+  >     map2(dst[0..1024], buf[0..1024])
+  >     fmt.println("{} {}", [sum(buf[0..1024]), dst[1023]])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast checked_loop.va
+  -512 1023
+  $ ../../src/main.exe run checked_loop.va
+  -512 1023
+  $ cat > checked_loop_overflow.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn sum(xs: []i64): i64 {
+  >     var total: i64 = 0
+  >     for i in 0..xs.len { total += xs[i] }
+  >     return total
+  > }
+  > fn main(): void | error {
+  >     var buf: [3]i64 = [9223372036854775807, 1, -1]
+  >     fmt.println("{}", [sum(buf[0..3])])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast checked_loop_overflow.va 2>&1 | head -1; true
+  thread 0 panicked: integer overflow at checked_loop_overflow.va:4:26

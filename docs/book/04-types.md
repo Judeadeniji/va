@@ -235,6 +235,8 @@ write `+%` at that site and a reader can see it. Build modes trade speed,
 size, and debug information (see the tooling chapter); they never change what
 plain arithmetic means, and no mode emits undefined behavior for it. None of this changes the manual ownership contract from chapter 1: safe VA code can still double free and use freed memory through a manual allocator, in every mode.
 
+Checked does not have to mean slow. For two common loop shapes, a slice sum (`total += xs[i]` over `for i in 0..xs.len`, with an `i64` total) and a slice map (`dst[i] = src[i] * 2 + 1` and similar constant multiply/add forms over `[]i64`), the compiler emits a runtime proof check once before the loop: element bounds, accumulator headroom, and for maps that `dst` and `src` do not partially overlap. When the proof holds, a wrapping-arithmetic clone of the loop runs and can vectorize; when it does not, the original checked loop runs and panics at exactly the element it would have anyway. The proof is a performance detail, not a semantic one: results and panics are identical in every build mode, and loops outside those shapes simply run checked. You do not need `+%` to get vectorized sums and maps, and writing `+%` still means you asked for wrapping.
+
 ## Arrays and slices
 
 An array type is `[N]T`: a fixed number `N` of elements of type `T`, stored together as a value, with the length part
