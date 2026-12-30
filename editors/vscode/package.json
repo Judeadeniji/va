@@ -1,7 +1,7 @@
 {
   "name": "va-lang",
-  "displayName": "VA (V∆)",
-  "description": "Language support for VA (V∆): syntax highlighting, snippets, tasks, and a client for the va lsp language server.",
+  "displayName": "VA (V\u2206)",
+  "description": "Language support for VA (V\u2206): syntax highlighting, snippets, tasks, and a client for the va lsp language server.",
   "version": "0.1.1",
   "publisher": "va-lang",
   "license": "MIT",
@@ -55,7 +55,8 @@
     "test:grammar": "node test/grammar-check.mjs",
     "test:diagnostics": "node test/diagnostics-parity.mjs",
     "test:commands": "node test/commands-check.mjs",
-    "test:client": "node test/client-logic.mjs && node test/commands-check.mjs"
+    "test:client": "node test/client-logic.mjs && node test/commands-check.mjs",
+    "test:manifest": "node test/manifest-lsp.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
@@ -74,7 +75,7 @@
         "id": "va",
         "aliases": [
           "VA",
-          "V∆",
+          "V\u2206",
           "va"
         ],
         "extensions": [

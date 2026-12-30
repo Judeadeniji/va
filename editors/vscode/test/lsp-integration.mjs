@@ -918,7 +918,7 @@ try {
     ["import alias use opens file", "helper.make_point()", 0, "defs_helper.va", null],
     ["import alias binding opens file", "const helper =", 6, "defs_helper.va", null],
     ["import string opens file", '"./defs_helper"', 3, "defs_helper.va", null],
-    ["stdlib import string opens file", '"fmt"', 1, "stdlib/fmt/index.va", null],
+    ["stdlib import string opens file", '"fmt"', 1, "stdlib/fmt/lib.va", null],
     ["field access annotated", "q.y", 2, "defs.va", "pub y"],
     ["field access inferred record", "local_fn(p.x)", 11, "defs.va", "pub x"],
     ["field access inferred call", "r.x", 2, "defs.va", "pub x"],
@@ -946,10 +946,10 @@ try {
     ["type annotation name", "const q: Local", 9, "defs.va", "struct Local"],
     ["named argument", "scaled(factor: 3)", 7, "defs.va", "fn scaled"],
     ["offset_of field name", "@offset_of(Local, y)", 18, "defs.va", "pub y"],
-    ["generic list method", "xs.push(1)", 3, "stdlib/collections/index.va", null],
-    ["generic list field", "xs.len", 3, "stdlib/collections/index.va", null],
-    ["stdlib fmt.println", "fmt.println", 4, "stdlib/fmt/index.va", null],
-    ["stdlib collections.push", "collections.push", 12, "stdlib/collections/index.va", null],
+    ["generic list method", "xs.push(1)", 3, "stdlib/collections/lib.va", null],
+    ["generic list field", "xs.len", 3, "stdlib/collections/lib.va", null],
+    ["stdlib fmt.println", "fmt.println", 4, "stdlib/fmt/lib.va", null],
+    ["stdlib collections.push", "collections.push", 12, "stdlib/collections/lib.va", null],
     ["panic has no definition", 'panic("boom")', 0, null, null],
     ["intrinsic definition is null", "@size_of(Local)", 1, null, null],
     ["cursor at word start", "local_fn(p.x)", 0, "defs.va", "fn local_fn"],
@@ -964,7 +964,7 @@ try {
   // for the editor to trip over.
   const pushDef = await definitionAt("defs.va", "collections.push", 12);
   check("stdlib definition URI normalized",
-    pushDef.uri.endsWith("/stdlib/collections/index.va") && !pushDef.uri.includes(".."),
+    pushDef.uri.endsWith("/stdlib/collections/lib.va") && !pushDef.uri.includes(".."),
     pushDef.uri);
   // Rename may start from a record field name: occurrence search
   // covers record literal fields.
@@ -3490,7 +3490,7 @@ fn main(): i32 {
       navAt("nav_main.va", navMain, "collections.List", 13));
     check("implementation of type function instantiation is its template",
       listImpl?.length === 1
-        && listImpl[0].uri.endsWith("stdlib/collections/index.va"),
+        && listImpl[0].uri.endsWith("stdlib/collections/lib.va"),
       JSON.stringify(listImpl));
     const writerImpl = await request("textDocument/implementation",
       navAt("nav_main.va", navMain, "w: io.Writer", 6));
@@ -3498,7 +3498,7 @@ fn main(): i32 {
       ? readFileSync(new URL(writerImpl[0].uri), "utf8").split("\n") : [];
     check("implementation of io.Writer lists its providers",
       writerImpl?.length >= 3
-        && writerImpl.every((l) => l.uri.endsWith("stdlib/io/index.va"))
+        && writerImpl.every((l) => l.uri.endsWith("stdlib/io/lib.va"))
         && writerImpl.some((l) => ioText[l.range.start.line].includes("fn stdout")),
       JSON.stringify(writerImpl));
     check("implementation of ordinary function is null",
@@ -3543,7 +3543,7 @@ fn main(): i32 {
         === JSON.stringify({ start: { line: 0, character: 21 }, end: { line: 0, character: 30 } }),
       JSON.stringify(links));
     check("document link for stdlib import",
-      links.some((l) => l.target.endsWith("stdlib/io/index.va")
+      links.some((l) => l.target.endsWith("stdlib/io/lib.va")
         && l.tooltip === "io"),
       JSON.stringify(links));
     check("broken import gets no document link",
@@ -3555,7 +3555,7 @@ fn main(): i32 {
         && l.tooltip === "fn helper(n: i32): i32"),
       JSON.stringify(links));
     check("document link for doc-comment stdlib name",
-      links.some((l) => l.target.includes("stdlib/collections/index.va#")),
+      links.some((l) => l.target.includes("stdlib/collections/lib.va#")),
       JSON.stringify(links));
     check("document link for URL in comment",
       Boolean(linkFor("https://example.com/docs")),
@@ -4342,6 +4342,140 @@ fn main(): i32 {
       JSON.stringify(partialItems.map((i) => i.label)));
   }
 
+
+  // ---- va.toml intellisense ----
+  {
+    mkdirSync(join(dir, "greeter"), { recursive: true });
+    writeFileSync(join(dir, "greeter", "va.toml"), 'name = "greeter"\nentry = "lib.va"\n');
+    writeFileSync(join(dir, "greeter", "lib.va"), "pub fn answer(): i32 { return 42 }\n");
+    const manifest = [
+      'name = "app"',
+      'entry = "main.va"',
+      "",
+      "[dependencies]",
+      'greeter = { path = "greeter" }',
+      "",
+      "[alias]",
+      'mem = "mem"',
+      "",
+      "[native]",
+      'libs = ["m"]',
+      "",
+      "[targets]",
+      'check = "al"',
+      'bogus = "x"',
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "va.toml"), manifest);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("va.toml"), languageId: "toml", version: 1, text: manifest },
+    });
+    await sleep(300);
+    const manifestDiag = [...notifications].reverse().find(
+      (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri("va.toml"),
+    );
+    const messages = (manifestDiag?.params.diagnostics ?? []).map((d) => d.message);
+    check("manifest diagnostics use resolver wording",
+      messages.some((m) => m.includes("Rename the section to [link]"))
+        && messages.some((m) => m.includes("standard library package"))
+        && messages.some((m) => m.includes('must be "all", "host", or "none"'))
+        && messages.some((m) => m.includes("unknown key `bogus` in [targets]")),
+      JSON.stringify(messages));
+    check("manifest diagnostic codes are clean",
+      (manifestDiag?.params.diagnostics ?? []).every((d) => d.code === "E0202"),
+      JSON.stringify(manifestDiag?.params.diagnostics));
+    const nativeDiag = manifestDiag.params.diagnostics.find(
+      (d) => d.message.includes("[native]"));
+    check("manifest diagnostic points at the section",
+      nativeDiag?.range.start.line === 9, JSON.stringify(nativeDiag));
+    const mHover = await request("textDocument/hover", at({ uri: uri("va.toml") }, 0, 1));
+    check("manifest key hover shows example and doc",
+      JSON.stringify(mHover).includes('name = \\"app\\"')
+        && JSON.stringify(mHover).includes("Package name"),
+      JSON.stringify(mHover));
+    const sHover = await request("textDocument/hover", at({ uri: uri("va.toml") }, 3, 2));
+    check("manifest section hover explains dependencies",
+      JSON.stringify(sHover).includes("Standard library packages need no declaration"),
+      JSON.stringify(sHover));
+    const rootCompletion = await request("textDocument/completion",
+      at({ uri: uri("va.toml") }, 0, 0));
+    const rootItems = rootCompletion.items ?? rootCompletion;
+    check("manifest root completion offers keys and sections",
+      rootItems.some((i) => i.label === "version")
+        && rootItems.some((i) => i.label === "[link]")
+        && !rootItems.some((i) => i.label === "[native]"),
+      JSON.stringify(rootItems.map((i) => i.label)));
+    const checkCompletion = await request("textDocument/completion",
+      at({ uri: uri("va.toml") }, 13, 10));
+    const checkItems = checkCompletion.items ?? checkCompletion;
+    check("manifest enum value completion",
+      ["all", "host", "none"].every((v) => checkItems.some((i) => i.label === v)),
+      JSON.stringify(checkItems.map((i) => i.label)));
+    const depCompletion = await request("textDocument/completion",
+      at({ uri: uri("va.toml") }, 4, 12));
+    const depItems = depCompletion.items ?? depCompletion;
+    check("manifest dependency inline-table key completion",
+      depItems.some((i) => i.label === "path")
+        && depItems.some((i) => i.label === "sha256"),
+      JSON.stringify(depItems.map((i) => i.label)));
+    const mSymbols = await request("textDocument/documentSymbol",
+      { textDocument: { uri: uri("va.toml") } });
+    check("manifest symbols nest keys under sections",
+      mSymbols.some((s) => s.name === "dependencies"
+        && s.children?.some((c) => c.name === "greeter"))
+        && mSymbols.some((s) => s.name === "name"),
+      JSON.stringify(mSymbols.map((s) => s.name)));
+    const mDef = await request("textDocument/definition",
+      at({ uri: uri("va.toml") }, 4, 22));
+    check("manifest definition jumps into dependency package",
+      (Array.isArray(mDef) ? mDef[0] : mDef)?.uri === uri("greeter/va.toml"),
+      JSON.stringify(mDef));
+    const mActions = await request("textDocument/codeAction", {
+      textDocument: { uri: uri("va.toml") },
+      range: { start: pos(9, 0), end: pos(9, 8) },
+      context: { diagnostics: [] },
+    });
+    check("manifest quick fix renames native to link",
+      mActions.some((a) => a.title === "Rename [native] to [link]"),
+      JSON.stringify(mActions.map((a) => a.title)));
+    const aliasActions = await request("textDocument/codeAction", {
+      textDocument: { uri: uri("va.toml") },
+      range: { start: pos(7, 0), end: pos(7, 3) },
+      context: { diagnostics: [] },
+    });
+    check("manifest quick fix renames shadowing alias",
+      aliasActions.some((a) => a.title.includes("mem_alias")),
+      JSON.stringify(aliasActions.map((a) => a.title)));
+    // Half-typed manifest still completes.
+    const half = 'name = "app"\n[tar';
+    notify("textDocument/didChange", {
+      textDocument: { uri: uri("va.toml"), version: 2 },
+      contentChanges: [{ text: half }],
+    });
+    await sleep(200);
+    const halfCompletion = await request("textDocument/completion",
+      at({ uri: uri("va.toml") }, 1, 4));
+    const halfItems = halfCompletion.items ?? halfCompletion;
+    check("half-typed section header still completes",
+      halfItems.some((i) => i.label === "targets"),
+      JSON.stringify(halfItems.map((i) => i.label)));
+    // Other TOML files are not claimed by the server features:
+    // a non-manifest buffer gets no manifest diagnostics wording.
+    const otherToml = 'name = "x"\n[native]\nlibs = ["m"]\n';
+    writeFileSync(join(dir, "other.toml"), otherToml);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("other.toml"), languageId: "toml", version: 1, text: otherToml },
+    });
+    await sleep(200);
+    const otherDiag = [...notifications].reverse().find(
+      (n) => n.method === "textDocument/publishDiagnostics" && n.params.uri === uri("other.toml"),
+    );
+    check("non-manifest toml gets no manifest diagnostics",
+      !(otherDiag?.params.diagnostics ?? []).some(
+        (d) => d.message.includes("Rename the section")),
+      JSON.stringify(otherDiag?.params.diagnostics));
+  }
+
   await request("shutdown", null);
   notify("exit", null);
   await sleep(300);
@@ -4353,7 +4487,7 @@ fn main(): i32 {
   // root rather than the executable location. This is the layout a
   // user gets when the va binary is copied onto PATH on its own.
   const repoRoot = resolve(here, "..", "..", "..");
-  if (existsSync(join(repoRoot, "stdlib", "collections", "index.va"))) {
+  if (existsSync(join(repoRoot, "stdlib", "collections", "lib.va"))) {
     const copyBin = join(dir, "va-copy");
     copyFileSync(vaBin, copyBin);
     chmodSync(copyBin, 0o755);
@@ -4429,7 +4563,7 @@ fn main(): i32 {
       const beforeAdd = await soloDefinition("fmt.println", 4);
       check("multi-root: stdlib unresolved before the repo folder is added",
         !beforeAdd || beforeAdd.uri !==
-          pathToFileURL(join(repoRoot, "stdlib", "fmt", "index.va")).href,
+          pathToFileURL(join(repoRoot, "stdlib", "fmt", "lib.va")).href,
         JSON.stringify(beforeAdd));
       soloNotify("workspace/didChangeWorkspaceFolders", {
         event: {
@@ -4440,14 +4574,14 @@ fn main(): i32 {
       await sleep(300);
       const soloPush = await soloDefinition("collections.push", 12);
       check("standalone binary finds stdlib through workspace folder",
-        soloPush?.uri === pathToFileURL(join(repoRoot, "stdlib", "collections", "index.va")).href,
+        soloPush?.uri === pathToFileURL(join(repoRoot, "stdlib", "collections", "lib.va")).href,
         JSON.stringify(soloPush));
-      const pushLine = readFileSync(join(repoRoot, "stdlib", "collections", "index.va"), "utf8")
+      const pushLine = readFileSync(join(repoRoot, "stdlib", "collections", "lib.va"), "utf8")
         .split("\n")[soloPush.range.start.line];
       check("collections.push lands on its declaration", pushLine.includes("pub fn push"), pushLine);
       const soloPrintln = await soloDefinition("fmt.println", 4);
       check("standalone binary fmt.println opens fmt package",
-        soloPrintln?.uri === pathToFileURL(join(repoRoot, "stdlib", "fmt", "index.va")).href,
+        soloPrintln?.uri === pathToFileURL(join(repoRoot, "stdlib", "fmt", "lib.va")).href,
         JSON.stringify(soloPrintln));
       const soloSibling = await soloDefinition("helper.make_point()", 7);
       check("standalone binary sibling import still resolves",

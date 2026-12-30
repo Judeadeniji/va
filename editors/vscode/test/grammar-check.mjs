@@ -95,11 +95,11 @@ function coverage(label, tokens) {
 }
 
 const examplePath = join(extRoot, "examples/example.va");
-const collectionsPath = join(extRoot, "../../stdlib/collections/src/lib.va");
+const collectionsPath = join(extRoot, "../../stdlib/collections/src/list.va");
 const exampleTokens = tokenize(readFileSync(examplePath, "utf8"));
 const collectionsTokens = tokenize(readFileSync(collectionsPath, "utf8"));
 const exampleBare = coverage("examples/example.va", exampleTokens);
-const collectionsBare = coverage("stdlib/collections/src/lib.va", collectionsTokens);
+const collectionsBare = coverage("stdlib/collections/src/list.va", collectionsTokens);
 
 // Synthetic constructs the two files above do not exercise.
 const synthetic = [
