@@ -384,3 +384,16 @@ than once stay legal:
   > EOF
   $ ../../src/main.exe run agg_move.va; echo exit=$?
   exit=42
+
+A forgotten aggregate holding a handle is E0501:
+
+  $ cat > agg_forgotten.va <<'EOF'
+  > const thread = @import("thread")
+  > struct JBox { h: thread.JoinHandle(i32) }
+  > fn main(): i32 {
+  >     var a = JBox { h: thread.spawn(fn(): i32 { return 1 }) }
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check agg_forgotten.va 2>&1 | grep -ac 'error\[E0501\]'
+  1
