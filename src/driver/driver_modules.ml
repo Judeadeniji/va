@@ -497,26 +497,50 @@ let stdlib_identity_of_path path =
    the package identity would collapse them into one cached module,
    but the package prefix keeps stdlib-only checks (synchronized
    types, backdrop internals) working inside the package. *)
+let identity_of_stdlib_rest = function
+  | ([ pkg; "lib.va" ] | [ pkg; "index.va" ] | [ pkg; "src"; "lib.va" ])
+    when List.mem pkg stdlib_names ->
+      Some pkg
+  | pkg :: (_ :: _ as rel) when List.mem pkg stdlib_names ->
+      Some (pkg ^ "/" ^ String.concat "/" rel)
+  | _ -> None
+
 let stdlib_entry_identity_of_path path =
-  match stdlib_root () with
-  | None -> None
-  | Some root ->
-      let root = try Unix.realpath root with Unix.Unix_error _ -> root in
-      let path = try Unix.realpath path with Unix.Unix_error _ -> path in
-      let prefix = root ^ Filename.dir_sep in
-      if String.starts_with ~prefix path then
-        let rest =
-          String.sub path (String.length prefix)
-            (String.length path - String.length prefix)
-        in
-        match String.split_on_char '/' rest with
-        | ([ pkg; "lib.va" ] | [ pkg; "index.va" ] | [ pkg; "src"; "lib.va" ])
-          when List.mem pkg stdlib_names ->
-            Some pkg
-        | pkg :: (_ :: _ as rel) when List.mem pkg stdlib_names ->
-            Some (pkg ^ "/" ^ String.concat "/" rel)
-        | _ -> None
-      else None
+  let path = try Unix.realpath path with Unix.Unix_error _ -> path in
+  let under_root =
+    match stdlib_root () with
+    | None -> None
+    | Some root ->
+        let root = try Unix.realpath root with Unix.Unix_error _ -> root in
+        let prefix = root ^ Filename.dir_sep in
+        if String.starts_with ~prefix path then
+          Some
+            (String.sub path (String.length prefix)
+               (String.length path - String.length prefix))
+        else None
+  in
+  match under_root with
+  | Some rest -> identity_of_stdlib_rest (String.split_on_char '/' rest)
+  | None ->
+      (* A copied binary finds no stdlib next to itself, but the
+         server still locates packages through the workspace roots
+         ([stdlib_package_path_from]). Those files need the same
+         package identity, or one package loads under two names and
+         its type functions stop resolving across the copies.
+         Recognize the stdlib layout itself: a [stdlib/<pkg>]
+         directory holding the package entry. *)
+      let parts = String.split_on_char '/' path in
+      let rec find prefix = function
+        | "stdlib" :: (pkg :: _ as rest)
+          when List.mem pkg stdlib_names
+               && Sys.file_exists
+                    (String.concat "/" (List.rev prefix)
+                    ^ "/stdlib/" ^ pkg ^ "/lib.va") ->
+            identity_of_stdlib_rest rest
+        | part :: rest -> find (part :: prefix) rest
+        | [] -> None
+      in
+      find [] parts
 
 let import_error ?target ~from_file literal =
   (* A dependency entry named like a standard library package makes
