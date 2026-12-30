@@ -218,16 +218,17 @@ let rec coerce st v target span =
           (Mir.Convert (v, target))
           span
 
-let checked_binop st op ty =
+(* Plain integer arithmetic is checked in every build mode
+   (decision 0091): build modes change optimization and diagnostics,
+   never the meaning of +, -, *. Wrapping and saturating operators
+   are explicit in the source. *)
+let checked_binop op ty =
   let open Va_syntax.Ast in
   match op with
   | Div | Rem | Shl | Shr -> true
   | Add | Sub | Mul -> (
-      match (ty, st.B.target.Target.optimize) with
-      | Hir.Ty_int _, Target.Release_fast -> false
-      | Hir.Ty_int _, _ -> true
-      | Hir.Ty_vec (Hir.Ty_int _, _), Target.Release_fast -> false
-      | Hir.Ty_vec (Hir.Ty_int _, _), _ -> true
+      match ty with
+      | Hir.Ty_int _ | Hir.Ty_vec (Hir.Ty_int _, _) -> true
       | _ -> false)
   | Add_wrap | Sub_wrap | Mul_wrap | Add_sat | Sub_sat | Mul_sat | Bit_and
   | Bit_xor | Bit_or | Eq | Not_eq | Lt | Le | Gt | Ge | And | Or | Is_type ->

@@ -170,8 +170,8 @@ let flag_docs =
     ( "release-safe",
       "--release-safe  Optimized, all safety checks kept (overflow, bounds)" );
     ( "release-fast",
-      "--release-fast  Optimized for speed; safety checks that cost speed are \
-       dropped, undefined behavior is still never emitted" );
+      "--release-fast  Optimized for speed; same arithmetic and safety checks \
+       as every mode, debug_assert stripped" );
     ("release-small", "--release-small  Optimized for size, safety checks kept");
     ("freestanding", "--freestanding  Build without a hosted runtime");
     ( "static",
@@ -301,7 +301,7 @@ let render_main ~color =
         heading color "Build modes:";
         "  debug (default)   no optimization, all safety checks";
         "  release-safe      optimized, all safety checks kept";
-        "  release-fast      optimized for speed, costly checks dropped";
+        "  release-fast      optimized for speed, same checks, debug_assert off";
         "  release-small     optimized for size, safety checks kept";
         "";
         "Run "

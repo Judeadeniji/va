@@ -256,7 +256,7 @@ and lower_assign ops st stmt target op rhs =
              ( binop,
                current,
                rv,
-               Lower_hir_coerce.checked_binop st binop current.Mir.vty ))
+               Lower_hir_coerce.checked_binop binop current.Mir.vty ))
           span
   in
   match target with

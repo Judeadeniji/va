@@ -487,8 +487,8 @@ and lower_unary ops st e op operand =
       B.emit_value st "deref" e.Hir.ety Mir.Prov_unknown (Mir.Load_ptr v) span
   | Va_syntax.Ast.Neg | Va_syntax.Ast.Not | Va_syntax.Ast.Bit_not ->
       let v = lower_expr ops st operand in
-      (* Integer negation is 0 - x so the mode's overflow rule
-         applies: panic in checked modes, wrap in release-fast. *)
+      (* Integer negation is 0 - x, checked like plain subtraction
+         in every build mode: negating the minimum panics. *)
       let int_neg =
         match (op, e.Hir.ety) with
         | Va_syntax.Ast.Neg, Hir.Ty_int _ -> true
@@ -500,7 +500,7 @@ and lower_unary ops st e op operand =
              ( Va_syntax.Ast.Sub,
                const_int st 0 e.Hir.ety span,
                v,
-               checked_binop st Va_syntax.Ast.Sub e.Hir.ety ))
+               checked_binop Va_syntax.Ast.Sub e.Hir.ety ))
           span
       else
         B.emit_value st "unary" e.Hir.ety Mir.Prov_unknown
@@ -609,7 +609,7 @@ and lower_binary ops st e op lhs rhs =
         | _ -> (lv, rv)
       in
       B.emit_value st "bin" e.Hir.ety Mir.Prov_unknown
-        (Mir.Binary (op, lv, rv, checked_binop st op lhs.Hir.ety))
+        (Mir.Binary (op, lv, rv, checked_binop op lhs.Hir.ety))
         span
 
 and lower_field ops st e base field =

@@ -41,9 +41,13 @@ let checked_div x y =
     fail_msg "integer overflow in compile-time division"
   else Int64.div x y
 
+(* Remainder shares division's exceptional conditions (decision
+   0091): zero divisor and MIN % -1 fail, matching the runtime
+   panic, instead of returning the mathematical 0. *)
 let checked_rem x y =
   if y = 0L then fail_msg "division by zero at compile time"
-  else if x = Int64.min_int && y = -1L then 0L
+  else if x = Int64.min_int && y = -1L then
+    fail_msg "integer overflow in compile-time remainder"
   else Int64.rem x y
 
 let checked_shift op x y =

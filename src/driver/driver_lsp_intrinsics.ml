@@ -180,15 +180,13 @@ let all =
     make ~name:"reduce_add" ~signature:"@reduce_add(v: vec(T, N)): T"
       ~doc:
         "Sum the lanes in a fixed pairwise tree: adjacent pairs combine level \
-         by level. Integer nodes are checked except in release-fast, where \
-         they wrap; a node can overflow and panic even when the total would \
-         fit."
+         by level. Integer nodes are checked in every build mode; a node can \
+         overflow and panic even when the total would fit."
       ~snippet:"reduce_add($1)" ();
     make ~name:"reduce_mul" ~signature:"@reduce_mul(v: vec(T, N)): T"
       ~doc:
         "Multiply the lanes in a fixed pairwise tree: adjacent pairs combine \
-         level by level. Integer nodes are checked except in release-fast, \
-         where they wrap."
+         level by level. Integer nodes are checked in every build mode."
       ~snippet:"reduce_mul($1)" ();
     make ~name:"reduce_min" ~signature:"@reduce_min(v: vec(T, N)): T"
       ~doc:

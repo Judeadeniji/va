@@ -203,8 +203,8 @@ let select st result mask a b =
       | None -> ())
 
 (* One node of a reduction tree. Integer add/mul nodes are checked
-   except in release-fast, where they wrap, exactly like scalar
-   arithmetic in each mode. Float min/max use the LLVM minimum and
+   in every build mode, exactly like scalar plain arithmetic
+   (decision 0091). Float min/max use the LLVM minimum and
    maximum intrinsics, which propagate NaN and order -0 below +0. *)
 let reduce_node st unwind name lane a b =
   let ctx = st.S.env.ctx in
@@ -218,8 +218,6 @@ let reduce_node st unwind name lane a b =
   | "reduce_add" | "reduce_mul" ->
       if T.is_float lane then
         plain (if name = "reduce_add" then "fadd" else "fmul")
-      else if ctx.target.Va_base.Target.optimize = Va_base.Target.Release_fast
-      then plain (if name = "reduce_add" then "add" else "mul")
       else
         let intr =
           Printf.sprintf "llvm.%s%s.with.overflow.%s"

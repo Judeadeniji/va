@@ -224,7 +224,17 @@ let int_binary op (x, wx) (y, wy) =
   | Ast.Mul_wrap -> wrapped (Int64.mul x y)
   | Ast.Mul_sat -> saturated (saturate_mul x y)
   | Ast.Div -> checked (checked_div x y)
-  | Ast.Rem -> checked (checked_rem x y)
+  | Ast.Rem ->
+      (* Narrow widths: MIN % -1 fails at the width's minimum too,
+         where the runtime operation panics. *)
+      (match width with
+      | Some w when y = -1L -> (
+          match int_range_of_name w with
+          | Some (lo, _) when lo < 0L && x = lo ->
+              fail_msg "integer overflow in compile-time remainder"
+          | _ -> ())
+      | _ -> ());
+      checked (checked_rem x y)
   | Ast.Bit_and -> wrapped (Int64.logand x y)
   | Ast.Bit_or -> wrapped (Int64.logor x y)
   | Ast.Bit_xor -> wrapped (Int64.logxor x y)
