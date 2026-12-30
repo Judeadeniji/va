@@ -1,0 +1,355 @@
+/// Freestanding math with no libm dependency.
+///
+/// Integer helpers are exact. Float helpers use range reduction
+/// plus polynomial or Newton iteration and are accurate to about
+/// 1e-12 relative error over ordinary ranges; they are not
+/// correctly rounded replacements for a platform libm.
+
+pub const PI: f64 = 3.141592653589793
+pub const TAU: f64 = 6.283185307179586
+pub const E: f64 = 2.718281828459045
+
+pub fn abs(T: type, x: T): T {
+    const zero: T = x - x
+    if x < zero { return zero - x }
+    return x
+}
+
+pub fn min(T: type, a: T, b: T): T {
+    if a < b { return a }
+    return b
+}
+
+pub fn max(T: type, a: T, b: T): T {
+    if a > b { return a }
+    return b
+}
+
+pub fn clamp(T: type, x: T, lo: T, hi: T): T {
+    return min(T, max(T, x, lo), hi)
+}
+
+pub fn gcd(a: i64, b: i64): i64 {
+    var x = abs(i64, a)
+    var y = abs(i64, b)
+    while y != 0 {
+        const r = x % y
+        x = y
+        y = r
+    }
+    return x
+}
+
+pub fn pow_i64(base: i64, exp: u32): i64 {
+    var result: i64 = 1
+    var b = base
+    var e = exp
+    while e > 0 {
+        if e % 2 == 1 { result = result * b }
+        e = e / 2
+        if e > 0 { b = b * b }
+    }
+    return result
+}
+
+pub fn checked_add(a: i64, b: i64): ?i64 {
+    if b > 0 && a > 9223372036854775807 - b { return null }
+    if b < 0 && a < -9223372036854775807 - 1 - b { return null }
+    return a + b
+}
+
+pub fn checked_sub(a: i64, b: i64): ?i64 {
+    if b < 0 && a > 9223372036854775807 + b { return null }
+    if b > 0 && a < -9223372036854775807 - 1 + b { return null }
+    return a - b
+}
+
+pub fn checked_mul(a: i64, b: i64): ?i64 {
+    if a == 0 || b == 0 { return i64(0) }
+    if a == -1 && b == -9223372036854775807 - 1 { return null }
+    if b == -1 && a == -9223372036854775807 - 1 { return null }
+    const r = a *% b
+    if r / a != b { return null }
+    return r
+}
+
+pub fn wrapping_add(a: i64, b: i64): i64 {
+    return a +% b
+}
+
+pub fn wrapping_sub(a: i64, b: i64): i64 {
+    return a -% b
+}
+
+pub fn wrapping_mul(a: i64, b: i64): i64 {
+    return a *% b
+}
+
+pub fn saturating_add(a: i64, b: i64): i64 {
+    const r = checked_add(a, b)
+    if r == null {
+        if b > 0 { return 9223372036854775807 }
+        return -9223372036854775807 - 1
+    }
+    return r.?
+}
+
+pub fn saturating_sub(a: i64, b: i64): i64 {
+    const r = checked_sub(a, b)
+    if r == null {
+        if b < 0 { return 9223372036854775807 }
+        return -9223372036854775807 - 1
+    }
+    return r.?
+}
+
+pub fn is_nan(x: f64): bool {
+    return x != x
+}
+
+pub fn is_inf(x: f64): bool {
+    return x > 1.7976931348623157e308 || x < -1.7976931348623157e308
+}
+
+pub fn trunc(x: f64): f64 {
+    if is_nan(x) || is_inf(x) { return x }
+    if x >= 9007199254740992.0 || x <= -9007199254740992.0 { return x }
+    return f64(i64(x))
+}
+
+pub fn floor(x: f64): f64 {
+    const t = trunc(x)
+    if x < 0.0 && t != x { return t - 1.0 }
+    return t
+}
+
+pub fn ceil(x: f64): f64 {
+    const t = trunc(x)
+    if x > 0.0 && t != x { return t + 1.0 }
+    return t
+}
+
+pub fn round(x: f64): f64 {
+    if x >= 0.0 { return floor(x + 0.5) }
+    return ceil(x - 0.5)
+}
+
+/// Remainder with the sign of `x`, like C `fmod`, computed without
+/// the float `%` operator so no libm symbol is needed.
+pub fn remainder(x: f64, y: f64): f64 {
+    if y == 0.0 || is_nan(x) || is_nan(y) || is_inf(x) { return 0.0 / 0.0 }
+    const q = trunc(x / y)
+    return x - q * y
+}
+
+/// Square root by bit-level inverse-square-root seed plus Newton
+/// steps (multiplies only, no division). Accurate to about 1 ulp.
+#[inline(always)]
+pub fn sqrt(x: f64): f64 {
+    if x < 0.0 { return 0.0 / 0.0 }
+    if x == 0.0 || is_nan(x) || is_inf(x) { return x }
+    if x < 2.2250738585072014e-308 {
+        return sqrt(x * 1.8446744073709552e19) * 2.3283064365386963e-10
+    }
+    const bits: u64 = @bit_cast(x)
+    const seed: u64 = 0x5fe6ec85e7de30da
+    var y: f64 = @bit_cast(seed - (bits >> 1))
+    const half_x = 0.5 * x
+    y = y * (1.5 - half_x * y * y)
+    y = y * (1.5 - half_x * y * y)
+    y = y * (1.5 - half_x * y * y)
+    y = y * (1.5 - half_x * y * y)
+    return x * y
+}
+
+const LN2_HI: f64 = 0.6931471803691238
+const LN2_LO: f64 = 1.9082149292705877e-10
+
+#[inline(always)]
+pub fn exp(x: f64): f64 {
+    if is_nan(x) { return x }
+    if x > 709.782712893384 { return 1.0 / 0.0 }
+    if x < -745.1332191019411 { return 0.0 }
+    const kf = x * 1.4426950408889634
+    var k: i64 = 0
+    if kf >= 0.0 { k = i64(kf + 0.5) }
+    if kf < 0.0 { k = -i64(0.5 - kf) }
+    const r = x - f64(k) * LN2_HI - f64(k) * LN2_LO
+    var p: f64 = 2.08767569878681e-09
+    p = p * r + 2.505210838544172e-08
+    p = p * r + 2.755731922398589e-07
+    p = p * r + 2.7557319223985893e-06
+    p = p * r + 2.48015873015873e-05
+    p = p * r + 0.0001984126984126984
+    p = p * r + 0.001388888888888889
+    p = p * r + 0.008333333333333333
+    p = p * r + 0.041666666666666664
+    p = p * r + 0.16666666666666666
+    p = p * r + 0.5
+    p = p * r + 1.0
+    p = p * r + 1.0
+    if k >= -1022 {
+        const scale: f64 = @bit_cast(u64(k + 1023) << 52)
+        return p * scale
+    }
+    const scale: f64 = @bit_cast(u64(k + 1087) << 52)
+    return p * scale * 5.421010862427522e-20
+}
+
+#[inline(always)]
+pub fn log(x: f64): f64 {
+    if x < 0.0 { return 0.0 / 0.0 }
+    if x == 0.0 { return -1.0 / 0.0 }
+    if is_nan(x) || is_inf(x) { return x }
+    var scaled = x
+    var adjust: i64 = 0
+    if scaled < 2.2250738585072014e-308 {
+        scaled = scaled * 1.8446744073709552e19
+        adjust = -64
+    }
+    const bits: u64 = @bit_cast(scaled)
+    var e = i64((bits >> 52) & 0x7ff) - 1023 + adjust
+    const mantissa_mask: u64 = 0x800fffffffffffff
+    const one_exp: u64 = 0x3ff0000000000000
+    var m: f64 = @bit_cast((bits & mantissa_mask) | one_exp)
+    if m > 1.4142135623730951 {
+        m = m * 0.5
+        e = e + 1
+    }
+    const z = (m - 1.0) / (m + 1.0)
+    const z2 = z * z
+    var p: f64 = 0.058823529411764705
+    p = p * z2 + 0.06666666666666667
+    p = p * z2 + 0.07692307692307693
+    p = p * z2 + 0.09090909090909091
+    p = p * z2 + 0.1111111111111111
+    p = p * z2 + 0.14285714285714285
+    p = p * z2 + 0.2
+    p = p * z2 + 0.3333333333333333
+    p = p * z2 + 1.0
+    return f64(e) * LN2_HI + (2.0 * z * p + f64(e) * LN2_LO)
+}
+
+#[inline(always)]
+fn reduce_angle(x: f64): f64 {
+    if x <= PI && x >= -PI { return x }
+    var r = remainder(x, TAU)
+    if r > PI { r = r - TAU }
+    if r < -PI { r = r + TAU }
+    return r
+}
+
+/// Taylor polynomials on [0, PI/4]; the last term is below 1e-16
+/// there, so these are accurate to a few ulp after reduction.
+#[inline(always)]
+fn sin_poly(t: f64): f64 {
+    const t2 = t * t
+    var p: f64 = -7.647163731819816e-13
+    p = p * t2 + 1.6059043836821613e-10
+    p = p * t2 - 2.505210838544172e-08
+    p = p * t2 + 2.7557319223985893e-06
+    p = p * t2 - 0.0001984126984126984
+    p = p * t2 + 0.008333333333333333
+    p = p * t2 - 0.16666666666666666
+    p = p * t2 + 1.0
+    return t * p
+}
+
+#[inline(always)]
+fn cos_poly(t: f64): f64 {
+    const t2 = t * t
+    var p: f64 = 4.779477332387385e-14
+    p = p * t2 - 1.1470745597729725e-11
+    p = p * t2 + 2.08767569878681e-09
+    p = p * t2 - 2.7557319223985893e-07
+    p = p * t2 + 2.48015873015873e-05
+    p = p * t2 - 0.001388888888888889
+    p = p * t2 + 0.041666666666666664
+    p = p * t2 - 0.5
+    p = p * t2 + 1.0
+    return p
+}
+
+const HALF_PI: f64 = 1.5707963267948966
+const QUARTER_PI: f64 = 0.7853981633974483
+
+#[inline(always)]
+pub fn sin(x: f64): f64 {
+    if is_nan(x) || is_inf(x) { return 0.0 / 0.0 }
+    var r = reduce_angle(x)
+    var sign: f64 = 1.0
+    if r < 0.0 {
+        sign = -1.0
+        r = -r
+    }
+    if r > HALF_PI { r = PI - r }
+    if r > QUARTER_PI { return sign * cos_poly(HALF_PI - r) }
+    return sign * sin_poly(r)
+}
+
+#[inline(always)]
+pub fn cos(x: f64): f64 {
+    if is_nan(x) || is_inf(x) { return 0.0 / 0.0 }
+    var r = reduce_angle(x)
+    if r < 0.0 { r = -r }
+    var sign: f64 = 1.0
+    if r > HALF_PI {
+        r = PI - r
+        sign = -1.0
+    }
+    if r > QUARTER_PI { return sign * sin_poly(HALF_PI - r) }
+    return sign * cos_poly(r)
+}
+
+pub fn pow_f64(x: f64, exp: i32): f64 {
+    if exp == 0 { return 1.0 }
+    var e = exp
+    var base = x
+    if e < 0 {
+        base = 1.0 / x
+        e = -e
+    }
+    var result: f64 = 1.0
+    while e > 0 {
+        if e % 2 == 1 { result = result * base }
+        e = e / 2
+        if e > 0 { base = base * base }
+    }
+    return result
+}
+
+fn near(a: f64, b: f64): bool {
+    return abs(f64, a - b) <= 1e-12 * max(f64, 1.0, abs(f64, b))
+}
+
+test "math helpers" {
+    assert(abs(i64, -5) == 5, "abs int")
+    assert(abs(f64, -2.5) == 2.5, "abs float")
+    assert(min(i32, 3, 7) == 3, "min")
+    assert(max(i32, 3, 7) == 7, "max")
+    assert(gcd(48, 36) == 12, "gcd")
+    assert(pow_i64(2, 10) == 1024, "pow_i64")
+    assert(checked_add(9223372036854775807, 1) == null, "checked_add overflow")
+    assert(checked_mul(6, 7).? == 42, "checked_mul")
+    assert(saturating_add(9223372036854775807, 1) == 9223372036854775807, "saturating_add")
+    assert(floor(-1.5) == -2.0, "floor")
+    assert(ceil(-1.5) == -1.0, "ceil")
+    assert(round(2.5) == 3.0, "round")
+    assert(near(sqrt(2.0), 1.4142135623730951), "sqrt")
+    assert(near(exp(1.0), E), "exp")
+    assert(near(log(E), 1.0), "log")
+    assert(near(sin(PI / 2.0), 1.0), "sin")
+    assert(near(cos(PI), -1.0), "cos")
+    assert(near(remainder(7.5, 2.0), 1.5), "remainder")
+    assert(near(sin(0.5), 0.479425538604203), "sin small")
+    assert(near(cos(0.5), 0.8775825618903728), "cos small")
+    assert(near(sin(-2.5), -0.5984721441039564), "sin negative")
+    assert(near(cos(2.5), -0.8011436155469337), "cos obtuse")
+    assert(near(exp(-3.0), 0.049787068367863944), "exp negative")
+    assert(near(exp(10.0), 22026.465794806718), "exp large")
+    assert(near(log(10.0), 2.302585092994046), "log 10")
+    assert(near(log(0.001), -6.907755278982137), "log small")
+    assert(near(sqrt(0.25), 0.5), "sqrt quarter")
+    assert(near(sqrt(1.0e300), 1.0e150), "sqrt huge")
+    assert(pow_f64(2.0, -2) == 0.25, "pow_f64")
+}
