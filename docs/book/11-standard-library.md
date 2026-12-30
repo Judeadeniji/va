@@ -850,7 +850,10 @@ stored in the adapter. Metadata operations check the backdrop
 before and after, because a block inside the kernel, such as a hung
 network filesystem, cannot be cancelled. `fs.exists(bd, path)`
 returns `bool | backdrop.BackdropError`. `File` and `Child` are
-must-consume handles: copying one moves it, `file.close()` and
+must-consume handles: copying one moves it, and an error return
+between opening and closing does not finish it, so the usual shape
+is `defer { _ = unsafe { file.close() } }` right after opening.
+`file.close()` and
 `process.wait(bd, child)` consume it exactly once, and using it
 afterwards is a compile error. Reading, writing, seeking, sizing,
 adapting a file to a stream, `file.fd()`, `child.pid()`, and
@@ -908,8 +911,8 @@ fn main(): void | fs.FsError | io.IoError | process.ProcessError | mem.AllocErro
     fs.write_file(bd, "/tmp/va-book.txt", mem.bytes_from_str("hello files"))?
     var buf: [64]u8
     const file = fs.open(bd, "/tmp/va-book.txt")?
+    defer { _ = unsafe { file.close() } }
     const n = fs.read(bd, file, buf[0..64])?
-    _ = unsafe { file.close() }
     _ = fs.remove(bd, "/tmp/va-book.txt")
     var out = io.stdout()
     fmt.write(bd, &out, "read {} cpus {} workers {}\n", [unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }, os.cpu_count() >= 1, thread.worker_count() >= 1])?

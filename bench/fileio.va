@@ -12,12 +12,13 @@ fn main(): void | error {
   var buf = mem.alloc_slice(u8, alloc, 65536)?
   for i in 0..65536 { buf[i] = u8(i % 251) }
   const wf = fs.create(bd, "va-bench-file.bin")?
+  defer { _ = unsafe { wf.close() } }
   for r in 0..1024 {
     fs.write(bd, wf, buf)?
     _ = r
   }
-  _ = unsafe { wf.close() }
   const rf = fs.open(bd, "va-bench-file.bin")?
+  defer { _ = unsafe { rf.close() } }
   var total: usize = 0
   var checksum: u64 = 0
   for r in 0..1024 {
@@ -26,7 +27,6 @@ fn main(): void | error {
     checksum += u64(buf[0]) + u64(buf[65535])
     _ = r
   }
-  _ = unsafe { rf.close() }
   _ = fs.remove(bd, "va-bench-file.bin")
   fmt.println("{} {}", [total, checksum])?
   return

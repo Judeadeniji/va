@@ -186,21 +186,25 @@ with an already-expired deadline.
   >             fmt.println("wait exited {}", [code])?
   >         }
   >         case process.WaitOutcome.Cancelled => |returned| {
-  >             fmt.println("wait cancelled")?
   >             unsafe { returned.kill(9) }?
   >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
   >             switch reaped {
-  >                 case process.WaitOutcome.Exited => |code| { fmt.println("reaped signal {}", [code])? }
+  >                 case process.WaitOutcome.Exited => |code| {
+  >                     fmt.println("wait cancelled")?
+  >                     fmt.println("reaped signal {}", [code])?
+  >                 }
   >                 case process.WaitOutcome.Cancelled => |again| { _ = again }
   >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = again }
   >             }
   >         }
   >         case process.WaitOutcome.DeadlineExceeded => |returned| {
-  >             fmt.println("wait deadline true")?
   >             unsafe { returned.kill(9) }?
   >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
   >             switch reaped {
-  >                 case process.WaitOutcome.Exited => |code| { fmt.println("reaped signal {}", [code])? }
+  >                 case process.WaitOutcome.Exited => |code| {
+  >                     fmt.println("wait deadline true")?
+  >                     fmt.println("reaped signal {}", [code])?
+  >                 }
   >                 case process.WaitOutcome.Cancelled => |again| { _ = again }
   >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = again }
   >             }
@@ -243,6 +247,7 @@ backdrop writes nothing.
   >     defer owned.close()
   >     src.cancel()
   >     const file = fs.open(bd, path)?
+  >     defer { _ = unsafe { file.close() } }
   >     var buf: [16]u8
   >     const blocked = fs.read(fired, file, buf[0..16])
   >     if @is_error(blocked) {
@@ -270,7 +275,6 @@ backdrop writes nothing.
   >     }
   >     const n = reader.read(bd, buf[0..16])?
   >     fmt.println("regular read {}", [n])?
-  >     _ = unsafe { file.close() }
   >     fs.remove(bd, path)?
   >     return
   > }

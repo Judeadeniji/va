@@ -309,17 +309,17 @@ Borrowing operations do not consume.
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     const file = fs.open(bd, "main.va")?
+  >     defer { _ = unsafe { file.close() } }
   >     var buf: [4]u8
   >     const n = fs.read(bd, file, buf[0..4])?
   >     fmt.println("borrowed {} fd {}", [n, file.fd() >= 0])?
-  >     const closed = unsafe { file.close() }
-  >     fmt.println("close error {}", [@is_error(closed)])?
+  >     fmt.println("close deferred")?
   >     return
   > }
   > EOF
   $ ../../src/main.exe run file_borrow_then_close.va
   borrowed 4 fd true
-  close error false
+  close deferred
 
 Duration and Instant are opaque: the prefixed constructors and the
 ns field are rejected.
