@@ -128,6 +128,7 @@ type type_decl =
 type global = { gname : string; gty : ty; gspan : Va_base.Span.t }
 
 type module_ = {
+  mname : string;
   mfns : fn list;
   mglobals : global list;
   mdecls : type_decl list;

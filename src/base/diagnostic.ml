@@ -405,8 +405,11 @@ let registry =
        after the function returns. Return a copy, or allocate it with an \
        allocator that outlives the call." );
     ( "E0511",
-      "This cancellation scope belongs to the current function call and cannot \
-       outlive it. Pass it down to callees, or create it in the caller." );
+      "A backdrop.Backdrop view is frame-bound: it may live in a local, be \
+       passed down to callees, and be handed to thread.scope children, but it \
+       cannot be returned, stored, captured, or sent to another thread. Store \
+       and send a backdrop.OwnedBackdrop instead, and derive the view with \
+       owned.backdrop() where it is used." );
     ( "E0512",
       "This value would outlive the storage it points into. Return a copy, or \
        allocate it somewhere that lives longer." );

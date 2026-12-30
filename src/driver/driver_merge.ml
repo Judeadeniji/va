@@ -188,7 +188,8 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
     { t with Mir.tdesc }
   in
   {
-    Mir.mfns =
+    Mir.mname = prefix;
+    mfns =
       List.map
         (fun (fn : Mir.fn) ->
           {
@@ -271,7 +272,8 @@ let dedup_by key xs =
 let merge_mir modules : Mir.module_ =
   Va_mir.Mir_specialize.specialize
     {
-      Mir.mfns =
+      Mir.mname = "";
+      mfns =
         dedup_by
           (fun fn -> fn.Mir.fname)
           (List.concat_map (fun m -> m.Mir.mfns) modules);

@@ -167,6 +167,9 @@ type type_decl =
 type global = { gname : string; gty : ty; gspan : Span.t }
 
 type module_ = {
+  mname : string;
+      (** Defining module name ([backdrop] for the standard library package that
+          defines the view type, empty after merging). *)
   mfns : fn list;
   mglobals : global list;
   mdecls : type_decl list;

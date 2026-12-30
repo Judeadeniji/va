@@ -32,3 +32,9 @@ val check_sync :
   unit
 (** Payload/element classification and callback form for sync calls (decision
     0088). *)
+
+val sync_callback_bases : string list
+(** Sync defining-function bases whose callback argument runs under a lock. *)
+
+val sync_base_of_callee : Va_syntax.Ast.expr -> string option
+(** The sync defining-function base a callee expression names, if any. *)

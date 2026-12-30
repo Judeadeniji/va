@@ -211,7 +211,20 @@ and check_sync_type_arg st (t : template) targs span =
           | Ast.Ty_name path -> (
               let names = List.map (fun i -> i.Ast.name) path in
               let last = match List.rev names with x :: _ -> x | [] -> "" in
-              if last = "str" && kind <> `Deep then
+              if
+                last = "Backdrop"
+                && List.exists
+                     (fun seg ->
+                       seg = "backdrop"
+                       || String.starts_with ~prefix:".backdrop." seg)
+                     names
+              then
+                Some
+                  "a `backdrop.Backdrop` view is frame-bound and cannot be \
+                   stored in a channel or synchronization payload; send a \
+                   `backdrop.OwnedBackdrop` and derive the view with \
+                   `owned.backdrop()` where it is used"
+              else if last = "str" && kind <> `Deep then
                 Some "a `str` view may point into mutable storage"
               else if List.mem last [ "List"; "Map"; "String"; "Bytes" ] then
                 Some
@@ -246,7 +259,10 @@ and check_sync_type_arg st (t : template) targs span =
                           (fun why -> "field `" ^ f.fname.name ^ "`: " ^ why)
                           (bad f.fty))
                       fields
-                | None -> None)
+                | None -> (
+                    match List.assoc_opt last st.aliases with
+                    | Some target -> bad target
+                    | None -> None))
           | Ast.Ty_applied (path, args) ->
               let names = List.map (fun i -> i.Ast.name) path in
               let last = match List.rev names with x :: _ -> x | [] -> "" in
@@ -283,11 +299,18 @@ and check_sync_type_arg st (t : template) targs span =
         in
         match bad arg with
         | Some why ->
-            st.diags <-
+            let diag =
               Va_base.Diagnostic.error ~code:"E0515" ~span
                 ("`" ^ t.tname ^ "(...)` cannot hold this type, because " ^ why
                ^ ". Copy plain data in instead")
-              :: st.diags
+            in
+            if
+              not
+                (List.exists
+                   (fun (d : Va_base.Diagnostic.t) ->
+                     d.code = diag.code && d.message = diag.message)
+                   st.diags)
+            then st.diags <- diag :: st.diags
         | None -> ())
     | _ -> ()
 

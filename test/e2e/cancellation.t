@@ -692,8 +692,109 @@ A moved CancelSource cancels blocked io from another thread.
   $ ../../src/main.exe check neg_capture.va 2>&1 | head -n 1
   error[E0502]: `src` was already finished with, so this backdrop.CancelSource cannot be used again
   $ ../../src/main.exe check neg_chan_view.va 2>&1 | head -n 1
-  error[E0515]: this channel element is not allowed here, because it contains a Backdrop view, which is frame-bound and cannot be stored in a channel or payload; send an OwnedBackdrop and derive the view per call. Copy plain data in, or restructure so no mutable storage is reachable from the value
+  error[E0511]: a `backdrop.Backdrop` view is frame-bound and cannot be stored in a channel or synchronization payload. Keep the view in this frame and pass it down to callees, or store and send a `backdrop.OwnedBackdrop` and derive the view with `owned.backdrop()` where it is used
   $ ../../src/main.exe check neg_view_spawn.va 2>&1 | head -n 1
-  error[E0514]: captured variable `bd` cannot cross to another thread in safe code, because field `node`: it contains a raw pointer, and the pointed-to storage may be written concurrently. Copy the data into the child, share it through a synchronized type, or wrap the spawn in `unsafe { ... }` if you have arranged the synchronization yourself
+  error[E0511]: a `backdrop.Backdrop` view is frame-bound and cannot be captured by a closure handed to an unscoped `thread.spawn`. Keep the view in this frame and pass it down to callees, or store and send a `backdrop.OwnedBackdrop` and derive the view with `owned.backdrop()` where it is used
   $ ../../src/main.exe check neg_user_sync.va 2>&1 | head -n 1
   error[E0300]: #[synchronized] is only allowed on standard library types in this version: a user type cannot claim internally synchronized thread transfer yet. Share through a standard library synchronized type, or keep the value in one thread
+
+Backdrop sink rules are type-based and recursive: a value whose type
+contains a view at any depth, through an imported alias, a nested
+imported struct, or a generic container, is frame-bound. Container
+push and put, and synchronization payloads, reject the view and name
+the OwnedBackdrop fix. Local use, downward arguments, scope child
+capture and arguments, joined parallel workers, the initial
+destructure of the with_cancel pair, and storing an OwnedBackdrop
+stay legal.
+
+  $ cat > bdlib.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > pub type View = backdrop.Backdrop
+  > pub struct Holder { pub bd: backdrop.Backdrop }
+  > pub struct Outer { pub inner: Holder }
+  > pub fn Wrap(T: type): type { return struct { pub v: T } }
+  > EOF
+  $ cat > neg_imported_sink.va <<'EOF'
+  > const lib = @import("./bdlib")
+  > pub fn bad_alias(bd: lib.View): lib.View { return bd }
+  > pub fn bad_outer(o: lib.Outer): lib.Outer { return o }
+  > fn main(): void { return }
+  > EOF
+  $ ../../src/main.exe check neg_imported_sink.va 2>&1 | grep -c 'cannot be returned from a function'
+  2
+  $ cat > neg_generic_return.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const collections = @import("collections")
+  > pub fn bad_list(xs: collections.List(backdrop.Backdrop)): collections.List(backdrop.Backdrop) { return xs }
+  > pub fn bad_map(m: collections.Map(i64, backdrop.Backdrop)): collections.Map(i64, backdrop.Backdrop) { return m }
+  > fn main(): void { return }
+  > EOF
+  $ ../../src/main.exe check neg_generic_return.va 2>&1 | grep -c 'cannot be returned from a function'
+  2
+  $ cat > neg_container_sink.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const collections = @import("collections")
+  > pub fn bad_push(xs: collections.List(backdrop.Backdrop), bd: backdrop.Backdrop): void | error {
+  >     xs.push(bd)?
+  >     return
+  > }
+  > pub fn bad_put(m: collections.Map(i64, backdrop.Backdrop), bd: backdrop.Backdrop): void | error {
+  >     m.put(1, bd)?
+  >     return
+  > }
+  > fn main(): void { return }
+  > EOF
+  $ ../../src/main.exe check neg_container_sink.va 2>&1 | grep -c 'cannot be stored in a container or heap allocation'
+  2
+  $ cat > neg_mutex_view.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const sync = @import("sync")
+  > pub fn bad(bd: backdrop.Backdrop): void | error {
+  >     var m = sync.Mutex(backdrop.Backdrop).init_page(bd)?
+  >     _ = m
+  >     return
+  > }
+  > fn main(): void { return }
+  > EOF
+  $ ../../src/main.exe check neg_mutex_view.va 2>&1 | grep -m 1 -o 'cannot be stored in a channel or synchronization payload'
+  cannot be stored in a channel or synchronization payload
+  $ cat > sink_allowed.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const heap = @import("heap")
+  > const thread = @import("thread")
+  > struct OwnedHolder { owned: backdrop.OwnedBackdrop }
+  > fn read(bd: backdrop.Backdrop): bool { return bd.is_done() }
+  > fn main(): void | error {
+  >     var alloc = heap.page()
+  >     const pair = backdrop.with_cancel(alloc)?
+  >     const owned = pair.0
+  >     const src = pair.1
+  >     const bd = owned.backdrop()
+  >     defer src.close()
+  >     defer owned.close()
+  >     var scoped = false
+  >     thread.scope {
+  >         const a = thread.spawn(fn(): bool { return bd.is_done() })
+  >         const b = thread.spawn(fn(x: backdrop.Backdrop): bool { return x.is_done() }, [bd])
+  >         const ja = a.join()
+  >         const jb = b.join()
+  >         scoped = !@is_error(ja) && !@is_error(jb)
+  >     }
+  >     var input: [2]i64 = [40, 2]
+  >     var output: [2]i64
+  >     thread.parallel_chunks(i64, i64, input[0..2], output[0..2], 2, fn(xs: []const i64, ys: []i64): void {
+  >         _ = bd.is_done()
+  >         ys[0] = xs[0]
+  >         return
+  >     })?
+  >     const holder = OwnedHolder { owned: owned.clone() }
+  >     holder.owned.close()
+  >     const done = read(bd)
+  >     src.cancel()
+  >     fmt.println("sink allowed {} {} {} {}", [scoped, output[0], done, bd.is_done()])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run sink_allowed.va
+  sink allowed true 40 false true

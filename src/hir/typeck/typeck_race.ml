@@ -1,5 +1,6 @@
 open Typeck_state
 module T = Typeck_types
+module Ast = Va_syntax.Ast
 
 (* Decision 0086. A value crosses a thread boundary in safe code only
    when every byte reachable from it is copied with no mutable storage
@@ -201,7 +202,11 @@ let is_static_str ctx env (e : Hir.expr) =
   | _ -> false
 
 let check_value ctx env ~in_scope what (e : Hir.expr) =
-  if e.Hir.ety = Hir.Ty_str && is_static_str ctx env e then ()
+  if (not in_scope) && Typeck_backdrop.contains ctx e.Hir.ety then
+    Typeck_backdrop.report ctx e.Hir.espan
+      "passed to an unscoped `thread.spawn`"
+  else if ctx.unsafe_depth > 0 then ()
+  else if e.Hir.ety = Hir.Ty_str && is_static_str ctx env e then ()
   else
     match classify ctx ~in_scope ~seen:[] e.Hir.ety with
     | Some why -> report ctx e.Hir.espan what why
@@ -215,7 +220,11 @@ let check_capture ctx env ~in_scope (name, ty) span =
   let exempt_ty =
     match ty with Hir.Ty_named path -> exempt ctx ~in_scope path | _ -> false
   in
-  if mutable_binding && not exempt_ty then
+  if (not in_scope) && Typeck_backdrop.contains ctx ty then
+    Typeck_backdrop.report ctx span
+      "captured by a closure handed to an unscoped `thread.spawn`"
+  else if ctx.unsafe_depth > 0 then ()
+  else if mutable_binding && not exempt_ty then
     report ctx span
       ("captured variable `" ^ name ^ "`")
       "it is a `var`, so this thread may write it while the child reads it. \
@@ -251,9 +260,13 @@ let is_named_fn ctx env (e : Hir.expr) =
   | _ -> false
 
 let check_spawn ctx env span args =
-  if ctx.unsafe_depth > 0 then ()
+  (* The backdrop sink rule applies even inside [unsafe]: a view
+     crossing to an unscoped child is rejected by type, and the fix
+     is an owned handle, not an unsafe assertion. Other race checks
+     stay no-ops inside [unsafe]. *)
+  let in_scope = ctx.thread_scope_depth > 0 in
+  if ctx.unsafe_depth > 0 && in_scope then ()
   else
-    let in_scope = ctx.thread_scope_depth > 0 in
     match args with
     | [] -> ()
     | f :: rest -> (
@@ -268,7 +281,7 @@ let check_spawn ctx env span args =
               (fun cap -> check_capture ctx env ~in_scope cap f.Hir.espan)
               captures
         | _ ->
-            if not (is_named_fn ctx env f) then
+            if ctx.unsafe_depth = 0 && not (is_named_fn ctx env f) then
               report ctx f.Hir.espan "this function value"
                 "a function type does not show what the function captures, so \
                  the compiler cannot prove its captures are safe to share. \
@@ -279,9 +292,12 @@ let check_spawn ctx env span args =
           rest;
         match f.Hir.ety with
         | Hir.Ty_fn fn_ty -> (
-            match classify ctx ~in_scope:false ~seen:[] fn_ty.ret with
-            | Some why -> report ctx span "the child's return value" why
-            | None -> ())
+            if Typeck_backdrop.contains ctx fn_ty.ret then
+              Typeck_backdrop.report ctx span "returned from a spawned child"
+            else if ctx.unsafe_depth = 0 then
+              match classify ctx ~in_scope:false ~seen:[] fn_ty.ret with
+              | Some why -> report ctx span "the child's return value" why
+              | None -> ())
         | _ -> ())
 
 (* [thread.parallel_chunks]: input elements are shared read-only and
@@ -437,20 +453,27 @@ let rec payload_classify ctx kind ~seen ty : string option =
 let sync_error ctx span msg = error ctx "E0515" span msg
 
 let check_payload ctx span what kind ty =
-  match payload_classify ctx kind ~seen:[] ty with
-  | Some why ->
-      sync_error ctx span
-        (what ^ " is not allowed here, because " ^ why
-       ^ ". Copy plain data in, or restructure so no mutable storage is \
-          reachable from the value")
-  | None -> ()
+  if Typeck_backdrop.contains ctx ty then
+    Typeck_backdrop.report ctx span
+      "stored in a channel or synchronization payload"
+  else if ctx.unsafe_depth > 0 then ()
+  else
+    match payload_classify ctx kind ~seen:[] ty with
+    | Some why ->
+        sync_error ctx span
+          (what ^ " is not allowed here, because " ^ why
+         ^ ". Copy plain data in, or restructure so no mutable storage is \
+            reachable from the value")
+    | None -> ()
 
 (* [base] is the sync defining-function base name ([mutex_with],
    [sender_send], [once_call], ...); [args] are the checked value
    arguments including the receiver. *)
 let check_sync ctx env span base (fn_ty : Hir.fn_ty) args =
-  if ctx.unsafe_depth > 0 then ()
-  else
+  (* Payload backdrop sinks are checked even inside [unsafe], like
+     the spawn sink; other payload and callback checks are safe-code
+     only. *)
+  if true then (
     let arg_ty i =
       match List.nth_opt args i with Some e -> Some e.Hir.ety | None -> None
     in
@@ -496,7 +519,7 @@ let check_sync ctx env span base (fn_ty : Hir.fn_ty) args =
           (check_payload ctx span "this channel element" Transferable)
           (arg_ty 1)
     | _ -> ());
-    if List.mem base callback_bases then
+    if ctx.unsafe_depth = 0 && List.mem base callback_bases then
       match List.rev args with
       | f :: _ -> (
           (match f.Hir.edesc with
@@ -513,4 +536,29 @@ let check_sync ctx env span base (fn_ty : Hir.fn_ty) args =
               check_payload ctx span "the callback result type" Transferable
                 fty.Hir.ret
           | _ -> ())
-      | [] -> ()
+      | [] -> ())
+
+let sync_callback_bases =
+  [
+    "mutex_with";
+    "mutex_try_with";
+    "mutex_wait_until";
+    "rwlock_read";
+    "rwlock_try_read";
+    "rwlock_write";
+    "rwlock_try_write";
+    "frozen_read";
+  ]
+
+let sync_base_of_callee (callee : Ast.expr) =
+  let sync_hash = String.sub (Digest.to_hex (Digest.string "sync")) 0 8 in
+  match callee.edesc with
+  | Ast.Expr_name [ id ] -> (
+      match String.split_on_char '$' id.name with
+      | base :: hash :: _ when hash = sync_hash -> Some base
+      | _ -> None)
+  | Ast.Expr_name [ a; b ] when a.name = "sync" -> Some b.name
+  | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ a ]; _ }, b)
+    when a.name = "sync" ->
+      Some b.name
+  | _ -> None
