@@ -339,8 +339,9 @@ program is its companion.
   $ ../../src/main.exe run --mode release-safe redover.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
   exit=101
   thread 0 panicked: integer overflow at redover.va:3:8
-  $ ../../src/main.exe run --mode release-fast redover.va; echo "exit=$?"
-  exit=42
+  $ ../../src/main.exe run --mode release-fast redover.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
+  exit=101
+  thread 0 panicked: integer overflow at redover.va:3:8
   $ cat > badreduce.va <<'EOF'
   > fn main(): i32 {
   >     const m = vec(bool, 4) { true, false, true, false }

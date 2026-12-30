@@ -81,7 +81,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   Build modes:
     debug (default)   no optimization, all safety checks
     release-safe      optimized, all safety checks kept
-    release-fast      optimized for speed, costly checks dropped
+    release-fast      optimized for speed, same checks, debug_assert off
     release-small     optimized for size, safety checks kept
   
   Run va help <command> for command options. va -V shows the version.
@@ -143,7 +143,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   Build modes:
     debug (default)   no optimization, all safety checks
     release-safe      optimized, all safety checks kept
-    release-fast      optimized for speed, costly checks dropped
+    release-fast      optimized for speed, same checks, debug_assert off
     release-small     optimized for size, safety checks kept
   
   Run va help <command> for command options. va -V shows the version.

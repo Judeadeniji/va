@@ -143,6 +143,9 @@ let fn_body ll symbol =
   in
   find 0
 
+(* step uses explicit +% so it cannot panic and its frame is elided
+   even in release-fast; fib uses plain arithmetic, which is checked
+   in every mode, so it keeps its panic frame and flag. *)
 let%expect_test "codegen direct calls and no-panic frame elision" =
   let target =
     { Test_harness.default_target with optimize = Va_base.Target.Release_fast }
@@ -165,4 +168,4 @@ fn main(): i32 { return i32(step(1, 2)) + i32(fib(10)) }|}
     (contains ~needle:"call i64 (i64) @va.fib" fib)
     (contains ~needle:"__va_frame_push" boom);
   [%expect
-    {| step_frame=false fib_frame=false fib_flag=false fib_direct=true boom_frame=true |}]
+    {| step_frame=false fib_frame=true fib_flag=true fib_direct=true boom_frame=true |}]

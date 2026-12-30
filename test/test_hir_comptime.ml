@@ -151,6 +151,14 @@ fn main(): i32 {
     {|comptime const N = 1 / 0
 fn main(): i32 { return N }
 |};
+  show "remainder minimum by -1"
+    {|comptime const N: i64 = (-9223372036854775807 - 1) % -1
+fn main(): i32 { return i32(N) }
+|};
+  show "remainder i8 minimum by -1"
+    {|comptime const N: i8 = i8(-128) % i8(-1)
+fn main(): i32 { return i32(N) }
+|};
   [%expect
     {|
     typed i32 overflow:
@@ -163,4 +171,8 @@ fn main(): i32 { return N }
     ok
     division by zero:
     E0318: comptime const `N` cannot be computed at compile time: division by zero at compile time
+    remainder minimum by -1:
+    E0318: comptime const `N` cannot be computed at compile time: integer overflow in compile-time remainder
+    remainder i8 minimum by -1:
+    E0318: comptime const `N` cannot be computed at compile time: integer overflow in compile-time remainder
     |}]

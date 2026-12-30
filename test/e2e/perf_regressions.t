@@ -432,10 +432,11 @@ code), and a corrupted entry is treated as a miss.
   cache 43
   $ unset VA_CACHE_DIR
 
-Slice loops: compound assignment and negation follow the mode's
-overflow rule (wrap in release-fast, panic in release-safe), which is
-what lets the optimizer vectorize a reduction loop in release-fast.
-Bounds checks stay in both modes.
+Plain arithmetic is checked in every mode: compound assignment and
+negation panic on overflow in release-fast exactly as in
+release-safe. Wrapping is explicit with +% at the site, which is
+what lets the optimizer vectorize a reduction loop. Bounds checks
+stay in both modes.
 
   $ cat > wrap.va <<'EOF'
   > const fmt = @import("fmt")
@@ -448,10 +449,23 @@ Bounds checks stay in both modes.
   >     return
   > }
   > EOF
-  $ ../../src/main.exe run --release-fast wrap.va
-  -9223372036854775808 -9223372036854775808
+  $ ../../src/main.exe run --release-fast wrap.va 2>&1 | head -1; true
+  thread 0 panicked: integer overflow at wrap.va:4:5
   $ ../../src/main.exe run --release-safe wrap.va 2>&1 | head -1; true
   thread 0 panicked: integer overflow at wrap.va:4:5
+  $ cat > wrap_explicit.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     var x: i64 = 9223372036854775807
+  >     x = x +% 1
+  >     fmt.println("{}", [x])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run --release-fast wrap_explicit.va
+  -9223372036854775808
+  $ ../../src/main.exe run --release-safe wrap_explicit.va
+  -9223372036854775808
 
   $ cat > oob_loop.va <<'EOF'
   > const fmt = @import("fmt")
