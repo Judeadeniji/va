@@ -43,12 +43,16 @@ type state = {
   decl_tys : (string * Ast.ty list) list;
   mutable span_stack : Va_base.Span.t list;
   mutable reported_formations : (string * Va_base.Span.t * string) list;
+  mutable ret_ty : Ast.ty option;
 }
 
 let max_instantiations = 256
 let max_depth = 32
 let max_value_nodes = 100_000
 let error st span msg = st.diags <- D.error ~code:"E0322" ~span msg :: st.diags
+
+let error_code st code span msg =
+  st.diags <- D.error ~code ~span msg :: st.diags
 
 let is_type_ty (ty : Ast.ty) =
   match ty.tdesc with Ast.Ty_name [ id ] -> id.name = "type" | _ -> false
@@ -591,7 +595,11 @@ type ops = {
   sig_ : state -> int -> subst -> Ast.fn_sig -> Ast.fn_sig;
   pattern : state -> int -> subst -> Ast.pattern -> Ast.pattern;
   expr : state -> int -> subst -> locals -> Ast.expr -> Ast.expr;
+  expr_expected :
+    state -> int -> subst -> locals -> Ast.ty option -> Ast.expr -> Ast.expr;
   block : state -> int -> subst -> locals -> Ast.block -> Ast.block;
+  block_expected :
+    state -> int -> subst -> locals -> Ast.ty option -> Ast.block -> Ast.block;
   item : state -> int -> subst -> Ast.item -> Ast.item;
   binding :
     state ->

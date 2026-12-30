@@ -57,11 +57,10 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
       | _ ->
           error ctx "E0203" span
             ("dot shorthand `." ^ id.name
-           ^ "` needs an expected enum type: leading-dot shorthand is only for \
-              enum variants, so annotate the binding with the enum type or \
-              write the type explicitly, for example `Color." ^ id.name
-           ^ "` for a variant or `List(i32)." ^ id.name ^ "(...)` for a method"
-            );
+           ^ "` needs an expected type: annotate the binding with the type \
+              whose member it is, for example `var p: Point = ." ^ id.name
+           ^ "(...)`, or write the type explicitly, for example `Point."
+           ^ id.name ^ "(...)` or `List(i32)." ^ id.name ^ "(...)`");
           mk Hir.Ty_invalid (Hir.Expr_dot_shorthand id.name) span)
   | Ast.Expr_unary (op, x) ->
       Typeck_ops.check_unary ctx env ~expected op x span

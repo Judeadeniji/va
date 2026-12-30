@@ -105,11 +105,14 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                   arr.(open_idx - 1).T.span.Va_base.Span.start_off
                 in
                 let from_expected =
-                  Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri
+                  Driver_lsp_infer.expected_types_at ~roots ~documents ~uri
                     target text word_offset
-                  |> List.concat_map (fun enum -> enum.dchildren)
-                  |> List.find_opt (fun variant ->
-                      variant.dkind = KVariant && variant.dname = word)
+                  |> List.concat_map (fun type_decl ->
+                      Driver_lsp_resolve.members_of_type ~roots ~documents ~uri
+                        target text type_decl)
+                  |> List.find_opt (fun member ->
+                      (member.dkind = KVariant || member.dkind = KFn)
+                      && member.dname = word)
                 in
                 match from_expected with
                 | Some _ as found -> found

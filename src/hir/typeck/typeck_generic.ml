@@ -14,8 +14,14 @@ let rec ops : ops =
     sig_ = (fun st d s g -> Typeck_generic_ty.transform_sig ops st d s g);
     pattern = (fun st d s p -> Typeck_generic_ty.transform_pattern ops st d s p);
     expr = (fun st d s l e -> Typeck_generic_expr.transform_expr ops st d s l e);
+    expr_expected =
+      (fun st d s l expected e ->
+        Typeck_generic_expr.transform_expr_expected ops st d s l expected e);
     block =
       (fun st d s l b -> Typeck_generic_stmt.transform_block ops st d s l b);
+    block_expected =
+      (fun st d s l expected b ->
+        Typeck_generic_stmt.transform_block_expected ops st d s l expected b);
     item = (fun st d s i -> Typeck_generic_stmt.transform_item ops st d s i);
     binding =
       (fun st d s l b span ->
@@ -139,7 +145,13 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         diags = [];
         generated = [];
         cache = [];
-        structs = [];
+        structs =
+          List.filter_map
+            (fun (item : Ast.item) ->
+              match item.idesc with
+              | Ast.Item_struct s -> Some (s.sname.name, s.sfields)
+              | _ -> None)
+            file.fitems;
         struct_insts = [];
         aliases = [];
         fn_decls =
@@ -159,6 +171,7 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         decl_tys;
         span_stack = [];
         reported_formations = [];
+        ret_ty = None;
       }
     in
     let items = List.map (ops.item st 0 []) file.fitems in
@@ -209,6 +222,7 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         decl_tys;
         span_stack = [];
         reported_formations = [];
+        ret_ty = None;
       }
     in
     (* Validate templates: type parameters need a body, no extern, and

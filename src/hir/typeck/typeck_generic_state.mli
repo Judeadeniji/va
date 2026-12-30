@@ -44,6 +44,7 @@ type state = {
       (** Call spans of the generic instantiations being expanded, innermost
           first. *)
   mutable reported_formations : (string * Va_base.Span.t * string) list;
+  mutable ret_ty : Ast.ty option;
       (** Container formations already reported by the must-consume container
           gate: formation key, span, and type-argument key. *)
 }
@@ -57,7 +58,11 @@ type ops = {
   sig_ : state -> int -> subst -> Ast.fn_sig -> Ast.fn_sig;
   pattern : state -> int -> subst -> Ast.pattern -> Ast.pattern;
   expr : state -> int -> subst -> locals -> Ast.expr -> Ast.expr;
+  expr_expected :
+    state -> int -> subst -> locals -> Ast.ty option -> Ast.expr -> Ast.expr;
   block : state -> int -> subst -> locals -> Ast.block -> Ast.block;
+  block_expected :
+    state -> int -> subst -> locals -> Ast.ty option -> Ast.block -> Ast.block;
   item : state -> int -> subst -> Ast.item -> Ast.item;
   binding :
     state ->
@@ -90,6 +95,7 @@ type ops = {
 val max_depth : int
 val max_value_nodes : int
 val error : state -> Va_base.Span.t -> string -> unit
+val error_code : state -> string -> Va_base.Span.t -> string -> unit
 val is_type_ty : Ast.ty -> bool
 val type_params_of : Ast.fn_sig -> (string * int) list
 val ret_is_type : Ast.fn_sig -> bool

@@ -2,10 +2,25 @@ let show label source =
   print_endline (label ^ ":");
   Test_harness.print_hir_errors source
 
-let%expect_test "leading-dot shorthand is enum variants only" =
+let%expect_test "target-typed member shorthand" =
   show "annotated variant"
     {|enum Color { Red, Green, Blue }
 fn good(): Color { return .Green }
+|};
+  show "annotated method"
+    {|struct Point { pub x: i32, pub y: i32 }
+pub fn Point.make(x: i32, y: i32): Point { return Point { x: x, y: y } }
+fn good(): Point {
+    var p: Point = .make(1, 2)
+    p = .make(3, 4)
+    var q = Point.make(1, 1)
+    q = .make(2, 2)
+    return p
+}
+|};
+  show "payload variant"
+    {|enum Shape { Circle(radius: f64), Square }
+fn good(): Shape { return .Circle(radius: 1.0) }
 |};
   show "unannotated variant"
     {|enum Color { Red, Green, Blue }
@@ -21,19 +36,29 @@ fn bad(): void {
     _ = c
 }
 |};
-  show "method shorthand annotated"
-    {|struct Point { x: i32, y: i32 }
-pub fn Point.make(x: i32, y: i32): Point { return Point { x: x, y: y } }
-fn bad(): void {
-    var p: Point = .make(1, 2)
-    _ = p
-}
-|};
   show "method shorthand unannotated"
-    {|struct Point { x: i32, y: i32 }
+    {|struct Point { pub x: i32, pub y: i32 }
 pub fn Point.make(x: i32, y: i32): Point { return Point { x: x, y: y } }
 fn bad(): void {
     var p = .make(1, 2)
+    _ = p
+}
+|};
+  show "unknown member"
+    {|struct Point { pub x: i32, pub y: i32 }
+pub fn Point.make(x: i32, y: i32): Point { return Point { x: x, y: y } }
+fn bad(): void {
+    var p: Point = .mak(1, 2)
+    _ = p
+}
+|};
+  show "instance method"
+    {|struct Point { pub x: i32, pub y: i32 }
+pub fn Point.translated(self: Point, dx: i32): Point {
+    return Point { x: self.x + dx, y: self.y }
+}
+fn bad(): void {
+    var p: Point = .translated(1)
     _ = p
 }
 |};
@@ -47,14 +72,20 @@ fn bad(): void {
     {|
     annotated variant:
     ok
+    annotated method:
+    ok
+    payload variant:
+    ok
     unannotated variant:
-    E0203: dot shorthand `.Green` needs an expected enum type: leading-dot shorthand is only for enum variants, so annotate the binding with the enum type or write the type explicitly, for example `Color.Green` for a variant or `List(i32).Green(...)` for a method
+    E0203: dot shorthand `.Green` needs an expected type: annotate the binding with the type whose member it is, for example `var p: Point = .Green(...)`, or write the type explicitly, for example `Point.Green(...)` or `List(i32).Green(...)`
     unknown variant:
     E0203: `Purple` is not a variant of Color
-    method shorthand annotated:
-    E0203: dot shorthand `.make` needs an expected enum type: leading-dot shorthand is only for enum variants, so annotate the binding with the enum type or write the type explicitly, for example `Color.make` for a variant or `List(i32).make(...)` for a method
     method shorthand unannotated:
-    E0203: dot shorthand `.make` needs an expected enum type: leading-dot shorthand is only for enum variants, so annotate the binding with the enum type or write the type explicitly, for example `Color.make` for a variant or `List(i32).make(...)` for a method
+    E0203: dot shorthand `.make` needs an expected type: annotate the binding with the type whose member it is, for example `var p: Point = .make(...)`, or write the type explicitly, for example `Point.make(...)` or `List(i32).make(...)`
+    unknown member:
+    E0203: `mak` is not a member of Point. Did you mean `.make`?
+    instance method:
+    E0203: `.translated` is an instance method of Point, so shorthand cannot call it without a receiver value. Write `value.translated(...)` on a Point value
     unknown shorthand:
-    E0203: dot shorthand `.unknown_method` needs an expected enum type: leading-dot shorthand is only for enum variants, so annotate the binding with the enum type or write the type explicitly, for example `Color.unknown_method` for a variant or `List(i32).unknown_method(...)` for a method
+    E0203: dot shorthand `.unknown_method` needs an expected type: annotate the binding with the type whose member it is, for example `var p: Point = .unknown_method(...)`, or write the type explicitly, for example `Point.unknown_method(...)` or `List(i32).unknown_method(...)`
     |}]

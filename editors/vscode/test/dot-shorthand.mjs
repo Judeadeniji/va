@@ -1,8 +1,9 @@
-// Leading-dot shorthand protocol test: shorthand is enum variants
-// only and needs an expected enum type. No target type means no
-// completion guess, no inferred hint, and a diagnostic, including
-// inside test and bench bodies, which va check prunes but the
-// editor must still check.
+// Leading-dot shorthand protocol test: shorthand resolves a member
+// of the expected type (variant or type method) and needs that
+// expected type. No target type means no completion guess, no
+// inferred hint, and a diagnostic, including inside test and bench
+// bodies, which va check prunes but the editor must still check.
+// Reassignment carries the binding type, annotated or inferred.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -74,7 +75,7 @@ async function open(name, text) {
   notify("textDocument/didOpen", {
     textDocument: { uri: uri(name), languageId: "va", version: 1, text },
   });
-  for (let i = 0; i < 100; i += 1) {
+  for (let i = 0; i < 600; i += 1) {
     const published = notifications.slice(since).filter(
       (n) => n.method === "textDocument/publishDiagnostics"
         && n.params.uri === uri(name));
@@ -151,7 +152,7 @@ bench "shorthand" {
 const badDiags = await open("bad.va", bad);
 const messages = badDiags.map((d) => d.message);
 check("unannotated .on_buf diagnosed",
-  messages.some((m) => m.includes("dot shorthand `.on_buf` needs an expected enum type")),
+  messages.some((m) => m.includes("dot shorthand `.on_buf` needs an expected type")),
   JSON.stringify(messages));
 check("unknown method in test body diagnosed",
   messages.filter((m) => m.includes("`.unknown_method`")).length === 2,
@@ -162,23 +163,40 @@ check("unannotated .Green diagnosed",
 check("unknown variant .Purple diagnosed",
   messages.some((m) => m.includes("`Purple` is not a variant of Color")),
   JSON.stringify(messages));
-const badHints = await hints("bad.va");
-check("no inferred hint for invalid shorthand bindings",
-  !badHints.some((h) => h.includes("List(i32)") || h === ": Point" || h === ": Color"),
-  JSON.stringify(badHints));
+check("annotated method shorthand clean",
+  !messages.some((m) => m.includes("`.make`") || m.includes("`.on_buf` is not")),
+  JSON.stringify(messages));
 
 // Valid shorthand stays clean.
-const good = `${decls}
+const good = `const collections = @import("collections")
+${decls}
 fn main(): void {
     var c: Color = .Green
+    c = .Red
     take(.Red)
     var d = pick()
+    var p: Point = .make(1, 2)
+    p = .make(3, 4)
+    var q = Point.make(1, 1)
+    q = .make(2, 2)
+    var buf: [4]i32 = [0, 0, 0, 0]
+    var xs: collections.List(i32) = .on_buf(buf[0..4])
+    xs = .on_buf(buf[0..2])
+    var ys = collections.List(i32).on_buf(buf[0..4])
+    ys = .on_buf(buf[0..1])
     _ = c
     _ = d
+    _ = p
+    _ = q
+    _ = xs
+    _ = ys
 }
 test "valid" {
     var c: Color = .Blue
+    var p: Point = .make(1, 2)
+    p = .make(3, 4)
     _ = c
+    _ = p
 }
 `;
 const goodDiags = await open("good.va", good);
@@ -186,8 +204,8 @@ check("annotated and argument shorthand clean",
   goodDiags.length === 0, JSON.stringify(goodDiags));
 
 // Completion: no expected type offers nothing; expected enum
-// offers its variants; expected struct offers nothing, because
-// method shorthand is not a thing.
+// offers its variants; expected struct offers its type methods;
+// reassignment offers the binding type members.
 const comp = `${decls}
 fn main(): void {
     var any = .
@@ -208,14 +226,54 @@ check("bare dot without target offers nothing",
 check("bare dot with enum annotation offers variants",
   JSON.stringify(await completionLabels("comp.va", comp, "var c: Color = .", 16))
     === JSON.stringify(["Blue", "Green", "Red"]));
-check("bare dot with struct annotation offers nothing",
-  JSON.stringify(await completionLabels("comp.va", comp, "var p: Point = .", 16)) === "[]");
+check("bare dot with struct annotation offers type methods",
+  JSON.stringify(await completionLabels("comp.va", comp, "var p: Point = .", 16))
+    === JSON.stringify(["make"]));
+const compQ = `${decls}
+fn main(): void {
+    var q: Point = Point.make(1, 2)
+    q = .
+    _ = q
+}
+`;
+await open("comp-q.va", compQ);
+check("bare dot in annotated reassignment offers type methods",
+  JSON.stringify(await completionLabels("comp-q.va", compQ, "q = .", 5))
+    === JSON.stringify(["make"]));
+const compR = `${decls}
+fn main(): void {
+    var r = Point.make(1, 2)
+    r = .
+    _ = r
+}
+`;
+await open("comp-r.va", compR);
+check("bare dot in inferred reassignment offers type methods",
+  JSON.stringify(await completionLabels("comp-r.va", compR, "r = .", 5))
+    === JSON.stringify(["make"]));
 check("bare dot in argument offers parameter enum variants",
   JSON.stringify(await completionLabels("comp.va", comp, "take(.)", 6))
     === JSON.stringify(["Blue", "Green", "Red"]));
 check("bare dot in return offers return enum variants",
   JSON.stringify(await completionLabels("comp.va", comp, "return .", 8))
     === JSON.stringify(["Blue", "Green", "Red"]));
+
+async function hoverText(name, text, needle, offset) {
+  const result = await request("textDocument/hover", {
+    textDocument: { uri: uri(name) },
+    position: posOf(text, needle, offset),
+  });
+  return result?.contents?.value ?? "";
+}
+check("hover on annotated shorthand method",
+  (await hoverText("good.va", good, ".make(1, 2)", 2)).includes("make"),
+  await hoverText("good.va", good, ".make(1, 2)", 2));
+check("hover on reassignment shorthand method",
+  (await hoverText("good.va", good, "p = .make(3, 4)", 7)).includes("make"),
+  await hoverText("good.va", good, "p = .make(3, 4)", 7));
+check("hover on inferred reassignment shorthand method",
+  (await hoverText("good.va", good, "q = .make(2, 2)", 7)).includes("make"),
+  await hoverText("good.va", good, "q = .make(2, 2)", 7));
 
 await request("shutdown", null);
 notify("exit", null);

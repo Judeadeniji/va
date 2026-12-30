@@ -245,12 +245,19 @@ true
 
 The last line is the explicit conversion: `i32(c)` asks for the discriminant on purpose, counting from 0 in declaration order. What you cannot do is use a `Color` where an `i32` is expected and have it convert silently. That, too, is in "Common mistakes".
 
-Where the expected type is already known, a variant may be written as leading-dot shorthand:
-`var c: Color = .Green`, `return .Green` from a function returning `Color`, or `take(.Red)`
-where the parameter is a `Color`. The shorthand is only for enum variants and only with an
-expected enum type. `var c = .Green` is an error, because nothing names the enum, and there
-is no method shorthand: `var xs = .on_buf(buf)` and even `var p: Point = .make(1, 2)` are
-errors. Write the type explicitly, `collections.List(i32).on_buf(buf)` or `Point.make(1, 2)`.
+Where the expected type is already known, a member of that type may be written as leading-dot
+shorthand: `var c: Color = .Green`, `return .Green` from a function returning `Color`,
+`take(.Red)` where the parameter is a `Color`, or a type method such as
+`var p: Point = .make(1, 2)` and `var xs: collections.List(i32) = .on_buf(buf[0..4])`.
+Anything after the dot must be a member of the declared type: an enum or error variant, or a
+method callable on the type itself. Reassignment carries the binding type, annotated or
+inferred, so `p = .make(3, 4)` and `xs = .on_buf(buf[0..2])` work after either declaration
+form. With no expected type there is nothing to resolve against, so `var c = .Green` and
+`var xs = .on_buf(buf)` are errors; write the type explicitly there. An instance method
+cannot be shorthand, because shorthand has no receiver value: `.translated(1)` for a
+`Point` is an error naming that, and `value.translated(1)` is the spelling. Fields are not
+shorthand either. An optional or error-union expected type resolves through its payload, so
+`var p: ?Point = .make(1, 2)` works.
 
 Formatting an enum with `{}` prints that same backing integer, so `fmt.println("{}", [Color.Green])` prints `1`, and printing `builtin.os` on Linux prints `0` (with `const builtin = @import("builtin")` in the file, as with every package). When you want the variant name instead, ask explicitly with the `@variant_of` intrinsic: `@variant_of(Color.Green)` is `"Green"`, and `@variant_of(builtin.os)` is `"linux"` on a Linux target. (`@name_of` is the declaration-name intrinsic: `@name_of(Color.Green)` is also `"Green"`, because it names the variant declaration, but `@name_of(color)` for an enum local is `"color"`.) It works for payload enums and error enums too. Appendix B has the details.
 

@@ -62,6 +62,39 @@ let rec enums_of_ty ~roots ~documents ~uri target text (ty : A.ty) =
   | A.Ty_record _ | A.Ty_fn _ | A.Ty_invalid ->
       []
 
+(* Type declarations a written type can hold for member shorthand:
+   the struct, enum, or alias target itself, union members, and
+   through an optional. *)
+let rec types_of_ty ~roots ~documents ~uri target text (ty : A.ty) =
+  match ty.tdesc with
+  | A.Ty_name ids | A.Ty_applied (ids, _) -> (
+      let path = List.map (fun (id : A.ident) -> id.name) ids in
+      match resolve_type_path ~roots ~documents ~uri target text path with
+      | Some decl when decl.dkind = KEnum || decl.dkind = KStruct -> [ decl ]
+      | Some decl when decl.dkind = KType -> (
+          match decl.dty with
+          | Some aliased -> (
+              let decl_uri, decl_text =
+                decl_document ~documents ~uri text decl
+              in
+              match
+                resolve_type_path ~roots ~documents ~uri:decl_uri target
+                  decl_text aliased
+              with
+              | Some target_decl
+                when target_decl.dkind = KEnum || target_decl.dkind = KStruct ->
+                  [ target_decl ]
+              | _ -> [ decl ])
+          | None -> [ decl ])
+      | _ -> [])
+  | A.Ty_union members ->
+      List.concat_map (types_of_ty ~roots ~documents ~uri target text) members
+  | A.Ty_optional inner -> types_of_ty ~roots ~documents ~uri target text inner
+  | A.Ty_error | A.Ty_pointer _ | A.Ty_many_pointer _ | A.Ty_sentinel_pointer _
+  | A.Ty_slice _ | A.Ty_array _ | A.Ty_tuple _ | A.Ty_literal _ | A.Ty_null
+  | A.Ty_record _ | A.Ty_fn _ | A.Ty_invalid ->
+      []
+
 let parse_ty target rendered =
   match Va_syntax.Parser.parse_type target rendered with
   | Ok ty -> Some ty
@@ -140,6 +173,37 @@ let rec enums_of_decl ~roots ~documents ~uri target text decl =
           | _ -> [])
       | enums -> enums)
 
+let rec types_of_decl ~roots ~documents ~uri target text decl =
+  let decl_uri, decl_text, rendered = decl_ty ~documents ~uri text decl in
+  match rendered with
+  | Some rendered -> (
+      match parse_ty target rendered with
+      | Some ty ->
+          types_of_ty ~roots ~documents ~uri:decl_uri target decl_text ty
+      | None -> [])
+  | None -> (
+      let from_init =
+        match decl.dinit with
+        | Some (Init_call chain) | Some (Init_name chain) -> (
+            match
+              resolve_chain ~roots ~documents ~uri:decl_uri target decl_text
+                chain
+            with
+            | Some callee ->
+                types_of_decl ~roots ~documents ~uri:decl_uri target decl_text
+                  callee
+            | None -> [])
+        | Some (Init_record _) | Some (Init_list _) | None -> []
+      in
+      match from_init with
+      | [] -> (
+          match type_decl_of ~roots ~documents ~uri target text decl with
+          | Some type_decl
+            when type_decl.dkind = KEnum || type_decl.dkind = KStruct ->
+              [ type_decl ]
+          | _ -> [])
+      | types -> types)
+
 let contains (span : Va_base.Span.t) offset =
   span.start_off <= offset && offset <= span.end_off
 
@@ -158,16 +222,16 @@ let callable_params (decl : decl) =
       && (not (String.ends_with ~suffix:": type" param))
       && param <> "...")
 
-let expected_enums_at ~roots ~documents ~uri target text offset =
+let expected_at ~of_ty ~of_decl ~roots ~documents ~uri target text offset =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
   let enums_of expected =
     match expected with
-    | Some ty -> enums_of_ty ~roots ~documents ~uri target text ty
+    | Some ty -> of_ty ~roots ~documents ~uri target text ty
     | None -> []
   in
   (* The enum type of the other side of a comparison, when it names
      one: [c == .Green] expects [c]'s enum. *)
-  let comparison_enums (other : A.expr) =
+  let comparison_types (other : A.expr) =
     match chain_of_expr other with
     | Some chain -> (
         match
@@ -176,7 +240,7 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
         | Some decl when decl.dkind = KVariant -> (
             match decl.dparent with
             | Some parent ->
-                enums_of_ty ~roots ~documents ~uri target text
+                of_ty ~roots ~documents ~uri target text
                   {
                     A.tdesc =
                       A.Ty_name
@@ -184,15 +248,15 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
                     tspan = Va_base.Span.dummy;
                   }
             | None -> [])
-        | Some decl -> enums_of_decl ~roots ~documents ~uri target text decl
+        | Some decl -> of_decl ~roots ~documents ~uri target text decl
         | None -> [])
     | None -> []
   in
-  let rec expr ~expected ~ret (e : A.expr) =
+  let rec expr ?(expected_decls = []) ~expected ~ret (e : A.expr) =
     if not (contains e.espan offset) then []
     else
       match e.edesc with
-      | A.Expr_dot_shorthand _ -> enums_of expected
+      | A.Expr_dot_shorthand _ -> enums_of expected @ expected_decls
       | A.Expr_literal _ | A.Expr_null | A.Expr_name _ | A.Expr_type _
       | A.Expr_unreachable | A.Expr_invalid ->
           []
@@ -200,7 +264,7 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
           if contains callee.espan offset then
             (* A shorthand payload constructor: [.Circle(...)] expects
                the enum the whole call is expected to produce. *)
-            expr ~expected ~ret callee
+            expr ~expected_decls ~expected ~ret callee
           else
             let callee_decl =
               match chain_of_expr callee with
@@ -247,7 +311,7 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
                        callee's document. *)
                     match arg_expected with
                     | Some ty ->
-                        enums_of_ty ~roots ~documents ~uri:callee_uri target
+                        of_ty ~roots ~documents ~uri:callee_uri target
                           callee_text ty
                     | None -> []))
       | A.Expr_record (ids, fields) ->
@@ -297,11 +361,11 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
           | A.Eq | A.Not_eq | A.Lt | A.Le | A.Gt | A.Ge -> (
               if contains a.espan offset then
                 match a.edesc with
-                | A.Expr_dot_shorthand _ -> comparison_enums b
+                | A.Expr_dot_shorthand _ -> comparison_types b
                 | _ -> expr ~expected:None ~ret a
               else
                 match b.edesc with
-                | A.Expr_dot_shorthand _ -> comparison_enums a
+                | A.Expr_dot_shorthand _ -> comparison_types a
                 | _ -> expr ~expected:None ~ret b)
           | A.Add | A.Sub | A.Mul | A.Div | A.Rem | A.Add_wrap | A.Sub_wrap
           | A.Mul_wrap | A.Add_sat | A.Sub_sat | A.Mul_sat | A.Shl | A.Shr
@@ -323,14 +387,15 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
           @ Option.fold ~none:[] ~some:(expr ~expected:None ~ret) lo
           @ Option.fold ~none:[] ~some:(expr ~expected:None ~ret) hi
       | A.Expr_block block | A.Expr_unsafe block | A.Expr_comptime block ->
-          block_expr ~expected ~ret block
+          block_expr ~expected_decls ~expected ~ret block
       | A.Expr_if if_ -> (
           expr ~expected:None ~ret if_.if_cond
-          @ block_expr ~expected ~ret if_.if_then
+          @ block_expr ~expected_decls ~expected ~ret if_.if_then
           @
           match if_.if_else with
           | None -> []
-          | Some (A.Else_block block) -> block_expr ~expected ~ret block
+          | Some (A.Else_block block) ->
+              block_expr ~expected_decls ~expected ~ret block
           | Some (A.Else_if inner) -> expr ~expected ~ret inner)
       | A.Expr_switch (scrutinee, arms) ->
           expr ~expected:None ~ret scrutinee
@@ -338,7 +403,7 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
               (fun (arm : A.arm) ->
                 Option.fold ~none:[] ~some:(expr ~expected:None ~ret)
                   arm.arm_guard
-                @ block_expr ~expected ~ret arm.arm_body)
+                @ block_expr ~expected_decls ~expected ~ret arm.arm_body)
               arms
       | A.Expr_while (_, cond, _, body) ->
           expr ~expected:None ~ret cond @ block_expr ~expected:None ~ret body
@@ -348,38 +413,48 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
           List.concat_map (expr ~expected:None ~ret) args
       | A.Expr_asm (_, operands) ->
           List.concat_map (fun (v, _) -> expr ~expected:None ~ret v) operands
-  and block_expr ~expected ~ret (block : A.block) =
+  and block_expr ?(expected_decls = []) ~expected ~ret (block : A.block) =
     let rec go = function
       | [] -> []
-      | [ last ] -> stmt ~expected ~ret last
+      | [ last ] -> stmt ~expected_decls ~expected ~ret last
       | head :: rest -> stmt ~expected:None ~ret head @ go rest
     in
     go block.bstmts
-  and stmt ~expected ~ret (stmt : A.stmt) =
+  and stmt ?(expected_decls = []) ~expected ~ret (stmt : A.stmt) =
     match stmt.sdesc with
     | A.Stmt_decl item -> item_expr item
-    | A.Stmt_expr e -> expr ~expected ~ret e
+    | A.Stmt_expr e -> expr ~expected_decls ~expected ~ret e
     | A.Stmt_defer e | A.Stmt_errdefer e -> expr ~expected:None ~ret e
     | A.Stmt_assign (assign_target, _, value) ->
-        let target_ty =
+        let target_decl =
           match assign_target with
           | A.Target_expr target_expr -> (
               match chain_of_expr target_expr with
-              | Some chain -> (
-                  match
-                    resolve_chain ~roots ~at:offset ~documents ~uri target text
-                      chain
-                  with
-                  | Some decl ->
-                      let _, _, rendered = decl_ty ~documents ~uri text decl in
-                      Option.bind rendered (parse_ty target)
-                  | None -> None)
+              | Some chain ->
+                  resolve_chain ~roots ~at:offset ~documents ~uri target text
+                    chain
               | None -> None)
           | A.Target_pattern _ -> None
         in
-        expr ~expected:target_ty ~ret value
+        let target_ty =
+          match target_decl with
+          | Some decl ->
+              let _, _, rendered = decl_ty ~documents ~uri text decl in
+              Option.bind rendered (parse_ty target)
+          | None -> None
+        in
+        (* An inferred binding carries no written type: the type of
+           its initializer decides, so reassignment shorthand
+           completes and resolves like the annotated form. *)
+        let target_decls =
+          match (target_ty, target_decl) with
+          | None, Some decl -> of_decl ~roots ~documents ~uri target text decl
+          | _ -> []
+        in
+        expr ~expected_decls:target_decls ~expected:target_ty ~ret value
     | A.Stmt_return e -> Option.fold ~none:[] ~some:(expr ~expected:ret ~ret) e
-    | A.Stmt_break (_, e) -> Option.fold ~none:[] ~some:(expr ~expected ~ret) e
+    | A.Stmt_break (_, e) ->
+        Option.fold ~none:[] ~some:(expr ~expected_decls ~expected ~ret) e
     | A.Stmt_continue _ | A.Stmt_invalid -> []
     | A.Stmt_for (_, _, iterable, body) ->
         expr ~expected:None ~ret iterable @ block_expr ~expected:None ~ret body
@@ -401,6 +476,9 @@ let expected_enums_at ~roots ~documents ~uri target text offset =
       compare
         (a.duri, a.dspan.Va_base.Span.start_off)
         (b.duri, b.dspan.start_off))
+
+let expected_enums_at = expected_at ~of_ty:enums_of_ty ~of_decl:enums_of_decl
+let expected_types_at = expected_at ~of_ty:types_of_ty ~of_decl:types_of_decl
 
 let scrutinee_enums ~roots ~documents ~uri target text (scrutinee : A.expr) =
   match scrutinee.edesc with

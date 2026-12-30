@@ -396,5 +396,6 @@ let receiver_members ~cache ~roots ~documents ~uri target text ~receiver_start
   | Some _ as found -> found
 
 let expected_enums_at = Driver_lsp_expected.expected_enums_at
+let expected_types_at = Driver_lsp_expected.expected_types_at
 let scrutinee_enums = Driver_lsp_expected.scrutinee_enums
 let visible_enums = Driver_lsp_expected.visible_enums

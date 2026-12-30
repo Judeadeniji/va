@@ -8,13 +8,362 @@ let rec path_of_expr (e : Ast.expr) : string list option =
       Option.map (fun p -> p @ [ field.name ]) (path_of_expr recv)
   | _ -> None
 
-let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
-    Ast.expr =
+(* Target-typed member shorthand: [.on_buf(buf)] where the expected
+   type is [List(i32)] means [List(i32).on_buf(buf)]. Desugaring to
+   the explicit form here, before instantiation, means generic
+   methods instantiate and lower exactly as the explicit spelling.
+   Optional and error-union expectations unwrap to the payload type;
+   aliases resolve to their target. With no expected type the
+   shorthand is left for the typechecker diagnostic. *)
+let rec shorthand_receiver ops st depth subst (expected : Ast.ty) span :
+    Ast.expr option =
+  (* Do not run the full type transform on the expected type: it
+     mangles applied types to instantiation names, and the explicit
+     receiver must keep the written form [List(i32)] so associated
+     call resolution instantiates the method template. Only type
+     parameters substitute. *)
+  let ty =
+    match expected.Ast.tdesc with
+    | Ast.Ty_name [ id ] -> (
+        match List.assoc_opt id.name subst with
+        | Some substituted -> substituted
+        | None -> expected)
+    | _ -> expected
+  in
+  match ty.Ast.tdesc with
+  | Ast.Ty_optional inner -> shorthand_receiver ops st depth subst inner span
+  | Ast.Ty_union members -> (
+      let successes =
+        List.filter
+          (fun (m : Ast.ty) ->
+            match m.Ast.tdesc with
+            | Ast.Ty_error -> false
+            | Ast.Ty_name path ->
+                let last =
+                  match List.rev path with id :: _ -> id.Ast.name | [] -> ""
+                in
+                not (String.ends_with ~suffix:"Error" last)
+            | _ -> true)
+          members
+      in
+      match successes with
+      | [ single ] -> shorthand_receiver ops st depth subst single span
+      | _ -> None)
+  | Ast.Ty_name [ id ] when String.contains id.name '$' ->
+      shorthand_receiver ops st depth subst
+        { Ast.tdesc = Ast.Ty_name [ ident "x" span; id ]; tspan = span }
+        span
+      |> Option.map (fun recv ->
+          (* Drop the placeholder module segment added above so the
+                decoded receiver is the bare owner type. *)
+          match recv.Ast.edesc with
+          | Ast.Expr_call ({ Ast.edesc = Ast.Expr_name (_ :: owner); _ }, targs)
+            ->
+              {
+                recv with
+                Ast.edesc =
+                  Ast.Expr_call
+                    ({ Ast.edesc = Ast.Expr_name owner; espan = span }, targs);
+              }
+          | _ -> recv)
+  | Ast.Ty_name [ id ] -> (
+      match List.assoc_opt id.name st.aliases with
+      | Some aliased -> shorthand_receiver ops st depth subst aliased span
+      | None ->
+          if List.mem_assoc id.name subst then None
+          else Some { Ast.edesc = Ast.Expr_name [ id ]; espan = span })
+  | Ast.Ty_name path -> (
+      (* A local inferred or annotated with an applied type may carry
+         the instantiation name [List$<hash>$i32]; reconstruct the
+         written receiver [List(i32)] from it. *)
+      match List.rev path with
+      | last :: rest when String.contains last.Ast.name '$' -> (
+          match String.split_on_char '$' last.Ast.name with
+          | owner :: encoded ->
+              let encoded =
+                match encoded with
+                | hash :: rest
+                  when String.length hash = 8
+                       && String.for_all
+                            (fun c ->
+                              (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+                            hash ->
+                    rest
+                | _ -> encoded
+              in
+              let rec decode seg : Ast.ty =
+                let strip prefix =
+                  if String.starts_with ~prefix seg then
+                    Some
+                      (String.sub seg (String.length prefix)
+                         (String.length seg - String.length prefix))
+                  else None
+                in
+                match strip "opt_" with
+                | Some inner ->
+                    { Ast.tdesc = Ast.Ty_optional (decode inner); tspan = span }
+                | None -> (
+                    match strip "ptr_" with
+                    | Some inner ->
+                        {
+                          Ast.tdesc = Ast.Ty_pointer (decode inner);
+                          tspan = span;
+                        }
+                    | None -> (
+                        match strip "slice_" with
+                        | Some inner ->
+                            {
+                              Ast.tdesc = Ast.Ty_slice (false, decode inner);
+                              tspan = span;
+                            }
+                        | None -> (
+                            match strip "cslice_" with
+                            | Some inner ->
+                                {
+                                  Ast.tdesc = Ast.Ty_slice (true, decode inner);
+                                  tspan = span;
+                                }
+                            | None ->
+                                {
+                                  Ast.tdesc = Ast.Ty_name [ ident seg span ];
+                                  tspan = span;
+                                })))
+              in
+              let owner_path = List.rev rest @ [ ident owner span ] in
+              shorthand_receiver ops st depth subst
+                {
+                  Ast.tdesc =
+                    Ast.Ty_applied (owner_path, List.map decode encoded);
+                  tspan = span;
+                }
+                span
+          | [] -> Some { Ast.edesc = Ast.Expr_name path; espan = span })
+      | _ -> Some { Ast.edesc = Ast.Expr_name path; espan = span })
+  | Ast.Ty_applied (path, targs) ->
+      Some
+        {
+          Ast.edesc =
+            Ast.Expr_call
+              ( { Ast.edesc = Ast.Expr_name path; espan = span },
+                List.map
+                  (fun t ->
+                    let t = ops.ty st depth subst t in
+                    {
+                      Ast.arg_name = None;
+                      arg_spread = false;
+                      arg_expr = { Ast.edesc = Ast.Expr_type t; espan = span };
+                      arg_span = span;
+                    })
+                  targs );
+          espan = span;
+        }
+  | _ -> None
+
+let shorthand_owner (ty : Ast.ty) : string option =
+  let rec go (ty : Ast.ty) =
+    match ty.Ast.tdesc with
+    | Ast.Ty_optional inner -> go inner
+    | Ast.Ty_union members -> (
+        let successes =
+          List.filter
+            (fun (m : Ast.ty) ->
+              match m.Ast.tdesc with
+              | Ast.Ty_error -> false
+              | Ast.Ty_name path ->
+                  let last =
+                    match List.rev path with id :: _ -> id.Ast.name | [] -> ""
+                  in
+                  not (String.ends_with ~suffix:"Error" last)
+              | _ -> true)
+            members
+        in
+        match successes with [ single ] -> go single | _ -> None)
+    | Ast.Ty_name path | Ast.Ty_applied (path, _) -> (
+        match List.rev path with
+        | last :: _ ->
+            Some
+              (match String.split_on_char '$' last.Ast.name with
+              | owner :: _ -> owner
+              | [] -> last.Ast.name)
+        | [] -> None)
+    | _ -> None
+  in
+  go ty
+
+let edit_distance a b =
+  let la = String.length a and lb = String.length b in
+  let prev = Array.init (lb + 1) Fun.id in
+  for i = 1 to la do
+    let cur = Array.make (lb + 1) i in
+    for j = 1 to lb do
+      cur.(j) <-
+        min
+          (min (prev.(j) + 1) (cur.(j - 1) + 1))
+          (prev.(j - 1) + if a.[i - 1] = b.[j - 1] then 0 else 1)
+    done;
+    Array.blit cur 0 prev 0 (lb + 1)
+  done;
+  prev.(lb)
+
+let desugar_shorthand ops st depth subst locals expected (id : Ast.ident) args
+    span : Ast.expr option =
+  match expected with
+  | None -> None
+  | Some ty -> (
+      match shorthand_receiver ops st depth subst ty span with
+      | None -> None
+      | Some recv -> (
+          let owner = shorthand_owner ty in
+          let symbol = Option.map (fun owner -> owner ^ "$" ^ id.name) owner in
+          let method_sig =
+            match symbol with
+            | None -> None
+            | Some symbol -> (
+                match
+                  List.find_opt (fun t -> t.tname = symbol) st.templates
+                with
+                | Some t -> Some t.tsig
+                | None ->
+                    Option.map
+                      (fun (_, sig_, _) -> sig_)
+                      (List.find_opt (fun (n, _, _) -> n = symbol) st.fn_decls))
+          in
+          let is_field =
+            match owner with
+            | Some owner -> (
+                match List.assoc_opt owner st.structs with
+                | Some fields ->
+                    List.exists
+                      (fun (f : Ast.field) -> f.Ast.fname.name = id.name)
+                      fields
+                | None -> false)
+            | None -> false
+          in
+          let owner_known =
+            match owner with
+            | Some owner ->
+                List.mem_assoc owner st.structs
+                || List.exists
+                     (fun t ->
+                       t.tname = owner
+                       || String.starts_with ~prefix:(owner ^ "$") t.tname)
+                     st.templates
+                || List.exists
+                     (fun (n, _, _) ->
+                       String.starts_with ~prefix:(owner ^ "$") n)
+                     st.fn_decls
+            | None -> false
+          in
+          let expected_name = pretty_ty st ty in
+          let fail msg =
+            error_code st "E0203" span msg;
+            Some { Ast.edesc = Ast.Expr_unreachable; espan = span }
+          in
+          match method_sig with
+          | Some sig_
+            when List.exists
+                   (fun (p : Ast.param) ->
+                     match p.pdesc with
+                     | Ast.Param_name pid -> pid.name = "self"
+                     | _ -> false)
+                   sig_.params ->
+              fail
+                ("`." ^ id.name ^ "` is an instance method of " ^ expected_name
+               ^ ", so shorthand cannot call it without a receiver value. "
+               ^ "Write `value." ^ id.name ^ "(...)` on a " ^ expected_name
+               ^ " value")
+          | Some _ when args = None ->
+              fail
+                ("`." ^ id.name ^ "` is a method of " ^ expected_name
+               ^ ", so it needs a call: write `." ^ id.name ^ "(...)`")
+          | Some _ ->
+              let field =
+                { Ast.edesc = Ast.Expr_field (recv, id); espan = span }
+              in
+              let explicit =
+                match args with
+                | None -> field
+                | Some args ->
+                    { Ast.edesc = Ast.Expr_call (field, args); espan = span }
+              in
+              Some (ops.expr st depth subst locals explicit)
+          | None when is_field ->
+              fail
+                ("`." ^ id.name ^ "` is a field of " ^ expected_name
+               ^ ", not a member shorthand can construct. Write a "
+               ^ expected_name
+               ^ " value, or read the field from one with                   \
+                  `value." ^ id.name ^ "`")
+          | None when owner_known && args <> None ->
+              let known =
+                (match owner with
+                  | Some owner ->
+                      List.filter_map
+                        (fun t ->
+                          if String.starts_with ~prefix:(owner ^ "$") t.tname
+                          then
+                            Some
+                              (String.sub t.tname
+                                 (String.length owner + 1)
+                                 (String.length t.tname - String.length owner
+                                - 1))
+                          else None)
+                        st.templates
+                      @ List.filter_map
+                          (fun (n, _, _) ->
+                            if String.starts_with ~prefix:(owner ^ "$") n then
+                              Some
+                                (String.sub n
+                                   (String.length owner + 1)
+                                   (String.length n - String.length owner - 1))
+                            else None)
+                          st.fn_decls
+                  | None -> [])
+                |> List.sort_uniq String.compare
+              in
+              let suggestion =
+                known
+                |> List.map (fun name -> (edit_distance id.name name, name))
+                |> List.sort compare
+                |> function
+                | (dist, name) :: _ when dist <= 2 -> Some name
+                | _ -> None
+              in
+              fail
+                ("`" ^ id.name ^ "` is not a member of " ^ expected_name
+                ^
+                match suggestion with
+                | Some name -> ". Did you mean `." ^ name ^ "`?"
+                | None -> ". Check the spelling against the declaration")
+          | None ->
+              (* Enum and error variants, and members of imported
+                 types this pass cannot enumerate: the explicit form
+                 resolves or errors in the typechecker. *)
+              let field =
+                { Ast.edesc = Ast.Expr_field (recv, id); espan = span }
+              in
+              let explicit =
+                match args with
+                | None -> field
+                | Some args ->
+                    { Ast.edesc = Ast.Expr_call (field, args); espan = span }
+              in
+              Some (ops.expr st depth subst locals explicit)))
+
+let rec transform_expr_expected ops st depth subst (locals : locals)
+    (expected : Ast.ty option) (e : Ast.expr) : Ast.expr =
   let mk desc = { Ast.edesc = desc; espan = e.espan } in
   let go = ops.expr st depth subst locals in
+  let goe expected = ops.expr_expected st depth subst locals expected in
   match e.edesc with
-  | Ast.Expr_literal _ | Ast.Expr_null | Ast.Expr_dot_shorthand _
-  | Ast.Expr_unreachable | Ast.Expr_invalid ->
+  | Ast.Expr_dot_shorthand id -> (
+      match
+        desugar_shorthand ops st depth subst locals expected id None e.espan
+      with
+      | Some explicit -> explicit
+      | None -> e)
+  | Ast.Expr_literal _ | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_invalid
+    ->
       e
   | Ast.Expr_name [ id ] -> (
       match List.assoc_opt id.name subst with
@@ -34,8 +383,24 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
       in
       if qualified = names then e
       else mk (Ast.Expr_name (List.map (fun n -> ident n e.espan) qualified))
-  | Ast.Expr_unary (op, a) -> mk (Ast.Expr_unary (op, go a))
-  | Ast.Expr_binary (op, a, b) -> mk (Ast.Expr_binary (op, go a, go b))
+  | Ast.Expr_unary (op, a) ->
+      let inner_expected =
+        match (op, expected) with
+        | Ast.Addr, Some { Ast.tdesc = Ast.Ty_pointer inner; _ } -> Some inner
+        | Ast.Deref, Some ty ->
+            Some { Ast.tdesc = Ast.Ty_pointer ty; tspan = e.espan }
+        | _ -> None
+      in
+      mk (Ast.Expr_unary (op, goe inner_expected a))
+  | Ast.Expr_binary (op, a, b) -> (
+      match op with
+      | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge ->
+          mk
+            (Ast.Expr_binary
+               ( op,
+                 goe (ops.receiver_ty st locals b) a,
+                 goe (ops.receiver_ty st locals a) b ))
+      | _ -> mk (Ast.Expr_binary (op, go a, go b)))
   | Ast.Expr_range (lo, hi, incl) ->
       mk (Ast.Expr_range (Option.map go lo, Option.map go hi, incl))
   | Ast.Expr_field (recv, field) -> (
@@ -60,8 +425,36 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
   | Ast.Expr_slice (recv, lo, hi, incl) ->
       mk (Ast.Expr_slice (go recv, Option.map go lo, Option.map go hi, incl))
   | Ast.Expr_propagate a -> mk (Ast.Expr_propagate (go a))
-  | Ast.Expr_unwrap_optional a -> mk (Ast.Expr_unwrap_optional (go a))
-  | Ast.Expr_list elems -> mk (Ast.Expr_list (List.map go elems))
+  | Ast.Expr_unwrap_optional a ->
+      let inner_expected =
+        Option.map
+          (fun ty -> { Ast.tdesc = Ast.Ty_optional ty; tspan = e.espan })
+          expected
+      in
+      mk (Ast.Expr_unwrap_optional (goe inner_expected a))
+  | Ast.Expr_list elems ->
+      let elem_expected =
+        match expected with
+        | Some { Ast.tdesc = Ast.Ty_slice (_, inner); _ }
+        | Some { Ast.tdesc = Ast.Ty_array (_, inner); _ } ->
+            Some inner
+        | Some { Ast.tdesc = Ast.Ty_tuple elems_ty; _ }
+          when List.length elems_ty = List.length elems ->
+            None
+        | _ -> None
+      in
+      let tuple_expected =
+        match expected with
+        | Some { Ast.tdesc = Ast.Ty_tuple elems_ty; _ }
+          when List.length elems_ty = List.length elems ->
+            Some elems_ty
+        | _ -> None
+      in
+      mk
+        (Ast.Expr_list
+           (match tuple_expected with
+           | Some tys -> List.map2 (fun ty el -> goe (Some ty) el) tys elems
+           | None -> List.map (goe elem_expected) elems))
   | Ast.Expr_vec (ty, elems) -> mk (Ast.Expr_vec (ty, List.map go elems))
   | Ast.Expr_record (path, fields) ->
       let path =
@@ -81,21 +474,59 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
                  (qualify_path st (List.map (fun i -> i.Ast.name) p)))
         | None -> None
       in
-      mk (Ast.Expr_record (path, List.map (fun (id, v) -> (id, go v)) fields))
-  | Ast.Expr_block b -> mk (Ast.Expr_block (ops.block st depth subst locals b))
+      let field_ty name =
+        let from_fields fs =
+          Option.map
+            (fun (f : Ast.field) -> f.Ast.fty)
+            (List.find_opt (fun (f : Ast.field) -> f.Ast.fname.name = name) fs)
+        in
+        match expected with
+        | Some { Ast.tdesc = Ast.Ty_record fs; _ } -> from_fields fs
+        | _ -> (
+            let type_name =
+              match path with
+              | Some ids -> (
+                  match List.rev ids with
+                  | last :: _ -> Some last.Ast.name
+                  | [] -> None)
+              | None -> (
+                  match expected with
+                  | Some { Ast.tdesc = Ast.Ty_name ids; _ }
+                  | Some { Ast.tdesc = Ast.Ty_applied (ids, _); _ } -> (
+                      match List.rev ids with
+                      | last :: _ -> Some last.Ast.name
+                      | [] -> None)
+                  | _ -> None)
+            in
+            match type_name with
+            | Some name -> (
+                match List.assoc_opt name st.structs with
+                | Some fs -> from_fields fs
+                | None -> None)
+            | None -> None)
+      in
+      mk
+        (Ast.Expr_record
+           ( path,
+             List.map (fun (id, v) -> (id, goe (field_ty id.Ast.name) v)) fields
+           ))
+  | Ast.Expr_block b ->
+      mk (Ast.Expr_block (ops.block_expected st depth subst locals expected b))
   | Ast.Expr_if ife ->
       mk
         (Ast.Expr_if
            {
              ife with
              Ast.if_cond = go ife.if_cond;
-             if_then = ops.block st depth subst locals ife.if_then;
+             if_then =
+               ops.block_expected st depth subst locals expected ife.if_then;
              if_else =
                Option.map
                  (function
                    | Ast.Else_block b ->
-                       Ast.Else_block (ops.block st depth subst locals b)
-                   | Ast.Else_if e2 -> Ast.Else_if (go e2))
+                       Ast.Else_block
+                         (ops.block_expected st depth subst locals expected b)
+                   | Ast.Else_if e2 -> Ast.Else_if (goe expected e2))
                  ife.if_else;
            })
   | Ast.Expr_switch (scrut, arms) ->
@@ -109,7 +540,9 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
                    Ast.arm_pat =
                      Option.map (ops.pattern st depth subst) arm.arm_pat;
                    arm_guard = Option.map go arm.arm_guard;
-                   arm_body = ops.block st depth subst locals arm.arm_body;
+                   arm_body =
+                     ops.block_expected st depth subst locals expected
+                       arm.arm_body;
                  })
                arms ))
   | Ast.Expr_while (label, cond, capture, body) ->
@@ -122,9 +555,12 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
           "a closure cannot take a `T: type` parameter. Type functions must be \
            named declarations at module level, for example `fn max(T: type, a: \
            T, b: T): T`";
-      mk
-        (Ast.Expr_closure
-           (ops.sig_ st depth subst sig_, ops.block st depth subst locals body))
+      let sig_ = ops.sig_ st depth subst sig_ in
+      let saved_ret = st.ret_ty in
+      st.ret_ty <- sig_.Ast.ret;
+      let body = ops.block st depth subst locals body in
+      st.ret_ty <- saved_ret;
+      mk (Ast.Expr_closure (sig_, body))
   | Ast.Expr_intrinsic (id, args) when id.name = "name_of" -> (
       match transform_name_of ops st depth subst locals e args with
       | Some folded -> folded
@@ -153,22 +589,115 @@ let rec transform_expr ops st depth subst (locals : locals) (e : Ast.expr) :
                args ))
   | Ast.Expr_type ty -> mk (Ast.Expr_type (ops.ty st depth subst ty))
   | Ast.Expr_unsafe b ->
-      mk (Ast.Expr_unsafe (ops.block st depth subst locals b))
+      mk (Ast.Expr_unsafe (ops.block_expected st depth subst locals expected b))
   | Ast.Expr_comptime b ->
-      mk (Ast.Expr_comptime (ops.block st depth subst locals b))
+      mk
+        (Ast.Expr_comptime (ops.block_expected st depth subst locals expected b))
   | Ast.Expr_asm (template, operands) ->
       mk
         (Ast.Expr_asm
            (template, List.map (fun (v, name) -> (go v, name)) operands))
-  | Ast.Expr_call (callee, args) ->
-      transform_call ops st depth subst locals e callee args
+  | Ast.Expr_call (callee, args) -> (
+      match callee.edesc with
+      | Ast.Expr_dot_shorthand id -> (
+          match
+            desugar_shorthand ops st depth subst locals expected id (Some args)
+              e.espan
+          with
+          | Some explicit -> explicit
+          | None -> transform_call ops st depth subst locals e callee args)
+      | _ ->
+          transform_call_expected ops st depth subst locals expected e callee
+            args)
 
-and transform_call ops st depth subst locals (e : Ast.expr) callee args :
-    Ast.expr =
+and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
+    callee args : Ast.expr =
   let mk desc = { Ast.edesc = desc; espan = e.espan } in
   let go = ops.expr st depth subst locals in
+  let param_tys =
+    let sig_params (sig_ : Ast.fn_sig) =
+      List.filter_map
+        (fun (p : Ast.param) ->
+          match (p.pdesc, p.pty) with
+          | Ast.Param_name id, Some ty
+            when id.name <> "self" && not (is_type_ty ty) ->
+              Some (Some id.name, ty)
+          | Ast.Param_pattern _, Some ty -> Some (None, ty)
+          | _ -> None)
+        sig_.params
+    in
+    match callee.edesc with
+    | Ast.Expr_name path -> (
+        let names = List.map (fun i -> i.Ast.name) path in
+        match template_of_path st names with
+        | Some t -> sig_params t.tsig
+        | None -> (
+            match names with
+            | [ name ] -> (
+                match List.find_opt (fun (n, _, _) -> n = name) st.fn_decls with
+                | Some (_, sig_, _) -> sig_params sig_
+                | None -> [])
+            | _ -> []))
+    | Ast.Expr_field (recv, method_id) -> (
+        let owner =
+          match recv.edesc with
+          | Ast.Expr_call (type_callee, _) -> (
+              match path_of_expr type_callee with
+              | Some path -> (
+                  match List.rev path with x :: _ -> Some x | [] -> None)
+              | None -> None)
+          | _ -> (
+              match path_of_expr recv with
+              | Some path -> (
+                  match List.rev path with x :: _ -> Some x | [] -> None)
+              | None -> None)
+        in
+        match owner with
+        | Some owner -> (
+            let symbol = owner ^ "$" ^ method_id.name in
+            match List.find_opt (fun t -> t.tname = symbol) st.templates with
+            | Some t -> sig_params t.tsig
+            | None -> (
+                match
+                  List.find_opt (fun (n, _, _) -> n = symbol) st.fn_decls
+                with
+                | Some (_, sig_, _) -> sig_params sig_
+                | None -> []))
+        | None -> [])
+    | _ -> []
+  in
   let go_args args =
-    List.map (fun (a : Ast.arg) -> { a with Ast.arg_expr = go a.arg_expr }) args
+    List.mapi
+      (fun i (a : Ast.arg) ->
+        let arg_expected =
+          match a.arg_name with
+          | Some nid ->
+              Option.map snd
+                (List.find_opt (fun (n, _) -> n = Some nid.name) param_tys)
+          | None -> Option.map snd (List.nth_opt param_tys i)
+        in
+        {
+          a with
+          Ast.arg_expr =
+            ops.expr_expected st depth subst locals arg_expected a.arg_expr;
+        })
+      args
+  in
+  let callee =
+    match callee.edesc with
+    | Ast.Expr_field (recv, method_id) -> (
+        match recv.edesc with
+        | Ast.Expr_call ({ Ast.edesc = Ast.Expr_dot_shorthand _; _ }, _)
+        | Ast.Expr_dot_shorthand _ ->
+            {
+              callee with
+              Ast.edesc =
+                Ast.Expr_field
+                  ( ops.expr_expected st depth subst locals expected recv,
+                    method_id );
+            }
+        | _ -> callee)
+    | _ -> callee
   in
   let call_template t =
     if t.tret_type then (
@@ -486,6 +1015,12 @@ and transform_call ops st depth subst locals (e : Ast.expr) callee args :
                          go_args args ))
               | _ -> mk (Ast.Expr_call (go callee, go_args args)))))
 
+and transform_expr ops st depth subst locals e =
+  transform_expr_expected ops st depth subst locals None e
+
+and transform_call ops st depth subst locals e callee args =
+  transform_call_expected ops st depth subst locals None e callee args
+
 and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
   match recv.edesc with
   | Ast.Expr_propagate inner -> (
@@ -545,6 +1080,14 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
       match callee.edesc with
       | Ast.Expr_field (base, _method) -> (
           match base.edesc with
+          | Ast.Expr_name path
+            when match List.rev path with
+                 | last :: _ ->
+                     String.length last.Ast.name > 0
+                     && last.Ast.name.[0] >= 'A'
+                     && last.Ast.name.[0] <= 'Z'
+                 | [] -> false ->
+              Some { Ast.tdesc = Ast.Ty_name path; tspan = recv.espan }
           | Ast.Expr_call (type_callee, type_args) -> (
               match path_of_expr type_callee with
               | Some path ->
@@ -606,6 +1149,11 @@ and receiver_ty ops st locals (recv : Ast.expr) : Ast.ty option =
                       result
                   | _ -> None)
               | _ -> None)
+          | Some [ name ]
+            when List.exists (fun (n, _, _) -> n = name) st.fn_decls -> (
+              match List.find_opt (fun (n, _, _) -> n = name) st.fn_decls with
+              | Some (_, sig_, _) -> sig_.Ast.ret
+              | None -> None)
           | Some path -> (
               match template_of_path st path with
               | Some t when not t.tret_type -> (

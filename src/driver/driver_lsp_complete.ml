@@ -411,37 +411,50 @@ let member_items ~cache ~roots ~documents ~uri target text dot partial_end =
                 ~doc:"")
             indices)
 
-(* Shorthand variants: [.Green] with no enum named. Only an expected
-   enum type from the context decides; with no expected type the
-   shorthand is invalid, so nothing is offered rather than guessing
-   some visible enum the compiler would reject anyway. *)
+(* Shorthand members: [.Green], [.make(...)], [.on_buf(...)] with no
+   type named. Only an expected type from the context decides; with
+   no expected type the shorthand is invalid, so nothing is offered
+   rather than guessing some visible type the compiler would reject
+   anyway. Variants and type methods (no [self] receiver) are
+   offered; fields and instance methods cannot be constructed by
+   shorthand, so they are not. *)
 let shorthand_items ~roots ~documents ~uri target text dot =
   let expected =
     match
-      Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri target text
+      Driver_lsp_infer.expected_types_at ~roots ~documents ~uri target text
         (dot + 1)
     with
     | [] ->
-        (* A bare dot with no variant typed yet ([var x: Color = .])
-           does not parse as shorthand, so the expected-type walk
-           never reaches it. Insert a placeholder variant name and
-           ask again; the context, not a guess, still decides. *)
         let placeholder = "__va_complete" in
         let text =
           String.sub text 0 (dot + 1)
           ^ placeholder
           ^ String.sub text (dot + 1) (String.length text - dot - 1)
         in
-        Driver_lsp_infer.expected_enums_at ~roots ~documents ~uri target text
+        Driver_lsp_infer.expected_types_at ~roots ~documents ~uri target text
           (dot + 1)
     | expected -> expected
   in
+  let has_self (decl : decl) =
+    List.exists
+      (fun param ->
+        let name =
+          match String.index_opt param ':' with
+          | Some colon -> String.trim (String.sub param 0 colon)
+          | None -> param
+        in
+        name = "self")
+      decl.dparams
+  in
   expected
-  |> List.concat_map (fun enum ->
-      enum.dchildren
-      |> List.filter (fun decl -> decl.dkind = KVariant)
-      |> List.map (fun variant ->
-          Driver_lsp_item.decl_item variant ~sort:("a" ^ variant.dname)))
+  |> List.concat_map (fun type_decl ->
+      Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target text
+        type_decl
+      |> List.filter (fun decl ->
+          decl.dkind = KVariant || (decl.dkind = KFn && not (has_self decl)))
+      |> List.map (fun member ->
+          Driver_lsp_item.decl_item member ~method_:(member.dkind = KFn)
+            ~sort:("a" ^ member.dname)))
   |> List.sort_uniq (fun a b ->
       compare
         (field "detail" a, field "label" a)

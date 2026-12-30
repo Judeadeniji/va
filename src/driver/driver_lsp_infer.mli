@@ -58,6 +58,20 @@ val expected_enums_at :
     list element type, or the other side of a comparison. An error union
     contributes its error enum. Empty when the context names no enum type. *)
 
+val expected_types_at :
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  int ->
+  Driver_lsp_decls.decl list
+(** The type declarations a dot shorthand at the offset is expected to belong
+    to, from a binding annotation, a return type, an assignment target, a call
+    argument's parameter type, a record field type, a list element type, or the
+    other side of a comparison. An error union contributes its error enum. Empty
+    when the context names no type. *)
+
 val scrutinee_enums :
   roots:string list ->
   documents:(string * string) list ->

@@ -17,6 +17,15 @@ val expected_enums_at :
   int ->
   Driver_lsp_decls.decl list
 
+val expected_types_at :
+  roots:string list ->
+  documents:(string * string) list ->
+  uri:string ->
+  Va_base.Target.t ->
+  string ->
+  int ->
+  Driver_lsp_decls.decl list
+
 val scrutinee_enums :
   roots:string list ->
   documents:(string * string) list ->

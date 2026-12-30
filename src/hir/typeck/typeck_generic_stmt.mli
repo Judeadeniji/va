@@ -4,6 +4,16 @@ module Ast = Va_syntax.Ast
 val transform_block :
   ops -> state -> int -> subst -> locals -> Ast.block -> Ast.block
 
+val transform_block_expected :
+  ops ->
+  state ->
+  int ->
+  subst ->
+  locals ->
+  Ast.ty option ->
+  Ast.block ->
+  Ast.block
+
 val transform_binding :
   ops ->
   state ->

@@ -85,9 +85,10 @@ let shorthand_variant ~roots ~documents ~uri target text ~expected word =
   | None -> None
   | Some path -> (
       match resolve_type_path ~roots ~documents ~uri target text path with
-      | Some enum ->
-          enum.dchildren
-          |> List.find_opt (fun d -> d.dkind = KVariant && d.dname = word)
+      | Some type_decl ->
+          members_of_type ~roots ~documents ~uri target text type_decl
+          |> List.find_opt (fun d ->
+              (d.dkind = KVariant || d.dkind = KFn) && d.dname = word)
       | None -> None)
 
 let field_context_at ~roots ~documents ~uri target text offset =
@@ -190,6 +191,11 @@ let shorthand_at ~roots ~documents ~uri target text offset =
                   |> String.trim
               | None -> ""
             in
+            let path_text =
+              match String.index_opt path_text '(' with
+              | Some paren -> String.trim (String.sub path_text 0 paren)
+              | None -> path_text
+            in
             let path =
               String.split_on_char '.' path_text
               |> List.map String.trim
@@ -202,11 +208,13 @@ let shorthand_at ~roots ~documents ~uri target text offset =
             if path = [] then None else Some path
       in
       let from_expected =
-        Driver_lsp_expected.expected_enums_at ~roots ~documents ~uri target text
+        Driver_lsp_expected.expected_types_at ~roots ~documents ~uri target text
           start
-        |> List.concat_map (fun enum -> enum.dchildren)
-        |> List.find_opt (fun variant ->
-            variant.dkind = KVariant && variant.dname = word)
+        |> List.concat_map (fun type_decl ->
+            members_of_type ~roots ~documents ~uri target text type_decl)
+        |> List.find_opt (fun member ->
+            (member.dkind = KVariant || member.dkind = KFn)
+            && member.dname = word)
       in
       match from_expected with
       | Some variant -> Some (plain variant)

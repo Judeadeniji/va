@@ -480,11 +480,13 @@ an anonymous record, a chained field, or a generic instantiation such as `collec
 whose method signatures show the substituted type arguments. A `str`, slice, or array receiver
 offers `len`; an optional or error-union receiver offers nothing, because VA rejects member access
 on both, so unwrap with `.?` or `?` first and complete on the result. A leading dot offers
-shorthand variants from the expected type (a binding annotation, a return type, an assignment
-target, an argument's parameter type, a record field type, or an error union's error enum).
-With no expected type it offers nothing, because the shorthand is invalid there and the editor
-does not guess an enum for you; a struct annotation offers nothing either, since leading-dot
-shorthand is for enum variants only, never methods. A
+shorthand members from the expected type (a binding annotation, a return type, an assignment
+target, an argument's parameter type, a record field type, or an error union's error enum):
+variants for an enum, type methods for a struct, so `var p: Point = .` offers `make` and
+reassignment `p = .` offers it too, whether `p` was annotated or inferred. With no expected
+type it offers nothing, because the shorthand is invalid there and the editor does not guess
+a type for you. Fields and instance methods are not offered, since shorthand cannot
+construct them. A
 payload constructor inserts its field names with a tab stop per value, as in
 `Circle(radius: $1)`. Inside a switch, arm completion offers the variants no case covers yet, in
 qualified form, because VA patterns do not parse shorthand. Named argument names, payload and
@@ -531,7 +533,9 @@ variant by name with its enum as the container. Go to type definition from a var
 on its enum. A shorthand variant resolves from the expected type a binding annotation,
 return type, assignment target, argument parameter, record field, or comparison supplies.
 Where none of those names an enum it is left unresolved rather than guessed, matching the
-compiler, which rejects shorthand with no expected enum type.
+compiler, which rejects shorthand with no expected type. The same expected-type resolution
+covers shorthand type methods: hover, definition, signature help, and parameter hints on
+`.make(1, 2)` in a `Point` position, reassignment included, land on `Point.make`.
 
 Rename and references search the whole workspace, including files that are not open: the
 workspace folders, the package containing the file (found through its `va.toml`, including path
