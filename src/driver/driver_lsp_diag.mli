@@ -39,6 +39,7 @@ val diagnostics_of :
 
 val analysis_of :
   ?recover:bool ->
+  ?include_tests:bool ->
   cache:cache ->
   roots:string list ->
   documents:(string * string) list ->

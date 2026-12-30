@@ -99,8 +99,8 @@ let make_qualifier ~roots ~documents ~uri target text =
 let analysis_of_text ?(recover = true) ~cache ~roots ~documents ~uri target text
     =
   let _, _, hir, regions =
-    Driver_lsp_diag.analysis_of ~recover ~cache ~roots ~documents ~uri target
-      text
+    Driver_lsp_diag.analysis_of ~recover ~include_tests:true ~cache ~roots
+      ~documents ~uri target text
   in
   match hir with
   | None ->

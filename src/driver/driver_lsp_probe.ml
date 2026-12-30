@@ -222,7 +222,7 @@ let probe_receiver_ty ~cache ~roots ~documents ~uri target text ~receiver_start
   probes target text ~receiver_start ~receiver_end ~partial_end
   |> List.find_map (fun (probe, start, stop) ->
       let _, _, hir, regions =
-        Driver_lsp_diag.analysis_of ~cache ~roots
+        Driver_lsp_diag.analysis_of ~include_tests:true ~cache ~roots
           ~documents:((uri, probe) :: documents)
           ~uri target probe
       in

@@ -181,7 +181,8 @@ let expand_module_destructuring (file : Ast.file) : Ast.file =
   in
   { file with Ast.fitems = List.concat_map expand_item file.fitems }
 
-let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
+let lower_file checker ~target ~name ?(user_modules = [])
+    ?(include_tests = false) (file : Ast.file) =
   let aliases = Builtin_prune.builtin_aliases file in
   let pruned =
     expand_module_destructuring (Builtin_prune.prune_file target file)
@@ -192,6 +193,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
          { structs = []; enums = []; aliases = [] })
       with
       module_name = name;
+      include_tests;
     }
   in
   (* Freestanding builds reject hosted imports/members in user code;

@@ -28,6 +28,7 @@ val lower_expr :
 val lower_parsed_with_imports :
   target:Va_base.Target.t ->
   ?name:string ->
+  ?include_tests:bool ->
   imports:(string * string * bool * Hir.module_) list ->
   Va_syntax.Ast.file ->
   (Hir.module_, Va_base.Diagnostic.t list) result
