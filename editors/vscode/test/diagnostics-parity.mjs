@@ -217,12 +217,12 @@ fn main(): i32 {
     var storage: [8192]u8
     var fixed = heap.fixed(storage[0..8192])
     var alloc = fixed.allocator()
-    var xs: collections.List(i32) = collections.list_init(i32, alloc)
+    var xs: collections.List(i32) = collections.List(i32).init(alloc)
     _ = xs.push(40)
     _ = xs.push(2)
-    const n = xs.len
-    const first = xs.items[0]
-    xs.deinit()
+    const n = xs.len()
+    const first = xs.get(0).?
+    unsafe { xs.deinit() }
     return i32(n) + first
 }
 `,
@@ -233,13 +233,14 @@ fn main(): i32 {
   {
     name: "fmt print family and real fmt members",
     files: {
-      "main.va": `const fmt = @import("fmt")
+      "main.va": `const backdrop = @import("backdrop")
+const fmt = @import("fmt")
 const io = @import("io")
 fn main(): void | error {
     fmt.print("a {}", [1])?
     fmt.println("b {}", [2])?
     var w = io.stdout()
-    fmt.write(&w, "e {}", [5])?
+    fmt.write(backdrop.root(), &w, "e {}", [5])?
     var buf: [32]u8
     const text = fmt.format_i64(buf[0..32], 42)?
     fmt.println("{}", [text.len])?
@@ -310,13 +311,14 @@ fn main(): i32 { return middle.inner.answer() + middle.inner.Point { x: 1 }.x }
     name: "transitive stdlib type through a sibling",
     files: {
       "helper.va": `const collections = @import("collections")
-pub fn make(buf: []i32): collections.List(i32) { return collections.list_on_buf(i32, buf) }
+pub fn make(buf: []i32): collections.List(i32) { return collections.List(i32).on_buf(buf) }
 `,
-      "main.va": `const helper = @import("./helper")
+      "main.va": `const collections = @import("collections")
+const helper = @import("./helper")
 fn main(): i32 {
     var buf: [4]i32
-    var xs = helper.make(buf[0..4])
-    return i32(xs.len) + xs.items[0]
+    var xs: collections.List(i32) = helper.make(buf[0..4])
+    return i32(xs.len()) + xs.get(0).?
 }
 `,
     },
@@ -390,7 +392,7 @@ fn main(): i32 {
       "main.va": `const collections = @import("collections")
 fn main(): i32 {
     var buf: [4]i32
-    var xs = collections.list_on_buf(i32, buf[0..4])
+    var xs = collections.List(i32).on_buf(buf[0..4])
     return i32(xs.typo)
 }
 `,
@@ -520,7 +522,7 @@ for (const testCase of cases) {
 // must be clean in both, with the repo as workspace root.
 const corpus = readdirSync(join(repo, "stdlib"), { withFileTypes: true })
   .filter((entry) => entry.isDirectory())
-  .map((entry) => join(repo, "stdlib", entry.name, "index.va"))
+  .map((entry) => join(repo, "stdlib", entry.name, "lib.va"))
   .filter((path) => existsSync(path));
 corpus.push(join(here, "..", "examples", "example.va"));
 for (const entry of corpus) {

@@ -210,14 +210,14 @@ fn main(): i32 {
     }
     total += add(1)
     var buf: [4]i32
-    var xs = collections.list_on_buf(i32, buf[0..4])
+    var xs = collections.List(i32).on_buf(buf[0..4])
     _ = xs.push(1)
-    total += i32(xs.len)
+    total += i32(xs.len())
     const off = @offset_of(Local, y)
     const size = @size_of(Local)
     const raw: *u8 = unsafe { @ptr_cast(&p) }
     _ = fmt.println("{} {} {}", [total, size, c])
-    _ = collections.push
+    _ = collections.List
     return total + named.x + i32(c2) + i32(c3) + i32(shade) + i32(off)
 }
 `;
@@ -258,7 +258,7 @@ fn main(): i32 {
     const parsed = parse()
     const slice = scores[0..2]
     var buf: [4]i32 = [0, 0, 0, 0]
-    const xs = collections.list_on_buf(i32, buf[0..4])
+    const xs = collections.List(i32).on_buf(buf[0..4])
     const pair = [1, "a"]
     const [first, second] = pair
     const add_base = fn(x: i32): i32 { return x + total }
@@ -274,6 +274,7 @@ writeFileSync(join(dir, "types.va"), typesText);
 // closure, and fmt calls, plus the shapes that must stay hint-free.
 const argsText = `const fmt = @import("fmt")
 const io = @import("io")
+const backdrop = @import("backdrop")
 const collections = @import("collections")
 const helper = @import("./helper")
 
@@ -353,10 +354,10 @@ fn apply(f: fn(amount: i32): i32, amount: i32): i32 {
 
 fn main(): i32 {
     var buf: [4]i32 = [0, 0, 0, 0]
-    var xs = collections.list_on_buf(i32, buf[0..4])
+    var xs = collections.List(i32).on_buf(buf[0..4])
     var counter = Counter { n: 40 }
     const bumped = counter.bump(3)
-    _ = collections.push(i32, &xs, 42)
+    _ = xs.push(42)
     const a = 1
     const b = 2
     const c = helper.add(a, b)
@@ -368,7 +369,7 @@ fn main(): i32 {
     const p = helper.Point { x: 3, y: 4 }
     const s = area(p)
     fmt.println("{}", [d])
-    _ = fmt.write(io.stdout(), "{}", [d])
+    _ = fmt.write(backdrop.root(), io.stdout(), "{}", [d])
     const inc = fn(amount: i32): i32 { return amount + 1 }
     const i = apply(inc, 5)
     const j = inc(6)
@@ -946,10 +947,10 @@ try {
     ["type annotation name", "const q: Local", 9, "defs.va", "struct Local"],
     ["named argument", "scaled(factor: 3)", 7, "defs.va", "fn scaled"],
     ["offset_of field name", "@offset_of(Local, y)", 18, "defs.va", "pub y"],
-    ["generic list method", "xs.push(1)", 3, "stdlib/collections/lib.va", null],
-    ["generic list field", "xs.len", 3, "stdlib/collections/lib.va", null],
+    ["generic list method", "xs.push(1)", 3, "stdlib/collections/src/list.va", null],
+    ["generic list method len", "xs.len()", 3, "stdlib/collections/src/list.va", null],
     ["stdlib fmt.println", "fmt.println", 4, "stdlib/fmt/lib.va", null],
-    ["stdlib collections.push", "collections.push", 12, "stdlib/collections/lib.va", null],
+    ["stdlib collections.List", "collections.List", 12, "stdlib/collections/src/list.va", null],
     ["panic has no definition", 'panic("boom")', 0, null, null],
     ["intrinsic definition is null", "@size_of(Local)", 1, null, null],
     ["cursor at word start", "local_fn(p.x)", 0, "defs.va", "fn local_fn"],
@@ -962,9 +963,9 @@ try {
   }
   // The stdlib definition URI must be normalized, with no .. segments
   // for the editor to trip over.
-  const pushDef = await definitionAt("defs.va", "collections.push", 12);
+  const pushDef = await definitionAt("defs.va", "collections.List", 12);
   check("stdlib definition URI normalized",
-    pushDef.uri.endsWith("/stdlib/collections/lib.va") && !pushDef.uri.includes(".."),
+    pushDef.uri.endsWith("/stdlib/collections/src/list.va") && !pushDef.uri.includes(".."),
     pushDef.uri);
   // Rename may start from a record field name: occurrence search
   // covers record literal fields.
@@ -1104,11 +1105,11 @@ try {
     let catalogue = "";
     try { catalogue = readFileSync(cataloguePath, "utf8"); } catch { catalogue = ""; }
     if (catalogue) {
-      const signatures = [...catalogue.matchAll(/~signature:"([^"]+)"/g)]
+      const signatures = [...catalogue.matchAll(/~signature:\s*"([^"]+)"/g)]
         .map((m) => m[1]);
       check("every intrinsic signature has typed params and a return type",
         signatures.length === expectedIntrinsics.length
-          && signatures.every((sig) => /^@[a-z_]+\([^)]*: [^)]+\): .+$/.test(sig)),
+          && signatures.every((sig) => /^@[a-z_]+\(.*: .+\): .+$/.test(sig)),
         JSON.stringify(signatures));
     }
     const text = defsText;
@@ -1120,7 +1121,7 @@ try {
       at({ uri: uri("defs.va") }, line, character));
     const list = Array.isArray(items) ? items : items.items;
     check("intrinsic completion detail shows typed signature with return type",
-      list.every((i) => /^@[a-z_]+\([^)]*: [^)]+\): .+$/.test(i.detail)),
+      list.every((i) => /^@[a-z_]+\(.*: .+\): .+$/.test(i.detail)),
       JSON.stringify(list.map((i) => i.detail)));
     const clzItem = list.find((i) => i.label === "clz");
     check("clz signature is typed with return type",
@@ -1221,7 +1222,7 @@ try {
       made: ": i32",
       opt: ": ?i32",
       parsed: ": i32 | ParseError",
-      slice: ": []i32",
+      slice: ": []const i32",
       xs: ": collections.List(i32)",
       pair: ": [i32, str]",
       first: ": i32",
@@ -1310,14 +1311,15 @@ fn run(): i32 | error {
     const eu = fallible()
     const arr = [1, 2, 3]
     const sl = arr[0..2]
-    const ptr = &p
+    var mp = p
+    const ptr = &mp
     const tup = make_pair()
     const pair = backdrop.with_cancel(fixed.allocator())?
     const nested = [tup, 9]
     const one = [7]
     const ann: [i32, str] = make_pair()
     var buf = [0, 0, 0, 0]
-    var xs = collections.list_on_buf(i32, buf[0..4])
+    var xs = collections.List(i32).on_buf(buf[0..4])
     const Ints = collections.List(i32)
     comptime const cap = 16
     const [da, db] = tup
@@ -1370,7 +1372,7 @@ fn run(): i32 | error {
       ["const e =", 7, "const e: ParseError"],
       ["const eu", 7, "const eu: i32 | ParseError"],
       ["const arr", 7, "const arr: [3]i32"],
-      ["const sl", 7, "const sl: []i32"],
+      ["const sl", 7, "const sl: []const i32"],
       ["const ptr", 7, "const ptr: *Point"],
       ["var xs", 5, "var xs: collections.List(i32)"],
       ["comptime const cap", 16, "comptime const cap: i32"],
@@ -1385,7 +1387,7 @@ fn run(): i32 | error {
       ["tup.1", 4, "tup.1: str"],
       ["pair.1.close", 5, "pair.1: backdrop.CancelSource"],
       ["ann.0", 4, "ann.0: i32"],
-      ["arr[0..2]", 4, "arr[0..2]: []i32"],
+      ["arr[0..2]", 4, "arr[0..2]: []const i32"],
       ["fn make_pair", 4, "fn make_pair(): [i32, str]"],
       ["backdrop.with_cancel", 10, "fn with_cancel(alloc: mem.Allocator): [OwnedBackdrop, CancelSource] | mem.AllocError"],
     ];
@@ -1539,11 +1541,11 @@ fn run(): i32 | error {
       check(`parameter hints ${name}`,
         JSON.stringify(labelsOn(needle)) === JSON.stringify(expected),
         `got ${JSON.stringify(labelsOn(needle))} want ${JSON.stringify(expected)}`);
-    expectLabels("stdlib buffer, type argument unhinted", "collections.list_on_buf",
+    expectLabels("stdlib buffer, type argument unhinted", "collections.List(i32).on_buf",
       ["buf:"]);
     expectLabels("method receiver skipped", "counter.bump", ["by:"]);
-    expectLabels("generic explicit self", "collections.push",
-      ["self:", "value:"]);
+    expectLabels("generic method receiver skipped", "xs.push(42)",
+      ["value:"]);
     expectLabels("same-name identifiers skipped", "helper.add(a, b)", []);
     expectLabels("imported function", "helper.add(10, 20)", ["a:", "b:"]);
     expectLabels("named arguments skipped", "helper.add(b: 30", []);
@@ -1582,7 +1584,7 @@ fn run(): i32 | error {
       ["value:", "a:", "b:", "lo:", "hi:"]);
     expectLabels("pattern parameter call", "area(p)", []);
     expectLabels("fmt template skipped", "fmt.println", []);
-    expectLabels("fmt writer named", "fmt.write", ["writer:"]);
+    expectLabels("fmt backdrop and writer named", "fmt.write", ["bd:", "writer:"]);
     expectLabels("closure parameter", "apply(inc, 5)", ["f:", "amount:"]);
     expectLabels("closure call", "inc(6)", ["amount:"]);
     expectLabels("same-name parameter use skipped", "return f(amount)", []);
@@ -1726,6 +1728,308 @@ fn run(): i32 | error {
         "va.inlayHints.parameterNames"]?.default === true &&
         clientSource.includes("inlayHints.parameterNames") &&
         clientSource.includes("InlayHintKind.Parameter"));
+  }
+
+
+  // ---- Generic inlay hints ----
+  // Every generic shape: concrete instantiations, generic calls,
+  // method receivers, destructuring and payload bindings, inferred
+  // returns, and the inside of template bodies, where hints name
+  // the type parameter ([copy: T], [items: collections.List(T)])
+  // whether or not any call instantiates the template, and never
+  // repeat per instantiation. A type-value binding
+  // ([const Ints = collections.List(i32)]) deliberately gets no
+  // hint; its initializer already spells the type.
+  {
+    const genericsText = `const collections = @import("collections")
+const heap = @import("heap")
+
+fn id(T: type, value: T): T {
+    return value
+}
+
+fn max(T: type, a: T, b: T): T {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+fn Box(T: type): type {
+    return struct { value: T }
+}
+
+fn Box(T).get(T: type, self: Box(T)) {
+    const held = self.value
+    return held
+}
+
+fn wrap_id(T: type, value: T) {
+    return value
+}
+
+fn never_called(T: type, value: T) {
+    const copy = value
+    var storage: [2]T
+    var items = collections.List(T).on_buf(storage[0..2])
+    _ = items.push(copy)
+    const first = items.get(0)
+    return first
+}
+
+fn twice(T: type, value: T): T {
+    const copy = value
+    var storage: [2]T
+    var items = collections.List(T).on_buf(storage[0..2])
+    _ = items.push(copy)
+    return copy
+}
+
+struct Counter {
+    pub n: i32
+}
+
+fn Counter.make(start: i32) {
+    const made = Counter { n: start }
+    return made
+}
+
+enum Wrap {
+    One(inner: Box(i32)),
+    None
+}
+
+fn run_generics(): i32 | error {
+    var storage: [8192]u8
+    var fixed = heap.fixed(storage[0..8192])
+    var alloc = fixed.allocator()
+    var xs = collections.List(i32).init(alloc)
+    var buf: [4]i32
+    var ys = collections.List(i32).on_buf(buf[0..4])
+    var entries: [16]collections.Entry(str, i32)
+    var m = collections.Map(str, i32).str_on_buf(entries[0..16])
+    const Ints = collections.List(i32)
+    const IntBox = Box(i32)
+    const bx = IntBox { value: 42 }
+    const v = id(i32, 42)
+    const w = max(i32, 40, 2)
+    const chained = max(i32, id(i32, 1), 2)
+    xs.push(1)?
+    ys.push(2)?
+    m.put("answer", 42)?
+    const got = xs.get(0)
+    const [dlist, dnum] = [ys, 9]
+    var total = 0
+    for item in ys.view() {
+        total += item
+    }
+    for entry in m.entries() {
+        if entry.used {
+            total += entry.value
+        }
+    }
+    const wrapped = Wrap.One(inner: bx)
+    switch (wrapped) {
+        case Wrap.One => |inner| { total += inner.value }
+        case Wrap.None => { total += 0 }
+    }
+    const pick = fn(x: i32) {
+        return max(i32, x, 2)
+    }
+    const boxed = bx.get()
+    const counter = Counter.make(3)
+    const a = twice(i32, 1)
+    const b = twice(str, "x")
+    const wrapped_id = wrap_id(i32, 3)
+    unsafe { xs.deinit() }
+    _ = dlist
+    return total + v + w + chained + got.? + dnum + pick(5) + boxed + counter.n + a + i32(b.len) + wrapped_id
+}
+`;
+    writeFileSync(join(dir, "generics.va"), genericsText);
+    notify("textDocument/didOpen", {
+      textDocument: {
+        uri: uri("generics.va"), languageId: "va", version: 1,
+        text: genericsText,
+      },
+    });
+    await sleep(300);
+    const genericsDoc = { uri: uri("generics.va") };
+    const genericsLines = genericsText.split("\n");
+    const genericsHints = await request("textDocument/inlayHint", {
+      textDocument: genericsDoc,
+      range: { start: pos(0, 0), end: pos(genericsLines.length, 0) },
+    });
+    // Exact assertions: kind, label, and the source text the hint
+    // sits immediately after, so a hint at the wrong offset fails.
+    const expectHint = (name, needle, kind, label, after) => {
+      const line = genericsLines.findIndex((l) => l.includes(needle));
+      const found = genericsHints.filter(
+        (h) => h.kind === kind && h.position.line === line
+          && h.label === label
+          && genericsLines[line].slice(0, h.position.character).endsWith(after));
+      check(`generic hint ${name}`, found.length === 1,
+        `line ${line} got ${JSON.stringify(genericsHints.filter((h) => h.position.line === line))}`);
+    };
+    const expectNoHint = (name, needle, after) => {
+      const line = genericsLines.findIndex((l) => l.includes(needle));
+      check(`generic no hint ${name}`,
+        !genericsHints.some((h) => h.kind === 1
+          && h.position.line === line
+          && genericsLines[line].slice(0, h.position.character).endsWith(after)),
+        JSON.stringify(genericsHints.filter((h) => h.position.line === line)));
+    };
+    // Concrete generic constructions and calls.
+    expectHint("List init binding", "var xs = collections.List(i32).init",
+      1, ": collections.List(i32)", "xs");
+    expectHint("List on_buf binding", "var ys = collections.List(i32).on_buf",
+      1, ": collections.List(i32)", "ys");
+    expectHint("List on_buf buf parameter", "var ys = collections.List(i32).on_buf",
+      2, "buf:", "on_buf(");
+    expectHint("Map str_on_buf binding", "var m = collections.Map",
+      1, ": collections.Map(str, i32)", "m");
+    expectHint("Map entries parameter", "var m = collections.Map",
+      2, "entries:", "str_on_buf(");
+    expectHint("local generic struct binding", "const bx = IntBox",
+      1, ": Box(i32)", "bx");
+    expectHint("generic call binding", "const v = id(i32, 42)",
+      1, ": i32", "v");
+    expectHint("generic call value parameter, type argument unhinted",
+      "const v = id(i32, 42)", 2, "value:", "id(i32, ");
+    expectHint("generic max binding", "const w = max(i32, 40, 2)",
+      1, ": i32", "w");
+    expectHint("generic max a parameter", "const w = max(i32, 40, 2)",
+      2, "a:", "max(i32, ");
+    expectHint("generic max b parameter", "const w = max(i32, 40, 2)",
+      2, "b:", "40, ");
+    expectHint("chained generic binding", "const chained = max",
+      1, ": i32", "chained");
+    expectHint("chained generic inner parameter", "const chained = max",
+      2, "value:", "id(i32, ");
+    expectHint("generic method push parameter", "xs.push(1)",
+      2, "value:", "push(");
+    expectHint("generic method get binding", "const got = xs.get(0)",
+      1, ": ?i32", "got");
+    expectHint("generic method get index parameter", "const got = xs.get(0)",
+      2, "index:", "get(");
+    expectHint("map put key parameter", "m.put(",
+      2, "key:", "put(");
+    expectHint("map put value parameter", "m.put(",
+      2, "value:", '"answer", ');
+    expectHint("destructured generic binding", "const [dlist, dnum]",
+      1, ": collections.List(i32)", "dlist");
+    expectHint("for-loop over generic view", "for item in ys.view()",
+      1, ": i32", "item");
+    expectHint("for-loop over map entries", "for entry in m.entries()",
+      1, ": collections.Entry(str, i32)", "entry");
+    expectHint("switch payload generic binding", "case Wrap.One => |inner|",
+      1, ": Box(i32)", "inner");
+    expectHint("closure returning generic call", "const pick = fn(x: i32)",
+      1, ": i32", "fn(x: i32)");
+    expectHint("generic method call binding", "const boxed = bx.get()",
+      1, ": i32", "boxed");
+    expectHint("struct method binding", "const counter = Counter.make(3)",
+      1, ": Counter", "counter");
+    expectHint("struct method start parameter", "const counter = Counter.make(3)",
+      2, "start:", "make(");
+    expectNoHint("type-value binding", "const Ints = collections.List(i32)", "Ints");
+    expectNoHint("local type-value binding", "const IntBox = Box(i32)", "IntBox");
+    // Inside template bodies: abstract T forms, instantiated or not.
+    expectHint("generic method inferred return", "fn Box(T).get",
+      1, ": T", "self: Box(T))");
+    expectHint("generic method body binding", "const held = self.value",
+      1, ": T", "held");
+    expectHint("generic inferred return", "fn wrap_id(T: type, value: T)",
+      1, ": T", "value: T)");
+    expectHint("uninstantiated template inferred return",
+      "fn never_called(T: type, value: T)", 1, ": ?T", "value: T)");
+    // The copy/items/first lines appear in two templates; assert on
+    // every occurrence by checking the full hint list instead.
+    const labelsAt = (after, label) => genericsHints.filter(
+      (h) => h.label === label
+        && genericsLines[h.position.line]
+          .slice(0, h.position.character).endsWith(after)).length;
+    check("template body List(T) hint in both templates",
+      labelsAt("items", ": collections.List(T)") === 2,
+      JSON.stringify(genericsHints.filter((h) => h.label.includes("List(T)"))));
+    check("template body ?T hint",
+      labelsAt("first", ": ?T") === 1,
+      JSON.stringify(genericsHints.filter((h) => h.label === ": ?T")));
+    check("template body copy: T in both templates",
+      labelsAt("copy", ": T") === 2,
+      JSON.stringify(genericsHints.filter((h) => h.label === ": T")));
+    check("template body parameter hints not duplicated per instantiation",
+      labelsAt("on_buf(", "buf:") === 3
+        && labelsAt("push(", "value:") === 4,
+      JSON.stringify(genericsHints.filter((h) => h.kind === 2)));
+    check("no placeholder type leaks into hints",
+      !genericsHints.some((h) => h.label.includes("VaHint")),
+      JSON.stringify(genericsHints));
+    const seenHints = new Set();
+    check("no duplicate hints at one position",
+      genericsHints.every((h) => {
+        const key = `${h.position.line}:${h.position.character}:${h.kind}:${h.label}`;
+        if (seenHints.has(key)) return false;
+        seenHints.add(key);
+        return true;
+      }),
+      JSON.stringify(genericsHints));
+    // Hover agrees with the hints, including on a generic method.
+    async function genericsHover(needle, offsetInNeedle) {
+      const idx = genericsText.indexOf(needle) + offsetInNeedle;
+      const before = genericsText.slice(0, idx);
+      const line = before.split("\n").length - 1;
+      const character = idx - (before.lastIndexOf("\n") + 1);
+      const result = await request("textDocument/hover",
+        at(genericsDoc, line, character));
+      return result?.contents?.value ?? "";
+    }
+    check("hover generic on_buf binding",
+      (await genericsHover("var ys", 5)).includes("var ys: collections.List(i32)"));
+    check("hover generic method push",
+      (await genericsHover("xs.push", 4))
+        .includes("fn List.push(T: type, self: *List(T), value: T)"));
+    check("hover template body binding",
+      (await genericsHover("const copy", 7)).includes("const copy: T"));
+    check("hover generic inferred return",
+      (await genericsHover("fn wrap_id", 4))
+        .includes("fn wrap_id(T: type, value: T): T"));
+    check("hover struct method inferred return",
+      (await genericsHover("fn Counter.make", 12))
+        .includes("fn Counter.make(start: i32): Counter"));
+    // Repeated requests reuse the cached analysis: the second
+    // inlay-hint and hover requests on an unchanged file must not
+    // re-run the import-graph analysis, which measured over a
+    // second per request before the cache. The bound is generous
+    // so a slow machine does not flake; an uncached request on a
+    // collections-importing file is the thing being guarded.
+    const repeatStart = Date.now();
+    await request("textDocument/inlayHint", {
+      textDocument: genericsDoc,
+      range: { start: pos(0, 0), end: pos(genericsLines.length, 0) },
+    });
+    await genericsHover("xs.push", 4);
+    check("repeated hint and hover requests reuse cached analysis",
+      Date.now() - repeatStart < 1000,
+      `${Date.now() - repeatStart}ms`);
+    // An edit invalidates the cache: the same binding with a new
+    // initializer shows its new type, not the cached one.
+    const editedGenerics = genericsText.replace(
+      "const v = id(i32, 42)", 'const v = id(str, "x")');
+    notify("textDocument/didChange", {
+      textDocument: { uri: uri("generics.va"), version: 2 },
+      contentChanges: [{ text: editedGenerics }],
+    });
+    await sleep(300);
+    const editedHints = await request("textDocument/inlayHint", {
+      textDocument: genericsDoc,
+      range: { start: pos(0, 0), end: pos(genericsLines.length, 0) },
+    });
+    const vLine = genericsLines.findIndex((l) => l.includes("const v = id"));
+    check("hint updates after edit, no stale cached type",
+      editedHints.some((h) => h.kind === 1 && h.position.line === vLine
+        && h.label === ": str"),
+      JSON.stringify(editedHints.filter((h) => h.position.line === vLine)));
   }
 
 
@@ -2376,10 +2680,10 @@ fn main(): i32 {
     var storage: [64]u8
     var fixed = heap.fixed(storage[0..64])
     var alloc = fixed.allocator()
-    var list: collections.List(i32) = collections.list_init(i32, alloc)
-    var inferred = collections.list_init(i32, alloc)
+    var list: collections.List(i32) = collections.List(i32).init(alloc)
+    var inferred = collections.List(i32).init(alloc)
     var total = q.x + o.inner.v + i32(s.len) + i32(xs.len)
-    total += make().x + ps[0].x + anon.x + i32(list.len) + i32(inferred.len)
+    total += make().x + ps[0].x + anon.x + i32(list.len()) + i32(inferred.len())
     for item in ps {
         total += item.x
     }
@@ -2480,21 +2784,21 @@ fn fields(): i32 {
       "comp_auto.va": `const fmt = @import("fmt")
 
 fn main(): i32 {
-    const x = list_
+    const x = Lis
     return 0
 }
 `,
       "comp_auto_alias.va": `const cols = @import("collections")
 
 fn main(): i32 {
-    const x = list_
+    const x = Lis
     return 0
 }
 `,
       "comp_auto_collision.va": `const collections = 1
 
 fn main(): i32 {
-    const x = list_
+    const x = Lis
     return collections
 }
 `,
@@ -2626,11 +2930,12 @@ fn main(): i32 {
         && labels(enumValueItems).includes("Green"),
       JSON.stringify(enumValueItems));
     const listItems = await completionAt("comp_members.va", "list.len", 5);
-    check("generic receiver completes substituted methods and fields",
+    check("generic receiver completes substituted methods, private fields hidden",
       findItem(listItems, "push")?.detail.includes("value: i32")
         && findItem(listItems, "push")?.detail.includes("self: *List(i32)")
-        && findItem(listItems, "items")?.detail === "items: []i32"
+        && findItem(listItems, "push")?.detail.includes("T: type")
         && labels(listItems).includes("len")
+        && !labels(listItems).includes("items")
         && !labels(listItems).includes("alloc"),
       JSON.stringify(listItems));
     const inferredListItems = await completionAt("comp_members.va", "inferred.len", 9);
@@ -2720,25 +3025,25 @@ fn main(): i32 {
       resolvedCircle.documentation?.value ===
         "```va\nCircle(radius: f64): Shape = 0\n```",
       JSON.stringify(resolvedCircle));
-    const keywordItems2 = await completionAt("comp_auto.va", "const x = list_", 10);
+    const keywordItems2 = await completionAt("comp_auto.va", "const x = Lis", 10);
     check("enum(error) keyword completion item",
       findItem(keywordItems2, "enum(error)")?.insertText.includes("enum(error)")
         && findItem(keywordItems2, "enum(error)")?.filterText.includes("enumerror"),
       JSON.stringify(findItem(keywordItems2, "enum(error)")));
 
     // Auto-import.
-    const autoItems = await completionAt("comp_auto.va", "const x = list_", 15);
-    const listInit = autoItems.find((i) => i.label === "list_init"
+    const autoItems = await completionAt("comp_auto.va", "const x = Lis", 13);
+    const listInit = autoItems.find((i) => i.label === "List"
       && i.detail.includes("import collections"));
     check("auto-import offers stdlib member with import edit",
-      listInit?.insertText === "collections.list_init"
+      listInit?.insertText === "collections.List"
         && listInit.additionalTextEdits?.[0]?.newText ===
           "const collections = @import(\"collections\")\n"
         && listInit.additionalTextEdits?.[0]?.range.start.line === 1,
       JSON.stringify(listInit));
     const resolvedAuto = await request("completionItem/resolve", listInit);
     check("auto-import resolve adds documentation and keeps edit",
-      resolvedAuto.documentation?.value.includes("list_init")
+      resolvedAuto.documentation?.value.includes("List")
         && resolvedAuto.additionalTextEdits?.length === 1,
       JSON.stringify(resolvedAuto));
     const frob = autoItems.find((i) => i.label === "frobnicate");
@@ -2747,19 +3052,19 @@ fn main(): i32 {
         && frob.additionalTextEdits?.[0]?.newText ===
           "const autohelper = @import(\"./autohelper\")\n",
       JSON.stringify(frob));
-    const aliasItems = await completionAt("comp_auto_alias.va", "const x = list_", 15);
-    const aliased = aliasItems.find((i) => i.label === "cols.list_init");
+    const aliasItems = await completionAt("comp_auto_alias.va", "const x = Lis", 13);
+    const aliased = aliasItems.find((i) => i.label === "cols.List");
     check("already imported module offered under existing alias, no edit",
       aliased !== undefined && aliased.additionalTextEdits === undefined
-        && aliased.filterText === "list_init"
-        && !aliasItems.some((i) => i.label === "list_init"
+        && aliased.filterText === "List"
+        && !aliasItems.some((i) => i.label === "List"
           && i.detail.includes("import collections")),
       JSON.stringify(aliased));
-    const collisionItems = await completionAt("comp_auto_collision.va", "const x = list_", 15);
-    const collided = collisionItems.find((i) => i.label === "list_init"
+    const collisionItems = await completionAt("comp_auto_collision.va", "const x = Lis", 13);
+    const collided = collisionItems.find((i) => i.label === "List"
       && i.detail.includes("import collections"));
     check("auto-import alias avoids taken name",
-      collided?.insertText === "collections_pkg.list_init"
+      collided?.insertText === "collections_pkg.List"
         && collided.additionalTextEdits?.[0]?.newText ===
           "const collections_pkg = @import(\"collections\")\n",
       JSON.stringify(collided));
@@ -2991,7 +3296,7 @@ fn main(): i32 {
     check("unknown name diagnostic gone after typo fix",
       !typoDiags.some((d) => d.code === "E0200"), JSON.stringify(typoDiags));
 
-    const autoImportText = 'fn main(): i32 {\n    println("hi")\n    return 0\n}\n';
+    const autoImportText = 'fn main(): i32 {\n    _ = println("hi")\n    return 0\n}\n';
     await openActionDoc("actions_autoimport.va", autoImportText);
     const autoImportActions = await actionsAt(
       "actions_autoimport.va", autoImportText, "println", 1);
@@ -3000,7 +3305,7 @@ fn main(): i32 {
     check("quick fix imports module for unknown member name",
       Boolean(autoImportFix)
         && applyAction(autoImportText, "actions_autoimport.va", autoImportFix)
-          === 'const fmt = @import("fmt")\nfn main(): i32 {\n    fmt.println("hi")\n    return 0\n}\n',
+          === 'const fmt = @import("fmt")\nfn main(): i32 {\n    _ = fmt.println("hi")\n    return 0\n}\n',
       JSON.stringify(autoImportActions.map((a) => a.title)));
     const autoImportDiags = await changeActionDoc("actions_autoimport.va",
       applyAction(autoImportText, "actions_autoimport.va", autoImportFix));
@@ -3490,16 +3795,16 @@ fn main(): i32 {
       navAt("nav_main.va", navMain, "collections.List", 13));
     check("implementation of type function instantiation is its template",
       listImpl?.length === 1
-        && listImpl[0].uri.endsWith("stdlib/collections/lib.va"),
+        && listImpl[0].uri.endsWith("stdlib/collections/src/list.va"),
       JSON.stringify(listImpl));
     const writerImpl = await request("textDocument/implementation",
       navAt("nav_main.va", navMain, "w: io.Writer", 6));
-    const ioText = writerImpl?.length
-      ? readFileSync(new URL(writerImpl[0].uri), "utf8").split("\n") : [];
     check("implementation of io.Writer lists its providers",
       writerImpl?.length >= 3
-        && writerImpl.every((l) => l.uri.endsWith("stdlib/io/lib.va"))
-        && writerImpl.some((l) => ioText[l.range.start.line].includes("fn stdout")),
+        && writerImpl.every((l) => l.uri.includes("stdlib/io/"))
+        && writerImpl.some((l) =>
+          readFileSync(new URL(l.uri), "utf8").split("\n")[l.range.start.line]
+            .includes("fn stdout")),
       JSON.stringify(writerImpl));
     check("implementation of ordinary function is null",
       (await request("textDocument/implementation",
@@ -3555,7 +3860,7 @@ fn main(): i32 {
         && l.tooltip === "fn helper(n: i32): i32"),
       JSON.stringify(links));
     check("document link for doc-comment stdlib name",
-      links.some((l) => l.target.includes("stdlib/collections/lib.va#")),
+      links.some((l) => l.target.includes("stdlib/collections/src/list.va#")),
       JSON.stringify(links));
     check("document link for URL in comment",
       Boolean(linkFor("https://example.com/docs")),
@@ -4528,11 +4833,11 @@ fn main(): i32 {
 
   // Standalone binary, project outside the repository, workspace
   // folder at the repository root: standard library definitions must
-  // still land in stdlib/<pkg>/index.va, found through the workspace
+  // still land in stdlib/<pkg>/lib.va and its src files, found through the workspace
   // root rather than the executable location. This is the layout a
   // user gets when the va binary is copied onto PATH on its own.
   const repoRoot = resolve(here, "..", "..", "..");
-  if (existsSync(join(repoRoot, "stdlib", "collections", "lib.va"))) {
+  if (existsSync(join(repoRoot, "stdlib", "collections", "src", "list.va"))) {
     const copyBin = join(dir, "va-copy");
     copyFileSync(vaBin, copyBin);
     chmodSync(copyBin, 0o755);
@@ -4617,13 +4922,13 @@ fn main(): i32 {
         },
       });
       await sleep(300);
-      const soloPush = await soloDefinition("collections.push", 12);
+      const soloPush = await soloDefinition("collections.List", 12);
       check("standalone binary finds stdlib through workspace folder",
-        soloPush?.uri === pathToFileURL(join(repoRoot, "stdlib", "collections", "lib.va")).href,
+        soloPush?.uri === pathToFileURL(join(repoRoot, "stdlib", "collections", "src", "list.va")).href,
         JSON.stringify(soloPush));
-      const pushLine = readFileSync(join(repoRoot, "stdlib", "collections", "lib.va"), "utf8")
+      const pushLine = readFileSync(join(repoRoot, "stdlib", "collections", "src", "list.va"), "utf8")
         .split("\n")[soloPush.range.start.line];
-      check("collections.push lands on its declaration", pushLine.includes("pub fn push"), pushLine);
+      check("collections.List lands on its declaration", pushLine.includes("pub fn List"), pushLine);
       const soloPrintln = await soloDefinition("fmt.println", 4);
       check("standalone binary fmt.println opens fmt package",
         soloPrintln?.uri === pathToFileURL(join(repoRoot, "stdlib", "fmt", "lib.va")).href,

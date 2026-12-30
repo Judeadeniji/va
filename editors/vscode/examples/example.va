@@ -40,7 +40,7 @@ fn describe(color: Color): str {
     }
 }
 
-fn sum_slice(values: []i32): i32 {
+fn sum_slice(values: []const i32): i32 {
     var total: i32 = 0
     for value in values { total += value }
     return total
