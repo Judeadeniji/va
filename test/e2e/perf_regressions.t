@@ -654,3 +654,32 @@ same element in every mode.
   > EOF
   $ ../../src/main.exe run --release-fast checked_loop_overflow.va 2>&1 | head -1; true
   thread 0 panicked: integer overflow at checked_loop_overflow.va:4:26
+
+Hosted handle returns through package re-exports: the caller sees
+fs.File while the declaration lives in fs/src/handle.va, and both
+must agree on the union layout or open/create/spawn return garbage.
+
+  $ cat > hosted_handles.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > const process = @import("process")
+  > const mem = @import("mem")
+  > const fmt = @import("fmt")
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     fs.write_file(bd, "hosted.txt", mem.bytes_from_str("hello"))?
+  >     const file = fs.open(bd, "hosted.txt")?
+  >     _ = file.close()
+  >     const created = fs.create(bd, "hosted2.txt")?
+  >     _ = created.close()
+  >     var args: [0]str
+  >     const child = process.spawn(bd, "/bin/true", args[0..0])?
+  >     _ = process.wait(bd, child)
+  >     fmt.println("ok")?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run hosted_handles.va
+  ok
+  $ ../../src/main.exe run --release-fast hosted_handles.va
+  ok

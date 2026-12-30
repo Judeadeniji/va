@@ -33,9 +33,31 @@ let decl_name = function
   | Mir.Decl_enum (n, _, _, _) -> n
   | Mir.Decl_alias (n, _) -> n
 
+(* A type reached through a package entry re-export carries the
+   package-qualified path ([fs; File]) while its declaration is keyed
+   by the defining module ([fs/src/handle.va; File]). Both name the
+   same declaration: match on the type name plus a defining prefix
+   that is the package itself or a module inside it. Without this,
+   the caller fell back to the unknown-named layout ({ptr, i64})
+   while the callee returned the real handle layout, so hosted
+   handle returns (fs.open, process.spawn) had mismatched union
+   ABIs at the call site. *)
+let decl_key_matches path key =
+  match (path, String.split_on_char '\x00' key) with
+  | [ pkg; name ], [ prefix; decl_name ] ->
+      name = decl_name
+      && (prefix = pkg || String.starts_with ~prefix:(pkg ^ "/") prefix)
+  | _ -> Mir.decl_key path = key
+
 let decl_of ctx path =
   let key = Mir.decl_key path in
-  List.find_opt (fun d -> decl_name d = key) ctx.decls
+  match List.find_opt (fun d -> decl_name d = key) ctx.decls with
+  | Some _ as found -> found
+  | None -> (
+      let matches =
+        List.filter (fun d -> decl_key_matches path (decl_name d)) ctx.decls
+      in
+      match matches with [ only ] -> Some only | _ -> None)
 
 let rec resolve_alias ctx ty =
   match ty with
@@ -136,9 +158,12 @@ let variant_index ctx ty path =
    stay distinguishable. Absent decl (surface-only contexts) keeps
    the historical base 0. *)
 let error_tag_base ctx enum_name =
+  let path = String.split_on_char '\x00' enum_name in
   let rec go acc = function
     | [] -> 0
-    | Mir.Decl_enum (n, _, true, variants) :: _ when n = enum_name -> acc
+    | Mir.Decl_enum (n, _, true, variants) :: _
+      when n = enum_name || decl_key_matches path n ->
+        acc
     | Mir.Decl_enum (_, _, true, variants) :: rest ->
         go (acc + List.length variants) rest
     | Mir.Decl_enum (_, _, false, _) :: rest -> go acc rest
