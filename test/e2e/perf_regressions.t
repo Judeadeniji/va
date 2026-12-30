@@ -151,9 +151,10 @@ Printing: one formatted call, long output flushes without truncation.
 
 Call overhead: known callees are called directly, functions that cannot
 panic skip the frame record and panic-flag check, and release modes run
-the optimizer. Panics still unwind through direct calls; release backtraces
-record directly-panicking frames and entry roots, so pure
-forwarding frames like middle are omitted, closures still capture, and frame slices still work.
+the optimizer. Panics still unwind through direct calls; the backtrace
+lists the panicking chain and main (a non-panicking tail-call frame
+like middle is elided), closures still capture, and frame slices
+still work.
 
   $ cat > panic_chain.va <<'EOF'
   > const fmt = @import("fmt")
