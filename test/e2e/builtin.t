@@ -134,7 +134,7 @@ M2 pruning: mixed conditions, checked dead branches, top-level if.
   linux run exit=0
   $ ../../src/main.exe check --target x86_64-windows pkg/main.va >pkg.out 2>&1; echo "windows exit=$?"; head -1 pkg.out
   windows exit=1
-  error[E0202]: unknown import "./windows_impl.va" from pkg/main.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+  error[E0202]: unknown import "./windows_impl.va" from pkg/main.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
 
 A non-declaration statement in a top-level `if` is an error in the
 taken branch, skipped in a target-proven dead branch, and still an

@@ -193,7 +193,7 @@ ones when color is on, and stay plain when it is off:
 
   $ printf 'const x = @import("./nope")\nfn main(): i32 { return 0 }\n' > imp.va
   $ ../../src/main.exe dump --color always imp.va 2>&1 | sed -n 's/\x1b/E/gp'
-  E[1;31merrorE[0m[E[2mE0202E[0m]: unknown import "./nope" from imp.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+  E[1;31merrorE[0m[E[2mE0202E[0m]: unknown import "./nope" from imp.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
   $ ../../src/main.exe dump --color never imp.va 2>&1
-  error[E0202]: unknown import "./nope" from imp.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+  error[E0202]: unknown import "./nope" from imp.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
   [1]

@@ -183,7 +183,7 @@ manifest, no standard library package of that name.
 
 ```text
 error[E0202]: unknown import "nope" from main.va: no such file,
-manifest dependency, or stdlib package. Check the path, or declare it
+manifest dependency, [alias] target, or stdlib package. Check the path, or declare it
 in va.toml
 ```
 

@@ -78,7 +78,7 @@ uniform return inference (private and pub, mutual recursion).
   > fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check badimport.va 2>&1 | head -1
-  error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+  error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
   $ mkdir -p dep/src app/src
   $ printf 'pub fn value(): i32 { return 7 }\n' > dep/src/lib.va
   $ cat > app/va.toml <<'EOF'

@@ -44,7 +44,7 @@ Some diagnostics have no span. An unknown import, for example, is one line
 with no snippet, because there is no single token to blame:
 
 ```text
-error[E0202]: unknown import "nosuchpkg" from casc.va: no such file, manifest dependency, or stdlib package. Check the path, or declare it in va.toml
+error[E0202]: unknown import "nosuchpkg" from casc.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
 ```
 
 Notice what did not happen: the code that used the missing module did not
