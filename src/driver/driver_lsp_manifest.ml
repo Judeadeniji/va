@@ -142,14 +142,19 @@ let snippet_for (k : Schema.key) =
   | Schema.String_array | Schema.Target_array -> k.Schema.kname ^ " = [\"$1\"]"
   | Schema.Table | Schema.Dependency -> k.Schema.kname ^ " = { $1 }"
 
+(* Prose first, concrete example under it, in hover and completion
+   documentation alike. *)
+let doc_with_example doc example = doc ^ "\n\n```toml\n" ^ example ^ "\n```"
+
 let key_item (k : Schema.key) =
   item
     ~detail:(Schema.kind_name k.Schema.kkind)
-    ~documentation:(k.Schema.kdoc ^ "\n\n`" ^ k.Schema.kexample ^ "`")
+    ~documentation:(doc_with_example k.Schema.kdoc k.Schema.kexample)
     ~insert:(snippet_for k) k.Schema.kname
 
 let section_item (s : Schema.section) =
-  item ~kind:9 ~detail:"section" ~documentation:s.Schema.sdoc
+  item ~kind:9 ~detail:"section"
+    ~documentation:(doc_with_example s.Schema.sdoc s.Schema.sexample)
     ~insert:(s.Schema.sname ^ "]\n$0") s.Schema.sname
 
 let target_triples =
@@ -278,7 +283,9 @@ let completion ~uri text offset =
         key_items
         @ List.map
             (fun s ->
-              item ~kind:9 ~detail:"section" ~documentation:s.Schema.sdoc
+              item ~kind:9 ~detail:"section"
+                ~documentation:
+                  (doc_with_example s.Schema.sdoc s.Schema.sexample)
                 ~insert:("[" ^ s.Schema.sname ^ "]\n$0")
                 ("[" ^ s.Schema.sname ^ "]"))
             (List.filter (fun s -> s.Schema.sdeprecated = None) Schema.sections)
@@ -292,7 +299,7 @@ let hover_text value =
     [ ("contents", JObj [ ("kind", JStr "markdown"); ("value", JStr value) ]) ]
 
 let key_hover (k : Schema.key) =
-  "```toml\n" ^ k.Schema.kexample ^ "\n```\n\n" ^ k.Schema.kdoc
+  doc_with_example k.Schema.kdoc k.Schema.kexample
   ^
   match k.Schema.kdeprecated with
   | Some note -> "\n\nDeprecated: " ^ note ^ "."
@@ -311,7 +318,7 @@ let hover ~uri:_ text offset =
       | [ name ] -> (
           match Schema.find_section name with
           | Some sec ->
-              hover_text ("```toml\n[" ^ name ^ "]\n```\n\n" ^ sec.Schema.sdoc)
+              hover_text (doc_with_example sec.Schema.sdoc sec.Schema.sexample)
           | None -> JNull)
       | _ -> JNull)
   | None -> (
@@ -347,6 +354,11 @@ let hover ~uri:_ text offset =
 
 let document_symbols text =
   let doc = Parse.scan text in
+  (* A nameless section ([]) or key ("" = 1) has no outline name;
+     DocumentSymbol.name must be non-empty, and one falsy name makes
+     VS Code reject every symbol in the file. Diagnostics already
+     flag the invalid manifest, so the outline just skips them. *)
+  let named path = path <> [] && List.for_all (fun part -> part <> "") path in
   let entry_symbol e =
     JObj
       [
@@ -357,13 +369,17 @@ let document_symbols text =
       ]
   in
   let root_entries =
-    List.filter (fun e -> e.Parse.esection = []) doc.Parse.entries
+    List.filter
+      (fun e -> e.Parse.esection = [] && named e.Parse.ekey)
+      doc.Parse.entries
   in
   List.map entry_symbol root_entries
   @ List.map
       (fun s ->
         let children =
-          List.filter (fun e -> e.Parse.esection = s.Parse.spath) doc.entries
+          List.filter
+            (fun e -> e.Parse.esection = s.Parse.spath && named e.Parse.ekey)
+            doc.entries
         in
         JObj
           [
@@ -373,7 +389,7 @@ let document_symbols text =
             ("selectionRange", range text s.Parse.sname_span);
             ("children", JArr (List.map entry_symbol children));
           ])
-      doc.Parse.sections
+      (List.filter (fun s -> named s.Parse.spath) doc.Parse.sections)
 
 let location_of_path path =
   JObj

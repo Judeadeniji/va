@@ -2,6 +2,7 @@ open Va_base
 open Driver_lsp_json
 open Driver_lsp_decls
 open Driver_lsp_resolve
+open Driver_lsp_route
 
 (* Language server: JSON-RPC over stdio, UTF-16 positions on the wire,
    UTF-8 byte offsets inside (Driver_lsp_pos). Analysis reuses the
@@ -20,6 +21,14 @@ let run ~target ~format_source =
      the buffer it would edit. Equal versions still apply: some
      clients reuse a version, and refusing would desync worse. *)
   let versions = ref [] in
+  (* Document kind per open URI, from the didOpen languageId and
+     file name (Driver_lsp_route). Manifest buffers get manifest
+     features only, foreign buffers (any other .toml, or a non-VA
+     languageId) get nothing, whatever a client sends. *)
+  let kinds = ref [] in
+  let kind_of uri =
+    Option.value (List.assoc_opt uri !kinds) ~default:(kind_of_uri uri)
+  in
   (* Which refresh requests the client declared support for at
      initialize. Sending one the client never declared is a
      protocol error, so each is gated on its own flag. *)
@@ -121,6 +130,19 @@ let run ~target ~format_source =
     (uri, text, Driver_lsp_pos.offset_of_position text line character)
   in
   let handle method_ id is_request params =
+    (* Routing gates: VA-only features answer [empty] for manifest
+       and foreign documents; manifest features answer only for
+       va.toml. *)
+    let va_or uri empty compute =
+      respond id (if kind_of uri <> Va then empty else compute ())
+    in
+    let by_kind uri ~manifest ~va ~foreign =
+      respond id
+        (match kind_of uri with
+        | Manifest -> manifest ()
+        | Va -> va ()
+        | Foreign -> foreign)
+    in
     match method_ with
     | "initialize" ->
         roots := Driver_lsp_pos.workspace_roots_of_params params;
@@ -156,43 +178,53 @@ let run ~target ~format_source =
         if is_request then respond id JNull
     | "exit" -> raise Exit
     | "textDocument/didOpen" -> (
-        match Driver_lsp_sync.did_open ~documents ~versions params with
-        | Some (uri, text) ->
-            Driver_lsp_lens.invalidate lens_cache;
-            publish_with_dependents uri text
-        | None -> ())
+        let uri = uri_of_params params in
+        let td = Option.value (field "textDocument" params) ~default:JNull in
+        let language_id = Option.bind (field "languageId" td) as_string in
+        let kind = classify ~language_id uri in
+        kinds := (uri, kind) :: List.remove_assoc uri !kinds;
+        match kind with
+        | Foreign ->
+            (* Not ours. Publish an empty diagnostic set once so
+               stale VA diagnostics from an older server clear, then
+               never store or analyze the buffer. *)
+            send (empty_diagnostics uri)
+        | Manifest | Va -> (
+            match Driver_lsp_sync.did_open ~documents ~versions params with
+            | Some (uri, text) ->
+                Driver_lsp_lens.invalidate lens_cache;
+                publish_with_dependents uri text
+            | None -> ()))
     | "textDocument/didChange" -> (
-        match Driver_lsp_sync.did_change ~documents ~versions params with
-        | Some (uri, text) ->
-            Driver_lsp_lens.invalidate lens_cache;
-            publish_with_dependents uri text
-        | None -> ())
+        if kind_of (uri_of_params params) = Foreign then ()
+        else
+          match Driver_lsp_sync.did_change ~documents ~versions params with
+          | Some (uri, text) ->
+              Driver_lsp_lens.invalidate lens_cache;
+              publish_with_dependents uri text
+          | None -> ())
     | "textDocument/didSave" ->
         let uri = uri_of_params params in
-        let text =
-          match Option.bind (field "text" params) as_string with
-          | Some t ->
-              documents := (uri, t) :: List.remove_assoc uri !documents;
-              t
-          | None -> Option.value (List.assoc_opt uri !documents) ~default:""
-        in
-        Driver_lsp_lens.invalidate lens_cache;
-        publish_with_dependents uri text
+        if kind_of uri <> Foreign then (
+          let text =
+            match Option.bind (field "text" params) as_string with
+            | Some t ->
+                documents := (uri, t) :: List.remove_assoc uri !documents;
+                t
+            | None -> Option.value (List.assoc_opt uri !documents) ~default:""
+          in
+          Driver_lsp_lens.invalidate lens_cache;
+          publish_with_dependents uri text)
     | "textDocument/didClose" ->
         let uri = uri_of_params params in
         documents := List.remove_assoc uri !documents;
         versions := List.remove_assoc uri !versions;
+        kinds := List.remove_assoc uri !kinds;
         Driver_lsp_lens.invalidate lens_cache;
         Driver_lsp_publish.dependents publisher ~send ~roots:!roots
           ~documents:!documents ~target ~changed_uri:uri;
         Driver_lsp_publish.forget publisher ~uri;
-        send
-          (JObj
-             [
-               ("jsonrpc", JStr "2.0");
-               ("method", JStr "textDocument/publishDiagnostics");
-               ("params", JObj [ ("uri", JStr uri); ("diagnostics", JArr []) ]);
-             ])
+        send (empty_diagnostics uri)
     | "workspace/didChangeWorkspaceFolders" ->
         roots := Driver_lsp_pos.apply_workspace_folder_change !roots params;
         Driver_lsp_publish.republish_all publisher ~send ~roots:!roots
@@ -220,9 +252,9 @@ let run ~target ~format_source =
     | "textDocument/formatting" ->
         let uri, text, _ = doc_params params in
         (* No manifest formatter: reformatting user TOML would
-           destroy comments and layout choices. *)
-        if Driver_lsp_manifest_parse.is_manifest_uri uri then
-          respond id (JArr [])
+           destroy comments and layout choices. Foreign documents
+           are not ours to format either. *)
+        if kind_of uri <> Va then respond id (JArr [])
         else
           let formatted = format_source text in
           respond id
@@ -236,119 +268,124 @@ let run ~target ~format_source =
                    ];
                ])
     | "textDocument/rangeFormatting" ->
-        let _uri, text, _ = doc_params params in
-        respond id
-          (JArr
-             (Driver_lsp_format.range_edits ~format_source text
-                (range_offsets text params)))
+        let uri, text, _ = doc_params params in
+        va_or uri (JArr []) (fun () ->
+            JArr
+              (Driver_lsp_format.range_edits ~format_source text
+                 (range_offsets text params)))
     | "textDocument/onTypeFormatting" ->
-        let _uri, text, offset = doc_params params in
-        let ch =
-          Option.value (Option.bind (field "ch" params) as_string) ~default:""
-        in
-        let options = Option.value (field "options" params) ~default:JNull in
-        let tab_size =
-          Option.value (Option.bind (field "tabSize" options) as_int) ~default:4
-        in
-        let insert_spaces =
-          match field "insertSpaces" options with
-          | Some (JBool b) -> b
-          | _ -> true
-        in
-        respond id
-          (JArr
-             (Driver_lsp_format.on_type_edits target text offset ~ch ~tab_size
-                ~insert_spaces))
+        let uri, text, offset = doc_params params in
+        if kind_of uri <> Va then respond id (JArr [])
+        else
+          let ch =
+            Option.value (Option.bind (field "ch" params) as_string) ~default:""
+          in
+          let options = Option.value (field "options" params) ~default:JNull in
+          let tab_size =
+            Option.value
+              (Option.bind (field "tabSize" options) as_int)
+              ~default:4
+          in
+          let insert_spaces =
+            match field "insertSpaces" options with
+            | Some (JBool b) -> b
+            | _ -> true
+          in
+          respond id
+            (JArr
+               (Driver_lsp_format.on_type_edits target text offset ~ch ~tab_size
+                  ~insert_spaces))
     | "textDocument/hover" ->
         let uri, text, offset = doc_params params in
-        if Driver_lsp_manifest_parse.is_manifest_uri uri then
-          respond id (Driver_lsp_manifest.hover ~uri text offset)
-        else
-          respond id
-            (Driver_lsp_goto.hover
-               ~cache:(Driver_lsp_publish.cache publisher)
-               ~roots:!roots ~documents:!documents ~target ~uri text offset)
+        by_kind uri ~foreign:JNull
+          ~manifest:(fun () -> Driver_lsp_manifest.hover ~uri text offset)
+          ~va:(fun () ->
+            Driver_lsp_goto.hover
+              ~cache:(Driver_lsp_publish.cache publisher)
+              ~roots:!roots ~documents:!documents ~target ~uri text offset)
     | "textDocument/definition" ->
         let uri, text, offset = doc_params params in
-        if Driver_lsp_manifest_parse.is_manifest_uri uri then
-          respond id (Driver_lsp_manifest.definition ~uri text offset)
-        else
-          respond id
-            (Driver_lsp_goto.definition ~roots:!roots ~documents:!documents
-               ~target ~uri text offset)
+        by_kind uri ~foreign:JNull
+          ~manifest:(fun () -> Driver_lsp_manifest.definition ~uri text offset)
+          ~va:(fun () ->
+            Driver_lsp_goto.definition ~roots:!roots ~documents:!documents
+              ~target ~uri text offset)
     | "textDocument/typeDefinition" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_goto.type_definition ~roots:!roots ~documents:!documents
-             ~target ~uri text offset)
+        va_or uri JNull (fun () ->
+            Driver_lsp_goto.type_definition ~roots:!roots ~documents:!documents
+              ~target ~uri text offset)
     | "textDocument/references" -> (
         let uri, text, offset = doc_params params in
-        let include_declaration =
-          match field "context" params with
-          | Some context -> (
-              match field "includeDeclaration" context with
-              | Some (JBool b) -> b
-              | _ -> true)
-          | None -> true
-        in
-        match
-          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
-            uri text offset
-        with
-        | None -> respond id (JArr [])
-        | Some info ->
-            respond id
-              (Driver_lsp_refs.locations_json ~include_declaration info
-                 (Driver_lsp_refs.occurrences_of ~roots:!roots
-                    ~documents:!documents ~target uri text info)))
+        if kind_of uri <> Va then respond id (JArr [])
+        else
+          let include_declaration =
+            match field "context" params with
+            | Some context -> (
+                match field "includeDeclaration" context with
+                | Some (JBool b) -> b
+                | _ -> true)
+            | None -> true
+          in
+          match
+            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
+              ~target uri text offset
+          with
+          | None -> respond id (JArr [])
+          | Some info ->
+              respond id
+                (Driver_lsp_refs.locations_json ~include_declaration info
+                   (Driver_lsp_refs.occurrences_of ~roots:!roots
+                      ~documents:!documents ~target uri text info)))
     | "textDocument/prepareRename" -> (
         let uri, text, offset = doc_params params in
-        match
-          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
-            uri text offset
-        with
-        | Some info when Driver_lsp_refs.renameable info ->
-            let start, stop = info.Driver_lsp_refs.word_span in
-            respond id
-              (JObj
-                 [
-                   ("range", Driver_lsp_pos.range_json text start stop);
-                   ("placeholder", JStr info.Driver_lsp_refs.word);
-                 ])
-        | _ -> respond id JNull)
+        if kind_of uri <> Va then respond id JNull
+        else
+          match
+            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
+              ~target uri text offset
+          with
+          | Some info when Driver_lsp_refs.renameable info ->
+              let start, stop = info.Driver_lsp_refs.word_span in
+              respond id
+                (JObj
+                   [
+                     ("range", Driver_lsp_pos.range_json text start stop);
+                     ("placeholder", JStr info.Driver_lsp_refs.word);
+                   ])
+          | _ -> respond id JNull)
     | "textDocument/rename" -> (
         let uri, text, offset = doc_params params in
-        let new_name =
-          Option.value
-            (Option.bind (field "newName" params) as_string)
-            ~default:""
-        in
-        match
-          Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents ~target
-            uri text offset
-        with
-        | Some info when Driver_lsp_refs.renameable info && new_name <> "" ->
-            respond id
-              (Driver_lsp_refs.workspace_edit_json info ~new_name
-                 (Driver_lsp_refs.occurrences_of ~roots:!roots
-                    ~documents:!documents ~target uri text info))
-        | _ -> respond id JNull)
+        if kind_of uri <> Va then respond id JNull
+        else
+          let new_name =
+            Option.value
+              (Option.bind (field "newName" params) as_string)
+              ~default:""
+          in
+          match
+            Driver_lsp_refs.target_at ~roots:!roots ~documents:!documents
+              ~target uri text offset
+          with
+          | Some info when Driver_lsp_refs.renameable info && new_name <> "" ->
+              respond id
+                (Driver_lsp_refs.workspace_edit_json info ~new_name
+                   (Driver_lsp_refs.occurrences_of ~roots:!roots
+                      ~documents:!documents ~target uri text info))
+          | _ -> respond id JNull)
     | "textDocument/completion" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (JObj
-             [
-               ("isIncomplete", JBool false);
-               ( "items",
-                 JArr
-                   (if Driver_lsp_manifest_parse.is_manifest_uri uri then
-                      Driver_lsp_manifest.completion ~uri text offset
-                    else
-                      Driver_lsp_complete.completion
-                        ~cache:(Driver_lsp_publish.cache publisher)
-                        ~roots:!roots ~documents:!documents ~uri target text
-                        offset) );
-             ])
+        let items items =
+          JObj [ ("isIncomplete", JBool false); ("items", JArr items) ]
+        in
+        by_kind uri ~foreign:(items [])
+          ~manifest:(fun () ->
+            items (Driver_lsp_manifest.completion ~uri text offset))
+          ~va:(fun () ->
+            items
+              (Driver_lsp_complete.completion
+                 ~cache:(Driver_lsp_publish.cache publisher)
+                 ~roots:!roots ~documents:!documents ~uri target text offset))
     | "completionItem/resolve" ->
         respond id
           (Driver_lsp_complete.resolve_item
@@ -356,20 +393,19 @@ let run ~target ~format_source =
              ~roots:!roots ~documents:!documents ~target params)
     | "textDocument/signatureHelp" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_complete.signature_help
-             ~cache:(Driver_lsp_publish.cache publisher)
-             ~roots:!roots ~documents:!documents ~uri target text offset)
+        va_or uri JNull (fun () ->
+            Driver_lsp_complete.signature_help
+              ~cache:(Driver_lsp_publish.cache publisher)
+              ~roots:!roots ~documents:!documents ~uri target text offset)
     | "textDocument/documentSymbol" ->
         let uri, text, _ = doc_params params in
-        respond id
-          (JArr
-             (if Driver_lsp_manifest_parse.is_manifest_uri uri then
-                Driver_lsp_manifest.document_symbols text
-              else
-                Driver_lsp_symbols.document_symbols
-                  ~cache:(Driver_lsp_publish.cache publisher)
-                  ~roots:!roots ~documents:!documents ~uri target text))
+        by_kind uri ~foreign:(JArr [])
+          ~manifest:(fun () -> JArr (Driver_lsp_manifest.document_symbols text))
+          ~va:(fun () ->
+            JArr
+              (Driver_lsp_symbols.document_symbols
+                 ~cache:(Driver_lsp_publish.cache publisher)
+                 ~roots:!roots ~documents:!documents ~uri target text))
     | "workspace/symbol" ->
         let query =
           Option.value
@@ -380,86 +416,73 @@ let run ~target ~format_source =
           (JArr
              (Driver_lsp_symbols.workspace_symbols
                 ~cache:(Driver_lsp_publish.cache publisher)
-                ~roots:!roots ~documents:!documents target query))
+                ~roots:!roots
+                ~documents:
+                  (List.filter (fun (uri, _) -> kind_of uri = Va) !documents)
+                target query))
     | "textDocument/inlayHint" ->
         let uri, text, _ = doc_params params in
-        let range = range_offsets text params in
-        let hints =
-          Driver_lsp_types.inlay_hints
-            ~cache:(Driver_lsp_publish.cache publisher)
-            ~roots:!roots ~documents:!documents ~uri ~target text ~range
-        in
-        let lo, hi = range in
-        let intrinsic_hints =
-          Driver_lsp_intrinsics.argument_hints target text
-          |> List.filter (fun (offset, _, _) -> lo <= offset && offset <= hi)
-          |> List.map (fun (offset, _, label) ->
-              let line, character =
-                Driver_lsp_pos.position_of_offset text offset
-              in
-              JObj
-                [
-                  ( "position",
-                    JObj
-                      [
-                        ("line", JNum (float_of_int line));
-                        ("character", JNum (float_of_int character));
-                      ] );
-                  ("label", JStr label);
-                  ("kind", JNum 2.0);
-                  ("paddingLeft", JBool false);
-                  ("paddingRight", JBool true);
-                ])
-        in
-        respond id (JArr (hints @ intrinsic_hints))
+        va_or uri (JArr []) (fun () ->
+            JArr
+              (Driver_lsp_types.inlay_hints
+                 ~cache:(Driver_lsp_publish.cache publisher)
+                 ~roots:!roots ~documents:!documents ~uri ~target text
+                 ~range:(range_offsets text params)))
     | "textDocument/documentHighlight" -> (
         let uri, text, offset = doc_params params in
-        match Driver_lsp_pos.word_at text offset with
-        | None -> respond id (JArr [])
-        | Some (word, _, _) ->
-            respond id
-              (JArr
-                 (Driver_lsp_scan.occurrences target text word
-                 |> List.map (fun (start, stop) ->
-                     JObj
-                       [
-                         ("range", Driver_lsp_pos.range_json text start stop);
-                         ( "kind",
-                           JNum
-                             (float_of_int
-                                (Driver_lsp_scan.highlight_kind target text
-                                   start)) );
-                       ]))))
+        if kind_of uri <> Va then respond id (JArr [])
+        else
+          match Driver_lsp_pos.word_at text offset with
+          | None -> respond id (JArr [])
+          | Some (word, _, _) ->
+              respond id
+                (JArr
+                   (Driver_lsp_scan.occurrences target text word
+                   |> List.map (fun (start, stop) ->
+                       JObj
+                         [
+                           ("range", Driver_lsp_pos.range_json text start stop);
+                           ( "kind",
+                             JNum
+                               (float_of_int
+                                  (Driver_lsp_scan.highlight_kind target text
+                                     start)) );
+                         ]))))
     | "textDocument/foldingRange" ->
-        let _uri, text, _ = doc_params params in
-        respond id (JArr (Driver_lsp_scan.folding_ranges target text))
+        let uri, text, _ = doc_params params in
+        va_or uri (JArr []) (fun () ->
+            JArr (Driver_lsp_scan.folding_ranges target text))
     | "textDocument/selectionRange" ->
-        let _uri, text, _ = doc_params params in
-        let positions =
-          match field "positions" params with
-          | Some (JArr positions) -> positions
-          | _ -> []
-        in
-        respond id
-          (JArr
-             (List.map
-                (fun pos ->
-                  let line =
-                    Option.value
-                      (Option.bind (field "line" pos) as_int)
-                      ~default:0
-                  in
-                  let character =
-                    Option.value
-                      (Option.bind (field "character" pos) as_int)
-                      ~default:0
-                  in
-                  Driver_lsp_scan.selection_range target text
-                    (Driver_lsp_pos.offset_of_position text line character))
-                positions))
+        let uri, text, _ = doc_params params in
+        if kind_of uri <> Va then respond id JNull
+        else
+          let positions =
+            match field "positions" params with
+            | Some (JArr positions) -> positions
+            | _ -> []
+          in
+          respond id
+            (JArr
+               (List.map
+                  (fun pos ->
+                    let line =
+                      Option.value
+                        (Option.bind (field "line" pos) as_int)
+                        ~default:0
+                    in
+                    let character =
+                      Option.value
+                        (Option.bind (field "character" pos) as_int)
+                        ~default:0
+                    in
+                    Driver_lsp_scan.selection_range target text
+                      (Driver_lsp_pos.offset_of_position text line character))
+                  positions))
     | "textDocument/semanticTokens/full" ->
         let uri, text, _ = doc_params params in
-        respond id (Driver_lsp_semantic.full semantic_cache ~uri target text)
+        va_or uri
+          (JObj [ ("data", JArr []) ])
+          (fun () -> Driver_lsp_semantic.full semantic_cache ~uri target text)
     | "textDocument/semanticTokens/full/delta" ->
         let uri, text, _ = doc_params params in
         let previous_result_id =
@@ -467,14 +490,18 @@ let run ~target ~format_source =
             (Option.bind (field "previousResultId" params) as_string)
             ~default:""
         in
-        respond id
-          (Driver_lsp_semantic.full_delta semantic_cache ~uri
-             ~previous_result_id target text)
+        va_or uri
+          (JObj [ ("data", JArr []) ])
+          (fun () ->
+            Driver_lsp_semantic.full_delta semantic_cache ~uri
+              ~previous_result_id target text)
     | "textDocument/semanticTokens/range" ->
         let uri, text, _ = doc_params params in
-        respond id
-          (Driver_lsp_semantic.range ~uri target text
-             (range_offsets text params))
+        va_or uri
+          (JObj [ ("data", JArr []) ])
+          (fun () ->
+            Driver_lsp_semantic.range ~uri target text
+              (range_offsets text params))
     | "textDocument/codeAction" ->
         let uri, text, _ = doc_params params in
         let only =
@@ -494,9 +521,9 @@ let run ~target ~format_source =
                 ~only ~format_source))
     | "textDocument/prepareCallHierarchy" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_calls.prepare ~roots:!roots ~documents:!documents ~target
-             uri text offset)
+        va_or uri (JArr []) (fun () ->
+            Driver_lsp_calls.prepare ~roots:!roots ~documents:!documents ~target
+              uri text offset)
     | "callHierarchy/incomingCalls" ->
         respond id
           (Driver_lsp_calls.incoming ~roots:!roots ~documents:!documents ~target
@@ -507,27 +534,27 @@ let run ~target ~format_source =
              params)
     | "textDocument/declaration" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_nav.declaration ~roots:!roots ~documents:!documents
-             ~target uri text offset)
+        va_or uri JNull (fun () ->
+            Driver_lsp_nav.declaration ~roots:!roots ~documents:!documents
+              ~target uri text offset)
     | "textDocument/implementation" ->
         let uri, text, offset = doc_params params in
-        respond id
-          (Driver_lsp_nav.implementation ~roots:!roots ~documents:!documents
-             ~target uri text offset)
+        va_or uri JNull (fun () ->
+            Driver_lsp_nav.implementation ~roots:!roots ~documents:!documents
+              ~target uri text offset)
     | "textDocument/codeLens" ->
         let uri, text, _ = doc_params params in
-        respond id
-          (JArr (Driver_lsp_lens.lenses ~documents:!documents ~target uri text))
+        va_or uri (JArr []) (fun () ->
+            JArr (Driver_lsp_lens.lenses ~documents:!documents ~target uri text))
     | "codeLens/resolve" ->
         respond id
           (Driver_lsp_lens.resolve lens_cache ~roots:!roots
              ~documents:!documents ~target params)
     | "textDocument/documentLink" ->
         let uri, text, _ = doc_params params in
-        respond id
-          (Driver_lsp_nav.document_links ~roots:!roots ~documents:!documents
-             ~target uri text)
+        va_or uri (JArr []) (fun () ->
+            Driver_lsp_nav.document_links ~roots:!roots ~documents:!documents
+              ~target uri text)
     | "documentLink/resolve" ->
         (* Targets are computed inline, so resolve returns the link. *)
         respond id params

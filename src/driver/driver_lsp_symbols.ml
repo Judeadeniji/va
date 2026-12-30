@@ -19,7 +19,9 @@ let symbol_kind = function
 let rec document_symbol text (decl : decl) =
   JObj
     ([
-       ("name", JStr decl.dname);
+       (* DocumentSymbol.name must be non-empty; VS Code rejects the
+          whole response over one falsy name. *)
+       ("name", JStr (if decl.dname = "" then "(unnamed)" else decl.dname));
        ("detail", JStr decl.ddetail);
        ("kind", JNum (float_of_int (symbol_kind decl.dkind)));
        ( "range",
@@ -68,7 +70,8 @@ let workspace_symbols ~cache ?(roots = []) ~documents target query =
     |> List.concat_map (fun decl -> decl :: decl.dchildren)
     |> List.filter_map (fun (decl : decl) ->
         let key = (decl.duri, decl.dname, decl.dspan.Span.start_off) in
-        if decl.dspan = Span.dummy || List.mem key !seen then None
+        if decl.dname = "" || decl.dspan = Span.dummy || List.mem key !seen then
+          None
         else if not (contains_ci decl.dname query) then None
         else (
           seen := key :: !seen;

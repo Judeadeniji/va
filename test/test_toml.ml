@@ -243,6 +243,20 @@ let%expect_test "manifest schema matches resolver" =
       probe ("dependency." ^ k.kname)
         ("[dependencies]\nfoo = { " ^ k.kexample ^ " }\n"))
     dependency_keys;
+  (* Every section and key carries a hover example, and each section
+     example is a valid manifest fragment as written. *)
+  let missing_examples =
+    List.length
+      (List.filter (fun k -> k.kexample = "") (root_keys @ dependency_keys))
+    + List.fold_left
+        (fun acc s ->
+          acc
+          + (if s.sexample = "" then 1 else 0)
+          + List.length (List.filter (fun k -> k.kexample = "") s.skeys))
+        0 sections
+  in
+  Printf.printf "missing_examples=%d\n" missing_examples;
+  List.iter (fun s -> probe ("example." ^ s.sname) (s.sexample ^ "\n")) sections;
   probe "alias.dynamic" "[alias]\nutils = \"src/utils\"\n";
   probe "root.bogus" "bogus = \"x\"\n";
   probe "targets.bogus" "[targets]\nbogus = \"x\"\n";
@@ -271,6 +285,14 @@ let%expect_test "manifest schema matches resolver" =
     dependency.branch unknown=0 errs=1
     dependency.url unknown=0 errs=0
     dependency.sha256 unknown=0 errs=1
+    missing_examples=0
+    example.package unknown=0 errs=0
+    example.dependencies unknown=0 errs=0
+    example.alias unknown=0 errs=0
+    example.link unknown=0 errs=0
+    example.native unknown=0 errs=0
+    example.targets unknown=0 errs=0
+    example.target unknown=0 errs=0
     alias.dynamic unknown=0 errs=0
     root.bogus unknown=0 errs=0
     targets.bogus unknown=1 errs=1

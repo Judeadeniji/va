@@ -318,14 +318,24 @@ let declarations ?(uri = "") target text =
           ]
       | A.Item_binding b -> binding_decls ~uri ~full:item.ispan ~doc b
       | A.Item_test t ->
-          let name =
+          let written =
             let raw = t.test_name.ltext in
             let n = String.length raw in
             if n >= 2 && raw.[0] = '"' then String.sub raw 1 (n - 2) else raw
           in
+          (* test "" is legal, but an empty declaration name breaks
+             document symbols (VS Code rejects a falsy name) and
+             completion labels, so the outline names it plainly. *)
+          let name =
+            if written = "" then
+              if t.test_bench then "(unnamed bench)" else "(unnamed test)"
+            else written
+          in
           [
             make ~uri ~kind:KTest ~name ~span:t.test_name.lspan ~full:item.ispan
-              ~detail:((if t.test_bench then "bench " else "test ") ^ name)
+              ~detail:
+                ((if t.test_bench then "bench " else "test ")
+                ^ if written = "" then "\"\"" else written)
               ~doc ();
           ]
       | A.Item_comptime _ | A.Item_invalid -> [])

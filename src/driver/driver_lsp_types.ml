@@ -482,7 +482,12 @@ let inlay_hints ~cache ~roots ~documents ~uri ~target text ~range:(lo, hi) =
         lo <= offset && offset <= hi && List.mem (offset, end_off) arg_spans)
     |> List.map (fun (offset, _, label) -> (offset, hint offset label 2 true))
   in
-  type_hints @ return_hints @ import_hints @ parameter_hints
+  let intrinsic_hints =
+    Driver_lsp_intrinsics.argument_hints target text
+    |> List.filter (fun (offset, _, _) -> lo <= offset && offset <= hi)
+    |> List.map (fun (offset, _, label) -> (offset, hint offset label 2 true))
+  in
+  type_hints @ return_hints @ import_hints @ parameter_hints @ intrinsic_hints
   |> List.sort (fun (a, _) (b, _) -> compare a b)
   |> List.map snd
 

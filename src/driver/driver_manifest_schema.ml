@@ -23,6 +23,7 @@ type key = {
 type section = {
   sname : string;
   sdoc : string;
+  sexample : string;
   skeys : key list;
   sdynamic : value_kind option;
   sdeprecated : string option;
@@ -96,6 +97,7 @@ let sections =
       sdoc =
         "Package identity. The same keys also work in the root table, which is \
          the current spelling.";
+      sexample = "[package]\nname = \"app\"\nversion = \"0.1.0\"";
       skeys =
         [
           name_key;
@@ -117,6 +119,7 @@ let sections =
       sdoc =
         "Third-party and local packages this package depends on. Standard \
          library packages need no declaration; import them directly.";
+      sexample = "[dependencies]\ngreeter = { path = \"../greeter\" }";
       skeys = dependency_keys;
       sdynamic = Some Dependency;
       sdeprecated = None;
@@ -126,6 +129,10 @@ let sections =
       sdoc =
         "Import-path shorthand: a short name for a package, module, or folder. \
          An alias is only a shorter spelling; the target keeps its identity.";
+      sexample =
+        "[alias]\n\
+         helpers = \"src/helpers\"\n\
+         # then in VA: const helpers = @import(\"helpers\")";
       skeys = [];
       sdynamic = Some Import_target;
       sdeprecated = None;
@@ -135,6 +142,7 @@ let sections =
       sdoc =
         "Everything linked into the final binary. Dependency packages' entries \
          are honored too.";
+      sexample = "[link]\nlibs = [\"m\"]";
       skeys =
         [
           key "libs" String_array
@@ -147,6 +155,7 @@ let sections =
     {
       sname = "native";
       sdoc = "Old name for [link]. Rename the section to [link].";
+      sexample = "[link]\nlibs = [\"m\"]";
       skeys =
         [
           key "libs" String_array
@@ -159,6 +168,7 @@ let sections =
     {
       sname = "targets";
       sdoc = "Declared build targets for this package.";
+      sexample = "[targets]\ndefault = \"x86_64-linux-gnu\"\ncheck = \"all\"";
       skeys =
         [
           key "default" Target_triple
@@ -179,6 +189,9 @@ let sections =
       sdoc =
         "Target-specific dependencies, as [target.'cfg(os = \
          \"linux\")'.dependencies] or [target.x86_64-linux.dependencies].";
+      sexample =
+        "[target.'cfg(os = \"linux\")'.dependencies]\n\
+         greeter = { path = \"../greeter\" }";
       skeys = dependency_keys;
       sdynamic = Some Table;
       sdeprecated = None;

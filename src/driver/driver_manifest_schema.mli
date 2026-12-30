@@ -37,6 +37,7 @@ type key = {
 type section = {
   sname : string;
   sdoc : string;
+  sexample : string;  (** A complete example section, valid as written. *)
   skeys : key list;
   sdynamic : value_kind option;
       (** [Some kind] when the section maps user-chosen names to values of
