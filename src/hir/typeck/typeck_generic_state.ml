@@ -531,16 +531,12 @@ let template_of_path st names =
       match template_of st name with
       | Some _ as t -> t
       | None -> (
-          match List.assoc_opt [ name ] st.imported_paths with
-          | Some _ as t -> t
-          | None -> (
-              match st.env with
-              | Some t -> (
-                  match t.tmodule with
-                  | Some canonical ->
-                      template_of_key st (canonical ^ "\x00" ^ name)
-                  | None -> None)
-              | None -> None)))
+          match st.env with
+          | Some t -> (
+              match t.tmodule with
+              | Some canonical -> template_of_key st (canonical ^ "\x00" ^ name)
+              | None -> None)
+          | None -> None))
   | head :: rest -> (
       let by_key canonical =
         match rest with

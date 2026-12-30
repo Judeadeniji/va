@@ -32,185 +32,10 @@ let rec value_of_const = function
       Typeck_comptime.VRecord
         (name, List.map (fun (n, v) -> (n, value_of_const v)) fields)
 
-(* Single-item re-export target: [pub const X = inner.X] (or a chain
-   through module re-exports) resolves to the original declaration.
-   Returns the defining module's canonical identity, the original
-   name, and the original member. Variable bindings and module
-   re-exports are not single-item re-exports: a [var] alias would
-   observe mutations a const copy would not. *)
-type reexport_target = {
-  rt_module : string;
-  rt_name : string;
-  rt_member : Hir.member;
-}
-
-let members_of_canonical user_modules canonical =
-  List.find_map
-    (fun (_, c, _, members) -> if c = canonical then Some members else None)
-    user_modules
-
-let rec resolve_member_in user_modules canonical name depth =
-  if depth > 16 then None
-  else
-    match members_of_canonical user_modules canonical with
-    | None -> None
-    | Some members -> (
-        match
-          List.find_opt (fun (m : Hir.member) -> m.Hir.mem_name = name) members
-        with
-        | None -> None
-        | Some m -> (
-            match m.Hir.mem_kind with
-            | Hir.Member_reexport { target_module; target_name } ->
-                resolve_member_in user_modules target_module target_name
-                  (depth + 1)
-            | Hir.Member_binding { bkind = Hir.Bind_var; _ } -> None
-            | Hir.Member_binding { breexport = Some _; _ } -> None
-            | Hir.Member_fn | Hir.Member_template _ | Hir.Member_binding _
-            | Hir.Member_struct _ | Hir.Member_enum _ | Hir.Member_alias ->
-                Some { rt_module = canonical; rt_name = name; rt_member = m }))
-
-let resolve_reexport_path ~user_modules ~import_aliases = function
-  | alias :: (_ :: _ as rest) -> (
-      let literal =
-        match List.assoc_opt alias import_aliases with
-        | Some literal -> Some literal
-        | None ->
-            (* HIR initializers carry the import literal or canonical
-               module as path head, not the written alias. *)
-            if
-              List.exists
-                (fun (lit, canonical, _, _) ->
-                  lit = alias || canonical = alias
-                  || normalize_module_id lit = normalize_module_id alias)
-                user_modules
-            then Some alias
-            else None
-      in
-      match literal with
-      | None -> None
-      | Some literal -> (
-          match
-            List.find_opt
-              (fun (lit, canonical, _, _) ->
-                lit = literal || canonical = literal
-                || normalize_module_id lit = normalize_module_id literal)
-              user_modules
-          with
-          | None -> None
-          | Some (_, canonical, _, _) ->
-              let rec walk canonical = function
-                | [ name ] -> resolve_member_in user_modules canonical name 0
-                | member :: more -> (
-                    match members_of_canonical user_modules canonical with
-                    | None -> None
-                    | Some members -> (
-                        match
-                          List.find_opt
-                            (fun (m : Hir.member) -> m.Hir.mem_name = member)
-                            members
-                        with
-                        | Some
-                            {
-                              Hir.mem_kind =
-                                Hir.Member_binding
-                                  { breexport = Some target; _ };
-                              _;
-                            } ->
-                            walk target more
-                        | _ -> None))
-                | [] -> None
-              in
-              walk canonical rest))
-  | _ -> None
-
-(* Same resolution over processed imports ([ctx.user_modules] keyed by
-   literal and canonical, members already qualified), for bare local
-   uses of a re-export declared in this module. *)
-let resolve_reexport_path_qualified ~user_modules ~import_aliases ~module_ids
-    path =
-  match path with
-  | alias :: (_ :: _ as rest) -> (
-      let canonical_opt =
-        match List.assoc_opt alias import_aliases with
-        | Some literal ->
-            Some
-              (Option.value
-                 (List.assoc_opt literal module_ids)
-                 ~default:literal)
-        | None -> if List.mem_assoc alias user_modules then Some alias else None
-      in
-      match canonical_opt with
-      | None -> None
-      | Some canonical ->
-          let members_of canonical = List.assoc_opt canonical user_modules in
-          let rec resolve_in canonical name depth =
-            if depth > 16 then None
-            else
-              match members_of canonical with
-              | None -> None
-              | Some members -> (
-                  match
-                    List.find_opt
-                      (fun (m : Hir.member) -> m.Hir.mem_name = name)
-                      members
-                  with
-                  | None -> None
-                  | Some m -> (
-                      match m.Hir.mem_kind with
-                      | Hir.Member_reexport { target_module; target_name } ->
-                          resolve_in target_module target_name (depth + 1)
-                      | Hir.Member_binding { bkind = Hir.Bind_var; _ } -> None
-                      | Hir.Member_binding { breexport = Some _; _ } -> None
-                      | Hir.Member_fn | Hir.Member_template _
-                      | Hir.Member_binding _ | Hir.Member_struct _
-                      | Hir.Member_enum _ | Hir.Member_alias ->
-                          Some
-                            {
-                              rt_module = canonical;
-                              rt_name = name;
-                              rt_member = m;
-                            }))
-          in
-          let rec walk canonical = function
-            | [ name ] -> resolve_in canonical name 0
-            | member :: more -> (
-                match members_of canonical with
-                | None -> None
-                | Some members -> (
-                    match
-                      List.find_opt
-                        (fun (m : Hir.member) -> m.Hir.mem_name = member)
-                        members
-                    with
-                    | Some
-                        {
-                          Hir.mem_kind =
-                            Hir.Member_binding { breexport = Some target; _ };
-                          _;
-                        } ->
-                        walk target more
-                    | _ -> None))
-            | [] -> None
-          in
-          walk canonical rest)
-  | _ -> None
-
-let path_of_hir_init (e : Hir.expr) =
-  let rec go (e : Hir.expr) =
-    match e.Hir.edesc with
-    | Hir.Expr_name names -> Some names
-    | Hir.Expr_field (recv, field) ->
-        Option.map (fun path -> path @ [ field ]) (go recv)
-    | _ -> None
-  in
-  go e
-
 (* Exports of a freshly checked module. [reexport_of] maps a binding
    initializer that is just an imported module name to that module's
    canonical path, so re-export chains resolve in importers. *)
-let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
-    ?(import_aliases = []) ?(templates = [])
+let exports_of_items ~reexport_of ~reexport_literal ?(templates = [])
     ?(template_env = { Hir.tenv_members = []; tenv_imports = [] }) items
     comptime_consts const_widths =
   let template_members =
@@ -286,37 +111,16 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                         (const_of_value value, List.assoc_opt name const_widths)
                   | None -> None
                 in
-                let single =
-                  match (bkind, binit) with
-                  | Hir.Bind_var, _ | _, None -> None
-                  | _, Some init -> (
-                      match path_of_hir_init init with
-                      | Some (_ :: _ :: _ as path) ->
-                          resolve_reexport_path ~user_modules ~import_aliases
-                            path
-                      | _ -> None)
-                in
                 Some
                   {
                     Hir.mem_name = name;
                     mem_ty =
-                      (match (breexport, single) with
-                      | Some canonical, _ -> Hir.Ty_module canonical
-                      | None, Some target
-                        when bty = Hir.Ty_invalid || bty = Hir.Ty_type ->
-                          target.rt_member.Hir.mem_ty
-                      | None, _ -> bty);
+                      (match breexport with
+                      | Some canonical -> Hir.Ty_module canonical
+                      | None -> bty);
                     mem_vis = bvis;
                     mem_kind =
-                      (match single with
-                      | Some target ->
-                          Hir.Member_reexport
-                            {
-                              target_module = target.rt_module;
-                              target_name = target.rt_name;
-                            }
-                      | None ->
-                          Hir.Member_binding { bkind; binit; bconst; breexport });
+                      Hir.Member_binding { bkind; binit; bconst; breexport };
                   }
             | _ -> None)
         | Hir.Item_struct { sname; svis; sfields; slayout; ssynchronized } ->
@@ -423,8 +227,7 @@ let process_imports ~user_modules ~import_aliases =
               match m.Hir.mem_kind with
               | Hir.Member_struct _ | Hir.Member_enum _ | Hir.Member_alias ->
                   Some m.Hir.mem_name
-              | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_template _
-              | Hir.Member_reexport _ ->
+              | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_template _ ->
                   None)
             members
         in
@@ -451,7 +254,7 @@ let process_imports ~user_modules ~import_aliases =
                             })
                           variants )
                 | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_alias
-                | Hir.Member_template _ | Hir.Member_reexport _ ->
+                | Hir.Member_template _ ->
                     m.Hir.mem_kind
               in
               {
@@ -473,22 +276,6 @@ let process_imports ~user_modules ~import_aliases =
   let module_ids =
     List.map (fun (literal, canonical, _, _) -> (literal, canonical)) modules
   in
-  let target_member (m : Hir.member) =
-    match m.Hir.mem_kind with
-    | Hir.Member_reexport { target_module; target_name } -> (
-        match
-          List.find_map
-            (fun (_, c, _, members) ->
-              if c = target_module then Some members else None)
-            modules
-        with
-        | Some members ->
-            List.find_opt
-              (fun (tm : Hir.member) -> tm.Hir.mem_name = target_name)
-              members
-        | None -> None)
-    | _ -> None
-  in
   let imported_structs =
     List.concat_map
       (fun (_, canonical, _, members) ->
@@ -497,11 +284,6 @@ let process_imports ~user_modules ~import_aliases =
             match m.Hir.mem_kind with
             | Hir.Member_struct (fields, _, _) ->
                 Some (imported_key canonical m.Hir.mem_name, fields)
-            | Hir.Member_reexport _ -> (
-                match target_member m with
-                | Some { Hir.mem_kind = Hir.Member_struct (fields, _, _); _ } ->
-                    Some (imported_key canonical m.Hir.mem_name, fields)
-                | _ -> None)
             | _ -> None)
           members)
       modules
@@ -514,11 +296,6 @@ let process_imports ~user_modules ~import_aliases =
             match m.Hir.mem_kind with
             | Hir.Member_struct (_, layout, _) ->
                 Some (imported_key canonical m.Hir.mem_name, layout)
-            | Hir.Member_reexport _ -> (
-                match target_member m with
-                | Some { Hir.mem_kind = Hir.Member_struct (_, layout, _); _ } ->
-                    Some (imported_key canonical m.Hir.mem_name, layout)
-                | _ -> None)
             | _ -> None)
           members)
       modules
@@ -535,17 +312,6 @@ let process_imports ~user_modules ~import_aliases =
                     is_error,
                     variants,
                     m.Hir.mem_vis )
-            | Hir.Member_reexport _ -> (
-                match target_member m with
-                | Some
-                    { Hir.mem_kind = Hir.Member_enum (is_error, variants); _ }
-                  ->
-                    Some
-                      ( imported_key canonical m.Hir.mem_name,
-                        is_error,
-                        variants,
-                        m.Hir.mem_vis )
-                | _ -> None)
             | _ -> None)
           members)
       modules
@@ -561,14 +327,6 @@ let process_imports ~user_modules ~import_aliases =
                   ( imported_key canonical m.Hir.mem_name,
                     m.Hir.mem_ty,
                     m.Hir.mem_vis )
-            | Hir.Member_reexport _ -> (
-                match target_member m with
-                | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } ->
-                    Some
-                      ( imported_key canonical m.Hir.mem_name,
-                        mem_ty,
-                        m.Hir.mem_vis )
-                | _ -> None)
             | _ -> None)
           members)
       modules
@@ -607,18 +365,6 @@ let process_imports ~user_modules ~import_aliases =
                 | None -> []
               in
               here @ chained
-          | Hir.Member_reexport _ -> (
-              match target_member m with
-              | Some
-                  {
-                    Hir.mem_kind =
-                      Hir.Member_binding { bconst = Some (value, width); _ };
-                    _;
-                  } ->
-                  [
-                    (prefix ^ "." ^ m.Hir.mem_name, value_of_const value, width);
-                  ]
-              | _ -> [])
           | Hir.Member_fn | Hir.Member_struct _ | Hir.Member_enum _
           | Hir.Member_alias | Hir.Member_template _ ->
               [])
@@ -658,11 +404,6 @@ let process_imports ~user_modules ~import_aliases =
               match m.Hir.mem_kind with
               | Hir.Member_struct (_, _, true) ->
                   Some [ canonical; m.Hir.mem_name ]
-              | Hir.Member_reexport _ -> (
-                  match target_member m with
-                  | Some { Hir.mem_kind = Hir.Member_struct (_, _, true); _ } ->
-                      Some [ canonical; m.Hir.mem_name ]
-                  | _ -> None)
               | Hir.Member_struct (_, _, false)
               | Hir.Member_fn | Hir.Member_binding _ | Hir.Member_enum _
               | Hir.Member_alias | Hir.Member_template _ ->
@@ -753,27 +494,6 @@ let imported_templates ~user_modules ~import_aliases =
                     ( sub_paths @ paths,
                       ((prefix @ [ m.mem_name ], target) :: sub_aliases)
                       @ aliases )
-                  else (paths, aliases)
-              | Hir.Member_reexport { target_module; target_name } ->
-                  if visible m.mem_vis canonical then
-                    match members_of target_module with
-                    | Some tmembers -> (
-                        match
-                          List.find_opt
-                            (fun (tm : Hir.member) -> tm.mem_name = target_name)
-                            tmembers
-                        with
-                        | Some tm -> (
-                            match
-                              template_of target_module
-                                (String.concat "." (prefix @ [ m.mem_name ]))
-                                tm
-                            with
-                            | Some t ->
-                                ((prefix @ [ m.mem_name ], t) :: paths, aliases)
-                            | None -> (paths, aliases))
-                        | None -> (paths, aliases))
-                    | None -> (paths, aliases)
                   else (paths, aliases)
               | _ -> (paths, aliases))
             ([], []) members

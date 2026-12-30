@@ -456,6 +456,24 @@ fn main(): i32 {
 }
 ```
 
+Vectors are compile-time values too. Literals, `@splat`,
+`@shuffle`, masks, elementwise and saturating operations,
+`@select`, and reductions on compile-time vectors evaluate at
+compile time, with exactly the same pairwise tree and overflow
+rules: a lane or reduction node that would panic at runtime is a
+compile error instead. Loading lanes from a slice with
+`@vec_load` is a runtime operation, not a compile-time one.
+
+```va
+comptime const V = vec(i32, 4) { 1, 2, 3, 4 } + @splat(vec(i32, 4), 10)
+comptime const S = @reduce_add(V)
+
+fn main(): i32 {
+    if V[1] != 12 || S != 50 { return 1 }
+    return 42
+}
+```
+
 This exits with status 42. The second reduction is the tree at
 work: `(1e20 + 1.0) + (-1e20 + 1.0)` is `0.0`, where a
 left-to-right sum would give `1.0`. Common mistakes are assuming

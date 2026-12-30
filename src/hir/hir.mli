@@ -252,12 +252,6 @@ type member_kind =
   | Member_struct of field list * layout * bool
   | Member_enum of bool * variant list
   | Member_alias
-  | Member_reexport of { target_module : string; target_name : string }
-      (** Single-item re-export: an additional name for the original declaration
-          in [target_module]. Identity, kind, and symbol all stay with the
-          original; this member creates no new declaration. [target_module] is
-          the defining module's canonical identity (path, or stdlib package
-          name). *)
 
 type member = {
   mem_name : string;
