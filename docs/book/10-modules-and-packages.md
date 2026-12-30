@@ -377,27 +377,32 @@ edition = "2026"
 - `[dependencies]` lists the packages yours depends on. It starts
   empty.
 
-With no file argument, `va build` and `va run` use the `entry` key in
-`va.toml` if present, else `src/main.va`. The `entry` key names a file
-relative to the package root, for example `entry = "app/start.va"`,
-and it wins over `src/main.va`. Naming a file on the command line
-wins over both. A library package puts its public API in
-`src/lib.va`; `va check`, `va test`, `va bench`, and `va dump` accept
-that file with no argument, but `va run` and `va build` do not treat
-it as a program entry, so a library needs no `main`.
+The manifest says where the package starts. `entry` is the module
+other packages import, `bin` is the executable root, and they can be
+different files in one package:
 
-The standard library packages are built this way too: each one is a
-directory such as `stdlib/mem/` with its own `va.toml` and
-`src/lib.va`, and sibling packages it imports are path dependencies in
-its manifest. All fifteen follow that layout; none of them is a lone
-`index.va`. A single `.va` file with a `main` function also runs
-without any manifest, as every example so far has; you only need a
-package when you want dependencies or a library others can import.
+```toml
+entry = "lib.va"
+bin = "main.va"
+```
+
+The convention is entry files beside `va.toml` with implementation
+modules in `src/`, but layout is not enforced: flat directories work.
+Without `entry`, the defaults `src/main.va`, `src/lib.va`, `main.va`,
+`lib.va`, then `index.va` apply. Without `bin`, the entry is the
+executable only when it defines `main`; otherwise the package is
+library-only and `va run` says so. `va package --json` prints the
+resolved root, entry, and bin. Unknown manifest keys warn with a
+spelling suggestion; tool keys starting with `x-` are ignored.
+The standard library packages each have their own `va.toml`, and
+sibling packages they import are path dependencies in the manifest. A single `.va` file with a `main` function also runs without
+any manifest, as every example so far has; you only need a package
+when you want dependencies or a library others can import.
 
 ## Dependencies
 
 The everyday dependency is a path dependency: another package on disk.
-Suppose `../greeter` is a library package whose `src/lib.va` exports
+Suppose `../greeter` is a library package whose entry exports
 an `answer` function. Add it and import it by name:
 
 ```sh
@@ -412,14 +417,13 @@ lockfile:
 greeter = { path = "../greeter" }
 ```
 
-Now `@import("greeter")` resolves to that package's library entry,
-`src/lib.va`. A dependency is imported through `src/lib.va` by
-convention; the `entry` key in its `va.toml` controls running that
-package itself, not importing it, so a library that only sets
-`entry` to a custom file does not resolve as an import. Keep the
-public API in `src/lib.va`. If a dependency has both `src/lib.va` and
-`src/main.va`, importing it by name is ambiguous and the compiler
-says so rather than picking one:
+Now `@import("greeter")` resolves to that package's entry module.
+The dependency key is an alias local to your manifest: it may differ
+from the package's own name, which is how two packages with the same
+name coexist under different aliases. Imports reach the entry only,
+never files inside the package. Relative imports stay inside one
+package; a nested `va.toml` starts a new package that must be declared
+as a dependency to import.
 
 ```va-fragment
 const fmt = @import("fmt")
