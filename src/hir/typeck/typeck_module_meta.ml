@@ -526,20 +526,22 @@ let process_imports ~user_modules ~import_aliases =
   let module_ids =
     List.map (fun (literal, canonical, _, _) -> (literal, canonical)) modules
   in
+  (* Re-export targets are looked up once per derived table
+     (structs, layouts, enums, aliases, synchronized, consts);
+     index members by canonical identity and name once instead of
+     rescanning every module for each lookup. *)
+  let member_index = Hashtbl.create 512 in
+  List.iter
+    (fun (_, canonical, _, members) ->
+      List.iter
+        (fun (m : Hir.member) ->
+          Hashtbl.replace member_index (canonical, m.Hir.mem_name) m)
+        members)
+    modules;
   let target_member (m : Hir.member) =
     match m.Hir.mem_kind with
-    | Hir.Member_reexport { target_module; target_name } -> (
-        match
-          List.find_map
-            (fun (_, c, _, members) ->
-              if c = target_module then Some members else None)
-            modules
-        with
-        | Some members ->
-            List.find_opt
-              (fun (tm : Hir.member) -> tm.Hir.mem_name = target_name)
-              members
-        | None -> None)
+    | Hir.Member_reexport { target_module; target_name } ->
+        Hashtbl.find_opt member_index (target_module, target_name)
     | _ -> None
   in
   let imported_structs =

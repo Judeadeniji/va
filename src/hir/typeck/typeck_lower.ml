@@ -491,9 +491,16 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   in
   let pruned = generic.Typeck_generic.file in
   ctx0.diags := !(ctx0.diags) @ generic.Typeck_generic.diags;
-  let import_aliases = import_aliases_of pruned.fitems in
-  let imported =
-    Typeck_module_meta.process_imports ~user_modules ~import_aliases
+  let import_aliases_after = import_aliases_of pruned.fitems in
+  (* Generic expansion rarely changes the import set; when it does
+     not, the imported metadata computed above is still exact and
+     recomputing it was half the import-processing cost. *)
+  let imported, import_aliases =
+    if import_aliases_after = import_aliases then (imported, import_aliases)
+    else
+      ( Typeck_module_meta.process_imports ~user_modules
+          ~import_aliases:import_aliases_after,
+        import_aliases_after )
   in
   let ctx_base =
     {

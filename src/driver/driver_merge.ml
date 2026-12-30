@@ -107,6 +107,38 @@ let qualify_decl_item prefix type_names (item : Hir.item) : Hir.item =
   { item with Hir.idesc }
 
 let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
+  (* Already-qualified modules (every transitive dependency past its
+     direct importer) need no rewrite: renaming them again copied
+     every instruction and type at each ancestor import level, which
+     dominated check time for packages with many modules. Only the
+     module name follows the direct dependency. *)
+  let needs_rename =
+    List.exists
+      (function
+        | Mir.Decl_struct (n, _, _, _)
+        | Mir.Decl_enum (n, _, _, _)
+        | Mir.Decl_alias (n, _) ->
+            not (String.contains n '\x00' || String.contains n '$'))
+      m.Mir.mdecls
+    || List.exists
+         (fun (fn : Mir.fn) ->
+           fn.Mir.fextern = None && fn.Mir.fname <> "decl"
+           && (not
+                 (String.contains fn.Mir.fname '.'
+                 || String.contains fn.Mir.fname '/')
+              || String.starts_with ~prefix:"init." fn.Mir.fname
+                 && not
+                      (String.contains
+                         (String.sub fn.Mir.fname 5
+                            (String.length fn.Mir.fname - 5))
+                         '/')))
+         m.Mir.mfns
+    || List.exists
+         (fun (g : Mir.global) -> not (String.contains g.Mir.gname '.'))
+         m.Mir.mglobals
+  in
+  if not needs_rename then { m with Mir.mname = prefix }
+  else
   let type_names =
     List.filter_map
       (function
@@ -279,13 +311,13 @@ let rename_mir_module prefix (m : Mir.module_) : Mir.module_ =
   }
 
 let dedup_by key xs =
-  let seen = ref [] in
+  let seen = Hashtbl.create 256 in
   List.filter
     (fun x ->
       let k = key x in
-      if List.mem k !seen then false
+      if k <> "" && Hashtbl.mem seen k then false
       else (
-        seen := k :: !seen;
+        if k <> "" then Hashtbl.replace seen k ();
         true))
     xs
 
