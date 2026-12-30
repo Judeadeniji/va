@@ -17,12 +17,12 @@
 /// current plus quarantined storage.
 
 const mem = @import("mem")
-const list = @import("./src/list")
-const string = @import("./src/string")
-const map = @import("./src/map")
+const _list = @import("./src/list")
+const _string = @import("./src/string")
+const _map = @import("./src/map")
 
-pub const List = list.List
-pub const Bytes = list.Bytes
-pub const String = string.String
-pub const Entry = map.Entry
-pub const Map = map.Map
+pub const List = _list.List
+pub const Bytes = _list.Bytes
+pub const String = _string.String
+pub const Entry = _map.Entry
+pub const Map = _map.Map

@@ -8,17 +8,17 @@
 /// nanosecond field to forge or to mix up between the two types.
 
 const mem = @import("mem")
-const calendar = @import("./src/calendar")
-const clock = @import("./src/clock")
+const _calendar = @import("./src/calendar")
+const _clock = @import("./src/clock")
 
-pub const Date = calendar.Date
-pub const is_leap = calendar.is_leap
-pub const days_in_month = calendar.days_in_month
-pub const days_from_civil = calendar.days_from_civil
-pub const NANOS_PER_MICRO = clock.NANOS_PER_MICRO
-pub const NANOS_PER_MILLI = clock.NANOS_PER_MILLI
-pub const NANOS_PER_SECOND = clock.NANOS_PER_SECOND
-pub const Duration = clock.Duration
-pub const Instant = clock.Instant
-pub const now_monotonic = clock.now_monotonic
-pub const now_wall = clock.now_wall
+pub const Date = _calendar.Date
+pub const is_leap = _calendar.is_leap
+pub const days_in_month = _calendar.days_in_month
+pub const days_from_civil = _calendar.days_from_civil
+pub const NANOS_PER_MICRO = _clock.NANOS_PER_MICRO
+pub const NANOS_PER_MILLI = _clock.NANOS_PER_MILLI
+pub const NANOS_PER_SECOND = _clock.NANOS_PER_SECOND
+pub const Duration = _clock.Duration
+pub const Instant = _clock.Instant
+pub const now_monotonic = _clock.now_monotonic
+pub const now_wall = _clock.now_wall
