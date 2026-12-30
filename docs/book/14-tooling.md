@@ -508,7 +508,12 @@ hover and signature help cover intrinsics too. Keywords complete as snippets wit
 initial completion list stays lean, with a label, kind, and signature per item; highlighting an
 item resolves its documentation, the same hover form and doc comment hover shows. Ctrl-click (or
 go-to-definition) follows imports into the defining file, including standard library members such
-as `fmt.println`, and clicking an import alias opens the imported file. Hover shows the signature
+as `fmt.println`. For an import binding the three clicks differ: the binding at a use goes to its
+`const h = @import("helpers")` line, the import string goes to the module file itself, and a
+member goes to that member's definition. Hovering an aliased import identifies it, naming the
+target and its `[alias]` declaration in `va.toml` above the member list, while the inlay hint
+stays plain `: module`. Import completion marks alias names with their target, as in
+`alias of backdrop`. Hover shows the signature
 and doc comment from the definition. Intrinsics are the exception: they have no source definition,
 so ctrl-click on one does nothing and hover is the documentation. The panic family is the same:
 `assert`, `debug_assert`, and `panic` need no import and have no declaration to jump to, so hover

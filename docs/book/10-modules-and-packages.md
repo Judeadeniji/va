@@ -520,6 +520,16 @@ imports mean. If the target does not exist, the error names the
 alias declaration in `va.toml` rather than reporting an unknown
 import.
 
+In the editor, hovering an aliased import says so: the hover names
+the target and the declaration, as in "Alias for `backdrop`,
+declared in `va.toml` `[alias]`: `helpers = "backdrop"`", above the
+module's members. The inlay hint stays plain `: module`, aliased or
+not. Ctrl-click splits three ways: the binding at a use goes to the
+`const h = @import("helpers")` line, the import string goes to the
+module file itself, and a member such as `h.Backdrop` goes to that
+member's definition. The alias changes the spelling only, never
+where definitions live.
+
 The lockfile, `va.lock`, records exactly what was resolved, with a
 SHA-256 content hash per dependency:
 
