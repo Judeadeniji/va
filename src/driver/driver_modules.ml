@@ -114,25 +114,15 @@ let within ~root path =
 
 (* va.toml manifest: [dependencies] name = { path = "..." } or
    name = "..." path strings; [native] libs = ["m", ...]. *)
-let find_manifest from_file =
-  let rec go dir depth =
-    if depth > 8 then None
-    else
-      let candidate = Filename.concat dir "va.toml" in
-      if Sys.file_exists candidate then Some candidate
-      else
-        let parent = Filename.dirname dir in
-        if parent = dir then None else go parent (depth + 1)
-  in
-  go (Filename.dirname from_file) 0
-
+let find_manifest from_file = Driver_package_model.nearest_manifest from_file
 let package_root_of_file file = Option.map Filename.dirname (find_manifest file)
 
 (* Which package a file belongs to: its va.toml directory, or its own
    directory for manifest-less single-file programs. *)
 let package_identity file =
-  canonical
-    (Option.value (package_root_of_file file) ~default:(Filename.dirname file))
+  match package_root_of_file file with
+  | Some root -> canonical root
+  | None -> "loose:" ^ canonical (Filename.dirname file)
 
 let manifest_deps ?target manifest_path =
   let root = Filename.dirname manifest_path in
@@ -180,7 +170,7 @@ let dep_base ?target ~from_file literal =
 
 (* Plain diagnostic when an import would leave the package it starts
    in, or escape a dependency through ".." segments. *)
-let import_escape_error ~from_file literal =
+let import_escape_error_inner ~from_file literal =
   if String.starts_with ~prefix:"/" literal then
     Some
       (Printf.sprintf
@@ -224,6 +214,35 @@ let is_file p = Sys.file_exists p && not (Sys.is_directory p)
 
 (* An extensionless import is ambiguous when both [x.va] and
    [x/index.va] exist: picking one silently would hide the other. *)
+let boundary_error ~from_file literal =
+  if String.starts_with ~prefix:"." literal then
+    let target = Filename.concat (Filename.dirname from_file) literal in
+    let target_file =
+      List.find_opt is_file
+        [ target; target ^ ".va"; Filename.concat target "index.va" ]
+    in
+    match target_file with
+    | None -> None
+    | Some target ->
+        let importer_root = package_root_of_file from_file in
+        let target_root = package_root_of_file target in
+        let canon = Option.map canonical in
+        if canon importer_root = canon target_root then None
+        else
+          Some
+            (Printf.sprintf
+               "error[E0202]: import \"%s\" in %s leaves the package: it \
+                crosses a package boundary. Relative imports stay inside one \
+                package; declare the other package as a dependency in va.toml \
+                and import its entry by name"
+               literal from_file)
+  else None
+
+let import_escape_error ~from_file literal =
+  match boundary_error ~from_file literal with
+  | Some _ as e -> e
+  | None -> import_escape_error_inner ~from_file literal
+
 let resolve_import ~from_file literal =
   if import_escape_error ~from_file literal <> None then Not_found
   else
@@ -314,19 +333,21 @@ let stdlib_root () =
       ]
   in
   List.find_opt
-    (fun dir -> Sys.file_exists (Filename.concat dir "mem/src/lib.va") || Sys.file_exists (Filename.concat dir "mem/index.va"))
+    (fun dir ->
+      Sys.file_exists (Filename.concat dir "mem/src/lib.va")
+      || Sys.file_exists (Filename.concat dir "mem/index.va"))
     candidates
 
 let stdlib_package_path literal =
   if List.mem literal stdlib_names then
     match stdlib_root () with
-    | Some root ->
+    | Some root -> (
         let pkg_dir = Filename.concat root literal in
-        let lib = Filename.concat pkg_dir "src/lib.va" in
-        let index = Filename.concat pkg_dir "index.va" in
-        if Sys.file_exists lib then Some lib
-        else if Sys.file_exists index then Some index
-        else None
+        match Driver_package_model.resolve_root pkg_dir with
+        | Ok pkg -> pkg.pentry
+        | Error _ ->
+            let lib = Filename.concat pkg_dir "src/lib.va" in
+            if Sys.file_exists lib then Some lib else None)
     | None -> None
   else None
 
@@ -385,24 +406,78 @@ let import_error ?target ~from_file literal =
 let resolve_manifest_import ?target ~from_file literal =
   match dep_base ?target ~from_file literal with
   | None -> None
-  | Some (_, base, rest) ->
-      let candidates =
-        [
-          Filename.concat base rest;
-          Filename.concat base (rest ^ ".va");
-          Filename.concat (Filename.concat base rest) "index.va";
-          Filename.concat base "src/lib.va";
-          Filename.concat base "src/main.va";
-          Filename.concat base "index.va";
-        ]
-      in
-      let with_ext = Filename.concat base (rest ^ ".va") in
-      let index = Filename.concat (Filename.concat base rest) "index.va" in
-      if rest <> "" && is_file with_ext && is_file index then None
-      else if rest = "" && List.length (dep_root_candidates base) > 1 then None
-      else
-        Option.map normalize_path
-          (List.find_opt (fun p -> within ~root:base p && is_file p) candidates)
+  | Some (_, base, rest) -> (
+      match Driver_package_model.resolve_root ?target base with
+      | Error _ ->
+          Option.map normalize_path
+            (List.find_opt is_file
+               (List.map (Filename.concat base)
+                  [ "src/lib.va"; "src/main.va"; "index.va" ]))
+      | Ok pkg -> (
+          if rest <> "" then
+            (* Subpath: legacy resolution retained in 0.1.0, warning via
+               import_warnings; entry-only from 0.2.0. *)
+            let candidates =
+              [
+                Filename.concat base rest;
+                Filename.concat base (rest ^ ".va");
+                Filename.concat (Filename.concat base rest) "index.va";
+              ]
+            in
+            Option.map normalize_path
+              (List.find_opt
+                 (fun p -> within ~root:base p && is_file p)
+                 candidates)
+          else
+            match
+              (pkg.pmanifest.mentry, Driver_package_model.legacy_entry pkg)
+            with
+            | Some _, Some legacy
+              when Option.map canonical pkg.pentry <> Some (canonical legacy) ->
+                Some (normalize_path legacy)
+            | _ -> pkg.pentry))
+
+let import_warnings ?target ~from_file literal =
+  match dep_base ?target ~from_file literal with
+  | None -> []
+  | Some (head, base, rest) -> (
+      match Driver_package_model.resolve_root ?target base with
+      | Error _ -> []
+      | Ok pkg ->
+          let sub =
+            if rest = "" then []
+            else
+              [
+                Printf.sprintf
+                  "warning[W0202]: import \"%s\" reaches inside \
+                   dependency                    `%s`; packages are imported \
+                   through their entry only.                    Import \"%s\" \
+                   and use what its entry exports. This                    \
+                   becomes an error in VA %s"
+                  literal head head Driver_package_model.boundary_minor;
+              ]
+          in
+          let legacy =
+            match
+              ( pkg.pmanifest.mentry,
+                pkg.pentry,
+                Driver_package_model.legacy_entry pkg )
+            with
+            | Some declared, Some entry, Some legacy
+              when rest = "" && canonical entry <> canonical legacy ->
+                [
+                  Printf.sprintf
+                    "warning[W0202]: dependency `%s` declares entry \
+                     =                      \"%s\", which older VA ignored in \
+                     favor of %s. The                      legacy file is \
+                     still imported in VA %s; the \
+                     declared                      entry takes effect in VA %s"
+                    head declared legacy Driver_package_model.current_minor
+                    Driver_package_model.boundary_minor;
+                ]
+            | _ -> []
+          in
+          sub @ legacy @ pkg.pdiagnostics)
 
 let read_source path =
   try Some (In_channel.with_open_bin path In_channel.input_all)
@@ -678,6 +753,8 @@ let check_import_graph ?target ~skip_manifest entry =
               @ List.map (fun (alias, _, _) -> alias) aliases)
           in
           let check_binding (name, literal) =
+            List.iter (Printf.eprintf "%s\n")
+              (import_warnings ?target ~from_file:file literal);
             match import_escape_error ~from_file:file literal with
             | Some msg -> Error msg
             | None -> (
@@ -776,14 +853,38 @@ let manifest_check ?target file =
       match Driver_package.parse_manifest ?target manifest_path with
       | Error msg -> Error msg
       | Ok (manifest, parse_errors) ->
+          List.iter (Printf.eprintf "%s\n") manifest.mwarnings;
+          let alias_errors =
+            List.filter_map
+              (fun (dep : Driver_package.dep) ->
+                if List.mem dep.dname stdlib_names then
+                  Some
+                    (Printf.sprintf
+                       "error[E0202]: dependency alias `%s` in va.toml shadows \
+                        the standard library package of that name. Rename the \
+                        alias"
+                       dep.dname)
+                else if Some dep.dname = manifest.mname then
+                  Some
+                    (Printf.sprintf
+                       "error[E0202]: dependency alias `%s` in va.toml is this \
+                        package's own name. Rename the alias"
+                       dep.dname)
+                else None)
+              manifest.mdeps
+          in
           let validated =
-            match
-              Driver_package_ops.validate
-                (Filename.dirname manifest_path)
-                manifest parse_errors
-            with
-            | [] -> Ok ()
-            | errors -> Error (String.concat "\n" errors)
+            match alias_errors with
+            | _ :: _ -> Error (String.concat "\n" alias_errors)
+            | [] ->
+                begin match
+                  Driver_package_ops.validate
+                    (Filename.dirname manifest_path)
+                    manifest parse_errors
+                with
+                | [] -> Ok ()
+                | errors -> Error (String.concat "\n" errors)
+                end
           in
           Result.map
             (fun () -> manifest.Driver_package.mnative_libs)
@@ -797,62 +898,61 @@ let manifest_check ?target file =
    with no file argument: an `entry = "..."` key in va.toml's [package]
    section wins, then the conventional src/main.va (src/lib.va for
    check/test/bench on libraries). *)
-let manifest_value key manifest_path =
-  match read_source manifest_path with
-  | None -> None
-  | Some text ->
-      let section = ref "" in
-      let found = ref None in
-      List.iter
-        (fun raw ->
-          let line = String.trim raw in
-          if String.starts_with ~prefix:"[" line then section := line
-          else if !section = "" || !section = "[package]" then
-            match String.split_on_char '=' line with
-            | k :: rest when String.trim k = key -> (
-                match String.split_on_char '"' (String.concat "=" rest) with
-                | _ :: v :: _ -> found := Some v
-                | _ -> ())
-            | _ -> ())
-        (String.split_on_char '\n' text);
-      !found
-
-let manifest_entry manifest_path = manifest_value "entry" manifest_path
-
 let find_package_root () =
-  let rec go dir depth =
-    if depth > 32 then None
-    else if Sys.file_exists (Filename.concat dir "va.toml") then Some dir
-    else
-      let parent = Filename.dirname dir in
-      if parent = dir then None else go parent (depth + 1)
-  in
-  go (Sys.getcwd ()) 0
+  Option.map Filename.dirname
+    (Driver_package_model.nearest_manifest
+       (Filename.concat (Sys.getcwd ()) "_.va"))
 
 let package_name () =
   match find_package_root () with
   | None -> None
-  | Some root -> manifest_value "name" (Filename.concat root "va.toml")
+  | Some root -> (
+      match Driver_package_model.resolve_root root with
+      | Ok pkg -> pkg.pmanifest.mname
+      | Error _ -> None)
 
 let resolve_entry ~allow_lib =
-  let root = Option.value (find_package_root ()) ~default:(Sys.getcwd ()) in
-  let from_manifest =
-    match find_package_root () with
-    | None -> None
-    | Some root -> (
-        match manifest_entry (Filename.concat root "va.toml") with
-        | Some entry -> Some (Filename.concat root entry)
-        | None -> None)
-  in
-  let candidates =
-    (match from_manifest with Some p -> [ p ] | None -> [])
-    @ [ Filename.concat root "src/main.va" ]
-    @ if allow_lib then [ Filename.concat root "src/lib.va" ] else []
-  in
-  match
-    List.find_opt
-      (fun p -> Sys.file_exists p && not (Sys.is_directory p))
-      candidates
-  with
-  | Some _ as found -> found
-  | None -> from_manifest
+  match find_package_root () with
+  | None ->
+      let root = Sys.getcwd () in
+      List.find_opt is_file
+        ([ Filename.concat root "src/main.va" ]
+        @ if allow_lib then [ Filename.concat root "src/lib.va" ] else [])
+  | Some root -> (
+      match Driver_package_model.resolve_root root with
+      | Error _ -> None
+      | Ok pkg ->
+          if allow_lib then
+            match pkg.pentry with Some _ as e -> e | None -> pkg.pbin
+          else pkg.pbin)
+
+let stdlib_package_path_from ~roots ~from_file literal =
+  match stdlib_package_path literal with
+  | Some _ as p -> p
+  | None ->
+      let ancestors =
+        let rec go dir acc =
+          let parent = Filename.dirname dir in
+          if parent = dir then acc else go parent (dir :: acc)
+        in
+        go (Filename.dirname from_file) []
+      in
+      List.find_map
+        (fun root ->
+          let pkg = Filename.concat (Filename.concat root "stdlib") literal in
+          match Driver_package_model.resolve_root pkg with
+          | Ok pkg -> pkg.pentry
+          | Error _ -> None)
+        (roots @ ancestors)
+
+let import_candidates ~from_file literal =
+  let dir = Filename.dirname from_file in
+  [
+    Filename.concat dir (literal ^ ".va");
+    Filename.concat (Filename.concat dir literal) "index.va";
+    Filename.concat dir literal;
+  ]
+  @ List.filter_map Fun.id
+      [
+        resolve_manifest_import ~from_file literal; stdlib_package_path literal;
+      ]

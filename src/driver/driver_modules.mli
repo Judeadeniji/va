@@ -29,6 +29,9 @@ val stdlib_identity_of_path : string -> string option
 val resolve_manifest_import :
   ?target:Va_base.Target.t -> from_file:string -> string -> string option
 
+val import_warnings :
+  ?target:Va_base.Target.t -> from_file:string -> string -> string list
+
 val manifest_check :
   ?target:Va_base.Target.t -> string -> (string list, string) result
 
@@ -44,3 +47,8 @@ val import_escape_error : from_file:string -> string -> string option
 val ambiguous_error : string -> string -> string -> string
 val normalize_path : string -> string
 val is_file : string -> bool
+
+val stdlib_package_path_from :
+  roots:string list -> from_file:string -> string -> string option
+
+val import_candidates : from_file:string -> string -> string list

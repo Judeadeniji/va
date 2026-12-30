@@ -2,3 +2,7 @@ module Discovery = Discovery
 module Driver = Driver
 
 let run = Driver.run
+
+module Driver_package = Driver_package
+module Driver_package_model = Driver_package_model
+module Driver_modules = Driver_modules

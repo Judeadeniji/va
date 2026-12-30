@@ -21,6 +21,7 @@ type command =
   | Completions
   | Env
   | Targets
+  | Package
 
 type config = {
   command : command;
@@ -79,6 +80,7 @@ let command_name = function
   | Completions -> "completions"
   | Env -> "env"
   | Targets -> "targets"
+  | Package -> "package"
 
 let command_of_name = function
   | "build" -> Some Build
@@ -103,6 +105,7 @@ let command_of_name = function
   | "completions" -> Some Completions
   | "env" -> Some Env
   | "targets" -> Some Targets
+  | "package" -> Some Package
   | _ -> None
 
 let default_config command =

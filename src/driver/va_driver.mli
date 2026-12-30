@@ -3,5 +3,8 @@
 
 module Discovery = Discovery
 module Driver = Driver
+module Driver_package = Driver_package
+module Driver_package_model = Driver_package_model
+module Driver_modules = Driver_modules
 
 val run : unit -> unit

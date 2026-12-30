@@ -27,7 +27,12 @@ type manifest = {
   (* [targets] default = "<arch>-<os>-<abi>" full triple *)
   msupported_targets : string list;
       (* [targets] supported = [...]; checked by the matrix (M3) *)
-  mcheck_targets : string option; (* [targets] check = "all" | "host" | "none" *)
+  mcheck_targets : string option;
+      (* [targets] check = "all" | "host" | "none" *)
+  mentry : string option;
+  mbin : string option;
+  mlegacy_package_entry : string option;
+  mwarnings : string list;
 }
 
 let read_file path =
@@ -178,6 +183,8 @@ let eval_cfg (target : Va_base.Target.t) text =
 (* [Deps false]: target section not matching this target; entries are
    still parsed and checked, just not used for this build. *)
 type section =
+  | Root
+  | Extension
   | Package
   | Deps of bool * string option
   | Native
@@ -198,6 +205,7 @@ let classify_section (target : Va_base.Target.t) header errors =
   in
   match header with
   | "[package]" -> Package
+  | h when String.starts_with ~prefix:"[x-" h -> Extension
   | "[dependencies]" -> Deps (true, None)
   | "[native]" -> Native
   | "[targets]" -> Targets
@@ -400,7 +408,30 @@ let parse_dep errors key value =
   dep
 
 let parse_manifest_text ?(target = Va_base.Target.default) text =
-  let section = ref Package in
+  let section = ref Root in
+  let entry = ref None and bin = ref None and legacy_entry = ref None in
+  let warnings = ref [] in
+  let edit_distance a b =
+    let la = String.length a and lb = String.length b in
+    let prev = Array.init (lb + 1) (fun j -> j) in
+    for i = 1 to la do
+      let cur = Array.make (lb + 1) i in
+      for j = 1 to lb do
+        let cost = if a.[i - 1] = b.[j - 1] then 0 else 1 in
+        cur.(j) <-
+          min (min (prev.(j) + 1) (cur.(j - 1) + 1)) (prev.(j - 1) + cost)
+      done;
+      Array.blit cur 0 prev 0 (lb + 1)
+    done;
+    prev.(lb)
+  in
+  let suggest key known =
+    match
+      List.sort compare (List.map (fun k -> (edit_distance key k, k)) known)
+    with
+    | (d, k) :: _ when d <= 2 -> Printf.sprintf "; did you mean `%s`?" k
+    | _ -> ""
+  in
   let name = ref None and version = ref None and edition = ref None in
   let deps = ref [] and all_deps = ref [] in
   let native_libs = ref [] and errors = ref [] in
@@ -555,12 +586,58 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                          \"x86_64-linux-gnu\""
                         key
                       :: !errors)
-            | Package -> (
-                match (key, quoted_values value) with
-                | "name", v :: _ -> name := Some v
-                | "version", v :: _ -> version := Some v
-                | "edition", v :: _ -> edition := Some v
-                | _ -> ())
+            | Extension -> ()
+            | (Root | Package) as sec -> (
+                let known = words "name version edition entry bin" in
+                let quoted = quoted_values value in
+                let set_path r label =
+                  match quoted with
+                  | v :: _ when v <> "" && not (Filename.is_relative v = false)
+                    ->
+                      r := Some v
+                  | _ ->
+                      errors :=
+                        Printf.sprintf
+                          "error[E0202]: `%s` in va.toml must be a quoted \
+                           relative path inside the package, for example %s = \
+                           \"lib.va\""
+                          label label
+                        :: !errors
+                in
+                match key with
+                | "name" | "version" | "edition" -> (
+                    match quoted with
+                    | v :: _ -> (
+                        match key with
+                        | "name" -> name := Some v
+                        | "version" -> version := Some v
+                        | _ -> edition := Some v)
+                    | [] ->
+                        errors :=
+                          Printf.sprintf
+                            "error[E0202]: `%s` in va.toml must be a quoted \
+                             string"
+                            key
+                          :: !errors)
+                | "entry" when sec = Package ->
+                    (match quoted with
+                    | v :: _ -> legacy_entry := Some v
+                    | [] -> legacy_entry := Some "");
+                    warnings :=
+                      "warning[W0202]: `entry` under [package] in va.toml is \
+                       deprecated; entry belongs in the root table. Run `va \
+                       fix va.toml` to move it. This becomes an error in VA \
+                       0.2.0" :: !warnings
+                | "entry" -> set_path entry "entry"
+                | "bin" when sec = Root -> set_path bin "bin"
+                | _ when sec = Root && String.starts_with ~prefix:"x-" key -> ()
+                | _ ->
+                    warnings :=
+                      Printf.sprintf
+                        "warning[W0202]: unknown key `%s` in va.toml%s. It is \
+                         ignored; extension keys start with `x-`"
+                        key (suggest key known)
+                      :: !warnings)
             | Unknown_section -> ())
         | [] -> ())
     (String.split_on_char '\n' text);
@@ -574,6 +651,10 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       mdefault_target = !default_target;
       msupported_targets = !supported_targets;
       mcheck_targets = !check_targets;
+      mentry = !entry;
+      mbin = !bin;
+      mlegacy_package_entry = !legacy_entry;
+      mwarnings = List.rev !warnings;
     },
     List.rev !errors )
 

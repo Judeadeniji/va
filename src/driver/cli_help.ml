@@ -115,6 +115,10 @@ let commands =
       "va publish [--dry-run] [--registry DIR]"
       [ "va publish --dry-run"; "va publish --registry ./registry" ]
       [ "dry-run"; "registry" ] 0 0 "";
+    info "Packages" "package" "Show resolved package entry points"
+      "va package [PATH] [--json]"
+      [ "va package"; "va package --json" ]
+      [ "json" ] 0 1 "PATH";
     info "Meta" "completions" "Print shell completions"
       "va completions <bash|zsh|fish>"
       [ "va completions bash > ~/.local/share/bash-completion/completions/va" ]

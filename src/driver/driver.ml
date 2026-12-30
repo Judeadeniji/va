@@ -962,6 +962,38 @@ let run () =
                 "error: va completions needs a shell: bash, zsh, or fish";
               exit 2)
       | Cli.Lsp -> lsp config
+      | Cli.Package -> (
+          let path = Option.value config.Cli.source ~default:(Sys.getcwd ()) in
+          match Driver_package_model.resolve_for_file path with
+          | Ok (Some pkg) ->
+              let esc t = String.concat "\\\"" (String.split_on_char '"' t) in
+              let opt = function
+                | None -> "null"
+                | Some v -> "\"" ^ esc v ^ "\""
+              in
+              Printf.printf
+                "{\"root\":%s,\"manifest\":%s,\"name\":%s,\"entry\":%s,\"bin\":%s,\"library_only\":%b,\"identity\":%s,\"diagnostics\":[%s]}\n"
+                (opt (Some pkg.proot))
+                (opt (Some pkg.pmanifest_path))
+                (opt pkg.pmanifest.mname) (opt pkg.pentry) (opt pkg.pbin)
+                (pkg.pbin = None) (opt (Some pkg.pidentity))
+                (String.concat ","
+                   (List.map (fun d -> opt (Some d)) pkg.pdiagnostics))
+          | Ok None ->
+              prerr_endline "error: no va.toml found for this path";
+              exit 1
+          | Error msg -> fail config msg)
+      | Cli.Fix
+        when match config.Cli.source with
+             | Some f -> Filename.basename f = "va.toml"
+             | None -> false -> (
+          let path = Option.get config.Cli.source in
+          match Driver_package.read_file path with
+          | Error msg -> fail config msg
+          | Ok text ->
+              let fixed = Driver_package_model.fix_manifest_text text in
+              if config.Cli.dry_run then print_string fixed
+              else Driver_package.write_file path fixed)
       | Cli.Fix ->
           fmt config;
           Driver_tooling.lint config;

@@ -28,6 +28,7 @@ type command =
   | Completions
   | Env
   | Targets
+  | Package
 
 type config = {
   command : command;

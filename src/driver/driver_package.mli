@@ -21,8 +21,16 @@ type manifest = {
   (* [targets] default = "<arch>-<os>-<abi>" full triple *)
   msupported_targets : string list;
       (* [targets] supported = [...]; checked by the matrix (M3) *)
-  mcheck_targets : string option; (* [targets] check = "all" | "host" | "none" *)
+  mcheck_targets : string option;
+      (* [targets] check = "all" | "host" | "none" *)
+  mentry : string option;
+  mbin : string option;
+  mlegacy_package_entry : string option;
+  mwarnings : string list;
 }
+
+val parse_manifest_text :
+  ?target:Va_base.Target.t -> string -> manifest * string list
 
 val parse_manifest :
   ?target:Va_base.Target.t -> string -> (manifest * string list, string) result
