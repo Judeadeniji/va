@@ -267,7 +267,8 @@ fn good(pair: [backdrop.OwnedBackdrop, backdrop.CancelSource]): bool {
     return done
 }
 |};
-  [%expect {|
+  [%expect
+    {|
     return view:
     E0511: a `backdrop.Backdrop` view is frame-bound and cannot be returned from a function. Keep the view in this frame and pass it down to callees, or store and send a `backdrop.OwnedBackdrop` and derive the view with `owned.backdrop()` where it is used
     struct field:
@@ -306,4 +307,180 @@ fn good(pair: [backdrop.OwnedBackdrop, backdrop.CancelSource]): bool {
     ok
     destructure and owned ok:
     ok
+    |}]
+
+(* Escape inventory: one proof program per route a frame reference
+   could take out of its frame. Rejection is E0510, except thread
+   crossing (E0514) and channel element (E0515) routes, which are
+   rejected by the capture and channel classifications. *)
+let%expect_test "escape inventory routes" =
+  show "generic identity"
+    {|fn id(T: type, v: T): T { return v }
+fn bad(): []i32 { var buf: [4]i32 = [1, 2, 3, 4]
+    return id([]i32, buf[0..2]) }
+|};
+  show "type function wrap"
+    {|fn Wrap(T: type): type { return struct { pub v: T } }
+fn bad(): Wrap(Wrap([]i32)) { var buf: [4]i32 = [1, 2, 3, 4]
+    return { v: { v: buf[0..2] } } }
+|};
+  show "generic method"
+    {|fn Box(T: type): type { return struct { pub v: T } }
+fn Box(T).get(T: type, self: Box(T)): T { return self.v }
+fn bad(): []i32 { var buf: [4]i32 = [1, 2, 3, 4]
+    const b: Box([]i32) = { v: buf[0..2] }
+    return b.get() }
+|};
+  show "closure capture return"
+    {|fn bad(): fn(): i32 { var buf: [4]i32 = [40, 2, 3, 4]
+    return fn(): i32 { return buf[0] } }
+|};
+  show "closure in struct"
+    {|struct Holder { f: fn(): i32 }
+fn bad(): Holder { var buf: [4]i32 = [40, 2, 3, 4]
+    return Holder { f: fn(): i32 { return buf[0] } } }
+|};
+  show "nested aggregate"
+    {|struct Inner { xs: []i32 }
+struct Outer { inner: Inner, pair: [Inner, i32] }
+fn bad(): Outer { var buf: [4]i32 = [1, 2, 3, 4]
+    return Outer { inner: Inner { xs: buf[0..2] }, pair: [Inner { xs: buf[0..2] }, 1] } }
+|};
+  show "optional"
+    {|fn bad(): ??[]i32 { var buf: [4]i32 = [1, 2, 3, 4]
+    return buf[0..2] }
+|};
+  show "error union"
+    {|enum(error) E { Bad }
+struct Inner { xs: []i32 }
+fn bad(): Inner | E { var buf: [4]i32 = [1, 2, 3, 4]
+    return Inner { xs: buf[0..2] } }
+|};
+  show "switch payload"
+    {|enum Shape { Slice(xs: []i32), Empty }
+fn bad(): []i32 { var buf: [4]i32 = [1, 2, 3, 4]
+    const s = Shape.Slice(xs: buf[0..2])
+    switch s {
+        case Shape.Slice => |p| { return p }
+        case Shape.Empty { return buf[0..0] } } }
+|};
+  show "defer store outward"
+    {|fn bad(out: *[]i32): void { var buf: [4]i32 = [1, 2, 3, 4]
+    defer { unsafe { *out = buf[0..2] } }
+    return }
+|};
+  show "errdefer store global"
+    {|enum(error) E { Bad }
+var saved: []i32 = [0]
+fn bad(): void | E { var buf: [4]i32 = [1, 2, 3, 4]
+    errdefer { unsafe { saved = buf[0..2] } }
+    return E.Bad }
+|};
+  show "global store"
+    {|var saved: []i32 = [0]
+fn bad(): void { var buf: [4]i32 = [1, 2, 3, 4]
+    unsafe { saved = buf[0..2] } }
+|};
+  show "global through helper"
+    {|var saved: []i32 = [0]
+fn stash(xs: []i32): void { unsafe { saved = xs } }
+fn bad(): void { var buf: [4]i32 = [1, 2, 3, 4]
+    stash(buf[0..2]) }
+|};
+  show "spawn capture"
+    {|const thread = @import("thread")
+fn bad(): void { var buf: [4]i32 = [1, 2, 3, 4]
+    const h = thread.spawn(fn(): i32 { return buf[0] })
+    h.detach() }
+|};
+  show "scope join return"
+    {|const thread = @import("thread")
+fn bad(): []const i32 { const buf: [4]i32 = [40, 2, 3, 4]
+    var out: []const i32 = buf[0..0]
+    thread.scope {
+        const h = thread.spawn(fn(): []const i32 { return buf[0..2] })
+        const r = h.join()
+        if !@is_error(r) { out = r }
+    }
+    return out }
+|};
+  show "out parameter into local"
+    {|fn stash(out: *[]i32, xs: []i32): void { unsafe { *out = xs } }
+fn bad(empty: []i32): []i32 { var buf: [4]i32 = [40, 2, 3, 4]
+    var s: []i32 = empty
+    stash(&s, buf[0..2])
+    return s }
+|};
+  show "helper out via identity"
+    {|fn id(xs: []i32): []i32 { return xs }
+fn stash(out: *[]i32, xs: []i32): void { const tmp = id(xs)
+    unsafe { *out = tmp } }
+fn bad(out: *[]i32): void { var buf: [4]i32 = [40, 2, 3, 4]
+    stash(out, buf[0..2]) }
+|};
+  show "user dupe name collision"
+    {|fn dupe(xs: []i32): []i32 { return xs }
+fn bad(): []i32 { var buf: [4]i32 = [40, 2, 3, 4]
+    return dupe(buf[0..2]) }
+|};
+  show "generic dupe name collision"
+    {|fn dupe(T: type, v: T): T { return v }
+fn bad(): []i32 { var buf: [4]i32 = [40, 2, 3, 4]
+    return dupe([]i32, buf[0..2]) }
+|};
+  show "comptime materialized"
+    {|fn make(): []i32 { var buf: [4]i32 = [40, 2, 3, 4]
+    return buf[0..2] }
+const saved = make()
+|};
+  show "cast keeps provenance"
+    {|fn bad(): []i32 { var buf: [4]i32 = [40, 2, 3, 4]
+    const xs = buf[0..2]
+    return unsafe { @bit_cast(xs) } }
+|};
+  [%expect
+    {|
+    generic identity:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    type function wrap:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    generic method:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    closure capture return:
+    E0510: `closure` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    closure in struct:
+    E0510: `closure` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    nested aggregate:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    optional:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    error union:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    switch payload:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    defer store outward:
+    E0510: `buf` points into the current function call and cannot escape via store through pointer, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    errdefer store global:
+    E0510: `buf` points into the current function call and cannot escape via store through pointer, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    global store:
+    E0510: `buf` points into the current function call and cannot escape via store through pointer, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    global through helper:
+    E0510: `buf` points into the current function call and cannot escape via value stored in a module global by the callee, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    spawn capture:
+    E0514: captured variable `buf` cannot cross to another thread in safe code, because it is a `var`, so this thread may write it while the child reads it. Bind a `const` copy for the child, or share through a synchronized type. Copy the data into the child, share it through a synchronized type, or wrap the spawn in `unsafe { ... }` if you have arranged the synchronization yourself
+    scope join return:
+    E0514: the child's return value cannot cross to another thread in safe code, because it contains a slice, and a mutable alias of the same storage may be written concurrently (a `[]const` view does not stop that). Copy the data into the child, share it through a synchronized type, or wrap the spawn in `unsafe { ... }` if you have arranged the synchronization yourself
+    out parameter into local:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    helper out via identity:
+    E0510: `buf` points into the current function call and cannot escape via store through an out-parameter, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    user dupe name collision:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    generic dupe name collision:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    comptime materialized:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+    cast keeps provenance:
+    E0510: `buf` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     |}]
