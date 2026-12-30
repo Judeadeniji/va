@@ -155,10 +155,12 @@ let in_stdlib_instantiation ctx =
      is where the sink is reported. A user generic wrapper keeps
      its own hash, so its container calls are still checked. *)
   let segments = String.split_on_char '$' ctx.current_item in
+  (* Instantiation hashes digest the defining implementation
+     module ([collections/src/list.va]), not the package entry. *)
   List.exists
     (fun hash ->
       List.exists
-        (fun m -> hash = String.sub (Digest.to_hex (Digest.string m)) 0 8)
+        (fun pkg -> T.package_hash_matches ctx pkg hash)
         [
           "backdrop";
           "collections";

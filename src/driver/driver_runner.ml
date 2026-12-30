@@ -21,6 +21,13 @@ let run_cases ~validate_sanitize ~target_of_config ~entry_path ~read_source
       let sources =
         let seen = ref [] in
         let rec visit file src =
+          (* The same implementation module reached through different
+             relative spellings ([./src/list] from the entry,
+             [./list] from a sibling) is one file; canonicalize so
+             its cases run once. *)
+          let file =
+            try Unix.realpath file with Unix.Unix_error _ -> file
+          in
           if List.mem file !seen then []
           else (
             seen := file :: !seen;
