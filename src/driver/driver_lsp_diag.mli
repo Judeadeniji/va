@@ -12,10 +12,10 @@
     dependency warnings are published on the dependency itself rather than on
     importers, warning policy flags are not mirrored, manifest/lockfile
     validation is left to [va check], and the open document's [test]/[bench]
-    bodies are checked (as [va test] would) even though [va check] prunes
-    them. *)
+    bodies are checked (as [va test] would) even though [va check] prunes them.
+*)
 
-type cache
+type cache = Driver_lsp_diag_cache.cache
 (** Cross-call cache of lowered modules, keyed by canonical identity and a
     fingerprint of the module's source and import subtree. Held by the server
     and passed in explicitly; resolution itself is never cached, so files
