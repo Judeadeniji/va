@@ -356,3 +356,113 @@ panicking index.
   exit=101
   deferred
   thread 0 panicked: index out of bounds: vector offset 0 with 4 lanes exceeds slice length 2 at vecdefer.va:4:15
+
+SIMD stage 3, part 1: internal ABI. Vectors up to 64 bytes pass and
+return as first-class vector values; wider vectors take the
+caller-copy path. Copy semantics hold at every size: a global
+write, a later argument, or another pointer cannot change an
+earlier parameter, and the same local passed twice gets two copies.
+
+  $ cat > vecabi.va <<'EOF2'
+  > const fmt = @import("fmt")
+  > const thread = @import("thread")
+  > type Wide = vec(i64, 16)
+  > var g: vec(i64, 16) = @splat(vec(i64, 16), 1)
+  > fn read_wide(x: vec(i64, 16)): i64 {
+  >     unsafe { g[0] = 99 }
+  >     return x[0]
+  > }
+  > fn read_mid(x: vec(i64, 8)): i64 { return x[0] }
+  > fn mutate(p: *vec(i64, 16)): i64 {
+  >     unsafe { (*p)[0] = 77 }
+  >     return 0
+  > }
+  > fn pair(x: vec(i64, 16), y: i64): i64 { return x[0] + y }
+  > fn both(x: vec(i64, 16), z: vec(i64, 16), p: *vec(i64, 16)): i64 {
+  >     unsafe { (*p)[0] = 55 }
+  >     return x[0] + z[0]
+  > }
+  > fn make_wide(v: i64): Wide { return @splat(Wide, v) }
+  > fn id_alias(v: Wide): Wide { return v }
+  > fn work(v: vec(f64, 16)): vec(f64, 16) {
+  >     return v + @splat(vec(f64, 16), 1.0)
+  > }
+  > fn main(): void | error {
+  >     fmt.println("global {}", [read_wide(unsafe { g })])?
+  >     fmt.println("mid {}", [read_mid(@splat(vec(i64, 8), 5))])?
+  >     var big = @splat(vec(i64, 16), 10)
+  >     fmt.println("eval {}", [pair(big, mutate(&big))])?
+  >     var big2 = @splat(vec(i64, 16), 3)
+  >     fmt.println("both {}", [both(big2, big2, &big2)])?
+  >     const made = make_wide(100)
+  >     fmt.println("ret {}", [made[0] + made[15]])?
+  >     const aliased = id_alias(@splat(Wide, 7))
+  >     fmt.println("alias {}", [aliased[0]])?
+  >     const f = fn(x: vec(i64, 16)): i64 { return x[1] }
+  >     fmt.println("closure {}", [f(big)])?
+  >     const base = @splat(vec(i64, 16), 20)
+  >     const capture = fn(x: i64): i64 { return base[0] + x }
+  >     fmt.println("capture {}", [capture(1)])?
+  >     const h = thread.spawn(work, [@splat(vec(f64, 16), 2.0)])
+  >     const r = h.join()
+  >     if @is_error(r) {
+  >         fmt.println("spawn error")?
+  >     } else {
+  >         fmt.println("spawn {}", [r[0] + r[15]])?
+  >     }
+  >     return
+  > }
+  > EOF2
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode vecabi.va; done
+  global 1
+  mid 5
+  eval 10
+  both 6
+  ret 200
+  alias 7
+  closure 10
+  capture 21
+  spawn 6
+  global 1
+  mid 5
+  eval 10
+  both 6
+  ret 200
+  alias 7
+  closure 10
+  capture 21
+  spawn 6
+  global 1
+  mid 5
+  eval 10
+  both 6
+  ret 200
+  alias 7
+  closure 10
+  capture 21
+  spawn 6
+  global 1
+  mid 5
+  eval 10
+  both 6
+  ret 200
+  alias 7
+  closure 10
+  capture 21
+  spawn 6
+  $ cat > vecshape.va <<'EOF2'
+  > fn id32(v: vec(f64, 4)): vec(f64, 4) { return v }
+  > fn id64(v: vec(f64, 8)): vec(f64, 8) { return v }
+  > fn id128(v: vec(f64, 16)): vec(f64, 16) { return v }
+  > fn main(): i32 {
+  >     const a = id32(@splat(vec(f64, 4), 1.5))
+  >     const b = id64(@splat(vec(f64, 8), 2.5))
+  >     const c = id128(@splat(vec(f64, 16), 3.5))
+  >     if a[0] != 1.5 || b[7] != 2.5 || c[15] != 3.5 { return 1 }
+  >     return 42
+  > }
+  > EOF2
+  $ ../../src/main.exe dump --llvm vecshape.va | grep -E '^define .*@va\.id' | sed -E 's/ "probe-stack".*//'
+  define <4 x double> @va.id32(<4 x double> %v0)
+  define <8 x double> @va.id64(<8 x double> %v0)
+  define void @va.id128(ptr noalias sret(<16 x double>) %sret, ptr noalias readonly %v0.ptr)
