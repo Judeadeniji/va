@@ -1,0 +1,74 @@
+/// string package: ops module.
+
+const utf8 = @import("./utf8")
+
+const mem = @import("mem")
+
+pub fn eql(a: str, b: str): bool {
+    return a == b
+}
+
+pub fn starts_with(s: str, prefix: str): bool {
+    if prefix.len > s.len { return false }
+    return s[0..prefix.len] == prefix
+}
+
+pub fn ends_with(s: str, suffix: str): bool {
+    if suffix.len > s.len { return false }
+    return s[s.len - suffix.len..s.len] == suffix
+}
+
+/// Byte offset of the first occurrence of `needle`, or null.
+pub fn index_of(s: str, needle: str): ?usize {
+    if needle.len == 0 { return usize(0) }
+    if needle.len > s.len { return null }
+    var i: usize = 0
+    while i + needle.len <= s.len {
+        if s[i..i + needle.len] == needle { return i }
+        i = i + 1
+    }
+    return null
+}
+
+pub fn ascii_upper(buf: []u8, s: str): str | mem.AllocError {
+    if s.len > buf.len { return mem.AllocError.OutOfMemory }
+    var i: usize = 0
+    while i < s.len {
+        var b = s[i]
+        if b >= u8('a') && b <= u8('z') { b = b - 32 }
+        buf[i] = b
+        i = i + 1
+    }
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..s.len]) }
+}
+
+pub fn ascii_lower(buf: []u8, s: str): str | mem.AllocError {
+    if s.len > buf.len { return mem.AllocError.OutOfMemory }
+    var i: usize = 0
+    while i < s.len {
+        var b = s[i]
+        if b >= u8('A') && b <= u8('Z') { b = b + 32 }
+        buf[i] = b
+        i = i + 1
+    }
+    return unsafe { mem.str_from_bytes_unchecked(buf[0..s.len]) }
+}
+
+test "string helpers" {
+    assert(utf8.is_valid([104, 105]), "valid ascii")
+    assert(!utf8.is_valid([0xFF]), "invalid byte")
+    assert(!utf8.is_valid([0xC0, 0x80]), "overlong rejected")
+    const s = utf8.from_bytes([104, 105])
+    if !@is_error(s) { assert(s == "hi", "from_bytes") }
+    assert(utf8.char_count("hello") == 5, "char_count ascii")
+    assert(starts_with("hello", "he"), "starts_with")
+    assert(ends_with("hello", "lo"), "ends_with")
+    assert(index_of("hello", "ll").? == 2, "index_of")
+    var buf: [8]u8
+    const up = ascii_upper(buf[0..8], "hi!")
+    if !@is_error(up) { assert(up == "HI!", "ascii_upper") }
+    const n = utf8.encode(buf[0..8], 0x20AC)
+    if !@is_error(n) { assert(n == 3, "encode euro sign") }
+    const decoded = utf8.decode("A", 0)
+    assert(decoded != null, "decode present")
+}

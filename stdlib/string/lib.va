@@ -1,0 +1,24 @@
+/// UTF-8 validation and text helpers over `str` and byte slices.
+///
+/// A `str` is always valid UTF-8. These helpers check byte slices
+/// before they become `str`, count and decode code points, and do
+/// ASCII case conversion into caller-provided buffers. Nothing
+/// here allocates.
+
+const mem = @import("mem")
+const utf8 = @import("./src/utf8")
+const ops = @import("./src/ops")
+
+pub const Utf8Error = utf8.Utf8Error
+pub const validate = utf8.validate
+pub const is_valid = utf8.is_valid
+pub const from_bytes = utf8.from_bytes
+pub const char_count = utf8.char_count
+pub const decode = utf8.decode
+pub const encode = utf8.encode
+pub const eql = ops.eql
+pub const starts_with = ops.starts_with
+pub const ends_with = ops.ends_with
+pub const index_of = ops.index_of
+pub const ascii_upper = ops.ascii_upper
+pub const ascii_lower = ops.ascii_lower

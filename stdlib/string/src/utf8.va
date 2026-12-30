@@ -1,0 +1,150 @@
+/// string package: utf8 module.
+
+const mem = @import("mem")
+
+pub enum(error) Utf8Error {
+    InvalidUtf8
+}
+
+fn is_continuation(b: u8): bool {
+    return b & 0xC0 == 0x80
+}
+
+/// The byte length of the code point starting at `i`, or 0 when
+/// the bytes at `i` are not valid UTF-8.
+fn sequence_len(bytes: []const u8, i: usize): usize {
+    const b0 = bytes[i]
+    if b0 < 0x80 { return 1 }
+    if b0 < 0xC2 { return 0 }
+    if b0 < 0xE0 {
+        if i + 1 >= bytes.len || !is_continuation(bytes[i + 1]) { return 0 }
+        return usize(2)
+    }
+    if b0 < 0xF0 {
+        if i + 2 >= bytes.len { return 0 }
+        const b1 = bytes[i + 1]
+        if !is_continuation(b1) || !is_continuation(bytes[i + 2]) { return 0 }
+        if b0 == 0xE0 && b1 < 0xA0 { return 0 }
+        if b0 == 0xED && b1 >= 0xA0 { return 0 }
+        return usize(3)
+    }
+    if b0 < 0xF5 {
+        if i + 3 >= bytes.len { return 0 }
+        const b1 = bytes[i + 1]
+        if !is_continuation(b1) || !is_continuation(bytes[i + 2]) || !is_continuation(bytes[i + 3]) { return 0 }
+        if b0 == 0xF0 && b1 < 0x90 { return 0 }
+        if b0 == 0xF4 && b1 >= 0x90 { return 0 }
+        return usize(4)
+    }
+    return 0
+}
+
+pub fn validate(bytes: []const u8): void | Utf8Error {
+    const base_addr: usize = unsafe { @ptr_cast(mem.ptr_from_slice(u8, bytes)) }
+    var i: usize = 0
+    while i < bytes.len {
+        // ASCII fast path: eight bytes with no high bit set are
+        // eight valid one-byte code points.
+        if i + 32 <= bytes.len {
+            const w0: *u64 = unsafe { @ptr_cast(base_addr + i) }
+            const w1: *u64 = unsafe { @ptr_cast(base_addr + i + 8) }
+            const w2: *u64 = unsafe { @ptr_cast(base_addr + i + 16) }
+            const w3: *u64 = unsafe { @ptr_cast(base_addr + i + 24) }
+            const any_high = unsafe { @unaligned_load(w0) } |
+                unsafe { @unaligned_load(w1) } |
+                unsafe { @unaligned_load(w2) } |
+                unsafe { @unaligned_load(w3) }
+            if any_high & 0x8080808080808080 == 0 {
+                i = i + 32
+                continue
+            }
+        }
+        if i + 8 <= bytes.len {
+            const wp: *u64 = unsafe { @ptr_cast(base_addr + i) }
+            if unsafe { @unaligned_load(wp) } & 0x8080808080808080 == 0 {
+                i = i + 8
+                continue
+            }
+        }
+        const n = sequence_len(bytes, i)
+        if n == 0 { return Utf8Error.InvalidUtf8 }
+        i = i + n
+    }
+    return
+}
+
+pub fn is_valid(bytes: []const u8): bool {
+    return !@is_error(validate(bytes))
+}
+
+/// Convert bytes to `str` after validating UTF-8.
+pub fn from_bytes(bytes: []const u8): str | Utf8Error {
+    validate(bytes)?
+    return unsafe { mem.str_from_bytes_unchecked(bytes) }
+}
+
+/// Number of Unicode code points in `s`.
+pub fn char_count(s: str): usize {
+    const bytes = mem.bytes_from_str(s)
+    var count: usize = 0
+    var i: usize = 0
+    while i < bytes.len {
+        const n = sequence_len(bytes, i)
+        if n == 0 { return count }
+        count = count + 1
+        i = i + n
+    }
+    return count
+}
+
+/// Decode the code point at byte offset `i`. Returns the code
+/// point and the next byte offset, or null at end of input or on
+/// invalid bytes.
+pub fn decode(s: str, i: usize): ?[u32, usize] {
+    const bytes = mem.bytes_from_str(s)
+    if i >= bytes.len { return null }
+    const n = sequence_len(bytes, i)
+    if n == 0 { return null }
+    const b0 = u32(bytes[i])
+    if n == 1 { return [b0, i + 1] }
+    if n == 2 {
+        return [(b0 & 0x1F) << 6 | u32(bytes[i + 1]) & 0x3F, i + 2]
+    }
+    if n == 3 {
+        return [(b0 & 0x0F) << 12 | (u32(bytes[i + 1]) & 0x3F) << 6 | u32(bytes[i + 2]) & 0x3F, i + 3]
+    }
+    return [(b0 & 0x07) << 18 | (u32(bytes[i + 1]) & 0x3F) << 12 | (u32(bytes[i + 2]) & 0x3F) << 6 | u32(bytes[i + 3]) & 0x3F, i + 4]
+}
+
+/// Encode `code` as UTF-8 into `buf`. Returns bytes written, or
+/// `AllocError.OutOfMemory` when `buf` is too small and
+/// `Utf8Error.InvalidUtf8` for surrogates and out-of-range values.
+pub fn encode(buf: []u8, code: u32): usize | mem.AllocError | Utf8Error {
+    if code >= 0xD800 && code <= 0xDFFF { return Utf8Error.InvalidUtf8 }
+    if code > 0x10FFFF { return Utf8Error.InvalidUtf8 }
+    if code < 0x80 {
+        if buf.len < 1 { return mem.AllocError.OutOfMemory }
+        buf[0] = u8(code)
+        return usize(1)
+    }
+    if code < 0x800 {
+        if buf.len < 2 { return mem.AllocError.OutOfMemory }
+        buf[0] = 0xC0 | u8(code >> 6)
+        buf[1] = 0x80 | u8(code & 0x3F)
+        return usize(2)
+    }
+    if code < 0x10000 {
+        if buf.len < 3 { return mem.AllocError.OutOfMemory }
+        buf[0] = 0xE0 | u8(code >> 12)
+        buf[1] = 0x80 | u8((code >> 6) & 0x3F)
+        buf[2] = 0x80 | u8(code & 0x3F)
+        return usize(3)
+    }
+    if buf.len < 4 { return mem.AllocError.OutOfMemory }
+    buf[0] = 0xF0 | u8(code >> 18)
+    buf[1] = 0x80 | u8((code >> 12) & 0x3F)
+    buf[2] = 0x80 | u8((code >> 6) & 0x3F)
+    buf[3] = 0x80 | u8(code & 0x3F)
+    return usize(4)
+}
+
