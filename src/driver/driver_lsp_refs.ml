@@ -183,9 +183,20 @@ let occurrences_of ?(roots = []) ~documents ~target uri text info =
           let scope_uses =
             if is_defining then Driver_lsp_scope.uses target doc_text else []
           in
-          let shorthands = Driver_lsp_scope.record_shorthands target doc_text in
+          (* Shorthand analysis parses and walks the file twice. It
+             only matters in the defining file, where a shorthand can
+             be the binding itself, and for field targets, where a
+             shorthand in any file can name the field. Every other
+             candidate file skips it. *)
+          let shorthands =
+            if is_defining || decl.dkind = KField then
+              Driver_lsp_scope.record_shorthands target doc_text
+            else []
+          in
           let pattern_shorthands =
-            Driver_lsp_scope.pattern_shorthands target doc_text
+            if decl.dkind = KField then
+              Driver_lsp_scope.pattern_shorthands target doc_text
+            else []
           in
           let shorthand_field_matches span =
             (* [Point { x }] and [case Point { x }] when renaming the
