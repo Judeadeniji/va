@@ -916,8 +916,8 @@ try {
     ["imported type annotation", "hp2: helper.Point", 12, "defs_helper.va", "struct Point"],
     ["re-exported fn", "mid.inner.make_point()", 10, "defs_helper.va", "fn make_point"],
     ["re-exported const", "mid.inner.answer", 10, "defs_helper.va", "const answer"],
-    ["import alias use opens file", "helper.make_point()", 0, "defs_helper.va", null],
-    ["import alias binding opens file", "const helper =", 6, "defs_helper.va", null],
+    ["import binding use goes to binding line", "helper.make_point()", 0, "defs.va", "const helper ="],
+    ["import binding goes to binding line", "const helper =", 6, "defs.va", "const helper ="],
     ["import string opens file", '"./defs_helper"', 3, "defs_helper.va", null],
     ["stdlib import string opens file", '"fmt"', 1, "stdlib/fmt/lib.va", null],
     ["field access annotated", "q.y", 2, "defs.va", "pub y"],
@@ -967,6 +967,136 @@ try {
   check("stdlib definition URI normalized",
     pushDef.uri.endsWith("/stdlib/collections/src/list.va") && !pushDef.uri.includes(".."),
     pushDef.uri);
+
+  // Aliased module identification: hover names the alias target and
+  // its [alias] declaration, inlay stays plain ": module", and
+  // ctrl-click splits three ways: binding use to the binding line,
+  // import string to the module file, member to its definition.
+  {
+    mkdirSync(join(dir, "aliaspkg", "src", "helpers"), { recursive: true });
+    mkdirSync(join(dir, "aliaspkg", "greeter"), { recursive: true });
+    writeFileSync(join(dir, "aliaspkg", "greeter", "va.toml"),
+      'name = "greeter"\nentry = "lib.va"\n');
+    writeFileSync(join(dir, "aliaspkg", "greeter", "lib.va"),
+      "pub fn answer(): i32 { return 42 }\n");
+    writeFileSync(join(dir, "aliaspkg", "src", "helpers", "index.va"),
+      "pub const answer: i32 = 42\n");
+    writeFileSync(join(dir, "aliaspkg", "va.toml"), [
+      'name = "aliaspkg"',
+      'entry = "main.va"',
+      "",
+      "[dependencies]",
+      'greeter = { path = "greeter" }',
+      "",
+      "[alias]",
+      'helpers = "backdrop"',
+      'local = "src/helpers"',
+      'greet = "greeter"',
+      "",
+    ].join("\n"));
+    const aliasMain = [
+      'const h = @import("helpers")',
+      'const local = @import("local")',
+      'const greet = @import("greet")',
+      'const backdrop = @import("backdrop")',
+      'const mid = @import("./mid")',
+      "",
+      "fn main(): i32 {",
+      "    const bd: h.Backdrop = h.root()",
+      "    const bd2: mid.inner.Backdrop = mid.inner.root()",
+      "    return local.answer + greet.answer()",
+      "}",
+      "",
+    ].join("\n");
+    writeFileSync(join(dir, "aliaspkg", "main.va"), aliasMain);
+    writeFileSync(join(dir, "aliaspkg", "mid.va"),
+      'pub const inner = @import("helpers")\n');
+    const aliasUri = uri("aliaspkg/main.va");
+    notify("textDocument/didOpen", {
+      textDocument: { uri: aliasUri, languageId: "va", version: 1, text: aliasMain },
+    });
+    await sleep(300);
+    const aliasPos = (needle, off = 0) => {
+      const idx = aliasMain.indexOf(needle) + off;
+      const before = aliasMain.slice(0, idx);
+      return [before.split("\n").length - 1, idx - (before.lastIndexOf("\n") + 1)];
+    };
+    const aliasHover = async (needle, off = 0) => {
+      const [line, character] = aliasPos(needle, off);
+      const result = await request("textDocument/hover",
+        at({ uri: aliasUri }, line, character));
+      return result?.contents?.value ?? "";
+    };
+    const aliasDef = async (needle, off = 0) => {
+      const [line, character] = aliasPos(needle, off);
+      const result = await request("textDocument/definition",
+        at({ uri: aliasUri }, line, character));
+      return Array.isArray(result) ? result[0] : result;
+    };
+    const expectedHover = "```va\nconst h = @import(\"helpers\")\n```\n\n"
+      + "Alias for `backdrop`, declared in `va.toml` `[alias]`: "
+      + "`helpers = \"backdrop\"`\n\n"
+      + "Backdrop, BackdropError, CancelSource, OwnedBackdrop, root, with_cancel";
+    check("aliased module hover identifies alias at binding",
+      await aliasHover("const h", 6) === expectedHover,
+      await aliasHover("const h", 6));
+    check("aliased module hover identifies alias at use",
+      await aliasHover("h.Backdrop", 0) === expectedHover);
+    check("aliased module hover identifies alias at import string",
+      await aliasHover('"helpers"', 2) === expectedHover);
+    check("local folder alias hover names written target",
+      (await aliasHover("const local", 6)).includes(
+        "Alias for `src/helpers`, declared in `va.toml` `[alias]`: "
+        + "`local = \"src/helpers\"`"));
+    check("dependency alias hover names dependency",
+      (await aliasHover("const greet", 6)).includes(
+        "Alias for `greeter`, declared in `va.toml` `[alias]`: "
+        + "`greet = \"greeter\"`"));
+    check("non-aliased module hover has no alias line",
+      !(await aliasHover("const backdrop", 6)).includes("Alias for"));
+    check("re-exported aliased module hover identifies alias",
+      (await aliasHover("mid.inner.Backdrop", 4)).includes(
+        "Alias for `backdrop`"));
+    const useDef = await aliasDef("h.Backdrop", 0);
+    check("ctrl-click binding use goes to binding line",
+      useDef?.uri === aliasUri && useDef.range.start.line === 0
+        && useDef.range.start.character === 6,
+      JSON.stringify(useDef));
+    const stringDef = await aliasDef('"helpers"', 2);
+    check("ctrl-click import string goes to module file",
+      stringDef?.uri.endsWith("/stdlib/backdrop/lib.va")
+        && stringDef.range.start.line === 0,
+      JSON.stringify(stringDef));
+    const memberDef = await aliasDef("h.Backdrop", 3);
+    check("ctrl-click member goes to member definition",
+      memberDef?.uri.endsWith("/stdlib/backdrop/src/backdrop.va"),
+      JSON.stringify(memberDef));
+    const aliasHints = await request("textDocument/inlayHint", {
+      textDocument: { uri: aliasUri },
+      range: { start: pos(0, 0), end: pos(11, 0) },
+    });
+    check("aliased import inlay stays plain module",
+      aliasHints.filter((hint) => hint.position.line < 5)
+        .every((hint) => hint.label === ": module")
+        && aliasHints.some((hint) => hint.position.line === 0),
+      JSON.stringify(aliasHints));
+    const aliasScratch = 'const x = @import("';
+    writeFileSync(join(dir, "aliaspkg", "scratch.va"), aliasScratch);
+    notify("textDocument/didOpen", {
+      textDocument: { uri: uri("aliaspkg/scratch.va"), languageId: "va",
+        version: 1, text: aliasScratch },
+    });
+    await sleep(200);
+    const aliasCompletion = await request("textDocument/completion",
+      at({ uri: uri("aliaspkg/scratch.va") }, 0, aliasScratch.length));
+    const aliasItems = aliasCompletion.items ?? aliasCompletion;
+    check("import completion alias detail names target",
+      aliasItems.find((i) => i.label === "helpers")?.detail === "alias of backdrop"
+        && aliasItems.find((i) => i.label === "local")?.detail === "alias of src/helpers"
+        && aliasItems.find((i) => i.label === "greet")?.detail === "alias of greeter",
+      JSON.stringify(aliasItems.filter((i) =>
+        ["helpers", "local", "greet"].includes(i.label))));
+  }
   // Rename may start from a record field name: occurrence search
   // covers record literal fields.
   {

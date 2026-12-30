@@ -589,6 +589,33 @@ let manifest_import_names ~from_file =
           ( List.map fst (manifest_deps manifest_path),
             List.map fst manifest.Driver_package.maliases ))
 
+(* Alias provenance for editor identification: when [literal]'s head
+   is an [alias] declared in the importing file's own va.toml, the
+   alias name, the target as written in the declaration, and the
+   literal expansion resolves to (the package name for a standard
+   library target, however it was spelled). [None] for a literal
+   that is not an alias. Resolution semantics are untouched; this
+   only remembers what expansion would otherwise forget. *)
+let alias_info ~from_file literal =
+  let head =
+    match String.split_on_char '/' literal with h :: _ -> h | [] -> literal
+  in
+  match find_manifest from_file with
+  | None -> None
+  | Some manifest_path -> (
+      match Driver_package.parse_manifest manifest_path with
+      | Error _ -> None
+      | Ok (manifest, _) -> (
+          match List.assoc_opt head manifest.Driver_package.maliases with
+          | None -> None
+          | Some written ->
+              let resolved =
+                match expand_alias ~from_file literal with
+                | Ok (expanded, _) -> expanded
+                | Error _ -> written
+              in
+              Some (head, written, resolved)))
+
 (* The directory a declared import name points into, for completing
    a subpath after [name/]: a dependency's package root, an alias
    target folder or package root, or a standard library package

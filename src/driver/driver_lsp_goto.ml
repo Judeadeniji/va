@@ -17,16 +17,73 @@ let decl_location ~documents (decl : decl) =
              decl.dspan.end_off)
     | None -> None
 
-(* Definition of an import alias, at its binding or at a use, is
-   the imported file. Jumping to the binding line itself reads as
-   ctrl-click doing nothing. *)
-let definition_location ~roots ~documents ~uri (decl : decl) =
-  match (decl.dkind, decl.dimport) with
-  | KModule, Some literal -> (
-      match module_text ~roots ~documents ~uri literal with
-      | Some (dep_uri, dep_text) -> Some (location_json dep_uri dep_text 0 0)
-      | None -> decl_location ~documents decl)
-  | _ -> decl_location ~documents decl
+(* Ctrl-click mapping for imports, ruled by the user: a binding
+   use goes to the [const h = @import("helpers")] line (the
+   definition), the import string itself goes to the module file,
+   and a member goes to the member's definition in that module.
+   An [alias] changes the spelling only, never these locations. *)
+let definition_location ~documents (decl : decl) = decl_location ~documents decl
+
+(* The import binding whose literal contains [offset], with the
+   literal's content span (inside the quotes). *)
+let import_literal_at target text offset =
+  let file, _ = Va_syntax.Parser.parse_file_recover target text in
+  let module A = Va_syntax.Ast in
+  List.find_map
+    (fun (item : A.item) ->
+      match item.idesc with
+      | A.Item_binding b -> (
+          match b.binit with
+          | Some
+              {
+                A.edesc =
+                  A.Expr_intrinsic
+                    ( { A.name = "import"; _ },
+                      [ { A.edesc = A.Expr_literal lit; espan; _ } ] );
+                _;
+              }
+            when espan.Span.start_off <= offset && offset < espan.Span.end_off
+            ->
+              let raw = lit.ltext in
+              let n = String.length raw in
+              if n >= 2 && raw.[0] = '"' && raw.[n - 1] = '"' then
+                Some
+                  ( String.sub raw 1 (n - 2),
+                    (espan.Span.start_off + 1, espan.Span.end_off - 1) )
+              else None
+          | _ -> None)
+      | _ -> None)
+    file.fitems
+
+(* How an aliased import names its target in hover: the resolved
+   package identity when expansion lands on a bare package name
+   (however the target was spelled), else the target as written. *)
+let alias_target_name written resolved =
+  if
+    resolved <> written
+    && (not (String.contains resolved '/'))
+    && not (String.starts_with ~prefix:"." resolved)
+  then resolved
+  else written
+
+(* The alias identification line for a module declaration, empty
+   when the import literal is not a declared [alias]. *)
+let alias_note (decl : decl) =
+  match decl.dimport with
+  | None -> ""
+  | Some literal -> (
+      match
+        Driver_modules.alias_info ~from_file:(path_of_uri decl.duri) literal
+      with
+      | None -> ""
+      | Some (name, written, resolved) ->
+          let target = alias_target_name written resolved in
+          let spelled =
+            if target = written then "" else " (`" ^ written ^ "`)"
+          in
+          "\n\nAlias for `" ^ target ^ "`" ^ spelled
+          ^ ", declared in `va.toml` `[alias]`: `" ^ name ^ " = \"" ^ written
+          ^ "\"`")
 
 (* Member hover for tuple index and index expressions: [pair.0] and
    [arr[0]] have no declaration to resolve to, so the hover is the
@@ -156,108 +213,116 @@ let member_hover ~cache ~roots ~documents ~target ~uri text offset =
                  );
                ]))
 
+let decl_hover_json ~cache ~roots ~documents ~target text decl (start, stop) =
+  let decl =
+    match
+      Driver_lsp_types.enrich_decls ~cache ~roots ~documents ~target [ decl ]
+    with
+    | enriched :: _ -> enriched
+    | [] -> decl
+  in
+  let members =
+    match decl.dkind with
+    | KModule -> (
+        let names =
+          (match decl.dimport with
+            | Some literal ->
+                Driver_lsp_resolve.members_of_literal ~roots ~documents
+                  ~uri:decl.duri target literal
+            | None ->
+                Driver_lsp_resolve.module_members ~roots ~documents
+                  ~uri:decl.duri target text decl.dname)
+          |> List.map (fun member -> member.dname)
+          |> List.sort_uniq String.compare
+        in
+        match names with
+        | [] -> ""
+        | _ -> (
+            let shown, rest =
+              let rec take n = function
+                | [] -> ([], [])
+                | x :: xs ->
+                    if n <= 0 then ([], x :: xs)
+                    else
+                      let shown, rest = take (n - 1) xs in
+                      (x :: shown, rest)
+              in
+              take 12 names
+            in
+            "\n\n" ^ String.concat ", " shown
+            ^
+            match rest with
+            | [] -> ""
+            | _ -> ", ... (" ^ string_of_int (List.length rest) ^ " more)"))
+    | _ -> ""
+  in
+  let module_doc_part =
+    match (decl.dkind, decl.dimport) with
+    | KModule, Some literal -> (
+        match
+          Driver_lsp_resolve.module_text ~roots ~documents ~uri:decl.duri
+            literal
+        with
+        | Some (_, dep_text) -> (
+            match module_doc target dep_text with
+            | "" -> ""
+            | doc -> "\n\n" ^ doc)
+        | None -> "")
+    | _ -> ""
+  in
+  let value =
+    "```va\n"
+    ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
+    ^ "\n```" ^ alias_note decl ^ module_doc_part ^ members
+    ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
+  in
+  JObj
+    [
+      ("contents", JObj [ ("kind", JStr "markdown"); ("value", JStr value) ]);
+      ("range", Driver_lsp_pos.range_json text start stop);
+    ]
+
 let hover ~cache ~roots ~documents ~target ~uri text offset =
   match member_hover ~cache ~roots ~documents ~target ~uri text offset with
   | Some json -> json
   | None -> (
-      match Driver_lsp_intrinsics.at text offset with
-      | Some (intrinsic, start, stop) ->
-          Driver_lsp_intrinsics.hover_json text intrinsic start stop
+      match import_literal_at target text offset with
+      | Some (literal, span) -> (
+          (* Hovering the import string shows the module it names,
+             alias identification included, same as the binding. *)
+          match
+            declarations ~uri target text
+            |> List.find_opt (fun d -> d.dimport = Some literal)
+          with
+          | Some decl ->
+              decl_hover_json ~cache ~roots ~documents ~target text decl span
+          | None -> JNull)
       | None -> (
-          (* The panic family has no declaration to resolve to.
+          match Driver_lsp_intrinsics.at text offset with
+          | Some (intrinsic, start, stop) ->
+              Driver_lsp_intrinsics.hover_json text intrinsic start stop
+          | None -> (
+              (* The panic family has no declaration to resolve to.
              A user declaration with the same name shadows it, so
              the catalogue only answers when resolution found
              nothing. *)
-          let builtin_hover () =
-            match Driver_lsp_builtins.at target text offset with
-            | Some (builtin, start, stop) ->
-                Driver_lsp_builtins.hover_json text builtin start stop
-            | None -> JNull
-          in
-          match
-            Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset
-          with
-          | Some info -> (
-              match info.Driver_lsp_refs.decl with
-              | Some decl ->
-                  let decl =
-                    match
-                      Driver_lsp_types.enrich_decls ~cache ~roots ~documents
-                        ~target [ decl ]
-                    with
-                    | enriched :: _ -> enriched
-                    | [] -> decl
-                  in
-                  let module_doc_part, members =
-                    match decl.dkind with
-                    | KModule -> (
-                        let doc_part =
-                          match decl.dimport with
-                          | Some literal -> (
-                              match
-                                Driver_lsp_resolve.module_text ~roots ~documents
-                                  ~uri literal
-                              with
-                              | Some (_, dep_text) -> (
-                                  match module_doc target dep_text with
-                                  | "" -> ""
-                                  | doc -> "\n\n" ^ doc)
-                              | None -> "")
-                          | None -> ""
-                        in
-                        let names =
-                          (match decl.dimport with
-                            | Some literal ->
-                                Driver_lsp_resolve.members_of_literal ~roots
-                                  ~documents ~uri target literal
-                            | None ->
-                                Driver_lsp_resolve.module_members ~roots
-                                  ~documents ~uri target text decl.dname)
-                          |> List.map (fun member -> member.dname)
-                          |> List.sort_uniq String.compare
-                        in
-                        ( doc_part,
-                          match names with
-                          | [] -> ""
-                          | _ -> (
-                              let shown, rest =
-                                let rec take n = function
-                                  | [] -> ([], [])
-                                  | x :: xs ->
-                                      if n <= 0 then ([], x :: xs)
-                                      else
-                                        let shown, rest = take (n - 1) xs in
-                                        (x :: shown, rest)
-                                in
-                                take 12 names
-                              in
-                              "\n\n" ^ String.concat ", " shown
-                              ^
-                              match rest with
-                              | [] -> ""
-                              | _ ->
-                                  ", ... ("
-                                  ^ string_of_int (List.length rest)
-                                  ^ " more)") ))
-                    | _ -> ("", "")
-                  in
-                  let value =
-                    "```va\n"
-                    ^ (if decl.dhover <> "" then decl.dhover else decl.ddetail)
-                    ^ "\n```" ^ module_doc_part ^ members
-                    ^ if decl.ddoc = "" then "" else "\n\n" ^ decl.ddoc
-                  in
-                  let start, stop = info.Driver_lsp_refs.word_span in
-                  JObj
-                    [
-                      ( "contents",
-                        JObj
-                          [ ("kind", JStr "markdown"); ("value", JStr value) ]
-                      );
-                      ("range", Driver_lsp_pos.range_json text start stop);
-                    ]
-              | None -> builtin_hover ())
-          | None -> builtin_hover ()))
+              let builtin_hover () =
+                match Driver_lsp_builtins.at target text offset with
+                | Some (builtin, start, stop) ->
+                    Driver_lsp_builtins.hover_json text builtin start stop
+                | None -> JNull
+              in
+              match
+                Driver_lsp_refs.target_at ~roots ~documents ~target uri text
+                  offset
+              with
+              | Some info -> (
+                  match info.Driver_lsp_refs.decl with
+                  | Some decl ->
+                      decl_hover_json ~cache ~roots ~documents ~target text decl
+                        info.Driver_lsp_refs.word_span
+                  | None -> builtin_hover ())
+              | None -> builtin_hover ())))
 
 let definition ~roots ~documents ~target ~uri text offset =
   (* Intrinsics and the panic family have no source declaration.
@@ -266,16 +331,23 @@ let definition ~roots ~documents ~target ~uri text offset =
      declaration shadowing a builtin name still resolves below,
      because the guard only fires when resolution would find no
      declaration of its own; the catalogue check runs after. *)
-  if Driver_lsp_intrinsics.at text offset <> None then JNull
-  else
-    match
-      Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset
-    with
-    | Some { decl = Some decl; _ } -> (
-        match definition_location ~roots ~documents ~uri decl with
-        | Some location -> location
-        | None -> JNull)
-    | _ -> JNull
+  match import_literal_at target text offset with
+  | Some (literal, _) -> (
+      (* The import string names the module itself. *)
+      match module_text ~roots ~documents ~uri literal with
+      | Some (dep_uri, dep_text) -> location_json dep_uri dep_text 0 0
+      | None -> JNull)
+  | None -> (
+      if Driver_lsp_intrinsics.at text offset <> None then JNull
+      else
+        match
+          Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset
+        with
+        | Some { decl = Some decl; _ } -> (
+            match definition_location ~documents decl with
+            | Some location -> location
+            | None -> JNull)
+        | _ -> JNull)
 
 let type_definition ~roots ~documents ~target ~uri text offset =
   match Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset with

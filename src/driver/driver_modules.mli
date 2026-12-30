@@ -38,6 +38,12 @@ val expand_alias : from_file:string -> string -> (string * bool, string) result
     module. A target that does not exist is an error naming the alias
     declaration. Only the importing file's own package manifest is consulted. *)
 
+val alias_info : from_file:string -> string -> (string * string * string) option
+(** Alias provenance for editor identification: when the literal's head is an
+    [alias] declared in the importing file's own va.toml,
+    [(alias name, target as written in the declaration, literal expansion
+     resolves to)]. [None] when the literal is not an alias. *)
+
 val manifest_import_names : from_file:string -> string list * string list
 (** Dependency names and [alias] names declared in the importing file's own
     va.toml, for completion. *)

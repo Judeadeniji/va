@@ -185,7 +185,24 @@ let import_items ~uri text offset (typed, content_start) =
       in
       name_items "standard library package" Driver_modules.stdlib_names
       @ name_items "dependency" deps
-      @ name_items "import alias" aliases
+      @ List.map
+          (fun label ->
+            let detail =
+              match Driver_modules.alias_info ~from_file label with
+              | Some (_, written, resolved) ->
+                  let target =
+                    if
+                      resolved <> written
+                      && (not (String.contains resolved '/'))
+                      && not (String.starts_with ~prefix:"." resolved)
+                    then resolved
+                    else written
+                  in
+                  "alias of " ^ target
+              | None -> "import alias"
+            in
+            Driver_lsp_path_complete.name_item ~text ~replace ~label ~detail)
+          aliases
       @ path_items ~base_dir ~typed
       @ [
           drill "./" "relative to this file";

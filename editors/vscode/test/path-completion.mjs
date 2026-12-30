@@ -197,8 +197,8 @@ try {
       && helpersItem.textEdit.range.end.character === 19
       && helpersItem.command?.command === "editor.action.triggerSuggest",
     JSON.stringify(helpersItem));
-  check("alias item names its kind in the detail",
-    find(result, "helper")?.detail === "import alias"
+  check("alias item names its target in the detail",
+    find(result, "helper")?.detail === "alias of src/helpers"
       && find(result, "greeter")?.detail === "dependency",
     JSON.stringify(result.items.filter((i) => ["helper", "greeter"].includes(i.label))));
 
