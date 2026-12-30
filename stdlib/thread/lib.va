@@ -1,0 +1,28 @@
+/// OS threads and structured concurrency.
+///
+/// `spawn` and `scope` are compiler forms: `thread.spawn(f)` starts
+/// a 1:1 OS thread and returns a must-consume `JoinHandle(T)`;
+/// `handle.join()` returns `T | PanicError`, so a child panic is a
+/// value. `thread.scope { ... }` joins every child at block exit.
+/// This package adds the hosted surface around them: sleeping,
+/// yielding, and thread identity. Sleeping takes a backdrop first,
+/// like every blocking operation, and wakes on cancel or deadline.
+/// Joining is not cancellable yet: `join()` consumes the handle, and
+/// handing it back on cancel needs an ownership shape the language
+/// does not have yet.
+
+const backdrop = @import("backdrop")
+const mem = @import("mem")
+const time = @import("time")
+const os = @import("os")
+const _internal = @import("./src/internal")
+const _core = @import("./src/core")
+const _parallel = @import("./src/parallel")
+
+pub const PanicError = _internal.PanicError
+pub const ThreadError = _internal.ThreadError
+pub const sleep = _core.sleep
+pub const worker_count = _core.worker_count
+pub const yield_now = _core.yield_now
+pub const current_id = _core.current_id
+pub const parallel_chunks = _parallel.parallel_chunks

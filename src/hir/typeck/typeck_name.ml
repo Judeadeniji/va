@@ -252,28 +252,54 @@ and check_module_path ctx module_name rest names span =
                       module if it should be shared");
                   mk Hir.Ty_invalid (Hir.Expr_name names) span
               | None -> (
-                  (* Compiler-backed members of a stdlib package
+                  (* Associated backing defined in an implementation
+                     module of the package, reached through the entry
+                     re-export of its owner type. *)
+                  match
+                    if trusted then
+                      List.find_map
+                        (fun (mid, ms) ->
+                          if
+                            String.starts_with ~prefix:(module_name ^ "/") mid
+                            && List.exists
+                                 (fun (m : Hir.member) -> m.mem_name = member)
+                                 ms
+                          then Some mid
+                          else None)
+                        ctx.user_modules
+                    else None
+                  with
+                  | Some defining ->
+                      field_of ctx
+                        (mk
+                           (Hir.Ty_module ("\x00" ^ defining))
+                           (Hir.Expr_name [ defining ]) span)
+                        { Ast.name = member; nspan = span }
+                        span
+                  | None -> (
+                      (* Compiler-backed members of a stdlib package
                      (thread.spawn, backdrop.root, io.stdout) live in
                      the surface table alongside the real sources.
                      HIR names are canonical, whatever alias was
                      written, so MIR recognition by name still works. *)
-                  match T.module_member_ty module_name member with
-                  | Some ty ->
-                      check_direct_only ctx module_name member span;
-                      mk ty (Hir.Expr_name [ module_name; member ]) span
-                  | None -> (
-                      match legacy_method_of members member with
-                      | Some method_name ->
-                          error ctx "E0202" span
-                            ("`" ^ member
-                           ^ "` is not a module member: it is a method; call \
-                              it on its receiver as `" ^ method_name ^ "()`");
-                          mk Hir.Ty_invalid (Hir.Expr_name names) span
-                      | None ->
-                          error ctx "E0202" span
-                            ("module `" ^ module_name ^ "` has no member `"
-                           ^ member ^ "`");
-                          mk Hir.Ty_invalid (Hir.Expr_name names) span)))
+                      match T.module_member_ty module_name member with
+                      | Some ty ->
+                          check_direct_only ctx module_name member span;
+                          mk ty (Hir.Expr_name [ module_name; member ]) span
+                      | None -> (
+                          match legacy_method_of members member with
+                          | Some method_name ->
+                              error ctx "E0202" span
+                                ("`" ^ member
+                               ^ "` is not a module member: it is a method; \
+                                  call it on its receiver as `" ^ method_name
+                               ^ "()`");
+                              mk Hir.Ty_invalid (Hir.Expr_name names) span
+                          | None ->
+                              error ctx "E0202" span
+                                ("module `" ^ module_name ^ "` has no member `"
+                               ^ member ^ "`");
+                              mk Hir.Ty_invalid (Hir.Expr_name names) span))))
           | None -> (
               match T.module_member_ty module_name member with
               | Some ty ->

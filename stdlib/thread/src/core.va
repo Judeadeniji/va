@@ -1,0 +1,40 @@
+/// thread package: core module.
+
+const backdrop = @import("backdrop")
+const time = @import("time")
+const os = @import("os")
+const internal = @import("./internal")
+
+
+/// Sleep for `duration`, unless the backdrop finishes first.
+/// Cancellation is the canonical `backdrop.BackdropError` beside
+/// `internal.ThreadError`; a signal does not end the sleep early, the
+/// remaining time is slept after it.
+pub fn sleep(bd: backdrop.Backdrop, duration: time.Duration): void | internal.ThreadError | backdrop.BackdropError {
+    const r = unsafe { internal.__va_host_sleep_bd(bd.raw_node(), duration.nanos()) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return internal.ThreadError.Interrupted }
+    return
+}
+
+/// How many worker threads make sense for CPU-bound work: the
+/// number of CPUs this process may run on. VA has no thread pool
+/// by design; size your own scoped workers with this, for example
+/// spawning `worker_count()` children inside `thread.scope` and
+/// joining them all at block exit.
+pub fn worker_count(): usize {
+    return os.cpu_count()
+}
+
+/// Offer the CPU to another runnable thread.
+pub fn yield_now(): void {
+    _ = unsafe { internal.__va_host_yield() }
+    return
+}
+
+/// The operating system id of the current thread.
+pub fn current_id(): i64 {
+    return unsafe { internal.__va_host_gettid() }
+}
+

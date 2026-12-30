@@ -1,0 +1,120 @@
+/// thread package: parallel module.
+
+const core = @import("./core")
+const backdrop = @import("backdrop")
+const time = @import("time")
+
+const mem = @import("mem")
+const internal = @import("./internal")
+
+
+fn parallel_overlap(T: type, U: type, input: []const T, output: []U): bool {
+    if input.len == 0 || output.len == 0 { return false }
+    const in_start: usize = unsafe { @ptr_cast(mem.ptr_from_slice(T, input)) }
+    const out_start: usize = unsafe { @ptr_cast(mem.ptr_from_slice(U, output)) }
+    const in_end = in_start + input.len * @size_of(T)
+    const out_end = out_start + output.len * @size_of(U)
+    return in_start < out_end && out_start < in_end
+}
+
+/// Returns true when any worker panicked. The split is a binary
+/// tree: at most `workers` chunks run the worker function at once,
+/// and the internal nodes are threads that only spawn and join.
+/// Every spawn is joined before this returns, on every path, so the
+/// input and output slices never outlive the call. The unsafe
+/// spawns are the library's proof obligation: chunks are disjoint
+/// by construction, the input is read-only, and the caller of
+/// parallel_chunks has already been checked for element types and
+/// worker captures that may cross threads.
+fn parallel_run(T: type, U: type, input: []const T, output: []U, workers: usize, f: fn(input: []const T, output: []U): void): bool {
+    if input.len == 0 { return false }
+    if workers <= 1 || input.len == 1 {
+        var panicked = false
+        scope {
+            const h = unsafe { spawn(fn(): void { f(input, output) }) }
+            const result = h.join()
+            panicked = @is_error(result)
+        }
+        return panicked
+    }
+    const mid = input.len / 2
+    const left_workers = workers / 2
+    const right_workers = workers - left_workers
+    var panicked = false
+    scope {
+        const left = unsafe {
+            spawn(fn(): bool {
+                return parallel_run(T, U, input[0..mid], output[0..mid], left_workers, f)
+            })
+        }
+        const right = unsafe {
+            spawn(fn(): bool {
+                return parallel_run(T, U, input[mid..input.len], output[mid..output.len], right_workers, f)
+            })
+        }
+        const left_result = left.join()
+        const right_result = right.join()
+        if @is_error(left_result) {
+            panicked = true
+        } else {
+            if left_result { panicked = true }
+        }
+        if @is_error(right_result) {
+            panicked = true
+        } else {
+            if right_result { panicked = true }
+        }
+    }
+    return panicked
+}
+
+/// Transform `input` into `output` in parallel. The slices are
+/// split into at most `workers` chunks that run the worker function
+/// concurrently; workers share the read-only input and each
+/// receives a disjoint output chunk. The caller waits for every
+/// worker before returning, and no thread pool is kept. Element
+/// types must be safe to cross threads (the compiler checks this:
+/// an element containing a slice, pointer, string view, container,
+/// or function value is rejected, because it could alias storage
+/// outside its chunk), and the worker must be a named function or
+/// a closure literal whose captures are safe to share.
+///
+/// Defined cases:
+/// - `input.len != output.len` panics before any worker starts.
+/// - Overlapping input and output storage panics before any worker
+///   starts, including partial overlap.
+/// - Empty input succeeds without calling the worker.
+/// - `workers == 0` runs the worker once on the calling thread; a
+///   panic there propagates as a panic, because there is no worker
+///   boundary to catch it.
+/// - With `workers >= 1`, every chunk runs on a worker thread. A
+///   worker panic is returned as `internal.PanicError.Panicked` after all
+///   workers have been joined; output chunks that finished keep
+///   their writes. More workers than elements behaves as one chunk
+///   per element.
+pub fn parallel_chunks(T: type, U: type, input: []const T, output: []U, workers: usize, f: fn(input: []const T, output: []U): void): void | internal.PanicError {
+    if input.len != output.len {
+        panic("parallel_chunks: input and output lengths differ")
+    }
+    if parallel_overlap(T, U, input, output) {
+        panic("parallel_chunks: input and output overlap")
+    }
+    if input.len == 0 { return }
+    if workers == 0 {
+        f(input, output)
+        return
+    }
+    if parallel_run(T, U, input, output, workers, f) {
+        return internal.PanicError.Panicked
+    }
+    return
+}
+
+test "thread surface" {
+    const bd = backdrop.root()
+    assert(!@is_error(core.sleep(bd, time.Duration.from_millis(1))), "sleep ok")
+    core.yield_now()
+    assert(core.current_id() > 0, "tid positive")
+    assert(core.worker_count() >= 1, "worker count at least one")
+}
+
