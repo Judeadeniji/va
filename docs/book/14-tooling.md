@@ -537,6 +537,22 @@ compiler, which rejects shorthand with no expected type. The same expected-type 
 covers shorthand type methods: hover, definition, signature help, and parameter hints on
 `.make(1, 2)` in a `Point` position, reassignment included, land on `Point.make`.
 
+Doc comments show on structs the same way: hovering a struct at its declaration, a type
+annotation, or a literal shows the shape (fields with visibility and types) with the doc
+comment below it, and highlighting the struct in completion resolves the same documentation.
+Field hover shows `x: i32` and the field's doc comment, at the declaration, in a literal, and
+at an access such as `p.x`, imported structs included. Signature help covers struct literals
+too: inside `Point { x: 1, y: }` it shows `Point { x: i32, y: i32 }`, the struct doc comment,
+and each field's doc comment on its parameter, with the highlighted field following the name
+you wrote. A doc comment on an enum payload field (`radius: f64` inside
+`Circle(radius: f64)`) shows the same way. Doc markdown survives rendering: a blank `///`
+line is a paragraph break, list items keep their markers, and a `/** ... */` block doc loses
+only its markers and leading `*` alignment. A doc block at the very top of a file, separated
+from the first declaration by a blank line, documents the module: hovering an import of that
+file shows it above the member list, and it no longer attaches to the first declaration in
+the file. A doc block touching a declaration, or followed by that declaration's own doc
+block, belongs to the declaration as before.
+
 Rename and references search the whole workspace, including files that are not open: the
 workspace folders, the package containing the file (found through its `va.toml`, including path
 dependencies), and open buffers, which win over the text on disk. An importer is covered under
