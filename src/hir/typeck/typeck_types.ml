@@ -50,7 +50,16 @@ let stdlib_modules =
     "sys";
   ]
 
-let is_stdlib_module name = List.mem name stdlib_modules
+let is_stdlib_module name =
+  List.mem name stdlib_modules
+  ||
+  match String.split_on_char '/' name with
+  | pkg :: _ :: _ -> List.mem pkg stdlib_modules
+  | _ -> false
+
+let in_stdlib_package ctx pkg =
+  ctx.module_name = pkg
+  || String.starts_with ~prefix:(pkg ^ "/") ctx.module_name
 
 (* No prelude: a standard library package name resolves only through
    an explicit [@import] alias in this file. Bare [fmt], [io],
@@ -59,7 +68,7 @@ let is_stdlib_module name = List.mem name stdlib_modules
 let is_imported_alias ctx name = List.mem_assoc name ctx.import_aliases
 
 let is_unimported_stdlib ctx name =
-  is_stdlib_module name && not (is_imported_alias ctx name)
+  List.mem name stdlib_modules && not (is_imported_alias ctx name)
 
 let error_unimported_stdlib ctx span name =
   error ctx "E0200" span

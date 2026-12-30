@@ -88,7 +88,7 @@ let is_synchronized_path ctx path =
 
 let is_backdrop_view_path ctx path =
   canonical ctx path = [ "backdrop"; "Backdrop" ]
-  || (ctx.module_name = "backdrop" && path = [ "Backdrop" ])
+  || (T.in_stdlib_package ctx "backdrop" && path = [ "Backdrop" ])
 
 let is_synchronized_ty ctx = function
   | Hir.Ty_named path -> is_synchronized_path ctx path

@@ -371,9 +371,11 @@ let stdlib_identity_of_path path =
       else None
 
 (* Canonical module identity: only the package entry carries the
-   package name. Implementation modules under [src/] are distinct
-   modules with their own paths; giving every file in the package
-   the package identity would collapse them into one cached module. *)
+   bare package name. Implementation modules are distinct modules
+   named [pkg/<relative path>]; giving every file in the package
+   the package identity would collapse them into one cached module,
+   but the package prefix keeps stdlib-only checks (synchronized
+   types, backdrop internals) working inside the package. *)
 let stdlib_entry_identity_of_path path =
   match stdlib_root () with
   | None -> None
@@ -390,6 +392,8 @@ let stdlib_entry_identity_of_path path =
         | ([ pkg; "lib.va" ] | [ pkg; "index.va" ] | [ pkg; "src"; "lib.va" ])
           when List.mem pkg stdlib_names ->
             Some pkg
+        | pkg :: (_ :: _ as rel) when List.mem pkg stdlib_names ->
+            Some (pkg ^ "/" ^ String.concat "/" rel)
         | _ -> None
       else None
 

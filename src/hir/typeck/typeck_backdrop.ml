@@ -24,7 +24,7 @@ let is_view_path ctx path =
     match T.resolve_named_path ctx path with Some p -> p | None -> path
   in
   canon = [ "backdrop"; "Backdrop" ]
-  || (ctx.module_name = "backdrop" && path = [ "Backdrop" ])
+  || (T.in_stdlib_package ctx "backdrop" && path = [ "Backdrop" ])
   ||
   (* Generic instantiations carry the defining module in a mangled
      segment ([.backdrop.<hash>.Backdrop]); the view identity is the
@@ -179,7 +179,7 @@ let in_stdlib_instantiation ctx =
     segments
 
 let check_container_call ctx span base (fn_ty : Hir.fn_ty) =
-  if ctx.module_name = "backdrop" || in_stdlib_instantiation ctx then ()
+  if T.in_stdlib_package ctx "backdrop" || in_stdlib_instantiation ctx then ()
   else if List.mem base container_bases then
     let tys =
       fn_ty.Hir.ret :: List.map (fun (_, ty, _) -> ty) fn_ty.Hir.params

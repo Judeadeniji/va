@@ -1,0 +1,42 @@
+/// Cancellation and deadlines.
+///
+/// A `Backdrop` is a non-owning view handed to blocking operations
+/// as their first parameter. It is copyable within its frame and
+/// has no `clone()`: copying the view is the cheap form of sharing.
+/// `backdrop.root()` is never cancelled, and `child()`,
+/// `with_deadline(ns)`, and `with_timeout(ns)` derive views whose
+/// children see a parent cancel.
+///
+/// `with_cancel(alloc)` is the owning form. It allocates the
+/// cancellation node from `alloc` and returns an `OwnedBackdrop`
+/// plus the `CancelSource` that cancels it. The owned handle is
+/// must-consume: `close()` it exactly once. `clone()` adds one
+/// ownership reference (an atomic count on the node); closing one
+/// clone leaves the others fully usable, and only the final close
+/// initiates cancellation. `owned.backdrop()` derives the view to
+/// hand to a blocking call. The source has no `clone()`: there is
+/// one cancelling authority. `src.cancel()` fires the signal
+/// without consuming the source, and `src.close()` consumes it and
+/// cancels immediately, even while owned clones are still live.
+///
+/// Logical closure is not memory reclamation. `close()` releases
+/// one ownership reference (the final one cancels and wakes
+/// watchers; the OS wake resource is released once watchers drain),
+/// but the node storage is quarantined: it is never freed by
+/// `close()` and is reclaimed only when the allocator that provided
+/// it is torn down. That retained node is the cost of the design,
+/// and it is why a view copy used after the final close observes
+/// Canceled instead of dangling. The allocator must therefore
+/// outlive every `OwnedBackdrop`, `CancelSource`, derived view, and
+/// watcher for the node, and unsafe allocator teardown (deinit,
+/// reset, free) must not run while any of them is live. Moving a
+/// handle does not extend the allocator's lifetime.
+
+const mem = @import("mem")
+const backdrop = @import("./src/backdrop")
+
+pub const BackdropError = backdrop.BackdropError
+pub const Backdrop = backdrop.Backdrop
+pub const OwnedBackdrop = backdrop.OwnedBackdrop
+pub const CancelSource = backdrop.CancelSource
+pub const root = backdrop.root

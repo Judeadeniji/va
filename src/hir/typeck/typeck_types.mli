@@ -40,6 +40,7 @@ val enum_variants :
   Typeck_state.ctx -> string list -> (bool * Hir.variant list) option
 
 val is_stdlib_module : string -> bool
+val in_stdlib_package : Typeck_state.ctx -> string -> bool
 val is_imported_alias : Typeck_state.ctx -> string -> bool
 val is_unimported_stdlib : Typeck_state.ctx -> string -> bool
 
