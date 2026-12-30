@@ -151,8 +151,9 @@ Printing: one formatted call, long output flushes without truncation.
 
 Call overhead: known callees are called directly, functions that cannot
 panic skip the frame record and panic-flag check, and release modes run
-the optimizer. Panics still unwind through direct calls with a full
-backtrace, closures still capture, and frame slices still work.
+the optimizer. Panics still unwind through direct calls; release backtraces
+record directly-panicking frames and entry roots, so pure
+forwarding frames like middle are omitted, closures still capture, and frame slices still work.
 
   $ cat > panic_chain.va <<'EOF'
   > const fmt = @import("fmt")
@@ -178,8 +179,7 @@ backtrace, closures still capture, and frame slices still work.
      1: boom
      2: boom
      3: boom
-     4: middle
-     5: main
+     4: main
   exit=101
   $ ../../src/main.exe run --release-safe panic_chain.va 2>&1; echo "exit=$?"
   335920
@@ -190,8 +190,7 @@ backtrace, closures still capture, and frame slices still work.
      1: boom
      2: boom
      3: boom
-     4: middle
-     5: main
+     4: main
   exit=101
 
   $ cat > closure_frame.va <<'EOF'
