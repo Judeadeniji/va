@@ -294,6 +294,20 @@ let rec find_handle st file_child_only seen (ty : Ast.ty) : handle option =
             file_child = true;
             noun = "file";
           }
+      else if pkg = Some "fs" && last = "FileReader" then
+        Some
+          {
+            display = handle_display st "fs" "FileReader" ty;
+            file_child = true;
+            noun = "file reader";
+          }
+      else if pkg = Some "fs" && last = "FileWriter" then
+        Some
+          {
+            display = handle_display st "fs" "FileWriter" ty;
+            file_child = true;
+            noun = "file writer";
+          }
       else if pkg = Some "process" && last = "Child" then
         Some
           {

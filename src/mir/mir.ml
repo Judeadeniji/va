@@ -234,6 +234,8 @@ let rec is_must_consume_ty ty =
       when is_package_ty "backdrop" "CancelSource" t
            || is_package_ty "backdrop" "OwnedBackdrop" t
            || is_package_ty "fs" "File" t
+           || is_package_ty "fs" "FileReader" t
+           || is_package_ty "fs" "FileWriter" t
            || is_package_ty "process" "Child" t ->
         true
     | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
@@ -309,7 +311,10 @@ let is_must_consume_ty_in decls ty = ty_contains decls [] is_must_consume_ty ty
    in storage the checker cannot track, until failure cleanup and
    container ownership are designed. *)
 let is_resource_handle_ty ty =
-  is_package_ty "fs" "File" ty || is_package_ty "process" "Child" ty
+  is_package_ty "fs" "File" ty
+  || is_package_ty "fs" "FileReader" ty
+  || is_package_ty "fs" "FileWriter" ty
+  || is_package_ty "process" "Child" ty
 
 let contains_resource_handle_ty_in decls ty =
   ty_contains decls [] is_resource_handle_ty ty

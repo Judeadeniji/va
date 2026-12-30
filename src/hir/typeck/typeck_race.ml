@@ -101,7 +101,13 @@ let exempt ctx ~in_scope path =
    classification is explicit and fires inside [unsafe] too, like
    the backdrop sink rule, because [unsafe] asserts synchronization
    and cannot assert an obligation away. *)
-let handle_names = [ [ "fs"; "File" ]; [ "process"; "Child" ] ]
+let handle_names =
+  [
+    [ "fs"; "File" ];
+    [ "fs"; "FileReader" ];
+    [ "fs"; "FileWriter" ];
+    [ "process"; "Child" ];
+  ]
 
 let rec contains_handle ctx ~seen ty =
   match ty with
@@ -158,11 +164,12 @@ let rec contains_handle ctx ~seen ty =
       false
 
 let handle_reason =
-  "it is or contains an `fs.File` or `process.Child` handle, and handles do \
-   not cross threads yet: if starting the child fails, nobody would finish a \
-   handle moved into it, so the obligation to finish it exactly once cannot be \
-   preserved. Keep the handle on this thread and finish it here, or send plain \
-   data to the child and open the file or spawn the process there"
+  "it is or contains an `fs.File`, `fs.FileReader`, `fs.FileWriter`, or \
+   `process.Child` handle, and handles do not cross threads yet: if starting \
+   the child fails, nobody would finish a handle moved into it, so the \
+   obligation to finish it exactly once cannot be preserved. Keep the handle \
+   on this thread and finish it here, or send plain data to the child and open \
+   the file or spawn the process there"
 
 let report_handle ctx span what =
   error ctx "E0518" span

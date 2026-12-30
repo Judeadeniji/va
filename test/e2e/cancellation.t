@@ -261,7 +261,8 @@ backdrop writes nothing.
   >         fmt.println("fmt.write cancelled {} wrote {}", [wrote == backdrop.BackdropError.Canceled, fw.written().len])?
   >     }
   >     fmt.println("println still prints")?
-  >     var reader = file.reader()
+  >     var reader = file.reader()?
+  >     defer { _ = reader.close() }
   >     const pair2 = backdrop.with_cancel(alloc)?
   >     const owned2 = pair2.0
   >     const fired2 = owned2.backdrop()

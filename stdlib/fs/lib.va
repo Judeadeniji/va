@@ -13,6 +13,14 @@
 /// cancelled. Metadata operations check the backdrop before and
 /// after; a hung network filesystem block in the kernel cannot be
 /// cancelled. `close()` takes no backdrop: it is cleanup.
+/// `file.reader()` and `file.writer()` duplicate the descriptor
+/// and return owning, must-consume `FileReader` and `FileWriter`
+/// streams, or `FsError.Other` when duplication fails. A stream
+/// shares the open file description with its file, so offset,
+/// status flags, and access mode are shared, while each handle
+/// closes independently exactly once. There is no safe conversion
+/// from a stream to the copyable erased `io.Reader` or
+/// `io.Writer`.
 
 const mem = @import("mem")
 const io = @import("io")
@@ -24,6 +32,8 @@ const _whole = @import("./src/whole")
 
 pub const FsError = _handle.FsError
 pub const File = _handle.File
+pub const FileReader = _handle.FileReader
+pub const FileWriter = _handle.FileWriter
 pub const open = _handle.open
 pub const create = _handle.create
 pub const append = _handle.append

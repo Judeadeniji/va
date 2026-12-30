@@ -147,6 +147,8 @@ let is_bare_must_consume ty =
     when Mir.is_package_ty "backdrop" "CancelSource" t
          || Mir.is_package_ty "backdrop" "OwnedBackdrop" t
          || Mir.is_package_ty "fs" "File" t
+         || Mir.is_package_ty "fs" "FileReader" t
+         || Mir.is_package_ty "fs" "FileWriter" t
          || Mir.is_package_ty "process" "Child" t ->
       true
   | _ -> false
@@ -233,6 +235,29 @@ let borrows_handle path last arg_index arg_ty =
                   "File$reader";
                   "File$writer";
                 ])
+  || callee_in "fs"
+     && Mir.is_package_ty "fs" "FileReader" arg_ty
+     && arg_index = 0
+     && List.mem last
+          [
+            "FileReader$read";
+            "FileReader$read_exact";
+            "FileReader$seek";
+            "FileReader$size";
+            "FileReader$fd";
+          ]
+  || callee_in "fs"
+     && Mir.is_package_ty "fs" "FileWriter" arg_ty
+     && arg_index = 0
+     && List.mem last
+          [
+            "FileWriter$write";
+            "FileWriter$write_all";
+            "FileWriter$flush";
+            "FileWriter$seek";
+            "FileWriter$size";
+            "FileWriter$fd";
+          ]
   || callee_in "process"
      && Mir.is_package_ty "process" "Child" arg_ty
      && arg_index = 0
@@ -567,6 +592,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                         "deinit";
                         "file_close";
                         "File$close";
+                        "FileReader$close";
+                        "FileWriter$close";
                         "wait";
                       ]
                     ||

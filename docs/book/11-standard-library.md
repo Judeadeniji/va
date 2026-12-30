@@ -901,10 +901,26 @@ wait. That backdrop-first shape is why `fs.read(bd, file, buf)`,
 backdrop leads, not the receiver. Cancellation rides beside each
 package error set as `backdrop.BackdropError`: there is no
 `FsError.Canceled`, `ProcessError.Canceled`, or `OsError.Canceled`.
-`fs` opens, reads, writes, seeks, renames, and removes files, and a
-`File` adapts to `io.Reader` and `io.Writer` with `file.reader()`
-and `file.writer()`; the backdrop is passed per call and never
-stored in the adapter. Metadata operations check the backdrop
+`fs` opens, reads, writes, seeks, renames, and removes files.
+`file.reader()` and `file.writer()` take owning streams,
+`fs.FileReader` and `fs.FileWriter`, by duplicating the file
+descriptor: construction is fallible (`fs.FileReader | fs.FsError`,
+with every duplication failure reported as `FsError.Other`), the
+stream must be closed exactly once, and closing the `File` does
+not close the stream or the other way round. A stream is not an
+`io.Reader` or `io.Writer` and does not convert to one in safe
+code, because a copyable erased view could outlive the stream
+close and read or write through a reused descriptor number; the
+stream methods are called directly, with the backdrop passed per
+call and never stored in the stream. The duplicate refers to the
+same open file description as the `File`, so offset, file status
+flags such as append and nonblocking, and access mode are shared
+between the `File` and its streams, while close-on-exec is set on
+the duplicate itself. Direction is not checked at construction:
+a reader over a write-only file constructs successfully and its
+first read fails, and a writer over a read-only file fails its
+first write. `io.stdin()`, `io.stdout()`, and `io.stderr()` are
+unchanged copyable views with no close obligation. Metadata operations check the backdrop
 before and after, because a block inside the kernel, such as a hung
 network filesystem, cannot be cancelled. `fs.exists(bd, path)`
 returns `bool | backdrop.BackdropError`. Cancelling
@@ -985,6 +1001,53 @@ buf 42
 frame 42
 child 0 clock true
 ```
+
+Owning streams in use. The writer and reader below are separate
+descriptors over one open file description, so the reader sees
+the offset the writer left behind until it seeks back to the
+start; either handle could be closed first without affecting the
+other:
+
+```va
+const backdrop = @import("backdrop")
+const fs = @import("fs")
+const fmt = @import("fmt")
+const mem = @import("mem")
+
+fn main(): void | error {
+    const bd = backdrop.root()
+    const file = fs.create(bd, "/tmp/va-book-stream.txt")?
+    defer { _ = file.close() }
+    var writer = file.writer()?
+    defer { _ = writer.close() }
+    writer.write_all(bd, mem.bytes_from_str("streamed"))?
+    writer.flush(bd)?
+    var reader = file.reader()?
+    defer { _ = reader.close() }
+    _ = reader.seek(bd, fs.SeekFrom.Start, 0)?
+    var buf: [16]u8
+    const n = reader.read(bd, buf[0..16])?
+    fmt.println("stream {} {}", [n, unsafe { mem.str_from_bytes_unchecked(buf[0..n]) }])?
+    _ = fs.remove(bd, "/tmp/va-book-stream.txt")
+    return
+}
+```
+
+```text
+stream 8 streamed
+```
+
+Formatted output to a file stream goes through a buffer, because
+`fmt.write` takes an erased `io.Writer` that a `FileWriter` is
+not: format with `fmt.buf_print` or `fmt.alloc_print`, then
+`writer.write_all(bd, mem.bytes_from_str(text))`. A stream also
+has `read_exact` or `write_all`, `seek`, `size`, and `fd()` for
+FFI. `size()` reports the operating system file size, which is
+success with 0 for a pipe, socket, terminal, or most devices, not
+an error and not end of file. When `read_exact` fails partway,
+the bytes already read stay in the front of your buffer and the
+offset has advanced, but the error carries no count, so use
+`read` in a loop when partial progress matters.
 
 ## Threads, synchronization, and cancellation: `thread`, `sync`, `backdrop`
 

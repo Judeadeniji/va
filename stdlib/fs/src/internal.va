@@ -1,9 +1,5 @@
 /// fs package: internal module.
 
-const mem = @import("mem")
-const io = @import("io")
-const backdrop = @import("backdrop")
-
 pub(package) extern "c" fn __va_host_open(path: [*]u8, len: i64, flags: i64, mode: i64): i64
 pub(package) extern "c" fn __va_host_close(fd: i64): i64
 /// Duplicate a descriptor with close-on-exec set atomically and a
@@ -15,7 +11,7 @@ pub(package) extern "c" fn __va_host_dup_fd(fd: i64): i64
 extern "c" fn __va_host_read(fd: i64, buf: [*]u8, len: i64): i64
 pub(package) extern "c" fn __va_host_read_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
 pub(package) extern "c" fn __va_host_write_bd(node: *u8, fd: i64, buf: [*]u8, len: i64): i64
-extern "c" fn __va_host_flush_bd(node: *u8, fd: i64): i64
+pub(package) extern "c" fn __va_host_flush_bd(node: *u8, fd: i64): i64
 extern "c" fn __va_host_write(fd: i64, buf: [*]u8, len: i64): i64
 pub(package) extern "c" fn __va_host_lseek(fd: i64, off: i64, whence: i64): i64
 pub(package) extern "c" fn __va_host_unlink(path: [*]u8, len: i64, flags: i64): i64
@@ -23,43 +19,3 @@ pub(package) extern "c" fn __va_host_mkdir(path: [*]u8, len: i64, mode: i64): i6
 pub(package) extern "c" fn __va_host_rename(from: [*]u8, from_len: i64, to: [*]u8, to_len: i64): i64
 pub(package) extern "c" fn __va_host_exists(path: [*]u8, len: i64): i64
 pub(package) extern "c" fn __va_host_file_size(fd: i64): i64
-
-/// File descriptors ride in the reader/writer context pointer.
-/// Convert through the pointer-sized integer type, not i64, so
-/// this checks on 32-bit targets such as wasm32 as well.
-fn fd_from_ctx(ctx: *u8): i64 {
-    const addr: usize = unsafe { @ptr_cast(ctx) }
-    return i64(addr)
-}
-
-pub(package) fn ctx_from_fd(fd: i64): *u8 {
-    const ctx: *u8 = unsafe { @ptr_cast(usize(fd)) }
-    return ctx
-}
-
-pub(package) fn file_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | io.IoError | backdrop.BackdropError {
-    const fd = fd_from_ctx(ctx)
-    const r = unsafe { __va_host_read_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
-    if r == -10001 { return backdrop.BackdropError.Canceled }
-    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 || r > i64(buf.len) { return io.IoError.ReadFailed }
-    return usize(r)
-}
-
-pub(package) fn file_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | io.IoError | backdrop.BackdropError {
-    const fd = fd_from_ctx(ctx)
-    const r = unsafe { __va_host_write_bd(bd.raw_node(), fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
-    if r == -10001 { return backdrop.BackdropError.Canceled }
-    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 || r > i64(data.len) { return io.IoError.WriteFailed }
-    return usize(r)
-}
-
-pub(package) fn file_flush(bd: backdrop.Backdrop, ctx: *u8): void | io.IoError | backdrop.BackdropError {
-    const r = unsafe { __va_host_flush_bd(bd.raw_node(), fd_from_ctx(ctx)) }
-    if r == -10001 { return backdrop.BackdropError.Canceled }
-    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < 0 { return io.IoError.WriteFailed }
-    return
-}
-

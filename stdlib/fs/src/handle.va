@@ -21,8 +21,8 @@ pub enum(error) FsError {
 /// someone else's file, so there is no public field or literal.
 /// The handle must be consumed exactly once, by `close()`: copying
 /// it moves it, and using it after close is a compile error.
-/// Reading, writing, seeking, sizing, and adapting to a stream
-/// only borrow it.
+/// Reading, writing, seeking, sizing, and taking an owning
+/// reader or writer stream only borrow it.
 pub struct File {
     fd: i64
 }
@@ -157,18 +157,183 @@ pub fn File.size(self: File): i64 | FsError {
     return r
 }
 
-/// The `io.Reader` view of this file. The file must stay open
-/// while the reader is in use. The backdrop is per call, passed
-/// to `read(bd, buf)`; it is never stored in the reader.
-pub fn File.reader(self: File): io.Reader {
-    const ctx = internal.ctx_from_fd(self.fd)
-    return unsafe { io.reader_from_raw(ctx, internal.file_read) }
+/// An owning reader over a duplicated descriptor. The descriptor
+/// is private and the stream must be consumed exactly once, by
+/// `close()`: copying it moves it, and using it after close is a
+/// compile error. Reading, seeking, and sizing only borrow it.
+/// The duplicate refers to the same open file description as the
+/// `File` it came from, so the offset, file status flags, and
+/// access mode are shared with the `File` and any sibling stream,
+/// while closing either handle does not close the other.
+pub struct FileReader {
+    fd: i64
 }
 
-/// The `io.Writer` view of this file. The backdrop is per call,
-/// passed to `write(bd, data)` and `flush(bd)`; never stored.
-pub fn File.writer(self: File): io.Writer {
-    const ctx = internal.ctx_from_fd(self.fd)
-    return unsafe { io.writer_from_raw(ctx, internal.file_write, internal.file_flush) }
+/// An owning writer over a duplicated descriptor, with the same
+/// ownership and shared-description semantics as `FileReader`.
+pub struct FileWriter {
+    fd: i64
 }
 
+fn dup_fd(fd: i64): i64 | FsError {
+    const r = unsafe { internal.__va_host_dup_fd(fd) }
+    if r < 0 { return FsError.Other }
+    return r
+}
+
+/// Take an owning reader over a duplicated descriptor, borrowing
+/// this file. Construction is fallible because duplication can
+/// fail, for example when the process descriptor table is full;
+/// every construction failure is `FsError.Other`, no stream is
+/// created, and this file is untouched. Direction is not checked:
+/// a reader over a write-only file constructs successfully and
+/// its first read fails. The backdrop is per call on the stream
+/// and is never stored in it.
+pub fn File.reader(self: File): FileReader | FsError {
+    const fd = dup_fd(self.fd)?
+    return FileReader { fd: fd }
+}
+
+/// Take an owning writer over a duplicated descriptor, borrowing
+/// this file. Construction failure and direction behave as on
+/// `reader()`: a writer over a read-only file constructs
+/// successfully and its first write fails.
+pub fn File.writer(self: File): FileWriter | FsError {
+    const fd = dup_fd(self.fd)?
+    return FileWriter { fd: fd }
+}
+
+fn close_fd(fd: i64): void | FsError {
+    const r = unsafe { internal.__va_host_close(fd) }
+    if r < 0 { return map_error(r) }
+    return
+}
+
+fn seek_fd(bd: backdrop.Backdrop, fd: i64, from: SeekFrom, offset: i64): i64 | FsError | backdrop.BackdropError {
+    check_bd(bd)?
+    var whence: i64 = 0
+    switch from {
+        case SeekFrom.Start { whence = 0 }
+        case SeekFrom.Current { whence = 1 }
+        case SeekFrom.End { whence = 2 }
+    }
+    const r = unsafe { internal.__va_host_lseek(fd, offset, whence) }
+    if r < 0 { return map_error(r) }
+    return r
+}
+
+fn size_fd(fd: i64): i64 | FsError {
+    const r = unsafe { internal.__va_host_file_size(fd) }
+    if r < 0 { return map_error(r) }
+    return r
+}
+
+/// The duplicated operating system descriptor, for FFI interop.
+/// It is never a standard stream descriptor.
+pub fn FileReader.fd(self: FileReader): i64 {
+    return self.fd
+}
+
+/// Read up to `buf.len` bytes. Zero means end of file.
+pub fn FileReader.read(self: FileReader, bd: backdrop.Backdrop, buf: []u8): usize | io.IoError | backdrop.BackdropError {
+    const r = unsafe { internal.__va_host_read_bd(bd.raw_node(), self.fd, mem.ptr_from_slice(u8, buf), i64(buf.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 || r > i64(buf.len) { return io.IoError.ReadFailed }
+    return usize(r)
+}
+
+/// Read until `buf` is full. End of file before `buf` is full
+/// returns `io.IoError.UnexpectedEof`. Bytes already read stay in
+/// the front of `buf` and the offset has advanced past them, but
+/// the error carries no count, so how many leading bytes are
+/// valid is not recoverable; use `read` in a loop when partial
+/// progress matters.
+pub fn FileReader.read_exact(self: FileReader, bd: backdrop.Backdrop, buf: []u8): void | io.IoError | backdrop.BackdropError {
+    var offset: usize = 0
+    while offset < buf.len {
+        const n = self.read(bd, buf[offset..buf.len])?
+        if n == 0 { return io.IoError.UnexpectedEof }
+        offset = offset + n
+    }
+    return
+}
+
+/// Move the shared file position; returns the new absolute offset.
+pub fn FileReader.seek(self: FileReader, bd: backdrop.Backdrop, from: SeekFrom, offset: i64): i64 | FsError | backdrop.BackdropError {
+    return seek_fd(bd, self.fd, from, offset)
+}
+
+/// Size of the open file in bytes. For a pipe, socket, terminal,
+/// or most devices this returns success with 0; only a regular
+/// file reports its length.
+pub fn FileReader.size(self: FileReader): i64 | FsError {
+    return size_fd(self.fd)
+}
+
+/// Close the stream, consuming it whether the operating system
+/// reports success or an error. Close is one syscall and is never
+/// retried, including after an interrupted close, because the
+/// descriptor may already have been released and its number
+/// reused. The `File` it came from is unaffected.
+pub fn FileReader.close(self: FileReader): void | FsError {
+    return close_fd(self.fd)
+}
+
+/// The duplicated operating system descriptor, for FFI interop.
+/// It is never a standard stream descriptor.
+pub fn FileWriter.fd(self: FileWriter): i64 {
+    return self.fd
+}
+
+/// Write some of `data`; the result may be a short count.
+pub fn FileWriter.write(self: FileWriter, bd: backdrop.Backdrop, data: []const u8): usize | io.IoError | backdrop.BackdropError {
+    const r = unsafe { internal.__va_host_write_bd(bd.raw_node(), self.fd, mem.ptr_from_slice(u8, data), i64(data.len)) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 || r > i64(data.len) { return io.IoError.WriteFailed }
+    return usize(r)
+}
+
+/// Write all of `data`, retrying short writes. Bytes written
+/// before an error or cancel stay written.
+pub fn FileWriter.write_all(self: FileWriter, bd: backdrop.Backdrop, data: []const u8): void | io.IoError | backdrop.BackdropError {
+    var offset: usize = 0
+    while offset < data.len {
+        const n = self.write(bd, data[offset..data.len])?
+        if n == 0 { return io.IoError.WriteFailed }
+        offset = offset + n
+    }
+    return
+}
+
+/// Flush buffered bytes. A file writer buffers nothing, so this
+/// is a no-op that returns success after checking the backdrop;
+/// it catches no write or close errors and is not a durability
+/// operation.
+pub fn FileWriter.flush(self: FileWriter, bd: backdrop.Backdrop): void | io.IoError | backdrop.BackdropError {
+    const r = unsafe { internal.__va_host_flush_bd(bd.raw_node(), self.fd) }
+    if r == -10001 { return backdrop.BackdropError.Canceled }
+    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
+    if r < 0 { return io.IoError.WriteFailed }
+    return
+}
+
+/// Move the shared file position; returns the new absolute offset.
+pub fn FileWriter.seek(self: FileWriter, bd: backdrop.Backdrop, from: SeekFrom, offset: i64): i64 | FsError | backdrop.BackdropError {
+    return seek_fd(bd, self.fd, from, offset)
+}
+
+/// Size of the open file in bytes. For a pipe, socket, terminal,
+/// or most devices this returns success with 0; only a regular
+/// file reports its length.
+pub fn FileWriter.size(self: FileWriter): i64 | FsError {
+    return size_fd(self.fd)
+}
+
+/// Close the stream, consuming it whether the operating system
+/// reports success or an error, with no retry. The `File` it
+/// came from is unaffected.
+pub fn FileWriter.close(self: FileWriter): void | FsError {
+    return close_fd(self.fd)
+}
