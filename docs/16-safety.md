@@ -57,8 +57,7 @@ must-consume handles where they exist, private fields, quarantine, and
 
 **Implementation status.** The promise is not yet fully met. The remaining
 open items are named in this chapter and collected in "Open items" below:
-untested frame-escape routes, the O13 large-frame `llc` crash,
-`verify_ub_free` coverage, pointer provenance (blocked pending a design
+untested frame-escape routes, `verify_ub_free` coverage, pointer provenance (blocked pending a design
 document), the Send/Sync split (deferred), and the remaining handle and
 allocator-copy holes named under "Resource handles" and "Open items".
 (The 2026-12-30 overflow ruling is implemented and landed; see D-SAF-2.)
@@ -117,9 +116,10 @@ one classification for the implementation itself:
   emitting invalid or poison-producing IR for a valid safe program, crashing
   on a valid program, or accepting a safe program that then exhibits UB.
   Compiler defects are implementation bugs, not source-language UB, and are
-  release-blocking soundness fixes. The O13 `llc` crash is classified here:
-  it is a defect to fix or bound with a plain diagnostic, never a program
-  error and never UB in the source program.
+  release-blocking soundness fixes. The former O13 large-frame `llc` crash
+  was classified here: a defect to fix or bound with a plain diagnostic,
+  never a program error and never UB in the source program. It no longer
+  reproduces and is closed with a proof test (see D-SAF-9).
 
 "Safe code" means code outside any `unsafe` block, including calls to safe
 library functions. A safe library function may contain `unsafe` internally;
@@ -917,11 +917,16 @@ with a plain frame-size diagnostic.
 **Implementation status.** Probes are emitted (`"probe-stack"="inline-asm"`
 in `src/codegen/llvm_emit/llvm_emit_fn.ml`) and deep recursion with 8 KiB
 frames panics cleanly on the main thread and on a spawned thread (UB
-ledger O13 probes, 2026-12-29). Open defect: a 64 KiB stack array, and a
-256 KiB frame array, crash `llc` at compile time (SelectionDAG,
-probe-stack interaction) instead of building or failing with a diagnostic.
-This is O13, a compiler defect under the terminology above, tracked in
-[known issues](known-issues.md). Wasm is excluded from the probe guarantee
+ledger O13 probes, 2026-12-29). The former O13 defect, a 64 KiB stack
+array and a 256 KiB frame array crashing `llc` at compile time
+(SelectionDAG, probe-stack interaction), no longer reproduces: both
+programs compile and run in all four modes, writing both ends of the
+array so the whole frame stays live. The regression proof is
+`test/e2e/large_frame.t`, and the [known issues](known-issues.md) entry
+was removed on closure (2026-12-30). Whether the crash was fixed
+incidentally by later codegen work or was specific to the earlier
+toolchain state is not established; the proof test is what keeps it
+closed, and a recurrence on any supported toolchain reopens it. Wasm is excluded from the probe guarantee
 as currently emitted, and freestanding targets without guard pages need
 the opt-in explicit checks of decision 0034; neither is verified here.
 
@@ -1061,7 +1066,8 @@ classification decision 0086 with `test/e2e/race.t`; atomics, println, and
 `test/e2e/sync.t` and commit `4ff87d9`; internal calling convention
 decision 0090 (`74437ba`). Test files named in this chapter:
 `test/e2e/intrinsics.t`, `test/e2e/optional_pointer.t`, `test/e2e/race.t`,
-`test/e2e/sync.t`, `test/test_pipeline_smoke.ml`.
+`test/e2e/sync.t`, `test/e2e/large_frame.t` (O13 closure),
+`test/test_pipeline_smoke.ml`.
 
 ## Open items
 
@@ -1069,7 +1075,7 @@ The no-UB promise is not met while any of these stand. Order follows the
 2026-12-30 reconciliation: this specification first, then the provenance
 design, the audit of landed invalidation and private-field work against
 its proof obligations, the escape inventory, the Reader/Writer and
-allocation API audits, IR verification, O13, and the Send/Sync
+allocation API audits, IR verification, and the Send/Sync
 investigation.
 
 | Item | State |
@@ -1084,7 +1090,7 @@ investigation.
 | Allocator owner copies | Open: Gpa copies share one locked state today; Fixed/Arena/Debug copies alias state; owner move semantics approved as direction 2026-12-30, design draft first, not implemented |
 | Unsafe gate on close/wait/kill | Removed 2026-12-30: safe code, must-consume verifies the contract; raw descriptor/pid construction has no safe or unsafe spelling today |
 | `verify_ub_free` coverage | Exists in codegen and smoke tests, not all e2e or optimized IR |
-| O13 large-frame `llc` crash (64 KiB, 256 KiB) | Open compiler defect, fix or plain diagnostic |
+| O13 large-frame `llc` crash (64 KiB, 256 KiB) | Closed 2026-12-30: does not reproduce, both sizes compile and run in all four modes, proof in `test/e2e/large_frame.t` |
 | Reader/Writer returned-count validation | Implemented and confirmed 2026-12-30: panic at io boundary all modes, commit `b3b529a`; revisit only if safe user-defined streams become possible |
 | Owning allocation versus borrowed view | Design open, affects `mem` API |
 | Shared container quarantine and statistics | Design open, per-container today |
@@ -1142,7 +1148,7 @@ in its own slice:
   ownership split and that safe code can still double-free through
   unruled-out aliasing; the split has landed (`ea13d3a..6c18c8e`) and
   double-free now requires an `unsafe` assertion, so both sentences need
-  updating. Its O13 entry is current.
+  updating. Its O13 entry was removed when O13 closed (2026-12-30).
 - `AGENTS.md` invariant 3 repeats the pre-gate 0081 wording ("can corrupt
   memory or crash from safe-looking code") and invariant 2 says overflow
   traps in "safe/checked modes", both stale against the invalidation gate
