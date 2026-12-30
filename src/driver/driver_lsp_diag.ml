@@ -101,11 +101,6 @@ type context = {
   cache : cache;
   memo : (string, outcome) Hashtbl.t;
   dep_paths : string list ref;
-  include_tests : bool;
-      (* Editor type display only: typecheck [test]/[bench] bodies in
-         the root document so hover and inlay hints work inside them.
-         Diagnostics keep [va check] semantics, which prune test
-         bodies, so this never reaches [diagnostics_of]. *)
 }
 
 let normalize_path path =
@@ -438,9 +433,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
            ^ String.concat "\x00" (List.rev fingerprints)))
     in
     let cache_key =
-      canonical ^ "\x00" ^ fingerprint
-      ^ (if depth = 0 then "\x00root" else "")
-      ^ if depth = 0 && ctx.include_tests then "\x00tests" else ""
+      canonical ^ "\x00" ^ fingerprint ^ if depth = 0 then "\x00root" else ""
     in
     match Hashtbl.find_opt ctx.cache.table cache_key with
     | Some loaded -> Loaded (loaded, fingerprint)
@@ -460,9 +453,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
           | _ :: _ as diags -> Error diags
           | [] ->
               Va_hir.lower_parsed_with_imports ~target:ctx.target
-                ~name:canonical
-                ~include_tests:(depth = 0 && ctx.include_tests)
-                ~imports facts.parsed
+                ~name:canonical ~imports facts.parsed
         with
         | Error diags ->
             Broken { hir = None; diags; wrap = true; tainted = false }
@@ -531,8 +522,7 @@ let root_canonical ctx file =
       | Some literal -> literal
       | None -> canonical_of_path file)
 
-let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
-    target text =
+let raw_analysis_of ~cache ~roots ~documents ~uri target text =
   let file = Driver_lsp_decls.path_of_uri uri in
   let buffers =
     List.map
@@ -548,7 +538,6 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
       cache;
       memo = Hashtbl.create 64;
       dep_paths = ref [];
-      include_tests;
     }
   in
   let canonical = root_canonical ctx file in
@@ -592,10 +581,9 @@ let diagnostics_of ~cache ~roots ~documents ~uri target text =
   in
   (diags, dep_paths)
 
-let analysis_of ?(recover = true) ?(include_tests = false) ~cache ~roots
-    ~documents ~uri target text =
+let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
   let diags, dep_paths, hir =
-    raw_analysis_of ~include_tests ~cache ~roots ~documents ~uri target text
+    raw_analysis_of ~cache ~roots ~documents ~uri target text
   in
   match hir with
   | Some _ -> (diags, dep_paths, hir, [])
@@ -609,8 +597,7 @@ let analysis_of ?(recover = true) ?(include_tests = false) ~cache ~roots
               (uri, next_text) :: List.remove_assoc uri documents
             in
             let next_diags, _, next_hir =
-              raw_analysis_of ~include_tests ~cache ~roots ~documents ~uri
-                target next_text
+              raw_analysis_of ~cache ~roots ~documents ~uri target next_text
             in
             (next_diags, next_hir))
           diags
