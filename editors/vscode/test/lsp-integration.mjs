@@ -2033,6 +2033,78 @@ fn run_generics(): i32 | error {
   }
 
 
+  // ---- Inlay hints inside test and bench bodies ----
+  // va check prunes test bodies, so the diagnostics analysis never
+  // typechecks them; editor type display must still analyze them or
+  // struct method calls in tests get neither type nor parameter
+  // hints. Diagnostics stay va check shaped: a broken test body
+  // publishes nothing.
+  {
+    const testText = `const collections = @import("collections")
+struct Point { pub x: i32, pub y: i32 }
+fn Point.make(x: i32, y: i32): Point { return Point { x: x, y: y } }
+test "struct methods" {
+    var buf: [4]i32
+    var xs = collections.List(i32).on_buf(buf[0..4])
+    var p = Point.make(1, 2)
+    _ = xs.len() + p.x
+}
+bench "struct methods" {
+    var p = Point.make(3, 4)
+    _ = p.y
+}
+test "broken" {
+    var q = undefined_thing.make(1)
+    _ = q
+}
+`;
+    writeFileSync(join(dir, "testhints.va"), testText);
+    notify("textDocument/didOpen", {
+      textDocument: {
+        uri: uri("testhints.va"), languageId: "va", version: 1,
+        text: testText,
+      },
+    });
+    await sleep(300);
+    const testLines = testText.split("\n");
+    const testHints = await request("textDocument/inlayHint", {
+      textDocument: { uri: uri("testhints.va") },
+      range: { start: pos(0, 0), end: pos(testLines.length, 0) },
+    });
+    const expectTestHint = (name, needle, kind, label, after) => {
+      const line = testLines.findIndex((l) => l.includes(needle));
+      const found = testHints.filter(
+        (h) => h.kind === kind && h.position.line === line
+          && h.label === label
+          && testLines[line].slice(0, h.position.character).endsWith(after));
+      check(`test body hint ${name}`, found.length === 1,
+        `line ${line} got ${JSON.stringify(testHints.filter((h) => h.position.line === line))}`);
+    };
+    expectTestHint("List on_buf binding", "var xs = collections.List(i32).on_buf",
+      1, ": collections.List(i32)", "xs");
+    expectTestHint("List on_buf buf parameter",
+      "var xs = collections.List(i32).on_buf", 2, "buf:", "on_buf(");
+    expectTestHint("normal struct binding", "var p = Point.make(1, 2)",
+      1, ": Point", "p");
+    expectTestHint("normal struct x parameter", "var p = Point.make(1, 2)",
+      2, "x:", "make(");
+    expectTestHint("normal struct y parameter", "var p = Point.make(1, 2)",
+      2, "y:", "make(1, ");
+    expectTestHint("bench struct binding", "var p = Point.make(3, 4)",
+      1, ": Point", "p");
+    const brokenLine = testLines.findIndex((l) => l.includes("undefined_thing"));
+    check("broken test body gets no invented hint",
+      !testHints.some((h) => h.position.line === brokenLine),
+      JSON.stringify(testHints.filter((h) => h.position.line === brokenLine)));
+    const testDiags = notifications
+      .filter((n) => n.method === "textDocument/publishDiagnostics"
+        && n.params.uri === uri("testhints.va"))
+      .at(-1)?.params.diagnostics ?? [];
+    check("broken test body publishes no diagnostics, va check parity",
+      testDiags.length === 0, JSON.stringify(testDiags));
+  }
+
+
   // ---- Workspace references and rename ----
   // Exact locations and edits across open, unopened, and transitive
   // files. ws/unopened.va and ws/transitive.va are never didOpen-ed.
