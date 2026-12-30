@@ -28,7 +28,7 @@ fn slice_read(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | core.IoError 
 
 pub fn SliceReader.reader(self: *SliceReader): core.Reader {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return core.Reader { ctx: ctx, read_fn: slice_read }
+    return unsafe { core.reader_from_raw(ctx, slice_read) }
 }
 
 pub fn SliceReader.remaining(self: SliceReader): usize {
@@ -69,7 +69,7 @@ fn fixed_flush(bd: backdrop.Backdrop, ctx: *u8): void | core.IoError | backdrop.
 
 pub fn FixedWriter.writer(self: *FixedWriter): core.Writer {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
-    return core.Writer { ctx: ctx, write_fn: fixed_write, flush_fn: fixed_flush }
+    return unsafe { core.writer_from_raw(ctx, fixed_write, fixed_flush) }
 }
 
 /// The bytes written so far.

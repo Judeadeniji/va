@@ -550,12 +550,12 @@ let sync_callback_bases =
     "Frozen$read";
   ]
 
-let sync_base_of_callee (callee : Ast.expr) =
-  let sync_hash = String.sub (Digest.to_hex (Digest.string "sync")) 0 8 in
+let sync_base_of_callee ctx (callee : Ast.expr) =
   match callee.edesc with
   | Ast.Expr_name [ id ] -> (
       match String.split_on_char '$' id.name with
-      | owner :: method_name :: hash :: _ when hash = sync_hash ->
+      | owner :: method_name :: hash :: _
+        when T.package_hash_matches ctx "sync" hash ->
           Some (owner ^ "$" ^ method_name)
       | _ -> None)
   | Ast.Expr_name [ a; b ] when a.name = "sync" -> Some b.name

@@ -189,7 +189,11 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
    struct-field shapes are checked again at construction/send with
    full type information. *)
 and check_sync_type_arg st (t : template) targs span =
-  if t.tmodule = Some "sync" then
+  if
+    match t.tmodule with
+    | Some m -> m = "sync" || String.starts_with ~prefix:"sync/" m
+    | None -> false
+  then
     let kind =
       match t.tname with
       | "Mutex" | "RwLock" | "OnceValue" -> Some `Crossable

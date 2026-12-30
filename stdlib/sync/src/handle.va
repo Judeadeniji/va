@@ -24,35 +24,35 @@ pub(package) struct HandleToken {
     pub(package) state: *u8
 }
 
-struct SyncHeader {
-    refcount: usize,
-    alloc: mem.Allocator,
-    total: usize,
-    align: usize,
-    lock_word: i32,
-    gen_word: i32,
-    owner: i64,
-    a: i64,
-    b: i64,
-    c: i64,
-    d: i64,
-    e: i64,
-    f: i64,
-    head: usize,
-    tail: usize,
+pub(package) struct SyncHeader {
+    pub(package) refcount: usize,
+    pub(package) alloc: mem.Allocator,
+    pub(package) total: usize,
+    pub(package) align: usize,
+    pub(package) lock_word: i32,
+    pub(package) gen_word: i32,
+    pub(package) owner: i64,
+    pub(package) a: i64,
+    pub(package) b: i64,
+    pub(package) c: i64,
+    pub(package) d: i64,
+    pub(package) e: i64,
+    pub(package) f: i64,
+    pub(package) head: usize,
+    pub(package) tail: usize,
     head2: usize,
     tail2: usize,
-    g: i64,
-    h: i64,
-    i: i64,
-    j: i64
+    pub(package) g: i64,
+    pub(package) h: i64,
+    pub(package) i: i64,
+    pub(package) j: i64
 }
 
 pub(package) struct Waiter {
-    next: usize,
-    granted: i32,
-    state: i32,
-    tid: i64
+    pub(package) next: usize,
+    pub(package) granted: i32,
+    pub(package) state: i32,
+    pub(package) tid: i64
 }
 
 pub(package) fn hdr(state: *u8): *SyncHeader {

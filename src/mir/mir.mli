@@ -177,6 +177,7 @@ type module_ = {
   msynchronized : string list list;
 }
 
+val normalize_stdlib_path : string list -> string list
 val is_sync_handle_ty : ty -> bool
 
 val is_must_consume_ty : ty -> bool

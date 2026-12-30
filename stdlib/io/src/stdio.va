@@ -64,13 +64,13 @@ pub fn flush_stdout(bd: backdrop.Backdrop): void | core.IoError | backdrop.Backd
 
 fn fd_writer(fd: i64): core.Writer {
     const ctx = ctx_from_fd(fd)
-    return core.Writer { ctx: ctx, write_fn: fd_write, flush_fn: fd_flush }
+    return unsafe { core.writer_from_raw(ctx, fd_write, fd_flush) }
 }
 
 /// The process standard input as a `core.Reader`.
 pub fn stdin(): core.Reader {
     const ctx = ctx_from_fd(0)
-    return core.Reader { ctx: ctx, read_fn: fd_read }
+    return unsafe { core.reader_from_raw(ctx, fd_read) }
 }
 
 /// The process standard output as a `core.Writer`. Buffered:

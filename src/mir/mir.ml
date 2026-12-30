@@ -140,6 +140,34 @@ type module_ = {
    [share()] is the only second handle. Generic handles arrive as
    mangled instantiation names ([Mutex$<hash>$i64]); concrete ones as
    [sync.Once] and friends. *)
+let stdlib_packages =
+  [
+    "mem";
+    "heap";
+    "collections";
+    "string";
+    "fmt";
+    "io";
+    "fs";
+    "math";
+    "os";
+    "process";
+    "time";
+    "thread";
+    "sync";
+    "backdrop";
+    "testing";
+  ]
+
+(* Canonical nominal identity: [package; name] for a stdlib type,
+   whichever implementation module defines it. *)
+let normalize_stdlib_path = function
+  | [ module_id; name ] -> (
+      match String.split_on_char '/' module_id with
+      | pkg :: _ :: _ when List.mem pkg stdlib_packages -> [ pkg; name ]
+      | _ -> [ module_id; name ])
+  | path -> path
+
 let sync_handle_bases =
   [
     "Mutex";
@@ -166,7 +194,8 @@ let is_sync_handle_ty = function
             | None -> last
           in
           List.mem base sync_handle_bases
-          && (List.mem "sync" path || String.contains last '$')
+          && (List.mem "sync" (normalize_stdlib_path path)
+             || String.contains last '$')
       | [] -> false)
   | _ -> false
 
@@ -175,8 +204,13 @@ let rec is_must_consume_ty ty =
   else
     match ty with
     | Hir.Ty_join_handle _ -> true
-    | Hir.Ty_named [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ] -> true
-    | Hir.Ty_named [ "fs"; "File" ] | Hir.Ty_named [ "process"; "Child" ] ->
+    | Hir.Ty_named path
+      when match normalize_stdlib_path path with
+           | [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ]
+           | [ "fs"; "File" ]
+           | [ "process"; "Child" ] ->
+               true
+           | _ -> false ->
         true
     | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
         is_must_consume_ty t

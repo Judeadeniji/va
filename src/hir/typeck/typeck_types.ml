@@ -57,6 +57,19 @@ let is_stdlib_module name =
   | pkg :: _ :: _ -> List.mem pkg stdlib_modules
   | _ -> false
 
+(* Generic instantiation names carry the defining module identity
+   digest. For a split stdlib package that module is an
+   implementation module ([mem/src/allocation.va]), not the entry,
+   so a package hash check accepts the entry and every
+   implementation module of the package known to this compilation. *)
+let package_hash_matches ctx pkg hash =
+  let digest m = String.sub (Digest.to_hex (Digest.string m)) 0 8 in
+  hash = digest pkg
+  || List.exists
+       (fun (mid, _) ->
+         String.starts_with ~prefix:(pkg ^ "/") mid && hash = digest mid)
+       ctx.user_modules
+
 let in_stdlib_package ctx pkg =
   ctx.module_name = pkg
   || String.starts_with ~prefix:(pkg ^ "/") ctx.module_name
@@ -112,15 +125,33 @@ let canonical_of ctx module_id =
    narrower than same-package: private never leaves the defining
    module, so a sibling module in the same package does not qualify. *)
 let is_instantiation_of ctx module_id =
-  let hash =
-    String.sub (Digest.to_hex (Digest.string (canonical_of ctx module_id))) 0 8
-  in
-  List.mem hash (String.split_on_char '$' ctx.current_item)
+  let digest m = String.sub (Digest.to_hex (Digest.string m)) 0 8 in
+  let canonical = canonical_of ctx module_id in
+  let segments = String.split_on_char '$' ctx.current_item in
+  List.mem (digest canonical) segments
+  ||
+  match String.split_on_char '/' canonical with
+  | pkg :: _ when List.mem pkg stdlib_modules ->
+      List.exists
+        (fun (mid, _) ->
+          String.starts_with ~prefix:(pkg ^ "/") mid
+          && List.mem (digest mid) segments)
+        ctx.user_modules
+  | _ -> false
 
 let is_same_package ctx module_id =
   List.mem module_id ctx.same_package_modules
   || List.mem (canonical_of ctx module_id) ctx.same_package_modules
   || is_instantiation_of ctx module_id
+  ||
+  let pkg_of m =
+    match String.split_on_char '/' m with
+    | pkg :: _ when List.mem pkg stdlib_modules -> Some pkg
+    | _ -> None
+  in
+  match (pkg_of ctx.module_name, pkg_of (canonical_of ctx module_id)) with
+  | Some a, Some b -> a = b
+  | _ -> false
 
 (* Field visibility from another module: private fields never leave the
    defining module; pub(package) fields stay inside the defining package.
@@ -159,9 +190,17 @@ let check_field_vis ctx path (field : Hir.field) span =
   match path with
   | [ name ] -> (
       match (imported_instantiation_hash name, field.fvis) with
-      | Some hash, Hir.Private
-        when is_imported_instantiation ctx name
-             && not (in_instantiation ctx hash) ->
+      | _, Hir.Private
+        when match imported_instantiation_hash name with
+             | Some hash ->
+                 is_imported_instantiation ctx name
+                 && not (in_instantiation ctx hash)
+             | None ->
+                 (* Bare name of an imported type (reached through
+                     an entry re-export): not defined here, so its
+                     private fields are not in scope. *)
+                 not (List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
+        ->
           error ctx "E0202" span
             ("field `" ^ field.fname
            ^ "` is private, so it cannot be used here. Use the \
@@ -260,139 +299,158 @@ let reexport_alias_ty ctx canonical (m : Hir.member) =
       | None -> None)
   | _ -> None
 
-let resolve_named_path_checked ctx span = function
-  | [ name ] -> (
-      match List.find_opt (fun lr -> lr.lr_name = name) ctx.local_reexports with
-      | Some lr -> (
-          match lr.lr_member.Hir.mem_kind with
-          | Hir.Member_alias -> (
-              match lr.lr_member.Hir.mem_ty with
-              | Hir.Ty_named p -> Some p
-              | _ -> None)
-          | Hir.Member_struct _ | Hir.Member_enum _ ->
-              Some [ lr.lr_module; lr.lr_target ]
-          | _ -> None)
-      | None -> None)
-  | head :: [ type_name ] when String.length head > 0 && head.[0] = '\x00' -> (
-      (* Internal defining-module reference from a template body. *)
-      let canonical = String.sub head 1 (String.length head - 1) in
-      match List.assoc_opt canonical ctx.user_modules with
-      | Some members -> (
-          match
-            List.find_opt
-              (fun (m : Hir.member) -> m.mem_name = type_name)
-              members
-          with
-          | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
-              match mem_ty with
-              | Hir.Ty_named p -> Some p
-              | _ -> Some [ canonical; type_name ])
-          | Some m -> (
-              match reexport_type_path ctx canonical m with
-              | Some _ as p -> p
-              | None -> Some [ canonical; type_name ])
-          | _ -> Some [ canonical; type_name ])
-      | None -> Some [ canonical; type_name ])
-  | head :: [ type_name ]
-    when List.mem_assoc head ctx.user_modules && not (is_stdlib_module head)
-    -> (
-      (* Canonical module identity produced by generic expansion
+(* Canonical nominal identity for a standard library type is
+   [package; name], whichever implementation module defines it.
+   Gate tables (must-consume, invalidation, backdrop, race, layout)
+   key on that identity; a defining-module path
+   ([fs/src/handle.va; File]) would silently miss every table.
+   User types keep their defining-module identity, so a user type
+   named [File] is never gated as [fs.File]. *)
+let normalize_stdlib_path = function
+  | [ module_id; name ] -> (
+      match String.split_on_char '/' module_id with
+      | pkg :: _ :: _ when List.mem pkg stdlib_modules -> [ pkg; name ]
+      | _ -> [ module_id; name ])
+  | path -> path
+
+let resolve_named_path_checked ctx span names =
+  Option.map normalize_stdlib_path
+    (match names with
+    | [ name ] -> (
+        match
+          List.find_opt (fun lr -> lr.lr_name = name) ctx.local_reexports
+        with
+        | Some lr -> (
+            match lr.lr_member.Hir.mem_kind with
+            | Hir.Member_alias -> (
+                match lr.lr_member.Hir.mem_ty with
+                | Hir.Ty_named p -> Some p
+                | _ -> None)
+            | Hir.Member_struct _ | Hir.Member_enum _ ->
+                Some [ lr.lr_module; lr.lr_target ]
+            | _ -> None)
+        | None -> None)
+    | head :: [ type_name ] when String.length head > 0 && head.[0] = '\x00'
+      -> (
+        (* Internal defining-module reference from a template body. *)
+        let canonical = String.sub head 1 (String.length head - 1) in
+        match List.assoc_opt canonical ctx.user_modules with
+        | Some members -> (
+            match
+              List.find_opt
+                (fun (m : Hir.member) -> m.mem_name = type_name)
+                members
+            with
+            | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
+                match mem_ty with
+                | Hir.Ty_named p -> Some p
+                | _ -> Some [ canonical; type_name ])
+            | Some m -> (
+                match reexport_type_path ctx canonical m with
+                | Some _ as p -> p
+                | None -> Some [ canonical; type_name ])
+            | _ -> Some [ canonical; type_name ])
+        | None -> Some [ canonical; type_name ])
+    | head :: [ type_name ]
+      when List.mem_assoc head ctx.user_modules && not (is_stdlib_module head)
+      -> (
+        (* Canonical module identity produced by generic expansion
          qualifying an imported alias path. Visibility still applies:
          qualifying [mid.lib.Hidden] must not make a private type
          usable. Bare standard library names never take this branch. *)
-      match List.assoc_opt head ctx.user_modules with
-      | Some members -> (
-          match
-            List.find_opt
-              (fun (m : Hir.member) -> m.mem_name = type_name)
-              members
-          with
-          | Some m
-            when m.mem_vis = Hir.Private && not (is_instantiation_of ctx head)
-            ->
+        match List.assoc_opt head ctx.user_modules with
+        | Some members -> (
+            match
+              List.find_opt
+                (fun (m : Hir.member) -> m.mem_name = type_name)
+                members
+            with
+            | Some m
+              when m.mem_vis = Hir.Private && not (is_instantiation_of ctx head)
+              ->
+                error ctx "E0202" span
+                  ("`" ^ type_name
+                 ^ "` is private to its module, so it cannot be used here. \
+                    Mark it `pub` there if it should be shared");
+                None
+            | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
+                match mem_ty with
+                | Hir.Ty_named p -> Some p
+                | _ -> Some [ head; type_name ])
+            | Some m -> (
+                match reexport_type_path ctx head m with
+                | Some _ as p -> p
+                | None -> Some [ head; type_name ])
+            | _ -> Some [ head; type_name ])
+        | None -> Some [ head; type_name ])
+    | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
+        let vis_error member vis literal =
+          match vis with
+          | Hir.Private when not (is_instantiation_of ctx literal) ->
               error ctx "E0202" span
-                ("`" ^ type_name
+                ("`" ^ member
                ^ "` is private to its module, so it cannot be used here. Mark \
                   it `pub` there if it should be shared");
-              None
-          | Some { Hir.mem_kind = Hir.Member_alias; mem_ty; _ } -> (
-              match mem_ty with
-              | Hir.Ty_named p -> Some p
-              | _ -> Some [ head; type_name ])
-          | Some m -> (
-              match reexport_type_path ctx head m with
-              | Some _ as p -> p
-              | None -> Some [ head; type_name ])
-          | _ -> Some [ head; type_name ])
-      | None -> Some [ head; type_name ])
-  | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
-      let vis_error member vis literal =
-        match vis with
-        | Hir.Private when not (is_instantiation_of ctx literal) ->
-            error ctx "E0202" span
-              ("`" ^ member
-             ^ "` is private to its module, so it cannot be used here. Mark it \
-                `pub` there if it should be shared");
-            true
-        | Hir.Pub_package when not (is_same_package ctx literal) ->
-            error ctx "E0202" span
-              ("`" ^ member
-             ^ "` is pub(package), so it can only be used inside its own \
-                package. Mark it `pub` if other packages need it");
-            true
-        | Hir.Private | Hir.Pub | Hir.Pub_package -> false
-      in
-      let rec walk literal = function
-        | [ type_name ] -> (
-            let canonical = canonical_of ctx literal in
-            match List.assoc_opt literal ctx.user_modules with
-            | Some members -> (
-                match
-                  List.find_opt
-                    (fun (m : Hir.member) -> m.mem_name = type_name)
-                    members
-                with
-                | Some m -> (
-                    if vis_error type_name m.mem_vis literal then None
-                    else
-                      match m.mem_kind with
-                      | Hir.Member_alias -> (
-                          match m.mem_ty with
-                          | Hir.Ty_named p -> Some p
-                          | _ -> Some [ canonical; type_name ])
-                      | Hir.Member_reexport _ -> (
-                          match reexport_type_path ctx canonical m with
-                          | Some _ as p -> p
-                          | None -> Some [ canonical; type_name ])
-                      | _ -> Some [ canonical; type_name ])
-                | None -> Some [ canonical; type_name ])
-            | None -> Some [ canonical; type_name ])
-        | member :: more -> (
-            match List.assoc_opt literal ctx.user_modules with
-            | Some members -> (
-                match
-                  List.find_opt
-                    (fun (m : Hir.member) -> m.mem_name = member)
-                    members
-                with
-                | Some
-                    {
-                      Hir.mem_kind =
-                        Hir.Member_binding { breexport = Some canonical; _ };
-                      mem_vis;
-                      _;
-                    } ->
-                    if vis_error member mem_vis literal then None
-                    else walk canonical more
-                | _ -> None)
-            | None -> None)
-        | [] -> None
-      in
-      let literal =
-        Option.value (List.assoc_opt alias ctx.import_aliases) ~default:alias
-      in
-      walk literal rest
-  | _ -> None
+              true
+          | Hir.Pub_package when not (is_same_package ctx literal) ->
+              error ctx "E0202" span
+                ("`" ^ member
+               ^ "` is pub(package), so it can only be used inside its own \
+                  package. Mark it `pub` if other packages need it");
+              true
+          | Hir.Private | Hir.Pub | Hir.Pub_package -> false
+        in
+        let rec walk literal = function
+          | [ type_name ] -> (
+              let canonical = canonical_of ctx literal in
+              match List.assoc_opt literal ctx.user_modules with
+              | Some members -> (
+                  match
+                    List.find_opt
+                      (fun (m : Hir.member) -> m.mem_name = type_name)
+                      members
+                  with
+                  | Some m -> (
+                      if vis_error type_name m.mem_vis literal then None
+                      else
+                        match m.mem_kind with
+                        | Hir.Member_alias -> (
+                            match m.mem_ty with
+                            | Hir.Ty_named p -> Some p
+                            | _ -> Some [ canonical; type_name ])
+                        | Hir.Member_reexport _ -> (
+                            match reexport_type_path ctx canonical m with
+                            | Some _ as p -> p
+                            | None -> Some [ canonical; type_name ])
+                        | _ -> Some [ canonical; type_name ])
+                  | None -> Some [ canonical; type_name ])
+              | None -> Some [ canonical; type_name ])
+          | member :: more -> (
+              match List.assoc_opt literal ctx.user_modules with
+              | Some members -> (
+                  match
+                    List.find_opt
+                      (fun (m : Hir.member) -> m.mem_name = member)
+                      members
+                  with
+                  | Some
+                      {
+                        Hir.mem_kind =
+                          Hir.Member_binding { breexport = Some canonical; _ };
+                        mem_vis;
+                        _;
+                      } ->
+                      if vis_error member mem_vis literal then None
+                      else walk canonical more
+                  | _ -> None)
+              | None -> None)
+          | [] -> None
+        in
+        let literal =
+          Option.value (List.assoc_opt alias ctx.import_aliases) ~default:alias
+        in
+        walk literal rest
+    | _ -> None)
 
 let resolve_named_path ctx names =
   (* Span-free variant for callers that report their own error; use a
@@ -417,7 +475,8 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
                   match lr.lr_member.Hir.mem_kind with
                   | Hir.Member_alias -> lr.lr_member.Hir.mem_ty
                   | Hir.Member_struct _ | Hir.Member_enum _ ->
-                      Hir.Ty_named [ lr.lr_module; lr.lr_target ]
+                      Hir.Ty_named
+                        (normalize_stdlib_path [ lr.lr_module; lr.lr_target ])
                   | _ ->
                       error ctx "E0320" ty.tspan ("`" ^ name ^ "` is not a type");
                       Hir.Ty_named [ name ])
@@ -613,7 +672,8 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
       | [ alias; type_name ] when is_imported_alias ctx alias ->
           (* Imported stdlib package: canonical identity is the
              package name, whatever alias the source used. *)
-          Hir.Ty_named [ module_id_of_alias ctx alias; type_name ]
+          Hir.Ty_named
+            (normalize_stdlib_path [ module_id_of_alias ctx alias; type_name ])
       | _ -> Hir.Ty_named names)
   | Ast.Ty_error -> Hir.Ty_error
   | Ast.Ty_optional t -> Hir.Ty_optional (resolve_ty_seen ctx seen t)
@@ -869,7 +929,8 @@ and ty_equal a b =
       true
   | Hir.Ty_int x, Hir.Ty_int y -> x = y
   | Hir.Ty_float x, Hir.Ty_float y -> x = y
-  | Hir.Ty_named x, Hir.Ty_named y -> x = y
+  | Hir.Ty_named x, Hir.Ty_named y ->
+      normalize_stdlib_path x = normalize_stdlib_path y
   | Hir.Ty_optional x, Hir.Ty_optional y -> ty_equal x y
   | Hir.Ty_pointer x, Hir.Ty_pointer y -> ty_equal x y
   | Hir.Ty_many_pointer x, Hir.Ty_many_pointer y -> ty_equal x y
@@ -897,7 +958,8 @@ and ty_equal a b =
       List.length xs = List.length ys
       && List.for_all (fun x -> List.exists (ty_equal x) ys) xs
   | Hir.Ty_error_union (x, e1), Hir.Ty_error_union (y, e2) ->
-      ty_equal x y && e1 = e2
+      ty_equal x y
+      && List.map normalize_stdlib_path e1 = List.map normalize_stdlib_path e2
   | Hir.Ty_join_handle x, Hir.Ty_join_handle y -> ty_equal x y
   | Hir.Ty_literal x, Hir.Ty_literal y -> x = y
   | Hir.Ty_module x, Hir.Ty_module y -> x = y
@@ -979,14 +1041,23 @@ let rec assignable ctx src dst =
         List.for_all (fun m -> assignable ctx m dst) members
     | Hir.Ty_error_union (success, set), Hir.Ty_error_union (success2, set2) ->
         assignable ctx success success2
-        && (set2 = [] || List.for_all (fun e -> List.mem e set2) set)
+        && (set2 = []
+           || List.for_all
+                (fun e ->
+                  List.mem (normalize_stdlib_path e)
+                    (List.map normalize_stdlib_path set2))
+                set)
     | _, Hir.Ty_error_union (success, set) -> (
         assignable ctx src success
         || is_error_ty ctx src
            &&
            match src with
            | Hir.Ty_error -> set = []
-           | Hir.Ty_named path -> set = [] || List.mem path set
+           | Hir.Ty_named path ->
+               set = []
+               || List.mem
+                    (normalize_stdlib_path path)
+                    (List.map normalize_stdlib_path set)
            | _ -> false)
     | Hir.Ty_slice (elem, false), Hir.Ty_slice (elem2, true) ->
         ty_equal elem elem2

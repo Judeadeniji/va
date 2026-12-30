@@ -10,14 +10,14 @@ pub enum(error) IoError {
 }
 
 pub struct Reader {
-    pub(package) ctx: *u8,
-    pub(package) read_fn: fn(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdrop.BackdropError
+    ctx: *u8,
+    read_fn: fn(bd: backdrop.Backdrop, ctx: *u8, buf: []u8): usize | IoError | backdrop.BackdropError
 }
 
 pub struct Writer {
-    pub(package) ctx: *u8,
-    pub(package) write_fn: fn(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoError | backdrop.BackdropError,
-    pub(package) flush_fn: fn(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.BackdropError
+    ctx: *u8,
+    write_fn: fn(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoError | backdrop.BackdropError,
+    flush_fn: fn(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.BackdropError
 }
 
 /// Build a `Reader` from raw vtable parts. A context that does

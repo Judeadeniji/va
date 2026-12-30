@@ -36,5 +36,6 @@ val check_sync :
 val sync_callback_bases : string list
 (** Sync defining-function bases whose callback argument runs under a lock. *)
 
-val sync_base_of_callee : Va_syntax.Ast.expr -> string option
+val sync_base_of_callee :
+  Typeck_state.ctx -> Va_syntax.Ast.expr -> string option
 (** The sync defining-function base a callee expression names, if any. *)

@@ -195,10 +195,9 @@ let check_container_call ctx span base (fn_ty : Hir.fn_ty) =
 let check_container_name ctx span name fn_ty =
   match String.split_on_char '$' name with
   | owner :: method_name :: hash :: _
-    when hash = String.sub (Digest.to_hex (Digest.string "collections")) 0 8 ->
+    when T.package_hash_matches ctx "collections" hash ->
       check_container_call ctx span (owner ^ "$" ^ method_name) fn_ty
-  | base :: hash :: _
-    when hash = String.sub (Digest.to_hex (Digest.string "mem")) 0 8 ->
+  | base :: hash :: _ when T.package_hash_matches ctx "mem" hash ->
       check_container_call ctx span base fn_ty
   | _ -> ()
 

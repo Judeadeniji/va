@@ -445,8 +445,7 @@ let mem_member ctx env (callee : Ast.expr) =
          checker under its mangled name, base$hash$args, where the
          hash is the defining module identity digest. *)
       match String.split_on_char '$' ident.name with
-      | base :: hash :: _ :: _
-        when hash = String.sub (Digest.to_hex (Digest.string "mem")) 0 8 ->
+      | base :: hash :: _ :: _ when T.package_hash_matches ctx "mem" hash ->
           Some base
       | _ -> None)
   | _ -> None
@@ -623,12 +622,10 @@ let check_container_deinit ctx callee span =
   else
     match callee.Ast.edesc with
     | Ast.Expr_name [ id ] -> (
-        let collections_hash =
-          String.sub (Digest.to_hex (Digest.string "collections")) 0 8
-        in
         match String.split_on_char '$' id.name with
         | owner :: "deinit" :: hash :: _
-          when hash = collections_hash && (owner = "List" || owner = "Map") ->
+          when T.package_hash_matches ctx "collections" hash
+               && (owner = "List" || owner = "Map") ->
             error ctx "E0400" span
               (Printf.sprintf
                  "`%s.deinit()` requires an unsafe block: it invalidates \

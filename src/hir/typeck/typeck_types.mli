@@ -41,6 +41,7 @@ val enum_variants :
 
 val is_stdlib_module : string -> bool
 val in_stdlib_package : Typeck_state.ctx -> string -> bool
+val package_hash_matches : Typeck_state.ctx -> string -> string -> bool
 val is_imported_alias : Typeck_state.ctx -> string -> bool
 val is_unimported_stdlib : Typeck_state.ctx -> string -> bool
 

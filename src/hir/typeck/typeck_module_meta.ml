@@ -356,6 +356,30 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
    coming from that module. Types already qualified (imported by that
    module from elsewhere) and stdlib types are left alone. *)
 let rec qualify_ty module_id type_names ty =
+  let module_id =
+    match String.split_on_char '/' module_id with
+    | pkg :: _ :: _
+      when List.mem pkg
+             [
+               "mem";
+               "heap";
+               "collections";
+               "string";
+               "fmt";
+               "io";
+               "fs";
+               "math";
+               "os";
+               "process";
+               "time";
+               "thread";
+               "sync";
+               "backdrop";
+               "testing";
+             ] ->
+        pkg
+    | _ -> module_id
+  in
   let qualify = qualify_ty module_id type_names in
   match ty with
   | Hir.Ty_named [ name ]
@@ -390,6 +414,29 @@ let rec qualify_ty module_id type_names ty =
               | path -> path)
             set )
   | Hir.Ty_join_handle t -> Hir.Ty_join_handle (qualify t)
+  | Hir.Ty_named [ m; name ] -> (
+      match String.split_on_char '/' m with
+      | pkg :: _ :: _
+        when List.mem pkg
+               [
+                 "mem";
+                 "heap";
+                 "collections";
+                 "string";
+                 "fmt";
+                 "io";
+                 "fs";
+                 "math";
+                 "os";
+                 "process";
+                 "time";
+                 "thread";
+                 "sync";
+                 "backdrop";
+                 "testing";
+               ] ->
+          Hir.Ty_named [ pkg; name ]
+      | _ -> ty)
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_error | Hir.Ty_literal _
   | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->

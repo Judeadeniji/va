@@ -197,7 +197,22 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
             | Some (Hir.Ty_error_union (_, ret_set)) ->
                 if
                   ret_set <> []
-                  && not (List.for_all (fun e -> List.mem e ret_set) set)
+                  && not
+                       (List.for_all
+                          (fun e ->
+                            List.exists
+                              (fun r ->
+                                r = e
+                                ||
+                                match (r, e) with
+                                | [ rm; rn ], [ em; en ] ->
+                                    rn = en
+                                    && (String.starts_with ~prefix:(rm ^ "/") em
+                                       || String.starts_with ~prefix:(em ^ "/")
+                                            rm)
+                                | _ -> false)
+                              ret_set)
+                          set)
                 then
                   error ctx "E0311" span
                     "propagated error set is not contained in the enclosing \

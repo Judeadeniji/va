@@ -241,7 +241,11 @@ and check_module_path ctx module_name rest names span =
                   field_of ctx
                     (mk
                        (Hir.Ty_module
-                          (if trusted then "\x00" ^ module_name else module_name))
+                          (if trusted then "\x00" ^ module_name
+                           else
+                             Option.value
+                               (List.assoc_opt module_name ctx.module_ids)
+                               ~default:module_name))
                        (Hir.Expr_name [ module_name ]) span)
                     { Ast.name = member; nspan = span }
                     span
@@ -653,7 +657,15 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 (* Qualified imported type: fields are private unless pub;
                pub(package) fields only inside the defining package,
                including when reached through a value. *)
-                match T.struct_fields ctx path with
+                match
+                  match T.struct_fields ctx path with
+                  | Some _ as f -> f
+                  | None ->
+                      List.find_map
+                        (fun (n, fields, _) ->
+                          if n = sname then Some fields else None)
+                        ctx.decls.structs
+                with
                 | Some fields -> (
                     match
                       List.find_opt
@@ -697,20 +709,51 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 in
                 match
                   match local_fields with
-                  | Some _ as found -> found
+                  | Some found -> Some (found, None)
                   | None ->
                       List.find_map
                         (fun (key, fields) ->
-                          if key = sname then Some fields else None)
+                          if
+                            key = sname
+                            || (not (String.contains sname '$'))
+                               && String.ends_with ~suffix:("\x00" ^ sname) key
+                          then
+                            Some
+                              ( fields,
+                                if key = sname then None
+                                else
+                                  Some
+                                    (String.sub key 0
+                                       (String.length key - String.length sname
+                                      - 1)) )
+                          else None)
                         ctx.imported_structs
                 with
-                | Some fields -> (
+                | Some (fields, defining_module) -> (
                     match
                       List.find_opt
                         (fun (f : Hir.field) -> f.fname = id.name)
                         fields
                     with
-                    | Some { Hir.fvis = Hir.Private; _ } ->
+                    | Some { Hir.fvis = Hir.Private | Hir.Pub_package; _ }
+                      when (String.contains sname '$'
+                           || not
+                                (List.exists
+                                   (fun (n, _, _) -> n = sname)
+                                   ctx.decls.structs))
+                           && not
+                                (match defining_module with
+                                | Some m -> T.is_same_package ctx m
+                                | None -> (
+                                    (* Generated instantiation of an
+                                       imported type: private and
+                                       pub(package) fields belong to
+                                       the defining package. *)
+                                    match
+                                      T.imported_instantiation_hash sname
+                                    with
+                                    | Some hash -> T.in_instantiation ctx hash
+                                    | None -> false)) ->
                         let display =
                           match String.split_on_char '$' sname with
                           | base :: _ -> base
@@ -737,6 +780,61 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                       ^ " has no field `" ^ id.name ^ "`");
                     Hir.Ty_invalid))
         | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> (
+            (match inner with
+            | Hir.Ty_named path -> (
+                let fields, defining_module =
+                  match T.struct_fields ctx path with
+                  | Some f -> (Some f, None)
+                  | None -> (
+                      match List.rev path with
+                      | sname :: _ ->
+                          List.find_map
+                            (fun (key, fields) ->
+                              if String.ends_with ~suffix:("\x00" ^ sname) key
+                              then
+                                Some
+                                  ( Some fields,
+                                    Some
+                                      (String.sub key 0
+                                         (String.length key
+                                        - String.length sname - 1)) )
+                              else None)
+                            ctx.imported_structs
+                          |> Option.value ~default:(None, None)
+                      | [] -> (None, None))
+                in
+                match fields with
+                | Some fields -> (
+                    match
+                      List.find_opt
+                        (fun (f : Hir.field) -> f.fname = id.name)
+                        fields
+                    with
+                    | Some { Hir.fvis = Hir.Private; _ }
+                      when (match List.rev path with
+                             | x :: _ -> not (String.contains x '$')
+                             | [] -> false)
+                           && (not
+                                 (List.exists
+                                    (fun (n, _, _) ->
+                                      n
+                                      =
+                                      match List.rev path with
+                                      | x :: _ -> x
+                                      | [] -> "")
+                                    ctx.decls.structs))
+                           && not
+                                (match defining_module with
+                                | Some m -> T.is_same_package ctx m
+                                | None -> false) ->
+                        error ctx "E0202" span
+                          ("field `" ^ id.name
+                         ^ "` is private, so it cannot be read here. \
+                            Mark                             the field `pub` \
+                            if it should be shared")
+                    | _ -> ())
+                | None -> ())
+            | _ -> ());
             match T.method_ty ctx inner id.name with
             | Some t -> t
             | None ->

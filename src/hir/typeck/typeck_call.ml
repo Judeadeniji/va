@@ -630,7 +630,7 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                        hargs ))
                   span
               else
-                let sync_base = Typeck_race.sync_base_of_callee callee in
+                let sync_base = Typeck_race.sync_base_of_callee ctx callee in
                 let ctx =
                   match sync_base with
                   | Some base when List.mem base Typeck_race.sync_callback_bases

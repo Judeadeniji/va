@@ -143,8 +143,14 @@ let is_bare_must_consume ty =
   ||
   match ty with
   | Hir.Ty_join_handle _ -> true
-  | Hir.Ty_named [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ] -> true
-  | Hir.Ty_named [ "fs"; "File" ] | Hir.Ty_named [ "process"; "Child" ] -> true
+  | Hir.Ty_named path
+    when match Mir.normalize_stdlib_path path with
+         | [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ]
+         | [ "fs"; "File" ]
+         | [ "process"; "Child" ] ->
+             true
+         | _ -> false ->
+      true
   | _ -> false
 
 (* Sync method calls borrow their receiver (and the condvar argument
@@ -158,8 +164,30 @@ let sync_method_base path =
     | owner :: method_name :: h :: _ -> (owner ^ "$" ^ method_name, Some h)
     | _ -> (last, None)
   in
-  let sync_hash = String.sub (Digest.to_hex (Digest.string "sync")) 0 8 in
-  if hash = Some sync_hash || List.mem "sync" path then Some base else None
+  let sync_hashes =
+    List.map
+      (fun m -> String.sub (Digest.to_hex (Digest.string m)) 0 8)
+      ("sync"
+      :: List.map
+           (fun m -> "sync/src/" ^ m ^ ".va")
+           [
+             "atomics";
+             "channel";
+             "condvar";
+             "frozen";
+             "handle";
+             "mutex";
+             "once";
+             "rwlock";
+             "semaphore";
+             "waitgroup";
+           ])
+  in
+  if
+    (match hash with Some h -> List.mem h sync_hashes | None -> false)
+    || List.mem "sync" (Mir.normalize_stdlib_path path)
+  then Some base
+  else None
 
 let callee_name (callee : Mir.value) instrs =
   (* Fn_ref result values are defined by an earlier instr in the fn;
@@ -360,9 +388,10 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
         set_slot st slot.Mir.sid { init = Init; oblig; deferred = ss.deferred }
     | Mir.Call (callee, args, _) ->
         let path =
-          Option.value
-            (List.assoc_opt callee.Mir.vid ctx.fn_refs)
-            ~default:[ callee_name callee [] ]
+          Mir.normalize_stdlib_path
+            (Option.value
+               (List.assoc_opt callee.Mir.vid ctx.fn_refs)
+               ~default:[ callee_name callee [] ])
         in
         let last = match List.rev path with x :: _ -> x | [] -> "" in
         let outs =
@@ -434,8 +463,8 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                       true
                   | ( [
                         "process";
-                        ( "child_pid" | "pid" | "child_kill" | "kill" | "Child$pid"
-                        | "Child$kill" );
+                        ( "child_pid" | "pid" | "child_kill" | "kill"
+                        | "Child$pid" | "Child$kill" );
                       ],
                       Hir.Ty_named [ "process"; "Child" ] )
                     when arg_index = 0 ->
