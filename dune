@@ -1,3 +1,13 @@
+; OCaml compiler optimization per Dune profile. VA program build modes
+; (`va build --release-*`) are separate and select codegen behavior.
+(env
+ (release
+  (ocamlopt_flags (:standard -O2)))
+ (release-fast
+  (ocamlopt_flags (:standard -O3)))
+ (release-small
+  (ocamlopt_flags (:standard -compact -no-g))))
+
 ; Run the static code-organization policy as part of `dune runtest`.
 (rule
  (alias runtest)

@@ -16,6 +16,7 @@ _build/
 !editors/**/*.md
 a.out
 a.exe
+*.install
 
 __pycache__/
 *.pyc
