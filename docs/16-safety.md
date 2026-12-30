@@ -59,7 +59,8 @@ must-consume handles where they exist, private fields, quarantine, and
 open items are named in this chapter and collected in "Open items" below:
 untested frame-escape routes, the O13 large-frame `llc` crash,
 `verify_ub_free` coverage, pointer provenance (blocked pending a design
-document), the Send/Sync split (deferred), and the close-consumes-on-error audit.
+document), the Send/Sync split (deferred), and the remaining handle and
+allocator-copy holes named under "Resource handles" and "Open items".
 (The 2026-12-30 overflow ruling is implemented and landed; see D-SAF-2.)
 No document, book chapter, or diagnostic may claim the promise is met until
 those items close with proof tests.
@@ -174,18 +175,18 @@ over-large count is a defined failure (error or panic), never an overrun.
 
 **Implementation status.** Bounds and copy-length checks are implemented
 and were verified panicking in `debug` and `release-fast` in the UB ledger
-probes of 2026-12-29. The returned-count rule is only partly enforced:
-inspecting `stdlib/io/src/lib.va` for this chapter, `writer_write_all`,
-`reader_read_exact`, and `writer_copy_from` use the returned count in offset
-arithmetic or slicing (`scratch[0..n]`) without an explicit clamp or check
-against the remaining length. Bounds checks and checked arithmetic still
-prevent a memory overrun on those paths (the slice panics; the offset loops
-can terminate claiming success with a wrong total), so this is a correctness
-and audit gap, not a known memory-safety hole. A Reader/Writer
-returned-count audit is open.
+probes of 2026-12-29. The returned-count rule is enforced at the io
+boundary: `Reader.read` and `Writer.write` in `stdlib/io/src/lib.va`
+assert the returned count does not exceed the buffer, so an over-large
+count panics before any caller (`read_exact`, `write_all`, `copy_from`,
+fmt helpers) can trust it as progress. Host descriptor counts are likewise
+validated before use. Whether a lying count should instead be a documented
+invalid-data error is a pending ruling; today it is a panic, which is a
+defined failure either way.
 
 **Verification.** UB ledger "Closed today, verified" (2026-12-29); decision
-0081 item 7 for `mem.copy`; `stdlib/io/src/lib.va` helpers named above.
+0081 item 7 for `mem.copy`; lying Reader and Writer programs panic with
+exit 101 in all four modes (`test/e2e/stdlib.t`, commit `b3b529a`).
 
 ### D-SAF-2: Integer overflow and arithmetic
 
@@ -510,10 +511,17 @@ invalid through its public API: its byte storage is private, and
 become `str` values; invalid UTF-8 from the OS is a defined failure, not
 an invalid `str`.
 
+**Implementation status.** `String.as_bytes()` returns a read-only
+`[]const u8` view, so safe code cannot write invalid UTF-8 into the
+storage, and `String.on_buf`, whose caller keeps a mutable alias to the
+buffer, requires `unsafe` with the alias assertion stated in its
+diagnostic.
+
 **Verification.** UB ledger O2 closed `a75656b` (MIR `Utf8_boundary_check`,
 mid-character slices panic in every mode, `test/e2e/intrinsics.t`);
 `os.arg`/`env`/`cwd` UTF-8 validation fixed 2026-12-29; `String` private
-fields in the `95e9519` migration.
+fields in the `95e9519` migration; read-only byte view and `on_buf` gate
+with rejection tests in `test/e2e/stdlib.t` (commit `6df773d`).
 
 ### Initialization and const
 
@@ -602,10 +610,18 @@ must-consume allocation handles (decision 0081 item 10 remains open), the
 owning-versus-borrowed view distinction, and shared quarantine statistics.
 Allocator copies still escape owner-death tracking; that is exactly what
 the unsafe assertion covers, and it must be documented at reset/deinit
-sites rather than claimed checked.
+sites rather than claimed checked. One copy hazard is closed: `heap.Gpa`
+is a handle to shared private state, so copies share one lock and one set
+of free lists instead of duplicating them over shared chunks, deinit
+through any copy marks the state dead, and allocation through a copied
+handle after deinit fails definedly instead of dangling. Fixed, Arena,
+and Debug allocator owner copies still alias state by copy; a general
+owner-copy rule is a pending ruling.
 
 **Verification.** Commit `16ee4c7`; UB ledger O4 to O7 triggers and closing
-mechanisms (2026-12-29); decision 0081 items 2, 3, 5, 6, 10.
+mechanisms (2026-12-29); decision 0081 items 2, 3, 5, 6, 10; GPA copy
+sharing test in the heap package and copied-GPA scope-capture program in
+`test/e2e/race.t` (commit `08c9af9`).
 
 ## Concurrency and data races
 
@@ -702,34 +718,38 @@ platforms the descriptor state after a failed close is ambiguous (the
 descriptor may already be released and its number reused), and platform
 descriptor differences must not expose ambiguous ownership to VA programs.
 After consumption, any copy of the handle is dead: using it to read, write,
-close again, wait again, or signal is a contract violation. Until handles
-are must-consume in the type system, the consumption assertion is made at
-the `unsafe` site that close, kill, and wait already require, and a second
-consuming use of a copy is UB at that site, because it can close or reap a
-reused descriptor or pid belonging to someone else.
+close again, wait again, or signal is a contract violation. Handles are
+must-consume types, so the compiler enforces consumption; close, kill,
+and wait additionally require an `unsafe` site for now, pending a ruling
+on whether that gate remains once must-consume exists. Backdrop
+cancellation or deadline during `wait` does not reap the child and does
+not consume the handle: the handle is handed back inside the wait outcome
+and stays waitable. Only a wait that reaches the operating system and
+completes or errors consumes.
 
-**Implementation status: audit pending, not verified as conforming.**
-Verified by reading the code for this chapter: `File.fd` and `Child.pid`
-are private (`stdlib/fs/src/lib.va`, `stdlib/process/src/lib.va`);
-`File.close`, `Child.kill`, and `process.wait` are unsafe-gated
-(`src/hir/typeck/typeck_mem_gate.ml`). But the handles are copyable values,
-not must-consume types: `file_close` takes the `File` by value and returns
-`void | FsError`, leaving the caller's copy usable, and `wait` likewise
-takes a copy. Nothing in the type system yet enforces consumption, and no
-state is cleared on error. One interaction needs an explicit audit ruling
-before conformance can be claimed: cancelling `process.wait` through a
-backdrop currently stops waiting and leaves the child waitable
-(`stdlib/process/src/lib.va` package documentation), which is a
-cancellation before reaping rather than an OS wait that completed with an
-error; whether backdrop cancellation consumes the handle, or only an OS
-completion or OS error does, must be specified in the O11 completion audit
-and then implemented and tested. The same audit must cover close during
-panic unwind and `defer`, and descriptor inheritance across spawn. Until
-that audit lands, this section is normative and the implementation is
-known to rely on the unsafe assertion alone.
+**Implementation status.** Implemented: `fs.File` and `process.Child` are
+must-consume handles with private descriptor fields. Copy-then-use,
+double close, double wait, and forgotten handles are compile errors;
+scope capture moves the obligation, so a copy cannot cross a thread
+boundary while the original stays usable. Borrow operations (read, write,
+seek, size, descriptor and pid access, stream adapters, kill) do not
+consume. Close and wait consume regardless of OS success or error, and
+the error is returned without restoring the handle. `process.wait`
+returns a `WaitOutcome` (`Exited`, `Cancelled`, `DeadlineExceeded`), with
+the latter two handing the `Child` back. Remaining holes, stated plainly:
+`File.reader()` and `File.writer()` views hold the descriptor number and
+can outlive close in safe code, so a reused descriptor can be read or
+written through a stale view; containers of must-consume handles are not
+clean and can leak the obligation; descriptor inheritance across spawn
+and close during panic unwind beyond `defer` are not separately audited.
 
-**Verification.** Code locations above, inspected 2026-12-30; UB ledger
-O11 triggers (double close, forged `File{fd: 1}`, wait/kill twice).
+**Verification.** Rejection tests for double close, copy-then-close-both,
+forgotten file, forged `File` and `Child`, and double wait in
+`test/e2e/stdlib.t`; cancellation suite output unchanged in
+`test/e2e/cancellation.t`; commits `9c5bc60`, `148726d`, `6b46282`. UB
+ledger O11 triggers (double close, forged `File{fd: 1}`, wait/kill twice)
+are compile errors or consumed-handle errors under this implementation,
+except the stale stream view named above.
 
 ## Errors, panics, and assertions
 
@@ -998,10 +1018,15 @@ investigation.
 | Frame-escape untested routes | Inventory open, routes listed under "Frame escape" |
 | Pointer provenance model | Blocked pending full design document, no implementation authorized |
 | Send/Sync split | Deferred, decision 0086 single classification authoritative |
-| Close/wait consume-on-error (O11) | Normative, implementation audit pending, handles not must-consume |
+| Close/wait consume-on-error (O11) | Implemented, must-consume handles, commits `9c5bc60`, `148726d`, `6b46282` |
+| File stream views outliving close | Open, fd-reuse through stale `reader()`/`writer()` view, design pending ruling |
+| Containers of must-consume handles | Open, obligation can leak, rejection or container design pending ruling |
+| `Map.entries()` mutable view | Open, logical map invariants forgeable, no UB found, pending ruling |
+| Fixed/Arena/Debug owner copies | Open, alias state by copy, general owner-copy rule pending ruling |
+| Unsafe gate on close/wait/kill | Retained pending ruling now that must-consume exists |
 | `verify_ub_free` coverage | Exists in codegen and smoke tests, not all e2e or optimized IR |
 | O13 large-frame `llc` crash (64 KiB, 256 KiB) | Open compiler defect, fix or plain diagnostic |
-| Reader/Writer returned-count clamping | Audit open, helpers inspected do not clamp |
+| Reader/Writer returned-count validation | Implemented, panic at io boundary all modes, commit `b3b529a`; error variant pending ruling |
 | Owning allocation versus borrowed view | Design open, affects `mem` API |
 | Shared container quarantine and statistics | Design open, per-container today |
 | Unsafe contract table conformance | Audit open |
