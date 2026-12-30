@@ -58,7 +58,8 @@
     "test:client": "node test/client-logic.mjs && node test/commands-check.mjs",
     "test:manifest": "node test/manifest-lsp.mjs",
     "test:path": "node test/path-completion.mjs",
-    "test:dot": "node test/dot-shorthand.mjs"
+    "test:dot": "node test/dot-shorthand.mjs",
+    "test:doc": "node test/doc-comments.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
