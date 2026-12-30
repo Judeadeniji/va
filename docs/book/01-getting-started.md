@@ -229,7 +229,8 @@ edition = "2026"
 ```
 
 The manifest names the package, its version, the language edition, and its
-dependencies (none, yet). The second file is the entry point, `src/main.va`:
+dependencies (none, yet). The second file is the entry point, `main.va`, beside the manifest
+(an empty `src/` directory waits for the package's other modules):
 
 ```va
 fn main(): i32 {
@@ -243,10 +244,10 @@ code. `42 - 42` is `0`, success, which is why `va run` printed nothing. The
 scaffold is deliberately minimal. Replace it with the hello world program and
 `va run` prints `hello 42`.
 
-A library package has the same manifest and a different entry file:
-`src/lib.va` instead of `src/main.va`, holding `pub` declarations other
-packages can use. The standard library packages are laid out exactly this
-way, each with its own `va.toml` and `src/lib.va`. A package that depends on
+A library package has the same manifest with `entry = "lib.va"` and a
+`lib.va` entry holding `pub` declarations other packages can use,
+implementation modules in `src/`. The standard library packages are
+laid out exactly this way, each with its own `va.toml` and `lib.va`. A package that depends on
 a library names it in the `[dependencies]` table of its `va.toml` (for a
 local library, `mylib = { path = "../mylib" }`) and imports it by name with
 `@import("mylib")`. Chapter 10 covers packages and imports in full.
@@ -299,13 +300,15 @@ integration.
 
 ### Which file is the entry point?
 
-Without a file argument, the entry point is the `entry` key in `va.toml` if
-present, else `src/main.va`. Check, test, bench, and dump also accept
-`src/lib.va` when there is no `src/main.va`, so a library package needs no
-`main`; `va build` and `va run` still need a `main` entry and say so if
-there is none. If both files exist, `src/main.va` is the entry, and the
-library file is only checked when something imports it. Naming a file always
-wins: `va run hello.va` runs that file regardless of any manifest.
+Without a file argument, the manifest decides: `bin` is the executable
+root and `entry` is the module other packages import, and they can be
+different files. Without either key, the defaults `src/main.va`,
+`src/lib.va`, `main.va`, `lib.va`, then `index.va` apply, and the entry
+is the executable only when it defines `main`; otherwise the package
+is library-only and `va run` says so. More than one possible default
+entry warns and names the fix. Naming a file always wins:
+`va run hello.va` runs that file regardless of any manifest.
+`va package --json` prints the resolved root, entry, and bin.
 
 ### Build modes
 
@@ -473,11 +476,11 @@ concurrency, no hidden runtime or allocator, checked operations that panic inste
 corrupting memory, manual ownership stated as a contract, and no libc
 dependency. The compiler is a single tool, `va`, built
 from a checkout with `dune build`. `va new` creates a package with a `va.toml`
-manifest and a `src/main.va` entry point; a library package uses
-`src/lib.va` instead. `va run`, `va build`, `va check`, `va test`, and
-`va fmt` are the daily commands. The entry point comes from the manifest's
-`entry` key or defaults to `src/main.va` (with `src/lib.va` accepted by
-check, test, bench, and dump), executables are named after
+manifest, a `main.va` entry beside it, and `src/` for other modules; a
+library package declares `entry = "lib.va"`. `va run`, `va build`,
+`va check`, `va test`, and `va fmt` are the daily commands. The manifest's
+`bin` key names the executable root and `entry` the importable module,
+with defaults when neither is set (chapter 10), executables are named after
 the file or package unless you pass `-o`, and build modes range from debug to
 release-fast, with the same arithmetic contract in every mode. Standard
 output is line-buffered on a terminal and block-buffered otherwise, flushed
@@ -492,7 +495,7 @@ you propagate with `?`.
 1. Build the compiler, put `va` on your `PATH`, and run `va help` and `va help
    build`. Find the flag that selects the release-safe mode without looking back
    at this chapter.
-2. Create a package with `va new`, replace `src/main.va` with the hello world
+2. Create a package with `va new`, replace `main.va` with the hello world
    program, and run it with `va run`. Then build it with `va build` and run the
    executable directly. What is the executable called, and why?
 3. Change the hello world program to print your name and a number of your

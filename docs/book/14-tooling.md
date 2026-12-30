@@ -80,9 +80,11 @@ va run hello.va
 `build` compiles to a native executable. `run` compiles, runs, and exits with the program's own exit
 code.
 
-The entry file is optional. With no entry, the compiler uses the `entry` key from `va.toml` if
-present, else `src/main.va`. The `check`, `test`, `bench`, and `dump` commands also accept
-`src/lib.va` for library packages.
+The entry file is optional. With no entry, the manifest decides: `bin` is the
+executable root, `entry` is the importable module, and without either key the
+defaults `src/main.va`, `src/lib.va`, `main.va`, `lib.va`, then `index.va`
+apply. A package whose entry defines no `main` is library-only.
+`va package --json` prints the resolved root, entry, and bin.
 
 ### Output naming
 
@@ -765,8 +767,9 @@ Package commands are covered in chapter 10. The short version:
 `va new myapp`, `va init`, `va add mylib ../mylib`, `va remove mylib`,
 `va update`, `va publish --dry-run`.
 
-`va new NAME` creates a package directory with `va.toml` and `src/main.va`. `va init [NAME]` does
-the same in the current directory. `va add` records a path dependency in `va.toml` and locks it in
+`va new NAME` creates a package directory with `va.toml`, a `main.va` entry
+beside it, and an empty `src/`. `va init [NAME]` does the same in the current
+directory, preserving an entry that already exists. `va add` records a path dependency in `va.toml` and locks it in
 `va.lock`; `va update` re-resolves and re-locks; `va remove` drops a dependency. `va publish`
 publishes to a registry directory, with `--dry-run` to preview and `--registry DIR` to choose where.
 
@@ -857,7 +860,7 @@ created package greeter
 next: cd greeter && va run
 ```
 
-Replace `src/main.va` with:
+Replace `main.va` with:
 
 ```va
 const fmt = @import("fmt")
@@ -888,9 +891,9 @@ Then check, run, test, format, and build:
 va check
 va run
 va test
-va fmt src/main.va --check
-va fmt src/main.va
-va fmt src/main.va --check
+va fmt main.va --check
+va fmt main.va
+va fmt main.va --check
 va build --release-fast -o greeter
 ./greeter
 ```
@@ -899,7 +902,7 @@ va build --release-fast -o greeter
 hello va
 ok greeting target
 1 passed, 0 failed
-warning: src/main.va is not formatted
+warning: main.va is not formatted
 hello va
 ```
 

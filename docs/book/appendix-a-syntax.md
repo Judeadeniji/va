@@ -375,10 +375,11 @@ implicitly: every package a file names needs its own `@import` in that
 file. The fifteen standard library packages that exist today are `mem`,
 `heap`, `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`, `math`,
 `os`, `process`, `string`, `testing`, `thread`, and `time`, each a real
-package with its own `va.toml` and `src/lib.va` (chapters 11 and 12).
-There is no `net` or `debug` package. A package entry is `src/main.va`
-for a program and `src/lib.va` for a library, or the file named by an
-`entry = "..."` key in `va.toml`.
+package with its own `va.toml` and `lib.va` entry (chapters 11 and 12).
+There is no `net` or `debug` package. A package declares `entry` (the
+importable module) and `bin` (the executable root) in `va.toml`, or
+relies on the defaults; the convention is entry beside the manifest,
+code in `src/`.
 
 ## Attributes versus intrinsics
 

@@ -133,7 +133,7 @@ What works today:
   `--filter`, as chapter 14 shows. There is no separate unit-test
   framework to import; a test fails by panicking.
 - The standard library: fifteen packages of ordinary VA source, each a
-  real package with its own `va.toml` and `src/lib.va` (`mem`, `heap`,
+  real package with its own `va.toml` and `lib.va` entry (`mem`, `heap`,
   `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`, `math`, `os`,
   `process`, `string`, `testing`, `thread`, `time`) with explicit
   allocators passed by value, including page, GPA, and debug, growable

@@ -161,13 +161,9 @@ Output:
 
 The same call from another package is refused, with a diagnostic that
 names both files and explains the two ways out: mark it `pub`, or move
-the caller into the package. One exception matters when you read
-library source: an owner-prefixed `pub(package)` function with a
-`self` parameter, such as `pub(package) fn arena_reset(self: *Arena)`,
-is a method definition (Chapter 6). Other packages call it with
-receiver syntax, `arena.reset()`, while the prefixed spelling stays
-package-internal. That is how the standard library gives several
-types in one package methods with the same name.
+the caller into the package. Methods are not an exception:
+`pub(package)` on a method (Chapter 6) means receiver calls work
+inside the package only, exactly like a function.
 
 Visibility is per item, and for struct fields it is per field
 (Chapter 6). A `pub struct` with private fields can be named and
@@ -361,7 +357,8 @@ cd myapp
 va run
 ```
 
-`va new` creates two files: `va.toml` and `src/main.va`. The manifest
+`va new` creates `va.toml`, an entry `main.va` beside it, and an empty
+`src/` directory for the package's other modules. The manifest
 looks like this:
 
 ```toml
@@ -401,8 +398,12 @@ System libraries linked into the final binary are declared under
 libs = ["m"]
 ```
 
-The old spelling `[native]` is an error naming the fix: rename the
-section to `[link]`.
+Dependency packages' `[link]` entries are honored too, not only the
+root package's, so a library that needs a system library cannot
+silently fail to link in its consumers. The old spelling `[native]`
+is an error naming the fix: rename the section to `[link]`.
+Assembly files and prebuilt objects under `[link]` are planned, not
+implemented; `libs` is the only key today.
 
 In the editor, `va.toml` completes and diagnoses itself from the
 same schema the compiler checks against; see chapter 14.
@@ -575,7 +576,7 @@ va publish --dry-run
 ```text
 dry run: would publish greeter 0.1.0 (2 files, hash <full hash>) to
 <package directory>/registry/greeter/0.1.0
-src/lib.va
+lib.va
 va.toml
 ```
 
@@ -618,6 +619,13 @@ directory, and a registry you host yourself. One known rough edge:
 yet, so use `VA_REGISTRY` as shown above, for both `va update` and
 `va run`.
 
+Migrating a package written against older forms (entry under
+`[package]`, a `[native]` section, standard library packages declared
+as dependencies, owner-prefixed method definitions) is covered by
+the package migration notes in `docs/package-migration.md` in the
+compiler repository, with the boundary version where each warning
+becomes an error.
+
 ## Common mistakes
 
 - Forgetting `pub` and then wondering why the member is invisible. The
@@ -646,8 +654,7 @@ yet, so use `VA_REGISTRY` as shown above, for both `va update` and
   `src/lib.va` in the package layout, or `index.va` in a plain
   directory.
 - Everything is private unless marked `pub`. `pub(package)` shares
-  within your package only, except owner-prefixed method definitions,
-  which other packages call with receiver syntax. Visibility is per
+  within your package only, methods included. Visibility is per
   item and per struct field.
 - Unknown imports, unknown members, private members, ambiguous
   shadowing, and import cycles each have a diagnostic that names the
@@ -660,11 +667,13 @@ yet, so use `VA_REGISTRY` as shown above, for both `va update` and
 - All fifteen standard library packages import by short name with no
   `std.` prefix: eleven import in freestanding builds, and `fs`, `os`,
   `process`, and `thread` are hosted only (chapter 11).
-- `va new` and `va init` create packages. The manifest carries name,
-  version, edition, and dependencies. With no file argument, the
-  `entry` key wins, else `src/main.va`; a library's entry is the
-  module dependencies import, whether it sits at the package root
-  (the standard library convention) or at the `src/lib.va` default.
+- `va new` and `va init` create packages: `va.toml`, entry beside it,
+  code in `src/`. The manifest carries name, version, edition,
+  `entry`/`bin`, `[dependencies]` for third-party and local packages
+  only, `[alias]` import shorthand, and `[link]` system libraries.
+  Standard library packages need no declaration. With no file
+  argument, `bin` runs the program and `entry` is the module
+  dependencies import; without either key the defaults apply.
 - `va add NAME PATH`, `va remove NAME`, and `va update` manage
   dependencies. Path, version, pinned git, and hashed tarball
   dependencies all resolve and import. `va.lock` pins resolutions
@@ -680,8 +689,9 @@ yet, so use `VA_REGISTRY` as shown above, for both `va update` and
    Make one helper function `pub`, one `pub(package)`, and one
    private. Call all three from `main.va` and read the diagnostics.
 2. Create two packages with `va new`, turn one into a library with
-   `src/lib.va`, and depend on it from the other with `va add`. Check
-   what landed in `va.toml` and `va.lock`.
+   `entry = "lib.va"` in its `va.toml`, and depend on it from the
+   other with `va add`. Check what landed in `va.toml` and `va.lock`,
+   then run `va package --json` in both.
 3. Publish your library to a local registry with
    `va publish --registry ../registry`, switch the consumer to a
    version dependency, and resolve it with `VA_REGISTRY` set.

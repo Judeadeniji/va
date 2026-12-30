@@ -228,7 +228,7 @@ apart from companion files the prose names.
   `"thread"`, `"backdrop"`); there is no `std.` prefix. Local files import
   by relative path: `@import("./helper")`. Only `pub` items cross modules.
 - The standard library is fifteen real packages of VA source, each
-  with its own `va.toml` and `src/lib.va` under `stdlib/`: `mem`,
+  with its own `va.toml` and `lib.va` entry under `stdlib/`: `mem`,
   `heap`, `collections`, `sync`, `backdrop`, `io`, `fmt`, `fs`,
   `math`, `os`, `process`, `string`, `testing`, `thread`, and `time`.
   There is no `net` or `debug` package, and `testing` is only the
@@ -297,15 +297,16 @@ apart from companion files the prose names.
   It never builds. `va ENTRY` builds that entry file, `va build` and
   `va run` build the package entry. `va help <cmd>` is per-command
   help and the authority.
-- Package entry resolution as implemented today: an explicit entry
-  argument wins, then an `entry = "..."` key in `va.toml`, then
-  `src/main.va`, with `check`, `test`, `bench`, and `dump` also
-  accepting `src/lib.va`. That is the whole mechanism. There is no
-  redesigned manifest entry form to write: do not invent `[lib]` or
-  `[bin]` sections or other entry declarations, because the compiler
-  does not read them. A library package is `va.toml` plus
-  `src/lib.va`, which is also the layout of every standard library
-  package.
+- Package entry resolution: an explicit entry argument wins, then the
+  manifest `bin` (executable root) and `entry` (importable module)
+  keys, then the defaults `src/main.va`, `src/lib.va`, `main.va`,
+  `lib.va`, `index.va`. Entry beside `va.toml` with code in `src/` is
+  the convention, flat layouts work, and `va package --json` prints
+  the resolved root, entry, and bin. `[dependencies]` is third-party
+  and local packages only; standard library packages need no
+  declaration. `[alias]` is import shorthand with identity unchanged.
+  `[link]` holds system libraries, dependency entries honored; never
+  write `[native]`.
 - Registry: `va publish [--dry-run] [--registry DIR]` writes to a
   local registry directory, consumers resolve version dependencies
   through `VA_REGISTRY`, and `va.lock` pins resolutions with SHA-256

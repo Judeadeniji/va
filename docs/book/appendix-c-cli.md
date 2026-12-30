@@ -37,9 +37,9 @@ Accepted on every command, before or after the command name.
 ## Compile options
 
 Accepted by `build`, `run`, `check`, `test`, `bench`, and `dump`, unless
-noted. `ENTRY` is a `.va` file; omitted, the entry is `va.toml`'s `entry`,
-else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
-`src/lib.va`).
+noted. `ENTRY` is a `.va` file; omitted, the manifest decides: `bin` is
+the executable root, `entry` the importable module, else the defaults
+`src/main.va`, `src/lib.va`, `main.va`, `lib.va`, `index.va`.
 
 | Option | Meaning |
 | --- | --- |
@@ -62,7 +62,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
-| `new` | `va new <NAME>` | Create package `NAME` with `va.toml` and `src/main.va`. Prints `created package NAME` and the next step. | 0, 1, 2, 101 |
+| `new` | `va new <NAME>` | Create package `NAME` with `va.toml`, `main.va` beside it, and `src/`. Prints `created package NAME` and the next step. | 0, 1, 2, 101 |
 | `init` | `va init [NAME]` | Initialize a package in this directory. Name defaults to the directory name. | 0, 1, 2, 101 |
 
 ## Compile commands
