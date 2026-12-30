@@ -58,12 +58,36 @@ let rec chain_of_expr (e : A.expr) =
       Option.map (fun chain -> chain @ [ id.name ]) (chain_of_expr inner)
   | _ -> None
 
+(* The callee chain of a call, seeing through a type-function
+   instantiation in receiver position: [collections.List(i32).on_buf]
+   is the chain [collections; List; on_buf], with the type arguments
+   dropped. Without this, a binding initialized from a generic
+   constructor has no type hint for member resolution, so definition
+   and hover on its methods ([xs.push]) resolve to nothing. Only
+   type-shaped arguments are seen through, so an ordinary call
+   result used as a receiver ([make().x]) keeps no chain. *)
+let rec callee_chain_of_expr (e : A.expr) =
+  match e.edesc with
+  | A.Expr_field (inner, id) ->
+      Option.map (fun chain -> chain @ [ id.name ]) (callee_chain_of_expr inner)
+  | A.Expr_call (callee, args)
+    when List.for_all
+           (fun (arg : A.arg) ->
+             match arg.arg_expr.edesc with
+             | A.Expr_type _ -> true
+             | A.Expr_name _ | A.Expr_field _ ->
+                 chain_of_expr arg.arg_expr <> None
+             | _ -> false)
+           args ->
+      callee_chain_of_expr callee
+  | _ -> chain_of_expr e
+
 let rec init_hint_of (e : A.expr) =
   match e.edesc with
   | A.Expr_record (Some ids, _) ->
       Some (Init_record (List.map (fun (i : A.ident) -> i.name) ids))
   | A.Expr_call (callee, _) ->
-      Option.map (fun chain -> Init_call chain) (chain_of_expr callee)
+      Option.map (fun chain -> Init_call chain) (callee_chain_of_expr callee)
   | A.Expr_name _ | A.Expr_field _ ->
       Option.map (fun chain -> Init_name chain) (chain_of_expr e)
   | A.Expr_list (first :: _) | A.Expr_vec (_, first :: _) ->

@@ -30,11 +30,14 @@ let argument_hints_of_calls calls =
                   arg.H.aspan.Span.end_off,
                   param_name ^ ":" ))
   in
-  let fmt_first_name = function
-    | "write" | "writeln" -> Some "writer"
-    | "buf_print" -> Some "buf"
-    | "alloc_print" -> Some "alloc"
-    | _ -> None
+  (* [fmt.write(bd, writer, template, args)]: the backdrop and the
+     writer earn names; the template is self-evident. The buffer
+     and allocator print forms name their first argument. *)
+  let fmt_names = function
+    | "write" | "writeln" -> [ "bd"; "writer" ]
+    | "buf_print" -> [ "buf" ]
+    | "alloc_print" -> [ "alloc" ]
+    | _ -> []
   in
   List.concat_map
     (fun (kind, (callee : H.expr), args) ->
@@ -43,11 +46,17 @@ let argument_hints_of_calls calls =
       | H.Call_fmt -> (
           (* Print family: only the leading writer/buffer/allocator
              argument earns a name; templates are self-evident. *)
-          match (callee.H.edesc, args) with
-          | H.Expr_name [ _; member ], first :: _ -> (
-              match fmt_first_name member with
-              | Some name -> Option.to_list (hint_for_param (Some name) first)
-              | None -> [])
+          match callee.H.edesc with
+          | H.Expr_name [ _; member ] ->
+              List.filter_map
+                (fun (name, arg) -> hint_for_param (Some name) arg)
+                (List.combine
+                   (List.filteri
+                      (fun index _ -> index < List.length args)
+                      (fmt_names member))
+                   (List.filteri
+                      (fun index _ -> index < List.length (fmt_names member))
+                      args))
           | _ -> [])
       | H.Call_normal | H.Call_extern | H.Call_method -> (
           match callee.H.ety with

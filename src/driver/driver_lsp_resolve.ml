@@ -84,13 +84,23 @@ let synthetic_members ~uri ~locatable literal =
           [ "template: str"; "...args" ]
           "fn eprintln(template: str, ...args): void | io.IoError";
         fn "write"
-          [ "writer: io.Writer"; "template: str"; "...args" ]
-          "fn write(writer: io.Writer, template: str, ...args): void | \
-           io.IoError";
+          [
+            "bd: backdrop.Backdrop";
+            "writer: io.Writer";
+            "template: str";
+            "...args";
+          ]
+          "fn write(bd: backdrop.Backdrop, writer: io.Writer, template: str, \
+           ...args): void | io.IoError | backdrop.BackdropError";
         fn "writeln"
-          [ "writer: io.Writer"; "template: str"; "...args" ]
-          "fn writeln(writer: io.Writer, template: str, ...args): void | \
-           io.IoError";
+          [
+            "bd: backdrop.Backdrop";
+            "writer: io.Writer";
+            "template: str";
+            "...args";
+          ]
+          "fn writeln(bd: backdrop.Backdrop, writer: io.Writer, template: str, \
+           ...args): void | io.IoError | backdrop.BackdropError";
       ]
   | "builtin" ->
       List.map
@@ -290,8 +300,7 @@ and members_of_type_fuel ~roots ~documents ~uri target text fuel type_decl =
     siblings
     |> List.filter (fun d ->
         d.dkind = KFn
-        && (d.dself = Some type_decl.dname
-           || d.dparent = Some type_decl.dname)
+        && (d.dself = Some type_decl.dname || d.dparent = Some type_decl.dname)
         && (type_decl.duri = uri || d.dpub))
     |> List.map (fun d ->
         match d.dmethod with

@@ -30,8 +30,21 @@ let substitute subst text =
               incr j
             done;
             let word = String.sub text i (!j - i) in
+            (* A type parameter's own declaration ([T: type]) keeps
+               its name: substituting it would read [i32: type],
+               which names no parameter the user can write. *)
+            let declares_type_param =
+              let k = ref !j in
+              while !k < n && text.[!k] = ' ' do
+                incr k
+              done;
+              !k + 6 <= n
+              && String.sub text !k 6 = ": type"
+              && (!k + 6 = n || not (Driver_lsp_pos.is_word_char text.[!k + 6]))
+            in
             Buffer.add_string buffer
-              (Option.value (List.assoc_opt word subst) ~default:word);
+              (if declares_type_param then word
+               else Option.value (List.assoc_opt word subst) ~default:word);
             go !j)
           else (
             Buffer.add_char buffer text.[i];
