@@ -486,7 +486,14 @@ record field names, attributes inside `#[...]`, and types in type position compl
 workspace modules you have not imported appear by their plain name; choosing one inserts the
 qualified name and adds the import binding, and a module already imported under another alias is
 offered qualified under that alias instead of being imported twice. Inside `@import("...")`
-completion offers standard library package names and sibling modules. Typing `@` offers every
+completion offers standard library package names, dependency and
+`[alias]` names from the file's own `va.toml`, and the files and
+folders relative to the importing file. Folders end in `/` and
+drill in as you type, so `@import("src/he` and `@import("./` keep
+completing at every path segment, and a dependency or alias name
+followed by `/` completes inside that package. Path completion
+stays inside import strings: an ordinary string literal gets no
+path suggestions. Typing `@` offers every
 intrinsic with its signature, a plain explanation, and a note where an `unsafe` block is required;
 hover and signature help cover intrinsics too. Keywords complete as snippets with tab stops. The
 initial completion list stays lean, with a label, kind, and signature per item; highlighting an
@@ -656,9 +663,14 @@ action kinds, and says what still works.
 
 Opening `va.toml` gives manifest intellisense automatically, with no
 schema declaration to write: section and key completion with
-documentation, enum and target-triple values, path completion,
+documentation, enum and target-triple values, path completion in
+path-typed values (`entry`, `bin`, a dependency `path`, and
+`[alias]` targets, which also offer standard library names),
 hover, symbols, go to definition into dependency packages, and
-quick fixes. Hover and completion documentation show a concrete
+quick fixes. Path values complete files and folders relative to
+the manifest and drill into folders as you type; values that are
+not paths, such as a dependency `version` or `[link]` `libs`
+library names, get no path suggestions. Hover and completion documentation show a concrete
 example under the description of every section and key. The schema
 is data in the compiler, shared by the manifest resolver and the
 language server, so completion and diagnostics cannot drift from

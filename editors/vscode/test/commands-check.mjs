@@ -55,6 +55,18 @@ for (const entries of Object.values(pkg.contributes.menus ?? {})) {
 }
 const activation = new Set(pkg.activationEvents ?? []);
 
+// Path completion inside strings needs quick suggestions on in
+// strings (the editor default is off, which starves @import and
+// va.toml path values) and word-based suggestions off in VA, where
+// they mask the server list.
+const defaults = pkg.contributes.configurationDefaults ?? {};
+check("va quick suggestions on in strings",
+  defaults["[va]"]?.["editor.quickSuggestions"]?.strings === "on");
+check("toml quick suggestions on in strings",
+  defaults["[toml]"]?.["editor.quickSuggestions"]?.strings === "on");
+check("va word-based suggestions off",
+  defaults["[va]"]?.["editor.wordBasedSuggestions"] === "off");
+
 for (const command of serverCommands) {
   check(`server command ${command} is registered`, registered.has(command));
   check(`server command ${command} is declared`, declared.has(command));

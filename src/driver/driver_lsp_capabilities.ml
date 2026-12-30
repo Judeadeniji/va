@@ -37,6 +37,10 @@ let capabilities =
               JArr
                 [
                   JStr ".";
+                  (* Path drilling inside @import("...") and
+                     va.toml path values; the server returns
+                     nothing for [/] in ordinary code. *)
+                  JStr "/";
                   JStr "\"";
                   JStr "@";
                   JStr "#";

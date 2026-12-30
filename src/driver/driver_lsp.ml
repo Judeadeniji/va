@@ -379,17 +379,23 @@ let run ~target ~format_source =
           | _ -> respond id JNull)
     | "textDocument/completion" ->
         let uri, text, offset = doc_params params in
-        let items items =
-          JObj [ ("isIncomplete", JBool false); ("items", JArr items) ]
+        let trigger =
+          Option.bind (field "context" params) (fun context ->
+              Option.bind (field "triggerCharacter" context) as_string)
         in
-        by_kind uri ~foreign:(items [])
+        let items (incomplete, items) =
+          JObj [ ("isIncomplete", JBool incomplete); ("items", JArr items) ]
+        in
+        by_kind uri
+          ~foreign:(items (false, []))
           ~manifest:(fun () ->
-            items (Driver_lsp_manifest.completion ~uri text offset))
+            items (Driver_lsp_manifest.completion ~uri ?trigger text offset))
           ~va:(fun () ->
             items
               (Driver_lsp_complete.completion
                  ~cache:(Driver_lsp_publish.cache publisher)
-                 ~roots:!roots ~documents:!documents ~uri target text offset))
+                 ~roots:!roots ~documents:!documents ~uri ?trigger target text
+                 offset))
     | "completionItem/resolve" ->
         respond id
           (Driver_lsp_complete.resolve_item

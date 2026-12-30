@@ -10,7 +10,13 @@ open Driver_lsp_json
 val diagnostics : string -> json list
 (** Publish-diagnostics payload for a manifest buffer. *)
 
-val completion : uri:string -> string -> int -> json list
+val completion :
+  uri:string -> ?trigger:string -> string -> int -> bool * json list
+(** Completion items with the [isIncomplete] flag: path value lists are
+    incomplete so typing and folder drilling re-query. Path fields (entry, bin,
+    dependency [path], [alias] targets) complete files and folders relative to
+    the manifest. *)
+
 val hover : uri:string -> string -> int -> json
 val document_symbols : string -> json list
 val definition : uri:string -> string -> int -> json

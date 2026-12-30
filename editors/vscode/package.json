@@ -56,7 +56,8 @@
     "test:diagnostics": "node test/diagnostics-parity.mjs",
     "test:commands": "node test/commands-check.mjs",
     "test:client": "node test/client-logic.mjs && node test/commands-check.mjs",
-    "test:manifest": "node test/manifest-lsp.mjs"
+    "test:manifest": "node test/manifest-lsp.mjs",
+    "test:path": "node test/path-completion.mjs"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"
@@ -376,7 +377,19 @@
         "editor.insertSpaces": true,
         "editor.semanticHighlighting.enabled": true,
         "editor.inlayHints.enabled": "on",
-        "editor.wordBasedSuggestions": "off"
+        "editor.wordBasedSuggestions": "off",
+        "editor.quickSuggestions": {
+          "other": "on",
+          "comments": "off",
+          "strings": "on"
+        }
+      },
+      "[toml]": {
+        "editor.quickSuggestions": {
+          "other": "on",
+          "comments": "off",
+          "strings": "on"
+        }
       }
     },
     "problemMatchers": [

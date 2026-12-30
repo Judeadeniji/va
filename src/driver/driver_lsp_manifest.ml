@@ -2,118 +2,8 @@ open Driver_lsp_json
 module Schema = Driver_manifest_schema
 module Parse = Driver_lsp_manifest_parse
 
+let diagnostics = Driver_lsp_manifest_diag.diagnostics
 let range text (a, b) = Driver_lsp_pos.range_json text a b
-
-let diag text span severity message =
-  JObj
-    [
-      ("range", range text span);
-      ("severity", JNum (float_of_int severity));
-      ("source", JStr "va");
-      ("message", JStr message);
-    ]
-
-(* Strip the error[E0202]: / warning[W0202]: prefix; the code
-   travels in its own field, wording stays the resolver's. *)
-let split_code message =
-  let parse kind =
-    let prefix = kind ^ "[" in
-    if String.starts_with ~prefix message then
-      match String.index_opt message ']' with
-      | Some close
-        when close + 2 < String.length message
-             && String.sub message (close + 1) 2 = ": " ->
-          Some
-            ( String.sub message (String.length prefix)
-                (close - String.length prefix),
-              String.sub message (close + 3) (String.length message - close - 3)
-            )
-      | _ -> None
-    else None
-  in
-  match parse "error" with Some _ as r -> r | None -> parse "warning"
-
-let backquoted message =
-  match String.index_opt message '`' with
-  | None -> None
-  | Some i -> (
-      match String.index_from_opt message (i + 1) '`' with
-      | Some j -> Some (String.sub message (i + 1) (j - i - 1))
-      | None -> None)
-
-let bracketed message =
-  match String.index_opt message '[' with
-  | None -> None
-  | Some i -> (
-      match String.index_from_opt message (i + 1) ']' with
-      | Some j -> Some (String.sub message (i + 1) (j - i - 1))
-      | None -> None)
-
-let span_for_message doc text message =
-  let first_line = (0, min (String.length text) 1) in
-  let section_span name =
-    List.find_opt
-      (fun s -> String.concat "." s.Parse.spath = name)
-      doc.Parse.sections
-    |> Option.map (fun s -> s.Parse.sname_span)
-  in
-  let key_span ?section name =
-    List.find_opt
-      (fun e ->
-        List.mem name e.Parse.ekey
-        &&
-        match section with
-        | None -> true
-        | Some sec -> String.concat "." e.Parse.esection = sec)
-      doc.Parse.entries
-    |> Option.map (fun e -> e.Parse.ekey_span)
-  in
-  match (bracketed message, backquoted message) with
-  | Some sec, Some name -> (
-      match key_span ~section:sec name with
-      | Some span -> span
-      | None -> (
-          match section_span sec with
-          | Some span -> span
-          | None -> Option.value (key_span name) ~default:first_line))
-  | Some sec, None -> Option.value (section_span sec) ~default:first_line
-  | None, Some name -> Option.value (key_span name) ~default:first_line
-  | None, None -> first_line
-
-let diagnostics text =
-  let doc = Parse.scan text in
-  match Driver_toml.loads text with
-  | Error e ->
-      let pos = min e.Driver_toml.pos (String.length text) in
-      [
-        diag text
-          (pos, min (String.length text) (pos + 1))
-          1
-          ("invalid va.toml: " ^ Driver_toml.format_error e);
-      ]
-  | Ok _ ->
-      let manifest, errors = Driver_package.parse_manifest_text text in
-      let make severity message =
-        let code, body =
-          match split_code message with
-          | Some (code, body) -> (Some code, body)
-          | None -> (None, message)
-        in
-        let fields =
-          [
-            ("range", range text (span_for_message doc text body));
-            ("severity", JNum (float_of_int severity));
-            ("source", JStr "va");
-            ("message", JStr body);
-          ]
-        in
-        JObj
-          (match code with
-          | Some code -> ("code", JStr code) :: fields
-          | None -> fields)
-      in
-      List.map (make 1) errors
-      @ List.map (make 2) manifest.Driver_package.mwarnings
 
 let item ?detail ?documentation ?insert ?kind label =
   JObj
@@ -178,24 +68,6 @@ let target_triples =
 
 let manifest_dir uri = Filename.dirname (Driver_lsp_pos.path_of_uri uri)
 
-let path_items uri typed =
-  let dir = manifest_dir uri in
-  let sub = Filename.dirname typed in
-  let base = if sub = "." then dir else Filename.concat dir sub in
-  match Sys.readdir base with
-  | exception _ -> []
-  | names ->
-      Array.to_list names
-      |> List.filter (fun name -> not (String.starts_with ~prefix:"." name))
-      |> List.sort compare
-      |> List.map (fun name ->
-          let full = Filename.concat base name in
-          let is_dir = try Sys.is_directory full with _ -> false in
-          item
-            ~kind:(if is_dir then 19 else 17)
-            ~detail:(if is_dir then "folder" else "file")
-            name)
-
 let keys_for_section = function
   | [] -> Schema.root_keys
   | [ name ] -> (
@@ -212,15 +84,74 @@ let present_keys doc section =
       else None)
     doc.Parse.entries
 
-let typed_value text offset =
+(* The string the cursor is inside on this line, if any: the typed
+   text and the offset where it starts. Both TOML string spellings
+   count. A cursor after a closed string, or in a comment, is not
+   inside a value, so path items never leak there. *)
+let string_context text offset =
   let line_start, _ = Driver_lsp_pos.line_bounds text offset in
-  let before = String.sub text line_start (offset - line_start) in
-  match String.rindex_opt before '"' with
-  | Some i -> String.sub before (i + 1) (String.length before - i - 1)
-  | None -> ""
+  let rec scan i quote =
+    if i >= offset then (
+      match quote with
+      | None -> None
+      | Some (q, content_start) ->
+          ignore q;
+          Some
+            ( String.sub text content_start (offset - content_start),
+              content_start ))
+    else
+      match quote with
+      | Some ('"', _) when text.[i] = '\\' -> scan (i + 2) quote
+      | Some (q, _) when text.[i] = q -> scan (i + 1) None
+      | Some _ -> scan (i + 1) quote
+      | None ->
+          if text.[i] = '#' then None
+          else if text.[i] = '"' || text.[i] = '\'' then
+            scan (i + 1) (Some (text.[i], i + 1))
+          else scan (i + 1) None
+  in
+  scan line_start None
+
+(* The key whose value the cursor is in: the identifier before the
+   last [=] on the line. Inside an inline table that is the inner
+   key, so a dependency inline table path value completes paths,
+   not dependency keys. *)
+let value_key text offset =
+  let line_start, _ = Driver_lsp_pos.line_bounds text offset in
+  let rec find_eq i =
+    if i < line_start then None
+    else if text.[i] = '=' then Some i
+    else find_eq (i - 1)
+  in
+  match find_eq (offset - 1) with
+  | None -> None
+  | Some eq ->
+      let stop = ref (eq - 1) in
+      while
+        !stop >= line_start && (text.[!stop] = ' ' || text.[!stop] = '\t')
+      do
+        decr stop
+      done;
+      let start = ref !stop in
+      while
+        !start >= line_start
+        &&
+        let c = text.[!start] in
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '_' || c = '-'
+      do
+        decr start
+      done;
+      if !stop <= !start then None
+      else Some (String.sub text (!start + 1) (!stop - !start))
+
+let path_items uri text offset typed content_start mode =
+  Driver_lsp_path_complete.items ~text ~replace:(content_start, offset)
+    ~base_dir:(manifest_dir uri) ~typed ~mode
 
 let value_items uri text offset entry section =
-  let typed = typed_value text offset in
   let line_start, line_end = Driver_lsp_pos.line_bounds text offset in
   let line = String.sub text line_start (line_end - line_start) in
   let in_inline_table =
@@ -228,71 +159,139 @@ let value_items uri text offset entry section =
     | Some i -> line_start + i < offset
     | None -> false
   in
-  match (section, entry) with
-  | [ "dependencies" ], _ when in_inline_table ->
-      List.map key_item Schema.dependency_keys
-  | [ "target"; _; "dependencies" ], _ when in_inline_table ->
-      List.map key_item Schema.dependency_keys
-  | [ "alias" ], _ ->
-      List.map
-        (fun name -> item ~kind:9 ~detail:"standard library" name)
-        Schema.stdlib_names
-      @ path_items uri typed
-  | [ "dependencies" ], _ ->
-      [
-        item ~detail:"path dependency" ~insert:"{ path = \"$1\" }"
-          "{ path = ... }";
-        item ~detail:"version requirement" ~insert:"\"^$1\"" "\"^...\"";
-      ]
-  | _, Some e -> (
-      let keys = keys_for_section section in
-      match e.Parse.ekey with
-      | [ name ] -> (
-          match List.find_opt (fun k -> k.Schema.kname = name) keys with
-          | Some k -> (
-              match k.Schema.kkind with
-              | Schema.Enum values -> List.map (fun v -> item ~kind:20 v) values
-              | Schema.Target_triple | Schema.Target_array ->
-                  List.map (fun v -> item ~kind:20 v) target_triples
-              | Schema.Path -> path_items uri typed
-              | _ -> [])
-          | None -> [])
-      | _ -> [])
-  | _ -> []
+  let is_deps =
+    section = [ "dependencies" ]
+    || match section with [ "target"; _; "dependencies" ] -> true | _ -> false
+  in
+  match string_context text offset with
+  | None ->
+      (* Not inside a string: structural suggestions only. *)
+      if is_deps && in_inline_table then
+        (false, List.map key_item Schema.dependency_keys)
+      else if is_deps then
+        ( false,
+          [
+            item ~detail:"path dependency" ~insert:"{ path = \"$1\" }"
+              "{ path = ... }";
+            item ~detail:"version requirement" ~insert:"\"^$1\"" "\"^...\"";
+          ] )
+      else (false, [])
+  | Some (typed, content_start) -> (
+      let replace = (content_start, offset) in
+      let paths mode =
+        (true, path_items uri text offset typed content_start mode)
+      in
+      let key = value_key text offset in
+      if section = [ "alias" ] then
+        (* An alias target is an import target: a standard library
+           name, or a path relative to the manifest. *)
+        let names =
+          if String.contains typed '/' then []
+          else
+            List.map
+              (fun label ->
+                Driver_lsp_path_complete.name_item ~text ~replace ~label
+                  ~detail:"standard library package")
+              Schema.stdlib_names
+        in
+        ( true,
+          names
+          @ path_items uri text offset typed content_start
+              Driver_lsp_path_complete.Manifest_path )
+      else if is_deps then
+        match key with
+        | Some "path" -> paths Driver_lsp_path_complete.Manifest_path
+        | Some name
+          when List.exists
+                 (fun (k : Schema.key) -> k.Schema.kname = name)
+                 Schema.dependency_keys ->
+            (* version, git, url, and friends are not paths. *)
+            (false, [])
+        | _ ->
+            (* A dependency written as one string: a version
+               requirement starts with a digit or a comparator; a
+               path completes as a path. *)
+            if
+              typed <> ""
+              &&
+              let c = typed.[0] in
+              (c >= '0' && c <= '9')
+              || c = '^' || c = '~' || c = '>' || c = '<' || c = '='
+            then (false, [])
+            else paths Driver_lsp_path_complete.Manifest_path
+      else
+        match (section, key) with
+        | ([ "link" ] | [ "native" ]), Some "libs" ->
+            (* Library names, not paths: [libs = ["m"]]. *)
+            (false, [])
+        | _ -> (
+            let keys = keys_for_section section in
+            match key with
+            | Some name -> (
+                match List.find_opt (fun k -> k.Schema.kname = name) keys with
+                | Some k -> (
+                    match k.Schema.kkind with
+                    | Schema.Path ->
+                        paths Driver_lsp_path_complete.Manifest_va_file
+                    | Schema.Enum values ->
+                        ( false,
+                          List.map
+                            (fun label ->
+                              Driver_lsp_path_complete.name_item ~text ~replace
+                                ~label ~detail:"value")
+                            values )
+                    | Schema.Target_triple | Schema.Target_array ->
+                        ( false,
+                          List.map
+                            (fun label ->
+                              Driver_lsp_path_complete.name_item ~text ~replace
+                                ~label ~detail:"target")
+                            target_triples )
+                    | _ -> (false, []))
+                | None ->
+                    ignore entry;
+                    (false, []))
+            | None -> (false, [])))
 
-let completion ~uri text offset =
+let completion ~uri ?trigger text offset =
   let doc = Parse.scan text in
   match Parse.context_at text doc offset with
   | Parse.In_section_header _ ->
-      List.map section_item
-        (List.filter (fun s -> s.Schema.sdeprecated = None) Schema.sections)
-      @ [
-          item ~kind:9 ~detail:"target dependencies"
-            ~insert:"target.'cfg(os = \"$1\")'.dependencies]\n$0"
-            "target.'cfg(...)'.dependencies";
-        ]
+      ( false,
+        List.map section_item
+          (List.filter (fun s -> s.Schema.sdeprecated = None) Schema.sections)
+        @ [
+            item ~kind:9 ~detail:"target dependencies"
+              ~insert:"target.'cfg(os = \"$1\")'.dependencies]\n$0"
+              "target.'cfg(...)'.dependencies";
+          ] )
   | Parse.Key_position section ->
-      let present = present_keys doc section in
-      let keys =
-        List.filter
-          (fun k -> not (List.mem k.Schema.kname present))
-          (keys_for_section section)
-      in
-      let key_items = List.map key_item keys in
-      if section = [] then
-        key_items
-        @ List.map
-            (fun s ->
-              item ~kind:9 ~detail:"section"
-                ~documentation:
-                  (doc_with_example s.Schema.sdoc s.Schema.sexample)
-                ~insert:("[" ^ s.Schema.sname ^ "]\n$0")
-                ("[" ^ s.Schema.sname ^ "]"))
-            (List.filter (fun s -> s.Schema.sdeprecated = None) Schema.sections)
-      else key_items
+      if trigger = Some "/" then (false, [])
+      else
+        let present = present_keys doc section in
+        let keys =
+          List.filter
+            (fun k -> not (List.mem k.Schema.kname present))
+            (keys_for_section section)
+        in
+        let key_items = List.map key_item keys in
+        ( false,
+          if section = [] then
+            key_items
+            @ List.map
+                (fun s ->
+                  item ~kind:9 ~detail:"section"
+                    ~documentation:
+                      (doc_with_example s.Schema.sdoc s.Schema.sexample)
+                    ~insert:("[" ^ s.Schema.sname ^ "]\n$0")
+                    ("[" ^ s.Schema.sname ^ "]"))
+                (List.filter
+                   (fun s -> s.Schema.sdeprecated = None)
+                   Schema.sections)
+          else key_items )
   | Parse.Value_position (entry, section) ->
       value_items uri text offset entry section
-  | Parse.Elsewhere _ -> []
+  | Parse.Elsewhere _ -> (false, [])
 
 let hover_text value =
   JObj

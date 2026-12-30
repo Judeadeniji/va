@@ -50,7 +50,11 @@ let keyword_items =
     plain "null";
   ]
 
-(* Is the cursor inside the string of an @import("...") call? *)
+(* Is the cursor inside the string of an @import("...") call?
+   Returns the typed path text and the offset where it starts
+   (just after the opening quote). An @import spelled inside an
+   ordinary string or a comment is not an import, so path items
+   never leak into string literals. *)
 let import_partial text offset =
   let needle = "@import" in
   let rec find_last i acc =
@@ -59,8 +63,26 @@ let import_partial text offset =
       find_last (i + 1) (Some i)
     else find_last (i + 1) acc
   in
+  let clean_prefix start =
+    let line_start, _ = Driver_lsp_pos.line_bounds text start in
+    let rec scan i in_string =
+      if i >= start then not in_string
+      else if in_string then
+        if text.[i] = '\\' then scan (i + 2) true
+        else scan (i + 1) (text.[i] <> '"')
+      else if text.[i] = '"' then scan (i + 1) true
+      else if text.[i] = '/' && i + 1 < start && text.[i + 1] = '/' then false
+      else scan (i + 1) false
+    in
+    scan line_start false
+    && (start = 0
+       || not
+            (Driver_lsp_pos.is_word_char text.[start - 1]
+            || text.[start - 1] = '@'))
+  in
   match find_last 0 None with
   | None -> None
+  | Some start when not (clean_prefix start) -> None
   | Some start ->
       let i = ref (start + String.length needle) in
       while !i < offset && (text.[!i] = ' ' || text.[!i] = '\t') do
@@ -75,47 +97,100 @@ let import_partial text offset =
           let partial = String.sub text (!i + 1) (offset - !i - 1) in
           if String.contains partial '"' || String.contains partial '\n' then
             None
-          else Some partial
+          else Some (partial, !i + 1)
         else None)
       else None
 
-let import_items ~uri =
-  let stdlib =
-    List.map
-      (fun name ->
-        Driver_lsp_item.item ~label:name ~kind:9
-          ~detail:"standard library package" ())
-      Driver_modules.stdlib_names
+(* Import path completion: package names (standard library,
+   dependencies, [alias] names from the importing file's own
+   va.toml) while no [/] is typed, then files and folders under
+   the typed folder, relative to the importing file. A typed
+   [name/] where [name] is a dependency or alias completes inside
+   that package. The list is incomplete by design: typing must
+   re-query, because the candidates change at every [/]. *)
+let import_items ~uri text offset (typed, content_start) =
+  let replace = (content_start, offset) in
+  let from_file = path_of_uri uri in
+  let base_dir = Filename.dirname from_file in
+  let path_items ~base_dir ~typed =
+    Driver_lsp_path_complete.items ~text ~replace ~base_dir ~typed
+      ~mode:Driver_lsp_path_complete.Import
   in
-  let dir = Filename.dirname (path_of_uri uri) in
-  let current = Filename.basename (path_of_uri uri) in
-  let siblings =
-    try
-      Sys.readdir dir |> Array.to_list
-      |> List.filter_map (fun entry ->
-          let path = Filename.concat dir entry in
-          if
-            Filename.check_suffix entry ".va"
-            && entry <> current
-            && not (Sys.is_directory path)
-          then
-            Some
-              (Driver_lsp_item.item
-                 ~label:("./" ^ Filename.chop_suffix entry ".va")
-                 ~kind:17 ~detail:"local module" ())
-          else if
-            Sys.is_directory path
-            && Driver_modules.resolve_import_path ~from_file:(path_of_uri uri)
-                 ("./" ^ entry)
-               <> None
-          then
-            Some
-              (Driver_lsp_item.item ~label:("./" ^ entry) ~kind:19
-                 ~detail:"local module" ())
-          else None)
-    with Sys_error _ -> []
-  in
-  stdlib @ siblings
+  match String.index_opt typed '/' with
+  | Some slash -> (
+      let head = String.sub typed 0 slash in
+      if head = "." || head = ".." || head = "" then path_items ~base_dir ~typed
+      else
+        match Driver_modules.import_name_target_dir ~from_file head with
+        | Some dir ->
+            (* Complete inside the named package, keeping the
+               [name/] spelling the user typed. *)
+            let rest =
+              String.sub typed (slash + 1) (String.length typed - slash - 1)
+            in
+            Driver_lsp_path_complete.items ~text
+              ~replace:(content_start + slash + 1, offset)
+              ~base_dir:dir ~typed:rest ~mode:Driver_lsp_path_complete.Import
+            |> List.map (fun item ->
+                match item with
+                | JObj fields ->
+                    let prefix value =
+                      match value with
+                      | JStr label -> JStr (head ^ "/" ^ label)
+                      | other -> other
+                    in
+                    JObj
+                      (List.map
+                         (fun (key, value) ->
+                           match key with
+                           | "label" | "filterText" -> (key, prefix value)
+                           | "sortText" -> (
+                               match value with
+                               | JStr sort when String.length sort > 0 ->
+                                   ( key,
+                                     JStr
+                                       (String.sub sort 0 1 ^ head ^ "/"
+                                       ^ String.sub sort 1
+                                           (String.length sort - 1)) )
+                               | other -> (key, other))
+                           | "textEdit" -> (
+                               match value with
+                               | JObj edit ->
+                                   ( key,
+                                     JObj
+                                       (List.map
+                                          (fun (k, v) ->
+                                            if k = "newText" then (k, prefix v)
+                                            else if k = "range" then
+                                              ( k,
+                                                Driver_lsp_pos.range_json text
+                                                  content_start offset )
+                                            else (k, v))
+                                          edit) )
+                               | other -> (key, other))
+                           | _ -> (key, value))
+                         fields)
+                | other -> other)
+        | None -> path_items ~base_dir ~typed)
+  | None ->
+      let deps, aliases = Driver_modules.manifest_import_names ~from_file in
+      let name_items detail names =
+        List.map
+          (fun label ->
+            Driver_lsp_path_complete.name_item ~text ~replace ~label ~detail)
+          names
+      in
+      let drill label detail =
+        Driver_lsp_path_complete.folder_item ~text ~replace ~label ~detail
+      in
+      name_items "standard library package" Driver_modules.stdlib_names
+      @ name_items "dependency" deps
+      @ name_items "import alias" aliases
+      @ path_items ~base_dir ~typed
+      @ [
+          drill "./" "relative to this file";
+          drill "../" "relative to the parent folder";
+        ]
 
 let at_intrinsic text offset =
   let start = ref offset in
@@ -372,43 +447,50 @@ let in_literal_or_comment target text offset =
       | T.Newline | T.Punct _ ->
           false)
 
-let completion ~cache ?(roots = []) ~documents ~uri target text offset =
+let completion ~cache ?(roots = []) ~documents ~uri ?trigger target text offset
+    =
   match import_partial text offset with
-  | Some _ -> import_items ~uri
-  | None when in_literal_or_comment target text offset -> []
-  | None -> (
-      if at_intrinsic text offset then
-        List.map Driver_lsp_item.intrinsic_item Driver_lsp_intrinsics.all
-      else if at_attribute text offset then attribute_items
-      else
-        match
-          Driver_lsp_complete_ctx.case_items ~roots ~documents ~uri target text
-            offset
-        with
-        | Some items -> items
-        | None -> (
-            match dot_context text offset with
-            | Some (dot, _partial_start, partial_end) ->
-                let receiver_char = if dot = 0 then ' ' else text.[dot - 1] in
-                if
-                  Driver_lsp_pos.is_word_char receiver_char
-                  || List.mem receiver_char [ ')'; ']'; '}'; '"'; '?' ]
-                then
-                  member_items ~cache ~roots ~documents ~uri target text dot
-                    partial_end
-                else shorthand_items ~roots ~documents ~uri target text dot
-            | None ->
-                let fields =
-                  Driver_lsp_complete_ctx.field_items ~roots ~documents ~uri
-                    target text offset
-                in
-                if fields <> [] then
-                  fields
-                  @ general_items ~cache ~roots ~documents ~uri target text
-                else if
-                  Driver_lsp_complete_ctx.in_type_position target text offset
-                then type_items ~cache ~roots ~documents ~uri target text
-                else general_items ~cache ~roots ~documents ~uri target text))
+  | Some partial -> (true, import_items ~uri text offset partial)
+  | None when trigger = Some "/" ->
+      (* [/] only triggers suggestion for path drilling; in code it
+         is division and must not pop a completion list. *)
+      (false, [])
+  | None when in_literal_or_comment target text offset -> (false, [])
+  | None ->
+      ( false,
+        if at_intrinsic text offset then
+          List.map Driver_lsp_item.intrinsic_item Driver_lsp_intrinsics.all
+        else if at_attribute text offset then attribute_items
+        else
+          match
+            Driver_lsp_complete_ctx.case_items ~roots ~documents ~uri target
+              text offset
+          with
+          | Some items -> items
+          | None -> (
+              match dot_context text offset with
+              | Some (dot, _partial_start, partial_end) ->
+                  let receiver_char = if dot = 0 then ' ' else text.[dot - 1] in
+                  if
+                    Driver_lsp_pos.is_word_char receiver_char
+                    || List.mem receiver_char [ ')'; ']'; '}'; '"'; '?' ]
+                  then
+                    member_items ~cache ~roots ~documents ~uri target text dot
+                      partial_end
+                  else shorthand_items ~roots ~documents ~uri target text dot
+              | None ->
+                  let fields =
+                    Driver_lsp_complete_ctx.field_items ~roots ~documents ~uri
+                      target text offset
+                  in
+                  if fields <> [] then
+                    fields
+                    @ general_items ~cache ~roots ~documents ~uri target text
+                  else if
+                    Driver_lsp_complete_ctx.in_type_position target text offset
+                  then type_items ~cache ~roots ~documents ~uri target text
+                  else general_items ~cache ~roots ~documents ~uri target text)
+      )
 
 (* completionItem/resolve: the initial list carries only a reference;
    highlighting an item re-reads its declaration and adds the
