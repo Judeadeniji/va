@@ -221,8 +221,12 @@ let group_for_path ~target path =
     group_of_candidates ~explicit:path ~target ~literal:path
       ~primary_hint:(Some path) candidates
 
-let resolve_module_group ~target ~from_file literal =
-  if Driver_modules.import_escape_error ~from_file literal <> None then Ok None
+let resolve_module_group ~target ?(alias_sanctioned = false) ~from_file literal
+    =
+  if
+    Driver_modules.import_escape_error ~alias_sanctioned ~from_file literal
+    <> None
+  then Ok None
   else
     let dir = Filename.dirname from_file in
     let path = Filename.concat dir literal in

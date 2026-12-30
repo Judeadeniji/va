@@ -495,6 +495,30 @@ own `va.toml`. Aliases may chain to other aliases. An alias may not
 shadow a standard library name, repeat, collide with a dependency
 name, or refer to itself; each of those is an error naming the fix.
 
+Targets are read relative to the manifest that declares them, and
+an alias may point across a package boundary, because the manifest
+is the declaration that sanctions the crossing. A relative import
+written in source still may not cross. This is how a package gives
+a sibling package a short name, for example inside the standard
+library itself:
+
+```toml
+# stdlib/fmt/va.toml
+[alias]
+helper = "../collections/lib.va"
+```
+
+Now `@import("helper")` in `stdlib/fmt/lib.va` means the
+`collections` package, with the same identity as
+`@import("collections")`: a `helper.List` is a `collections.List`,
+not a second copy of the file. Spelling the target as the package
+name, `helper = "collections"`, means the same thing. An alias
+only applies to files in the package whose `va.toml` declares it,
+so one package's aliases never change what another package's
+imports mean. If the target does not exist, the error names the
+alias declaration in `va.toml` rather than reporting an unknown
+import.
+
 The lockfile, `va.lock`, records exactly what was resolved, with a
 SHA-256 content hash per dependency:
 

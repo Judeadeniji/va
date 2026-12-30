@@ -169,67 +169,101 @@ type resolution =
   | Backed
   | Failed of broken
 
-let resolve_literal ctx ~from_file literal =
-  (* builtin is compiler-generated; there is no stdlib module to
-     typecheck, and a stray builtin folder must not shadow it. *)
-  if literal = "builtin" then Backed
-  else
-    match Driver_modules.import_error ~target:ctx.target ~from_file literal with
-    | Some msg ->
-        let code, message = parse_import_error msg in
-        Failed
-          {
-            hir = None;
-            diags = [ Diagnostic.error ~code message ];
-            wrap = false;
-            tainted = false;
-          }
-    | None -> (
-        let relative = Driver_modules.resolve_import_path ~from_file literal in
-        let manifest =
-          match relative with
-          | Some _ -> None
-          | None ->
-              Driver_modules.resolve_manifest_import ~target:ctx.target
-                ~from_file literal
-        in
-        match (relative, manifest) with
-        | Some path, _ | None, Some path ->
-            Resolved (path, canonical_of_path path)
-        | None, None -> (
-            (* Standard library source: the compiler's own search first,
-             then the workspace roots the editor gave us, so diagnostics
-             agree with ctrl-click about where the package lives. The
-             canonical identity is the package name, matching
-             [Driver.canonical_path]; a realpath identity would make
-             nominal types mismatch every other reference. *)
-            match
-              Driver_lsp_resolve.find_stdlib_package ~roots:ctx.roots ~from_file
+let resolve_literal ctx ~from_file written =
+  (* [alias] shorthand expands exactly as in [Driver.load_hir]:
+     the importing file's own va.toml is consulted, a sanctioned
+     expansion may cross a package boundary, and a missing alias
+     target reports the alias declaration, not an unknown import.
+     Skipping expansion here is what made the editor reject
+     @import("helper") that va check was asked to resolve. *)
+  match Driver_modules.expand_alias ~from_file written with
+  | Error msg ->
+      let code, message = parse_import_error msg in
+      Failed
+        {
+          hir = None;
+          diags = [ Diagnostic.error ~code message ];
+          wrap = false;
+          tainted = false;
+        }
+  | Ok (literal, alias_sanctioned) -> (
+      if
+        (* builtin is compiler-generated; there is no stdlib module to
+         typecheck, and a stray builtin folder must not shadow it. *)
+        literal = "builtin"
+      then Backed
+      else
+        match
+          Driver_modules.import_error ~target:ctx.target ~alias_sanctioned
+            ~from_file literal
+        with
+        | Some msg ->
+            let code, message = parse_import_error msg in
+            Failed
+              {
+                hir = None;
+                diags = [ Diagnostic.error ~code message ];
+                wrap = false;
+                tainted = false;
+              }
+        | None -> (
+            let relative =
+              Driver_modules.resolve_import_path ~alias_sanctioned ~from_file
                 literal
-            with
-            | Some path -> Resolved (path, literal)
-            | None -> (
-                match buffer_candidate ctx ~from_file literal with
-                | Some path -> Resolved (path, canonical_of_path path)
-                | None ->
-                    if List.mem literal Driver_modules.stdlib_names then Backed
-                    else
-                      Failed
-                        {
-                          hir = None;
-                          diags =
-                            [
-                              Diagnostic.error ~code:"E0202"
-                                (Printf.sprintf
-                                   "unknown import \"%s\" from %s: no such \
-                                    file, manifest dependency, or stdlib \
-                                    package. Check the path, or declare it in \
-                                    va.toml"
-                                   literal from_file);
-                            ];
-                          wrap = false;
-                          tainted = false;
-                        })))
+            in
+            let manifest =
+              match relative with
+              | Some _ -> None
+              | None ->
+                  Driver_modules.resolve_manifest_import ~target:ctx.target
+                    ~from_file literal
+            in
+            match (relative, manifest) with
+            | Some path, _ | None, Some path ->
+                Resolved (path, canonical_of_path path)
+            | None, None -> (
+                (* Standard library source: the compiler's own search
+                   first, then the workspace roots the editor gave
+                   us, so diagnostics agree with ctrl-click about
+                   where the package lives. The canonical identity
+                   is the package name, matching
+                   [Driver.canonical_path]; a realpath identity
+                   would make nominal types mismatch every other
+                   reference. *)
+                match
+                  Driver_lsp_resolve.find_stdlib_package ~roots:ctx.roots
+                    ~from_file literal
+                with
+                | Some path -> Resolved (path, literal)
+                | None -> (
+                    match buffer_candidate ctx ~from_file literal with
+                    | Some path -> Resolved (path, canonical_of_path path)
+                    | None ->
+                        if List.mem literal Driver_modules.stdlib_names then
+                          Backed
+                        else
+                          Failed
+                            {
+                              hir = None;
+                              diags =
+                                [
+                                  Diagnostic.error ~code:"E0202"
+                                    (Printf.sprintf
+                                       "unknown import \"%s\"%s from %s: no \
+                                        such file, manifest dependency, \
+                                        [alias] target, or stdlib package. \
+                                        Check the path, or declare it in \
+                                        va.toml"
+                                       written
+                                       (if literal = written then ""
+                                        else
+                                          Printf.sprintf " (alias for \"%s\")"
+                                            literal)
+                                       from_file);
+                                ];
+                              wrap = false;
+                              tainted = false;
+                            }))))
 
 let max_depth = 256
 

@@ -6,6 +6,7 @@ type module_group = {
 
 val resolve_module_group :
   target:Va_base.Target.t ->
+  ?alias_sanctioned:bool ->
   from_file:string ->
   string ->
   (module_group option, string) result

@@ -36,12 +36,14 @@ let find_stdlib_package ~roots ~from_file literal =
    a standard library package. *)
 let module_path ~roots ~uri literal =
   let from_file = path_of_uri uri in
-  let literal =
+  let literal, alias_sanctioned =
     match Driver_modules.expand_alias ~from_file literal with
     | Ok expanded -> expanded
-    | Error _ -> literal
+    | Error _ -> (literal, false)
   in
-  match Driver_modules.resolve_import_path ~from_file literal with
+  match
+    Driver_modules.resolve_import_path ~alias_sanctioned ~from_file literal
+  with
   | Some _ as found -> found
   | None -> (
       match Driver_modules.resolve_manifest_import ~from_file literal with

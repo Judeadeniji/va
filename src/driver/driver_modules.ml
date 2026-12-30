@@ -164,278 +164,6 @@ let manifest_deps ?target manifest_path =
                 | None -> None))
         manifest.mdeps
 
-(* [alias] import shorthand: a shorter spelling for a package,
-   module, or folder with a long import path. Expansion replaces the
-   import literal's head with the target before any resolution, so
-   the target keeps exactly the identity the long form would have:
-   an alias to "mem" is the mem package, an alias to a local module
-   is that module. Aliases may chain; cycles error. A relative or
-   package-root-relative target is rewritten relative to the
-   importing file, since the alias is written relative to the
-   manifest. A folder target with its own va.toml means that
-   package's entry; a plain folder means its index.va. *)
-let expand_alias ~from_file literal =
-  match find_manifest from_file with
-  | None -> Ok literal
-  | Some manifest_path -> (
-      match Driver_package.parse_manifest manifest_path with
-      | Error _ -> Ok literal
-      | Ok (manifest, _) ->
-          let aliases = manifest.Driver_package.maliases in
-          if aliases = [] then Ok literal
-          else
-            let root = Filename.dirname manifest_path in
-            let absolute path =
-              normalize_path
-                (if Filename.is_relative path then
-                   Filename.concat (Sys.getcwd ()) path
-                 else path)
-            in
-            let relative_literal target_abs =
-              let dir =
-                String.split_on_char '/'
-                  (absolute (Filename.dirname from_file))
-              in
-              let target = String.split_on_char '/' target_abs in
-              let rec common a b =
-                match (a, b) with
-                | x :: xs, y :: ys when x = y -> 1 + common xs ys
-                | _ -> 0
-              in
-              let shared = common dir target in
-              let ups = List.length dir - shared in
-              let rest =
-                List.filteri (fun i _ -> i >= shared) target
-              in
-              let parts =
-                List.init ups (fun _ -> "..") @ rest
-              in
-              let joined = String.concat "/" parts in
-              if ups = 0 then "./" ^ joined else joined
-            in
-            let local_target target =
-              (* Some absolute file/folder when [target] names code
-                 inside this package, by relative or root-relative
-                 path. *)
-              let candidate =
-                if
-                  String.starts_with ~prefix:"./" target
-                  || String.starts_with ~prefix:"../" target
-                then Some (absolute (Filename.concat root target))
-                else
-                  let head =
-                    match String.split_on_char '/' target with
-                    | h :: _ -> h
-                    | [] -> target
-                  in
-                  if
-                    List.mem head stdlib_names
-                    || List.mem_assoc head aliases
-                    || List.mem_assoc head (manifest_deps manifest_path)
-                  then None
-                  else
-                    let under_root = absolute (Filename.concat root target) in
-                    if
-                      Sys.file_exists under_root
-                      || Sys.file_exists (under_root ^ ".va")
-                      || Sys.file_exists
-                           (Filename.concat under_root "index.va")
-                    then Some under_root
-                    else None
-              in
-              Option.map
-                (fun path ->
-                  if Sys.file_exists (Filename.concat path "va.toml") then
-                    match Driver_package_model.resolve_root path with
-                    | Ok pkg -> (
-                        match pkg.Driver_package_model.pentry with
-                        | Some entry -> absolute entry
-                        | None -> path)
-                    | Error _ -> path
-                  else path)
-                candidate
-            in
-            let rec expand seen literal =
-              let head, suffix =
-                match String.split_on_char '/' literal with
-                | h :: rest -> (h, rest)
-                | [] -> (literal, [])
-              in
-              match List.assoc_opt head aliases with
-              | None -> Ok literal
-              | Some target ->
-                  if List.mem head seen then
-                    Error
-                      (Printf.sprintf
-                         "error[E0202]: import alias `%s` in va.toml \
-                          [alias] refers to itself through %s. Point \
-                          the alias at a package, module, or folder"
-                         head
-                         (String.concat " -> " (List.rev (head :: seen))))
-                  else
-                    let joined =
-                      match suffix with
-                      | [] -> target
-                      | _ -> target ^ "/" ^ String.concat "/" suffix
-                    in
-                    (match local_target joined with
-                    | Some path -> Ok (relative_literal path)
-                    | None -> expand (head :: seen) joined)
-            in
-            expand [] literal)
-
-let dep_base ?target ~from_file literal =
-  match find_manifest from_file with
-  | None -> None
-  | Some manifest -> (
-      let root = Filename.dirname manifest in
-      let head =
-        match String.split_on_char '/' literal with
-        | h :: _ -> h
-        | [] -> literal
-      in
-      match List.assoc_opt head (manifest_deps ?target manifest) with
-      | None -> None
-      | Some dep_path ->
-          let rest =
-            if literal = head then ""
-            else
-              String.sub literal
-                (String.length head + 1)
-                (String.length literal - String.length head - 1)
-          in
-          let base =
-            if Filename.is_relative dep_path then Filename.concat root dep_path
-            else dep_path
-          in
-          Some (head, base, rest))
-
-(* Plain diagnostic when an import would leave the package it starts
-   in, or escape a dependency through ".." segments. *)
-let import_escape_error_inner ~from_file literal =
-  if String.starts_with ~prefix:"/" literal then
-    Some
-      (Printf.sprintf
-         "error[E0202]: import \"%s\" in %s is an absolute path. Imports must \
-          be relative to the importing file or name a dependency from va.toml"
-         literal from_file)
-  else
-    let segments = String.split_on_char '/' literal in
-    if List.mem ".." segments then
-      match dep_base ~from_file literal with
-      | Some (head, base, rest)
-        when not (within ~root:base (Filename.concat base rest)) ->
-          Some
-            (Printf.sprintf
-               "error[E0202]: import \"%s\" in %s escapes dependency `%s`. \
-                Import a file inside that package, or declare the code you \
-                need as its own dependency in va.toml"
-               literal from_file head)
-      | _ -> (
-          match package_root_of_file from_file with
-          | Some root
-            when not
-                   (within ~root
-                      (Filename.concat (Filename.dirname from_file) literal)) ->
-              Some
-                (Printf.sprintf
-                   "error[E0202]: import \"%s\" in %s leaves the package \
-                    rooted at %s. Relative imports cannot go above the package \
-                    root; declare the other code as a dependency in va.toml \
-                    and import it by name, or move the file inside the package"
-                   literal from_file root)
-          | _ -> None)
-    else None
-
-type import_resolution =
-  | Resolved of string
-  | Not_found
-  | Ambiguous of string * string
-
-let is_file p = Sys.file_exists p && not (Sys.is_directory p)
-
-(* An extensionless import is ambiguous when both [x.va] and
-   [x/index.va] exist: picking one silently would hide the other. *)
-let boundary_error ~from_file literal =
-  if String.starts_with ~prefix:"." literal then
-    let target = Filename.concat (Filename.dirname from_file) literal in
-    let target_file =
-      List.find_opt is_file
-        [ target; target ^ ".va"; Filename.concat target "index.va" ]
-    in
-    match target_file with
-    | None -> None
-    | Some target ->
-        let importer_root = package_root_of_file from_file in
-        let target_root = package_root_of_file target in
-        let canon = Option.map canonical in
-        if canon importer_root = canon target_root then None
-        else
-          Some
-            (Printf.sprintf
-               "error[E0202]: import \"%s\" in %s leaves the package: it \
-                crosses a package boundary. Relative imports stay inside one \
-                package; declare the other package as a dependency in va.toml \
-                and import its entry by name"
-               literal from_file)
-  else None
-
-let import_escape_error ~from_file literal =
-  match boundary_error ~from_file literal with
-  | Some _ as e -> e
-  | None -> import_escape_error_inner ~from_file literal
-
-let resolve_import ~from_file literal =
-  if import_escape_error ~from_file literal <> None then Not_found
-  else
-    let dir = Filename.dirname from_file in
-    let exact = Filename.concat dir literal in
-    let with_ext = Filename.concat dir (literal ^ ".va") in
-    let index = Filename.concat (Filename.concat dir literal) "index.va" in
-    if is_file exact then Resolved (normalize_path exact)
-    else if is_file with_ext && is_file index then
-      Ambiguous (normalize_path with_ext, normalize_path index)
-    else if is_file with_ext then Resolved (normalize_path with_ext)
-    else if is_file index then Resolved (normalize_path index)
-    else Not_found
-
-let ambiguous_error literal first second =
-  Printf.sprintf
-    "error[E0202]: import \"%s\" is ambiguous: both %s and %s exist. Remove or \
-     rename one of them, or import the file by its full path"
-    literal first second
-
-(* Resolution never prints: callers report [import_error] once, instead
-   of an ambiguity note here plus a generic unknown-import error there. *)
-let resolve_import_path ~from_file literal =
-  match resolve_import ~from_file literal with
-  | Resolved path -> Some path
-  | Not_found | Ambiguous _ -> None
-
-let dep_root_candidates base =
-  List.filter is_file
-    [
-      Filename.concat base "src/lib.va";
-      Filename.concat base "src/main.va";
-      Filename.concat base "index.va";
-    ]
-
-let manifest_ambiguous ?target ~from_file literal =
-  match dep_base ?target ~from_file literal with
-  | None -> None
-  | Some (_, base, rest) ->
-      let with_ext = Filename.concat base (rest ^ ".va") in
-      let index = Filename.concat (Filename.concat base rest) "index.va" in
-      if rest <> "" && is_file with_ext && is_file index then
-        Some (normalize_path with_ext, normalize_path index)
-      else if rest = "" then
-        match dep_root_candidates base with
-        | first :: second :: _ ->
-            Some (normalize_path first, normalize_path second)
-        | _ -> None
-      else None
-
-
 (* Standard library packages are ordinary VA sources under
    [stdlib/<pkg>/lib.va] in the toolchain root, entry beside
    [va.toml] with implementation modules in [src/]. Their canonical
@@ -542,7 +270,378 @@ let stdlib_entry_identity_of_path path =
       in
       find [] parts
 
-let import_error ?target ~from_file literal =
+(* [alias] import shorthand: a shorter spelling for a package,
+   module, or folder with a long import path. Expansion replaces the
+   import literal's head with the target before any resolution, so
+   the target keeps exactly the identity the long form would have:
+   an alias to "mem" is the mem package, an alias to a local module
+   is that module. Aliases may chain; cycles error. A relative or
+   package-root-relative target is rewritten relative to the
+   importing file, since the alias is written relative to the
+   manifest. A folder target with its own va.toml means that
+   package's entry; a plain folder means its index.va. A file target
+   that is another package's entry (the standard library's own
+   manifests spell a sibling package this way, for example
+   [helper = "../collections/lib.va"] inside stdlib/fmt) means that
+   package: when the entry is a standard library package the
+   expansion is the package name itself, so the alias and the long
+   form are one module, never a duplicate loose copy.
+
+   The boolean result is the manifest's sanction: an alias declared
+   in va.toml may point across a package boundary, exactly as a
+   dependency path may, while a relative import written in source
+   may not. Resolution of a sanctioned expansion therefore skips
+   the boundary check that a written relative import must pass.
+   Only the importing file's own package manifest is consulted, so
+   one package's aliases never leak into another package's files,
+   standard library files included. *)
+let expand_alias ~from_file literal =
+  match find_manifest from_file with
+  | None -> Ok (literal, false)
+  | Some manifest_path -> (
+      match Driver_package.parse_manifest manifest_path with
+      | Error _ -> Ok (literal, false)
+      | Ok (manifest, _) ->
+          let aliases = manifest.Driver_package.maliases in
+          if aliases = [] then Ok (literal, false)
+          else
+            let root = Filename.dirname manifest_path in
+            let absolute path =
+              normalize_path
+                (if Filename.is_relative path then
+                   Filename.concat (Sys.getcwd ()) path
+                 else path)
+            in
+            let relative_literal target_abs =
+              let dir =
+                String.split_on_char '/' (absolute (Filename.dirname from_file))
+              in
+              let target = String.split_on_char '/' target_abs in
+              let rec common a b =
+                match (a, b) with
+                | x :: xs, y :: ys when x = y -> 1 + common xs ys
+                | _ -> 0
+              in
+              let shared = common dir target in
+              let ups = List.length dir - shared in
+              let rest = List.filteri (fun i _ -> i >= shared) target in
+              let parts = List.init ups (fun _ -> "..") @ rest in
+              let joined = String.concat "/" parts in
+              if ups = 0 then "./" ^ joined else joined
+            in
+            let exists path =
+              Sys.file_exists path
+              || Sys.file_exists (path ^ ".va")
+              || Sys.file_exists (Filename.concat path "index.va")
+              || Sys.file_exists (Filename.concat path "va.toml")
+            in
+            let local_target target =
+              (* Some absolute file/folder when [target] names code
+                 by relative or root-relative path. The target may
+                 leave this package: the manifest declaring the
+                 alias is the sanction for crossing, as with a
+                 dependency path. *)
+              let candidate =
+                if
+                  String.starts_with ~prefix:"./" target
+                  || String.starts_with ~prefix:"../" target
+                  || target = "." || target = ".."
+                then
+                  let path = absolute (Filename.concat root target) in
+                  if exists path then Some path else None
+                else
+                  let head =
+                    match String.split_on_char '/' target with
+                    | h :: _ -> h
+                    | [] -> target
+                  in
+                  if
+                    List.mem head stdlib_names
+                    || List.mem_assoc head aliases
+                    || List.mem_assoc head (manifest_deps manifest_path)
+                  then None
+                  else
+                    let under_root = absolute (Filename.concat root target) in
+                    if exists under_root then Some under_root else None
+              in
+              Option.map
+                (fun path ->
+                  if Sys.file_exists (Filename.concat path "va.toml") then
+                    match Driver_package_model.resolve_root path with
+                    | Ok pkg -> (
+                        match pkg.Driver_package_model.pentry with
+                        | Some entry -> absolute entry
+                        | None -> path)
+                    | Error _ -> path
+                  else path)
+                candidate
+            in
+            let rec expand seen literal =
+              let head, suffix =
+                match String.split_on_char '/' literal with
+                | h :: rest -> (h, rest)
+                | [] -> (literal, [])
+              in
+              match List.assoc_opt head aliases with
+              | None -> Ok (literal, false)
+              | Some target -> (
+                  if List.mem head seen then
+                    Error
+                      (Printf.sprintf
+                         "error[E0202]: import alias `%s` in va.toml [alias] \
+                          refers to itself through %s. Point the alias at a \
+                          package, module, or folder"
+                         head
+                         (String.concat " -> " (List.rev (head :: seen))))
+                  else
+                    let joined =
+                      match suffix with
+                      | [] -> target
+                      | _ -> target ^ "/" ^ String.concat "/" suffix
+                    in
+                    match local_target joined with
+                    | Some path -> (
+                        (* A standard library entry reached by path
+                           is the package itself, under its package
+                           name, not a second copy of the file. *)
+                        match stdlib_entry_identity_of_path path with
+                        | Some identity when not (String.contains identity '/')
+                          ->
+                            Ok (identity, false)
+                        | _ -> Ok (relative_literal path, true))
+                    | None ->
+                        let joined_head =
+                          match String.split_on_char '/' joined with
+                          | h :: _ -> h
+                          | [] -> joined
+                        in
+                        if
+                          List.mem joined_head stdlib_names
+                          || List.mem_assoc joined_head aliases
+                          || List.mem_assoc joined_head
+                               (manifest_deps manifest_path)
+                        then expand (head :: seen) joined
+                        else
+                          Error
+                            (Printf.sprintf
+                               "error[E0202]: import alias `%s` in va.toml \
+                                [alias] points at \"%s\", which does not exist \
+                                relative to %s and is not a standard library \
+                                package, a dependency, or another alias. Fix \
+                                the target in va.toml, for example %s = \
+                                \"src/helpers\", %s = \
+                                \"../collections/lib.va\", or %s = \
+                                \"collections\""
+                               head joined root head head head))
+            in
+            expand [] literal)
+
+let dep_base ?target ~from_file literal =
+  match find_manifest from_file with
+  | None -> None
+  | Some manifest -> (
+      let root = Filename.dirname manifest in
+      let head =
+        match String.split_on_char '/' literal with
+        | h :: _ -> h
+        | [] -> literal
+      in
+      match List.assoc_opt head (manifest_deps ?target manifest) with
+      | None -> None
+      | Some dep_path ->
+          let rest =
+            if literal = head then ""
+            else
+              String.sub literal
+                (String.length head + 1)
+                (String.length literal - String.length head - 1)
+          in
+          let base =
+            if Filename.is_relative dep_path then Filename.concat root dep_path
+            else dep_path
+          in
+          Some (head, base, rest))
+
+(* Plain diagnostic when an import would leave the package it starts
+   in, or escape a dependency through ".." segments. *)
+let import_escape_error_inner ~from_file literal =
+  if String.starts_with ~prefix:"/" literal then
+    Some
+      (Printf.sprintf
+         "error[E0202]: import \"%s\" in %s is an absolute path. Imports must \
+          be relative to the importing file or name a dependency from va.toml"
+         literal from_file)
+  else
+    let segments = String.split_on_char '/' literal in
+    if List.mem ".." segments then
+      match dep_base ~from_file literal with
+      | Some (head, base, rest)
+        when not (within ~root:base (Filename.concat base rest)) ->
+          Some
+            (Printf.sprintf
+               "error[E0202]: import \"%s\" in %s escapes dependency `%s`. \
+                Import a file inside that package, or declare the code you \
+                need as its own dependency in va.toml"
+               literal from_file head)
+      | _ -> (
+          match package_root_of_file from_file with
+          | Some root
+            when not
+                   (within ~root
+                      (Filename.concat (Filename.dirname from_file) literal)) ->
+              Some
+                (Printf.sprintf
+                   "error[E0202]: import \"%s\" in %s leaves the package \
+                    rooted at %s. Relative imports cannot go above the package \
+                    root; declare the other code as a dependency in va.toml \
+                    and import it by name, or move the file inside the package"
+                   literal from_file root)
+          | _ -> None)
+    else None
+
+type import_resolution =
+  | Resolved of string
+  | Not_found
+  | Ambiguous of string * string
+
+let is_file p = Sys.file_exists p && not (Sys.is_directory p)
+
+(* An extensionless import is ambiguous when both [x.va] and
+   [x/index.va] exist: picking one silently would hide the other. *)
+let boundary_error ~from_file literal =
+  if String.starts_with ~prefix:"." literal then
+    let target = Filename.concat (Filename.dirname from_file) literal in
+    let target_file =
+      List.find_opt is_file
+        [ target; target ^ ".va"; Filename.concat target "index.va" ]
+    in
+    match target_file with
+    | None -> None
+    | Some target ->
+        let importer_root = package_root_of_file from_file in
+        let target_root = package_root_of_file target in
+        let canon = Option.map canonical in
+        if canon importer_root = canon target_root then None
+        else
+          Some
+            (Printf.sprintf
+               "error[E0202]: import \"%s\" in %s leaves the package: it \
+                crosses a package boundary. Relative imports stay inside one \
+                package; declare the other package as a dependency in va.toml \
+                and import its entry by name, or give it a shorter name under \
+                [alias] in va.toml and import that name"
+               literal from_file)
+  else None
+
+(* [alias_sanctioned] marks a literal produced by expanding an
+   [alias] declared in the importing file's own va.toml: the
+   manifest may point across a package boundary, as a dependency
+   path may, so the boundary and escape checks that a written
+   relative import must pass do not apply. Absolute paths stay
+   rejected either way. *)
+let import_escape_error ?(alias_sanctioned = false) ~from_file literal =
+  if String.starts_with ~prefix:"/" literal then
+    import_escape_error_inner ~from_file literal
+  else if alias_sanctioned then None
+  else
+    match boundary_error ~from_file literal with
+    | Some _ as e -> e
+    | None -> import_escape_error_inner ~from_file literal
+
+let resolve_import ?(alias_sanctioned = false) ~from_file literal =
+  if import_escape_error ~alias_sanctioned ~from_file literal <> None then
+    Not_found
+  else
+    let dir = Filename.dirname from_file in
+    let exact = Filename.concat dir literal in
+    let with_ext = Filename.concat dir (literal ^ ".va") in
+    let index = Filename.concat (Filename.concat dir literal) "index.va" in
+    if is_file exact then Resolved (normalize_path exact)
+    else if is_file with_ext && is_file index then
+      Ambiguous (normalize_path with_ext, normalize_path index)
+    else if is_file with_ext then Resolved (normalize_path with_ext)
+    else if is_file index then Resolved (normalize_path index)
+    else Not_found
+
+let ambiguous_error literal first second =
+  Printf.sprintf
+    "error[E0202]: import \"%s\" is ambiguous: both %s and %s exist. Remove or \
+     rename one of them, or import the file by its full path"
+    literal first second
+
+(* Resolution never prints: callers report [import_error] once, instead
+   of an ambiguity note here plus a generic unknown-import error there. *)
+let resolve_import_path ?(alias_sanctioned = false) ~from_file literal =
+  match resolve_import ~alias_sanctioned ~from_file literal with
+  | Resolved path -> Some path
+  | Not_found | Ambiguous _ -> None
+
+(* Import names the importing file's own manifest declares, for
+   completion: dependency names and [alias] names, in declaration
+   order. Another package's manifest is never consulted. *)
+let manifest_import_names ~from_file =
+  match find_manifest from_file with
+  | None -> ([], [])
+  | Some manifest_path -> (
+      match Driver_package.parse_manifest manifest_path with
+      | Error _ -> ([], [])
+      | Ok (manifest, _) ->
+          ( List.map fst (manifest_deps manifest_path),
+            List.map fst manifest.Driver_package.maliases ))
+
+(* The directory a declared import name points into, for completing
+   a subpath after [name/]: a dependency's package root, an alias
+   target folder or package root, or a standard library package
+   root. [None] when the name points at a plain module file, where
+   a subpath has nothing to complete. *)
+let import_name_target_dir ~from_file name =
+  let dir_of_entry path =
+    match Filename.basename path with
+    | "index.va" | "lib.va" | "main.va" -> Some (Filename.dirname path)
+    | _ -> None
+  in
+  match dep_base ~from_file name with
+  | Some (_, base, _) -> Some base
+  | None -> (
+      match expand_alias ~from_file name with
+      | Ok (expanded, alias_sanctioned) when expanded <> name -> (
+          match resolve_import_path ~alias_sanctioned ~from_file expanded with
+          | Some path -> dir_of_entry path
+          | None ->
+              if List.mem expanded stdlib_names then
+                Option.map
+                  (fun root -> Filename.concat root expanded)
+                  (stdlib_root ())
+              else None)
+      | _ ->
+          if List.mem name stdlib_names then
+            Option.map (fun root -> Filename.concat root name) (stdlib_root ())
+          else None)
+
+let dep_root_candidates base =
+  List.filter is_file
+    [
+      Filename.concat base "src/lib.va";
+      Filename.concat base "src/main.va";
+      Filename.concat base "index.va";
+    ]
+
+let manifest_ambiguous ?target ~from_file literal =
+  match dep_base ?target ~from_file literal with
+  | None -> None
+  | Some (_, base, rest) ->
+      let with_ext = Filename.concat base (rest ^ ".va") in
+      let index = Filename.concat (Filename.concat base rest) "index.va" in
+      if rest <> "" && is_file with_ext && is_file index then
+        Some (normalize_path with_ext, normalize_path index)
+      else if rest = "" then
+        match dep_root_candidates base with
+        | first :: second :: _ ->
+            Some (normalize_path first, normalize_path second)
+        | _ -> None
+      else None
+
+let import_error ?target ?(alias_sanctioned = false) ~from_file literal =
   (* A dependency entry named like a standard library package makes
      the import both a stdlib import and a declared alias.
      Dependencies are for third-party and local packages; standard
@@ -550,53 +649,52 @@ let import_error ?target ~from_file literal =
   let head =
     match String.split_on_char '/' literal with h :: _ -> h | [] -> literal
   in
-  if
-    List.mem head stdlib_names
-    && dep_base ?target ~from_file literal <> None
+  if List.mem head stdlib_names && dep_base ?target ~from_file literal <> None
   then
     Some
       (Printf.sprintf
-         "error[E0202]: dependency `%s` in va.toml names a standard \
-          library package. Standard library packages need no \
-          declaration: remove this entry and import it directly with \
-          @import(\"%s\"). Dependencies are for third-party and local \
-          packages; to depend on a different package, give it an \
-          alias that is not a standard library name"
+         "error[E0202]: dependency `%s` in va.toml names a standard library \
+          package. Standard library packages need no declaration: remove this \
+          entry and import it directly with @import(\"%s\"). Dependencies are \
+          for third-party and local packages; to depend on a different \
+          package, give it an alias that is not a standard library name"
          head head)
   else
-  match import_escape_error ~from_file literal with
-  | Some _ as msg -> msg
-  | None -> (
-      match resolve_import ~from_file literal with
-      | Ambiguous (first, second) -> Some (ambiguous_error literal first second)
-      | Resolved local
-        when (not (String.starts_with ~prefix:"." literal))
-             && (not (String.starts_with ~prefix:"/" literal))
-             && (List.mem
-                   (match String.split_on_char '/' literal with
-                   | h :: _ -> h
-                   | [] -> literal)
-                   stdlib_names
-                || dep_base ?target ~from_file literal <> None) ->
-          Some
-            (Printf.sprintf
-               "error[E0202]: import \"%s\" is ambiguous: the local file %s \
-                shadows %s. Rename the local file, or import it by its \
-                relative path (\"./%s\")"
-               literal local
-               (if
-                  List.mem
-                    (match String.split_on_char '/' literal with
-                    | h :: _ -> h
-                    | [] -> literal)
-                    stdlib_names
-                then "the standard library package of that name"
-                else "the dependency of that name in va.toml")
-               literal)
-      | Resolved _ | Not_found -> (
-          match manifest_ambiguous ?target ~from_file literal with
-          | Some (first, second) -> Some (ambiguous_error literal first second)
-          | None -> None))
+    match import_escape_error ~alias_sanctioned ~from_file literal with
+    | Some _ as msg -> msg
+    | None -> (
+        match resolve_import ~alias_sanctioned ~from_file literal with
+        | Ambiguous (first, second) ->
+            Some (ambiguous_error literal first second)
+        | Resolved local
+          when (not (String.starts_with ~prefix:"." literal))
+               && (not (String.starts_with ~prefix:"/" literal))
+               && (List.mem
+                     (match String.split_on_char '/' literal with
+                     | h :: _ -> h
+                     | [] -> literal)
+                     stdlib_names
+                  || dep_base ?target ~from_file literal <> None) ->
+            Some
+              (Printf.sprintf
+                 "error[E0202]: import \"%s\" is ambiguous: the local file %s \
+                  shadows %s. Rename the local file, or import it by its \
+                  relative path (\"./%s\")"
+                 literal local
+                 (if
+                    List.mem
+                      (match String.split_on_char '/' literal with
+                      | h :: _ -> h
+                      | [] -> literal)
+                      stdlib_names
+                  then "the standard library package of that name"
+                  else "the dependency of that name in va.toml")
+                 literal)
+        | Resolved _ | Not_found -> (
+            match manifest_ambiguous ?target ~from_file literal with
+            | Some (first, second) ->
+                Some (ambiguous_error literal first second)
+            | None -> None))
 
 let resolve_manifest_import ?target ~from_file literal =
   match dep_base ?target ~from_file literal with
@@ -791,8 +889,8 @@ let check_import_graph ?target ~skip_manifest entry =
         package_cache := (canonical file, identity) :: !package_cache;
         identity
   in
-  let resolve ~from_file literal =
-    match resolve_import_path ~from_file literal with
+  let resolve ?(alias_sanctioned = false) ~from_file literal =
+    match resolve_import_path ~alias_sanctioned ~from_file literal with
     | Some _ as path -> path
     | None -> (
         match resolve_manifest_import ?target ~from_file literal with
@@ -850,7 +948,14 @@ let check_import_graph ?target ~skip_manifest entry =
               | _ -> (
                   match List.assoc_opt member target_bindings with
                   | Some literal -> (
-                      match resolve ~from_file:target_file literal with
+                      let literal, alias_sanctioned =
+                        match expand_alias ~from_file:target_file literal with
+                        | Ok expanded -> expanded
+                        | Error _ -> (literal, false)
+                      in
+                      match
+                        resolve ~alias_sanctioned ~from_file:target_file literal
+                      with
                       | Some next ->
                           check_chain ~caller ~caller_package next rest
                       | None -> Ok ())
@@ -897,17 +1002,19 @@ let check_import_graph ?target ~skip_manifest entry =
               @ List.map (fun (alias, _, _) -> alias) aliases)
           in
           let check_binding (name, literal) =
-            let literal =
+            let literal, alias_sanctioned =
               match expand_alias ~from_file:file literal with
               | Ok expanded -> expanded
-              | Error _ -> literal
+              | Error _ -> (literal, false)
             in
             List.iter (Printf.eprintf "%s\n")
               (import_warnings ?target ~from_file:file literal);
-            match import_escape_error ~from_file:file literal with
+            match
+              import_escape_error ~alias_sanctioned ~from_file:file literal
+            with
             | Some msg -> Error msg
             | None -> (
-                match resolve ~from_file:file literal with
+                match resolve ~alias_sanctioned ~from_file:file literal with
                 | None -> Ok ()
                 | Some target -> (
                     match validate_dep_manifest target with
@@ -1010,13 +1117,12 @@ let manifest_check ?target file =
                   Some
                     (Printf.sprintf
                        "error[E0202]: dependency `%s` in va.toml names a \
-                        standard library package. Standard library \
-                        packages need no declaration: remove this entry \
-                        and import it directly with @import(\"%s\"). \
-                        Dependencies are for third-party and local \
-                        packages; to depend on a different package, \
-                        give it an alias that is not a standard \
-                        library name"
+                        standard library package. Standard library packages \
+                        need no declaration: remove this entry and import it \
+                        directly with @import(\"%s\"). Dependencies are for \
+                        third-party and local packages; to depend on a \
+                        different package, give it an alias that is not a \
+                        standard library name"
                        dep.dname dep.dname)
                 else if Some dep.dname = manifest.mname then
                   Some
@@ -1035,9 +1141,9 @@ let manifest_check ?target file =
                   then
                     Some
                       (Printf.sprintf
-                         "error[E0202]: alias `%s` in va.toml [alias] has \
-                          the same name as a dependency, so @import(\"%s\") \
-                          would mean two things. Rename one of them"
+                         "error[E0202]: alias `%s` in va.toml [alias] has the \
+                          same name as a dependency, so @import(\"%s\") would \
+                          mean two things. Rename one of them"
                          name name)
                   else None)
                 manifest.maliases

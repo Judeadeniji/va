@@ -76,102 +76,105 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
               timed profile Driver_timing.Load ~stdlib (fun () ->
                   Driver_modules.imports_of_source target source)
             in
-            (* Pairs are (written literal, expanded literal): [alias]
-               shorthand resolves by the expanded form, but the
-               written form stays the import's key, and the target
-               keeps its own identity either way. *)
+            (* [alias] shorthand resolves by the expanded form, but
+               the written form stays the import's key, and the
+               target keeps its own identity either way. The
+               expansion flag carries the manifest's sanction to
+               cross a package boundary, which a written relative
+               import does not have. *)
             let rec load_imports acc = function
               | [] -> Ok (List.rev acc)
-              | (orig, literal) :: rest
-                when (match
-                        Driver_modules.expand_alias ~from_file:file literal
-                      with
-                      | Ok expanded -> expanded <> literal
-                      | Error _ -> true) -> (
-                  match Driver_modules.expand_alias ~from_file:file literal with
+              | (orig, written) :: rest -> (
+                  match Driver_modules.expand_alias ~from_file:file written with
                   | Error msg -> Error msg
-                  | Ok expanded -> load_imports acc ((orig, expanded) :: rest))
-              | (_, "builtin") :: rest ->
-                  (* Compiler-generated per compilation; there is no
-                 stdlib/builtin module to load or emit. *)
-                  load_imports acc rest
-              | (orig, literal) :: rest -> (
-                  match
-                    Driver_modules.import_error ~target ~from_file:file literal
-                  with
-                  | Some msg -> Error msg
-                  | None -> (
+                  | Ok ("builtin", _) ->
+                      (* Compiler-generated per compilation; there is
+                         no stdlib/builtin module to load or emit. *)
+                      load_imports acc rest
+                  | Ok (literal, alias_sanctioned) -> (
                       match
-                        match
-                          Driver_group.resolve_module_group ~target
-                            ~from_file:file literal
-                        with
-                        | Error msg -> Error msg
-                        | Ok (Some group) ->
-                            Ok (Some (group.primary, Some group))
-                        | Ok None -> (
-                            match
-                              match
-                                Driver_modules.resolve_manifest_import ~target
-                                  ~from_file:file literal
-                              with
-                              | Some _ as p -> p
-                              | None ->
-                                  Driver_modules.stdlib_package_path literal
-                            with
-                            | Some path -> Ok (Some (path, None))
-                            | None -> Ok None)
+                        Driver_modules.import_error ~target ~alias_sanctioned
+                          ~from_file:file literal
                       with
-                      | Error msg -> Error msg
-                      | Ok None ->
-                          if List.mem literal Driver_modules.stdlib_names then
-                            load_imports acc rest
-                          else
-                            Error
-                              (match
-                                 Driver_modules.import_error ~target
-                                   ~from_file:file literal
-                               with
-                              | Some msg -> msg
-                              | None ->
-                                  Printf.sprintf
-                                    "error[E0202]: unknown import \"%s\" from \
-                                     %s: no such file, manifest dependency, or \
-                                     stdlib package. Check the path, or \
-                                     declare it in va.toml"
-                                    literal file)
-                      | Ok (Some (path, dep_group)) -> (
+                      | Some msg -> Error msg
+                      | None -> (
                           match
-                            match source_cache with
-                            | Some cache -> (
-                                match Hashtbl.find_opt cache path with
-                                | Some text -> Ok text
-                                | None -> (
-                                    match read_source path with
-                                    | Ok text ->
-                                        Hashtbl.replace cache path text;
-                                        Ok text
-                                    | Error _ as e -> e))
-                            | None -> read_source path
+                            match
+                              Driver_group.resolve_module_group ~target
+                                ~alias_sanctioned ~from_file:file literal
+                            with
+                            | Error msg -> Error msg
+                            | Ok (Some group) ->
+                                Ok (Some (group.primary, Some group))
+                            | Ok None -> (
+                                match
+                                  match
+                                    Driver_modules.resolve_manifest_import
+                                      ~target ~from_file:file literal
+                                  with
+                                  | Some _ as p -> p
+                                  | None ->
+                                      Driver_modules.stdlib_package_path literal
+                                with
+                                | Some path -> Ok (Some (path, None))
+                                | None -> Ok None)
                           with
                           | Error msg -> Error msg
-                          | Ok dep_source -> (
+                          | Ok None ->
+                              if List.mem literal Driver_modules.stdlib_names
+                              then load_imports acc rest
+                              else
+                                Error
+                                  (match
+                                     Driver_modules.import_error ~target
+                                       ~alias_sanctioned ~from_file:file literal
+                                   with
+                                  | Some msg -> msg
+                                  | None ->
+                                      Printf.sprintf
+                                        "error[E0202]: unknown import \"%s\"%s \
+                                         from %s: no such file, manifest \
+                                         dependency, [alias] target, or stdlib \
+                                         package. Check the path, or declare \
+                                         it in va.toml"
+                                        written
+                                        (if literal = written then ""
+                                         else
+                                           Printf.sprintf " (alias for \"%s\")"
+                                             literal)
+                                        file)
+                          | Ok (Some (path, dep_group)) -> (
                               match
-                                load_hir ?config ?source_cache ?warning_sink
-                                  ?group:dep_group ?profile ?load_cache ~target
-                                  ~visited:(file :: visited) ~file:path
-                                  dep_source
+                                match source_cache with
+                                | Some cache -> (
+                                    match Hashtbl.find_opt cache path with
+                                    | Some text -> Ok text
+                                    | None -> (
+                                        match read_source path with
+                                        | Ok text ->
+                                            Hashtbl.replace cache path text;
+                                            Ok text
+                                        | Error _ as e -> e))
+                                | None -> read_source path
                               with
-                              | Error _ as e -> e
-                              | Ok (dep_hir, dep_mirs, dep_imports) ->
-                                  load_imports
-                                    (( orig,
-                                       path,
-                                       dep_hir,
-                                       dep_mirs,
-                                       dep_imports )
-                                    :: acc)
-                                    rest))))
+                              | Error msg -> Error msg
+                              | Ok dep_source -> (
+                                  match
+                                    load_hir ?config ?source_cache ?warning_sink
+                                      ?group:dep_group ?profile ?load_cache
+                                      ~target ~visited:(file :: visited)
+                                      ~file:path dep_source
+                                  with
+                                  | Error _ as e -> e
+                                  | Ok (dep_hir, dep_mirs, dep_imports) ->
+                                      load_imports
+                                        (( orig,
+                                           path,
+                                           dep_hir,
+                                           dep_mirs,
+                                           dep_imports )
+                                        :: acc)
+                                        rest)))))
             in
             match load_imports [] (List.map (fun l -> (l, l)) literals) with
             | Error _ as e -> e

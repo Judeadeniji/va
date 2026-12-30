@@ -128,11 +128,15 @@ let sections =
       sname = "alias";
       sdoc =
         "Import-path shorthand: a short name for a package, module, or folder. \
-         An alias is only a shorter spelling; the target keeps its identity.";
+         An alias is only a shorter spelling; the target keeps its identity. \
+         The target is read relative to this manifest and may point at a \
+         sibling package entry file, or name a standard library package.";
       sexample =
         "[alias]\n\
          helpers = \"src/helpers\"\n\
-         # then in VA: const helpers = @import(\"helpers\")";
+         # then in VA: const helpers = @import(\"helpers\")\n\
+         # a sibling package entry, or the package name itself:\n\
+         # helper = \"../collections/lib.va\"  (same as \"collections\")";
       skeys = [];
       sdynamic = Some Import_target;
       sdeprecated = None;

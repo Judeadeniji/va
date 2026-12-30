@@ -139,6 +139,29 @@ as from the long form.
   $ ../../src/main.exe run app6/src/nested/main.va; echo exit=$?
   exit=0
 
+An alias may point at a sibling package entry file, as the
+standard library's own manifests do. The manifest sanctions
+crossing the package boundary, and the target keeps the package
+identity, so the alias form and the package-name form are one
+module. A written relative import still may not cross, and a
+missing alias target names the declaration:
+
+  $ mkdir -p stdlib/fmt stdlib/collections stdlib/mem
+  $ printf 'name = "fmt"\nversion = "0.1.0"\nedition = "2026"\nentry = "lib.va"\n\n[alias]\nhelper = "../collections/lib.va"\n' > stdlib/fmt/va.toml
+  $ printf 'name = "collections"\nversion = "0.1.0"\nedition = "2026"\nentry = "lib.va"\n' > stdlib/collections/va.toml
+  $ printf 'pub struct Box { pub x: i64 }\npub fn answer(): i64 { return 42 }\n' > stdlib/collections/lib.va
+  $ printf 'pub fn x(): i64 { return 1 }\n' > stdlib/mem/lib.va
+  $ printf 'const helper = @import("helper")\nconst collections = @import("collections")\npub fn get(b: helper.Box): collections.Box { return b }\npub fn answer(): i64 { return helper.answer() }\n' > stdlib/fmt/lib.va
+  $ VA_STDLIB_DIR=$PWD/stdlib ../../src/main.exe check stdlib/fmt/lib.va; echo exit=$?
+  exit=0
+  $ printf 'name = "fmt"\nversion = "0.1.0"\nedition = "2026"\nentry = "lib.va"\n\n[alias]\nhelper = "../nope/lib.va"\n' > stdlib/fmt/va.toml
+  $ VA_STDLIB_DIR=$PWD/stdlib ../../src/main.exe check stdlib/fmt/lib.va 2>&1 | grep -c 'import alias `helper` in va.toml'; true
+  1
+  $ printf 'name = "fmt"\nversion = "0.1.0"\nedition = "2026"\nentry = "lib.va"\n' > stdlib/fmt/va.toml
+  $ printf 'const helper = @import("../collections/lib.va")\npub fn answer(): i64 { return helper.answer() }\n' > stdlib/fmt/lib.va
+  $ VA_STDLIB_DIR=$PWD/stdlib ../../src/main.exe check stdlib/fmt/lib.va 2>&1 | grep -c 'crosses a package boundary'; true
+  1
+
 An alias may not shadow a standard library name, repeat, collide
 with a dependency, or refer to itself:
 

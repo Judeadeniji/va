@@ -9,21 +9,46 @@ type import_resolution =
   | Not_found
   | Ambiguous of string * string
 
-val resolve_import : from_file:string -> string -> import_resolution
+val resolve_import :
+  ?alias_sanctioned:bool -> from_file:string -> string -> import_resolution
 (** Resolve an import literal relative to the importing file. Paths are
     normalized so the same file compares equal however it was spelled; both
-    [x.va] and [x/index.va] existing is [Ambiguous]. *)
+    [x.va] and [x/index.va] existing is [Ambiguous]. [alias_sanctioned] marks a
+    literal produced by {!expand_alias}: the manifest declaring the alias may
+    point across a package boundary, as a dependency path may, so the boundary
+    check a written relative import must pass is skipped. *)
 
-val resolve_import_path : from_file:string -> string -> string option
+val resolve_import_path :
+  ?alias_sanctioned:bool -> from_file:string -> string -> string option
 
 val import_error :
-  ?target:Va_base.Target.t -> from_file:string -> string -> string option
+  ?target:Va_base.Target.t ->
+  ?alias_sanctioned:bool ->
+  from_file:string ->
+  string ->
+  string option
 
 val stdlib_names : string list
-val expand_alias : from_file:string -> string -> (string, string) result
-val stdlib_package_path : string -> string option
 
+val expand_alias : from_file:string -> string -> (string * bool, string) result
+(** Expand an [alias] name declared in the importing file's own va.toml to the
+    literal it stands for, with the manifest-sanction flag described on
+    {!resolve_import}. An alias to a standard library package, by name or by
+    entry file path, expands to the package name, so both spellings are one
+    module. A target that does not exist is an error naming the alias
+    declaration. Only the importing file's own package manifest is consulted. *)
+
+val manifest_import_names : from_file:string -> string list * string list
+(** Dependency names and [alias] names declared in the importing file's own
+    va.toml, for completion. *)
+
+val import_name_target_dir : from_file:string -> string -> string option
+(** Directory a declared import name points into, for completing a subpath after
+    [name/]. *)
+
+val stdlib_package_path : string -> string option
 val stdlib_identity_of_path : string -> string option
+
 val stdlib_entry_identity_of_path : string -> string option
 (** The one clear diagnostic for an import that cannot resolve because it is
     ambiguous or escapes its package, if any. Resolution itself never prints. *)
@@ -45,7 +70,9 @@ val package_name : unit -> string option
 val package_identity : string -> string
 (** Canonical package root of a file, for pub(package) checks. *)
 
-val import_escape_error : from_file:string -> string -> string option
+val import_escape_error :
+  ?alias_sanctioned:bool -> from_file:string -> string -> string option
+
 val ambiguous_error : string -> string -> string -> string
 val normalize_path : string -> string
 val is_file : string -> bool
