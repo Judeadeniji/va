@@ -122,6 +122,14 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                   in
                   List.find_map
                     (fun module_id ->
+                      (* Carry the defining module's canonical identity
+                         into HIR, not the import literal key the
+                         member was found under. *)
+                      let module_id =
+                        Option.value
+                          (List.assoc_opt module_id ctx.module_ids)
+                          ~default:module_id
+                      in
                       match List.assoc_opt module_id ctx.user_modules with
                       | None -> None
                       | Some members -> (
@@ -364,6 +372,15 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                         let candidates =
                           List.concat_map
                             (fun (module_id, members) ->
+                              (* The field name carries the defining
+                                 module identity for MIR; use the
+                                 canonical identity, not the import
+                                 literal key. *)
+                              let module_id =
+                                Option.value
+                                  (List.assoc_opt module_id ctx.module_ids)
+                                  ~default:module_id
+                              in
                               List.filter_map
                                 (fun (m : Hir.member) ->
                                   match (m.mem_kind, m.mem_ty, m.mem_vis) with

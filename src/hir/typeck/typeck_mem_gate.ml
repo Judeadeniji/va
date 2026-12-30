@@ -68,24 +68,55 @@ let strip_internal segment =
     String.sub segment 1 (String.length segment - 1)
   else segment
 
-(* Whether [segment] names the module whose canonical identity is
-   [expected]. The segment may be that identity itself (internal
-   [\x00]-prefixed from template expansion, or bare in a named type)
-   or an import alias, which [module_id_of_alias] resolves through
-   the import literal to the canonical identity the driver supplied.
-   A standard library package's identity is its package name however
-   it was imported, by name or by a path into the stdlib tree, so no
-   entry-file path shape is consulted: a module that merely lives at
-   a [mem]-shaped path has a different identity and is not [mem]. *)
+(* Canonical defining-module identity for a standard library
+   package: the entry module carries the package name itself ([mem]),
+   an implementation module carries its package-relative path
+   ([mem/src/allocation.va]), a template body reference prefixes that
+   identity with a NUL byte, and a generic instantiation segment
+   spells it [.mem.<hash>]. User modules carry a realpath identity, so
+   a module that merely lives at a [mem]-shaped path has a different
+   identity and is not [mem]. *)
+let identity_in_package package identity =
+  let identity = strip_internal identity in
+  identity = package
+  || String.starts_with ~prefix:(package ^ "/") identity
+  || String.starts_with ~prefix:("." ^ package ^ ".") identity
+
+(* Whether [segment] names a module of the standard library package
+   [expected]. The segment may be a canonical identity itself
+   (internal [\x00]-prefixed from template expansion, or bare in a
+   named type) or an import alias, which [module_id_of_alias]
+   resolves through the import literal to the canonical identity the
+   driver supplied. Resolving first means an alias spelled like the
+   package but bound to a user module does not match. *)
 let segment_is_module ctx expected segment =
-  strip_internal segment = expected || module_id_of_alias ctx segment = expected
+  identity_in_package expected (module_id_of_alias ctx segment)
 
 let head_is_module ctx env expected head =
   segment_is_module ctx expected head
   ||
   match Name_res.lookup env head with
-  | Some sym -> sym.Name_res.sty = Hir.Ty_module expected
+  | Some sym -> (
+      match sym.Name_res.sty with
+      | Hir.Ty_module identity -> identity_in_package expected identity
+      | _ -> false)
   | None -> false
+
+(* Generic instantiation names carry the digest of the defining
+   module identity ([free_slice$<hash>$i64]). The hash names a module
+   of [package] when it is the digest of a known module identity in
+   that package: this module, an imported module, or the package
+   entry identity itself. *)
+let hash_in_package ctx package hash =
+  let identities =
+    package :: ctx.module_name
+    :: (List.map fst ctx.user_modules @ List.map snd ctx.module_ids)
+  in
+  List.exists
+    (fun identity ->
+      identity_in_package package identity
+      && hash = String.sub (Digest.to_hex (Digest.string identity)) 0 8)
+    identities
 
 (* Discriminant values in declaration order: explicit values reset
    the sequence, later variants auto-increment. [None] for a variant
@@ -445,7 +476,9 @@ let mem_member ctx env (callee : Ast.expr) =
          checker under its mangled name, base$hash$args, where the
          hash is the defining module identity digest. *)
       match String.split_on_char '$' ident.name with
-      | base :: hash :: _ :: _ when T.package_hash_matches ctx "mem" hash ->
+      | base :: hash :: _ :: _
+        when T.package_hash_matches ctx "mem" hash
+             || hash_in_package ctx "mem" hash ->
           Some base
       | _ -> None)
   | _ -> None
@@ -484,15 +517,7 @@ let check_io_call ctx env callee span =
 let check_string_on_buf ctx env callee span =
   if ctx.unsafe_depth > 0 then ()
   else
-    let head_is_collections head =
-      strip_internal head = "collections"
-      || List.assoc_opt head ctx.import_aliases = Some "collections"
-      || T.canonical_of ctx head = "collections"
-      ||
-      match Name_res.lookup env head with
-      | Some sym -> sym.Name_res.sty = Hir.Ty_module "collections"
-      | None -> false
-    in
+    let head_is_collections head = head_is_module ctx env "collections" head in
     let is_string_on_buf =
       match callee.Ast.edesc with
       | Ast.Expr_field
@@ -563,14 +588,21 @@ let check_invalidation_method ctx recv_ty method_name span =
         in
         let module_matches expected =
           match path with
-          | [ _ ] ->
+          | [ _ ] -> (
               (* A bare name is an imported instantiation
                  ([List$hash$i32]), an imported type, or a type
-                 defined in this module. Only the last is exempt:
-                 its own module is where the method is defined. *)
-              String.contains last '$'
-              || not (List.exists (fun (n, _, _) -> n = last) ctx.decls.structs)
-          | [ head; _ ] -> segment_is_module ctx expected head
+                 defined in this module. An instantiation matches
+                 when its hash is the digest of a defining module in
+                 the expected package; a type defined in this module
+                 is exempt, since its own module is where the method
+                 is defined; any other bare imported type matches as
+                 before. *)
+              match String.split_on_char '$' last with
+              | _ :: hash :: _ -> hash_in_package ctx expected hash
+              | _ ->
+                  not
+                    (List.exists (fun (n, _, _) -> n = last) ctx.decls.structs))
+          | identity :: _ :: _ -> segment_is_module ctx expected identity
           | _ -> false
         in
         match
@@ -604,6 +636,7 @@ let check_container_deinit ctx callee span =
         match String.split_on_char '$' id.name with
         | owner :: "deinit" :: hash :: _
           when T.package_hash_matches ctx "collections" hash
+               || hash_in_package ctx "collections" hash
                && (owner = "List" || owner = "Map") ->
             error ctx "E0400" span
               (Printf.sprintf

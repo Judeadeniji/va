@@ -199,18 +199,42 @@ let is_sync_handle_ty = function
       | [] -> false)
   | _ -> false
 
+(* Canonical defining-module identity for a standard library package:
+   the entry module carries the package name itself ([fs]), an
+   implementation module carries its package-relative path
+   ([fs/src/handle.va]), a template body reference prefixes that
+   identity with a NUL byte, and a generic instantiation segment
+   spells it [.fs.<hash>]. User modules carry a realpath identity, so
+   none of these forms can be produced by a user type that merely
+   shares a name or a directory spelling with the package. *)
+let identity_in_package package identity =
+  let identity =
+    if String.length identity > 0 && identity.[0] = '\x00' then
+      String.sub identity 1 (String.length identity - 1)
+    else identity
+  in
+  identity = package
+  || String.starts_with ~prefix:(package ^ "/") identity
+  || String.starts_with ~prefix:("." ^ package ^ ".") identity
+
+(* A named type defined by [package] under [name], however it was
+   reached: direct import, re-export, or alias all resolve to the
+   defining module identity in the head segment. *)
+let is_package_ty package name = function
+  | Hir.Ty_named [ identity; type_name ] ->
+      type_name = name && identity_in_package package identity
+  | _ -> false
+
 let rec is_must_consume_ty ty =
   if is_sync_handle_ty ty then true
   else
     match ty with
     | Hir.Ty_join_handle _ -> true
-    | Hir.Ty_named path
-      when match normalize_stdlib_path path with
-           | [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ]
-           | [ "fs"; "File" ]
-           | [ "process"; "Child" ] ->
-               true
-           | _ -> false ->
+    | Hir.Ty_named _ as t
+      when is_package_ty "backdrop" "CancelSource" t
+           || is_package_ty "backdrop" "OwnedBackdrop" t
+           || is_package_ty "fs" "File" t
+           || is_package_ty "process" "Child" t ->
         true
     | Hir.Ty_optional t | Hir.Ty_array (_, t) | Hir.Ty_vec (t, _) ->
         is_must_consume_ty t
@@ -375,7 +399,7 @@ let has_mut_ref_ty_in decls synchronized ty =
   go [] ty
 
 let is_backdrop_ty = function
-  | Hir.Ty_named [ "backdrop"; "Backdrop" ] -> true
+  | Hir.Ty_named _ as t when is_package_ty "backdrop" "Backdrop" t -> true
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
   | Hir.Ty_char | Hir.Ty_str | Hir.Ty_named _ | Hir.Ty_optional _
   | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _

@@ -143,13 +143,11 @@ let is_bare_must_consume ty =
   ||
   match ty with
   | Hir.Ty_join_handle _ -> true
-  | Hir.Ty_named path
-    when match Mir.normalize_stdlib_path path with
-         | [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ]
-         | [ "fs"; "File" ]
-         | [ "process"; "Child" ] ->
-             true
-         | _ -> false ->
+  | Hir.Ty_named _ as t
+    when Mir.is_package_ty "backdrop" "CancelSource" t
+         || Mir.is_package_ty "backdrop" "OwnedBackdrop" t
+         || Mir.is_package_ty "fs" "File" t
+         || Mir.is_package_ty "process" "Child" t ->
       true
   | _ -> false
 
@@ -188,6 +186,60 @@ let sync_method_base path =
     || List.mem "sync" (Mir.normalize_stdlib_path path)
   then Some base
   else None
+
+(* Handle operations that only use the handle borrow it instead of
+   consuming it: signalling a cancel source, cloning or viewing an
+   owned backdrop, reading, writing, seeking, sizing, adapting a
+   file to a stream, reading its descriptor, and reading or
+   signalling a child pid. Close and wait are the consuming
+   operations. The callee path head is the defining module identity
+   and the argument type resolves to the same package, so a user
+   function or type that shares a name does not borrow. *)
+let borrows_handle path last arg_index arg_ty =
+  let callee_in package =
+    match path with
+    | [ _ ] ->
+        (* No defining-module identity reached MIR (fallback callee
+           name only): the argument type package and method name
+           decide, as before identity recognition. Borrowing only
+           keeps the obligation live, so this cannot discharge it. *)
+        true
+    | identity :: _ -> Mir.identity_in_package package identity
+    | [] -> false
+  in
+  callee_in "backdrop"
+  && ((last = "cancel" || last = "CancelSource$cancel")
+      && Mir.is_package_ty "backdrop" "CancelSource" arg_ty
+     || List.mem last
+          [
+            "clone"; "OwnedBackdrop$clone"; "backdrop"; "OwnedBackdrop$backdrop";
+          ]
+        && Mir.is_package_ty "backdrop" "OwnedBackdrop" arg_ty)
+  || callee_in "fs"
+     && Mir.is_package_ty "fs" "File" arg_ty
+     && ((arg_index = 1 && List.mem last [ "read"; "write"; "seek" ])
+        || arg_index = 0
+           && List.mem last
+                [
+                  "size";
+                  "file_fd";
+                  "file_reader";
+                  "file_writer";
+                  "fd";
+                  "reader";
+                  "writer";
+                  "File$size";
+                  "File$fd";
+                  "File$reader";
+                  "File$writer";
+                ])
+  || callee_in "process"
+     && Mir.is_package_ty "process" "Child" arg_ty
+     && arg_index = 0
+     && List.mem last
+          [
+            "child_pid"; "pid"; "child_kill"; "kill"; "Child$pid"; "Child$kill";
+          ]
 
 let callee_name (callee : Mir.value) instrs =
   (* Fn_ref result values are defined by an earlier instr in the fn;
@@ -435,41 +487,7 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                  close() is still owed, while the clone result is a
                  fresh must-consume value. *)
               if
-                (last = "cancel" || last = "CancelSource$cancel")
-                && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "CancelSource" ]
-                || (last = "clone"
-                   || last = "OwnedBackdrop$clone"
-                   || last = "backdrop"
-                   || last = "OwnedBackdrop$backdrop")
-                   && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
-                (* File and Child operations that only use the
-                   handle borrow it: reading, writing, seeking,
-                   sizing, adapting to a stream, reading the
-                   descriptor or pid, and signalling a child.
-                   Close and wait are the consuming operations. *)
-                || (match (path, arg.Mir.vty) with
-                  | ( [ "fs"; ("read" | "write" | "seek") ],
-                      Hir.Ty_named [ "fs"; "File" ] )
-                    when arg_index = 1 ->
-                      true
-                  | ( [
-                        "fs";
-                        ( "size" | "file_fd" | "file_reader" | "file_writer"
-                        | "fd" | "reader" | "writer" | "File$size" | "File$fd"
-                        | "File$reader" | "File$writer" );
-                      ],
-                      Hir.Ty_named [ "fs"; "File" ] )
-                    when arg_index = 0 ->
-                      true
-                  | ( [
-                        "process";
-                        ( "child_pid" | "pid" | "child_kill" | "kill"
-                        | "Child$pid" | "Child$kill" );
-                      ],
-                      Hir.Ty_named [ "process"; "Child" ] )
-                    when arg_index = 0 ->
-                      true
-                  | _ -> false)
+                borrows_handle path last arg_index arg.Mir.vty
                 ||
                 match sync_method_base path with
                 | Some base

@@ -180,6 +180,18 @@ type module_ = {
 val normalize_stdlib_path : string list -> string list
 val is_sync_handle_ty : ty -> bool
 
+val identity_in_package : string -> string -> bool
+(** [identity_in_package package identity] is true when [identity] is the
+    canonical defining-module identity of a module in the standard library
+    [package]: the package name itself for its entry module, a package-relative
+    path for an implementation module, either form under the internal NUL
+    prefix, or the mangled [.package.hash] segment form. *)
+
+val is_package_ty : string -> string -> ty -> bool
+(** [is_package_ty package name ty] is true when [ty] is the named type [name]
+    defined by a module of the standard library [package], however it was
+    reached (direct import, re-export, or alias). *)
+
 val is_must_consume_ty : ty -> bool
 (** [thread.JoinHandle(T)] and [backdrop.CancelSource] (D-CTL-9, D-MEM-9): the
     v0.1 non-copyable, must-consume types. *)
