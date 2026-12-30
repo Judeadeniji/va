@@ -83,16 +83,22 @@ type flag_node = {
 }
 
 type flags = {
-  root : (string, flag_node) Hashtbl.t;
+  mutable root : (string, flag_node) Hashtbl.t option;
   mutable pending : (key * int) list;
-  pending_set : (key * int, unit) Hashtbl.t;
+  mutable pending_set : (key * int, unit) Hashtbl.t option;
 }
 
 let frozen = 0
 let explicit_nest = 1
+let make_flags () = { root = None; pending = []; pending_set = None }
 
-let make_flags () =
-  { root = Hashtbl.create 16; pending = []; pending_set = Hashtbl.create 16 }
+let flags_root flags =
+  match flags.root with
+  | Some root -> root
+  | None ->
+      let root = Hashtbl.create 16 in
+      flags.root <- Some root;
+      root
 
 let make_node () = { flags = []; recursive_flags = []; nested = None }
 
@@ -105,8 +111,16 @@ let node_nested node =
       nested
 
 let flags_add_pending flags key flag =
-  if not (Hashtbl.mem flags.pending_set (key, flag)) then (
-    Hashtbl.add flags.pending_set (key, flag) ();
+  let set =
+    match flags.pending_set with
+    | Some set -> set
+    | None ->
+        let set = Hashtbl.create 16 in
+        flags.pending_set <- Some set;
+        set
+  in
+  if not (Hashtbl.mem set (key, flag)) then (
+    Hashtbl.add set (key, flag) ();
     flags.pending <- (key, flag) :: flags.pending)
 
 let rec split_last = function
@@ -144,14 +158,14 @@ let flags_set flags key flag ~recursive =
         in
         go (node_nested node) rest
   in
-  go flags.root key
+  go (flags_root flags) key
 
 let flags_finalize_pending flags =
   List.iter
     (fun (key, flag) -> flags_set flags key flag ~recursive:false)
     flags.pending;
   flags.pending <- [];
-  Hashtbl.clear flags.pending_set
+  match flags.pending_set with Some set -> Hashtbl.clear set | None -> ()
 
 let flags_unset_all flags key =
   let parent, stem = split_last key in
@@ -163,12 +177,12 @@ let flags_unset_all flags key =
             match node.nested with Some nested -> go nested rest | None -> ())
         | None -> ())
   in
-  go flags.root parent
+  match flags.root with Some root -> go root parent | None -> ()
 
 let flags_is flags key flag =
   match key with
   | [] -> false (* document root has no flags *)
-  | _ ->
+  | _ -> (
       let parent, stem = split_last key in
       let rec go nodes = function
         | [] -> (
@@ -186,7 +200,7 @@ let flags_is flags key flag =
                   | Some nested -> go nested rest
                   | None -> false))
       in
-      go flags.root parent
+      match flags.root with Some root -> go root parent | None -> false)
 
 type nested_dict = { dict : table; mutable list_arrays : (table * string) list }
 
