@@ -128,7 +128,7 @@ prove it dead, mixed conditions treat non-target parts as unknown,
 and constant-flag or `builtin.optimize` branches are checked and
 then removed. Top-level `if` selects imports, types, and externs. The facts are
 exposed as `builtin.os`, `builtin.arch`, `builtin.abi`,
-`builtin.endian`, `builtin.ptr_bits`, `builtin.optimize`,
+`builtin.endian`, `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.optimize`,
 `builtin.compiler_version`, and `builtin.target_name`, are closed and
 per compilation, and are not user-settable. `va dump --builtin` prints
 them for the selected target and mode.

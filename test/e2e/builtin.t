@@ -7,6 +7,7 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   abi: none
   endian: little
   ptr_bits: 64
+  simd_bits: 128
   optimize: debug
   compiler_version: 0.1.0
   target_name: x86_64-linux-none
@@ -16,13 +17,15 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   abi: gnu
   endian: little
   ptr_bits: 64
+  simd_bits: 128
   optimize: release_fast
   compiler_version: 0.1.0
   target_name: x86_64-linux-gnu
-  $ ../../src/main.exe dump --builtin --target wasm32-wasi | grep -E '^(os|abi|ptr_bits|target_name):'
+  $ ../../src/main.exe dump --builtin --target wasm32-wasi | grep -E '^(os|abi|ptr_bits|simd_bits|target_name):'
   os: wasi
   abi: none
   ptr_bits: 32
+  simd_bits: 0
   target_name: wasm32-wasi-none
   $ ../../src/main.exe dump --builtin --mir; echo "exit=$?"
   error: choose only one of --mir, --llvm, --asm, or --builtin for `va dump`
@@ -251,7 +254,7 @@ in a stdlib tree is ignored rather than loaded.
   $ test -e $STD/builtin && echo present || echo "no builtin folder"
   no builtin folder
   $ ../../src/main.exe dump --builtin | cut -d: -f1 | tr '\n' ' '; echo
-  os arch abi endian ptr_bits optimize compiler_version target_name 
+  os arch abi endian ptr_bits simd_bits optimize compiler_version target_name 
   $ ../../src/main.exe dump --builtin --target x86_64-windows-none | head -1
   os: windows
   $ mkdir -p fakestd/builtin fakestd/mem/src

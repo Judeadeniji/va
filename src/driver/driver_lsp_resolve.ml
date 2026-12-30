@@ -134,6 +134,7 @@ let synthetic_members ~uri ~locatable literal =
           ("endian", "builtin.Endian");
           ("optimize", "builtin.Optimize");
           ("ptr_bits", "u8");
+          ("simd_bits", "u16");
           ("compiler_version", "str");
           ("target_name", "str");
         ]

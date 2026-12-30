@@ -132,12 +132,13 @@ let member_value (target : Target.t) = function
   | "abi" -> Some (Target.abi_to_string target.abi)
   | "optimize" -> Some (Target.optimize_to_string target.optimize)
   | "ptr_bits" -> Some (string_of_int target.ptr_bits)
+  | "simd_bits" -> Some (string_of_int (Target.simd_bits target))
   | "compiler_version" -> Some ("\"" ^ Target.compiler_version ^ "\"")
   | "target_name" -> Some ("\"" ^ Target.target_name target ^ "\"")
   | _ -> None
 
 let is_target_member = function
-  | "os" | "arch" | "abi" | "endian" | "ptr_bits" -> true
+  | "os" | "arch" | "abi" | "endian" | "ptr_bits" | "simd_bits" -> true
   | _ -> false
 
 let valid_values = function

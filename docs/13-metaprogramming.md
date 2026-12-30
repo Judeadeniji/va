@@ -95,7 +95,7 @@ comptime if (builtin.os == .linux) {
 ```
 
 `builtin` exposes `os` (including `wasi`), `arch`, `abi`, `endian`,
-`ptr_bits`, `optimize` (debug or a release flavour; there is no
+`ptr_bits`, `simd_bits` (widest native vector register in bits, 0 where vectors scalarize), `optimize` (debug or a release flavour; there is no
 `builtin.mode`, though the `--mode` flag keeps its name),
 `compiler_version`, and `target_name`. The enums are closed, the facts
 are per compilation, and they are not user-settable. A branch may skip

@@ -253,7 +253,8 @@ fmt.println("value {}", [42])?
   equivalent for the common spellings.
 - Builtin facts are `builtin.os` (including `wasi`), `builtin.arch`,
   `builtin.abi` (gnu, musl, msvc, or none), `builtin.endian`,
-  `builtin.ptr_bits`, `builtin.optimize`, `builtin.compiler_version`,
+  `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.optimize`,
+  `builtin.compiler_version`,
   and `builtin.target_name`. There is no `builtin.mode` or
   `builtin.BuildMode`; the `--mode` flag keeps its name. Targets are
   `ARCH-OS[-ABI]`; the default ABI is `none` except on Windows

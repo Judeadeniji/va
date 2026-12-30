@@ -364,6 +364,11 @@ and lower_name _ops st e path =
           B.emit_value st "builtin.ptr_bits" (Hir.Ty_int Hir.U8) Mir.Prov_static
             (Mir.Const (Hir.Lit_int, string_of_int target.Target.ptr_bits))
             span
+      | "simd_bits" ->
+          B.emit_value st "builtin.simd_bits" (Hir.Ty_int Hir.U16)
+            Mir.Prov_static
+            (Mir.Const (Hir.Lit_int, string_of_int (Target.simd_bits target)))
+            span
       | "compiler_version" -> text Target.compiler_version
       | "target_name" -> text (Target.target_name target)
       | _ -> zero st e.Hir.ety span)

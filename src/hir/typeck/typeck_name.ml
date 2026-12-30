@@ -227,7 +227,8 @@ and check_module_path ctx module_name rest names span =
                     (if module_name = "builtin" then
                        "module `builtin` has no member `" ^ member
                        ^ "`. The builtin facts are: os, arch, abi, endian, \
-                          ptr_bits, optimize, compiler_version, target_name"
+                          ptr_bits, simd_bits, optimize, compiler_version, \
+                          target_name"
                      else
                        "module `" ^ module_name ^ "` has no member `" ^ member
                        ^ "`. Check the spelling against what that module \

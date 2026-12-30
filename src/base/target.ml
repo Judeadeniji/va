@@ -223,6 +223,19 @@ let show t =
     t.ptr_bits
     (if t.freestanding then " freestanding" else "")
 
+(* Widest native vector register in bits for the target as
+   configured. No CPU-feature option exists yet, so this is the
+   baseline the code generator actually emits for: SSE2 on x86_64
+   and NEON on aarch64 are 128-bit; the other targets scalarize
+   vectors (wasm32 has no SIMD128 feature enabled, riscv64 no V,
+   arm and x86 no baseline vector unit), so they report 0. Wider
+   vectors still compile everywhere by legalization; this fact only
+   lets programs branch on what is native. *)
+let simd_bits t =
+  match t.arch with
+  | X86_64 | Aarch64 -> 128
+  | Riscv64 | X86 | Arm | Wasm32 -> 0
+
 let builtin_facts t =
   Printf.sprintf
     "os: %s\n\
@@ -230,11 +243,12 @@ let builtin_facts t =
      abi: %s\n\
      endian: %s\n\
      ptr_bits: %d\n\
+     simd_bits: %d\n\
      optimize: %s\n\
      compiler_version: %s\n\
      target_name: %s\n"
     (os_to_string t.os) (arch_to_string t.arch) (abi_to_string t.abi)
     (endian_to_string t.endian)
-    t.ptr_bits
+    t.ptr_bits (simd_bits t)
     (optimize_to_string t.optimize)
     compiler_version (target_name t)

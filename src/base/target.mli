@@ -23,6 +23,11 @@ type t = {
 }
 
 val compiler_version : string
+
+val simd_bits : t -> int
+(** Widest native vector register in bits for the target as configured; 0 when
+    the target has no baseline vector unit and vectors scalarize. *)
+
 val all_os : os list
 val all_arch : arch list
 val all_abi : abi list
