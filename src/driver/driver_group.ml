@@ -118,11 +118,59 @@ let group_for_stem ~target ~literal ~dir ~stem =
     ~primary_hint:(Some (Filename.concat dir (stem ^ ".va")))
     candidates
 
+(* Stem variants of [path] in its own directory, for every target:
+   selection happens in [group_of_candidates]. *)
+let stem_variant_files ~target path =
+  let dir = Filename.dirname path in
+  let stem = Filename.chop_suffix (Filename.basename path) ".va" in
+  List.filter
+    (fun candidate ->
+      let base = Filename.basename candidate in
+      base = stem ^ ".va"
+      ||
+      match Discovery.classify target candidate with
+      | Discovery.Targeted { stem = s; _ } | Discovery.Near_miss { stem = s; _ }
+        ->
+          s = stem
+      | Discovery.Generic | Discovery.Not_va -> false)
+    (dir_va_files dir)
+
+(* A directory that is a package (it has a [va.toml]) groups around the
+   entry the package model resolves: the declared [entry]/[bin], else
+   the convention entry beside [va.toml]. There is no [src/lib.va]
+   probe here; if that file is the entry, the model says so. When the
+   entry sits beside [va.toml] or inside [src/], the flat [src/*.va]
+   files are the rest of the package module and group with it. A plain
+   directory module keeps the old shape: every [.va] file in it, with
+   [index.va] primary when present. *)
 let group_for_directory ~target ~literal ~dir =
-  let lib = Filename.concat dir "src/lib.va" in
-  if Sys.file_exists lib then
-    group_of_candidates ~target ~literal ~primary_hint:(Some lib)
-      (dir_va_files (Filename.concat dir "src"))
+  if Sys.file_exists (Filename.concat dir "va.toml") then
+    match Driver_package_model.resolve_root ~target dir with
+    | Error msg -> Error msg
+    | Ok pkg -> (
+        match (pkg.pentry, pkg.pbin) with
+        | None, None ->
+            Error
+              (Printf.sprintf
+                 "error[E0202]: import \"%s\" names the package at %s, but \
+                  that package has no entry file. Create main.va beside its \
+                  va.toml, or set `entry = \"...\"` (and `bin = \"...\"` for a \
+                  program) in that va.toml"
+                 literal pkg.proot)
+        | Some primary, _ | None, Some primary ->
+            let root = Driver_package_model.canonical dir in
+            let entry_dir = Filename.dirname primary in
+            let flat_src =
+              if entry_dir = root || entry_dir = Filename.concat root "src" then
+                dir_va_files (Filename.concat root "src")
+              else []
+            in
+            let candidates =
+              List.sort_uniq String.compare
+                (primary :: (stem_variant_files ~target primary @ flat_src))
+            in
+            group_of_candidates ~explicit:primary ~target ~literal
+              ~primary_hint:(Some primary) candidates)
   else
     group_of_candidates ~target ~literal
       ~primary_hint:(Some (Filename.concat dir "index.va"))

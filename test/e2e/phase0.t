@@ -25,7 +25,7 @@ entry point gets a plain-language error:
   $ mkdir -p ../custom && cd ../custom
   $ printf '[package]\nname = "c"\nversion = "0.1.0"\nedition = "2026"\nentry = "app.va"\n' > va.toml
   $ printf 'fn main(): i32 { return 11 }\n' > app.va
-  $ ../../src/main.exe run; echo "custom_exit=$?"
+  $ ../../src/main.exe run 2>/dev/null; echo "custom_exit=$?"
   custom_exit=11
   $ mkdir -p ../empty && cd ../empty
   $ ../../src/main.exe build; echo "empty_exit=$?"

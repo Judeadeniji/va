@@ -12,8 +12,10 @@
   $ ../../src/main.exe new demo
   created package demo
   next: cd demo && va run
-  $ ls demo/src
+  $ ls demo
   main.va
+  src
+  va.toml
   $ printf 'const thread = @import("thread")\nfn main(): i32 {\n    const handle = thread.spawn(fn(x: i32): i32 { return x + 1 }, [41])\n    const r = handle.join()\n    return if @is_error(r) { 1 } else { r }\n}\n' > spawn.va
   $ ../../src/main.exe run spawn.va
   [42]

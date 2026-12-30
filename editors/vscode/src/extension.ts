@@ -644,12 +644,154 @@ function activeVaFile(): vscode.Uri | undefined {
   return undefined;
 }
 
+/**
+ * The compiler is the one place that knows how a package resolves:
+ * declared entry/bin in va.toml, the convention entry beside it,
+ * library-only packages, and which nested package a file belongs to.
+ * The extension asks `va package --json [path]` instead of mirroring
+ * that logic, so the editor and the CLI cannot drift apart.
+ */
+export interface VaPackageInfo {
+  root?: string | null;
+  manifest?: string | null;
+  name?: string | null;
+  entry?: string | null;
+  bin?: string | null;
+  library_only?: boolean;
+  diagnostics?: unknown;
+  nested?: unknown;
+}
+
+export function parseVaPackageInfo(stdout: string): VaPackageInfo | undefined {
+  try {
+    const parsed: unknown = JSON.parse(stdout.trim());
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as VaPackageInfo;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function packageDiagnostics(info: VaPackageInfo): string[] {
+  const raw = info.diagnostics;
+  if (typeof raw === "string") {
+    return raw ? [raw] : [];
+  }
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  return raw.flatMap((entry) => {
+    if (typeof entry === "string") {
+      return [entry];
+    }
+    if (entry && typeof entry === "object") {
+      const record = entry as Record<string, unknown>;
+      const text = record.message ?? record.text ?? record.diagnostic;
+      if (typeof text === "string") {
+        return [text];
+      }
+    }
+    return [];
+  });
+}
+
+function packageFile(info: VaPackageInfo, value?: string | null): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  if (path.isAbsolute(value)) {
+    return value;
+  }
+  return info.root ? path.join(info.root, value) : value;
+}
+
+/** Which resolved file a task kind operates on, per the package model. */
+export function selectVaPackageFile(
+  kind: VaTaskKind,
+  info: VaPackageInfo,
+): string | undefined {
+  const entry = packageFile(info, info.entry);
+  const bin = packageFile(info, info.bin);
+  if (kind === "build" || kind === "run") {
+    return bin ?? (info.library_only ? undefined : entry);
+  }
+  return entry ?? bin;
+}
+
+function isNestedPackage(info: VaPackageInfo): boolean {
+  const nested = info.nested;
+  return (
+    nested === true ||
+    (Array.isArray(nested) && nested.length > 0) ||
+    (typeof nested === "string" && nested.length > 0)
+  );
+}
+
+async function queryPackage(
+  folder: vscode.WorkspaceFolder | undefined,
+  targetPath: string | undefined,
+): Promise<{ info?: VaPackageInfo; missingBinary?: boolean }> {
+  const { binary, problem, problemKind, searched } = discoverServer(folder);
+  if (!binary) {
+    void reportMissingServer(
+      problem ?? "Could not find the va binary.",
+      problemKind,
+      searched,
+    );
+    return { missingBinary: true };
+  }
+  serverBinary = binary;
+  const args = ["package", "--json", ...(targetPath ? [targetPath] : [])];
+  const result = await new Promise<{ stdout: string; stderr: string }>(
+    (resolve) => {
+      execFile(
+        binary,
+        args,
+        { timeout: 15000, cwd: folder?.uri.fsPath },
+        (_error, stdout, stderr) => {
+          // A package with diagnostics may exit nonzero while still
+          // printing the JSON answer; the JSON is what we consume.
+          resolve({ stdout: stdout ?? "", stderr: stderr ?? "" });
+        },
+      );
+    },
+  );
+  const info = parseVaPackageInfo(result.stdout);
+  if (!info) {
+    const noPackage = result.stderr.includes("no va.toml");
+    output.appendLine(
+      noPackage
+        ? `Package query: no va.toml for ${targetPath ?? "the workspace"}; ` +
+            `treating it as a loose file.`
+        : `$ va package --json${targetPath ? ` ${targetPath}` : ""} did not ` +
+            `return package JSON (the binary at ${binary} may predate the ` +
+            `query); falling back to a plain va task invocation.` +
+            (result.stderr.trim() ? `\n${result.stderr.trim()}` : ""),
+    );
+    return {};
+  }
+  const diagnostics = packageDiagnostics(info);
+  output.appendLine(
+    `Package query: ${info.name ?? "(unnamed)"} at ${info.root ?? "(no root)"}` +
+      ` entry=${info.entry ?? "none"} bin=${info.bin ?? "none"}` +
+      `${info.library_only ? " library-only" : ""}` +
+      `${isNestedPackage(info) ? " (nested package)" : ""}.`,
+  );
+  for (const diagnostic of diagnostics) {
+    output.appendLine(`  ${diagnostic}`);
+  }
+  return { info };
+}
+
 function makeTask(
   kind: VaTaskKind,
   file: string | undefined,
   extraArgs: string[],
   folder: vscode.WorkspaceFolder | undefined,
   label?: string,
+  cwdOverride?: string,
 ): vscode.Task | undefined {
   const { binary, problem, problemKind, searched } = discoverServer(folder);
   if (!binary) {
@@ -662,7 +804,8 @@ function makeTask(
   }
   serverBinary = binary;
   const args = [kind, ...(file ? [file] : []), ...extraArgs];
-  const cwd = folder?.uri.fsPath ?? (file ? path.dirname(file) : os.homedir());
+  const cwd =
+    cwdOverride ?? folder?.uri.fsPath ?? (file ? path.dirname(file) : os.homedir());
   const execution = new vscode.ShellExecution(binary, args, { cwd });
   const definition: VaTaskDefinition = {
     type: "va",
@@ -692,37 +835,128 @@ function makeTask(
   return task;
 }
 
+/**
+ * Build a task for a package, asking the compiler which file the
+ * package resolves to. [targetPath] is a file inside the package (the
+ * query finds its nearest, possibly nested, package) or the package
+ * directory itself. When the query cannot answer (an older binary),
+ * fall back to [fallbackFile], or to omitting the file so the CLI
+ * applies its own defaults.
+ */
+async function makePackageTask(
+  kind: VaTaskKind,
+  folder: vscode.WorkspaceFolder | undefined,
+  targetPath: string | undefined,
+  extraArgs: string[],
+  label?: string,
+  fallbackFile?: string,
+): Promise<vscode.Task | undefined> {
+  const { info, missingBinary } = await queryPackage(folder, targetPath);
+  if (missingBinary) {
+    return undefined;
+  }
+  if (!info || (!info.root && !info.entry && !info.bin)) {
+    return makeTask(kind, fallbackFile, extraArgs, folder, label);
+  }
+  const file = selectVaPackageFile(kind, info);
+  if (!file) {
+    const diagnostics = packageDiagnostics(info);
+    const message = info.library_only
+      ? `${info.name ?? "This package"} at ${info.root ?? targetPath} is ` +
+        `library-only (no bin), so there is nothing to ${kind}. ` +
+        `Use check or test, or set bin in va.toml.`
+      : `The package at ${info.root ?? targetPath} has no ` +
+        `${kind === "build" || kind === "run" ? "bin" : "entry"} file ` +
+        `for va ${kind}.` +
+        (diagnostics.length > 0 ? ` ${diagnostics.join(" ")}` : "");
+    output.appendLine(message);
+    void vscode.window.showErrorMessage(`VA: ${message}`, "Show Output").then(
+      (choice) => {
+        if (choice === "Show Output") {
+          output.show(true);
+        }
+      },
+    );
+    return undefined;
+  }
+  return makeTask(kind, file, extraArgs, folder, label, info.root ?? undefined);
+}
+
 async function runVaTask(
   kind: VaTaskKind,
   uri?: vscode.Uri,
   extraArgs: string[] = [],
   label?: string,
 ): Promise<void> {
-  const fileUri =
-    uri && uri.scheme === "file" ? uri : activeVaFile();
-  const folder = workspaceFolderFor(fileUri);
-  // With no VA file in focus, omit the entry file so va uses the package
-  // entry from va.toml, else src/main.va. That matches the CLI exactly.
-  const file = fileUri?.fsPath;
-  const task = makeTask(kind, file, extraArgs, folder, label);
+  if (uri && uri.scheme === "file") {
+    // The user pointed at a specific file (explorer, editor title, or
+    // a code lens): run exactly that file.
+    const folder = workspaceFolderFor(uri);
+    const task = makeTask(kind, uri.fsPath, extraArgs, folder, label);
+    if (task) {
+      await vscode.tasks.executeTask(task);
+    }
+    return;
+  }
+  // A package command: ask the compiler which package the active file
+  // (or the workspace folder) belongs to and which entry/bin file the
+  // task should use. No entry logic is mirrored here.
+  const active = activeVaFile();
+  const folder = workspaceFolderFor(active);
+  const targetPath = active?.fsPath ?? folder?.uri.fsPath;
+  const task = await makePackageTask(
+    kind,
+    folder,
+    targetPath,
+    extraArgs,
+    label,
+    active?.fsPath,
+  );
   if (task) {
     await vscode.tasks.executeTask(task);
   }
 }
 
 class VaTaskProvider implements vscode.TaskProvider {
-  provideTasks(): vscode.ProviderResult<vscode.Task[]> {
+  async provideTasks(): Promise<vscode.Task[]> {
     // One task set per workspace folder, each scoped to its folder
     // so a multi-root window builds the package the user picked,
-    // with that folder's binary. No folder means one workspace task.
+    // with that folder's binary. The compiler query decides each
+    // folder's entry/bin file and whether it is library-only (no
+    // build/run tasks then). No folder means one workspace task set.
     const folders = vscode.workspace.workspaceFolders ?? [];
     const scopes: (vscode.WorkspaceFolder | undefined)[] =
       folders.length > 0 ? [...folders] : [undefined];
     const kinds: VaTaskKind[] = ["build", "check", "test", "bench", "run"];
     const tasks: vscode.Task[] = [];
     for (const folder of scopes) {
+      const { info, missingBinary } = await queryPackage(
+        folder,
+        folder?.uri.fsPath,
+      );
+      if (missingBinary) {
+        continue;
+      }
       for (const kind of kinds) {
-        const task = makeTask(kind, undefined, [], folder);
+        if (!info || (!info.root && !info.entry && !info.bin)) {
+          const task = makeTask(kind, undefined, [], folder);
+          if (task) {
+            tasks.push(task);
+          }
+          continue;
+        }
+        const file = selectVaPackageFile(kind, info);
+        if (!file) {
+          continue;
+        }
+        const task = makeTask(
+          kind,
+          file,
+          [],
+          folder,
+          undefined,
+          info.root ?? undefined,
+        );
         if (task) {
           tasks.push(task);
         }
@@ -731,7 +965,7 @@ class VaTaskProvider implements vscode.TaskProvider {
     return tasks;
   }
 
-  resolveTask(task: vscode.Task): vscode.ProviderResult<vscode.Task> {
+  async resolveTask(task: vscode.Task): Promise<vscode.Task | undefined> {
     const definition = task.definition as VaTaskDefinition;
     const kind = definition.task;
     if (!kind || !["build", "check", "test", "bench", "run"].includes(kind)) {
@@ -745,7 +979,16 @@ class VaTaskProvider implements vscode.TaskProvider {
     if (file && folder && !path.isAbsolute(file)) {
       file = path.join(folder.uri.fsPath, file);
     }
-    const resolved = makeTask(kind, file, definition.args ?? [], folder);
+    // A tasks.json entry naming a file runs that file; one without
+    // resolves through the compiler's package query.
+    const resolved = file
+      ? makeTask(kind, file, definition.args ?? [], folder)
+      : await makePackageTask(
+          kind,
+          folder,
+          folder?.uri.fsPath,
+          definition.args ?? [],
+        );
     if (!resolved) {
       return undefined;
     }

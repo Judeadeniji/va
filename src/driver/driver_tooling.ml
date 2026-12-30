@@ -180,6 +180,30 @@ let lint config =
               warnings;
             if warnings <> [] && config.Cli.check_only then exit 1)
 
+(* Package template layout: the convention entry [main.va] sits beside
+   [va.toml] (no [entry] key needed), and [src/] holds the package's
+   other code as flat modules. [va init] preserves whatever entry a
+   directory already has (a flat [src/main.va] or [src/lib.va] from the
+   old layout, or a [lib.va]/[index.va] beside the manifest) instead of
+   adding a second entry that would make the package ambiguous. *)
+let template_manifest name =
+  Printf.sprintf
+    "name = \"%s\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[dependencies]\n"
+    name
+
+let template_main =
+  "fn main(): i32 {\n    const answer = 42\n    return answer - 42\n}\n"
+
+let write_new_file path text =
+  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc text)
+
+let existing_entry root =
+  List.find_opt
+    (fun rel ->
+      let path = Filename.concat root rel in
+      Sys.file_exists path && not (Sys.is_directory path))
+    [ "main.va"; "lib.va"; "index.va"; "src/main.va"; "src/lib.va" ]
+
 let new_package config =
   match config.Cli.source with
   | None ->
@@ -192,21 +216,8 @@ let new_package config =
       if Sys.file_exists name then fail config (name ^ " already exists");
       Unix.mkdir name 0o755;
       Unix.mkdir (Filename.concat name "src") 0o755;
-      Out_channel.with_open_bin (Filename.concat name "va.toml") (fun oc ->
-          Printf.fprintf oc
-            "name = \"%s\"\n\
-             version = \"0.1.0\"\n\
-             edition = \"2026\"\n\n\
-             [dependencies]\n"
-            name);
-      Out_channel.with_open_bin
-        (Filename.concat (Filename.concat name "src") "main.va")
-        (fun oc ->
-          Out_channel.output_string oc
-            "fn main(): i32 {\n\
-            \    const answer = 42\n\
-            \    return answer - 42\n\
-             }\n");
+      write_new_file (Filename.concat name "va.toml") (template_manifest name);
+      write_new_file (Filename.concat name "main.va") template_main;
       let on = Driver_style.enabled config.Cli.color Unix.stdout in
       Printf.printf "%s %s\n"
         (Driver_style.success on "created package")
@@ -227,19 +238,17 @@ let init_package config =
      ^ "`: use lowercase letters, digits, `-`, or `_`, starting with a letter");
   if Sys.file_exists "va.toml" then
     fail config "va.toml already exists in this directory";
-  Out_channel.with_open_bin "va.toml" (fun oc ->
-      Printf.fprintf oc
-        "name = \"%s\"\n\
-         version = \"0.1.0\"\n\
-         edition = \"2026\"\n\n\
-         [dependencies]\n"
-        name);
+  if Sys.file_exists "src" && not (Sys.is_directory "src") then
+    fail config
+      "src already exists and is not a directory, so va init cannot create the \
+       flat src/ code directory. Rename that file, then run va init again";
+  write_new_file "va.toml" (template_manifest name);
   if not (Sys.file_exists "src") then Unix.mkdir "src" 0o755;
-  let main_path = Filename.concat "src" "main.va" in
-  if not (Sys.file_exists main_path) then
-    Out_channel.with_open_bin main_path (fun oc ->
-        Out_channel.output_string oc
-          "fn main(): i32 {\n    const answer = 42\n    return answer - 42\n}\n");
+  (* Preserve an existing entry exactly as it is; only a directory with
+     no entry at all gets the convention [main.va] beside [va.toml]. *)
+  (match existing_entry "." with
+  | Some _ -> ()
+  | None -> write_new_file "main.va" template_main);
   let on = Driver_style.enabled config.Cli.color Unix.stdout in
   Printf.printf "%s %s\n"
     (Driver_style.success on "initialized package")

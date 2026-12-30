@@ -63,6 +63,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
     remove         Remove a dependency
     update         Resolve and lock dependencies
     publish        Publish this package to a registry
+    package        Show resolved package entry points
   
   Meta:
     completions    Print shell completions
@@ -124,6 +125,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
     remove         Remove a dependency
     update         Resolve and lock dependencies
     publish        Publish this package to a registry
+    package        Show resolved package entry points
   
   Meta:
     completions    Print shell completions
@@ -188,6 +190,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   $ mkdir existing && cd existing && ../../../src/main.exe init && ls && ../../../src/main.exe run; echo exit=$?
   initialized package existing
   next: va run
+  main.va
   src
   va.toml
   exit=0
