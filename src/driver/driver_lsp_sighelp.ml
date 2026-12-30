@@ -213,4 +213,44 @@ let signature_help ~cache ?(roots = []) ~documents ~uri target text offset =
                   ("activeSignature", JNum 0.0);
                   ("activeParameter", JNum (float_of_int active));
                 ]
-          | _ -> JNull))
+          | _ -> (
+              (* The panic family resolves to no declaration; the
+                 catalogue answers unless a user declaration with
+                 the same name shadowed it above. *)
+              match callee with
+              | [ name ] -> (
+                  match Driver_lsp_builtins.find name with
+                  | Some builtin when builtin.params <> [] ->
+                      let active =
+                        min commas (List.length builtin.params - 1)
+                      in
+                      JObj
+                        [
+                          ( "signatures",
+                            JArr
+                              [
+                                JObj
+                                  [
+                                    ("label", JStr builtin.signature);
+                                    ( "parameters",
+                                      JArr
+                                        (List.map
+                                           (fun param ->
+                                             JObj [ ("label", JStr param) ])
+                                           builtin.params) );
+                                    ( "documentation",
+                                      JObj
+                                        [
+                                          ("kind", JStr "markdown");
+                                          ( "value",
+                                            JStr
+                                              (Driver_lsp_builtins
+                                               .hover_markdown builtin) );
+                                        ] );
+                                  ];
+                              ] );
+                          ("activeSignature", JNum 0.0);
+                          ("activeParameter", JNum (float_of_int active));
+                        ]
+                  | _ -> JNull)
+              | _ -> JNull)))

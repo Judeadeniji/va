@@ -275,7 +275,16 @@ let general_items ~cache ?(roots = []) ~documents ~uri target text =
         Driver_lsp_item.item ~label:name ~kind:7 ~detail:"builtin type" ())
       builtin_types
   in
-  decl_items @ local_items @ type_items @ keyword_items
+  (* The panic family needs no import and has no declaration, so
+     nothing else offers it. A user declaration with the same name
+     shadows it and wins the slot. *)
+  let builtin_items =
+    Driver_lsp_builtins.all
+    |> List.filter (fun (builtin : Driver_lsp_builtins.t) ->
+        not (List.mem builtin.name !seen))
+    |> List.map Driver_lsp_item.builtin_fn_item
+  in
+  decl_items @ local_items @ type_items @ builtin_items @ keyword_items
   @ Driver_lsp_autoimport.items ~roots ~documents ~uri target text
 
 (* The dot the cursor is completing after, and the partial word after

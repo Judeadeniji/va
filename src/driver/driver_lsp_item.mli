@@ -54,6 +54,10 @@ val builtin_item :
     [len] on a string or slice. The doc rides in [data] because there is no
     declaration for resolve to re-read. *)
 
+val builtin_fn_item : Driver_lsp_builtins.t -> Driver_lsp_json.json
+(** Item for a compiler-known name such as [assert], inserting the call snippet.
+    Signature and doc ride in [data] for resolve. *)
+
 val intrinsic_item : Driver_lsp_intrinsics.t -> Driver_lsp_json.json
 (** Item for an [@intrinsic], inserting the name and argument snippet. The [@]
     the user typed stays. *)

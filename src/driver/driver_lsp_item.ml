@@ -109,6 +109,20 @@ let builtin_item ~label ~kind ~detail ~doc =
          ])
     ()
 
+let builtin_fn_item (builtin : Driver_lsp_builtins.t) =
+  item ~label:builtin.name
+    ~kind:(if builtin.params = [] then 14 else 3)
+    ~detail:builtin.signature ~insert:builtin.snippet ~snippet:true
+    ~data:
+      (JObj
+         [
+           ("va", JStr "builtin");
+           ("name", JStr builtin.name);
+           ("detail", JStr builtin.signature);
+           ("doc", JStr builtin.doc);
+         ])
+    ()
+
 let intrinsic_item (intrinsic : Driver_lsp_intrinsics.t) =
   item ~label:intrinsic.name ~kind:3 ~detail:intrinsic.signature
     ~insert:intrinsic.snippet ~snippet:true

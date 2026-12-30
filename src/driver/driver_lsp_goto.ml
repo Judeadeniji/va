@@ -164,6 +164,16 @@ let hover ~cache ~roots ~documents ~target ~uri text offset =
       | Some (intrinsic, start, stop) ->
           Driver_lsp_intrinsics.hover_json text intrinsic start stop
       | None -> (
+          (* The panic family has no declaration to resolve to.
+             A user declaration with the same name shadows it, so
+             the catalogue only answers when resolution found
+             nothing. *)
+          let builtin_hover () =
+            match Driver_lsp_builtins.at target text offset with
+            | Some (builtin, start, stop) ->
+                Driver_lsp_builtins.hover_json text builtin start stop
+            | None -> JNull
+          in
           match
             Driver_lsp_refs.target_at ~roots ~documents ~target uri text offset
           with
@@ -231,13 +241,16 @@ let hover ~cache ~roots ~documents ~target ~uri text offset =
                       );
                       ("range", Driver_lsp_pos.range_json text start stop);
                     ]
-              | None -> JNull)
-          | None -> JNull))
+              | None -> builtin_hover ())
+          | None -> builtin_hover ()))
 
 let definition ~roots ~documents ~target ~uri text offset =
-  (* Intrinsics have no source declaration. Null is deliberate:
-     hover carries the signature, and a fake location would send
-     the user somewhere meaningless. *)
+  (* Intrinsics and the panic family have no source declaration.
+     Null is deliberate: hover carries the signature, and a fake
+     location would send the user somewhere meaningless. A user
+     declaration shadowing a builtin name still resolves below,
+     because the guard only fires when resolution would find no
+     declaration of its own; the catalogue check runs after. *)
   if Driver_lsp_intrinsics.at text offset <> None then JNull
   else
     match

@@ -370,8 +370,11 @@ let tokens_of ~uri target text =
                         decl_mods ~declaration:false decl )
                 | None ->
                     if is_builtin_type name then Some (t_type, m_default_library)
-                    else if (name = "panic" || name = "assert") && called then
-                      Some (t_function, m_default_library)
+                    else if
+                      (name = "panic" || name = "assert"
+                     || name = "debug_assert")
+                      && called
+                    then Some (t_function, m_default_library)
                     else if
                       is_capitalized name && Hashtbl.mem variant_names name
                     then Some (t_enum_member, m_readonly)
