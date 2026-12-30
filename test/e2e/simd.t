@@ -335,3 +335,24 @@ program is its companion.
   > EOF
   $ ../../src/main.exe check badreduce.va 2>&1 | head -1
   error[E0318]: @reduce_add takes a vector of numeric lanes, got vec(bool, 4)
+
+A panicking vector load or reduction runs deferred cleanup, like a
+panicking index.
+
+  $ cat > vecdefer.va <<'EOF'
+  > const fmt = @import("fmt")
+  > fn load(xs: []const f32): f32 {
+  >     defer { _ = fmt.println("deferred", []) }
+  >     const v = @vec_load(vec(f32, 4), xs, 0)
+  >     return v[0]
+  > }
+  > fn main(): i32 {
+  >     const xs: [2]f32 = [1.0, 2.0]
+  >     _ = load(xs[0..2])
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe run vecdefer.va > out.txt 2>&1; echo "exit=$?"; head -2 out.txt
+  exit=101
+  deferred
+  thread 0 panicked: index out of bounds: vector offset 0 with 4 lanes exceeds slice length 2 at vecdefer.va:4:15
