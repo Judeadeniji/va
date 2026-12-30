@@ -256,6 +256,7 @@ let declarations ?(uri = "") target text =
                 (match f.fowner with
                 | Some _ -> Some f.fname.name
                 | None -> None)
+              ?parent:(A.owner_base_name f.fowner)
               ();
           ]
       | A.Item_struct s ->

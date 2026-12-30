@@ -101,3 +101,70 @@ Same-package direct backing call is rejected, not only cross-package:
   > EOF
   $ ../../src/main.exe check same_pkg.va 2>/dev/null; echo exit=$?
   exit=1
+
+Method visibility: private is module-only, pub(package) is package-only,
+pub crosses packages:
+
+  $ mkdir -p pkg/src other
+  $ cat > pkg/va.toml <<'TOML'
+  > name = "pkg"
+  > version = "0.1.0"
+  > edition = "2026"
+  > entry = "lib.va"
+  > [dependencies]
+  > TOML
+  $ cat > pkg/lib.va <<'VA'
+  > const inner = @import("./src/inner")
+  > pub const Thing = inner.Thing
+  > pub const make = inner.make
+  > VA
+  $ cat > pkg/src/inner.va <<'VA'
+  > pub struct Thing { pub n: i32 }
+  > pub fn make(): Thing { return Thing { n: 1 } }
+  > fn Thing.secret(self: Thing): i32 { return self.n + 1 }
+  > pub(package) fn Thing.packaged(self: Thing): i32 { return self.n + 2 }
+  > pub fn Thing.open(self: Thing): i32 { return self.secret() + self.packaged() }
+  > VA
+  $ cat > pkg/src/use.va <<'VA'
+  > const inner = @import("./inner")
+  > pub fn go(): i32 { const t = inner.make()
+  >  return t.packaged() }
+  > VA
+  $ ../../src/main.exe check pkg/src/use.va; echo exit=$?
+  exit=0
+  $ cat > pkg/src/bad.va <<'VA'
+  > const inner = @import("./inner")
+  > pub fn go(): i32 { const t = inner.make()
+  >  return t.secret() }
+  > VA
+  $ ../../src/main.exe check pkg/src/bad.va 2>/dev/null; echo exit=$?
+  exit=1
+  $ cat > other/va.toml <<'TOML'
+  > name = "other"
+  > version = "0.1.0"
+  > edition = "2026"
+  > entry = "main.va"
+  > [dependencies]
+  > pkg = { path = "../pkg" }
+  > TOML
+  $ cat > other/main.va <<'VA'
+  > const pkg = @import("pkg")
+  > fn main(): i32 { const t = pkg.make()
+  >  return t.open() }
+  > VA
+  $ ../../src/main.exe run other/main.va; echo exit=$?
+  exit=5
+  $ cat > other/badpkg.va <<'VA'
+  > const pkg = @import("pkg")
+  > fn main(): i32 { const t = pkg.make()
+  >  return t.packaged() }
+  > VA
+  $ ../../src/main.exe check other/badpkg.va 2>/dev/null; echo exit=$?
+  exit=1
+  $ cat > other/badpriv.va <<'VA'
+  > const pkg = @import("pkg")
+  > fn main(): i32 { const t = pkg.make()
+  >  return t.secret() }
+  > VA
+  $ ../../src/main.exe check other/badpriv.va 2>/dev/null; echo exit=$?
+  exit=1
