@@ -305,6 +305,21 @@ storage; `clear()` drops the elements and keeps the storage;
 forge or to mistake for the element count, so `view()` is how you
 reach the elements.
 
+One element type is not supported yet. A must-consume handle, such
+as `fs.File`, `process.Child`, `backdrop.CancelSource`,
+`backdrop.OwnedBackdrop`, `thread.JoinHandle(i64)`, or a `sync`
+handle, cannot be a list element, and neither can a struct, tuple,
+optional, or other type that contains one. Forming
+`collections.List(fs.File)` is rejected with error E0517 wherever
+the type is written, including inside an `unsafe` block, because a
+list cannot preserve the obligation to finish each handle exactly
+once: a handle could be forgotten inside the list or copied out of
+it and finished twice. Keep each handle in its own named binding,
+or in a struct or tuple with a named field for each handle, and
+finish each one explicitly. A dynamic count of handles, such as a
+connection pool, has no lawful spelling yet. That is a current
+limitation, not the intended final model.
+
 ```va
 const fmt = @import("fmt")
 const heap = @import("heap")
@@ -467,6 +482,17 @@ the caller must keep that buffer alive and must not write it
 behind the map. A buffer-backed map that fills up returns
 `OutOfMemory` from `put` rather than growing, so size the buffer for the job: the map grows or fails when
 the load would pass about seventy percent.
+
+The same limitation as lists applies to keys, values, and entries:
+a must-consume handle, or a type containing one, cannot be a map
+key or value, so `collections.Map(i64, fs.File)`,
+`collections.Map(fs.File, i64)`, and
+`collections.Entry(i64, fs.File)` are rejected with error E0517. A
+map cannot preserve the obligation to finish each handle exactly
+once, because a handle could be forgotten in the map, replaced
+without being finished, or copied out and finished twice. Keep
+each handle in its own named binding, or in a struct or tuple with
+a named field for each handle, and finish each one explicitly.
 
 ```va
 const fmt = @import("fmt")

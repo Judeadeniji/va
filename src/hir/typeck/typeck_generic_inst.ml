@@ -119,6 +119,7 @@ and value_args_of_call (t : template) (args : Ast.arg list) : Ast.arg list =
 
 and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
     string =
+  Typeck_container_gate.check_operation st t targs span;
   let key =
     "fn:" ^ t.tkey ^ ":" ^ String.concat "$" (List.map encode_ty targs)
   in
@@ -153,6 +154,7 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
         in
         let saved_env = st.env in
         st.env <- Some t;
+        st.span_stack <- span :: st.span_stack;
         let sig_ = ops.sig_ st (depth + 1) subst { t.tsig with Ast.params } in
         let locals =
           List.filter_map
@@ -163,6 +165,7 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
             sig_.params
         in
         let body = ops.block st (depth + 1) subst locals t.tbody in
+        st.span_stack <- List.tl st.span_stack;
         st.env <- saved_env;
         let item : Ast.item =
           {
@@ -184,16 +187,9 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
         st.fn_decls <- (name, sig_, body) :: st.fn_decls);
       name
 
-(* Sync payload classification at type formation (decision 0088):
-   the obvious shapes are rejected where the type is written;
-   struct-field shapes are checked again at construction/send with
-   full type information. *)
+(* Sync payload classification at type formation. *)
 and check_sync_type_arg st (t : template) targs span =
-  if
-    match t.tmodule with
-    | Some m -> m = "sync" || String.starts_with ~prefix:"sync/" m
-    | None -> false
-  then
+  if Typeck_container_gate.template_is "sync" t.tname t then
     let kind =
       match t.tname with
       | "Mutex" | "RwLock" | "OnceValue" -> Some `Crossable
@@ -320,9 +316,7 @@ and check_sync_type_arg st (t : template) targs span =
         | None -> ())
     | _ -> ()
 
-(* [sync.View(T)] (decision 0088): compiler-generated read-only twin.
-   Every reachable slice becomes [[]const View(E)] recursively, so a
-   [[]i32] field at any depth is read-only. Layout-identical to [T]. *)
+(* [sync.View(T)]: read-only twin, layout-identical to [T]. *)
 and view_ty st span seen (ty : Ast.ty) : Ast.ty =
   let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
   match ty.tdesc with
@@ -412,8 +406,9 @@ and view_ty st span seen (ty : Ast.ty) : Ast.ty =
 
 and instantiate_type ops st depth (t : template) (targs : Ast.ty list) span :
     Ast.ty =
+  Typeck_container_gate.check_formation st t targs span;
   check_sync_type_arg st t targs span;
-  if t.tmodule = Some "sync" && t.tname = "View" then
+  if Typeck_container_gate.template_is "sync" "View" t then
     match targs with
     | [ arg ] -> view_ty st span [] arg
     | _ -> ty_name "i32" span
@@ -439,7 +434,10 @@ and instantiate_type ops st depth (t : template) (targs : Ast.ty list) span :
           let subst =
             List.map2 (fun (pname, _) arg -> (pname, arg)) t.ttype_params targs
           in
-          match eval_type_body ops st depth t subst span with
+          st.span_stack <- span :: st.span_stack;
+          let evaluated = eval_type_body ops st depth t subst span in
+          st.span_stack <- List.tl st.span_stack;
+          match evaluated with
           | Some ty ->
               (* Cache only struct instantiations under their own name;
                other results are plain types and need no identity. *)

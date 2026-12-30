@@ -447,6 +447,16 @@ escape it: returning it, storing it somewhere outer, or passing it
 to a function the compiler cannot prove borrow-only are compile
 errors.
 
+A must-consume handle cannot be the payload of `Mutex(T)`,
+`RwLock(T)`, `OnceValue(T)`, `Frozen(T)`, or `View(T)`, and neither
+can a type that contains one. Forming `sync.Mutex(fs.File)` is
+rejected with error E0517, including inside an `unsafe` block,
+because the payload is copied out when it is read and discarded
+when the primitive is deinitialized, so the obligation to finish
+each handle exactly once cannot be preserved. Keep the handle in
+its own named binding and finish it explicitly, and share plain
+data through the primitive instead. This is a current limitation.
+
 ```va
 const sync = @import("sync")
 const backdrop = @import("backdrop")
@@ -506,7 +516,17 @@ message instead of blocking on capacity. `BytesChannel` copies byte
 messages up to a fixed maximum. Container values such as
 `collections.List(T)` cannot be channel elements or mutex payloads
 yet; send elements, use `BytesChannel`, or share a `Frozen`
-snapshot.
+snapshot. A file or child process cannot be a channel element
+either: `sync.Channel(fs.File)`, `sync.Channel(process.Child)`,
+and the matching `Sender`, `Receiver`, `UnboundedChannel`, and
+`SendError` forms are rejected with error E0517, because a file or
+child left queued when the receiver closes would be discarded
+without being finished, and one returned in a send error could be
+forgotten. Handles that are finished when a queued value is
+dropped, such as `backdrop.CancelSource` and
+`backdrop.OwnedBackdrop`, can be sent: `sync.Channel(backdrop.CancelSource)`
+is supported. Keep each file or child in its own named binding and
+finish it explicitly.
 
 The rest of the surface, with the exact constructor shapes:
 `Mutex(T)` also has `get(bd)`, `set(bd, value)`,

@@ -33,6 +33,7 @@ val expand :
     Va_base.Diagnostic.t list) ->
   ?imported:(string list * Typeck_generic_state.template) list ->
   ?alias_paths:(string list * string) list ->
+  ?decl_tys:(string * Va_syntax.Ast.ty list) list ->
   ?current_module:string ->
   Va_syntax.Ast.file ->
   result

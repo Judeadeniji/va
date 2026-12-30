@@ -40,6 +40,9 @@ type state = {
   mutable instantiations : (string * string * Va_base.Span.t) list;
   mutable count : int;
   mutable capped : bool;
+  decl_tys : (string * Ast.ty list) list;
+  mutable span_stack : Va_base.Span.t list;
+  mutable reported_formations : (string * Va_base.Span.t * string) list;
 }
 
 let max_instantiations = 256
@@ -162,7 +165,62 @@ let rec pretty_ty st (ty : Ast.ty) : string =
       ^ ")"
   | Ast.Ty_invalid -> "_"
 
+(* A module segment in its canonical forms names the same module as
+   the written alias: [.fs.<hash>] and the internal canonical
+   identity of the fs package both encode as [fs], so an annotated
+   [List(fs.File)] and the instantiation produced inside a generic
+   body are one type, not an identity mismatch. *)
+let canonical_segment name =
+  let stdlib_pkg_of_path path =
+    let segments = String.split_on_char '/' path in
+    let known pkg =
+      List.mem pkg
+        [
+          "backdrop";
+          "collections";
+          "debug";
+          "fmt";
+          "fs";
+          "heap";
+          "io";
+          "math";
+          "mem";
+          "os";
+          "process";
+          "string";
+          "sync";
+          "sys";
+          "testing";
+          "thread";
+          "time";
+        ]
+    in
+    let rec after_stdlib = function
+      | "stdlib" :: pkg :: _ when known pkg -> Some pkg
+      | _ :: rest -> after_stdlib rest
+      | [] -> None
+    in
+    match after_stdlib segments with
+    | Some _ as pkg -> pkg
+    | None -> (
+        match List.rev segments with
+        | _file :: "src" :: pkg :: _ when known pkg -> Some pkg
+        | ("lib.va" | "index.va") :: pkg :: _ when known pkg -> Some pkg
+        | _ -> None)
+  in
+  if String.length name > 0 && name.[0] = '\x00' then
+    let identity = String.sub name 1 (String.length name - 1) in
+    if String.contains identity '/' then
+      match stdlib_pkg_of_path identity with Some pkg -> pkg | None -> name
+    else identity
+  else if String.starts_with ~prefix:"." name then
+    match String.split_on_char '.' name with
+    | "" :: pkg :: _ :: _ -> pkg
+    | _ -> name
+  else name
+
 let encode_segment name =
+  let name = canonical_segment name in
   let clean =
     String.map
       (fun c ->

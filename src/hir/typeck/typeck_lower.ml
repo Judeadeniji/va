@@ -436,6 +436,56 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       ~type_pred:(Typeck_mem_gate.type_pred_of_ast layout_ctx)
       ~mem_gate:(Typeck_mem_gate.check_instantiation layout_ctx)
       ~imported:imported_template_paths ~alias_paths
+      ~decl_tys:
+        (let of_hir tys = List.map Typeck_container_gate.ast_of_hir_ty tys in
+         List.map
+           (fun (name, fields, _) ->
+             (name, of_hir (List.map (fun (f : Hir.field) -> f.Hir.fty) fields)))
+           prelim_decls.structs
+         @ List.map
+             (fun (name, _, variants, _) ->
+               ( name,
+                 of_hir
+                   (List.concat_map
+                      (fun (v : Hir.variant) ->
+                        List.map
+                          (fun (f : Hir.field) -> f.Hir.fty)
+                          v.Hir.vpayload)
+                      variants) ))
+             prelim_decls.enums
+         @ List.map (fun (name, ty) -> (name, [ ty ])) prelim_decls.aliases
+         @ List.concat_map
+             (fun (canonical, members) ->
+               List.filter_map
+                 (fun (m : Hir.member) ->
+                   match m.Hir.mem_kind with
+                   | Hir.Member_reexport { target_module; target_name } ->
+                       Some
+                         ( canonical ^ "\x00" ^ m.Hir.mem_name,
+                           of_hir
+                             [ Hir.Ty_named [ target_module; target_name ] ] )
+                   | _ -> None)
+                 members)
+             ctx_base.user_modules
+         @ List.map
+             (fun (name, fields) ->
+               ( name,
+                 of_hir (List.map (fun (f : Hir.field) -> f.Hir.fty) fields) ))
+             ctx_base.imported_structs
+         @ List.map
+             (fun (name, _, variants, _) ->
+               ( name,
+                 of_hir
+                   (List.concat_map
+                      (fun (v : Hir.variant) ->
+                        List.map
+                          (fun (f : Hir.field) -> f.Hir.fty)
+                          v.Hir.vpayload)
+                      variants) ))
+             ctx_base.imported_enums
+         @ List.map
+             (fun (name, ty, _) -> (name, of_hir [ ty ]))
+             ctx_base.imported_aliases)
       ?current_module:(if name = "main" then None else Some name)
       pruned
   in

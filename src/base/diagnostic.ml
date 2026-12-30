@@ -435,6 +435,12 @@ let registry =
        is fixed. Keep fields private, return no pointer, slice, or        \
        reference into internal state, and touch shared state only        \
        through synchronized operations." );
+    ( "E0517",
+      "This container cannot preserve the obligation to finish each handle it \
+       holds exactly once, so a handle inside it could be forgotten or copied \
+       out and finished twice. Keep each handle in its own named binding, or \
+       in a struct or tuple with a named field for each handle, and finish \
+       each one explicitly." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

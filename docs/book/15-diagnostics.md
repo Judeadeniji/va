@@ -435,6 +435,7 @@ let them decide.
 | `expected i32, found str` (E0300) | Wrong type, or a missing conversion. | Fix the value, or convert explicitly with `T(x)` or `@int_cast(x)`. |
 | `points into the current function call` (E0510) | Returning a slice or pointer into the frame. | Return a copy, or allocate with an allocator that outlives the call. |
 | `never finished on the exit path` (E0501) | Dropped `JoinHandle`, `OwnedBackdrop`, or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
+| `` `collections.List(fs.File)` is not supported yet `` (E0517) | A must-consume handle used as a container element, map key or value, sync payload, or channel element. | Keep each handle in its own named binding, or in a struct or tuple with a named field for each handle, and finish each one explicitly (chapters 11 and 12). |
 | `a backdrop.Backdrop view is frame-bound` (E0511) | Returning, storing, sending, or capturing a `Backdrop` view. | Keep the view in its frame and pass it down, or store an `OwnedBackdrop` and derive the view where it is used (chapter 12). |
 | `non-exhaustive switch` (E0316) | A case is missing. | Add the named case, or an `else` arm. |
 | `can finish without returning` (E0314) | A path falls off the end. | Add `return ...` on every path. |

@@ -41,7 +41,46 @@ let rec ops : ops =
   }
 
 let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
-    ?(alias_paths = []) ?current_module (file : Ast.file) : result =
+    ?(alias_paths = []) ?(decl_tys = []) ?current_module (file : Ast.file) :
+    result =
+  (* Local type aliases and re-export bindings, so the must-consume
+     container gate can see through [const Src = backdrop.CancelSource]
+     and [type Maybe = ?backdrop.CancelSource]. *)
+  let decl_tys =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_type_alias a -> Some (a.tname.name, [ a.tty ])
+        | Ast.Item_binding
+            {
+              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+              binit = Some init;
+              _;
+            } -> (
+            let path_of (e : Ast.expr) =
+              let rec go (e : Ast.expr) =
+                match e.edesc with
+                | Ast.Expr_name path -> Some path
+                | Ast.Expr_field (recv, field) ->
+                    Option.map (fun p -> p @ [ field ]) (go recv)
+                | _ -> None
+              in
+              go init
+            in
+            match init.edesc with
+            | Ast.Expr_type ty -> Some (id.name, [ ty ])
+            | Ast.Expr_name _ | Ast.Expr_field _ ->
+                Option.map
+                  (fun path ->
+                    ( id.name,
+                      [ { Ast.tdesc = Ast.Ty_name path; tspan = init.espan } ]
+                    ))
+                  (path_of init)
+            | _ -> None)
+        | _ -> None)
+      file.fitems
+    @ decl_tys
+  in
   let templates =
     List.filter_map
       (fun (item : Ast.item) ->
@@ -117,6 +156,9 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         instantiations = [];
         count = 0;
         capped = false;
+        decl_tys;
+        span_stack = [];
+        reported_formations = [];
       }
     in
     let items = List.map (ops.item st 0 []) file.fitems in
@@ -164,6 +206,9 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         instantiations = [];
         count = 0;
         capped = false;
+        decl_tys;
+        span_stack = [];
+        reported_formations = [];
       }
     in
     (* Validate templates: type parameters need a body, no extern, and

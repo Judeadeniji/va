@@ -37,6 +37,15 @@ type state = {
   mutable instantiations : (string * string * Va_base.Span.t) list;
   mutable count : int;
   mutable capped : bool;
+  decl_tys : (string * Ast.ty list) list;
+      (** Member types of named struct, enum, and alias declarations, keyed by
+          canonical identity or bare name. *)
+  mutable span_stack : Va_base.Span.t list;
+      (** Call spans of the generic instantiations being expanded, innermost
+          first. *)
+  mutable reported_formations : (string * Va_base.Span.t * string) list;
+      (** Container formations already reported by the must-consume container
+          gate: formation key, span, and type-argument key. *)
 }
 
 type subst = (string * Ast.ty) list
