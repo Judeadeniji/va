@@ -169,3 +169,25 @@ fn main(): i32 { return i32(step(1, 2)) + i32(fib(10)) }|}
     (contains ~needle:"__va_frame_push" boom);
   [%expect
     {| step_frame=false fib_frame=true fib_flag=true fib_direct=true boom_frame=true |}]
+
+(* Panic edges carry cold branch weights and panic reporting is cold,
+   but the hot frame push/pop machinery never is. *)
+let%expect_test "codegen cold panic paths" =
+  let ll =
+    Test_harness.llvm_ir_of_string ~target:Test_harness.default_target
+      "fn fib(n: i64): i64 { if n < 2 { return n } return fib(n - 1) + fib(n - \
+       2) }\n\
+       fn main(): i32 { return i32(fib(10)) }"
+  in
+  Printf.printf
+    "weights=%b prof=%b panic_set_cold=%b print_exit_cold=%b \
+     frame_push_cold=%b frame_pop_cold=%b\n"
+    (contains ~needle:"!\"branch_weights\", i32 1, i32 1000" ll)
+    (contains ~needle:", !prof !" ll)
+    (contains ~needle:"@__va_panic_set(ptr %msg" ll
+    && contains ~needle:") cold {" ll)
+    (contains ~needle:"@__va_panic_print_exit() cold noreturn" ll)
+    (contains ~needle:"@__va_frame_push(ptr %name, i64 %len) cold" ll)
+    (contains ~needle:"@__va_frame_pop() cold" ll);
+  [%expect
+    {| weights=true prof=true panic_set_cold=true print_exit_cold=true frame_push_cold=false frame_pop_cold=false |}]

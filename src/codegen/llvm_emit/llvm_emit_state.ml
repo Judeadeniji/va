@@ -16,6 +16,8 @@ type env = {
   sanitize_thread : bool;
   mutable dbg_next : int;
   mutable dbg_metas : (int * string) list;
+  mutable prof_metas : (int * string) list;
+  mutable panic_weights : int option;
 }
 
 type state = {
@@ -56,6 +58,17 @@ let dbg_meta env text =
   env.dbg_next <- id + 1;
   env.dbg_metas <- (id, text) :: env.dbg_metas;
   id
+
+let panic_weights env =
+  match env.panic_weights with
+  | Some id -> id
+  | None ->
+      let id = env.dbg_next in
+      env.dbg_next <- id + 1;
+      env.prof_metas <-
+        (id, "!{!\"branch_weights\", i32 1, i32 1000}") :: env.prof_metas;
+      env.panic_weights <- Some id;
+      id
 
 let line_col_of env span =
   match env.source with
@@ -179,8 +192,8 @@ let branch_on_with st cond unwind emit_panic =
   let panic_label = fresh_label st "panic" in
   let cont_label = fresh_label st "cont" in
   line st
-    (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" cond panic_label
-       cont_label);
+    (Printf.sprintf "  br i1 %s, label %%%s, label %%%s, !prof !%d" cond
+       panic_label cont_label (panic_weights st.env));
   line st (panic_label ^ ":");
   emit_panic ();
   (match unwind with
@@ -209,8 +222,8 @@ let call_panic_check st was_clear unwind =
   let panic_label = fresh_label st "unwind" in
   let cont_label = fresh_label st "cont" in
   line st
-    (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" both panic_label
-       cont_label);
+    (Printf.sprintf "  br i1 %s, label %%%s, label %%%s, !prof !%d" both
+       panic_label cont_label (panic_weights st.env));
   line st (panic_label ^ ":");
   (match unwind with
   | Some bid ->

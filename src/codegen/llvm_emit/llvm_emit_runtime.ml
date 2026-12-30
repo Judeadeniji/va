@@ -748,7 +748,7 @@ done:
   ret void
 }
 
-define internal void @__va_snapshot_frames() {
+define internal void @__va_snapshot_frames() cold {
 entry:
   %%depth = load i32, ptr @__va_frame_depth
   store i32 %%depth, ptr @__va_snap_depth
@@ -773,7 +773,7 @@ done_exit:
   ret void
 }
 
-define void @__va_set_panic_loc(ptr %%loc, i%d %%len) {
+define void @__va_set_panic_loc(ptr %%loc, i%d %%len) cold {
 entry:
   %%flag = load i32, ptr @__va_panic_flag
   %%already = icmp ne i32 %%flag, 0
@@ -809,7 +809,7 @@ entry:
         bits bits bits bits bits bits bits bits bits bits bits bits bits bits
         bits
       ^ Printf.sprintf
-          {|define void @__va_panic_print() {
+          {|define void @__va_panic_print() cold {
 entry:
   %%flush_status = call i32 @__va_host_stdout_flush()
   call void @__va_color_red()
@@ -866,14 +866,14 @@ done_exit:
   ret void
 }
 
-define void @__va_panic_print_exit() noreturn {
+define void @__va_panic_print_exit() cold noreturn {
 entry:
   call void @__va_panic_print()
   call void @__va_exit(i32 101)
   ret void
 }
 
-define void @__va_panic_set(ptr %%msg, i%d %%msglen, ptr %%fn, i%d %%fnlen) {
+define void @__va_panic_set(ptr %%msg, i%d %%msglen, ptr %%fn, i%d %%fnlen) cold {
 entry:
   %%flag = load i32, ptr @__va_panic_flag
   %%already = icmp ne i32 %%flag, 0

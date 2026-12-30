@@ -61,7 +61,7 @@ done:
   ret i64 %%next
 }
 
-define void @__va_panic_set_vec_bounds(i64 %%offset, i64 %%lanes, i64 %%len, ptr %%fn, i%d %%fnlen) {
+define void @__va_panic_set_vec_bounds(i64 %%offset, i64 %%lanes, i64 %%len, ptr %%fn, i%d %%fnlen) cold {
 entry:
   %%p1 = call i64 @__va_panic_buf_append(ptr @__va_panic_vec_buf, i64 0, ptr @__va_str_vec_bounds_1, i64 35)
   %%p2 = call i64 @__va_panic_buf_append_u64(ptr @__va_panic_vec_buf, i64 %%p1, i64 %%offset)
@@ -74,7 +74,7 @@ entry:
   ret void
 }
 
-define void @__va_panic_set_vec_bounds_signed(i64 %%offset, i64 %%lanes, i64 %%len, ptr %%fn, i%d %%fnlen) {
+define void @__va_panic_set_vec_bounds_signed(i64 %%offset, i64 %%lanes, i64 %%len, ptr %%fn, i%d %%fnlen) cold {
 entry:
   %%neg = icmp slt i64 %%offset, 0
   br i1 %%neg, label %%negative, label %%positive

@@ -5,7 +5,8 @@ module S = Llvm_emit_state
 module V = Llvm_emit_value
 module Abi = Llvm_emit_abi
 
-let main_wrapper ctx (m : Mir.module_) =
+let main_wrapper (env : S.env) (m : Mir.module_) =
+  let ctx = env.S.ctx in
   match
     List.find_opt (fun (fn : Mir.fn) -> fn.Mir.fname = "main") m.Mir.mfns
   with
@@ -58,8 +59,9 @@ let main_wrapper ctx (m : Mir.module_) =
                  i i);
             Buffer.add_string buf
               (Printf.sprintf
-                 "  br i1 %%bad.init%d, label %%panic.init%d, label %%ok.init%d\n"
-                 i i i);
+                 "  br i1 %%bad.init%d, label %%panic.init%d, label \
+                  %%ok.init%d, !prof !%d\n"
+                 i i i (S.panic_weights env));
             Buffer.add_string buf (Printf.sprintf "panic.init%d:\n" i);
             Buffer.add_string buf "  call void @__va_panic_print_exit()\n";
             Buffer.add_string buf "  ret i32 101\n";
@@ -111,7 +113,8 @@ let main_wrapper ctx (m : Mir.module_) =
       Buffer.add_string buf "}\n";
       Buffer.contents buf
 
-let extern_thunks ctx (m : Mir.module_) =
+let extern_thunks (env : S.env) (m : Mir.module_) =
+  let ctx = env.S.ctx in
   List.filter_map
     (fun (fn : Mir.fn) ->
       match fn.Mir.fextern with
@@ -341,7 +344,7 @@ let extern_thunks ctx (m : Mir.module_) =
                \  store i32 0, ptr @__va_panic_flag\n\
                 %s%s  %%flag = load i32, ptr @__va_panic_flag\n\
                \  %%bad = icmp ne i32 %%flag, 0\n\
-               \  br i1 %%bad, label %%panic, label %%ok\n\
+               \  br i1 %%bad, label %%panic, label %%ok, !prof !%d\n\
                 panic:\n\
                \  call void @__va_panic_print_exit()\n\
                 %sok:\n\
@@ -349,7 +352,7 @@ let extern_thunks ctx (m : Mir.module_) =
                (Abi.ret_decl_text ctx fn.Mir.fret)
                fn.Mir.fname
                (String.concat ", " !abi_params)
-               (Buffer.contents pre) call panic_ret ret)
+               (Buffer.contents pre) call (S.panic_weights env) panic_ret ret)
       | Some _ | None -> None)
     m.Mir.mfns
 
@@ -373,6 +376,8 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
       sanitize_thread = List.mem "thread" sanitize;
       dbg_next = 10;
       dbg_metas = [];
+      prof_metas = [];
+      panic_weights = None;
     }
   in
   let buf = Buffer.create 16384 in
@@ -410,12 +415,16 @@ let emit_module ?source ?(debug_info = false) ?(sanitize = []) ~target
           Buffer.add_char buf '\n')
     m.Mir.mfns;
   Buffer.add_buffer buf env.S.pending_defs;
-  List.iter (Buffer.add_string buf) (extern_thunks ctx m);
-  let wrapper = main_wrapper ctx m in
+  List.iter (Buffer.add_string buf) (extern_thunks env m);
+  let wrapper = main_wrapper env m in
   if wrapper <> "" then (
     Buffer.add_string buf wrapper;
     Buffer.add_char buf '\n';
     Buffer.add_string buf (Llvm_emit_start.emit target));
+  List.iter
+    (fun (id, text) ->
+      Buffer.add_string buf (Printf.sprintf "!%d = %s\n" id text))
+    (List.rev env.S.prof_metas);
   if debug_info then (
     let file = match source with Some (file, _) -> file | None -> "<input>" in
     let esc_file =

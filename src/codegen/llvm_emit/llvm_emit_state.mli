@@ -16,6 +16,8 @@ type env = {
   sanitize_thread : bool;
   mutable dbg_next : int;
   mutable dbg_metas : (int * string) list;
+  mutable prof_metas : (int * string) list;
+  mutable panic_weights : int option;
 }
 
 type state = {
@@ -36,6 +38,12 @@ type state = {
 
 val create : env -> Mir.fn -> state
 val dbg_meta : env -> string -> int
+
+val panic_weights : env -> int
+(** Metadata id of the shared cold-panic branch weights (1:1000), allocated once
+    per module. Panic edges carry it so layout keeps the hot path straight-line;
+    frame push/pop machinery is hot and never marked cold. *)
+
 val line_col_of : env -> Va_base.Span.t -> int * int
 val line : state -> string -> unit
 val fresh : state -> string

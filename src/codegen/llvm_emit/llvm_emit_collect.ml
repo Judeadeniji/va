@@ -319,6 +319,8 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                       sanitize_thread = false;
                       dbg_next = 0;
                       dbg_metas = [];
+                      prof_metas = [];
+                      panic_weights = None;
                     }
                   in
                   match instr.Mir.iresult with

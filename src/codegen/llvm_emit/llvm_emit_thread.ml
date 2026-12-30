@@ -829,7 +829,7 @@ entry:
   store atomic i32 0, ptr %lp release, align 4
   ret void
 }
-define void @__va_panic_snapshot(ptr %state) {
+define void @__va_panic_snapshot(ptr %state) cold {
 entry:
   %panic = load i32, ptr @__va_panic_flag
   %ispanic = icmp ne i32 %panic, 0
@@ -857,7 +857,7 @@ copy:
 done:
   ret void
 }
-define void @__va_panic_print_state(ptr %state) {
+define void @__va_panic_print_state(ptr %state) cold {
 entry:
   %msglenp = getelementptr i8, ptr %state, i64 2064
   %msglen = load i64, ptr %msglenp
