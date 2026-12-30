@@ -538,7 +538,13 @@ in hover, hints, completion, and symbols. Hovering a tuple index shows the membe
 `pair.1: backdrop.CancelSource`, index and slice expressions hover the same way, and completion
 after a tuple receiver offers its indices with their types. A type-value binding spells the type
 it names, `const Ints = collections.List(i32)`, and a union switch payload binding shows the case
-type, `ok: i32` or `err: ParseError`. Hovering a struct shows its shape, fields with visibility
+type, `ok: i32` or `err: ParseError`. Inside a generic function or method, hints name the
+type parameter itself: in `fn process(T: type, value: T)`, `const copy = value` reads
+`copy: T` and `var items = collections.List(T).on_buf(buf)` reads
+`items: collections.List(T)`, whether or not any call in the file instantiates `process`
+yet, and instantiating it with several types does not stack several hints on one binding.
+A generic function or method with no written return type shows the inferred one the same
+way, as in `fn wrap_id(T: type, value: T): T` rendered by the editor. Hovering a struct shows its shape, fields with visibility
 and types, and hovering an enum or error enum lists its variants with payloads; a shape longer
 than 12 fields or variants truncates with a count of the rest. An import binding shows a
 `: module` inlay hint, and hovering it lists the module's public members. Annotated declarations get no
