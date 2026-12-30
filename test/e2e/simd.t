@@ -203,3 +203,60 @@ the pass case is its unaligned-offset companion.
   > EOF
   $ ../../src/main.exe run rawok.va; echo "exit=$?"
   exit=42
+
+SIMD stage 2, part 2: shuffle with a -1 zero lane, and select.
+
+  $ cat > shuffle.va <<'EOF'
+  > fn main(): i32 {
+  >     const a = vec(i32, 4) { 1, 2, 3, 4 }
+  >     const b = vec(i32, 4) { 5, 6, 7, 8 }
+  >     const s = @shuffle(a, b, [0, 5, -1, 2])
+  >     if s[0] != 1 || s[1] != 6 || s[2] != 0 || s[3] != 3 { return 1 }
+  >     const wide = @shuffle(a, b, [0, 1, 2, 3, 4, 5, 6, 7])
+  >     if wide[0] != 1 || wide[7] != 8 { return 2 }
+  >     const narrow = @shuffle(a, b, [7, -1])
+  >     if narrow[0] != 8 || narrow[1] != 0 { return 3 }
+  >     comptime const mask: [4]i32 = [3, 2, 1, 0]
+  >     const rev = @shuffle(a, b, mask)
+  >     if rev[0] != 4 || rev[3] != 1 { return 4 }
+  >     const m = vec(bool, 4) { true, false, true, false }
+  >     const n = vec(bool, 4) { false, false, false, true }
+  >     const ms = @shuffle(m, n, [0, 7, -1, 1])
+  >     if !ms[0] || !ms[1] || ms[2] || ms[3] { return 5 }
+  >     const picked = @select(a < @splat(vec(i32, 4), 3), a, b)
+  >     if picked[0] != 1 || picked[1] != 2 || picked[2] != 7 || picked[3] != 8 { return 6 }
+  >     const mpicked = @select(m, m, n)
+  >     if !mpicked[0] || mpicked[1] || !mpicked[2] || !mpicked[3] { return 7 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run shuffle.va; echo "exit=$?"
+  exit=42
+  $ cat > badshuffle.va <<'EOF'
+  > fn main(): i32 {
+  >     const a = vec(i32, 4) { 1, 2, 3, 4 }
+  >     const s = @shuffle(a, a, [0, 8, -1, 2])
+  >     return s[0]
+  > }
+  > EOF
+  $ ../../src/main.exe check badshuffle.va 2>&1 | head -1
+  error[E0318]: @shuffle lane index 8 is out of range: use -1 for a zero lane or an index from 0 to 7
+  $ cat > runtimemask.va <<'EOF'
+  > fn pick(mask: [4]i32): i32 {
+  >     const a = vec(i32, 4) { 1, 2, 3, 4 }
+  >     const s = @shuffle(a, a, mask)
+  >     return s[0]
+  > }
+  > fn main(): i32 { return pick([0, 1, 2, 3]) }
+  > EOF
+  $ ../../src/main.exe check runtimemask.va 2>&1 | head -1
+  error[E0318]: @shuffle mask must be a compile-time list of lane indices, for example @shuffle(a, b, [0, 5, -1, 2])
+  $ cat > oddmask.va <<'EOF'
+  > fn main(): i32 {
+  >     const a = vec(i32, 4) { 1, 2, 3, 4 }
+  >     const s = @shuffle(a, a, [0, 1, 2])
+  >     return s[0]
+  > }
+  > EOF
+  $ ../../src/main.exe check oddmask.va 2>&1 | head -1
+  error[E0318]: vector lane count must be a power of two between 2 and 64, got 3

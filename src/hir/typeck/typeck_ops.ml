@@ -662,7 +662,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
   in
   let vec_result =
     match name with
-    | "vec_load" | "vec_store" ->
+    | "vec_load" | "vec_store" | "shuffle" | "select" ->
         Typeck_ops_vec.check ctx span name ty_arg args hargs
     | _ -> None
   in
@@ -889,7 +889,7 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span "@drop_value requires an unsafe block";
         Hir.Ty_void
-    | "vec_load" | "vec_store" -> (
+    | "vec_load" | "vec_store" | "shuffle" | "select" -> (
         match vec_result with Some (t, _, _) -> t | None -> Hir.Ty_invalid)
     | "splat" -> (
         match (ty_arg, hargs) with

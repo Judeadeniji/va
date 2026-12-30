@@ -163,6 +163,20 @@ let all =
          in every mode, and the slice must not be read-only. No alignment is \
          required; an unaligned offset is defined."
       ~snippet:"vec_store($1, $2, $3)" ();
+    make ~name:"shuffle"
+      ~signature:"@shuffle(a: vec(T, N), b: vec(T, N), mask: [M]i32): vec(T, M)"
+      ~doc:
+        "Build a vector by picking lanes from a (indices 0 to N-1) and b \
+         (indices N to 2N-1). The mask is a compile-time list whose length M \
+         is a power of two from 2 to 64; a -1 lane is a zero lane."
+      ~snippet:"shuffle($1, $2, [$3])" ();
+    make ~name:"select"
+      ~signature:
+        "@select(mask: vec(bool, N), a: vec(T, N), b: vec(T, N)): vec(T, N)"
+      ~doc:
+        "Pick each lane from a where the mask lane is true, and from b where \
+         it is false."
+      ~snippet:"select($1, $2, $3)" ();
     make ~name:"ptr_cast"
       ~signature:"@ptr_cast(p: *U or integer): *T or integer"
       ~doc:

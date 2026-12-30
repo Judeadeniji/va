@@ -595,7 +595,13 @@ and parse_intrinsic ps st =
           match S.peek_kind st with
           | Token.Punct
               (Token.LBracket | Token.Star | Token.Question | Token.LBrace)
-          | Token.Keyword (Token.Fn | Token.Error) ->
+            when acc = [] ->
+              (* A leading [ or * starts a type only in first position;
+                 later arguments are values, such as the @shuffle lane
+                 mask list. *)
+              let ty = ps.S.p_type st in
+              mk (Ast.Expr_type ty) ty.Ast.tspan
+          | Token.Keyword (Token.Fn | Token.Error) when acc = [] ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
           | Token.Ident when type_first ->
