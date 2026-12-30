@@ -506,7 +506,12 @@ item resolves its documentation, the same hover form and doc comment hover shows
 go-to-definition) follows imports into the defining file, including standard library members such
 as `fmt.println`, and clicking an import alias opens the imported file. Hover shows the signature
 and doc comment from the definition. Intrinsics are the exception: they have no source definition,
-so ctrl-click on one does nothing and hover is the documentation.
+so ctrl-click on one does nothing and hover is the documentation. The panic family is the same:
+`assert`, `debug_assert`, and `panic` need no import and have no declaration to jump to, so hover
+shows the signature, as in `fn assert(cond: bool, msg: str): void`, completion offers them with
+call snippets, and signature help and parameter-name hints work at their call sites. Hovering
+`unreachable` shows `unreachable: never`. A declaration of your own with one of these names
+shadows the builtin, and hover and ctrl-click go to your declaration instead.
 
 Enums and error enums get the same treatment as functions. Hovering a variant, whether at
 its declaration, a qualified use such as `Color.Green`, a shorthand use such as `.Green`, a
