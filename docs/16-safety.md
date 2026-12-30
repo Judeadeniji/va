@@ -57,7 +57,7 @@ must-consume handles where they exist, private fields, quarantine, and
 
 **Implementation status.** The promise is not yet fully met. The remaining
 open items are named in this chapter and collected in "Open items" below:
-untested frame-escape routes, `verify_ub_free` coverage, pointer provenance (blocked pending a design
+`verify_ub_free` coverage, pointer provenance (blocked pending a design
 document), the Send/Sync split (deferred), and the remaining handle and
 allocator-copy holes named under "Resource handles" and "Open items".
 (The 2026-12-30 overflow ruling is implemented and landed; see D-SAF-2.)
@@ -75,7 +75,7 @@ named in "Allocation and invalidation" and "Resource handles") is now
 freeing them. The updated exact guarantee is:
 
 Compiler-checked operations (bounds, slicing, checked arithmetic, division,
-copy lengths, frame escape in the tested routes, capture classification)
+copy lengths, frame escape, capture classification)
 panic or fail to compile instead of invoking undefined behavior. Manual
 allocator ownership is a contract, not a proof, but the operations that
 invalidate storage now sit behind `unsafe`: double free, use after free,
@@ -454,27 +454,60 @@ cannot prove the store dies with the frame, it rejects. There is no
 lifetime inference and no borrow checker; the rule is a sink rule on
 frame-reference-containing values.
 
-**Implementation status.** Tested routes are rejected with E0510: direct
-return, return inside tuple, struct, general union, and container, escape
-through out-parameter pointers and containers passed by pointer, unscoped
-spawn capture, returning a fixed allocator, returning `io.slice_reader` /
-`io.fixed_writer` views of a frame buffer, and closure-capture return.
-Untested routes, which must not be claimed closed, are: storing a frame
-slice in a module global, a heap container element, a `Map` value, or a
-struct field of a heap object; `defer`/`errdefer` bodies and panic-unwind
-paths capturing frame places that outlive through a stored closure; a child
-thread returning a slice of the parent frame through `join()` after scope
-exit and a detached child holding a scope capture; channel send of a frame
-slice; compile-time-materialized values containing frame references; and
-escape-summary propagation through generic instantiations and
-type-function-produced types (tested for `List` views only). An escape
-inventory with a proof program per route is open work, ahead of any claim
-that this section is fully implemented. `io.BufReader.on_buf` does not
-exist yet; when it lands it must inherit the escape summary, with the
-return program as its proof test.
+**Implementation status.** The escape inventory is complete as of
+2026-12-30: every route below has a proof program in-tree, in
+`test/test_mir_escape.ml` (in-memory routes) or
+`test/e2e/escape_inventory.t` (heap, channel, and runtime routes).
+Rejected with E0510: direct return; return inside tuple, struct,
+nested aggregate, array, optional, error union, general union, enum
+payload, and switch payload; generic identity and generic method
+results; type-function-produced wrappers; closure-capture return and
+closure stored in an aggregate or a global; escape through
+out-parameter pointers, including a store into a local destination
+that is then returned; module global stores, directly and through a
+helper; `defer` and `errdefer` bodies storing outward, and a defer
+body pushing a frame slice into a returned container; heap container
+elements (`List` push, append, and set), `Map` values, and heap
+object fields through `mem.create_init`, `mem.alloc_slice_init`,
+`mem.dupe` of reference-carrying elements, and `mem.copy` into a heap
+slice, in each case by tainting the container so returning it is
+rejected while using it inside the frame stays legal; a slice
+allocated from a frame fixed allocator; returning a fixed allocator;
+returning `io.slice_reader` / `io.fixed_writer` views of a frame
+buffer; casts of a frame slice; and compile-time-materialized values
+containing frame references. Rejected by capture classification
+(E0514): unscoped spawn capture and argument, a scope child returning
+a parent-frame slice through `join()`, and a detached scope child
+holding a `var` capture. A detached scope child holding a `const`
+capture is sound, not rejected: detach inside `thread.scope` does not
+unregister the child, and the scope joins it before exit, which the
+inventory proves at runtime. Rejected by channel classification
+(E0515): channel send of a frame slice, directly and through a
+helper, because a channel element type containing a slice is not
+admitted at all.
+`io.BufReader.on_buf` does not exist yet; when it lands it must
+inherit the escape summary, with the return program as its proof
+test.
 
-**Verification.** UB ledger use-after-return inventory (2026-12-29), tested
-and untested lists; E0510 in `src/base/diagnostic.ml`.
+The inventory found and closed real holes, all in summary
+propagation: summaries were keyed by name with the generic
+instantiation suffix stripped, so every `List` method shared one
+summary and a user function named `dupe` inherited the `mem`
+summary; the four summaries were computed in separate capped
+fixpoints, so deep call chains and flows through a call result into
+an out-parameter or a global were under-approximated; a store into a
+local container did not taint it, so heap container elements, map
+values, and out-parameter stores escaped by returning the container;
+allocation helpers were special-cased to a fresh result, so
+`create_init` of a frame-carrying value and slices allocated from a
+frame fixed allocator escaped; and casts dropped provenance.
+Summaries are now keyed by full function name, computed together to
+a fixpoint, and a store through a local destination taints its
+origin slot and every alias of it.
+
+**Verification.** UB ledger use-after-return inventory (2026-12-29);
+proof programs in `test/test_mir_escape.ml` and
+`test/e2e/escape_inventory.t`; E0510 in `src/base/diagnostic.ml`.
 
 ### Slices
 
@@ -1074,13 +1107,13 @@ decision 0090 (`74437ba`). Test files named in this chapter:
 The no-UB promise is not met while any of these stand. Order follows the
 2026-12-30 reconciliation: this specification first, then the provenance
 design, the audit of landed invalidation and private-field work against
-its proof obligations, the escape inventory, the Reader/Writer and
+its proof obligations, the Reader/Writer and
 allocation API audits, IR verification, and the Send/Sync
 investigation.
 
 | Item | State |
 | --- | --- |
-| Frame-escape untested routes | Inventory open, routes listed under "Frame escape" |
+| Frame-escape inventory | Complete 2026-12-30: proof program per route in `test/test_mir_escape.ml` and `test/e2e/escape_inventory.t`; holes found and closed are listed under "Frame escape" |
 | Pointer provenance model | Blocked pending full design document, no implementation authorized |
 | Send/Sync split | Deferred, decision 0086 single classification authoritative |
 | Close/wait consume-on-error (O11) | Implemented, must-consume handles, commits `9c5bc60`, `148726d`, `6b46282` |

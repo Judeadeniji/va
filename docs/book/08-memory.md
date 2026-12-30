@@ -127,6 +127,26 @@ error[E0510]: `data` points into the current function call and cannot escape via
 
 `unsafe` does not switch escape analysis off. It permits specific operations, listed later in this chapter; letting frame memory dangle is never one of them.
 
+Putting a frame slice inside a heap container does not launder it. The container becomes frame-bound the moment the slice goes in, so returning the container is rejected, while using it inside the call is fine:
+
+```va-fragment
+const heap = @import("heap")
+const collections = @import("collections")
+
+fn leak(): collections.List([]i32) | error {
+    var data = [1, 2, 3]
+    var xs = collections.List([]i32).init(heap.page())
+    xs.push(data[0..3])?
+    return xs
+}
+```
+
+```text
+error[E0510]: `data` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
+```
+
+The same taint follows the value through helpers, generics, optionals, error unions, switch payloads, closures, and `defer` bodies. Copying the elements into the heap is the fix: `mem.dupe` of plain numbers returns storage that outlives the call, because the numbers were copied, not viewed.
+
 ## Allocators are explicit
 
 When data must outlive the call that creates it, and the caller cannot provide the storage, the memory comes from an allocator: a value the caller passes in. A function that allocates says so in its signature by taking a `mem.Allocator` parameter, so no function allocates behind its caller's back, and tests can substitute an allocator that fails on demand or tracks every byte.
