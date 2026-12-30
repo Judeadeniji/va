@@ -126,7 +126,80 @@ let synthetic_members ~uri ~locatable literal =
 (* A single-item re-export ([pub const Pt = inner.Point]) is another
    name for the original declaration: definition, hover, and type
    resolution land on the original, under the re-exported name. *)
-let rec follow_reexport ~roots ~documents target dep_uri dep_text decl =
+(* Members of one module, with single-item re-exports followed to the
+   original declaration. A package entry file can re-export dozens of
+   names from the same submodule; resolving each one independently
+   re-read and re-resolved that submodule per name, which is what
+   made workspace symbols on a file importing collections take over
+   a hundred milliseconds. One memo per top-level call, keyed by the
+   importing uri and literal, resolves each submodule once. The memo
+   lives only for the call, so it can never serve a stale member
+   list after a buffer or a file on disk changes. *)
+let members_of_literal ?(roots = []) ~documents ~uri target literal =
+  let memo = Hashtbl.create 16 in
+  let rec members_of ~uri literal =
+    let key = (uri, literal) in
+    match Hashtbl.find_opt memo key with
+    | Some members -> members
+    | None ->
+        (* Guard against re-export cycles re-entering this module
+           while its member list is still being built. *)
+        Hashtbl.replace memo key [];
+        let result = members_uncached ~uri literal in
+        Hashtbl.replace memo key result;
+        result
+  and members_uncached ~uri literal =
+    let located = module_text ~roots ~documents ~uri literal in
+    let from_source =
+      match located with
+      | Some (dep_uri, dep_text) ->
+          declarations ~uri:dep_uri target dep_text
+          |> List.filter (fun d -> d.dpub && d.dmethod = None)
+          |> List.map (follow_reexport ~dep_uri ~dep_text)
+      | None -> []
+    in
+    let synthetic_uri, locatable =
+      match located with
+      | Some (dep_uri, _) -> (dep_uri, true)
+      | None -> (uri, false)
+    in
+    let synthetic =
+      synthetic_members ~uri:synthetic_uri ~locatable literal
+      |> List.filter (fun s ->
+          not (List.exists (fun d -> d.dname = s.dname) from_source))
+    in
+    from_source @ synthetic
+  and follow_reexport ~dep_uri ~dep_text decl =
+    match (decl.dkind, decl.dinit) with
+    | KConst, Some (Init_name (alias :: (_ :: _ as rest))) -> (
+        match
+          List.find_opt
+            (fun (name, _, _) -> name = alias)
+            (import_bindings target dep_text)
+        with
+        | Some (_, literal, _) -> (
+            let rec step members = function
+              | [ name ] -> List.find_opt (fun d -> d.dname = name) members
+              | name :: more -> (
+                  match List.find_opt (fun d -> d.dname = name) members with
+                  | Some d when d.dkind = KModule -> (
+                      match d.dimport with
+                      | Some lit -> step (members_of ~uri:d.duri lit) more
+                      | None -> None)
+                  | _ -> None)
+              | [] -> None
+            in
+            match step (members_of ~uri:dep_uri literal) rest with
+            | Some original -> { original with dname = decl.dname }
+            | None -> decl)
+        | None -> decl)
+    | _ -> decl
+  in
+  members_of ~uri literal
+
+(* Follow one declaration's re-export, for callers holding a single
+   declaration rather than a whole member list. *)
+let follow_reexport ~roots ~documents target dep_uri dep_text decl =
   match (decl.dkind, decl.dinit) with
   | KConst, Some (Init_name (alias :: (_ :: _ as rest))) -> (
       match
@@ -159,28 +232,6 @@ let rec follow_reexport ~roots ~documents target dep_uri dep_text decl =
           | None -> decl)
       | None -> decl)
   | _ -> decl
-
-and members_of_literal ?(roots = []) ~documents ~uri target literal =
-  let located = module_text ~roots ~documents ~uri literal in
-  let from_source =
-    match located with
-    | Some (dep_uri, dep_text) ->
-        declarations ~uri:dep_uri target dep_text
-        |> List.filter (fun d -> d.dpub && d.dmethod = None)
-        |> List.map (follow_reexport ~roots ~documents target dep_uri dep_text)
-    | None -> []
-  in
-  let synthetic_uri, locatable =
-    match located with
-    | Some (dep_uri, _) -> (dep_uri, true)
-    | None -> (uri, false)
-  in
-  let synthetic =
-    synthetic_members ~uri:synthetic_uri ~locatable literal
-    |> List.filter (fun s ->
-        not (List.exists (fun d -> d.dname = s.dname) from_source))
-  in
-  from_source @ synthetic
 
 let module_members ?(roots = []) ~documents ~uri target text alias =
   match

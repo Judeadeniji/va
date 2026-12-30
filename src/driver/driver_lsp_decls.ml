@@ -242,7 +242,56 @@ let type_fn_children ~uri ~parent (fbody : A.block option) =
           | _ -> [])
         block.bstmts
 
-let declarations ?(uri = "") target text =
+(* Content-addressed memo for declaration extraction. Hover,
+   completion, semantic tokens, and workspace symbols each asked for
+   the declarations or locals of the same unchanged text, and every
+   ask re-parsed the file; resolving one standard library member
+   re-parsed the package and every module it re-exports from. The
+   key is the target, the uri stamped into each declaration, and a
+   digest of the exact text, so a hit is never stale and no
+   invalidation event can be missed. Declaration records are
+   immutable and callers copy before changing a field, so sharing
+   one list between requests is safe. Both tables are bounded and
+   evict least recently used entries, so a long session opening many
+   files cannot grow them without limit; very large texts are not
+   cached at all. *)
+let decl_cache_cap = 256
+let decl_cache_max_bytes = 1_000_000
+
+type decl_cache = {
+  table : (Va_base.Target.t * string * string, decl list) Hashtbl.t;
+  order : (Va_base.Target.t * string * string) list ref;
+}
+
+let make_decl_cache () = { table = Hashtbl.create 64; order = ref [] }
+let declarations_cache = make_decl_cache ()
+let locals_cache = make_decl_cache ()
+
+let cached_decls cache ~uri target text compute =
+  if String.length text > decl_cache_max_bytes then compute ~uri target text
+  else
+    let key = (target, uri, Digest.to_hex (Digest.string text)) in
+    match Hashtbl.find_opt cache.table key with
+    | Some decls ->
+        cache.order := key :: List.filter (fun k -> k <> key) !(cache.order);
+        decls
+    | None ->
+        let decls = compute ~uri target text in
+        Hashtbl.replace cache.table key decls;
+        cache.order := key :: !(cache.order);
+        let rec evict order =
+          if Hashtbl.length cache.table <= decl_cache_cap then order
+          else
+            match List.rev order with
+            | [] -> order
+            | oldest :: rest_rev ->
+                Hashtbl.remove cache.table oldest;
+                evict (List.rev rest_rev)
+        in
+        cache.order := evict !(cache.order);
+        decls
+
+let declarations_uncached ~uri target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
   List.concat_map
     (fun (item : A.item) ->
@@ -365,6 +414,9 @@ let declarations ?(uri = "") target text =
       | A.Item_comptime _ | A.Item_invalid -> [])
     file.fitems
 
+let declarations ?(uri = "") target text =
+  cached_decls declarations_cache ~uri target text declarations_uncached
+
 let import_bindings target text =
   declarations target text
   |> List.filter_map (fun d ->
@@ -375,7 +427,7 @@ let import_bindings target text =
 (* Parameters and local bindings. The walk is deliberately shallow about
    scope: every binding in the item is listed, and [dfull] bounds later
    rename and reference searches to that item. *)
-let locals ?(uri = "") target text =
+let locals_uncached ~uri target text =
   let file, _ = Va_syntax.Parser.parse_file_recover target text in
   let param_decls ~full (sig_ : A.fn_sig) =
     List.concat_map
@@ -514,3 +566,6 @@ let locals ?(uri = "") target text =
   List.concat_map
     (fun (item : A.item) -> item_locals ~full:item.ispan item)
     file.fitems
+
+let locals ?(uri = "") target text =
+  cached_decls locals_cache ~uri target text locals_uncached
