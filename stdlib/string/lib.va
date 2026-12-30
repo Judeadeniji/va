@@ -5,20 +5,19 @@
 /// ASCII case conversion into caller-provided buffers. Nothing
 /// here allocates.
 
-const mem = @import("mem")
-const _utf8 = @import("./src/utf8")
-const _ops = @import("./src/ops")
+const utf8 = @import("./src/utf8")
+const ops = @import("./src/ops")
 
-pub const Utf8Error = _utf8.Utf8Error
-pub const validate = _utf8.validate
-pub const is_valid = _utf8.is_valid
-pub const from_bytes = _utf8.from_bytes
-pub const char_count = _utf8.char_count
-pub const decode = _utf8.decode
-pub const encode = _utf8.encode
-pub const eql = _ops.eql
-pub const starts_with = _ops.starts_with
-pub const ends_with = _ops.ends_with
-pub const index_of = _ops.index_of
-pub const ascii_upper = _ops.ascii_upper
-pub const ascii_lower = _ops.ascii_lower
+pub const Utf8Error = utf8.Utf8Error
+pub const validate = utf8.validate
+pub const is_valid = utf8.is_valid
+pub const from_bytes = utf8.from_bytes
+pub const char_count = utf8.char_count
+pub const decode = utf8.decode
+pub const encode = utf8.encode
+pub const eql = ops.eql
+pub const starts_with = ops.starts_with
+pub const ends_with = ops.ends_with
+pub const index_of = ops.index_of
+pub const ascii_upper = ops.ascii_upper
+pub const ascii_lower = ops.ascii_lower
