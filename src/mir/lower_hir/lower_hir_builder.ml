@@ -127,6 +127,19 @@ let panics = function
   | Mir.Unwrap_optional _ | Mir.Load_ptr _ | Mir.Store_ptr _ | Mir.Asm _ ->
       true
   | Mir.Binary (_, _, _, checked) -> checked
+  | Mir.Intrinsic
+      ( ("vec_load" | "vec_store" | "reduce_add" | "reduce_mul" | "int_cast"),
+        _,
+        _,
+        _ ) ->
+      true
+  | Mir.Unary (Va_syntax.Ast.Neg, v) -> (
+      match v.Mir.vty with
+      | Hir.Ty_vec (Hir.Ty_int width, _) | Hir.Ty_int width -> (
+          match width with
+          | Hir.I8 | Hir.I16 | Hir.I32 | Hir.I64 | Hir.Isize -> true
+          | Hir.U8 | Hir.U16 | Hir.U32 | Hir.U64 | Hir.Usize -> false)
+      | _ -> false)
   | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
   | Mir.Store _ | Mir.Addr_of _ | Mir.Field_addr _ | Mir.Index_addr _
   | Mir.Unary _ | Mir.Intrinsic _ | Mir.Convert _ | Mir.Aggregate _
