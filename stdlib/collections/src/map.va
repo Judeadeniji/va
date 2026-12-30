@@ -25,11 +25,24 @@ pub fn Map(K: type, V: type): type {
         alloc: ?mem.Allocator,
         hash: fn(k: K): u64,
         eq: fn(a: K, b: K): bool,
+        kind: u8,
         retired: []RetiredMap(K, V),
         retired_len: usize,
         retired_cap: usize
     }
 }
+
+/// Which hash/equality pair a map uses. Custom pairs are stored
+/// as function values and called indirectly. The built-in `str`
+/// and `i64` pairs are tagged instead, so probing calls them
+/// directly (and the equality check inlines) rather than through
+/// a function pointer on every probe. Only the `str_*` and
+/// `int_*` constructors set a built-in tag, and they fix `K` to
+/// `str` or `i64`, which is what makes the key reinterpretation
+/// in `map_slot` sound.
+/// The tags are the literals 0 (custom), 1 (`str`), and 2
+/// (`i64`) at each use site: a module-level `const` here is not
+/// emitted for importers, so named constants would not link.
 
 /// One quarantined entry buffer replaced by growth.
 fn RetiredMap(K: type, V: type): type {
@@ -47,19 +60,45 @@ fn empty_retired_map(K: type, V: type): []RetiredMap(K, V) {
 /// caller-provided, zeroed entry buffer. The
 /// buffer length should be a power of two for even probing.
 pub fn Map(K, V).on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
-    return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
+    return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, kind: 0, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
 
 /// `Map(K, V).init(alloc, hash, eq)`: an empty map that grows
 /// through `alloc`.
 pub fn Map(K, V).init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     const empty: []Entry(K, V) = unsafe { mem.slice_from_ptr(Entry(K, V), unsafe { @ptr_cast(0) }, 0) }
-    return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
+    return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq, kind: 0, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
+}
+
+/// Equality for one probe. Built-in kinds compare directly, with
+/// no indirect call; custom kinds go through the stored `eq`.
+#[inline(always)]
+fn map_key_eq(K: type, kind: u8, eq: fn(a: K, b: K): bool, a: K, b: K): bool {
+    if kind == 1 {
+        const pa: [*]str = unsafe { @ptr_cast(&a) }
+        const pb: [*]str = unsafe { @ptr_cast(&b) }
+        return unsafe { pa[0] } == unsafe { pb[0] }
+    }
+    if kind == 2 {
+        const pa: [*]i64 = unsafe { @ptr_cast(&a) }
+        const pb: [*]i64 = unsafe { @ptr_cast(&b) }
+        return unsafe { pa[0] } == unsafe { pb[0] }
+    }
+    return eq(a, b)
 }
 
 #[inline(always)]
-fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool, key: K): usize {
-    const h = hash(key)
+fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool, kind: u8, key: K): usize {
+    var h: u64 = 0
+    if kind == 1 {
+        const p: [*]str = unsafe { @ptr_cast(&key) }
+        h = hash_str(unsafe { p[0] })
+    } else if kind == 2 {
+        const p: [*]i64 = unsafe { @ptr_cast(&key) }
+        h = hash_i64(unsafe { p[0] })
+    } else {
+        h = hash(key)
+    }
     var probes: usize = 0
     if cap & (cap - 1) == 0 {
         const mask = cap - 1
@@ -72,7 +111,7 @@ fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K)
             }
             if entries[index].deleted {
                 if first_deleted == cap { first_deleted = index }
-            } else if eq(entries[index].key, key) { return index }
+            } else if map_key_eq(K, kind, eq, entries[index].key, key) { return index }
             index = (index + 1) & mask
             probes = probes + 1
         }
@@ -87,7 +126,7 @@ fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K)
         }
         if entries[index].deleted {
             if first_deleted == cap { first_deleted = index }
-        } else if eq(entries[index].key, key) { return index }
+        } else if map_key_eq(K, kind, eq, entries[index].key, key) { return index }
         index = (index + 1) % cap
         probes = probes + 1
     }
@@ -143,7 +182,7 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     while i < old_cap {
         const entry = old_entries[i]
         if entry.used && !entry.deleted {
-            const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, entry.key)
+            const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, entry.key)
             self.entries[slot] = entry
             self.len = self.len + 1
         }
@@ -197,7 +236,7 @@ pub fn Map(K, V).entries(K: type, V: type, self: Map(K, V)): []const Entry(K, V)
 pub fn Map(K, V).put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.AllocError {
     if self.cap == 0 || (self.len + 1) * 10 > self.cap * 7 {
         if self.cap > 0 {
-            const existing = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
+            const existing = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
             if existing < self.cap && self.entries[existing].used && !self.entries[existing].deleted {
                 self.entries[existing].value = value
                 return
@@ -205,7 +244,7 @@ pub fn Map(K, V).put(K: type, V: type, self: *Map(K, V), key: K, value: V): void
         }
         map_grow(K, V, self)?
     }
-    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return mem.AllocError.OutOfMemory }
     if !self.entries[slot].used || self.entries[slot].deleted {
         self.len = self.len + 1
@@ -218,7 +257,7 @@ pub fn Map(K, V).put(K: type, V: type, self: *Map(K, V), key: K, value: V): void
 #[inline(always)]
 pub fn Map(K, V).get(K: type, V: type, self: Map(K, V), key: K): ?V {
     if self.cap == 0 { return null }
-    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return null }
     const entry = self.entries[slot]
     if !entry.used || entry.deleted { return null }
@@ -228,7 +267,7 @@ pub fn Map(K, V).get(K: type, V: type, self: Map(K, V), key: K): ?V {
 #[inline(always)]
 pub fn Map(K, V).contains(K: type, V: type, self: Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
-    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return false }
     const entry = self.entries[slot]
     return entry.used && !entry.deleted
@@ -237,7 +276,7 @@ pub fn Map(K, V).contains(K: type, V: type, self: Map(K, V), key: K): bool {
 /// Remove `key`. Returns true when it was present.
 pub fn Map(K, V).remove(K: type, V: type, self: *Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
-    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, key)
+    const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return false }
     if !self.entries[slot].used || self.entries[slot].deleted { return false }
     self.entries[slot].deleted = true
@@ -276,6 +315,7 @@ pub fn Map(K, V).deinit(K: type, V: type, self: *Map(K, V)): void {
     return
 }
 
+#[inline(always)]
 fn hash_str(s: str): u64 {
     var h: u64 = 14695981039346656037
     var i: usize = 0
@@ -290,6 +330,7 @@ fn eq_str(a: str, b: str): bool {
     return a == b
 }
 
+#[inline(always)]
 fn hash_i64(n: i64): u64 {
     var h = u64(n) *% 11400714819323198485
     h = h ^ (h >> 32)
@@ -303,13 +344,33 @@ fn eq_i64(a: i64, b: i64): bool {
 /// `Map(str, V).str_on_buf(entries)`: a `str` keyed map over a
 /// caller-provided entry buffer.
 pub fn Map(str, V).str_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
-    return Map(str, V).on_buf(entries, hash_str, eq_str)
+    var m = Map(str, V).on_buf(entries, hash_str, eq_str)
+    m.kind = 1
+    return m
+}
+
+/// `Map(str, V).str_init(alloc)`: a growing `str` keyed map with
+/// the built-in hash and equality, called directly while probing.
+pub fn Map(str, V).str_init(V: type, alloc: mem.Allocator): Map(str, V) {
+    var m = Map(str, V).init(alloc, hash_str, eq_str)
+    m.kind = 1
+    return m
 }
 
 /// `Map(i64, V).int_on_buf(entries)`: an `i64` keyed map over a
 /// caller-provided entry buffer.
 pub fn Map(i64, V).int_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
-    return Map(i64, V).on_buf(entries, hash_i64, eq_i64)
+    var m = Map(i64, V).on_buf(entries, hash_i64, eq_i64)
+    m.kind = 2
+    return m
+}
+
+/// `Map(i64, V).int_init(alloc)`: a growing `i64` keyed map with
+/// the built-in hash and equality, called directly while probing.
+pub fn Map(i64, V).int_init(V: type, alloc: mem.Allocator): Map(i64, V) {
+    var m = Map(i64, V).init(alloc, hash_i64, eq_i64)
+    m.kind = 2
+    return m
 }
 
 const String = string.String
@@ -399,3 +460,25 @@ test "map growth and string append" {
     assert(s.as_str() == "hello va hello va hello va hello va hello va hello va ", "string append contents")
 }
 
+
+test "map built-in hash kinds probe and replace" {
+    var entries: [16]Entry(i64, i64)
+    var m: Map(i64, i64) = Map(i64, i64).int_on_buf(entries[0..16])
+    var i: i64 = 0
+    while i < 11 {
+        assert(!@is_error(m.put(i * 16, i)), "int map put colliding keys")
+        i = i + 1
+    }
+    assert(m.get(160).? == 10, "int map get after probes")
+    assert(m.remove(0), "int map remove head of chain")
+    assert(m.get(160).? == 10, "int map probe past deleted")
+    assert(!@is_error(m.put(0, 99)), "int map reinsert deleted slot")
+    assert(m.get(0).? == 99 && m.len() == 11, "int map reinserted")
+    var sentries: [16]Entry(str, i32)
+    var sm: Map(str, i32) = Map(str, i32).str_on_buf(sentries[0..16])
+    assert(!@is_error(sm.put("alpha", 1)), "str map put alpha")
+    assert(!@is_error(sm.put("beta", 2)), "str map put beta")
+    assert(!@is_error(sm.put("alpha", 3)), "str map replace alpha")
+    assert(sm.get("alpha").? == 3 && sm.len() == 2, "str map replaced")
+    assert(sm.get("gamma") == null, "str map missing")
+}

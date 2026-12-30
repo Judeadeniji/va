@@ -467,9 +467,14 @@ arbitrary key type, so hash and equality functions are part of the map's
 construction. For the common cases there are ready-made constructors:
 
 - `collections.Map(str, V).str_on_buf(entries)` for `str` keys over a
-  caller-provided entry buffer.
+  caller-provided entry buffer, and
+  `collections.Map(str, V).str_init(alloc)` for a growing one.
 - `collections.Map(i64, V).int_on_buf(entries)` for `i64` keys over a
-  caller-provided entry buffer.
+  caller-provided entry buffer, and
+  `collections.Map(i64, V).int_init(alloc)` for a growing one.
+  These built-in constructors tag the map so probing hashes and
+  compares keys directly; a custom hash and equality pair is
+  stored as function values and called indirectly.
 - `collections.Map(K, V).on_buf(entries, hash, eq)` and
   `collections.Map(K, V).init(alloc, hash, eq)` for any key type, over a
   buffer or growing through an allocator.
@@ -574,7 +579,8 @@ grown len 100 cap 256 get 42
 
 For `i64` keys over a buffer, `collections.Map(i64, V).int_on_buf(entries)`
 is the ready-made constructor, with the hash and equality supplied for
-you, exactly as `str_on_buf` does for `str` keys. Reach for the
+you, exactly as `str_on_buf` does for `str` keys, and `int_init(alloc)`
+and `str_init(alloc)` are the growing forms of the same idea. Reach for the
 explicit `on_buf` and `init` forms when your key type is neither, or
 when you want a hash of your own.
 
