@@ -2,6 +2,12 @@
 
 const mem = @import("mem")
 
+/// A growable list of `T`. Storage is never hidden: build one with
+/// `List(T).on_buf(buf)` over a caller-provided buffer, or
+/// `List(T).init(alloc)` to grow through an explicit allocator.
+/// Fields are private; use `len()`, `cap()`, `view()`, and the
+/// other receiver methods. Call `deinit()` inside `unsafe` to
+/// return allocator-backed storage.
 pub fn List(T: type): type {
     return struct {
         items: []T,
