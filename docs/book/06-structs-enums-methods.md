@@ -505,7 +505,7 @@ If you truly need the discriminant, convert explicitly with `i32(Color.Green)`, 
 
 ### Reading a private field
 
-Worth repeating as a mistake, because it surprises people coming from languages where `pub` on a type exports everything: `pub struct Account` exports the type only. A field without its own `pub` stays private to the module, and reading it elsewhere is error `E0202`, quoted earlier. Export an accessor method instead of widening the field, so the representation can change later without breaking callers.
+Worth repeating as a mistake, because it surprises people coming from languages where `pub` on a type exports everything: `pub struct Account` exports the type only. A field without its own `pub` stays private to the module, and reading it elsewhere is error `E0202`, quoted earlier. Export an accessor method instead of widening the field, so the representation can change later without breaking callers. Privacy also covers the representation itself: outside the defining module, safe code cannot build the type by zeroing it, reinterpreting bytes as it, or `@bit_cast` from an integer, and cannot view a value of it as bytes. Those routes need `unsafe`, which asserts the forged value is valid. Inside the defining module they keep working, because that is where the invariant is maintained.
 
 ## Summary
 

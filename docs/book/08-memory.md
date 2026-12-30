@@ -235,7 +235,12 @@ This program exits with code 42. The rules that matter:
   compiler rejects a zeroing form for such a type at compile time,
   naming the type or field (for example `mem.zeroed(F)` where `F` has
   no variant with discriminant 0), and `@is_zero_valid(T)` asks the
-  same question directly (Appendix B). Types that are not zero-valid use the `_init`
+  same question directly (Appendix B). A struct whose fields are not
+  accessible where you write the call is never zero-valid there, even
+  when every field type would be: zeroing must not forge a value its
+  constructor never made, so `mem.zeroed(fs.File)` and
+  `mem.zeroed(sync.Mutex(i64))` are compile errors, while the module
+  that defines a private-field type can still zero it. Types that are not zero-valid use the `_init`
   forms, such as `mem.alloc_slice_init`, with an explicit starting value.
   The uninitialized forms, `mem.alloc_slice_uninit` and
   `mem.create_uninit`, require `unsafe`, and reading that memory before
@@ -307,7 +312,10 @@ This program exits with code 42. The rules that matter:
   returns `?[]T`, null when the length is not a multiple of the element
   size or the bytes are misaligned, and only compiles when every bit
   pattern of `T` is a valid value: `u32` and `[4]u8` qualify, `bool` and
-  enums do not. `mem.slice_as_bytes(T, xs)` views a slice as bytes and
+  enums do not. A type with fields you cannot access where you write
+  the call never qualifies, in either direction: bytes cannot become a
+  `fs.File`, and a `collections.String` cannot be viewed as bytes to
+  inspect its private storage. `mem.slice_as_bytes(T, xs)` views a slice as bytes and
   additionally requires `T` to have no padding, so padding bytes are
   never exposed. The unchecked forms, `bytes_as_slice_unchecked` and
   `slice_as_bytes_unchecked`, require `unsafe` and put validity on you.

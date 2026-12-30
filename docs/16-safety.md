@@ -404,7 +404,17 @@ contract violation, classified under D-SAF-3.
 and raw-constructor gates are implemented. Private fields migrated across
 stdlib packages in commit `95e9519` (2026-12-29), with per-package commits
 such as `1dc3275` (mem), `96592ed` (collections), and `069eeda` (io, fs,
-process, backdrop fields). The Backdrop/OwnedBackdrop split landed in
+process, backdrop fields). Representation-level forging is gated by the
+same visibility: zero-valid, any-bits-valid, and no-padding
+classification in `src/hir/typeck/typeck_mem_gate.ml` rejects a struct
+type whose fields are not accessible from the classifying module, and
+a concrete generic instantiation whose fields are not visible there,
+so safe `mem.zeroed`, `mem.alloc_slice`, `mem.create`,
+`mem.bytes_as_slice`, `mem.slice_as_bytes`, and `@bit_cast` cannot
+forge or inspect a private-field value (a descriptor, a sync token, a
+container header) from outside its defining module or package.
+Defining-module code, own generics, and plain-data public types still
+classify normally. The Backdrop/OwnedBackdrop split landed in
 `ea13d3a..6c18c8e`: frame `Backdrop` is rejected at value sinks (return,
 field, tuple, container, global, channel, unscoped spawn) by type, and
 `OwnedBackdrop` is allocator-backed and must-consume, with recursive
@@ -412,6 +422,11 @@ aggregate sink rules.
 
 **Verification.** UB ledger O1 closed `cd3d606` (negative matrix in
 `test/e2e/intrinsics.t`), O8 and O9 closures as cited; commits above.
+The O8 forge matrix in `test/e2e/private_fields.t` covers zeroing,
+byte reinterpretation, safe `@bit_cast`, literals, field mutation,
+and raw constructors across the invariant standard library types,
+generic instantiations, and a cross-package private type, with
+positive controls for defining-module and plain-data types.
 
 ### Pointers and provenance
 

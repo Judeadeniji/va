@@ -120,7 +120,13 @@ slices, optionals, and structs built from zero-valid fields; false for
 pointers, function values, and enums with no variant at discriminant 0.
 `@is_any_bits_valid(T)` asks whether every bit pattern is a valid `T`:
 true for integers, floats, and aggregates built only from such types;
-false for `bool`, enums, pointers, slices, and optionals. The `mem`
+false for `bool`, enums, pointers, slices, and optionals. Both
+predicates also answer false for a struct whose fields are not
+accessible where the question is asked, whatever the field types are:
+a private representation cannot be forged or inspected from outside
+its module, so `@is_zero_valid(fs.File)` and
+`@is_any_bits_valid(fs.File)` are both false, and safe `@bit_cast`
+between such a type and an integer requires `unsafe`. The `mem`
 package uses the same judgments: zeroing helpers reject types that are
 not zero-valid, and safe byte reinterpretation rejects types that are not
 any-bit-pattern-valid. You can ask directly, including at compile time:
