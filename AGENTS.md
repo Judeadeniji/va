@@ -55,6 +55,7 @@ Every change in `src/` and `stdlib/` must uphold these ratified `v0.1` invariant
    - Attributes use `#[attr]` (e.g., `#[tag("slow")]`, `#[allow(...)]`). `@` is strictly reserved for compiler intrinsics (`@intrinsic`).
    - Standard library packages use short top-level paths (`import "collections"`, `import "backdrop"`, `import "builtin"`)—never a `std.` root prefix.
    - `backdrop.Backdrop` replaces `CancelToken` everywhere and is passed as the **first parameter** of blocking stdlib functions (`D-CON-15`).
+7. **Manifest Linking Section Is `[link]` (decision 0095, ruled 2026-12-30):** The `va.toml` section for everything linked into the final binary is `[link]`, with `assembly`, `libs`, and later `objects` keys, and dependency packages' entries are honored. Do not write `[native]` in new code, docs, manifests, or design work. `[native]` is the old name, pending rename: the compiler still accepts only `[native]` today, so do not claim `[link]` works until the implementation slice lands, and when it lands `[native]` becomes a plain error naming the fix, with no alias.
 
 ---
 

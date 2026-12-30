@@ -399,7 +399,17 @@ library-only and `va run` says so. `va package --json` prints the
 resolved root, entry, and bin. Unknown manifest keys warn with a
 spelling suggestion; tool keys starting with `x-` are ignored.
 The standard library packages each have their own `va.toml`, and
-sibling packages they import are path dependencies in the manifest. A single `.va` file with a `main` function also runs without
+sibling packages they import are path dependencies in the manifest.
+
+Status note on linking declarations. The manifest section for
+everything linked into the final binary is ruled to be `[link]`,
+holding `assembly` files, `libs` system libraries, and later
+`objects`. That rename is not implemented yet: today the compiler
+still accepts the old `[native]` section with a `libs` key and does
+not accept `[link]`. New designs use `[link]`; once the rename
+lands, `[native]` becomes an error naming the fix.
+
+A single `.va` file with a `main` function also runs without
 any manifest, as every example so far has; you only need a package
 when you want dependencies or a library others can import.
 
