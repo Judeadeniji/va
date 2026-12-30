@@ -471,6 +471,8 @@ and parse_variants ps st =
 and parse_payload_fields ps st =
   let rec go acc =
     S.skip_newlines st;
+    let docs, attrs = collect_docs_attrs ps st in
+    S.skip_newlines st;
     match S.peek_kind st with
     | Token.Punct Token.RParen | Token.Eof -> List.rev acc
     | Token.Ident ->
@@ -492,8 +494,8 @@ and parse_payload_fields ps st =
             fvis = Ast.Private;
             foptional;
             fty;
-            fattrs = [];
-            fdocs = [];
+            fattrs = attrs;
+            fdocs = docs;
             fspan = S.span_join start fty.Ast.tspan;
           }
         in
