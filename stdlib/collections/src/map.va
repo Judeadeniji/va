@@ -6,8 +6,9 @@ const string = @import("./string")
 const mem = @import("mem")
 
 /// One map slot. Plain data: the caller supplies zeroed entries
-/// for `on_buf`, and `entries()` exposes them for iteration, so
-/// the fields stay public.
+/// for `on_buf`, and `entries()` exposes them read-only for
+/// iteration, so the fields stay public for reading. Writing a
+/// slot is the map's job, through `put` and `remove`.
 pub fn Entry(K: type, V: type): type {
     return struct { pub key: K, pub value: V, pub used: bool, pub deleted: bool }
 }
@@ -169,10 +170,26 @@ pub fn Map(K, V).is_empty(K: type, V: type, self: Map(K, V)): bool {
     return self.len == 0
 }
 
-/// The entry storage, for iteration. Entries with `used` true and
-/// `deleted` false are live. It aliases the map storage.
-pub fn Map(K, V).entries(K: type, V: type, self: Map(K, V)): []Entry(K, V) {
-    return self.entries
+/// The entry storage as a read-only view, for iteration. Entries
+/// with `used` true and `deleted` false are live. The view aliases
+/// the map storage and its length is the capacity, not the live
+/// count, so unused and deleted slots are in it too. It cannot be
+/// written through: forging `used`, `deleted`, a key, or a value
+/// would break the map invariants, so change the map with `put`
+/// and `remove` instead.
+///
+/// Read-only is not a lifetime or a freeze. While the map keeps
+/// this storage, `put` and `remove` writes are visible through
+/// the view. When growth replaces the storage, the old buffer is
+/// quarantined until `deinit`, so a view taken before growth
+/// stays valid memory with stale contents. `deinit` is the
+/// unsafe invalidation point: it frees the current and
+/// quarantined storage, and using any view taken beforehand
+/// afterwards violates the assertion at the `deinit` site. For a
+/// buffer-backed map the view aliases the caller's buffer, which
+/// the caller must keep alive and must not write behind the map.
+pub fn Map(K, V).entries(K: type, V: type, self: Map(K, V)): []const Entry(K, V) {
+    return self.entries[0..self.cap]
 }
 
 /// Insert or replace the value for `key`.
@@ -228,6 +245,11 @@ pub fn Map(K, V).remove(K: type, V: type, self: *Map(K, V), key: K): bool {
     return true
 }
 
+/// Return allocator-backed storage, current and quarantined.
+/// Requires `unsafe` at the call site: every `entries()` view
+/// taken beforehand, and every copy of the map, dies here and
+/// must not be used afterwards. A buffer-backed map frees
+/// nothing; the caller still owns the buffer.
 pub fn Map(K, V).deinit(K: type, V: type, self: *Map(K, V)): void {
     if self.alloc != null {
         var alloc = self.alloc.?
@@ -312,6 +334,36 @@ test "map on buffer" {
     assert(m.get("missing") == null, "map missing")
     assert(m.remove("answer"), "map remove")
     assert(!m.contains("answer"), "map removed")
+}
+
+test "map entries iteration" {
+    var entries: [16]Entry(str, i32)
+    var m: Map(str, i32) = Map(str, i32).str_on_buf(entries[0..16])
+    assert(!@is_error(m.put("a", 1)), "entries put a")
+    assert(!@is_error(m.put("b", 2)), "entries put b")
+    assert(!@is_error(m.put("c", 3)), "entries put c")
+    assert(m.remove("b"), "entries remove b")
+    const view: []const Entry(str, i32) = m.entries()
+    assert(view.len == 16, "entries view len is cap")
+    var live: usize = 0
+    var sum: i32 = 0
+    var i: usize = 0
+    while i < view.len {
+        if view[i].used && !view[i].deleted {
+            live = live + 1
+            sum = sum + view[i].value
+        }
+        i = i + 1
+    }
+    assert(live == 2 && sum == 4, "entries iteration live sum")
+    assert(!@is_error(m.put("a", 10)), "entries replace a")
+    var sum_after: i32 = 0
+    i = 0
+    while i < view.len {
+        if view[i].used && !view[i].deleted { sum_after = sum_after + view[i].value }
+        i = i + 1
+    }
+    assert(sum_after == 13, "entries view aliases storage until growth")
 }
 
 test "string builder" {

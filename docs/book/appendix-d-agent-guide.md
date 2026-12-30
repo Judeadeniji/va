@@ -270,6 +270,11 @@ apart from companion files the prose names.
 - Status notes: `collections.Map(i64, V).int_on_buf(entries)` and
   `Map(str, V).str_on_buf(entries)` work; other key types use
   `Map(K, V).on_buf`/`Map(K, V).init` with hash and eq closures.
+  `Map.entries()` is a read-only `[]const Entry(K, V)` view of length
+  `cap()` for iteration (live: `used` and not `deleted`); it cannot
+  be written through, whole slot or field. `List.view()` stays a
+  mutable `[]T`. A view aliases storage until growth quarantines it,
+  then it is stale but valid until the unsafe `deinit()`.
   `fmt.buf_print(buf, template, ...)` exists as a compiler-checked
   print form alongside `fmt.format_*` and `fmt.write_*`. Stdout is
   buffered: line-buffered on a terminal, block-buffered otherwise,

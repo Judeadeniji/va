@@ -705,47 +705,65 @@ and check_assign_ctx checker ctx env target op rhs span =
                    ^ "` because it is immutable. Declare it as `var " ^ id.name
                    ^ " = ...` if it needs to change")
               | Some _ -> ())
-          | Ast.Expr_index (recv, _) -> (
-              let hrecv = checker.expr ctx env ~expected:None recv in
-              (match hrecv.ety with
-              | Hir.Ty_slice (_, true) ->
-                  error ctx "E0307" span
-                    "assignment through an immutable slice is not allowed"
-              | Hir.Ty_str ->
-                  error ctx "E0307" span
-                    "assignment through a str is not allowed"
-              | _ -> ());
-              let rec root_name (e : Ast.expr) =
-                match e.edesc with
-                | Ast.Expr_name [ id ] -> Some id.name
-                | Ast.Expr_index (r, _) | Ast.Expr_field (r, _) -> root_name r
-                | Ast.Expr_slice (r, _, _, _) -> root_name r
+          | _ -> (
+              (* A place is read-only when writing it would write through
+                 a []const or str view, or into a const local or global
+                 value, at any step: view[0].used, view[0].inner.x, and
+                 s.inner.x for const s are writes through the read-only
+                 root, not just view[0] and s.x. A pointer step stops
+                 the walk: taking a mutable pointer to a const place
+                 already requires unsafe, and the pointee is the
+                 pointer's to write. A parameter root reached through
+                 an index step is the caller's storage, so xs[0].used
+                 and s.xs[0] stay writable for []T parameters; a pure
+                 field chain from a parameter writes the parameter
+                 value itself and stays read-only. *)
+              let rec readonly_place through_index (e : Ast.expr) =
+                let recv_ty recv =
+                  (checker.expr
+                     { ctx with diags = ref [] }
+                     env ~expected:None recv)
+                    .ety
+                in
+                match e.Ast.edesc with
+                | Ast.Expr_field (recv, _) -> (
+                    match recv_ty recv with
+                    | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ -> None
+                    | _ -> readonly_place through_index recv)
+                | Ast.Expr_index (recv, _) | Ast.Expr_slice (recv, _, _, _) -> (
+                    match recv_ty recv with
+                    | Hir.Ty_slice (_, true) -> Some `Immutable_slice
+                    | Hir.Ty_str -> Some `Str
+                    | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ -> None
+                    | _ -> readonly_place true recv)
+                | Ast.Expr_name [ id ] -> (
+                    match Name_res.lookup env id.name with
+                    | Some sym
+                      when (not sym.smutable)
+                           && (sym.skind = Name_res.Local
+                              || sym.skind = Name_res.Module_binding
+                              || sym.skind = Name_res.Param && not through_index
+                              ) ->
+                        Some (`Immutable_binding id.name)
+                    | _ -> None)
                 | _ -> None
               in
-              match root_name recv with
-              | Some name -> (
-                  match Name_res.lookup env name with
-                  | Some sym
-                    when (not sym.smutable) && sym.skind = Name_res.Local ->
-                      error ctx "E0307" span
-                        ("index assignment through immutable binding `" ^ name
-                       ^ "` requires a var binding")
-                  | _ -> ())
-              | None -> ())
-          | Ast.Expr_field (recv, _) -> (
-              let hrecv = checker.expr ctx env ~expected:None recv in
-              match (hrecv.ety, hrecv.edesc) with
-              | (Hir.Ty_pointer _ | Hir.Ty_many_pointer _), _ ->
-                  (* Writing through a pointer does not rebind it. *)
-                  ()
-              | _, Hir.Expr_name [ name ] -> (
-                  match Name_res.lookup env name with
-                  | Some sym when not sym.smutable ->
-                      error ctx "E0307" span
-                        ("field assignment on immutable binding `" ^ name ^ "`")
-                  | _ -> ())
-              | _ -> ())
-          | _ -> ());
+              match readonly_place false place with
+              | Some `Immutable_slice ->
+                  error ctx "E0307" span
+                    "assignment through an immutable slice is not allowed"
+              | Some `Str ->
+                  error ctx "E0307" span
+                    "assignment through a str is not allowed"
+              | Some (`Immutable_binding name) ->
+                  error ctx "E0307" span
+                    (match place.edesc with
+                    | Ast.Expr_field _ ->
+                        "field assignment on immutable binding `" ^ name ^ "`"
+                    | _ ->
+                        "index assignment through immutable binding `" ^ name
+                        ^ "` requires a var binding")
+              | None -> ()));
           let hrhs = checker.expr ctx env ~expected:(Some hplace.ety) rhs in
           List.iter
             (invalidate_narrowing ctx env)

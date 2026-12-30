@@ -496,7 +496,22 @@ the `mem` API, and until it lands the invalidation assertion at the
 
 **Implementation status.** Implemented as stated, except the
 owning-versus-borrowed type distinction, which does not exist. Slicing a
-`const` place yields `[]const T` (O3, below).
+`const` place yields `[]const T` (O3, below). Writing through a
+read-only view is rejected at any step of the place, not only the
+element itself: `view[0].field`, nested fields, and a nested field of
+a `const` local or global value are all E0307, while a pointer step
+stops the check because taking a mutable pointer to a `const` place
+already requires `unsafe`. `Map.entries()` returns
+`[]const Entry(K, V)` under this rule (user ruling 2026-12-30), so
+map slots cannot be forged through the iteration view;
+`List.view()` stays mutable `[]T`. Constness is not lifetime: an
+entries view aliases map storage until growth quarantines the old
+buffer, after which it is stale but valid until the unsafe
+`deinit()`, whose assertion covers retained views. A view taken
+after `deinit()` is empty. Tests: whole-slot and field writes,
+iteration, retained view across growth, and the `deinit` gate in
+`test/e2e/stdlib.t`; iteration in the collections package tests;
+const-place writes in `test/test_hir_types.ml`.
 
 ### Strings and UTF-8
 
@@ -1021,7 +1036,7 @@ investigation.
 | Close/wait consume-on-error (O11) | Implemented, must-consume handles, commits `9c5bc60`, `148726d`, `6b46282` |
 | File stream views outliving close | Open, fd-reuse through stale `reader()`/`writer()` view, design pending ruling |
 | Containers of must-consume handles | Open, obligation can leak, rejection or container design pending ruling |
-| `Map.entries()` mutable view | Open, logical map invariants forgeable, no UB found, pending ruling |
+| `Map.entries()` mutable view | Implemented 2026-12-30: `[]const Entry(K, V)`, field writes through it rejected, growth quarantine and unsafe `deinit` lifetime as documented under Slices |
 | Fixed/Arena/Debug owner copies | Open, alias state by copy, general owner-copy rule pending ruling |
 | Unsafe gate on close/wait/kill | Retained pending ruling now that must-consume exists |
 | `verify_ub_free` coverage | Exists in codegen and smoke tests, not all e2e or optimized IR |

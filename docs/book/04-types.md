@@ -767,8 +767,10 @@ view[0] = 9
 error[E0307]: assignment through an immutable slice is not allowed
 ```
 
-Keep a mutable `[]T` view if you need to write, and hand out `[]const T`
-when you do not.
+The same rule covers a field of an element: when `T` is a struct,
+`view[0].field = ...` is rejected too, because the write still goes
+through the read-only view. Keep a mutable `[]T` view if you need to
+write, and hand out `[]const T` when you do not.
 
 Adding a scalar to a vector and expecting it to broadcast. Vectors combine lane by lane, so splat first:
 

@@ -7,6 +7,9 @@
 /// through an explicit `mem.Allocator` (`List(T).init(alloc)`,
 /// `Map(K, V).init(alloc, hash, eq)`). Fields are private; use
 /// `len()`, `cap()`, `view()`, and the other receiver methods.
+/// `List.view()` is a mutable `[]T`; `Map.entries()` is a
+/// read-only `[]const Entry(K, V)` iteration view, so map slots
+/// cannot be forged through it.
 /// Call `deinit()` inside `unsafe` to return allocator-backed
 /// storage: it invalidates every view taken from the container.
 /// Growth never frees the old buffer: replaced buffers are

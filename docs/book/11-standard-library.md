@@ -293,9 +293,10 @@ discipline: `push(value)` and `append(values)` return
 `void | mem.AllocError`; `get(index)` returns `?T`, null when out of
 bounds, instead of panicking; `pop()` returns `?T`, null when empty;
 `set(index, value)` returns whether the index was in bounds; `view()`
-returns the live elements as a `[]T` slice; `clear()` drops the elements
-and keeps the storage; `is_empty()`, `len()`, and `cap()` report the
-state. The fields are private: there is no public backing slice to
+returns the live elements as a mutable `[]T` slice, so writing an
+element through it updates the list while the list keeps that
+storage; `clear()` drops the elements and keeps the storage;
+`is_empty()`, `len()`, and `cap()` report the state. The fields are private: there is no public backing slice to
 forge or to mistake for the element count, so `view()` is how you
 reach the elements.
 
@@ -348,12 +349,20 @@ does nothing, because the caller still owns the buffer. There are no
 destructors, so forgetting `deinit()` leaks until the backing
 allocator is reset or the program ends.
 
-Growth is the safe side of that split. When a `List`, `Map`,
-`Bytes`, or `String` grows, the old buffer is not freed: it is
-quarantined, retained until `deinit()`, so a `view()`, `as_str()`,
-or `entries()` taken before growth stays valid memory with stale
-contents instead of dangling. Writing through a stale view does
-not update the container. The cost is retained memory: with
+Growth is the safe side of that split. A view aliases the
+container storage while the container keeps it, so writes the
+container makes before growth are visible through the view: a
+read-only view is not a snapshot and not a freeze. When a `List`,
+`Map`, `Bytes`, or `String` grows, the old buffer is not freed: it
+is quarantined, retained until `deinit()`, so a `view()`,
+`as_str()`, or `entries()` taken before growth stays valid memory
+instead of dangling, holding the contents it had when the storage
+was replaced. Later container writes go to the new storage and do
+not update the stale view, and writing through a stale mutable
+view does not update the container. Read-only is not a lifetime
+either: `deinit()` frees current and quarantined storage, which
+is why it needs the unsafe assertion that no view taken beforehand
+is used afterwards. The cost is retained memory: with
 doubling growth the quarantined buffers add up to about one extra
 current capacity, so a list of 100,000 `i64` values holds
 1,048,576 bytes of current capacity and 2,097,504 bytes retained
@@ -438,11 +447,20 @@ lists. `put(key, value)` inserts or replaces and returns
 `void | mem.AllocError`; `get(key)` returns `?V`, null when absent;
 `contains(key)` and `remove(key)` report presence; `len()`, `cap()`,
 and `is_empty()` report the state, and `entries()` exposes the entry
-storage for iteration (live entries have `used` true and `deleted`
-false); `deinit()` returns allocator-backed storage. The map fields
-are private. A
-buffer-backed map that fills up returns `OutOfMemory` from `put` rather
-than growing, so size the buffer for the job: the map grows or fails when
+storage for iteration as a read-only `[]const Entry(K, V)` view;
+`deinit()` returns allocator-backed storage. The map fields
+are private. The view length is the capacity, not the live count,
+so unused and deleted slots are in it: a live entry has `used` true
+and `deleted` false, and iteration skips the rest. The view cannot
+be written through, neither a whole slot nor a field of one, so
+`used`, `deleted`, a key, and a value cannot be forged behind the
+map: change the map with `put` and `remove`. This differs from
+`List.view()`, which stays a mutable `[]T` because list elements
+are the caller's own data, with no container invariant to forge.
+For a buffer-backed map the view aliases the caller's buffer, so
+the caller must keep that buffer alive and must not write it
+behind the map. A buffer-backed map that fills up returns
+`OutOfMemory` from `put` rather than growing, so size the buffer for the job: the map grows or fails when
 the load would pass about seventy percent.
 
 ```va
@@ -457,6 +475,14 @@ fn main(): void | error {
     m.put("other", 1)?
     fmt.println("get {} len {} contains {} missing {}", [m.get("answer").?, m.len(), m.contains("other"), m.get("nope") == null])?
     fmt.println("remove {} contains {}", [m.remove("other"), m.contains("other")])?
+    const view: []const collections.Entry(str, i32) = m.entries()
+    var live: usize = 0
+    var i: usize = 0
+    while i < view.len {
+        if view[i].used && !view[i].deleted { live = live + 1 }
+        i = i + 1
+    }
+    fmt.println("entries len {} live {}", [view.len, live])?
     return
 }
 ```
@@ -464,6 +490,7 @@ fn main(): void | error {
 ```text
 get 43 len 2 contains true missing true
 remove true contains false
+entries len 16 live 1
 ```
 
 Note the second `put` for `"answer"` replaced the value without growing

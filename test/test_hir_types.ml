@@ -217,3 +217,34 @@ fn f(xs: [N]u8): i32 { return 0 }
     length at i64 min:
     E0318: array length -9223372036854775808 is negative: a length must be 0 or more
     |}]
+
+let%expect_test "const place writes are rejected at any step" =
+  let show label source =
+    print_endline (label ^ ":");
+    Test_harness.print_hir_errors source
+  in
+  show "immutable slice field write"
+    {|struct Slot { pub used: bool, pub value: i32 }
+fn bad(): i32 {
+    var buf: [2]Slot
+    var view: []const Slot = buf[0..2]
+    view[0].used = true
+    return 0
+}
+|};
+  show "const nested field write"
+    {|struct Inner { pub x: i32 }
+struct Slot { pub inner: Inner }
+fn bad(): i32 {
+    const s = Slot { inner: Inner { x: 1 } }
+    s.inner.x = 9
+    return s.inner.x
+}
+|};
+  [%expect
+    {|
+    immutable slice field write:
+    E0307: assignment through an immutable slice is not allowed
+    const nested field write:
+    E0307: field assignment on immutable binding `s`
+    |}]

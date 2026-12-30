@@ -75,9 +75,10 @@ Per-package test blocks run through va test on each package entry:
   1 passed, 0 failed
   ok list on buffer and allocator
   ok map on buffer
+  ok map entries iteration
   ok string builder
   ok map growth and string append
-  4 passed, 0 failed
+  5 passed, 0 failed
   ok math helpers
   1 passed, 0 failed
   ok time calendar
@@ -157,6 +158,107 @@ unsafe because the caller keeps a mutable alias to that buffer.
   > EOF
   $ ../../src/main.exe run string_views.va
   va 2 118
+
+Map entries are a read-only view: whole-slot and field writes
+through entries() are rejected, so used, deleted, key, and value
+cannot be forged behind the map. Iteration reads live slots,
+growth quarantines the old buffer so a retained view stays valid
+with the contents it had when the storage was replaced, and
+deinit is the unsafe invalidation point for retained views.
+List view() stays mutable.
+
+  $ cat > map_entries_write.va <<'EOF'
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var buf: [16]collections.Entry(str, i32)
+  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(buf[0..16])
+  >     m.put("a", 1)?
+  >     var view = m.entries()
+  >     view[0] = { key: "b", value: 2, used: true, deleted: false }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check map_entries_write.va 2>&1 | grep -c "immutable slice"; ../../src/main.exe check map_entries_write.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > map_entries_field_write.va <<'EOF'
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var buf: [16]collections.Entry(str, i32)
+  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(buf[0..16])
+  >     m.put("a", 1)?
+  >     var view = m.entries()
+  >     view[0].used = false
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check map_entries_field_write.va 2>&1 | grep -c "immutable slice"; ../../src/main.exe check map_entries_field_write.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > map_entries.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const heap = @import("heap")
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var state = heap.gpa()
+  >     var alloc = state.allocator()
+  >     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
+  >     const eq = fn(a: i64, b: i64): bool { return a == b }
+  >     var m: collections.Map(i64, i64) = collections.Map(i64, i64).init(alloc, hash, eq)
+  >     var i: i64 = 0
+  >     while i < 11 {
+  >         m.put(i, i * 10)?
+  >         i = i + 1
+  >     }
+  >     const stale: []const collections.Entry(i64, i64) = m.entries()
+  >     m.put(11, 110)?
+  >     var k: i64 = 100
+  >     while k < 200 {
+  >         m.put(k, k)?
+  >         k = k + 1
+  >     }
+  >     m.put(0, 999)?
+  >     var live: usize = 0
+  >     var sum: i64 = 0
+  >     var j: usize = 0
+  >     while j < stale.len {
+  >         if stale[j].used && !stale[j].deleted {
+  >             live = live + 1
+  >             sum = sum + stale[j].value
+  >         }
+  >         j = j + 1
+  >     }
+  >     fmt.println("stale len {} live {} sum {} now len {} get0 {}", [stale.len, live, sum, m.len(), m.get(0).?])?
+  >     unsafe { m.deinit() }
+  >     fmt.println("after deinit entries {}", [m.entries().len])?
+  >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
+  >     xs.push(1)?
+  >     xs.view()[0] = 42
+  >     fmt.println("list view write {}", [xs.get(0).?])?
+  >     unsafe { xs.deinit() }
+  >     unsafe { state.deinit() }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run map_entries.va
+  stale len 16 live 11 sum 550 now len 112 get0 999
+  after deinit entries 0
+  list view write 42
+  $ cat > map_safe_deinit.va <<'EOF'
+  > const collections = @import("collections")
+  > fn main(): void | error {
+  >     var buf: [16]collections.Entry(str, i32)
+  >     var m: collections.Map(str, i32) = collections.Map(str, i32).str_on_buf(buf[0..16])
+  >     m.put("a", 1)?
+  >     const view = m.entries()
+  >     _ = view
+  >     m.deinit()
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check map_safe_deinit.va 2>&1 | grep -c "Map.deinit()"; ../../src/main.exe check map_safe_deinit.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
 
 A stream that lies about its count panics at the boundary in
 every mode, instead of read_exact or write_all trusting it.
