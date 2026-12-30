@@ -49,7 +49,10 @@ let char_at src pos = if pos < String.length src then Some src.[pos] else None
 
 let starts_with_at src pos prefix =
   let len = String.length prefix in
-  pos + len <= String.length src && String.sub src pos len = prefix
+  if pos + len > String.length src then false
+  else
+    let rec go i = i = len || (src.[pos + i] = prefix.[i] && go (i + 1)) in
+    go 0
 
 let create_dict_rule src pos out =
   let pos = skip_chars src (pos + 1) toml_ws in
@@ -132,32 +135,34 @@ let validate_utf8 src =
   let len = String.length src in
   let rec go i =
     if i < len then
-      let c = Char.code src.[i] in
-      let width, min_value =
-        if c < 0x80 then (1, 0)
-        else if c >= 0xc2 && c <= 0xdf then (2, 0x80)
-        else if c >= 0xe0 && c <= 0xef then (3, 0x800)
-        else if c >= 0xf0 && c <= 0xf4 then (4, 0x10000)
-        else (0, 0)
-      in
-      if width = 0 || i + width > len then
-        raise_error "Invalid UTF-8 in TOML document" src i
+      if src.[i] < '\x80' then go (i + 1)
       else
-        let rec cont j value =
-          if j = width then value
-          else
-            let cc = Char.code src.[i + j] in
-            if cc < 0x80 || cc > 0xbf then
-              raise_error "Invalid UTF-8 in TOML document" src (i + j)
-            else cont (j + 1) ((value lsl 6) lor (cc land 0x3f))
+        let c = Char.code src.[i] in
+        let width, min_value =
+          if c < 0x80 then (1, 0)
+          else if c >= 0xc2 && c <= 0xdf then (2, 0x80)
+          else if c >= 0xe0 && c <= 0xef then (3, 0x800)
+          else if c >= 0xf0 && c <= 0xf4 then (4, 0x10000)
+          else (0, 0)
         in
-        let value = cont 1 (c land (0x7f lsr width)) in
-        if
-          value < min_value
-          || (not (value <= 0x10ffff))
-          || (value >= 0xd800 && value <= 0xdfff)
-        then raise_error "Invalid UTF-8 in TOML document" src i
-        else go (i + width)
+        if width = 0 || i + width > len then
+          raise_error "Invalid UTF-8 in TOML document" src i
+        else
+          let rec cont j value =
+            if j = width then value
+            else
+              let cc = Char.code src.[i + j] in
+              if cc < 0x80 || cc > 0xbf then
+                raise_error "Invalid UTF-8 in TOML document" src (i + j)
+              else cont (j + 1) ((value lsl 6) lor (cc land 0x3f))
+          in
+          let value = cont 1 (c land (0x7f lsr width)) in
+          if
+            value < min_value
+            || (not (value <= 0x10ffff))
+            || (value >= 0xd800 && value <= 0xdfff)
+          then raise_error "Invalid UTF-8 in TOML document" src i
+          else go (i + width)
   in
   go 0
 
@@ -167,18 +172,20 @@ let loads text =
     (* The spec allows converting "\r\n" to "\n", even in string
        literals. Let's do so to simplify parsing. *)
     let src =
-      let buf = Buffer.create (String.length text) in
-      let rec go i =
-        if i < String.length text then
-          if text.[i] = '\r' && char_at text (i + 1) = Some '\n' then (
+      if not (String.contains text '\r') then text
+      else
+        let buf = Buffer.create (String.length text) in
+        let len = String.length text in
+        let rec go start i =
+          if i >= len then Buffer.add_substring buf text start (len - start)
+          else if text.[i] = '\r' && i + 1 < len && text.[i + 1] = '\n' then (
+            Buffer.add_substring buf text start (i - start);
             Buffer.add_char buf '\n';
-            go (i + 2))
-          else (
-            Buffer.add_char buf text.[i];
-            go (i + 1))
-      in
-      go 0;
-      Buffer.contents buf
+            go (i + 2) (i + 2))
+          else go start (i + 1)
+        in
+        go 0 0;
+        Buffer.contents buf
     in
     let out = make_output () in
     (* Parse one statement at a time *)

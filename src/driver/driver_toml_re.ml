@@ -8,29 +8,34 @@ open Driver_toml_state
 let is_digit c = c >= '0' && c <= '9'
 let char_at src pos = if pos < String.length src then Some src.[pos] else None
 
+(* Fixed-width digit field as an integer, or [None]. *)
 let digits_at src pos count =
   if pos + count > String.length src then None
   else
-    let text = String.sub src pos count in
-    if String.for_all is_digit text then Some text else None
+    let rec go i value =
+      if i = count then Some value
+      else
+        let c = src.[pos + i] in
+        if is_digit c then
+          go (i + 1) ((value * 10) + Char.code c - Char.code '0')
+        else None
+    in
+    go 0 0
 
 (* [0-9](?:_?[0-9])* and friends: a digit run where single underscores
    may sit between digits. [valid] decides the digit alphabet.
    Returns the end position, or [None] if the first char is invalid. *)
 let digit_run src pos valid =
-  match char_at src pos with
-  | Some c when valid c ->
-      let rec go pos =
-        match char_at src pos with
-        | Some c when valid c -> go (pos + 1)
-        | Some '_' -> (
-            match char_at src (pos + 1) with
-            | Some c when valid c -> go (pos + 2)
-            | _ -> pos)
-        | _ -> pos
-      in
-      Some (go (pos + 1))
-  | _ -> None
+  let len = String.length src in
+  if pos < len && valid src.[pos] then
+    let rec go pos =
+      if pos < len && valid src.[pos] then go (pos + 1)
+      else if pos + 1 < len && src.[pos] = '_' && valid src.[pos + 1] then
+        go (pos + 2)
+      else pos
+    in
+    Some (go (pos + 1))
+  else None
 
 type number_match = { number_end : int; is_float : bool; text : string }
 
@@ -93,19 +98,17 @@ let match_number src pos =
 
 type time_match = {
   time_end : int;
-  hour : string;
-  minute : string;
-  second : string option;
-  micros : string option;
+  hour : int;
+  minute : int;
+  second : int option;
+  micros : int option;
 }
 
 (* _TIME_RE_STR: HH:MM with optional :SS and fractional seconds. *)
 let match_time_at src pos =
   let two_digits_in pos lo hi =
     match digits_at src pos 2 with
-    | Some text ->
-        let value = int_of_string text in
-        if value >= lo && value <= hi then Some text else None
+    | Some value -> if value >= lo && value <= hi then Some value else None
     | None -> None
   in
   match (two_digits_in pos 0 23, char_at src (pos + 2)) with
@@ -135,11 +138,20 @@ let match_time_at src pos =
                   if digits_end = pos + 9 then Some with_second
                   else
                     let kept = min 6 (digits_end - (pos + 9)) in
+                    let micros =
+                      match digits_at src (pos + 9) kept with
+                      | Some value ->
+                          let rec scale v n =
+                            if n = 6 then v else scale (v * 10) (n + 1)
+                          in
+                          scale value kept
+                      | None -> 0
+                    in
                     Some
                       {
                         with_second with
                         time_end = digits_end;
-                        micros = Some (String.sub src (pos + 9) kept);
+                        micros = Some micros;
                       }))
   | _ -> None
 
@@ -147,23 +159,21 @@ let match_localtime src pos = match_time_at src pos
 
 type datetime_match = {
   datetime_end : int;
-  year : string;
-  month : string;
-  day : string;
+  year : int;
+  month : int;
+  day : int;
   time : time_match option;
   zulu : bool;
-  offset_sign : string option;
-  offset_hour : string option;
-  offset_minute : string option;
+  offset_sign : int option;
+  offset_hour : int option;
+  offset_minute : int option;
 }
 
 (* RE_DATETIME: a date, optionally followed by a time and an offset. *)
 let match_datetime src pos =
   let in_range pos count lo hi =
     match digits_at src pos count with
-    | Some text ->
-        let value = int_of_string text in
-        if value >= lo && value <= hi then Some text else None
+    | Some value -> if value >= lo && value <= hi then Some value else None
     | None -> None
   in
   match
@@ -214,7 +224,7 @@ let match_datetime src pos =
                         {
                           with_time with
                           datetime_end = time.time_end + 6;
-                          offset_sign = Some (String.make 1 sign);
+                          offset_sign = Some (if sign = '+' then 1 else -1);
                           offset_hour = Some offset_hour;
                           offset_minute = Some offset_minute;
                         }
@@ -223,17 +233,12 @@ let match_datetime src pos =
       | _ -> Some base)
   | _ -> None
 
-let micros_of = function
-  | None -> 0
-  | Some micros ->
-      int_of_string (micros ^ String.make (6 - String.length micros) '0')
-
 let time_of_match (m : time_match) : time =
   {
-    hour = int_of_string m.hour;
-    minute = int_of_string m.minute;
-    second = (match m.second with Some s -> int_of_string s | None -> 0);
-    microsecond = micros_of m.micros;
+    hour = m.hour;
+    minute = m.minute;
+    second = (match m.second with Some s -> s | None -> 0);
+    microsecond = (match m.micros with Some us -> us | None -> 0);
   }
 
 let valid_date year month day =
@@ -248,9 +253,7 @@ let valid_date year month day =
     month >= 1 && month <= 12 && day >= 1 && day <= days.(month - 1)
 
 let match_to_datetime m =
-  let year = int_of_string m.year
-  and month = int_of_string m.month
-  and day = int_of_string m.day in
+  let year = m.year and month = m.month and day = m.day in
   if not (valid_date year month day) then Error "Invalid date or datetime"
   else
     let date = { year; month; day } in
@@ -260,12 +263,7 @@ let match_to_datetime m =
         let time = time_of_match time_match in
         match (m.offset_sign, m.offset_hour, m.offset_minute) with
         | Some sign, Some hour, Some minute ->
-            let sign = if sign = "+" then 1 else -1 in
-            Ok
-              (Offset_datetime
-                 ( date,
-                   time,
-                   sign * ((int_of_string hour * 60) + int_of_string minute) ))
+            Ok (Offset_datetime (date, time, sign * ((hour * 60) + minute)))
         | _ when m.zulu -> Ok (Offset_datetime (date, time, 0))
         | _ -> Ok (Local_datetime (date, time)))
 

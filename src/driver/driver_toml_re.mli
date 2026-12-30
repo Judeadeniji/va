@@ -16,10 +16,10 @@ val match_number : string -> int -> number_match option
 
 type time_match = {
   time_end : int;
-  hour : string;
-  minute : string;
-  second : string option;
-  micros : string option;
+  hour : int;
+  minute : int;
+  second : int option;
+  micros : int option;
 }
 (** [_TIME_RE_STR] groups: hours, minutes, optional seconds, optional
     fractional-second digits (at most six kept). *)
@@ -28,14 +28,14 @@ val match_localtime : string -> int -> time_match option
 
 type datetime_match = {
   datetime_end : int;
-  year : string;
-  month : string;
-  day : string;
+  year : int;
+  month : int;
+  day : int;
   time : time_match option;
   zulu : bool;
-  offset_sign : string option;
-  offset_hour : string option;
-  offset_minute : string option;
+  offset_sign : int option;
+  offset_hour : int option;
+  offset_minute : int option;
 }
 (** [RE_DATETIME] groups. *)
 

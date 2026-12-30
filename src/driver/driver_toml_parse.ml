@@ -23,59 +23,66 @@ let bare_key_chars c =
   || c = '-' || c = '_'
 
 let key_initial_chars c = bare_key_chars c || c = '"' || c = '\''
-
-let hexdigit_chars c =
-  (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || (c >= '0' && c <= '9')
-
-let basic_str_escape_replacements =
-  [
-    ("\\b", "\x08");
-    ("\\t", "\x09");
-    ("\\n", "\x0a");
-    ("\\f", "\x0c");
-    ("\\r", "\x0d");
-    ("\\e", "\x1b");
-    ("\\\"", "\"");
-    ("\\\\", "\\");
-  ]
-
 let char_at src pos = if pos < String.length src then Some src.[pos] else None
 
 let starts_with_at src pos prefix =
   let len = String.length prefix in
-  pos + len <= String.length src && String.sub src pos len = prefix
+  if pos + len > String.length src then false
+  else
+    let rec go i = i = len || (src.[pos + i] = prefix.[i] && go (i + 1)) in
+    go 0
 
 let skip_chars src pos chars =
-  let rec go pos =
-    match char_at src pos with Some c when chars c -> go (pos + 1) | _ -> pos
-  in
+  let len = String.length src in
+  let rec go pos = if pos < len && chars src.[pos] then go (pos + 1) else pos in
   go pos
 
 let skip_until src pos expect ~error_on ~error_on_eof =
+  let len = String.length src in
   let expect_len = String.length expect in
-  let rec find i =
-    if i + expect_len > String.length src then None
-    else if String.sub src i expect_len = expect then Some i
-    else find (i + 1)
-  in
-  let new_pos =
-    match find pos with
-    | Some i -> i
-    | None ->
-        if error_on_eof then
+  (* Single pass; remember the first illegal character so error
+     precedence matches tomli: an illegal character before the
+     terminator errors, but a missing terminator with [error_on_eof]
+     reports the expected terminator, not the illegal character. *)
+  let rec find i first_illegal =
+    if i + expect_len > len then (
+      if error_on_eof then
+        raise_error (Printf.sprintf "Expected %S" expect) src len;
+      (match first_illegal with
+      | Some at ->
           raise_error
-            (Printf.sprintf "Expected %S" expect)
-            src (String.length src)
-        else String.length src
+            (Printf.sprintf "Found invalid character %C" src.[at])
+            src at
+      | None -> ());
+      (* Illegal characters can only hide in the last
+         [expect_len - 1] bytes the search could not start in. *)
+      let rec check j =
+        if j < len then
+          if error_on src.[j] then
+            raise_error
+              (Printf.sprintf "Found invalid character %C" src.[j])
+              src j
+          else check (j + 1)
+      in
+      check (max i pos);
+      len)
+    else if starts_with_at src i expect then (
+      (match first_illegal with
+      | Some at ->
+          raise_error
+            (Printf.sprintf "Found invalid character %C" src.[at])
+            src at
+      | None -> ());
+      i)
+    else
+      let first_illegal =
+        match first_illegal with
+        | Some _ -> first_illegal
+        | None -> if error_on src.[i] then Some i else None
+      in
+      find (i + 1) first_illegal
   in
-  let rec check i =
-    if i < new_pos then
-      if error_on src.[i] then
-        raise_error (Printf.sprintf "Found invalid character %C" src.[i]) src i
-      else check (i + 1)
-  in
-  check pos;
-  new_pos
+  find pos None
 
 let skip_comment src pos =
   if char_at src pos = Some '#' then
@@ -97,73 +104,105 @@ let is_unicode_scalar_value codepoint =
   || (57344 <= codepoint && codepoint <= 1114111)
 
 let utf8_encode codepoint =
-  let buf = Buffer.create 4 in
-  Buffer.add_utf_8_uchar buf (Uchar.of_int codepoint);
-  Buffer.contents buf
+  if codepoint < 0x80 then String.make 1 (Char.chr codepoint)
+  else
+    let buf = Bytes.create 4 in
+    let len = Bytes.set_utf_8_uchar buf 0 (Uchar.of_int codepoint) in
+    Bytes.sub_string buf 0 len
 
 let parse_hex_char src pos hex_len =
-  if
-    pos + hex_len > String.length src
-    || not (String.for_all hexdigit_chars (String.sub src pos hex_len))
-  then raise_error "Invalid hex value" src pos;
-  let hex_int = int_of_string ("0x" ^ String.sub src pos hex_len) in
+  if pos + hex_len > String.length src then
+    raise_error "Invalid hex value" src pos;
+  let rec go i value =
+    if i = hex_len then value
+    else
+      let c = src.[pos + i] in
+      let digit =
+        if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+        else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+        else if c >= 'A' && c <= 'F' then Char.code c - Char.code 'A' + 10
+        else raise_error "Invalid hex value" src pos
+      in
+      go (i + 1) ((value lsl 4) lor digit)
+  in
+  let hex_int = go 0 0 in
   let pos = pos + hex_len in
   if not (is_unicode_scalar_value hex_int) then
     raise_error "Escaped character is not a Unicode scalar value" src pos;
   (pos, utf8_encode hex_int)
 
 let parse_basic_str_escape src pos ~multiline =
-  let escape_id =
-    if pos + 2 <= String.length src then String.sub src pos 2 else ""
-  in
+  (* [pos] is at the backslash. *)
+  let len = String.length src in
+  let second = if pos + 1 < len then src.[pos + 1] else '\x00' in
   let pos = pos + 2 in
-  if multiline && List.mem escape_id [ "\\ "; "\\\t"; "\\\n" ] then
+  if multiline && (second = ' ' || second = '\t' || second = '\n') then
     let pos =
-      if escape_id <> "\\\n" then
+      if second <> '\n' then
         let pos = skip_chars src pos toml_ws in
-        match char_at src pos with
-        | None -> pos
-        | Some '\n' -> pos + 1
-        | Some _ -> raise_error "Unescaped '\\' in a string" src pos
+        if pos >= len then pos
+        else if src.[pos] = '\n' then pos + 1
+        else raise_error "Unescaped '\\' in a string" src pos
       else pos
     in
-    if pos >= String.length src && escape_id <> "\\\n" then (pos, "")
+    if pos >= len && second <> '\n' then (pos, "")
     else (skip_chars src pos toml_ws_and_newline, "")
-  else if escape_id = "\\x" then parse_hex_char src pos 2
-  else if escape_id = "\\u" then parse_hex_char src pos 4
-  else if escape_id = "\\U" then parse_hex_char src pos 8
+  else if second = 'x' then parse_hex_char src pos 2
+  else if second = 'u' then parse_hex_char src pos 4
+  else if second = 'U' then parse_hex_char src pos 8
   else
-    match List.assoc_opt escape_id basic_str_escape_replacements with
-    | Some replacement -> (pos, replacement)
-    | None -> raise_error "Unescaped '\\' in a string" src pos
+    let replacement =
+      match second with
+      | 'b' -> "\x08"
+      | 't' -> "\x09"
+      | 'n' -> "\x0a"
+      | 'f' -> "\x0c"
+      | 'r' -> "\x0d"
+      | 'e' -> "\x1b"
+      | '"' -> "\""
+      | '\\' -> "\\"
+      | _ -> raise_error "Unescaped '\\' in a string" src pos
+    in
+    (pos, replacement)
 
 let parse_basic_str src pos ~multiline =
+  let len = String.length src in
   let error_on =
     if multiline then illegal_multiline_basic_str_chars
     else illegal_basic_str_chars
   in
-  let result = Buffer.create 64 in
-  let rec go pos start_pos =
-    match char_at src pos with
-    | None -> raise_error "Unterminated string" src pos
-    | Some '"' ->
-        if not multiline then (
-          Buffer.add_substring result src start_pos (pos - start_pos);
-          (pos + 1, Buffer.contents result))
-        else if starts_with_at src pos "\"\"\"" then (
-          Buffer.add_substring result src start_pos (pos - start_pos);
-          (pos + 3, Buffer.contents result))
-        else go (pos + 1) start_pos
-    | Some '\\' ->
-        Buffer.add_substring result src start_pos (pos - start_pos);
+  (* Fast path: scan the first chunk; a string with no escapes is a
+     single substring, no buffer. *)
+  let rec scan i =
+    if i >= len then raise_error "Unterminated string" src i
+    else
+      let c = src.[i] in
+      if c = '"' then
+        if not multiline then `End (i, i + 1)
+        else if starts_with_at src i "\"\"\"" then `End (i, i + 3)
+        else scan (i + 1)
+      else if c = '\\' then `Escape i
+      else if error_on c then
+        raise_error (Printf.sprintf "Illegal character %C" c) src i
+      else scan (i + 1)
+  in
+  match scan pos with
+  | `End (chunk_end, next) -> (next, String.sub src pos (chunk_end - pos))
+  | `Escape first_escape ->
+      let result = Buffer.create 64 in
+      Buffer.add_substring result src pos (first_escape - pos);
+      let rec go pos =
         let pos, parsed_escape = parse_basic_str_escape src pos ~multiline in
         Buffer.add_string result parsed_escape;
-        go pos pos
-    | Some c when error_on c ->
-        raise_error (Printf.sprintf "Illegal character %C" c) src pos
-    | Some _ -> go (pos + 1) start_pos
-  in
-  go pos pos
+        match scan pos with
+        | `End (chunk_end, next) ->
+            Buffer.add_substring result src pos (chunk_end - pos);
+            (next, Buffer.contents result)
+        | `Escape at ->
+            Buffer.add_substring result src pos (at - pos);
+            go at
+      in
+      go first_escape
 
 let parse_one_line_basic_str src pos =
   parse_basic_str src (pos + 1) ~multiline:false
@@ -267,22 +306,17 @@ let rec parse_value src pos nest_lvl =
                   | Ok value -> (m.number_end, value)
                   | Error msg -> raise_error msg src pos)
               | None ->
-                  let first_three =
-                    if pos + 3 <= String.length src then String.sub src pos 3
-                    else ""
-                  in
-                  if first_three = "inf" then (pos + 3, Float infinity)
-                  else if first_three = "nan" then (pos + 3, Float nan)
-                  else
-                    let first_four =
-                      if pos + 4 <= String.length src then String.sub src pos 4
-                      else ""
-                    in
-                    if first_four = "-inf" then (pos + 4, Float neg_infinity)
-                    else if first_four = "+inf" then (pos + 4, Float infinity)
-                    else if first_four = "-nan" || first_four = "+nan" then
-                      (pos + 4, Float nan)
-                    else raise_error "Invalid value" src pos)))
+                  if starts_with_at src pos "inf" then (pos + 3, Float infinity)
+                  else if starts_with_at src pos "nan" then (pos + 3, Float nan)
+                  else if starts_with_at src pos "-inf" then
+                    (pos + 4, Float neg_infinity)
+                  else if starts_with_at src pos "+inf" then
+                    (pos + 4, Float infinity)
+                  else if
+                    starts_with_at src pos "-nan"
+                    || starts_with_at src pos "+nan"
+                  then (pos + 4, Float nan)
+                  else raise_error "Invalid value" src pos)))
 
 and parse_array src pos nest_lvl =
   let pos = skip_comments_and_array_ws src (pos + 1) in
