@@ -21,19 +21,7 @@ open Driver_lsp_binding_tys
 
 let render_hir_ty = Driver_lsp_render.render_hir_ty
 
-type analysis = {
-  bindings : binding_ty list;
-  pattern_tys : (Span.t * string) list;
-  fn_returns : (string * Span.t * string) list;
-  arg_hints : (int * int * string) list;
-      (** (argument start and end byte offsets, label) for call arguments whose
-          parameter name is worth showing. *)
-  closure_returns : (int * string) list;
-      (** (body byte offset, rendered return type) for closures. *)
-  member_tys : (Span.t * string) list;
-      (** (expression span, rendered type) for tuple-index and index
-          expressions, for member hover. *)
-}
+type analysis = Driver_lsp_binding_tys.analysis
 
 (* Type-function instantiations lose their module in HIR naming
    ([List(i32)], not [collections.List(i32)]). Qualify with the
@@ -108,7 +96,8 @@ let make_qualifier ~roots ~documents ~uri target text =
     go 0 ' ';
     Buffer.contents buffer
 
-let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
+let analysis_of_text ?(recover = true) ~cache ~roots ~documents ~uri target text
+    =
   let _, _, hir, regions =
     Driver_lsp_diag.analysis_of ~recover ~cache ~roots ~documents ~uri target
       text
@@ -175,6 +164,48 @@ let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
           |> List.map (fun (span, rendered) -> (span, qualify rendered));
       }
 
+(* Hover and inlay hints ask for this analysis on every mouse move
+   and keystroke, and computing it re-resolves the import graph and
+   re-reads every imported package's declarations: over a second
+   per request on a file importing collections, every time, with
+   nothing changing between requests. Cache it under a fingerprint
+   of everything it reads: the document, every open buffer (an
+   edited import changes the key), the roots, and the target. Files
+   changing on disk are covered by the server invalidating the
+   cache on watched-file events. *)
+let analysis_of ?(recover = true) ~cache ~roots ~documents ~uri target text =
+  let key =
+    Digest.to_hex
+      (Digest.string
+         (String.concat "\x00"
+            (uri :: text :: string_of_bool recover
+            :: Va_base.Target.target_name target
+            :: (roots
+               @ List.concat_map
+                   (fun (doc_uri, doc_text) ->
+                     [ doc_uri; Digest.to_hex (Digest.string doc_text) ])
+                   (List.sort compare documents)))))
+  in
+  match Driver_lsp_diag.cached_type_analysis cache key with
+  | Some analysis -> analysis
+  | None ->
+      let real =
+        analysis_of_text ~recover ~cache ~roots ~documents ~uri target text
+      in
+      let analysis =
+        match Driver_lsp_templates.augment target text with
+        | None ->
+            { real with arg_hints = List.sort_uniq compare real.arg_hints }
+        | Some augmentation ->
+            let abstract =
+              analysis_of_text ~recover ~cache ~roots ~documents ~uri target
+                augmentation.text
+            in
+            Driver_lsp_templates.merge augmentation real abstract
+      in
+      Driver_lsp_diag.store_type_analysis cache key analysis;
+      analysis
+
 let text_of_uri ~documents uri =
   match List.assoc_opt uri documents with
   | Some text -> Some text
@@ -190,6 +221,22 @@ let smallest entries name span =
   entries
   |> List.filter (fun (entry_name, entry_span, _) ->
       entry_name = name && contains entry_span span)
+  |> List.sort (fun (_, a, _) (_, b, _) ->
+      compare
+        (a.Span.end_off - a.Span.start_off)
+        (b.Span.end_off - b.Span.start_off))
+  |> function
+  | (_, _, rendered) :: _ -> Some rendered
+  | [] -> None
+
+(* The inferred return type of the function whose name sits at
+   [span]. Matched by containing item span, not by name: HIR names
+   owner methods and generic instantiations in mangled form
+   ([Counter$make], [wrap_id$i32]), so a name match silently loses
+   exactly those return types. *)
+let return_ty_at analysis span =
+  analysis.fn_returns
+  |> List.filter (fun (_, entry_span, _) -> contains entry_span span)
   |> List.sort (fun (_, a, _) (_, b, _) ->
       compare
         (a.Span.end_off - a.Span.start_off)
@@ -267,7 +314,7 @@ let enrich_decls ?(recover = true) ~cache ~roots ~documents ~target decls =
       | KFn when decl.duri <> "" && (not decl.dsynthetic) && not decl.dannotated
         -> (
           let analysis = analysis_for decl.duri in
-          match smallest analysis.fn_returns decl.dname decl.dspan with
+          match return_ty_at analysis decl.dspan with
           | Some rendered -> { decl with ddetail = enrich_detail decl rendered }
           | None -> decl)
       | _ -> decl)
@@ -449,7 +496,7 @@ let inlay_hints ~cache ~roots ~documents ~uri ~target text ~range:(lo, hi) =
     |> List.filter_map (fun (name, name_span, body_span) ->
         let rendered =
           match (name, name_span) with
-          | Some name, Some span -> smallest analysis.fn_returns name span
+          | Some _, Some span -> return_ty_at analysis span
           | _ ->
               List.assoc_opt body_span.Span.start_off analysis.closure_returns
         in

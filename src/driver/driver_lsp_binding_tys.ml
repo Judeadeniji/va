@@ -22,6 +22,24 @@ type binding_ty = {
          iterable, condition, scrutinee), when there is one. *)
 }
 
+(* Everything editor type display reads out of one analysis of a
+   file: binding and pattern types, function and closure return
+   types, call argument parameter names, and member expression
+   types, all rendered in source form. *)
+type analysis = {
+  bindings : binding_ty list;
+  pattern_tys : (Span.t * string) list;
+  fn_returns : (string * Span.t * string) list;
+  arg_hints : (int * int * string) list;
+      (** (argument start and end byte offsets, label) for call arguments whose
+          parameter name is worth showing. *)
+  closure_returns : (int * string) list;
+      (** (body byte offset, rendered return type) for closures. *)
+  member_tys : (Span.t * string) list;
+      (** (expression span, rendered type) for tuple-index and index
+          expressions, for member hover. *)
+}
+
 let binding_tys_of_hir (hir : H.module_) =
   let acc = ref [] in
   let pattern_tys = ref [] in

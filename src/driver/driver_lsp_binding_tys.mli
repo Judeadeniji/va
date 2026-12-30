@@ -27,3 +27,14 @@ val fn_returns_of_hir :
   Va_hir.Hir.module_ ->
   (string * Va_base.Span.t * string * Va_base.Span.t option) list
 (** Function name, item span, rendered return type, and body span. *)
+
+type analysis = {
+  bindings : binding_ty list;
+  pattern_tys : (Va_base.Span.t * string) list;
+  fn_returns : (string * Va_base.Span.t * string) list;
+  arg_hints : (int * int * string) list;
+  closure_returns : (int * string) list;
+  member_tys : (Va_base.Span.t * string) list;
+}
+(** Everything editor type display reads out of one analysis of a file, rendered
+    in source form. *)
