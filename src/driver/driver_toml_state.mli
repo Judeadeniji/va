@@ -106,6 +106,9 @@ val finalize : nested_dict -> unit
 (** Restore insertion order after parsing; [loads] calls this before returning,
     so callers only ever see ordered [entries]. *)
 
+val get_or_create_nest_from :
+  table -> key -> access_lists:bool -> (table, string) result
+
 val get_or_create_nest :
   nested_dict -> key -> access_lists:bool -> (table, string) result
 (** [Error _] is tomli's [KeyError "There is no nest behind this key"]. *)

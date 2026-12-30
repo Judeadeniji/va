@@ -290,13 +290,26 @@ let rec parse_value src pos nest_lvl =
   | Some '[' -> parse_array src pos nest_lvl
   | Some '{' -> parse_inline_table src pos nest_lvl
   | _ -> (
-      match Driver_toml_re.match_datetime src pos with
+      (* Datetime needs '-' at offset 4 and local time ':' at offset
+         2; guarding on those keeps plain numbers off both matchers.
+         The patterns require exactly those bytes, so matches are
+         unchanged. *)
+      let len = String.length src in
+      match
+        if pos + 4 < len && src.[pos + 4] = '-' then
+          Driver_toml_re.match_datetime src pos
+        else None
+      with
       | Some m -> (
           match Driver_toml_re.match_to_datetime m with
           | Ok datetime -> (m.datetime_end, Datetime datetime)
           | Error _ -> raise_error "Invalid date or datetime" src pos)
       | None -> (
-          match Driver_toml_re.match_localtime src pos with
+          match
+            if pos + 2 < len && src.[pos + 2] = ':' then
+              Driver_toml_re.match_localtime src pos
+            else None
+          with
           | Some m ->
               (m.time_end, Datetime (Driver_toml_re.match_to_localtime m))
           | None -> (

@@ -63,12 +63,14 @@ let create_dict_rule src pos out =
       (Printf.sprintf "Cannot declare %s twice" (key_repr key))
       src pos;
   flags_set out.flags key explicit_nest ~recursive:false;
-  (match get_or_create_nest out.data key ~access_lists:true with
-  | Ok _ -> ()
-  | Error _ -> raise_error "Cannot overwrite a value" src pos);
+  let nest =
+    match get_or_create_nest out.data key ~access_lists:true with
+    | Ok nest -> nest
+    | Error _ -> raise_error "Cannot overwrite a value" src pos
+  in
   if not (starts_with_at src pos "]") then
     raise_error "Expected ']' at the end of a table declaration" src pos;
-  (pos + 1, key)
+  (pos + 1, key, nest)
 
 let create_list_rule src pos out =
   let pos = skip_chars src (pos + 2) toml_ws in
@@ -86,9 +88,14 @@ let create_list_rule src pos out =
   | Error _ -> raise_error "Cannot overwrite a value" src pos);
   if not (starts_with_at src pos "]]") then
     raise_error "Expected ']]' at the end of an array declaration" src pos;
-  (pos + 2, key)
+  let nest =
+    match get_or_create_nest out.data key ~access_lists:true with
+    | Ok nest -> nest
+    | Error _ -> raise_error "Cannot overwrite a value" src pos
+  in
+  (pos + 2, key, nest)
 
-let key_value_rule src pos out header =
+let key_value_rule src pos out header header_nest =
   let pos, key, value = parse_key_value_pair src pos 0 in
   let key_parent, key_stem =
     match List.rev key with
@@ -116,7 +123,7 @@ let key_value_rule src pos out header =
          (key_repr abs_key_parent))
       src pos;
   let nest =
-    match get_or_create_nest out.data abs_key_parent ~access_lists:true with
+    match get_or_create_nest_from header_nest key_parent ~access_lists:true with
     | Ok nest -> nest
     | Error _ -> raise_error "Cannot overwrite a value" src pos
   in
@@ -196,38 +203,38 @@ let loads text =
     in
     let out = make_output () in
     (* Parse one statement at a time *)
-    let rec loop pos header =
+    let rec loop pos header header_nest =
       let pos = skip_chars src pos toml_ws in
       match char_at src pos with
       | None ->
           finalize out.data;
           out.data.dict
-      | Some '\n' -> loop (pos + 1) header
+      | Some '\n' -> loop (pos + 1) header header_nest
       | Some c -> (
-          let pos, header =
+          let pos, header, header_nest =
             if key_initial_chars c then
-              let pos = key_value_rule src pos out header in
-              (skip_chars src pos toml_ws, header)
+              let pos = key_value_rule src pos out header header_nest in
+              (skip_chars src pos toml_ws, header, header_nest)
             else if c = '[' then (
               flags_finalize_pending out.flags;
-              let pos, header =
+              let pos, header, header_nest =
                 if char_at src (pos + 1) = Some '[' then
                   create_list_rule src pos out
                 else create_dict_rule src pos out
               in
-              (skip_chars src pos toml_ws, header))
+              (skip_chars src pos toml_ws, header, header_nest))
             else if c <> '#' then raise_error "Invalid statement" src pos
-            else (pos, header)
+            else (pos, header, header_nest)
           in
           let pos = skip_comment src pos in
           match char_at src pos with
           | None ->
               finalize out.data;
               out.data.dict
-          | Some '\n' -> loop (pos + 1) header
+          | Some '\n' -> loop (pos + 1) header header_nest
           | Some _ ->
               raise_error
                 "Expected newline or end of document after a statement" src pos)
     in
-    Ok (loop 0 [])
+    Ok (loop 0 [] out.data.dict)
   with Decode_error e -> Error e

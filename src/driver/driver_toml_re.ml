@@ -269,12 +269,68 @@ let match_to_datetime m =
 
 let match_to_localtime m = Local_time (time_of_match m)
 
-let match_to_number _src _pos m =
+let match_to_number src pos m =
   if m.is_float then
     (* Python float() and OCaml float_of_string both accept the
        underscores TOML allows between digits. *)
     try Ok (Float (float_of_string m.text))
     with Failure _ -> Error "Invalid value"
   else
-    try Ok (Integer (Int64.of_string m.text))
-    with Failure _ -> Error "Invalid value"
+    (* Direct integer decode, preserving [Int64.of_string] results:
+       decimal overflow is an error, prefixed forms wrap modulo
+       2^64 exactly as [Int64.of_string] does for in-range widths;
+       absurd widths fall back to [Int64.of_string]. *)
+    let stop = m.number_end in
+    if
+      pos + 2 < stop
+      && src.[pos] = '0'
+      && (src.[pos + 1] = 'x' || src.[pos + 1] = 'b' || src.[pos + 1] = 'o')
+    then
+      let base = match src.[pos + 1] with 'x' -> 16L | 'b' -> 2L | _ -> 8L in
+      let digit c =
+        if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+        else if c >= 'a' && c <= 'f' then Char.code c - Char.code 'a' + 10
+        else Char.code c - Char.code 'A' + 10
+      in
+      let rec go i value =
+        if i = stop then Ok (Integer value)
+        else if src.[i] = '_' then go (i + 1) value
+        else
+          go (i + 1)
+            (Int64.add (Int64.mul value base) (Int64.of_int (digit src.[i])))
+      in
+      if stop - pos > 34 then
+        try Ok (Integer (Int64.of_string m.text))
+        with Failure _ -> Error "Invalid value"
+      else go (pos + 2) 0L
+    else
+      let negative, start =
+        match src.[pos] with
+        | '-' -> (true, pos + 1)
+        | '+' -> (false, pos + 1)
+        | _ -> (false, pos)
+      in
+      (* Accumulate as unsigned magnitude in int64 bits; limit is
+         2^63 for negatives, 2^63 - 1 otherwise. *)
+      let rec go i value =
+        if i = stop then
+          Ok (Integer (if negative then Int64.neg value else value))
+        else if src.[i] = '_' then go (i + 1) value
+        else
+          let digit = Char.code src.[i] - Char.code '0' in
+          (* value * 10 + digit <= limit, checked without overflow:
+             for the negative limit, [limit] is min_int whose unsigned
+             magnitude is 2^63; compare in unsigned space. *)
+          let unsigned_limit =
+            if negative then Int64.min_int else Int64.max_int
+          in
+          if
+            Int64.unsigned_compare value
+              (Int64.unsigned_div
+                 (Int64.sub unsigned_limit (Int64.of_int digit))
+                 10L)
+            > 0
+          then Error "Invalid value"
+          else go (i + 1) (Int64.add (Int64.mul value 10L) (Int64.of_int digit))
+      in
+      go start 0L

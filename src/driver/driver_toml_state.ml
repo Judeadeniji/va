@@ -229,7 +229,7 @@ let table_replace table key value =
       Hashtbl.replace index key value;
       table.index <- Some index
 
-let get_or_create_nest nested key ~access_lists =
+let get_or_create_nest_from start key ~access_lists =
   let rec go (cont : table) = function
     | [] -> Ok cont
     | k :: rest -> (
@@ -251,7 +251,10 @@ let get_or_create_nest nested key ~access_lists =
             | _ -> Error "There is no nest behind this key")
         | _ -> Error "There is no nest behind this key")
   in
-  go nested.dict key
+  go start key
+
+let get_or_create_nest nested key ~access_lists =
+  get_or_create_nest_from nested.dict key ~access_lists
 
 let append_nest_to_list nested key =
   let parent, stem = split_last key in
