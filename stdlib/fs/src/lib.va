@@ -46,6 +46,10 @@ pub enum(error) FsError {
 /// An open file. The descriptor is private: read it with `fd()`
 /// for FFI, but a forged descriptor would read, write, or close
 /// someone else's file, so there is no public field or literal.
+/// The handle must be consumed exactly once, by `close()`: copying
+/// it moves it, and using it after close is a compile error.
+/// Reading, writing, seeking, sizing, and adapting to a stream
+/// only borrow it.
 pub struct File {
     fd: i64
 }
@@ -113,6 +117,12 @@ pub fn open_rw(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.Back
     return open_flags(bd, path, O_RDWR)
 }
 
+/// Close the file, consuming the handle whether the operating
+/// system reports success or an error: the error is returned
+/// without restoring the handle, because an error does not prove
+/// the descriptor is still open, and a reused descriptor number
+/// must never be closed through a stale copy. Requires `unsafe`
+/// at the call site for now.
 pub fn File.close(self: File): void | FsError {
     const r = unsafe { __va_host_close(self.fd) }
     if r < 0 { return map_error(r) }

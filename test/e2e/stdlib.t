@@ -224,6 +224,102 @@ every mode, instead of read_exact or write_all trusting it.
   $ ../../src/main.exe run copy_empty_scratch.va
   empty scratch error true
 
+File and Child are must-consume handles: close and wait consume
+exactly once, copies move, and forgetting one is an error.
+Borrowing operations do not consume.
+
+  $ cat > file_double_close.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > fn main(): void | error {
+  >     const file = fs.open(backdrop.root(), "main.va")?
+  >     _ = unsafe { file.close() }
+  >     _ = unsafe { file.close() }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check file_double_close.va 2>&1 | grep -c "E0502"; ../../src/main.exe check file_double_close.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > file_copy_close.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > fn main(): void | error {
+  >     const file = fs.open(backdrop.root(), "main.va")?
+  >     const copy = file
+  >     _ = unsafe { copy.close() }
+  >     _ = unsafe { file.close() }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check file_copy_close.va 2>/dev/null; echo exit=$?
+  exit=1
+  $ cat > file_forgotten.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > fn main(): void | error {
+  >     const file = fs.open(backdrop.root(), "main.va")?
+  >     _ = file.fd()
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check file_forgotten.va 2>&1 | grep -c "E0501"; ../../src/main.exe check file_forgotten.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > file_forged.va <<'EOF'
+  > const fs = @import("fs")
+  > fn main(): i32 {
+  >     const file = fs.File { fd: 1 }
+  >     _ = file
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check file_forged.va 2>&1 | grep -c "private"; ../../src/main.exe check file_forged.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > child_double_wait.va <<'EOF'
+  > const backdrop = @import("backdrop")
+  > const process = @import("process")
+  > fn main(): void | error {
+  >     var args: [0]str
+  >     const child = process.spawn(backdrop.root(), "/bin/true", args[0..0])?
+  >     _ = unsafe { process.wait(backdrop.root(), child) }
+  >     _ = unsafe { process.wait(backdrop.root(), child) }
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe check child_double_wait.va 2>/dev/null; echo exit=$?
+  exit=1
+  $ cat > child_forged.va <<'EOF'
+  > const process = @import("process")
+  > fn main(): i32 {
+  >     const child = process.Child { pid: 1 }
+  >     _ = child
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check child_forged.va 2>&1 | grep -c "private"; ../../src/main.exe check child_forged.va 2>/dev/null; echo exit=$?
+  1
+  exit=1
+  $ cat > file_borrow_then_close.va <<'EOF'
+  > const fmt = @import("fmt")
+  > const backdrop = @import("backdrop")
+  > const fs = @import("fs")
+  > fn main(): void | error {
+  >     const bd = backdrop.root()
+  >     const file = fs.open(bd, "main.va")?
+  >     var buf: [4]u8
+  >     const n = fs.read(bd, file, buf[0..4])?
+  >     fmt.println("borrowed {} fd {}", [n, file.fd() >= 0])?
+  >     const closed = unsafe { file.close() }
+  >     fmt.println("close error {}", [@is_error(closed)])?
+  >     return
+  > }
+  > EOF
+  $ ../../src/main.exe run file_borrow_then_close.va
+  borrowed 4 fd true
+  close error false
+
 Duration and Instant are opaque: the prefixed constructors and the
 ns field are rejected.
 

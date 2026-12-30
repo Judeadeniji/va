@@ -180,13 +180,32 @@ with an already-expired deadline.
   >     var no_args_storage: [1]str = ["5"]
   >     const child = process.spawn(backdrop.root(), "/bin/sleep", no_args_storage[0..1])?
   >     const wait_bd = backdrop.root().with_timeout(100000000)
-  >     const waited = unsafe { process.wait(wait_bd, child) }
-  >     if @is_error(waited) {
-  >         fmt.println("wait deadline {}", [waited == backdrop.BackdropError.DeadlineExceeded])?
+  >     const waited = unsafe { process.wait(wait_bd, child) }?
+  >     switch waited {
+  >         case process.WaitOutcome.Exited => |code| {
+  >             fmt.println("wait exited {}", [code])?
+  >         }
+  >         case process.WaitOutcome.Cancelled => |returned| {
+  >             fmt.println("wait cancelled")?
+  >             unsafe { returned.kill(9) }?
+  >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
+  >             switch reaped {
+  >                 case process.WaitOutcome.Exited => |code| { fmt.println("reaped signal {}", [code])? }
+  >                 case process.WaitOutcome.Cancelled => |again| { _ = again }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = again }
+  >             }
+  >         }
+  >         case process.WaitOutcome.DeadlineExceeded => |returned| {
+  >             fmt.println("wait deadline true")?
+  >             unsafe { returned.kill(9) }?
+  >             const reaped = unsafe { process.wait(backdrop.root(), returned) }?
+  >             switch reaped {
+  >                 case process.WaitOutcome.Exited => |code| { fmt.println("reaped signal {}", [code])? }
+  >                 case process.WaitOutcome.Cancelled => |again| { _ = again }
+  >                 case process.WaitOutcome.DeadlineExceeded => |again| { _ = again }
+  >             }
+  >         }
   >     }
-  >     unsafe { child.kill(9) }?
-  >     const reaped = unsafe { process.wait(backdrop.root(), child) }?
-  >     fmt.println("reaped signal {}", [reaped])?
   >     return
   > }
   > EOF

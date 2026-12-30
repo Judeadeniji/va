@@ -2,11 +2,12 @@
 ///
 /// `spawn` runs an executable directly, with no shell. The child
 /// inherits this process's environment and standard streams.
-/// `wait` takes a backdrop first and returns the exit code, or a
-/// negative signal number when the child was killed by a signal.
-/// Cancelling `wait` stops waiting; it never kills the child,
-/// which stays waitable afterwards. Cancellation is the canonical
-/// `backdrop.BackdropError` beside `ProcessError`.
+/// `wait` takes a backdrop first and consumes the `Child` handle:
+/// a wait that reaches the operating system and completes or
+/// errors does not give the handle back, so the child cannot be
+/// waited on or signalled twice through a copy. Cancelling `wait`
+/// stops waiting; it never kills the child, and the outcome hands
+/// the handle back so the child stays waitable afterwards.
 
 const mem = @import("mem")
 const backdrop = @import("backdrop")
@@ -29,7 +30,10 @@ struct RawArgs {
 
 /// A spawned child. The pid is private: read it with `pid()`
 /// for logging or FFI, but a forged pid would signal or reap
-/// someone else's process.
+/// someone else's process. The handle must be consumed exactly
+/// once, by `wait`: copying it moves it, and using it after a
+/// consuming wait is a compile error. `kill` and `pid` only
+/// borrow it.
 pub struct Child {
     pid: i64
 }
@@ -58,28 +62,84 @@ pub fn spawn(bd: backdrop.Backdrop, path: str, args: []str): Child | ProcessErro
     return Child { pid: pid }
 }
 
-/// Wait for the child to finish. Returns its exit code, or the
-/// negative signal number when it was killed by a signal.
-pub fn wait(bd: backdrop.Backdrop, self: Child): i32 | ProcessError | backdrop.BackdropError {
-    const r = unsafe { __va_host_wait_bd(bd.raw_node(), self.pid) }
-    if r == -10001 { return backdrop.BackdropError.Canceled }
-    if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
-    if r < -64 { return map_error(r) }
-    return i32(r)
+/// The outcome of a consuming `wait`. `Exited` carries the exit
+/// code, or the negative signal number when the child was killed
+/// by a signal. `Cancelled` and `DeadlineExceeded` hand the
+/// handle back: the child was not reaped and stays waitable, and
+/// the returned handle carries the same must-consume obligation.
+pub enum WaitOutcome {
+    Exited(code: i32),
+    Cancelled(child: Child),
+    DeadlineExceeded(child: Child)
 }
 
-/// Send signal `signal` to the child. 15 is SIGTERM, 9 is SIGKILL
-/// on Linux.
+/// Wait for the child to finish, consuming the handle. Requires
+/// `unsafe` at the call site for now. A wait that reaches the
+/// operating system and completes or errors consumes the handle
+/// either way: the error is returned without restoring it, so a
+/// reused pid cannot be reaped through a stale copy. Only backdrop
+/// cancellation or deadline, which never reap the child, hand the
+/// handle back inside the outcome.
+pub fn wait(bd: backdrop.Backdrop, self: Child): WaitOutcome | ProcessError {
+    const r = unsafe { __va_host_wait_bd(bd.raw_node(), self.pid) }
+    if r == -10001 { return WaitOutcome.Cancelled(child: self) }
+    if r == -10002 { return WaitOutcome.DeadlineExceeded(child: self) }
+    if r < -64 { return map_error(r) }
+    return WaitOutcome.Exited(code: i32(r))
+}
+
+/// Send signal `signal` to the child, borrowing the handle so it
+/// can still be waited on afterwards. 15 is SIGTERM, 9 is SIGKILL
+/// on Linux. Requires `unsafe` at the call site for now.
 pub fn Child.kill(self: Child, signal: i32): void | ProcessError {
     const r = unsafe { __va_host_kill(self.pid, i64(signal)) }
     if r < 0 { return map_error(r) }
     return
 }
 
-/// Spawn and wait in one call.
+/// Reap a child with the root backdrop, which never fires, so
+/// the wait always completes or errors and consumes the handle.
+fn reap(child: Child): void | ProcessError {
+    var current = child
+    while true {
+        const outcome = unsafe { wait(backdrop.root(), current) }?
+        switch outcome {
+            case WaitOutcome.Exited => |code| {
+                _ = code
+                return
+            }
+            case WaitOutcome.Cancelled => |returned| { current = returned }
+            case WaitOutcome.DeadlineExceeded => |returned| { current = returned }
+        }
+    }
+    return
+}
+
+/// Spawn and wait in one call. If the backdrop fires before the
+/// child finishes, the child is reaped before the backdrop error
+/// is reported, so no handle is stranded.
 pub fn run(bd: backdrop.Backdrop, path: str, args: []str): i32 | ProcessError | backdrop.BackdropError {
-    const child = spawn(bd, path, args)?
-    return unsafe { wait(bd, child) }
+    var child = spawn(bd, path, args)?
+    while true {
+        const outcome = unsafe { wait(bd, child) }?
+        switch outcome {
+            case WaitOutcome.Exited => |code| { return code }
+            case WaitOutcome.Cancelled => |returned| {
+                if bd.is_done() {
+                    reap(returned)?
+                    bd.check()?
+                    return ProcessError.Other
+                }
+                child = returned
+            }
+            case WaitOutcome.DeadlineExceeded => |returned| {
+                reap(returned)?
+                bd.check()?
+                return ProcessError.Other
+            }
+        }
+    }
+    return ProcessError.Other
 }
 
 test "process run" {

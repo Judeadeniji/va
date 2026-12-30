@@ -144,6 +144,7 @@ let is_bare_must_consume ty =
   match ty with
   | Hir.Ty_join_handle _ -> true
   | Hir.Ty_named [ "backdrop"; ("CancelSource" | "OwnedBackdrop") ] -> true
+  | Hir.Ty_named [ "fs"; "File" ] | Hir.Ty_named [ "process"; "Child" ] -> true
   | _ -> false
 
 (* Sync method calls borrow their receiver (and the condvar argument
@@ -412,6 +413,34 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                    || last = "backdrop"
                    || last = "OwnedBackdrop$backdrop")
                    && arg.Mir.vty = Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]
+                (* File and Child operations that only use the
+                   handle borrow it: reading, writing, seeking,
+                   sizing, adapting to a stream, reading the
+                   descriptor or pid, and signalling a child.
+                   Close and wait are the consuming operations. *)
+                || (match (path, arg.Mir.vty) with
+                  | ( [ "fs"; ("read" | "write" | "seek") ],
+                      Hir.Ty_named [ "fs"; "File" ] )
+                    when arg_index = 1 ->
+                      true
+                  | ( [
+                        "fs";
+                        ( "size" | "file_fd" | "file_reader" | "file_writer"
+                        | "fd" | "reader" | "writer" | "File$size" | "File$fd"
+                        | "File$reader" | "File$writer" );
+                      ],
+                      Hir.Ty_named [ "fs"; "File" ] )
+                    when arg_index = 0 ->
+                      true
+                  | ( [
+                        "process";
+                        ( "child_pid" | "pid" | "child_kill" | "kill" | "Child$pid"
+                        | "Child$kill" );
+                      ],
+                      Hir.Ty_named [ "process"; "Child" ] )
+                    when arg_index = 0 ->
+                      true
+                  | _ -> false)
                 ||
                 match sync_method_base path with
                 | Some base
@@ -453,7 +482,16 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
               else
                 let acc =
                   let is_finish =
-                    List.mem last [ "join"; "detach"; "close"; "deinit" ]
+                    List.mem last
+                      [
+                        "join";
+                        "detach";
+                        "close";
+                        "deinit";
+                        "file_close";
+                        "File$close";
+                        "wait";
+                      ]
                     ||
                     match sync_method_base path with
                     | Some base ->

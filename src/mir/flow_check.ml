@@ -195,7 +195,10 @@ let check_fn target decls out_params (fn : Mir.fn) =
   let blocks_by_id = List.map (fun b -> (b.Mir.bid, b)) fn.Mir.fblocks in
   let entry_state =
     (* Sync method receivers borrow: the caller keeps the obligation.
-       Only deinit/close consume their receiver. *)
+       Only deinit/close consume their receiver. The fs and process
+       packages likewise borrow their handle parameter inside the
+       package: close and wait consume at the call site, and the
+       obligation is the caller's until then. *)
     let borrow_receiver =
       let base = fn.Mir.fname in
       List.exists
@@ -213,6 +216,8 @@ let check_fn target decls out_params (fn : Mir.fn) =
           "Condvar$";
           "BytesSender$";
           "BytesReceiver$";
+          "fs.";
+          "process.";
         ]
       (* deinit/close consume the receiver at the call site; inside
          the body the receiver obligation is the finish itself. *)
@@ -262,6 +267,8 @@ let check_fn target decls out_params (fn : Mir.fn) =
           "Condvar$";
           "BytesSender$";
           "BytesReceiver$";
+          "fs.";
+          "process.";
         ]
     in
     let ctx =

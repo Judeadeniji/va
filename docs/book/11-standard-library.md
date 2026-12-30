@@ -842,11 +842,24 @@ and `file.writer()`; the backdrop is passed per call and never
 stored in the adapter. Metadata operations check the backdrop
 before and after, because a block inside the kernel, such as a hung
 network filesystem, cannot be cancelled. `fs.exists(bd, path)`
-returns `bool | backdrop.BackdropError`. Cancelling
-`process.wait(bd, child)` stops waiting and never kills the child,
-which stays waitable afterwards. `thread.sleep(bd, duration)` wakes
-on cancel or deadline. `file.close()` takes no backdrop: closing is
-cleanup. `File.fd` and
+returns `bool | backdrop.BackdropError`. `File` and `Child` are
+must-consume handles: copying one moves it, `file.close()` and
+`process.wait(bd, child)` consume it exactly once, and using it
+afterwards is a compile error. Reading, writing, seeking, sizing,
+adapting a file to a stream, `file.fd()`, `child.pid()`, and
+`child.kill(signal)` only borrow the handle. Close consumes the
+handle whether the operating system reports success or an error,
+and the error is returned without restoring it, because an error
+does not prove the descriptor is still open. Wait is the same when
+it reaches the operating system and completes or errors.
+Cancelling `process.wait(bd, child)` is different: it stops
+waiting, never kills the child, and the `process.WaitOutcome`
+hands the handle back in its `Cancelled` or `DeadlineExceeded`
+variant so the child stays waitable; the `Exited` variant carries
+the exit code or the negative signal number. Close, wait, and kill
+still require `unsafe` at the call site for now.
+`thread.sleep(bd, duration)` wakes on cancel or deadline.
+`file.close()` takes no backdrop: closing is cleanup. `File.fd` and
 `Child.pid` are private, read through `file.fd()` and `child.pid()`
 when FFI or logging needs the number, so safe code cannot forge a
 descriptor or a pid. `backdrop.Backdrop`, `backdrop.OwnedBackdrop`,

@@ -949,7 +949,8 @@ no change. Partial progress returns its count, and the next call
 reports the backdrop error. Explicit cancel wins a tie with a
 deadline. A regular file moves in chunks and one in-flight chunk
 cannot be cancelled. Cancelling `process.wait` stops waiting; it
-never kills the child.
+never kills the child, and the wait outcome hands the child handle
+back so it stays waitable.
 
 One limit to know. Joining a thread is not cancellable yet:
 `h.join()` consumes the handle, and handing the handle back on
