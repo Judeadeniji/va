@@ -100,12 +100,30 @@ type outcome =
   | Compiler_backed
   | Broken of broken
 
+type resolution =
+  | Resolved of string * string (* path, canonical *)
+  | Backed
+  | Failed of broken
+
 type context = {
   target : Target.t;
   roots : string list;
   buffers : (string * string) list; (* normalized path -> text *)
   cache : cache;
   memo : (string, outcome) Hashtbl.t;
+  (* Per-analysis memos. Resolution probes the filesystem and parses
+     the importing package's manifest for every import edge, and a
+     diamond-shaped graph reaches the same edge, file, and package
+     identity many times in one analysis; that probing, not
+     lowering, was most of the edit-to-diagnostics latency on a file
+     importing the standard library. The memos live for one analysis
+     only, so resolution itself is still never cached across
+     requests: files created, deleted, or repointed between calls
+     are picked up exactly as before. *)
+  resolve_memo : (string * string, resolution) Hashtbl.t;
+  read_memo : (string, (string, unit) result) Hashtbl.t;
+  canonical_memo : (string, string) Hashtbl.t;
+  identity_memo : (string, string) Hashtbl.t;
   dep_paths : string list ref;
   include_tests : bool;
       (* Editor type display only: typecheck [test]/[bench] bodies in
@@ -171,11 +189,34 @@ let first_error diags =
   | None -> ( match diags with d :: _ -> Some d | [] -> None)
 
 let read_source ctx path =
-  match List.assoc_opt (normalize_path path) ctx.buffers with
-  | Some text -> Ok text
-  | None -> (
-      try Ok (In_channel.with_open_bin path In_channel.input_all)
-      with Sys_error _ -> Error ())
+  match Hashtbl.find_opt ctx.read_memo path with
+  | Some result -> result
+  | None ->
+      let result =
+        match List.assoc_opt (normalize_path path) ctx.buffers with
+        | Some text -> Ok text
+        | None -> (
+            try Ok (In_channel.with_open_bin path In_channel.input_all)
+            with Sys_error _ -> Error ())
+      in
+      Hashtbl.replace ctx.read_memo path result;
+      result
+
+let canonical_memoized ctx path =
+  match Hashtbl.find_opt ctx.canonical_memo path with
+  | Some canonical -> canonical
+  | None ->
+      let canonical = canonical_of_path path in
+      Hashtbl.replace ctx.canonical_memo path canonical;
+      canonical
+
+let package_identity_memoized ctx file =
+  match Hashtbl.find_opt ctx.identity_memo file with
+  | Some identity -> identity
+  | None ->
+      let identity = Driver_modules.package_identity file in
+      Hashtbl.replace ctx.identity_memo file identity;
+      identity
 
 (* An import of a file that exists only as an unsaved open buffer:
    filesystem resolution cannot see it yet, so check the candidate
@@ -186,12 +227,7 @@ let buffer_candidate ctx ~from_file literal =
     (fun path -> List.mem_assoc (normalize_path path) ctx.buffers)
     (Driver_modules.import_candidates ~from_file literal)
 
-type resolution =
-  | Resolved of string * string (* path, canonical *)
-  | Backed
-  | Failed of broken
-
-let resolve_literal ctx ~from_file written =
+let resolve_literal_uncached ctx ~from_file written =
   (* [alias] shorthand expands exactly as in [Driver.load_hir]:
      the importing file's own va.toml is consulted, a sanctioned
      expansion may cross a package boundary, and a missing alias
@@ -242,7 +278,7 @@ let resolve_literal ctx ~from_file written =
             in
             match (relative, manifest) with
             | Some path, _ | None, Some path ->
-                Resolved (path, canonical_of_path path)
+                Resolved (path, canonical_memoized ctx path)
             | None, None -> (
                 (* Standard library source: the compiler's own search
                    first, then the workspace roots the editor gave
@@ -259,7 +295,7 @@ let resolve_literal ctx ~from_file written =
                 | Some path -> Resolved (path, literal)
                 | None -> (
                     match buffer_candidate ctx ~from_file literal with
-                    | Some path -> Resolved (path, canonical_of_path path)
+                    | Some path -> Resolved (path, canonical_memoized ctx path)
                     | None ->
                         if List.mem literal Driver_modules.stdlib_names then
                           Backed
@@ -286,6 +322,15 @@ let resolve_literal ctx ~from_file written =
                               wrap = false;
                               tainted = false;
                             }))))
+
+let resolve_literal ctx ~from_file written =
+  let key = (from_file, written) in
+  match Hashtbl.find_opt ctx.resolve_memo key with
+  | Some resolution -> resolution
+  | None ->
+      let resolution = resolve_literal_uncached ctx ~from_file written in
+      Hashtbl.replace ctx.resolve_memo key resolution;
+      resolution
 
 let max_depth = 256
 
@@ -467,8 +512,8 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
             (fun entry ->
               ( entry.literal,
                 entry.canonical,
-                Driver_modules.package_identity file
-                = Driver_modules.package_identity entry.path,
+                package_identity_memoized ctx file
+                = package_identity_memoized ctx entry.path,
                 entry.hir ))
             flat
         in
@@ -562,6 +607,10 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
       buffers;
       cache;
       memo = Hashtbl.create 64;
+      resolve_memo = Hashtbl.create 64;
+      read_memo = Hashtbl.create 64;
+      canonical_memo = Hashtbl.create 64;
+      identity_memo = Hashtbl.create 64;
       dep_paths = ref [];
       include_tests;
     }

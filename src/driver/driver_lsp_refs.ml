@@ -327,6 +327,17 @@ let locations_json ~include_declaration info occurrences =
             occurrences
       | None -> occurrences
   in
+  (* One line index per file: converting each occurrence from byte
+     zero made a workspace-wide result quadratic in file size. *)
+  let indexes = Hashtbl.create 16 in
+  let index_of occurrence =
+    match Hashtbl.find_opt indexes occurrence.ouri with
+    | Some index -> index
+    | None ->
+        let index = Driver_lsp_pos.line_index_of_text occurrence.otext in
+        Hashtbl.replace indexes occurrence.ouri index;
+        index
+  in
   JArr
     (List.map
        (fun occurrence ->
@@ -334,7 +345,9 @@ let locations_json ~include_declaration info occurrences =
          JObj
            [
              ("uri", JStr occurrence.ouri);
-             ("range", Driver_lsp_pos.range_json occurrence.otext start stop);
+             ( "range",
+               Driver_lsp_pos.range_json_indexed (index_of occurrence) start
+                 stop );
            ])
        occurrences)
 
@@ -356,6 +369,12 @@ let workspace_edit_json info ~new_name occurrences =
         JObj
           (List.map
              (fun (doc_uri, edits) ->
+               let index =
+                 match edits with
+                 | occurrence :: _ ->
+                     Driver_lsp_pos.line_index_of_text occurrence.otext
+                 | [] -> Driver_lsp_pos.line_index_of_text ""
+               in
                ( doc_uri,
                  JArr
                    (List.map
@@ -364,8 +383,8 @@ let workspace_edit_json info ~new_name occurrences =
                         JObj
                           [
                             ( "range",
-                              Driver_lsp_pos.range_json occurrence.otext start
-                                stop );
+                              Driver_lsp_pos.range_json_indexed index start stop
+                            );
                             ( "newText",
                               JStr
                                 (replacement_text occurrence.oreplacement
