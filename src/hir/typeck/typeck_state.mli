@@ -11,6 +11,13 @@ type decls = {
   aliases : (string * Va_syntax.Ast.ty) list;
 }
 
+type local_reexport = {
+  lr_name : string;
+  lr_module : string;
+  lr_target : string;
+  lr_member : Hir.member;
+}
+
 type ctx = {
   target : Target.t;
   builtin_aliases : string list;
@@ -51,6 +58,7 @@ type ctx = {
   const_widths : (string * string) list;
   module_name : string;
   synchronized_types : string list list;
+  local_reexports : local_reexport list;
 }
 
 type checker = {

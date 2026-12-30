@@ -228,6 +228,47 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let imported =
     Typeck_module_meta.process_imports ~user_modules ~import_aliases
   in
+
+  let local_reexports_of items imported import_aliases =
+    List.filter_map
+      (fun (item : Ast.item) ->
+        match item.idesc with
+        | Ast.Item_binding
+            {
+              bkind = Ast.Bind_const | Ast.Bind_comptime_const;
+              bpattern = { Ast.pat_desc = Ast.Pat_name id; _ };
+              binit = Some init;
+              _;
+            } -> (
+            let rec path_of (e : Ast.expr) =
+              match e.Ast.edesc with
+              | Ast.Expr_name path ->
+                  Some (List.map (fun (i : Ast.ident) -> i.name) path)
+              | Ast.Expr_field (recv, field) ->
+                  Option.map (fun p -> p @ [ field.Ast.name ]) (path_of recv)
+              | _ -> None
+            in
+            match path_of init with
+            | None -> None
+            | Some names -> (
+                match
+                  Typeck_module_meta.resolve_reexport_path_qualified
+                    ~user_modules:imported.Typeck_module_meta.user_modules
+                    ~import_aliases
+                    ~module_ids:imported.Typeck_module_meta.module_ids names
+                with
+                | Some target ->
+                    Some
+                      {
+                        lr_name = id.name;
+                        lr_module = target.rt_module;
+                        lr_target = target.rt_name;
+                        lr_member = target.rt_member;
+                      }
+                | None -> None))
+        | _ -> None)
+      items
+  in
   let local_layouts =
     List.filter_map
       (fun (item : Ast.item) ->
@@ -249,6 +290,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       import_aliases;
       struct_layouts = local_layouts @ imported.struct_layouts;
       synchronized_types = imported.synchronized_types;
+      local_reexports = local_reexports_of pruned.fitems imported import_aliases;
     }
   in
   let comptime_fns = comptime_fns_of pruned.fitems in
@@ -379,6 +421,23 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let imported_template_paths, alias_paths =
     Typeck_module_meta.imported_templates ~user_modules ~import_aliases
   in
+  let imported_template_paths =
+    List.filter_map
+      (fun lr ->
+        match lr.lr_member.Hir.mem_kind with
+        | Hir.Member_template _ ->
+            List.find_map
+              (fun (_, tmpl) ->
+                if
+                  tmpl.Typeck_generic_state.tkey
+                  = lr.lr_module ^ "\x00" ^ lr.lr_target
+                then Some ([ lr.lr_name ], tmpl)
+                else None)
+              imported_template_paths
+        | _ -> None)
+      ctx_base.local_reexports
+    @ imported_template_paths
+  in
   (* Type functions: monomorphize templates and materialize compile-time
      aggregate values before declaration collection, so generated types
      and functions are ordinary declarations from here on. *)
@@ -417,6 +476,7 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
       imported_enums = imported.imported_enums;
       imported_aliases = imported.imported_aliases;
       import_aliases;
+      local_reexports = local_reexports_of pruned.fitems imported import_aliases;
       synchronized_types =
         imported.synchronized_types
         @ List.concat_map
@@ -606,8 +666,44 @@ let lower_file checker ~target ~name ?(user_modules = []) (file : Ast.file) =
   let mexports =
     Typeck_module_meta.exports_of_items ~reexport_of
       ~reexport_literal:(fun literal -> List.assoc_opt literal ctx.module_ids)
-      ~templates:own_templates ~template_env:own_template_env items
-      comptime_consts const_widths
+      ~user_modules ~import_aliases ~templates:own_templates
+      ~template_env:own_template_env items comptime_consts const_widths
+  in
+  (* Single-item re-export cannot widen visibility: publishing a
+     [pub(package)] or private declaration requires the defining
+     module to mark it [pub]. The re-export item itself creates no
+     declaration, so it is pruned from the module after exports are
+     computed; local uses were already resolved to the original. *)
+  let items =
+    List.map
+      (fun (item : Hir.item) ->
+        match item.Hir.idesc with
+        | Hir.Item_binding { bkind; bpattern; binit = Some init; bvis; _ }
+          when bkind <> Hir.Bind_var -> (
+            match
+              (bpattern.Hir.pdesc, Typeck_module_meta.path_of_hir_init init)
+            with
+            | Hir.Pat_name name, Some (_ :: _ :: _ as path) -> (
+                match
+                  Typeck_module_meta.resolve_reexport_path ~user_modules
+                    ~import_aliases path
+                with
+                | Some target ->
+                    if bvis = Hir.Pub && target.rt_member.Hir.mem_vis <> Hir.Pub
+                    then
+                      error ctx0 "E0202" item.Hir.ispan
+                        ("`" ^ name ^ "` re-exports `" ^ target.rt_name
+                       ^ "`, which is not `pub` in its defining module, \
+                          so                           re-exporting it as \
+                          `pub` would widen its                           \
+                          visibility. Mark `" ^ target.rt_name
+                       ^ "` as `pub` where it is defined, or keep \
+                          this                           re-export private");
+                    { item with Hir.idesc = Hir.Item_pruned }
+                | None -> item)
+            | _ -> item)
+        | _ -> item)
+      items
   in
   if has_errors ctx then Error (diagnostics ctx)
   else

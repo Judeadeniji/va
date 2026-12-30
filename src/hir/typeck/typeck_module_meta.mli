@@ -11,9 +11,35 @@ type imported = {
   synchronized_types : string list list;
 }
 
+type reexport_target = {
+  rt_module : string;
+  rt_name : string;
+  rt_member : Hir.member;
+}
+
+val resolve_reexport_path :
+  user_modules:(string * string * bool * Hir.member list) list ->
+  import_aliases:(string * string) list ->
+  string list ->
+  reexport_target option
+(** Resolve a written [alias.member...] path to the original declaration it
+    re-exports, following module and single-item re-export chains. [None] for
+    variables, module re-exports, and non-import paths. *)
+
+val resolve_reexport_path_qualified :
+  user_modules:(string * Hir.member list) list ->
+  import_aliases:(string * string) list ->
+  module_ids:(string * string) list ->
+  string list ->
+  reexport_target option
+
+val path_of_hir_init : Hir.expr -> string list option
+
 val exports_of_items :
   reexport_of:(string -> string option) ->
   reexport_literal:(string -> string option) ->
+  ?user_modules:(string * string * bool * Hir.member list) list ->
+  ?import_aliases:(string * string) list ->
   ?templates:Va_syntax.Ast.item list ->
   ?template_env:Hir.template_env ->
   Hir.item list ->

@@ -60,20 +60,27 @@ let qualify_decl_item prefix type_names (item : Hir.item) : Hir.item =
     List.filter (fun n -> not (String.contains n '$')) type_names
   in
   let q = qualify_ty prefix type_names in
+  (* Transitive declarations already carry their defining module's
+     canonical key; re-qualifying would invent a second identity. *)
+  let already_qualified name = String.contains name '\x00' in
   let idesc =
     match item.Hir.idesc with
     | Hir.Item_struct ({ sname; sfields; _ } as s) ->
         Hir.Item_struct
           {
             s with
-            sname = Mir.decl_key [ prefix; sname ];
+            sname =
+              (if already_qualified sname then sname
+               else Mir.decl_key [ prefix; sname ]);
             sfields = qualify_fields prefix type_names sfields;
           }
     | Hir.Item_enum ({ ename; evariants; _ } as e) ->
         Hir.Item_enum
           {
             e with
-            ename = Mir.decl_key [ prefix; ename ];
+            ename =
+              (if already_qualified ename then ename
+               else Mir.decl_key [ prefix; ename ]);
             evariants =
               List.map
                 (fun (v : Hir.variant) ->
@@ -86,7 +93,13 @@ let qualify_decl_item prefix type_names (item : Hir.item) : Hir.item =
           }
     | Hir.Item_type_alias ({ tname; tty; _ } as a) ->
         Hir.Item_type_alias
-          { a with tname = Mir.decl_key [ prefix; tname ]; tty = q tty }
+          {
+            a with
+            tname =
+              (if already_qualified tname then tname
+               else Mir.decl_key [ prefix; tname ]);
+            tty = q tty;
+          }
     | Hir.Item_fn _ | Hir.Item_binding _ | Hir.Item_test _ | Hir.Item_pruned
     | Hir.Item_invalid ->
         item.Hir.idesc

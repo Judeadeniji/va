@@ -96,7 +96,41 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
         Some (Hir.Ty_tuple (List.map hole pats))
     | _ -> annotated
   in
-  let hinit = Option.map (checker.expr ctx env ~expected) b.binit in
+  let reexport_template =
+    match (ctx.in_fn_body, b.bkind, b.bpattern.Ast.pat_desc, b.binit) with
+    | false, (Ast.Bind_const | Ast.Bind_comptime_const), Ast.Pat_name id, Some _
+      -> (
+        match
+          List.find_opt (fun lr -> lr.lr_name = id.name) ctx.local_reexports
+        with
+        | Some { lr_member = { Hir.mem_kind = Hir.Member_template _; _ }; _ } ->
+            true
+        | _ -> false)
+    | _ -> false
+  in
+  let hinit =
+    if reexport_template then
+      Option.map
+        (fun (init : Ast.expr) ->
+          {
+            Hir.edesc =
+              (let rec path_of (e : Ast.expr) =
+                 match e.Ast.edesc with
+                 | Ast.Expr_name path ->
+                     Some (List.map (fun (i : Ast.ident) -> i.name) path)
+                 | Ast.Expr_field (recv, field) ->
+                     Option.map (fun p -> p @ [ field.Ast.name ]) (path_of recv)
+                 | _ -> None
+               in
+               match path_of init with
+               | Some path -> Hir.Expr_name path
+               | None -> Hir.Expr_invalid);
+            ety = Hir.Ty_invalid;
+            espan = init.Ast.espan;
+          })
+        b.binit
+    else Option.map (checker.expr ctx env ~expected) b.binit
+  in
   let ty =
     match (annotated, hinit) with
     | Some t, Some init ->
@@ -110,6 +144,15 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
             ("type " ^ Hir_pp.ty_to_string t
            ^ " has no valid zero value; initialize it explicitly");
         t
+    | None, Some init when reexport_template -> (
+        match b.bpattern.Ast.pat_desc with
+        | Ast.Pat_name id -> (
+            match
+              List.find_opt (fun lr -> lr.lr_name = id.name) ctx.local_reexports
+            with
+            | Some lr -> lr.lr_member.Hir.mem_ty
+            | None -> init.ety)
+        | _ -> init.ety)
     | None, Some init -> init.ety
     | None, None ->
         error ctx "E0300" span "binding needs a type annotation or initializer";

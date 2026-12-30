@@ -36,7 +36,7 @@ let rec check_name ctx env path span =
       | Some ty -> mk ty (Hir.Expr_name names) span
       | None -> (
           match Name_res.lookup env name with
-          | Some sym ->
+          | Some sym -> (
               if
                 sym.Name_res.skind = Name_res.Module_binding
                 && sym.smutable && ctx.unsafe_depth = 0
@@ -44,7 +44,28 @@ let rec check_name ctx env path span =
                 error ctx "E0400" span
                   ("accessing mutable module global `" ^ name
                  ^ "` requires an unsafe block");
-              mk sym.sty (Hir.Expr_name names) span
+              match
+                if sym.Name_res.skind = Name_res.Module_binding then
+                  List.find_opt
+                    (fun lr -> lr.lr_name = name)
+                    ctx.local_reexports
+                else None
+              with
+              | Some lr -> (
+                  match lr.lr_member.Hir.mem_kind with
+                  | Hir.Member_template _ ->
+                      error ctx "E0322" span
+                        ("`" ^ name
+                       ^ "` is a type function: it needs a type \
+                          argument,                           for example `"
+                       ^ name
+                       ^ "(i32, ...)`. It cannot be used as a plain value");
+                      mk Hir.Ty_invalid (Hir.Expr_name names) span
+                  | _ ->
+                      mk lr.lr_member.Hir.mem_ty
+                        (Hir.Expr_name [ lr.lr_module; lr.lr_target ])
+                        span)
+              | None -> mk sym.sty (Hir.Expr_name names) span)
           | None ->
               if name = "void" then
                 (* `void` is the unit type, and also its only value, so
@@ -270,6 +291,32 @@ and check_module_path ctx module_name rest names span =
                       check_module_path ctx canonical more names span)
               | Some
                   {
+                    Hir.mem_kind =
+                      Hir.Member_reexport { target_module; target_name };
+                    mem_vis;
+                    _;
+                  } -> (
+                  match mem_vis with
+                  | Hir.Private when not trusted ->
+                      error ctx "E0202" span
+                        ("`" ^ member
+                       ^ "` is private to its module, so it cannot be used \
+                          here. Mark it `pub` there if it should be shared");
+                      mk Hir.Ty_invalid (Hir.Expr_name names) span
+                  | Hir.Pub_package
+                    when (not trusted)
+                         && not (T.is_same_package ctx module_name) ->
+                      error ctx "E0202" span
+                        ("`" ^ member
+                       ^ "` is pub(package), so it can only be used inside its \
+                          own package. Mark it `pub` if other packages need it"
+                        );
+                      mk Hir.Ty_invalid (Hir.Expr_name names) span
+                  | Hir.Private | Hir.Pub | Hir.Pub_package ->
+                      check_module_path ctx target_module (target_name :: more)
+                        names span)
+              | Some
+                  {
                     Hir.mem_kind = Hir.Member_enum (_, variants);
                     mem_vis = Hir.Private;
                     _;
@@ -360,7 +407,7 @@ and check_module_path ctx module_name rest names span =
 
 and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
   Typeck_mem_gate.check_allocator_field ctx recv.ety id.name span;
-  let ty =
+  let reexport_redirect =
     match recv.ety with
     | Hir.Ty_module module_name -> (
         let trusted =
@@ -378,66 +425,124 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                 (fun (m : Hir.member) -> m.mem_name = id.name)
                 members
             with
-            | Some { Hir.mem_kind = Hir.Member_template _; mem_vis; _ }
-              when (not trusted) && mem_vis = Hir.Private ->
-                error ctx "E0202" span
-                  ("`" ^ id.name ^ "` is private to module `" ^ module_name
-                 ^ "`, so it cannot be used here. Mark it `pub` in that module \
-                    if it should be shared");
-                Hir.Ty_invalid
-            | Some { Hir.mem_kind = Hir.Member_template _; _ } ->
-                error ctx "E0322" span
-                  ("`" ^ id.name
-                 ^ "` is a type function: it needs a type argument, for \
-                    example `" ^ module_name ^ "." ^ id.name
-                 ^ "(i32, ...)`. It cannot be used as a plain value");
-                Hir.Ty_invalid
-            | Some { Hir.mem_ty = t; mem_vis = Hir.Pub; _ } -> t
-            | Some { Hir.mem_ty = t; _ } when trusted -> t
-            | Some { Hir.mem_ty = t; mem_vis = Hir.Pub_package; mem_kind; _ } ->
-                if T.is_same_package ctx module_name then t
-                else
-                  (* A method-only definition ([pub(package)] prefixed
+            | Some
+                {
+                  Hir.mem_kind =
+                    Hir.Member_reexport { target_module; target_name };
+                  mem_vis;
+                  _;
+                }
+              when trusted || mem_vis = Hir.Pub
+                   || mem_vis = Hir.Pub_package
+                      && T.is_same_package ctx module_name ->
+                Some (target_module, target_name)
+            | _ -> None)
+        | None -> None)
+    | _ -> None
+  in
+  match reexport_redirect with
+  | Some (target_module, target_name) ->
+      field_of ctx
+        (mk (Hir.Ty_module target_module) (Hir.Expr_name [ target_module ]) span)
+        { Ast.name = target_name; nspan = span }
+        span
+  | None -> (
+      let ty =
+        match recv.ety with
+        | Hir.Ty_module module_name -> (
+            let trusted =
+              String.length module_name > 0 && module_name.[0] = '\x00'
+            in
+            let module_name =
+              if trusted then
+                String.sub module_name 1 (String.length module_name - 1)
+              else module_name
+            in
+            match List.assoc_opt module_name ctx.user_modules with
+            | Some members -> (
+                match
+                  List.find_opt
+                    (fun (m : Hir.member) -> m.mem_name = id.name)
+                    members
+                with
+                | Some { Hir.mem_kind = Hir.Member_template _; mem_vis; _ }
+                  when (not trusted) && mem_vis = Hir.Private ->
+                    error ctx "E0202" span
+                      ("`" ^ id.name ^ "` is private to module `" ^ module_name
+                     ^ "`, so it cannot be used here. Mark it `pub` in that \
+                        module if it should be shared");
+                    Hir.Ty_invalid
+                | Some { Hir.mem_kind = Hir.Member_template _; _ } ->
+                    error ctx "E0322" span
+                      ("`" ^ id.name
+                     ^ "` is a type function: it needs a type argument, for \
+                        example `" ^ module_name ^ "." ^ id.name
+                     ^ "(i32, ...)`. It cannot be used as a plain value");
+                    Hir.Ty_invalid
+                | Some { Hir.mem_ty = t; mem_vis = Hir.Pub; _ } -> t
+                | Some { Hir.mem_ty = t; _ } when trusted -> t
+                | Some
+                    { Hir.mem_ty = t; mem_vis = Hir.Pub_package; mem_kind; _ }
+                  ->
+                    if T.is_same_package ctx module_name then t
+                    else
+                      (* A method-only definition ([pub(package)] prefixed
                      [self] function) is reached through its receiver,
                      not as a module member. *)
-                  let method_hint =
-                    match (mem_kind, t) with
-                    | Hir.Member_fn, Hir.Ty_fn fn_ty -> (
-                        match fn_ty.Hir.params with
-                        | params
-                          when List.exists
-                                 (fun (pname, _, _) -> pname = Some "self")
-                                 params
-                               && String.contains id.name '_' ->
-                            let i = String.index id.name '_' in
-                            let method_name =
-                              String.sub id.name (i + 1)
-                                (String.length id.name - i - 1)
-                            in
-                            ". It is a method: call it on its receiver as `"
-                            ^ method_name ^ "()`"
-                        | _ -> "")
-                    | _ -> ""
-                  in
-                  error ctx "E0202" span
-                    ("`" ^ id.name
-                   ^ "` is pub(package), so it can only be used inside its own \
-                      package" ^ method_hint
-                   ^ ". Mark it `pub` if other packages need it as a free \
-                      function");
-                  Hir.Ty_invalid
-            | Some _ ->
-                error ctx "E0202" span
-                  ("`" ^ id.name ^ "` is private to module `" ^ module_name
-                 ^ "`, so it cannot be used here. Mark it `pub` in that module \
-                    if it should be shared");
-                Hir.Ty_invalid
-            | None -> (
-                (* Hosted/compiler-backed members of a stdlib package
+                      let method_hint =
+                        match (mem_kind, t) with
+                        | Hir.Member_fn, Hir.Ty_fn fn_ty -> (
+                            match fn_ty.Hir.params with
+                            | params
+                              when List.exists
+                                     (fun (pname, _, _) -> pname = Some "self")
+                                     params
+                                   && String.contains id.name '_' ->
+                                let i = String.index id.name '_' in
+                                let method_name =
+                                  String.sub id.name (i + 1)
+                                    (String.length id.name - i - 1)
+                                in
+                                ". It is a method: call it on its receiver as `"
+                                ^ method_name ^ "()`"
+                            | _ -> "")
+                        | _ -> ""
+                      in
+                      error ctx "E0202" span
+                        ("`" ^ id.name
+                       ^ "` is pub(package), so it can only be used inside its \
+                          own package" ^ method_hint
+                       ^ ". Mark it `pub` if other packages need it as a free \
+                          function");
+                      Hir.Ty_invalid
+                | Some _ ->
+                    error ctx "E0202" span
+                      ("`" ^ id.name ^ "` is private to module `" ^ module_name
+                     ^ "`, so it cannot be used here. Mark it `pub` in that \
+                        module if it should be shared");
+                    Hir.Ty_invalid
+                | None -> (
+                    (* Hosted/compiler-backed members of a stdlib package
                    (io.stdout, fmt.println) live in the surface table
                    alongside the real package sources. *)
+                    match T.module_member_ty module_name id.name with
+                    | Some t -> t
+                    | None ->
+                        if module_name = "builtin" && id.name = "mode" then
+                          error ctx "E0202" span
+                            "`builtin.mode` does not exist. Use \
+                             `builtin.optimize` instead. The `--mode` command \
+                             line flag keeps its name"
+                        else
+                          error ctx "E0202" span
+                            ("module `" ^ module_name ^ "` has no member `"
+                           ^ id.name ^ "`");
+                        Hir.Ty_invalid))
+            | None -> (
                 match T.module_member_ty module_name id.name with
-                | Some t -> t
+                | Some t ->
+                    check_direct_only ctx module_name id.name span;
+                    t
                 | None ->
                     if module_name = "builtin" && id.name = "mode" then
                       error ctx "E0202" span
@@ -449,161 +554,150 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                         ("module `" ^ module_name ^ "` has no member `"
                        ^ id.name ^ "`");
                     Hir.Ty_invalid))
-        | None -> (
-            match T.module_member_ty module_name id.name with
-            | Some t ->
-                check_direct_only ctx module_name id.name span;
-                t
-            | None ->
-                if module_name = "builtin" && id.name = "mode" then
-                  error ctx "E0202" span
-                    "`builtin.mode` does not exist. Use `builtin.optimize` \
-                     instead. The `--mode` command line flag keeps its name"
-                else
-                  error ctx "E0202" span
-                    ("module `" ^ module_name ^ "` has no member `" ^ id.name
-                   ^ "`");
-                Hir.Ty_invalid))
-    | Hir.Ty_named path -> (
-        (* Granular field visibility: imported struct fields are private
+        | Hir.Ty_named path -> (
+            (* Granular field visibility: imported struct fields are private
            unless pub (user ruling 2026-12-28). When an accessor method
            carries the field's name, name it instead of suggesting the
            field be widened. *)
-        let accessor_hint sname =
-          if (sname = "Duration" || sname = "Instant") && id.name = "ns" then
-            ". Use the `nanos()` accessor instead"
-          else if sname = "Allocator" then
-            ". Build one with `mem.allocator_from_raw` inside `unsafe`, \
-             dispatch raw through `mem.allocator_raw_alloc` and its siblings \
-             inside `unsafe`, or use the `mem` helpers"
-          else if
-            List.exists
-              (fun (_module_id, members) ->
+            let accessor_hint sname =
+              if (sname = "Duration" || sname = "Instant") && id.name = "ns"
+              then ". Use the `nanos()` accessor instead"
+              else if sname = "Allocator" then
+                ". Build one with `mem.allocator_from_raw` inside `unsafe`, \
+                 dispatch raw through `mem.allocator_raw_alloc` and its \
+                 siblings inside `unsafe`, or use the `mem` helpers"
+              else if
                 List.exists
-                  (fun (m : Hir.member) ->
-                    (m.mem_name = id.name
-                    || m.mem_vis = Hir.Pub_package
-                       && String.ends_with ~suffix:("_" ^ id.name) m.mem_name)
-                    && (m.mem_vis = Hir.Pub || m.mem_vis = Hir.Pub_package)
-                    &&
-                    match m.mem_ty with
-                    | Hir.Ty_fn fn_ty ->
-                        List.exists
-                          (fun (pname, _, _) -> pname = Some "self")
-                          fn_ty.Hir.params
-                    | _ -> false)
-                  members)
-              ctx.user_modules
-          then ". Use the `" ^ id.name ^ "()` accessor instead"
-          else ". Mark the field `pub` if it should be shared"
-        in
-        (match path with
-        | [ module_id; sname ] -> (
-            (* Qualified imported type: fields are private unless pub;
+                  (fun (_module_id, members) ->
+                    List.exists
+                      (fun (m : Hir.member) ->
+                        (m.mem_name = id.name
+                        || m.mem_vis = Hir.Pub_package
+                           && String.ends_with ~suffix:("_" ^ id.name)
+                                m.mem_name)
+                        && (m.mem_vis = Hir.Pub || m.mem_vis = Hir.Pub_package)
+                        &&
+                        match m.mem_ty with
+                        | Hir.Ty_fn fn_ty ->
+                            List.exists
+                              (fun (pname, _, _) -> pname = Some "self")
+                              fn_ty.Hir.params
+                        | _ -> false)
+                      members)
+                  ctx.user_modules
+              then ". Use the `" ^ id.name ^ "()` accessor instead"
+              else ". Mark the field `pub` if it should be shared"
+            in
+            (match path with
+            | [ module_id; sname ] -> (
+                (* Qualified imported type: fields are private unless pub;
                pub(package) fields only inside the defining package,
                including when reached through a value. *)
-            match T.struct_fields ctx path with
-            | Some fields -> (
+                match T.struct_fields ctx path with
+                | Some fields -> (
+                    match
+                      List.find_opt
+                        (fun (f : Hir.field) -> f.fname = id.name)
+                        fields
+                    with
+                    | Some { Hir.fvis = Hir.Private; _ }
+                      when not (T.is_instantiation_of ctx module_id) ->
+                        let display =
+                          match String.split_on_char '$' sname with
+                          | base :: _ -> base
+                          | [] -> sname
+                        in
+                        error ctx "E0202" span
+                          ("field `" ^ id.name ^ "` of `" ^ display
+                         ^ "` is private, so it cannot be read here"
+                         ^ accessor_hint sname)
+                    | Some { Hir.fvis = Hir.Pub_package; _ }
+                      when not (T.is_same_package ctx module_id) ->
+                        error ctx "E0202" span
+                          ("field `" ^ id.name ^ "` of `" ^ sname
+                         ^ "` is pub(package), so it can only be used inside \
+                            its own package. Mark the field `pub` if other \
+                            packages should use it")
+                    | _ -> ())
+                | None -> ())
+            | [ sname ] -> (
+                let local_fields =
+                  match T.imported_instantiation_hash sname with
+                  | Some hash
+                    when T.is_imported_instantiation ctx sname
+                         && not (T.in_instantiation ctx hash) -> (
+                      match
+                        List.find_opt
+                          (fun (n, _, _) -> n = sname)
+                          ctx.decls.structs
+                      with
+                      | Some (_, fields, _) -> Some fields
+                      | None -> None)
+                  | _ -> None
+                in
                 match
-                  List.find_opt
-                    (fun (f : Hir.field) -> f.fname = id.name)
-                    fields
+                  match local_fields with
+                  | Some _ as found -> found
+                  | None ->
+                      List.find_map
+                        (fun (key, fields) ->
+                          if key = sname then Some fields else None)
+                        ctx.imported_structs
                 with
-                | Some { Hir.fvis = Hir.Private; _ }
-                  when not (T.is_instantiation_of ctx module_id) ->
-                    let display =
-                      match String.split_on_char '$' sname with
-                      | base :: _ -> base
-                      | [] -> sname
-                    in
-                    error ctx "E0202" span
-                      ("field `" ^ id.name ^ "` of `" ^ display
-                     ^ "` is private, so it cannot be read here"
-                     ^ accessor_hint sname)
-                | Some { Hir.fvis = Hir.Pub_package; _ }
-                  when not (T.is_same_package ctx module_id) ->
-                    error ctx "E0202" span
-                      ("field `" ^ id.name ^ "` of `" ^ sname
-                     ^ "` is pub(package), so it can only be used inside its \
-                        own package. Mark the field `pub` if other packages \
-                        should use it")
-                | _ -> ())
-            | None -> ())
-        | [ sname ] -> (
-            let local_fields =
-              match T.imported_instantiation_hash sname with
-              | Some hash
-                when T.is_imported_instantiation ctx sname
-                     && not (T.in_instantiation ctx hash) -> (
-                  match
-                    List.find_opt (fun (n, _, _) -> n = sname) ctx.decls.structs
-                  with
-                  | Some (_, fields, _) -> Some fields
-                  | None -> None)
-              | _ -> None
-            in
-            match
-              match local_fields with
-              | Some _ as found -> found
-              | None ->
-                  List.find_map
-                    (fun (key, fields) ->
-                      if key = sname then Some fields else None)
-                    ctx.imported_structs
-            with
-            | Some fields -> (
-                match
-                  List.find_opt
-                    (fun (f : Hir.field) -> f.fname = id.name)
-                    fields
-                with
-                | Some { Hir.fvis = Hir.Private; _ } ->
-                    let display =
-                      match String.split_on_char '$' sname with
-                      | base :: _ -> base
-                      | [] -> sname
-                    in
-                    error ctx "E0202" span
-                      ("field `" ^ id.name ^ "` of `" ^ display
-                     ^ "` is private, so it cannot be read here"
-                     ^ accessor_hint sname)
-                | _ -> ())
-            | None -> ())
-        | _ -> ());
-        match T.method_ty ctx recv.ety id.name with
-        | Some t -> t
-        | None -> (
-            match T.enum_variants ctx path with
-            | Some (_, variants)
-              when List.exists (fun v -> v.Hir.vname = id.name) variants ->
-                recv.ety
-            | _ ->
+                | Some fields -> (
+                    match
+                      List.find_opt
+                        (fun (f : Hir.field) -> f.fname = id.name)
+                        fields
+                    with
+                    | Some { Hir.fvis = Hir.Private; _ } ->
+                        let display =
+                          match String.split_on_char '$' sname with
+                          | base :: _ -> base
+                          | [] -> sname
+                        in
+                        error ctx "E0202" span
+                          ("field `" ^ id.name ^ "` of `" ^ display
+                         ^ "` is private, so it cannot be read here"
+                         ^ accessor_hint sname)
+                    | _ -> ())
+                | None -> ())
+            | _ -> ());
+            match T.method_ty ctx recv.ety id.name with
+            | Some t -> t
+            | None -> (
+                match T.enum_variants ctx path with
+                | Some (_, variants)
+                  when List.exists (fun v -> v.Hir.vname = id.name) variants ->
+                    recv.ety
+                | _ ->
+                    error ctx "E0203" span
+                      ("type "
+                      ^ Hir_pp.ty_to_string recv.ety
+                      ^ " has no field `" ^ id.name ^ "`");
+                    Hir.Ty_invalid))
+        | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> (
+            match T.method_ty ctx inner id.name with
+            | Some t -> t
+            | None ->
                 error ctx "E0203" span
                   ("type "
                   ^ Hir_pp.ty_to_string recv.ety
                   ^ " has no field `" ^ id.name ^ "`");
-                Hir.Ty_invalid))
-    | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> (
-        match T.method_ty ctx inner id.name with
-        | Some t -> t
-        | None ->
-            error ctx "E0203" span
-              ("type "
-              ^ Hir_pp.ty_to_string recv.ety
-              ^ " has no field `" ^ id.name ^ "`");
-            Hir.Ty_invalid)
-    | t -> (
-        match T.method_ty ctx t id.name with
-        | Some ty -> ty
-        | None ->
-            error ctx "E0203" span
-              ("type " ^ Hir_pp.ty_to_string t ^ " has no field `" ^ id.name
-             ^ "`");
-            Hir.Ty_invalid)
-  in
-  match recv.ety with
-  | Hir.Ty_module "builtin" -> mk ty (Hir.Expr_name [ "builtin"; id.name ]) span
-  | _ -> mk ty (Hir.Expr_field (recv, id.name)) span
+                Hir.Ty_invalid)
+        | t -> (
+            match T.method_ty ctx t id.name with
+            | Some ty -> ty
+            | None ->
+                error ctx "E0203" span
+                  ("type " ^ Hir_pp.ty_to_string t ^ " has no field `" ^ id.name
+                 ^ "`");
+                Hir.Ty_invalid)
+      in
+      match recv.ety with
+      | Hir.Ty_module "builtin" ->
+          mk ty (Hir.Expr_name [ "builtin"; id.name ]) span
+      | _ -> mk ty (Hir.Expr_field (recv, id.name)) span)
 
 and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
   (* Qualified enum variant / module member written with dots parses as

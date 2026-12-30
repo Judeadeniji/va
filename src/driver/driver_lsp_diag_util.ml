@@ -56,7 +56,8 @@ let merge_dep_decls direct_deps hir =
                  | Va_hir.Hir.Member_alias ->
                      Some m.Va_hir.Hir.mem_name
                  | Va_hir.Hir.Member_fn | Va_hir.Hir.Member_binding _
-                 | Va_hir.Hir.Member_template _ ->
+                 | Va_hir.Hir.Member_template _ | Va_hir.Hir.Member_reexport _
+                   ->
                      None)
                dep_hir.Va_hir.Hir.mexports
            in

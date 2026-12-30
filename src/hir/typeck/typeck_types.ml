@@ -226,7 +226,44 @@ let is_error_ty ctx = function
    final type alias. Visibility is checked at every step: a private or
    other-package [pub(package)] re-export or type cannot be reached
    through a chain. [None] when the path does not resolve. *)
+let reexport_type_path ctx canonical (m : Hir.member) =
+  match m.mem_kind with
+  | Hir.Member_reexport { target_module; target_name } -> (
+      match
+        imported_lookup_exact
+          (List.map (fun (n, ty, v) -> (n, (ty, v))) ctx.imported_aliases)
+          canonical m.mem_name
+      with
+      | Some (Hir.Ty_named p, _) -> Some p
+      | Some _ -> None
+      | None -> Some [ target_module; target_name ])
+  | _ -> None
+
+let reexport_alias_ty ctx canonical (m : Hir.member) =
+  match m.mem_kind with
+  | Hir.Member_reexport _ -> (
+      match
+        imported_lookup_exact
+          (List.map (fun (n, ty, v) -> (n, (ty, v))) ctx.imported_aliases)
+          canonical m.mem_name
+      with
+      | Some (ty, _) -> Some ty
+      | None -> None)
+  | _ -> None
+
 let resolve_named_path_checked ctx span = function
+  | [ name ] -> (
+      match List.find_opt (fun lr -> lr.lr_name = name) ctx.local_reexports with
+      | Some lr -> (
+          match lr.lr_member.Hir.mem_kind with
+          | Hir.Member_alias -> (
+              match lr.lr_member.Hir.mem_ty with
+              | Hir.Ty_named p -> Some p
+              | _ -> None)
+          | Hir.Member_struct _ | Hir.Member_enum _ ->
+              Some [ lr.lr_module; lr.lr_target ]
+          | _ -> None)
+      | None -> None)
   | head :: [ type_name ] when String.length head > 0 && head.[0] = '\x00' -> (
       (* Internal defining-module reference from a template body. *)
       let canonical = String.sub head 1 (String.length head - 1) in
@@ -241,6 +278,10 @@ let resolve_named_path_checked ctx span = function
               match mem_ty with
               | Hir.Ty_named p -> Some p
               | _ -> Some [ canonical; type_name ])
+          | Some m -> (
+              match reexport_type_path ctx canonical m with
+              | Some _ as p -> p
+              | None -> Some [ canonical; type_name ])
           | _ -> Some [ canonical; type_name ])
       | None -> Some [ canonical; type_name ])
   | head :: [ type_name ]
@@ -269,6 +310,10 @@ let resolve_named_path_checked ctx span = function
               match mem_ty with
               | Hir.Ty_named p -> Some p
               | _ -> Some [ head; type_name ])
+          | Some m -> (
+              match reexport_type_path ctx head m with
+              | Some _ as p -> p
+              | None -> Some [ head; type_name ])
           | _ -> Some [ head; type_name ])
       | None -> Some [ head; type_name ])
   | alias :: (_ :: _ as rest) when List.mem_assoc alias ctx.import_aliases ->
@@ -306,6 +351,10 @@ let resolve_named_path_checked ctx span = function
                           match m.mem_ty with
                           | Hir.Ty_named p -> Some p
                           | _ -> Some [ canonical; type_name ])
+                      | Hir.Member_reexport _ -> (
+                          match reexport_type_path ctx canonical m with
+                          | Some _ as p -> p
+                          | None -> Some [ canonical; type_name ])
                       | _ -> Some [ canonical; type_name ])
                 | None -> Some [ canonical; type_name ])
             | None -> Some [ canonical; type_name ])
@@ -352,28 +401,43 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           match primitive_of_name name with
           | Some t -> t
           | None -> (
-              match List.assoc_opt name ctx.decls.aliases with
-              | Some alias_ty ->
-                  if List.mem name seen then (
-                    error ctx "E0320" ty.tspan
-                      ("cyclic type alias `" ^ name ^ "`");
-                    Hir.Ty_invalid)
-                  else resolve_ty_seen ctx (name :: seen) alias_ty
-              | None ->
-                  if
-                    List.exists (fun (n, _, _) -> n = name) ctx.decls.structs
-                    || List.exists
-                         (fun (n, _, _, _) -> n = name)
-                         ctx.decls.enums
-                    || List.exists
-                         (fun (key, _) ->
-                           key = name
-                           || String.ends_with ~suffix:("\x00" ^ name) key)
-                         ctx.imported_structs
-                  then Hir.Ty_named names
-                  else (
-                    error ctx "E0320" ty.tspan ("unknown type `" ^ name ^ "`");
-                    Hir.Ty_named names)))
+              match
+                List.find_opt (fun lr -> lr.lr_name = name) ctx.local_reexports
+              with
+              | Some lr -> (
+                  match lr.lr_member.Hir.mem_kind with
+                  | Hir.Member_alias -> lr.lr_member.Hir.mem_ty
+                  | Hir.Member_struct _ | Hir.Member_enum _ ->
+                      Hir.Ty_named [ lr.lr_module; lr.lr_target ]
+                  | _ ->
+                      error ctx "E0320" ty.tspan ("`" ^ name ^ "` is not a type");
+                      Hir.Ty_named [ name ])
+              | None -> (
+                  match List.assoc_opt name ctx.decls.aliases with
+                  | Some alias_ty ->
+                      if List.mem name seen then (
+                        error ctx "E0320" ty.tspan
+                          ("cyclic type alias `" ^ name ^ "`");
+                        Hir.Ty_invalid)
+                      else resolve_ty_seen ctx (name :: seen) alias_ty
+                  | None ->
+                      if
+                        List.exists
+                          (fun (n, _, _) -> n = name)
+                          ctx.decls.structs
+                        || List.exists
+                             (fun (n, _, _, _) -> n = name)
+                             ctx.decls.enums
+                        || List.exists
+                             (fun (key, _) ->
+                               key = name
+                               || String.ends_with ~suffix:("\x00" ^ name) key)
+                             ctx.imported_structs
+                      then Hir.Ty_named names
+                      else (
+                        error ctx "E0320" ty.tspan
+                          ("unknown type `" ^ name ^ "`");
+                        Hir.Ty_named names))))
       | [ "\x00thread"; "JoinHandle" ] ->
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";
@@ -423,6 +487,30 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           error ctx "E0319" ty.tspan
             "thread.JoinHandle requires a type argument: thread.JoinHandle(T)";
           Hir.Ty_invalid
+      | [ head; type_name ]
+        when List.mem_assoc head ctx.user_modules
+             && (not (is_stdlib_module head))
+             && not (List.mem_assoc head ctx.import_aliases) -> (
+          (* Canonical module identity from generic expansion qualifying
+             an imported path; re-exports and aliases resolve to the
+             original declaration. *)
+          match
+            match List.assoc_opt head ctx.user_modules with
+            | Some members -> (
+                match
+                  List.find_opt
+                    (fun (m : Hir.member) -> m.mem_name = type_name)
+                    members
+                with
+                | Some m -> reexport_alias_ty ctx head m
+                | None -> None)
+            | None -> None
+          with
+          | Some ty -> ty
+          | None -> (
+              match resolve_named_path_checked ctx ty.tspan names with
+              | Some p -> Hir.Ty_named p
+              | None -> Hir.Ty_named names))
       | [ alias; type_name ]
         when List.mem_assoc alias ctx.import_aliases
              && not (is_stdlib_module (module_id_of_alias ctx alias)) -> (
@@ -440,7 +528,12 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
             | Some members ->
                 List.find_opt
                   (fun (m : Hir.member) ->
-                    m.mem_name = type_name && m.mem_ty = Hir.Ty_type)
+                    m.mem_name = type_name
+                    && (m.mem_ty = Hir.Ty_type
+                       ||
+                       match m.mem_kind with
+                       | Hir.Member_alias | Hir.Member_reexport _ -> true
+                       | _ -> false))
                   members
             | None -> None
           in
@@ -453,16 +546,34 @@ and resolve_ty_seen ctx seen (ty : Ast.ty) : Hir.ty =
           | Some { Hir.mem_vis = Hir.Private; _ } ->
               private_error ();
               qualified
-          | Some _ -> (
-              (* A type alias resolves to its target; structs and enums
+          | Some
+              {
+                Hir.mem_vis = Hir.Pub_package;
+                mem_kind = Hir.Member_reexport _;
+                _;
+              }
+            when not (is_same_package ctx module_id) ->
+              error ctx "E0202" ty.tspan
+                ("type `" ^ type_name
+               ^ "` is pub(package), so it can only be used inside its \
+                  own                   package. Mark it `pub` if other \
+                  packages need it");
+              qualified
+          | Some m -> (
+              match reexport_type_path ctx module_id m with
+              | Some p -> Hir.Ty_named p
+              | None -> (
+                  (* A type alias resolves to its target; structs and enums
                  keep their qualified nominal identity. *)
-              match
-                imported_lookup_exact
-                  (List.map (fun (n, t, v) -> (n, (t, v))) ctx.imported_aliases)
-                  module_id type_name
-              with
-              | Some (target_ty, _) -> target_ty
-              | None -> qualified)
+                  match
+                    imported_lookup_exact
+                      (List.map
+                         (fun (n, t, v) -> (n, (t, v)))
+                         ctx.imported_aliases)
+                      module_id type_name
+                  with
+                  | Some (target_ty, _) -> target_ty
+                  | None -> qualified))
           | None -> (
               if
                 (* No member table (hand-built contexts in tests): fall back

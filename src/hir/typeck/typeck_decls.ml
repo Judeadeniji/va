@@ -282,31 +282,40 @@ let module_env checker ctx (file : Ast.file) =
           match b.bpattern.pat_desc with
           | Ast.Pat_name id ->
               let ty =
-                match b.bty with
-                | Some t when not (T.has_invalid (T.resolve_ty ctx t)) ->
-                    T.resolve_ty ctx t
-                | _ -> (
-                    match b.binit with
-                    | Some init -> (
-                        match init.edesc with
-                        | Ast.Expr_intrinsic
-                            ( { Ast.name = "import"; _ },
-                              [ { Ast.edesc = Ast.Expr_literal lit; _ } ] ) -> (
-                            match
-                              Typeck_fmt.decode_string_literal lit.ltext
-                            with
-                            | Some path -> Hir.Ty_module path
-                            | None -> Hir.Ty_invalid)
-                        | _ ->
-                            let scratch =
-                              { ctx with diags = ref []; unsafe_depth = 1 }
-                            in
-                            (checker.expr scratch
-                               (Name_res.with_module (List.rev !symbols))
-                               ~expected:(Option.map (T.resolve_ty ctx) b.bty)
-                               init)
-                              .ety)
-                    | None -> Hir.Ty_invalid)
+                match
+                  List.find_opt
+                    (fun lr -> lr.lr_name = id.name)
+                    ctx.local_reexports
+                with
+                | Some lr -> lr.lr_member.Hir.mem_ty
+                | None -> (
+                    match b.bty with
+                    | Some t when not (T.has_invalid (T.resolve_ty ctx t)) ->
+                        T.resolve_ty ctx t
+                    | _ -> (
+                        match b.binit with
+                        | Some init -> (
+                            match init.edesc with
+                            | Ast.Expr_intrinsic
+                                ( { Ast.name = "import"; _ },
+                                  [ { Ast.edesc = Ast.Expr_literal lit; _ } ] )
+                              -> (
+                                match
+                                  Typeck_fmt.decode_string_literal lit.ltext
+                                with
+                                | Some path -> Hir.Ty_module path
+                                | None -> Hir.Ty_invalid)
+                            | _ ->
+                                let scratch =
+                                  { ctx with diags = ref []; unsafe_depth = 1 }
+                                in
+                                (checker.expr scratch
+                                   (Name_res.with_module (List.rev !symbols))
+                                   ~expected:
+                                     (Option.map (T.resolve_ty ctx) b.bty)
+                                   init)
+                                  .ety)
+                        | None -> Hir.Ty_invalid))
               in
               symbols :=
                 {

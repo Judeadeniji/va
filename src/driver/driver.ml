@@ -195,6 +195,58 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                       (Driver_diag.format_diagnostics ?config ~file ~source
                          ~segments diags)
                 | Ok hir -> (
+                    let canonical = canonical_path in
+                    (* Imported type declarations join the root module so MIR
+         and codegen see struct/enum layouts. *)
+                    (* Declarations are qualified by canonical defining
+           path and deduplicated on that identity, so
+           same-name types from different files both survive
+           with their own layouts. Transitive declarations
+           arrive already qualified in each dependency. *)
+                    let dep_decls =
+                      Driver_merge.dedup_by
+                        (fun (item : Va_hir.Hir.item) ->
+                          match item.Va_hir.Hir.idesc with
+                          | Va_hir.Hir.Item_struct { sname; _ } -> sname
+                          | Va_hir.Hir.Item_enum { ename; _ } -> ename
+                          | Va_hir.Hir.Item_type_alias { tname; _ } -> tname
+                          | _ -> "")
+                        (List.concat_map
+                           (fun (_, path, dep_hir, _, _) ->
+                             let type_names =
+                               List.filter_map
+                                 (fun (m : Va_hir.Hir.member) ->
+                                   match m.Va_hir.Hir.mem_kind with
+                                   | Va_hir.Hir.Member_struct _
+                                   | Va_hir.Hir.Member_enum _
+                                   | Va_hir.Hir.Member_alias ->
+                                       Some m.Va_hir.Hir.mem_name
+                                   | Va_hir.Hir.Member_fn
+                                   | Va_hir.Hir.Member_binding _
+                                   | Va_hir.Hir.Member_template _
+                                   | Va_hir.Hir.Member_reexport _ ->
+                                       None)
+                                 dep_hir.Va_hir.Hir.mexports
+                             in
+                             List.filter_map
+                               (fun (item : Va_hir.Hir.item) ->
+                                 match item.Va_hir.Hir.idesc with
+                                 | Va_hir.Hir.Item_struct _
+                                 | Va_hir.Hir.Item_enum _
+                                 | Va_hir.Hir.Item_type_alias _ ->
+                                     Some
+                                       (Driver_merge.qualify_decl_item
+                                          (canonical path) type_names item)
+                                 | _ -> None)
+                               dep_hir.Va_hir.Hir.mitems)
+                           deps)
+                    in
+                    let hir =
+                      {
+                        hir with
+                        Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems;
+                      }
+                    in
                     match
                       timed profile Driver_timing.Mir ~stdlib (fun () ->
                           Va_mir.lower_module_with_warnings ~target hir)
@@ -203,7 +255,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                         Error
                           (Driver_diag.format_diagnostics ?config ~file ~source
                              ~segments diags)
-                    | Ok (mir, warnings) -> (
+                    | Ok (mir, warnings) ->
                         let is_root =
                           match config with
                           | Some c -> c.Cli.source = Some file
@@ -247,137 +299,63 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                   mirs)
                               deps
                           in
-                          (* Imported type declarations join the root module so MIR
-                   and codegen see struct/enum layouts. *)
-                          (* Declarations are qualified by canonical defining
-                     path and deduplicated on that identity, so
-                     same-name types from different files both survive
-                     with their own layouts. Transitive declarations
-                     arrive already qualified in each dependency. *)
-                          let dep_decls =
-                            Driver_merge.dedup_by
-                              (fun (item : Va_hir.Hir.item) ->
-                                match item.Va_hir.Hir.idesc with
-                                | Va_hir.Hir.Item_struct { sname; _ } -> sname
-                                | Va_hir.Hir.Item_enum { ename; _ } -> ename
-                                | Va_hir.Hir.Item_type_alias { tname; _ } ->
-                                    tname
-                                | _ -> "")
-                              (List.concat_map
-                                 (fun (_, path, dep_hir, _, _) ->
-                                   let type_names =
-                                     List.filter_map
-                                       (fun (m : Va_hir.Hir.member) ->
-                                         match m.Va_hir.Hir.mem_kind with
-                                         | Va_hir.Hir.Member_struct _
-                                         | Va_hir.Hir.Member_enum _
-                                         | Va_hir.Hir.Member_alias ->
-                                             Some m.Va_hir.Hir.mem_name
-                                         | Va_hir.Hir.Member_fn
-                                         | Va_hir.Hir.Member_binding _
-                                         | Va_hir.Hir.Member_template _ ->
-                                             None)
-                                       dep_hir.Va_hir.Hir.mexports
-                                   in
-                                   List.filter_map
-                                     (fun (item : Va_hir.Hir.item) ->
-                                       match item.Va_hir.Hir.idesc with
-                                       | Va_hir.Hir.Item_struct _
-                                       | Va_hir.Hir.Item_enum _
-                                       | Va_hir.Hir.Item_type_alias _ ->
-                                           Some
-                                             (Driver_merge.qualify_decl_item
-                                                (canonical path) type_names item)
-                                       | _ -> None)
-                                     dep_hir.Va_hir.Hir.mitems)
-                                 deps)
-                          in
-                          let hir =
+                          let rewrite_refs (m : Va_mir.Mir.module_) =
+                            let module Mir = Va_mir.Mir in
+                            let map_path = function
+                              | lit :: rest -> (
+                                  match
+                                    List.find_opt
+                                      (fun (l, _, _) -> l = lit)
+                                      imports
+                                  with
+                                  | Some (_, path, _) -> canonical path :: rest
+                                  | None -> lit :: rest)
+                              | [] -> []
+                            in
                             {
-                              hir with
-                              Va_hir.Hir.mitems =
-                                dep_decls @ hir.Va_hir.Hir.mitems;
+                              m with
+                              Mir.mfns =
+                                List.map
+                                  (fun (fn : Mir.fn) ->
+                                    {
+                                      fn with
+                                      Mir.fblocks =
+                                        List.map
+                                          (fun (b : Mir.block) ->
+                                            {
+                                              b with
+                                              Mir.binstrs =
+                                                List.map
+                                                  (fun (instr : Mir.instr) ->
+                                                    let idesc =
+                                                      match instr.Mir.idesc with
+                                                      | Mir.Fn_ref path ->
+                                                          Mir.Fn_ref
+                                                            (map_path path)
+                                                      | Mir.Fn_value path ->
+                                                          Mir.Fn_value
+                                                            (map_path path)
+                                                      | Mir.Global_ref path ->
+                                                          Mir.Global_ref
+                                                            (map_path path)
+                                                      | other -> other
+                                                    in
+                                                    { instr with Mir.idesc })
+                                                  b.Mir.binstrs;
+                                            })
+                                          fn.Mir.fblocks;
+                                    })
+                                  m.Mir.mfns;
                             }
                           in
-                          (* Re-lower MIR with imported layouts present.
-                         With no imported declarations the first
-                         lowering already saw the same HIR, so reuse
-                         it instead of lowering twice. *)
-                          match
-                            if dep_decls = [] then Ok (mir, [])
-                            else
-                              timed profile Driver_timing.Mir ~stdlib (fun () ->
-                                  Va_mir.lower_module_with_warnings ~target hir)
-                          with
-                          | Error diags ->
-                              Error
-                                (Driver_diag.format_diagnostics ?config ~file
-                                   ~source ~segments diags)
-                          | Ok (mir, _) ->
-                              let rewrite_refs (m : Va_mir.Mir.module_) =
-                                let module Mir = Va_mir.Mir in
-                                let map_path = function
-                                  | lit :: rest -> (
-                                      match
-                                        List.find_opt
-                                          (fun (l, _, _) -> l = lit)
-                                          imports
-                                      with
-                                      | Some (_, path, _) ->
-                                          canonical path :: rest
-                                      | None -> lit :: rest)
-                                  | [] -> []
-                                in
-                                {
-                                  m with
-                                  Mir.mfns =
-                                    List.map
-                                      (fun (fn : Mir.fn) ->
-                                        {
-                                          fn with
-                                          Mir.fblocks =
-                                            List.map
-                                              (fun (b : Mir.block) ->
-                                                {
-                                                  b with
-                                                  Mir.binstrs =
-                                                    List.map
-                                                      (fun (instr : Mir.instr)
-                                                         ->
-                                                        let idesc =
-                                                          match
-                                                            instr.Mir.idesc
-                                                          with
-                                                          | Mir.Fn_ref path ->
-                                                              Mir.Fn_ref
-                                                                (map_path path)
-                                                          | Mir.Fn_value path ->
-                                                              Mir.Fn_value
-                                                                (map_path path)
-                                                          | Mir.Global_ref path
-                                                            ->
-                                                              Mir.Global_ref
-                                                                (map_path path)
-                                                          | other -> other
-                                                        in
-                                                        { instr with Mir.idesc })
-                                                      b.Mir.binstrs;
-                                                })
-                                              fn.Mir.fblocks;
-                                        })
-                                      m.Mir.mfns;
-                                }
-                              in
-                              let result =
-                                Ok
-                                  (hir, dep_mirs @ [ rewrite_refs mir ], imports)
-                              in
-                              (match load_cache with
-                              | Some cache ->
-                                  Hashtbl.replace cache (canonical_path file)
-                                    result
-                              | None -> ());
-                              result)))))
+                          let result =
+                            Ok (hir, dep_mirs @ [ rewrite_refs mir ], imports)
+                          in
+                          (match load_cache with
+                          | Some cache ->
+                              Hashtbl.replace cache (canonical_path file) result
+                          | None -> ());
+                          result))))
 
 let sanitize_set (config : Cli.config) =
   match config.Cli.sanitize with
