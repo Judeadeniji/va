@@ -1,6 +1,6 @@
 # Structs, enums, and methods
 
-VA has no classes. Data and behavior are separate: a `struct` is a named record with a fixed layout, an `enum` is a sum type with named variants, and behavior lives in ordinary functions. A function whose first parameter is named `self` can be called with dot syntax, which gives you methods without inheritance, without virtual dispatch, and without hidden state.
+VA has no classes. Data and behavior are separate: a `struct` is a named record with a fixed layout, an `enum` is a sum type with named variants, and behavior lives in ordinary functions. A method is defined owner-qualified, `pub fn Point.sum(self: *Point)`, and called with dot syntax, which gives you methods without inheritance, without virtual dispatch, and without hidden state.
 
 This chapter covers structs, methods, interfaces as explicit values, enums, visibility, namespaces, layout, and the attributes you will meet on declarations. Error sets, which are enums with a twist, get a preview here and a full treatment in [Errors and optionals](07-errors-and-optionals.md).
 
@@ -51,7 +51,7 @@ const io = @import("io")
 struct Point { pub x: i32, pub y: i32 }
 struct Rect { pub origin: Point, pub w: i32, pub h: i32 }
 
-fn area(self: *Rect): i32 {
+pub fn Rect.area(self: *Rect): i32 {
     return self.w * self.h
 }
 
@@ -79,7 +79,7 @@ pub fn open(name: str, balance: i32): Account {
     return Account { balance: balance, name: name }
 }
 
-pub fn funds(self: *Account): i32 {
+pub fn Account.funds(self: *Account): i32 {
     return self.balance
 }
 ```
@@ -98,11 +98,11 @@ fn main(): void | io.IoError {
 }
 ```
 
-That prints `va 42`. Reading `a.balance` from the caller instead fails with ``error[E0202]: field `balance` of `Account` is private, so it cannot be read here. Mark the field `pub` if it should be shared``. The method call is the interesting part: `a.funds()` resolves across the module boundary, because the receiver's type knows which module defined it. Ordinary and generic methods both keep dot syntax when imported, as [Type functions and comptime](09-type-functions-and-comptime.md) shows for the generic case, and the qualified spelling `account.funds(&a)` remains available when you want to name the module explicitly. Visibility still applies: the method must be `pub` to be callable from another module at all. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).
+That prints `va 42`. Reading `a.balance` from the caller instead fails with ``error[E0202]: field `balance` of `Account` is private, so it cannot be read here. Mark the field `pub` if it should be shared``. The method call is the interesting part: `a.funds()` resolves across the module boundary, because the receiver's type knows which module defined it. Ordinary and generic methods both keep dot syntax when imported, as [Type functions and comptime](09-type-functions-and-comptime.md) shows for the generic case,. Visibility still applies: the method must be `pub` to be callable from another module at all. Modules themselves are covered in [Modules and packages](10-modules-and-packages.md).
 
 ## Methods
 
-A method is a free function whose first parameter is named `self`. The receiver type is usually a pointer, `*Point`, so the method can read the value in place and, when needed, mutate it:
+A method is defined owner-qualified, with its receiver parameter named `self`. The receiver type is usually a pointer, `*Point`, so the method can read the value in place and, when needed, mutate it:
 
 ```va
 const fmt = @import("fmt")
@@ -110,11 +110,11 @@ const io = @import("io")
 struct Point { pub x: i32, pub y: i32 }
 struct Counter { pub n: i32 }
 
-fn sum(self: *Point): i32 {
+pub fn Point.sum(self: *Point): i32 {
     return self.x + self.y
 }
 
-fn bump(self: *Counter): void {
+pub fn Counter.bump(self: *Counter): void {
     self.n += 1
     return
 }
@@ -122,7 +122,6 @@ fn bump(self: *Counter): void {
 fn main(): void | io.IoError {
     var p = Point { x: 40, y: 2 }
     fmt.println("{}", [p.sum()])?
-    fmt.println("{}", [sum(&p)])?
 
     var c = Counter { n: 41 }
     c.bump()
@@ -137,13 +136,13 @@ fn main(): void | io.IoError {
 42
 ```
 
-`p.sum()` is sugar for `sum(&p)`: the dot form takes the address for you, in a single step between `T` and `*T`. Both spellings are shown because both are real; the dot form is the one to write. `bump` shows the mutating case: `self` is a pointer, so `self.n += 1` changes the caller's counter. A by-value receiver, `self: Point`, is also allowed for small copyable types when a copy is what you mean.
+`p.sum()` takes the address for you, in a single step between `T` and `*T`. The backing definition is not a free function, so there is no `sum(&p)` spelling to fall back on. `bump` shows the mutating case: `self` is a pointer, so `self.n += 1` changes the caller's counter. A by-value receiver, `self: Point`, is also allowed for small copyable types when a copy is what you mean.
 
 Status note: a pointer-receiver method call on a `const` binding currently compiles even when the method mutates through `self`, so `const c = Counter { n: 41 }` followed by `c.bump()` changes `c.n` to 42. Taking the address explicitly, `bump(&c)`, is rejected because a mutable pointer to a `const` value requires `unsafe`. Until the method-call form is checked the same way, declare a binding `var` when you call a mutating method on it, so the source says the value changes.
 
-That is the whole method system. There are no `impl` blocks: methods are declared where functions are declared, and any function with a `self` first parameter is callable with dot syntax on that type. There is no inheritance, no overriding, and no implicit dynamic dispatch. A method call is a function call whose target is known at compile time. A field and a method may share a name when the field is not a function: `a.balance` reads the field and `a.balance()` calls the method, which is how an accessor can carry the name of the private field it reports.
+That is the whole method system. There are no `impl` blocks: methods are declared where functions are declared, and a method names its owner type in the definition and its receiver parameter `self`. There is no inheritance, no overriding, and no implicit dynamic dispatch. A method call is a function call whose target is known at compile time. A field and a method may share a name when the field is not a function: `a.balance` reads the field and `a.balance()` calls the method, which is how an accessor can carry the name of the private field it reports.
 
-When several types in one module share a method name, such as `allocator()`, `reset()`, and `deinit()` on the heap allocator owners, the defining functions cannot all carry that name. Most of those definitions are written owner-prefixed and marked `pub(package)`, for example `pub(package) fn arena_reset(self: *Arena)`, and the receiver type selects the right one for `arena.reset()`. The prefixed spelling is package-internal: `heap.arena_reset` from another package is an error naming the method form. Generic methods work the same way with `self` after the type parameters, and their definitions are owner-prefixed `pub(package)` too (`list_deinit`, `map_get`), so `xs.deinit()` and `m.get(key)` are the spellings and the prefixed forms are package-internal. A few definitions keep plain `pub` names because the name is unique in their module, such as `heap.allocator(&fixed)` and `heap.reset(&fixed)` for a `Fixed`; the receiver spellings `fixed.allocator()` and `fixed.reset()` are still the ones to write. Constructors for container and sync types are associated: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. The defining functions are the same owner-prefixed `pub(package)` definitions, reached only through the type. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`. Two of these constructors can fail and return an error union you must handle: `heap.arena(...)` returns `Arena | mem.AllocError` and `sync.Mutex(i64).init_page(0)` returns `Mutex(i64) | mem.AllocError`, while the container `init` and `on_buf` forms above return the container directly.
+Methods are defined owner-qualified: `pub fn Arena.reset(self: *Arena)`, and generic owners carry their type parameters, `pub fn List(T).deinit(T: type, self: *List(T))`. Several types in one module can therefore share a method name such as `allocator()`, `reset()`, and `deinit()`; the receiver type selects the right definition. The backing definition is compiler-owned: it is not a module member, so it cannot be called, imported, or re-exported by a prefixed name from any package, including its own. Visibility governs receiver calls only: `pub` methods are callable from other packages, `pub(package)` methods only inside the package, and private methods only inside the defining module. An `unsafe` method, `pub unsafe fn Backdrop.raw_node(self: Backdrop): *u8`, may only be called inside an `unsafe` block; its documentation states the pointer validity, lifetime, and permitted use. Constructors for container and sync types are associated definitions reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`. Legacy owner-prefixed `pub(package)` definitions are deprecated: the compiler warns, `va fix` converts the unambiguous ones, and ambiguous helpers must be converted manually.
 
 ## Interfaces as explicit values
 

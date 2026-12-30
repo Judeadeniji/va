@@ -293,7 +293,7 @@ aggregates, methods, rename, chain, and diamond; no widening:
 
   $ cat > rinner.va <<'EOF2'
   > pub struct Point { pub x: i32, pub y: i32 }
-  > pub fn sum(self: Point): i32 { return self.x + self.y }
+  > pub fn Point.sum(self: Point): i32 { return self.x + self.y }
   > pub fn answer(): i32 { return 42 }
   > pub comptime const REC = { x: 20, y: 22 }
   > pub comptime const K: usize = 3

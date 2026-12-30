@@ -22,15 +22,15 @@ let show_user label source =
 let%expect_test "synchronized valid interface passes" =
   show_stdlib "valid"
     (fixture
-       {|pub(package) fn handle_close(self: Handle): void {
+       {|pub fn Handle.close(self: Handle): void {
     unsafe { __va_test_touch(self.node) }
     return
 }
-pub(package) fn handle_clone(self: Handle): Handle {
+pub fn Handle.clone(self: Handle): Handle {
     unsafe { __va_test_touch(self.node) }
     return self
 }
-pub(package) fn handle_is_live(self: Handle): bool {
+pub fn Handle.is_live(self: Handle): bool {
     return true
 }
 |});
@@ -42,7 +42,7 @@ pub(package) fn handle_is_live(self: Handle): bool {
 let%expect_test "synchronized rejected outside stdlib and with args" =
   show_user "user type"
     (fixture
-       {|pub(package) fn handle_close(self: Handle): void {
+       {|pub fn Handle.close(self: Handle): void {
     unsafe { __va_test_touch(self.node) }
     return
 }
@@ -78,19 +78,18 @@ pub struct Handle {
 |};
   show_stdlib "returns pointer"
     (fixture
-       {|pub(package) fn handle_leak(self: Handle): *u8 {
+       {|pub fn Handle.leak(self: Handle): *u8 {
     return self.node
 }
 |});
   show_stdlib "returns slice"
-    (fixture
-       {|pub(package) fn handle_bytes(self: Handle): []u8 {
+    (fixture {|pub fn Handle.bytes(self: Handle): []u8 {
     return []
 }
 |});
   show_stdlib "dereferences node"
     (fixture
-       {|pub(package) fn handle_peek(self: Handle): u8 {
+       {|pub fn Handle.peek(self: Handle): u8 {
     return unsafe { *self.node }
 }
 |});
@@ -100,7 +99,7 @@ pub struct Handle {
     unsafe { *p = 1 }
     return
 }
-pub(package) fn handle_poke(self: Handle): void {
+pub fn Handle.poke(self: Handle): void {
     poke(self.node)
     return
 }
@@ -108,7 +107,7 @@ pub(package) fn handle_poke(self: Handle): void {
   show_stdlib "mutable global"
     (fixture
        {|var counter: i32 = 0
-pub(package) fn handle_count(self: Handle): i32 {
+pub fn Handle.count(self: Handle): i32 {
     return unsafe { counter }
 }
 |});

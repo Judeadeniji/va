@@ -97,7 +97,7 @@ spellings and field reads are rejected, naming the method form.
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe check prefixed_collections.va 2>&1 | grep -c "pub(package)"; ../../src/main.exe check prefixed_collections.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check prefixed_collections.va 2>&1 | grep -c "call it on its receiver"; ../../src/main.exe check prefixed_collections.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > private_field.va <<'EOF'
@@ -119,7 +119,7 @@ ns field are rejected.
   > const time = @import("time")
   > fn main(): i64 { return time.duration_seconds(2).nanos() }
   > EOF
-  $ ../../src/main.exe check prefixed_time.va 2>&1 | grep -c "pub(package)"; ../../src/main.exe check prefixed_time.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check prefixed_time.va 2>&1 | grep -c "call it on its receiver"; ../../src/main.exe check prefixed_time.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > private_ns.va <<'EOF'
