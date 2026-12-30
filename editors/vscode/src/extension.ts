@@ -15,6 +15,7 @@ import {
   expandPathValue,
   folderForPath,
   joinFeatures,
+  SettingsCache,
 } from "./clientLogic";
 
 type VaTaskKind = "build" | "check" | "test" | "bench" | "run";
@@ -33,6 +34,83 @@ let serverBinary: string | undefined;
 /** Capabilities the running server failed to advertise, if it looks stale. */
 let staleMissingCapabilities: string[] | undefined;
 let starting: Promise<void> | undefined;
+/** Set by deactivate, so a start still in flight stays quiet. */
+let deactivated = false;
+/**
+ * The watched-file watchers, created once and reused across server
+ * restarts. The language client hooks its listeners onto these and
+ * disposes the listeners when it stops, but it never disposes the
+ * watcher objects it was handed, so creating fresh ones per start
+ * leaked three watchers (and their OS registrations) per restart.
+ */
+let fileWatchers: vscode.FileSystemWatcher[] | undefined;
+
+function watchedFiles(): vscode.FileSystemWatcher[] {
+  fileWatchers ??= [
+    vscode.workspace.createFileSystemWatcher("**/*.va"),
+    vscode.workspace.createFileSystemWatcher("**/va.toml"),
+    vscode.workspace.createFileSystemWatcher("**/va.lock"),
+  ];
+  return fileWatchers;
+}
+
+/**
+ * The va settings the per-request paths consult, read once per
+ * document and cached (see SettingsCache in clientLogic.ts).
+ * Semantic token and inlay hint middleware run on every edit and
+ * scroll, and code lens filtering used to re-read the configuration
+ * once per lens. The cache is cleared whenever va configuration or
+ * the workspace folders change, so toggles still apply immediately
+ * with no restart, exactly as the settings descriptions promise.
+ */
+interface VaFeatureSettings {
+  semanticHighlighting: boolean;
+  inlayHints: boolean;
+  inlayParameterNames: boolean;
+  codeLens: boolean;
+  codeLensRun: boolean;
+  codeLensTest: boolean;
+  codeLensReferences: boolean;
+  formatOnSave: boolean;
+  checkOnSave: boolean;
+}
+
+const featureSettingsCache = new SettingsCache<VaFeatureSettings>();
+
+function featureSettings(
+  document: vscode.TextDocument,
+): VaFeatureSettings {
+  return featureSettingsCache.get(
+    document.uri.toString(),
+    document.languageId,
+    () => {
+      const settings = vscode.workspace.getConfiguration(
+        "va",
+        document.uri,
+      );
+      return {
+        semanticHighlighting: settings.get<boolean>(
+          "semanticHighlighting.enabled",
+          true,
+        ),
+        inlayHints: settings.get<boolean>("inlayHints.enabled", true),
+        inlayParameterNames: settings.get<boolean>(
+          "inlayHints.parameterNames",
+          true,
+        ),
+        codeLens: settings.get<boolean>("codeLens.enabled", true),
+        codeLensRun: settings.get<boolean>("codeLens.run", true),
+        codeLensTest: settings.get<boolean>("codeLens.test", true),
+        codeLensReferences: settings.get<boolean>(
+          "codeLens.references",
+          true,
+        ),
+        formatOnSave: settings.get<boolean>("format.onSave", false),
+        checkOnSave: settings.get<boolean>("check.onSave", false),
+      };
+    },
+  );
+}
 
 function config(
   folder?: vscode.WorkspaceFolder,
@@ -253,25 +331,27 @@ type ServerStatus =
  * like a working one until ctrl-click and semantic highlighting quietly
  * do nothing.
  */
+const STATUS_LABELS: Record<ServerStatus, string> = {
+  starting: "$(sync~spin) VA",
+  running: "$(check) VA",
+  stale: "$(warning) VA stale",
+  "not-found": "$(circle-slash) VA not found",
+  stopped: "$(circle-slash) VA",
+  error: "$(error) VA",
+};
+
+const STATUS_DESCRIPTIONS: Record<ServerStatus, string> = {
+  starting: "starting",
+  running: "running",
+  stale: "running but too old (missing advertised capabilities)",
+  "not-found": "not found, language features unavailable",
+  stopped: "stopped",
+  error: "failed to start",
+};
+
 function setStatus(state: ServerStatus, detail?: string): void {
-  const labels: Record<ServerStatus, string> = {
-    starting: "$(sync~spin) VA",
-    running: "$(check) VA",
-    stale: "$(warning) VA stale",
-    "not-found": "$(circle-slash) VA not found",
-    stopped: "$(circle-slash) VA",
-    error: "$(error) VA",
-  };
-  const descriptions: Record<ServerStatus, string> = {
-    starting: "starting",
-    running: "running",
-    stale: "running but too old (missing advertised capabilities)",
-    "not-found": "not found, language features unavailable",
-    stopped: "stopped",
-    error: "failed to start",
-  };
-  statusBar.text = labels[state];
-  const lines = [`VA language server: ${descriptions[state]}.`];
+  statusBar.text = STATUS_LABELS[state];
+  const lines = [`VA language server: ${STATUS_DESCRIPTIONS[state]}.`];
   if (detail) {
     lines.push(detail);
   }
@@ -293,6 +373,9 @@ async function reportMissingServer(
     }
   }
   setStatus(kind === "invalid-setting" ? "error" : "not-found", problem);
+  if (deactivated) {
+    return;
+  }
   const choice = await vscode.window.showErrorMessage(
     `VA: ${problem}`,
     "Open Settings",
@@ -461,11 +544,10 @@ async function startServer(): Promise<void> {
         // external edits to a dependency republish its open
         // importers, and a manifest or lockfile change republishes
         // everything, since resolution itself may have moved.
-        fileEvents: [
-          vscode.workspace.createFileSystemWatcher("**/*.va"),
-          vscode.workspace.createFileSystemWatcher("**/va.toml"),
-          vscode.workspace.createFileSystemWatcher("**/va.lock"),
-        ],
+        // Reused across restarts; see watchedFiles. File events
+        // are already debounced by the language client before
+        // they are sent to the server.
+        fileEvents: watchedFiles(),
       },
       middleware: {
         // The semantic highlighting toggle is enforced here, in the
@@ -474,13 +556,10 @@ async function startServer(): Promise<void> {
         // remains. When enabled we pass through to the server, which
         // advertises semantic tokens (full, delta, and range).
         provideDocumentSemanticTokens: (document, token, next) => {
-          if (document.languageId !== "va") {
-            return null;
-          }
-          const enabled = vscode.workspace
-            .getConfiguration("va", document.uri)
-            .get<boolean>("semanticHighlighting.enabled", true);
-          if (!enabled) {
+          if (
+            document.languageId !== "va" ||
+            !featureSettings(document).semanticHighlighting
+          ) {
             return null;
           }
           return next(document, token);
@@ -490,13 +569,10 @@ async function startServer(): Promise<void> {
         // semantic highlighting off would leave the visible range
         // colored.
         provideDocumentRangeSemanticTokens: (document, range, token, next) => {
-          if (document.languageId !== "va") {
-            return null;
-          }
-          const enabled = vscode.workspace
-            .getConfiguration("va", document.uri)
-            .get<boolean>("semanticHighlighting.enabled", true);
-          if (!enabled) {
+          if (
+            document.languageId !== "va" ||
+            !featureSettings(document).semanticHighlighting
+          ) {
             return null;
           }
           return next(document, range, token);
@@ -506,8 +582,9 @@ async function startServer(): Promise<void> {
         // refresh live when they change. The language client's own
         // provider would duplicate every lens, so it returns none.
         provideCodeLenses: () => [],
-        // Same pattern for inlay hints: read the settings for this
-        // document at request time, so toggling them takes effect
+        // Same pattern for inlay hints: the settings for this
+        // document come from the cache cleared on any va
+        // configuration change, so toggling them takes effect
         // without a restart. When va.inlayHints.enabled is off we
         // return no hints and never ask the server. The server
         // answers textDocument/inlayHint with type hints (kind 1)
@@ -520,18 +597,12 @@ async function startServer(): Promise<void> {
           if (document.languageId !== "va") {
             return [];
           }
-          const config = vscode.workspace.getConfiguration(
-            "va",
-            document.uri,
-          );
-          if (!config.get<boolean>("inlayHints.enabled", true)) {
+          const settings = featureSettings(document);
+          if (!settings.inlayHints) {
             return [];
           }
           const hints = await next(document, viewPort, token);
-          if (
-            !hints ||
-            config.get<boolean>("inlayHints.parameterNames", true)
-          ) {
+          if (!hints || settings.inlayParameterNames) {
             return hints;
           }
           return hints.filter(
@@ -573,6 +644,9 @@ async function startServer(): Promise<void> {
     try {
       await client.start();
       await client.setTrace(traceFromSetting());
+      // Activation no longer waits for the server, so lenses asked
+      // for before it was ready came back empty; ask again now.
+      codeLensChanged.fire();
       // Not awaited: the stale-server warning waits for the user, and
       // activation should not block on dismissing it. The status bar
       // and output lines are set before the warning is shown.
@@ -582,6 +656,9 @@ async function startServer(): Promise<void> {
       output.appendLine(
         `VA language server failed to start (${binary}): ${message}`,
       );
+      if (deactivated) {
+        return;
+      }
       setStatus("error", `Binary: ${binary}\n${message}`);
       const choice = await vscode.window.showErrorMessage(
         `VA language server failed to start: ${message}`,
@@ -747,15 +824,26 @@ function isNestedPackage(info: VaPackageInfo): boolean {
 async function queryPackage(
   folder: vscode.WorkspaceFolder | undefined,
   targetPath: string | undefined,
-): Promise<{ info?: VaPackageInfo; missingBinary?: boolean }> {
-  const { binary, problem, problemKind, searched } = discoverServer(folder);
+  // A discovery the caller already ran for this folder. Discovery
+  // stats every ancestor folder and the PATH synchronously, so a
+  // flow that needs the binary more than once (the task picker ran
+  // it once for the package query and again per task) passes its
+  // one result along instead of rescanning.
+  known?: DiscoveryResult,
+): Promise<{
+  info?: VaPackageInfo;
+  missingBinary?: boolean;
+  discovery: DiscoveryResult;
+}> {
+  const discovery = known ?? discoverServer(folder);
+  const { binary, problem, problemKind, searched } = discovery;
   if (!binary) {
     void reportMissingServer(
       problem ?? "Could not find the va binary.",
       problemKind,
       searched,
     );
-    return { missingBinary: true };
+    return { missingBinary: true, discovery };
   }
   serverBinary = binary;
   const args = ["package", "--json", ...(targetPath ? [targetPath] : [])];
@@ -785,7 +873,7 @@ async function queryPackage(
             `query); falling back to a plain va task invocation.` +
             (result.stderr.trim() ? `\n${result.stderr.trim()}` : ""),
     );
-    return {};
+    return { discovery };
   }
   const diagnostics = packageDiagnostics(info);
   output.appendLine(
@@ -797,7 +885,7 @@ async function queryPackage(
   for (const diagnostic of diagnostics) {
     output.appendLine(`  ${diagnostic}`);
   }
-  return { info };
+  return { info, discovery };
 }
 
 function makeTask(
@@ -807,8 +895,10 @@ function makeTask(
   folder: vscode.WorkspaceFolder | undefined,
   label?: string,
   cwdOverride?: string,
+  known?: DiscoveryResult,
 ): vscode.Task | undefined {
-  const { binary, problem, problemKind, searched } = discoverServer(folder);
+  const { binary, problem, problemKind, searched } =
+    known ?? discoverServer(folder);
   if (!binary) {
     void reportMissingServer(
       problem ?? "Could not find the va binary.",
@@ -866,12 +956,23 @@ async function makePackageTask(
   label?: string,
   fallbackFile?: string,
 ): Promise<vscode.Task | undefined> {
-  const { info, missingBinary } = await queryPackage(folder, targetPath);
+  const { info, missingBinary, discovery } = await queryPackage(
+    folder,
+    targetPath,
+  );
   if (missingBinary) {
     return undefined;
   }
   if (!info || (!info.root && !info.entry && !info.bin)) {
-    return makeTask(kind, fallbackFile, extraArgs, folder, label);
+    return makeTask(
+      kind,
+      fallbackFile,
+      extraArgs,
+      folder,
+      label,
+      undefined,
+      discovery,
+    );
   }
   const file = selectVaPackageFile(kind, info);
   if (!file) {
@@ -894,7 +995,15 @@ async function makePackageTask(
     );
     return undefined;
   }
-  return makeTask(kind, file, extraArgs, folder, label, info.root ?? undefined);
+  return makeTask(
+    kind,
+    file,
+    extraArgs,
+    folder,
+    label,
+    info.root ?? undefined,
+    discovery,
+  );
 }
 
 async function runVaTask(
@@ -945,16 +1054,28 @@ class VaTaskProvider implements vscode.TaskProvider {
     const kinds: VaTaskKind[] = ["build", "check", "test", "bench", "run"];
     const tasks: vscode.Task[] = [];
     for (const folder of scopes) {
+      // One discovery per folder for the package query and every
+      // task below, instead of one synchronous rescan per task.
+      const discovery = discoverServer(folder);
       const { info, missingBinary } = await queryPackage(
         folder,
         folder?.uri.fsPath,
+        discovery,
       );
       if (missingBinary) {
         continue;
       }
       for (const kind of kinds) {
         if (!info || (!info.root && !info.entry && !info.bin)) {
-          const task = makeTask(kind, undefined, [], folder);
+          const task = makeTask(
+            kind,
+            undefined,
+            [],
+            folder,
+            undefined,
+            undefined,
+            discovery,
+          );
           if (task) {
             tasks.push(task);
           }
@@ -971,6 +1092,7 @@ class VaTaskProvider implements vscode.TaskProvider {
           folder,
           undefined,
           info.root ?? undefined,
+          discovery,
         );
         if (task) {
           tasks.push(task);
@@ -1088,20 +1210,19 @@ const codeLensChanged = new vscode.EventEmitter<void>();
 
 function lensKindEnabled(
   kind: string | undefined,
-  document: vscode.TextDocument,
+  settings: VaFeatureSettings,
 ): boolean {
-  const config = vscode.workspace.getConfiguration("va", document.uri);
-  if (!config.get<boolean>("codeLens.enabled", true)) {
+  if (!settings.codeLens) {
     return false;
   }
   switch (kind) {
     case "run":
-      return config.get<boolean>("codeLens.run", true);
+      return settings.codeLensRun;
     case "test":
     case "bench":
-      return config.get<boolean>("codeLens.test", true);
+      return settings.codeLensTest;
     case "references":
-      return config.get<boolean>("codeLens.references", true);
+      return settings.codeLensReferences;
     default:
       return true;
   }
@@ -1134,6 +1255,17 @@ class VaCodeLensProvider implements vscode.CodeLensProvider {
   async provideCodeLenses(
     document: vscode.TextDocument,
   ): Promise<vscode.CodeLens[]> {
+    const settings = featureSettings(document);
+    if (
+      !settings.codeLens ||
+      (!settings.codeLensRun &&
+        !settings.codeLensTest &&
+        !settings.codeLensReferences)
+    ) {
+      // Every lens kind is off: do not ask the server to compute
+      // lenses that would all be filtered out here.
+      return [];
+    }
     if (!client?.initializeResult?.capabilities?.codeLensProvider) {
       return [];
     }
@@ -1143,7 +1275,7 @@ class VaCodeLensProvider implements vscode.CodeLensProvider {
         { textDocument: { uri: document.uri.toString() } },
       );
       return (lenses ?? [])
-        .filter((lens) => lensKindEnabled(lens.data?.vaLens, document))
+        .filter((lens) => lensKindEnabled(lens.data?.vaLens, settings))
         .map(toVsCodeLens);
     } catch {
       return [];
@@ -1326,6 +1458,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(async (event) => {
+      // Resource-scoped settings may resolve differently against
+      // the new folder set.
+      featureSettingsCache.clear();
       const added = event.added.map((folder) => folder.name).join(", ");
       const removed = event.removed.map((folder) => folder.name).join(", ");
       output.appendLine(
@@ -1348,10 +1483,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (event.document.languageId !== "va") {
         return;
       }
-      const enabled = vscode.workspace
-        .getConfiguration("va", event.document.uri)
-        .get<boolean>("format.onSave", false);
-      if (!enabled) {
+      if (!featureSettings(event.document).formatOnSave) {
         return;
       }
       const options: vscode.FormattingOptions = {
@@ -1372,10 +1504,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (document.languageId !== "va" || document.uri.scheme !== "file") {
         return;
       }
-      const enabled = vscode.workspace
-        .getConfiguration("va", document.uri)
-        .get<boolean>("check.onSave", false);
-      if (!enabled) {
+      if (!featureSettings(document).checkOnSave) {
         return;
       }
       const folder = workspaceFolderFor(document.uri);
@@ -1390,7 +1519,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         void vscode.tasks.executeTask(task);
       }
     }),
+    vscode.workspace.onDidCloseTextDocument((document) => {
+      featureSettingsCache.delete(document.uri.toString());
+    }),
     vscode.workspace.onDidChangeConfiguration(async (event) => {
+      if (event.affectsConfiguration("va")) {
+        // The next semantic token, inlay hint, or code lens
+        // request re-reads the toggles, so they still apply
+        // immediately with no restart.
+        featureSettingsCache.clear();
+      }
       if (event.affectsConfiguration("va.trace.server") && client) {
         await client.setTrace(traceFromSetting());
       }
@@ -1411,13 +1549,25 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       }
       // va.format.onSave, va.check.onSave,
       // va.semanticHighlighting.enabled, and va.inlayHints.enabled are
-      // read live where they are used, so they need no restart.
+      // read live where they are used (through the cache cleared
+      // above), so they need no restart.
     }),
   );
 
-  await startServer();
+  // Activation finishes without waiting for the server process:
+  // commands, tasks, and the status bar are already registered,
+  // and the status bar says "starting" until the server answers.
+  // A command that needs the server (restart) awaits the same
+  // in-flight start, and code lenses refresh when it is ready.
+  void startServer();
 }
 
 export async function deactivate(): Promise<void> {
+  deactivated = true;
   await stopServer();
+  for (const watcher of fileWatchers ?? []) {
+    watcher.dispose();
+  }
+  fileWatchers = undefined;
+  featureSettingsCache.clear();
 }

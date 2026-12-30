@@ -33,10 +33,10 @@ export function folderForPath(
   folderPaths: string[],
   filePath: string,
 ): string | undefined {
+  const file = path.resolve(filePath);
   let best: string | undefined;
   for (const folder of folderPaths) {
     const root = path.resolve(folder);
-    const file = path.resolve(filePath);
     if (file === root || file.startsWith(root + path.sep)) {
       if (!best || root.length > best.length) {
         best = root;
@@ -216,4 +216,42 @@ export function joinFeatures(features: string[]): string {
     return features.join("");
   }
   return `${features.slice(0, -1).join(", ")} and ${features[features.length - 1]}`;
+}
+
+/**
+ * Per-document settings, read once and reused until invalidated.
+ * Semantic token, inlay hint, and code lens requests arrive on
+ * every edit and scroll, and each one used to re-read the va
+ * configuration for its document (code lenses once per lens).
+ * Settings are resource-scoped and language-overridable, so the
+ * cache key is the document URI and an entry only hits for the
+ * language it was read under. The caller clears the whole cache
+ * when va configuration or the workspace folders change, and
+ * deletes a document's entry when it closes, so the cache holds
+ * at most one small entry per open document.
+ */
+export class SettingsCache<T> {
+  private entries = new Map<string, { languageId: string; value: T }>();
+
+  get(key: string, languageId: string, load: () => T): T {
+    const hit = this.entries.get(key);
+    if (hit && hit.languageId === languageId) {
+      return hit.value;
+    }
+    const value = load();
+    this.entries.set(key, { languageId, value });
+    return value;
+  }
+
+  delete(key: string): void {
+    this.entries.delete(key);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
 }

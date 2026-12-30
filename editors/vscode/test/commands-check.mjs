@@ -94,7 +94,7 @@ const declaredSettings = new Set(
 );
 const readSettings = new Set();
 for (const match of clientText.matchAll(
-  /\.get(?:<[^>]+>)?\("([a-zA-Z]+(?:\.[a-zA-Z]+)*)"/g,
+  /\.get(?:<[^>]+>)?\(\s*"([a-zA-Z]+(?:\.[a-zA-Z]+)*)"/g,
 )) {
   readSettings.add(`va.${match[1]}`);
 }

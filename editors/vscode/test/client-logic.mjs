@@ -22,7 +22,7 @@ execFileSync(
   ],
   { stdio: "inherit" },
 );
-const { auditCapabilities, expandPathValue, folderForPath, joinFeatures } =
+const { auditCapabilities, expandPathValue, folderForPath, joinFeatures, SettingsCache } =
   await import(pathToFileURL(out).href);
 
 let passed = 0;
@@ -163,5 +163,27 @@ check(
 );
 check("no capabilities at all audits missing", auditCapabilities(undefined).missing.length > 10);
 check("joinFeatures reads as a list", joinFeatures(["a", "b", "c"]) === "a, b and c");
+
+// Settings cache: one load per document until invalidated, a
+// language change reloads, delete and clear bound its size.
+{
+  const cache = new SettingsCache();
+  let loads = 0;
+  const load = () => ({ n: ++loads });
+  check("settings load once per document",
+    cache.get("file:///a.va", "va", load).n === 1
+      && cache.get("file:///a.va", "va", load).n === 1
+      && loads === 1);
+  check("settings are per document",
+    cache.get("file:///b.va", "va", load).n === 2 && cache.size === 2);
+  check("language change reloads settings",
+    cache.get("file:///a.va", "toml", load).n === 3);
+  cache.delete("file:///a.va");
+  check("closed document drops its settings",
+    cache.size === 1 && cache.get("file:///a.va", "va", load).n === 4);
+  cache.clear();
+  check("configuration change clears settings",
+    cache.size === 0 && cache.get("file:///b.va", "va", load).n === 5);
+}
 
 console.log(`\n${passed} checks passed`);
