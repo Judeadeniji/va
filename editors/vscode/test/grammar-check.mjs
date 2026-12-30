@@ -187,6 +187,7 @@ const intrinsicNames = [
   "ctz", "pop_count", "rotate_left", "rotate_right", "volatile_load",
   "volatile_store", "unaligned_load", "unaligned_store", "unchecked_index",
   "is_error", "name_of", "variant_of", "splat", "vec_load", "vec_store",
+  "shuffle", "select",
   "frobnicate",
 ];
 const intrinsicTokens = tokenize(

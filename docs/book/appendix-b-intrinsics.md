@@ -40,6 +40,8 @@ expected type, the annotation or return type, and is required there.
 | `@splat` | `@splat(vec(T, N), x: T): vec(T, N)` | Vector with every lane equal to x. | no |
 | `@vec_load` | `@vec_load(vec(T, N), xs: []const T, offset: integer): vec(T, N)` | Load N lanes from a slice at offset. Bounds-checked in every mode; no alignment required. | no |
 | `@vec_store` | `@vec_store(xs: []T, offset: integer, v: vec(T, N)): void` | Store the lanes of v into a slice at offset. Bounds-checked in every mode; the slice must not be read-only; no alignment required. | no |
+| `@shuffle` | `@shuffle(a: vec(T, N), b: vec(T, N), mask: [M]i32): vec(T, M)` | Pick lanes from a and b by a compile-time mask; -1 is a zero lane. | no |
+| `@select` | `@select(mask: vec(bool, N), a: vec(T, N), b: vec(T, N)): vec(T, N)` | Lane-wise choice by mask. | no |
 | `@ptr_cast` | `@ptr_cast(p: *U or integer): *T or integer` | Reinterpret a pointer as pointing to a different type. | yes |
 | `@align_cast` | `@align_cast(p: *U): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
 | `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer. | no |

@@ -149,10 +149,65 @@ let vec_store st xs offset v unwind =
              (T.llvm_ty ctx v.Mir.vty) (S.operand st v) start)
   | _ -> ()
 
-let intrinsic st result name ty_arg _field args unwind =
+let shuffle st result field a b =
+  let ctx = st.S.env.ctx in
+  match (result, field) with
+  | Some r, Some mask ->
+      let indices =
+        List.filter_map int_of_string_opt (String.split_on_char ',' mask)
+      in
+      let m = List.length indices in
+      let in_ll = T.llvm_ty ctx a.Mir.vty in
+      let out_ll = T.llvm_ty ctx r.Mir.vty in
+      (* A -1 lane is a zero lane, never poison: shuffle a placeholder
+         lane into it, then blend zero over it. *)
+      let mask_text =
+        "<"
+        ^ String.concat ", "
+            (List.map (fun i -> "i32 " ^ string_of_int (max i 0)) indices)
+        ^ ">"
+      in
+      let shuffled = S.fresh st in
+      S.line st
+        (Printf.sprintf "  %s = shufflevector %s %s, %s %s, <%d x i32> %s"
+           shuffled in_ll (S.operand st a) in_ll (S.operand st b) m mask_text);
+      if List.exists (fun i -> i < 0) indices then
+        let zero_mask =
+          "<"
+          ^ String.concat ", "
+              (List.map
+                 (fun i -> "i1 " ^ if i < 0 then "true" else "false")
+                 indices)
+          ^ ">"
+        in
+        assign_typed st result
+          (Printf.sprintf "select <%d x i1> %s, %s zeroinitializer, %s %s" m
+             zero_mask out_ll out_ll shuffled)
+      else assign st result shuffled
+  | _ -> (
+      match result with
+      | Some r -> assign st result (T.zero ctx r.Mir.vty)
+      | None -> ())
+
+let select st result mask a b =
+  let ctx = st.S.env.ctx in
+  match mask.Mir.vty with
+  | Hir.Ty_vec (_, n) ->
+      assign_typed st result
+        (Printf.sprintf "select <%d x i1> %s, %s %s, %s %s" n
+           (S.operand st mask) (T.llvm_ty ctx a.Mir.vty) (S.operand st a)
+           (T.llvm_ty ctx b.Mir.vty) (S.operand st b))
+  | _ -> (
+      match result with
+      | Some r -> assign st result (T.zero ctx r.Mir.vty)
+      | None -> ())
+
+let intrinsic st result name ty_arg field args unwind =
   match (name, args) with
   | "vec_load", [ xs; offset ] -> vec_load st result ty_arg xs offset unwind
   | "vec_store", [ xs; offset; v ] -> vec_store st xs offset v unwind
+  | "shuffle", [ a; b ] -> shuffle st result field a b
+  | "select", [ mask; a; b ] -> select st result mask a b
   | _ -> (
       match result with
       | Some r -> assign st result (T.zero st.S.env.ctx r.Mir.vty)

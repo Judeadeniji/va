@@ -661,9 +661,9 @@ with a comment explaining the contract, and prefer an intrinsic from
 such as `@clz` and `@pop_count` map to single instructions without
 leaving the language.
 
-Status note: vector types, elementwise operations, and safe slice
-loads and stores work today (chapter 4). Shuffle, select, and
-reductions are not implemented yet; inline assembly remains the
+Status note: vector types, elementwise operations, safe slice
+loads and stores, shuffle, and select work today (chapter 4).
+Reductions are not implemented yet; inline assembly remains the
 path for those.
 
 ## Volatile access

@@ -374,9 +374,38 @@ misaligned vector pointer is undefined behavior under the usual
 unsafe rules, and `@unaligned_load` is the defined way to read
 misaligned memory.
 
-Status note: shuffle, select, and reductions are not implemented
-yet. Elementwise operations, literals, splat, indexing, masks,
-`@bit_cast`, and safe slice loads and stores work today.
+`@shuffle(a, b, mask)` builds a new vector by picking lanes from
+two vectors of the same type: indices `0` to `N-1` come from `a`,
+indices `N` to `2N-1` come from `b`, and a `-1` lane is a zero
+lane, never an undefined one. The mask is a compile-time list, and
+its length is the result lane count, a power of two from 2 to 64,
+so a shuffle can widen or narrow as well as reorder.
+`@select(mask, a, b)` picks each lane from `a` where the mask lane
+is true and from `b` where it is false.
+
+```va
+fn main(): i32 {
+    const a = vec(i32, 4) { 1, 2, 3, 4 }
+    const b = vec(i32, 4) { 5, 6, 7, 8 }
+    const s = @shuffle(a, b, [0, 5, -1, 2])
+    if s[0] != 1 || s[1] != 6 || s[2] != 0 || s[3] != 3 { return 1 }
+    const wide = @shuffle(a, b, [0, 1, 2, 3, 4, 5, 6, 7])
+    if wide[7] != 8 { return 2 }
+    const picked = @select(a < @splat(vec(i32, 4), 3), a, b)
+    if picked[0] != 1 || picked[1] != 2 || picked[2] != 7 || picked[3] != 8 {
+        return 3
+    }
+    return 42
+}
+```
+
+This exits with status 42. A mask index outside `-1` to `2N-1`, a
+mask that is not known at compile time, or a mask length that is
+not a power of two is a compile error naming the problem.
+
+Status note: reductions are not implemented yet. Elementwise
+operations, literals, splat, indexing, masks, `@bit_cast`, safe
+slice loads and stores, shuffle, and select work today.
 
 ## Strings are not byte slices
 

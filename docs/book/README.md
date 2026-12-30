@@ -113,10 +113,9 @@ What does not exist yet:
   The hosted packages that exist run on Linux; other targets are
   check-only until their platform layers land. Chapter 11 lists exactly
   what is missing.
-- SIMD shuffle, select, and reductions. Vector types, elementwise
-  operations, and bounds-checked slice loads and stores work
-  (chapter 4); rearranging lanes and reducing them to a scalar do
-  not exist yet.
+- SIMD reductions. Vector types, elementwise operations,
+  bounds-checked slice loads and stores, shuffle, and select work
+  (chapter 4); reducing lanes to a scalar does not exist yet.
 
 The practical consequence: VA today is a language you can learn, build small and
 medium programs in, and evaluate seriously, but not yet one with a mature
