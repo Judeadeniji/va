@@ -25,8 +25,13 @@ Three modes selected by distinct flags:
 | --- | --- | --- | --- |
 | debug | (default) | all on | yes |
 | release-safe | `--release-safe` | all on | optional |
-| release-fast | `--release-fast` | bounds off, overflow wraps | no |
+| release-fast | `--release-fast` | all on; `debug_assert` stripped | no |
 | release-small | `--release-small` | all on | no |
+
+**Amended 2026-12-30 (decision 0091).** The release-fast row originally read
+"bounds off, overflow wraps". Bounds checks were already retained under
+D-SAF-10, and plain arithmetic now panics on overflow in every mode, so the
+row above states the current rule. The four-mode split itself is unchanged.
 
 **Why.** The three-way split between "safe", "fast", and "small" is the minimum that covers real use. A single `--release` flag forces users to choose between correctness checks and performance, which is the wrong trade to force.
 

@@ -310,17 +310,16 @@ wins: `va run hello.va` runs that file regardless of any manifest.
 ### Build modes
 
 By default, `va build` and `va run` use the debug mode: no optimization,
-and every safety check switched on. Three release modes trade those
-properties differently, selected with a flag of the same name or with
-`--mode`:
+and every safety check switched on. Three release modes trade optimization
+and size differently, selected with a flag of the same name or with
+`--mode`. Build modes change performance and diagnostics, never the
+meaning of your arithmetic: plain integer overflow panics in every mode.
 
 - `--release-safe`: optimized, with all safety checks kept, including overflow
   and bounds checks.
-- `--release-fast`: optimized for speed, and safety checks that cost speed
-  are dropped. Integer overflow wraps instead of panicking in this mode, so
-  `127 + 1` in an `i8` is `-128`. Bounds checks, division by zero, and
-  out-of-range shift counts still panic. The manual ownership contract above
-  applies in every mode.
+- `--release-fast`: optimized hardest for speed, with the same arithmetic and
+  safety checks as every other mode. Only `debug_assert` is stripped. The
+  manual ownership contract above applies in every mode.
 - `--release-small`: optimized for size, with safety checks kept.
 
 For example:
@@ -335,7 +334,8 @@ hello 42
 ```
 
 Develop in debug mode, where mistakes panic with a clear message. Ship in a
-release mode, and choose `release-safe` unless you have measured a reason not to.
+release mode. The arithmetic contract is the same in all of them, so the choice
+is about speed, size, and debug information, not about which checks you keep.
 
 ### Inspecting your program
 
@@ -479,7 +479,7 @@ manifest and a `src/main.va` entry point; a library package uses
 `entry` key or defaults to `src/main.va` (with `src/lib.va` accepted by
 check, test, bench, and dump), executables are named after
 the file or package unless you pass `-o`, and build modes range from debug to
-release-fast, where integer overflow wraps instead of panicking. Standard
+release-fast, with the same arithmetic contract in every mode. Standard
 output is line-buffered on a terminal and block-buffered otherwise, flushed
 on exit; standard error is never buffered. `main` returns `void`, an integer
 exit code, or an error union,

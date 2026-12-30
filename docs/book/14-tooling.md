@@ -106,7 +106,7 @@ Everything after `--` in `va run` is forwarded to the program, untouched by the 
 | --- | --- | --- |
 | `debug` (default) | light cleanup only | all |
 | `release-safe` | yes | all kept, including overflow and bounds |
-| `release-fast` | yes, for speed | costly checks dropped |
+| `release-fast` | yes, for speed | all kept; `debug_assert` stripped |
 | `release-small` | yes, for size | kept |
 
 Select a mode with `--mode` or with the matching flag:
@@ -116,13 +116,15 @@ va build hello.va --mode release-safe -o hello-rs
 va build hello.va --release-fast -o hello-rf
 ```
 
-In `release-fast`, plain integer arithmetic (including compound assignment
-such as `+=` and negation) wraps on overflow instead of panicking, the same
-way the explicit wrapping operators behave in every mode. Bounds checks are
-not dropped: indexing out of bounds panics in `release-fast` too, unless the
-compiler can prove the index is in range. Dropping a check in `release-fast`
-never means undefined behavior is emitted; it means a bug that would have
-panicked can produce a wrong answer instead.
+Build modes never change the meaning of plain integer arithmetic. Overflow
+panics in `release-fast` exactly as in debug, including compound assignment
+such as `+=` and negation, vector lanes, and integer reductions. Bounds
+checks, division and remainder checks, shift counts, and checked casts panic
+in every mode too, unless the compiler can prove the check redundant.
+Wrapping happens only where the wrapping operators (`+%`, `-%`, `*%`) are
+written, and saturating only where `+|`, `-|`, `*|` are written. What
+`release-fast` trades is optimization effort, debug information, and
+`debug_assert`, which it strips.
 
 Only code reachable from `main`, global initializers, and exported `extern` definitions is
 emitted, in every mode: importing a package does not pull its unused functions into your binary

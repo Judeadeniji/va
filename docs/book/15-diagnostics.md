@@ -380,7 +380,8 @@ probably not how you want to write it.
 
 A diagnostic is a compile-time rejection: no program ran, exit code 1. A
 panic is a run-time failure in a program that compiled: explicit `panic(...)`,
-integer overflow in a checked mode, an out-of-bounds index, unwrapping a
+integer overflow (checked in every build mode), an out-of-bounds index,
+unwrapping a
 null optional. Panics exit with code 101 and print the message, the source
 location, and a backtrace:
 

@@ -42,8 +42,8 @@ expected type, the annotation or return type, and is required there.
 | `@vec_store` | `@vec_store(xs: []T, offset: integer, v: vec(T, N)): void` | Store the lanes of v into a slice at offset. Bounds-checked in every mode; the slice must not be read-only; no alignment required. | no |
 | `@shuffle` | `@shuffle(a: vec(T, N), b: vec(T, N), mask: [M]i32): vec(T, M)` | Pick lanes from a and b by a compile-time mask; -1 is a zero lane. | no |
 | `@select` | `@select(mask: vec(bool, N), a: vec(T, N), b: vec(T, N)): vec(T, N)` | Lane-wise choice by mask. | no |
-| `@reduce_add` | `@reduce_add(v: vec(T, N)): T` | Sum lanes in a fixed pairwise tree. Integer nodes checked except in release-fast. | no |
-| `@reduce_mul` | `@reduce_mul(v: vec(T, N)): T` | Multiply lanes in a fixed pairwise tree. Integer nodes checked except in release-fast. | no |
+| `@reduce_add` | `@reduce_add(v: vec(T, N)): T` | Sum lanes in a fixed pairwise tree. Integer nodes checked in every mode. | no |
+| `@reduce_mul` | `@reduce_mul(v: vec(T, N)): T` | Multiply lanes in a fixed pairwise tree. Integer nodes checked in every mode. | no |
 | `@reduce_min` | `@reduce_min(v: vec(T, N)): T` | Smallest lane. Float NaN propagates; min(-0, +0) is -0. | no |
 | `@reduce_max` | `@reduce_max(v: vec(T, N)): T` | Largest lane. Float NaN propagates; max(-0, +0) is +0. | no |
 | `@reduce_and` | `@reduce_and(v: vec(T, N)): T` | Bitwise AND of integer or bool lanes. | no |

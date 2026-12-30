@@ -72,7 +72,8 @@ command prints the grouped help, then a one-line error with a
 did-you-mean suggestion, and exits 2. Build modes are documented in help
 with their safety semantics: `debug` (default, all checks),
 `release-safe` (optimized, checks kept), `release-fast` (optimized for
-speed, costly checks dropped), `release-small` (optimized for size,
+speed, same checks, `debug_assert` stripped; decision 0091),
+`release-small` (optimized for size,
 checks kept). Dump is the one mechanism for compiler output other than
 the executable: `va dump` prints MIR by default (or with `--mir`), LLVM
 IR with `--llvm` (alias `--llvm-ir`), and assembly with `--asm`, each

@@ -59,8 +59,8 @@ must-consume handles where they exist, private fields, quarantine, and
 open items are named in this chapter and collected in "Open items" below:
 untested frame-escape routes, the O13 large-frame `llc` crash,
 `verify_ub_free` coverage, pointer provenance (blocked pending a design
-document), the Send/Sync split (deferred), the 2026-12-30 overflow ruling
-(approved, lowering not yet updated), and the close-consumes-on-error audit.
+document), the Send/Sync split (deferred), and the close-consumes-on-error audit.
+(The 2026-12-30 overflow ruling is implemented and landed; see D-SAF-2.)
 No document, book chapter, or diagnostic may claim the promise is met until
 those items close with proof tests.
 
@@ -242,26 +242,26 @@ performance and diagnostics, but must not change the meaning of plain
 integer arithmetic. Performance work must not weaken `release-fast` checks
 to recover speed; wrapping code must say so with wrapping operators.
 
-**Implementation status.** The ruling is approved (2026-12-30) and the
-lowering does **not** yet implement it. Verified by reading the code for
-this chapter: `checked_binop` in `src/mir/lower_hir/lower_hir_coerce.ml`
-returns unchecked for integer and integer-vector `+`, `-`, `*` in
-`release-fast`; `reduce_node` in
-`src/codegen/llvm_emit/llvm_emit_ops_vec.ml` emits plain `add`/`mul` for
-integer reductions in `release-fast`; unary negation lowers to `0 - x`
-under the same mode rule (`src/mir/lower_hir/lower_hir_expr.ml`, commit
-`9adcd60` made compound assignment and negation follow the mode rule).
-Division, remainder, and shift checks already panic in every mode
-(`div_rem` and `shift` in `src/codegen/llvm_emit/llvm_emit_ops.ml`), and
-`@int_cast` already panics in every mode. Until the lowering change and its
-tests land, `release-fast` wrapping is a known non-conformance with this
-section, and no document may describe it as the semantics. The planned
-landing shape is three commits: compiler lowering, tests and migration of
-code that relied on wrapping, and book/docs.
+**Implementation status.** Implemented and landed 2026-12-30 in three
+commits: compiler lowering (`9263532`, decision 0091), tests and migration
+of code that relied on implicit wrapping (`d6f142f`), and book/docs (this
+commit). `checked_binop` in `src/mir/lower_hir/lower_hir_coerce.ml` no
+longer has a `release-fast` branch, integer reduction nodes in
+`src/codegen/llvm_emit/llvm_emit_ops_vec.ml` are always checked, and
+compile-time remainder of the signed minimum by -1 is a compile diagnostic
+matching runtime. Division, remainder, shift, and `@int_cast` checks panic
+in every mode as before. The remaining mode dependence in the compiler is
+optimization level, `debug_assert` stripping, debug info, and diagnostic
+severity; no arithmetic semantics are mode-dependent.
 
-**Verification.** Code locations above, inspected 2026-12-30; UB ledger
-overflow and division entries (2026-12-29, describing the old rule); float
-cast closure O12 in commit `fbcae3b` with proof tests in
+**Verification.** Proof program in all four modes (29 cases: scalar and
+compound `+ - *`, negation, division/remainder exceptional conditions,
+bounds, shifts, `@int_cast`, vector lanes, integer reductions) with
+identical panics and results; wrapping, saturating, and
+`math.checked_add`/`checked_sub`/`checked_mul` identical in every mode.
+Targeted cram and expect tests (`perf_regressions`, `simd`, `cli`,
+comptime, codegen) and whole-book example check green at integration.
+Float cast closure O12 in commit `fbcae3b` with proof tests in
 `test/e2e/intrinsics.t` across modes.
 
 ### D-SAF-8: Explicit integer conversion
@@ -995,7 +995,6 @@ investigation.
 
 | Item | State |
 | --- | --- |
-| Overflow lowering in `release-fast` (D-SAF-2) | Ruling approved 2026-12-30, implementation pending |
 | Frame-escape untested routes | Inventory open, routes listed under "Frame escape" |
 | Pointer provenance model | Blocked pending full design document, no implementation authorized |
 | Send/Sync split | Deferred, decision 0086 single classification authoritative |

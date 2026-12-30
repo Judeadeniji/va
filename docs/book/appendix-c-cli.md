@@ -47,7 +47,7 @@ else `src/main.va` (`check`, `test`, `bench`, `dump` also accept
 | `--static` | Link libc statically (`gnu`/`musl` only; dynamic by default there). Linux `none` is already static. |
 | `--mode <debug\|release-safe\|release-fast\|release-small>` | Build mode, default `debug`. The language fact is `builtin.optimize`; there is no `builtin.mode`. |
 | `--release-safe` | Optimized, all safety checks kept. |
-| `--release-fast` | Optimized for speed, costly checks dropped, no undefined behavior emitted. |
+| `--release-fast` | Optimized for speed; same arithmetic and safety checks as every mode, `debug_assert` stripped. |
 | `--release-small` | Optimized for size, safety checks kept. |
 | `--freestanding` | Build without a hosted runtime. |
 | `--sanitize <address,leak,thread,undefined>` | Enable sanitizer checks. |

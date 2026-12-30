@@ -175,8 +175,12 @@ true true false
 
 ## Overflow and bounds checks panic
 
-In the default debug build mode, and in release-safe and release-small, integer overflow is checked. Adding past
-the largest value of a type does not wrap: the program panics, prints where it happened, and exits with code 101.
+Integer overflow is checked in every build mode: debug, release-safe,
+release-small, and release-fast. Adding past the largest value of a type does
+not wrap and does not produce undefined behavior: the program panics, prints
+where it happened, and exits with code 101. The same rule covers subtraction,
+multiplication, the compound forms `+=`, `-=`, and `*=`, and negating the
+smallest value of a signed type.
 
 ```va
 const fmt = @import("fmt")
@@ -197,7 +201,12 @@ stack backtrace:
    0: main
 ```
 
-Division by zero panics the same way, with the message `division by zero`. Indexing outside an array, slice, or
+Division and remainder are checked only; there are no wrapping or saturating
+division operators. `/` and `%`, including the compound forms `/=` and `%=`,
+panic on a zero divisor, with the message `division by zero`, and on the one
+unrepresentable result: the smallest signed value divided or remaindered by
+-1 panics with `integer overflow`, in every mode. The same expression at
+compile time is a compile error instead. Indexing outside an array, slice, or
 string panics with `index out of bounds`:
 
 ```va
@@ -217,13 +226,14 @@ A panic is a bug report, not control flow: the program reached a state the progr
 loudly beats continuing with a wrapped number or a read from the wrong memory. Expected failures are values handled
 with error unions and optionals, not panics.
 
-Release-fast trades the overflow check for speed: the overflow program above prints `-128` there instead of
-panicking, because the addition wraps. Bounds checks, division by zero, and out-of-range shift counts still panic
-in release-fast. When wrapping or clamping is what you mean, say so in any mode: the wrapping operators `+%`, `-%`,
-and `*%` wrap integer arithmetic, and the saturating operators `+|`, `-|`, and `*|` clamp at the type's limits, as
-in `x +| 1` for an `i8` holding 127 staying at 127. Both families are integer-only. None of this changes the
-manual ownership contract from chapter 1: safe VA code can still double free and use freed memory through a manual
-allocator, in every mode.
+There are three arithmetic contracts, each spelled in the operator. Checked
+operators (`+`, `-`, `*`) panic on overflow. Wrapping operators (`+%`, `-%`,
+`*%`) wrap around at the integer boundary. Saturating operators (`+|`, `-|`,
+`*|`) clamp to the minimum or maximum. All three mean the same thing in every
+build mode, so where wrapping is what you intend, for a hash or a hot loop,
+write `+%` at that site and a reader can see it. Build modes trade speed,
+size, and debug information (see the tooling chapter); they never change what
+plain arithmetic means, and no mode emits undefined behavior for it. None of this changes the manual ownership contract from chapter 1: safe VA code can still double free and use freed memory through a manual allocator, in every mode.
 
 ## Arrays and slices
 
@@ -327,10 +337,10 @@ fn main(): i32 {
 ```
 
 This exits with status 42. Arithmetic follows the scalar overflow
-rules lane by lane: in debug and release-safe builds any lane that
-overflows panics, division by a zero lane panics, and out-of-range
-shift counts panic. In release-fast builds plain integer lanes wrap,
-exactly like scalar release-fast arithmetic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
+rules lane by lane, in every build mode: any lane that
+overflows panics, division by a zero lane panics, a lane holding the
+smallest signed value divided or remaindered by -1 panics, and out-of-range
+shift counts panic. Wrapping operators (`+%`, `-%`, `*%`) wrap in
 every mode, and saturating operators (`+|`, `-|`, `*|`, including
 compound forms like `v -|= w`) clamp integer lanes and never panic.
 Comparisons produce a mask, `vec(bool, N)`, and `&&`/`||` on masks
@@ -450,14 +460,13 @@ where the NaN lane sits, unlike the scalar `math.min` and
 is `-0.0`, `min(-0.0, +0.0)` is `-0.0`, and `max(-0.0, +0.0)` is
 `+0.0`.
 
-Integer `@reduce_add` and `@reduce_mul` check every node in debug
-and release-safe builds: if any node overflows, the reduction
+Integer `@reduce_add` and `@reduce_mul` check every node in every
+build mode: if any node overflows, the reduction
 panics, even when the mathematical total would fit. Reducing
 `vec(i64, 4) { 9223372036854775807, 1, -1, 0 }` panics at the first
-node, `9223372036854775807 + 1`. Use a wider lane type when the
-total needs the room. In release-fast each node wraps, like scalar
-arithmetic there, and that example returns
-`9223372036854775807`. `@reduce_and`, `@reduce_or`, and
+node, `9223372036854775807 + 1`, in release-fast exactly as in debug.
+Use a wider lane type when the total needs the room. `@reduce_and`,
+`@reduce_or`, and
 `@reduce_xor` take integer or bool lanes; the other reductions
 take numeric lanes.
 
@@ -782,7 +791,7 @@ compact reference for every type form here is [Appendix A](appendix-a-syntax.md)
 - There are no implicit numeric conversions. Convert with a cast, `T(x)`. Float to integer casts truncate toward zero, and narrowing integer casts keep the low bits.
 - `bool` is separate from integers, and `char` is one Unicode scalar value. Logic is `&&`, `||`, and `!`; bitwise operators are `&`, `|`, `^`, `~`, `<<`, and `>>`.
 - Integer division truncates toward zero: `-7 / 2` is `-3` and `-7 % 2` is `-1`.
-- Overflow panics with exit code 101 in debug, release-safe, and release-small builds, and wraps in release-fast. Division by zero and out-of-bounds indexing panic in every mode. Wrapping (`+%`) and saturating (`+|`) operators say so explicitly in any mode.
+- Overflow, division by zero, the smallest signed value divided or remaindered by -1, and out-of-bounds indexing panic with exit code 101 in every build mode. Plain arithmetic never wraps silently; wrapping (`+%`) and saturating (`+|`) are explicit operators.
 - `[N]T` is an array value with the length in the type. `[]T` is a slice: a checked view with pointer and length. `[]const T` is the read-only form; `[]T` converts to it implicitly. `xs[lo..hi]` slices, half-open.
 - `str` is immutable UTF-8 text, not `[]u8`. Its `.len` counts bytes and indexing yields a byte.
 - `[T, U]` is a tuple, read with `.0` and `.1` or destructured. The expected type decides whether a bracket literal is a tuple or an array.

@@ -144,7 +144,7 @@ libraries. Separates target-specific concerns into a target description layer.
 | --- | --- | --- | --- |
 | debug | (default) | all on | yes |
 | release-safe | `--release-safe` | all on | optional |
-| release-fast | `--release-fast` | bounds off, overflow wraps | no |
+| release-fast | `--release-fast` | all on; `debug_assert` stripped (decision 0091) | no |
 | release-small | `--release-small` | all on | no |
 
 **Why.** The three-way split between "safe", "fast", and "small" is the
