@@ -438,7 +438,11 @@ is an error naming both. The full set the compiler accepts today:
 `#[packed]`, `#[c]`, and `#[align(N)]` (power of two, 1 to 4096) on
 structs, `#[inline]`, `#[inline(always)]`, `#[inline(never)]`,
 `#[cold]`, `#[callconv("...")]`, and `#[link("lib")]` on functions,
-and `#[tag("slow")]` on a test or bench. `#[synchronized]` on a struct
+and `#[tag("slow")]` on a test or bench.
+`#[must_consume(using = [close, detach])]` on a struct, an enum, or a
+type function returning one names the methods that finish a value of
+that type (chapter 8); every listed method must exist in the defining
+module with a `self: T` or `self: *T` receiver. `#[synchronized]` on a struct
 is standard-library-only in this version: a user type cannot claim it.
 Recognized but not yet implemented attributes (`#[blocking]`,
 `#[naked]`, `#[interrupt]`, `#[no_rt]`, `#[max_stack]`,

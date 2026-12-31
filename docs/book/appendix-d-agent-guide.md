@@ -382,7 +382,11 @@ apart from companion files the prose names.
 - Attributes: `#[deprecated("use new_fn instead")]`, `#[allow(unused)]`,
   `#[align(16)]`, `#[packed]`, `#[c]`, `#[tag("slow")]`,
   `#[inline]`, `#[inline(always)]`, `#[inline(never)]`, `#[cold]`,
-  `#[callconv("...")]`, `#[link("lib")]`. They attach to
+  `#[callconv("...")]`, `#[link("lib")]`,
+  `#[must_consume(using = [close])]` on a struct, enum, or type
+  function returning one, naming its finishing methods; the
+  declaration is validated today, exactly-once enforcement for user
+  types is not active yet. They attach to
   declarations. An unknown attribute, or one on the wrong declaration kind,
   is an error. `#[synchronized]` is standard-library-only. Recognized
   but unimplemented attributes (`#[blocking]`, `#[naked]`,

@@ -413,8 +413,7 @@ the end already returns success (`W0019`), an `else` after a branch
 that always leaves (`W0020`), an
 `if` whose only statement is another `if` (`W0021`), a `var` that is
 never changed (`W0022`), a type annotation that only repeats the
-initializer (`W0023`, a literal initializer is exempt because `var sum: i32 = 0` pins the
-type on purpose), a `pub` that nothing outside can use, such as
+initializer (`W0023`), a `pub` that nothing outside can use, such as
 `pub` on a declaration inside a function or on a test (`W0024`), an
 `unsafe` block with nothing in it that needs `unsafe`, or one already
 inside an `unsafe` block (`W0025`), and an import inside a function or
@@ -593,6 +592,10 @@ let them decide.
 | `expected i32, found str` (E0300) | Wrong type, or a missing conversion. | Fix the value, or convert explicitly with `T(x)` or `@int_cast(x)`. |
 | `points into the current function call` (E0510) | Returning a slice or pointer into the frame. | Return a copy, or allocate with an allocator that outlives the call. |
 | `never finished on the exit path` (E0501) | Dropped `JoinHandle`, `OwnedBackdrop`, or `CancelSource`. | `join()`, `detach()`, or `close()` exactly once on every path. |
+| `` `missing` cannot finish a `Conn` value `` (E0521) | A finisher listed in `#[must_consume(using = [...])]` does not exist as a method on that type in its defining module, or is a field or a free function without a receiver. | Define the finisher with the type, or list a method that exists (chapter 8). |
+| `` `close` cannot finish a `Conn` value: its receiver is ... `` (E0522) | A listed finisher has the wrong receiver, no receiver, or only exists for one specialization of a generic type. | Give it a `self: T` or `self: *T` receiver, for every instantiation of a generic type. |
+| `` #[must_consume] on `Conn` must be written as ... `` (E0520) | The declaration is malformed: no `using` list, an empty list, or a duplicate name. | Write `#[must_consume(using = [close])]` with at least one finisher, each name once. |
+| `` #[must_consume] cannot be declared on type alias ... `` (E0523) | The attribute is on an alias, a plain function, a binding, or an error enum. | Declare it on the struct, enum, or type function returning one, where the type is defined. |
 | `` `collections.List(fs.File)` is not supported yet `` (E0517) | A must-consume handle used as a container element, map key or value, sync payload, or channel element. | Keep each handle in its own named binding, or in a struct or tuple with a named field for each handle, and finish each one explicitly (chapters 11 and 12). |
 | `cannot move to another thread` or `cannot be kept in` (E0518) | An `fs.File`, stream, or `process.Child` returned from a child, queued in a channel or sync payload, captured by parallel workers, kept under a slice or pointer, or retained in an optional, error union, heap slice, or pointer; or a spawned function value whose captures are not visible. | Pass or capture the handle into `thread.spawn` instead, keep it in a named binding, extract fallible results immediately with `?` or `switch`, and finish it explicitly (chapter 12). |
 | `cannot move here because an allocator view` (E0519) | Moving a `Fixed`, `Arena`, `DebugAllocator`, or `FailingAllocator` owner after `owner.allocator()` took a view that points at its binding. | Finish the owner where it stands with `unsafe { owner.deinit() }` after the view's last use, or move the owner before taking the view (chapters 8 and 11). |

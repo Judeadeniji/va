@@ -624,6 +624,33 @@ A codebase can be audited by grepping for `unsafe`, and each hit should answer o
 
 Here is the exact guarantee. Compiler-checked operations (bounds, slicing, checked arithmetic, division, copy lengths, frame escape) panic instead of invoking undefined behavior. Manual allocator ownership is a contract, not a proof: double free, use after free, freeing or resizing with a mismatched allocator, length, or alignment, using a slice after a successful resize or remap, reading uninitialized memory obtained through `unsafe`, and forged views can corrupt memory or crash, because the compiler does not track heap ownership. Safe VA code can still double free and use freed memory: resetting a fixed buffer or arena inside `unsafe` while a list still views its storage, then reading through that view in ordinary code, is use-after-free. The language's answer is structure (explicit allocators, arenas that free in bulk, teardown in reverse declaration order) rather than proof. The `heap.debug` allocator detects some of these mistakes during development (double free, foreign free, mismatched length or alignment, canary corruption, leaks), and detection is not prevention. Frame memory, by contrast, is fully checked today, which is one more reason to prefer it.
 
+## Declaring a must-consume type
+
+Some values own a resource that must be released exactly once: a file, a child process, a join handle. VA calls these must-consume handles, and the standard library handles are checked on every exit path today (chapters 11 and 12). A type declares its own finishing methods with an attribute on the struct, the enum, or the type function returning one:
+
+```va
+#[must_consume(using = [close, detach])]
+struct Conn {
+    fd: i32
+}
+
+fn Conn.close(self: Conn): void {
+}
+
+fn Conn.detach(self: *Conn): i32 {
+    return self.fd
+}
+
+fn main(): i32 {
+    var conn = Conn { fd: 42 }
+    return conn.detach()
+}
+```
+
+This program exits with code 42. The `using` list names the only methods that finish a `Conn`. A finisher takes `self: Conn` or `self: *Conn`, or is a function in the same module taking the value as its `self` parameter, which is how `process.wait(bd, child)` finishes a `process.Child`. The compiler validates the declaration itself: a listed name that does not exist, is a field, is a free function without a receiver, belongs to another type, has the wrong receiver, or only exists for one specialization of a generic type is an error at the attribute, naming that name (E0520 to E0523, chapter 15). An empty list, a duplicate name, and `#[must_consume]` without `using` are errors too. The attribute cannot go on a type alias: an alias is another name for the original type, so declare it where that type is defined.
+
+Status: the declaration, its validation, and the standard library declarations are in place. Exactly-once enforcement for a user-declared type is the next step and is not active yet, so forgetting to finish your own `Conn` does not error today. Standard library handles keep their existing enforcement unchanged.
+
 ## Common mistakes
 
 - **Returning a view of a local.** The E0510 diagnostic is not being difficult; the memory really does go away. Return a copy, fill a caller-provided buffer, or allocate.
