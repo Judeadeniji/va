@@ -32,6 +32,9 @@ type config = {
   freestanding : bool;
   optimize : Va_base.Target.optimize;
   source : string option;
+  paths : string list;
+  lint : bool;
+  stdin_path : string option;
   dump_mir : bool;
   dump_llvm : bool;
   dump_asm : bool;
@@ -121,6 +124,9 @@ let default_config command =
     freestanding = false;
     optimize = Va_base.Target.Debug;
     source = None;
+    paths = [];
+    lint = false;
+    stdin_path = None;
     dump_mir = false;
     dump_llvm = false;
     dump_asm = false;
@@ -165,6 +171,7 @@ let value_flags =
     "registry";
     "lib";
     "warn";
+    "stdin-path";
   ]
 
 let bool_flags =
@@ -180,6 +187,7 @@ let bool_flags =
     "static";
     "debug-info";
     "check";
+    "lint";
     "fix";
     "dry-run";
     "mir";
@@ -330,6 +338,8 @@ let apply_flag config name value =
   | "output" -> { config with output = Some (need_value ()) }
   | "filter" -> { config with filter = Some (need_value ()) }
   | "check" -> { config with check_only = true }
+  | "lint" -> { config with lint = true }
+  | "stdin-path" -> { config with stdin_path = Some (need_value ()) }
   | "fix" -> { config with lint_fix = true }
   | "dry-run" -> { config with dry_run = true }
   | "registry" -> { config with registry = Some (need_value ()) }
@@ -523,14 +533,34 @@ let parse args =
                             | Some s -> ". Did you mean --" ^ s ^ "?"
                             | None -> ""))
                   | Some canonical ->
-                      if
-                        (not (List.mem canonical info.flags))
-                        && canonical <> "json"
-                      then
-                        usage_error
-                          ("option --" ^ canonical ^ " does not apply to `va "
-                         ^ command_name command ^ "`. Try `va help "
-                         ^ command_name command ^ "`");
+                      (if
+                         (not (List.mem canonical info.flags))
+                         && canonical <> "json"
+                       then
+                         let hint =
+                           match canonical with
+                           | "check" ->
+                               ". --check means would-change and belongs to \
+                                `va fmt`; warnings failing a check is -Werror"
+                           | "lint" ->
+                               ". Lint findings live behind `va check --lint`"
+                           | "fix" ->
+                               ". Verified fixes live behind `va check --fix`"
+                           | "dry-run" ->
+                               ". --dry-run belongs to `va check --fix` and \
+                                `va publish`; `va fmt --check` previews \
+                                formatting"
+                           | "stdin-path" ->
+                               ". --stdin-path names stdin source for `va \
+                                check -`"
+                           | _ -> ". Try `va help " ^ command_name command ^ "`"
+                         in
+                         ignore
+                           (usage_error
+                              ("option --" ^ canonical
+                             ^ " does not apply to `va " ^ command_name command
+                             ^ "`" ^ hint)
+                             : unit));
                       let value, rest =
                         if List.mem canonical value_flags then
                           match inline_value with
@@ -634,6 +664,7 @@ let parse args =
             {
               !config with
               source = List.nth_opt positionals 0;
+              paths = positionals;
               extra = List.nth_opt positionals 1;
               run_args;
             }

@@ -1,93 +1,122 @@
-(* Formatter v1: normalize indentation by brace depth, trim trailing
-   whitespace, single final newline. Lines inside fenced strings are
-   left untouched. *)
-(* Formatter (D-TOO-1): parse-validated, trivia-aware line formatter.
-   Brace depth and spacing normalization consider only code segments:
-   braces/spaces inside strings, char literals, and comments are never
-   touched, and fenced-string content lines are preserved verbatim. *)
+(* [va fmt [PATH...]]: formatting only, on the shared selection rule.
+   Batch mode discovers every input first, continues past parse and
+   read failures, writes successes, never writes unparseable source,
+   and ends with a summary. Exit codes: 0 clean, 1 parse error or
+   [--check] would-change, 2 missing/invalid path or no package. *)
 let fmt ~target_of_config ~read_source ~(fail : string -> 'a) config =
-  let format_one path source =
-    let target = target_of_config config in
+  ignore fail;
+  let target = target_of_config config in
+  let parse_diags source =
     match Va_syntax.Parser.parse_file_recover target source with
-    | _, (_ :: _ as diags) ->
-        ignore
-          (fail
-             (Driver_diag.format_diagnostics ~config ~file:path ~source diags));
-        ""
-    | _, [] -> Driver_format.format_source source
+    | _, [] -> None
+    | _, diags -> Some diags
   in
-  match config.Cli.source with
-  | None ->
-      prerr_endline
-        "error: va fmt needs a file, a directory, or `-` to read from stdin";
-      exit 2
-  | Some "-" ->
-      let source = In_channel.input_all In_channel.stdin in
-      let formatted = format_one "<stdin>" source in
-      if config.Cli.dry_run then (
-        if formatted <> source then
-          prerr_endline "would format stdin (dry run, nothing written)")
-      else if config.Cli.check_only then (
-        if formatted <> source then (
-          prerr_endline
-            (Driver_style.warning
-               (Driver_style.enabled config.Cli.color Unix.stderr)
-               "warning:"
-            ^ " stdin is not formatted");
-          exit 1))
-      else print_string formatted
-  | Some path when Sys.is_directory path ->
-      let rec collect dir =
-        Sys.readdir dir |> Array.to_list |> List.sort String.compare
-        |> List.concat_map (fun name ->
-            let child = Filename.concat dir name in
-            if Sys.is_directory child then collect child
-            else if Filename.check_suffix child ".va" then [ child ]
-            else [])
+  let shown_errors = ref 0 in
+  let truncated = ref false in
+  let report_parse_errors path source diags =
+    let limit = config.Cli.error_limit in
+    let count = List.length diags in
+    if limit > 0 && !shown_errors >= limit then truncated := true
+    else
+      let diags =
+        if limit > 0 && !shown_errors + count > limit then (
+          truncated := true;
+          List.filteri (fun i _ -> !shown_errors + i < limit) diags)
+        else diags
       in
-      let unformatted = ref [] in
-      List.iter
-        (fun file ->
-          match read_source file with
-          | Error msg -> ignore (fail msg)
-          | Ok source ->
-              let formatted = format_one file source in
-              if config.Cli.check_only || config.Cli.dry_run then (
-                if formatted <> source then unformatted := file :: !unformatted)
-              else if formatted <> source then
-                Out_channel.with_open_bin file (fun oc ->
-                    Out_channel.output_string oc formatted))
-        (collect path);
-      if !unformatted <> [] && config.Cli.dry_run then
-        List.iter
-          (fun file -> prerr_endline ("would format " ^ file ^ " (dry run)"))
-          (List.rev !unformatted)
-      else if !unformatted <> [] then (
-        List.iter
-          (fun file ->
-            prerr_endline
-              (Driver_style.warning
-                 (Driver_style.enabled config.Cli.color Unix.stderr)
-                 "warning:"
-              ^ " " ^ file ^ " is not formatted"))
-          (List.rev !unformatted);
-        exit 1)
-  | Some path -> (
-      match read_source path with
-      | Error msg -> ignore (fail msg)
-      | Ok source ->
-          let formatted = format_one path source in
-          if config.Cli.dry_run then (
-            if formatted <> source then
-              prerr_endline ("would format " ^ path ^ " (dry run)"))
-          else if config.Cli.check_only then (
+      prerr_endline
+        (Driver_diag.format_diagnostics ~config ~file:path ~source diags);
+      shown_errors := !shown_errors + count
+  in
+  match config.Cli.paths with
+  | [ "-" ] -> (
+      let source = In_channel.input_all In_channel.stdin in
+      match parse_diags source with
+      | Some diags ->
+          report_parse_errors "<stdin>" source diags;
+          exit 1
+      | None ->
+          let formatted = Driver_format.format_source source in
+          if config.Cli.check_only then (
             if formatted <> source then (
               prerr_endline
                 (Driver_style.warning
                    (Driver_style.enabled config.Cli.color Unix.stderr)
                    "warning:"
-                ^ " " ^ path ^ " is not formatted");
+                ^ " stdin is not formatted");
               exit 1))
-          else
-            Out_channel.with_open_bin path (fun oc ->
-                Out_channel.output_string oc formatted))
+          else print_string formatted)
+  | paths when List.mem "-" paths ->
+      prerr_endline
+        "error: `va fmt -` reads stdin alone; it cannot be mixed with other \
+         paths";
+      exit 2
+  | paths -> (
+      match Driver_select.select ~command:"fmt" ~paths with
+      | Error msg ->
+          prerr_endline msg;
+          exit 2
+      | Ok selection ->
+          List.iter prerr_endline selection.Driver_select.errors;
+          let formatted = ref 0 in
+          let unchanged = ref 0 in
+          let would_change = ref [] in
+          let parse_errors = ref 0 in
+          let read_errors = ref 0 in
+          List.iter
+            (fun path ->
+              if Filename.basename path = "va.toml" then (
+                prerr_endline
+                  ("error: " ^ path
+                 ^ " is not a VA source file. Pass a .va file, a directory, or \
+                    no path to use the current package");
+                incr read_errors)
+              else
+                match read_source path with
+                | Error _ ->
+                    prerr_endline (Driver_select.missing_message path);
+                    incr read_errors
+                | Ok source -> (
+                    match parse_diags source with
+                    | Some diags ->
+                        incr parse_errors;
+                        report_parse_errors path source diags
+                    | None ->
+                        let out = Driver_format.format_source source in
+                        if out = source then incr unchanged
+                        else if config.Cli.check_only then
+                          would_change := path :: !would_change
+                        else (
+                          Out_channel.with_open_bin path (fun oc ->
+                              Out_channel.output_string oc out);
+                          incr formatted)))
+            selection.files;
+          let would_change = List.rev !would_change in
+          List.iter
+            (fun path ->
+              prerr_endline
+                (Driver_style.warning
+                   (Driver_style.enabled config.Cli.color Unix.stderr)
+                   "warning:"
+                ^ " " ^ path ^ " is not formatted"))
+            would_change;
+          let batch = selection.batch in
+          if batch && not config.Cli.quiet then (
+            List.iter
+              (fun path ->
+                prerr_endline ("note: skipped symlinked directory " ^ path))
+              selection.skipped_symlinks;
+            let first =
+              if config.Cli.check_only then
+                Printf.sprintf "%d would change" (List.length would_change)
+              else Printf.sprintf "%d formatted" !formatted
+            in
+            Printf.eprintf
+              "fmt: %s, %d unchanged, %d parse errors, %d read errors%s\n" first
+              !unchanged !parse_errors !read_errors
+              (if !truncated then
+                 "; diagnostics truncated by --error-limit (pass \
+                  --error-limit=0 to show all)"
+               else ""));
+          if selection.errors <> [] || !read_errors > 0 then exit 2
+          else if !parse_errors > 0 || would_change <> [] then exit 1)

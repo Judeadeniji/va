@@ -39,6 +39,9 @@ type config = {
   freestanding : bool;
   optimize : Va_base.Target.optimize;
   source : string option;
+  paths : string list;
+  lint : bool;
+  stdin_path : string option;
   dump_mir : bool;
   dump_llvm : bool;
   dump_asm : bool;

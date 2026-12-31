@@ -56,9 +56,16 @@ let commands =
       (compile_flags @ [ "output" ])
       0 1 "ENTRY";
     info "Compile" "check" "Type-check declared targets, no building"
-      "va check [ENTRY] [options]"
-      [ "va check"; "va check main.va -Werror" ]
-      compile_flags 0 1 "ENTRY";
+      "va check [PATH...] [--lint] [--fix] [options]"
+      [
+        "va check";
+        "va check main.va -Werror";
+        "va check --lint src";
+        "va check --fix";
+        "va check - --stdin-path main.va";
+      ]
+      (compile_flags @ [ "lint"; "fix"; "dry-run"; "stdin-path"; "json" ])
+      0 9999 "PATH";
     info "Compile" "test" "Run test blocks" "va test [ENTRY] [options]"
       [ "va test"; "va test --filter parser" ]
       (compile_flags @ [ "filter" ])
@@ -67,9 +74,11 @@ let commands =
       [ "va bench"; "va bench --filter sort" ]
       (compile_flags @ [ "filter" ])
       0 1 "ENTRY";
-    info "Source tools" "fmt" "Format VA source" "va fmt <FILE|DIR|-> [--check]"
-      [ "va fmt main.va"; "va fmt src --check"; "va fmt - < main.va" ]
-      [ "check" ] 1 1 "FILE";
+    info "Source tools" "fmt" "Format VA source"
+      "va fmt [PATH...] [--check] [options]"
+      [ "va fmt"; "va fmt main.va"; "va fmt src --check"; "va fmt - < main.va" ]
+      [ "check"; "error-limit"; "json" ]
+      0 9999 "PATH";
     info "Source tools" "fix" "Format, then report lint warnings"
       "va fix <FILE> [--dry-run]"
       [ "va fix main.va"; "va fix main.va --dry-run" ]
@@ -84,9 +93,9 @@ let commands =
       [ "check"; "fix"; "dry-run"; "warn" ]
       1 1 "FILE";
     info "Source tools" "doc" "Generate API documentation"
-      "va doc <FILE> [--message-format=json]"
-      [ "va doc main.va"; "va doc --message-format=json main.va" ]
-      [] 1 1 "FILE";
+      "va doc [PATH...] [--message-format=json]"
+      [ "va doc"; "va doc main.va"; "va doc --message-format=json main.va" ]
+      [ "error-limit"; "json" ] 0 9999 "PATH";
     info "Project" "new" "Create a new package" "va new <NAME>"
       [ "va new myapp"; "cd myapp && va run" ]
       [] 1 1 "NAME";
@@ -107,8 +116,10 @@ let commands =
       ]
       (compile_flags @ [ "mir"; "llvm"; "llvm-ir"; "asm"; "builtin"; "output" ])
       0 1 "ENTRY";
-    info "Source tools" "lex" "Print the token stream" "va lex <FILE>"
-      [ "va lex main.va" ] [ "target" ] 1 1 "FILE";
+    info "Source tools" "lex" "Print the token stream" "va lex [PATH...]"
+      [ "va lex main.va"; "va lex src" ]
+      [ "target"; "error-limit"; "json" ]
+      0 9999 "PATH";
     info "Source tools" "explain" "Explain a diagnostic code"
       "va explain <CODE>" [ "va explain E0307" ] [] 1 1 "CODE";
     info "Source tools" "lsp" "Run the language server over stdio" "va lsp"
@@ -199,9 +210,15 @@ let flag_docs =
       "-W<WARN>  Lint level for one family, overriding va.toml: \
        -Wnaming        warns, -Wno-unused allows, -Wdeny-shadow and \
        -Wforbid-shadow error,        -Werror promotes every warning" );
+    ( "lint",
+      "--lint  Also report syntax, correctness, and guideline lint findings at \
+       the [lint] levels in va.toml (va check)" );
     ( "fix",
-      "--fix  Apply mechanical lint fixes in place, then report what        \
-       remains (va lint)" );
+      "--fix  Apply verified machine fixes in place, then report what remains; \
+       implies --lint (va check)" );
+    ( "stdin-path",
+      "--stdin-path <PATH>  File identity for source read from stdin with `va \
+       check -`: package context, imports, and diagnostic names" );
     ( "error-limit",
       "--error-limit <N>  Stop after N errors (default: 20; 0 = all)" );
     ( "output",
