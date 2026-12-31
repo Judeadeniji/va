@@ -526,9 +526,9 @@ pub fn cbrt(x: f64): f64 {
         if ady0 < 0x1p-98 || ady1 < 0x1p-98 {
             const azz = basic.fabs(zz)
             // ~ 0x1.79d15d0e8d59b80000000000000ffc3dp+0
-            if azz == 0x1.9b78223aa307cp+1 { y1 = basic.copysign(0x1.79d15d0e8d59cp+0, zz) }
+            if traits.exact_eq(f64, u64, azz, 0x1.9b78223aa307cp+1) { y1 = basic.copysign(0x1.79d15d0e8d59cp+0, zz) }
             // ~ 0x1.de87aa837820e80000000000001c0f08p+0
-            if azz == 0x1.a202bfc89ddffp+2 { y1 = basic.copysign(0x1.de87aa837820fp+0, zz) }
+            if traits.exact_eq(f64, u64, azz, 0x1.a202bfc89ddffp+2) { y1 = basic.copysign(0x1.de87aa837820fp+0, zz) }
             // The directed-rounding worst-case list upstream is
             // not ported; it cannot trigger under
             // round-to-nearest.
@@ -543,7 +543,7 @@ pub fn cbrt(x: f64): f64 {
         var cvt4 = traits.to_bits(f64, u64, y1)
         cvt4 = cvt4 + (164 << 15) & 0xffffffffffff0000
         if basic.fabs(traits.from_bits(f64, u64, cvt4) - y1 - dy) < 0x1p-60 ||
-            basic.fabs(zz) == 1.0 { cvt3 = cvt3 + (u64(1) << 15) & 0xffffffffffff0000 }
+            traits.exact_eq(f64, u64, basic.fabs(zz), 1.0) { cvt3 = cvt3 + (u64(1) << 15) & 0xffffffffffff0000 }
     }
     return traits.from_bits(f64, u64, cvt3)
 }
@@ -662,7 +662,7 @@ fn hypot_hard(x: f64, y: f64): f64 {
     }
 
     // d == 0 is exact; upstream restores the saved FP flags there.
-    if d != 0 && op == om {
+    if d != 0 && traits.exact_eq(f64, u64, op, om) {
         var sub_shift = k
         if rm <= u64(1) << 53 { sub_shift = k - 1 }
         const tm = (rm << k) - (u64(1) << sub_shift)
@@ -677,7 +677,7 @@ fn hypot_hard(x: f64, y: f64): f64 {
         var shift: u32 = 0
         if rm > u64(1) << 53 { shift = 1 }
         var dec: u64 = 0
-        if op == 1.0 { dec = u64(1) << shift }
+        if traits.exact_eq(f64, u64, op, 1.0) { dec = u64(1) << shift }
         rm = rm - dec
     }
 
@@ -722,7 +722,7 @@ fn hypot_denorm(a_in: u64, b_in: u64): f64 {
     }
     p_d = (sd & d) + (~sd & p_d)
     if p_d != 0 {
-        if op == om {
+        if traits.exact_eq(f64, u64, op, om) {
             const four_rm: i64 = @bit_cast(u64(4) *% rm)
             const sum = p_d -% four_rm -% 1
             if sum != 0 {

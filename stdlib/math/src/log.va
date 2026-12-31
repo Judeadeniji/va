@@ -26,6 +26,7 @@
 /// the arithmetic is upstream's, operation for operation.
 const exp_mod = @import("./exp")
 const wide = @import("./support/wide")
+const traits = @import("./support/traits")
 
 fn bits64(x: f64): u64 {
     const b: u64 = @bit_cast(x)
@@ -495,7 +496,7 @@ pub fn log1p(x: f64): f64 {
     if hx < 0x3fda827a || hx >> 31 != 0 {
         // 1 + x < sqrt(2) (or x negative).
         if hx >= 0xbff00000 {
-            if x == -1.0 { return x / 0.0 }
+            if traits.exact_eq(f64, u64, x, -1.0) { return x / 0.0 }
             return (x - x) / 0.0
         }
         if hx << 1 < 0x3ca00000 << 1 {
@@ -550,7 +551,7 @@ pub fn log1p_f32(x: f32): f32 {
     var c = f32(0.0)
     if ix < 0x3ed413d0 || ix >> 31 != 0 {
         if ix >= 0xbf800000 {
-            if x == f32(-1.0) { return x / f32(0.0) }
+            if traits.exact_eq(f32, u32, x, f32(-1.0)) { return x / f32(0.0) }
             return (x - x) / f32(0.0)
         }
         if ix << 1 < 0x33800000 << 1 { return x }
@@ -673,7 +674,7 @@ pub fn log2p1(x: f64): f64 {
     // NaN/inf, +-0, or x <= -1.
     if e == 0x400 || x == 0.0 || x <= -1.0 {
         const minf = -1.0 / 0.0
-        if e == 0x400 && x != minf { return x + x }
+        if e == 0x400 && traits.exact_ne(f64, u64, x, minf) { return x + x }
         if x <= -1.0 {
             if x < -1.0 { return 0.0 / 0.0 }
             return 1.0 / -0.0
@@ -681,7 +682,7 @@ pub fn log2p1(x: f64): f64 {
         return x + x
     }
     // x = 2^n - 1 for 0 <= n <= 53 is exact.
-    if e >= 0 && e <= 52 && x == LOG2P1_POW2_M1[usize(e)] { return f64(e + 1) }
+    if e >= 0 && e <= 52 && traits.exact_eq(f64, u64, x, LOG2P1_POW2_M1[usize(e)]) { return f64(e + 1) }
     // x = 2^k - 1 for -53 <= k <= -1 is also exact.
     if e == -1 && x < 0.0 {
         const w = 1.0 + x
@@ -823,7 +824,7 @@ fn log2p1_accurate_small(x: f64): f64 {
         if LOG2P1_EXC[mid].0 <= x { a = mid } else { b = mid }
     }
     const entry = LOG2P1_EXC[a]
-    if x == entry.0 {
+    if traits.exact_eq(f64, u64, x, entry.0) {
         const rnd = LOG2P1_EXC_RND[a]
         var del = rnd
         if entry.1 <= 0.0 { del = -rnd }

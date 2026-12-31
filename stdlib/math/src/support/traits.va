@@ -58,6 +58,26 @@ pub(package) fn is_nan(T: type, x: T): bool {
     return x != x
 }
 
+/// Exact float equality with IEEE `==` semantics, spelled on bit
+/// patterns: +0 equals -0, NaN equals nothing, everything else
+/// must match bit for bit. The libm algorithms compare exactly
+/// on purpose; this names that intent instead of a tolerance.
+pub(package) fn exact_eq(T: type, I: type, a: T, b: T): bool {
+    const ba = to_bits(T, I, a)
+    const bb = to_bits(T, I, b)
+    if ba == bb {
+        // Same bits: equal unless NaN (exponent all ones and a
+        // nonzero significand).
+        return ba & exp_mask(T, I) != exp_mask(T, I) || ba & sig_mask(T, I) == 0
+    }
+    // Different bits are equal only for +0 against -0.
+    return ba | bb == sign_mask(T, I)
+}
+
+pub(package) fn exact_ne(T: type, I: type, a: T, b: T): bool {
+    return !exact_eq(T, I, a, b)
+}
+
 pub(package) fn is_sign_negative(T: type, I: type, x: T): bool {
     return to_bits(T, I, x) & sign_mask(T, I) != 0
 }
@@ -111,6 +131,13 @@ test "float traits" {
     assert(from_bits(f64, u64, 0x3ff0000000000000) == 1.0, "from_bits")
     assert(to_bits(f32, u32, f32(1.0)) == 0x3f800000, "to_bits f32")
     assert(is_nan(f64, 0.0 / 0.0), "is_nan")
+    assert(exact_eq(f64, u64, 0.0, -0.0), "exact_eq zeros")
+    assert(exact_eq(f64, u64, 1.5, 1.5), "exact_eq same")
+    assert(!exact_eq(f64, u64, 1.5, -1.5), "exact_eq sign")
+    assert(!exact_eq(f64, u64, 0.0 / 0.0, 0.0 / 0.0), "exact_eq nan")
+    assert(exact_ne(f64, u64, 0.0 / 0.0, 1.0), "exact_ne nan")
+    assert(exact_eq(f32, u32, f32(0.0), f32(-0.0)), "exact_eq f32 zeros")
+    assert(!exact_eq(f32, u32, f32(0.0) / f32(0.0), f32(0.0) / f32(0.0)), "exact_eq f32 nan")
     assert(is_sign_negative(f64, u64, -0.0), "sign of -0")
     assert(is_sign_positive(f64, u64, 0.0), "sign of +0")
     assert(ex(f64, u64, 1.0) == 1023, "ex 1.0")

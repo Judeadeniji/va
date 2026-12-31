@@ -26,6 +26,7 @@ const exponent = @import("./exponent")
 const pow_mod = @import("./pow")
 const rounding = @import("./rounding")
 const fma_mod = @import("./fma")
+const traits = @import("./support/traits")
 
 fn bits64(x: f64): u64 {
     const b: u64 = @bit_cast(x)
@@ -354,7 +355,7 @@ pub fn exp10_f32(x: f32): f32 {
     // |n| < 8 without raising invalid on NaN.
     if u >> 23 & 0xff < 0x7f + 3 {
         const idx = usize(i32(n) + 7)
-        if y == f32(0.0) { return EXP10F_P10[idx] }
+        if traits.exact_eq(f32, u32, y, f32(0.0)) { return EXP10F_P10[idx] }
         y = exp2_f32(f32(0x1.a934f0p+1) * y)
         return y * EXP10F_P10[idx]
     }
@@ -574,7 +575,7 @@ pub fn exp2m1_f32(x: f32): f32 {
     if ax >= 0x43000000 {
         if ax > 0xff << 23 { return x + x }
         var special: usize = 0
-        if x == f32(128.0) && q[1].0 + q[1].1 == q[1].0 { special = 1 }
+        if traits.exact_eq(f32, u32, x, f32(128.0)) && traits.exact_eq(f32, u32, q[1].0 + q[1].1, q[1].0) { special = 1 }
         if ux == 0x7f800000 { return x }
         return q[special].0 + q[special].1
     }
@@ -767,7 +768,7 @@ pub fn exp2m1(x: f64): f64 {
     // up to 1024. Exact for integer x in [-53, 53].
     if ux << 17 == 0 {
         const i = rounding.floor(x)
-        if x == i && i >= -53.0 && i <= 53.0 {
+        if traits.exact_eq(f64, u64, x, i) && i >= -53.0 && i <= 53.0 {
             if i >= 0.0 {
                 const v: u64 = (u64(1) << i32(i)) - 1
                 return f64(v)
@@ -790,7 +791,7 @@ fn lookup_exception(table: []const [f64, f64, f64], x: f64): ?f64 {
     while lo < hi {
         const middle = (lo + hi) / 2
         const entry = table[middle]
-        if x == entry.0 { return entry.1 + entry.2 }
+        if traits.exact_eq(f64, u64, x, entry.0) { return entry.1 + entry.2 }
         if x < entry.0 { hi = middle } else { lo = middle + 1 }
     }
     return null

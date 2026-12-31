@@ -8,6 +8,15 @@ tested. Deviations must name the difference; none is silent.
 
 Public scope: 128 f32/f64 functions (64 f64, 64 f32; every f64 function has an f32 form). Excluded: 23 f16, 22 f128, arch implementations, relaxed variants.
 
+Lint-clean restructure (2026-12-31, bit-identical output verified
+against a golden sweep): redundant type annotations removed where
+the initializer carries the width (`f32(...)` casts, f64 literals);
+exact float comparisons spelled through `support/traits.exact_eq`
+(bit patterns, IEEE `==` semantics including +0/-0 and NaN);
+comment-only FP-flag branches removed with comments preserved;
+nested/redundant branches collapsed; `rem_pio2_large` returns a
+tuple instead of writing a caller slice. No numerical deviation.
+
 | Upstream | VA destination | Kind | Status | Deviations | Tests |
 | --- | --- | --- | --- | --- | --- |
 | lib.rs | src/lib.va | internal | not-started | - | - |

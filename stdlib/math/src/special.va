@@ -61,6 +61,7 @@ const basic = @import("./basic")
 const rounding = @import("./rounding")
 const exp_mod = @import("./exp")
 const log_mod = @import("./log")
+const traits = @import("./support/traits")
 const pow_mod = @import("./pow")
 const trig_mod = @import("./trig")
 const kernels = @import("./kernels")
@@ -626,7 +627,7 @@ pub fn tgamma(x_in: f64): f64 {
         // to a signed zero. Upstream also force_evals a tiny
         // quotient to raise underflow; dropped, no flags in VA.
         if sign {
-            if rounding.floor(x) * 0.5 == rounding.floor(x * 0.5) { return 0.0 }
+            if traits.exact_eq(f64, u64, rounding.floor(x) * 0.5, rounding.floor(x * 0.5)) { return 0.0 }
             return -0.0
         }
         x = x * from_bits64(0x7fe0000000000000)
@@ -983,7 +984,7 @@ pub fn lgamma_r_f32(x_in: f32): [f32, i32] {
     if sign {
         x = -x
         var t = sin_pi_f32(x)
-        if t == f32(0.0) {
+        if traits.exact_eq(f32, u32, t, f32(0.0)) {
             // Negative integer pole.
             return [f32(1.0) / (x - x), signgam]
         }
