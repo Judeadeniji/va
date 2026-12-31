@@ -57,7 +57,9 @@ must-consume handles where they exist, private fields, quarantine, and
 
 **Implementation status.** The promise is not yet fully met. The remaining
 open items are named in this chapter and collected in "Open items" below:
-`verify_ub_free` coverage, pointer provenance (blocked pending a design
+`verify_ub_free` precondition checking (the token scans run on initial and
+optimized IR since 2026-12-31, but a token scan cannot by itself prove every
+poison-producing operation is guarded), pointer provenance (blocked pending a design
 document), the Send/Sync split (deferred), and the remaining handle and
 allocator-copy holes named under "Resource handles" and "Open items".
 (The 2026-12-30 overflow ruling is implemented and landed; see D-SAF-2.)
@@ -1037,18 +1039,35 @@ semantics and are not claimed today. Every emitted module must pass LLVM
 verification, and `verify_ub_free` must run on every compilation test and
 on optimized IR, not only on initial IR.
 
-**Implementation status.** The forbidden-token scan exists
-(`src/codegen/verify_ub_free.ml`: `poison`, `undef`, `nsw`, `nuw`,
-`fast-math`, `unreachable`, matched on token boundaries with string
-contents stripped) and runs in the pipeline smoke tests
-(`test/test_pipeline_smoke.ml`). Coverage is the gap: it does not yet run
-across all e2e tests or on optimized IR, and a token scan cannot by itself
-prove the precondition rule above (an unguarded `fptosi` contains no
-forbidden token; that is how O12 shipped). Closing this needs the scan on
-every emitted module in tests, optimized-IR verification, unit tests for
-the compiler itself, fuzzing, and differential testing across modes. The
-float-to-int path itself was fixed in `fbcae3b` to use the checked
-conversion with no bare `fptosi`.
+**Implementation status.** Two token scans exist
+(`src/codegen/verify_ub_free.ml`, matched on token boundaries with string
+contents stripped). The strict scan runs on every module VA emits, in
+every build, run, test, bench, and dump compilation, and rejects
+`poison`, `undef`, `nsw`, `nuw`, `unreachable`, and every fast-math flag
+including the `allow-*` spellings. The optimized scan runs on the IR
+after LLVM's `opt` pipeline, before `llc`, on every build and assembly
+dump. It rejects the tokens whose introduction would change observable
+semantics (`contract`, `reassoc`, `arcp`, `afn`, `nsz`, `fast`, the
+`allow-*` spellings) and `poison`/`undef`/`unreachable` outside the
+refinement idioms `opt` writes. Tokens `opt` introduces only as proven
+refinements are allowed there: `nsw`/`nuw` where it proved no overflow,
+`nnan`/`ninf` where it proved no NaN or infinity reaches the operation,
+`poison` in vector-splat and aggregate-building idioms and for dead
+arguments, and `unreachable` after a call it proved never returns. A
+strict scan of optimized IR would reject every real program: measured
+2026-12-31, all 49 compilable bench programs contain optimizer-introduced
+`nsw`, `nuw`, `poison`, and `unreachable` after `default<O3>`. `va check`
+is typecheck-only and scans only under `VA_VERIFY_UB_FREE=1`, which emits
+each target's IR and runs the strict scan at codegen cost per target.
+Negative tests for both tiers live in `test/test_codegen.ml`, the fuzz
+corpus asserts the strict scan, and `test/e2e/verify_ub_free.t` covers
+the pipeline in all four modes. What remains open is the semantic half:
+a token scan cannot by itself prove the precondition rule above (an
+unguarded `fptosi` contains no forbidden token; that is how O12 shipped).
+Closing that needs lowering-site assertions or an IR analysis, unit
+tests for the compiler itself, fuzzing, and differential testing across
+modes. The float-to-int path itself was fixed in `fbcae3b` to use the
+checked conversion with no bare `fptosi`.
 
 ## The unsafe boundary and contract standard
 
@@ -1172,7 +1191,7 @@ investigation.
 | `Map.entries()` mutable view | Implemented 2026-12-30: `[]const Entry(K, V)`, field writes through it rejected, growth quarantine and unsafe `deinit` lifetime as documented under Slices |
 | Allocator owner copies | Open: Gpa copies share one locked state today; Fixed/Arena/Debug copies alias state; owner move semantics approved as direction 2026-12-30, design draft first, not implemented |
 | Unsafe gate on close/wait/kill | Removed 2026-12-30: safe code, must-consume verifies the contract; raw descriptor/pid construction has no safe or unsafe spelling today |
-| `verify_ub_free` coverage | Exists in codegen and smoke tests, not all e2e or optimized IR |
+| `verify_ub_free` coverage | Implemented 2026-12-31: strict scan on every emitted module, optimized scan after `opt` on every build, `VA_VERIFY_UB_FREE=1` opts `va check` in; semantic precondition checking remains open |
 | O13 large-frame `llc` crash (64 KiB, 256 KiB) | Closed 2026-12-30: does not reproduce, both sizes compile and run in all four modes, proof in `test/e2e/large_frame.t` |
 | Reader/Writer returned-count validation | Implemented and confirmed 2026-12-30: panic at io boundary all modes, commit `b3b529a`; revisit only if safe user-defined streams become possible |
 | Owning allocation versus borrowed view | Design open, affects `mem` API |

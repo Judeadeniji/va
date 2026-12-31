@@ -80,6 +80,15 @@ va run hello.va
 `build` compiles to a native executable. `run` compiles, runs, and exits with the program's own exit
 code.
 
+Every compilation also verifies the generated LLVM IR before it becomes machine code. The compiler
+scans the IR it emits and rejects constructs VA must never produce, such as `poison`, `undef`,
+`unreachable`, integer no-overflow flags, and any fast-math permission that would let the backend
+fuse or reassociate floating-point arithmetic. After the LLVM optimizer runs, the optimized IR is
+scanned again: floating-point permissions and misplaced `poison` or `unreachable` fail the build,
+while refinements the optimizer proved safe pass. A failure here is a compiler bug, and the error
+says so. `check` produces no IR, so it skips the scan by default; `VA_VERIFY_UB_FREE=1 va check`
+opts into generating each target's IR and scanning it, at the cost of the code generation step.
+
 The entry file is optional. With no entry, the manifest decides: `bin` is the
 executable root, `entry` is the importable module, and without either key the
 convention entry beside the manifest applies: `main.va`, `lib.va`,

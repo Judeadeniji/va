@@ -152,3 +152,4 @@ libc. Without it, the usual multiarch and musl prefixes are searched.
 | `VA_LIB` | Library directory `va env` reports, and from which it derives the reported std path. |
 | `VA_LLVM_DIR` | Directory holding the LLVM tools (`opt`, `llc`, `lld`) the compiler invokes. |
 | `VA_CHECK_PROFILE` | Set to print where `va check` spends its time, per target. |
+| `VA_VERIFY_UB_FREE` | `1` makes `va check` also generate each target's LLVM IR and run the strict UB-containment scan on it. Builds always scan initial and optimized IR. |
