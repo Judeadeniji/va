@@ -517,6 +517,107 @@ and check_module_path ctx module_name rest names span =
             ("unknown module path `" ^ String.concat "." names ^ "`");
           mk Hir.Ty_invalid (Hir.Expr_name names) span)
 
+(* When a field access names a method instead, say which kind of
+   definition it is and how to call it, rather than reporting a
+   missing field. *)
+and method_field_message ctx (recv_ty : Hir.ty) (id : Ast.ident) : string option
+    =
+  let base =
+    let rec go = function
+      | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> go inner
+      | Hir.Ty_named path -> (
+          match List.rev path with
+          | last :: _ -> (
+              match String.split_on_char '$' last with
+              | base :: _ -> Some base
+              | [] -> None)
+          | [] -> None)
+      | _ -> None
+    in
+    go recv_ty
+  in
+  match base with
+  | None -> None
+  | Some base -> (
+      let display = T.display_ty ctx recv_ty in
+      let symbol_matches name =
+        match String.split_on_char '$' name with
+        | owner :: _ :: _ as parts -> (
+            owner = base
+            &&
+            match List.rev parts with
+            | last :: _ -> last = id.name
+            | [] -> false)
+        | _ -> false
+      in
+      let local =
+        List.find_opt
+          (fun (name, _, _) -> symbol_matches name)
+          ctx.local_methods
+      in
+      let imported =
+        List.find_map
+          (fun (module_id, members) ->
+            List.find_map
+              (fun (m : Hir.member) ->
+                if not (symbol_matches m.mem_name) then None
+                else
+                  let has_self =
+                    match m.mem_ty with
+                    | Hir.Ty_fn fn_ty -> (
+                        match fn_ty.Hir.params with
+                        | (Some "self", _, _) :: _ -> true
+                        | _ -> false)
+                    | _ -> (
+                        match m.mem_kind with
+                        | Hir.Member_template (item, _) -> (
+                            match item.Va_syntax.Ast.idesc with
+                            | Va_syntax.Ast.Item_fn f ->
+                                List.exists
+                                  (fun (param : Va_syntax.Ast.param) ->
+                                    match param.Va_syntax.Ast.pdesc with
+                                    | Va_syntax.Ast.Param_name pid ->
+                                        pid.name = "self"
+                                    | _ -> false)
+                                  f.fsig.params
+                            | _ -> false)
+                        | _ -> false)
+                  in
+                  Some (module_id, has_self, m.mem_vis))
+              members)
+          ctx.user_modules
+      in
+      let assoc_message =
+        "`" ^ id.name ^ "` is an associated definition on `" ^ display
+        ^ "`; call it on the type, for example `" ^ display ^ "." ^ id.name
+        ^ "(...)`, not on a value"
+      in
+      let value_message =
+        "methods cannot be used as values; wrap it: `fn(value: " ^ display
+        ^ ") { return value." ^ id.name ^ "() }`"
+      in
+      match (local, imported) with
+      | Some (_, true, _), _ ->
+          if ctx.direct_builtin_call then None else Some value_message
+      | Some (_, false, _), _ -> Some assoc_message
+      | None, Some (_, true, Hir.Pub) ->
+          if ctx.direct_builtin_call then None else Some value_message
+      | None, Some (module_id, true, _) ->
+          if T.is_same_package ctx module_id then
+            if ctx.direct_builtin_call then None else Some value_message
+          else
+            Some
+              ("`" ^ id.name ^ "` is not `pub` on `" ^ display
+             ^ "`, so it can only be called inside its own package")
+      | None, Some (_, false, Hir.Pub) -> Some assoc_message
+      | None, Some (module_id, false, _) ->
+          if T.is_same_package ctx module_id then Some assoc_message
+          else
+            Some
+              ("`" ^ id.name ^ "` is not `pub` on `" ^ display
+             ^ "`, so it can only be called inside its own package")
+      | None, None -> None)
+
 and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
   Typeck_mem_gate.check_allocator_field ctx recv.ety id.name span;
   let reexport_redirect =
@@ -824,8 +925,11 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                       recv.ety
                   | _ ->
                       error ctx "E0203" span
-                        ("type " ^ T.display_ty ctx recv.ety ^ " has no field `"
-                       ^ id.name ^ "`");
+                        (match method_field_message ctx recv.ety id with
+                        | Some msg -> msg
+                        | None ->
+                            "type " ^ T.display_ty ctx recv.ety
+                            ^ " has no field `" ^ id.name ^ "`");
                       Hir.Ty_invalid))
         | Hir.Ty_pointer inner | Hir.Ty_many_pointer inner -> (
             let diags_before = List.length !(ctx.diags) in
@@ -890,8 +994,11 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
               | Some t -> t
               | None ->
                   error ctx "E0203" span
-                    ("type " ^ T.display_ty ctx recv.ety ^ " has no field `"
-                   ^ id.name ^ "`");
+                    (match method_field_message ctx recv.ety id with
+                    | Some msg -> msg
+                    | None ->
+                        "type " ^ T.display_ty ctx recv.ety ^ " has no field `"
+                        ^ id.name ^ "`");
                   Hir.Ty_invalid)
         | Hir.Ty_union members ->
             (* Common field of an untagged union: every member is a
@@ -943,8 +1050,11 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
             | Some ty -> ty
             | None ->
                 error ctx "E0203" span
-                  ("type " ^ T.display_ty ctx t ^ " has no field `" ^ id.name
-                 ^ "`");
+                  (match method_field_message ctx t id with
+                  | Some msg -> msg
+                  | None ->
+                      "type " ^ T.display_ty ctx t ^ " has no field `" ^ id.name
+                      ^ "`");
                 Hir.Ty_invalid)
       in
       match recv.ety with
@@ -965,54 +1075,78 @@ and check_field ctx env (recv : Ast.expr) (id : Ast.ident) span ~check_expr =
         | None -> None)
     | _ -> None
   in
-  match flatten recv with
-  | Some path
-    when List.length path >= 2
-         && (List.mem (List.hd path).Ast.name ctx.builtin_aliases
-            || List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
-            ||
-            match Name_res.lookup env (List.hd path).Ast.name with
-            | Some sym -> (
-                match sym.Name_res.sty with
-                | Hir.Ty_module _ -> true
-                | _ -> false)
-            | None -> false) ->
-      check_name ctx env (path @ [ id ]) span
-  | _ -> (
-      match recv.Ast.edesc with
-      | Ast.Expr_name path -> (
-          let names = path_names path @ [ id.name ] in
-          let head = List.hd names in
-          if
-            List.mem head ctx.builtin_aliases
-            || List.mem_assoc head ctx.import_aliases
-            || T.is_unimported_stdlib ctx head
-            ||
-            match Name_res.lookup env head with
-            | Some sym -> (
-                match sym.Name_res.sty with
-                | Hir.Ty_module _ -> true
-                | _ -> false)
-            | None -> T.enum_variants ctx [ head ] <> None
-          then check_name ctx env (path @ [ id ]) span
-          else
-            let hrecv = check_expr ctx env ~expected:None recv in
-            let hf = field_of ctx hrecv id span in
-            match path with
-            | [ root ] -> (
-                match Name_res.lookup env root.Ast.name with
+  let enum_variant_method =
+    match flatten recv with
+    | Some path -> (
+        let names = List.map (fun (i : Ast.ident) -> i.name) path in
+        match List.rev names with
+        | variant :: enum_name :: rest_rev -> (
+            let enum_path = List.rev (enum_name :: rest_rev) in
+            match T.enum_variants ctx enum_path with
+            | Some (_, variants)
+              when List.exists
+                     (fun (v : Hir.variant) -> v.vname = variant)
+                     variants ->
+                Some enum_name
+            | _ -> None)
+        | _ -> None)
+    | None -> None
+  in
+  match enum_variant_method with
+  | Some enum_name ->
+      error ctx "E0324" span
+        ("call `" ^ id.name ^ "` on a `" ^ enum_name
+       ^ "` value, not on the variant path");
+      mk Hir.Ty_invalid (Hir.Expr_name [ enum_name; id.name ]) span
+  | None -> (
+      match flatten recv with
+      | Some path
+        when List.length path >= 2
+             && (List.mem (List.hd path).Ast.name ctx.builtin_aliases
+                || List.mem_assoc (List.hd path).Ast.name ctx.import_aliases
+                ||
+                match Name_res.lookup env (List.hd path).Ast.name with
                 | Some sym -> (
-                    match
-                      List.find_opt
-                        (fun (n, _, valid, bspan) ->
-                          n = root.Ast.name ^ "." ^ id.name
-                          && !valid && bspan = sym.Name_res.sspan)
-                        ctx.narrowing
-                    with
-                    | Some (_, ty, _, _) -> { hf with Hir.ety = ty }
+                    match sym.Name_res.sty with
+                    | Hir.Ty_module _ -> true
+                    | _ -> false)
+                | None -> false) ->
+          check_name ctx env (path @ [ id ]) span
+      | _ -> (
+          match recv.Ast.edesc with
+          | Ast.Expr_name path -> (
+              let names = path_names path @ [ id.name ] in
+              let head = List.hd names in
+              if
+                List.mem head ctx.builtin_aliases
+                || List.mem_assoc head ctx.import_aliases
+                || T.is_unimported_stdlib ctx head
+                ||
+                match Name_res.lookup env head with
+                | Some sym -> (
+                    match sym.Name_res.sty with
+                    | Hir.Ty_module _ -> true
+                    | _ -> false)
+                | None -> T.enum_variants ctx [ head ] <> None
+              then check_name ctx env (path @ [ id ]) span
+              else
+                let hrecv = check_expr ctx env ~expected:None recv in
+                let hf = field_of ctx hrecv id span in
+                match path with
+                | [ root ] -> (
+                    match Name_res.lookup env root.Ast.name with
+                    | Some sym -> (
+                        match
+                          List.find_opt
+                            (fun (n, _, valid, bspan) ->
+                              n = root.Ast.name ^ "." ^ id.name
+                              && !valid && bspan = sym.Name_res.sspan)
+                            ctx.narrowing
+                        with
+                        | Some (_, ty, _, _) -> { hf with Hir.ety = ty }
+                        | None -> hf)
                     | None -> hf)
-                | None -> hf)
-            | _ -> hf)
-      | _ ->
-          let hrecv = check_expr ctx env ~expected:None recv in
-          field_of ctx hrecv id span)
+                | _ -> hf)
+          | _ ->
+              let hrecv = check_expr ctx env ~expected:None recv in
+              field_of ctx hrecv id span))

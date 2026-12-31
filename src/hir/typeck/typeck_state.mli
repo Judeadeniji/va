@@ -54,6 +54,8 @@ type ctx = {
   deprecated : (string * string) list;
   allowed_warnings : string list;
   direct_builtin_call : bool;
+  receiver_addr_span : Va_base.Span.t option;
+  local_methods : (string * bool * Va_syntax.Ast.visibility) list;
   local_comptime : string list;
   struct_layouts : (string * Hir.layout) list;
   comptime_failed : string list;

@@ -2201,7 +2201,7 @@ fn run_generics(): i32 | error {
     expectNoHint("type-value binding", "const Ints = collections.List(i32)", "Ints");
     expectNoHint("local type-value binding", "const IntBox = Box(i32)", "IntBox");
     // Inside template bodies: abstract T forms, instantiated or not.
-    expectHint("generic method inferred return", "fn Box(T).get",
+    expectHint("generic method inferred return", "fn Box(T: type).get",
       1, ": T", "self: Box(T))");
     expectHint("generic method body binding", "const held = self.value",
       1, ": T", "held");
@@ -2254,7 +2254,7 @@ fn run_generics(): i32 | error {
       (await genericsHover("var ys", 5)).includes("var ys: collections.List(i32)"));
     check("hover generic method push",
       (await genericsHover("xs.push", 4))
-        .includes("fn List.push(T: type, self: *List(T), value: T)"));
+        .includes("fn List(T: type).push(self: *List(T), value: T)"));
     check("hover template body binding",
       (await genericsHover("const copy", 7)).includes("const copy: T"));
     check("hover generic inferred return",

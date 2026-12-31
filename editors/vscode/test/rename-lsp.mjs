@@ -281,16 +281,14 @@ await checkRename("rename generic type parameter", "lib.va", "identity(T:", 10,
     "lib.va:10:16:Elem", "lib.va:10:32:Elem",
     "lib.va:10:36:Elem", "lib.va:11:16:Elem",
   ]);
-await checkRename("rename generic owner type parameter", "lib.va",
-  "List(T).get(T:", 13, "Elem", [
-    "lib.va:17:12:Elem", "lib.va:17:19:Elem",
-    "lib.va:17:40:Elem", "lib.va:17:45:Elem",
+await checkRename("rename generic owner binder", "lib.va",
+  "List(T: type).get", 6, "Elem", [
+    "lib.va:17:12:Elem", "lib.va:17:37:Elem", "lib.va:17:42:Elem",
   ]);
 
-await checkRename("rename generic owner type parameter from the owner", "lib.va",
-  "List(T).get", 6, "Elem", [
-    "lib.va:17:12:Elem", "lib.va:17:19:Elem",
-    "lib.va:17:40:Elem", "lib.va:17:45:Elem",
+await checkRename("rename generic owner binder from a use", "lib.va",
+  "List(T)): T", 6, "Elem", [
+    "lib.va:17:12:Elem", "lib.va:17:37:Elem", "lib.va:17:42:Elem",
   ]);
 
 // ---- [alias] rename, both directions ----

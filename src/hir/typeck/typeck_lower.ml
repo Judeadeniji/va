@@ -194,6 +194,22 @@ let lower_file checker ~target ~name ?(user_modules = [])
       with
       module_name = name;
       include_tests;
+      local_methods =
+        List.filter_map
+          (fun (item : Ast.item) ->
+            match item.idesc with
+            | Ast.Item_fn f when f.fowner <> None ->
+                Some
+                  ( Ast.fn_symbol_name f.fowner f.fowner_binders f.fname,
+                    List.exists
+                      (fun (param : Ast.param) ->
+                        match param.pdesc with
+                        | Ast.Param_name id -> id.name = "self"
+                        | _ -> false)
+                      f.fsig.params,
+                    f.fvis )
+            | _ -> None)
+          pruned.fitems;
     }
   in
   (* Freestanding builds reject hosted imports/members in user code;
@@ -493,7 +509,7 @@ let lower_file checker ~target ~name ?(user_modules = [])
               match (m.mem_kind, m.mem_ty) with
               | Hir.Member_fn, Hir.Ty_fn fn_ty
                 when (m.mem_vis = Hir.Pub || same_package)
-                     && List.length (String.split_on_char '$' m.mem_name) >= 3
+                     && List.length (String.split_on_char '$' m.mem_name) >= 2
                 ->
                   let params =
                     List.map

@@ -5,6 +5,69 @@ open Typeck_expr_common
 
 let check_args_against = Typeck_call_args.check_against
 
+(* Pointer receiver rules: the receiver must be a place the caller
+   may mutate. A const binding (or a field of one) cannot be mutated
+   through a method, and a temporary has no storage to mutate. *)
+let check_pointer_receiver ctx env span method_name (recv : Ast.expr)
+    ~check_expr =
+  let rec const_root through_index (e : Ast.expr) : string option =
+    match e.edesc with
+    | Ast.Expr_field (inner, _) -> (
+        let inner_ty =
+          (check_expr { ctx with diags = ref [] } env ~expected:None inner
+            : Hir.expr)
+            .ety
+        in
+        match inner_ty with
+        | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ -> None
+        | _ -> const_root through_index inner)
+    | Ast.Expr_index (inner, _) | Ast.Expr_slice (inner, _, _, _) -> (
+        let inner_ty =
+          (check_expr { ctx with diags = ref [] } env ~expected:None inner
+            : Hir.expr)
+            .ety
+        in
+        match inner_ty with
+        | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ | Hir.Ty_slice (_, false) ->
+            None
+        | _ -> const_root true inner)
+    | Ast.Expr_unary (Ast.Deref, _) -> None
+    | Ast.Expr_propagate inner -> const_root through_index inner
+    | Ast.Expr_name [ id ] -> (
+        match Name_res.lookup env id.name with
+        | Some sym
+          when (not sym.smutable)
+               && (sym.skind = Name_res.Local
+                  || sym.skind = Name_res.Module_binding
+                  || (sym.skind = Name_res.Param && not through_index)) ->
+            Some id.name
+        | _ -> None)
+    | _ -> None
+  in
+  let rec is_place (e : Ast.expr) : bool =
+    match e.edesc with
+    | Ast.Expr_name [ _ ]
+    | Ast.Expr_field _ | Ast.Expr_index _ | Ast.Expr_slice _
+    | Ast.Expr_unary (Ast.Deref, _) ->
+        true
+    | Ast.Expr_propagate inner -> is_place inner
+    | _ -> false
+  in
+  if not (is_place recv) then
+    error ctx "E0324" span
+      ("`" ^ method_name
+     ^ "` takes a pointer receiver, so it cannot be called on a temporary; \
+        bind the value first, for example `var value = ...`, then call `"
+     ^ method_name ^ "` on `value`")
+  else
+    match const_root false recv with
+    | Some name ->
+        error ctx "E0324" span
+          ("`" ^ method_name ^ "` takes a pointer receiver and may mutate `"
+         ^ name ^ "`, but `" ^ name ^ "` is a `const` binding; declare it `var "
+         ^ name ^ "` if it should change")
+    | None -> ()
+
 let rec check checker ctx env ~expected (callee : Ast.expr) args span
     ~check_expr =
   Typeck_mem_gate.check_call ctx env callee args span;
@@ -108,6 +171,164 @@ let rec check checker ctx env ~expected (callee : Ast.expr) args span
             check_general checker ctx env ~expected callee args span ~check_expr
       )
 
+and assoc_of_path ctx env span path (id : Ast.ident) args ~check_expr =
+  match path with
+  | Some path
+    when match List.rev path with
+         | variant :: enum_name :: _ -> (
+             match T.enum_variants ctx [ enum_name ] with
+             | Some (_, variants) ->
+                 List.exists
+                   (fun (v : Hir.variant) -> v.vname = variant)
+                   variants
+             | None -> false)
+         | _ -> false ->
+      let enum_name = match List.rev path with _ :: e :: _ -> e | _ -> "" in
+      error ctx "E0324" span
+        ("call `" ^ id.name ^ "` on a `" ^ enum_name
+       ^ "` value, not on the variant path");
+      Some (Typeck_call_fmt.mk Hir.Ty_invalid Hir.Expr_invalid span)
+  | Some path when path <> [] -> (
+      let owner = match List.rev path with x :: _ -> x | [] -> "" in
+      let symbol = owner ^ "$" ^ id.name in
+      let local =
+        match Name_res.lookup_module env symbol with
+        | Some sym -> (
+            match sym.sty with
+            | Hir.Ty_fn fn_ty
+              when not
+                     (match fn_ty.Hir.params with
+                     | (Some "self", _, _) :: _ -> true
+                     | _ -> false) ->
+                Some
+                  ( Hir.Expr_name [ symbol ],
+                    fn_ty,
+                    sym.skind = Name_res.Unsafe_fn )
+            | Hir.Ty_fn _ ->
+                (* Receiver method called on the type. Only when
+                         the head really names the owner type, not a
+                         module or a value. *)
+                if
+                  List.exists (fun (n, _, _) -> n = owner) ctx.decls.structs
+                  || List.exists (fun (n, _, _, _) -> n = owner) ctx.decls.enums
+                  || List.mem_assoc owner ctx.decls.aliases
+                then (
+                  error ctx "E0324" span
+                    ("`" ^ id.name ^ "` is a receiver method on `" ^ owner
+                   ^ "`; call it on a value, for example `value." ^ id.name
+                   ^ "(...)`, not on the type");
+                  Some
+                    ( Hir.Expr_name [ symbol ],
+                      {
+                        Hir.params = [];
+                        ret = Hir.Ty_invalid;
+                        variadic = false;
+                        comptime_params = [];
+                      },
+                      false ))
+                else None
+            | _ -> None)
+        | None -> None
+      in
+      let local =
+        match local with
+        | Some _ as found -> found
+        | None ->
+            (* Owner defined in an imported module:
+                     [string.String.on_buf(...)] or through a type
+                     alias. The backing symbol lives in the defining
+                     module's members. *)
+            let candidates =
+              match path with
+              | alias :: _ :: _ -> (
+                  match List.assoc_opt alias ctx.module_ids with
+                  | Some canonical -> [ canonical ]
+                  | None -> [ alias ])
+              | _ -> List.map fst ctx.user_modules
+            in
+            List.find_map
+              (fun module_id ->
+                (* Carry the defining module's canonical identity
+                         into HIR, not the import literal key the
+                         member was found under. *)
+                let module_id =
+                  Option.value
+                    (List.assoc_opt module_id ctx.module_ids)
+                    ~default:module_id
+                in
+                match List.assoc_opt module_id ctx.user_modules with
+                | None -> None
+                | Some members -> (
+                    match
+                      List.find_opt
+                        (fun (m : Hir.member) -> m.mem_name = symbol)
+                        members
+                    with
+                    | Some m -> (
+                        match (m.mem_ty, m.mem_vis) with
+                        | Hir.Ty_fn fn_ty, Hir.Pub
+                          when not
+                                 (match fn_ty.Hir.params with
+                                 | (Some "self", _, _) :: _ -> true
+                                 | _ -> false) ->
+                            Some
+                              ( Hir.Expr_field
+                                  ( Typeck_call_fmt.mk (Hir.Ty_module module_id)
+                                      (Hir.Expr_name [ module_id ]) span,
+                                    symbol ),
+                                fn_ty,
+                                m.mem_unsafe )
+                        | _ -> None)
+                    | None -> None))
+              candidates
+      in
+      let local =
+        match local with
+        | Some _ as found -> found
+        | None ->
+            if
+              List.exists
+                (fun (name, has_self, _) -> name = symbol && has_self)
+                ctx.local_methods
+              && (List.exists (fun (n, _, _) -> n = owner) ctx.decls.structs
+                 || List.exists (fun (n, _, _, _) -> n = owner) ctx.decls.enums
+                 || List.mem_assoc owner ctx.decls.aliases)
+            then (
+              error ctx "E0324" span
+                ("`" ^ id.name ^ "` is a receiver method on `" ^ owner
+               ^ "`; call it on a value, for example `value." ^ id.name
+               ^ "(...)`, not on the type");
+              Some
+                ( Hir.Expr_name [ symbol ],
+                  {
+                    Hir.params = [];
+                    ret = Hir.Ty_invalid;
+                    variadic = false;
+                    comptime_params = [];
+                  },
+                  false ))
+            else None
+      in
+      match local with
+      | Some (callee_desc, fn_ty, is_unsafe) ->
+          if is_unsafe && ctx.unsafe_depth = 0 then
+            error ctx "E0400" span
+              ("call to unsafe method `" ^ id.name
+             ^ "` requires an unsafe block");
+          let hargs =
+            check_args_against ctx env span fn_ty args ~check_expr
+              ~skip_first:false
+          in
+          Some
+            (Typeck_call_fmt.mk fn_ty.Hir.ret
+               (Hir.Expr_call
+                  ( Hir.Call_normal,
+                    Typeck_call_fmt.mk (Hir.Ty_fn fn_ty) callee_desc span,
+                    hargs ))
+               span)
+      | None -> None)
+  | _ -> None
+
 and check_general checker ctx env ~expected callee args span ~check_expr =
   ignore expected;
   (* Associated form [Owner.name(args)] for a non-generic
@@ -115,106 +336,23 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
      associated forms are rewritten during generic expansion. *)
   let assoc_attempt =
     match callee.edesc with
-    | Ast.Expr_field (recv, id) -> (
-        let path =
-          match recv.edesc with
+    | Ast.Expr_field (recv, id) ->
+        let rec flatten (e : Ast.expr) =
+          match e.edesc with
           | Ast.Expr_name path -> Some (List.map (fun i -> i.Ast.name) path)
+          | Ast.Expr_field (base, field) ->
+              Option.map (fun p -> p @ [ field.name ]) (flatten base)
           | _ -> None
         in
-        match path with
-        | Some path when path <> [] -> (
-            let owner = match List.rev path with x :: _ -> x | [] -> "" in
-            let symbol = owner ^ "$" ^ id.name in
-            let local =
-              match Name_res.lookup_module env symbol with
-              | Some sym -> (
-                  match sym.sty with
-                  | Hir.Ty_fn fn_ty
-                    when not
-                           (match fn_ty.Hir.params with
-                           | (Some "self", _, _) :: _ -> true
-                           | _ -> false) ->
-                      Some
-                        ( Hir.Expr_name [ symbol ],
-                          fn_ty,
-                          sym.skind = Name_res.Unsafe_fn )
-                  | _ -> None)
-              | None -> None
-            in
-            let local =
-              match local with
-              | Some _ as found -> found
-              | None ->
-                  (* Owner defined in an imported module:
-                     [string.String.on_buf(...)] or through a type
-                     alias. The backing symbol lives in the defining
-                     module's members. *)
-                  let candidates =
-                    match path with
-                    | alias :: _ :: _ -> (
-                        match List.assoc_opt alias ctx.module_ids with
-                        | Some canonical -> [ canonical ]
-                        | None -> [ alias ])
-                    | _ -> List.map fst ctx.user_modules
-                  in
-                  List.find_map
-                    (fun module_id ->
-                      (* Carry the defining module's canonical identity
-                         into HIR, not the import literal key the
-                         member was found under. *)
-                      let module_id =
-                        Option.value
-                          (List.assoc_opt module_id ctx.module_ids)
-                          ~default:module_id
-                      in
-                      match List.assoc_opt module_id ctx.user_modules with
-                      | None -> None
-                      | Some members -> (
-                          match
-                            List.find_opt
-                              (fun (m : Hir.member) -> m.mem_name = symbol)
-                              members
-                          with
-                          | Some m -> (
-                              match (m.mem_ty, m.mem_vis) with
-                              | Hir.Ty_fn fn_ty, Hir.Pub
-                                when not
-                                       (match fn_ty.Hir.params with
-                                       | (Some "self", _, _) :: _ -> true
-                                       | _ -> false) ->
-                                  Some
-                                    ( Hir.Expr_field
-                                        ( Typeck_call_fmt.mk
-                                            (Hir.Ty_module module_id)
-                                            (Hir.Expr_name [ module_id ])
-                                            callee.espan,
-                                          symbol ),
-                                      fn_ty,
-                                      m.mem_unsafe )
-                              | _ -> None)
-                          | None -> None))
-                    candidates
-            in
-            match local with
-            | Some (callee_desc, fn_ty, is_unsafe) ->
-                if is_unsafe && ctx.unsafe_depth = 0 then
-                  error ctx "E0400" span
-                    ("call to unsafe method `" ^ id.name
-                   ^ "` requires an unsafe block");
-                let hargs =
-                  check_args_against ctx env span fn_ty args ~check_expr
-                    ~skip_first:false
-                in
-                Some
-                  (Typeck_call_fmt.mk fn_ty.Hir.ret
-                     (Hir.Expr_call
-                        ( Hir.Call_normal,
-                          Typeck_call_fmt.mk (Hir.Ty_fn fn_ty) callee_desc
-                            callee.espan,
-                          hargs ))
-                     span)
-            | None -> None)
-        | _ -> None)
+        let path = flatten recv in
+        assoc_of_path ctx env span path id args ~check_expr
+    | Ast.Expr_name path when List.length path >= 2 -> (
+        match List.rev path with
+        | id :: rest_rev ->
+            assoc_of_path ctx env span
+              (Some (List.map (fun i -> i.Ast.name) (List.rev rest_rev)))
+              id args ~check_expr
+        | [] -> None)
     | _ -> None
   in
   match assoc_attempt with
@@ -256,6 +394,15 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                receiver's address; that must not reach into an
                optional payload. *)
                 let check_receiver (fn_ty : Hir.fn_ty) =
+                  (match fn_ty.Hir.params with
+                  | (Some "self", Hir.Ty_pointer _, _) :: _
+                    when not
+                           (match recv_ty with
+                           | Hir.Ty_pointer _ -> true
+                           | _ -> false) ->
+                      check_pointer_receiver ctx env span id.name recv
+                        ~check_expr
+                  | _ -> ());
                   match fn_ty.Hir.params with
                   | (_, self_ty, _) :: _
                     when self_ty = Hir.Ty_pointer recv_ty
@@ -557,6 +704,71 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                 | _ -> Hir.Call_normal)
             | _ -> Hir.Call_normal
           in
+          (* Generic and specialization method calls arrive as direct
+             calls to the backing symbol with the receiver first. *)
+          (match (hcallee.ety, callee.edesc, args) with
+          | Hir.Ty_fn fn_ty, Ast.Expr_name [ callee_id ], first_arg :: _
+            when String.contains callee_id.name '$'
+                 &&
+                 match String.split_on_char '$' callee_id.name with
+                 | owner :: _ ->
+                     String.length owner > 0
+                     && owner.[0] >= 'A'
+                     && owner.[0] <= 'Z'
+                     || List.mem owner
+                          [
+                            "i8";
+                            "i16";
+                            "i32";
+                            "i64";
+                            "isize";
+                            "u8";
+                            "u16";
+                            "u32";
+                            "u64";
+                            "usize";
+                            "f32";
+                            "f64";
+                            "bool";
+                            "char";
+                            "str";
+                          ]
+                 | [] -> false -> (
+              match fn_ty.Hir.params with
+              | (Some "self", Hir.Ty_pointer _, _) :: _ -> (
+                  let recv =
+                    match first_arg.arg_expr.edesc with
+                    | Ast.Expr_unary (Ast.Addr, inner) -> inner
+                    | _ -> first_arg.arg_expr
+                  in
+                  let method_name =
+                    match
+                      List.rev (String.split_on_char '$' callee_id.name)
+                    with
+                    | last :: _ -> last
+                    | [] -> callee_id.name
+                  in
+                  (* Mangled instantiation names end in type arguments;
+                     the method segment follows the owner segment. *)
+                  let method_name =
+                    match String.split_on_char '$' callee_id.name with
+                    | _owner :: method_name :: _ -> method_name
+                    | _ -> method_name
+                  in
+                  let recv_ty =
+                    (check_expr
+                       { ctx with diags = ref [] }
+                       env ~expected:None recv
+                      : Hir.expr)
+                      .ety
+                  in
+                  match recv_ty with
+                  | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ -> ()
+                  | _ ->
+                      check_pointer_receiver ctx env span method_name recv
+                        ~check_expr)
+              | _ -> ())
+          | _ -> ());
           (* Comptime parameter arguments must be compile-time evaluable,
          however the callee was reached: direct, aliased, imported, or
          method. The callee type carries the comptime flags. *)
@@ -733,6 +945,18 @@ and check_general checker ctx env ~expected callee args span ~check_expr =
                   | Some base when List.mem base Typeck_race.sync_callback_bases
                     ->
                       { ctx with callback_place = true }
+                  | _ -> ctx
+                in
+                let ctx =
+                  match (callee.edesc, fn_ty.Hir.params, args) with
+                  | ( Ast.Expr_name [ callee_id ],
+                      (Some "self", Hir.Ty_pointer _, _) :: _,
+                      first_arg :: _ )
+                    when String.contains callee_id.name '$' ->
+                      {
+                        ctx with
+                        receiver_addr_span = Some first_arg.arg_expr.espan;
+                      }
                   | _ -> ctx
                 in
                 let hargs =

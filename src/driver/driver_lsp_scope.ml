@@ -366,6 +366,11 @@ let analyze target text =
            the owner before declaring them: [fn List(T).get(T: type,
            ...)] uses the [T] the signature binds, so the owner is
            walked with those bindings already in scope. *)
+        let binder_params =
+          List.map
+            (fun (id : A.ident) -> (id.name, Some (span_of id)))
+            f.fowner_binders
+        in
         let type_params =
           f.fsig.params
           |> List.filter_map (fun (param : A.param) ->
@@ -375,7 +380,7 @@ let analyze target text =
                   Some (id.name, Some (span_of id))
               | _ -> None)
         in
-        Option.iter (ty (venv, type_params @ tenv)) f.fowner;
+        Option.iter (ty (venv, binder_params @ type_params @ tenv)) f.fowner;
         let env' = sig_env (venv, tenv) f.fsig in
         Option.iter (ty env') f.fsig.ret;
         Option.iter (block_expr env') f.fbody;

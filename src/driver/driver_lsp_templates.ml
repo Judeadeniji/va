@@ -107,7 +107,10 @@ let templates_of target text =
                   (List.exists
                      (fun (param : A.param) -> param.pdesc = A.Param_variadic)
                      fn.fsig.params) ->
-          let type_params = List.filter_map type_param_name fn.fsig.params in
+          let type_params =
+            List.map (fun (id : A.ident) -> id.name) fn.fowner_binders
+            @ List.filter_map type_param_name fn.fsig.params
+          in
           if type_params = [] then None
           else
             Some

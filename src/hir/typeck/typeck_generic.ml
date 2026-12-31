@@ -255,9 +255,11 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
               List.iter
                 (fun (p : Ast.param) ->
                   match (p.pdesc, p.pty) with
-                  | Ast.Param_name id, Some ty when not (is_type_ty ty) ->
+                  | Ast.Param_name id, Some ty
+                    when (not (is_type_ty ty))
+                         && not (f.fowner <> None && id.name = "self") ->
                       error st p.pspan
-                        ("type function `" ^ t.tname
+                        ("type function `" ^ t.tdisplay
                        ^ "` returns `type`, so parameter `" ^ id.name
                        ^ "` must also be a type parameter (`" ^ id.name
                        ^ ": type`): a type cannot depend on a runtime value")

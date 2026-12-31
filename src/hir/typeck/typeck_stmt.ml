@@ -713,7 +713,12 @@ and check_assign_ctx checker ctx env target op rhs span =
                 env',
                 [ one (Hir.Stmt_assign (Hir.Target_expr hplace, op, hrhs)) ] )
           | Some sym ->
-              if not sym.smutable then
+              let is_self = id.name = "self" && sym.skind = Name_res.Param in
+              if is_self then
+                error ctx "E0307" span
+                  "cannot assign to `self`; mutate through it (`self.field = \
+                   ...`) or bind a local copy (`var copy = self`)"
+              else if not sym.smutable then
                 error ctx "E0307" span
                   (match sym.sdecl with
                   | Name_res.Decl_const ->
@@ -734,9 +739,14 @@ and check_assign_ctx checker ctx env target op rhs span =
               then
                 error ctx "E0400" span
                   "writing a mutable module global requires an unsafe block";
-              let hrhs = checker.expr ctx env ~expected:(Some sym.sty) rhs in
-              Typeck_expr.check_assignable ctx rhs.espan hrhs.ety sym.sty
-                "assignment";
+              let hrhs =
+                checker.expr ctx env
+                  ~expected:(if is_self then None else Some sym.sty)
+                  rhs
+              in
+              if not is_self then
+                Typeck_expr.check_assignable ctx rhs.espan hrhs.ety sym.sty
+                  "assignment";
               invalidate_narrowing ctx env id.name;
               let hplace = checker.expr ctx env ~expected:None place in
               ( ctx,

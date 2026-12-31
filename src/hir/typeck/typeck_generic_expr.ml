@@ -907,12 +907,13 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                     { Ast.name = method_id.name; nspan = method_id.nspan }
                 in
                 let no_self (sig_ : Ast.fn_sig) =
-                  match sig_.params with
-                  | first :: _ -> (
-                      match first.pdesc with
-                      | Ast.Param_name id -> id.name <> "self"
-                      | _ -> true)
-                  | [] -> true
+                  not
+                    (List.exists
+                       (fun (param : Ast.param) ->
+                         match param.pdesc with
+                         | Ast.Param_name id -> id.name = "self"
+                         | _ -> false)
+                       sig_.params)
                 in
                 let rewrite path =
                   Some
@@ -1096,23 +1097,27 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                           in
                           rewrite [ name ]
                     | [] -> (
-                        let spec_displays =
-                          List.filter_map
-                            (fun (name, sig_, _) ->
-                              match String.split_on_char '$' name with
-                              | owner :: _ :: _ as parts
-                                when owner = type_name
-                                     && (match List.rev parts with
-                                       | last :: _ -> last = method_id.name
-                                       | [] -> false)
-                                     && no_self sig_ -> (
-                                  match sig_.ret with
-                                  | Some ret -> Some (Ast.ty_display [] ret)
-                                  | None -> None)
-                              | _ -> None)
-                            st.fn_decls
-                          @ List.filter_map
-                              (fun (_, name, sig_) ->
+                        let receiver_templates =
+                          List.filter
+                            (fun t ->
+                              String.ends_with ~suffix:("$" ^ method_id.name)
+                                t.tname
+                              && owner_base t = Some type_name
+                              && not (no_self t.tsig))
+                            st.templates
+                        in
+                        if receiver_templates <> [] then (
+                          error st e.espan
+                            ("`" ^ method_id.name
+                           ^ "` is a receiver method on `"
+                            ^ Ast.ty_display [] actual_owner
+                            ^ "`; call it on a value, for example `value."
+                            ^ method_id.name ^ "(...)`, not on the type");
+                          Some (mk Ast.Expr_unreachable))
+                        else
+                          let spec_displays =
+                            List.filter_map
+                              (fun (name, sig_, _) ->
                                 match String.split_on_char '$' name with
                                 | owner :: _ :: _ as parts
                                   when owner = type_name
@@ -1124,45 +1129,59 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                                     | Some ret -> Some (Ast.ty_display [] ret)
                                     | None -> None)
                                 | _ -> None)
-                              st.imported_specs
-                          @ List.filter_map
-                              (fun t ->
-                                match t.towner with
-                                | Some owner
-                                  when t.tbinders
-                                       <> Ast.binder_names
-                                            (match owner.tdesc with
-                                            | Ast.Ty_applied (_, args) ->
-                                                List.filter_map
-                                                  (fun (a : Ast.ty) ->
-                                                    match a.tdesc with
-                                                    | Ast.Ty_name [ id ] ->
-                                                        Some id
-                                                    | _ -> None)
-                                                  args
-                                            | _ -> []) ->
-                                    Some
-                                      (Ast.ty_display
-                                         (List.map
-                                            (fun n ->
-                                              {
-                                                Ast.name = n;
-                                                nspan = callee.espan;
-                                              })
-                                            t.tbinders)
-                                         owner)
-                                | _ -> None)
-                              candidates
-                        in
-                        match spec_displays with
-                        | display :: _ ->
-                            error st e.espan
-                              ("`" ^ method_id.name ^ "` exists only on `"
-                             ^ display ^ "`, not on `"
-                              ^ Ast.ty_display [] actual_owner
-                              ^ "`");
-                            Some (mk Ast.Expr_unreachable)
-                        | [] -> None)))
+                              st.fn_decls
+                            @ List.filter_map
+                                (fun (_, name, sig_) ->
+                                  match String.split_on_char '$' name with
+                                  | owner :: _ :: _ as parts
+                                    when owner = type_name
+                                         && (match List.rev parts with
+                                           | last :: _ -> last = method_id.name
+                                           | [] -> false)
+                                         && no_self sig_ -> (
+                                      match sig_.ret with
+                                      | Some ret -> Some (Ast.ty_display [] ret)
+                                      | None -> None)
+                                  | _ -> None)
+                                st.imported_specs
+                            @ List.filter_map
+                                (fun t ->
+                                  match t.towner with
+                                  | Some owner
+                                    when t.tbinders
+                                         <> Ast.binder_names
+                                              (match owner.tdesc with
+                                              | Ast.Ty_applied (_, args) ->
+                                                  List.filter_map
+                                                    (fun (a : Ast.ty) ->
+                                                      match a.tdesc with
+                                                      | Ast.Ty_name [ id ] ->
+                                                          Some id
+                                                      | _ -> None)
+                                                    args
+                                              | _ -> []) ->
+                                      Some
+                                        (Ast.ty_display
+                                           (List.map
+                                              (fun n ->
+                                                {
+                                                  Ast.name = n;
+                                                  nspan = callee.espan;
+                                                })
+                                              t.tbinders)
+                                           owner)
+                                  | _ -> None)
+                                candidates
+                          in
+                          match spec_displays with
+                          | display :: _ ->
+                              error st e.espan
+                                ("`" ^ method_id.name ^ "` exists only on `"
+                               ^ display ^ "`, not on `"
+                                ^ Ast.ty_display [] actual_owner
+                                ^ "`");
+                              Some (mk Ast.Expr_unreachable)
+                          | [] -> None)))
             | None -> None)
         | _ -> (
             match path_of_expr recv with
@@ -1175,7 +1194,24 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                   match List.rev path with x :: _ -> x | [] -> ""
                 in
                 match ctor_name type_name with
-                | Some ctor ->
+                | Some ctor
+                  when let no_self (sig_ : Ast.fn_sig) =
+                         match sig_.params with
+                         | first :: _ -> (
+                             match first.pdesc with
+                             | Ast.Param_name id -> id.name <> "self"
+                             | _ -> true)
+                         | [] -> true
+                       in
+                       List.exists
+                         (fun (name, sig_, _) -> name = ctor && no_self sig_)
+                         st.fn_decls
+                       || List.exists
+                            (fun (_, name, sig_) -> name = ctor && no_self sig_)
+                            st.imported_specs
+                       || List.exists
+                            (fun t -> t.tname = ctor && no_self t.tsig)
+                            st.templates ->
                     let ctor_path =
                       match List.rev path with
                       | _ :: rest -> List.rev rest @ [ ctor ]
@@ -1202,7 +1238,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                                 espan = callee.espan;
                               },
                               go_args args )))
-                | None -> None)
+                | Some _ | None -> None)
             | _ -> None))
     | _ -> None
   in
@@ -1329,8 +1365,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                           in
                           let matches name sig_ =
                             name = spec_symbol && has_self sig_
-                            && List.length (String.split_on_char '$' name)
-                               >= 3
+                            && List.length (String.split_on_char '$' name) >= 3
                           in
                           let local =
                             List.find_opt

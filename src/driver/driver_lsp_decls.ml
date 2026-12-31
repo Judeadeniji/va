@@ -322,8 +322,9 @@ let declarations_uncached ~uri target text =
           let params = List.map render_param f.fsig.params in
           let detail =
             Printf.sprintf "fn %s(%s)%s"
-              (match A.owner_base_name f.fowner with
-              | Some o -> o ^ "." ^ f.fname.name
+              (match f.fowner with
+              | Some owner ->
+                  A.ty_display f.fowner_binders owner ^ "." ^ f.fname.name
               | None -> f.fname.name)
               (String.concat ", " params)
               (match f.fsig.ret with

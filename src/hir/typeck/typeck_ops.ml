@@ -109,7 +109,7 @@ and check_unary_rest ctx env ~expected op x span ~check_expr =
         | None -> ());
         (match root_decl env x with
         | Some (Name_res.Decl_const | Name_res.Decl_comptime_const)
-          when ctx.unsafe_depth = 0 ->
+          when ctx.unsafe_depth = 0 && ctx.receiver_addr_span <> Some span ->
             error ctx "E0400" span
               "taking a mutable pointer to a `const` value requires an \
                unsafe                block, because VA has no read-only \

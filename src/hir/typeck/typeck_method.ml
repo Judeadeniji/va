@@ -286,6 +286,15 @@ let process ctx decls (file : Ast.file) : Ast.file * D.t list =
         let self_param =
           List.find_opt (fun p -> param_name p = Some "self") value_params
         in
+        (match (self_param, f.fsig.ret) with
+        | Some _, Some ret when is_type_ty ret ->
+            error "E0324" f.fname.nspan
+              (Printf.sprintf
+                 "`%s` returns a type, so it cannot be a receiver method; make \
+                  it an associated definition without `self`, or a plain type \
+                  function"
+                 f.fname.name)
+        | _ -> ());
         (match value_params with
         | first :: _ when param_name first = Some "this" ->
             error "E0324" first.pspan

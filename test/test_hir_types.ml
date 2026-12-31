@@ -118,7 +118,7 @@ fn spawn_value(): i32 | thread.PanicError {
 let%expect_test "methods conversions rest and shadowing" =
   Test_harness.print_hir
     {|struct Point { x: i32, y: i32 }
-fn length(self: *Point): i32 { return self.x }
+fn length(self: Point): i32 { return self.x }
 fn measure(p: Point): i32 { return p.length() }
 fn widen(x: i32): i64 { return i64(x) }
 fn count(...xs: i32): usize { return xs.len }
@@ -139,8 +139,8 @@ fn set_first(xs: []u8): void {
     {|
     (module main
     (struct Point (x: i32 y: i32))
-    (fn length (self: *Point): i32 (block: void (return (: (field (: (name self) *Point) x) i32))))
-    (fn measure (p: Point): i32 (block: void (return (: (method-call (: (field (: (name p) Point) length) (fn (self: *Point): i32)) (: (name p) Point)) i32))))
+    (fn length (self: Point): i32 (block: void (return (: (field (: (name self) Point) x) i32))))
+    (fn measure (p: Point): i32 (block: void (return (: (method-call (: (field (: (name p) Point) length) (fn (self: Point): i32)) (: (name p) Point)) i32))))
     (fn widen (x: i32): i64 (block: void (return (: (convert (: (type i64) type) (: (name x) i32)) i64))))
     (fn count (...xs: []const i32): usize (block: void (return (: (field (: (name xs) []const i32) len) usize))))
     (fn count_values (xs: []i32): usize (block: void (return (: (call (: (name count) (fn (...xs: []const i32): usize)) ...(: (name xs) []i32)) usize))))

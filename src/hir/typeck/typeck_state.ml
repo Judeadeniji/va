@@ -53,6 +53,8 @@ type ctx = {
   deprecated : (string * string) list;
   allowed_warnings : string list;
   direct_builtin_call : bool;
+  receiver_addr_span : Va_base.Span.t option;
+  local_methods : (string * bool * Va_syntax.Ast.visibility) list;
   local_comptime : string list;
   struct_layouts : (string * Hir.layout) list;
   comptime_failed : string list;
@@ -129,6 +131,8 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     deprecated = [];
     allowed_warnings = [];
     direct_builtin_call = false;
+    receiver_addr_span = None;
+    local_methods = [];
     local_comptime = [];
     struct_layouts = [];
     comptime_failed = [];
@@ -464,7 +468,22 @@ let imported_lookup entries module_id name =
               | _ -> None)
             entries)
 
-let diagnostics ctx = List.rev !(ctx.diags)
+let diagnostics ctx =
+  let seen_unknown = ref [] in
+  List.filter
+    (fun (d : Diagnostic.t) ->
+      if String.starts_with ~prefix:"unknown type `" d.message then
+        let name =
+          match String.split_on_char '`' d.message with
+          | _ :: name :: _ -> name
+          | _ -> d.message
+        in
+        if List.mem name !seen_unknown then false
+        else (
+          seen_unknown := name :: !seen_unknown;
+          true)
+      else true)
+    (List.rev !(ctx.diags))
 
 let has_errors ctx =
   List.exists
