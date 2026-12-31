@@ -20,6 +20,8 @@ type binding = {
   mutable baddr : bool;
 }
 
+type void_return = Not_void | Pure_void | Void_error_union
+
 type state = {
   config : Driver_lint_config.t;
   tracker : Driver_lint_allow.t;
@@ -39,7 +41,7 @@ type state = {
   mutable mutable_globals : string list;
   mutable stmt_if : bool;
   mutable next_block_is_fn : bool;
-  mutable fn_void : bool;
+  mutable fn_void : void_return;
   mutable cur_last : bool;
   mutable cur_fn_block : bool;
   mutable dup_spans : Va_base.Span.t list;
@@ -78,4 +80,4 @@ val warn_empty : state -> Va_syntax.Ast.block -> string -> unit
 val with_scope : state -> (unit -> unit) -> unit
 val with_allow : state -> Va_syntax.Ast.item -> (unit -> unit) -> unit
 val mark_root_write : state -> Va_syntax.Ast.expr -> unit
-val ret_is_void : Va_syntax.Ast.ty option -> bool
+val ret_void_kind : Va_syntax.Ast.ty option -> void_return

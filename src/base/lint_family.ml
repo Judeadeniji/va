@@ -46,7 +46,7 @@ let families =
       "Exact float equality outside a NaN or exact-zero test.";
     fam "empty_block" "W0018" Warn "A block with no statements.";
     fam "needless_return" "W0019" Warn
-      "A bare return as the last statement of a void function.";
+      "A bare return as the last statement of a void or void-or-error function.";
     fam "redundant_else" "W0020" Warn
       "An else after a branch that always leaves.";
     fam "collapsible_if" "W0021" Warn

@@ -407,8 +407,10 @@ such as `x * 1`, `x == true`, or `!!x` (`W0015`), a pure value computed
 and discarded, including a call like `math.sqrt(x)` whose result is
 thrown away (`W0016`), comparing floats for exact equality (`W0017`),
 an empty `if`, `else`, loop, or switch arm block (`W0018`), a bare
-`return` as the last statement of a function that returns nothing
-(`W0019`), an `else` after a branch that always leaves (`W0020`), an
+`return` as the last statement of a function that returns nothing,
+or of a function returning success or an error, where falling off
+the end already returns success (`W0019`), an `else` after a branch
+that always leaves (`W0020`), an
 `if` whose only statement is another `if` (`W0021`), a `var` that is
 never changed (`W0022`), a type annotation that only repeats the
 initializer (`W0023`), a `pub` that nothing outside can use, such as

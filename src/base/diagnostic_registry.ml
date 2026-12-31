@@ -283,8 +283,10 @@ let registry =
       "This block is empty. Remove it, or write the code it was meant \
        to        hold." );
     ( "W0019",
-      "A bare `return` as the last statement of a function that returns        \
-       nothing does nothing. Remove it." );
+      "A bare `return` as the last statement does nothing: in a function       \
+       that returns nothing it is redundant, and in a function that           \
+       returns success or an error, falling off the end already returns       \
+       success. Remove it." );
     ( "W0020",
       "The branch above always leaves, so the `else` is not needed. \
        Move        its code after the `if` and drop the `else`." );

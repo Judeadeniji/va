@@ -147,7 +147,7 @@ and walk_expr st (e : Ast.expr) =
       st.loop_depth <- 0;
       st.fn_depth <- st.fn_depth + 1;
       st.unsafe_depth <- 0;
-      st.fn_void <- ret_is_void sig_.ret;
+      st.fn_void <- ret_void_kind sig_.ret;
       with_scope st (fun () ->
           List.iter
             (fun (p : Ast.param) ->
@@ -327,7 +327,8 @@ and walk_stmt st (s : Ast.stmt) =
       walk_expr st e
   | Ast.Stmt_return e ->
       note_site st "unreachable";
-      if e = None && st.cur_last && st.cur_fn_block && st.fn_void then
+      if e = None && st.cur_last && st.cur_fn_block && st.fn_void <> Not_void
+      then
         warn st "W0019" s.sspan
           ~fix:
             {
@@ -336,8 +337,14 @@ and walk_stmt st (s : Ast.stmt) =
               fix_text = Some "";
               fix_from_span = None;
             }
-          "this `return` is the last statement of a function that returns \
-           nothing, so it does nothing; remove it";
+          (match st.fn_void with
+          | Void_error_union ->
+              "this `return` is the last statement of a function that returns \
+               success or an error; falling off the end already returns \
+               success, so it does nothing; remove it"
+          | Pure_void | Not_void ->
+              "this `return` is the last statement of a function that returns \
+               nothing, so it does nothing; remove it");
       Option.iter (walk_expr st) e
   | Ast.Stmt_break (_, e) ->
       note_site st "unreachable";
@@ -393,7 +400,7 @@ and walk_item st (item : Ast.item) =
               st.fn_depth <- st.fn_depth + 1;
               let saved_unsafe = st.unsafe_depth in
               st.unsafe_depth <- 0;
-              st.fn_void <- ret_is_void f.fsig.ret;
+              st.fn_void <- ret_void_kind f.fsig.ret;
               List.iter
                 (fun (p : Ast.param) ->
                   match p.pdesc with
@@ -496,7 +503,7 @@ and walk_item st (item : Ast.item) =
           let saved_declare = st.declare_bindings in
           st.scopes <- [] :: saved_scopes;
           st.declare_bindings <- true;
-          st.fn_void <- true;
+          st.fn_void <- Pure_void;
           st.fn_depth <- st.fn_depth + 1;
           st.in_test <- st.in_test + 1;
           st.item_depth <- st.item_depth + 1;

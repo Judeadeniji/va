@@ -349,7 +349,8 @@ let%expect_test "allow bookkeeping" =
     \    }\n\
     \    return x\n\
      }\n";
-  [%expect {|
+  [%expect
+    {|
     used allow is quiet:
     warning W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     |}];
@@ -494,6 +495,25 @@ fn main(): i32 {
     warning W0025 nothing in this `unsafe` block needs `unsafe`; remove it so the genuinely unsafe code stands out
     warning W0026 this import is inside a function or block; move it to the top of the file so the module's dependencies are visible in one place
     warning W0024 `pub` on a declaration inside a function does nothing, because nothing outside the function can name it; remove `pub`
+    |}];
+  show "needless return messages"
+    {|fn pure(): void {
+    return
+}
+fn fallible(x: bool): void | error {
+    if x { return SomeError }
+    return
+}
+fn main(): void | error {
+    pure()
+    fallible(false)?
+}
+|};
+  [%expect
+    {|
+    needless return messages:
+    warning W0019 this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    warning W0019 this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     |}];
   show "allow new families"
     {|#[allow(self_comparison, needless_var, inline_import)]

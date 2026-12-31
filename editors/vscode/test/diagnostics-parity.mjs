@@ -594,6 +594,25 @@ unused = "deny"
     lspCount: 1,
   },
   {
+    name: "needless return in void-or-error function warns greyed",
+    files: {
+      "main.va": `enum(error) MyError { Bad }
+fn fallible(x: bool): void | MyError {
+    if x { return MyError.Bad }
+    return
+}
+fn main(): void | error {
+    fallible(false)?
+}
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0019",
+    tags: [1],
+    lspCount: 1,
+  },
+  {
     name: "unused allow warning matches va check",
     files: {
       "main.va": `#[allow(shadow)]
@@ -634,7 +653,10 @@ for (const testCase of cases) {
       `${testCase.name}: LSP warning parity`,
       diagnostics.length === testCase.lspCount &&
         diagnostics[0].code === testCase.code &&
-        diagnostics[0].severity === 2,
+        diagnostics[0].severity === 2 &&
+        (testCase.tags === undefined ||
+          JSON.stringify(diagnostics[0].tags ?? []) ===
+            JSON.stringify(testCase.tags)),
       JSON.stringify(diagnostics),
     );
   } else {

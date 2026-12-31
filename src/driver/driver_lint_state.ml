@@ -21,6 +21,11 @@ type binding = {
   mutable baddr : bool;
 }
 
+(* Why a trailing bare [return] is needless: the function returns
+   nothing at all, or it returns success-or-error and falling off
+   the end already returns success. The warning says which. *)
+type void_return = Not_void | Pure_void | Void_error_union
+
 type state = {
   config : Driver_lint_config.t;
   tracker : Driver_lint_allow.t;
@@ -40,7 +45,7 @@ type state = {
   mutable mutable_globals : string list;
   mutable stmt_if : bool;
   mutable next_block_is_fn : bool;
-  mutable fn_void : bool;
+  mutable fn_void : void_return;
   mutable cur_last : bool;
   mutable cur_fn_block : bool;
   mutable dup_spans : Span.t list;
@@ -194,7 +199,7 @@ let make_state config tracker =
     mutable_globals = [];
     stmt_if = false;
     next_block_is_fn = false;
-    fn_void = false;
+    fn_void = Not_void;
     cur_last = false;
     cur_fn_block = false;
     dup_spans = [];
@@ -218,13 +223,18 @@ let mark_root_write st (e : Ast.expr) =
       | None -> ())
   | None -> ()
 
-let ret_is_void (ret : Ast.ty option) =
+let ret_void_kind (ret : Ast.ty option) : void_return =
   match ret with
-  | None -> true
+  | None -> Pure_void
   | Some ty -> (
       match ty.tdesc with
       | Ast.Ty_union members ->
-          List.exists
-            (fun m -> Driver_lint_expr.ty_simple_name m = Some "void")
-            members
-      | _ -> Driver_lint_expr.ty_simple_name ty = Some "void")
+          if
+            List.exists
+              (fun m -> Driver_lint_expr.ty_simple_name m = Some "void")
+              members
+          then if List.length members > 1 then Void_error_union else Pure_void
+          else Not_void
+      | _ ->
+          if Driver_lint_expr.ty_simple_name ty = Some "void" then Pure_void
+          else Not_void)
