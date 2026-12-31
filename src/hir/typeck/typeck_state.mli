@@ -18,6 +18,8 @@ type local_reexport = {
   lr_member : Hir.member;
 }
 
+type narrowing_fact = string * Hir.ty option * Hir.ty option * Span.t
+
 type ctx = {
   target : Target.t;
   builtin_aliases : string list;
@@ -59,6 +61,8 @@ type ctx = {
   module_name : string;
   synchronized_types : string list list;
   local_reexports : local_reexport list;
+  guards : (string * int * Hir.ty) list;
+  guard_aliases : (string * Span.t * narrowing_fact list * bool ref) list;
 }
 
 type checker = {

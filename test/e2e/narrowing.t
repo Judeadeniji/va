@@ -1,0 +1,66 @@
+Flow narrowing: @is_error, is, null checks, &&/||, bool aliases,
+while exit, discriminant literal fields, common union fields, and
+user type guards narrow the same way in every check position.
+
+  $ cat > narrow.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn f(n: i32): i32 | E { if n == 0 { return E.Bad } return n }
+  > #[narrows(x, i32)]
+  > fn ok(x: i32 | E): bool { return !@is_error(x) }
+  > struct A { pub kind: "a", pub x: i32, pub n: i32 }
+  > struct B { pub kind: "b", pub y: i32, pub n: i32 }
+  > fn main(): i32 {
+  >     const v = f(14)
+  >     if @is_error(v) { return 1 }
+  >     const a = f(1)
+  >     if @is_error(a) || a != 1 { return 2 }
+  >     const b = f(2)
+  >     if @is_error(b) || b != 2 { return 3 }
+  >     const c = f(3)
+  >     const c_ok = !@is_error(c)
+  >     if !c_ok { return 4 }
+  >     var d: i32 | E = f(0)
+  >     while @is_error(d) { d = f(4) }
+  >     const e: ?i32 = 5
+  >     if e == null { return 5 }
+  >     const g: i32 | str = 6
+  >     if !(g is i32) { return 6 }
+  >     const h = f(7)
+  >     if !ok(h) { return 7 }
+  >     const shape: A | B = B { kind: "b", y: 8, n: 100 }
+  >     var total = v + a + b + c + d + e + g + h + shape.n - 100
+  >     if shape.kind == "b" { total = total + shape.y - 8 }
+  >     return total
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow.va; echo "exit=$?"
+  exit=42
+
+A bool alias stops narrowing once the checked place is assigned.
+
+  $ cat > alias_dead.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn f(n: i32): i32 | E { if n == 0 { return E.Bad } return n }
+  > fn main(): i32 {
+  >     var v: i32 | E = f(42)
+  >     const ok = !@is_error(v)
+  >     v = f(0)
+  >     if ok { return v }
+  >     return 1
+  > }
+  > EOF
+  $ ../../src/main.exe check alias_dead.va 2>&1 | head -1
+  error[E0300]: return value: expected i32, found (i32 | E). These are different types and VA does not convert between them automatically
+
+A field only some union members have is not readable on the union.
+
+  $ cat > not_common.va <<'EOF'
+  > struct A { pub kind: "a", pub x: i32 }
+  > struct B { pub kind: "b", pub y: i32 }
+  > fn main(): i32 {
+  >     const v: A | B = A { kind: "a", x: 42 }
+  >     return v.x
+  > }
+  > EOF
+  $ ../../src/main.exe check not_common.va 2>&1 | head -1
+  error[E0203]: type (A | B) has no field `x`. A field is readable on a union only when every member has it; narrow first with `is`, a discriminant check, or `switch`

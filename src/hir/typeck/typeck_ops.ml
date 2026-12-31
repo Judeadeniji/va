@@ -199,7 +199,19 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
     mk Hir.Ty_bool (Hir.Expr_binary (op, ha, hb)) span)
   else
     let ha : Hir.expr = check_expr ctx env ~expected a in
-    let hb : Hir.expr = check_expr ctx env ~expected:(Some ha.ety) b in
+    let ctx_b =
+      match op with
+      | Ast.And ->
+          Typeck_narrow.apply ctx
+            (Typeck_narrow.facts_of ctx env a)
+            ~then_side:true
+      | Ast.Or ->
+          Typeck_narrow.apply ctx
+            (Typeck_narrow.facts_of ctx env a)
+            ~then_side:false
+      | _ -> ctx
+    in
+    let hb : Hir.expr = check_expr ctx_b env ~expected:(Some ha.ety) b in
     let ha = adapt_literal ctx ha hb.ety in
     let hb = adapt_literal ctx hb ha.ety in
     let same_numeric = T.is_numeric ha.ety && T.ty_equal ha.ety hb.ety in

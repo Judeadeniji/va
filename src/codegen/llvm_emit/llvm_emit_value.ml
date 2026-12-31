@@ -613,13 +613,68 @@ let extract st (base : Mir.value) operand field result_ty =
                 (Printf.sprintf "  %s = load %s, ptr %s" r
                    (T.llvm_ty ctx result_ty) addr);
               r
+          | Hir.Ty_union members -> (
+              (* Common field of an untagged union: read it from
+                 whichever member the tag selects. *)
+              let slot = S.fresh st in
+              S.line st (Printf.sprintf "  %s = alloca %s" slot base_ll);
+              S.line st
+                (Printf.sprintf "  store %s %s, ptr %s" base_ll operand slot);
+              let tag_ptr = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 0"
+                   tag_ptr base_ll slot);
+              let tag = S.fresh st in
+              S.line st (Printf.sprintf "  %s = load i32, ptr %s" tag tag_ptr);
+              let payload = S.fresh st in
+              S.line st
+                (Printf.sprintf "  %s = getelementptr %s, ptr %s, i64 0, i32 1"
+                   payload base_ll slot);
+              let per_member =
+                List.mapi
+                  (fun i member ->
+                    let member_ll = T.llvm_ty ctx member in
+                    let mv = S.fresh st in
+                    S.line st
+                      (Printf.sprintf "  %s = load %s, ptr %s" mv member_ll
+                         payload);
+                    let fv =
+                      match T.field_index ctx member field with
+                      | Some idx -> extract_idx st member_ll mv idx
+                      | None -> T.zero ctx result_ty
+                    in
+                    let converted =
+                      if T.llvm_ty ctx result_ty = member_ll then fv
+                      else
+                        convert st
+                          { base with Mir.vty = result_ty }
+                          fv result_ty
+                    in
+                    (i, converted))
+                  members
+              in
+              match per_member with
+              | [] -> T.zero ctx result_ty
+              | [ (_, only) ] -> only
+              | first :: rest ->
+                  List.fold_left
+                    (fun acc (i, value) ->
+                      let is_tag = S.fresh st in
+                      S.line st
+                        (Printf.sprintf "  %s = icmp eq i32 %s, %d" is_tag tag i);
+                      let r = S.fresh st in
+                      S.line st
+                        (Printf.sprintf "  %s = select i1 %s, %s %s, %s %s" r
+                           is_tag (T.llvm_ty ctx result_ty) value
+                           (T.llvm_ty ctx result_ty) acc);
+                      r)
+                    (snd first) rest)
           | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _
           | Hir.Ty_float _ | Hir.Ty_char | Hir.Ty_pointer _
           | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_array _
           | Hir.Ty_vec _ | Hir.Ty_tuple _ | Hir.Ty_range _ | Hir.Ty_record _
-          | Hir.Ty_fn _ | Hir.Ty_union _ | Hir.Ty_error | Hir.Ty_join_handle _
-          | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-          | Hir.Ty_invalid ->
+          | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_join_handle _ | Hir.Ty_literal _
+          | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
               T.zero ctx result_ty))
 
 let unescape_string = Llvm_emit_const.unescape_string

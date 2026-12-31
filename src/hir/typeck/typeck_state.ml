@@ -15,6 +15,10 @@ type local_reexport = {
 (** A single-item re-export declared in this module: bare uses of [lr_name]
     resolve to the original declaration. *)
 
+type narrowing_fact = string * Hir.ty option * Hir.ty option * Va_base.Span.t
+(** (place, then-type, else-type, binding span); [None] means that side does not
+    narrow. *)
+
 type ctx = {
   target : Target.t;
   builtin_aliases : string list;
@@ -56,6 +60,13 @@ type ctx = {
   module_name : string;
   synchronized_types : string list list;
   local_reexports : local_reexport list;
+  guards : (string * int * Hir.ty) list;
+      (** User type guards declared in this module: function name, parameter
+          index, narrowed type. #[narrows(param, Type)] *)
+  guard_aliases :
+    (string * Va_base.Span.t * narrowing_fact list * bool ref) list;
+      (** [const ok = <check>] bindings: testing [ok] narrows like testing the
+          check itself, until the checked place changes. *)
 }
 
 type checker = {
@@ -125,6 +136,8 @@ let make_ctx ~target ~builtin_aliases ?(user_modules = []) decls =
     module_name = "";
     synchronized_types = [];
     local_reexports = [];
+    guards = [];
+    guard_aliases = [];
   }
 
 let error ctx code span message =
@@ -151,6 +164,15 @@ let check_import_shadow ctx name span =
    one branch does not kill the sibling branch's own entry. *)
 let invalidate_narrowing_name ctx name =
   List.iter
+    (fun (_, _, facts, valid) ->
+      if
+        List.exists
+          (fun (n, _, _, _) ->
+            n = name || String.starts_with ~prefix:(name ^ ".") n)
+          facts
+      then valid := false)
+    ctx.guard_aliases;
+  List.iter
     (fun (n, _, valid, _) ->
       if n = name || String.starts_with ~prefix:(name ^ ".") n then
         valid := false)
@@ -163,6 +185,16 @@ let invalidate_narrowing_name ctx name =
 let invalidate_narrowing ctx env name =
   match Name_res.lookup env name with
   | Some sym ->
+      List.iter
+        (fun (_, _, facts, valid) ->
+          if
+            List.exists
+              (fun (n, _, _, span) ->
+                (n = name || String.starts_with ~prefix:(name ^ ".") n)
+                && span = sym.Name_res.sspan)
+              facts
+          then valid := false)
+        ctx.guard_aliases;
       List.iter
         (fun (n, _, valid, span) ->
           if

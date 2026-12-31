@@ -232,6 +232,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                   | Va_syntax.Ast.Pub_package -> Hir.Pub_package);
                 mem_kind = Hir.Member_template (item, template_env);
                 mem_unsafe = false;
+                mem_guard = None;
               }
         | _ -> None)
       templates
@@ -240,7 +241,8 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
   @ List.filter_map
       (fun (item : Hir.item) ->
         match item.Hir.idesc with
-        | Hir.Item_fn { fname; fparams; fret; fvariadic; fvis; funsafe; _ } ->
+        | Hir.Item_fn
+            { fname; fparams; fret; fvariadic; fvis; funsafe; fguard; _ } ->
             Some
               {
                 Hir.mem_name = fname;
@@ -263,6 +265,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_vis = fvis;
                 mem_kind = Hir.Member_fn;
                 mem_unsafe = funsafe;
+                mem_guard = fguard;
               }
         | Hir.Item_binding { bkind; bpattern; bty; binit; bvis } -> (
             match bpattern.Hir.pdesc with
@@ -320,6 +323,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                       | None ->
                           Hir.Member_binding { bkind; binit; bconst; breexport });
                     mem_unsafe = false;
+                    mem_guard = None;
                   }
             | _ -> None)
         | Hir.Item_struct { sname; svis; sfields; slayout; ssynchronized } ->
@@ -330,6 +334,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_vis = svis;
                 mem_kind = Hir.Member_struct (sfields, slayout, ssynchronized);
                 mem_unsafe = false;
+                mem_guard = None;
               }
         | Hir.Item_enum { ename; evis; eerror; evariants; _ } ->
             Some
@@ -339,6 +344,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_vis = evis;
                 mem_kind = Hir.Member_enum (eerror, evariants);
                 mem_unsafe = false;
+                mem_guard = None;
               }
         | Hir.Item_type_alias { tname; tvis; tty } ->
             Some
@@ -348,6 +354,7 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
                 mem_vis = tvis;
                 mem_kind = Hir.Member_alias;
                 mem_unsafe = false;
+                mem_guard = None;
               }
         | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid -> None)
       items

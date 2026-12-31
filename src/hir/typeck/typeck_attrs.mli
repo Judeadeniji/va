@@ -25,3 +25,9 @@ val attr_name_args : Va_syntax.Ast.attribute -> (string * Va_base.Span.t) list
 val inline_of_attrs : Va_syntax.Ast.attribute list -> string option
 val cold_of_attrs : Va_syntax.Ast.attribute list -> bool
 val deprecated_of_attrs : Va_syntax.Ast.attribute list -> string option
+
+val guard_of_attrs :
+  Typeck_state.ctx ->
+  Va_syntax.Ast.fn_sig ->
+  Va_syntax.Ast.attribute list ->
+  (int * Hir.ty) option

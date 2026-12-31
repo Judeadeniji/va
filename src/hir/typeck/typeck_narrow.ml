@@ -1,0 +1,278 @@
+open Typeck_state
+module Ast = Va_syntax.Ast
+module T = Typeck_types
+
+(* Flow narrowing recognizer: which places a condition proves, on each
+   side. One recognizer for if/else, while, early exit, &&/|| right
+   sides, and [const ok = <check>] aliases, so every check form narrows
+   the same way (TypeScript-style flow typing):
+   - @is_error(x) / !@is_error(x)
+   - x is T
+   - x == null / x != null on ?T (and unions containing null)
+   - v.kind == "a" discriminant literal fields on untagged unions
+   - a user guard call #[narrows(param, Type)]
+   - a const bool alias of any of the above
+   - && (then side) and || (else side) composition *)
+
+let remaining_ty declared member =
+  match declared with
+  | Hir.Ty_union members -> (
+      match List.filter (fun m -> not (T.ty_equal m member)) members with
+      | [] -> declared
+      | [ single ] -> single
+      | rest -> Hir.Ty_union rest)
+  | Hir.Ty_error_union (success, set) ->
+      if T.ty_equal member success then
+        match set with [ single ] -> Hir.Ty_named single | _ -> Hir.Ty_error
+      else success
+  | Hir.Ty_optional inner -> if member = Hir.Ty_null then inner else Hir.Ty_null
+  | _ -> declared
+
+(* The place a check talks about: a name, or one field of a name. *)
+let place_of ctx env (e : Ast.expr) =
+  match e.Ast.edesc with
+  | Ast.Expr_name [ id ] -> (
+      match Name_res.lookup env id.name with
+      | Some sym -> Some (id.name, sym.Name_res.sty, sym.Name_res.sspan)
+      | None -> None)
+  | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field) -> (
+      match Name_res.lookup env id.name with
+      | Some sym -> (
+          let fields =
+            match sym.Name_res.sty with
+            | Hir.Ty_record fields ->
+                List.map (fun (n, ty, _) -> (n, ty)) fields
+            | Hir.Ty_named path -> (
+                match T.struct_fields ctx path with
+                | Some fields ->
+                    List.map
+                      (fun (f : Hir.field) -> (f.Hir.fname, f.Hir.fty))
+                      fields
+                | None -> [])
+            | Hir.Ty_union members ->
+                (* Common field of an untagged union. *)
+                let per_member =
+                  List.map
+                    (fun m ->
+                      match m with
+                      | Hir.Ty_named path -> (
+                          match T.struct_fields ctx path with
+                          | Some fields ->
+                              List.find_opt
+                                (fun (f : Hir.field) ->
+                                  f.Hir.fname = field.name)
+                                fields
+                              |> Option.map (fun (f : Hir.field) -> f.Hir.fty)
+                          | None -> None)
+                      | Hir.Ty_record fields ->
+                          List.find_map
+                            (fun (n, ty, _) ->
+                              if n = field.name then Some ty else None)
+                            fields
+                      | _ -> None)
+                    members
+                in
+                if List.for_all Option.is_some per_member then
+                  let tys = List.filter_map Fun.id per_member in
+                  let dedup =
+                    List.fold_left
+                      (fun acc t ->
+                        if List.exists (T.ty_equal t) acc then acc else t :: acc)
+                      [] tys
+                  in
+                  [
+                    ( field.name,
+                      match dedup with
+                      | [ single ] -> single
+                      | many -> Hir.Ty_union (List.rev many) );
+                  ]
+                else []
+            | _ -> []
+          in
+          match List.assoc_opt field.name fields with
+          | Some ty -> Some (id.name ^ "." ^ field.name, ty, sym.Name_res.sspan)
+          | None -> None)
+      | None -> None)
+  | _ -> None
+
+let fact place declared member =
+  let key, _, span = place in
+  (key, Some member, Some (remaining_ty declared member), span)
+
+let rec facts_of ctx env (cond : Ast.expr) : narrowing_fact list =
+  match cond.Ast.edesc with
+  | Ast.Expr_unary (Ast.Not, inner) ->
+      List.map
+        (fun (name, then_ty, else_ty, span) -> (name, else_ty, then_ty, span))
+        (facts_of ctx env inner)
+  | Ast.Expr_binary (Ast.And, a, b) ->
+      (* Then side: both hold. Else side proves neither alone. *)
+      List.map
+        (fun (name, then_ty, _, span) -> (name, then_ty, None, span))
+        (facts_of ctx env a @ facts_of ctx env b)
+  | Ast.Expr_binary (Ast.Or, a, b) ->
+      List.map
+        (fun (name, _, else_ty, span) -> (name, None, else_ty, span))
+        (facts_of ctx env a @ facts_of ctx env b)
+  | Ast.Expr_name [ id ] -> (
+      (* const ok = <check> *)
+      match Name_res.lookup env id.name with
+      | Some sym ->
+          List.find_map
+            (fun (name, span, facts, valid) ->
+              if name = id.name && span = sym.Name_res.sspan && !valid then
+                Some facts
+              else None)
+            ctx.guard_aliases
+          |> Option.value ~default:[]
+      | None -> [])
+  | Ast.Expr_intrinsic ({ Ast.name = "is_error"; _ }, [ arg ]) -> (
+      match place_of ctx env arg with
+      | Some ((_, declared, _) as place) -> (
+          match declared with
+          | Hir.Ty_error_union (success, set) ->
+              let err_ty =
+                match set with
+                | [ single ] -> Hir.Ty_named single
+                | _ -> Hir.Ty_error
+              in
+              let key, _, span = place in
+              [ (key, Some err_ty, Some success, span) ]
+          | _ -> [])
+      | None -> [])
+  | Ast.Expr_binary
+      (Ast.Is_type, arg, { Ast.edesc = Ast.Expr_type member_ast; _ }) -> (
+      match place_of ctx env arg with
+      | Some ((_, declared, _) as place) ->
+          [ fact place declared (T.resolve_ty ctx member_ast) ]
+      | None -> [])
+  | Ast.Expr_binary (((Ast.Eq | Ast.Not_eq) as op), a, b) -> (
+      let null_side x y =
+        match (x.Ast.edesc, y.Ast.edesc) with
+        | _, Ast.Expr_null -> Some x
+        | Ast.Expr_null, _ -> Some y
+        | _ -> None
+      in
+      match null_side a b with
+      | Some arg -> (
+          match place_of ctx env arg with
+          | Some ((_, declared, _) as place) -> (
+              match declared with
+              | Hir.Ty_optional _ | Hir.Ty_union _ ->
+                  let f = fact place declared Hir.Ty_null in
+                  if op = Ast.Eq then [ f ]
+                  else
+                    let name, then_ty, else_ty, span = f in
+                    [ (name, else_ty, then_ty, span) ]
+              | _ -> [])
+          | None -> [])
+      | None -> discriminant ctx env op a b)
+  | Ast.Expr_call (callee, args) -> guard_call ctx env callee args
+  | _ -> []
+
+(* v.kind == "a" where each union member's [kind] field has a distinct
+   literal type: the comparison selects the member. *)
+and discriminant ctx env op a b =
+  let sides =
+    match (a.Ast.edesc, b.Ast.edesc) with
+    | ( Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field),
+        Ast.Expr_literal lit ) ->
+        Some (id, field, lit)
+    | ( Ast.Expr_literal lit,
+        Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field) ) ->
+        Some (id, field, lit)
+    | _ -> None
+  in
+  match sides with
+  | None -> []
+  | Some (id, field, lit) -> (
+      match Name_res.lookup env id.name with
+      | Some sym -> (
+          match sym.Name_res.sty with
+          | Hir.Ty_union members -> (
+              let member_with_literal =
+                List.find_opt
+                  (fun m ->
+                    let fields =
+                      match m with
+                      | Hir.Ty_named path -> T.struct_fields ctx path
+                      | Hir.Ty_record fields ->
+                          Some
+                            (List.map
+                               (fun (n, ty, opt) ->
+                                 {
+                                   Hir.fname = n;
+                                   fvis = Hir.Pub;
+                                   fty = ty;
+                                   foptional = opt;
+                                   fspan = cond_span lit;
+                                 })
+                               fields)
+                      | _ -> None
+                    in
+                    match fields with
+                    | Some fields ->
+                        List.exists
+                          (fun (f : Hir.field) ->
+                            f.Hir.fname = field.name
+                            && f.Hir.fty = Hir.Ty_literal lit.Ast.ltext)
+                          fields
+                    | None -> false)
+                  members
+              in
+              match member_with_literal with
+              | Some member ->
+                  let place = (id.name, sym.Name_res.sty, sym.Name_res.sspan) in
+                  let f = fact place sym.Name_res.sty member in
+                  if op = Ast.Eq then [ f ]
+                  else
+                    let name, then_ty, else_ty, span = f in
+                    [ (name, else_ty, then_ty, span) ]
+              | None -> [])
+          | _ -> [])
+      | None -> [])
+
+and cond_span lit = lit.Ast.lspan
+
+and guard_call ctx env callee (args : Ast.arg list) =
+  let guard =
+    match callee.Ast.edesc with
+    | Ast.Expr_name [ id ] ->
+        List.find_map
+          (fun (name, idx, ty) ->
+            if name = id.name then Some (idx, ty) else None)
+          ctx.guards
+    | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ m ]; _ }, member) -> (
+        let module_name =
+          match List.assoc_opt m.name ctx.import_aliases with
+          | Some canonical -> canonical
+          | None -> m.name
+        in
+        match List.assoc_opt module_name ctx.user_modules with
+        | Some members ->
+            List.find_map
+              (fun (mem : Hir.member) ->
+                if mem.Hir.mem_name = member.name then mem.Hir.mem_guard
+                else None)
+              members
+        | None -> None)
+    | _ -> None
+  in
+  match guard with
+  | Some (idx, narrowed) -> (
+      match List.nth_opt args idx with
+      | Some (arg : Ast.arg) -> (
+          match place_of ctx env arg.Ast.arg_expr with
+          | Some ((_, declared, _) as place) -> [ fact place declared narrowed ]
+          | None -> [])
+      | None -> [])
+  | None -> []
+
+let apply ctx facts ~then_side =
+  List.fold_left
+    (fun ctx (name, then_ty, else_ty, span) ->
+      match if then_side then then_ty else else_ty with
+      | Some ty ->
+          { ctx with narrowing = (name, ty, ref true, span) :: ctx.narrowing }
+      | None -> ctx)
+    ctx facts

@@ -77,6 +77,13 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
               match attr_name_arg attr with
               | Some ("always" | "never") -> ()
               | _ -> bad_args "#[inline] takes always or never"))
+      | "fn", "narrows" -> (
+          match attr.aargs with
+          | [ { Ast.edesc = Ast.Expr_name [ _ ]; _ }; _ ] -> ()
+          | _ ->
+              bad_args
+                "#[narrows(param, Type)] takes a parameter name and the type \
+                 it narrows to, for example #[narrows(x, i32)]")
       | "fn", "cold" ->
           if attr.aargs <> [] then bad_args "#[cold] takes no arguments"
       | "fn", "callconv" -> (
@@ -131,7 +138,7 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
           ( "packed" | "c" | "align" | "inline" | "cold" | "callconv" | "link"
           | "blocking" | "naked" | "interrupt" | "no_rt" | "max_stack"
           | "thread_local" | "tag" | "repr" | "shared" | "cfg" | "name"
-          | "synchronized" ) ) ->
+          | "synchronized" | "narrows" ) ) ->
           misplaced ()
       | _ ->
           error ctx "E0300" attr.aspan
@@ -315,3 +322,46 @@ let deprecated_of_attrs (attrs : Ast.attribute list) =
     (fun acc (attr : Ast.attribute) ->
       if attr.aname.name = "deprecated" then attr_string_arg attr else acc)
     None attrs
+
+(* #[narrows(param, Type)] on a bool-returning function: when the call
+   is true, the argument passed for [param] has type [Type]. The
+   compiler trusts the declaration, like TypeScript type predicates;
+   the body is still checked as ordinary code. *)
+let guard_of_attrs ctx (sig_ : Ast.fn_sig) (attrs : Ast.attribute list) =
+  List.find_map
+    (fun (attr : Ast.attribute) ->
+      if attr.aname.name <> "narrows" then None
+      else
+        match attr.aargs with
+        | [ { Ast.edesc = Ast.Expr_name [ param ]; _ }; ty_expr ] -> (
+            let ty =
+              match ty_expr.Ast.edesc with
+              | Ast.Expr_type ty -> Some (T.resolve_ty ctx ty)
+              | Ast.Expr_name path ->
+                  Some
+                    (T.resolve_ty ctx
+                       {
+                         Ast.tdesc = Ast.Ty_name path;
+                         tspan = ty_expr.Ast.espan;
+                       })
+              | _ -> None
+            in
+            let index =
+              let rec go i = function
+                | [] -> None
+                | (p : Ast.param) :: rest -> (
+                    match p.Ast.pdesc with
+                    | Ast.Param_name id when id.name = param.name -> Some i
+                    | _ -> go (i + 1) rest)
+              in
+              go 0 sig_.Ast.params
+            in
+            match (index, ty) with
+            | Some i, Some ty -> Some (i, ty)
+            | _ ->
+                error ctx "E0300" attr.aspan
+                  ("#[narrows(" ^ param.name
+                 ^ ", ...)] does not name a parameter of this function");
+                None)
+        | _ -> None)
+    attrs

@@ -679,6 +679,16 @@ let lower_file checker ~target ~name ?(user_modules = [])
                 | None -> None)
             | _ -> None)
           pruned.fitems;
+      guards =
+        List.filter_map
+          (fun (item : Ast.item) ->
+            match item.idesc with
+            | Ast.Item_fn f -> (
+                match Typeck_attrs.guard_of_attrs ctx f.fsig item.iattrs with
+                | Some (idx, ty) -> Some (f.fname.name, idx, ty)
+                | None -> None)
+            | _ -> None)
+          pruned.fitems;
     }
   in
   let env = Typeck_decls.module_env checker ctx pruned in

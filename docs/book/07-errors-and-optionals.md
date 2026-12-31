@@ -391,6 +391,68 @@ error[E0300]: return value: expected i32, found (i32 | str). These are different
 
 After the assignment, `y` is the full union again, and returning it as an `i32` is rightly rejected.
 
+### Narrowing everywhere a check can appear
+
+Every check form narrows in every position where its outcome is known: both `if` branches, after an early `return`, on the right side of `&&` and `||`, inside a `while` body, and after a `while` loop whose condition is the check. Naming the check does not lose it:
+
+```va
+enum(error) ParseError { Empty }
+
+fn parse(n: i32): i32 | ParseError {
+    if n == 0 { return ParseError.Empty }
+    return n
+}
+
+fn main(): i32 {
+    const v = parse(42)
+    const ok = !@is_error(v)
+    if !ok { return 1 }
+    return v
+}
+```
+
+This program exits with code 42. The alias stops narrowing if `v` is assigned after the check, because the saved answer may no longer describe it. Comparing an optional against `null` narrows the same way: after `if maybe == null { return 1 }`, `maybe` is the contained type.
+
+A field every union member has is readable on the union itself. When that field has a different literal type in each member, it is a discriminant: comparing it selects the member.
+
+```va
+struct Circle { pub kind: "circle", pub radius: i32 }
+struct Square { pub kind: "square", pub side: i32 }
+
+fn measure(shape: Circle | Square): i32 {
+    if shape.kind == "circle" { return shape.radius }
+    return shape.side
+}
+
+fn main(): i32 {
+    return measure(Square { kind: "square", side: 42 })
+}
+```
+
+This program exits with code 42. In the `if` branch `shape` is a `Circle`; after it, the only remaining member is `Square`. A field only some members have, like `radius` on the union itself, is rejected until you narrow.
+
+Your own predicate can narrow too. Mark it with `#[narrows(param, Type)]`:
+
+```va
+enum(error) ParseError { Empty }
+
+fn parse(n: i32): i32 | ParseError {
+    if n == 0 { return ParseError.Empty }
+    return n
+}
+
+#[narrows(x, i32)]
+fn parsed(x: i32 | ParseError): bool { return !@is_error(x) }
+
+fn main(): i32 {
+    const v = parse(42)
+    if parsed(v) { return v }
+    return 1
+}
+```
+
+This program exits with code 42. The attribute is a promise the compiler trusts, the same way a type predicate works in TypeScript: when the call returns true, the argument has the named type, and when it returns false, the argument has the remaining type. Write the body so the promise is true; the compiler checks the body as ordinary code but does not prove the promise.
+
 ## Optionals: values that may be absent
 
 Absence is its own concept, separate from failure. `?T` is an optional: a `T`, or `null`. Use it when "there is no value" is a normal answer, not a failure: a lookup that found nothing, a field that was never set.

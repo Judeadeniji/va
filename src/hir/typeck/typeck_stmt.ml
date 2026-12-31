@@ -263,6 +263,24 @@ let check_binding_ctx checker ctx env (b : Ast.binding) span =
     Typeck_pattern.check_pattern_kind checker ctx env ty mutable_ decl
       b.bpattern
   in
+  let ctx' =
+    match (b.bkind, b.bpattern.Ast.pat_desc, b.binit) with
+    | Ast.Bind_const, Ast.Pat_name id, Some init -> (
+        match Typeck_narrow.facts_of ctx env init with
+        | [] -> ctx'
+        | facts ->
+            let span =
+              match Name_res.lookup env' id.name with
+              | Some sym -> sym.Name_res.sspan
+              | None -> id.nspan
+            in
+            {
+              ctx' with
+              guard_aliases =
+                (id.name, span, facts, ref true) :: ctx'.guard_aliases;
+            })
+    | _ -> ctx'
+  in
   ( ctx',
     env',
     {
@@ -297,23 +315,45 @@ let rec check_block checker ctx env ~expected (block : Ast.block) : Hir.block =
   let ctx_after_stmt ctx env (stmt : Ast.stmt) =
     match stmt.Ast.sdesc with
     | Ast.Stmt_expr { Ast.edesc = Ast.Expr_if ife; _ } -> (
-        match narrowing_of ctx env ife.Ast.if_cond with
-        | Some (name, then_ty, else_ty, bspan) -> (
-            if ife.Ast.if_else = None && block_diverges ife.Ast.if_then then
-              {
-                ctx with
-                narrowing = (name, else_ty, ref true, bspan) :: ctx.narrowing;
-              }
-            else
+        let facts = Typeck_narrow.facts_of ctx env ife.Ast.if_cond in
+        if ife.Ast.if_else = None && block_diverges ife.Ast.if_then then
+          Typeck_narrow.apply ctx facts ~then_side:false
+        else
+          match ife.Ast.if_else with
+          | Some (Ast.Else_block b) when block_diverges b ->
+              Typeck_narrow.apply ctx facts ~then_side:true
+          | _ -> ctx)
+    | Ast.Stmt_expr { Ast.edesc = Ast.Expr_while (_, cond, _, body); _ } ->
+        (* After [while <check> { ... }] the check is false, unless the
+           body can break out while it still holds. *)
+        let rec scan_block (b : Ast.block) = List.exists scan_stmt b.Ast.bstmts
+        and scan_stmt (st : Ast.stmt) =
+          match st.Ast.sdesc with
+          | Ast.Stmt_break _ -> true
+          | Ast.Stmt_expr e -> scan_expr e
+          | Ast.Stmt_decl _ | Ast.Stmt_assign _ | Ast.Stmt_return _
+          | Ast.Stmt_continue _ | Ast.Stmt_defer _ | Ast.Stmt_errdefer _
+          | Ast.Stmt_for _ | Ast.Stmt_invalid ->
+              false
+        and scan_expr (e : Ast.expr) =
+          match e.Ast.edesc with
+          | Ast.Expr_if ife -> (
+              scan_block ife.Ast.if_then
+              ||
               match ife.Ast.if_else with
-              | Some (Ast.Else_block b) when block_diverges b ->
-                  {
-                    ctx with
-                    narrowing =
-                      (name, then_ty, ref true, bspan) :: ctx.narrowing;
-                  }
-              | _ -> ctx)
-        | None -> ctx)
+              | Some (Ast.Else_block b) -> scan_block b
+              | Some (Ast.Else_if x) -> scan_expr x
+              | None -> false)
+          | Ast.Expr_block b -> scan_block b
+          | Ast.Expr_switch (_, arms) ->
+              List.exists (fun arm -> scan_block arm.Ast.arm_body) arms
+          | _ -> false
+        in
+        if scan_block body then ctx
+        else
+          Typeck_narrow.apply ctx
+            (Typeck_narrow.facts_of ctx env cond)
+            ~then_side:false
     | _ -> ctx
   in
   let rec go ctx env acc = function

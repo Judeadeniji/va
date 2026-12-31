@@ -213,6 +213,7 @@ let check_item checker ctx env (item : Ast.item) : Hir.item =
              finline = Typeck_attrs.inline_of_attrs item.iattrs;
              fcold = Typeck_attrs.cold_of_attrs item.iattrs;
              fdeprecated = Typeck_attrs.deprecated_of_attrs item.iattrs;
+             fguard = Typeck_attrs.guard_of_attrs ctx f.fsig item.iattrs;
              fbody = hbody;
            })
   | Ast.Item_struct s ->

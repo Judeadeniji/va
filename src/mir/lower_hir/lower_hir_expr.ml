@@ -93,11 +93,17 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
             (Mir.Load_ptr addr) span)
   | Hir.Expr_slice (base, lo, hi, inclusive) ->
       lower_slice ops st e base lo hi inclusive
-  | Hir.Expr_propagate inner -> lower_propagate ops st e inner
-  | Hir.Expr_unwrap_optional inner ->
+  | Hir.Expr_propagate inner -> (
+      match inner.Hir.ety with
+      | Hir.Ty_error_union _ -> lower_propagate ops st e inner
+      | _ -> lower_expr ops st inner)
+  | Hir.Expr_unwrap_optional inner -> (
       let v = lower_expr ops st inner in
-      B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov (Mir.Unwrap_optional v)
-        span
+      match inner.Hir.ety with
+      | Hir.Ty_optional _ ->
+          B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov (Mir.Unwrap_optional v)
+            span
+      | _ -> v)
   | Hir.Expr_list elems ->
       let values = List.map (lower_expr ops st) elems in
       let kind =
