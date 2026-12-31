@@ -111,10 +111,8 @@ pub fn cos(x: f64): f64 {
     const ix = hi_word(x) & 0x7fffffff
     if ix <= 0x3fe921fb {
         // |x| ~< pi/4
-        if ix < 0x3e46a09e {
-            // |x| < 2**-27 * sqrt(2)
-            if i32(x) == 0 { return 1.0 }
-        }
+        // |x| < 2**-27 * sqrt(2)
+        if ix < 0x3e46a09e && i32(x) == 0 { return 1.0 }
         return kernels.k_cos(x, 0.0)
     }
     if ix >= 0x7ff00000 { return x - x }

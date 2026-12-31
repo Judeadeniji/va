@@ -116,10 +116,8 @@ pub fn exp(x_in: f64): f64 {
             x = x * x1p1023
             return x
         }
-        if x < -0x1.6232bdd7abcd2p+9 {
-            // Underflow flag evaluation dropped (no FP flags).
-            if x < -0x1.74910d52d3051p+9 { return 0.0 }
-        }
+        // Underflow flag evaluation dropped (no FP flags).
+        if x < -0x1.6232bdd7abcd2p+9 && x < -0x1.74910d52d3051p+9 { return 0.0 }
     }
     var k = 0
     var hi = 0.0
@@ -169,10 +167,8 @@ pub fn exp_f32(x_in: f32): f32 {
             x = x * x1p127
             return x
         }
-        if sign != 0 {
-            // Underflow flag evaluation dropped.
-            if hx >= 0x42cff1b5 { return f32(0.0) }
-        }
+        // Underflow flag evaluation dropped.
+        if sign != 0 && hx >= 0x42cff1b5 { return f32(0.0) }
     }
     var k = 0
     var hi = f32(0.0)
@@ -221,10 +217,8 @@ pub fn exp2(x_in: f64): f64 {
             return x
         }
         if ix >= 0x7ff00000 { return -1.0 / x }
-        if ui >> 63 != 0 {
-            // Underflow flag evaluation dropped.
-            if x <= -1075.0 { return 0.0 }
-        }
+        // Underflow flag evaluation dropped.
+        if ui >> 63 != 0 && x <= -1075.0 { return 0.0 }
     } else if ix < 0x3c900000 {
         // |x| < 2^-54.
         return 1.0 + x
@@ -264,10 +258,8 @@ pub fn exp2_f32(x_in: f32): f32 {
             x = x * x1p127
             return x
         }
-        if ui >= 0x80000000 {
-            // Underflow flag evaluation dropped.
-            if ui >= 0xc3160000 { return f32(0.0) }
-        }
+        // Underflow flag evaluation dropped.
+        if ui >= 0x80000000 && ui >= 0xc3160000 { return f32(0.0) }
     } else if ix <= 0x33000000 { return f32(1.0) + x }
     const ui2 = bits32(x + redux)
     var i0 = ui2 +% 8

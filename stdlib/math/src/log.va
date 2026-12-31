@@ -193,9 +193,7 @@ fn dsig_add(self_in: DSig, b_in: DSig): DSig {
     if self.ex > b.ex {
         const sh = self.ex - b.ex
         // Round to nearest before shifting the smaller operand.
-        if sh <= 128 {
-            if b_sig.shr(u32(sh - 1)).lo & 1 == 1 { b_sig = b_sig.add(wide.U128_ONE) }
-        }
+        if sh <= 128 && b_sig.shr(u32(sh - 1)).lo & 1 == 1 { b_sig = b_sig.add(wide.U128_ONE) }
         if sh < 128 { b_sig = b_sig.shr(u32(sh)) } else { b_sig = wide.U128_ZERO }
     }
     var c = wide.U128_ZERO
