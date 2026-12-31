@@ -46,7 +46,7 @@ pub fn map_error(code: i64): FsError {
 
 pub fn check_bd(bd: backdrop.Backdrop): void | backdrop.BackdropError {
     bd.check()?
-    return
+
 }
 
 // Linux open flags. Other targets return FsError.Other from the
@@ -101,7 +101,7 @@ pub fn open_rw(bd: backdrop.Backdrop, path: str): File | FsError | backdrop.Back
 pub fn File.close(self: File): void | FsError {
     const r = unsafe { internal.__va_host_close(self.fd) }
     if r < 0 { return map_error(r) }
-    return
+
 }
 
 /// Read up to `buf.len` bytes. Zero means end of file. Partial
@@ -128,7 +128,7 @@ pub fn write(bd: backdrop.Backdrop, self: File, data: []const u8): void | FsErro
         offset = offset + usize(r)
     }
     if data.len == 0 { check_bd(bd)? }
-    return
+
 }
 
 pub enum SeekFrom {
@@ -209,7 +209,7 @@ pub fn File.writer(self: File): FileWriter | FsError {
 fn close_fd(fd: i64): void | FsError {
     const r = unsafe { internal.__va_host_close(fd) }
     if r < 0 { return map_error(r) }
-    return
+
 }
 
 fn seek_fd(bd: backdrop.Backdrop, fd: i64, from: SeekFrom, offset: i64): i64 | FsError | backdrop.BackdropError {
@@ -259,7 +259,7 @@ pub fn FileReader.read_exact(self: FileReader, bd: backdrop.Backdrop, buf: []u8)
         if n == 0 { return io.IoError.UnexpectedEof }
         offset = offset + n
     }
-    return
+
 }
 
 /// Move the shared file position; returns the new absolute offset.
@@ -307,7 +307,7 @@ pub fn FileWriter.write_all(self: FileWriter, bd: backdrop.Backdrop, data: []con
         if n == 0 { return io.IoError.WriteFailed }
         offset = offset + n
     }
-    return
+
 }
 
 /// Flush buffered bytes. A file writer buffers nothing, so this
@@ -319,7 +319,7 @@ pub fn FileWriter.flush(self: FileWriter, bd: backdrop.Backdrop): void | io.IoEr
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
     if r < 0 { return io.IoError.WriteFailed }
-    return
+
 }
 
 /// Move the shared file position; returns the new absolute offset.

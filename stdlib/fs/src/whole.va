@@ -26,7 +26,7 @@ pub fn remove(bd: backdrop.Backdrop, path: str): void | handle.FsError | backdro
     const bytes = mem.bytes_from_str(path)
     const r = unsafe { internal.__va_host_unlink(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 0) }
     if r < 0 { return handle.map_error(r) }
-    return
+
 }
 
 /// Remove an empty directory.
@@ -35,7 +35,7 @@ pub fn remove_dir(bd: backdrop.Backdrop, path: str): void | handle.FsError | bac
     const bytes = mem.bytes_from_str(path)
     const r = unsafe { internal.__va_host_unlink(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 512) }
     if r < 0 { return handle.map_error(r) }
-    return
+
 }
 
 /// Create a directory.
@@ -44,7 +44,7 @@ pub fn make_dir(bd: backdrop.Backdrop, path: str): void | handle.FsError | backd
     const bytes = mem.bytes_from_str(path)
     const r = unsafe { internal.__va_host_mkdir(mem.ptr_from_slice(u8, bytes), i64(bytes.len), 493) }
     if r < 0 { return handle.map_error(r) }
-    return
+
 }
 
 /// Rename or move a file.
@@ -54,7 +54,7 @@ pub fn rename(bd: backdrop.Backdrop, from: str, to: str): void | handle.FsError 
     const to_bytes = mem.bytes_from_str(to)
     const r = unsafe { internal.__va_host_rename(mem.ptr_from_slice(u8, from_bytes), i64(from_bytes.len), mem.ptr_from_slice(u8, to_bytes), i64(to_bytes.len)) }
     if r < 0 { return handle.map_error(r) }
-    return
+
 }
 
 /// Read a whole file into allocator-backed bytes.
@@ -87,7 +87,7 @@ fn round_trip_open(bd: backdrop.Backdrop, path: str): void | error {
     const n = handle.read(bd, file, buf[0..16])?
     assert(n == 8, "read count")
     assert(unsafe { mem.str_from_bytes_unchecked(buf[0..8]) } == "hello fs", "read text")
-    return
+
 }
 
 test "fs round trip" {
