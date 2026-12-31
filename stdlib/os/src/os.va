@@ -89,7 +89,7 @@ pub fn cwd(bd: backdrop.Backdrop, buf: []u8): str | OsError | backdrop.BackdropE
 /// do not run; returning from `main` is the orderly path.
 pub fn exit(code: i32): void {
     unsafe { __va_host_exit(i64(code)) }
-    return
+
 }
 
 test "os surface" {
