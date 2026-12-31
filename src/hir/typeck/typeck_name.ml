@@ -678,11 +678,26 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                         || String.ends_with ~suffix:("$" ^ id.name) m.mem_name)
                         && (m.mem_vis = Hir.Pub || m.mem_vis = Hir.Pub_package)
                         &&
-                        match m.mem_ty with
-                        | Hir.Ty_fn fn_ty ->
+                        match (m.mem_kind, m.mem_ty) with
+                        | _, Hir.Ty_fn fn_ty ->
                             List.exists
                               (fun (pname, _, _) -> pname = Some "self")
                               fn_ty.Hir.params
+                        | ( Hir.Member_template
+                              ( {
+                                  Va_syntax.Ast.idesc =
+                                    Va_syntax.Ast.Item_fn { fsig; _ };
+                                  _;
+                                },
+                                _ ),
+                            _ ) ->
+                            List.exists
+                              (fun (param : Va_syntax.Ast.param) ->
+                                match param.Va_syntax.Ast.pdesc with
+                                | Va_syntax.Ast.Param_name id ->
+                                    id.name = "self"
+                                | _ -> false)
+                              fsig.Va_syntax.Ast.params
                         | _ -> false)
                       members)
                   ctx.user_modules
