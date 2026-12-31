@@ -659,10 +659,11 @@ let check_string_on_buf ctx env callee span =
    those calls are safe. *)
 let invalidation_owners =
   [
-    ("heap", "Fixed", [ "reset" ]);
+    ("heap", "Fixed", [ "reset"; "deinit" ]);
     ("heap", "Arena", [ "reset"; "reset_free"; "deinit" ]);
     ("heap", "Gpa", [ "deinit" ]);
     ("heap", "DebugAllocator", [ "deinit" ]);
+    ("testing", "FailingAllocator", [ "deinit" ]);
     ("collections", "List", [ "deinit" ]);
     ("collections", "Map", [ "deinit" ]);
     ("collections", "String", [ "deinit" ]);

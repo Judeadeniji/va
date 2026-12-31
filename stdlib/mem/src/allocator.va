@@ -37,25 +37,40 @@ pub fn allocator_from_raw(ctx: *u8, alloc: fn(ctx: *u8, len: usize, align: usize
 /// Raw vtable dispatch for allocator implementations wrapping a
 /// backing allocator. The result is uninitialized; the typed
 /// helpers below are the safe boundary. Requires `unsafe`.
+///
+/// A zero `Allocator` (every field zero, as a zero-initialized
+/// binding or a zero allocator owner produces) is not an allocator,
+/// but dispatch through it is defined instead of calling a null
+/// vtable slot: allocation reports out of memory, resize reports
+/// false, remap reports null, and free does nothing. That is what
+/// makes a zero arena, debug, or failing owner safe to allocate
+/// through: it simply has no storage to give.
 pub fn allocator_raw_alloc(alloc: Allocator, len: usize, align: usize): [*]u8 | AllocError {
+    if allocator_is_zero(alloc) { return AllocError.OutOfMemory }
     return unsafe { alloc.alloc(alloc.ctx, len, align) }
 }
 
 /// Raw in-place resize through the vtable; grown space is
-/// uninitialized. Requires `unsafe`.
+/// uninitialized. Requires `unsafe`. A zero allocator resizes
+/// nothing and reports false.
 pub fn allocator_raw_resize(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): bool {
+    if allocator_is_zero(alloc) { return false }
     return unsafe { alloc.resize(alloc.ctx, buf, old, new, align) }
 }
 
 /// Raw remap through the vtable; grown space is uninitialized and
-/// `null` leaves the original block valid. Requires `unsafe`.
+/// `null` leaves the original block valid. Requires `unsafe`. A
+/// zero allocator remaps nothing and reports null.
 pub fn allocator_raw_remap(alloc: Allocator, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
+    if allocator_is_zero(alloc) { return null }
     return unsafe { alloc.remap(alloc.ctx, buf, old, new, align) }
 }
 
 /// Raw free through the vtable. Length and alignment must match
-/// the allocation. Requires `unsafe`.
+/// the allocation. Requires `unsafe`. Freeing through a zero
+/// allocator does nothing.
 pub fn allocator_raw_free(alloc: Allocator, buf: [*]u8, len: usize, align: usize): void {
+    if allocator_is_zero(alloc) { return }
     unsafe { alloc.free(alloc.ctx, buf, len, align) }
     return
 }
@@ -141,6 +156,17 @@ pub fn ptr_is_aligned(T: type, ptr: [*]T, align: usize): bool {
 struct FnParts {
     code: [*]u8,
     env: [*]u8
+}
+
+/// True for the zero allocator: the alloc vtable slot is null. A
+/// forged allocator with some slots set and others null is an
+/// unsafe contract violation, not a zero allocator, so only the
+/// alloc slot decides here.
+fn allocator_is_zero(alloc: Allocator): bool {
+    const a = unsafe { alloc.alloc }
+    const ap: FnParts = unsafe { @bit_cast(a) }
+    const a_code: usize = unsafe { @ptr_cast(ap.code) }
+    return a_code == 0
 }
 
 /// True when all four vtable slots are non-null. `ctx` may be null

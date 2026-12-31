@@ -395,8 +395,13 @@ fn debug_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]
     return internal.ptr_of(user)
 }
 
-/// The `mem.Allocator` view of this debug wrapper. Bookkeeping is
-/// locked; thread safety otherwise inherits the backing allocator.
+/// The `mem.Allocator` view of this debug wrapper. The view
+/// borrows the owner: the owner must stay alive, at the same
+/// address, and not be deinited, for as long as the view, any
+/// copy of it, or any allocation made through it may still be
+/// used. Bookkeeping is locked; thread safety otherwise inherits
+/// the backing allocator. Allocating through a zero debug owner
+/// view reports out of memory.
 pub fn DebugAllocator.allocator(self: *DebugAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, debug_alloc, debug_resize, debug_remap, debug_free) }
@@ -448,7 +453,9 @@ pub fn DebugAllocator.live_bytes(self: *DebugAllocator): usize {
 /// End debugging: report how many allocations leaked (still live),
 /// count a leak as a violation when there are any, and release the
 /// bookkeeping. Leaked blocks themselves are not freed; they stay
-/// owned by whoever leaked them. The wrapper must not be used again.
+/// owned by whoever leaked them. The owner binding is dead
+/// afterwards. Deinit on a zero debug owner is a defined no-op
+/// reporting zero leaks.
 pub fn DebugAllocator.deinit(self: *DebugAllocator): usize {
     internal.lock_word(&self.lock_word)
     var live: usize = 0
@@ -465,6 +472,8 @@ pub fn DebugAllocator.deinit(self: *DebugAllocator): usize {
     self.record_count = 0
     self.index_used = 0
     var backing = self.backing
+    var zero_backing: mem.Allocator
+    self.backing = zero_backing
     internal.unlock_word(&self.lock_word)
     unsafe { mem.free_slice(DebugRecord, backing, records) }
     unsafe { mem.free_slice(usize, backing, index) }

@@ -8,7 +8,8 @@ pub struct FailingAllocator {
     backing: mem.Allocator,
     fail_after: usize,
     allocations: usize,
-    failures: usize
+    failures: usize,
+    dead: bool
 }
 
 /// A failing allocator over `backing` that succeeds `fail_after`
@@ -36,6 +37,7 @@ fn failing_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
         return empty
     }
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    if self.dead { return mem.AllocError.OutOfMemory }
     if failing_should_fail(self) { return mem.AllocError.OutOfMemory }
     var backing = self.backing
     return unsafe { mem.allocator_raw_alloc(backing, len, align) }
@@ -43,6 +45,7 @@ fn failing_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
 
 fn failing_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    if self.dead { return false }
     var backing = self.backing
     return unsafe { mem.allocator_raw_resize(backing, buf, old, new, align) }
 }
@@ -50,6 +53,7 @@ fn failing_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): b
 fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
     if !mem.is_power_of_two(align) { return null }
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    if self.dead { return null }
     if new == 0 {
         if old > 0 { failing_free(ctx, buf, old, align) }
         var empty: [*]u8 = unsafe { @ptr_cast(align) }
@@ -73,12 +77,18 @@ fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[
 
 fn failing_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    if self.dead { return }
     var backing = self.backing
     unsafe { mem.allocator_raw_free(backing, buf, len, align) }
     return
 }
 
-/// The `mem.Allocator` view of this failing allocator.
+/// The `mem.Allocator` view of this failing allocator. The view
+/// borrows the owner: the owner must stay alive, at the same
+/// address, and not be deinited, for as long as the view, any
+/// copy of it, or any allocation made through it may still be
+/// used. Allocating through a zero failing owner view reports
+/// out of memory.
 pub fn FailingAllocator.allocator(self: *FailingAllocator): mem.Allocator {
     const ctx: *u8 = unsafe { @ptr_cast(self) }
     return unsafe { mem.allocator_from_raw(ctx, failing_alloc, failing_resize, failing_remap, failing_free) }
@@ -99,6 +109,20 @@ pub fn FailingAllocator.failures(self: *FailingAllocator): usize {
 /// exhaustive OOM loop reuses one wrapper.
 pub fn FailingAllocator.set_fail_after(self: *FailingAllocator, fail_after: usize): void {
     self.fail_after = fail_after
+    return
+}
+
+/// Finish this failing allocator. Nothing is freed: allocations
+/// made through it belong to the backing allocator. Deinit
+/// invalidates every view and allocation made from this owner,
+/// which is why it requires `unsafe`: you assert none of them
+/// will be used afterwards. The owner binding is dead
+/// afterwards. Deinit on a zero failing owner is a defined
+/// no-op.
+pub fn FailingAllocator.deinit(self: *FailingAllocator): void {
+    self.dead = true
+    var zero_backing: mem.Allocator
+    self.backing = zero_backing
     return
 }
 

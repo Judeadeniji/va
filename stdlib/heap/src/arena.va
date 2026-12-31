@@ -138,7 +138,11 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     return
 }
 
-/// The `mem.Allocator` view of this arena. Resize and remap only
+/// The `mem.Allocator` view of this arena. The view borrows the
+/// `Arena` owner: the owner must stay alive, at the same address,
+/// and not reset or deinited, for as long as the view, any copy
+/// of it, any container holding it, or any allocation made
+/// through it may still be used. Resize and remap only
 /// work for the most recent allocation in the current chunk;
 /// anything else reports failure and stays valid, so containers
 /// grow through the allocate-copy path. Individual frees do
@@ -214,8 +218,10 @@ pub fn Arena.reset_free(self: *Arena): void {
 }
 
 /// Release every chunk to the backing allocator. Everything
-/// allocated from the arena is invalidated, and the arena must
-/// not be used again.
+/// allocated from the arena is invalidated, and the owner binding
+/// is dead afterwards. Deinit on a zero `Arena` is a defined
+/// no-op, and allocating through a zero arena view reports out
+/// of memory.
 pub fn Arena.deinit(self: *Arena): void {
     arena_first_chunk(self)
     var backing = self.backing
@@ -231,6 +237,9 @@ pub fn Arena.deinit(self: *Arena): void {
     self.chunk = internal.ptr_of(0)
     self.chunk_len = 0
     self.inner = fixed.fixed(mem.empty_slice(u8))
+    var zero_backing: mem.Allocator
+    self.backing = zero_backing
+    self.next_capacity = 0
     return
 }
 

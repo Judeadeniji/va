@@ -9,6 +9,13 @@ pub struct Fixed {
     offset: usize
 }
 
+/// A fixed allocator over `buf`. You keep a mutable alias to
+/// `buf`: the buffer must outlive the `Fixed` owner, every view
+/// taken from it, and every allocation made through a view, and
+/// writing through your alias while allocations are live writes
+/// into those allocations. Reset and deinit are the unsafe
+/// assertion that no view or allocation will be used afterwards;
+/// after that assertion the buffer is yours to reuse.
 pub fn fixed(buf: []u8): Fixed {
     return Fixed { buf: buf, offset: 0 }
 }
@@ -74,8 +81,11 @@ fn fixed_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     return
 }
 
-/// The `mem.Allocator` view of this fixed buffer. The allocator
-/// borrows the `Fixed` value, so keep it alive while in use.
+/// The `mem.Allocator` view of this fixed buffer. The view
+/// borrows the `Fixed` owner: the owner must stay alive, at the
+/// same address, and not reset or deinited, for as long as the
+/// view, any copy of it, or any allocation made through it may
+/// still be used.
 /// Resize and remap only work for the most recent allocation;
 /// remap of anything else returns null and leaves it valid.
 /// Individual frees do nothing; `reset` reclaims everything.
@@ -106,8 +116,22 @@ pub fn Fixed.owns(self: *Fixed, ptr: [*]u8): bool {
     return addr >= base && addr < base + self.buf.len
 }
 
-/// Rewind to the start. Everything allocated so far is invalidated.
+/// Rewind to the start. Everything allocated so far is
+/// invalidated. Reset borrows the owner: it stays live and still
+/// owes its `deinit()`.
 pub fn Fixed.reset(self: *Fixed): void {
+    self.offset = 0
+    return
+}
+
+/// Finish this fixed allocator. Nothing is freed: the buffer was
+/// always the caller's. Deinit invalidates every view and
+/// allocation made from this owner, which is why it requires
+/// `unsafe`: you assert none of them will be used afterwards, on
+/// any thread. The owner binding is dead afterwards. Deinit on a
+/// zero `Fixed` is a defined no-op.
+pub fn Fixed.deinit(self: *Fixed): void {
+    self.buf = mem.empty_slice(u8)
     self.offset = 0
     return
 }

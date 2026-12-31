@@ -20,11 +20,13 @@ struct GpaState {
     dead: bool
 }
 
-/// A general-purpose allocator handle. Copying it copies the
-/// handle, not the allocator: every copy shares one lock and one
-/// set of free lists, so copies may be used concurrently and
-/// across threads. The zero value is not a usable allocator;
-/// create one with `gpa()`.
+/// A general-purpose allocator owner. The state behind the
+/// handle is shared and locked, so allocator views taken from it
+/// may be used concurrently and across threads through
+/// `thread_safe_allocator()`. The zero value is not an
+/// allocator: taking a view, reading stats, or deiniting a zero
+/// `Gpa` panics with a message naming `heap.gpa()`, in every
+/// build mode.
 pub struct Gpa {
     state: *GpaState
 }
@@ -55,7 +57,9 @@ pub fn gpa(): Gpa {
 
 fn gpa_state(self: *Gpa): *GpaState {
     const addr: usize = unsafe { @ptr_cast(self.state) }
-    assert(addr != 0, "heap.Gpa zero value is not an allocator; create one with heap.gpa()")
+    if addr == 0 {
+        panic("heap.Gpa zero value is not an allocator; create one with heap.gpa()")
+    }
     return self.state
 }
 
@@ -279,9 +283,14 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     return
 }
 
-/// The `mem.Allocator` view of this GPA. Thread-safe: the value
-/// may be shared across threads, and allocations may be freed on a
-/// different thread than they were made on. Resize succeeds when
+/// The `mem.Allocator` view of this GPA. The view borrows the
+/// owner: the owner must stay alive and not be deinited for as
+/// long as the view, any copy of it, or any allocation made
+/// through it may still be used. Allocation through the view is
+/// thread-safe, and allocations may be freed on a different
+/// thread than they were made on; sharing the view itself across
+/// threads goes through `thread_safe_allocator()`, because the
+/// plain view type does not carry the thread-safety class. Resize succeeds when
 /// the new size fits the same size class (or the page.page mapping);
 /// remap moves otherwise, and `null` leaves the original valid.
 pub fn Gpa.allocator(self: *Gpa): mem.Allocator {
@@ -309,10 +318,12 @@ pub fn Gpa.stats(self: *Gpa): GpaStats {
 /// allocations are invalidated; live page.page-path allocations (above
 /// 32 KiB or over-aligned) are not tracked by chunk and remain the
 /// caller's to free before deinit. The shared state itself is
-/// retained and marked dead, so copied handles and allocator
-/// values made earlier fail definedly (allocation reports out of
-/// memory, free is a no-op) instead of dangling. Deinit through
-/// one copy deinits for every copy; a second deinit reports zero.
+/// retained and marked dead, so allocator values made earlier
+/// fail definedly (allocation reports out of memory, free is a
+/// no-op) instead of dangling. That defined failure is a safety
+/// net, not a license: deinit still asserts no view or live
+/// allocation will be used afterwards. The owner binding is dead
+/// afterwards.
 pub fn Gpa.deinit(self: *Gpa): usize {
     var state = gpa_state(self)
     internal.lock_word(&state.lock_word)
