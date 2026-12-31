@@ -414,6 +414,25 @@ fn main(): i32 { return nope.answer() }
     code: "E0202",
     includes: 'unknown import "nope"',
     lspCount: 1,
+    // The squiggle covers the quoted path string "nope" (chars
+    // 21..27), never the binding name nope (chars 6..10).
+    range: { start: { line: 0, character: 21 }, end: { line: 0, character: 27 } },
+    cliCaret: '                     ^^^^^^',
+  },
+  {
+    name: "missing alias target blames the import string",
+    files: {
+      "va.toml": 'name = "app"\nversion = "0.1.0"\nentry = "main.va"\n[alias]\nhelper = "nope/missing"\n',
+      "main.va": `const h = @import("helper")
+fn main(): i32 { return 0 }
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0202",
+    includes: "points at",
+    lspCount: 1,
+    range: { start: { line: 0, character: 18 }, end: { line: 0, character: 26 } },
   },
   {
     name: "broken dependency is one edge diagnostic",
@@ -515,6 +534,20 @@ for (const testCase of cases) {
         errors[0].message.includes(testCase.includes),
       errors.map((d) => `${d.code} ${d.message}`).join("; "),
     );
+    if (testCase.range) {
+      check(
+        `${testCase.name}: range covers the path string`,
+        JSON.stringify(errors[0].range) === JSON.stringify(testCase.range),
+        JSON.stringify(errors[0].range),
+      );
+    }
+    if (testCase.cliCaret) {
+      check(
+        `${testCase.name}: CLI caret under the path string`,
+        checked.output.includes(testCase.cliCaret),
+        checked.output,
+      );
+    }
   }
 }
 

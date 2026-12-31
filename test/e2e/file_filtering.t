@@ -188,12 +188,20 @@ with variants of its whole name:
   $ ../../src/main.exe run prog_windows.va; echo "explicit=$?"
   explicit=9
 
-Plain-string diagnostics get the same colored headline as rendered
-ones when color is on, and stay plain when it is off:
+Import diagnostics render with a caret on the path string, colored
+when color is on and plain when it is off:
 
   $ printf 'const x = @import("./nope")\nfn main(): i32 { return 0 }\n' > imp.va
   $ ../../src/main.exe dump --color always imp.va 2>&1 | sed -n 's/\x1b/E/gp'
   E[1;31merrorE[0m[E[2mE0202E[0m]: unknown import "./nope" from imp.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
+    E[2m-->E[0m imp.va:1:19
+    E[2m|E[0m
+  E[2m1E[0m E[2m|E[0m const x = @import("./nope")
+    E[2m|E[0m                   E[1;31m^^^^^^^^E[0m
   $ ../../src/main.exe dump --color never imp.va 2>&1
   error[E0202]: unknown import "./nope" from imp.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
+    --> imp.va:1:19
+    |
+  1 | const x = @import("./nope")
+    |                   ^^^^^^^^
   [1]

@@ -111,6 +111,14 @@ try {
   const nativeDiag = diag.params.diagnostics.find((d) => d.message.includes("[native]"));
   check("diagnostic points at the section",
     nativeDiag?.range.start.line === 9, JSON.stringify(nativeDiag));
+  const aliasDiag = diag.params.diagnostics.find((d) => d.message.includes("standard library package"));
+  check("alias shadow diagnostic points at the alias key",
+    JSON.stringify(aliasDiag?.range) === JSON.stringify({ start: { line: 7, character: 0 }, end: { line: 7, character: 3 } }),
+    JSON.stringify(aliasDiag));
+  const checkDiag = diag.params.diagnostics.find((d) => d.message.includes('must be "all"'));
+  check("targets check diagnostic points at the value string",
+    JSON.stringify(checkDiag?.range) === JSON.stringify({ start: { line: 13, character: 8 }, end: { line: 13, character: 12 } }),
+    JSON.stringify(checkDiag));
   const hover = await request("textDocument/hover", at(0, 1));
   check("key hover shows example and doc",
     JSON.stringify(hover).includes("Package name"), JSON.stringify(hover));

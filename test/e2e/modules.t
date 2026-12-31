@@ -77,8 +77,12 @@ uniform return inference (private and pub, mutual recursion).
   > const nope = @import("does/not/exist")
   > fn main(): i32 { return 0 }
   > EOF
-  $ ../../src/main.exe check badimport.va 2>&1 | head -1
+  $ ../../src/main.exe check badimport.va 2>&1; true
   error[E0202]: unknown import "does/not/exist" from badimport.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
+    --> badimport.va:1:22
+    |
+  1 | const nope = @import("does/not/exist")
+    |                      ^^^^^^^^^^^^^^^^
   $ mkdir -p dep app/src
   $ printf 'pub fn value(): i32 { return 7 }\n' > dep/lib.va
   $ cat > app/va.toml <<'EOF'
@@ -164,7 +168,7 @@ uniform return inference (private and pub, mutual recursion).
   $ ../../src/main.exe run kmain.va; echo exit=$?
   exit=42
   $ ../../src/main.exe run ambmain.va 2>&1 | wc -l
-  1
+  5
 
 Deep re-export chains resolve types, variants, and record literals to
 the defining module; private members stay private through the chain:

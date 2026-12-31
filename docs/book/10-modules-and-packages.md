@@ -180,10 +180,15 @@ An import that resolves to nothing: no such file, no dependency in the
 manifest, no standard library package of that name.
 
 ```text
-error[E0202]: unknown import "nope" from main.va: no such file,
-manifest dependency, [alias] target, or stdlib package. Check the path, or declare it
-in va.toml
+error[E0202]: unknown import "nope" from main.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
+  --> main.va:1:22
+  |
+1 | const nope = @import("nope")
+  |                      ^^^^^^
 ```
+
+The caret sits on the path string, not on the binding name, and the
+editor squiggle covers the same string.
 
 A member that does not exist on a module that does:
 

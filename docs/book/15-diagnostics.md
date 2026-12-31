@@ -40,11 +40,15 @@ Codes are grouped by area: `E01xx` syntax, `E02xx` names and modules,
 flow and escape analysis. Warnings use `W` codes and lints `L` codes.
 `va explain CODE` prints the long explanation for any of them (below).
 
-Some diagnostics have no span. An unknown import, for example, is one line
-with no snippet, because there is no single token to blame:
+An unknown import blames the quoted path string, not the name it is
+assigned to, in the terminal and in the editor alike:
 
 ```text
 error[E0202]: unknown import "nosuchpkg" from casc.va: no such file, manifest dependency, [alias] target, or stdlib package. Check the path, or declare it in va.toml
+  --> casc.va:1:21
+  |
+1 | const pkg = @import("nosuchpkg")
+  |                     ^^^^^^^^^^^
 ```
 
 Notice what did not happen: the code that used the missing module did not
