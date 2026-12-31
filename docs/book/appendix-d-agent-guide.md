@@ -299,9 +299,11 @@ apart from companion files the prose names.
   help and the authority.
 - Package entry resolution: an explicit entry argument wins, then the
   manifest `bin` (executable root) and `entry` (importable module)
-  keys, then the defaults `src/main.va`, `src/lib.va`, `main.va`,
-  `lib.va`, `index.va`. Entry beside `va.toml` with code in `src/` is
-  the convention, flat layouts work, and `va package --json` prints
+  keys, then the convention entry beside the manifest: `main.va`,
+  `lib.va`, `index.va`. There is no `src/main.va` or `src/lib.va`
+  default; a file under `src/` is the entry only when `entry`/`bin`
+  names it. Entry beside `va.toml` with code in `src/` is the
+  convention, flat layouts work, and `va package --json` prints
   the resolved root, entry, and bin. `[dependencies]` is third-party
   and local packages only; standard library packages need no
   declaration. `[alias]` is import shorthand with identity unchanged.

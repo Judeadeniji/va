@@ -39,7 +39,8 @@ Accepted on every command, before or after the command name.
 Accepted by `build`, `run`, `check`, `test`, `bench`, and `dump`, unless
 noted. `ENTRY` is a `.va` file; omitted, the manifest decides: `bin` is
 the executable root, `entry` the importable module, else the defaults
-`src/main.va`, `src/lib.va`, `main.va`, `lib.va`, `index.va`.
+the convention entry beside the manifest: `main.va`, `lib.va`,
+`index.va`. No `src/main.va` or `src/lib.va` default.
 
 | Option | Meaning |
 | --- | --- |

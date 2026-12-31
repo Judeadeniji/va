@@ -29,7 +29,7 @@ va                          print help (also va help, va -h, va --help)
 va help <command>           per-command help with examples
 va new <name>               create a package
 va init [name]              initialize a package in this directory
-va build [entry]            compile (entry optional: va.toml, else src/main.va)
+va build [entry]            compile (entry optional: va.toml entry/bin, else main.va beside va.toml)
 va run [entry] [-- args...] compile and run, forwarding args after --
 va test [--filter TEXT]     build and run tests
 va bench [--filter TEXT]    build and run benchmarks

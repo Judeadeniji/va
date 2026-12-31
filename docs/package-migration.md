@@ -10,11 +10,14 @@ the current forms; this file is the before-and-after list.
   `lib.va` for a library), implementation modules in `src/`.
   `va new` and `va init` create this layout.
 - Flat directories still work. Layout is convention, not enforced.
-- `src/main.va` and `src/lib.va` still work as defaults. Without
-  `entry`/`bin`, defaults are tried in this order: `src/main.va`,
-  `src/lib.va`, `main.va`, `lib.va`, `index.va`. More than one
-  possible default entry warns today and becomes an error in
-  VA 0.2.0; set `entry` (and `bin` for the program) to pick one.
+- There is no `src/main.va` or `src/lib.va` default. Without
+  `entry`/`bin`, only the convention entry beside `va.toml` applies:
+  `main.va`, `lib.va`, then `index.va`. A package whose only entry
+  sits under `src/` must name it explicitly, `bin = "src/main.va"`
+  or `entry = "src/lib.va"`, or move it beside the manifest. More
+  than one possible convention entry warns today and becomes an
+  error in VA 0.2.0; set `entry` (and `bin` for the program) to
+  pick one.
 
 ## Manifest keys
 

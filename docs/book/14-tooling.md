@@ -82,8 +82,8 @@ code.
 
 The entry file is optional. With no entry, the manifest decides: `bin` is the
 executable root, `entry` is the importable module, and without either key the
-defaults `src/main.va`, `src/lib.va`, `main.va`, `lib.va`, then `index.va`
-apply. A package whose entry defines no `main` is library-only.
+convention entry beside the manifest applies: `main.va`, `lib.va`,
+then `index.va`. There is no `src/main.va` or `src/lib.va` default. A package whose entry defines no `main` is library-only.
 `va package --json` prints the resolved root, entry, and bin.
 
 ### Output naming

@@ -91,7 +91,7 @@ does not prevent them or prove a program correct.
 landed in commit `16ee4c7` ("feat(mem): unsafe invalidation and growth
 quarantine"); the gate itself is the name and receiver-type lists in
 `src/hir/typeck/typeck_mem_gate.ml`, and quarantine with retained-memory
-reporting is in `stdlib/collections/src/lib.va`. This still does not make
+reporting is in `stdlib/collections/lib.va`. This still does not make
 the no-UB promise met, for the open items above.
 
 ## Terminology
@@ -176,7 +176,7 @@ over-large count is a defined failure (error or panic), never an overrun.
 **Implementation status.** Bounds and copy-length checks are implemented
 and were verified panicking in `debug` and `release-fast` in the UB ledger
 probes of 2026-12-29. The returned-count rule is enforced at the io
-boundary: `Reader.read` and `Writer.write` in `stdlib/io/src/lib.va`
+boundary: `Reader.read` and `Writer.write` in `stdlib/io/lib.va`
 assert the returned count does not exceed the buffer, so an over-large
 count panics before any caller (`read_exact`, `write_all`, `copy_from`,
 fmt helpers) can trust it as progress. Host descriptor counts are likewise
@@ -673,7 +673,7 @@ the heap owner reset/deinit methods, container deinit (including the
 instantiated generic names), all as E0400 outside `unsafe`;
 `fs.File.close`, `process.Child.kill`, and `process.wait` are not
 gated, for the reason given above. Quarantine and
-`retained_bytes()` are in `stdlib/collections/src/lib.va`. Not implemented:
+`retained_bytes()` are in `stdlib/collections/lib.va`. Not implemented:
 must-consume allocation handles (decision 0081 item 10 remains open), the
 owning-versus-borrowed view distinction, and shared quarantine statistics.
 Allocator copies still escape owner-death tracking; that is exactly what
@@ -1084,7 +1084,7 @@ program correct (decision 0081).
 
 **Implementation status.** The original text called the debug allocator
 planned; it exists now (`heap.debug` / `DebugAllocator` in
-`stdlib/heap/src/lib.va`, with `deinit` unsafe-gated like other owners),
+`stdlib/heap/lib.va`, with `deinit` unsafe-gated like other owners),
 and `--sanitize` accepts `address`, `leak`, `undefined`, and `thread`
 (`src/driver/cli_help.ml`, validation in `src/driver/driver.ml`). Coverage
 of each sanitizer is not audited here and must not be overstated; in

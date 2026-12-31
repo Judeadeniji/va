@@ -75,16 +75,18 @@ A relative path imports a sibling file. `@import("./helper")` loads
 `helper.va` in the same directory as the importing file. The `.va`
 extension is left off. A directory can also be a module:
 `@import("./geo")` loads every selected `.va` file in the directory as
-one module. If the directory has the package layout, `geo/src/lib.va`,
-the selected files are the ones in `geo/src/` and `lib.va` is the
-primary file. Otherwise the selected files are the ones directly in
-`geo/`, with `index.va` as the primary file when present. The
-`src/lib.va` form is one package convention. The standard library
-packages instead declare `entry = "lib.va"` in `va.toml`: the entry
-sits at the package root next to the manifest, implementation
-modules live in `src/`, and the entry re-exports their public
-declarations, so consumers import one name and never a submodule
-path. File name suffixes select
+one module. If the directory is a package (it has a `va.toml`), the
+entry is the file the manifest resolves: `entry` or `bin` when
+declared, else the convention entry beside the manifest, `lib.va`
+for a library or `main.va` for a program. There is no `src/lib.va`
+default. The flat files in `src/` group with that entry as the rest
+of the package module. A plain directory without a manifest loads
+the files directly in it, with `index.va` as the primary file when
+present. The standard library packages declare `entry = "lib.va"`
+in `va.toml`: the entry sits at the package root next to the
+manifest, implementation modules live in `src/`, and the entry
+re-exports their public declarations, so consumers import one name
+and never a submodule path. File name suffixes select
 target variants inside the directory exactly as they do for a stem
 import; chapter 13 covers the suffix rules. If both `geo.va` and the
 `geo/` directory exist, the import is ambiguous and the compiler
@@ -417,9 +419,12 @@ line and column. Keys the schema does not know warn instead, and
 the manifest.
 
 The convention is entry files beside `va.toml` with implementation
-modules in `src/`, but layout is not enforced: flat directories work.
-Without `entry`, the defaults `src/main.va`, `src/lib.va`, `main.va`,
-`lib.va`, then `index.va` apply. Without `bin`, the entry is the
+modules in `src/`. Without `entry` or `bin`, the convention entry
+beside the manifest applies: `main.va`, `lib.va`, then `index.va`.
+There is no `src/main.va` or `src/lib.va` default; a file under
+`src/` is the entry only when `entry` or `bin` names it explicitly,
+as in `bin = "src/main.va"`. Flat directories still work. Without
+`bin`, the entry is the
 executable only when it defines `main`; otherwise the package is
 library-only and `va run` says so. `va package --json` prints the
 resolved root, entry, and bin. Unknown manifest keys warn with a
@@ -661,8 +666,8 @@ becomes an error.
 - Standard library paths are short: `@import("fmt")`, never a `std.`
   prefix. Local files use relative paths: `@import("./helper")`. A
   directory module loads its selected files as one module, through
-  `src/lib.va` in the package layout, or `index.va` in a plain
-  directory.
+  the entry beside its `va.toml` in a package, or `index.va` in a
+  plain directory.
 - Everything is private unless marked `pub`. `pub(package)` shares
   within your package only, methods included. Visibility is per
   item and per struct field.

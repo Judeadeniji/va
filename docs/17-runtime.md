@@ -82,7 +82,7 @@ running `defer` blocks in LIFO order; `join()` returns `T | E` with a panic tag
 or in a task nobody joins—which prints the backtrace and exits:
 
 ```
-thread 0 panicked at src/main.va:12:5
+thread 0 panicked at main.va:12:5
 index out of bounds: the len is 3 but the index is 5
 
 stack backtrace:

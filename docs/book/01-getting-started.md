@@ -302,9 +302,12 @@ integration.
 
 Without a file argument, the manifest decides: `bin` is the executable
 root and `entry` is the module other packages import, and they can be
-different files. Without either key, the defaults `src/main.va`,
-`src/lib.va`, `main.va`, `lib.va`, then `index.va` apply, and the entry
-is the executable only when it defines `main`; otherwise the package
+different files. Without either key, the convention entry beside the
+manifest applies: `main.va` for a program, `lib.va` for a library
+(`index.va` beside the manifest also works). There is no
+`src/main.va` or `src/lib.va` default: a file under `src/` is the
+entry only when `entry` or `bin` names it explicitly. The entry is
+the executable only when it defines `main`; otherwise the package
 is library-only and `va run` says so. More than one possible default
 entry warns and names the fix. Naming a file always wins:
 `va run hello.va` runs that file regardless of any manifest.

@@ -14,8 +14,10 @@ but not specified.
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Every `.va` file is a module named after the file
 (`src/parser.va` → `parser`). A directory with a manifest is a package. The
-package's entry module is `src/main.va` for executables and `src/lib.va` for
-libraries.
+package's entry module sits beside `va.toml`: `main.va` for executables
+and `lib.va` for libraries, unless `entry`/`bin` in the manifest names
+another file explicitly. There is no `src/main.va` or `src/lib.va`
+default; implementation modules live in `src/`.
 
 **Why.** One rule that maps directly onto the filesystem means there is nothing
 to configure and nothing to forget. Large projects get structure from
