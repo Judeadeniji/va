@@ -28,6 +28,7 @@ val helper_of_item :
 val resolve : env -> int -> Va_syntax.Ast.expr -> Va_syntax.Ast.expr
 val builtin_member : env -> int -> Va_syntax.Ast.expr -> string option
 val valid_values : string -> string list option
+val normalize_literal : Va_syntax.Ast.literal -> string
 
 val scalar :
   Target.t -> env -> mode -> int -> Va_syntax.Ast.expr -> (string * bool) option

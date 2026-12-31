@@ -192,6 +192,72 @@ let builtin_member env depth (e : Ast.expr) =
       Some member.name
   | _ -> None
 
+(* Canonical spelling of a literal for compile-time comparison, so
+   alternate spellings of one value compare equal: [0b1010], [0xa],
+   [0o12], and [1_0] are all the integer 10, [1.0] is [1.00], and a
+   char or string escape is the character it denotes. Comparing raw
+   literal text folded [0b1010 != 10] to true. *)
+let normalize_literal (lit : Ast.literal) =
+  let text = lit.ltext in
+  match lit.lkind with
+  | Ast.Lit_int -> (
+      match Typeck_literal.int_literal_magnitude text with
+      | Some (neg, magnitude) ->
+          if neg && magnitude <> "0" then "-" ^ magnitude else magnitude
+      | None -> text)
+  | Ast.Lit_float -> (
+      let clean = String.concat "" (String.split_on_char '_' text) in
+      match float_of_string_opt clean with
+      | Some f -> "float:" ^ if f = 0.0 then "0" else Printf.sprintf "%.17g" f
+      | None -> text)
+  | Ast.Lit_char -> (
+      match Typeck_comptime_env.char_literal_value text with
+      | Some n -> "char:" ^ Int64.to_string n
+      | None -> text)
+  | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string ->
+      let n = String.length text in
+      let decoded =
+        if lit.lkind = Ast.Lit_string && n >= 2 && text.[0] = '"' then
+          Typeck_comptime_env.decode_escapes (String.sub text 1 (n - 2))
+        else if lit.lkind = Ast.Lit_raw_string && n >= 3 && text.[0] = 'r' then
+          String.sub text 2 (n - 3)
+        else if lit.lkind = Ast.Lit_fenced_string && n >= 6 then
+          String.sub text 3 (n - 6)
+        else text
+      in
+      "str:" ^ decoded
+  | Ast.Lit_bool -> text
+
+(* Numeric comparison of normalized scalars: signed decimal magnitude
+   for integers (exact past i64), float value for [float:] scalars.
+   None when either side is not numeric, leaving name equality to the
+   caller. *)
+let compare_scalars x y =
+  let float_of s =
+    if String.length s > 6 && String.sub s 0 6 = "float:" then
+      float_of_string_opt (String.sub s 6 (String.length s - 6))
+    else None
+  in
+  match (float_of x, float_of y) with
+  | Some a, Some b -> Some (if a = b then 0 else if a < b then -1 else 1)
+  | _ -> (
+      match
+        ( Typeck_literal.int_literal_magnitude x,
+          Typeck_literal.int_literal_magnitude y )
+      with
+      | Some (x_neg, x_mag), Some (y_neg, y_mag) ->
+          let x_neg = x_neg && x_mag <> "0" in
+          let y_neg = y_neg && y_mag <> "0" in
+          if x_neg <> y_neg then Some (if x_neg then -1 else 1)
+          else
+            let by_mag =
+              if String.length x_mag <> String.length y_mag then
+                compare (String.length x_mag) (String.length y_mag)
+              else compare x_mag y_mag
+            in
+            Some (if x_neg then -by_mag else by_mag)
+      | _ -> None)
+
 let rec scalar target env mode depth (e : Ast.expr) =
   if depth <= 0 then None
   else
@@ -227,7 +293,7 @@ let rec scalar target env mode depth (e : Ast.expr) =
               | last :: _ -> Some (last.name, false)
               | [] -> None
             else None
-        | Ast.Expr_literal { Ast.ltext = text; _ } -> Some (text, false)
+        | Ast.Expr_literal lit -> Some (normalize_literal lit, false)
         | Ast.Expr_field (base, id) -> (
             (* Same rule for field syntax: [Color.Green] and
                [builtin.Os.linux] fold; [xs.len] and [state.offset]
@@ -256,7 +322,18 @@ let rec scalar target env mode depth (e : Ast.expr) =
             | _ -> None)
         | Ast.Expr_unary (Ast.Neg, x) -> (
             match scalar target env mode (depth - 1) x with
-            | Some (value, target_fact) -> Some ("-" ^ value, target_fact)
+            | Some (value, target_fact) ->
+                let negated =
+                  if String.length value > 6 && String.sub value 0 6 = "float:"
+                  then
+                    let rest = String.sub value 6 (String.length value - 6) in
+                    if rest = "0" then value
+                    else if String.length rest > 0 && rest.[0] = '-' then
+                      "float:" ^ String.sub rest 1 (String.length rest - 1)
+                    else "float:-" ^ rest
+                  else "-" ^ value
+                in
+                Some (negated, target_fact)
             | None -> None)
         | _ -> (
             match eval_cond target env mode (depth - 1) e with
@@ -309,19 +386,16 @@ and eval_cond target env mode depth (e : Ast.expr) : tri =
               TUnknown
             else
               let result =
-                match op with
-                | Ast.Eq -> Some (x = y)
-                | Ast.Not_eq -> Some (x <> y)
-                | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> (
-                    match (int_of_string_opt x, int_of_string_opt y) with
-                    | Some xi, Some yi ->
-                        Some
-                          (match op with
-                          | Ast.Lt -> xi < yi
-                          | Ast.Le -> xi <= yi
-                          | Ast.Gt -> xi > yi
-                          | _ -> xi >= yi)
-                    | _ -> None)
+                match (op, compare_scalars x y) with
+                | Ast.Eq, Some c -> Some (c = 0)
+                | Ast.Not_eq, Some c -> Some (c <> 0)
+                | Ast.Eq, None -> Some (x = y)
+                | Ast.Not_eq, None -> Some (x <> y)
+                | Ast.Lt, Some c -> Some (c < 0)
+                | Ast.Le, Some c -> Some (c <= 0)
+                | Ast.Gt, Some c -> Some (c > 0)
+                | Ast.Ge, Some c -> Some (c >= 0)
+                | (Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge), None -> None
                 | _ -> None
               in
               match result with

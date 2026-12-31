@@ -14,9 +14,25 @@ let literal_bool (e : Hir.expr) =
   | Hir.Expr_literal (Hir.Lit_bool, "false") -> Some false
   | _ -> None
 
+(* Alternate spellings of one literal value must fold alike:
+   [0b1010] scrutinee matches [case 10]. *)
+let normalize_hir_literal kind text =
+  let lkind =
+    match kind with
+    | Hir.Lit_int -> Va_syntax.Ast.Lit_int
+    | Hir.Lit_float -> Va_syntax.Ast.Lit_float
+    | Hir.Lit_string -> Va_syntax.Ast.Lit_string
+    | Hir.Lit_raw_string -> Va_syntax.Ast.Lit_raw_string
+    | Hir.Lit_fenced_string -> Va_syntax.Ast.Lit_fenced_string
+    | Hir.Lit_char -> Va_syntax.Ast.Lit_char
+    | Hir.Lit_bool -> Va_syntax.Ast.Lit_bool
+  in
+  Builtin_prune.normalize_literal
+    { Va_syntax.Ast.lkind; ltext = text; lspan = Span.dummy }
+
 let known_scrutinee st (e : Hir.expr) =
   match e.Hir.edesc with
-  | Hir.Expr_literal (_, text) -> Some text
+  | Hir.Expr_literal (kind, text) -> Some (normalize_hir_literal kind text)
   | Hir.Expr_name [ "builtin"; member ] -> (
       let t = st.B.target in
       match member with
@@ -50,7 +66,8 @@ let arm_label (arm : Hir.arm) =
   | Some pat -> (
       match pat.Hir.pdesc with
       | Hir.Pat_wildcard | Hir.Pat_name _ -> Some None
-      | Hir.Pat_literal (_, text) -> Some (Some text)
+      | Hir.Pat_literal (kind, text) ->
+          Some (Some (normalize_hir_literal kind text))
       | Hir.Pat_path path -> (
           match List.rev path with last :: _ -> Some (Some last) | [] -> None)
       | Hir.Pat_range _ | Hir.Pat_tuple _ | Hir.Pat_record _ | Hir.Pat_type _

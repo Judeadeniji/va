@@ -17,6 +17,7 @@ let helper_of_item = E.helper_of_item
 let resolve = E.resolve
 let builtin_member = E.builtin_member
 let valid_values = E.valid_values
+let normalize_literal = E.normalize_literal
 let scalar = E.scalar
 let eval_cond = E.eval_cond
 let eval_condition = E.eval_condition
@@ -255,8 +256,8 @@ and prune_switch target env (e : Ast.expr) scrut arms =
         match List.rev path with
         | last :: _ -> Some (Some last.name)
         | [] -> None)
-    | Some { Ast.pat_desc = Ast.Pat_literal { Ast.ltext = text; _ }; _ } ->
-        Some (Some text)
+    | Some { Ast.pat_desc = Ast.Pat_literal lit; _ } ->
+        Some (Some (E.normalize_literal lit))
     | Some _ -> None
   in
   let target_value =

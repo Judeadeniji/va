@@ -21,6 +21,11 @@ val eval_condition :
     [builtin.os == .linux], [builtin.ptr_bits == 64], [builtin.os.is_unix()],
     combined with [!], [&&], [||]. Non-target parts are unknown. *)
 
+val normalize_literal : Va_syntax.Ast.literal -> string
+(** Canonical spelling of a literal for compile-time comparison, so alternate
+    spellings of one value ([0b1010], [0xa], [10]) compare equal. Shared with
+    MIR known-scrutinee folding. *)
+
 val prune_expr :
   Target.t -> aliases:string list -> Va_syntax.Ast.expr -> Va_syntax.Ast.expr
 
