@@ -231,8 +231,23 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                               then
                                 (* Unused dependency import: existence
                                    and boundary checks above already
-                                   ran; the package is not loaded. *)
-                                load_imports acc rest
+                                   ran; the package is not loaded. An
+                                   import cycle is still a cycle even
+                                   when the closing import is unused. *)
+                                if
+                                  List.exists
+                                    (fun seen ->
+                                      canonical_path seen = canonical_path path)
+                                    (file :: visited)
+                                then
+                                  import_error span
+                                    (Printf.sprintf
+                                       "error[E0203]: these files import each \
+                                        other in a circle involving %s. Break \
+                                        the circle by moving the shared code \
+                                        into a third file"
+                                       path)
+                                else load_imports acc rest
                               else
                                 match
                                   match source_cache with

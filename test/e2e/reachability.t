@@ -152,3 +152,23 @@ Structured concurrency targets are reached:
   > EOF
   $ ../../src/main.exe run app/main.va; echo exit=$?
   exit=42
+
+A re-exported module is reached through the chain, and an import
+cycle is still a cycle when the closing import is unused:
+
+  $ printf 'pub fn answer(): i32 { return 42 }\n' > helper.va
+  $ printf 'pub const helper = @import("helper.va")\n' > reexport.va
+  $ cat > chainmain.va <<'EOF2'
+  > const re = @import("reexport.va")
+  > fn main(): i32 { return re.helper.answer() }
+  > EOF2
+  $ ../../src/main.exe run chainmain.va; echo exit=$?
+  exit=42
+  $ printf 'const b = @import("./cyb")\npub fn f(): i32 { return b.g() }\n' > cya.va
+  $ printf 'const a = @import("./cya")\npub fn g(): i32 { return 42 }\n' > cyb.va
+  $ cat > cymain.va <<'EOF2'
+  > const a = @import("./cya")
+  > fn main(): i32 { return a.f() }
+  > EOF2
+  $ ../../src/main.exe run cymain.va 2>&1 | head -1
+  error[E0203]: these files import each other in a circle involving $TESTCASE_ROOT/cya.va. Break the circle by moving the shared code into a third file

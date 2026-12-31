@@ -437,24 +437,62 @@ let plan ~roots ~own ~demand ~extra (file : Ast.file) =
   let all_idents =
     uniq (List.fold_left (fun acc item -> item_names item acc) [] kept_items)
   in
+  (* Import bindings may be nested in a top-level conditional
+     ([if builtin.os == ... { const impl = @import(...) }]). *)
+  let nested_imports =
+    let rec from_expr kept_flag (e : Ast.expr) acc =
+      match e.Ast.edesc with
+      | Ast.Expr_block block -> from_block kept_flag block acc
+      | Ast.Expr_if if_ -> (
+          let acc = from_block kept_flag if_.Ast.if_then acc in
+          match if_.Ast.if_else with
+          | Some (Ast.Else_block block) -> from_block kept_flag block acc
+          | Some (Ast.Else_if e) -> from_expr kept_flag e acc
+          | None -> acc)
+      | Ast.Expr_comptime block | Ast.Expr_unsafe block ->
+          from_block kept_flag block acc
+      | _ -> acc
+    and from_block kept_flag (block : Ast.block) acc =
+      List.fold_left
+        (fun acc (stmt : Ast.stmt) ->
+          match stmt.Ast.sdesc with
+          | Ast.Stmt_decl item -> from_item kept_flag item acc
+          | _ -> acc)
+        acc block.Ast.bstmts
+    and from_item kept_flag (item : Ast.item) acc =
+      match import_binding item with
+      | Some (alias, literal) -> (alias, literal, kept_flag, item) :: acc
+      | None -> (
+          match item.Ast.idesc with
+          | Ast.Item_comptime (_, e) -> from_expr kept_flag e acc
+          | _ -> acc)
+    in
+    List.fold_left
+      (fun acc (i, item) -> from_item kept.(i) item acc)
+      []
+      (List.mapi (fun i item -> (i, item)) items)
+  in
   let import_demands =
-    List.filter_map
-      (fun item ->
-        match import_binding item with
-        | None -> None
-        | Some (alias, literal) ->
-            let whole, members =
-              Driver_reach_alias.alias_use alias kept_items
-            in
-            let demand =
-              if whole then All
-              else if members = [] then Names []
-              else
-                Names
-                  (uniq (expand_names (members @ all_idents @ demanded_names)))
-            in
-            Some (literal, demand))
-      items
+    List.map
+      (fun (alias, literal, kept_flag, item) ->
+        let whole, members = Driver_reach_alias.alias_use alias kept_items in
+        (* A kept import binding is a re-exported module: the
+               importer reaches through it ([re.helper.answer()]),
+               so the names it demanded from this module are the
+               demand on the target, even though no member is
+               spelled through the alias in this file. *)
+        let demand =
+          if
+            whole
+            || roots = Build && own && (not has_main) && kept_flag
+               && visibility_of item = Ast.Pub
+          then All
+          else if members = [] && not kept_flag then Names []
+          else
+            Names (uniq (expand_names (members @ all_idents @ demanded_names)))
+        in
+        (literal, demand))
+      nested_imports
   in
   let total_bodies = ref 0 in
   let kept_bodies = ref 0 in
