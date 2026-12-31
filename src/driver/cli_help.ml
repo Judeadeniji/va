@@ -79,10 +79,6 @@ let commands =
       [ "va fmt"; "va fmt main.va"; "va fmt src --check"; "va fmt - < main.va" ]
       [ "check"; "error-limit"; "json" ]
       0 9999 "PATH";
-    info "Source tools" "fix" "Format, then report lint warnings"
-      "va fix <FILE> [--dry-run]"
-      [ "va fix main.va"; "va fix main.va --dry-run" ]
-      [ "check"; "dry-run" ] 1 1 "FILE";
     info "Source tools" "doc" "Generate API documentation"
       "va doc [PATH...] [--message-format=json]"
       [ "va doc"; "va doc main.va"; "va doc --message-format=json main.va" ]
@@ -272,7 +268,7 @@ let exit_codes (c : command_info) =
        usage error · 101 panic"
   | "test" | "bench" ->
       "0 all passed · 1 failures or compile failure · 2 usage error"
-  | "fmt" | "fix" ->
+  | "fmt" ->
       "0 clean · 1 not formatted, lint errors, or warnings with --check · 2 \
        usage error"
   | _ -> "0 success · 1 compile failure · 2 usage error · 101 panic"
@@ -286,7 +282,7 @@ let file_types (c : command_info) =
          check/test/bench/dump also accept lib.va beside va.toml)"
   | "fmt" ->
       Some "FILE is a .va source file, a directory of .va files, or - for stdin"
-  | "fix" | "doc" | "lex" -> Some "FILE is a .va source file"
+  | "doc" | "lex" -> Some "FILE is a .va source file"
   | _ -> None
 
 let flag_group = function

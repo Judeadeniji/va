@@ -648,9 +648,9 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                 | None -> legacy_entry := Some "");
                 warnings :=
                   "warning[W0202]: `entry` under [package] in va.toml is \
-                   deprecated; entry belongs in the root table. Run `va fix \
-                   va.toml` to move it. This becomes an error in VA 0.2.0"
-                  :: !warnings
+                   deprecated; entry belongs in the root table. Run `va check \
+                   --fix va.toml` to move it. This becomes an error in VA \
+                   0.2.0" :: !warnings
             | _ when String.starts_with ~prefix:"x-" key -> ()
             | _ ->
                 warnings :=

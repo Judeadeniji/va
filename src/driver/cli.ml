@@ -12,7 +12,6 @@ type command =
   | New
   | Init
   | Lsp
-  | Fix
   | Add
   | Remove
   | Update
@@ -76,7 +75,6 @@ let command_name = function
   | New -> "new"
   | Init -> "init"
   | Lsp -> "lsp"
-  | Fix -> "fix"
   | Add -> "add"
   | Remove -> "remove"
   | Update -> "update"
@@ -100,7 +98,6 @@ let command_of_name = function
   | "new" -> Some New
   | "init" -> Some Init
   | "lsp" -> Some Lsp
-  | "fix" -> Some Fix
   | "add" -> Some Add
   | "remove" -> Some Remove
   | "update" -> Some Update

@@ -126,7 +126,8 @@ let sections =
           edition_key;
           key
             ~deprecated:
-              "entry belongs in the root table; run va fix va.toml to move it"
+              "entry belongs in the root table; run va check --fix va.toml to \
+               move it"
             "entry" Path
             "Library entry file. Deprecated here: entry belongs in the root \
              table."

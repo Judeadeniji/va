@@ -265,7 +265,7 @@ let registry =
     ( "W0003",
       "This method uses the old name-prefixed definition. Define it        \
        owner-qualified, for example `pub fn Owner.method(self: Owner)`, \
-       or        run `va fix` for an unambiguous conversion." );
+       or        run `va check --fix` for an unambiguous conversion." );
     ( "W0013",
       "Comparing a value with itself always has the same outcome, \
        except        the NaN test `x != x`. Fix one side, or use \

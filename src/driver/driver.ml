@@ -1501,23 +1501,6 @@ let run () =
               prerr_endline "error: no va.toml found for this path";
               exit 1
           | Error msg -> fail config msg)
-      | Cli.Fix
-        when match config.Cli.source with
-             | Some f -> Filename.basename f = "va.toml"
-             | None -> false -> (
-          let path = Option.get config.Cli.source in
-          match Driver_package.read_file path with
-          | Error msg -> fail config msg
-          | Ok text ->
-              let fixed = Driver_package_model.fix_manifest_text text in
-              if config.Cli.dry_run then print_string fixed
-              else Driver_package.write_file path fixed)
-      | Cli.Fix ->
-          Driver_tooling.fix_methods config;
-          fmt config;
-          Driver_tooling.lint config;
-          if config.Cli.dry_run && not config.Cli.quiet then
-            prerr_endline "dry run: no files were changed"
       | Cli.Add -> (
           match (config.Cli.source, config.Cli.extra) with
           | Some name, Some path -> (

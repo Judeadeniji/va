@@ -1,6 +1,6 @@
 open Va_base
 
-(* Tooling commands: doc, lint, package scaffold (D-TOO-1/8/9). *)
+(* Tooling commands: doc, package scaffold, machine fixes (D-TOO-1/8/9). *)
 
 let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
@@ -84,51 +84,6 @@ let doc config =
                 items;
               print_endline "</body></html>"))
 
-let lint_diags config path source =
-  let target = Target.default in
-  let levels, manifest_error =
-    match Driver_lint_config.for_file_with_cli path config.Cli.warn with
-    | Ok levels -> (levels, [])
-    | Error msg -> (Driver_lint_config.cli_only config.Cli.warn, [ msg ])
-  in
-  (* Type-level families need types, so they come from typechecking.
-     Imports are not resolved here, so a cast or deprecated use whose
-     declaration lives in another module stays silent in [va lint]
-     while [va check] still reports it. *)
-  let type_warnings =
-    let file, parse_diags = Va_syntax.Parser.parse_file_recover target source in
-    if parse_diags <> [] then []
-    else
-      let diags =
-        match Va_hir.lower_parsed_with_imports ~target ~imports:[] file with
-        | Ok hir ->
-            let mir_diags =
-              match Va_mir.lower_module_with_warnings ~target hir with
-              | Ok (_, warnings) -> warnings
-              | Error diags -> diags
-            in
-            hir.Va_hir.Hir.mwarnings @ mir_diags
-        | Error diags -> diags
-      in
-      List.filter
-        (fun (d : Diagnostic.t) ->
-          List.mem d.code [ "W0002"; "W0003"; "W0012"; "E0503"; "W0503" ])
-        diags
-  in
-  let lint, kept_external =
-    Driver_lint.lint_source_with levels target source type_warnings
-  in
-  let diags = Driver_diag.apply_lint_levels levels (lint @ kept_external) in
-  let diags =
-    List.sort
-      (fun (a : Diagnostic.t) b ->
-        compare
-          (a.span.Span.start_off, a.code, a.message)
-          (b.span.Span.start_off, b.code, b.message))
-      diags
-  in
-  (levels, manifest_error, diags)
-
 (* Apply every non-overlapping mechanical fix. Overlapping fixes
    (a cast inside a cast) apply the outermost first; the inner one
    is reported again on the re-lint after fixing, and a second
@@ -177,73 +132,6 @@ let apply_fixes source diags =
     fixes;
   Buffer.add_substring buf source !pos (String.length source - !pos);
   (Buffer.contents buf, !applied)
-
-let lint config =
-  match config.Cli.source with
-  | None ->
-      prerr_endline
-        "error: va lint needs a SOURCE file, for example `va lint main.va`";
-      exit 2
-  | Some path -> (
-      match read_source path with
-      | Error msg -> fail config msg
-      | Ok source ->
-          let _levels, manifest_error, diags = lint_diags config path source in
-          List.iter prerr_endline manifest_error;
-          let source, diags =
-            if config.Cli.lint_fix then (
-              let fixed, applied = apply_fixes source diags in
-              if applied > 0 && not config.Cli.dry_run then
-                Out_channel.with_open_bin path (fun oc ->
-                    Out_channel.output_string oc fixed);
-              if not config.Cli.quiet then
-                Printf.eprintf "%s %d lint fix%s in %s\n"
-                  (if config.Cli.dry_run then "would apply" else "applied")
-                  applied
-                  (if applied = 1 then "" else "es")
-                  path;
-              if config.Cli.dry_run then (source, diags)
-              else
-                let _l, _e, remaining = lint_diags config path fixed in
-                (fixed, remaining))
-            else (source, diags)
-          in
-          (match config.Cli.message_format with
-          | `Json ->
-              List.iter
-                (fun d ->
-                  print_endline (Diagnostic.render_json ~file:path ~source d))
-                diags
-          | `Human ->
-              let on = Driver_style.enabled config.Cli.color Unix.stdout in
-              let line_of offset =
-                let rec count i line =
-                  if i >= offset || i >= String.length source then line
-                  else
-                    count (i + 1) (if source.[i] = '\n' then line + 1 else line)
-                in
-                count 0 1
-              in
-              List.iter
-                (fun (d : Diagnostic.t) ->
-                  let severity =
-                    match d.severity with
-                    | Diagnostic.Error -> Driver_style.error on "error"
-                    | Diagnostic.Warning -> Driver_style.warning on "warning"
-                    | Diagnostic.Note -> "note"
-                    | Diagnostic.Help -> "help"
-                  in
-                  Printf.printf "%s:%d: %s[%s]: %s\n" path
-                    (line_of d.span.Span.start_off)
-                    severity d.code d.message)
-                diags);
-          let has_error =
-            manifest_error <> []
-            || List.exists
-                 (fun (d : Diagnostic.t) -> d.severity = Diagnostic.Error)
-                 diags
-          in
-          if has_error || (diags <> [] && config.Cli.check_only) then exit 1)
 
 (* Package template layout: the convention entry [main.va] sits beside
    [va.toml] (no [entry] key needed), and [src/] holds the package's
@@ -335,7 +223,7 @@ let init_package config =
   if not config.Cli.quiet then
     Printf.printf "%s\n" (Driver_style.dim on "next: va run")
 
-(* [va fix] legacy method conversion: [pub(package) fn arena_reset(self:
+(* [va check --fix] legacy method conversion: [pub(package) fn arena_reset(self:
    *Arena)] becomes [pub fn Arena.reset(self: *Arena)] only when the
    name is exactly the snake_case owner prefix plus the method name.
    Ambiguous helpers ([reset_all]) are left for manual conversion. *)

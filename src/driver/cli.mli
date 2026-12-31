@@ -19,7 +19,6 @@ type command =
   | New
   | Init
   | Lsp
-  | Fix
   | Add
   | Remove
   | Update
