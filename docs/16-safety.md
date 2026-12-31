@@ -715,6 +715,24 @@ whose captures classify, may cross. There is no parent-write check: the
 capture itself is illegal when it could race, whether the child reads or
 writes, because a root-tracking check cannot account for aliases.
 
+Spawn failure cleanup (decision
+[0099](decisions/0099-spawn-failure-cleanup.md)). Spawn has no error
+channel and never hands moved-in handles back. If starting the child
+fails, generated per-spawn-site cleanup in the parent finishes every
+must-consume argument and capture exactly once, arguments first and
+then captures, before `spawn` returns; `join()` then reports the
+failure as a panic-tagged result. Files and streams are closed with
+the close error discarded, a child process is killed with SIGKILL
+and reaped, a join handle is detached, a cancel source is closed, an
+owned backdrop is released, and a sync handle is finished with its
+own `deinit`. A function value whose captures are not visible at the
+spawn site is rejected, including inside `unsafe`, because cleanup
+cannot finish captures it cannot see. Resource handles still cannot
+be returned from a child, queued in a channel or synchronization
+payload, shared across `parallel_chunks` workers, or moved under a
+slice or pointer, because no generated finish preserves the
+obligation on those routes.
+
 Shared mutable state is expressible through `sync`: concrete atomic types
 with explicit `sync.Ordering` (`relaxed`, `acquire`, `release`, `acq_rel`,
 `seq_cst`) written as a variant at the call site and validated at compile
@@ -768,9 +786,16 @@ until it completes on its own. That is an availability limit, not a
 soundness claim, and those platforms must be marked unverified wherever
 cancellation or wake behavior is described.
 
-**Verification.** Decisions 0086, 0087, 0088; `test/e2e/race.t` (capture
-classification), `test/e2e/sync.t` (exact counter, close/drain, frozen
-isolation, escape rejection); commits `4ff87d9`, `7894551`.
+**Verification.** Decisions 0086, 0087, 0088, 0099; `test/e2e/race.t`
+(capture classification), `test/e2e/sync.t` (exact counter,
+close/drain, frozen isolation, escape rejection),
+`test/e2e/spawn_cleanup.t` (forced clone failure through the
+debug-only `VA_SPAWN_FAIL_AFTER` hook: descriptor reuse after file,
+capture, holder, and stream cleanup, child pid gone after kill and
+reap, closed channel after sender cleanup, receiver deinit, backdrop
+done after cancel source cleanup, join handle detach, and the
+retained return, channel, slice, parallel, and unknown-capture
+rejections); commits `4ff87d9`, `7894551`.
 
 
 ## Resource handles
@@ -815,12 +840,20 @@ is untouched on failure, and there is no fallible step after a
 successful duplication. There is no safe conversion from a stream to
 the erased `io.Reader` or `io.Writer`. Copy-then-use, double close,
 double wait, and forgotten handles are compile errors. `File`,
-`FileReader`, `FileWriter`, and `Child` do not cross threads by spawn
-argument, spawn or scope capture, child return, or channel, and
-retained optional or error-union bindings and heap slice or pointer
-storage of those handles are rejected, including inside `unsafe`,
-because no failure cleanup yet preserves the finishing obligation on
-those routes. Borrow operations (read, write, seek, size, descriptor
+`FileReader`, `FileWriter`, and `Child` cross threads by spawn
+argument and by spawn or scope capture, with generated spawn
+failure cleanup preserving the finishing obligation (decision
+0099). Child return, channel and synchronization payload storage,
+`parallel_chunks` elements and captures, must-consume handles under
+a slice or pointer, retained optional or error-union bindings, and
+heap slice or pointer storage of those handles are rejected,
+including inside `unsafe`, because no generated finish preserves
+the obligation on those routes. One boundary is stated plainly:
+when a sync receiver is finished by cleanup and no `deinit`
+instantiation for its type exists in the program, the runtime
+fallback drops the receiver without dropping queued payload values;
+the normal path calls the handle's own `deinit`, which drops them.
+Queued must-consume payloads remain container ownership work. Borrow operations (read, write, seek, size, descriptor
 and pid access, stream construction, kill) do not consume. Close and wait consume regardless of OS success or error, and
 the error is returned without restoring the handle. `process.wait`
 returns a `WaitOutcome` (`Exited`, `Cancelled`, `DeadlineExceeded`), with
@@ -849,6 +882,8 @@ forgotten file, forged `File` and `Child` (in safe code and inside
 killing, and waiting in safe code and reaping a signal-4 death as
 `Exited` -4, in `test/e2e/stdlib.t`; thread-crossing and storage
 rejection with positive extraction in `test/e2e/handle_storage.t`;
+spawn argument and capture admission with forced-failure cleanup
+proof in `test/e2e/spawn_cleanup.t`;
 owning-stream proof tests in `test/e2e/file_streams.t`, runtime cases
 included, passing 2026-12-30 after the hosted-handle union ABI and
 error-union equality fixes across package re-exports; commits

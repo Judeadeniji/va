@@ -19,7 +19,10 @@ today. On Windows, macOS, WASI, and freestanding targets,
 compile errors naming the target, so the examples in this chapter check and run on Linux and
 are rejected plainly elsewhere until those runtimes land. Declaring
 the targets in `[targets] supported` (chapter 13) makes that
-visible on any machine.
+visible on any machine. Debug builds also honor the test hook
+`VA_SPAWN_FAIL_AFTER=<n>`: the first `n` spawns proceed and every
+later spawn fails to start, which is how the spawn failure cleanup
+above is tested. Release builds do not read the variable.
 
 ## Spawning a thread
 
@@ -216,18 +219,80 @@ A closure may capture values into an unscoped spawn when every capture moves by 
 scalars, aggregates of scalars, and synchronized handles (below). The capture
 environment is copied into the spawn, so your frame may return before the child runs.
 Capturing a must-consume handle consumes it, exactly like passing it as an argument:
-clone first if you need to keep one. Four handle kinds are the exception and do not
-cross at all yet: an `fs.File`, an `fs.FileReader`, an
-`fs.FileWriter`, and a `process.Child`, whether passed as a spawn
-argument, captured by a spawn or `thread.scope` child closure, returned from a
-child, or sent through a channel. The reason is failure cleanup, not data race:
-if starting the child fails, nobody would finish a handle moved into it, and a
-file, stream, or child left queued in a channel could be discarded without
-being closed or waited on. The compiler rejects the move with error E0518 (E0517 for channel
-formations), including inside `unsafe`, because `unsafe` asserts synchronization
-and cannot assert an obligation away. Keep the handle on the thread that made
-it and finish it there, or send plain data to the child and open the file or
-spawn the process there.
+clone first if you need to keep one. That includes the resource handles:
+an `fs.File`, an `fs.FileReader`, an `fs.FileWriter`, and a
+`process.Child` may be passed as a spawn argument or captured by a
+spawn or `thread.scope` child closure, and the child finishes the
+handle on its thread.
+
+```va
+const fmt = @import("fmt")
+const fs = @import("fs")
+const backdrop = @import("backdrop")
+const thread = @import("thread")
+const io = @import("io")
+
+fn close_it(f: fs.File): void {
+    _ = f.close()
+    return
+}
+
+fn main(): void | io.IoError | error {
+    const f = fs.open(backdrop.root(), "/etc/hosts")?
+    const h = thread.spawn(close_it, [f])
+    _ = h.join()
+    fmt.println("closed by the child")?
+    return
+}
+```
+
+Output:
+
+```text
+closed by the child
+```
+
+Spawn has no error channel: `thread.spawn` always returns a join
+handle, and if starting the child fails, `join()` reports that
+failure as a panic-tagged result. The handles you moved in are not
+handed back. Instead, the compiler generates cleanup for each spawn
+site: if starting the child fails, the parent finishes every
+must-consume argument and capture exactly once before `spawn`
+returns, arguments first and then captures. A file or stream is
+closed and any close error is discarded, because there is nowhere
+for it to go. A child process is killed with SIGKILL and reaped, so
+cleanup never waits for a process that may run for a long time. A
+join handle is detached. A cancel source is closed, which cancels
+its backdrop; an owned backdrop is released, and only the final
+release cancels. A sync handle is finished with its own `deinit`, so
+closing a sender wakes a receiver with a closed channel instead of
+leaving it blocked. Cleanup runs on the spawning thread, so a spawn
+that fails can block briefly while it finishes what you moved in,
+and the side effects above are visible even though no child ran.
+
+Some routes still cannot preserve the obligation and are rejected
+with error E0518 (E0517 for channel formations), including inside
+`unsafe`, because `unsafe` asserts synchronization and cannot assert
+an obligation away:
+
+- Returning a file, stream, or child from a spawned child. A parent
+  that detaches instead of joining would strand the returned handle
+  unfinished. Open the file or spawn the process in the parent, or
+  pass the handle into the child.
+- Sending one through a channel or storing one in a synchronization
+  payload. A queued handle can be discarded when a receiver closes,
+  and one returned in a send error can be forgotten.
+- Capturing one into `thread.parallel_chunks`, or using one as a
+  parallel element. The workers share the value, so no single worker
+  owns the obligation.
+- Moving a must-consume handle that sits inside a slice or behind a
+  pointer. That storage does not own the handle, so cleanup cannot
+  finish it exactly once. Pass the handle itself, or a struct or
+  tuple holding it in a named field.
+- Spawning a function value whose captures are not visible at the
+  spawn site, for example one that arrives through a parameter.
+  Cleanup cannot finish captures it cannot see. Spawn a named
+  function or a closure literal.
 
 What still cannot cross unscoped is anything that points into your frame or into
 mutable storage another thread could write: a `var`, a slice, a pointer, or a
@@ -553,9 +618,9 @@ forgotten. Handles that are finished when a queued value is
 dropped, such as `backdrop.CancelSource` and
 `backdrop.OwnedBackdrop`, can be sent: `sync.Channel(backdrop.CancelSource)`
 is supported. Keep each file, stream, or child in its own named binding and
-finish it explicitly. There is no worker-thread file pattern in
-this version: do the file work on the thread that opened it, or
-send plain data to the child and open the file there.
+finish it explicitly, or move it into a spawned child as an
+argument or capture, where spawn failure cleanup preserves the
+obligation.
 
 The same obligation rule limits where a file, stream, or child can be kept
 on one thread. A retained optional or error-union binding, a
@@ -1105,8 +1170,13 @@ Honest status, so you do not go looking for pieces that do not exist:
   is an error.
 - Values are copied or moved across threads. Unscoped captures
   must move by copy: scalars and synchronized handles cross,
-  views, slices, pointers, and `var` bindings do not. Capture
-  consumes must-consume handles.
+  views, slices, and pointers do not. Capture consumes
+  must-consume handles, including files, streams, and child
+  processes passed or captured into a spawn. If starting the
+  child fails, generated cleanup finishes them exactly once in
+  the parent and `join()` reports a panic-tagged failure. A file,
+  stream, or child still cannot be returned from a child, queued
+  in a channel, or shared across parallel workers.
 - `thread.scope { ... }` joins its children before the block exits,
   which makes borrowing `const` pointer-free values and static `str`
   safe inside the scope.
