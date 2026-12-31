@@ -469,6 +469,137 @@ or a call result is rejected, with a diagnostic suggesting the declaration form.
 The full intrinsic list, including casts and bit operations, is in [Appendix
 B](appendix-b-intrinsics.md).
 
+## Comparing types
+
+Types can be compared. `T == i32` asks whether the type parameter `T` is
+exactly `i32`, and `T != str` asks whether it is not. The answer is a
+compile-time `bool`: it costs nothing at runtime, and it can be stored in a
+`comptime const`.
+
+```va
+const fmt = @import("fmt")
+const io = @import("io")
+
+fn describe(T: type, x: T): i32 {
+    if T == i32 {
+        return x + 1
+    } else if T == str {
+        return i32(x.len)
+    } else {
+        return 0
+    }
+}
+
+fn main(): void | io.IoError {
+    fmt.println("{} {}", [describe(i32, 41), describe(str, "hello")])?
+    return
+}
+```
+
+Output:
+
+```text
+42 5
+```
+
+The important part is what does not happen. In the `describe(str, ...)`
+instantiation, the first branch contains `x + 1`, which makes no sense for a
+string. It is not typechecked there, because the condition is known at
+compile time and the branch is not taken. The untaken branch is still parsed,
+so it cannot contain syntax errors, but its types are only checked in the
+instantiations that take it. That is what makes type comparison useful: one
+generic function can contain a different implementation per type, each checked
+only where it applies.
+
+The same pruning applies to `comptime if` with any condition the compiler can
+evaluate, such as a size test:
+
+```va-fragment
+fn sized(T: type, x: T): i32 {
+    comptime if @size_of(T) == 4 {
+        return x + 1
+    } else {
+        return 0
+    }
+}
+```
+
+A plain `if` prunes when its condition depends on a type, as in `T == i32`,
+`@type_eq(T, i32)`, or `@size_of(T) == 4`. An ordinary runtime condition
+checks both branches, exactly as before.
+
+Identity is nominal. Two structs with identical fields are different types,
+while an alias is the same type as its target, and a type reached through a
+re-export is the original declaration:
+
+```va-fragment
+struct P { x: i32 }
+struct Q { x: i32 }
+type UserId = i32
+
+// P == Q is false, UserId == i32 is true.
+```
+
+Composite types compare by their parts: `[]u8` is not `[]const u8`, `?i32` is
+not `i32`, `[4]i32` is not `[5]i32`, and `List(i32)` is not `List(str)`.
+Write them on either side of the comparison, as in `T == []u8`,
+`T == collections.List(i32)`, or `*str == T`. When the written form is awkward
+in an expression, `@type_eq` takes full type syntax on both sides:
+
+```va-fragment
+if @type_eq([]const u8, T) {
+    // T is a read-only byte slice in this instantiation.
+}
+```
+
+`switch` over a type selects one arm the same way. Only the selected arm body
+is typechecked, case types themselves must exist, duplicate cases are an
+error, and an `else` arm is required because there are always types the
+switch does not name:
+
+```va
+const fmt = @import("fmt")
+const io = @import("io")
+
+struct Point { x: i32 }
+
+fn code(T: type, x: T): i32 {
+    switch T {
+        case i32 { return x + 1 }
+        case Point { return x.x }
+        else { return 0 }
+    }
+}
+
+fn main(): void | io.IoError {
+    const p = Point { x: 4 }
+    fmt.println("{} {} {}", [code(i32, 41), code(Point, p), code(bool, true)])?
+    return
+}
+```
+
+Output:
+
+```text
+42 4 0
+```
+
+A type function can choose the type it returns by comparing its parameter,
+with `if` or with `switch`:
+
+```va-fragment
+fn Pick(T: type): type {
+    if T == i32 { return str }
+    return bool
+}
+```
+
+`Pick(i32)` is `str` and `Pick(str)` is `bool`.
+
+Comparing a type with a value is an error, and so is ordering types. To test
+whether a union value currently holds one member, use `is`, as in `x is i32`;
+that is a question about a value, not about two types.
+
 ## Type functions across modules
 
 A type function is an ordinary exported item, so it crosses module boundaries the
@@ -560,6 +691,11 @@ where the other place expects it.
   positions, write the instantiation out: `List(i32)`.
 - Feeding a runtime value into a `comptime const`. If the value is
   only known while the program runs, it is a plain `const`.
+- Comparing a type with a value, as in `T == 42`, or ordering types
+  with `<`. Types compare with `==` and `!=` only; a union value is
+  tested with `is`.
+- Forgetting the `else` arm in a `switch` over a type. The set of
+  types is open-ended, so the compiler requires one.
 - Forgetting `pub` on a type function another module should
   instantiate. It is private like any other item until you export it;
   the diagnostic names the module and the fix.
@@ -582,6 +718,11 @@ where the other place expects it.
   compilation, under a step limit. Plain data, including strings and
   structs, materializes into the program. Runtime values and pointers
   cannot participate.
+- Types compare at compile time: `T == i32`, `T != str`, and
+  `@type_eq(A, B)`. Identity is nominal, aliases expand, and an `if`
+  or `switch` decided by a type comparison only typechecks the taken
+  side, so each branch may use operations that only make sense for
+  its type.
 - `@size_of`, `@align_of`, `@offset_of`, and `@type_info` inspect
   type layout at compile time. `@name_of` names a declaration and
   `@variant_of` names an enum value's variant, both as compile-time

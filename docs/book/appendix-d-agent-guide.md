@@ -123,9 +123,8 @@ apart from companion files the prose names.
   classes, no inheritance. Imported methods, ordinary and generic, keep
   dot syntax across modules when marked `pub`; the qualified form
   `account.funds(&a)` also works.
-- `pub` exports an item from its module; a package exports only what
-  its entry re-exports. Unmarked declarations and methods stay in
-  their defining module, unmarked fields in their defining package. Types and values are separate namespaces.
+- `pub` exports an item from its module; `pub(package)` limits it to the
+  package. Types and values are separate namespaces.
 
 ## Type functions
 
@@ -144,6 +143,13 @@ apart from companion files the prose names.
   use its own module's private helpers.
 - Built-in parameterized forms are the exception and always work: `?T`,
   `[]T`, `[N]T`, `T | E`, `thread.JoinHandle(T)`.
+- Types compare at compile time: `T == i32`, `T != str`,
+  `@type_eq(A, B)`, and `switch T { case i32 { ... } else { ... } }`.
+  Identity is nominal and aliases expand. An `if` decided by a type
+  comparison, a `comptime if` with a known condition, and a type
+  switch only typecheck the taken side, so branches may use
+  operations that only make sense for their type. A type switch
+  requires `else`, and takes no guard or payload.
 
 ## Unions, errors, optionals
 
@@ -329,8 +335,7 @@ apart from companion files the prose names.
   equivalent for the common spellings.
 - Builtin facts are `builtin.os` (including `wasi`), `builtin.arch`,
   `builtin.abi` (gnu, musl, msvc, or none), `builtin.endian`,
-  `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.cpu_has_fma`,
-  `builtin.cpu_has_fp_round`, `builtin.optimize`,
+  `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.optimize`,
   `builtin.compiler_version`,
   and `builtin.target_name`. There is no `builtin.mode` or
   `builtin.BuildMode`; the `--mode` flag keeps its name. Targets are

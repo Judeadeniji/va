@@ -231,10 +231,8 @@ fn sum(self: *Point): i32 {
 const total = p.sum()           // dot call, receiver first
 ```
 
-`pub` on an item exports it from the module; a package exports only
-what its entry re-exports. Unmarked declarations and methods stay in
-their defining module, and unmarked fields stay in their defining
-package. Types and values live in separate namespaces, so a type and
+`pub` on an item exports it from the module. `pub(package)` limits visibility
+to the package. Types and values live in separate namespaces, so a type and
 a value may share a name.
 
 ## Errors, optionals, unions
@@ -293,9 +291,27 @@ if x is i32 {
 }
 ```
 
-Named member types take the arrow form, `case Point => |p|`, so they cannot
-be confused with a record pattern. Assigning to a narrowed name ends the
-narrowing.
+Named member types take the arrow form, `case Point => |p|`, when they bind
+a payload, so they cannot be confused with a record pattern
+`case Point { x, y }`. Without a payload, `case Point { ... }` is a type
+case when the brace opens the arm body. Assigning to a narrowed name ends
+the narrowing.
+
+Types themselves compare at compile time, and a conditional decided by a
+type only typechecks the taken side:
+
+```va-fragment
+fn describe(T: type, x: T): i32 {
+    if T == i32 { return x + 1 }
+    switch T {
+        case str { return i32(x.len) }
+        else { return 0 }
+    }
+}
+```
+
+`T != str` and `@type_eq(A, B)` are the other spellings. A `switch` over a
+type requires an `else` arm. Chapter 9 teaches the full form.
 
 ## Defer and errdefer
 
@@ -463,7 +479,8 @@ in tags are checked against the declaration.
 
 ## Keywords
 
-Reserved globally, with `test` contextual:
+Reserved globally, with `test` and `package` (inside `pub(package)`)
+contextual:
 
 ```text
 fn var const type struct enum pub return if else

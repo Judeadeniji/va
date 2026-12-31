@@ -68,7 +68,11 @@ a closed, documented set: `@size_of(T)`, `@align_of(T)`,
 `@offset_of(T, field)`, `@int_cast(x)`, `@truncate(x)`, `@bit_cast(x)`,
 `@ptr_cast(x)`, `@byte_swap(x)`, `@clz(x)`, `@ctz(x)`, `@pop_count(x)`,
 `@volatile_load(ptr)`, `@volatile_store(ptr, value)`, `@type_info(T)`,
-`@is_error(x)`, `@name_of(decl)`, and `@variant_of(x)`.
+`@type_eq(A, B)`, `@is_error(x)`, `@name_of(decl)`, and
+`@variant_of(x)`. `@type_eq(A, B)` is the explicit form of the type
+comparison `A == B` (decision 0098): a compile-time bool, nominal
+identity, aliases expanded, re-exports naming the original
+declaration.
 `@name_of(decl): str` returns the last identifier of a declaration
 reference as written, unevaluated (types, functions, bindings, fields,
 variants, methods, module members; a generic instantiation names the
@@ -110,9 +114,20 @@ its own error messages. Compile-time `if` uses the real parser and the real
 type checker, and unreachable branches are still parsed (so they cannot rot
 silently into syntax errors).
 
-**Open sub-questions.** Are unreachable `comptime if` branches type-checked?
-(Proposal: parsed always, type-checked only if reachable, so platform-specific
-code can reference platform-specific symbols.)
+Type comparison extends conditional compilation to generic code
+(decision 0098). An `if` whose condition depends on a type
+(`T == i32`, `@type_eq(T, i32)`, `@size_of(T) == 4`), a `comptime if`
+whose condition is known at compile time, and a `switch` over a type
+typecheck only the taken side or selected arm. Case types in a type
+switch always resolve, duplicates are an error, and an `else` arm is
+required. A plain `if` with an ordinary runtime condition checks
+both branches.
+
+**Open sub-questions.** Resolved for type-dependent and
+compile-time-known conditionals by decision 0098: parsed always,
+type-checked only if reachable, so platform-specific and
+type-specific code can reference symbols that only exist on the side
+that takes it.
 
 ## What is not included
 
