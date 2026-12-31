@@ -471,16 +471,6 @@ only way to get another handle, and callback places cannot escape.
      |
   25 |         return
      |         ^^^^^^
-  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:54:9
-     |
-  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
-     |         ^^^
-  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:57:9
-     |
-  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
-     |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-safe primitives.va; echo $?
   warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
@@ -498,16 +488,6 @@ only way to get another handle, and callback places cannot escape.
      |
   25 |         return
      |         ^^^^^^
-  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:54:9
-     |
-  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
-     |         ^^^
-  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:57:9
-     |
-  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
-     |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast primitives.va; echo $?
   warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
@@ -525,16 +505,6 @@ only way to get another handle, and callback places cannot escape.
      |
   25 |         return
      |         ^^^^^^
-  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:54:9
-     |
-  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
-     |         ^^^
-  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:57:9
-     |
-  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
-     |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-small primitives.va; echo $?
   warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
@@ -552,16 +522,6 @@ only way to get another handle, and callback places cannot escape.
      |
   25 |         return
      |         ^^^^^^
-  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:54:9
-     |
-  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
-     |         ^^^
-  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> primitives.va:57:9
-     |
-  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
-     |         ^^^^
   42
 
   $ cat > mutex_exact.va <<'VAEOF'
