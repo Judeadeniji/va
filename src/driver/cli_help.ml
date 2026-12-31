@@ -27,6 +27,7 @@ let compile_flags =
     "lib";
     "warn";
     "error-limit";
+    "check-deps";
   ]
 
 let info group name summary usage examples flags min_args max_args arg_name =
@@ -206,6 +207,9 @@ let flag_docs =
     ( "output",
       "-o, --output <FILE>  Output path (build/run default: entry file stem, \
        plus .exe on Windows or .wasm for wasm; dump default: stdout)" );
+    ( "check-deps",
+      "--check-deps  Check every declaration in dependencies too, not only \\\n\
+      \       the ones this program reaches" );
     ("filter", "--filter <TEXT>  Only run tests/benches matching TEXT");
     ("check", "--check  Verify only; exit 1 if anything would change");
     ("dry-run", "--dry-run  Show what would happen; write nothing");

@@ -28,6 +28,9 @@ val record_module : t -> stdlib:bool -> unit
 (** Count one module load (a file reached again through another import path
     counts again, because it is checked again). *)
 
+val record_bodies : t -> kept:int -> total:int -> unit
+(** Reachability: function bodies analyzed out of bodies present. *)
+
 val phase_seconds : t -> phase -> float
 val load_seconds : t -> float
 val typecheck_seconds : t -> float

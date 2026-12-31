@@ -36,8 +36,23 @@ let timed profile phase ~stdlib f =
    detection still runs first, and only successful loads are cached.
    Warnings from a shared module are reported once, not once per
    import path. *)
+let demand_covers have want =
+  match (have, want) with
+  | Driver_reach.All, _ -> true
+  | _, Driver_reach.All -> false
+  | Driver_reach.Names have, Driver_reach.Names want ->
+      List.for_all (fun name -> List.mem name have) want
+
+let demand_union a b =
+  match (a, b) with
+  | Driver_reach.All, _ | _, Driver_reach.All -> Driver_reach.All
+  | Driver_reach.Names a, Driver_reach.Names b ->
+      Driver_reach.Names (List.sort_uniq compare (a @ b))
+
 let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
-    ~(target : Target.t) ~visited ~file source =
+    ?(roots = Driver_reach.Check) ?(demand = Driver_reach.All) ?root_package
+    ?(check_deps = false) ?(extra = []) ~(target : Target.t) ~visited ~file
+    source =
   (* Identity is canonical: the entry file spelled relative and the
      same file reached through an import spelled absolute are one
      module, so a cycle is caught at the import that closes it. *)
@@ -49,9 +64,32 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
           %s. Break the circle by moving the shared code into a third file"
          file)
   else
+    let root_package =
+      match root_package with
+      | Some package -> package
+      | None -> Driver_modules.package_identity file
+    in
+    let own = Driver_modules.package_identity file = root_package in
+    let demand =
+      if check_deps || (own && roots = Driver_reach.Check) then Driver_reach.All
+      else demand
+    in
+    let demand =
+      match load_cache with
+      | Some cache -> (
+          match Hashtbl.find_opt cache (canonical_path file) with
+          | Some (cached_demand, _) -> demand_union cached_demand demand
+          | None -> demand)
+      | None -> demand
+    in
     match
       match load_cache with
-      | Some cache -> Hashtbl.find_opt cache (canonical_path file)
+      | Some cache -> (
+          match Hashtbl.find_opt cache (canonical_path file) with
+          | Some (cached_demand, result) when demand_covers cached_demand demand
+            ->
+              Some result
+          | _ -> None)
       | None -> None
     with
     | Some result -> result
@@ -92,6 +130,31 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                expansion flag carries the manifest's sanction to
                cross a package boundary, which a written relative
                import does not have. *)
+            let parsed =
+              timed profile Driver_timing.Parse ~stdlib (fun () ->
+                  Va_syntax.Parser.parse_file_recover target source)
+            in
+            let reach_plan =
+              match parsed with
+              | file_ast, [] ->
+                  Some (Driver_reach.plan ~roots ~own ~demand ~extra file_ast)
+              | _ -> None
+            in
+            (match (profile, reach_plan) with
+            | Some profile, Some plan ->
+                Driver_timing.record_bodies profile
+                  ~kept:plan.Driver_reach.kept_bodies
+                  ~total:plan.Driver_reach.total_bodies
+            | _ -> ());
+            let demand_for literal =
+              match reach_plan with
+              | None -> Driver_reach.All
+              | Some plan ->
+                  List.fold_left
+                    (fun acc (lit, d) ->
+                      if lit = literal then demand_union acc d else acc)
+                    (Driver_reach.Names []) plan.Driver_reach.import_demands
+            in
             let rec load_imports acc = function
               | [] -> Ok (List.rev acc)
               | (orig, written, span) :: rest -> (
@@ -154,37 +217,60 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                              literal)
                                         file)
                           | Ok (Some (path, dep_group)) -> (
-                              match
-                                match source_cache with
-                                | Some cache -> (
-                                    match Hashtbl.find_opt cache path with
-                                    | Some text -> Ok text
-                                    | None -> (
-                                        match read_source path with
-                                        | Ok text ->
-                                            Hashtbl.replace cache path text;
-                                            Ok text
-                                        | Error _ as e -> e))
-                                | None -> read_source path
-                              with
-                              | Error msg -> Error msg
-                              | Ok dep_source -> (
-                                  match
-                                    load_hir ?config ?source_cache ?warning_sink
-                                      ?group:dep_group ?profile ?load_cache
-                                      ~target ~visited:(file :: visited)
-                                      ~file:path dep_source
-                                  with
-                                  | Error msg -> import_error span msg
-                                  | Ok (dep_hir, dep_mirs, dep_imports) ->
-                                      load_imports
-                                        (( orig,
-                                           path,
-                                           dep_hir,
-                                           dep_mirs,
-                                           dep_imports )
-                                        :: acc)
-                                        rest)))))
+                              let dep_own =
+                                Driver_modules.package_identity path
+                                = root_package
+                              in
+                              let dep_demand =
+                                if check_deps then Driver_reach.All
+                                else demand_for literal
+                              in
+                              if
+                                (not dep_own)
+                                && dep_demand = Driver_reach.Names []
+                              then
+                                (* Unused dependency import: existence
+                                   and boundary checks above already
+                                   ran; the package is not loaded. *)
+                                load_imports acc rest
+                              else
+                                match
+                                  match source_cache with
+                                  | Some cache -> (
+                                      match Hashtbl.find_opt cache path with
+                                      | Some text -> Ok text
+                                      | None -> (
+                                          match read_source path with
+                                          | Ok text ->
+                                              Hashtbl.replace cache path text;
+                                              Ok text
+                                          | Error _ as e -> e))
+                                  | None -> read_source path
+                                with
+                                | Error msg -> Error msg
+                                | Ok dep_source -> (
+                                    match
+                                      load_hir ?config ?source_cache
+                                        ?warning_sink ?group:dep_group ?profile
+                                        ?load_cache ~roots ~demand:dep_demand
+                                        ~root_package ~check_deps
+                                        ~extra:
+                                          (match dep_demand with
+                                          | Driver_reach.Names names -> names
+                                          | Driver_reach.All -> extra)
+                                        ~target ~visited:(file :: visited)
+                                        ~file:path dep_source
+                                    with
+                                    | Error msg -> import_error span msg
+                                    | Ok (dep_hir, dep_mirs, dep_imports) ->
+                                        load_imports
+                                          (( orig,
+                                             path,
+                                             dep_hir,
+                                             dep_mirs,
+                                             dep_imports )
+                                          :: acc)
+                                          rest)))))
             in
             match
               load_imports []
@@ -192,21 +278,43 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
             with
             | Error _ as e -> e
             | Ok deps -> (
+                (* A module loaded again under a wider demand replaces
+                   its cache entry; snapshots embedded by earlier
+                   importers must not shadow the wider exports. *)
+                let refresh path hir =
+                  match load_cache with
+                  | Some cache -> (
+                      match Hashtbl.find_opt cache (canonical_path path) with
+                      | Some (_, Ok (fresh, _, _)) -> fresh
+                      | _ -> hir)
+                  | None -> hir
+                in
+                let deps =
+                  List.map
+                    (fun (lit, path, hir, mirs, transitive) ->
+                      (lit, path, refresh path hir, mirs, transitive))
+                    deps
+                in
                 let imports =
                   List.concat_map
                     (fun (lit, path, hir, _, transitive) ->
-                      (lit, path, hir) :: transitive)
+                      (lit, path, hir)
+                      :: List.map
+                           (fun (lit, path, hir) ->
+                             (lit, path, refresh path hir))
+                           transitive)
                     deps
-                in
-                let parsed =
-                  timed profile Driver_timing.Parse ~stdlib (fun () ->
-                      Va_syntax.Parser.parse_file_recover target source)
                 in
                 match
                   timed profile Driver_timing.Typecheck ~stdlib (fun () ->
                       match parsed with
                       | _, (_ :: _ as diags) -> Error diags
                       | file_ast, [] ->
+                          let file_ast =
+                            match reach_plan with
+                            | Some plan -> plan.Driver_reach.file
+                            | None -> file_ast
+                          in
                           Va_hir.lower_parsed_with_imports ~target
                             ~name:(canonical_path file)
                             ~imports:
@@ -430,7 +538,16 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                           in
                           (match load_cache with
                           | Some cache ->
-                              Hashtbl.replace cache (canonical_path file) result
+                              let stored_demand =
+                                match
+                                  Hashtbl.find_opt cache (canonical_path file)
+                                with
+                                | Some (previous, _) ->
+                                    demand_union previous demand
+                                | None -> demand
+                              in
+                              Hashtbl.replace cache (canonical_path file)
+                                (stored_demand, result)
                           | None -> ());
                           result))))
 
@@ -452,11 +569,17 @@ let validate_sanitize (config : Cli.config) =
           exit 2)
     (sanitize_set config)
 
-let compile_source ?config ?profile ?(file = "<input>") ~(target : Target.t)
-    source =
+let compile_source ?config ?profile ?(roots = Driver_reach.Build)
+    ?(file = "<input>") ~(target : Target.t) source =
   match
-    load_hir ?config ?profile ~load_cache:(Hashtbl.create 64) ~target
-      ~visited:[] ~file source
+    load_hir ?config ?profile ~load_cache:(Hashtbl.create 64) ~roots
+      ~demand:
+        (match roots with
+        | Driver_reach.Build -> Driver_reach.Names []
+        | Driver_reach.Check -> Driver_reach.All)
+      ~check_deps:
+        (match config with Some c -> c.Cli.check_deps | None -> false)
+      ~target ~visited:[] ~file source
   with
   | Error _ as e -> e
   | Ok (hir, mirs, _imports) ->
@@ -567,8 +690,9 @@ let dump config =
          ^ "`. Choose a different -o name")
     | _ -> (
         match
-          load_hir ~config ~load_cache:(Hashtbl.create 64) ~target ~visited:[]
-            ~file source
+          load_hir ~config ~load_cache:(Hashtbl.create 64)
+            ~roots:Driver_reach.Build ~demand:(Driver_reach.Names [])
+            ~check_deps:config.Cli.check_deps ~target ~visited:[] ~file source
         with
         | Error msg -> fail config msg
         | Ok (_hir, mirs, _imports) ->
@@ -808,7 +932,9 @@ let check config =
                 | Ok _ -> (
                     match
                       load_hir ~config ~source_cache ~warning_sink ?profile
-                        ~load_cache:(Hashtbl.create 64) ~target ~visited:[]
+                        ~load_cache:(Hashtbl.create 64)
+                        ~roots:Driver_reach.Check
+                        ~check_deps:config.Cli.check_deps ~target ~visited:[]
                         ~file:path source
                     with
                     | Error msg -> Error msg
@@ -907,7 +1033,7 @@ let run_cases config ~bench =
   Driver_runner.run_cases ~validate_sanitize ~target_of_config ~entry_path
     ~read_source ~fail
     ~compile_source:(fun ~config ~file ~target source ->
-      compile_source ~config ~file ~target source)
+      compile_source ~config ~roots:Driver_reach.Check ~file ~target source)
     ~default_output:(fun ~target ~file ->
       Filename.concat
         (Filename.get_temp_dir_name ())

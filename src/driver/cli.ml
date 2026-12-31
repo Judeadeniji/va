@@ -52,6 +52,7 @@ type config = {
   registry : string option;
   verbose : bool;
   quiet : bool;
+  check_deps : bool;
   run_args : string list;
 }
 
@@ -140,6 +141,7 @@ let default_config command =
     registry = None;
     verbose = false;
     quiet = false;
+    check_deps = false;
     run_args = [];
   }
 
@@ -169,6 +171,7 @@ let bool_flags =
   [
     "verbose";
     "quiet";
+    "check-deps";
     "json";
     "release-safe";
     "release-fast";
@@ -231,6 +234,7 @@ let apply_flag config name value =
   | "json" -> { config with message_format = `Json }
   | "verbose" -> { config with verbose = true }
   | "quiet" -> { config with quiet = true }
+  | "check-deps" -> { config with check_deps = true }
   | "target" -> (
       let value = need_value () in
       match Va_base.Target.parse_partial value with

@@ -59,6 +59,7 @@ type config = {
   registry : string option;
   verbose : bool;
   quiet : bool;
+  check_deps : bool;
   run_args : string list;
 }
 

@@ -25,6 +25,8 @@ type t = {
   mutable link : float;
   mutable modules : int;
   mutable modules_stdlib : int;
+  mutable bodies_kept : int;
+  mutable bodies_total : int;
 }
 
 let create () =
@@ -44,6 +46,8 @@ let create () =
     link = 0.0;
     modules = 0;
     modules_stdlib = 0;
+    bodies_kept = 0;
+    bodies_total = 0;
   }
 
 let record t phase ~stdlib seconds =
@@ -70,6 +74,10 @@ let record_module t ~stdlib =
   t.modules <- t.modules + 1;
   if stdlib then t.modules_stdlib <- t.modules_stdlib + 1
 
+let record_bodies t ~kept ~total =
+  t.bodies_kept <- t.bodies_kept + kept;
+  t.bodies_total <- t.bodies_total + total
+
 let phase_seconds t = function
   | Manifest -> t.manifest
   | Load -> t.load
@@ -90,8 +98,8 @@ let format t ~total =
   Printf.sprintf
     "timing (ms): manifest %d, load %d (stdlib %d), parse %d (stdlib %d), \
      typecheck %d (stdlib %d), mir %d (stdlib %d), codegen %d, opt %d, llc %d, \
-     link %d, total %d; module loads %d (stdlib %d)"
+     link %d, total %d; module loads %d (stdlib %d); reached bodies %d/%d"
     (ms t.manifest) (ms t.load) (ms t.load_stdlib) (ms t.parse)
     (ms t.parse_stdlib) (ms t.typecheck) (ms t.typecheck_stdlib) (ms t.mir)
     (ms t.mir_stdlib) (ms t.codegen) (ms t.opt) (ms t.llc) (ms t.link)
-    (ms total) t.modules t.modules_stdlib
+    (ms total) t.modules t.modules_stdlib t.bodies_kept t.bodies_total
