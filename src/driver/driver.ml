@@ -49,10 +49,10 @@ let demand_union a b =
   | Driver_reach.Names a, Driver_reach.Names b ->
       Driver_reach.Names (List.sort_uniq compare (a @ b))
 
-let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
-    ?(roots = Driver_reach.Check) ?(demand = Driver_reach.All) ?root_package
-    ?(check_deps = false) ?(extra = []) ~(target : Target.t) ~visited ~file
-    source =
+let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?group ?profile
+    ?load_cache ?(roots = Driver_reach.Check) ?(demand = Driver_reach.All)
+    ?root_package ?(check_deps = false) ?(extra = []) ~(target : Target.t)
+    ~visited ~file source =
   (* Identity is canonical: the entry file spelled relative and the
      same file reached through an import spelled absolute are one
      module, so a cycle is caught at the import that closes it. *)
@@ -266,9 +266,10 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                                 | Ok dep_source -> (
                                     match
                                       load_hir ?config ?source_cache
-                                        ?warning_sink ?group:dep_group ?profile
-                                        ?load_cache ~roots ~demand:dep_demand
-                                        ~root_package ~check_deps
+                                        ?warning_sink ?diag_sink
+                                        ?group:dep_group ?profile ?load_cache
+                                        ~roots ~demand:dep_demand ~root_package
+                                        ~check_deps
                                         ~extra:
                                           (match dep_demand with
                                           | Driver_reach.Names names -> names
@@ -451,6 +452,35 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                           Driver_diag.apply_warning_policy ~levels config
                             all_warnings
                         in
+                        (* Plain [va check] reports mandatory errors and
+                           enforced lint families; guideline warnings
+                           belong to [va check --lint] (or an explicit
+                           -W<family> / -Werror). Other commands keep
+                           reporting compiler warnings as before. *)
+                        let kept =
+                          match config with
+                          | Some c
+                            when c.Cli.command = Cli.Check && (not c.Cli.lint)
+                                 && (not c.Cli.lint_fix)
+                                 && not (List.mem "error" c.Cli.warn) ->
+                              List.filter
+                                (fun (d : Diagnostic.t) ->
+                                  d.severity = Diagnostic.Error
+                                  ||
+                                  match Lint_family.of_code d.code with
+                                  | None -> true
+                                  | Some family ->
+                                      List.exists
+                                        (fun w ->
+                                          w = family.Lint_family.fname
+                                          || w = Lint_family.group_name)
+                                        c.Cli.warn)
+                                kept
+                          | _ -> kept
+                        in
+                        (match diag_sink with
+                        | Some sink when is_root -> sink := !sink @ kept
+                        | _ -> ());
                         let promoted =
                           promoted
                           || List.exists
@@ -906,154 +936,383 @@ let run_program ?(args = []) ?(color = `Auto) path =
    Sources are read once and shared across targets. Identical
    diagnostics on several targets are reported once with the target
    list attached. No codegen, no linking, no mode multiplication. *)
+(* [va check [PATH...]]: selected files are analysis roots; imports
+   resolve and the dependency graph is analyzed with them. Plain
+   check reports mandatory errors and enforced lint families;
+   [--lint] adds every configured family, [--fix] implies [--lint]
+   and applies verified machine fixes. Summary in batch mode
+   distinguishes selected roots from dependency files. *)
+let count_occurrences needle text =
+  let ln = String.length needle and lt = String.length text in
+  let rec go i acc =
+    if i + ln > lt then acc
+    else if String.sub text i ln = needle then go (i + ln) (acc + 1)
+    else go (i + 1) acc
+  in
+  if ln = 0 then 0 else go 0 0
+
 let check config =
   validate_sanitize config;
-  let path = entry_path config ~command:"check" ~allow_lib:true in
+  let stdin_source = ref None in
+  let selection_errors = ref [] in
+  let batch = ref false in
+  let roots =
+    if List.mem "-" config.Cli.paths then (
+      if List.length config.Cli.paths > 1 then (
+        prerr_endline
+          "error: `va check -` reads stdin alone; it cannot be mixed with \
+           other paths";
+        exit 2);
+      match config.Cli.stdin_path with
+      | None ->
+          prerr_endline
+            "error: `va check -` needs --stdin-path <PATH> to name the stdin \
+             source, for example `va check - --stdin-path main.va`";
+          exit 2
+      | Some path ->
+          stdin_source := Some (In_channel.input_all In_channel.stdin);
+          [ path ])
+    else
+      let paths =
+        List.map
+          (fun path ->
+            if
+              Filename.basename path = "va.toml"
+              && (not config.Cli.lint_fix) && Sys.file_exists path
+            then Filename.dirname path
+            else path)
+          config.Cli.paths
+      in
+      match Driver_select.select ~command:"check" ~paths with
+      | Error msg ->
+          prerr_endline msg;
+          exit 2
+      | Ok selection ->
+          selection_errors := selection.Driver_select.errors;
+          batch := selection.batch;
+          List.iter prerr_endline selection.errors;
+          if selection.batch && not config.Cli.quiet then
+            List.iter
+              (fun path ->
+                prerr_endline ("note: skipped symlinked directory " ^ path))
+              selection.skipped_symlinks;
+          selection.roots
+  in
+  (* [va check --fix va.toml] is the manifest migration the deleted
+     [va fix va.toml] performed. *)
+  let roots =
+    List.filter
+      (fun path ->
+        if Filename.basename path = "va.toml" && config.Cli.lint_fix then (
+          match read_source path with
+          | Error _ ->
+              prerr_endline (Driver_select.missing_message path);
+              selection_errors := path :: !selection_errors;
+              false
+          | Ok text ->
+              let fixed = Driver_package_model.fix_manifest_text text in
+              if config.Cli.dry_run then print_string fixed
+              else if fixed <> text then Driver_package.write_file path fixed;
+              if not config.Cli.quiet then
+                Printf.eprintf "%s manifest fixes in %s\n"
+                  (if config.Cli.dry_run then "would apply" else "applied")
+                  path;
+              false)
+        else true)
+      roots
+  in
+  if roots = [] && !selection_errors = [] then (
+    prerr_endline
+      "error: no entry point found for `va check`. Pass a path, for example \
+       `va check main.va`, or set `entry` in va.toml";
+    exit 2);
   match Driver_target.check_plan config with
   | Error msg -> fail config msg
-  | Ok plan -> (
+  | Ok plan ->
       List.iter prerr_endline plan.Driver_target.plan_notes;
-      match read_source path with
-      | Error msg -> fail config msg
-      | Ok source -> (
-          let source_cache = Hashtbl.create 64 in
-          Hashtbl.replace source_cache path source;
-          let matrix = List.length plan.plan_targets > 1 in
-          let failures = ref [] in
-          let warning_sink = ref [] in
-          List.iter
-            (fun target ->
-              let triple = Target.target_name target in
-              let profile =
-                if
-                  config.Cli.verbose
-                  || Sys.getenv_opt "VA_CHECK_PROFILE" <> None
-                then Some (Driver_timing.create ())
-                else None
-              in
-              let t0 = Unix.gettimeofday () in
-              let manifest_result =
-                Driver_modules.manifest_check ~config ~target path
-              in
-              let t1 = Unix.gettimeofday () in
-              (match profile with
-              | Some profile ->
-                  Driver_timing.record profile Driver_timing.Manifest
-                    ~stdlib:false (t1 -. t0)
-              | None -> ());
-              let result =
-                match manifest_result with
-                | Error msg -> Error msg
-                | Ok _ -> (
-                    match
-                      load_hir ~config ~source_cache ~warning_sink ?profile
-                        ~load_cache:(Hashtbl.create 64)
-                        ~roots:Driver_reach.Check
-                        ~check_deps:config.Cli.check_deps ~target ~visited:[]
-                        ~file:path source
-                    with
-                    | Error msg -> Error msg
-                    | Ok (_hir, mirs, _imports) -> (
-                        if
-                          (* [va check] is typecheck-only by default: no
-                           codegen, so no IR scan. VA_VERIFY_UB_FREE=1
-                           opts into emitting each target's IR and
-                           running the strict verify_ub_free scan on
-                           it, at codegen cost per target. Builds
-                           always scan initial and optimized IR. *)
-                          Sys.getenv_opt "VA_VERIFY_UB_FREE" <> Some "1"
-                        then Ok ()
-                        else
-                          let mir = Driver_merge.merge_mir mirs in
-                          let has_main =
-                            List.exists
-                              (fun (fn : Va_mir.Mir.fn) ->
-                                fn.Va_mir.Mir.fname = "main")
-                              mir.Va_mir.Mir.mfns
-                          in
-                          let mir =
-                            if has_main then Driver_prune.prune_mir mir else mir
-                          in
-                          let ir =
-                            Va_codegen.emit_module ~source:(path, source)
-                              ~debug_info:
-                                (config.Cli.debug_info
-                                || config.Cli.optimize = Target.Debug)
-                              ~sanitize:(sanitize_set config) ~target mir
-                          in
-                          let ir =
-                            if has_main then Driver_prune.prune_ir ir else ir
-                          in
-                          match Va_codegen.check_llvm_ir ir with
-                          | Ok () -> Ok ()
-                          | Error msg ->
-                              Error
-                                (Printf.sprintf
-                                   "error: verify_ub_free failed for %s: \
-                                    %s                                     \
-                                    (this is a compiler bug, please \
-                                    report                                     \
-                                    it)"
-                                   triple msg)))
-              in
-              (match profile with
-              | None -> ()
-              | Some profile ->
-                  let total = (Unix.gettimeofday () -. t0) *. 1000.0 in
-                  let manifest = (t1 -. t0) *. 1000.0 in
-                  let load = Driver_timing.load_seconds profile *. 1000.0 in
-                  let typecheck =
-                    Driver_timing.typecheck_seconds profile *. 1000.0
+      let roots =
+        List.filter
+          (fun path ->
+            !stdin_source <> None
+            || List.exists
+                 (fun target -> Discovery.accepts target path)
+                 plan.plan_targets)
+          roots
+      in
+      let matrix = List.length plan.plan_targets > 1 in
+      let failures = ref [] in
+      let warning_sink = ref [] in
+      let dependencies = ref [] in
+      let fixes_applied = ref 0 in
+      let fixes_unfixable = ref 0 in
+      let run_root config path source =
+        let source_cache = Hashtbl.create 64 in
+        Hashtbl.replace source_cache path source;
+        let diag_sink = ref [] in
+        List.iter
+          (fun target ->
+            let triple = Target.target_name target in
+            let profile =
+              if config.Cli.verbose || Sys.getenv_opt "VA_CHECK_PROFILE" <> None
+              then Some (Driver_timing.create ())
+              else None
+            in
+            let t0 = Unix.gettimeofday () in
+            let manifest_result =
+              Driver_modules.manifest_check ~config ~target path
+            in
+            let t1 = Unix.gettimeofday () in
+            (match profile with
+            | Some profile ->
+                Driver_timing.record profile Driver_timing.Manifest
+                  ~stdlib:false (t1 -. t0)
+            | None -> ());
+            let result =
+              match manifest_result with
+              | Error msg -> Error msg
+              | Ok _ -> (
+                  match
+                    load_hir ~config ~source_cache ~warning_sink ~diag_sink
+                      ?profile ~load_cache:(Hashtbl.create 64)
+                      ~roots:Driver_reach.Check
+                      ~check_deps:config.Cli.check_deps ~target ~visited:[]
+                      ~file:path source
+                  with
+                  | Error msg -> Error msg
+                  | Ok (_hir, mirs, imports) -> (
+                      List.iter
+                        (fun (_, dep_path, _) ->
+                          let key = canonical_path dep_path in
+                          if
+                            (not (List.mem key !dependencies))
+                            && not
+                                 (List.exists
+                                    (fun root -> canonical_path root = key)
+                                    roots)
+                          then dependencies := key :: !dependencies)
+                        imports;
+                      if Sys.getenv_opt "VA_VERIFY_UB_FREE" <> Some "1" then
+                        Ok ()
+                      else
+                        let mir = Driver_merge.merge_mir mirs in
+                        let has_main =
+                          List.exists
+                            (fun (fn : Va_mir.Mir.fn) ->
+                              fn.Va_mir.Mir.fname = "main")
+                            mir.Va_mir.Mir.mfns
+                        in
+                        let mir =
+                          if has_main then Driver_prune.prune_mir mir else mir
+                        in
+                        let ir =
+                          Va_codegen.emit_module ~source:(path, source)
+                            ~debug_info:
+                              (config.Cli.debug_info
+                              || config.Cli.optimize = Target.Debug)
+                            ~sanitize:(sanitize_set config) ~target mir
+                        in
+                        let ir =
+                          if has_main then Driver_prune.prune_ir ir else ir
+                        in
+                        match Va_codegen.check_llvm_ir ir with
+                        | Ok () -> Ok ()
+                        | Error msg ->
+                            Error
+                              (Printf.sprintf
+                                 "error: verify_ub_free failed for %s: %s \
+                                  (this is a compiler bug, please report it)"
+                                 triple msg)))
+            in
+            (match profile with
+            | None -> ()
+            | Some profile ->
+                let total = (Unix.gettimeofday () -. t0) *. 1000.0 in
+                let manifest = (t1 -. t0) *. 1000.0 in
+                let load = Driver_timing.load_seconds profile *. 1000.0 in
+                let typecheck =
+                  Driver_timing.typecheck_seconds profile *. 1000.0
+                in
+                let mir = Driver_timing.mir_seconds profile *. 1000.0 in
+                let other =
+                  max 0.0 (total -. manifest -. load -. typecheck -. mir)
+                in
+                if Sys.getenv_opt "VA_CHECK_PROFILE" <> None then
+                  Printf.eprintf
+                    "profile %s manifest %.1fms load %.1fms typecheck %.1fms \
+                     mir %.1fms other %.1fms total %.1fms\n\
+                     %!"
+                    triple manifest load typecheck mir other total;
+                if config.Cli.verbose then
+                  prerr_endline
+                    ((if matrix then triple ^ " " else "")
+                    ^ Driver_timing.format profile
+                        ~total:(Unix.gettimeofday () -. t0)));
+            match result with
+            | Ok () ->
+                if matrix && not config.Cli.quiet then
+                  Printf.printf "check %s ok\n%!" triple
+            | Error msg -> failures := (triple, msg) :: !failures)
+          plan.plan_targets;
+        !diag_sink
+      in
+      List.iter
+        (fun path ->
+          let source_result =
+            match !stdin_source with
+            | Some source -> Ok source
+            | None -> read_source path
+          in
+          match source_result with
+          | Error _ ->
+              prerr_endline (Driver_select.missing_message path);
+              selection_errors := path :: !selection_errors
+          | Ok source ->
+              if config.Cli.lint_fix then (
+                if !stdin_source = None && not config.Cli.dry_run then
+                  Driver_tooling.fix_methods
+                    { config with Cli.source = Some path };
+                let source =
+                  if !stdin_source = None && not config.Cli.dry_run then
+                    match read_source path with
+                    | Ok reread -> reread
+                    | Error _ -> source
+                  else source
+                in
+                (* First pass quietly collects fixable diagnostics; the
+                   second pass on the fixed source is the verification
+                   and reports what remains, fixable or not. *)
+                let failures_before = List.length !failures in
+                let sink_before = List.length !warning_sink in
+                let diags = run_root config path source in
+                let fixable =
+                  List.filter (fun (d : Diagnostic.t) -> d.fix <> None) diags
+                in
+                let fixed, applied =
+                  Driver_tooling.apply_fixes source fixable
+                in
+                fixes_applied := !fixes_applied + applied;
+                let unfixable =
+                  List.filter
+                    (fun (d : Diagnostic.t) ->
+                      d.fix = None && Va_base.Lint_family.of_code d.code <> None)
+                    diags
+                in
+                if applied > 0 && fixed <> source then (
+                  (* Roll back first-pass failures: the fixed source
+                     gets the final word. *)
+                  failures :=
+                    List.filteri
+                      (fun i _ -> i >= List.length !failures - failures_before)
+                      !failures;
+                  warning_sink :=
+                    List.filteri (fun i _ -> i < sink_before) !warning_sink;
+                  if !stdin_source = None && not config.Cli.dry_run then
+                    Out_channel.with_open_bin path (fun oc ->
+                        Out_channel.output_string oc fixed);
+                  if not config.Cli.quiet then
+                    Printf.eprintf "%s %d fix%s in %s\n"
+                      (if config.Cli.dry_run then "would apply" else "applied")
+                      applied
+                      (if applied = 1 then "" else "es")
+                      path;
+                  let remaining = run_root config path fixed in
+                  let remaining_unfixable =
+                    List.filter
+                      (fun (d : Diagnostic.t) ->
+                        d.fix = None
+                        && Va_base.Lint_family.of_code d.code <> None)
+                      remaining
                   in
-                  let mir = Driver_timing.mir_seconds profile *. 1000.0 in
-                  let other =
-                    max 0.0 (total -. manifest -. load -. typecheck -. mir)
-                  in
-                  if Sys.getenv_opt "VA_CHECK_PROFILE" <> None then
-                    Printf.eprintf
-                      "profile %s manifest %.1fms load %.1fms typecheck %.1fms \
-                       mir %.1fms other %.1fms total %.1fms\n\
-                       %!"
-                      triple manifest load typecheck mir other total;
-                  if config.Cli.verbose then
-                    prerr_endline
-                      ((if matrix then triple ^ " " else "")
-                      ^ Driver_timing.format profile
-                          ~total:(Unix.gettimeofday () -. t0)));
-              match result with
-              | Ok () ->
-                  if matrix && not config.Cli.quiet then
-                    Printf.printf "check %s ok\n%!" triple
-              | Error msg -> failures := (triple, msg) :: !failures)
-            plan.plan_targets;
-          List.iter
-            (fun text ->
-              match config.Cli.message_format with
-              | `Json -> prerr_endline text
-              | `Human -> Driver_style.print_diagnostic config.Cli.color text)
-            !warning_sink;
-          match List.rev !failures with
-          | [] -> ()
-          | failures ->
-              let grouped =
-                List.fold_left
-                  (fun acc (triple, msg) ->
-                    match List.assoc_opt msg acc with
-                    | Some triples ->
-                        (msg, triples @ [ triple ]) :: List.remove_assoc msg acc
-                    | None -> acc @ [ (msg, [ triple ]) ])
-                  [] failures
-              in
-              List.iter
-                (fun (msg, triples) ->
-                  if matrix then
-                    prerr_endline
-                      ("check " ^ String.concat ", " triples ^ " failed:");
-                  match config.Cli.message_format with
-                  | `Json -> prerr_endline msg
-                  | `Human -> Driver_style.print_diagnostic config.Cli.color msg)
-                grouped;
-              exit 1))
+                  fixes_unfixable :=
+                    !fixes_unfixable + List.length remaining_unfixable;
+                  List.iter
+                    (fun (d : Diagnostic.t) ->
+                      if not config.Cli.quiet then
+                        Printf.eprintf
+                          "note: no machine fix for %s in %s; fix it by hand\n"
+                          d.code path)
+                    remaining_unfixable)
+                else (
+                  fixes_unfixable := !fixes_unfixable + List.length unfixable;
+                  List.iter
+                    (fun (d : Diagnostic.t) ->
+                      if not config.Cli.quiet then
+                        Printf.eprintf
+                          "note: no machine fix for %s in %s; fix it by hand\n"
+                          d.code path)
+                    unfixable))
+              else ignore (run_root config path source))
+        roots;
+      List.iter
+        (fun text ->
+          match config.Cli.message_format with
+          | `Json -> prerr_endline text
+          | `Human -> Driver_style.print_diagnostic config.Cli.color text)
+        !warning_sink;
+      let failures = List.rev !failures in
+      let grouped =
+        List.fold_left
+          (fun acc (triple, msg) ->
+            match List.assoc_opt msg acc with
+            | Some triples ->
+                (msg, triples @ [ triple ]) :: List.remove_assoc msg acc
+            | None -> acc @ [ (msg, [ triple ]) ])
+          [] failures
+      in
+      let shown_errors = ref 0 in
+      let truncated = ref false in
+      List.iter
+        (fun (msg, triples) ->
+          let count =
+            max 1
+              (count_occurrences "error[" msg
+              + count_occurrences "\"severity\":\"error\"" msg)
+          in
+          if
+            config.Cli.error_limit > 0
+            && !shown_errors >= config.Cli.error_limit
+          then truncated := true
+          else (
+            shown_errors := !shown_errors + count;
+            if matrix then
+              prerr_endline ("check " ^ String.concat ", " triples ^ " failed:");
+            match config.Cli.message_format with
+            | `Json -> prerr_endline msg
+            | `Human -> Driver_style.print_diagnostic config.Cli.color msg))
+        grouped;
+      let warning_count =
+        List.fold_left
+          (fun acc text ->
+            acc
+            + count_occurrences "warning[" text
+            + count_occurrences "\"severity\":\"warning\"" text)
+          0 !warning_sink
+      in
+      let error_count =
+        List.fold_left
+          (fun acc (_, msg) ->
+            acc
+            + max 1
+                (count_occurrences "error[" msg
+                + count_occurrences "\"severity\":\"error\"" msg))
+          0 failures
+      in
+      if !batch && not config.Cli.quiet then
+        Printf.eprintf
+          "check: %d selected, %d dependencies, %d errors, %d warnings%s%s\n"
+          (List.length roots)
+          (List.length !dependencies)
+          error_count warning_count
+          (if config.Cli.lint_fix then
+             Printf.sprintf ", %d fixes %s, %d unfixable" !fixes_applied
+               (if config.Cli.dry_run then "previewed" else "applied")
+               !fixes_unfixable
+           else "")
+          (if !truncated then
+             "; diagnostics truncated by --error-limit (pass --error-limit=0 \
+              to show all)"
+           else "");
+      if !selection_errors <> [] then exit 2 else if failures <> [] then exit 1
 
 let explain config =
   match config.Cli.source with
