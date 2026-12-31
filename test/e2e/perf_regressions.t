@@ -785,7 +785,7 @@ ordinary calls, so the cleanup still runs once per logical call.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast tailrec.va
-  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
      --> tailrec.va:10:5
      |
   10 |     return
@@ -797,7 +797,7 @@ ordinary calls, so the cleanup still runs once per logical call.
      |     ^^^^^^
   50000005000000 1001
   $ ../../src/main.exe run tailrec.va
-  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
      --> tailrec.va:10:5
      |
   10 |     return
@@ -836,7 +836,7 @@ same element in every mode.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast checked_loop.va
-  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
     --> checked_loop.va:9:5
     |
   9 |     return
@@ -848,7 +848,7 @@ same element in every mode.
      |     ^^^^^^
   -512 1023
   $ ../../src/main.exe run checked_loop.va
-  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
     --> checked_loop.va:9:5
     |
   9 |     return
