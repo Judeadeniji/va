@@ -1,0 +1,237 @@
+open Va_base
+module Ast = Va_syntax.Ast
+
+let rec int_literal (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_literal lit when lit.lkind = Ast.Lit_int ->
+      let text = String.concat "" (String.split_on_char '_' lit.ltext) in
+      int_of_string_opt text
+  | Ast.Expr_unary (Ast.Neg, inner) ->
+      Option.map (fun n -> -n) (int_literal inner)
+  | _ -> None
+
+let bool_literal (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_literal lit when lit.lkind = Ast.Lit_bool ->
+      if lit.ltext = "true" then Some true
+      else if lit.ltext = "false" then Some false
+      else None
+  | _ -> None
+
+let constant_condition (e : Ast.expr) =
+  match bool_literal e with
+  | Some b -> Some b
+  | None -> (
+      match e.edesc with
+      | Ast.Expr_binary (op, a, b) -> (
+          match (int_literal a, int_literal b) with
+          | Some x, Some y -> (
+              match op with
+              | Ast.Eq -> Some (x = y)
+              | Ast.Not_eq -> Some (x <> y)
+              | Ast.Lt -> Some (x < y)
+              | Ast.Le -> Some (x <= y)
+              | Ast.Gt -> Some (x > y)
+              | Ast.Ge -> Some (x >= y)
+              | _ -> None)
+          | _ -> (
+              match (bool_literal a, bool_literal b) with
+              | Some x, Some y -> (
+                  match op with
+                  | Ast.Eq -> Some (x = y)
+                  | Ast.Not_eq -> Some (x <> y)
+                  | Ast.And -> Some (x && y)
+                  | Ast.Or -> Some (x || y)
+                  | _ -> None)
+              | _ -> None))
+      | Ast.Expr_unary (Ast.Not, inner) -> Option.map not (bool_literal inner)
+      | _ -> None)
+
+(* [x != null] / [x == null] as (name, is_not_null_test). *)
+let null_test (e : Ast.expr) =
+  let name_of = function
+    | { Ast.edesc = Ast.Expr_name [ id ]; _ } -> Some id.name
+    | _ -> None
+  in
+  match e.edesc with
+  | Ast.Expr_binary (Ast.Not_eq, a, { Ast.edesc = Ast.Expr_null; _ }) ->
+      Option.map (fun n -> (n, true)) (name_of a)
+  | Ast.Expr_binary (Ast.Not_eq, { Ast.edesc = Ast.Expr_null; _ }, b) ->
+      Option.map (fun n -> (n, true)) (name_of b)
+  | Ast.Expr_binary (Ast.Eq, a, { Ast.edesc = Ast.Expr_null; _ }) ->
+      Option.map (fun n -> (n, false)) (name_of a)
+  | Ast.Expr_binary (Ast.Eq, { Ast.edesc = Ast.Expr_null; _ }, b) ->
+      Option.map (fun n -> (n, false)) (name_of b)
+  | _ -> None
+
+let block_text (blk : Ast.block) =
+  String.concat "\n" (List.map Va_syntax.Ast_pp.stmt_to_string blk.bstmts)
+
+(* Names read by an expression, for dead-store and loop-progress. *)
+let rec expr_reads (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_name (id :: _) -> [ id.name ]
+  | Ast.Expr_name [] -> []
+  | Ast.Expr_binary (_, a, b) -> expr_reads a @ expr_reads b
+  | Ast.Expr_unary (_, a) -> expr_reads a
+  | Ast.Expr_call (callee, args) ->
+      expr_reads callee
+      @ List.concat_map (fun (a : Ast.arg) -> expr_reads a.arg_expr) args
+  | Ast.Expr_field (base, _) | Ast.Expr_tuple_index (base, _) -> expr_reads base
+  | Ast.Expr_index (base, index) -> expr_reads base @ expr_reads index
+  | Ast.Expr_slice (base, lo, hi, _) ->
+      expr_reads base
+      @ Option.value ~default:[] (Option.map expr_reads lo)
+      @ Option.value ~default:[] (Option.map expr_reads hi)
+  | Ast.Expr_range (lo, hi, _) ->
+      Option.value ~default:[] (Option.map expr_reads lo)
+      @ Option.value ~default:[] (Option.map expr_reads hi)
+  | Ast.Expr_propagate a | Ast.Expr_unwrap_optional a -> expr_reads a
+  | Ast.Expr_list elems -> List.concat_map expr_reads elems
+  | Ast.Expr_vec (_, elems) -> List.concat_map expr_reads elems
+  | Ast.Expr_record (_, fields) ->
+      List.concat_map (fun (_, fe) -> expr_reads fe) fields
+  | Ast.Expr_intrinsic (_, args) -> List.concat_map expr_reads args
+  | Ast.Expr_asm (_, operands) ->
+      List.concat_map (fun (oe, _) -> expr_reads oe) operands
+  | Ast.Expr_block _ | Ast.Expr_if _ | Ast.Expr_switch _ | Ast.Expr_while _
+  | Ast.Expr_closure _ | Ast.Expr_type _ | Ast.Expr_unsafe _
+  | Ast.Expr_comptime _ | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _
+  | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_invalid ->
+      []
+
+let rec block_has_call (blk : Ast.block) = List.exists stmt_has_call blk.bstmts
+
+and stmt_has_call (s : Ast.stmt) =
+  match s.sdesc with
+  | Ast.Stmt_expr e | Ast.Stmt_defer e | Ast.Stmt_errdefer e -> expr_has_call e
+  | Ast.Stmt_assign (_, _, e) -> expr_has_call e
+  | Ast.Stmt_return e | Ast.Stmt_break (_, e) ->
+      Option.value ~default:false (Option.map expr_has_call e)
+  | Ast.Stmt_for (_, _, iter, body) -> expr_has_call iter || block_has_call body
+  | Ast.Stmt_decl _ | Ast.Stmt_continue _ | Ast.Stmt_invalid -> false
+
+and expr_has_call (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_call _ | Ast.Expr_intrinsic _ | Ast.Expr_asm _ | Ast.Expr_closure _
+  | Ast.Expr_unsafe _ | Ast.Expr_comptime _ ->
+      true
+  | Ast.Expr_binary (_, a, b) -> expr_has_call a || expr_has_call b
+  | Ast.Expr_unary (_, a) -> expr_has_call a
+  | Ast.Expr_field (base, _) | Ast.Expr_tuple_index (base, _) ->
+      expr_has_call base
+  | Ast.Expr_index (base, index) -> expr_has_call base || expr_has_call index
+  | Ast.Expr_slice (base, lo, hi, _) ->
+      expr_has_call base
+      || Option.value ~default:false (Option.map expr_has_call lo)
+      || Option.value ~default:false (Option.map expr_has_call hi)
+  | Ast.Expr_range (lo, hi, _) ->
+      Option.value ~default:false (Option.map expr_has_call lo)
+      || Option.value ~default:false (Option.map expr_has_call hi)
+  | Ast.Expr_propagate a | Ast.Expr_unwrap_optional a -> expr_has_call a
+  | Ast.Expr_list elems -> List.exists expr_has_call elems
+  | Ast.Expr_vec (_, elems) -> List.exists expr_has_call elems
+  | Ast.Expr_record (_, fields) ->
+      List.exists (fun (_, fe) -> expr_has_call fe) fields
+  | Ast.Expr_block blk -> block_has_call blk
+  | Ast.Expr_if ife -> (
+      expr_has_call ife.if_cond || block_has_call ife.if_then
+      ||
+      match ife.if_else with
+      | Some (Ast.Else_block b) -> block_has_call b
+      | Some (Ast.Else_if e) -> expr_has_call e
+      | None -> false)
+  | Ast.Expr_switch (scrut, arms) ->
+      expr_has_call scrut
+      || List.exists (fun (arm : Ast.arm) -> block_has_call arm.arm_body) arms
+  | Ast.Expr_while (_, cond, _, body) ->
+      expr_has_call cond || block_has_call body
+  | Ast.Expr_name _ | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _
+  | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_type _ | Ast.Expr_invalid ->
+      false
+
+let rec block_writes (blk : Ast.block) = List.concat_map stmt_writes blk.bstmts
+
+and stmt_writes (s : Ast.stmt) =
+  match s.sdesc with
+  | Ast.Stmt_assign (target, _, _) -> (
+      match target with
+      | Ast.Target_expr { Ast.edesc = Ast.Expr_name [ id ]; _ } -> [ id.name ]
+      | Ast.Target_expr { Ast.edesc = Ast.Expr_field (base, _); _ } ->
+          expr_reads base
+      | Ast.Target_expr { Ast.edesc = Ast.Expr_index (base, _); _ } ->
+          expr_reads base
+      | Ast.Target_expr _ | Ast.Target_pattern _ -> [])
+  | Ast.Stmt_expr e -> expr_writes e
+  | Ast.Stmt_for (_, _, _, body) -> block_writes body
+  | Ast.Stmt_decl _ | Ast.Stmt_return _ | Ast.Stmt_break _ | Ast.Stmt_continue _
+  | Ast.Stmt_defer _ | Ast.Stmt_errdefer _ | Ast.Stmt_invalid ->
+      []
+
+and expr_writes (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_block blk | Ast.Expr_unsafe blk | Ast.Expr_comptime blk ->
+      block_writes blk
+  | Ast.Expr_if ife -> (
+      block_writes ife.if_then
+      @
+      match ife.if_else with
+      | Some (Ast.Else_block b) -> block_writes b
+      | Some (Ast.Else_if e) -> expr_writes e
+      | None -> [])
+  | Ast.Expr_switch (_, arms) ->
+      List.concat_map (fun (arm : Ast.arm) -> block_writes arm.arm_body) arms
+  | Ast.Expr_while (_, _, _, body) -> block_writes body
+  | Ast.Expr_binary _ | Ast.Expr_unary _ | Ast.Expr_call _ | Ast.Expr_field _
+  | Ast.Expr_index _ | Ast.Expr_slice _ | Ast.Expr_range _
+  | Ast.Expr_propagate _ | Ast.Expr_unwrap_optional _ | Ast.Expr_list _
+  | Ast.Expr_vec _ | Ast.Expr_record _ | Ast.Expr_closure _
+  | Ast.Expr_intrinsic _ | Ast.Expr_type _ | Ast.Expr_asm _ | Ast.Expr_name _
+  | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _ | Ast.Expr_tuple_index _
+  | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_invalid ->
+      []
+
+let block_has_exit (blk : Ast.block) =
+  let rec stmt_exit (s : Ast.stmt) =
+    match s.sdesc with
+    | Ast.Stmt_break _ | Ast.Stmt_return _ -> true
+    | Ast.Stmt_expr e -> expr_exit e
+    | Ast.Stmt_for (_, _, _, _) -> false
+    | Ast.Stmt_decl _ | Ast.Stmt_assign _ | Ast.Stmt_continue _
+    | Ast.Stmt_defer _ | Ast.Stmt_errdefer _ | Ast.Stmt_invalid ->
+        false
+  and expr_exit (e : Ast.expr) =
+    match e.edesc with
+    | Ast.Expr_block blk | Ast.Expr_unsafe blk | Ast.Expr_comptime blk ->
+        List.exists stmt_exit blk.bstmts
+    | Ast.Expr_if ife -> (
+        List.exists stmt_exit ife.if_then.bstmts
+        ||
+        match ife.if_else with
+        | Some (Ast.Else_block b) -> List.exists stmt_exit b.bstmts
+        | Some (Ast.Else_if e) -> expr_exit e
+        | None -> false)
+    | Ast.Expr_switch (_, arms) ->
+        List.exists
+          (fun (arm : Ast.arm) -> List.exists stmt_exit arm.arm_body.bstmts)
+          arms
+    | Ast.Expr_binary _ | Ast.Expr_unary _ | Ast.Expr_call _ | Ast.Expr_field _
+    | Ast.Expr_index _ | Ast.Expr_slice _ | Ast.Expr_range _
+    | Ast.Expr_propagate _ | Ast.Expr_unwrap_optional _ | Ast.Expr_list _
+    | Ast.Expr_vec _ | Ast.Expr_record _ | Ast.Expr_while _ | Ast.Expr_closure _
+    | Ast.Expr_intrinsic _ | Ast.Expr_type _ | Ast.Expr_asm _ | Ast.Expr_name _
+    | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _ | Ast.Expr_tuple_index _
+    | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_invalid ->
+        false
+  in
+  List.exists stmt_exit blk.bstmts
+
+let range_interval (pat : Ast.pattern) =
+  match pat.pat_desc with
+  | Ast.Pat_range (lo, hi, inclusive) -> (
+      match (int_literal lo, int_literal hi) with
+      | Some a, Some b -> Some (a, if inclusive then b else b - 1)
+      | _ -> None)
+  | Ast.Pat_literal lit when lit.lkind = Ast.Lit_int ->
+      Option.map (fun n -> (n, n)) (int_of_string_opt lit.ltext)
+  | _ -> None

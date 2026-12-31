@@ -454,6 +454,31 @@ let registry =
       "This is marked deprecated, meaning it still works but should not be \
        used in new code. Follow the replacement named in the warning, or add \
        #[allow(deprecated)] above the function if you must keep using it." );
+    ( "W0004",
+      "This assigned value is overwritten before anything reads it. \
+       Remove        the assignment, or read the value before replacing it." );
+    ( "W0005",
+      "This condition always has the same outcome, or an earlier check        \
+       already settled it. Remove the redundant check or fix the condition." );
+    ( "W0006",
+      "This binding shadows an outer binding with the same name, so \
+       reads        below refer to the inner one. Rename one of them." );
+    ( "W0007",
+      "These branches do exactly the same thing, so the choice between        \
+       them has no effect. Merge them or fix one branch." );
+    ( "W0008",
+      "This switch arm can never match because an earlier arm covers \
+       every        value it matches. Remove it or narrow the earlier arm." );
+    ( "W0009",
+      "Assigning a variable to itself does nothing. Remove the assignment." );
+    ( "W0010",
+      "Nothing in this loop body can change the condition or leave the        \
+       loop, so it either never runs or never ends. Change the \
+       condition        variable, or add a break." );
+    ( "W0011",
+      "A defer inside a loop registers another deferred call on every        \
+       iteration, and all of them run when the function returns. Move \
+       it        out of the loop if that is not intended." );
     ( "W0001",
       "This is declared but never used. Remove it, or rename it with a leading \
        underscore like `_x` if it is intentional." );

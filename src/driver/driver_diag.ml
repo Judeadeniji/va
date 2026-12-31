@@ -164,6 +164,14 @@ let warning_name_of_code = function
   | "W0001" -> Some "unused"
   | "W0503" -> Some "unreachable"
   | "W0002" -> Some "deprecated"
+  | "W0004" -> Some "dead_store"
+  | "W0005" -> Some "constant_condition"
+  | "W0006" -> Some "shadow"
+  | "W0007" -> Some "identical_branches"
+  | "W0008" -> Some "unreachable_arm"
+  | "W0009" -> Some "self_assignment"
+  | "W0010" -> Some "loop_progress"
+  | "W0011" -> Some "defer_in_loop"
   | _ -> None
 
 let apply_warning_policy (config : Cli.config option) diags =
@@ -175,7 +183,21 @@ let apply_warning_policy (config : Cli.config option) diags =
     List.filter
       (fun d ->
         match warning_name_of_code d.Diagnostic.code with
-        | Some name -> not (disabled name)
+        | Some name ->
+            not
+              (disabled name
+              || disabled "lint"
+                 && List.mem name
+                      [
+                        "dead_store";
+                        "constant_condition";
+                        "shadow";
+                        "identical_branches";
+                        "unreachable_arm";
+                        "self_assignment";
+                        "loop_progress";
+                        "defer_in_loop";
+                      ])
         | None -> true)
       diags
   in

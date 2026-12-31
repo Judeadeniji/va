@@ -296,6 +296,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                           @
                           if is_root then
                             Driver_unused.unused_warnings target source
+                            @ Driver_lint.lint_warnings target source
                           else []
                         in
                         let kept, promoted =

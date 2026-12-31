@@ -111,6 +111,7 @@ let unused_warnings_of_file (file : Va_syntax.Ast.file) =
   and walk_item (item : Ast.item) =
     match item.idesc with
     | Ast.Item_fn f ->
+        Option.iter walk_ty f.fowner;
         walk_sig f.fsig;
         Option.iter walk_block f.fbody
     | Ast.Item_struct s ->
@@ -217,6 +218,21 @@ let unused_warnings_of_file (file : Va_syntax.Ast.file) =
                     ^ id.name ^ "`");
                 ]
             | _ -> [])
+        | Ast.Item_struct s
+          when s.svis = Ast.Private
+               && (not (String.starts_with ~prefix:"_" s.sname.name))
+               && not (is_used s.sname.name s.sname.nspan) ->
+            [ warn s.sname.nspan ("unused type `" ^ s.sname.name ^ "`") ]
+        | Ast.Item_enum e
+          when e.evis = Ast.Private
+               && (not (String.starts_with ~prefix:"_" e.ename.name))
+               && not (is_used e.ename.name e.ename.nspan) ->
+            [ warn e.ename.nspan ("unused type `" ^ e.ename.name ^ "`") ]
+        | Ast.Item_type_alias a
+          when a.tvis = Ast.Private
+               && (not (String.starts_with ~prefix:"_" a.tname.name))
+               && not (is_used a.tname.name a.tname.nspan) ->
+            [ warn a.tname.nspan ("unused type `" ^ a.tname.name ^ "`") ]
         | _ -> [])
     file.fitems
 
