@@ -37,19 +37,36 @@ let import_literal_of (b : A.binding) =
       else None
   | _ -> None
 
-(* The receiver type of a method. Generic methods put type parameters
-   first ([fn push(T: type, self: *List(T), ...)]), so [self] is not
-   always the first parameter. *)
-let self_type (sig_ : A.fn_sig) =
-  List.find_map
+(* The receiver type of a method: [self] as the first parameter after
+   any type parameters ([fn List(T).push(T: type, self: *List(T), ...)]
+   and the plain [fn sum(self: Point)] alike). A [self] later in the
+   list is an ordinary parameter: backdrop-first
+   [fn read(bd, self: File, buf)] is a plain function, and offering
+   [file.read] would complete a call the compiler rejects. *)
+let first_value_param (sig_ : A.fn_sig) =
+  List.find_opt
     (fun (param : A.param) ->
-      match param with
-      | { A.pdesc = A.Param_name { A.name = "self"; _ }; pty = Some t; _ } -> (
-          match type_path t with
-          | Some path -> Some (List.hd (List.rev path))
-          | None -> None)
-      | _ -> None)
+      match param.pty with
+      | Some t -> type_path t <> Some [ "type" ]
+      | None -> true)
     sig_.params
+
+let param_type_name (param : A.param) =
+  match param.pty with
+  | Some t -> (
+      match type_path t with
+      | Some path -> Some (List.hd (List.rev path))
+      | None -> None)
+  | None -> None
+
+let self_type (sig_ : A.fn_sig) =
+  match first_value_param sig_ with
+  | Some ({ A.pdesc = A.Param_name { A.name = "self"; _ }; _ } as param) ->
+      param_type_name param
+  | Some _ | None -> None
+
+let first_type (sig_ : A.fn_sig) =
+  Option.bind (first_value_param sig_) param_type_name
 
 let rec chain_of_expr (e : A.expr) =
   match e.edesc with
@@ -161,7 +178,7 @@ let binding_decls ~uri ~full ~doc (b : A.binding) =
       | Some literal ->
           make ~uri ~kind:KModule ~name:id.name ~span:id.nspan ~full
             ~detail:("const " ^ id.name ^ " = @import(\"" ^ literal ^ "\")")
-            ~doc ~pub:(is_pub b.bvis) ~import:literal ()
+            ~doc ~pub:(is_pub b.bvis) ~pkg:(is_pkg b.bvis) ~import:literal ()
       | None ->
           (* A closure binding carries its return type, so a call
              through it can be typed. An unannotated binding carries
@@ -195,8 +212,9 @@ let binding_decls ~uri ~full ~doc (b : A.binding) =
                       kind_word ^ " " ^ id.name ^ " = " ^ rendered
                   | None -> kind_word ^ " " ^ id.name)
               | _ -> kind_word ^ " " ^ id.name)
-            ~doc ~pub:(is_pub b.bvis) ~annotated:(b.bty <> None)
-            ~params:closure_params ~param_spans:closure_param_spans
+            ~doc ~pub:(is_pub b.bvis) ~pkg:(is_pkg b.bvis)
+            ~annotated:(b.bty <> None) ~params:closure_params
+            ~param_spans:closure_param_spans
             ?ty:
               (match Option.bind b.bty type_path with
               | Some _ as annotated -> annotated
@@ -324,10 +342,10 @@ let declarations_uncached ~uri target text =
           [
             make ~uri ~kind:KFn ~name:f.fname.name ~span:f.fname.nspan
               ~full:item.ispan ~detail ~hover ~doc ~pub:(is_pub f.fvis)
-              ~annotated:(f.fsig.ret <> None) ~params ~children
-              ~param_spans:(param_spans f.fsig)
+              ~pkg:(is_pkg f.fvis) ~annotated:(f.fsig.ret <> None) ~params
+              ~children ~param_spans:(param_spans f.fsig)
               ?ty:(Option.bind f.fsig.ret type_path)
-              ?self:(self_type f.fsig)
+              ?self:(self_type f.fsig) ?first:(first_type f.fsig)
               ?method_:
                 (match f.fowner with
                 | Some _ -> Some f.fname.name
@@ -371,7 +389,7 @@ let declarations_uncached ~uri target text =
           [
             make ~uri ~kind:KStruct ~name:s.sname.name ~span:s.sname.nspan
               ~full:item.ispan ~detail:("struct " ^ s.sname.name) ~hover ~doc
-              ~pub
+              ~pub ~pkg:(is_pkg s.svis)
               ~children:
                 (List.map
                    (Driver_lsp_variant.field_decl ~uri ~parent_pub:pub
@@ -390,7 +408,8 @@ let declarations_uncached ~uri target text =
             make ~uri ~kind:KType ~name:a.tname.name ~span:a.tname.nspan
               ~full:item.ispan
               ~detail:("type " ^ a.tname.name ^ " = " ^ render_ty a.tty)
-              ~doc ~pub:(is_pub a.tvis) ?ty:(type_path a.tty) ();
+              ~doc ~pub:(is_pub a.tvis) ~pkg:(is_pkg a.tvis)
+              ?ty:(type_path a.tty) ();
           ]
       | A.Item_binding b -> binding_decls ~uri ~full:item.ispan ~doc b
       | A.Item_test t ->

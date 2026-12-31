@@ -491,7 +491,11 @@ inferred: a copy of another value, a call or index result, a for-loop or destruc
 an anonymous record, a chained field, or a generic instantiation such as `collections.List(i32)`,
 whose method signatures show the substituted type arguments. A `str`, slice, or array receiver
 offers `len`; an optional or error-union receiver offers nothing, because VA rejects member access
-on both, so unwrap with `.?` or `?` first and complete on the result. A leading dot offers
+on both, so unwrap with `.?` or `?` first and complete on the result. Only members the compiler
+accepts are offered: a value offers fields, variants, and instance methods, associated
+definitions such as `time.Duration.from_seconds` complete after the type name instead, plain
+backdrop-first functions such as `fs.read(bd, file, buf)` are module members and never complete
+after a file value, and `pub(package)` members complete only inside their own package. A leading dot offers
 shorthand members from the expected type (a binding annotation, a return type, an assignment
 target, an argument's parameter type, a record field type, or an error union's error enum):
 variants for an enum, type methods for a struct, so `var p: Point = .` offers `make` and

@@ -19,7 +19,7 @@ let field_decl ~uri ~parent_pub ?parent (f : A.field) =
     ~detail:(f.fname.name ^ ": " ^ render_ty f.fty)
     ~doc:(clean_doc f.fdocs)
     ~pub:(parent_pub && is_pub f.fvis)
-    ~annotated:true ?ty:(type_path f.fty) ?parent ()
+    ~pkg:(is_pkg f.fvis) ~annotated:true ?ty:(type_path f.fty) ?parent ()
 
 let payload_params (v : A.variant) =
   List.map

@@ -60,23 +60,36 @@ let substitute subst text =
    struct are not the importer's to complete. *)
 let value_members ~roots ~documents ~uri target text type_decl =
   members_of_type ~roots ~documents ~uri target text type_decl
-  |> List.filter (fun member -> member.duri = uri || member.dpub)
+  (* A value offers fields, variants, and instance methods only.
+     Associated definitions ([Duration.from_seconds], [List.on_buf])
+     are reached through the type, never through a value, and plain
+     functions are not members at all however their parameters are
+     named. *)
+  |> List.filter (fun member ->
+      visible_from ~uri member
+      && (member.dkind <> KFn || member.dself <> None
+         || (member.duri = uri && member.dfirst = Some type_decl.dname)))
   |> List.sort_uniq (fun a b ->
       compare (a.dname, a.ddetail) (b.dname, b.ddetail))
 
 let type_members ~roots ~documents ~uri target text type_decl =
-  (* After a type name, only an enum offers anything: its variants.
-     [Point.] and [Color.is_red] are not VA, so struct fields and
-     methods stay unoffered there. A type alias to an enum offers the
-     enum's variants through members_of_type. *)
+  (* After a type name: an enum's variants and associated definitions
+     ([Duration.from_seconds], [Color.favorite]). Fields and instance
+     methods stay unoffered there; they need a value. A type function
+     ([collections.List.]) offers nothing until instantiated, since
+     its associated definitions need the type arguments first. *)
   let members = members_of_type ~roots ~documents ~uri target text type_decl in
-  let variants =
+  let offered =
     List.filter
       (fun member ->
-        member.dkind = KVariant && (member.duri = uri || member.dpub))
+        visible_from ~uri member
+        && (member.dkind = KVariant
+           || member.dkind = KFn && member.dself = None
+              && member.dparent = Some type_decl.dname
+              && type_decl.dkind <> KFn))
       members
   in
-  match variants with [] -> None | _ -> Some (Decls (variants, []))
+  match offered with [] -> None | _ -> Some (Decls (offered, []))
 
 (* Type arguments written in an annotation or rendered type, as
    substitutions for the type function's parameters:

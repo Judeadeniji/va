@@ -468,7 +468,11 @@ let shorthand_items ~roots ~documents ~uri target text dot =
       Driver_lsp_resolve.members_of_type ~roots ~documents ~uri target text
         type_decl
       |> List.filter (fun decl ->
-          decl.dkind = KVariant || (decl.dkind = KFn && not (has_self decl)))
+          Driver_lsp_resolve.visible_from ~uri decl
+          && (decl.dkind = KVariant
+             || decl.dkind = KFn
+                && (not (has_self decl))
+                && decl.dparent = Some type_decl.dname))
       |> List.map (fun member ->
           Driver_lsp_item.decl_item member ~method_:(member.dkind = KFn)
             ~sort:("a" ^ member.dname)))

@@ -42,6 +42,7 @@ type decl = {
   duri : string;
   dkind : kind;
   dpub : bool;
+  dpkg : bool;  (** [pub(package)]: visible only inside its own package. *)
   dparams : string list;  (** Rendered parameters for functions. *)
   dchildren : decl list;  (** Fields of a struct, variants of an enum. *)
   dty : string list option;
@@ -49,10 +50,11 @@ type decl = {
           [["io"; "Writer"]]. *)
   dimport : string option;  (** Import literal for module bindings. *)
   dself : string option;
-      (** Receiver type name for a method, from its [self] parameter. *)
+      (** Receiver type name for an owner-qualified method, from its [self]
+          parameter. A plain function naming a parameter [self] has none. *)
+  dfirst : string option;  (** Type name of the first non-type parameter. *)
   dmethod : string option;
-      (** Receiver method name for a method-only [pub(package)] prefixed
-          definition ([arena_reset] offers [reset]); [None] otherwise. *)
+      (** Method name for an owner-qualified definition; [None] otherwise. *)
   dparent : string option;  (** Enclosing type name for fields and variants. *)
   dinit : init_hint option;  (** Initializer hint for unannotated bindings. *)
   dparam_spans : (string * Va_base.Span.t * string) list;
@@ -84,11 +86,13 @@ val make :
   ?hover:string ->
   ?doc:string ->
   ?pub:bool ->
+  ?pkg:bool ->
   ?params:string list ->
   ?children:decl list ->
   ?ty:string list ->
   ?import:string ->
   ?self:string ->
+  ?first:string ->
   ?method_:string ->
   ?parent:string ->
   ?init:init_hint ->
@@ -119,4 +123,7 @@ val module_doc : Va_base.Target.t -> string -> string
 (** The module doc of one document, empty when there is none. *)
 
 val is_pub : Va_syntax.Ast.visibility -> bool
-(** [pub] and [pub(package)] both count as visible to importers here. *)
+(** [pub] or [pub(package)]: not private to the defining module. *)
+
+val is_pkg : Va_syntax.Ast.visibility -> bool
+(** Exactly [pub(package)]. *)

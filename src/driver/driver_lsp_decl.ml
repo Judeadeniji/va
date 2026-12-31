@@ -92,11 +92,15 @@ type decl = {
   duri : string;
   dkind : kind;
   dpub : bool;
+  dpkg : bool;  (** [pub(package)]: visible only inside its own package. *)
   dparams : string list;
   dchildren : decl list;
   dty : string list option;
   dimport : string option;
   dself : string option;
+  dfirst : string option;
+      (** Type name of the first non-type parameter, for same-module receiver
+          calls ([fn sum(p: Point)] completes as [p.sum()]). *)
   dmethod : string option;
       (** Receiver method name for a method-only [pub(package)] prefixed
           definition ([arena_reset] offers [reset]); [None] otherwise. *)
@@ -117,9 +121,9 @@ type decl = {
 }
 
 let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
-    ?(doc = "") ?(pub = false) ?(params = []) ?(children = []) ?ty ?import ?self
-    ?method_ ?parent ?init ?(param_spans = []) ?(synthetic = false)
-    ?(annotated = false) ?init_span () =
+    ?(doc = "") ?(pub = false) ?(pkg = false) ?(params = []) ?(children = [])
+    ?ty ?import ?self ?first ?method_ ?parent ?init ?(param_spans = [])
+    ?(synthetic = false) ?(annotated = false) ?init_span () =
   {
     dname = name;
     dspan = span;
@@ -131,11 +135,13 @@ let make ~uri ~kind ~name ~span ~full ~detail ?(note = "") ?(hover = "")
     duri = uri;
     dkind = kind;
     dpub = pub;
+    dpkg = pkg;
     dparams = params;
     dchildren = children;
     dty = ty;
     dimport = import;
     dself = self;
+    dfirst = first;
     dmethod = method_;
     dparent = parent;
     dinit = init;
@@ -208,6 +214,7 @@ let clean_doc (docs : A.doc list) =
   |> String.concat "\n"
 
 let is_pub = function A.Pub | A.Pub_package -> true | A.Private -> false
+let is_pkg = function A.Pub_package -> true | A.Pub | A.Private -> false
 
 (* A doc block at the very top of a file, separated from what
    follows by a blank line, documents the module, not the first

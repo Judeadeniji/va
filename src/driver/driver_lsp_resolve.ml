@@ -19,6 +19,18 @@ let text_of_uri ~documents uri =
       try Some (In_channel.with_open_bin (path_of_uri uri) In_channel.input_all)
       with Sys_error _ -> None)
 
+(* Whether [decl] may be named from document [uri]: same file always,
+   [pub] anywhere, [pub(package)] only inside its own package, private
+   only in its defining module (the same-file case). Package identity
+   is the compiler's, so stdlib and dependency boundaries agree with
+   what the typechecker accepts. *)
+let visible_from ~uri decl =
+  decl.duri = uri
+  || decl.dpub
+     && ((not decl.dpkg)
+        || Driver_modules.package_identity (path_of_uri uri)
+           = Driver_modules.package_identity (path_of_uri decl.duri))
+
 (* Standard library lookup. Entry-file probing and the search over
    workspace roots, the document's ancestors, and the executable's
    ancestors live in [Driver_modules], the same resolution the
@@ -154,7 +166,7 @@ let members_of_literal ?(roots = []) ~documents ~uri target literal =
       match located with
       | Some (dep_uri, dep_text) ->
           declarations ~uri:dep_uri target dep_text
-          |> List.filter (fun d -> d.dpub && d.dmethod = None)
+          |> List.filter (fun d -> visible_from ~uri d && d.dmethod = None)
           |> List.map (follow_reexport ~dep_uri ~dep_text)
       | None -> []
     in
@@ -349,12 +361,22 @@ and members_of_type_fuel ~roots ~documents ~uri target text fuel type_decl =
       | Some dep_text -> declarations ~uri:type_decl.duri target dep_text
       | None -> []
   in
+  (* Methods live beside the type, except same-module receiver calls,
+     which may be declared in the cursor's own file for an imported
+     type ([fn double(p: helper.Point)] completes as [p.double()]). *)
+  let candidates =
+    if type_decl.duri = uri then siblings
+    else siblings @ declarations ~uri target text
+  in
   let methods =
-    siblings
+    candidates
     |> List.filter (fun d ->
-        d.dkind = KFn
-        && (d.dself = Some type_decl.dname || d.dparent = Some type_decl.dname)
-        && (type_decl.duri = uri || d.dpub))
+        d.dkind = KFn && visible_from ~uri d
+        && (d.dparent = Some type_decl.dname
+            && (d.dself = None || d.dself = Some type_decl.dname)
+           || (d.dparent = None && d.dself = Some type_decl.dname)
+           || d.dparent = None && d.duri = uri
+              && d.dfirst = Some type_decl.dname))
     |> List.map (fun d ->
         match d.dmethod with
         | Some method_name -> { d with dname = method_name }
