@@ -524,6 +524,22 @@ fn main(): i32 { return 0 }
     code: "W0001",
     lspCount: 3,
   },
+  {
+    name: "redundant cast warning matches va check",
+    files: {
+      "main.va": `fn main(): i32 {
+    var x: i64 = 5
+    var a = i64(x)
+    var pinned = i32(5)
+    return i32(a) + pinned
+}
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0012",
+    lspCount: 1,
+  },
 ];
 
 for (const testCase of cases) {

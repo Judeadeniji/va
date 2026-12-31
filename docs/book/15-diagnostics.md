@@ -392,7 +392,15 @@ always true or false or already settled by an earlier null check
 branches (`W0007`), a switch arm an earlier range already covers
 (`W0008`), assigning a variable to itself (`W0009`), a loop whose body
 cannot change its condition or leave it (`W0010`), and `defer` inside a
-loop, which registers one more deferred call per iteration (`W0011`).
+loop, which registers one more deferred call per iteration (`W0011`),
+and a cast to the type the value already has (`W0012`), such as
+`i64(x)` where `x` is already an `i64`. A cast that pins a literal
+(`i32(5)`), truncates (`u8(300)`), widens or narrows, changes slice
+constness, or converts between an enum and its backing type is a real
+conversion and is not flagged, and neither is a cast inside a generic
+function, where it may convert for another instantiation. The editor
+greys a redundant cast out and offers to remove it, keeping the value
+as written.
 Each family can be disabled by name, for example `-Wno-shadow`, or all of
 them with `-Wno-lint`. `#[allow(shadow)]` above a function suppresses one
 family inside it. Named constants are exempt from the constant-condition

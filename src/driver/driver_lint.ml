@@ -27,7 +27,7 @@ let warn st code span message =
     match code with
     | "W0001" -> "unused"
     | "W0004" -> "dead_store"
-    | "W0005" -> "Driver_lint_scan.constant_condition"
+    | "W0005" -> "constant_condition"
     | "W0006" -> "shadow"
     | "W0007" -> "identical_branches"
     | "W0008" -> "unreachable_arm"

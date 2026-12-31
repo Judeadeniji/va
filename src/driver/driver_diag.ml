@@ -172,6 +172,7 @@ let warning_name_of_code = function
   | "W0009" -> Some "self_assignment"
   | "W0010" -> Some "loop_progress"
   | "W0011" -> Some "defer_in_loop"
+  | "W0012" -> Some "redundant_cast"
   | _ -> None
 
 let apply_warning_policy (config : Cli.config option) diags =
@@ -197,6 +198,7 @@ let apply_warning_policy (config : Cli.config option) diags =
                         "self_assignment";
                         "loop_progress";
                         "defer_in_loop";
+                        "redundant_cast";
                       ])
         | None -> true)
       diags

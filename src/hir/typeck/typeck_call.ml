@@ -18,6 +18,36 @@ let rec check checker ctx env ~expected (callee : Ast.expr) args span
           | [ arg ] ->
               let harg = check_expr ctx env ~expected:None arg.arg_expr in
               Typeck_call_fmt.conversion_ok ctx span harg.ety target_ty;
+              (* Redundant cast: the value already has the target
+                 type. Literal casts pin a type and stay quiet, and
+                 a cast inside a generic instantiation (mangled
+                 current item) may be a real conversion for another
+                 instantiation, so it stays quiet too. *)
+              let literal_arg =
+                match arg.arg_expr.edesc with
+                | Ast.Expr_literal _ -> true
+                | Ast.Expr_unary (Ast.Neg, { Ast.edesc = Ast.Expr_literal _; _ })
+                  ->
+                    true
+                | _ -> false
+              in
+              if
+                (not literal_arg)
+                && T.ty_equal harg.ety target_ty
+                && (not (String.contains ctx.current_item '$'))
+                && not
+                     (List.mem "redundant_cast" ctx.allowed_warnings
+                     || List.mem "lint" ctx.allowed_warnings)
+              then
+                warn ctx "W0012" span
+                  (Printf.sprintf
+                     "redundant cast: this value already has type `%s`, so the \
+                      cast does nothing; remove it"
+                     (match callee.edesc with
+                     | Ast.Expr_name path ->
+                         String.concat "."
+                           (List.map (fun (id : Ast.ident) -> id.name) path)
+                     | _ -> Hir_pp.ty_to_string target_ty));
               let hcallee =
                 Typeck_call_fmt.mk Hir.Ty_type (Hir.Expr_type target_ty)
                   callee.espan

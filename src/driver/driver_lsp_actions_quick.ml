@@ -478,9 +478,28 @@ let unreachable_fix ctx (d : Diagnostic.t) =
           ]
       | None -> [])
 
+(* Remove a redundant cast, keeping the argument expression exactly
+   as written: the diagnostic span covers [T(arg)], so the argument
+   is the text between the first [(] and the last [)] of the span. *)
+let redundant_cast_fix ctx (d : Diagnostic.t) =
+  let start = d.span.Span.start_off in
+  let stop = d.span.Span.end_off in
+  if start < 0 || stop > String.length ctx.text || stop <= start then []
+  else
+    let text = String.sub ctx.text start (stop - start) in
+    match (String.index_opt text '(', String.rindex_opt text ')') with
+    | Some open_at, Some close_at when close_at > open_at + 1 ->
+        let arg =
+          String.trim (String.sub text (open_at + 1) (close_at - open_at - 1))
+        in
+        if arg = "" then []
+        else [ action ctx "Remove redundant cast" d [ replace start stop arg ] ]
+    | _ -> []
+
 let fixes_for ctx (d : Diagnostic.t) =
   match d.code with
   | "W0001" -> unused_fix ctx d
+  | "W0012" -> redundant_cast_fix ctx d
   | "E0200" -> unknown_name_fix ctx d
   | "E0202" | "E0203" -> member_fix ctx d
   | "E0316" -> Driver_lsp_actions_switch.switch_fix ctx d

@@ -10,6 +10,67 @@ let show label source =
     diags;
   if diags = [] then print_endline "(none)"
 
+let show_cast label source =
+  let target = Va_base.Target.default in
+  let hir = Va_hir.lower_module ~target ~name:"main" source in
+  print_endline (label ^ ":");
+  match hir with
+  | Ok m ->
+      List.iter
+        (fun (d : Va_base.Diagnostic.t) ->
+          print_endline (d.code ^ " " ^ d.message))
+        m.Va_hir.Hir.mwarnings;
+      if m.Va_hir.Hir.mwarnings = [] then print_endline "(none)"
+  | Error diags ->
+      List.iter
+        (fun (d : Va_base.Diagnostic.t) ->
+          print_endline (d.code ^ " " ^ d.message))
+        diags
+
+let%expect_test "redundant cast warning" =
+  show_cast "flagged"
+    {|type MyInt = i64
+fn main(): i32 {
+    var x: i64 = 5
+    var a = i64(x)
+    var b = MyInt(x)
+    var c = i64(i64(x))
+    return i32(a + b + c)
+}
+|};
+  [%expect
+    {|
+    flagged:
+    W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
+    W0012 redundant cast: this value already has type `MyInt`, so the cast does nothing; remove it
+    W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
+    W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
+    |}];
+  show_cast "not flagged"
+    {|enum Color: i32 { Red = 1, Green = 2 }
+type ConstBytes = []const u8
+fn widen(T: type, x: T): T { return T(x) }
+#[allow(redundant_cast)]
+fn quiet(x: i64): i64 { return i64(x) }
+fn main(): i32 {
+    var c: Color = Color.Red
+    var n = i32(c)
+    var back = Color(n)
+    var buf: [3]u8 = [1, 2, 3]
+    var s: []u8 = buf[0..3]
+    var cs = ConstBytes(s)
+    var trunc = u8(300)
+    var pinned = i32(5)
+    var wide: i64 = 9
+    var narrow = i32(wide)
+    return n + i32(back) + i32(cs[0]) + i32(trunc) + pinned + narrow + i32(widen(i64, wide)) + i32(quiet(wide))
+}
+|};
+  [%expect {|
+    not flagged:
+    (none)
+    |}]
+
 let%expect_test "control-flow lint warnings" =
   show "unused local and type"
     {|struct Unused { pub x: i32 }

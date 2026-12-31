@@ -86,9 +86,25 @@ let doc config =
 
 let lint_source path source =
   let target = Target.default in
+  (* The redundant-cast warning needs types, so it comes from
+     typechecking. Imports are not resolved here, so a cast whose
+     type lives in another module stays silent in [va lint] while
+     [va check] still reports it. *)
+  let cast_warnings =
+    let file, parse_diags = Va_syntax.Parser.parse_file_recover target source in
+    if parse_diags <> [] then []
+    else
+      let diags =
+        match Va_hir.lower_parsed_with_imports ~target ~imports:[] file with
+        | Ok hir -> hir.Va_hir.Hir.mwarnings
+        | Error diags -> diags
+      in
+      List.filter (fun (d : Diagnostic.t) -> d.code = "W0012") diags
+  in
   let diags =
     Driver_unused.unused_warnings target source
     @ Driver_lint.lint_warnings target source
+    @ cast_warnings
   in
   let line_of offset =
     let rec count i line =

@@ -165,6 +165,7 @@ fn main(): i32 { return i32(N) }
     E0318: comptime const `N` has value 2147483648, which does not fit in i32. Use a wider type or change the initializer
     shift too large:
     E0318: comptime const `N` cannot be computed at compile time: shift count 100 is out of range at compile time for this integer type
+    W0012: redundant cast: this value already has type `i32`, so the cast does nothing; remove it
     u8 width overflow:
     E0318: comptime const `N` cannot be computed at compile time: integer overflow: value 300 does not fit in u8 at compile time
     u8 wrapping arithmetic wraps at width:

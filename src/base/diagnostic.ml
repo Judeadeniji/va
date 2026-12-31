@@ -479,6 +479,10 @@ let registry =
       "A defer inside a loop registers another deferred call on every        \
        iteration, and all of them run when the function returns. Move \
        it        out of the loop if that is not intended." );
+    ( "W0012",
+      "This cast converts a value to the type it already has, so it does \
+       nothing. Remove the cast and use the value directly, or fix the type if \
+       a conversion was intended." );
     ( "W0001",
       "This is declared but never used. Remove it, or rename it with a leading \
        underscore like `_x` if it is intentional." );
