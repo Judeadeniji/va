@@ -107,6 +107,7 @@ the values that carry them:
   > const collections = @import("collections")
   > fn main(): i32 {
   >     var gpa = heap.gpa()
+  >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var xs = collections.List(i32).init(alloc)
   >     const a = xs.push(40)
@@ -114,7 +115,6 @@ the values that carry them:
   >     if @is_error(a) || @is_error(b) { return 1 }
   >     const total = xs.view()[0] + xs.view()[1]
   >     unsafe { xs.deinit() }
-  >     unsafe { gpa.deinit() }
   >     return total
   > }
   > EOF

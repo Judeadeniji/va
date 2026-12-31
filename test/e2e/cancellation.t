@@ -33,6 +33,7 @@ check-only here.
   > fn main(): void | error {
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     const owned = pair.0
   >     const bd = owned.backdrop()
@@ -115,9 +116,9 @@ check-only here.
   14 |     return
      |     ^^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> stdin_cancel.va:33:5
+     --> stdin_cancel.va:34:5
      |
-  33 |     return
+  34 |     return
      |     ^^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_partial.va:19:5
@@ -186,6 +187,7 @@ with an already-expired deadline.
   >     }
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     const owned = pair.0
   >     const child_bd = owned.backdrop().with_timeout(0)
@@ -235,14 +237,14 @@ with an already-expired deadline.
   > EOF
   $ ../../src/main.exe run sleep_wait.va; echo exit=$?
   warning[W0022]: `no_args_storage` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> sleep_wait.va:26:9
+     --> sleep_wait.va:27:9
      |
-  26 |     var no_args_storage: [1]str = ["5"]
+  27 |     var no_args_storage: [1]str = ["5"]
      |         ^^^^^^^^^^^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> sleep_wait.va:59:5
+     --> sleep_wait.va:60:5
      |
-  59 |     return
+  60 |     return
      |     ^^^^^^
   sleep deadline true
   cancel wins true
@@ -265,6 +267,7 @@ backdrop writes nothing.
   > fn main(): void | error {
   >     var storage: [1024]u8
   >     var fixed = heap.fixed(storage[0..1024])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const bd = backdrop.root()
   >     const path = "va-cancel-regular.txt"
@@ -312,14 +315,14 @@ backdrop writes nothing.
   > EOF
   $ ../../src/main.exe run regular_fmt.va; echo exit=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> regular_fmt.va:10:9
+     --> regular_fmt.va:11:9
      |
-  10 |     var alloc = fixed.allocator()
+  11 |     var alloc = fixed.allocator()
      |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> regular_fmt.va:52:5
+     --> regular_fmt.va:53:5
      |
-  52 |     return
+  53 |     return
      |     ^^^^^^
   regular precheck true
   fmt.write cancelled true wrote 0
@@ -365,6 +368,7 @@ and precheck without a hosted layer.
   >     var got: [4]u8
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())
   >     if @is_error(pair) { return 3 }
   >     const owned = pair.0
@@ -401,6 +405,7 @@ too-small allocator is AllocError rather than a panic.
   > fn main(): void | error {
   >     var storage: [2048]u8
   >     var fixed = heap.fixed(storage[0..2048])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const pair = backdrop.with_cancel(alloc)?
   >     const owned = pair.0
@@ -433,6 +438,7 @@ too-small allocator is AllocError rather than a panic.
   >     clone3.close()
   >     var tiny_storage: [16]u8
   >     var tiny = heap.fixed(tiny_storage[0..16])
+  >     defer unsafe { tiny.deinit() }
   >     const failed = backdrop.with_cancel(tiny.allocator())
   >     var oom = false
   >     if @is_error(failed) {
@@ -449,14 +455,14 @@ too-small allocator is AllocError rather than a panic.
   > EOF
   $ ../../src/main.exe run owned_clone.va; echo exit=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> owned_clone.va:8:9
+    --> owned_clone.va:9:9
     |
-  8 |     var alloc = fixed.allocator()
+  9 |     var alloc = fixed.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> owned_clone.va:51:5
+     --> owned_clone.va:53:5
      |
-  51 |     return
+  53 |     return
      |     ^^^^^^
   clone live true final true original live true final2 true source true oom true
   exit=0
@@ -474,6 +480,7 @@ here: final owned closure cancels on its own.
   > fn main(): void | error {
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     const owned = pair.0
   >     const src = pair.1
@@ -502,9 +509,9 @@ here: final owned closure cancels on its own.
   > EOF
   $ ../../src/main.exe run owned_wake.va; echo exit=$?
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> owned_wake.va:32:5
+     --> owned_wake.va:33:5
      |
-  32 |     return
+  33 |     return
      |     ^^^^^^
   still live true woke cancelled true
   exit=0
@@ -746,7 +753,7 @@ stressed over many nodes.
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_stress.va:52:5
      |
-  52 |     return
+  53 |     return
      |     ^^^^^^
   stress true
   exit=0
@@ -841,6 +848,7 @@ A moved CancelSource cancels blocked io from another thread.
   > fn main(): i32 {
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())
   >     if @is_error(pair) { return 3 }
   >     const owned = pair.0

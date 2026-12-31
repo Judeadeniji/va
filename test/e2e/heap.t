@@ -50,17 +50,18 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >     var i: usize = 0
   >     while i < 40 {
   >         var block0 = mem.alloc_slice(u64, aview, 16)
-  >         if @is_error(block0) { return 8 }
+  >         if @is_error(block0) {
+  >             unsafe { ar.deinit() }
+  >             return 8
+  >         }
   >         var block = block0
   >         block[15] = u64(i)
   >         i = i + 1
   >     }
   >     unsafe { ar.reset() }
   >     unsafe { ar.deinit() }
-  >     var state0 = mem.create_init(heap.Gpa, pages, heap.gpa())
-  >     if @is_error(state0) { return 9 }
-  >     var state = state0
-  >     var alloc = state.allocator()
+  >     var g = heap.gpa()
+  >     var alloc = g.allocator()
   >     var total: i32 = 0
   >     thread.scope {
   >         // The erased mem.Allocator does not cross threads in safe
@@ -80,30 +81,59 @@ regression (xs.len == 0 must not fold as a compile-time scalar).
   >         const v4 = if @is_error(r4) { -1 } else { r4 }
   >         total = v1 + v2 + v3 + v4
   >     }
-  >     if total != 200 * (2 + 3 + 4 + 5) { return 10 }
+  >     if total != 200 * (2 + 3 + 4 + 5) {
+  >         _ = unsafe { g.deinit() }
+  >         return 10
+  >     }
   >     var dbg = heap.debug(alloc)
   >     var dalloc = dbg.allocator()
   >     var xs0 = mem.alloc_slice(i32, dalloc, 4)
-  >     if @is_error(xs0) { return 11 }
+  >     if @is_error(xs0) {
+  >         _ = unsafe { dbg.deinit() }
+  >         _ = unsafe { g.deinit() }
+  >         return 11
+  >     }
   >     var xs = xs0
   >     xs[0] = 42
   >     unsafe { mem.free_slice(i32, dalloc, xs) }
   >     unsafe { mem.free_slice(i32, dalloc, xs) }
-  >     if dbg.violations() != 1 { return 12 }
-  >     if dbg.last_violation() != heap.DebugViolation.DoubleFree { return 13 }
-  >     if unsafe { dbg.deinit() } != 0 { return 14 }
+  >     if dbg.violations() != 1 {
+  >         _ = unsafe { dbg.deinit() }
+  >         _ = unsafe { g.deinit() }
+  >         return 12
+  >     }
+  >     if dbg.last_violation() != heap.DebugViolation.DoubleFree {
+  >         _ = unsafe { dbg.deinit() }
+  >         _ = unsafe { g.deinit() }
+  >         return 13
+  >     }
+  >     if unsafe { dbg.deinit() } != 0 {
+  >         _ = unsafe { g.deinit() }
+  >         return 14
+  >     }
   >     var failing = testing.failing(alloc, 1)
   >     var falloc = failing.allocator()
   >     var one0 = mem.alloc_slice(u8, falloc, 16)
-  >     if @is_error(one0) { return 15 }
+  >     if @is_error(one0) {
+  >         unsafe { failing.deinit() }
+  >         _ = unsafe { g.deinit() }
+  >         return 15
+  >     }
   >     var one = one0
   >     var two = mem.alloc_slice(u8, falloc, 16)
-  >     if !@is_error(two) { return 16 }
+  >     if !@is_error(two) {
+  >         unsafe { failing.deinit() }
+  >         _ = unsafe { g.deinit() }
+  >         return 16
+  >     }
   >     unsafe { mem.free_slice(u8, falloc, one) }
-  >     var stats = state.stats()
-  >     if stats.live_allocations != 0 { return 17 }
-  >     if unsafe { state.deinit() } != 0 { return 18 }
-  >     unsafe { mem.destroy(heap.Gpa, pages, state) }
+  >     unsafe { failing.deinit() }
+  >     var stats = g.stats()
+  >     if stats.live_allocations != 0 {
+  >         _ = unsafe { g.deinit() }
+  >         return 17
+  >     }
+  >     if unsafe { g.deinit() } != 0 { return 18 }
   >     return 42
   > }
   > EOF
@@ -185,6 +215,7 @@ the method form named:
   >     unsafe { arena.deinit() }
   >     var failing = testing.failing(heap.page(), 0)
   >     _ = failing.allocator()
+  >     unsafe { failing.deinit() }
   >     return 42
   > }
   > EOF

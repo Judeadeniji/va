@@ -15,6 +15,7 @@ helpers, search helpers, []const T, and the validity intrinsics:
   > fn main(): i32 {
   >     var storage: [8192]u8
   >     var fx = heap.fixed(storage[0..8192])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     if !mem.is_valid_allocator(alloc) { return 1 }
   >     if mem.max_align < @align_of(usize) { return 2 }
@@ -182,6 +183,7 @@ generic wrapper, and writing through a []const T view:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var xs = mem.alloc_slice(mem.Allocator, alloc, 1)
   >     return 42 }
@@ -280,6 +282,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var xs = mem.alloc_slice_uninit(i32, alloc, 4)
   >     return 42 }
@@ -293,6 +296,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var x = mem.create_uninit(i32, alloc)
   >     return 42 }
@@ -306,6 +310,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes_uninit(alloc, 16, 8)
   >     return 42 }
@@ -319,6 +324,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
@@ -334,6 +340,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
@@ -349,6 +356,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
@@ -364,6 +372,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.allocator_raw_alloc(alloc, 16, 8)
   >     return 42 }
@@ -377,6 +386,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
@@ -392,6 +402,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
@@ -407,6 +418,7 @@ byte helpers, and unchecked view constructors all require unsafe:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = mem.alloc_bytes(alloc, 16, 8)
   >     if @is_error(raw) { return 1 }
@@ -434,6 +446,7 @@ The same operations inside unsafe compile:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = unsafe { mem.allocator_raw_alloc(alloc, 16, 8) }
   >     if @is_error(raw) { return 1 }
@@ -476,6 +489,7 @@ naming both types, with no address-of needed at any call site:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var xs = mem.alloc_slice(i32, &alloc, 4)
   >     return 42 }
@@ -511,6 +525,7 @@ data (GpaStats, DebugConfig) keeps public fields:
   > fn main(): i32 {
   >     var storage: [256]u8
   >     var fx = heap.fixed(storage[0..256])
+  >     defer unsafe { fx.deinit() }
   >     var alloc = fx.allocator()
   >     var raw = unsafe { mem.allocator_raw_alloc(alloc, 16, 8) }
   >     if @is_error(raw) { return 1 }

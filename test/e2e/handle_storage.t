@@ -113,6 +113,7 @@ the storage, including a store inside unsafe:
   >     const bd = backdrop.root()
   >     var storage: [4096]u8
   >     var fixed = heap.fixed(storage[0..4096])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var xs = mem.alloc_slice(fs.File, alloc, 1)?
   >     const f = fs.open(bd, "/etc/hosts")?
@@ -131,6 +132,7 @@ the storage, including a store inside unsafe:
   >     const bd = backdrop.root()
   >     var storage: [4096]u8
   >     var fixed = heap.fixed(storage[0..4096])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const slot = mem.create(fs.File, alloc)?
   >     const f = fs.open(bd, "/etc/hosts")?

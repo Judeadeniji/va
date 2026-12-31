@@ -338,6 +338,7 @@ than once stay legal:
   > fn cancel_copy(): void | error {
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     pair.0.close()
   >     var a = CBox { s: pair.1 }
@@ -381,6 +382,7 @@ than once stay legal:
   > pub fn borrow_cancel(): void | error {
   >     var storage: [512]u8
   >     var fixed = heap.fixed(storage[0..512])
+  >     defer unsafe { fixed.deinit() }
   >     const pair = backdrop.with_cancel(fixed.allocator())?
   >     pair.0.close()
   >     var c = CBox { s: pair.1 }
@@ -399,14 +401,14 @@ than once stay legal:
   > EOF
   $ ../../src/main.exe run agg_move.va; echo exit=$?
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> agg_move.va:15:5
+     --> agg_move.va:16:5
      |
-  15 |     return
+  16 |     return
      |     ^^^^^^
   warning[W0022]: `a` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> agg_move.va:18:9
+     --> agg_move.va:19:9
      |
-  18 |     var a = JBox { h: thread.spawn(fn(): i32 { return 42 }), n: 1 }
+  19 |     var a = JBox { h: thread.spawn(fn(): i32 { return 42 }), n: 1 }
      |         ^
   exit=42
 

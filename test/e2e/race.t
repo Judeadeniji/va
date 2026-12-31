@@ -178,8 +178,9 @@ scope captures still run.
     |              ^^^
   42
 
-A copied GPA handle shares the one lock and free lists, so a copy
-captured by a scope child allocates safely beside the parent.
+A GPA thread-safe view shares the one lock and free lists, so a
+view captured by a scope child allocates safely beside the parent
+while the parent keeps the owner and its deinit obligation.
 
   $ cat > gpa_copy_scope.va <<'VAEOF'
   > const mem = @import("mem")
@@ -187,10 +188,11 @@ captured by a scope child allocates safely beside the parent.
   > const thread = @import("thread")
   > fn main(): i32 {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var first = mem.alloc_slice(u8, alloc, 16)
   >     if @is_error(first) { return 1 }
-  >     const copy = state
+  >     const copy = state.thread_safe_allocator()
   >     var total = 0
   >     thread.scope {
   >         const h = thread.spawn(fn(): i32 {
@@ -219,45 +221,45 @@ captured by a scope child allocates safely beside the parent.
   >     if a_owned[0] != 7 { return 3 }
   >     unsafe { mem.free_slice(u8, alloc, a_owned) }
   >     unsafe { mem.free_slice(u8, alloc, first) }
-  >     if unsafe { state.deinit() } != 0 { return 4 }
+  >     if state.stats().live_allocations != 0 { return 4 }
   >     if total != 1000 { return 5 }
   >     return 42
   > }
   > VAEOF
   $ timeout 60 ../../src/main.exe run gpa_copy_scope.va; echo $?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> gpa_copy_scope.va:6:9
-    |
-  6 |     var alloc = state.allocator()
-    |         ^^^^^
-  warning[W0022]: `first` is declared with `var` but never changed; use `const` so readers know it stays put
     --> gpa_copy_scope.va:7:9
     |
-  7 |     var first = mem.alloc_slice(u8, alloc, 16)
+  7 |     var alloc = state.allocator()
+    |         ^^^^^
+  warning[W0022]: `first` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> gpa_copy_scope.va:8:9
+    |
+  8 |     var first = mem.alloc_slice(u8, alloc, 16)
     |         ^^^^^
   warning[W0022]: `child_alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_copy_scope.va:14:17
+     --> gpa_copy_scope.va:15:17
      |
-  14 |             var child_alloc = child_state.allocator()
+  15 |             var child_alloc = child_state.allocator()
      |                 ^^^^^^^^^^^
   warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> gpa_copy_scope.va:15:20
+     --> gpa_copy_scope.va:16:20
      |
-  15 |             var i: i32 = 0
+  16 |             var i: i32 = 0
      |                    ^^^
   warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> gpa_copy_scope.va:16:22
+     --> gpa_copy_scope.va:17:22
      |
-  16 |             var sum: i32 = 0
+  17 |             var sum: i32 = 0
      |                      ^^^
   warning[W0022]: `block` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_copy_scope.va:18:21
+     --> gpa_copy_scope.va:19:21
      |
-  18 |                 var block = mem.alloc_slice(u8, child_alloc, 16)
+  19 |                 var block = mem.alloc_slice(u8, child_alloc, 16)
      |                     ^^^^^
   warning[W0022]: `a` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_copy_scope.va:31:9
+     --> gpa_copy_scope.va:32:9
      |
-  31 |     var a = mem.alloc_slice(u8, alloc, 16)
+  32 |     var a = mem.alloc_slice(u8, alloc, 16)
      |         ^
   42

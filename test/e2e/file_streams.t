@@ -129,6 +129,7 @@ partial prefix, and per-call backdrop:
   >     fmt.println("read_exact eof {} prefix {}", [@is_error(exact), text(buf8[0..8], 3)])?
   >     var storage: [1024]u8
   >     var fixed = heap.fixed(storage[0..1024])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     const pair = backdrop.with_cancel(alloc)?
   >     const owned = pair.0
@@ -146,14 +147,14 @@ partial prefix, and per-call backdrop:
   > EOF
   $ ../../src/main.exe run streams_basic.va; echo exit=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-      --> streams_basic.va:114:9
+      --> streams_basic.va:115:9
       |
-  114 |     var alloc = fixed.allocator()
+  115 |     var alloc = fixed.allocator()
       |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-      --> streams_basic.va:126:5
+      --> streams_basic.va:127:5
       |
-  126 |     return
+  127 |     return
       |     ^^^^^^
   reuse true
   reader after file close 0123456789
@@ -588,38 +589,38 @@ freestanding rejects the fs import:
 
   $ ../../src/main.exe check -t x86_64-macos-none streams_basic.va; echo macos=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-      --> streams_basic.va:114:9
+      --> streams_basic.va:115:9
       |
-  114 |     var alloc = fixed.allocator()
+  115 |     var alloc = fixed.allocator()
       |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-      --> streams_basic.va:126:5
+      --> streams_basic.va:127:5
       |
-  126 |     return
+  127 |     return
       |     ^^^^^^
   macos=0
   $ ../../src/main.exe check -t x86_64-windows-none streams_basic.va; echo windows=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-      --> streams_basic.va:114:9
+      --> streams_basic.va:115:9
       |
-  114 |     var alloc = fixed.allocator()
+  115 |     var alloc = fixed.allocator()
       |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-      --> streams_basic.va:126:5
+      --> streams_basic.va:127:5
       |
-  126 |     return
+  127 |     return
       |     ^^^^^^
   windows=0
   $ ../../src/main.exe check -t wasm32-wasi-none streams_basic.va; echo wasi=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-      --> streams_basic.va:114:9
+      --> streams_basic.va:115:9
       |
-  114 |     var alloc = fixed.allocator()
+  115 |     var alloc = fixed.allocator()
       |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-      --> streams_basic.va:126:5
+      --> streams_basic.va:127:5
       |
-  126 |     return
+  127 |     return
       |     ^^^^^^
   wasi=0
   $ ../../src/main.exe check --freestanding streams_basic.va 2>&1 | grep -ac 'error\[E0513\]'

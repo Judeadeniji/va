@@ -50,6 +50,7 @@ longer parsed.
   >     if mem.align_up(13, 8) != 16 { return 2 }
   >     var storage: [65536]u8
   >     var fx = heap.fixed(storage[0..65536])
+  >     defer unsafe { fx.deinit() }
   >     var xs = collections.List(i32).init(fx.allocator())
   >     var i: i32 = 0
   >     while i < 10 {
@@ -68,14 +69,14 @@ longer parsed.
   > EOF
   $ VA_STDLIB_DIR=$PWD/stdlibfmt ../../src/main.exe run usestd.va; echo exit=$?
   warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> usestd.va:10:12
+     --> usestd.va:11:12
      |
-  10 |     var i: i32 = 0
+  11 |     var i: i32 = 0
      |            ^^^
   warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> usestd.va:15:16
+     --> usestd.va:16:16
      |
-  15 |     var total: i32 = 0
+  16 |     var total: i32 = 0
      |                ^^^
   exit=42
 

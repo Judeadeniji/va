@@ -17,6 +17,7 @@ compiler-backed fmt print family keeps working alongside them.
   >     fmt.println("hello {}", [42])?
   >     var storage: [4096]u8
   >     var fixed = heap.fixed(storage[0..4096])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
   >     var i: i32 = 0
@@ -45,19 +46,19 @@ compiler-backed fmt print family keeps working alongside them.
   > EOF
   $ ../../src/main.exe run main.va; echo exit=$?
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> main.va:14:9
+     --> main.va:15:9
      |
-  14 |     var alloc = fixed.allocator()
+  15 |     var alloc = fixed.allocator()
      |         ^^^^^
   warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> main.va:16:12
+     --> main.va:17:12
      |
-  16 |     var i: i32 = 0
+  17 |     var i: i32 = 0
      |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> main.va:37:5
+     --> main.va:38:5
      |
-  37 |     return
+  38 |     return
      |     ^^^^^^
   hello 42
   list len 20 cap 32 last 19
@@ -76,7 +77,7 @@ Per-package test blocks run through va test on each package entry:
   ok arena grows, resets, and releases chunks
   ok page allocator alignment, resize, remap, free
   ok gpa size classes, stats, page path
-  ok gpa copies share one allocator
+  ok gpa views share one allocator
   ok debug allocator detects contract violations
   ok debug allocator churn keeps detection
   7 passed, 0 failed
@@ -179,7 +180,9 @@ unsafe because the caller keeps a mutable alias to that buffer.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var s = collections.String.init(state.allocator())
+  >     defer unsafe { s.deinit() }
   >     s.push_str("a")?
   >     var b = s.as_bytes()
   >     b[0] = 255
@@ -262,6 +265,7 @@ List view() stays mutable.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
   >     const eq = fn(a: i64, b: i64): bool { return a == b }
@@ -297,15 +301,14 @@ List view() stays mutable.
   >     xs.view()[0] = 42
   >     fmt.println("list view write {}", [xs.get(0).?])?
   >     unsafe { xs.deinit() }
-  >     unsafe { state.deinit() }
   >     return
   > }
   > EOF
   $ ../../src/main.exe run map_entries.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> map_entries.va:6:9
+    --> map_entries.va:7:9
     |
-  6 |     var alloc = state.allocator()
+  7 |     var alloc = state.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> map_entries.va:42:5
@@ -678,6 +681,7 @@ before growth still reads its old contents afterwards.
   > const heap = @import("heap")
   > fn main(): void | error {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs = mem.alloc_slice(i64, alloc, 4)?
   >     mem.free_slice(i64, alloc, xs)
@@ -692,7 +696,9 @@ before growth still reads its old contents afterwards.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var xs: collections.List(i64) = collections.List(i64).init(state.allocator())
+  >     defer unsafe { xs.deinit() }
   >     xs.push(1)?
   >     xs.deinit()
   >     return
@@ -707,6 +713,7 @@ before growth still reads its old contents afterwards.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
   >     var i: i64 = 0
@@ -730,15 +737,14 @@ before growth still reads its old contents afterwards.
   >     fmt.println("{} {} {} {} {}", [stale.len, stale[3], stale_text, xs.cap(), xs.retained_bytes() > xs.cap() * 8])?
   >     unsafe { xs.deinit() }
   >     unsafe { s.deinit() }
-  >     unsafe { state.deinit() }
   >     return
   > }
   > EOF
   $ ../../src/main.exe run quarantine.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> quarantine.va:6:9
+    --> quarantine.va:7:9
     |
-  6 |     var alloc = state.allocator()
+  7 |     var alloc = state.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> quarantine.va:30:5

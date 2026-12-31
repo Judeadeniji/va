@@ -137,6 +137,7 @@ Slice allocated from a frame fixed allocator:
   > const mem = @import("mem")
   > fn bad(): []i32 | error { var storage: [4096]u8
   >     var fixed = heap.fixed(storage[0..4096])
+  >     defer unsafe { fixed.deinit() }
   >     const xs = mem.alloc_slice(i32, fixed.allocator(), 2)?
   >     return xs }
   > fn main(): i32 { _ = bad()

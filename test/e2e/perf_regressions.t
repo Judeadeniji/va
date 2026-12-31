@@ -8,6 +8,7 @@ and sequential spawn/join does not race child teardown.
   > const collections = @import("collections")
   > fn main(): void | error {
   >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
   >     var alloc = state.allocator()
   >     var xs: collections.List(i64) = collections.List(i64).init(alloc)
   >     for i in 0..1000 { xs.push(i64(i))? }
@@ -21,26 +22,26 @@ and sequential spawn/join does not race child teardown.
   > EOF
   $ ../../src/main.exe run range_len.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> range_len.va:6:9
+    --> range_len.va:7:9
     |
-  6 |     var alloc = state.allocator()
+  7 |     var alloc = state.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> range_len.va:14:5
+     --> range_len.va:15:5
      |
-  14 |     return
+  15 |     return
      |     ^^^^^^
   1000 499500
   $ ../../src/main.exe run --release-fast range_len.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> range_len.va:6:9
+    --> range_len.va:7:9
     |
-  6 |     var alloc = state.allocator()
+  7 |     var alloc = state.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> range_len.va:14:5
+     --> range_len.va:15:5
      |
-  14 |     return
+  15 |     return
      |     ^^^^^^
   1000 499500
 
@@ -51,6 +52,7 @@ and sequential spawn/join does not race child teardown.
   > fn main(): void | error {
   >     var storage: [1048576]u8
   >     var fixed = heap.fixed(storage[0..1048576])
+  >     defer unsafe { fixed.deinit() }
   >     var alloc = fixed.allocator()
   >     var total: i64 = 0
   >     for i in 0..10000 {
@@ -66,26 +68,26 @@ and sequential spawn/join does not race child teardown.
   > EOF
   $ ../../src/main.exe run big_fixed.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> big_fixed.va:7:9
+    --> big_fixed.va:8:9
     |
-  7 |     var alloc = fixed.allocator()
+  8 |     var alloc = fixed.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> big_fixed.va:17:5
+     --> big_fixed.va:18:5
      |
-  17 |     return
+  18 |     return
      |     ^^^^^^
   50005000
   $ ../../src/main.exe run --release-fast big_fixed.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> big_fixed.va:7:9
+    --> big_fixed.va:8:9
     |
-  7 |     var alloc = fixed.allocator()
+  8 |     var alloc = fixed.allocator()
     |         ^^^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> big_fixed.va:17:5
+     --> big_fixed.va:18:5
      |
-  17 |     return
+  18 |     return
      |     ^^^^^^
   50005000
 
@@ -318,11 +320,10 @@ lock contention (waiters sleep and wake, stats return to zero).
   > const mem = @import("mem")
   > const heap = @import("heap")
   > const thread = @import("thread")
-  > var state: heap.Gpa
-  > fn work(): i64 {
+  > fn work(shared: mem.ThreadSafeAllocator): i64 {
   >     var total: i64 = 0
   >     for i in 0..20000 {
-  >         var alloc = unsafe { state.allocator() }
+  >         var alloc = shared.allocator()
   >         var xs = mem.alloc_slice(i64, alloc, 64)
   >         if @is_error(xs) { return -1 }
   >         var ys = xs
@@ -334,12 +335,14 @@ lock contention (waiters sleep and wake, stats return to zero).
   >     return total
   > }
   > fn main(): void | error {
-  >     unsafe { state = heap.gpa() }
+  >     var state = heap.gpa()
+  >     defer unsafe { _ = state.deinit() }
+  >     const shared = state.thread_safe_allocator()
   >     thread.scope {
-  >         const a = thread.spawn(work)
-  >         const b = thread.spawn(work)
-  >         const c = thread.spawn(work)
-  >         const d = thread.spawn(work)
+  >         const a = thread.spawn(fn(): i64 { return work(shared) })
+  >         const b = thread.spawn(fn(): i64 { return work(shared) })
+  >         const c = thread.spawn(fn(): i64 { return work(shared) })
+  >         const d = thread.spawn(fn(): i64 { return work(shared) })
   >         const ra = a.join()
   >         const rb = b.join()
   >         const rc = c.join()
@@ -351,44 +354,44 @@ lock contention (waiters sleep and wake, stats return to zero).
   >         if !@is_error(rd) { total += rd }
   >         fmt.println("{}", [total])?
   >     }
-  >     const stats = unsafe { state.stats() }
+  >     const stats = state.stats()
   >     fmt.println("{} {}", [stats.live_allocations, stats.live_bytes])?
   >     return
   > }
   > EOF
   $ ../../src/main.exe run gpa_threads.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> gpa_threads.va:9:13
+    --> gpa_threads.va:8:13
     |
-  9 |         var alloc = unsafe { state.allocator() }
+  8 |         var alloc = shared.allocator()
     |             ^^^^^
   warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_threads.va:10:13
+     --> gpa_threads.va:9:13
      |
-  10 |         var xs = mem.alloc_slice(i64, alloc, 64)
+  9 |         var xs = mem.alloc_slice(i64, alloc, 64)
      |             ^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> gpa_threads.va:40:5
+     --> gpa_threads.va:41:5
      |
-  40 |     return
+  41 |     return
      |     ^^^^^^
   800040000
   0 0
   $ ../../src/main.exe run --release-fast gpa_threads.va
   warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
-    --> gpa_threads.va:9:13
+    --> gpa_threads.va:8:13
     |
-  9 |         var alloc = unsafe { state.allocator() }
+  8 |         var alloc = shared.allocator()
     |             ^^^^^
   warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_threads.va:10:13
+     --> gpa_threads.va:9:13
      |
-  10 |         var xs = mem.alloc_slice(i64, alloc, 64)
+  9 |         var xs = mem.alloc_slice(i64, alloc, 64)
      |             ^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
-     --> gpa_threads.va:40:5
+     --> gpa_threads.va:41:5
      |
-  40 |     return
+  41 |     return
      |     ^^^^^^
   800040000
   0 0
@@ -484,6 +487,7 @@ an unused function does not appear in the IR at all.
   >     fmt.write_str(backdrop.root(), &w, "via-vtable")?
   >     fmt.println("{} {}", [unsafe { mem.str_from_bytes_unchecked(fw.written()) }, unsafe { va_exported_add(41) }])?
   >     var gpa_state = heap.gpa()
+  >     defer unsafe { _ = gpa_state.deinit() }
   >     var alloc = gpa_state.allocator()
   >     var xs: collections.List(i32) = collections.List(i32).init(alloc)
   >     for i in 0..10 { xs.push(i32(i))? }
@@ -903,13 +907,13 @@ must agree on the union layout or open/create/spawn return garbage.
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> hosted_handles.va:17:5
      |
-  17 |     return
+  18 |     return
      |     ^^^^^^
   ok
   $ ../../src/main.exe run --release-fast hosted_handles.va
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> hosted_handles.va:17:5
      |
-  17 |     return
+  18 |     return
      |     ^^^^^^
   ok

@@ -201,6 +201,7 @@ Reading or writing a private field of a real value is rejected:
   >     var mutex = sync.Mutex(i64).init_page(0)?
   >     mutex.token = 0
   >     var gpa = heap.gpa()
+  >     defer unsafe { _ = gpa.deinit() }
   >     gpa.state = 0
   >     var view = backdrop.root()
   >     view.node = 0

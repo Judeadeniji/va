@@ -105,6 +105,7 @@ fails. Release builds do not read the variable.
   >     if @is_error(got) { fmt.println("channel closed")? } else { fmt.println("got {}", [got])? }
   >     var storage: [8192]u8
   >     var fixed = heap.fixed(storage[0..8192])
+  >     defer unsafe { fixed.deinit() }
   >     const alloc = fixed.allocator()
   >     const cancel_pair = backdrop.with_cancel(alloc)?
   >     const owned = cancel_pair.0

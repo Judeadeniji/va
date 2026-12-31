@@ -16,8 +16,10 @@ Owner-qualified methods, compiler-owned backing, unsafe methods.
   >  c.bump()
   >  o.bump()
   >  var g = heap.gpa()
+  >  defer unsafe { _ = g.deinit() }
   >  const alloc = g.allocator()
   >  var list: collections.List(i32) = collections.List(i32).init(alloc)
+  >  defer unsafe { list.deinit() }
   >  const r = list.push(7)
   >  if @is_error(r) { return 1 }
   >  const bd = backdrop.root()
@@ -47,6 +49,7 @@ Backing names are not module members, same package or cross package:
   >  if @is_error(a) { return 1 }
   >  var owned = a
   >  heap.arena_reset(&owned)
+  >  unsafe { owned.deinit() }
   >  return 0 }
   > EOF
   $ ../../src/main.exe check backing.va 2>&1 | grep -c "call it on its receiver as .reset()."; ../../src/main.exe check backing.va 2>/dev/null; echo exit=$?
@@ -186,18 +189,16 @@ constructor, resolves receiver methods with no annotation.
   > fn main(): void | error {
   >     const bd = backdrop.root()
   >     var gpa = heap.gpa()
+  >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var content = fs.read_file(bd, alloc, "./inferred.va")?
+  >     defer unsafe { content.deinit() }
   >     var bytes = collections.Bytes.init(alloc)
+  >     defer unsafe { bytes.deinit() }
   >     bytes.push(u8(65))?
   >     var out = io.stdout()
   >     out.write_all(bd, bytes.view())?
   >     _ = content.view()
-  >     defer unsafe {
-  >         content.deinit()
-  >         bytes.deinit()
-  >         gpa.deinit()
-  >     }
   > }
   > EOF
   $ ../../src/main.exe run inferred.va
@@ -224,17 +225,15 @@ destructured bindings keep their methods.
   > const heap = @import("heap")
   > fn main(): void | error {
   >     var gpa = heap.gpa()
+  >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var holder = helpers.make_holder(alloc)
+  >     defer unsafe { holder.xs.deinit() }
   >     holder.xs.push(u8(1))?
   >     var [xs, n] = [helpers.make_list(alloc)?, i32(2)]
+  >     defer unsafe { xs.deinit() }
   >     xs.push(u8(2))?
   >     _ = n
-  >     defer unsafe {
-  >         holder.xs.deinit()
-  >         xs.deinit()
-  >         gpa.deinit()
-  >     }
   > }
   > EOF
   $ ../../src/main.exe check inferred2.va; echo exit=$?
@@ -248,12 +247,10 @@ form, with its package, and no internal hash.
   > const heap = @import("heap")
   > fn main(): void | error {
   >     var gpa = heap.gpa()
+  >     defer unsafe { _ = gpa.deinit() }
   >     var xs = collections.Bytes.init(gpa.allocator())
+  >     defer unsafe { xs.deinit() }
   >     xs.nope()
-  >     defer unsafe {
-  >         xs.deinit()
-  >         gpa.deinit()
-  >     }
   > }
   > EOF
   $ ../../src/main.exe check inferred_bad.va 2>&1 | grep -o "type collections.List(u8) has no field .nope."
@@ -267,12 +264,12 @@ arity or argument errors after it.
   > const heap = @import("heap")
   > fn main(): void | error {
   >     var gpa = heap.gpa()
+  >     defer unsafe { _ = gpa.deinit() }
   >     const alloc = gpa.allocator()
   >     var xs = collections.Bytes.init(alloc)
   >     defer unsafe {
   >         alloc.free(xs)
   >         xs.deinit()
-  >         gpa.deinit()
   >     }
   > }
   > EOF
