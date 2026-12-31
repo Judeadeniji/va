@@ -42,8 +42,8 @@ and walk_expr st (e : Ast.expr) =
       List.iter (mark_read st) (Driver_lint_scan.capture_names lit)
   | Ast.Expr_call ({ Ast.edesc = Ast.Expr_field (base, _); _ }, _) ->
       mark_root_write st base
-  | Ast.Expr_unary (Ast.Addr, { Ast.edesc = Ast.Expr_name [ id ]; _ }) -> (
-      match lookup st id.name with Some b -> b.baddr <- true | None -> ())
+  | Ast.Expr_unary (Ast.Addr, place) -> mark_root_addr st place
+  | Ast.Expr_slice (base, _, _, _) -> mark_root_addr st base
   | Ast.Expr_intrinsic (id, _) when id.name = "import" && st.fn_depth > 0 ->
       warn st "W0026" e.espan
         "this import is inside a function or block; move it to the top of the \

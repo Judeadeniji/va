@@ -488,6 +488,7 @@ fn main(): i32 {
     empty else collapsible var annotation unsafe import pub:
     warning W0019 this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
     warning W0022 `never_changed` is declared with `var` but never changed; use `const` so readers know it stays put
+    warning W0023 this type annotation only repeats what the initializer already says; remove it
     warning W0018 this if block is empty; remove it or write the code it was meant to hold
     warning W0021 this `if` only contains another `if`; combine the conditions with `&&`
     warning W0020 the branch above always leaves, so this `else` is not needed; move its code after the `if` and drop the `else`
@@ -513,6 +514,22 @@ fn main(): void | error {
     needless return messages:
     warning W0019 this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
     warning W0019 this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
+    |}];
+  show "needless var silent for address of field and slice"
+    {|struct State { lock_word: i32 }
+fn lock(p: *i32): void { _ = p }
+fn main(): i32 {
+    var state: *State = unsafe { @ptr_cast(0) }
+    lock(&state.lock_word)
+    var buf: [4]u8
+    const view = buf[0..2]
+    return state.lock_word + view.len
+}
+|};
+  [%expect
+    {|
+    needless var silent for address of field and slice:
+    (none)
     |}];
   show "allow new families"
     {|#[allow(self_comparison, needless_var, inline_import)]

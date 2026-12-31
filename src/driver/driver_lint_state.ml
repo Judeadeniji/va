@@ -205,22 +205,31 @@ let make_state config tracker =
     dup_spans = [];
   }
 
-let mark_root_write st (e : Ast.expr) =
-  let rec root (e : Ast.expr) =
-    match e.edesc with
-    | Ast.Expr_name [ id ] -> Some id.name
-    | Ast.Expr_field (base, _)
-    | Ast.Expr_index (base, _)
-    | Ast.Expr_tuple_index (base, _)
-    | Ast.Expr_unary (Ast.Deref, base) ->
-        root base
-    | _ -> None
-  in
-  match root e with
+let rec root_name (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_name [ id ] -> Some id.name
+  | Ast.Expr_field (base, _)
+  | Ast.Expr_index (base, _)
+  | Ast.Expr_tuple_index (base, _)
+  | Ast.Expr_unary (Ast.Deref, base) ->
+      root_name base
+  | _ -> None
+
+let mark_root_write st e =
+  match root_name e with
   | Some name -> (
       match lookup st name with
       | Some b -> b.bwrites <- b.bwrites + 1
       | None -> ())
+  | None -> ()
+
+(* Taking the address of a place rooted at a binding, or slicing it,
+   needs the binding to stay [var]: a [const] root makes the pointer
+   or slice read-only, so the needless-var warning must stay silent. *)
+let mark_root_addr st e =
+  match root_name e with
+  | Some name -> (
+      match lookup st name with Some b -> b.baddr <- true | None -> ())
   | None -> ()
 
 let ret_void_kind (ret : Ast.ty option) : void_return =

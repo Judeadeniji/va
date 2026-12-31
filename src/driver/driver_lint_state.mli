@@ -80,4 +80,5 @@ val warn_empty : state -> Va_syntax.Ast.block -> string -> unit
 val with_scope : state -> (unit -> unit) -> unit
 val with_allow : state -> Va_syntax.Ast.item -> (unit -> unit) -> unit
 val mark_root_write : state -> Va_syntax.Ast.expr -> unit
+val mark_root_addr : state -> Va_syntax.Ast.expr -> unit
 val ret_void_kind : Va_syntax.Ast.ty option -> void_return
