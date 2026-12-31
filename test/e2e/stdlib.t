@@ -97,7 +97,36 @@ Per-package test blocks run through va test on each package entry:
   ok map built-in hash kinds probe and replace
   7 passed, 0 failed
   ok math helpers
-  1 passed, 0 failed
+  ok basic float functions
+  ok float traits
+  ok rounding functions
+  ok exponent functions
+  ok fmod remainder remquo
+  ok sqrt
+  ok sqrt f32
+  ok cbrt
+  ok cbrt f32
+  ok hypot
+  ok hypot f32
+  ok wide integers
+  ok fma
+  ok fma f32
+  ok exp family
+  ok pow
+  ok log family
+  ok hyperbolic family
+  ok trig functions
+  ok trig kernels and rem_pio2
+  ok saturating casts
+  ok erf erfc
+  ok tgamma lgamma
+  ok bessel j0 y0
+  ok bessel j1 y1
+  ok bessel jn yn
+  ok bessel j0 y0 f32
+  ok bessel j1 y1 f32
+  ok bessel jn yn f32
+  30 passed, 0 failed
   ok time calendar
   1 passed, 0 failed
   ok string helpers

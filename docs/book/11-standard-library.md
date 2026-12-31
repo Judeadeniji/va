@@ -771,12 +771,13 @@ value or by `&writer`, not just the standard streams.
 
 ## Numbers: `math`
 
-The `math` package is freestanding: no libm, integer helpers exact, float
-helpers built from range reduction plus polynomial or Newton iteration.
-The float functions are accurate to about 1e-12 relative error over
-ordinary ranges. They are good engineering approximations, not correctly
-rounded replacements for a platform libm, and the book will not pretend
-otherwise.
+The `math` package is freestanding: no libm dependency, integer
+helpers exact. The float functions are a faithful port of the Rust
+compiler-builtins libm (musl-grade algorithms), so accuracy is
+per-function: typically within a few ulp of the exact result, and
+the families named below as correctly rounded are exact to the last
+bit. There is no errno, no floating-point exception flags, and no
+dynamic rounding mode.
 
 The generic helpers take the type explicitly, like every type function:
 `math.abs(i64, -5)`, `math.min(i32, 3, 7)`, `math.max`, and
@@ -787,8 +788,58 @@ overflow; `wrapping_add` and friends wrap deliberately, like the `+%`
 operators from chapter 8; `saturating_add` and `saturating_sub` clamp at
 the limits. Constants `math.PI`, `math.TAU`, and `math.E` are `f64`.
 Float helpers include `floor`, `ceil`, `round`, `trunc`, `sqrt`, `exp`,
-`log`, `sin`, `cos`, `remainder`, `pow_f64(x, exp)` with an integer
-exponent, and the predicates `is_nan` and `is_inf`.
+`log`, `sin`, `cos`, and `remainder`. Three helpers are VA extras
+with no libm counterpart: `pow_f64(x, exp)` raises to an integer
+exponent by squaring, and `is_nan` and `is_inf` are predicates. The basic and
+rounding families are exact IEEE operations, ported from the Rust
+compiler-builtins libm: `fabs`, `copysign`, `fdim`, `fmin`/`fmax`,
+`fminimum`/`fmaximum`, `fminimum_num`/`fmaximum_num`, `nextafter`,
+`trunc`, `floor`, `ceil`, `round` (ties away from zero), and
+`rint`/`roundeven` (ties to even; VA has no dynamic rounding mode),
+and the exponent family `scalbn`/`ldexp`, `frexp` and `modf`
+(returning tuples, `[fraction, exponent]` and `[fraction, integral]`),
+and `ilogb`. `fmod` is the truncating remainder (sign of the
+dividend) and `remainder` the IEEE remainder (quotient rounded to
+nearest, ties to even), with `remquo` returning the remainder and
+the quotient's low bits as a tuple. `sqrt`, `cbrt`, `hypot`, and
+`fma` (fused multiply-add, rounded once) are correctly rounded,
+except `hypot_f32`, which is within 1 ulp, matching upstream. The
+exponential family `exp`, `exp2`, `exp10`, `expm1`, and `exp2m1`, the
+logarithm family `log`, `log2`, `log10`, `log1p`, and `log2p1`, and
+`pow` are ported from the same libm and are within a few ulp;
+`exp2m1` and `log2p1` (CORE-MATH) are correctly rounded. The
+hyperbolic family `sinh`, `cosh`, `tanh` and their inverses
+`asinh`, `acosh`, `atanh` is ported from the same libm and is
+within a few ulp; `acosh(x)` for `x < 1` and `atanh(x)` for
+`|x| > 1` return NaN, and `atanh(1)` and `atanh(-1)` return
+positive and negative infinity.
+The trigonometric family `sin`, `cos`, `tan`, `sincos` (returning
+`[sin, cos]` as a tuple), `asin`, `acos`, `atan`, and `atan2` is
+ported from the same libm, including its pi/2 argument reduction, so
+large arguments stay accurate instead of losing the result to
+cancellation. Angles are in radians. `asin` and `acos` return NaN
+outside [-1, 1], and `sin`, `cos`, and `tan` of an infinity are NaN.
+The special functions `erf` and `erfc` (the complementary error
+function, computed directly so large arguments keep precision),
+`tgamma` (the gamma function; poles at 0 and the negative
+integers, overflow to infinity above about 171.63), and
+`lgamma` (the natural log of the absolute gamma value) come
+from the same port. `lgamma_r` returns `[value, sign]` as a
+tuple, where sign is the sign of `gamma(x)` as `1` or `-1`;
+there is no global sign variable to read afterwards.
+The Bessel
+functions `j0`, `j1`, and `jn` (first kind) and `y0`, `y1`, and `yn`
+(second kind) are ported from the same libm; `jn` and `yn` take the
+integer order first, as in `math.jn(2, 1.0)`. The second-kind
+functions are defined for positive arguments: at zero they return
+negative infinity, and for a negative argument they return NaN.
+The Bessel functions are within a few ulp of the exact result
+except near a zero of the result, where the ulp error is larger
+while the absolute error stays tiny, as upstream notes.
+Each has an `f64` form with the bare name and an `f32` form with the
+type suffix, as in `math.fabs_f32(x)`. There is no errno and no
+floating-point exception flags: results, including NaN and signed
+zero, are reported through the returned value alone.
 
 ```va
 const fmt = @import("fmt")
@@ -800,7 +851,13 @@ fn main(): void | error {
     fmt.println("sat {} wrap {}", [math.saturating_add(9223372036854775807, 1), math.wrapping_add(9223372036854775807, 1)])?
     fmt.println("floor {} ceil {} round {} sqrt {}", [math.floor(-1.5), math.ceil(-1.5), math.round(2.5), math.sqrt(16.0)])?
     fmt.println("sin {} cos {} exp {} log {}", [math.sin(math.PI / 2.0), math.cos(math.PI), math.exp(1.0), math.log(math.E)])?
+    const sc = math.sincos(0.0)
+    fmt.println("tan {} asin {} atan2 {} sincos {} {}", [math.tan(0.5), math.asin(0.5), math.atan2(1.0, 1.0), sc.0, sc.1])?
     fmt.println("powf {} rem {} nan {} inf {}", [math.pow_f64(2.0, -2), math.remainder(7.5, 2.0), math.is_nan(0.0 / 0.0), math.is_inf(1.0 / 0.0)])?
+    fmt.println("sinh {} cosh {} tanh {}", [math.sinh(1.0), math.cosh(1.0), math.tanh(1.0)])?
+    fmt.println("asinh {} acosh {} atanh {}", [math.asinh(1.0), math.acosh(2.0), math.atanh(0.5)])?
+    fmt.println("erf {} gamma {} sign {}", [math.erf(1.0), math.tgamma(5.0), math.lgamma_r(-0.5).1])?
+    fmt.println("j0 {} y0 {} jn {} yn {}", [math.j0(1.0), math.y0(1.0), math.jn(2, 1.0), math.yn(2, 1.0)])?
     return
 }
 ```
@@ -811,7 +868,12 @@ gcd 12 pow 1024 checked 42 overflow true
 sat 9223372036854775807 wrap -9223372036854775808
 floor -2 ceil -1 round 3 sqrt 4
 sin 1 cos -1 exp 2.718282 log 1
-powf 0.25 rem 1.5 nan true inf true
+tan 0.546302 asin 0.523599 atan2 0.785398 sincos 0 1
+powf 0.25 rem -0.5 nan true inf true
+sinh 1.175201 cosh 1.543081 tanh 0.761594
+asinh 0.881374 acosh 1.316958 atanh 0.549306
+erf 0.842701 gamma 24 sign -1
+j0 0.765198 y0 0.088257 jn 0.114903 yn -1.650683
 ```
 
 ## Time and text: `time` and `string`
@@ -1194,9 +1256,10 @@ and explicit allocators, or cross to the operating system through FFI
   for bytes your code produced. Bytes from outside go through
   `string.from_bytes`, which validates UTF-8 and returns an error instead
   of a lying `str`.
-- **Assuming float math is libm.** The `math` float helpers are accurate
-  to about 1e-12 relative error, not correctly rounded. Compare with a
-  tolerance, as the package's own tests do.
+- **Assuming float math is correctly rounded.** Most `math` float
+  helpers land within a few ulp of the exact result; only the families
+  named above as correctly rounded are exact to the last bit. Compare
+  with a tolerance unless the function is one of those.
 
 ## Summary
 

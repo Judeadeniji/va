@@ -1,12 +1,27 @@
 /// Freestanding math with no libm dependency.
 ///
-/// Integer helpers are exact. Float helpers use range reduction
-/// plus polynomial or Newton iteration and are accurate to about
-/// 1e-12 relative error over ordinary ranges; they are not
-/// correctly rounded replacements for a platform libm.
-
+/// Integer helpers are exact. The float functions are a
+/// faithful port of the Rust compiler-builtins libm (pinned
+/// ff60a33, MIT; musl-grade algorithms): accuracy is
+/// per-function, typically within a few ulp of the exact
+/// result, and the families the book names as correctly
+/// rounded are exact to the last bit. There is no errno, no
+/// floating-point exception flags, and no dynamic rounding
+/// mode. `is_nan`, `is_inf`, and `pow_f64` are VA extras with
+/// no upstream counterpart.
 const int = @import("./src/int")
-const float = @import("./src/float")
+const basic = @import("./src/basic")
+const rounding = @import("./src/rounding")
+const exponent = @import("./src/exponent")
+const remainder_mod = @import("./src/remainder")
+const roots = @import("./src/roots")
+const fma_mod = @import("./src/fma")
+const exp_mod = @import("./src/exp")
+const log_mod = @import("./src/log")
+const pow_mod = @import("./src/pow")
+const hyperbolic = @import("./src/hyperbolic")
+const trig_mod = @import("./src/trig")
+const special = @import("./src/special")
 
 pub const PI = int.PI
 pub const TAU = int.TAU
@@ -25,16 +40,134 @@ pub const wrapping_sub = int.wrapping_sub
 pub const wrapping_mul = int.wrapping_mul
 pub const saturating_add = int.saturating_add
 pub const saturating_sub = int.saturating_sub
-pub const is_nan = float.is_nan
-pub const is_inf = float.is_inf
-pub const trunc = float.trunc
-pub const floor = float.floor
-pub const ceil = float.ceil
-pub const round = float.round
-pub const remainder = float.remainder
-pub const sqrt = float.sqrt
-pub const exp = float.exp
-pub const log = float.log
-pub const sin = float.sin
-pub const cos = float.cos
-pub const pow_f64 = float.pow_f64
+pub const is_nan = basic.is_nan
+pub const is_inf = basic.is_inf
+pub const fabs = basic.fabs
+pub const fabs_f32 = basic.fabs_f32
+pub const copysign = basic.copysign
+pub const copysign_f32 = basic.copysign_f32
+pub const fdim = basic.fdim
+pub const fdim_f32 = basic.fdim_f32
+pub const fmin = basic.fmin
+pub const fmin_f32 = basic.fmin_f32
+pub const fmax = basic.fmax
+pub const fmax_f32 = basic.fmax_f32
+pub const fminimum = basic.fminimum
+pub const fminimum_f32 = basic.fminimum_f32
+pub const fmaximum = basic.fmaximum
+pub const fmaximum_f32 = basic.fmaximum_f32
+pub const fminimum_num = basic.fminimum_num
+pub const fminimum_num_f32 = basic.fminimum_num_f32
+pub const fmaximum_num = basic.fmaximum_num
+pub const fmaximum_num_f32 = basic.fmaximum_num_f32
+pub const nextafter = basic.nextafter
+pub const nextafter_f32 = basic.nextafter_f32
+pub const trunc = rounding.trunc
+pub const trunc_f32 = rounding.trunc_f32
+pub const floor = rounding.floor
+pub const floor_f32 = rounding.floor_f32
+pub const ceil = rounding.ceil
+pub const ceil_f32 = rounding.ceil_f32
+pub const round = rounding.round
+pub const round_f32 = rounding.round_f32
+pub const rint = rounding.rint
+pub const rint_f32 = rounding.rint_f32
+pub const roundeven = rounding.roundeven
+pub const roundeven_f32 = rounding.roundeven_f32
+pub const sqrt = roots.sqrt
+pub const sqrt_f32 = roots.sqrt_f32
+pub const cbrt = roots.cbrt
+pub const cbrt_f32 = roots.cbrt_f32
+pub const hypot = roots.hypot
+pub const hypot_f32 = roots.hypot_f32
+pub const fma = fma_mod.fma
+pub const fma_f32 = fma_mod.fma_f32
+pub const exp = exp_mod.exp
+pub const exp_f32 = exp_mod.exp_f32
+pub const exp2 = exp_mod.exp2
+pub const exp2_f32 = exp_mod.exp2_f32
+pub const exp10 = exp_mod.exp10
+pub const exp10_f32 = exp_mod.exp10_f32
+pub const expm1 = exp_mod.expm1
+pub const expm1_f32 = exp_mod.expm1_f32
+pub const exp2m1 = exp_mod.exp2m1
+pub const exp2m1_f32 = exp_mod.exp2m1_f32
+pub const log = log_mod.log
+pub const log_f32 = log_mod.log_f32
+pub const log2 = log_mod.log2
+pub const log2_f32 = log_mod.log2_f32
+pub const log10 = log_mod.log10
+pub const log10_f32 = log_mod.log10_f32
+pub const log1p = log_mod.log1p
+pub const log1p_f32 = log_mod.log1p_f32
+pub const log2p1 = log_mod.log2p1
+pub const log2p1_f32 = log_mod.log2p1_f32
+pub const pow = pow_mod.pow
+pub const pow_f32 = pow_mod.pow_f32
+pub const sin = trig_mod.sin
+pub const sin_f32 = trig_mod.sin_f32
+pub const cos = trig_mod.cos
+pub const cos_f32 = trig_mod.cos_f32
+pub const tan = trig_mod.tan
+pub const tan_f32 = trig_mod.tan_f32
+pub const sincos = trig_mod.sincos
+pub const sincos_f32 = trig_mod.sincos_f32
+pub const asin = trig_mod.asin
+pub const asin_f32 = trig_mod.asin_f32
+pub const acos = trig_mod.acos
+pub const acos_f32 = trig_mod.acos_f32
+pub const atan = trig_mod.atan
+pub const atan_f32 = trig_mod.atan_f32
+pub const atan2 = trig_mod.atan2
+pub const atan2_f32 = trig_mod.atan2_f32
+pub const pow_f64 = basic.pow_f64
+pub const scalbn = exponent.scalbn
+pub const scalbn_f32 = exponent.scalbn_f32
+pub const ldexp = exponent.ldexp
+pub const ldexp_f32 = exponent.ldexp_f32
+pub const frexp = exponent.frexp
+pub const frexp_f32 = exponent.frexp_f32
+pub const modf = exponent.modf
+pub const modf_f32 = exponent.modf_f32
+pub const ilogb = exponent.ilogb
+pub const ilogb_f32 = exponent.ilogb_f32
+pub const fmod = remainder_mod.fmod
+pub const fmod_f32 = remainder_mod.fmod_f32
+pub const remainder = remainder_mod.remainder
+pub const remainder_f32 = remainder_mod.remainder_f32
+pub const remquo = remainder_mod.remquo
+pub const remquo_f32 = remainder_mod.remquo_f32
+pub const sinh = hyperbolic.sinh
+pub const sinh_f32 = hyperbolic.sinh_f32
+pub const cosh = hyperbolic.cosh
+pub const cosh_f32 = hyperbolic.cosh_f32
+pub const tanh = hyperbolic.tanh
+pub const tanh_f32 = hyperbolic.tanh_f32
+pub const asinh = hyperbolic.asinh
+pub const asinh_f32 = hyperbolic.asinh_f32
+pub const acosh = hyperbolic.acosh
+pub const acosh_f32 = hyperbolic.acosh_f32
+pub const atanh = hyperbolic.atanh
+pub const atanh_f32 = hyperbolic.atanh_f32
+pub const erf = special.erf
+pub const erf_f32 = special.erf_f32
+pub const erfc = special.erfc
+pub const erfc_f32 = special.erfc_f32
+pub const tgamma = special.tgamma
+pub const tgamma_f32 = special.tgamma_f32
+pub const lgamma = special.lgamma
+pub const lgamma_f32 = special.lgamma_f32
+pub const lgamma_r = special.lgamma_r
+pub const lgamma_r_f32 = special.lgamma_r_f32
+pub const j0 = special.j0
+pub const j0_f32 = special.j0_f32
+pub const j1 = special.j1
+pub const j1_f32 = special.j1_f32
+pub const jn = special.jn
+pub const jn_f32 = special.jn_f32
+pub const y0 = special.y0
+pub const y0_f32 = special.y0_f32
+pub const y1 = special.y1
+pub const y1_f32 = special.y1_f32
+pub const yn = special.yn
+pub const yn_f32 = special.yn_f32
