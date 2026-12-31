@@ -4,8 +4,8 @@
 let%expect_test "bindings" =
   Test_harness.print_file
     {|const count: u32 = 0
-const greeting = "hello"
-const name: i32 = 42
+greeting = "hello"
+name: i32 = 42
 var total: i32 = 0
 var inferred = 1
 var zeroed: u32
@@ -15,8 +15,8 @@ const mem = @import("mem")
   [%expect
     {|
     (const private (pat-name count) (ty-name u32) (literal 0))
-    (const private (pat-name greeting) (literal "hello"))
-    (const private (pat-name name) (ty-name i32) (literal 42))
+    (bind private (pat-name greeting) (literal "hello"))
+    (bind private (pat-name name) (ty-name i32) (literal 42))
     (var private (pat-name total) (ty-name i32) (literal 0))
     (var private (pat-name inferred) (literal 1))
     (var private (pat-name zeroed) (ty-name u32))
@@ -32,8 +32,8 @@ let%expect_test "functions" =
 fn inferred(x: i32) {
     x
 }
-pub fn exported(x: i32): i32 { return x }
-fn package_visible(x: i32): i32 { return x }
+pub fn exported(x: i32): i32 { x }
+pub(package) fn package_visible(x: i32): i32 { x }
 fn sum(...values: []i64): i64 {
     return 0
 }
@@ -44,7 +44,7 @@ fn length(self: *Point): f64 {
     return self.x
 }
 fn tuple_result(): (i32, str) {
-    return [1, "one"]
+    [1, "one"]
 }
 fn pair_sum([a, b]: [i32, str]): i32 {
     return a
@@ -54,12 +54,12 @@ fn pair_sum([a, b]: [i32, str]): i32 {
     {|
     (fn private add (sig (param a (ty-name i32)) (param b (ty-name i32)) (ret (ty-name i32))) (block (return (binary + (name a) (name b)))))
     (fn private inferred (sig (param x (ty-name i32)) (ret)) (block (expr-stmt (name x))))
-    (fn pub exported (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
-    (fn private package_visible (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
+    (fn pub exported (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (name x))))
+    (fn pub(package) package_visible (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (name x))))
     (fn private sum (sig (param rest values (ty-slice (ty-name i64))) (ret (ty-name i64))) (block (return (literal 0))))
     (fn private pow (sig (param comptime base (ty-name i32)) (param exp (ty-name u32)) (ret (ty-name i32))) (block (return (name base))))
     (fn private length (sig (param self (ty-pointer (ty-name Point))) (ret (ty-name f64))) (block (return (field (name self) x))))
-    (fn private tuple_result (sig (ret (ty-tuple (ty-name i32) (ty-name str)))) (block (return (list (literal 1) (literal "one")))))
+    (fn private tuple_result (sig (ret (ty-tuple (ty-name i32) (ty-name str)))) (block (expr-stmt (list (literal 1) (literal "one")))))
     (fn private pair_sum (sig (param (pat-tuple (pat-name a) (pat-name b)) (ty-tuple (ty-name i32) (ty-name str))) (ret (ty-name i32))) (block (return (name a))))
     |}]
 
@@ -118,7 +118,7 @@ test "addition works" {
     assert(1 + 1 == 2, "math is broken")
 }
 bench "loop" {
-    const x = 1 + 1
+    x = 1 + 1
 }
 #[thread_local]
 var counter: u32 = 0
@@ -130,7 +130,7 @@ var counter: u32 = 0
     (fn private printf (extern "c") (sig (param fmt (ty-sentinel-pointer (literal 0) (ty-name u8))) (param ...) (ret (ty-name i32))))
     (item (attr inline (name always)) (fn private fast (sig (ret (ty-name void))) (block)))
     (item (attr tag (literal "fast")) (test "addition works" (block (expr-stmt (call (name assert) (arg (binary == (binary + (literal 1) (literal 1)) (literal 2))) (arg (literal "math is broken")))))))
-    (bench "loop" (block (decl (const private (pat-name x) (binary + (literal 1) (literal 1))))))
+    (bench "loop" (block (assign (name x) = (binary + (literal 1) (literal 1)))))
     (item (attr thread_local) (var private (pat-name counter) (ty-name u32) (literal 0)))
     |}]
 
@@ -138,10 +138,10 @@ let%expect_test "doc comments attach" =
   Test_harness.print_file
     {|/// Adds two numbers.
 /// Second line.
-fn add(a: i32, b: i32): i32 { return a + b }
+fn add(a: i32, b: i32): i32 { a + b }
 |};
   [%expect
-    {| (item (doc line_doc /// Adds two numbers.) (doc line_doc /// Second line.) (fn private add (sig (param a (ty-name i32)) (param b (ty-name i32)) (ret (ty-name i32))) (block (return (binary + (name a) (name b)))))) |}]
+    {| (item (doc line_doc /// Adds two numbers.) (doc line_doc /// Second line.) (fn private add (sig (param a (ty-name i32)) (param b (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (binary + (name a) (name b)))))) |}]
 
 let%expect_test "types" =
   List.iter Test_harness.print_type

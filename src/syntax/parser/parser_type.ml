@@ -37,8 +37,8 @@ let reject_generics st what =
     skip ();
     S.error st ~code:"E0110" start
       (Printf.sprintf
-         "generic types like `Box<T>` are not supported: %s cannot take type \
-          parameters"
+         "user-defined generics are not supported in v0 (D-TYP-21): %s cannot \
+          take type parameters"
          what))
 
 let rec parse_type ps st =
@@ -80,14 +80,13 @@ and parse_bracket_type ps st =
   match S.peek_kind st with
   | Token.Punct Token.RBracket ->
       ignore (S.advance st);
-      let is_const =
-        if S.at_keyword st Token.Const then (
-          ignore (S.advance st);
-          true)
-        else false
-      in
+      if S.at_keyword st Token.Const then (
+        S.error_here st ~code:"E0116"
+          "`[]const T` is not a type (D-TYP-6): mutability is governed by the \
+           binding, not a `const` type qualifier";
+        ignore (S.advance st));
       let inner = parse_member ps st in
-      mk (Ast.Ty_slice (is_const, inner)) (S.span_join start inner.Ast.tspan)
+      mk (Ast.Ty_slice inner) (S.span_join start inner.Ast.tspan)
   | Token.Punct Token.Star ->
       ignore (S.advance st);
       S.skip_newlines st;
@@ -312,28 +311,23 @@ and parse_atom ps st =
   | Token.Keyword Token.Extern ->
       (* [extern "c" fn(...): T] callback types (docs/11). *)
       ignore (S.advance st);
-      let linkage =
-        match S.peek_kind st with
-        | Token.Literal Token.String ->
-            let tok = S.advance st in
-            Some tok.Token.lexeme
-        | _ -> Some "\"c\""
-      in
+      (match S.peek_kind st with
+      | Token.Literal Token.String -> ignore (S.advance st)
+      | _ -> ());
       if S.eat_keyword st Token.Fn then
         let params = parse_params ps st in
         let sig_ = parse_fn_sig_tail ps st params in
-        mk (Ast.Ty_fn { sig_ with Ast.extern_linkage = linkage }) tok.Token.span
+        mk (Ast.Ty_fn sig_) tok.Token.span
       else (
         S.error_here st ~code:"E0108"
           "expected `fn` after `extern` in a function type";
         mk Ast.Ty_invalid tok.Token.span)
   | Token.Keyword Token.Type ->
-      (* `type` is always compile-time known, so a type parameter needs
-         no `comptime` keyword: `fn List(T: type): type`. *)
+      S.error_here st ~code:"E0110"
+        "`comptime T: type` type parameters are not supported in v0 (D-TYP-21, \
+         D-MET-2)";
       ignore (S.advance st);
-      mk
-        (Ast.Ty_name [ { Ast.name = "type"; nspan = tok.Token.span } ])
-        tok.Token.span
+      mk Ast.Ty_invalid tok.Token.span
   | _ ->
       S.error_here st ~code:"E0109"
         (Printf.sprintf "expected a type, found %s" (S.describe tok));
@@ -363,29 +357,6 @@ and parse_fields ps st =
       if S.at_punct st Token.RBrace || S.at_eof st then List.rev acc
       else
         let start = (S.peek st).Token.span in
-        (* Granular field visibility (user ruling 2026-12-28): private by
-           default, pub per-field opt-in. *)
-        let fvis =
-          if S.eat_keyword st Token.Pub then
-            if S.at_punct st Token.LParen then (
-              let lparen = S.advance st in
-              let inner = S.advance st in
-              ignore (S.expect_punct st Token.RParen "`)` after `pub(`");
-              if inner.Token.lexeme = "package" then (
-                S.error st ~code:"E0121" lparen.Token.span
-                  "`pub(package)` does not exist: a field is `pub` or \
-                   unmarked. Unmarked fields are visible inside their package, \
-                   so remove `pub(package)`; use `pub` only if other packages \
-                   need the field";
-                Ast.Private)
-              else (
-                S.error st ~code:"E0121" inner.Token.span
-                  "only `pub` visibility exists, or no marker at all: remove \
-                   the parenthesised part";
-                Ast.Pub))
-            else Ast.Pub
-          else Ast.Private
-        in
         let fname = S.expect_ident st "a field name" in
         let foptional = S.eat_punct st Token.Question in
         ignore (S.expect_punct st Token.Colon "`:` after field name");
@@ -394,7 +365,6 @@ and parse_fields ps st =
         let field =
           {
             Ast.fname;
-            fvis;
             foptional;
             fty;
             fattrs = attrs;
@@ -510,18 +480,6 @@ and parse_param ps st =
           None)
       in
       let end_span = match pty with Some t -> t.Ast.tspan | None -> start in
-      let pcomptime =
-        match (pcomptime, pdesc, pty) with
-        | true, Ast.Param_name id, Some { Ast.tdesc = Ast.Ty_name [ t ]; _ }
-          when t.Ast.name = "type" ->
-            S.error st ~code:"E0322" start
-              ("`comptime " ^ id.Ast.name
-             ^ ": type` does not need the `comptime` keyword: a `type` is \
-                always known at compile time. Write `" ^ id.Ast.name
-             ^ ": type` instead");
-            false
-        | _ -> pcomptime
-      in
       { Ast.pdesc; pty; pcomptime; prest; pspan = S.span_join start end_span }
 
 and parse_fn_sig_tail ps st params =
@@ -531,4 +489,4 @@ and parse_fn_sig_tail ps st params =
       Some (parse_type ps st))
     else None
   in
-  { Ast.extern_linkage = None; params; ret; capture = None }
+  { Ast.params; ret; capture = None }

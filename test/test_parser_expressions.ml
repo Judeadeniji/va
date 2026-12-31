@@ -92,8 +92,8 @@ let%expect_test "literals and closures" =
       "[7, \"a\"]";
       "{ w: 3.0, h: 4.0 }";
       "Point { x: 0.0, y: 0.0 }";
-      "fn(x: i32): i32 { return x + 1 }";
-      "fn[alloc](x: i32): i32 { return x }";
+      "fn(x: i32): i32 { x + 1 }";
+      "fn[alloc](x: i32): i32 { x }";
       "true";
       "null";
       "'a'";
@@ -104,8 +104,8 @@ let%expect_test "literals and closures" =
     (list (literal 7) (literal "a"))
     (record (field w (literal 3.0)) (field h (literal 4.0)))
     (record Point (field x (literal 0.0)) (field y (literal 0.0)))
-    (closure (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (binary + (name x) (literal 1)))))
-    (closure (sig (capture alloc) (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
+    (closure (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (binary + (name x) (literal 1)))))
+    (closure (sig (capture alloc) (param x (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (name x))))
     (literal true)
     (null)
     (literal 'a')
@@ -159,7 +159,7 @@ let%expect_test "switch arms" =
         case Shape.Rect => |w, h| { use(w + h) }
         case Shape.Empty { return "empty" }
     }
-    return switch n {
+    switch n {
         case 0 { return "zero" }
         case 1..=9 => { return "small" }
         case 10..99 { return "medium" }
@@ -170,7 +170,7 @@ let%expect_test "switch arms" =
 }
 |};
   [%expect
-    {| (fn private describe (sig (param shape (ty-name Shape)) (param n (ty-name i32)) (ret (ty-name str))) (block (expr-stmt (switch (name shape) (arm (pat-path Shape.Circle) (payload radius) (block (expr-stmt (call (name use) (arg (name radius)))))) (arm (pat-path Shape.Rect) (payload w h) (block (expr-stmt (call (name use) (arg (binary + (name w) (name h))))))) (arm (pat-path Shape.Empty) (block (return (literal "empty")))))) (return (switch (name n) (arm (pat-literal 0) (block (return (literal "zero")))) (arm (pat-range-inclusive (literal 1) (literal 9)) (block (return (literal "small")))) (arm (pat-range (literal 10) (literal 99)) (block (return (literal "medium")))) (arm (pat-name m) (guard (binary > (name m) (literal 0))) (block (return (literal "positive")))) (arm (pat-wildcard) (block (return (literal "other")))) (arm else (block (return (literal "unreachable")))))))) |}]
+    {| (fn private describe (sig (param shape (ty-name Shape)) (param n (ty-name i32)) (ret (ty-name str))) (block (expr-stmt (switch (name shape) (arm (pat-path Shape.Circle) (payload radius) (block (expr-stmt (call (name use) (arg (name radius)))))) (arm (pat-path Shape.Rect) (payload w h) (block (expr-stmt (call (name use) (arg (binary + (name w) (name h))))))) (arm (pat-path Shape.Empty) (block (return (literal "empty")))))) (expr-stmt (switch (name n) (arm (pat-literal 0) (block (return (literal "zero")))) (arm (pat-range-inclusive (literal 1) (literal 9)) (block (return (literal "small")))) (arm (pat-range (literal 10) (literal 99)) (block (return (literal "medium")))) (arm (pat-name m) (guard (binary > (name m) (literal 0))) (block (return (literal "positive")))) (arm (pat-wildcard) (block (return (literal "other")))) (arm else (block (return (literal "unreachable")))))))) |}]
 
 let%expect_test "labels comptime asm scope" =
   Test_harness.print_file
@@ -197,7 +197,7 @@ let%expect_test "labels comptime asm scope" =
         const PLATFORM = "other"
     }
     thread.scope {
-        handle = thread.spawn(fn(x: i32): i32 { return x }, [42])
+        handle = thread.spawn(fn(x: i32): i32 { x }, [42])
         result = handle.join()?
     }
     asm("nop")
@@ -205,7 +205,7 @@ let%expect_test "labels comptime asm scope" =
 }
 |};
   [%expect
-    {| (fn private f (sig (ret (ty-name void))) (block (expr-stmt (while (label outer) (literal true) (block (for (pat-name item) (name items) (block (expr-stmt (if (binary < (name item) (literal 0)) (block (continue (label outer))))) (expr-stmt (if (binary == (name item) (literal 10)) (block (break (label outer))))))) (break)))) (decl (const private (pat-name LIMIT) (comptime (block (decl (var private (pat-name n) (literal 1))) (expr-stmt (while (binary < (name n) (literal 1000)) (block (assign (name n) *= (literal 2))))) (break (name n)))))) (expr-stmt (if comptime (binary == (field (name builtin) os) (dot-shorthand linux)) (block (decl (const private (pat-name PLATFORM) (literal "linux")))) (else (block (decl (const private (pat-name PLATFORM) (literal "other"))))))) (expr-stmt (call (field (name thread) scope) (arg (block-expr (block (assign (name handle) = (call (field (name thread) spawn) (arg (closure (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))) (arg (list (literal 42))))) (assign (name result) = (propagate (call (field (name handle) join))))))))) (expr-stmt (asm "nop")) (expr-stmt (asm "add {0}, {1}" (operand (list (name x) (name y)) outputs) (operand (literal "memory") clobbers))))) |}]
+    {| (fn private f (sig (ret (ty-name void))) (block (expr-stmt (while (label outer) (literal true) (block (for (pat-name item) (name items) (block (expr-stmt (if (binary < (name item) (literal 0)) (block (continue (label outer))))) (expr-stmt (if (binary == (name item) (literal 10)) (block (break (label outer))))))) (break)))) (decl (const private (pat-name LIMIT) (comptime (block (decl (var private (pat-name n) (literal 1))) (expr-stmt (while (binary < (name n) (literal 1000)) (block (assign (name n) *= (literal 2))))) (break (name n)))))) (expr-stmt (if comptime (binary == (field (name builtin) os) (dot-shorthand linux)) (block (decl (const private (pat-name PLATFORM) (literal "linux")))) (else (block (decl (const private (pat-name PLATFORM) (literal "other"))))))) (expr-stmt (call (field (name thread) scope) (arg (block-expr (block (assign (name handle) = (call (field (name thread) spawn) (arg (closure (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (name x))))) (arg (list (literal 42))))) (assign (name result) = (propagate (call (field (name handle) join))))))))) (expr-stmt (asm "nop")) (expr-stmt (asm "add {0}, {1}" (operand (list (name x) (name y)) outputs) (operand (literal "memory") clobbers))))) |}]
 
 let%expect_test "line continuation" =
   Test_harness.print_file
@@ -220,17 +220,17 @@ let%expect_test "line continuation" =
     )
     value =
         1
-    return total
+    total
 }
 fn split(x: i32):
     i32 {
-    return x
+    x
 }
 |};
   [%expect
     {|
-    (fn private f (sig (ret (ty-name i32))) (block (assign (name total) = (binary + (name first) (name second))) (assign (name called) = (call (field (name object) method))) (assign (name wrapped) = (call (name calculate) (arg (literal 1)) (arg (literal 2)))) (assign (name value) = (literal 1)) (return (name total))))
-    (fn private split (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (return (name x))))
+    (fn private f (sig (ret (ty-name i32))) (block (assign (name total) = (binary + (name first) (name second))) (assign (name called) = (call (field (name object) method))) (assign (name wrapped) = (call (name calculate) (arg (literal 1)) (arg (literal 2)))) (assign (name value) = (literal 1)) (expr-stmt (name total))))
+    (fn private split (sig (param x (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (name x))))
     |}]
 
 let%expect_test "associativity regressions" =
@@ -274,14 +274,14 @@ let%expect_test "associativity regressions" =
 let%expect_test "switch guard without arrow" =
   Test_harness.print_file
     {|fn f(n: i32): i32 {
-    return switch n {
+    switch n {
         case m if m > 0 { return 1 }
         case _ { return 0 }
     }
 }
 |};
   [%expect
-    {| (fn private f (sig (param n (ty-name i32)) (ret (ty-name i32))) (block (return (switch (name n) (arm (pat-name m) (guard (binary > (name m) (literal 0))) (block (return (literal 1)))) (arm (pat-wildcard) (block (return (literal 0)))))))) |}]
+    {| (fn private f (sig (param n (ty-name i32)) (ret (ty-name i32))) (block (expr-stmt (switch (name n) (arm (pat-name m) (guard (binary > (name m) (literal 0))) (block (return (literal 1)))) (arm (pat-wildcard) (block (return (literal 0)))))))) |}]
 
 let%expect_test "record shorthand and fenced string" =
   Test_harness.print_file

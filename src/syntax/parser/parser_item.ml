@@ -21,17 +21,10 @@ let parse_visibility st =
           ignore (S.advance st);
           let inner = S.advance st in
           ignore (S.advance st);
-          if inner.Token.lexeme = "package" then (
-            S.error st ~code:"E0121" inner.Token.span
-              "`pub(package)` does not exist: visibility is `pub` or unmarked. \
-               A package exports only what its entry re-exports, so use `pub` \
-               for a declaration other modules in the package need, or leave \
-               it unmarked for this module only";
-            Ast.Private)
+          if inner.Token.lexeme = "package" then Ast.Pub_package
           else (
             S.error st ~code:"E0121" inner.Token.span
-              "only `pub` visibility exists, or no marker at all: remove the \
-               parenthesised part";
+              "only `pub` and `pub(package)` visibility exist (D-MOD-3)";
             Ast.Pub)
       | _ -> Ast.Pub
     else Ast.Pub
@@ -69,13 +62,13 @@ let parse_binding ps st kind vis =
   | Ast.Bind_var, None, None ->
       S.error st ~code:"E0120" start
         "a `var` binding without an initializer requires a type annotation and \
-         is zero-initialised: `var x: i32`"
+         is zero-initialised: `var x: i32` (D-VAL-5)"
   | Ast.Bind_var, _, _ -> ()
-  | (Ast.Bind_const | Ast.Bind_comptime_const), _, None ->
+  | (Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const), _, None ->
       S.error st ~code:"E0120" start
-        "immutable bindings require an initializer; only `var name: T` may \
-         omit one"
-  | (Ast.Bind_const | Ast.Bind_comptime_const), _, Some _ -> ());
+        "immutable bindings require an initializer (D-VAL-5); only `var name: \
+         T` may omit one"
+  | (Ast.Bind_bare | Ast.Bind_const | Ast.Bind_comptime_const), _, Some _ -> ());
   let end_span =
     match binit with
     | Some e -> e.Ast.espan
@@ -85,93 +78,12 @@ let parse_binding ps st kind vis =
   ( { Ast.bkind = kind; bpattern; bty; binit; bvis = vis },
     S.span_join start end_span )
 
-(* Bare [name = expr] is reassignment only, never a declaration. Parse the
-   rest as a [const] binding for recovery so later names still resolve. *)
-let parse_bare_declaration ps st vis tok =
-  let name = tok.Token.lexeme in
-  S.error st ~code:"E0120" tok.Token.span
-    (Printf.sprintf
-       "declarations need `const` or `var`: write `const %s = ...` for a value \
-        that never changes, or `var %s = ...` if it changes. Bare `%s = ...` \
-        only reassigns an existing `var`"
-       name name name);
-  parse_binding ps st Ast.Bind_const vis
-
-let parse_bare_pattern_declaration ps st vis tok =
-  S.error st ~code:"E0120" tok.Token.span
-    "destructuring declarations need `const` or `var`: write `const [a, b] = \
-     ...` for values that never change, or `var [a, b] = ...` if they change. \
-     A bare pattern only reassigns existing `var` names";
-  parse_binding ps st Ast.Bind_const vis
-
-(* Owner-qualified method definition: [fn Arena.reset(self: *Arena)],
-   [fn List(T).init(...)], [fn mem.Allocator.reset(...)]. Returns
-   (owner type, method name); owner [None] for a plain function. *)
-let parse_fn_name ps st =
-  let first = S.expect_ident st "a function name" in
-  if S.at_punct st Token.LParen then
-    (* Could be [List(T).init(] or plain [name(]; look past the parens
-       for a dot. Scan tokens: balanced parens then Dot. *)
-    let rec scan depth i =
-      match S.peek_n_kind st i with
-      | Token.Punct Token.LParen -> scan (depth + 1) (i + 1)
-      | Token.Punct Token.RParen ->
-          if depth = 1 then
-            match S.peek_n_kind st (i + 1) with
-            | Token.Punct Token.Dot -> true
-            | _ -> false
-          else scan (depth - 1) (i + 1)
-      | Token.Eof -> false
-      | _ -> scan depth (i + 1)
-    in
-    if scan 0 0 then (
-      ignore (S.advance st);
-      let rec params acc =
-        S.skip_newlines st;
-        if S.eat_punct st Token.RParen then List.rev acc
-        else
-          let ty = ps.S.p_type st in
-          S.skip_newlines st;
-          ignore (S.eat_punct st Token.Comma);
-          params (ty :: acc)
-      in
-      let targs = params [] in
-      ignore (S.expect_punct st Token.Dot "` .` after the owner type");
-      let fname = S.expect_ident st "a method name" in
-      ( Some
-          {
-            Ast.tdesc = Ast.Ty_applied ([ first ], targs);
-            tspan = first.Ast.nspan;
-          },
-        fname ))
-    else (None, first)
-  else if S.at_punct st Token.Dot then
-    let rec collect acc =
-      if S.eat_punct st Token.Dot then
-        let id = S.expect_ident st "a method name" in
-        collect (id :: acc)
-      else List.rev acc
-    in
-    match collect [ first ] with
-    | [] | [ _ ] -> (None, first)
-    | path ->
-        let rec split = function
-          | [ last ] -> ([], last)
-          | x :: rest ->
-              let owner, last = split rest in
-              (x :: owner, last)
-          | [] -> ([], first)
-        in
-        let owner_path, fname = split path in
-        ( Some { Ast.tdesc = Ast.Ty_name owner_path; tspan = first.Ast.nspan },
-          fname )
-  else (None, first)
-
 let rec parse_item ps st =
   let docs, attrs = collect_docs_attrs ps st in
   let start = (S.peek st).Token.span in
   let vis = parse_visibility st in
   if vis <> Ast.Private then S.skip_newlines st;
+  let tok = S.peek st in
   let finish desc end_span =
     {
       Ast.idesc = desc;
@@ -180,13 +92,10 @@ let rec parse_item ps st =
       idocs = docs;
     }
   in
-  let funsafe = S.eat_keyword st Token.Unsafe in
-  if funsafe then S.skip_newlines st;
-  let tok = S.peek st in
   match tok.Token.kind with
   | Token.Keyword Token.Fn ->
       ignore (S.advance st);
-      let fowner, fname = parse_fn_name ps st in
+      let fname = S.expect_ident st "a function name" in
       Parser_type.reject_generics st "a function";
       let params = ps.S.p_params st in
       let fsig = ps.S.p_fn_sig_tail st params in
@@ -194,15 +103,7 @@ let rec parse_item ps st =
       let body = ps.S.p_block st in
       finish
         (Ast.Item_fn
-           {
-             fname;
-             fowner;
-             funsafe;
-             fvis = vis;
-             fsig;
-             fextern = None;
-             fbody = Some body;
-           })
+           { fname; fvis = vis; fsig; fextern = None; fbody = Some body })
         body.Ast.bspan
   | Token.Keyword Token.Extern ->
       ignore (S.advance st);
@@ -238,15 +139,7 @@ let rec parse_item ps st =
         in
         finish
           (Ast.Item_fn
-             {
-               fname;
-               fowner = None;
-               funsafe = false;
-               fvis = vis;
-               fsig;
-               fextern = linkage;
-               fbody = body;
-             })
+             { fname; fvis = vis; fsig; fextern = linkage; fbody = body })
           end_span)
       else (
         S.error_here st ~code:"E0109" "expected `fn` after `extern \"...\"`";
@@ -273,7 +166,8 @@ let rec parse_item ps st =
             ignore (S.expect_punct st Token.RParen "`)` after `enum(error`");
             true)
           else (
-            S.error_here st ~code:"E0109" "expected `error` in `enum(error)`";
+            S.error_here st ~code:"E0109"
+              "expected `error` in `enum(error)` (D-ERR-8)";
             S.synchronise st;
             false))
         else false
@@ -305,9 +199,6 @@ let rec parse_item ps st =
       S.skip_newlines st;
       let tty = ps.S.p_type st in
       finish (Ast.Item_type_alias { tname; tvis = vis; tty }) tty.Ast.tspan
-  | Token.Keyword Token.If ->
-      let e = ps.S.p_expr st 0 in
-      finish (Ast.Item_comptime (vis, e)) e.Ast.espan
   | Token.Keyword Token.Const ->
       ignore (S.advance st);
       S.skip_newlines st;
@@ -330,11 +221,10 @@ let rec parse_item ps st =
           finish (Ast.Item_binding binding) end_span
       | Token.Keyword Token.If ->
           let e = ps.S.p_expr st 0 in
-          finish (Ast.Item_comptime (vis, e)) e.Ast.espan
+          finish (Ast.Item_comptime e) e.Ast.espan
       | _ ->
           S.error_here st ~code:"E0109"
-            "expected `const` or `if` after `comptime` here, for example \
-             `comptime const limit = 10`";
+            "expected `const` or `if` after `comptime` at item level";
           ignore (S.advance st);
           S.synchronise st;
           finish Ast.Item_invalid tok.Token.span)
@@ -360,13 +250,12 @@ let rec parse_item ps st =
       S.skip_newlines st;
       let body = ps.S.p_block st in
       finish
-        (Ast.Item_test
-           { test_name; test_bench = bench; test_vis = vis; test_body = body })
+        (Ast.Item_test { test_name; test_bench = bench; test_body = body })
         body.Ast.bspan
   | Token.Ident when Option.is_some (S.removed_keyword tok.Token.lexeme) -> (
       match S.peek2_kind st with
-      | Token.Punct (Token.Eq | Token.Colon) ->
-          let binding, end_span = parse_bare_declaration ps st vis tok in
+      | Token.Punct (Token.Eq | Token.Colon | Token.Dot | Token.LParen) ->
+          let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
           finish (Ast.Item_binding binding) end_span
       | _ ->
           let hint =
@@ -381,50 +270,29 @@ let rec parse_item ps st =
   | Token.Ident -> (
       match S.peek2_kind st with
       | Token.Punct (Token.Eq | Token.Colon) ->
-          let binding, end_span = parse_bare_declaration ps st vis tok in
+          let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
           finish (Ast.Item_binding binding) end_span
       | Token.Punct Token.LBrace ->
-          (* Destructuring [Point { x, y } = p] at item level needs
-             [const]/[var]; bare patterns only reassign. *)
-          let binding, end_span =
-            parse_bare_pattern_declaration ps st vis tok
-          in
+          (* Destructuring binding [Point { x, y } = p] at item level, or a
+             struct literal statement, which is not a declaration. *)
+          let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
           finish (Ast.Item_binding binding) end_span
       | _ ->
           S.error st ~code:"E0113" tok.Token.span
-            "statements cannot live at the top level of a file. Put this \
-             inside a function, for example `fn main() { ... }`";
+            "top-level statements are not allowed (D-SYN-10): a module is \
+             declarations only, and executables require `fn main()`";
           ignore (ps.S.p_expr st 0);
           S.synchronise st;
           finish Ast.Item_invalid tok.Token.span)
   | Token.Punct Token.LBracket ->
-      let binding, end_span = parse_bare_pattern_declaration ps st vis tok in
+      let binding, end_span = parse_binding ps st Ast.Bind_bare vis in
       finish (Ast.Item_binding binding) end_span
   | Token.Eof -> finish Ast.Item_invalid tok.Token.span
-  | Token.Punct Token.LParen when S.peek2_kind st = Token.Punct Token.Star ->
-      S.error st ~code:"E0101" tok.Token.span
-        "`(* ... *)` is not a comment in VA. Use `//` for a line comment or \
-         `/* ... */` for a block comment";
-      let rec skip_comment () =
-        match (S.peek_kind st, S.peek2_kind st) with
-        | Token.Eof, _ -> ()
-        | Token.Punct Token.Star, Token.Punct Token.RParen ->
-            ignore (S.advance st);
-            ignore (S.advance st)
-        | Token.Newline, _ -> ()
-        | _ ->
-            ignore (S.advance st);
-            skip_comment ()
-      in
-      skip_comment ();
-      S.synchronise st;
-      finish Ast.Item_invalid tok.Token.span
   | _ ->
       S.error st ~code:"E0113" tok.Token.span
         (Printf.sprintf
-           "expected a declaration here (a function, type, or binding), found \
-            %s. Statements belong inside a function, for example `fn main() { \
-            ... }`"
+           "expected a declaration at item level, found %s (top-level \
+            statements are not allowed, D-SYN-10)"
            (S.describe tok));
       ignore (S.advance st);
       S.synchronise st;
@@ -437,10 +305,8 @@ and parse_variants ps st =
     S.skip_newlines st;
     if S.at_punct st Token.RBrace || S.at_eof st then List.rev acc
     else
-      let before = S.position st in
       let start = (S.peek st).Token.span in
       let vname = S.expect_ident st "an enum variant name" in
-      if S.position st = before then ignore (S.advance st);
       S.skip_newlines st;
       let vpayload, vdiscriminant =
         if S.at_punct st Token.LParen then (
@@ -478,8 +344,6 @@ and parse_variants ps st =
 and parse_payload_fields ps st =
   let rec go acc =
     S.skip_newlines st;
-    let docs, attrs = collect_docs_attrs ps st in
-    S.skip_newlines st;
     match S.peek_kind st with
     | Token.Punct Token.RParen | Token.Eof -> List.rev acc
     | Token.Ident ->
@@ -498,11 +362,10 @@ and parse_payload_fields ps st =
         let field =
           {
             Ast.fname;
-            fvis = Ast.Private;
             foptional;
             fty;
-            fattrs = attrs;
-            fdocs = docs;
+            fattrs = [];
+            fdocs = [];
             fspan = S.span_join start fty.Ast.tspan;
           }
         in
@@ -523,16 +386,14 @@ let parse_file_items ps st =
     S.skip_newlines st;
     if S.at_eof st then List.rev acc
     else
-      let before = S.position st in
       let item = parse_item ps st in
-      (* Progress guarantee against recovery loops. *)
-      if S.position st = before then ignore (S.advance st);
       (match S.peek_kind st with
       | Token.Newline | Token.Eof -> ()
       | _ ->
           if S.prev_kind st <> Token.Punct Token.RBrace then (
             S.error_here st ~code:"E0112"
-              (Printf.sprintf "expected end of line after declaration, found %s"
+              (Printf.sprintf
+                 "expected end of line after declaration (D-SYN-2), found %s"
                  (S.describe (S.peek st)));
             S.synchronise st));
       go (item :: acc)

@@ -22,9 +22,8 @@ type attribute = { aname : ident; aargs : expr list; aspan : Span.t }
 
 and visibility =
   | Private
-      (** Unmarked: declarations and methods stay in the defining module; fields
-          stay inside the defining package. *)
-  | Pub  (** Exported: visible to other packages through the entry. *)
+  | Pub
+  | Pub_package  (** D-MOD-3: private by default, [pub], or [pub(package)]. *)
 
 and literal_kind =
   | Lit_int
@@ -48,7 +47,7 @@ and ty_desc =
   | Ty_pointer of ty  (** [*T], non-nullable (D-TYP-6). *)
   | Ty_many_pointer of ty  (** [[*]T]. *)
   | Ty_sentinel_pointer of expr option * ty  (** [[*:0]u8] (D-SYS-1). *)
-  | Ty_slice of bool * ty  (** [[]T], or [[]const T] when the flag is set. *)
+  | Ty_slice of ty  (** [[]T]. *)
   | Ty_array of expr * ty  (** [[N]T]; [N] is a comptime expression. *)
   | Ty_tuple of ty list  (** [[i32, str]] and return-position [(i32, str)]. *)
   | Ty_record of field list  (** [{ w: f64, h: f64 }] (D-TYP-14). *)
@@ -66,7 +65,6 @@ and ty_desc =
 
 and field = {
   fname : ident;
-  fvis : visibility;
   foptional : bool;  (** [name?: T] sugar for [name: ?T] (D-TYP-15). *)
   fty : ty;
   fattrs : attribute list;
@@ -88,9 +86,6 @@ and param_desc =
   | Param_variadic  (** Bare [...] on [extern] declarations (D-FUN-5). *)
 
 and fn_sig = {
-  extern_linkage : string option;
-      (** Linkage of an [extern "c" fn(...)] callback type; [None] for VA fns.
-      *)
   params : param list;
   ret : ty option;  (** Colon return type; [None] means inferred. *)
   capture : ident option;  (** Allocator capture [fn[alloc](...)] (D-FUN-2). *)
@@ -108,8 +103,6 @@ and pattern_desc =
   | Pat_range of expr * expr * bool
       (** [1..=9] / [10..99]; the flag is [true] when inclusive. *)
   | Pat_path of ident list  (** [Color.Red], [FileError.FileNotFound]. *)
-  | Pat_type of ty
-      (** [case i32] / [case []u8 => |v|]: union member type pattern. *)
   | Pat_invalid
 
 and unop = Neg | Not | Bit_not | Addr | Deref
@@ -138,7 +131,6 @@ and binop =
   | Gt
   | Ge
   | And  (** [&&], short-circuit. *)
-  | Is_type  (** [x is T] union member test. *)
   | Or  (** [||], short-circuit or optional fallback (D-TYP-9). *)
 
 and arg = {
@@ -171,7 +163,6 @@ and expr_desc =
   | Expr_propagate of expr  (** Postfix [?] error propagation (D-ERR-3). *)
   | Expr_unwrap_optional of expr  (** [x.?] assert-present (D-TYP-9). *)
   | Expr_list of expr list
-  | Expr_vec of ty * expr list
       (** [[1, 2, 3]] array literal or [[7, "a"]] tuple literal; the expected
           type decides (D-TYP-10). *)
   | Expr_record of ident list option * (ident * expr) list
@@ -224,9 +215,9 @@ and stmt_desc =
   | Stmt_decl of item  (** A declaration in statement position. *)
   | Stmt_expr of expr
   | Stmt_assign of assign_target * assign_op * expr
-      (** Assignment is a statement, not an expression. A bare [name = expr]
-          only reassigns an existing mutable binding; declarations require
-          [const], [comptime const], or [var]. *)
+      (** Assignment is a statement, not an expression (D-SYN-6). A bare
+          [name = expr] also lands here: whether it binds or assigns depends on
+          name visibility (D-VAL-1) and is decided in HIR. *)
   | Stmt_return of expr option
   | Stmt_break of ident option * expr option  (** [break], [break :outer v]. *)
   | Stmt_continue of ident option
@@ -252,11 +243,9 @@ and assign_op =
   | Assign_bit_xor
   | Assign_shl
   | Assign_shr
-  | Assign_add_sat
-  | Assign_sub_sat
-  | Assign_mul_sat
 
 and binding_kind =
+  | Bind_bare  (** [name = expr] / [name: T = expr], immutable (D-VAL-1). *)
   | Bind_const  (** [const name = expr], runtime immutable (D-SYN-5). *)
   | Bind_comptime_const  (** [comptime const name = expr] (D-VAL-2). *)
   | Bind_var
@@ -290,8 +279,6 @@ and item = {
 and item_desc =
   | Item_fn of {
       fname : ident;
-      fowner : ty option;
-      funsafe : bool;
       fvis : visibility;
       fsig : fn_sig;
       fextern : string option;
@@ -308,18 +295,11 @@ and item_desc =
     }
   | Item_type_alias of { tname : ident; tvis : visibility; tty : ty }
   | Item_binding of binding
-  | Item_test of {
-      test_name : literal;
-      test_bench : bool;
-      test_vis : visibility;
-      test_body : block;
-    }  (** [test "name" { ... }] / [bench "name" { ... }] (D-TOO-3). *)
-  | Item_comptime of visibility * expr
+  | Item_test of { test_name : literal; test_bench : bool; test_body : block }
+      (** [test "name" { ... }] / [bench "name" { ... }] (D-TOO-3). *)
+  | Item_comptime of expr
       (** [comptime if ... { ... }] conditional compilation at item level
           (D-MET-3); the expression is an [Expr_if] with [if_comptime]. *)
   | Item_invalid
 
 type file = { fitems : item list; fspan : Span.t }
-
-val owner_base_name : ty option -> string option
-val fn_symbol_name : ty option -> ident -> string

@@ -10,7 +10,11 @@ let paren head parts =
 
 let path ids = String.concat "." (List.map (fun id -> id.Ast.name) ids)
 let literal lit = lit.Ast.ltext
-let visibility = function Ast.Private -> "private" | Ast.Pub -> "pub"
+
+let visibility = function
+  | Ast.Private -> "private"
+  | Ast.Pub -> "pub"
+  | Ast.Pub_package -> "pub(package)"
 
 let rec ty t =
   match t.Ast.tdesc with
@@ -22,8 +26,7 @@ let rec ty t =
   | Ast.Ty_sentinel_pointer (sentinel, inner) ->
       paren "ty-sentinel-pointer"
         [ (match sentinel with Some e -> expr e | None -> "_"); ty inner ]
-  | Ast.Ty_slice (is_const, inner) ->
-      paren (if is_const then "ty-slice-const" else "ty-slice") [ ty inner ]
+  | Ast.Ty_slice inner -> paren "ty-slice" [ ty inner ]
   | Ast.Ty_array (len, inner) -> paren "ty-array" [ expr len; ty inner ]
   | Ast.Ty_tuple elems -> paren "ty-tuple" (List.map ty elems)
   | Ast.Ty_record fields -> paren "ty-record" (List.map field fields)
@@ -85,7 +88,6 @@ and pattern p =
         (if inclusive then "pat-range-inclusive" else "pat-range")
         [ expr lo; expr hi ]
   | Ast.Pat_path ids -> paren "pat-path" [ path ids ]
-  | Ast.Pat_type t -> paren "pat-type" [ ty t ]
   | Ast.Pat_invalid -> "(pat-invalid)"
 
 and unop = function
@@ -119,7 +121,6 @@ and binop = function
   | Ast.Gt -> ">"
   | Ast.Ge -> ">="
   | Ast.And -> "&&"
-  | Ast.Is_type -> "is"
   | Ast.Or -> "||"
 
 and arg a =
@@ -163,9 +164,6 @@ and expr e =
   | Ast.Expr_propagate inner -> paren "propagate" [ expr inner ]
   | Ast.Expr_unwrap_optional inner -> paren "unwrap-optional" [ expr inner ]
   | Ast.Expr_list elems -> paren "list" (List.map expr elems)
-  | Ast.Expr_vec (elem_ty, lanes) ->
-      paren "vec"
-        (ty elem_ty :: string_of_int (List.length lanes) :: List.map expr lanes)
   | Ast.Expr_record (path_opt, fields) ->
       paren "record"
         ((match path_opt with Some ids -> [ path ids ] | None -> [])
@@ -277,11 +275,9 @@ and assign_op = function
   | Ast.Assign_bit_xor -> "^="
   | Ast.Assign_shl -> "<<="
   | Ast.Assign_shr -> ">>="
-  | Ast.Assign_add_sat -> "+|="
-  | Ast.Assign_sub_sat -> "-|="
-  | Ast.Assign_mul_sat -> "*|="
 
 and binding_kind = function
+  | Ast.Bind_bare -> "bind"
   | Ast.Bind_const -> "const"
   | Ast.Bind_comptime_const -> "comptime-const"
   | Ast.Bind_var -> "var"
@@ -311,15 +307,9 @@ and item_to_string item =
   in
   let body =
     match item.Ast.idesc with
-    | Ast.Item_fn { fname; fowner; funsafe; fvis; fsig; fextern; fbody } ->
+    | Ast.Item_fn { fname; fvis; fsig; fextern; fbody } ->
         paren "fn"
-          ([
-             visibility fvis;
-             (match fowner with
-             | Some o -> ty o ^ "." ^ fname.Ast.name
-             | None -> fname.Ast.name);
-           ]
-          @ (if funsafe then [ "unsafe" ] else [])
+          ([ visibility fvis; fname.Ast.name ]
           @ (match fextern with
             | Some linkage -> [ paren "extern" [ linkage ] ]
             | None -> [])
@@ -343,7 +333,7 @@ and item_to_string item =
         paren
           (if test_bench then "bench" else "test")
           [ literal test_name; block test_body ]
-    | Ast.Item_comptime (_, e) -> paren "comptime-item" [ expr e ]
+    | Ast.Item_comptime e -> paren "comptime-item" [ expr e ]
     | Ast.Item_invalid -> "(item-invalid)"
   in
   match prefix with [] -> body | _ -> paren "item" (prefix @ [ body ])
