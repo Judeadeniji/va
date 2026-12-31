@@ -1,0 +1,204 @@
+/// math package: rounding to integral values.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT),
+/// generic implementations `math/generic/trunc.rs`, `ceil.rs`,
+/// `floor.rs`, `round.rs`, `rint.rs`. Upstream returns an
+/// FpResult carrying an inexact status flag; VA has no observable
+/// FP flags, so only the value is returned (recorded deviation,
+/// no result difference). The musl ceilf/floorf algorithms are
+/// used at both widths, as upstream does, because performance is
+/// better and they avoid i386 rounding errors.
+const traits = @import("./support/traits")
+const basic = @import("./basic")
+
+#[inline(always)]
+fn trunc_impl(T: type, I: type, x: T): T {
+    const xi = traits.to_bits(T, I, x)
+    const e = traits.exp_unbiased(T, I, x)
+    // The represented value has no fractional part.
+    if e >= traits.sig_bits(T) { return x }
+    var clear_mask: I = ~traits.sign_mask(T, I)
+    if e >= 0 {
+        // Keep the integer bits, clear the fractional rest.
+        clear_mask = traits.sig_mask(T, I) >> e
+    }
+    return traits.from_bits(T, I, xi & ~clear_mask)
+}
+
+/// Round toward zero.
+pub fn trunc(x: f64): f64 {
+    return trunc_impl(f64, u64, x)
+}
+pub fn trunc_f32(x: f32): f32 {
+    return trunc_impl(f32, u32, x)
+}
+
+#[inline(always)]
+fn ceil_impl(T: type, I: type, x: T): T {
+    var ix = traits.to_bits(T, I, x)
+    const e = traits.exp_unbiased(T, I, x)
+    if e >= traits.sig_bits(T) { return x }
+    if e >= 0 {
+        // |x| >= 1.0
+        const m = traits.sig_mask(T, I) >> e
+        if ix & m == 0 { return x }
+        if traits.is_sign_positive(T, I, x) { ix = ix +% m }
+        ix = ix & ~m
+        return traits.from_bits(T, I, ix)
+    }
+    // |x| < 1.0
+    const zero: T = 0.0
+    const one: T = 1.0
+    if traits.is_sign_negative(T, I, x) {
+        // -1.0 < x <= -0.0; rounding up goes toward -0.0.
+        return -zero
+    }
+    if ix << 1 != 0 {
+        // 0.0 < x < 1.0; rounding up goes toward +1.0.
+        return one
+    }
+    return x
+}
+
+/// Round toward positive infinity.
+pub fn ceil(x: f64): f64 {
+    return ceil_impl(f64, u64, x)
+}
+pub fn ceil_f32(x: f32): f32 {
+    return ceil_impl(f32, u32, x)
+}
+
+#[inline(always)]
+fn floor_impl(T: type, I: type, x: T): T {
+    var ix = traits.to_bits(T, I, x)
+    const e = traits.exp_unbiased(T, I, x)
+    if e >= traits.sig_bits(T) { return x }
+    if e >= 0 {
+        // |x| >= 1.0
+        const m = traits.sig_mask(T, I) >> e
+        if ix & m == 0 { return x }
+        if traits.is_sign_negative(T, I, x) { ix = ix +% m }
+        ix = ix & ~m
+        return traits.from_bits(T, I, ix)
+    }
+    // |x| < 1.0
+    if ix & ~traits.sign_mask(T, I) == 0 { return x }
+    const zero: T = 0.0
+    const one: T = 1.0
+    if traits.is_sign_positive(T, I, x) {
+        // 0.0 <= x < 1.0; rounding down goes toward +0.0.
+        return zero
+    }
+    // -1.0 < x < 0.0; rounding down goes toward -1.0.
+    return -one
+}
+
+/// Round toward negative infinity.
+pub fn floor(x: f64): f64 {
+    return floor_impl(f64, u64, x)
+}
+pub fn floor_f32(x: f32): f32 {
+    return floor_impl(f32, u32, x)
+}
+
+#[inline(always)]
+fn round_impl(T: type, I: type, x: T): T {
+    // 0.5 and 0.25 built from parts, as upstream, so the
+    // constants are exact at either width.
+    const f0p5 = traits.from_parts(T, I, false, traits.exp_bias(T) - 1, I(0))
+    const f0p25 = traits.from_parts(T, I, false, traits.exp_bias(T) - 2, I(0))
+    const adjusted = x + basic.copysign_impl(T, I, f0p5 - f0p25 * traits.epsilon(T, I), x)
+    return trunc_impl(T, I, adjusted)
+}
+
+/// Round to nearest integer, ties away from zero.
+pub fn round(x: f64): f64 {
+    return round_impl(f64, u64, x)
+}
+pub fn round_f32(x: f32): f32 {
+    return round_impl(f32, u32, x)
+}
+
+#[inline(always)]
+fn rint_impl(T: type, I: type, x: T): T {
+    const one: T = 1.0
+    const zero: T = 0.0
+    const toint = one / traits.epsilon(T, I)
+    const e = traits.ex(T, I, x)
+    const positive = traits.is_sign_positive(T, I, x)
+    if e >= traits.exp_bias(T) + traits.sig_bits(T) {
+        // No fractional part; exact result.
+        return x
+    }
+    // A net-zero adjustment that nudges x to the nearest integer,
+    // ties to even, under round-to-nearest. Upstream force_eval
+    // here only guards x87 excess precision, which VA targets do
+    // not have.
+    var y = x - toint + toint
+    if positive { y = x + toint - toint }
+    if y == zero {
+        // A zero result takes the sign of the input.
+        if positive { return zero }
+        return -zero
+    }
+    return y
+}
+
+/// Round to nearest integer, ties to even. This is upstream
+/// behavior; VA has no dynamic rounding mode, so this is not
+/// C's current-mode `rint`.
+pub fn rint(x: f64): f64 {
+    return rint_impl(f64, u64, x)
+}
+pub fn rint_f32(x: f32): f32 {
+    return rint_impl(f32, u32, x)
+}
+
+/// Round to nearest integer, ties to even (IEEE 754-2019
+/// roundToIntegralTiesToEven). Same implementation as `rint`
+/// in VA, where no dynamic rounding mode exists.
+pub fn roundeven(x: f64): f64 {
+    return rint_impl(f64, u64, x)
+}
+pub fn roundeven_f32(x: f32): f32 {
+    return rint_impl(f32, u32, x)
+}
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+test "rounding functions" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    // Upstream ceil/floor/trunc test cases, both signs.
+    assert(ceil(0.1) == 1.0 && ceil(-0.1) == 0.0, "ceil small")
+    assert(bits64(ceil(-0.1)) == 0x8000000000000000, "ceil -0.1 is -0")
+    assert(ceil(1.1) == 2.0 && ceil(-1.1) == -1.0, "ceil 1.1")
+    assert(ceil(inf) == inf && ceil(-inf) == -inf, "ceil inf")
+    assert(ceil(nan) != ceil(nan), "ceil nan")
+    assert(ceil(4503599627370496.0) == 4503599627370496.0, "ceil 2^52")
+    assert(floor(0.9) == 0.0 && floor(-0.9) == -1.0, "floor small")
+    assert(bits64(floor(0.9)) == 0, "floor 0.9 is +0")
+    assert(floor(1.9) == 1.0 && floor(-1.1) == -2.0, "floor 1.9")
+    assert(floor(nan) != floor(nan), "floor nan")
+    assert(trunc(1.9) == 1.0 && trunc(-1.9) == -1.0, "trunc")
+    assert(bits64(trunc(-0.5)) == 0x8000000000000000, "trunc -0.5 is -0")
+    assert(trunc(inf) == inf && trunc(nan) != trunc(nan), "trunc special")
+    assert(round(0.5) == 1.0 && round(-0.5) == -1.0, "round ties away")
+    assert(round(1.5) == 2.0 && round(-1.5) == -2.0, "round 1.5")
+    assert(round(2.4999999999999996) == 2.0, "round just below tie")
+    assert(bits64(round(-0.4)) == 0x8000000000000000, "round -0.4 is -0")
+    assert(round(4503599627370497.0) == 4503599627370497.0, "round large")
+    assert(rint(0.5) == 0.0 && rint(1.5) == 2.0 && rint(2.5) == 2.0, "rint ties even")
+    assert(rint(-0.5) == 0.0 && bits64(rint(-0.5)) == 0x8000000000000000, "rint -0.5")
+    assert(rint(-1.5) == -2.0 && rint(-2.5) == -2.0, "rint negative ties")
+    assert(roundeven(3.5) == 4.0 && roundeven(4.5) == 4.0, "roundeven")
+    assert(rint(inf) == inf && rint(nan) != rint(nan), "rint special")
+    assert(ceil_f32(f32(0.1)) == f32(1.0) && floor_f32(f32(-0.1)) == f32(-1.0), "f32 ceil floor")
+    assert(trunc_f32(f32(-1.9)) == f32(-1.0), "trunc f32")
+    assert(round_f32(f32(0.5)) == f32(1.0) && round_f32(f32(-0.5)) == f32(-1.0), "round f32")
+    assert(rint_f32(f32(2.5)) == f32(2.0) && roundeven_f32(f32(3.5)) == f32(4.0), "rint f32")
+    assert(ceil_f32(f32(8388608.0)) == f32(8388608.0), "ceil f32 2^23")
+}

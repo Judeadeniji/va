@@ -1,0 +1,307 @@
+/// math package: basic float functions.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT),
+/// generic implementations: `math/generic/fabs.rs`, `copysign.rs`,
+/// `fdim.rs`, `fmin.rs`, `fmax.rs`, `fminimum.rs`, `fmaximum.rs`,
+/// `fminimum_num.rs`, `fmaximum_num.rs`, and `math/nextafter.rs`
+/// with `nextafterf.rs` (same algorithm at both widths, so one
+/// generic body). Public names are thin wrappers: f64 bare, f32
+/// with the `_f32` type suffix. The VA extras `is_nan`,
+/// `is_inf`, and `pow_f64` at the end of this file have no
+/// upstream counterpart and are not part of the port.
+const traits = @import("./support/traits")
+
+#[inline(always)]
+fn fabs_impl(T: type, I: type, x: T): T {
+    return traits.from_bits(T, I, traits.to_bits(T, I, x) & ~traits.sign_mask(T, I))
+}
+
+/// Absolute value.
+pub fn fabs(x: f64): f64 {
+    return fabs_impl(f64, u64, x)
+}
+pub fn fabs_f32(x: f32): f32 {
+    return fabs_impl(f32, u32, x)
+}
+
+#[inline(always)]
+pub(package) fn copysign_impl(T: type, I: type, x: T, y: T): T {
+    const sign = traits.sign_mask(T, I)
+    const bx = traits.to_bits(T, I, x) & ~sign
+    const by = traits.to_bits(T, I, y) & sign
+    return traits.from_bits(T, I, bx | by)
+}
+
+/// Copy the sign of `y` to `x`.
+pub fn copysign(x: f64, y: f64): f64 {
+    return copysign_impl(f64, u64, x, y)
+}
+pub fn copysign_f32(x: f32, y: f32): f32 {
+    return copysign_impl(f32, u32, x, y)
+}
+
+#[inline(always)]
+fn fdim_impl(T: type, x: T, y: T): T {
+    const zero: T = 0.0
+    if x <= y { return zero }
+    return x - y
+}
+
+/// Positive difference: `x - y` if `x > y`, else +0. NaN
+/// propagates through the subtraction when either input is NaN
+/// and the comparison is false.
+pub fn fdim(x: f64, y: f64): f64 {
+    return fdim_impl(f64, x, y)
+}
+pub fn fdim_f32(x: f32, y: f32): f32 {
+    return fdim_impl(f32, x, y)
+}
+
+// IEEE 754-2008 minNum/maxNum, superseded by the 2019
+// minimumNumber/maximumNumber below. The other operand wins if
+// one is NaN; -0.0 and +0.0 may be disregarded. sNaN and qNaN
+// are not treated differently, matching upstream and C23.
+#[inline(always)]
+fn fmin_impl(T: type, x: T, y: T): T {
+    var res = y
+    if traits.is_nan(T, y) || x < y { res = x }
+    return traits.canonicalize(T, res)
+}
+
+pub fn fmin(x: f64, y: f64): f64 {
+    return fmin_impl(f64, x, y)
+}
+pub fn fmin_f32(x: f32, y: f32): f32 {
+    return fmin_impl(f32, x, y)
+}
+
+#[inline(always)]
+fn fmax_impl(T: type, x: T, y: T): T {
+    var res = x
+    if traits.is_nan(T, x) || x < y { res = y }
+    return traits.canonicalize(T, res)
+}
+
+pub fn fmax(x: f64, y: f64): f64 {
+    return fmax_impl(f64, x, y)
+}
+pub fn fmax_f32(x: f32, y: f32): f32 {
+    return fmax_impl(f32, x, y)
+}
+
+// IEEE 754-2019 minimum/maximum: NaN propagates, and -0.0 is
+// smaller than +0.0.
+#[inline(always)]
+fn fminimum_impl(T: type, I: type, x: T, y: T): T {
+    var res = y
+    if traits.is_nan(
+        T,
+        x,
+    ) {
+        res = x
+    } else if traits.is_nan(
+        T,
+        y,
+    ) {
+        res = y
+    } else if x < y ||
+        traits.to_bits(T, I, x) == traits.sign_mask(T, I) &&
+            traits.is_sign_positive(T, I, y) { res = x }
+    return traits.canonicalize(T, res)
+}
+
+pub fn fminimum(x: f64, y: f64): f64 {
+    return fminimum_impl(f64, u64, x, y)
+}
+pub fn fminimum_f32(x: f32, y: f32): f32 {
+    return fminimum_impl(f32, u32, x, y)
+}
+
+#[inline(always)]
+fn fmaximum_impl(T: type, I: type, x: T, y: T): T {
+    var res = y
+    if traits.is_nan(
+        T,
+        x,
+    ) {
+        res = x
+    } else if traits.is_nan(
+        T,
+        y,
+    ) {
+        res = y
+    } else if x > y ||
+        traits.to_bits(T, I, y) == traits.sign_mask(T, I) &&
+            traits.is_sign_positive(T, I, x) { res = x }
+    return traits.canonicalize(T, res)
+}
+
+pub fn fmaximum(x: f64, y: f64): f64 {
+    return fmaximum_impl(f64, u64, x, y)
+}
+pub fn fmaximum_f32(x: f32, y: f32): f32 {
+    return fmaximum_impl(f32, u32, x, y)
+}
+
+// IEEE 754-2019 minimumNumber/maximumNumber: the non-NaN operand
+// wins, +0.0/-0.0 order is respected, qNaN only if both are NaN.
+#[inline(always)]
+fn fminimum_num_impl(T: type, I: type, x: T, y: T): T {
+    var res = x
+    if x > y ||
+        traits.is_nan(
+            T,
+            x,
+        ) {
+        res = y
+    } else if y > x ||
+        traits.is_nan(T, y) { res = x } else if traits.is_sign_positive(T, I, x) { res = y }
+    return traits.canonicalize(T, res)
+}
+
+pub fn fminimum_num(x: f64, y: f64): f64 {
+    return fminimum_num_impl(f64, u64, x, y)
+}
+pub fn fminimum_num_f32(x: f32, y: f32): f32 {
+    return fminimum_num_impl(f32, u32, x, y)
+}
+
+#[inline(always)]
+fn fmaximum_num_impl(T: type, I: type, x: T, y: T): T {
+    var res = y
+    if x > y ||
+        traits.is_nan(
+            T,
+            y,
+        ) {
+        res = x
+    } else if y > x ||
+        traits.is_nan(T, x) { res = y } else if traits.is_sign_positive(T, I, x) { res = x }
+    return traits.canonicalize(T, res)
+}
+
+pub fn fmaximum_num(x: f64, y: f64): f64 {
+    return fmaximum_num_impl(f64, u64, x, y)
+}
+pub fn fmaximum_num_f32(x: f32, y: f32): f32 {
+    return fmaximum_num_impl(f32, u32, x, y)
+}
+
+/// Next representable value after `x` toward `y`.
+/// Upstream raises overflow/underflow via `force_eval` at the
+/// boundaries; VA has no observable FP flags, so those
+/// evaluations are dropped (recorded deviation, no result
+/// difference).
+#[inline(always)]
+fn nextafter_impl(T: type, I: type, x: T, y: T): T {
+    if traits.is_nan(T, x) || traits.is_nan(T, y) { return x + y }
+    var ux = traits.to_bits(T, I, x)
+    const uy = traits.to_bits(T, I, y)
+    if ux == uy { return y }
+    const abs_mask = ~traits.sign_mask(T, I)
+    const ax = ux & abs_mask
+    const ay = uy & abs_mask
+    if ax == 0 {
+        if ay == 0 { return y }
+        ux = uy & traits.sign_mask(T, I) | 1
+    } else if ax > ay ||
+        (ux ^ uy) & traits.sign_mask(T, I) != 0 { ux = ux - 1 } else { ux = ux + 1 }
+    return traits.from_bits(T, I, ux)
+}
+
+pub fn nextafter(x: f64, y: f64): f64 {
+    return nextafter_impl(f64, u64, x, y)
+}
+pub fn nextafter_f32(x: f32, y: f32): f32 {
+    return nextafter_impl(f32, u32, x, y)
+}
+
+// ----------------------------------------------------------------
+// VA extras, not upstream libm functions.
+// ----------------------------------------------------------------
+
+/// True when `x` is NaN (any payload, either sign).
+pub fn is_nan(x: f64): bool {
+    return x != x
+}
+
+/// True when `x` is positive or negative infinity.
+pub fn is_inf(x: f64): bool {
+    return x > 1.7976931348623157e308 || x < -1.7976931348623157e308
+}
+
+/// `x` raised to an integer power by squaring. A VA extra, not
+/// an upstream libm function: for a general exponent use the
+/// ported `pow`. The result is the product of the squarings
+/// and multiplications in order, so it is exact whenever every
+/// intermediate is representable; a negative exponent first
+/// replaces `x` by `1.0 / x`. `pow_f64(x, 0)` is 1, even for
+/// NaN and infinity.
+pub fn pow_f64(x: f64, exp: i32): f64 {
+    if exp == 0 { return 1.0 }
+    var e = exp
+    var base = x
+    if e < 0 {
+        base = 1.0 / x
+        e = -e
+    }
+    var result: f64 = 1.0
+    while e > 0 {
+        if e % 2 == 1 { result = result * base }
+        e = e / 2
+        if e > 0 { base = base * base }
+    }
+    return result
+}
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+test "basic float functions" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(fabs(-2.5) == 2.5 && fabs(2.5) == 2.5, "fabs")
+    assert(bits64(fabs(-0.0)) == 0, "fabs -0")
+    assert(bits64(fabs(nan)) == bits64(nan) & 0x7fffffffffffffff, "fabs nan payload")
+    assert(fabs_f32(f32(-2.5)) == f32(2.5), "fabs f32")
+    assert(copysign(3.0, -1.0) == -3.0 && copysign(-3.0, 1.0) == 3.0, "copysign")
+    assert(bits64(copysign(0.0, -1.0)) == 0x8000000000000000, "copysign zero")
+    assert(copysign_f32(f32(3.0), f32(-1.0)) == f32(-3.0), "copysign f32")
+    assert(fdim(5.0, 3.0) == 2.0 && fdim(3.0, 5.0) == 0.0, "fdim")
+    assert(bits64(fdim(3.0, 5.0)) == 0, "fdim +0")
+    assert(fdim(inf, inf) == 0.0, "fdim inf inf")
+    assert(fdim(nan, 1.0) != fdim(nan, 1.0), "fdim nan")
+    assert(fmin(1.0, 2.0) == 1.0 && fmax(1.0, 2.0) == 2.0, "fmin fmax")
+    assert(fmin(nan, 2.0) == 2.0 && fmin(2.0, nan) == 2.0, "fmin nan")
+    assert(fmax(nan, 2.0) == 2.0 && fmax(2.0, nan) == 2.0, "fmax nan")
+    assert(fminimum(nan, 2.0) != fminimum(nan, 2.0), "fminimum nan propagates")
+    assert(fmaximum(2.0, nan) != fmaximum(2.0, nan), "fmaximum nan propagates")
+    assert(bits64(fminimum(-0.0, 0.0)) == 0x8000000000000000, "fminimum -0")
+    assert(bits64(fmaximum(-0.0, 0.0)) == 0, "fmaximum +0")
+    assert(fminimum_num(nan, 2.0) == 2.0 && fmaximum_num(nan, 2.0) == 2.0, "num nan")
+    assert(bits64(fminimum_num(-0.0, 0.0)) == 0x8000000000000000, "fminimum_num -0")
+    assert(bits64(fmaximum_num(-0.0, 0.0)) == 0, "fmaximum_num +0")
+    assert(fmin_f32(f32(1.0), f32(2.0)) == f32(1.0), "fmin f32")
+    assert(bits32(fmaximum_f32(f32(-0.0), f32(0.0))) == 0, "fmaximum f32 +0")
+    assert(bits64(nextafter(1.0, 2.0)) == 0x3ff0000000000001, "nextafter up")
+    assert(bits64(nextafter(1.0, 0.0)) == 0x3fefffffffffffff, "nextafter down")
+    assert(bits64(nextafter(0.0, 1.0)) == 1, "nextafter from +0")
+    assert(bits64(nextafter(-0.0, -1.0)) == 0x8000000000000001, "nextafter from -0")
+    assert(bits64(nextafter(0.0, -0.0)) == 0x8000000000000000, "nextafter to -0")
+    assert(nextafter(inf, 0.0) == 1.7976931348623157e308, "nextafter inf down")
+    assert(nextafter(1.7976931348623157e308, inf) == inf, "nextafter to inf")
+    assert(nextafter(nan, 1.0) != nextafter(nan, 1.0), "nextafter nan")
+    assert(bits32(nextafter_f32(f32(1.0), f32(2.0))) == 0x3f800001, "nextafter f32")
+    assert(is_nan(nan) && !is_nan(1.0) && !is_nan(inf), "is_nan extra")
+    assert(is_inf(inf) && is_inf(-inf) && !is_inf(1.0) && !is_inf(nan), "is_inf extra")
+    assert(pow_f64(2.0, -2) == 0.25 && pow_f64(2.0, 10) == 1024.0, "pow_f64 extra")
+    assert(pow_f64(3.0, 0) == 1.0 && pow_f64(nan, 0) == 1.0, "pow_f64 zero exponent")
+    assert(pow_f64(-2.0, 3) == -8.0 && pow_f64(0.5, -1) == 2.0, "pow_f64 signs")
+}

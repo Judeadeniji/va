@@ -98,3 +98,16 @@ pub fn saturating_sub(a: i64, b: i64): i64 {
     return r.?
 }
 
+test "math helpers" {
+    assert(abs(i64, -5) == 5, "abs int")
+    assert(abs(f64, -2.5) == 2.5, "abs float")
+    assert(min(i32, 3, 7) == 3, "min")
+    assert(max(i32, 3, 7) == 7, "max")
+    assert(clamp(i32, 99, 0, 42) == 42, "clamp")
+    assert(gcd(48, 36) == 12, "gcd")
+    assert(pow_i64(2, 10) == 1024, "pow_i64")
+    assert(checked_add(9223372036854775807, 1) == null, "checked_add overflow")
+    assert(checked_mul(6, 7).? == 42, "checked_mul")
+    assert(wrapping_add(9223372036854775807, 1) == -9223372036854775807 - 1, "wrapping_add")
+    assert(saturating_add(9223372036854775807, 1) == 9223372036854775807, "saturating_add")
+}

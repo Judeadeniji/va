@@ -1,0 +1,222 @@
+/// math package: exponent manipulation.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT):
+/// generic `scalbn.rs`, `frexp.rs`, `ilogb.rs`, plus `ldexp.rs`
+/// (an alias of scalbn upstream) and `modf.rs`/`modff.rs` (same
+/// algorithm at both widths, one generic body here). Multi-value
+/// results are VA tuples: `frexp(x): [f64, i32]`,
+/// `modf(x): [f64, f64]` as [fraction, integral].
+const traits = @import("./support/traits")
+
+/// Scale the exponent: `x * 2^n`, exact when the result neither
+/// overflows nor underflows. Prescaling by the largest/smallest
+/// representable powers handles `n` outside the exponent range
+/// without double rounding, as upstream.
+#[inline(always)]
+fn scalbn_impl(T: type, I: type, x_in: T, n_in: i32): T {
+    var x = x_in
+    var n = n_in
+    const sig_total_bits = traits.sig_bits(T) + 1
+    const exp_max = traits.exp_bias(T)
+    const exp_min = -(exp_max - 1)
+    // 2^Emax and 2^Emin with null significand.
+    const f_exp_max = traits.from_parts(T, I, false, traits.exp_bias(T) << 1, I(0))
+    const f_exp_min = traits.from_parts(T, I, false, 1, I(0))
+    // Multiplier to normalize subnormals.
+    const f_pow_subnorm = traits.from_parts(T, I, false, sig_total_bits + traits.exp_bias(T), I(0))
+
+    if n > exp_max {
+        x = x * f_exp_max
+        n = n - exp_max
+        if n > exp_max {
+            x = x * f_exp_max
+            n = n - exp_max
+            if n > exp_max { n = exp_max }
+        }
+    } else if n < exp_min {
+        // Prescaling limited so x cannot go subnormal, avoiding
+        // double rounding. (Upstream's f16 branch is out of
+        // scope: VA has no f16.)
+        const mul = f_exp_min * f_pow_subnorm
+        const add = -exp_min - sig_total_bits
+        x = x * mul
+        n = n + add
+        if n < exp_min {
+            x = x * mul
+            n = n + add
+            if n < exp_min { n = exp_min }
+        }
+    }
+
+    const scale = traits.from_parts(T, I, false, traits.exp_bias(T) + n, I(0))
+    return x * scale
+}
+
+pub fn scalbn(x: f64, n: i32): f64 {
+    return scalbn_impl(f64, u64, x, n)
+}
+pub fn scalbn_f32(x: f32, n: i32): f32 {
+    return scalbn_impl(f32, u32, x, n)
+}
+
+/// Same as `scalbn`, as upstream.
+pub fn ldexp(x: f64, n: i32): f64 {
+    return scalbn_impl(f64, u64, x, n)
+}
+pub fn ldexp_f32(x: f32, n: i32): f32 {
+    return scalbn_impl(f32, u32, x, n)
+}
+
+#[inline(always)]
+fn frexp_impl(T: type, I: type, x: T): [T, i32] {
+    var ix = traits.to_bits(T, I, x)
+    var ee = traits.ex(T, I, x)
+    const zero: T = 0.0
+    if ee == 0 {
+        if x == zero { return [x, 0] }
+        // Subnormal: normalize the significand first.
+        ix = ix & traits.sig_mask(T, I)
+        const exp_bits = i32(@size_of(T)) * 8 - traits.sig_bits(T) - 1
+        const shift = i32(@clz(ix)) - exp_bits
+        ee = 1 - shift
+        ix = ix << shift | traits.to_bits(T, I, x) & traits.sign_mask(T, I)
+    } else if ee == traits.exp_sat(T) {
+        // Infinity or NaN.
+        return [x, 0]
+    }
+    const e = ee - (traits.exp_bias(T) - 1)
+    ix = ix & (traits.sign_mask(T, I) | traits.sig_mask(T, I))
+    ix = ix | I(traits.exp_bias(T) - 1) << traits.sig_bits(T)
+    return [traits.from_bits(T, I, ix), e]
+}
+
+/// Split into fraction in [0.5, 1) (or zero) and exponent:
+/// `x = fraction * 2^exponent`.
+pub fn frexp(x: f64): [f64, i32] {
+    return frexp_impl(f64, u64, x)
+}
+pub fn frexp_f32(x: f32): [f32, i32] {
+    return frexp_impl(f32, u32, x)
+}
+
+#[inline(always)]
+fn modf_impl(T: type, I: type, x: T): [T, T] {
+    var u = traits.to_bits(T, I, x)
+    const e = traits.exp_unbiased(T, I, x)
+    const sig = traits.sig_bits(T)
+    if e >= sig {
+        // No fractional part.
+        const nan_shift = i32(@size_of(T)) * 8 - sig
+        if e == traits.exp_bias(T) + 1 && u << nan_shift != 0 {
+            // NaN.
+            return [x, x]
+        }
+        u = u & traits.sign_mask(T, I)
+        return [traits.from_bits(T, I, u), x]
+    }
+    if e < 0 {
+        // No integral part.
+        u = u & traits.sign_mask(T, I)
+        return [x, traits.from_bits(T, I, u)]
+    }
+    const mask = traits.sig_mask(T, I) >> e
+    if u & mask == 0 {
+        const signed_zero = traits.from_bits(T, I, u & traits.sign_mask(T, I))
+        return [signed_zero, x]
+    }
+    u = u & ~mask
+    const integral = traits.from_bits(T, I, u)
+    return [x - integral, integral]
+}
+
+/// Split into [fractional, integral] parts, both with the sign
+/// of `x`.
+pub fn modf(x: f64): [f64, f64] {
+    return modf_impl(f64, u64, x)
+}
+pub fn modf_f32(x: f32): [f32, f32] {
+    return modf_impl(f32, u32, x)
+}
+
+/// Exponent of `x` as an integer: `ilogb(8.0) == 3`. Zero and
+/// NaN return the smallest i32, infinity the largest, as
+/// upstream (FP_ILOGB0/FP_ILOGBNAN). Upstream raises the
+/// invalid flag via force_eval; VA has no FP flags.
+#[inline(always)]
+fn ilogb_impl(T: type, I: type, x: T): i32 {
+    var i = traits.to_bits(T, I, x)
+    const e = traits.ex(T, I, x)
+    const exp_bits = i32(@size_of(T)) * 8 - traits.sig_bits(T) - 1
+    const bits = i32(@size_of(T)) * 8
+    if e == 0 {
+        i = i << exp_bits + 1
+        if i == 0 { return -2147483647 - 1 }
+        // Subnormal.
+        var result = -traits.exp_bias(T)
+        while i >> bits - 1 == 0 {
+            result = result - 1
+            i = i << 1
+        }
+        return result
+    }
+    if e == traits.exp_sat(T) {
+        if i << exp_bits + 1 != 0 { return -2147483647 - 1 }
+        return 2147483647
+    }
+    return e - traits.exp_bias(T)
+}
+
+pub fn ilogb(x: f64): i32 {
+    return ilogb_impl(f64, u64, x)
+}
+pub fn ilogb_f32(x: f32): i32 {
+    return ilogb_impl(f32, u32, x)
+}
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+test "exponent functions" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(scalbn(1.5, 3) == 12.0 && scalbn(1.5, -3) == 0.1875, "scalbn")
+    assert(scalbn(0.0, 100000) == 0.0 && scalbn(inf, -100000) == inf, "scalbn special")
+    assert(scalbn(1.0, 1023) == 8.98846567431158e307, "scalbn max pow")
+    assert(scalbn(1.0, 1024) == inf, "scalbn overflow")
+    assert(bits64(scalbn(1.0, -1074)) == 1, "scalbn min subnormal")
+    assert(scalbn(1.0, -1075) == 0.0, "scalbn underflow to zero")
+    assert(bits64(scalbn(3.0, -1075)) == 2, "scalbn subnormal rounding")
+    assert(ldexp(1.5, 3) == 12.0 && ldexp_f32(f32(1.5), 3) == f32(12.0), "ldexp")
+    assert(scalbn_f32(f32(1.0), 127) == f32(1.7014118e38), "scalbn f32")
+    assert(scalbn_f32(f32(1.0), -149) == f32(1.401298464324817e-45), "scalbn f32 subnormal")
+    const fr = frexp(12.0)
+    assert(fr.0 == 0.75 && fr.1 == 4, "frexp 12")
+    const fr0 = frexp(0.0)
+    assert(fr0.0 == 0.0 && fr0.1 == 0, "frexp zero")
+    const frsub = frexp(5e-324)
+    assert(frsub.0 == 0.5 && frsub.1 == -1073, "frexp min subnormal")
+    const frinf = frexp(inf)
+    assert(frinf.0 == inf && frinf.1 == 0, "frexp inf")
+    const fr32 = frexp_f32(f32(-3.0))
+    assert(fr32.0 == f32(-0.75) && fr32.1 == 2, "frexp f32")
+    const mf = modf(3.75)
+    assert(mf.0 == 0.75 && mf.1 == 3.0, "modf 3.75")
+    const mfn = modf(-3.75)
+    assert(mfn.0 == -0.75 && mfn.1 == -3.0, "modf negative")
+    const mfbig = modf(4503599627370496.0)
+    assert(mfbig.0 == 0.0 && mfbig.1 == 4503599627370496.0, "modf large")
+    const mfinf = modf(inf)
+    assert(mfinf.0 == 0.0 && mfinf.1 == inf, "modf inf")
+    const mfnan = modf(nan)
+    assert(mfnan.0 != mfnan.0 && mfnan.1 != mfnan.1, "modf nan")
+    const mf32 = modf_f32(f32(3.75))
+    assert(mf32.0 == f32(0.75) && mf32.1 == f32(3.0), "modf f32")
+    assert(ilogb(8.0) == 3 && ilogb(0.5) == -1 && ilogb(1.0) == 0, "ilogb")
+    assert(ilogb(0.0) == -2147483647 - 1, "ilogb zero")
+    assert(ilogb(nan) == -2147483647 - 1, "ilogb nan")
+    assert(ilogb(inf) == 2147483647, "ilogb inf")
+    assert(ilogb(5e-324) == -1074, "ilogb min subnormal")
+    assert(ilogb_f32(f32(8.0)) == 3 && ilogb_f32(f32(0.0)) == -2147483647 - 1, "ilogb f32")
+}
