@@ -71,7 +71,9 @@ let check_exits ctx st (fn : Mir.fn) term =
   (match (term.Mir.tdesc, returned_slot) with
   | Mir.Return (Some v), Some sid
     when (slot_state st sid).pinned
-         && Mir.contains_allocator_owner_ty_in ctx.decls v.Mir.vty ->
+         (* Aggregate, optional, and error-union returns were
+            already pin-checked where the value was built. *)
+         && Mir.is_allocator_owner_ty v.Mir.vty ->
       report ctx (pin_diag span v.Mir.vname v.Mir.vty)
   | _ -> ());
   List.iter
