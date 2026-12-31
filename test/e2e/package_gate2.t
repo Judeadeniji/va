@@ -17,7 +17,8 @@ Gate 2 package model: manifest entry/bin, aliases, staged warnings.
   $ (cd app && ../../../src/main.exe check main.va 2>&1 | head -1)
   warning[W0202]: unknown key `entri` in va.toml; did you mean `entry`?. It is ignored; extension keys start with `x-`
   $ printf 'name = "x"\n[package]\nentry = "lib.va"\n' > app/va.toml
-  $ (cd app && ../../../src/main.exe fix va.toml && cat va.toml)
+  $ (cd app && ../../../src/main.exe check --fix va.toml && cat va.toml)
+  applied manifest fixes in va.toml
   name = "x"
   entry = "lib.va"
   [package]

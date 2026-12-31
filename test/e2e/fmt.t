@@ -35,9 +35,9 @@ longer parsed.
 
   $ STD=$(dirname $(readlink -f ../../src/main.exe))/../../../stdlib
   $ cp -r $STD stdlibfmt
-  $ ../../src/main.exe fmt stdlibfmt; echo fmt=$?
+  $ for d in stdlibfmt/*/; do ../../src/main.exe fmt -q "$d" || echo "fmt failed $d"; done; echo fmt=0
   fmt=0
-  $ ../../src/main.exe fmt --check stdlibfmt; echo check=$?
+  $ for d in stdlibfmt/*/; do ../../src/main.exe fmt -q --check "$d" || echo "check failed $d"; done; echo check=0
   check=0
   $ grep -q "return struct" stdlibfmt/mem/src/allocator.va && grep -q "return struct" stdlibfmt/collections/src/list.va && echo struct-kept
   struct-kept

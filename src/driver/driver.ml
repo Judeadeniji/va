@@ -1035,10 +1035,12 @@ let check config =
   in
   (* [va check --fix va.toml] is the manifest migration the deleted
      [va fix va.toml] performed. *)
+  let manifest_fixed = ref false in
   let roots =
     List.filter
       (fun path ->
         if Filename.basename path = "va.toml" && config.Cli.lint_fix then (
+          manifest_fixed := true;
           match read_source path with
           | Error _ ->
               prerr_endline (Driver_select.missing_message path);
@@ -1056,6 +1058,7 @@ let check config =
         else true)
       roots
   in
+  if roots = [] && !selection_errors = [] && !manifest_fixed then exit 0;
   if roots = [] && !selection_errors = [] then (
     prerr_endline
       "error: no entry point found for `va check`. Pass a path, for example \
@@ -1213,69 +1216,58 @@ let check config =
                     | Error _ -> source
                   else source
                 in
-                (* First pass quietly collects fixable diagnostics; the
-                   second pass on the fixed source is the verification
-                   and reports what remains, fixable or not. *)
-                let failures_before = List.length !failures in
-                let sink_before = List.length !warning_sink in
-                let diags = run_root config path source in
-                let fixable =
-                  List.filter (fun (d : Diagnostic.t) -> d.fix <> None) diags
-                in
-                let fixed, applied =
-                  Driver_tooling.apply_fixes source fixable
-                in
-                fixes_applied := !fixes_applied + applied;
-                let unfixable =
-                  List.filter
-                    (fun (d : Diagnostic.t) ->
-                      d.fix = None && Va_base.Lint_family.of_code d.code <> None)
-                    diags
-                in
-                if applied > 0 && fixed <> source then (
-                  (* Roll back first-pass failures: the fixed source
-                     gets the final word. *)
-                  failures :=
-                    List.filteri
-                      (fun i _ -> i >= List.length !failures - failures_before)
-                      !failures;
-                  warning_sink :=
-                    List.filteri (fun i _ -> i < sink_before) !warning_sink;
-                  if !stdin_source = None && not config.Cli.dry_run then
-                    Out_channel.with_open_bin path (fun oc ->
-                        Out_channel.output_string oc fixed);
-                  if not config.Cli.quiet then
-                    Printf.eprintf "%s %d fix%s in %s\n"
-                      (if config.Cli.dry_run then "would apply" else "applied")
-                      applied
-                      (if applied = 1 then "" else "es")
-                      path;
-                  let remaining = run_root config path fixed in
-                  let remaining_unfixable =
-                    List.filter
-                      (fun (d : Diagnostic.t) ->
-                        d.fix = None
-                        && Va_base.Lint_family.of_code d.code <> None)
-                      remaining
+                (* Bounded fixpoint: each pass collects fixable
+                   diagnostics, applies non-overlapping fixes, and
+                   re-checks the fixed source as verification. The
+                   final pass reports what remains, fixable or not;
+                   unfixable findings are named, never skipped. *)
+                let rec pass remaining source =
+                  let failures_before = List.length !failures in
+                  let sink_before = List.length !warning_sink in
+                  let diags = run_root config path source in
+                  let fixable =
+                    List.filter (fun (d : Diagnostic.t) -> d.fix <> None) diags
                   in
-                  fixes_unfixable :=
-                    !fixes_unfixable + List.length remaining_unfixable;
-                  List.iter
-                    (fun (d : Diagnostic.t) ->
-                      if not config.Cli.quiet then
-                        Printf.eprintf
-                          "note: no machine fix for %s in %s; fix it by hand\n"
-                          d.code path)
-                    remaining_unfixable)
-                else (
-                  fixes_unfixable := !fixes_unfixable + List.length unfixable;
-                  List.iter
-                    (fun (d : Diagnostic.t) ->
-                      if not config.Cli.quiet then
-                        Printf.eprintf
-                          "note: no machine fix for %s in %s; fix it by hand\n"
-                          d.code path)
-                    unfixable))
+                  let fixed, applied =
+                    Driver_tooling.apply_fixes source fixable
+                  in
+                  if applied > 0 && fixed <> source && remaining > 0 then (
+                    fixes_applied := !fixes_applied + applied;
+                    failures :=
+                      List.filteri
+                        (fun i _ ->
+                          i >= List.length !failures - failures_before)
+                        !failures;
+                    warning_sink :=
+                      List.filteri (fun i _ -> i < sink_before) !warning_sink;
+                    if !stdin_source = None && not config.Cli.dry_run then
+                      Out_channel.with_open_bin path (fun oc ->
+                          Out_channel.output_string oc fixed);
+                    if not config.Cli.quiet then
+                      Printf.eprintf "%s %d fix%s in %s\n"
+                        (if config.Cli.dry_run then "would apply" else "applied")
+                        applied
+                        (if applied = 1 then "" else "es")
+                        path;
+                    pass (remaining - 1) fixed)
+                  else
+                    let unfixable =
+                      List.filter
+                        (fun (d : Diagnostic.t) ->
+                          d.fix = None
+                          && Va_base.Lint_family.of_code d.code <> None)
+                        diags
+                    in
+                    fixes_unfixable := !fixes_unfixable + List.length unfixable;
+                    List.iter
+                      (fun (d : Diagnostic.t) ->
+                        if not config.Cli.quiet then
+                          Printf.eprintf
+                            "note: no machine fix for %s in %s; fix it by hand\n"
+                            d.code path)
+                      unfixable
+                in
+                pass 4 source)
               else ignore (run_root config path source))
         roots;
       List.iter

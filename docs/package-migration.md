@@ -26,7 +26,7 @@ the current forms; this file is the before-and-after list.
   Without `bin`, the entry is the executable only when it defines
   `main`; otherwise the package is library-only.
 - `entry` under a `[package]` table is deprecated. It warns today;
-  run `va fix va.toml` to move it to the root table.
+  run `va check --fix va.toml` to move it to the root table.
 - Unknown keys warn with a spelling suggestion. Tool keys starting
   with `x-` are ignored. The manifest is parsed as real TOML, so
   duplicate keys and tables are errors naming line and column.
@@ -59,7 +59,7 @@ the current forms; this file is the before-and-after list.
 
 - Owner-prefixed functions are not method definitions. Write
   owner-qualified definitions, `pub fn Arena.reset(self: *Arena)`,
-  and call them with receiver syntax. `va fix` converts unambiguous
+  and call them with receiver syntax. `va check --fix` converts unambiguous
   legacy `pub(package)` cases and leaves ambiguous helpers for manual
   conversion.
 - `pub(package)` no longer exists. A declaration or method other

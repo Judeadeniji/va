@@ -89,7 +89,7 @@ commands are grouped by purpose:
 - Compile: `va build` compiles to an executable, `va run` compiles and runs, `va
   check` type checks the declared targets without building, `va test` runs
   test blocks, and `va bench` runs bench blocks.
-- Source tools: `va fmt` (format), `va fix`, `va lint`, `va doc`, `va dump`
+- Source tools: `va fmt` (format), `va check --lint` (lint findings), `va check --fix` (verified fixes), `va doc`, `va dump`
   (intermediate representation), `va lex`, `va explain` (diagnostic codes), and
   `va lsp` (language server).
 - Packages: `va add` adds a path dependency, `va remove` removes one, `va

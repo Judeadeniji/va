@@ -524,9 +524,9 @@ identity operation, a discarded pure expression, a needless
 unused `#[allow(...)]`, and changing a never-changed `var` to
 `const`. The editor also offers fixes that need the surrounding
 text, such as moving an inline import to the top of the file and
-dropping a redundant `else`. `va lint --fix` applies those in place and
+dropping a redundant `else`. `va check --fix` applies those in place and
 reports what remains, the editor offers the same edit as a quick
-fix, and `va lint --json` prints one JSON object per diagnostic with
+fix, and `va check --lint --json` prints one JSON object per diagnostic with
 its `lint` family and `fix` payload for tools.
 
 ## Panics are not diagnostics

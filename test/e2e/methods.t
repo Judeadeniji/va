@@ -69,7 +69,7 @@ Unsafe method outside unsafe is rejected:
   1
   exit=1
 
-Removed `pub(package)` spelling errors plainly; va fix converts an
+Removed `pub(package)` spelling errors plainly; va check --fix converts an
 unambiguous legacy method, leaves ambiguous:
 
   $ cat > legacy.va <<'EOF'
@@ -85,7 +85,7 @@ unambiguous legacy method, leaves ambiguous:
   $ ../../src/main.exe check legacy.va 2>&1 | grep -c "does not exist"; ../../src/main.exe check legacy.va 2>/dev/null; echo exit=$?
   2
   exit=1
-  $ ../../src/main.exe fix legacy.va >/dev/null 2>&1; grep -c "pub fn Arena.reset" legacy.va; grep -c "reset_all" legacy.va
+  $ ../../src/main.exe check --fix legacy.va >/dev/null 2>&1; grep -c "pub fn Arena.reset" legacy.va; grep -c "reset_all" legacy.va
   1
   1
 

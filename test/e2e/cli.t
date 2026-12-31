@@ -50,8 +50,6 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   
   Source tools:
     fmt            Format VA source
-    fix            Format, then report lint warnings
-    lint           Report lint warnings
     doc            Generate API documentation
     dump           Print the intermediate representation
     lex            Print the token stream
@@ -112,8 +110,6 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   
   Source tools:
     fmt            Format VA source
-    fix            Format, then report lint warnings
-    lint           Report lint warnings
     doc            Generate API documentation
     dump           Print the intermediate representation
     lex            Print the token stream
@@ -163,10 +159,7 @@ CLI user experience: bare va prints help, per-command help, friendly errors.
   Try `va help` for the list of commands.
   exit=2
   $ ../../src/main.exe lex; echo exit=$?
-  error: `va lex` needs FILE.
-  Usage: va lex <FILE>
-  Example: va lex main.va
-  Try `va help` for the list of commands.
+  error: no va.toml found in this directory or any parent, so `va lex` has no package to select. Pass a path, for example `va lex main.va`, or create va.toml (see `va init`)
   exit=2
   $ ../../src/main.exe explain; echo exit=$?
   error: `va explain` needs CODE.

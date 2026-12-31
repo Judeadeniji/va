@@ -33,11 +33,9 @@ va build [entry]            compile (entry optional: va.toml entry/bin, else mai
 va run [entry] [-- args...] compile and run, forwarding args after --
 va test [--filter TEXT]     build and run tests
 va bench [--filter TEXT]    build and run benchmarks
-va check [entry]            typecheck only, no codegen
-va fmt <file> [--check]     format or verify formatting
-va fix <file> [--dry-run]   format, then report lint warnings
-va doc <file>               generate documentation
-va lint <file>              run the linter
+va check [path...]          typecheck only, no codegen; --lint adds lint findings, --fix applies verified fixes
+va fmt [path...] [--check]  format or verify formatting; no path selects the current package
+va doc [path...]            generate documentation
 va add <name> <path>        add a path dependency
 va remove <name>            remove a dependency
 va update                   update the lockfile
@@ -176,7 +174,7 @@ use it, plus the LSP for everything semantic. A VS Code extension is the referen
 
 ### D-TOO-9 — Lint rules
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `va lint` runs a fixed set of rules, each with an ID
+**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Lint findings run behind `va check --lint` (the separate `va lint` and `va fix` commands were deleted 2026-12-31; fixes are `va check --fix`). The linter runs a fixed set of rules, each with an ID
 (`L0001 unused variable`), a default level (allow/warn/deny), and a
 configuration override in `va.toml`:
 

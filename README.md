@@ -43,7 +43,7 @@ va run hello.va
 
 One tool does everything: `va new` and `va init` create packages, `va build`,
 `va run`, `va check`, `va test`, and `va bench` compile and verify programs,
-`va fmt`, `va lint`, `va doc`, and `va lsp` cover source tooling, and
+`va fmt`, `va check --lint`, `va doc`, and `va lsp` cover source tooling, and
 `va explain E0307` explains any diagnostic code the compiler prints.
 Run `va help` for the full list.
 

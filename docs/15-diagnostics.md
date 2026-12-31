@@ -91,30 +91,30 @@ existing one.
 
 ### D-DIA-3 — Suggestions and fixes
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Suggestions carry machine-applicable replacement
-spans, marked in the human output. `va fix` applies all machine-applicable
-suggestions; `va fix --dry-run` shows the diff. Suggestions that would change
+spans, marked in the human output. `va check --fix` applies all machine-applicable
+suggestions; `va check --fix --dry-run` shows the diff. Suggestions that would change
 semantics (e.g. adding an @int_cast(x) that can panic) are marked "maybe
 incorrect" and are not applied by default.
 **Applicability gating.** Only semantics-preserving, guaranteed-valid patches
-auto-apply under `va fix`. Suggestions that alter runtime behavior or can panic
+auto-apply under `va check --fix`. Suggestions that alter runtime behavior or can panic
 are tagged "maybe-incorrect" and are skipped by default. Suggestions carrying
 "has-placeholders" (template tokens that do not compile as-is) are never
-applied by `va fix`, even with an opt-in flag.
+applied by `va check --fix`, even with an opt-in flag.
 **Atomic multi-span edits.** A single suggestion is an atomic list of
 non-overlapping replacement spans — either all spans in a suggestion apply
 together or none do. When two separate diagnostics emit overlapping spans,
-`va fix` skips the conflicting edits and reports them rather than splicing
+`va check --fix` skips the conflicting edits and reports them rather than splicing
 corrupted code.
-**Convergence, boundaries, and dirty-tree safety.** `va fix` runs in a bounded
+**Convergence, boundaries, and dirty-tree safety.** `va check --fix` runs in a bounded
 fixpoint loop (up to 4-5 passes) until no new machine-applicable fixes apply,
 because fixing one diagnostic can unlock others. Edits are restricted to
 workspace-owned source files; dependencies and `std` are never modified.
-`va fix` refuses to modify files with uncommitted VCS changes unless
+`va check --fix` refuses to modify files with uncommitted VCS changes unless
 --allow-dirty is passed.
 **Opting into maybe-incorrect fixes.** Pass --allow-maybe-incorrect to apply
 semantics-changing suggestions such as @int_cast(x) and inspect the diff; "has-placeholders"
 suggestions remain excluded even with this flag.
-**Why.** `va fix` must never silently inject a runtime trap like @int_cast(x)
+**Why.** `va check --fix` must never silently inject a runtime trap like @int_cast(x)
 without explicit developer opt-in; separating semantics-preserving patches from
 advisory suggestions is the exact right boundary for a low-footgun compiler.
 
@@ -172,7 +172,7 @@ format.
 
 **Propagation.** Span information is preserved through HIR and MIR lowering (D-CMP-3 alignment); HIR and MIR nodes preserve source spans and expansion chains across passes, enabling exhaustiveness checks, union/optional narrowing, `?` error propagation, and bounds/overflow checks to emit diagnostics after AST parsing.
 
-**Guard va fix (D-DIA-3).** `va fix` auto-applicable edits ("machine-applicable") must target user-written source spans; diagnostics originating inside comptime-expanded code may attach suggestions only when mapped cleanly to an unambiguous source span (otherwise downgrade to "maybe-incorrect" or advisory text).
+**Guard va fix (D-DIA-3).** `va check --fix` auto-applicable edits ("machine-applicable") must target user-written source spans; diagnostics originating inside comptime-expanded code may attach suggestions only when mapped cleanly to an unambiguous source span (otherwise downgrade to "maybe-incorrect" or advisory text).
 
 **Why.** Precise, consistent spans are the foundation for everything D-DIA-1 through D-DIA-4 build on: caret rendering, exact NDJSON coordinates, and structured edits all depend on knowing exactly where each token lives in the source. The half-open interval definition and `Span.dummy` sentinel prevent common footguns in lowering and code generation.
 
@@ -188,7 +188,7 @@ format.
 (`--error-limit`), because the 21st error is usually a cascade.
 
 **`--error-limit=0` means unlimited.** Editors, LSP servers, `--message-format=json`
-agents (D-DIA-4), and `va fix` (D-DIA-3) can collect full diagnostics in one
+agents (D-DIA-4), and `va check --fix` (D-DIA-3) can collect full diagnostics in one
 pass without truncation. Warnings and lints (W/L) do not count toward
 `--error-limit` unless promoted to errors via `-Werror` or `--deny`. When
 truncated, the compiler emits a clear closing line (e.g.

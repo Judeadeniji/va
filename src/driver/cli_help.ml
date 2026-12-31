@@ -215,7 +215,9 @@ let flag_docs =
       "--check-deps  Check every declaration in dependencies too, not only \\\n\
       \       the ones this program reaches" );
     ("filter", "--filter <TEXT>  Only run tests/benches matching TEXT");
-    ("check", "--check  Verify only; exit 1 if anything would change");
+    ( "check",
+      "--check  Verify formatting only; exit 1 if anything would change (va \
+       fmt)" );
     ("dry-run", "--dry-run  Show what would happen; write nothing");
     ("registry", "--registry <DIR>  Registry directory");
     ("mir", "--mir  Dump MIR (the default; -o writes a file)");
@@ -269,20 +271,43 @@ let exit_codes (c : command_info) =
   | "test" | "bench" ->
       "0 all passed · 1 failures or compile failure · 2 usage error"
   | "fmt" ->
-      "0 clean · 1 not formatted, lint errors, or warnings with --check · 2 \
-       usage error"
+      "0 clean · 1 parse error or would-change with --check · 2 missing path, \
+       no package, or usage error"
+  | "check" ->
+      "0 clean or warnings only · 1 errors, enforced findings, or warnings \
+       with -Werror · 2 missing path, no package, or usage error · 101 panic"
   | _ -> "0 success · 1 compile failure · 2 usage error · 101 panic"
 
 let file_types (c : command_info) =
   match c.name with
-  | "build" | "run" | "check" | "test" | "bench" | "dump" ->
+  | "build" | "run" | "test" | "bench" | "dump" ->
       Some
-        "ENTRY is a .va source file; omitted, the package entry is used\n\
+        "ENTRY is a .va source file or a package directory; omitted, the \
+         package entry is used\n\
         \  (va.toml `entry`/`bin`, else main.va beside va.toml; \
-         check/test/bench/dump also accept lib.va beside va.toml)"
+         test/bench/dump also accept lib.va beside va.toml)"
+  | "check" ->
+      Some
+        "PATH is a .va file or directory, repeated freely; omitted or `.` \
+         selects the current package.\n\
+        \  Selected files are analysis roots: imports resolve and the \
+         dependency graph is checked with them.\n\
+        \  Plain check reports mandatory errors and enforced lint families; \
+         --lint adds every configured family;\n\
+        \  --fix applies verified machine fixes and implies --lint. `-` reads \
+         stdin and needs --stdin-path."
   | "fmt" ->
-      Some "FILE is a .va source file, a directory of .va files, or - for stdin"
-  | "doc" | "lex" -> Some "FILE is a .va source file"
+      Some
+        "PATH is a .va file or directory, repeated freely; omitted or `.` \
+         selects the current package.\n\
+        \  Traversal skips hidden entries, build output, gitignored files, and \
+         nested packages;\n\
+        \  naming a file explicitly always formats it. `-` reads stdin and \
+         writes stdout."
+  | "doc" | "lex" ->
+      Some
+        "PATH is a .va file or directory, repeated freely; omitted selects the \
+         current package"
   | _ -> None
 
 let flag_group = function
@@ -292,7 +317,8 @@ let flag_group = function
   | "lib" | "output" | "static" -> "Link"
   | "filter" -> "Test"
   | "mir" | "llvm" | "llvm-ir" | "asm" | "builtin" -> "Dump"
-  | "registry" | "dry-run" | "check" -> "Package"
+  | "registry" -> "Package"
+  | "dry-run" | "check" | "lint" | "fix" | "stdin-path" -> "Source tools"
   | _ -> "Compile"
 
 let render_main ~color =
@@ -345,7 +371,9 @@ let render_main ~color =
   String.concat "\n" lines ^ "\n"
 
 let render_command ~color (c : command_info) =
-  let groups = [ "General"; "Compile"; "Link"; "Dump"; "Test"; "Package" ] in
+  let groups =
+    [ "General"; "Compile"; "Source tools"; "Link"; "Dump"; "Test"; "Package" ]
+  in
   let option_lines =
     List.concat_map
       (fun group ->

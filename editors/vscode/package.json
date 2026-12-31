@@ -419,24 +419,6 @@
             "column": 3
           }
         ]
-      },
-      {
-        "name": "va-lint",
-        "owner": "va",
-        "source": "va lint",
-        "applyTo": "allDocuments",
-        "fileLocation": [
-          "autoDetect",
-          "${workspaceFolder}"
-        ],
-        "pattern": {
-          "regexp": "^(.+):([0-9]+):\\s*(error|warning)(?:\\[([A-Za-z][0-9]+)\\])?:\\s*(.*)$",
-          "file": 1,
-          "line": 2,
-          "severity": 3,
-          "code": 4,
-          "message": 5
-        }
       }
     ],
     "taskDefinitions": [
@@ -467,7 +449,7 @@
               "type": "string"
             },
             "default": [],
-            "description": "Extra arguments appended after the subcommand and entry file, for example [\"--release-fast\"] or [\"--filter\", \"parser\"]. For va run, program arguments go after a \"--\" element."
+            "description": "Extra arguments appended after the subcommand and entry file, for example [\"--release-fast\"], [\"--filter\", \"parser\"], or [\"--lint\"] / [\"--fix\"] on a check task (lint findings and verified fixes live behind va check; there are no va lint or va fix commands). For va run, program arguments go after a \"--\" element."
           }
         }
       }

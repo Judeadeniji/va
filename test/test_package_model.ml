@@ -49,7 +49,7 @@ let%expect_test "manifest entry bin unknown x legacy" =
     {|
     entry=lib.va bin=main.va legacy=old.va deps=x-foo errs=0
     warning[W0202]: unknown key `entri` in va.toml; did you mean `entry`?. It is ignored; extension keys start with `x-`
-    warning[W0202]: `entry` under [package] in va.toml is deprecated; entry belongs in the root table. Run `va fix va.toml` to move it. This becomes an error in VA 0.2.0 |}]
+    warning[W0202]: `entry` under [package] in va.toml is deprecated; entry belongs in the root table. Run `va check --fix va.toml` to move it. This becomes an error in VA 0.2.0 |}]
 
 let%expect_test "fix manifest idempotent" =
   let fixed =

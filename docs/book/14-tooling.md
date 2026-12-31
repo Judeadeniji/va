@@ -314,53 +314,55 @@ va lex tiny.va
 The output starts `fn("fn") f0:0..2`, `ident("add") f0:3..6`, and continues in that form, ending
 with an `eof` token. Newlines are tokens too, because statements end at newlines.
 
-## Format, lint, fix
+## Format, check, lint, fix
+
+One path rule serves `va fmt` and `va check`. Both take zero or more paths. With no path, or with
+`.` inside a package, they select the current package, found by walking up to `va.toml`. An explicit
+file is selected as itself, even a hidden or ignored one. An explicit directory contributes the
+`.va` files under it, skipping hidden entries, `.git`, build output, gitignored files, symlinked
+directories, and nested package roots; naming a nested package directory selects that package under
+its own config. Several paths union and deduplicate, so `va fmt . src/a.va src/` processes each
+file once. A `[files]` section in `va.toml` narrows package selection with `include` and `exclude`
+globs; naming a file explicitly always overrides it. With no package and no path, both commands
+exit 2 and name the fix.
 
 The formatter is canonical and non-configurable, in the `gofmt` model: 4-space indentation, one
 statement per line, no alignment of consecutive declarations. If you and the formatter disagree, the
-formatter wins.
+formatter wins. Formatting is a physical file operation: `va fmt` never follows imports.
 
 ```sh
+va fmt
 va fmt messy.va
 va fmt src --check
 va fmt - < messy.va
 ```
 
-`va fmt` takes a file, a directory of `.va` files, or `-` for stdin (printed to stdout). Formatting
-rewrites in place and is silent on success. `--check` writes nothing and exits 1 if anything would
-change, the CI form:
+`va fmt -` reads stdin and prints the formatted source to stdout, with diagnostics on stderr.
+Batch formatting continues past parse failures, writes the successes, never writes unparseable
+source, and ends with a summary (`fmt: 2 formatted, 1 unchanged, 1 parse errors, 0 read errors`).
+`--check` writes nothing and exits 1 if anything would change, the CI form. `--error-limit` applies
+across the whole invocation, and `--error-limit=0` shows every diagnostic.
 
-```text
-warning: messy.va is not formatted
-```
+`va check` parses, resolves imports, and type-checks. Selected files are analysis roots, and the
+dependency graph they reach is checked with them, so cross-module findings are reported, not
+silently missed. Plain `va check` reports mandatory errors and enforced lint families (the `deny`
+and `forbid` levels of chapter 15). `va check --lint` additionally reports the syntax, correctness,
+and guideline families at their configured levels; naming conventions stay opt-in. Warnings alone
+exit 0; `-Werror` makes them exit 1, and `-W<family>` and `-Wno-<family>` override one family for
+one run, for example `va check --lint main.va -Wnaming`. Batch checks end with a summary that
+separates selected roots from dependency files. `va check - --stdin-path main.va` checks stdin
+source under that file identity, so package context, imports, and diagnostic names work; without
+`--stdin-path` it exits 2 naming the flag.
 
-`va lint FILE` reports the same unused and control-flow findings as
-`va check`, without formatting, in one-line form:
+`va check --fix` applies the verified machine fixes some diagnostics carry, such as removing a
+redundant cast, an identity operation, a needless `return`, an unnecessary `unsafe`, or an unused
+`#[allow(...)]`, and changing a never-changed `var` to `const`. It implies `--lint`, re-checks the
+fixed source, and reports what remains; findings with no machine fix are named as unfixable, never
+skipped silently. `--dry-run` previews and writes nothing. Formatting whole files stays `va fmt`'s
+job: `--fix` does not reformat. `va check --fix va.toml` runs the manifest migration.
 
-```text
-$ va lint unused.va
-unused.va:2: error[W0001]: unused variable `unused_value`
-```
-
-Plain `va lint` exits 0 with warnings alone; `va lint --check` exits 1 on any
-diagnostic, for CI, and a diagnostic at `deny` or `forbid` level (chapter 15)
-exits 1 either way. `va lint --fix` applies the mechanical fixes some
-diagnostics carry, such as removing a redundant cast, an identity operation, a needless
-`return`, an unnecessary `unsafe`, or an unused `#[allow(...)]`, and
-changing a never-changed `var` to `const`, then reports what remains; add `--dry-run` to preview.
-`va lint --json` prints one JSON object per diagnostic, including its lint
-family and fix payload. Levels come from the `[lint]` section of the nearest
-`va.toml`, and `-W` flags override them for one run, for example
-`va lint main.va -Wnaming`. `va fix FILE`
-formats, then reports lint warnings. `va fix --check` is the CI form: it writes nothing and exits
-1 when formatting would change the file or a lint fires. `va fix --dry-run` shows what would happen and writes nothing:
-
-```text
-$ va fix fixme.va --dry-run
-would format fixme.va (dry run)
-fixme.va:2: error[W0001]: unused variable `unused_value`
-dry run: no files were changed
-```
+There are no `va lint` or `va fix` commands. Typing either is an unknown-command error that points
+at `va check --lint`, `va check --fix`, and `va fmt`.
 
 ## Test and bench blocks
 
@@ -926,13 +928,13 @@ Diagnostics never depend on color (chapter 15), and JSON output never contains A
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. For `va test` and `va bench`, everything passed. |
-| 1 | Compile failure, test failure, or a check that found something (`fmt --check`, `lint --check`). |
-| 2 | Usage error: unknown command, unknown option, bad option value, missing argument. |
+| 1 | Compile failure, test failure, parse error in a selected file, `fmt --check` would-change, enforced lint finding, or warnings under `-Werror`. |
+| 2 | CLI, config, or environment failure: unknown command or option, bad option value, missing explicitly named path, no package found, invalid `va.toml`. |
 | 101 | The program panicked. |
 
 `va run` is the exception: it exits with the program's own exit code, so a program returning 42
-makes `va run` exit 42, and a panicking program makes it exit 101. A missing entry file is exit 1,
-not 2: the command was well formed, the file was not there.
+makes `va run` exit 42, and a panicking program makes it exit 101. A missing explicitly named
+path is exit 2 on every command, with the same clean message and no exception text.
 
 ## A worked session
 

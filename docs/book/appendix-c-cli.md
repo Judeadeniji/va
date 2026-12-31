@@ -19,7 +19,7 @@ commands; this appendix is for looking things up. If this appendix and
 
 An unknown command prints grouped help plus a one-line error (with a
 did-you-mean suggestion for close spellings) and exits 2. A missing required
-argument exits 2 with usage and an example. A missing entry file exits 1.
+argument exits 2 with usage and an example. A missing explicitly named path exits 2.
 
 ## Global options
 
@@ -73,7 +73,7 @@ the convention entry beside the manifest: `main.va`, `lib.va`,
 | --- | --- | --- | --- |
 | `build` | `va build [ENTRY] [options]` | Compile to an executable. Default name is the entry stem, or the package name for a package build. | 0 success, 1 compile failure, 2 usage, 101 panic |
 | `run` | `va run [ENTRY] [options] [-- ARGS...]` | Compile and run. Everything after `--` goes to the program. | The program's own code; 1 compile failure, 2 usage, 101 panic |
-| `check` | `va check [ENTRY] [options]` | Type-check every declared `[targets] supported` target in turn (`--target` narrows to one), no binary. No `-o`. | 0, 1, 2, 101 |
+| `check` | `va check [PATH...] [--lint] [--fix] [options]` | Type-check selected roots plus their import graph, every declared `[targets] supported` target in turn (`--target` narrows to one), no binary. No path or `.` selects the current package. `--lint` adds configured lint families, `--fix` applies verified machine fixes (implies `--lint`, `--dry-run` previews), `- --stdin-path PATH` checks stdin. Batch summary separates selected roots from dependencies. No `-o`. | 0 clean or warnings only, 1 errors or `-Werror`, 2 missing path/no package/usage, 101 panic |
 | `test` | `va test [ENTRY] [options]` | Run `test "name" { ... }` blocks. Extra option: `--filter <TEXT>`. JSON: one object per test plus a summary. | 0 all passed, 1 failures or compile failure, 2 usage |
 | `bench` | `va bench [ENTRY] [options]` | Run `bench "name" { ... }` blocks. Extra option: `--filter <TEXT>`. | 0, 1, 2 |
 
@@ -81,12 +81,10 @@ the convention entry beside the manifest: `main.va`, `lib.va`,
 
 | Command | Usage | Notes | Exit codes |
 | --- | --- | --- | --- |
-| `fmt` | `va fmt <FILE\|DIR\|-> [--check]` | Format a file, a directory of `.va` files, or stdin (`-`, printed to stdout). `--check` verifies only. | 0 clean, 1 not formatted or warnings with `--check`, 2 usage |
-| `fix` | `va fix <FILE> [--dry-run]` | Format, then report lint warnings. `--dry-run` writes nothing. Also accepts `--check`. | 0 clean, 1 warnings with `--check`, 2 usage |
-| `lint` | `va lint <FILE> [--check] [--fix] [--json] [-W<WARN>]` | Report lint diagnostics at the package's `[lint]` levels. `--fix` applies mechanical fixes, `--json` prints one JSON object per diagnostic. Warnings alone exit 0; `--check` or a `deny`/`forbid` diagnostic exits 1. | 0 clean, 1 findings, 2 usage |
-| `doc` | `va doc <FILE> [--message-format=json]` | Generate API documentation from `///` comments. HTML on stdout, or a JSON array of `name`/`kind`/`doc` objects. | 0, 1, 2, 101 |
+| `fmt` | `va fmt [PATH...] [--check]` | Format selected files; no path or `.` selects the current package, `-` is stdin to stdout. Traversal skips hidden, ignored, build-output, and nested-package files; explicit files always process. Batch continues past parse errors with a summary. `--check` verifies only, `--error-limit` spans the invocation. | 0 clean, 1 parse error or would-change, 2 missing path/no package/usage |
+| `doc` | `va doc [PATH...] [--message-format=json]` | Generate API documentation from `///` comments for selected files (package default). HTML on stdout, or a JSON array of `name`/`kind`/`doc` objects, with a `file` field in batch mode. | 0, 1 parse error, 2 missing path/no package/usage |
 | `dump` | `va dump [ENTRY] [--mir \| --llvm \| --asm \| --builtin] [-o FILE]` | Print MIR (default), LLVM IR (`--llvm`, alias `--llvm-ir`), assembly, or the builtin target facts (`--builtin`, no entry needed). Choose only one. There are no `--emit-*` flags. | 0, 1, 2, 101 |
-| `lex` | `va lex <FILE>` | Print the token stream with byte offsets. Accepts `-t`. | 0, 1, 2, 101 |
+| `lex` | `va lex [PATH...]` | Print the token stream with byte offsets for selected files (package entry by default). Accepts `-t`. | 0, 1 parse error, 2 missing path/no package/usage |
 | `explain` | `va explain <CODE>` | Explain a diagnostic code, for example `va explain E0307`. Unknown code exits 1. | 0, 1, 2, 101 |
 | `lsp` | `va lsp` | Language server over stdio. Accepts `-t`. Editors launch this. | 0, 1, 2, 101 |
 
@@ -130,7 +128,7 @@ Windows SDK. A project default goes in `va.toml` as a full triple:
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. For `test`/`bench`, everything passed. Warnings alone still exit 0. |
-| 1 | Compile failure, test failure, `fmt --check` or `lint --check` findings, unknown `explain` code, missing entry file. |
+| 1 | Compile failure, test failure, parse error, `fmt --check` would-change, enforced lint finding, warnings under `-Werror`, unknown `explain` code. |
 | 2 | Usage error: unknown command or option, invalid option value, missing argument. |
 | 101 | Panic. For `va run`, the program's panic. |
 | other | `va run` forwards the program's own exit code. |

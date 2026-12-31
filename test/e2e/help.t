@@ -6,15 +6,13 @@ Grouped help, subcommand help for every command, env/targets/version, emit flags
   Source tools:
   Packages:
   Meta:
-  $ for c in build run check test bench fmt fix lint doc new init dump lex explain lsp add remove update publish completions env targets help version; do ../../src/main.exe help $c >/dev/null && ../../src/main.exe $c --help >/dev/null && ../../src/main.exe $c -h >/dev/null && echo "$c ok" || echo "$c FAIL"; done
+  $ for c in build run check test bench fmt doc new init dump lex explain lsp add remove update publish completions env targets help version; do ../../src/main.exe help $c >/dev/null && ../../src/main.exe $c --help >/dev/null && ../../src/main.exe $c -h >/dev/null && echo "$c ok" || echo "$c FAIL"; done
   build ok
   run ok
   check ok
   test ok
   bench ok
   fmt ok
-  fix ok
-  lint ok
   doc ok
   new ok
   init ok
