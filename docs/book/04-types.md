@@ -350,9 +350,8 @@ Output:
 ```
 
 Slices are the right parameter type for "some number of elements": the length travels with the pointer, so no separate
-count can disagree with it (see [Functions and control flow](05-functions-and-control-flow.md)). Status note: reading
-`.len` directly on an array currently fails to build because of a compiler code generation bug, so the examples
-avoid it; taking a slice first gives a `.len` that works today.
+count can disagree with it (see [Functions and control flow](05-functions-and-control-flow.md)). A fixed array also has a
+`.len`, its static size: `xs.len` above is 3.
 
 ## Vectors
 

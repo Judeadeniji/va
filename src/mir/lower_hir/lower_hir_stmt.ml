@@ -471,9 +471,17 @@ and lower_for ops st stmt label pat iterable body =
                  true ))
             span
         else hv
-    | _ ->
-        B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
-          (Mir.Slice_len iterable_v) span
+    | _ -> (
+        (* A fixed array value that was not turned into a slice above
+           has a static length; Slice_len is only for fat pointers. *)
+        match iterable_v.Mir.vty with
+        | Hir.Ty_array (Some n, _) ->
+            B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+              (Mir.Const (Hir.Lit_int, string_of_int n))
+              span
+        | _ ->
+            B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+              (Mir.Slice_len iterable_v) span)
   in
   let cond =
     B.emit_value st "for.cond" Hir.Ty_bool Mir.Prov_unknown
