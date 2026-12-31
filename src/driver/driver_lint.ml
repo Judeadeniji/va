@@ -20,6 +20,8 @@ type state = {
   mutable narrowed : (string * bool) list;
   mutable loop_depth : int;
   mutable suppressed : string list;
+  mutable declare_bindings : bool;
+  mutable module_conditional : bool;
 }
 
 let warn st code span message =
@@ -63,11 +65,14 @@ let declare st kind (id : Ast.ident) =
         List.mem "lint" st.suppressed || List.mem "unused" st.suppressed;
     }
   in
-  if
-    (not (String.starts_with ~prefix:"_" id.name))
-    && (not (in_current_scope st id.name))
-    && lookup st id.name <> None
-  then
+  let outer =
+    match List.rev st.scopes with _module :: rest -> List.rev rest | [] -> []
+  in
+  let shadowed =
+    List.exists (fun scope -> List.mem_assoc id.name scope) outer
+    && not (in_current_scope st id.name)
+  in
+  if (not (String.starts_with ~prefix:"_" id.name)) && shadowed then
     warn st "W0006" id.nspan
       (Printf.sprintf
          "`%s` shadows an outer binding with the same name; rename one of them \
@@ -80,7 +85,16 @@ let declare st kind (id : Ast.ident) =
   b
 
 let mark_read st name =
-  match lookup st name with Some b -> b.breads <- b.breads + 1 | None -> ()
+  (* Conditional top-level branches may declare the same name once per
+     target; a read uses whichever alternative was selected. *)
+  let rec search = function
+    | [] -> ()
+    | scope :: rest ->
+        let hits = List.filter (fun (n, _) -> n = name) scope in
+        if hits = [] then search rest
+        else List.iter (fun (_, b) -> b.breads <- b.breads + 1) hits
+  in
+  search st.scopes
 
 let with_scope st f =
   st.scopes <- [] :: st.scopes;
@@ -254,8 +268,10 @@ and walk_expr st (e : Ast.expr) =
   | Ast.Expr_type ty -> walk_ty st ty
   | Ast.Expr_asm (_, operands) ->
       List.iter (fun (oe, _) -> walk_expr st oe) operands
-  | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _ | Ast.Expr_null
-  | Ast.Expr_unreachable | Ast.Expr_invalid ->
+  | Ast.Expr_literal lit ->
+      List.iter (mark_read st) (Driver_lint_scan.capture_names lit)
+  | Ast.Expr_dot_shorthand _ | Ast.Expr_null | Ast.Expr_unreachable
+  | Ast.Expr_invalid ->
       ()
 
 and walk_if st (ife : Ast.if_expr) =
@@ -272,7 +288,11 @@ and walk_if st (ife : Ast.if_expr) =
          fix one branch"
   | Some (Ast.Else_block _) | Some (Ast.Else_if _) | None -> ());
   let narrowed = Driver_lint_scan.null_test ife.if_cond in
-  with_scope st (fun () ->
+  (* Conditional top-level branches declare into module scope. *)
+  let branch_scope f =
+    if st.module_conditional then f () else with_scope st f
+  in
+  branch_scope (fun () ->
       Option.iter (fun id -> ignore (declare st "variable" id)) ife.if_capture;
       (match narrowed with
       | Some (name, is_not_null) ->
@@ -281,7 +301,7 @@ and walk_if st (ife : Ast.if_expr) =
       walk_block st ife.if_then);
   match ife.if_else with
   | Some (Ast.Else_block blk) ->
-      with_scope st (fun () ->
+      branch_scope (fun () ->
           (match narrowed with
           | Some (name, is_not_null) ->
               st.narrowed <- (name, not is_not_null) :: st.narrowed
@@ -458,7 +478,9 @@ and walk_item st (item : Ast.item) =
             (fun body ->
               let saved_scopes = st.scopes in
               let saved_loop = st.loop_depth in
-              st.scopes <- [ [] ];
+              let saved_declare = st.declare_bindings in
+              st.scopes <- [] :: saved_scopes;
+              st.declare_bindings <- true;
               st.loop_depth <- 0;
               List.iter
                 (fun (p : Ast.param) ->
@@ -471,6 +493,7 @@ and walk_item st (item : Ast.item) =
                 f.fsig.params;
               walk_block st body;
               st.scopes <- saved_scopes;
+              st.declare_bindings <- saved_declare;
               st.loop_depth <- saved_loop)
             f.fbody
       | Ast.Item_struct s ->
@@ -486,13 +509,26 @@ and walk_item st (item : Ast.item) =
       | Ast.Item_binding b ->
           Option.iter (walk_ty st) b.bty;
           Option.iter (walk_expr st) b.binit;
-          if st.scopes <> [] then declare_pattern st "variable" b.bpattern
+          if st.declare_bindings then declare_pattern st "variable" b.bpattern
       | Ast.Item_test t ->
           let saved_scopes = st.scopes in
-          st.scopes <- [ [] ];
+          let saved_declare = st.declare_bindings in
+          st.scopes <- [] :: saved_scopes;
+          st.declare_bindings <- true;
           walk_block st t.test_body;
-          st.scopes <- saved_scopes
-      | Ast.Item_comptime (_, e) -> walk_expr st e
+          st.scopes <- saved_scopes;
+          st.declare_bindings <- saved_declare
+      | Ast.Item_comptime (_, e) ->
+          (* Conditional top-level declarations (the [impl] import in
+             a target [if]) live in module scope and are read from
+             function bodies. *)
+          let saved_declare = st.declare_bindings in
+          let saved_conditional = st.module_conditional in
+          st.declare_bindings <- true;
+          st.module_conditional <- true;
+          walk_expr st e;
+          st.declare_bindings <- saved_declare;
+          st.module_conditional <- saved_conditional
       | Ast.Item_invalid -> ())
 
 let lint_warnings_of_file (file : Ast.file) =
@@ -500,10 +536,12 @@ let lint_warnings_of_file (file : Ast.file) =
     {
       diags = [];
       bindings = [];
-      scopes = [];
+      scopes = [ [] ];
       narrowed = [];
       loop_depth = 0;
       suppressed = [];
+      declare_bindings = false;
+      module_conditional = false;
     }
   in
   List.iter (walk_item st) file.fitems;

@@ -67,6 +67,39 @@ let null_test (e : Ast.expr) =
 let block_text (blk : Ast.block) =
   String.concat "\n" (List.map Va_syntax.Ast_pp.stmt_to_string blk.bstmts)
 
+(* Named fmt captures [{name}] / [{name:spec}] inside a string literal
+   read the local [name]; they are not written as expressions. *)
+let capture_names (lit : Ast.literal) =
+  match lit.lkind with
+  | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string ->
+      let text = lit.ltext in
+      let n = String.length text in
+      let names = ref [] in
+      let is_ident c =
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '_'
+      in
+      let rec scan i =
+        if i < n then
+          if text.[i] = '{' && i + 1 < n && text.[i + 1] = '{' then scan (i + 2)
+          else if text.[i] = '{' then (
+            let j = ref (i + 1) in
+            while !j < n && is_ident text.[!j] do
+              incr j
+            done;
+            (if !j > i + 1 && !j < n && (text.[!j] = '}' || text.[!j] = ':')
+             then
+               let name = String.sub text (i + 1) (!j - i - 1) in
+               if int_of_string_opt name = None then names := name :: !names);
+            scan (!j + 1))
+          else scan (i + 1)
+      in
+      scan 0;
+      List.rev !names
+  | Ast.Lit_int | Ast.Lit_float | Ast.Lit_char | Ast.Lit_bool -> []
+
 (* Names read by an expression, for dead-store and loop-progress. *)
 let rec expr_reads (e : Ast.expr) =
   match e.edesc with
@@ -94,10 +127,11 @@ let rec expr_reads (e : Ast.expr) =
   | Ast.Expr_intrinsic (_, args) -> List.concat_map expr_reads args
   | Ast.Expr_asm (_, operands) ->
       List.concat_map (fun (oe, _) -> expr_reads oe) operands
+  | Ast.Expr_literal lit -> capture_names lit
   | Ast.Expr_block _ | Ast.Expr_if _ | Ast.Expr_switch _ | Ast.Expr_while _
   | Ast.Expr_closure _ | Ast.Expr_type _ | Ast.Expr_unsafe _
-  | Ast.Expr_comptime _ | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _
-  | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_invalid ->
+  | Ast.Expr_comptime _ | Ast.Expr_dot_shorthand _ | Ast.Expr_null
+  | Ast.Expr_unreachable | Ast.Expr_invalid ->
       []
 
 let rec block_has_call (blk : Ast.block) = List.exists stmt_has_call blk.bstmts

@@ -8,3 +8,4 @@ val block_writes : Va_syntax.Ast.block -> string list
 val block_has_exit : Va_syntax.Ast.block -> bool
 val range_interval : Va_syntax.Ast.pattern -> (int * int) option
 val expr_has_call : Va_syntax.Ast.expr -> bool
+val capture_names : Va_syntax.Ast.literal -> string list
