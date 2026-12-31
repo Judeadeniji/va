@@ -48,10 +48,6 @@ pub fn gpa(): Gpa {
     var zero: GpaState
     const created = mem.create_init(GpaState, page.page(), zero)
     assert(!@is_error(created), "heap.gpa could not allocate its shared state")
-    if @is_error(created) {
-        var empty: Gpa
-        return empty
-    }
     return Gpa { state: created }
 }
 
