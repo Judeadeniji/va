@@ -55,11 +55,11 @@ pub fn String.as_str(self: String): str {
 #[inline(always)]
 pub fn String.push_str(self: *String, s: str): void | mem.AllocError {
     self.bytes.append(mem.bytes_from_str(s))?
-    return
+
 }
 
 pub fn String.deinit(self: *String): void {
     unsafe { self.bytes.deinit() }
-    return
+
 }
 

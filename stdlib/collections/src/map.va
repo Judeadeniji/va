@@ -157,7 +157,7 @@ fn map_reserve_retired(K: type, V: type, self: *Map(K, V), alloc: mem.Allocator)
     var new_cap = self.retired_cap * 2
     if new_cap < 4 { new_cap = 4 }
     const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(RetiredMap(K, V)), @align_of(RetiredMap(K, V))) }?
-    var fresh: [*]RetiredMap(K, V) = unsafe { @ptr_cast(raw) }
+    const fresh: [*]RetiredMap(K, V) = unsafe { @ptr_cast(raw) }
     var fresh_slice = unsafe { mem.slice_from_ptr(RetiredMap(K, V), fresh, new_cap) }
     mem.copy(RetiredMap(K, V), fresh_slice[0..self.retired_len], self.retired[0..self.retired_len])
     if self.retired_cap > 0 {
@@ -166,17 +166,17 @@ fn map_reserve_retired(K: type, V: type, self: *Map(K, V), alloc: mem.Allocator)
     }
     self.retired = fresh_slice
     self.retired_cap = new_cap
-    return
+
 }
 
 fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
     if self.alloc == null { return mem.AllocError.OutOfMemory }
-    var alloc = self.alloc.?
+    const alloc = self.alloc.?
     var new_cap = self.cap * 2
     if new_cap < 16 { new_cap = 16 }
     if self.cap > 0 { map_reserve_retired(K, V, self, alloc)? }
     const raw = unsafe { mem.allocator_raw_alloc(alloc, new_cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }?
-    var fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
+    const fresh: [*]Entry(K, V) = unsafe { @ptr_cast(raw) }
     var zero_entry: Entry(K, V)
     mem.set(Entry(K, V), unsafe { mem.slice_from_ptr(Entry(K, V), fresh, new_cap) }, zero_entry)
     var i: usize = 0
@@ -199,7 +199,7 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
         self.retired[self.retired_len] = { entries: old_entries, cap: old_cap }
         self.retired_len = self.retired_len + 1
     }
-    return
+
 }
 
 /// Number of live entries.
@@ -257,7 +257,7 @@ pub fn Map(K: type, V: type).put(self: *Map(K, V), key: K, value: V): void | mem
         self.len = self.len + 1
     }
     self.entries[slot] = { key: key, value: value, used: true, deleted: false }
-    return
+
 }
 
 /// The value for `key`, or null when absent.
@@ -298,7 +298,7 @@ pub fn Map(K: type, V: type).remove(self: *Map(K, V), key: K): bool {
 /// nothing; the caller still owns the buffer.
 pub fn Map(K: type, V: type).deinit(self: *Map(K, V)): void {
     if self.alloc != null {
-        var alloc = self.alloc.?
+        const alloc = self.alloc.?
         if self.cap > 0 {
             const raw: [*]u8 = unsafe { @ptr_cast(mem.ptr_from_slice(Entry(K, V), self.entries)) }
             unsafe { mem.allocator_raw_free(alloc, raw, self.cap * @size_of(Entry(K, V)), @align_of(Entry(K, V))) }
@@ -319,7 +319,7 @@ pub fn Map(K: type, V: type).deinit(self: *Map(K, V)): void {
     self.cap = 0
     self.retired_len = 0
     self.retired_cap = 0
-    return
+
 }
 
 #[inline(always)]
@@ -416,7 +416,7 @@ test "map entries iteration" {
     const view: []const Entry(str, i32) = m.entries()
     assert(view.len == 16, "entries view len is cap")
     var live: usize = 0
-    var sum: i32 = 0
+    var sum = 0
     var i: usize = 0
     while i < view.len {
         if view[i].used && !view[i].deleted {
@@ -427,7 +427,7 @@ test "map entries iteration" {
     }
     assert(live == 2 && sum == 4, "entries iteration live sum")
     assert(!@is_error(m.put("a", 10)), "entries replace a")
-    var sum_after: i32 = 0
+    var sum_after = 0
     i = 0
     while i < view.len {
         if view[i].used && !view[i].deleted { sum_after = sum_after + view[i].value }
