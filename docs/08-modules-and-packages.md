@@ -65,18 +65,25 @@ the top of the file.)
 
 ### D-MOD-3 — Visibility
 
-**Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** Everything is private to its module unless marked `pub`. There is
-also `pub(package)`, visible within the package but not to dependents.
+**Accepted (user-ratified 2026-12-21; amended 2026-12-31, decision
+0098).** Visibility has two levels. An unmarked declaration or method
+stays in its defining module; `pub` makes it usable by other modules.
+A package exports only what its entry re-exports, so a `pub` helper in
+an internal module is shared inside the package without publishing to
+the world. Struct fields differ in one respect: an unmarked field is
+visible inside the defining package, because the type can travel
+through the entry while its internals must not; a `pub` field is
+accessible wherever the type can be named.
 
 ```
 pub fn parse(...): Ast | error { ... }
-pub(package) fn parse_inner(...): Ast { ... }
+pub fn parse_inner(...): Ast { ... }
 fn helper(...): void { ... }
 ```
 
 **Why.** Private by default means the public surface is a deliberate list.
-`pub(package)` covers the common case of sharing between modules of one
-package without publishing to the world.
+The entry is the package's only export point, so a third level between
+module and public was redundant for declarations and methods.
 
 **Alternatives.** Public by default (Go, Python). Rejected: it makes every
 internal name part of the API by accident.

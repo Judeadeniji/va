@@ -107,7 +107,7 @@ main.va. Break the circle by moving the shared code into a third file
 Move the shared code into a third file that both can import. That is
 almost always the right shape anyway.
 
-## Visibility: pub and pub(package)
+## Visibility: pub and unmarked
 
 Everything in a module is private unless marked `pub`. In the example
 above, `answer` is exported because it is declared `pub fn`. Remove
@@ -123,18 +123,18 @@ fn main(): i32 {
 ```
 
 ```text
-error[E0202]: `secret` is private to module `./helper`, so it cannot
-be used here. Mark it `pub` in that module if it should be shared
+error[E0202]: `secret` is not `pub`, so it stays inside its defining
+module. Mark it `pub` there if other modules need it
 ```
 
 Private by default means the public surface of a module is a deliberate
 list. Internal helpers stay internal, and renaming one cannot break
 another file.
 
-Between private and public there is `pub(package)`: visible to every
-module in the same package, invisible to packages that depend on
-yours. It is the right level for code shared across your own files
-that you do not want to promise to the world:
+Sharing across your own files is just `pub`. That does not promise
+it to the world: a package exports only what its entry re-exports,
+so a `pub` helper in an internal module is visible to the package's
+modules and invisible to packages that depend on yours:
 
 ```va
 const fmt = @import("fmt")
@@ -150,7 +150,7 @@ fn main(): void | io.IoError {
 with `helper.va` beside it:
 
 ```va
-pub(package) fn answer(): i32 {
+pub fn answer(): i32 {
     return 42
 }
 ```
@@ -161,16 +161,20 @@ Output:
 42
 ```
 
-The same call from another package is refused, with a diagnostic that
-names both files and explains the two ways out: mark it `pub`, or move
-the caller into the package. Methods are not an exception:
-`pub(package)` on a method (Chapter 6) means receiver calls work
-inside the package only, exactly like a function.
+Another package cannot make that call at all: it imports the entry,
+and the entry does not re-export `answer`, so the name does not exist
+for it. Methods follow the same rule (Chapter 6): an unmarked method
+works only in its defining module, and a `pub` method travels with
+its type wherever the type is exported.
 
 Visibility is per item, and for struct fields it is per field
-(Chapter 6). A `pub struct` with private fields can be named and
-passed around by other modules, but only its own module can look
-inside. That is how you build a type with invariants.
+(Chapter 6). Fields are the one difference: an unmarked field is
+visible inside the defining package, not just the defining module,
+because the type can travel through the entry to other packages
+while its internals must not. A `pub struct` with unmarked fields
+can be named and passed around by other packages, but only the
+defining package can look inside. That is how you build a type with
+invariants.
 
 ## When imports go wrong
 
@@ -301,11 +305,9 @@ Output:
 ```
 
 Re-export cannot widen visibility. Publishing a declaration requires
-it to be `pub` where it is defined; re-exporting a `pub(package)` or
-private declaration as `pub` is an error naming the fix. A
-`pub(package)` re-export stays inside the package, like any other
-`pub(package)` declaration. Methods on a re-exported type are reached
-exactly as through the defining name.
+it to be `pub` where it is defined; re-exporting an unmarked
+declaration as `pub` is an error naming the fix. Methods on a
+re-exported type are reached exactly as through the defining name.
 
 Diamond imports are fine. If `a.va` and `b.va` both import
 `shared.va`, and `main.va` imports both, there is one `shared` module,
@@ -685,9 +687,10 @@ becomes an error.
   directory module loads its selected files as one module, through
   the entry beside its `va.toml` in a package, or `index.va` in a
   plain directory.
-- Everything is private unless marked `pub`. `pub(package)` shares
-  within your package only, methods included. Visibility is per
-  item and per struct field.
+- Everything is unmarked unless marked `pub`: declarations and
+  methods stay in their defining module, fields stay in their
+  defining package. A package exports only what its entry
+  re-exports, so `pub` inside the package is not public API.
 - Unknown imports, unknown members, private members, ambiguous
   shadowing, and import cycles each have a diagnostic that names the
   problem and the fix.
@@ -718,8 +721,8 @@ becomes an error.
 ## Exercises
 
 1. Split a program you wrote earlier into `main.va` and `helper.va`.
-   Make one helper function `pub`, one `pub(package)`, and one
-   private. Call all three from `main.va` and read the diagnostics.
+   Make one helper function `pub` and one unmarked. Call both from
+   `main.va` and read the diagnostic.
 2. Create two packages with `va new`, turn one into a library with
    `entry = "lib.va"` in its `va.toml`, and depend on it from the
    other with `va add`. Check what landed in `va.toml` and `va.lock`,

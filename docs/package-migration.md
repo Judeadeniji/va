@@ -57,11 +57,15 @@ the current forms; this file is the before-and-after list.
 
 ## Methods
 
-- Owner-prefixed `pub(package)` functions are no longer method
-  definitions. Write owner-qualified definitions,
-  `pub fn Arena.reset(self: *Arena)`, and call them with receiver
-  syntax. `va fix` converts the unambiguous cases and leaves
-  ambiguous helpers for manual conversion.
+- Owner-prefixed functions are not method definitions. Write
+  owner-qualified definitions, `pub fn Arena.reset(self: *Arena)`,
+  and call them with receiver syntax. `va fix` converts unambiguous
+  legacy `pub(package)` cases and leaves ambiguous helpers for manual
+  conversion.
+- `pub(package)` no longer exists. A declaration or method other
+  modules in the package need is `pub` (the entry controls what other
+  packages can name); a field other modules in the package need is
+  unmarked, because unmarked fields are package-visible.
 
 ## Checking a migration
 

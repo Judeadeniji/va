@@ -231,8 +231,10 @@ fn sum(self: *Point): i32 {
 const total = p.sum()           // dot call, receiver first
 ```
 
-`pub` on an item exports it from the module. `pub(package)` limits visibility
-to the package. Types and values live in separate namespaces, so a type and
+`pub` on an item exports it from the module; a package exports only
+what its entry re-exports. Unmarked declarations and methods stay in
+their defining module, and unmarked fields stay in their defining
+package. Types and values live in separate namespaces, so a type and
 a value may share a name.
 
 ## Errors, optionals, unions
@@ -461,8 +463,7 @@ in tags are checked against the declaration.
 
 ## Keywords
 
-Reserved globally, with `test` and `package` (inside `pub(package)`)
-contextual:
+Reserved globally, with `test` contextual:
 
 ```text
 fn var const type struct enum pub return if else

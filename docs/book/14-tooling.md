@@ -515,7 +515,7 @@ on both, so unwrap with `.?` or `?` first and complete on the result. Only membe
 accepts are offered: a value offers fields, variants, and instance methods, associated
 definitions such as `time.Duration.from_seconds` complete after the type name instead, plain
 backdrop-first functions such as `fs.read(bd, file, buf)` are module members and never complete
-after a file value, and `pub(package)` members complete only inside their own package. A leading dot offers
+after a file value, and unmarked fields complete only inside their own package. A leading dot offers
 shorthand members from the expected type (a binding annotation, a return type, an assignment
 target, an argument's parameter type, a record field type, or an error union's error enum):
 variants for an enum, type methods for a struct, so `var p: Point = .` offers `make` and

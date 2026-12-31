@@ -142,7 +142,7 @@ Status note: a pointer-receiver method call on a `const` binding currently compi
 
 That is the whole method system. There are no `impl` blocks: methods are declared where functions are declared, and a method names its owner type in the definition and its receiver parameter `self`. There is no inheritance, no overriding, and no implicit dynamic dispatch. A method call is a function call whose target is known at compile time. A field and a method may share a name when the field is not a function: `a.balance` reads the field and `a.balance()` calls the method, which is how an accessor can carry the name of the private field it reports.
 
-Methods are defined owner-qualified: `pub fn Arena.reset(self: *Arena)`, and generic owners carry their type parameters, `pub fn List(T).deinit(T: type, self: *List(T))`. Several types in one module can therefore share a method name such as `allocator()`, `reset()`, and `deinit()`; the receiver type selects the right definition. The backing definition is compiler-owned: it is not a module member, so it cannot be called, imported, or re-exported by a prefixed name from any package, including its own. Visibility governs receiver calls only: `pub` methods are callable from other packages, `pub(package)` methods only inside the package, and private methods only inside the defining module. An `unsafe` method, `pub unsafe fn Backdrop.raw_node(self: Backdrop): *u8`, may only be called inside an `unsafe` block; its documentation states the pointer validity, lifetime, and permitted use. Constructors for container and sync types are associated definitions reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`. Legacy owner-prefixed `pub(package)` definitions are deprecated: the compiler warns, `va fix` converts the unambiguous ones, and ambiguous helpers must be converted manually.
+Methods are defined owner-qualified: `pub fn Arena.reset(self: *Arena)`, and generic owners carry their type parameters, `pub fn List(T).deinit(T: type, self: *List(T))`. Several types in one module can therefore share a method name such as `allocator()`, `reset()`, and `deinit()`; the receiver type selects the right definition. The backing definition is compiler-owned: it is not a module member, so it cannot be called, imported, or re-exported by a prefixed name from any package, including its own. Visibility governs receiver calls only: `pub` methods are callable from other packages, and unmarked methods only inside the defining module. An `unsafe` method, `pub unsafe fn Backdrop.raw_node(self: Backdrop): *u8`, may only be called inside an `unsafe` block; its documentation states the pointer validity, lifetime, and permitted use. Constructors for container and sync types are associated definitions reached through the type: `collections.List(i32).init(alloc)`, `collections.String.on_buf(buf)`, `sync.Mutex(i64).init_page(0)`. Plain module constructors stay ordinary functions where the module name already says it, such as `heap.arena(backing, capacity)` and `heap.gpa()`. Owner-prefixed definitions are not methods: define the method owner-qualified instead.
 
 ## Interfaces as explicit values
 
@@ -293,14 +293,14 @@ ok 42
 
 ## Visibility
 
-Visibility has three levels, and the default is private. No modifier means visible only inside the defining module, for functions, types, and struct fields alike. `pub` exports an item to importers. `pub(package)` limits visibility to the package: use it for helpers that several modules of your package share but that are not part of the public API.
+Visibility has two levels. No modifier means a function, type, or method stays inside its defining module. `pub` makes it usable by other modules. A package still exports only what its entry re-exports, so a `pub` helper in an internal module is shared inside the package without becoming public API. Struct fields are the one difference: an unmarked field is visible inside the defining package, because the type itself can travel through the entry to other packages while its internals must not. A `pub` field is readable and writable wherever the type can be named.
 
 ```va
 const fmt = @import("fmt")
 const io = @import("io")
-pub(package) struct Token { pub(package) value: i32 }
+struct Token { value: i32 }
 
-pub(package) fn make(): Token {
+fn make(): Token {
     return Token { value: 42 }
 }
 
@@ -528,7 +528,7 @@ Worth repeating as a mistake, because it surprises people coming from languages 
 - A method is a free function whose first parameter is named `self`, usually `self: *T`. Dot syntax is sugar for passing the receiver. No classes, no inheritance, no `impl` blocks, no implicit dynamic dispatch.
 - Interfaces are explicit values: a struct of function pointers, constructed by hand. Satisfaction is never implicit.
 - An `enum` is a sum type with named payload fields, constructed and matched by name. `switch` over an enum must be exhaustive, equality compares variant and payload, and there is no implicit conversion to integers. `enum(error)` declares an error set for chapter 7.
-- Visibility is private by default, `pub` for export, and `pub(package)` for package-internal sharing.
+- Visibility is unmarked by default (module-only for declarations and methods, package-only for fields), and `pub` for sharing beyond that. A package exports only what its entry re-exports.
 - Types and values have separate namespaces, so a constructor function may share its type's name.
 - Layout is declaration order with natural alignment and padding. Measure with `@size_of`, `@offset_of`, and `@align_of` instead of assuming; see [Type functions and comptime](09-type-functions-and-comptime.md) for the full intrinsic story.
 - Attributes are `#[inline]`, `#[deprecated("...")]` (warning `W0002` at call sites), and narrowly scoped `#[allow(...)]`.

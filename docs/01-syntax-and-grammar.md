@@ -152,10 +152,9 @@ strings `r"..."` remain for regexes and paths that fit on one line.
 **Status: Accepted (2026-12-19), amended by keyword removals and additions.**
 
 Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. ASCII only in v0. Keywords are
-reserved globally; there is no general contextual-keyword machinery. Two
-exceptions are deliberate: `test` is contextual (recognised only at item
-position as `test "name" { ... }`), and `package` is contextual inside
-`pub(package)` (D-MOD-3).
+reserved globally; there is no general contextual-keyword machinery. One
+exception is deliberate: `test` is contextual (recognised only at item
+position as `test "name" { ... }`).
 
 **Frozen keyword list:**
 

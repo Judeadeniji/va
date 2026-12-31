@@ -123,8 +123,9 @@ apart from companion files the prose names.
   classes, no inheritance. Imported methods, ordinary and generic, keep
   dot syntax across modules when marked `pub`; the qualified form
   `account.funds(&a)` also works.
-- `pub` exports an item from its module; `pub(package)` limits it to the
-  package. Types and values are separate namespaces.
+- `pub` exports an item from its module; a package exports only what
+  its entry re-exports. Unmarked declarations and methods stay in
+  their defining module, unmarked fields in their defining package. Types and values are separate namespaces.
 
 ## Type functions
 
