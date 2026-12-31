@@ -3,3 +3,17 @@ version = "0.1.0"
 edition = "2026"
 entry = "lib.va"
 
+# This package is a faithful port of compiler-builtins libm (see
+# PORT_MANIFEST.md). The ported code annotates every constant with its
+# width, compares floats exactly where the upstream algorithm requires
+# it, and keeps upstream branch structure, including comment-only
+# branches where upstream raised FP flags. Those patterns are
+# intentional here, so the corresponding lint families are allowed
+# for this package only.
+[lint]
+float_equality = "allow"
+empty_block = "allow"
+redundant_else = "allow"
+collapsible_if = "allow"
+needless_var = "allow"
+redundant_annotation = "allow"

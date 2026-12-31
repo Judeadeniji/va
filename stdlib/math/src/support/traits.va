@@ -1,0 +1,124 @@
+/// math package: support traits module.
+///
+/// Port of the parts of upstream `support/float_traits.rs` the
+/// algorithms use (compiler-builtins libm, pinned ff60a33, MIT).
+/// Upstream is a Rust trait with associated constants; VA has no
+/// traits, so these are type functions over the float type `T` and
+/// its same-width unsigned integer type `I` (`f64`/`u64`,
+/// `f32`/`u32`). Width facts are derived from `@size_of(T)` at
+/// instantiation, so one generic body serves both widths and a
+/// future width is a new wrapper, not a new algorithm.
+/// Significand bits, not counting the implicit bit.
+pub(package) fn sig_bits(T: type): i32 {
+    if @size_of(T) == 8 { return 52 }
+    return 23
+}
+
+/// Exponent bias.
+pub(package) fn exp_bias(T: type): i32 {
+    if @size_of(T) == 8 { return 1023 }
+    return 127
+}
+
+/// Saturated exponent field value (all ones: infinity or NaN).
+pub(package) fn exp_sat(T: type): i32 {
+    if @size_of(T) == 8 { return 0x7ff }
+    return 0xff
+}
+
+pub(package) fn sign_mask(T: type, I: type): I {
+    const bits = i32(@size_of(T)) * 8
+    return I(1) << bits - 1
+}
+
+pub(package) fn sig_mask(T: type, I: type): I {
+    return (I(1) << sig_bits(T)) - 1
+}
+
+pub(package) fn exp_mask(T: type, I: type): I {
+    return I(exp_sat(T)) << sig_bits(T)
+}
+
+/// The implicit leading bit of a normal significand.
+pub(package) fn implicit_bit(T: type, I: type): I {
+    return I(1) << sig_bits(T)
+}
+
+pub(package) fn to_bits(T: type, I: type, x: T): I {
+    const b: I = @bit_cast(x)
+    return b
+}
+
+pub(package) fn from_bits(T: type, I: type, b: I): T {
+    const v: T = @bit_cast(b)
+    return v
+}
+
+pub(package) fn is_nan(T: type, x: T): bool {
+    return x != x
+}
+
+pub(package) fn is_sign_negative(T: type, I: type, x: T): bool {
+    return to_bits(T, I, x) & sign_mask(T, I) != 0
+}
+
+pub(package) fn is_sign_positive(T: type, I: type, x: T): bool {
+    return !is_sign_negative(T, I, x)
+}
+
+/// Raw exponent field, still biased.
+pub(package) fn ex(T: type, I: type, x: T): i32 {
+    return i32(to_bits(T, I, x) >> sig_bits(T)) & exp_sat(T)
+}
+
+/// Exponent with the bias removed. Subnormals and zero read as
+/// `-exp_bias`, infinities and NaNs as `exp_bias + 1`, matching
+/// upstream `exp_unbiased`.
+pub(package) fn exp_unbiased(T: type, I: type, x: T): i32 {
+    return ex(T, I, x) - exp_bias(T)
+}
+
+/// Build a float from sign, biased exponent, and significand
+/// bits, as upstream `from_parts`.
+pub(package) fn from_parts(T: type, I: type, negative: bool, exponent: i32, significand: I): T {
+    var bits = I(exponent) << sig_bits(T) | significand
+    if negative { bits = bits | sign_mask(T, I) }
+    return from_bits(T, I, bits)
+}
+
+/// Machine epsilon: the gap between 1.0 and the next float.
+pub(package) fn epsilon(T: type, I: type): T {
+    return from_parts(T, I, false, exp_bias(T) - sig_bits(T), I(0))
+}
+
+/// Best-effort canonicalization, upstream `canonicalize`: one
+/// multiplication by 1.0, which quiets a signaling NaN on
+/// hardware that does so and is otherwise the identity.
+pub(package) fn canonicalize(T: type, x: T): T {
+    const one: T = 1.0
+    return x * one
+}
+
+test "float traits" {
+    assert(sig_bits(f64) == 52 && sig_bits(f32) == 23, "sig_bits")
+    assert(exp_bias(f64) == 1023 && exp_bias(f32) == 127, "exp_bias")
+    assert(sign_mask(f64, u64) == 0x8000000000000000, "sign_mask f64")
+    assert(sign_mask(f32, u32) == 0x80000000, "sign_mask f32")
+    assert(sig_mask(f64, u64) == 0x000fffffffffffff, "sig_mask f64")
+    assert(sig_mask(f32, u32) == 0x007fffff, "sig_mask f32")
+    assert(exp_mask(f64, u64) == 0x7ff0000000000000, "exp_mask f64")
+    assert(to_bits(f64, u64, 1.0) == 0x3ff0000000000000, "to_bits")
+    assert(from_bits(f64, u64, 0x3ff0000000000000) == 1.0, "from_bits")
+    assert(to_bits(f32, u32, f32(1.0)) == 0x3f800000, "to_bits f32")
+    assert(is_nan(f64, 0.0 / 0.0), "is_nan")
+    assert(is_sign_negative(f64, u64, -0.0), "sign of -0")
+    assert(is_sign_positive(f64, u64, 0.0), "sign of +0")
+    assert(ex(f64, u64, 1.0) == 1023, "ex 1.0")
+    assert(exp_unbiased(f64, u64, 8.0) == 3, "exp_unbiased 8")
+    assert(exp_unbiased(f64, u64, 0.0) == -1023, "exp_unbiased zero")
+    assert(exp_unbiased(f32, u32, f32(0.5)) == -1, "exp_unbiased f32")
+    assert(from_parts(f64, u64, true, 1023, u64(0)) == -1.0, "from_parts")
+    assert(epsilon(f64, u64) == 2.220446049250313e-16, "epsilon f64")
+    assert(epsilon(f32, u32) == f32(1.1920929e-07), "epsilon f32")
+    assert(canonicalize(f64, 2.5) == 2.5, "canonicalize")
+}

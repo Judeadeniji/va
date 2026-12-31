@@ -36,3 +36,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## compiler-builtins libm (musl-derived, CORE-MATH)
+
+The float functions in `stdlib/math/` are a faithful VA port of
+the `libm` crate in rust-lang/compiler-builtins
+(https://github.com/rust-lang/compiler-builtins), pinned at commit
+`ff60a335aed2146fe2c33c4af4a6a235024cb697`. That code is itself a
+Rust port of musl libc's math library, with some functions from
+CORE-MATH (INRIA/CERN) as noted in the individual files. The port
+keeps upstream algorithms, constants, and mathematical comments;
+`stdlib/math/PORT_MANIFEST.md` maps every upstream file to its VA
+destination and records any deviation. Distributed under the MIT
+License, with the same terms as the tomli license text above.
