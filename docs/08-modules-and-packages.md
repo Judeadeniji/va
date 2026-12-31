@@ -66,7 +66,7 @@ the top of the file.)
 ### D-MOD-3 — Visibility
 
 **Accepted (user-ratified 2026-12-21; amended 2026-12-31, decision
-0098).** Visibility has two levels. An unmarked declaration or method
+0100).** Visibility has two levels. An unmarked declaration or method
 stays in its defining module; `pub` makes it usable by other modules.
 A package exports only what its entry re-exports, so a `pub` helper in
 an internal module is shared inside the package without publishing to
