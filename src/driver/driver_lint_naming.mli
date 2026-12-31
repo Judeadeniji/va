@@ -3,7 +3,7 @@ val warnings :
   Driver_lint_allow.t ->
   Va_syntax.Ast.file ->
   Va_base.Diagnostic.t list
-(** Naming-convention diagnostics (W0013), only when the [naming] family level
+(** Naming-convention diagnostics (W0027), only when the [naming] family level
     is not [allow]: snake_case functions, variables, parameters, captures, and
     fields; CamelCase types, variants, and type functions; SCREAMING_SNAKE_CASE
     [const] and [comptime const] bindings. Exempt: [extern] declarations and

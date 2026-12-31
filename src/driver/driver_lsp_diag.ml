@@ -4,22 +4,14 @@ open Va_base
 include Driver_lsp_diag_cache
 
 (* Diagnostics with compiler parity: mirror the HIR stage of
-   [Driver.load_hir] (src/driver/driver.ml), which is what [va check]
-   runs, instead of approximating it. The previous loader resolved
-   only relative imports, dropped standard library and manifest
-   dependencies, discarded transitive imports, and swallowed
-   dependency errors, so the typechecker reported missing members
-   for code the compiler accepts. Keep this loader in step with
-   [load_hir]: resolution order, transitive flattening, canonical
-   identity, and the dependency declaration merge before MIR
-   lowering all matter for member resolution at depth.
-
-   Editor-specific differences are deliberate and documented in the
-   .mli: buffers win over disk, a broken dependency becomes one
-   diagnostic on the import edge rather than aborting with the
-   dependency's diagnostics, and unchanged subtrees are cached
-   across calls so a keystroke does not re-lower the standard
-   library. *)
+   [Driver.load_hir], which is what [va check] runs, instead of
+   approximating it. Keep this loader in step with [load_hir]:
+   resolution order, transitive flattening, canonical identity, and
+   the dependency declaration merge before MIR lowering all matter
+   for member resolution at depth. Editor-specific differences are
+   documented in the .mli: buffers win over disk, a broken
+   dependency becomes one diagnostic on the import edge, and
+   unchanged subtrees are cached across calls. *)
 
 type broken = {
   hir : Va_hir.Hir.module_ option;
@@ -473,11 +465,8 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
                       { hir = Some merged; diags; wrap = true; tainted = false }
                 | Ok _ ->
                     let hir = merged in
-                    (* External diagnostics (typechecker, MIR flow)
-                       go through the same allow records as the
-                       syntax lints; what remains rides in
-                       [mir_warnings] so publishing does not add the
-                       unfiltered HIR warnings back. *)
+                    (* External diagnostics go through the same allow
+                       records; what remains rides in [mir_warnings]. *)
                     let unused, mir_warnings =
                       if depth = 0 then
                         Driver_lint.lint_file_with ctx.lint_levels facts.parsed
@@ -563,10 +552,8 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
           (loaded.mir_warnings @ loaded.unused)
     | Compiler_backed -> []
     | Broken broken ->
-        (* Root parse errors are independent of dependency health and
-           stay visible; exact duplicates from a lowering failure are
-           removed by [Driver_lsp_diag_util.dedupe_diags]. Syntax
-           lints stay visible too: an inline import is both a type
+        (* Parse errors and syntax lints stay visible even when a
+           dependency is broken: an inline import is both a type
            error and the W0026 lint whose fix moves it to the top. *)
         let facts = Driver_lsp_facts.of_source cache.facts target text in
         let lint, kept_external =
