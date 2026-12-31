@@ -54,6 +54,7 @@ val check_allocator_field : ctx -> Hir.ty -> string -> Va_base.Span.t -> unit
 
 val check_instantiation :
   Typeck_state.ctx ->
+  (string * Va_syntax.Ast.field list) list ->
   string ->
   Va_syntax.Ast.ty list ->
   Va_base.Span.t ->

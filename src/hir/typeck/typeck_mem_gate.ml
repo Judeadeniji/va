@@ -841,7 +841,28 @@ let check_allocator_field ctx recv_ty field span =
 (* Validate a mem generic instantiation, including one reached
    through a user generic wrapper, where the call site no longer
    spells the type argument. *)
-let check_instantiation ctx member targs span =
+let check_instantiation ctx generated_structs member targs span =
+  (* Struct instantiations materialized by generic expansion in this
+     module (an inline [Entry(i64, i64)] argument) are not in the
+     preliminary declarations; without them classification cannot see
+     their fields and rejects plain data. *)
+  let ctx =
+    {
+      ctx with
+      decls =
+        {
+          ctx.decls with
+          structs =
+            List.map
+              (fun (name, fields) ->
+                ( name,
+                  List.map (T.resolve_field { ctx with diags = ref [] }) fields,
+                  Hir.Private ))
+              generated_structs
+            @ ctx.decls.structs;
+        };
+    }
+  in
   let before = !(ctx.diags) in
   (match targs with
   | ast_ty :: _ -> (

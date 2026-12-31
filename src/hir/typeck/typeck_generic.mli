@@ -27,7 +27,8 @@ val expand :
   offset:(Va_syntax.Ast.ty -> string -> int option) ->
   type_pred:(string -> Va_syntax.Ast.ty -> bool option) ->
   mem_gate:
-    (string ->
+    ((string * Va_syntax.Ast.field list) list ->
+    string ->
     Va_syntax.Ast.ty list ->
     Va_base.Span.t ->
     Va_base.Diagnostic.t list) ->
