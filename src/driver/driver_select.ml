@@ -239,8 +239,8 @@ let select_package ~command root =
       in
       let roots =
         match (command, entry) with
-        | "check", Some entry -> [ entry ]
-        | "check", None -> []
+        | ("check" | "lex"), Some entry -> [ entry ]
+        | ("check" | "lex"), None -> []
         | _ -> files
       in
       Ok

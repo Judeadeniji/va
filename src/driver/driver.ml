@@ -690,6 +690,39 @@ let fail config msg = Driver_style.fail_with config.Cli.color msg
    va.toml, else lib.va beside va.toml for check/test/bench/dump). *)
 let entry_path config ~command ~allow_lib =
   match config.Cli.source with
+  | Some path when not (Sys.file_exists path) ->
+      prerr_endline (Driver_select.missing_message path);
+      exit 2
+  | Some path when Sys.is_directory path -> (
+      (* A directory selects its package entry, the same selection
+         rule [va fmt] and [va check] use. *)
+      match Driver_select.package_entry path with
+      | Some entry -> entry
+      | None -> (
+          match
+            List.find_opt
+              (fun name ->
+                let candidate = Filename.concat path name in
+                Sys.file_exists candidate && not (Sys.is_directory candidate))
+              ([ "main.va" ] @ if allow_lib then [ "lib.va" ] else [])
+          with
+          | Some name -> Filename.concat path name
+          | None ->
+              prerr_endline
+                ("error: no entry point found in " ^ path ^ " for `va "
+               ^ command
+               ^ "`. Pass a .va file, or a package directory with \
+                  va.toml                   and an entry");
+              exit 2))
+  | Some path when Filename.basename path = "va.toml" -> (
+      match Driver_select.package_entry (Filename.dirname path) with
+      | Some entry -> entry
+      | None ->
+          prerr_endline
+            ("error: no entry point found for `va " ^ command ^ "` in "
+           ^ Filename.dirname path
+           ^ ". Set `entry` in va.toml, or pass a .va file");
+          exit 2)
   | Some path -> path
   | None -> (
       match Driver_modules.resolve_entry ~allow_lib with
@@ -807,7 +840,9 @@ let dump config =
 
 let lex_source config path =
   match read_source path with
-  | Error msg -> fail config msg
+  | Error _ ->
+      prerr_endline (Driver_select.missing_message path);
+      exit 2
   | Ok source -> (
       let out =
         Va_syntax.Lexer.tokenize_recover (target_of_config config) source
@@ -817,11 +852,11 @@ let lex_source config path =
           print_endline (Va_syntax.Token.show tok))
         out.tokens;
       match out.diagnostics with
-      | [] -> ()
+      | [] -> 0
       | diags ->
           prerr_endline
             (Driver_diag.format_diagnostics ~config ~file:path ~source diags);
-          exit 1)
+          1)
 
 let output_path config ~target ~file =
   match config.Cli.output with
@@ -1396,13 +1431,26 @@ let run () =
                    (output_path config ~target ~file)))
       | Cli.Dump -> dump config
       | Cli.Lex -> (
-          match config.source with
-          | None ->
-              prerr_endline
-                "error: va lex needs a SOURCE file, for example `va lex \
-                 main.va`";
+          if List.mem "-" config.Cli.paths then (
+            prerr_endline
+              "error: `va lex -` does not read stdin; stdin source \
+               belongs                to `va fmt -` and `va check - \
+               --stdin-path <PATH>`";
+            exit 2);
+          match Driver_select.select ~command:"lex" ~paths:config.Cli.paths with
+          | Error msg ->
+              prerr_endline msg;
               exit 2
-          | Some path -> lex_source config path)
+          | Ok selection ->
+              let codes =
+                List.map
+                  (fun path ->
+                    if selection.batch then Printf.eprintf "==> %s <==\n" path;
+                    lex_source config path)
+                  selection.roots
+              in
+              if selection.errors <> [] then exit 2
+              else if List.mem 1 codes then exit 1)
       | Cli.Check -> check config
       | Cli.Explain -> explain config
       | Cli.Test -> run_cases config ~bench:false

@@ -10,79 +10,119 @@ let fail config msg = Driver_style.fail_with config.Cli.color msg
 let target_of_config = Driver_target.target_of_config
 
 let doc config =
-  match config.Cli.source with
-  | None ->
-      prerr_endline
-        "error: va doc needs a SOURCE file, for example `va doc main.va`";
+  if List.mem "-" config.Cli.paths then (
+    prerr_endline
+      "error: `va doc -` does not read stdin; stdin source belongs to `va fmt \
+       -` and `va check - --stdin-path <PATH>`";
+    exit 2);
+  match Driver_select.select ~command:"doc" ~paths:config.Cli.paths with
+  | Error msg ->
+      prerr_endline msg;
       exit 2
-  | Some path -> (
-      match read_source path with
-      | Error msg -> fail config msg
-      | Ok source -> (
-          let target = target_of_config config in
-          let file, diags = Va_syntax.Parser.parse_file_recover target source in
-          if diags <> [] then
-            fail config
-              (Driver_diag.format_diagnostics ~config ~file:path ~source diags);
-          let esc s =
-            String.concat ""
-              (List.map
-                 (function
-                   | '<' -> "&lt;"
-                   | '>' -> "&gt;"
-                   | '&' -> "&amp;"
-                   | '"' -> "\\\""
-                   | c -> String.make 1 c)
-                 (List.init (String.length s) (String.get s)))
-          in
-          let items =
-            List.filter_map
-              (fun (item : Va_syntax.Ast.item) ->
-                let name, kind =
-                  match item.idesc with
-                  | Va_syntax.Ast.Item_fn f -> (f.fname.name, "fn")
-                  | Va_syntax.Ast.Item_struct st -> (st.sname.name, "struct")
-                  | Va_syntax.Ast.Item_enum e -> (e.ename.name, "enum")
-                  | Va_syntax.Ast.Item_type_alias a -> (a.tname.name, "type")
-                  | Va_syntax.Ast.Item_binding b -> (
-                      match b.bpattern.pat_desc with
-                      | Va_syntax.Ast.Pat_name id -> (id.name, "binding")
-                      | _ -> ("", "binding"))
-                  | Va_syntax.Ast.Item_test _ | Va_syntax.Ast.Item_comptime _
-                  | Va_syntax.Ast.Item_invalid ->
-                      ("", "")
+  | Ok selection ->
+      List.iter prerr_endline selection.Driver_select.errors;
+      let target = target_of_config config in
+      let esc s =
+        String.concat ""
+          (List.map
+             (function
+               | '<' -> "&lt;"
+               | '>' -> "&gt;"
+               | '&' -> "&amp;"
+               | '"' -> "\\\""
+               | '\\' -> "\\\\"
+               | c -> String.make 1 c)
+             (List.init (String.length s) (String.get s)))
+      in
+      let parse_errors = ref 0 in
+      let per_file =
+        List.filter_map
+          (fun path ->
+            match read_source path with
+            | Error _ ->
+                prerr_endline (Driver_select.missing_message path);
+                incr parse_errors;
+                None
+            | Ok source ->
+                let file, diags =
+                  Va_syntax.Parser.parse_file_recover target source
                 in
-                if name = "" then None
+                if diags <> [] then (
+                  incr parse_errors;
+                  prerr_endline
+                    (Driver_diag.format_diagnostics ~config ~file:path ~source
+                       diags);
+                  None)
                 else
-                  let docs =
-                    String.concat "\n"
-                      (List.map
-                         (fun (d : Va_syntax.Ast.doc) -> d.dtext)
-                         item.idocs)
+                  let items =
+                    List.filter_map
+                      (fun (item : Va_syntax.Ast.item) ->
+                        let name, kind =
+                          match item.idesc with
+                          | Va_syntax.Ast.Item_fn f -> (f.fname.name, "fn")
+                          | Va_syntax.Ast.Item_struct st ->
+                              (st.sname.name, "struct")
+                          | Va_syntax.Ast.Item_enum e -> (e.ename.name, "enum")
+                          | Va_syntax.Ast.Item_type_alias a ->
+                              (a.tname.name, "type")
+                          | Va_syntax.Ast.Item_binding b -> (
+                              match b.bpattern.pat_desc with
+                              | Va_syntax.Ast.Pat_name id -> (id.name, "binding")
+                              | _ -> ("", "binding"))
+                          | Va_syntax.Ast.Item_test _
+                          | Va_syntax.Ast.Item_comptime _
+                          | Va_syntax.Ast.Item_invalid ->
+                              ("", "")
+                        in
+                        if name = "" then None
+                        else
+                          let docs =
+                            String.concat "\n"
+                              (List.map
+                                 (fun (d : Va_syntax.Ast.doc) -> d.dtext)
+                                 item.idocs)
+                          in
+                          Some (name, kind, docs))
+                      file.fitems
                   in
-                  Some (name, kind, docs))
-              file.fitems
-          in
-          match config.Cli.message_format with
-          | `Json ->
-              print_endline
-                ("["
-                ^ String.concat ","
-                    (List.map
+                  Some (path, items))
+          selection.files
+      in
+      (match config.Cli.message_format with
+      | `Json ->
+          let batch = selection.batch in
+          print_endline
+            ("["
+            ^ String.concat ","
+                (List.concat_map
+                   (fun (path, items) ->
+                     List.map
                        (fun (name, kind, docs) ->
-                         Printf.sprintf
-                           "{\"name\":\"%s\",\"kind\":\"%s\",\"doc\":\"%s\"}"
-                           (esc name) kind (esc docs))
+                         if batch then
+                           Printf.sprintf
+                             "{\"file\":\"%s\",\"name\":\"%s\",\"kind\":\"%s\",\"doc\":\"%s\"}"
+                             (esc path) (esc name) kind (esc docs)
+                         else
+                           Printf.sprintf
+                             "{\"name\":\"%s\",\"kind\":\"%s\",\"doc\":\"%s\"}"
+                             (esc name) kind (esc docs))
                        items)
-                ^ "]")
-          | `Human ->
-              print_endline "<!DOCTYPE html><html><body>";
+                   per_file)
+            ^ "]")
+      | `Human ->
+          print_endline "<!DOCTYPE html><html><body>";
+          List.iter
+            (fun (path, items) ->
+              if selection.batch then Printf.printf "<h1>%s</h1>\n" (esc path);
               List.iter
                 (fun (name, kind, docs) ->
                   Printf.printf "<h2>%s %s</h2><p>%s</p>\n" kind (esc name)
                     (esc docs))
-                items;
-              print_endline "</body></html>"))
+                items)
+            per_file;
+          print_endline "</body></html>");
+      if selection.errors <> [] then exit 2
+      else if !parse_errors > 0 then exit 1
 
 (* Apply every non-overlapping mechanical fix. Overlapping fixes
    (a cast inside a cast) apply the outermost first; the inner one
