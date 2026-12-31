@@ -55,7 +55,7 @@ pub fn sin(x: f64): f64 {
 }
 
 // Small multiples of pi/2 rounded to double precision.
-const FRAC_PI_2: f64 = 1.5707963267948966
+const FRAC_PI_2 = 1.5707963267948966
 const S1_PIO2: f64 = 1.0 * FRAC_PI_2
 const S2_PIO2: f64 = 2.0 * FRAC_PI_2
 const S3_PIO2: f64 = 3.0 * FRAC_PI_2
@@ -301,18 +301,18 @@ pub fn sincos_f32(x: f32): [f32, f32] {
 // asin: rational R(x^2) on [0, 0.5] with remez error below
 // 2^-58.75; for x in [0.5, 1], asin(x) = pi/2 - 2*asin(
 // sqrt((1-x)/2)) with the hi/lo split of pi/2 as upstream.
-const ASIN_PIO2_HI: f64 = 1.57079632679489655800e+00
-const ASIN_PIO2_LO: f64 = 6.12323399573676603587e-17
-const ASIN_PS0: f64 = 1.66666666666666657415e-01
-const ASIN_PS1: f64 = -3.25565818622400915405e-01
-const ASIN_PS2: f64 = 2.01212532134862925881e-01
-const ASIN_PS3: f64 = -4.00555345006794114027e-02
-const ASIN_PS4: f64 = 7.91534994289814532176e-04
-const ASIN_PS5: f64 = 3.47933107596021167570e-05
-const ASIN_QS1: f64 = -2.40339491173441421878e+00
-const ASIN_QS2: f64 = 2.02094576023350569471e+00
-const ASIN_QS3: f64 = -6.88283971605453293030e-01
-const ASIN_QS4: f64 = 7.70381505559019352791e-02
+const ASIN_PIO2_HI = 1.57079632679489655800e+00
+const ASIN_PIO2_LO = 6.12323399573676603587e-17
+const ASIN_PS0 = 1.66666666666666657415e-01
+const ASIN_PS1 = -3.25565818622400915405e-01
+const ASIN_PS2 = 2.01212532134862925881e-01
+const ASIN_PS3 = -4.00555345006794114027e-02
+const ASIN_PS4 = 7.91534994289814532176e-04
+const ASIN_PS5 = 3.47933107596021167570e-05
+const ASIN_QS1 = -2.40339491173441421878e+00
+const ASIN_QS2 = 2.02094576023350569471e+00
+const ASIN_QS3 = -6.88283971605453293030e-01
+const ASIN_QS4 = 7.70381505559019352791e-02
 
 fn asin_r(z: f64): f64 {
     const p = z *
@@ -361,7 +361,7 @@ pub fn asin(x_in: f64): f64 {
     return x
 }
 
-const ASINF_PIO2: f64 = 1.570796326794896558e+00
+const ASINF_PIO2 = 1.570796326794896558e+00
 const ASINF_PS0: f32 = 1.6666586697e-01
 const ASINF_PS1: f32 = -4.2743422091e-02
 const ASINF_PS2: f32 = -8.6563630030e-03
@@ -397,8 +397,8 @@ pub fn asin_f32(x_in: f32): f32 {
 }
 
 // acos(x) = pi/2 - asin(x); same rational as asin, hi/lo pi/2.
-const ACOS_PIO2_HI: f64 = 1.57079632679489655800e+00
-const ACOS_PIO2_LO: f64 = 6.12323399573676603587e-17
+const ACOS_PIO2_HI = 1.57079632679489655800e+00
+const ACOS_PIO2_LO = 6.12323399573676603587e-17
 
 /// Arccosine of `x`, in [0, pi]. NaN outside [-1, 1].
 pub fn acos(x: f64): f64 {
@@ -622,8 +622,8 @@ pub fn atan_f32(x_in: f32): f32 {
 
 // atan2(y, x): quadrant handling around atan(|y/x|), with the
 // special cases spelled out upstream (zeros, infinities, NaN).
-const ATAN2_PI: f64 = 3.1415926535897931160e+00
-const ATAN2_PI_LO: f64 = 1.2246467991473531772e-16
+const ATAN2_PI = 3.1415926535897931160e+00
+const ATAN2_PI_LO = 1.2246467991473531772e-16
 
 /// Arctangent of `y / x`, in [-pi, pi], correct near x = 0.
 pub fn atan2(y: f64, x: f64): f64 {

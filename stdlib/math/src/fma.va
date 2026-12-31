@@ -254,7 +254,7 @@ pub(package) fn fma_impl(T: type, I: type, S: type, x: T, y: T, z: T): T {
     var i: S = @bit_cast(rhi)
     if neg { i = -i }
     // `|r|` is in [0x1p62, 0x1p63] for f64.
-    var r: T = T(i)
+    var r = T(i)
 
     // Account for subnormal and rounding. Unbiased exponent for
     // the maximum value of `r`.

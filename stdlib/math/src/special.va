@@ -100,61 +100,61 @@ fn from_bits32(b: u32): f32 {
 // asymptotic pieces, so results are within about 1 ulp.
 // ----------------------------------------------------------------
 
-const ERF_ERX: f64 = 0x1.b0ac16p-1 // bits 0x3feb0ac160000000
-const ERF_EFX8: f64 = 0x1.06eba8214db69p+0 // bits 0x3ff06eba8214db69
-const ERF_PP0: f64 = 0x1.06eba8214db68p-3 // bits 0x3fc06eba8214db68
-const ERF_PP1: f64 = -0x1.4cd7d691cb913p-2 // bits 0xbfd4cd7d691cb913
-const ERF_PP2: f64 = -0x1.d2a51dbd7194fp-6 // bits 0xbf9d2a51dbd7194f
-const ERF_PP3: f64 = -0x1.7a291236668e4p-8 // bits 0xbf77a291236668e4
-const ERF_PP4: f64 = -0x1.8ead6120016acp-16 // bits 0xbef8ead6120016ac
-const ERF_QQ1: f64 = 0x1.97779cddadc09p-2 // bits 0x3fd97779cddadc09
-const ERF_QQ2: f64 = 0x1.0a54c5536cebap-4 // bits 0x3fb0a54c5536ceba
-const ERF_QQ3: f64 = 0x1.4d022c4d36b0fp-8 // bits 0x3f74d022c4d36b0f
-const ERF_QQ4: f64 = 0x1.15dc9221c1a1p-13 // bits 0x3f215dc9221c1a10
-const ERF_QQ5: f64 = -0x1.09c4342a2612p-18 // bits 0xbed09c4342a26120
-const ERF_PA0: f64 = -0x1.359b8bef77538p-9 // bits 0xbf6359b8bef77538
-const ERF_PA1: f64 = 0x1.a8d00ad92b34dp-2 // bits 0x3fda8d00ad92b34d
-const ERF_PA2: f64 = -0x1.7d240fbb8c3f1p-2 // bits 0xbfd7d240fbb8c3f1
-const ERF_PA3: f64 = 0x1.45fca805120e4p-2 // bits 0x3fd45fca805120e4
-const ERF_PA4: f64 = -0x1.c63983d3e28ecp-4 // bits 0xbfbc63983d3e28ec
-const ERF_PA5: f64 = 0x1.22a36599795ebp-5 // bits 0x3fa22a36599795eb
-const ERF_PA6: f64 = -0x1.1bf380a96073fp-9 // bits 0xbf61bf380a96073f
-const ERF_QA1: f64 = 0x1.b3e6618eee323p-4 // bits 0x3fbb3e6618eee323
-const ERF_QA2: f64 = 0x1.14af092eb6f33p-1 // bits 0x3fe14af092eb6f33
-const ERF_QA3: f64 = 0x1.2635cd99fe9a7p-4 // bits 0x3fb2635cd99fe9a7
-const ERF_QA4: f64 = 0x1.02660e763351fp-3 // bits 0x3fc02660e763351f
-const ERF_QA5: f64 = 0x1.bedc26b51dd1cp-7 // bits 0x3f8bedc26b51dd1c
-const ERF_QA6: f64 = 0x1.88b545735151dp-7 // bits 0x3f888b545735151d
-const ERF_RA0: f64 = -0x1.43412600d6435p-7 // bits 0xbf843412600d6435
-const ERF_RA1: f64 = -0x1.63416e4ba736p-1 // bits 0xbfe63416e4ba7360
-const ERF_RA2: f64 = -0x1.51e0441b0e726p+3 // bits 0xc0251e0441b0e726
-const ERF_RA3: f64 = -0x1.f300ae4cba38dp+5 // bits 0xc04f300ae4cba38d
-const ERF_RA4: f64 = -0x1.44cb184282266p+7 // bits 0xc0644cb184282266
-const ERF_RA5: f64 = -0x1.7135cebccabb2p+7 // bits 0xc067135cebccabb2
-const ERF_RA6: f64 = -0x1.4526557e4d2f2p+6 // bits 0xc054526557e4d2f2
-const ERF_RA7: f64 = -0x1.3a0efc69ac25cp+3 // bits 0xc023a0efc69ac25c
-const ERF_SA1: f64 = 0x1.3a6b9bd707687p+4 // bits 0x4033a6b9bd707687
-const ERF_SA2: f64 = 0x1.1350c526ae721p+7 // bits 0x4061350c526ae721
-const ERF_SA3: f64 = 0x1.b290dd58a1a71p+8 // bits 0x407b290dd58a1a71
-const ERF_SA4: f64 = 0x1.42b1921ec2868p+9 // bits 0x40842b1921ec2868
-const ERF_SA5: f64 = 0x1.ad02157700314p+8 // bits 0x407ad02157700314
-const ERF_SA6: f64 = 0x1.b28a3ee48ae2cp+6 // bits 0x405b28a3ee48ae2c
-const ERF_SA7: f64 = 0x1.a47ef8e484a93p+2 // bits 0x401a47ef8e484a93
-const ERF_SA8: f64 = -0x1.eeff2ee749a62p-5 // bits 0xbfaeeff2ee749a62
-const ERF_RB0: f64 = -0x1.4341239e86f4ap-7 // bits 0xbf84341239e86f4a
-const ERF_RB1: f64 = -0x1.993ba70c285dep-1 // bits 0xbfe993ba70c285de
-const ERF_RB2: f64 = -0x1.1c209555f995ap+4 // bits 0xc031c209555f995a
-const ERF_RB3: f64 = -0x1.4145d43c5ed98p+7 // bits 0xc064145d43c5ed98
-const ERF_RB4: f64 = -0x1.3ec881375f228p+9 // bits 0xc083ec881375f228
-const ERF_RB5: f64 = -0x1.004616a2e5992p+10 // bits 0xc09004616a2e5992
-const ERF_RB6: f64 = -0x1.e384e9bdc383fp+8 // bits 0xc07e384e9bdc383f
-const ERF_SB1: f64 = 0x1.e568b261d519p+4 // bits 0x403e568b261d5190
-const ERF_SB2: f64 = 0x1.45cae221b9f0ap+8 // bits 0x40745cae221b9f0a
-const ERF_SB3: f64 = 0x1.802eb189d5118p+10 // bits 0x409802eb189d5118
-const ERF_SB4: f64 = 0x1.8ffb7688c246ap+11 // bits 0x40a8ffb7688c246a
-const ERF_SB5: f64 = 0x1.3f219cedf3be6p+11 // bits 0x40a3f219cedf3be6
-const ERF_SB6: f64 = 0x1.da874e79fe763p+8 // bits 0x407da874e79fe763
-const ERF_SB7: f64 = -0x1.670e242712d62p+4 // bits 0xc03670e242712d62
+const ERF_ERX = 0x1.b0ac16p-1 // bits 0x3feb0ac160000000
+const ERF_EFX8 = 0x1.06eba8214db69p+0 // bits 0x3ff06eba8214db69
+const ERF_PP0 = 0x1.06eba8214db68p-3 // bits 0x3fc06eba8214db68
+const ERF_PP1 = -0x1.4cd7d691cb913p-2 // bits 0xbfd4cd7d691cb913
+const ERF_PP2 = -0x1.d2a51dbd7194fp-6 // bits 0xbf9d2a51dbd7194f
+const ERF_PP3 = -0x1.7a291236668e4p-8 // bits 0xbf77a291236668e4
+const ERF_PP4 = -0x1.8ead6120016acp-16 // bits 0xbef8ead6120016ac
+const ERF_QQ1 = 0x1.97779cddadc09p-2 // bits 0x3fd97779cddadc09
+const ERF_QQ2 = 0x1.0a54c5536cebap-4 // bits 0x3fb0a54c5536ceba
+const ERF_QQ3 = 0x1.4d022c4d36b0fp-8 // bits 0x3f74d022c4d36b0f
+const ERF_QQ4 = 0x1.15dc9221c1a1p-13 // bits 0x3f215dc9221c1a10
+const ERF_QQ5 = -0x1.09c4342a2612p-18 // bits 0xbed09c4342a26120
+const ERF_PA0 = -0x1.359b8bef77538p-9 // bits 0xbf6359b8bef77538
+const ERF_PA1 = 0x1.a8d00ad92b34dp-2 // bits 0x3fda8d00ad92b34d
+const ERF_PA2 = -0x1.7d240fbb8c3f1p-2 // bits 0xbfd7d240fbb8c3f1
+const ERF_PA3 = 0x1.45fca805120e4p-2 // bits 0x3fd45fca805120e4
+const ERF_PA4 = -0x1.c63983d3e28ecp-4 // bits 0xbfbc63983d3e28ec
+const ERF_PA5 = 0x1.22a36599795ebp-5 // bits 0x3fa22a36599795eb
+const ERF_PA6 = -0x1.1bf380a96073fp-9 // bits 0xbf61bf380a96073f
+const ERF_QA1 = 0x1.b3e6618eee323p-4 // bits 0x3fbb3e6618eee323
+const ERF_QA2 = 0x1.14af092eb6f33p-1 // bits 0x3fe14af092eb6f33
+const ERF_QA3 = 0x1.2635cd99fe9a7p-4 // bits 0x3fb2635cd99fe9a7
+const ERF_QA4 = 0x1.02660e763351fp-3 // bits 0x3fc02660e763351f
+const ERF_QA5 = 0x1.bedc26b51dd1cp-7 // bits 0x3f8bedc26b51dd1c
+const ERF_QA6 = 0x1.88b545735151dp-7 // bits 0x3f888b545735151d
+const ERF_RA0 = -0x1.43412600d6435p-7 // bits 0xbf843412600d6435
+const ERF_RA1 = -0x1.63416e4ba736p-1 // bits 0xbfe63416e4ba7360
+const ERF_RA2 = -0x1.51e0441b0e726p+3 // bits 0xc0251e0441b0e726
+const ERF_RA3 = -0x1.f300ae4cba38dp+5 // bits 0xc04f300ae4cba38d
+const ERF_RA4 = -0x1.44cb184282266p+7 // bits 0xc0644cb184282266
+const ERF_RA5 = -0x1.7135cebccabb2p+7 // bits 0xc067135cebccabb2
+const ERF_RA6 = -0x1.4526557e4d2f2p+6 // bits 0xc054526557e4d2f2
+const ERF_RA7 = -0x1.3a0efc69ac25cp+3 // bits 0xc023a0efc69ac25c
+const ERF_SA1 = 0x1.3a6b9bd707687p+4 // bits 0x4033a6b9bd707687
+const ERF_SA2 = 0x1.1350c526ae721p+7 // bits 0x4061350c526ae721
+const ERF_SA3 = 0x1.b290dd58a1a71p+8 // bits 0x407b290dd58a1a71
+const ERF_SA4 = 0x1.42b1921ec2868p+9 // bits 0x40842b1921ec2868
+const ERF_SA5 = 0x1.ad02157700314p+8 // bits 0x407ad02157700314
+const ERF_SA6 = 0x1.b28a3ee48ae2cp+6 // bits 0x405b28a3ee48ae2c
+const ERF_SA7 = 0x1.a47ef8e484a93p+2 // bits 0x401a47ef8e484a93
+const ERF_SA8 = -0x1.eeff2ee749a62p-5 // bits 0xbfaeeff2ee749a62
+const ERF_RB0 = -0x1.4341239e86f4ap-7 // bits 0xbf84341239e86f4a
+const ERF_RB1 = -0x1.993ba70c285dep-1 // bits 0xbfe993ba70c285de
+const ERF_RB2 = -0x1.1c209555f995ap+4 // bits 0xc031c209555f995a
+const ERF_RB3 = -0x1.4145d43c5ed98p+7 // bits 0xc064145d43c5ed98
+const ERF_RB4 = -0x1.3ec881375f228p+9 // bits 0xc083ec881375f228
+const ERF_RB5 = -0x1.004616a2e5992p+10 // bits 0xc09004616a2e5992
+const ERF_RB6 = -0x1.e384e9bdc383fp+8 // bits 0xc07e384e9bdc383f
+const ERF_SB1 = 0x1.e568b261d519p+4 // bits 0x403e568b261d5190
+const ERF_SB2 = 0x1.45cae221b9f0ap+8 // bits 0x40745cae221b9f0a
+const ERF_SB3 = 0x1.802eb189d5118p+10 // bits 0x409802eb189d5118
+const ERF_SB4 = 0x1.8ffb7688c246ap+11 // bits 0x40a8ffb7688c246a
+const ERF_SB5 = 0x1.3f219cedf3be6p+11 // bits 0x40a3f219cedf3be6
+const ERF_SB6 = 0x1.da874e79fe763p+8 // bits 0x407da874e79fe763
+const ERF_SB7 = -0x1.670e242712d62p+4 // bits 0xc03670e242712d62
 
 fn erfc1_64(x: f64): f64 {
     const s = basic.fabs(x) - 1.0
@@ -172,8 +172,8 @@ fn erfc2_64(ix: u32, x_in: f64): f64 {
     }
     const x = basic.fabs(x_in)
     const s = 1.0 / (x * x)
-    var r: f64 = 0.0
-    var big_s: f64 = 0.0
+    var r = 0.0
+    var big_s = 0.0
     if ix < 0x4006db6d {
         // |x| < 1/.35 ~ 2.85714
         r = ERF_RA0 +
@@ -221,7 +221,7 @@ fn erfc2_64(ix: u32, x_in: f64): f64 {
 /// exp(-t*t) from 0 to x. erf(0) = 0, erf(+-inf) = +-1,
 /// erf(NaN) = NaN, and erf(-x) = -erf(x).
 pub fn erf(x: f64): f64 {
-    var ix: u32 = u32(bits64(x) >> 32)
+    var ix = u32(bits64(x) >> 32)
     const sign = ix >> 31
     ix = ix & 0x7fffffff
     if ix >= 0x7ff00000 {
@@ -240,7 +240,7 @@ pub fn erf(x: f64): f64 {
         const y = r / s
         return x + x * y
     }
-    var y: f64 = 0.0
+    var y = 0.0
     if ix < 0x40180000 {
         // 0.84375 <= |x| < 6
         y = 1.0 - erfc2_64(ix, x)
@@ -253,7 +253,7 @@ pub fn erf(x: f64): f64 {
 /// so large x keeps precision. erfc(0) = 1, erfc(inf) = 0,
 /// erfc(-inf) = 2, erfc(NaN) = NaN.
 pub fn erfc(x: f64): f64 {
-    var ix: u32 = u32(bits64(x) >> 32)
+    var ix = u32(bits64(x) >> 32)
     const sign = ix >> 31
     ix = ix & 0x7fffffff
     if ix >= 0x7ff00000 {
@@ -291,61 +291,61 @@ pub fn erfc(x: f64): f64 {
 // coefficients and thresholds.
 // ----------------------------------------------------------------
 
-const ERFF_ERX: f32 = f32(0x1.b0ac16p-1) // bits 0x3f58560b
-const ERFF_EFX8: f32 = f32(0x1.06eba8p+0) // bits 0x3f8375d4
-const ERFF_PP0: f32 = f32(0x1.06eba8p-3) // bits 0x3e0375d4
-const ERFF_PP1: f32 = f32(-0x1.4cd7d6p-2) // bits 0xbea66beb
-const ERFF_PP2: f32 = f32(-0x1.d2a51ep-6) // bits 0xbce9528f
-const ERFF_PP3: f32 = f32(-0x1.7a2912p-8) // bits 0xbbbd1489
-const ERFF_PP4: f32 = f32(-0x1.8ead62p-16) // bits 0xb7c756b1
-const ERFF_QQ1: f32 = f32(0x1.97779cp-2) // bits 0x3ecbbbce
-const ERFF_QQ2: f32 = f32(0x1.0a54c6p-4) // bits 0x3d852a63
-const ERFF_QQ3: f32 = f32(0x1.4d022cp-8) // bits 0x3ba68116
-const ERFF_QQ4: f32 = f32(0x1.15dc92p-13) // bits 0x390aee49
-const ERFF_QQ5: f32 = f32(-0x1.09c434p-18) // bits 0xb684e21a
-const ERFF_PA0: f32 = f32(-0x1.359b8cp-9) // bits 0xbb1acdc6
-const ERFF_PA1: f32 = f32(0x1.a8d00ap-2) // bits 0x3ed46805
-const ERFF_PA2: f32 = f32(-0x1.7d241p-2) // bits 0xbebe9208
-const ERFF_PA3: f32 = f32(0x1.45fca8p-2) // bits 0x3ea2fe54
-const ERFF_PA4: f32 = f32(-0x1.c63984p-4) // bits 0xbde31cc2
-const ERFF_PA5: f32 = f32(0x1.22a366p-5) // bits 0x3d1151b3
-const ERFF_PA6: f32 = f32(-0x1.1bf38p-9) // bits 0xbb0df9c0
-const ERFF_QA1: f32 = f32(0x1.b3e662p-4) // bits 0x3dd9f331
-const ERFF_QA2: f32 = f32(0x1.14af0ap-1) // bits 0x3f0a5785
-const ERFF_QA3: f32 = f32(0x1.2635cep-4) // bits 0x3d931ae7
-const ERFF_QA4: f32 = f32(0x1.02660ep-3) // bits 0x3e013307
-const ERFF_QA5: f32 = f32(0x1.bedc26p-7) // bits 0x3c5f6e13
-const ERFF_QA6: f32 = f32(0x1.88b546p-7) // bits 0x3c445aa3
-const ERFF_RA0: f32 = f32(-0x1.434126p-7) // bits 0xbc21a093
-const ERFF_RA1: f32 = f32(-0x1.63416ep-1) // bits 0xbf31a0b7
-const ERFF_RA2: f32 = f32(-0x1.51e044p+3) // bits 0xc128f022
-const ERFF_RA3: f32 = f32(-0x1.f300aep+5) // bits 0xc2798057
-const ERFF_RA4: f32 = f32(-0x1.44cb18p+7) // bits 0xc322658c
-const ERFF_RA5: f32 = f32(-0x1.7135cep+7) // bits 0xc3389ae7
-const ERFF_RA6: f32 = f32(-0x1.452656p+6) // bits 0xc2a2932b
-const ERFF_RA7: f32 = f32(-0x1.3a0efcp+3) // bits 0xc11d077e
-const ERFF_SA1: f32 = f32(0x1.3a6b9cp+4) // bits 0x419d35ce
-const ERFF_SA2: f32 = f32(0x1.1350c6p+7) // bits 0x4309a863
-const ERFF_SA3: f32 = f32(0x1.b290dep+8) // bits 0x43d9486f
-const ERFF_SA4: f32 = f32(0x1.42b192p+9) // bits 0x442158c9
-const ERFF_SA5: f32 = f32(0x1.ad0216p+8) // bits 0x43d6810b
-const ERFF_SA6: f32 = f32(0x1.b28a3ep+6) // bits 0x42d9451f
-const ERFF_SA7: f32 = f32(0x1.a47ef8p+2) // bits 0x40d23f7c
-const ERFF_SA8: f32 = f32(-0x1.eeff2ep-5) // bits 0xbd777f97
-const ERFF_RB0: f32 = f32(-0x1.434124p-7) // bits 0xbc21a092
-const ERFF_RB1: f32 = f32(-0x1.993ba8p-1) // bits 0xbf4c9dd4
-const ERFF_RB2: f32 = f32(-0x1.1c2096p+4) // bits 0xc18e104b
-const ERFF_RB3: f32 = f32(-0x1.4145d4p+7) // bits 0xc320a2ea
-const ERFF_RB4: f32 = f32(-0x1.3ec882p+9) // bits 0xc41f6441
-const ERFF_RB5: f32 = f32(-0x1.004616p+10) // bits 0xc480230b
-const ERFF_RB6: f32 = f32(-0x1.e384eap+8) // bits 0xc3f1c275
-const ERFF_SB1: f32 = f32(0x1.e568b2p+4) // bits 0x41f2b459
-const ERFF_SB2: f32 = f32(0x1.45cae2p+8) // bits 0x43a2e571
-const ERFF_SB3: f32 = f32(0x1.802eb2p+10) // bits 0x44c01759
-const ERFF_SB4: f32 = f32(0x1.8ffb76p+11) // bits 0x4547fdbb
-const ERFF_SB5: f32 = f32(0x1.3f219cp+11) // bits 0x451f90ce
-const ERFF_SB6: f32 = f32(0x1.da874ep+8) // bits 0x43ed43a7
-const ERFF_SB7: f32 = f32(-0x1.670e24p+4) // bits 0xc1b38712
+const ERFF_ERX = f32(0x1.b0ac16p-1) // bits 0x3f58560b
+const ERFF_EFX8 = f32(0x1.06eba8p+0) // bits 0x3f8375d4
+const ERFF_PP0 = f32(0x1.06eba8p-3) // bits 0x3e0375d4
+const ERFF_PP1 = f32(-0x1.4cd7d6p-2) // bits 0xbea66beb
+const ERFF_PP2 = f32(-0x1.d2a51ep-6) // bits 0xbce9528f
+const ERFF_PP3 = f32(-0x1.7a2912p-8) // bits 0xbbbd1489
+const ERFF_PP4 = f32(-0x1.8ead62p-16) // bits 0xb7c756b1
+const ERFF_QQ1 = f32(0x1.97779cp-2) // bits 0x3ecbbbce
+const ERFF_QQ2 = f32(0x1.0a54c6p-4) // bits 0x3d852a63
+const ERFF_QQ3 = f32(0x1.4d022cp-8) // bits 0x3ba68116
+const ERFF_QQ4 = f32(0x1.15dc92p-13) // bits 0x390aee49
+const ERFF_QQ5 = f32(-0x1.09c434p-18) // bits 0xb684e21a
+const ERFF_PA0 = f32(-0x1.359b8cp-9) // bits 0xbb1acdc6
+const ERFF_PA1 = f32(0x1.a8d00ap-2) // bits 0x3ed46805
+const ERFF_PA2 = f32(-0x1.7d241p-2) // bits 0xbebe9208
+const ERFF_PA3 = f32(0x1.45fca8p-2) // bits 0x3ea2fe54
+const ERFF_PA4 = f32(-0x1.c63984p-4) // bits 0xbde31cc2
+const ERFF_PA5 = f32(0x1.22a366p-5) // bits 0x3d1151b3
+const ERFF_PA6 = f32(-0x1.1bf38p-9) // bits 0xbb0df9c0
+const ERFF_QA1 = f32(0x1.b3e662p-4) // bits 0x3dd9f331
+const ERFF_QA2 = f32(0x1.14af0ap-1) // bits 0x3f0a5785
+const ERFF_QA3 = f32(0x1.2635cep-4) // bits 0x3d931ae7
+const ERFF_QA4 = f32(0x1.02660ep-3) // bits 0x3e013307
+const ERFF_QA5 = f32(0x1.bedc26p-7) // bits 0x3c5f6e13
+const ERFF_QA6 = f32(0x1.88b546p-7) // bits 0x3c445aa3
+const ERFF_RA0 = f32(-0x1.434126p-7) // bits 0xbc21a093
+const ERFF_RA1 = f32(-0x1.63416ep-1) // bits 0xbf31a0b7
+const ERFF_RA2 = f32(-0x1.51e044p+3) // bits 0xc128f022
+const ERFF_RA3 = f32(-0x1.f300aep+5) // bits 0xc2798057
+const ERFF_RA4 = f32(-0x1.44cb18p+7) // bits 0xc322658c
+const ERFF_RA5 = f32(-0x1.7135cep+7) // bits 0xc3389ae7
+const ERFF_RA6 = f32(-0x1.452656p+6) // bits 0xc2a2932b
+const ERFF_RA7 = f32(-0x1.3a0efcp+3) // bits 0xc11d077e
+const ERFF_SA1 = f32(0x1.3a6b9cp+4) // bits 0x419d35ce
+const ERFF_SA2 = f32(0x1.1350c6p+7) // bits 0x4309a863
+const ERFF_SA3 = f32(0x1.b290dep+8) // bits 0x43d9486f
+const ERFF_SA4 = f32(0x1.42b192p+9) // bits 0x442158c9
+const ERFF_SA5 = f32(0x1.ad0216p+8) // bits 0x43d6810b
+const ERFF_SA6 = f32(0x1.b28a3ep+6) // bits 0x42d9451f
+const ERFF_SA7 = f32(0x1.a47ef8p+2) // bits 0x40d23f7c
+const ERFF_SA8 = f32(-0x1.eeff2ep-5) // bits 0xbd777f97
+const ERFF_RB0 = f32(-0x1.434124p-7) // bits 0xbc21a092
+const ERFF_RB1 = f32(-0x1.993ba8p-1) // bits 0xbf4c9dd4
+const ERFF_RB2 = f32(-0x1.1c2096p+4) // bits 0xc18e104b
+const ERFF_RB3 = f32(-0x1.4145d4p+7) // bits 0xc320a2ea
+const ERFF_RB4 = f32(-0x1.3ec882p+9) // bits 0xc41f6441
+const ERFF_RB5 = f32(-0x1.004616p+10) // bits 0xc480230b
+const ERFF_RB6 = f32(-0x1.e384eap+8) // bits 0xc3f1c275
+const ERFF_SB1 = f32(0x1.e568b2p+4) // bits 0x41f2b459
+const ERFF_SB2 = f32(0x1.45cae2p+8) // bits 0x43a2e571
+const ERFF_SB3 = f32(0x1.802eb2p+10) // bits 0x44c01759
+const ERFF_SB4 = f32(0x1.8ffb76p+11) // bits 0x4547fdbb
+const ERFF_SB5 = f32(0x1.3f219cp+11) // bits 0x451f90ce
+const ERFF_SB6 = f32(0x1.da874ep+8) // bits 0x43ed43a7
+const ERFF_SB7 = f32(-0x1.670e24p+4) // bits 0xc1b38712
 
 fn erfc1_32(x: f32): f32 {
     const s = basic.fabs_f32(x) - f32(1.0)
@@ -367,8 +367,8 @@ fn erfc2_32(ix: u32, x_in: f32): f32 {
     }
     const x = basic.fabs_f32(x_in)
     const s = f32(1.0) / (x * x)
-    var r: f32 = f32(0.0)
-    var big_s: f32 = f32(0.0)
+    var r = f32(0.0)
+    var big_s = f32(0.0)
     if ix < 0x4036db6d {
         // |x| < 1/0.35
         r = ERFF_RA0 +
@@ -441,7 +441,7 @@ pub fn erf_f32(x: f32): f32 {
         const y = r / s
         return x + x * y
     }
-    var y: f32 = f32(0.0)
+    var y = f32(0.0)
     if ix < 0x40c00000 {
         // |x| < 6
         y = f32(1.0) - erfc2_32(ix, x)
@@ -548,8 +548,8 @@ const TG_FACT: [23]f64 = [
     0x1.6283be9b5c62p+65, // 51090942171709440000.0
     0x1.e77526159f06cp+69, // 1124000727777607680000.0
 ]
-const TG_PI: f64 = 0x1.921fb54442d18p+1 // 3.141592653589793238462643383279502884
-const TG_GMHALF: f64 = 0x1.61945b98p+2 // 5.524680040776729583740234375
+const TG_PI = 0x1.921fb54442d18p+1 // 3.141592653589793238462643383279502884
+const TG_GMHALF = 0x1.61945b98p+2 // 5.524680040776729583740234375
 
 // sin(pi x) with x > 2^-100; if sin(pi*x) == 0 the sign is
 // arbitrary (upstream sinpi). The cast truncates: after the
@@ -572,8 +572,8 @@ fn sinpi(x_in: f64): f64 {
 
 // S(x) rational function for positive x (upstream s).
 fn tgamma_s(x: f64): f64 {
-    var num: f64 = 0.0
-    var den: f64 = 0.0
+    var num = 0.0
+    var den = 0.0
     // To avoid overflow handle large x differently.
     if x < 8.0 {
         var i: usize = 12
@@ -636,7 +636,7 @@ pub fn tgamma(x_in: f64): f64 {
     if sign { absx = -x }
     // Handle the error of x + g - 0.5.
     const y = absx + TG_GMHALF
-    var dy: f64 = 0.0
+    var dy = 0.0
     if absx > TG_GMHALF {
         dy = y - absx
         dy = dy - TG_GMHALF
@@ -673,68 +673,68 @@ pub fn tgamma_f32(x: f32): f32 {
 // (upstream header).
 // ----------------------------------------------------------------
 
-const LG_PI: f64 = 0x1.921fb54442d18p+1 // bits 0x400921fb54442d18
-const LG_A0: f64 = 0x1.3c467e37db0c8p-4 // bits 0x3fb3c467e37db0c8
-const LG_A1: f64 = 0x1.4a34cc4a60fadp-2 // bits 0x3fd4a34cc4a60fad
-const LG_A2: f64 = 0x1.13e001a5562a7p-4 // bits 0x3fb13e001a5562a7
-const LG_A3: f64 = 0x1.51322ac92547bp-6 // bits 0x3f951322ac92547b
-const LG_A4: f64 = 0x1.e404fb68fefe8p-8 // bits 0x3f7e404fb68fefe8
-const LG_A5: f64 = 0x1.7add8ccb7926bp-9 // bits 0x3f67add8ccb7926b
-const LG_A6: f64 = 0x1.38a94116f3f5dp-10 // bits 0x3f538a94116f3f5d
-const LG_A7: f64 = 0x1.0b6c689b99cp-11 // bits 0x3f40b6c689b99c00
-const LG_A8: f64 = 0x1.cf2eced10e54dp-13 // bits 0x3f2cf2eced10e54d
-const LG_A9: f64 = 0x1.c5088987dfb07p-14 // bits 0x3f1c5088987dfb07
-const LG_A10: f64 = 0x1.a7074428cfa52p-16 // bits 0x3efa7074428cfa52
-const LG_A11: f64 = 0x1.7858e90a45837p-15 // bits 0x3f07858e90a45837
-const LG_TC: f64 = 0x1.762d86356be3fp+0 // bits 0x3ff762d86356be3f
-const LG_TF: f64 = -0x1.f19b9bcc38a42p-4 // bits 0xbfbf19b9bcc38a42
-const LG_TT: f64 = -0x1.0c7caa48a971fp-58 // bits 0xbc50c7caa48a971f
-const LG_T0: f64 = 0x1.ef72bc8ee38a2p-2 // bits 0x3fdef72bc8ee38a2
-const LG_T1: f64 = -0x1.2e4278dc6c509p-3 // bits 0xbfc2e4278dc6c509
-const LG_T2: f64 = 0x1.08b4294d5419bp-4 // bits 0x3fb08b4294d5419b
-const LG_T3: f64 = -0x1.0c9a8df35b713p-5 // bits 0xbfa0c9a8df35b713
-const LG_T4: f64 = 0x1.266e7970af9ecp-6 // bits 0x3f9266e7970af9ec
-const LG_T5: f64 = -0x1.51f9fba91ec6ap-7 // bits 0xbf851f9fba91ec6a
-const LG_T6: f64 = 0x1.8fce0e370e344p-8 // bits 0x3f78fce0e370e344
-const LG_T7: f64 = -0x1.e2effb3e914d7p-9 // bits 0xbf6e2effb3e914d7
-const LG_T8: f64 = 0x1.282d32e15c915p-9 // bits 0x3f6282d32e15c915
-const LG_T9: f64 = -0x1.6fe8ebf2d1af1p-10 // bits 0xbf56fe8ebf2d1af1
-const LG_T10: f64 = 0x1.cdf0cef61a8e9p-11 // bits 0x3f4cdf0cef61a8e9
-const LG_T11: f64 = -0x1.1a6109c73e0ecp-11 // bits 0xbf41a6109c73e0ec
-const LG_T12: f64 = 0x1.4af6d6c0ebbf7p-12 // bits 0x3f34af6d6c0ebbf7
-const LG_T13: f64 = -0x1.47f24ecc38c38p-12 // bits 0xbf347f24ecc38c38
-const LG_T14: f64 = 0x1.5fd3ee8c2d3f4p-12 // bits 0x3f35fd3ee8c2d3f4
-const LG_U0: f64 = -0x1.3c467e37db0c8p-4 // bits 0xbfb3c467e37db0c8
-const LG_U1: f64 = 0x1.4401e8b005dffp-1 // bits 0x3fe4401e8b005dff
-const LG_U2: f64 = 0x1.7475cd119bd6fp+0 // bits 0x3ff7475cd119bd6f
-const LG_U3: f64 = 0x1.f497644ea845p-1 // bits 0x3fef497644ea8450
-const LG_U4: f64 = 0x1.d4eaef6010924p-3 // bits 0x3fcd4eaef6010924
-const LG_U5: f64 = 0x1.b678bbf2bab09p-7 // bits 0x3f8b678bbf2bab09
-const LG_V1: f64 = 0x1.3a5d7c2bd619cp+1 // bits 0x4003a5d7c2bd619c
-const LG_V2: f64 = 0x1.10725a42b18f5p+1 // bits 0x40010725a42b18f5
-const LG_V3: f64 = 0x1.89dfbe45050afp-1 // bits 0x3fe89dfbe45050af
-const LG_V4: f64 = 0x1.aae55d6537c88p-4 // bits 0x3fbaae55d6537c88
-const LG_V5: f64 = 0x1.a5abb57d0cf61p-9 // bits 0x3f6a5abb57d0cf61
-const LG_S0: f64 = -0x1.3c467e37db0c8p-4 // bits 0xbfb3c467e37db0c8
-const LG_S1: f64 = 0x1.b848b36e20878p-3 // bits 0x3fcb848b36e20878
-const LG_S2: f64 = 0x1.4d98f4f139f59p-2 // bits 0x3fd4d98f4f139f59
-const LG_S3: f64 = 0x1.2bb9cbee5f2f7p-3 // bits 0x3fc2bb9cbee5f2f7
-const LG_S4: f64 = 0x1.b481c7e939961p-6 // bits 0x3f9b481c7e939961
-const LG_S5: f64 = 0x1.e26b67368f239p-10 // bits 0x3f5e26b67368f239
-const LG_S6: f64 = 0x1.0bfecdd17e945p-15 // bits 0x3f00bfecdd17e945
-const LG_R1: f64 = 0x1.645a762c4ab74p+0 // bits 0x3ff645a762c4ab74
-const LG_R2: f64 = 0x1.71a1893d3dcdcp-1 // bits 0x3fe71a1893d3dcdc
-const LG_R3: f64 = 0x1.601edccfbdf27p-3 // bits 0x3fc601edccfbdf27
-const LG_R4: f64 = 0x1.317ea742ed475p-6 // bits 0x3f9317ea742ed475
-const LG_R5: f64 = 0x1.97ddaca41a95bp-11 // bits 0x3f497ddaca41a95b
-const LG_R6: f64 = 0x1.ebaf7a5b3814p-18 // bits 0x3edebaf7a5b38140
-const LG_W0: f64 = 0x1.acfe390c97d69p-2 // bits 0x3fdacfe390c97d69
-const LG_W1: f64 = 0x1.555555555553bp-4 // bits 0x3fb555555555553b
-const LG_W2: f64 = -0x1.6c16c16b02e5cp-9 // bits 0xbf66c16c16b02e5c
-const LG_W3: f64 = 0x1.a019f98cf38b6p-11 // bits 0x3f4a019f98cf38b6
-const LG_W4: f64 = -0x1.380cb8c0fe741p-11 // bits 0xbf4380cb8c0fe741
-const LG_W5: f64 = 0x1.b67ba4cdad5d1p-11 // bits 0x3f4b67ba4cdad5d1
-const LG_W6: f64 = -0x1.ab89d0b9e43e4p-10 // bits 0xbf5ab89d0b9e43e4
+const LG_PI = 0x1.921fb54442d18p+1 // bits 0x400921fb54442d18
+const LG_A0 = 0x1.3c467e37db0c8p-4 // bits 0x3fb3c467e37db0c8
+const LG_A1 = 0x1.4a34cc4a60fadp-2 // bits 0x3fd4a34cc4a60fad
+const LG_A2 = 0x1.13e001a5562a7p-4 // bits 0x3fb13e001a5562a7
+const LG_A3 = 0x1.51322ac92547bp-6 // bits 0x3f951322ac92547b
+const LG_A4 = 0x1.e404fb68fefe8p-8 // bits 0x3f7e404fb68fefe8
+const LG_A5 = 0x1.7add8ccb7926bp-9 // bits 0x3f67add8ccb7926b
+const LG_A6 = 0x1.38a94116f3f5dp-10 // bits 0x3f538a94116f3f5d
+const LG_A7 = 0x1.0b6c689b99cp-11 // bits 0x3f40b6c689b99c00
+const LG_A8 = 0x1.cf2eced10e54dp-13 // bits 0x3f2cf2eced10e54d
+const LG_A9 = 0x1.c5088987dfb07p-14 // bits 0x3f1c5088987dfb07
+const LG_A10 = 0x1.a7074428cfa52p-16 // bits 0x3efa7074428cfa52
+const LG_A11 = 0x1.7858e90a45837p-15 // bits 0x3f07858e90a45837
+const LG_TC = 0x1.762d86356be3fp+0 // bits 0x3ff762d86356be3f
+const LG_TF = -0x1.f19b9bcc38a42p-4 // bits 0xbfbf19b9bcc38a42
+const LG_TT = -0x1.0c7caa48a971fp-58 // bits 0xbc50c7caa48a971f
+const LG_T0 = 0x1.ef72bc8ee38a2p-2 // bits 0x3fdef72bc8ee38a2
+const LG_T1 = -0x1.2e4278dc6c509p-3 // bits 0xbfc2e4278dc6c509
+const LG_T2 = 0x1.08b4294d5419bp-4 // bits 0x3fb08b4294d5419b
+const LG_T3 = -0x1.0c9a8df35b713p-5 // bits 0xbfa0c9a8df35b713
+const LG_T4 = 0x1.266e7970af9ecp-6 // bits 0x3f9266e7970af9ec
+const LG_T5 = -0x1.51f9fba91ec6ap-7 // bits 0xbf851f9fba91ec6a
+const LG_T6 = 0x1.8fce0e370e344p-8 // bits 0x3f78fce0e370e344
+const LG_T7 = -0x1.e2effb3e914d7p-9 // bits 0xbf6e2effb3e914d7
+const LG_T8 = 0x1.282d32e15c915p-9 // bits 0x3f6282d32e15c915
+const LG_T9 = -0x1.6fe8ebf2d1af1p-10 // bits 0xbf56fe8ebf2d1af1
+const LG_T10 = 0x1.cdf0cef61a8e9p-11 // bits 0x3f4cdf0cef61a8e9
+const LG_T11 = -0x1.1a6109c73e0ecp-11 // bits 0xbf41a6109c73e0ec
+const LG_T12 = 0x1.4af6d6c0ebbf7p-12 // bits 0x3f34af6d6c0ebbf7
+const LG_T13 = -0x1.47f24ecc38c38p-12 // bits 0xbf347f24ecc38c38
+const LG_T14 = 0x1.5fd3ee8c2d3f4p-12 // bits 0x3f35fd3ee8c2d3f4
+const LG_U0 = -0x1.3c467e37db0c8p-4 // bits 0xbfb3c467e37db0c8
+const LG_U1 = 0x1.4401e8b005dffp-1 // bits 0x3fe4401e8b005dff
+const LG_U2 = 0x1.7475cd119bd6fp+0 // bits 0x3ff7475cd119bd6f
+const LG_U3 = 0x1.f497644ea845p-1 // bits 0x3fef497644ea8450
+const LG_U4 = 0x1.d4eaef6010924p-3 // bits 0x3fcd4eaef6010924
+const LG_U5 = 0x1.b678bbf2bab09p-7 // bits 0x3f8b678bbf2bab09
+const LG_V1 = 0x1.3a5d7c2bd619cp+1 // bits 0x4003a5d7c2bd619c
+const LG_V2 = 0x1.10725a42b18f5p+1 // bits 0x40010725a42b18f5
+const LG_V3 = 0x1.89dfbe45050afp-1 // bits 0x3fe89dfbe45050af
+const LG_V4 = 0x1.aae55d6537c88p-4 // bits 0x3fbaae55d6537c88
+const LG_V5 = 0x1.a5abb57d0cf61p-9 // bits 0x3f6a5abb57d0cf61
+const LG_S0 = -0x1.3c467e37db0c8p-4 // bits 0xbfb3c467e37db0c8
+const LG_S1 = 0x1.b848b36e20878p-3 // bits 0x3fcb848b36e20878
+const LG_S2 = 0x1.4d98f4f139f59p-2 // bits 0x3fd4d98f4f139f59
+const LG_S3 = 0x1.2bb9cbee5f2f7p-3 // bits 0x3fc2bb9cbee5f2f7
+const LG_S4 = 0x1.b481c7e939961p-6 // bits 0x3f9b481c7e939961
+const LG_S5 = 0x1.e26b67368f239p-10 // bits 0x3f5e26b67368f239
+const LG_S6 = 0x1.0bfecdd17e945p-15 // bits 0x3f00bfecdd17e945
+const LG_R1 = 0x1.645a762c4ab74p+0 // bits 0x3ff645a762c4ab74
+const LG_R2 = 0x1.71a1893d3dcdcp-1 // bits 0x3fe71a1893d3dcdc
+const LG_R3 = 0x1.601edccfbdf27p-3 // bits 0x3fc601edccfbdf27
+const LG_R4 = 0x1.317ea742ed475p-6 // bits 0x3f9317ea742ed475
+const LG_R5 = 0x1.97ddaca41a95bp-11 // bits 0x3f497ddaca41a95b
+const LG_R6 = 0x1.ebaf7a5b3814p-18 // bits 0x3edebaf7a5b38140
+const LG_W0 = 0x1.acfe390c97d69p-2 // bits 0x3fdacfe390c97d69
+const LG_W1 = 0x1.555555555553bp-4 // bits 0x3fb555555555553b
+const LG_W2 = -0x1.6c16c16b02e5cp-9 // bits 0xbf66c16c16b02e5c
+const LG_W3 = 0x1.a019f98cf38b6p-11 // bits 0x3f4a019f98cf38b6
+const LG_W4 = -0x1.380cb8c0fe741p-11 // bits 0xbf4380cb8c0fe741
+const LG_W5 = 0x1.b67ba4cdad5d1p-11 // bits 0x3f4b67ba4cdad5d1
+const LG_W6 = -0x1.ab89d0b9e43e4p-10 // bits 0xbf5ab89d0b9e43e4
 
 // sin(PI*x) assuming x > 2^-100; if sin(PI*x) == 0 the sign is
 // arbitrary (upstream sin_pi). After the reduction x is in
@@ -759,7 +759,7 @@ fn sin_pi(x_in: f64): f64 {
 pub fn lgamma_r(x_in: f64): [f64, i32] {
     var x = x_in
     const u = bits64(x)
-    var signgam: i32 = 1
+    var signgam = 1
     const sign = u >> 63 != 0
     const ix: u32 = u32(u >> 32) & 0x7fffffff
     if ix >= 0x7ff00000 { return [x * x, signgam] }
@@ -771,7 +771,7 @@ pub fn lgamma_r(x_in: f64): [f64, i32] {
         }
         return [-log_mod.log(x), signgam]
     }
-    var nadj: f64 = 0.0
+    var nadj = 0.0
     if sign {
         x = -x
         var t = sin_pi(x)
@@ -782,14 +782,14 @@ pub fn lgamma_r(x_in: f64): [f64, i32] {
         if t > 0.0 { signgam = -1 } else { t = -t }
         nadj = log_mod.log(LG_PI / (t * x))
     }
-    var r: f64 = 0.0
+    var r = 0.0
     if (ix == 0x3ff00000 || ix == 0x40000000) && u & 0xffffffff == 0 {
         // Purge off 1 and 2.
         r = 0.0
     } else if ix < 0x40000000 {
         // x < 2.0
-        var y: f64 = 0.0
-        var i: i32 = 0
+        var y = 0.0
+        var i = 0
         if ix <= 0x3feccccc {
             // lgamma(x) = lgamma(x+1) - log(x)
             r = -log_mod.log(x)
@@ -849,7 +849,7 @@ pub fn lgamma_r(x_in: f64): [f64, i32] {
         const q = 1.0 +
             y * (LG_R1 + y * (LG_R2 + y * (LG_R3 + y * (LG_R4 + y * (LG_R5 + y * LG_R6)))))
         r = 0.5 * y + p / q
-        var z: f64 = 1.0
+        var z = 1.0
         // lgamma(1+s) = log(s) + lgamma(s)
         if i >= 7 { z = z * (y + 6.0) }
         if i >= 6 { z = z * (y + 5.0) }
@@ -887,68 +887,68 @@ pub fn lgamma(x: f64): f64 {
 // f64 and returns f32, as upstream.
 // ----------------------------------------------------------------
 
-const LGF_PI: f32 = f32(0x1.921fb6p+1) // bits 0x40490fdb
-const LGF_A0: f32 = f32(0x1.3c467ep-4) // bits 0x3d9e233f
-const LGF_A1: f32 = f32(0x1.4a34ccp-2) // bits 0x3ea51a66
-const LGF_A2: f32 = f32(0x1.13e002p-4) // bits 0x3d89f001
-const LGF_A3: f32 = f32(0x1.51322ap-6) // bits 0x3ca89915
-const LGF_A4: f32 = f32(0x1.e404fcp-8) // bits 0x3bf2027e
-const LGF_A5: f32 = f32(0x1.7add8cp-9) // bits 0x3b3d6ec6
-const LGF_A6: f32 = f32(0x1.38a942p-10) // bits 0x3a9c54a1
-const LGF_A7: f32 = f32(0x1.0b6c68p-11) // bits 0x3a05b634
-const LGF_A8: f32 = f32(0x1.cf2ecep-13) // bits 0x39679767
-const LGF_A9: f32 = f32(0x1.c5088ap-14) // bits 0x38e28445
-const LGF_A10: f32 = f32(0x1.a70744p-16) // bits 0x37d383a2
-const LGF_A11: f32 = f32(0x1.7858eap-15) // bits 0x383c2c75
-const LGF_TC: f32 = f32(0x1.762d86p+0) // bits 0x3fbb16c3
-const LGF_TF: f32 = f32(-0x1.f19b9ap-4) // bits 0xbdf8cdcd
-const LGF_TT: f32 = f32(0x1.cc38a4p-28) // bits 0x31e61c52
-const LGF_T0: f32 = f32(0x1.ef72bcp-2) // bits 0x3ef7b95e
-const LGF_T1: f32 = f32(-0x1.2e4278p-3) // bits 0xbe17213c
-const LGF_T2: f32 = f32(0x1.08b42ap-4) // bits 0x3d845a15
-const LGF_T3: f32 = f32(-0x1.0c9a8ep-5) // bits 0xbd064d47
-const LGF_T4: f32 = f32(0x1.266e7ap-6) // bits 0x3c93373d
-const LGF_T5: f32 = f32(-0x1.51f9fcp-7) // bits 0xbc28fcfe
-const LGF_T6: f32 = f32(0x1.8fce0ep-8) // bits 0x3bc7e707
-const LGF_T7: f32 = f32(-0x1.e2effcp-9) // bits 0xbb7177fe
-const LGF_T8: f32 = f32(0x1.282d32p-9) // bits 0x3b141699
-const LGF_T9: f32 = f32(-0x1.6fe8ecp-10) // bits 0xbab7f476
-const LGF_T10: f32 = f32(0x1.cdf0cep-11) // bits 0x3a66f867
-const LGF_T11: f32 = f32(-0x1.1a610ap-11) // bits 0xba0d3085
-const LGF_T12: f32 = f32(0x1.4af6d6p-12) // bits 0x39a57b6b
-const LGF_T13: f32 = f32(-0x1.47f24ep-12) // bits 0xb9a3f927
-const LGF_T14: f32 = f32(0x1.5fd3eep-12) // bits 0x39afe9f7
-const LGF_U0: f32 = f32(-0x1.3c467ep-4) // bits 0xbd9e233f
-const LGF_U1: f32 = f32(0x1.4401e8p-1) // bits 0x3f2200f4
-const LGF_U2: f32 = f32(0x1.7475cep+0) // bits 0x3fba3ae7
-const LGF_U3: f32 = f32(0x1.f49764p-1) // bits 0x3f7a4bb2
-const LGF_U4: f32 = f32(0x1.d4eafp-3) // bits 0x3e6a7578
-const LGF_U5: f32 = f32(0x1.b678bcp-7) // bits 0x3c5b3c5e
-const LGF_V1: f32 = f32(0x1.3a5d7cp+1) // bits 0x401d2ebe
-const LGF_V2: f32 = f32(0x1.10725ap+1) // bits 0x4008392d
-const LGF_V3: f32 = f32(0x1.89dfbep-1) // bits 0x3f44efdf
-const LGF_V4: f32 = f32(0x1.aae55ep-4) // bits 0x3dd572af
-const LGF_V5: f32 = f32(0x1.a5abb6p-9) // bits 0x3b52d5db
-const LGF_S0: f32 = f32(-0x1.3c467ep-4) // bits 0xbd9e233f
-const LGF_S1: f32 = f32(0x1.b848b4p-3) // bits 0x3e5c245a
-const LGF_S2: f32 = f32(0x1.4d98f4p-2) // bits 0x3ea6cc7a
-const LGF_S3: f32 = f32(0x1.2bb9ccp-3) // bits 0x3e15dce6
-const LGF_S4: f32 = f32(0x1.b481c8p-6) // bits 0x3cda40e4
-const LGF_S5: f32 = f32(0x1.e26b68p-10) // bits 0x3af135b4
-const LGF_S6: f32 = f32(0x1.0bfecep-15) // bits 0x3805ff67
-const LGF_R1: f32 = f32(0x1.645a76p+0) // bits 0x3fb22d3b
-const LGF_R2: f32 = f32(0x1.71a18ap-1) // bits 0x3f38d0c5
-const LGF_R3: f32 = f32(0x1.601edcp-3) // bits 0x3e300f6e
-const LGF_R4: f32 = f32(0x1.317ea8p-6) // bits 0x3c98bf54
-const LGF_R5: f32 = f32(0x1.97ddacp-11) // bits 0x3a4beed6
-const LGF_R6: f32 = f32(0x1.ebaf7ap-18) // bits 0x36f5d7bd
-const LGF_W0: f32 = f32(0x1.acfe3ap-2) // bits 0x3ed67f1d
-const LGF_W1: f32 = f32(0x1.555556p-4) // bits 0x3daaaaab
-const LGF_W2: f32 = f32(-0x1.6c16c2p-9) // bits 0xbb360b61
-const LGF_W3: f32 = f32(0x1.a019fap-11) // bits 0x3a500cfd
-const LGF_W4: f32 = f32(-0x1.380cb8p-11) // bits 0xba1c065c
-const LGF_W5: f32 = f32(0x1.b67ba4p-11) // bits 0x3a5b3dd2
-const LGF_W6: f32 = f32(-0x1.ab89dp-10) // bits 0xbad5c4e8
+const LGF_PI = f32(0x1.921fb6p+1) // bits 0x40490fdb
+const LGF_A0 = f32(0x1.3c467ep-4) // bits 0x3d9e233f
+const LGF_A1 = f32(0x1.4a34ccp-2) // bits 0x3ea51a66
+const LGF_A2 = f32(0x1.13e002p-4) // bits 0x3d89f001
+const LGF_A3 = f32(0x1.51322ap-6) // bits 0x3ca89915
+const LGF_A4 = f32(0x1.e404fcp-8) // bits 0x3bf2027e
+const LGF_A5 = f32(0x1.7add8cp-9) // bits 0x3b3d6ec6
+const LGF_A6 = f32(0x1.38a942p-10) // bits 0x3a9c54a1
+const LGF_A7 = f32(0x1.0b6c68p-11) // bits 0x3a05b634
+const LGF_A8 = f32(0x1.cf2ecep-13) // bits 0x39679767
+const LGF_A9 = f32(0x1.c5088ap-14) // bits 0x38e28445
+const LGF_A10 = f32(0x1.a70744p-16) // bits 0x37d383a2
+const LGF_A11 = f32(0x1.7858eap-15) // bits 0x383c2c75
+const LGF_TC = f32(0x1.762d86p+0) // bits 0x3fbb16c3
+const LGF_TF = f32(-0x1.f19b9ap-4) // bits 0xbdf8cdcd
+const LGF_TT = f32(0x1.cc38a4p-28) // bits 0x31e61c52
+const LGF_T0 = f32(0x1.ef72bcp-2) // bits 0x3ef7b95e
+const LGF_T1 = f32(-0x1.2e4278p-3) // bits 0xbe17213c
+const LGF_T2 = f32(0x1.08b42ap-4) // bits 0x3d845a15
+const LGF_T3 = f32(-0x1.0c9a8ep-5) // bits 0xbd064d47
+const LGF_T4 = f32(0x1.266e7ap-6) // bits 0x3c93373d
+const LGF_T5 = f32(-0x1.51f9fcp-7) // bits 0xbc28fcfe
+const LGF_T6 = f32(0x1.8fce0ep-8) // bits 0x3bc7e707
+const LGF_T7 = f32(-0x1.e2effcp-9) // bits 0xbb7177fe
+const LGF_T8 = f32(0x1.282d32p-9) // bits 0x3b141699
+const LGF_T9 = f32(-0x1.6fe8ecp-10) // bits 0xbab7f476
+const LGF_T10 = f32(0x1.cdf0cep-11) // bits 0x3a66f867
+const LGF_T11 = f32(-0x1.1a610ap-11) // bits 0xba0d3085
+const LGF_T12 = f32(0x1.4af6d6p-12) // bits 0x39a57b6b
+const LGF_T13 = f32(-0x1.47f24ep-12) // bits 0xb9a3f927
+const LGF_T14 = f32(0x1.5fd3eep-12) // bits 0x39afe9f7
+const LGF_U0 = f32(-0x1.3c467ep-4) // bits 0xbd9e233f
+const LGF_U1 = f32(0x1.4401e8p-1) // bits 0x3f2200f4
+const LGF_U2 = f32(0x1.7475cep+0) // bits 0x3fba3ae7
+const LGF_U3 = f32(0x1.f49764p-1) // bits 0x3f7a4bb2
+const LGF_U4 = f32(0x1.d4eafp-3) // bits 0x3e6a7578
+const LGF_U5 = f32(0x1.b678bcp-7) // bits 0x3c5b3c5e
+const LGF_V1 = f32(0x1.3a5d7cp+1) // bits 0x401d2ebe
+const LGF_V2 = f32(0x1.10725ap+1) // bits 0x4008392d
+const LGF_V3 = f32(0x1.89dfbep-1) // bits 0x3f44efdf
+const LGF_V4 = f32(0x1.aae55ep-4) // bits 0x3dd572af
+const LGF_V5 = f32(0x1.a5abb6p-9) // bits 0x3b52d5db
+const LGF_S0 = f32(-0x1.3c467ep-4) // bits 0xbd9e233f
+const LGF_S1 = f32(0x1.b848b4p-3) // bits 0x3e5c245a
+const LGF_S2 = f32(0x1.4d98f4p-2) // bits 0x3ea6cc7a
+const LGF_S3 = f32(0x1.2bb9ccp-3) // bits 0x3e15dce6
+const LGF_S4 = f32(0x1.b481c8p-6) // bits 0x3cda40e4
+const LGF_S5 = f32(0x1.e26b68p-10) // bits 0x3af135b4
+const LGF_S6 = f32(0x1.0bfecep-15) // bits 0x3805ff67
+const LGF_R1 = f32(0x1.645a76p+0) // bits 0x3fb22d3b
+const LGF_R2 = f32(0x1.71a18ap-1) // bits 0x3f38d0c5
+const LGF_R3 = f32(0x1.601edcp-3) // bits 0x3e300f6e
+const LGF_R4 = f32(0x1.317ea8p-6) // bits 0x3c98bf54
+const LGF_R5 = f32(0x1.97ddacp-11) // bits 0x3a4beed6
+const LGF_R6 = f32(0x1.ebaf7ap-18) // bits 0x36f5d7bd
+const LGF_W0 = f32(0x1.acfe3ap-2) // bits 0x3ed67f1d
+const LGF_W1 = f32(0x1.555556p-4) // bits 0x3daaaaab
+const LGF_W2 = f32(-0x1.6c16c2p-9) // bits 0xbb360b61
+const LGF_W3 = f32(0x1.a019fap-11) // bits 0x3a500cfd
+const LGF_W4 = f32(-0x1.380cb8p-11) // bits 0xba1c065c
+const LGF_W5 = f32(0x1.b67ba4p-11) // bits 0x3a5b3dd2
+const LGF_W6 = f32(-0x1.ab89dp-10) // bits 0xbad5c4e8
 
 fn sin_pi_f32(x_in: f32): f32 {
     const x = f32(2.0) * (x_in * f32(0.5) - rounding.floor_f32(x_in * f32(0.5)))
@@ -967,7 +967,7 @@ fn sin_pi_f32(x_in: f32): f32 {
 pub fn lgamma_r_f32(x_in: f32): [f32, i32] {
     var x = x_in
     const u = bits32(x)
-    var signgam: i32 = 1
+    var signgam = 1
     const sign = u >> 31 != 0
     const ix: u32 = u & 0x7fffffff
     if ix >= 0x7f800000 { return [x * x, signgam] }
@@ -979,7 +979,7 @@ pub fn lgamma_r_f32(x_in: f32): [f32, i32] {
         }
         return [-log_mod.log_f32(x), signgam]
     }
-    var nadj: f32 = f32(0.0)
+    var nadj = f32(0.0)
     if sign {
         x = -x
         var t = sin_pi_f32(x)
@@ -990,14 +990,14 @@ pub fn lgamma_r_f32(x_in: f32): [f32, i32] {
         if t > f32(0.0) { signgam = -1 } else { t = -t }
         nadj = log_mod.log_f32(LGF_PI / (t * x))
     }
-    var r: f32 = f32(0.0)
+    var r = f32(0.0)
     if ix == 0x3f800000 || ix == 0x40000000 {
         // Purge off 1 and 2.
         r = f32(0.0)
     } else if ix < 0x40000000 {
         // x < 2.0
-        var y: f32 = f32(0.0)
-        var i: i32 = 0
+        var y = f32(0.0)
+        var i = 0
         if ix <= 0x3f666666 {
             // lgamma(x) = lgamma(x+1) - log(x)
             r = -log_mod.log_f32(x)
@@ -1061,7 +1061,7 @@ pub fn lgamma_r_f32(x_in: f32): [f32, i32] {
         const q = f32(1.0) +
             y * (LGF_R1 + y * (LGF_R2 + y * (LGF_R3 + y * (LGF_R4 + y * (LGF_R5 + y * LGF_R6)))))
         r = f32(0.5) * y + p / q
-        var z: f32 = f32(1.0)
+        var z = f32(1.0)
         // lgamma(1+s) = log(s) + lgamma(s)
         if i >= 7 { z = z * (y + f32(6.0)) }
         if i >= 6 { z = z * (y + f32(5.0)) }
@@ -1348,27 +1348,27 @@ const J0_QS2: [6]f64 = [
     0x1.a95530e001365p+7,
     -0x1.53e6af8b32931p+2,
 ]
-const J0_INVSQRTPI: f64 = 0x1.20dd750429b6dp-1
-const J0_TPI: f64 = 0x1.45f306dc9c883p-1
-const J0_R02: f64 = 0x1.ffffffffffffdp-7
-const J0_R03: f64 = -0x1.8e6a5b61ac6e9p-13
-const J0_R04: f64 = 0x1.eb1d10c503919p-20
-const J0_R05: f64 = -0x1.3d5e773d63fcep-28
-const J0_S01: f64 = 0x1.ffce882c8c2a4p-7
-const J0_S02: f64 = 0x1.ea6d2dd57dbf4p-14
-const J0_S03: f64 = 0x1.13b54ce84d5a9p-21
-const J0_S04: f64 = 0x1.408bcf4745d8fp-30
-const J0_U00: f64 = -0x1.2e4d699cbd01fp-4
-const J0_U01: f64 = 0x1.69d019de9e3fcp-3
-const J0_U02: f64 = -0x1.c4ce8b16cfa97p-7
-const J0_U03: f64 = 0x1.6c54d20b29b6bp-12
-const J0_U04: f64 = -0x1.ffea773d25cadp-19
-const J0_U05: f64 = 0x1.500573b4eabd4p-26
-const J0_U06: f64 = -0x1.5e43d693fb3c8p-35
-const J0_V01: f64 = 0x1.a127091c9c71ap-7
-const J0_V02: f64 = 0x1.3ecbbf578c6c1p-14
-const J0_V03: f64 = 0x1.1642d7ff202fdp-22
-const J0_V04: f64 = 0x1.e50183bd6d9efp-32
+const J0_INVSQRTPI = 0x1.20dd750429b6dp-1
+const J0_TPI = 0x1.45f306dc9c883p-1
+const J0_R02 = 0x1.ffffffffffffdp-7
+const J0_R03 = -0x1.8e6a5b61ac6e9p-13
+const J0_R04 = 0x1.eb1d10c503919p-20
+const J0_R05 = -0x1.3d5e773d63fcep-28
+const J0_S01 = 0x1.ffce882c8c2a4p-7
+const J0_S02 = 0x1.ea6d2dd57dbf4p-14
+const J0_S03 = 0x1.13b54ce84d5a9p-21
+const J0_S04 = 0x1.408bcf4745d8fp-30
+const J0_U00 = -0x1.2e4d699cbd01fp-4
+const J0_U01 = 0x1.69d019de9e3fcp-3
+const J0_U02 = -0x1.c4ce8b16cfa97p-7
+const J0_U03 = 0x1.6c54d20b29b6bp-12
+const J0_U04 = -0x1.ffea773d25cadp-19
+const J0_U05 = 0x1.500573b4eabd4p-26
+const J0_U06 = -0x1.5e43d693fb3c8p-35
+const J0_V01 = 0x1.a127091c9c71ap-7
+const J0_V02 = 0x1.3ecbbf578c6c1p-14
+const J0_V03 = 0x1.1642d7ff202fdp-22
+const J0_V04 = 0x1.e50183bd6d9efp-32
 
 /// Common |x| >= 2 path for j0 and y0, upstream `common`.
 /// j0(x) = sqrt(2/(pi*x)) * (p0(x)*cos(x-pi/4) - q0(x)*sin(x-pi/4))
@@ -1378,9 +1378,9 @@ const J0_V04: f64 = 0x1.e50183bd6d9efp-32
 fn j0_common(ix: u32, x: f64, is_y0: bool): f64 {
     var s: f64
     var c: f64
-    var ss: f64 = 0.0
-    var cc: f64 = 0.0
-    var z: f64 = 0.0
+    var ss = 0.0
+    var cc = 0.0
+    var z = 0.0
     s = trig_mod.sin(x)
     c = trig_mod.cos(x)
     if is_y0 {
@@ -1410,9 +1410,9 @@ fn j0_common(ix: u32, x: f64, is_y0: bool): f64 {
 /// j0 of either infinity is +0, j0(NaN) is NaN, and j0 is even.
 pub fn j0(x_in: f64): f64 {
     var x = x_in
-    var z: f64 = 0.0
-    var r: f64 = 0.0
-    var s: f64 = 0.0
+    var z = 0.0
+    var r = 0.0
+    var s = 0.0
     const ix: u32 = high_word(x) & 0x7fffffff
     // j0(+-inf) = 0, j0(nan) = nan.
     if ix >= 0x7ff00000 {
@@ -1444,9 +1444,9 @@ pub fn j0(x_in: f64): f64 {
 /// Zeroth order Bessel function of the second kind. y0(0) is
 /// -inf, y0 of a negative value is NaN, y0(inf) is +0.
 pub fn y0(x: f64): f64 {
-    var z: f64 = 0.0
-    var u: f64 = 0.0
-    var v: f64 = 0.0
+    var z = 0.0
+    var u = 0.0
+    var v = 0.0
     const ix: u32 = high_word(x)
     const lx: u32 = low_word(x)
     // y0(nan) = nan, y0(<0) = nan, y0(0) = -inf, y0(inf) = 0.
@@ -1662,17 +1662,17 @@ const J1_QS2: [6]f64 = [
     0x1.37e5e3c3ed8d4p+7,
     -0x1.3d686e71be86bp+2,
 ]
-const J1_INVSQRTPI: f64 = 0x1.20dd750429b6dp-1
-const J1_TPI: f64 = 0x1.45f306dc9c883p-1
-const J1_R00: f64 = -0x1.0p-4
-const J1_R01: f64 = 0x1.70d9f98472c61p-10
-const J1_R02: f64 = -0x1.0c5c6ba169668p-16
-const J1_R03: f64 = 0x1.aaafa46ca0bd9p-25
-const J1_S01: f64 = 0x1.39d0b12637e53p-6
-const J1_S02: f64 = 0x1.85f56b9cdf664p-13
-const J1_S03: f64 = 0x1.3bff8333f8498p-20
-const J1_S04: f64 = 0x1.5ac88c97dff2cp-28
-const J1_S05: f64 = 0x1.b2acfcfb97ed8p-37
+const J1_INVSQRTPI = 0x1.20dd750429b6dp-1
+const J1_TPI = 0x1.45f306dc9c883p-1
+const J1_R00 = -0x1.0p-4
+const J1_R01 = 0x1.70d9f98472c61p-10
+const J1_R02 = -0x1.0c5c6ba169668p-16
+const J1_R03 = 0x1.aaafa46ca0bd9p-25
+const J1_S01 = 0x1.39d0b12637e53p-6
+const J1_S02 = 0x1.85f56b9cdf664p-13
+const J1_S03 = 0x1.3bff8333f8498p-20
+const J1_S04 = 0x1.5ac88c97dff2cp-28
+const J1_S05 = 0x1.b2acfcfb97ed8p-37
 
 /// Common |x| >= 2 path for j1 and y1, upstream `common`.
 /// j1(x) = sqrt(2/(pi*x)) * (p1(x)*cos(x-3pi/4) - q1(x)*sin(x-3pi/4))
@@ -1681,11 +1681,11 @@ const J1_S05: f64 = 0x1.b2acfcfb97ed8p-37
 /// cos(x-3pi/4) = (sin(x) - cos(x)) / sqrt(2). `sign` carries
 /// the sign of a negative j1 argument (j1 is odd).
 fn j1_common(ix: u32, x: f64, is_y1: bool, sign: bool): f64 {
-    var z: f64 = 0.0
+    var z = 0.0
     var s: f64
-    var c: f64 = 0.0
-    var ss: f64 = 0.0
-    var cc: f64 = 0.0
+    var c = 0.0
+    var ss = 0.0
+    var cc = 0.0
     s = trig_mod.sin(x)
     if is_y1 {
         s = -s
@@ -1718,9 +1718,9 @@ fn j1_common(ix: u32, x: f64, is_y1: bool, sign: bool): f64 {
 /// with the sign of the argument, j1 of either infinity is +0,
 /// j1(NaN) is NaN, and j1 is odd.
 pub fn j1(x: f64): f64 {
-    var z: f64 = 0.0
-    var r: f64 = 0.0
-    var s: f64 = 0.0
+    var z = 0.0
+    var r = 0.0
+    var s = 0.0
     var ix: u32 = high_word(x)
     const sign: bool = ix >> 31 != 0
     ix = ix & 0x7fffffff
@@ -1747,9 +1747,9 @@ pub fn j1(x: f64): f64 {
 /// First order Bessel function of the second kind. y1(0) is
 /// -inf, y1 of a negative value is NaN, y1(inf) is +0.
 pub fn y1(x: f64): f64 {
-    var z: f64 = 0.0
-    var u: f64 = 0.0
-    var v: f64 = 0.0
+    var z = 0.0
+    var u = 0.0
+    var v = 0.0
     const ix: u32 = high_word(x)
     const lx: u32 = low_word(x)
     // y1(nan) = nan, y1(<0) = nan, y1(0) = -inf, y1(inf) = 0.
@@ -1833,12 +1833,12 @@ pub fn jn(n: i32, x_in: f64): f64 {
     var x = x_in
     var ix: u32 = high_word(x)
     const lx: u32 = low_word(x)
-    var nm1: i32 = 0
-    var i: i32 = 0
+    var nm1 = 0
+    var i = 0
     var sign: bool = ix >> 31 != 0
-    var a: f64 = 0.0
-    var b: f64 = 0.0
-    var temp: f64 = 0.0
+    var a = 0.0
+    var b = 0.0
+    var temp = 0.0
     ix = ix & 0x7fffffff
     // -lx == !lx + 1 (wrapping, as upstream).
     if (ix | ((lx | ((~lx) +% 1)) >> 31)) > 0x7ff00000 {
@@ -1915,13 +1915,13 @@ pub fn jn(n: i32, x_in: f64): f64 {
         // w = 2n/x, h = 2/x. Q(0) = w, Q(1) = w(w+h) - 1,
         // Q(k) = (w + k*h) Q(k-1) - Q(k-2); Q(k) > 1e9 is
         // enough terms for f64.
-        var t: f64 = 0.0
+        var t = 0.0
         var q0: f64
         var q1: f64
         var w: f64
         var h: f64
         var z: f64
-        var tmp: f64 = 0.0
+        var tmp = 0.0
         var nf: f64
         var k: i32
         nf = f64(nm1) + 1.0
@@ -1996,12 +1996,12 @@ pub fn yn(n: i32, x: f64): f64 {
     var ix: u32 = high_word(x)
     const lx: u32 = low_word(x)
     var ib: u32 = 0
-    var nm1: i32 = 0
+    var nm1 = 0
     var sign: bool = ix >> 31 != 0
-    var i: i32 = 0
-    var a: f64 = 0.0
-    var b: f64 = 0.0
-    var temp: f64 = 0.0
+    var i = 0
+    var a = 0.0
+    var b = 0.0
+    var temp = 0.0
     ix = ix & 0x7fffffff
     // -lx == !lx + 1 (wrapping, as upstream).
     if (ix | ((lx | ((~lx) +% 1)) >> 31)) > 0x7ff00000 {
@@ -2194,38 +2194,38 @@ const J0F_QS2: [6]f32 = [
     f32(0x1.a9553p+7),
     f32(-0x1.53e6bp+2),
 ]
-const J0F_INVSQRTPI: f32 = f32(0x1.20dd76p-1)
-const J0F_TPI: f32 = f32(0x1.45f306p-1)
-const J0F_R02: f32 = f32(0x1.0p-6)
-const J0F_R03: f32 = f32(-0x1.8e6a5cp-13)
-const J0F_R04: f32 = f32(0x1.eb1d1p-20)
-const J0F_R05: f32 = f32(-0x1.3d5e78p-28)
-const J0F_S01: f32 = f32(0x1.ffce88p-7)
-const J0F_S02: f32 = f32(0x1.ea6d2ep-14)
-const J0F_S03: f32 = f32(0x1.13b54cp-21)
-const J0F_S04: f32 = f32(0x1.408bdp-30)
-const J0F_U00: f32 = f32(-0x1.2e4d6ap-4)
-const J0F_U01: f32 = f32(0x1.69d01ap-3)
-const J0F_U02: f32 = f32(-0x1.c4ce8cp-7)
-const J0F_U03: f32 = f32(0x1.6c54d2p-12)
-const J0F_U04: f32 = f32(-0x1.ffea78p-19)
-const J0F_U05: f32 = f32(0x1.500574p-26)
-const J0F_U06: f32 = f32(-0x1.5e43d6p-35)
-const J0F_V01: f32 = f32(0x1.a1270ap-7)
-const J0F_V02: f32 = f32(0x1.3ecbcp-14)
-const J0F_V03: f32 = f32(0x1.1642d8p-22)
-const J0F_V04: f32 = f32(0x1.e50184p-32)
+const J0F_INVSQRTPI = f32(0x1.20dd76p-1)
+const J0F_TPI = f32(0x1.45f306p-1)
+const J0F_R02 = f32(0x1.0p-6)
+const J0F_R03 = f32(-0x1.8e6a5cp-13)
+const J0F_R04 = f32(0x1.eb1d1p-20)
+const J0F_R05 = f32(-0x1.3d5e78p-28)
+const J0F_S01 = f32(0x1.ffce88p-7)
+const J0F_S02 = f32(0x1.ea6d2ep-14)
+const J0F_S03 = f32(0x1.13b54cp-21)
+const J0F_S04 = f32(0x1.408bdp-30)
+const J0F_U00 = f32(-0x1.2e4d6ap-4)
+const J0F_U01 = f32(0x1.69d01ap-3)
+const J0F_U02 = f32(-0x1.c4ce8cp-7)
+const J0F_U03 = f32(0x1.6c54d2p-12)
+const J0F_U04 = f32(-0x1.ffea78p-19)
+const J0F_U05 = f32(0x1.500574p-26)
+const J0F_U06 = f32(-0x1.5e43d6p-35)
+const J0F_V01 = f32(0x1.a1270ap-7)
+const J0F_V02 = f32(0x1.3ecbcp-14)
+const J0F_V03 = f32(0x1.1642d8p-22)
+const J0F_V04 = f32(0x1.e50184p-32)
 
 /// Common |x| >= 2 path for j0_f32 and y0_f32, upstream
 /// `common`: j0(x) = (p0(x)*cc - q0(x)*ss) / (sqrt(pi*x)) and
 /// y0(x) = (p0(x)*ss + q0(x)*cc) / (sqrt(pi*x)) in the cc/ss
 /// combinations of the f64 path.
 fn j0_common_f32(ix: u32, x: f32, is_y0: bool): f32 {
-    var z: f32 = f32(0.0)
+    var z = f32(0.0)
     var s: f32
     var c: f32
-    var ss: f32 = f32(0.0)
-    var cc: f32 = f32(0.0)
+    var ss = f32(0.0)
+    var cc = f32(0.0)
     s = trig_mod.sin_f32(x)
     c = trig_mod.cos_f32(x)
     if is_y0 {
@@ -2253,9 +2253,9 @@ fn j0_common_f32(ix: u32, x: f32, is_y0: bool): f32 {
 /// Zeroth order Bessel function of the first kind (f32).
 pub fn j0_f32(x_in: f32): f32 {
     var x = x_in
-    var z: f32 = f32(0.0)
-    var r: f32 = f32(0.0)
-    var s: f32 = f32(0.0)
+    var z = f32(0.0)
+    var r = f32(0.0)
+    var s = f32(0.0)
     const ix: u32 = bits32(x) & 0x7fffffff
     if ix >= 0x7f800000 {
         return f32(1.0) / (x * x)
@@ -2282,9 +2282,9 @@ pub fn j0_f32(x_in: f32): f32 {
 /// Zeroth order Bessel function of the second kind (f32).
 /// y0_f32(0) is -inf, negative arguments give NaN.
 pub fn y0_f32(x: f32): f32 {
-    var z: f32 = f32(0.0)
-    var u: f32 = f32(0.0)
-    var v: f32 = f32(0.0)
+    var z = f32(0.0)
+    var u = f32(0.0)
+    var v = f32(0.0)
     const ix: u32 = bits32(x)
     if (ix & 0x7fffffff) == 0 {
         return f32(-1.0) / f32(0.0)
@@ -2494,26 +2494,26 @@ const J1F_QS2: [6]f32 = [
     f32(0x1.37e5e4p+7),
     f32(-0x1.3d686ep+2),
 ]
-const J1F_INVSQRTPI: f32 = f32(0x1.20dd76p-1)
-const J1F_TPI: f32 = f32(0x1.45f306p-1)
-const J1F_R00: f32 = f32(-0x1.0p-4)
-const J1F_R01: f32 = f32(0x1.70d9fap-10)
-const J1F_R02: f32 = f32(-0x1.0c5c6cp-16)
-const J1F_R03: f32 = f32(0x1.aaafa4p-25)
-const J1F_S01: f32 = f32(0x1.39d0b2p-6)
-const J1F_S02: f32 = f32(0x1.85f56cp-13)
-const J1F_S03: f32 = f32(0x1.3bff84p-20)
-const J1F_S04: f32 = f32(0x1.5ac88cp-28)
-const J1F_S05: f32 = f32(0x1.b2acfcp-37)
+const J1F_INVSQRTPI = f32(0x1.20dd76p-1)
+const J1F_TPI = f32(0x1.45f306p-1)
+const J1F_R00 = f32(-0x1.0p-4)
+const J1F_R01 = f32(0x1.70d9fap-10)
+const J1F_R02 = f32(-0x1.0c5c6cp-16)
+const J1F_R03 = f32(0x1.aaafa4p-25)
+const J1F_S01 = f32(0x1.39d0b2p-6)
+const J1F_S02 = f32(0x1.85f56cp-13)
+const J1F_S03 = f32(0x1.3bff84p-20)
+const J1F_S04 = f32(0x1.5ac88cp-28)
+const J1F_S05 = f32(0x1.b2acfcp-37)
 
 /// Common |x| >= 2 path for j1_f32 and y1_f32, upstream
 /// `common`, in f64 as upstream.
 fn j1_common_f32(ix: u32, x: f32, is_y1: bool, sign: bool): f32 {
-    var z: f64 = 0.0
+    var z = 0.0
     var s: f64
-    var c: f64 = 0.0
-    var ss: f64 = 0.0
-    var cc: f64 = 0.0
+    var c = 0.0
+    var ss = 0.0
+    var cc = 0.0
     s = f64(trig_mod.sin_f32(x))
     if is_y1 {
         s = -s
@@ -2543,9 +2543,9 @@ fn j1_common_f32(ix: u32, x: f32, is_y1: bool, sign: bool): f32 {
 
 /// First order Bessel function of the first kind (f32).
 pub fn j1_f32(x: f32): f32 {
-    var z: f32 = f32(0.0)
-    var r: f32 = f32(0.0)
-    var s: f32 = f32(0.0)
+    var z = f32(0.0)
+    var r = f32(0.0)
+    var s = f32(0.0)
     var ix: u32 = bits32(x)
     const sign: bool = ix >> 31 != 0
     ix = ix & 0x7fffffff
@@ -2571,9 +2571,9 @@ pub fn j1_f32(x: f32): f32 {
 /// First order Bessel function of the second kind (f32).
 /// y1_f32(0) is -inf, negative arguments give NaN.
 pub fn y1_f32(x: f32): f32 {
-    var z: f32 = f32(0.0)
-    var u: f32 = f32(0.0)
-    var v: f32 = f32(0.0)
+    var z = f32(0.0)
+    var u = f32(0.0)
+    var v = f32(0.0)
     const ix: u32 = bits32(x)
     if (ix & 0x7fffffff) == 0 {
         return f32(-1.0) / f32(0.0)
@@ -2650,12 +2650,12 @@ fn qone_f32(x: f32): f32 {
 pub fn jn_f32(n: i32, x_in: f32): f32 {
     var x = x_in
     var ix: u32 = bits32(x)
-    var nm1: i32 = 0
+    var nm1 = 0
     var sign: bool = ix >> 31 != 0
-    var i: i32 = 0
-    var a: f32 = f32(0.0)
-    var b: f32 = f32(0.0)
-    var temp: f32 = f32(0.0)
+    var i = 0
+    var a = f32(0.0)
+    var b = f32(0.0)
+    var temp = f32(0.0)
     ix = ix & 0x7fffffff
     if ix > 0x7f800000 {
         // NaN.
@@ -2712,13 +2712,13 @@ pub fn jn_f32(n: i32, x_in: f32): f32 {
     } else {
         // Backward recurrence, as in the f64 path; Q(k) > 1e4
         // is enough terms for f32.
-        var t: f32 = f32(0.0)
+        var t = f32(0.0)
         var q0: f32
         var q1: f32
         var w: f32
         var h: f32
         var z: f32
-        var tmp: f32 = f32(0.0)
+        var tmp = f32(0.0)
         var nf: f32
         var k: i32
         nf = f32(nm1) + f32(1.0)
@@ -2789,12 +2789,12 @@ pub fn jn_f32(n: i32, x_in: f32): f32 {
 pub fn yn_f32(n: i32, x: f32): f32 {
     var ix: u32 = bits32(x)
     var ib: u32 = 0
-    var nm1: i32 = 0
+    var nm1 = 0
     var sign: bool = ix >> 31 != 0
-    var i: i32 = 0
-    var a: f32 = f32(0.0)
-    var b: f32 = f32(0.0)
-    var temp: f32 = f32(0.0)
+    var i = 0
+    var a = f32(0.0)
+    var b = f32(0.0)
+    var temp = f32(0.0)
     ix = ix & 0x7fffffff
     if ix > 0x7f800000 {
         // NaN.

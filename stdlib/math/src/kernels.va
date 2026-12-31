@@ -30,12 +30,12 @@ const cast = @import("./support/cast")
 // 2^-58 in sin(x)/x, and sin(x+y) ~ sin(x) + (1 - x*x/2)*y,
 // rearranged as in upstream for accuracy. Callers return
 // sin(-0) = -0 without calling here.
-const KSIN_S1: f64 = -1.66666666666666324348e-01 // 0xBFC55555, 0x55555549
-const KSIN_S2: f64 = 8.33333333332248946124e-03 // 0x3F811111, 0x1110F8A6
-const KSIN_S3: f64 = -1.98412698298579493134e-04 // 0xBF2A01A0, 0x19C161D5
-const KSIN_S4: f64 = 2.75573137070700676789e-06 // 0x3EC71DE3, 0x57B1FE7D
-const KSIN_S5: f64 = -2.50507602534068634195e-08 // 0xBE5AE5E6, 0x8A2B9CEB
-const KSIN_S6: f64 = 1.58969099521155010221e-10 // 0x3DE5D93A, 0x5ACFD57C
+const KSIN_S1 = -1.66666666666666324348e-01 // 0xBFC55555, 0x55555549
+const KSIN_S2 = 8.33333333332248946124e-03 // 0x3F811111, 0x1110F8A6
+const KSIN_S3 = -1.98412698298579493134e-04 // 0xBF2A01A0, 0x19C161D5
+const KSIN_S4 = 2.75573137070700676789e-06 // 0x3EC71DE3, 0x57B1FE7D
+const KSIN_S5 = -2.50507602534068634195e-08 // 0xBE5AE5E6, 0x8A2B9CEB
+const KSIN_S6 = 1.58969099521155010221e-10 // 0x3DE5D93A, 0x5ACFD57C
 
 pub(package) fn k_sin(x: f64, y: f64, iy: i32): f64 {
     const z = x * x
@@ -47,10 +47,10 @@ pub(package) fn k_sin(x: f64, y: f64, iy: i32): f64 {
 }
 
 // |sin(x)/x - s(x)| < 2**-37.5 on ~[-pi/4, pi/4].
-const KSINF_S1: f64 = -0.166666666416265235595
-const KSINF_S2: f64 = 0.0083333293858894631756
-const KSINF_S3: f64 = -0.000198393348360966317347
-const KSINF_S4: f64 = 0.0000027183114939898219064
+const KSINF_S1 = -0.166666666416265235595
+const KSINF_S2 = 0.0083333293858894631756
+const KSINF_S3 = -0.000198393348360966317347
+const KSINF_S4 = 0.0000027183114939898219064
 
 pub(package) fn k_sinf(x: f64): f32 {
     const z = x * x
@@ -64,12 +64,12 @@ pub(package) fn k_sinf(x: f64): f32 {
 // cos(x) is approximated by a polynomial of degree 14 with remez
 // error at most 2^-58; cos(x+y) ~ cos(x) - x*y, rearranged with
 // the exact correction term tmp so 1 - x*x/2 = w + tmp exactly.
-const KCOS_C1: f64 = 4.16666666666666019037e-02 // 0x3FA55555, 0x5555554C
-const KCOS_C2: f64 = -1.38888888888741095749e-03 // 0xBF56C16C, 0x16C15177
-const KCOS_C3: f64 = 2.48015872894767294178e-05 // 0x3EFA01A0, 0x19CB1590
-const KCOS_C4: f64 = -2.75573143513906633035e-07 // 0xBE927E4F, 0x809C52AD
-const KCOS_C5: f64 = 2.08757232129817482790e-09 // 0x3E21EE9E, 0xBDB4B1C4
-const KCOS_C6: f64 = -1.13596475577881948265e-11 // 0xBDA8FAE9, 0xBE8838D4
+const KCOS_C1 = 4.16666666666666019037e-02 // 0x3FA55555, 0x5555554C
+const KCOS_C2 = -1.38888888888741095749e-03 // 0xBF56C16C, 0x16C15177
+const KCOS_C3 = 2.48015872894767294178e-05 // 0x3EFA01A0, 0x19CB1590
+const KCOS_C4 = -2.75573143513906633035e-07 // 0xBE927E4F, 0x809C52AD
+const KCOS_C5 = 2.08757232129817482790e-09 // 0x3E21EE9E, 0xBDB4B1C4
+const KCOS_C6 = -1.13596475577881948265e-11 // 0xBDA8FAE9, 0xBE8838D4
 
 pub(package) fn k_cos(x: f64, y: f64): f64 {
     const z = x * x
@@ -82,10 +82,10 @@ pub(package) fn k_cos(x: f64, y: f64): f64 {
 }
 
 // |cos(x) - c(x)| < 2**-34.1 on ~[-pi/4, pi/4].
-const KCOSF_C0: f64 = -0.499999997251031003120
-const KCOSF_C1: f64 = 0.0416666233237390631894
-const KCOSF_C2: f64 = -0.00138867637746099294692
-const KCOSF_C3: f64 = 0.0000243904487962774090654
+const KCOSF_C0 = -0.499999997251031003120
+const KCOSF_C1 = 0.0416666233237390631894
+const KCOSF_C2 = -0.00138867637746099294692
+const KCOSF_C3 = 0.0000243904487962774090654
 
 pub(package) fn k_cosf(x: f64): f32 {
     const z = x * x
@@ -115,8 +115,8 @@ const KTAN_T: [13]f64 = [
     -1.85586374855275456654e-05,
     2.59073051863633712884e-05,
 ]
-const KTAN_PIO4: f64 = 7.85398163397448278999e-01 // 3FE921FB, 54442D18
-const KTAN_PIO4_LO: f64 = 3.06161699786838301793e-17 // 3C81A626, 33145C07
+const KTAN_PIO4 = 7.85398163397448278999e-01 // 3FE921FB, 54442D18
+const KTAN_PIO4_LO = 3.06161699786838301793e-17 // 3C81A626, 33145C07
 
 fn zero_low_word(x: f64): f64 {
     const b: u64 = @bit_cast(x)
@@ -914,10 +914,10 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
     const x1p24: f64 = @bit_cast(u64(0x4170000000000000))
     const x1p_24: f64 = @bit_cast(u64(0x3e70000000000000))
     const nx = i32(x.len)
-    var fw: f64 = 0.0
-    var n: i32 = 0
-    var ih: i32 = 0
-    var z: f64 = 0.0
+    var fw = 0.0
+    var n = 0
+    var ih = 0
+    var z = 0.0
     var f: [20]f64 = [
         0.0,
         0.0,
@@ -1018,7 +1018,7 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
     // Recompute loop: distill q into iq, extract n, and if the
     // fraction cancels to zero, extend with more ipio2 terms.
     while true {
-        var i: i32 = 0
+        var i = 0
         z = q[jz]
         var jj = jz
         while jj >= 1 {
@@ -1046,7 +1046,7 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
         if ih > 0 {
             // q > 0.5: compute 1-q.
             n += 1
-            var carry: i32 = 0
+            var carry = 0
             for ii in 0..jz {
                 const jv2 = iq[ii]
                 if carry == 0 {
@@ -1070,7 +1070,7 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
         // Check if recomputation is needed.
         var recompute = false
         if z == 0.0 {
-            var jsum: i32 = 0
+            var jsum = 0
             var ii = jz - 1
             while ii >= jk {
                 jsum |= iq[ii]
@@ -1078,7 +1078,7 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
             }
             if jsum == 0 {
                 // Need recomputation with k more terms.
-                var k: i32 = 1
+                var k = 1
                 while iq[jk - k] == 0 { k += 1 }
                 for ii2 in jz + 1..=jz + k {
                     f[jx + ii2] = f64(IPIO2[jv + ii2])
@@ -1125,7 +1125,7 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
     ii = jz
     while ii >= 0 {
         fw = 0.0
-        var k: i32 = 0
+        var k = 0
         while k <= jp && k <= jz - ii {
             fw += PIO2_CHUNKS[k] * q[ii + k]
             k += 1
@@ -1192,15 +1192,15 @@ pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f
 // rem_pio2: remainder of x modulo pi/2 in y0+y1, using
 // rem_pio2_large for large x. Caller must handle the case when
 // reduction is not needed: |x| ~<= pi/4.
-const REM_EPS: f64 = 2.2204460492503131e-16
+const REM_EPS = 2.2204460492503131e-16
 const REM_TO_INT: f64 = 1.5 / REM_EPS
-const REM_INV_PIO2: f64 = 6.36619772367581382433e-01 // 0x3FE45F30, 0x6DC9C883, 53 bits of 2/pi
-const REM_PIO2_1: f64 = 1.57079632673412561417e+00 // 0x3FF921FB, 0x54400000, first 33 bits of pi/2
-const REM_PIO2_1T: f64 = 6.07710050650619224932e-11 // pi/2 - PIO2_1
-const REM_PIO2_2: f64 = 6.07710050630396597660e-11 // second 33 bits of pi/2
-const REM_PIO2_2T: f64 = 2.02226624879595063154e-21 // pi/2 - (PIO2_1+PIO2_2)
-const REM_PIO2_3: f64 = 2.02226624871116645580e-21 // third 33 bits of pi/2
-const REM_PIO2_3T: f64 = 8.47842766036889956997e-32 // pi/2 - (PIO2_1+PIO2_2+PIO2_3)
+const REM_INV_PIO2 = 6.36619772367581382433e-01 // 0x3FE45F30, 0x6DC9C883, 53 bits of 2/pi
+const REM_PIO2_1 = 1.57079632673412561417e+00 // 0x3FF921FB, 0x54400000, first 33 bits of pi/2
+const REM_PIO2_1T = 6.07710050650619224932e-11 // pi/2 - PIO2_1
+const REM_PIO2_2 = 6.07710050630396597660e-11 // second 33 bits of pi/2
+const REM_PIO2_2T = 2.02226624879595063154e-21 // pi/2 - (PIO2_1+PIO2_2)
+const REM_PIO2_3 = 2.02226624871116645580e-21 // third 33 bits of pi/2
+const REM_PIO2_3T = 8.47842766036889956997e-32 // pi/2 - (PIO2_1+PIO2_2+PIO2_3)
 
 fn rem_pio2_medium(x: f64, ix: u32): [i32, f64, f64] {
     // rint(x/(pi/2)), assume round-to-nearest.
@@ -1320,7 +1320,7 @@ pub(package) fn rem_pio2(x: f64): [i32, f64, f64] {
     }
     tx[2] = z
     // Skip zero terms; first term is nonzero.
-    var i: i32 = 2
+    var i = 2
     while i != 0 && tx[i] == 0.0 { i -= 1 }
     const r = rem_pio2_large(tx[0..i + 1], i32(ix >> 20) - (0x3ff + 23), 1)
     if sign != 0 { return [-r.0, -r.1, -r.2] }
@@ -1331,9 +1331,9 @@ pub(package) fn rem_pio2(x: f64): [i32, f64, f64] {
 // using rem_pio2_large for large x. 25+53 bit pi is good enough
 // for medium size.
 const REMF_TOINT: f64 = 1.5 / 2.2204460492503131e-16
-const REMF_INV_PIO2: f64 = 6.36619772367581382433e-01 // 53 bits of 2/pi
-const REMF_PIO2_1: f64 = 1.57079631090164184570e+00 // first 25 bits of pi/2
-const REMF_PIO2_1T: f64 = 1.58932547735281966916e-08 // pi/2 - pio2_1
+const REMF_INV_PIO2 = 6.36619772367581382433e-01 // 53 bits of 2/pi
+const REMF_PIO2_1 = 1.57079631090164184570e+00 // first 25 bits of pi/2
+const REMF_PIO2_1T = 1.58932547735281966916e-08 // pi/2 - pio2_1
 
 pub(package) fn rem_pio2f(x: f32): [i32, f64] {
     const x64 = f64(x)

@@ -165,7 +165,7 @@ pub fn tanh(x_in: f64): f64 {
     ui = ui & 0x7fffffffffffffff
     const x = from_bits64(ui)
     const w = u32(ui >> 32)
-    var t: f64 = 0.0
+    var t = 0.0
     if w > 0x3fe193ea {
         // |x| > log(3)/2 ~= 0.5493, or NaN.
         if w > 0x40340000 {
@@ -199,7 +199,7 @@ pub fn tanh_f32(x_in: f32): f32 {
     ix = ix & 0x7fffffff
     const x = from_bits32(ix)
     const w = ix
-    var t: f32 = f32(0.0)
+    var t = f32(0.0)
     if w > 0x3f0c9f54 {
         // |x| > log(3)/2 ~= 0.5493, or NaN.
         if w > 0x41200000 {
@@ -230,7 +230,7 @@ pub fn tanh_f32(x_in: f32): f32 {
 // ----------------------------------------------------------------
 
 /// ln(2), exact bits 0x3fe62e42fefa39ef.
-const LN2: f64 = 0x1.62e42fefa39efp-1
+const LN2 = 0x1.62e42fefa39efp-1
 
 /// Inverse hyperbolic sine: sign(x) * log(|x| + sqrt(x*x + 1)),
 /// rearranged per range so nothing overflows or cancels.

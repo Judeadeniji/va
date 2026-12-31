@@ -426,13 +426,13 @@ pub fn cbrt(x: f64): f64 {
         -0x1.4dc30b1a1ddbap-3,
         0x1.7a8d3e4ec9b07p-6,
     ]
-    const u0: f64 = 0x1.5555555555555p-2
-    const u1: f64 = 0x1.c71c71c71c71cp-3
+    const u0 = 0x1.5555555555555p-2
+    const u1 = 0x1.c71c71c71c71cp-3
     const rsc: [6]f64 = [1.0, -1.0, 0.5, -0.5, 0.25, -0.25]
     // Rounding offset for round-to-nearest, upstream `off[0]`.
     // Directed roundings use other entries upstream and are not
     // ported (see file header).
-    const off: f64 = 0x1p-53
+    const off = 0x1p-53
 
     const hx = traits.to_bits(f64, u64, x)
     var mant = hx & traits.sig_mask(f64, u64)
@@ -597,7 +597,7 @@ pub fn cbrt_f32(x: f32): f32 {
 fn hypot_overflow(): f64 {
     // Upstream sets errno = ERANGE here; VA reports range
     // results through the returned value alone.
-    const z: f64 = 0x1.fffffffffffffp1023
+    const z = 0x1.fffffffffffffp1023
     return z + z
 }
 
@@ -617,7 +617,7 @@ fn hypot_hard(x: f64, y: f64): f64 {
     const be = i32(xi >> 52)
     const le = i32(yi >> 52)
     const ri = traits.to_bits(f64, u64, sqrt(x * x + y * y))
-    const bs: i32 = 2
+    const bs = 2
     var rm = ri & 0x000fffffffffffff
     var re = i32(ri >> 52) - 0x3ff
     rm = rm | u64(1) << 52

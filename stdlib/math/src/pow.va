@@ -31,7 +31,7 @@ const roots = @import("./roots")
 
 fn hi_word(x: f64): i32 {
     const b: u64 = @bit_cast(x)
-    const hi: u32 = u32(b >> 32)
+    const hi = u32(b >> 32)
     const s: i32 = @bit_cast(hi)
     return s
 }
@@ -56,31 +56,31 @@ fn set_lo_word_zero(x: f64): f64 {
 const POW_BP: [2]f64 = [1.0, 1.5]
 const POW_DP_H: [2]f64 = [0.0, 0x1.2b8034p-1]
 const POW_DP_L: [2]f64 = [0.0, 0x1.cfdeb43cfd006p-27]
-const POW_TWO53: f64 = 0x1p53
-const POW_HUGE: f64 = 0x1.7e43c8800759cp+996
-const POW_TINY: f64 = 0x1.56e1fc2f8f359p-997
+const POW_TWO53 = 0x1p53
+const POW_HUGE = 0x1.7e43c8800759cp+996
+const POW_TINY = 0x1.56e1fc2f8f359p-997
 // Polynomial coefficients for (3/2)*(log(x) - 2s - 2/3*s^3).
-const POW_L1: f64 = 0x1.3333333333303p-1
-const POW_L2: f64 = 0x1.b6db6db6fabffp-2
-const POW_L3: f64 = 0x1.55555518f264dp-2
-const POW_L4: f64 = 0x1.17460a91d4101p-2
-const POW_L5: f64 = 0x1.d864a93c9db65p-3
-const POW_L6: f64 = 0x1.a7e284a454eefp-3
-const POW_P1: f64 = 0x1.555555555553ep-3
-const POW_P2: f64 = -0x1.6c16c16bebd93p-9
-const POW_P3: f64 = 0x1.1566aaf25de2cp-14
-const POW_P4: f64 = -0x1.bbd41c5d26bf1p-20
-const POW_P5: f64 = 0x1.6376972bea4d0p-25
-const POW_LG2: f64 = 0x1.62e42fefa39efp-1
-const POW_LG2_H: f64 = 0x1.62e43p-1
-const POW_LG2_L: f64 = -0x1.05c610ca86c39p-29
-const POW_OVT: f64 = 0x1.71547652b82fep-54
-const POW_CP: f64 = 0x1.ec709dc3a03fdp-1
-const POW_CP_H: f64 = 0x1.ec709ep-1
-const POW_CP_L: f64 = -0x1.e2fe0145b01f5p-28
-const POW_IVLN2: f64 = 0x1.71547652b82fep+0
-const POW_IVLN2_H: f64 = 0x1.715476p+0
-const POW_IVLN2_L: f64 = 0x1.4ae0bf85ddf44p-26
+const POW_L1 = 0x1.3333333333303p-1
+const POW_L2 = 0x1.b6db6db6fabffp-2
+const POW_L3 = 0x1.55555518f264dp-2
+const POW_L4 = 0x1.17460a91d4101p-2
+const POW_L5 = 0x1.d864a93c9db65p-3
+const POW_L6 = 0x1.a7e284a454eefp-3
+const POW_P1 = 0x1.555555555553ep-3
+const POW_P2 = -0x1.6c16c16bebd93p-9
+const POW_P3 = 0x1.1566aaf25de2cp-14
+const POW_P4 = -0x1.bbd41c5d26bf1p-20
+const POW_P5 = 0x1.6376972bea4d0p-25
+const POW_LG2 = 0x1.62e42fefa39efp-1
+const POW_LG2_H = 0x1.62e43p-1
+const POW_LG2_L = -0x1.05c610ca86c39p-29
+const POW_OVT = 0x1.71547652b82fep-54
+const POW_CP = 0x1.ec709dc3a03fdp-1
+const POW_CP_H = 0x1.ec709ep-1
+const POW_CP_L = -0x1.e2fe0145b01f5p-28
+const POW_IVLN2 = 0x1.71547652b82fep+0
+const POW_IVLN2_H = 0x1.715476p+0
+const POW_IVLN2_L = 0x1.4ae0bf85ddf44p-26
 
 /// Returns `x` to the power of `y`.
 pub fn pow(x: f64, y: f64): f64 {
@@ -101,7 +101,7 @@ pub fn pow(x: f64, y: f64): f64 {
 
     // Determine if y is an odd/even integer when x < 0:
     // yisint = 0 not an integer, 1 odd, 2 even.
-    var yisint: i32 = 0
+    var yisint = 0
     if hx < 0 {
         if iy >= 0x43400000 { yisint = 2 } else if iy >= 0x3ff00000 {
             const k = (iy >> 20) - 0x3ff
@@ -146,14 +146,14 @@ pub fn pow(x: f64, y: f64): f64 {
         return z
     }
 
-    var s: f64 = 1.0
+    var s = 1.0
     if hx < 0 {
         if yisint == 0 { return 0.0 / 0.0 }
         if yisint == 1 { s = -1.0 }
     }
 
-    var t1: f64 = 0.0
-    var t2: f64 = 0.0
+    var t1 = 0.0
+    var t2 = 0.0
     if iy > 0x41e00000 {
         // |y| > 2^31.
         if iy > 0x43f00000 {
@@ -184,7 +184,7 @@ pub fn pow(x: f64, y: f64): f64 {
         t1 = set_lo_word_zero(u + v)
         t2 = v - (t1 - u)
     } else {
-        var n: i32 = 0
+        var n = 0
         if ix < 0x00100000 {
             // Subnormal x.
             ax = ax * POW_TWO53
@@ -250,7 +250,7 @@ pub fn pow(x: f64, y: f64): f64 {
     // Compute 2**(p_h + p_l).
     const i_abs = j & 0x7fffffff
     var k = (i_abs >> 20) - 0x3ff
-    var n: i32 = 0
+    var n = 0
     if i_abs > 0x3fe00000 {
         // |z| > 0.5: n = [z + 0.5].
         n = j + (0x00100000 >> k + 1)
@@ -278,30 +278,30 @@ pub fn pow(x: f64, y: f64): f64 {
 const POWF_BP: [2]f32 = [f32(1.0), f32(1.5)]
 const POWF_DP_H: [2]f32 = [f32(0.0), f32(0x1.2b8p-1)]
 const POWF_DP_L: [2]f32 = [f32(0.0), f32(0x1.a39fb8p-20)]
-const POWF_TWO24: f32 = f32(0x1p24)
-const POWF_HUGE: f32 = f32(0x1.93e594p+99)
-const POWF_TINY: f32 = f32(0x1.4484cp-100)
-const POWF_L1: f32 = f32(0x1.333334p-1)
-const POWF_L2: f32 = f32(0x1.b6db6ep-2)
-const POWF_L3: f32 = f32(0x1.555556p-2)
-const POWF_L4: f32 = f32(0x1.17460ap-2)
-const POWF_L5: f32 = f32(0x1.d864aap-3)
-const POWF_L6: f32 = f32(0x1.a7e284p-3)
-const POWF_P1: f32 = f32(0x1.555556p-3)
-const POWF_P2: f32 = f32(-0x1.6c16c2p-9)
-const POWF_P3: f32 = f32(0x1.1566aap-14)
-const POWF_P4: f32 = f32(-0x1.bbd41cp-20)
-const POWF_P5: f32 = f32(0x1.637698p-25)
-const POWF_LG2: f32 = f32(0x1.62e43p-1)
-const POWF_LG2_H: f32 = f32(0x1.62e4p-1)
-const POWF_LG2_L: f32 = f32(0x1.7f7d18p-20)
-const POWF_OVT: f32 = f32(0x1.715478p-25)
-const POWF_CP: f32 = f32(0x1.ec709ep-1)
-const POWF_CP_H: f32 = f32(0x1.ec8p-1)
-const POWF_CP_L: f32 = f32(-0x1.ec478cp-14)
-const POWF_IVLN2: f32 = f32(0x1.715476p+0)
-const POWF_IVLN2_H: f32 = f32(0x1.7154p+0)
-const POWF_IVLN2_L: f32 = f32(0x1.d94aep-18)
+const POWF_TWO24 = f32(0x1p24)
+const POWF_HUGE = f32(0x1.93e594p+99)
+const POWF_TINY = f32(0x1.4484cp-100)
+const POWF_L1 = f32(0x1.333334p-1)
+const POWF_L2 = f32(0x1.b6db6ep-2)
+const POWF_L3 = f32(0x1.555556p-2)
+const POWF_L4 = f32(0x1.17460ap-2)
+const POWF_L5 = f32(0x1.d864aap-3)
+const POWF_L6 = f32(0x1.a7e284p-3)
+const POWF_P1 = f32(0x1.555556p-3)
+const POWF_P2 = f32(-0x1.6c16c2p-9)
+const POWF_P3 = f32(0x1.1566aap-14)
+const POWF_P4 = f32(-0x1.bbd41cp-20)
+const POWF_P5 = f32(0x1.637698p-25)
+const POWF_LG2 = f32(0x1.62e43p-1)
+const POWF_LG2_H = f32(0x1.62e4p-1)
+const POWF_LG2_L = f32(0x1.7f7d18p-20)
+const POWF_OVT = f32(0x1.715478p-25)
+const POWF_CP = f32(0x1.ec709ep-1)
+const POWF_CP_H = f32(0x1.ec8p-1)
+const POWF_CP_L = f32(-0x1.ec478cp-14)
+const POWF_IVLN2 = f32(0x1.715476p+0)
+const POWF_IVLN2_H = f32(0x1.7154p+0)
+const POWF_IVLN2_L = f32(0x1.d94aep-18)
 
 fn bits32(x: f32): u32 {
     const b: u32 = @bit_cast(x)
@@ -326,7 +326,7 @@ pub fn pow_f32(x: f32, y: f32): f32 {
     if hx == 0x3f800000 { return f32(1.0) }
     if ix > 0x7f800000 || iy > 0x7f800000 { return x + y }
 
-    var yisint: i32 = 0
+    var yisint = 0
     if hx < 0 {
         if iy >= 0x4b800000 { yisint = 2 } else if iy >= 0x3f800000 {
             const k = (iy >> 23) - 0x7f
@@ -362,14 +362,14 @@ pub fn pow_f32(x: f32, y: f32): f32 {
         return z
     }
 
-    var sn: f32 = f32(1.0)
+    var sn = f32(1.0)
     if hx < 0 {
         if yisint == 0 { return f32(0.0) / f32(0.0) }
         if yisint == 1 { sn = f32(-1.0) }
     }
 
-    var t1: f32 = f32(0.0)
-    var t2: f32 = f32(0.0)
+    var t1 = f32(0.0)
+    var t2 = f32(0.0)
     if iy > 0x4d000000 {
         // |y| > 2^27.
         if ix < 0x3f7ffff8 {
@@ -387,7 +387,7 @@ pub fn pow_f32(x: f32, y: f32): f32 {
         t1 = from_bits32(bits32(u + v) & 0xfffff000)
         t2 = v - (t1 - u)
     } else {
-        var n: i32 = 0
+        var n = 0
         if ix < 0x00800000 {
             ax = ax * POWF_TWO24
             n = n - 24
@@ -444,7 +444,7 @@ pub fn pow_f32(x: f32, y: f32): f32 {
 
     const i_abs = j & 0x7fffffff
     var k = (i_abs >> 23) - 0x7f
-    var n: i32 = 0
+    var n = 0
     if i_abs > 0x3f000000 {
         n = j + (0x00800000 >> k + 1)
         k = ((n & 0x7fffffff) >> 23) - 0x7f

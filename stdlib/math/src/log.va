@@ -225,18 +225,18 @@ fn dsig_add(self_in: DSig, b_in: DSig): DSig {
 /// Natural logarithm of x.
 pub fn log(x_in: f64): f64 {
     var x = x_in
-    const ln2_hi: f64 = 0x1.62e42feep-1
-    const ln2_lo: f64 = 0x1.a39ef35793c76p-33
-    const lg1: f64 = 0x1.5555555555593p-1
-    const lg2: f64 = 0x1.999999997fa04p-2
-    const lg3: f64 = 0x1.2492494229359p-2
-    const lg4: f64 = 0x1.c71c51d8e78afp-3
-    const lg5: f64 = 0x1.7466496cb03dep-3
-    const lg6: f64 = 0x1.39a09d078c69fp-3
-    const lg7: f64 = 0x1.2f112df3e5244p-3
+    const ln2_hi = 0x1.62e42feep-1
+    const ln2_lo = 0x1.a39ef35793c76p-33
+    const lg1 = 0x1.5555555555593p-1
+    const lg2 = 0x1.999999997fa04p-2
+    const lg3 = 0x1.2492494229359p-2
+    const lg4 = 0x1.c71c51d8e78afp-3
+    const lg5 = 0x1.7466496cb03dep-3
+    const lg6 = 0x1.39a09d078c69fp-3
+    const lg7 = 0x1.2f112df3e5244p-3
     var ui = bits64(x)
     var hx = u32(ui >> 32)
-    var k: i32 = 0
+    var k = 0
     if hx < 0x00100000 || hx >> 31 != 0 {
         if ui << 1 == 0 { return -1.0 / (x * x) }
         if hx >> 31 != 0 { return (x - x) / 0.0 }
@@ -267,14 +267,14 @@ pub fn log(x_in: f64): f64 {
 /// Natural logarithm of x (f32).
 pub fn log_f32(x_in: f32): f32 {
     var x = x_in
-    const ln2_hi: f32 = f32(0x1.62e3p-1)
-    const ln2_lo: f32 = f32(0x1.2fefa2p-17)
-    const lg1: f32 = f32(0x1.555554p-1)
-    const lg2: f32 = f32(0x1.999c26p-2)
-    const lg3: f32 = f32(0x1.23d3dcp-2)
-    const lg4: f32 = f32(0x1.f13c4cp-3)
+    const ln2_hi = f32(0x1.62e3p-1)
+    const ln2_lo = f32(0x1.2fefa2p-17)
+    const lg1 = f32(0x1.555554p-1)
+    const lg2 = f32(0x1.999c26p-2)
+    const lg3 = f32(0x1.23d3dcp-2)
+    const lg4 = f32(0x1.f13c4cp-3)
     var ix = bits32(x)
-    var k: i32 = 0
+    var k = 0
     if ix < 0x00800000 || ix >> 31 != 0 {
         if ix << 1 == 0 { return f32(-1.0) / (x * x) }
         if ix >> 31 != 0 { return (x - x) / f32(0.0) }
@@ -302,18 +302,18 @@ pub fn log_f32(x_in: f32): f32 {
 /// (f - f*f/2 + r)/log(2) + k combined in extra precision.
 pub fn log2(x_in: f64): f64 {
     var x = x_in
-    const ivln2hi: f64 = 0x1.71547652p+0
-    const ivln2lo: f64 = 0x1.705fc2eefa2p-33
-    const lg1: f64 = 0x1.5555555555593p-1
-    const lg2: f64 = 0x1.999999997fa04p-2
-    const lg3: f64 = 0x1.2492494229359p-2
-    const lg4: f64 = 0x1.c71c51d8e78afp-3
-    const lg5: f64 = 0x1.7466496cb03dep-3
-    const lg6: f64 = 0x1.39a09d078c69fp-3
-    const lg7: f64 = 0x1.2f112df3e5244p-3
+    const ivln2hi = 0x1.71547652p+0
+    const ivln2lo = 0x1.705fc2eefa2p-33
+    const lg1 = 0x1.5555555555593p-1
+    const lg2 = 0x1.999999997fa04p-2
+    const lg3 = 0x1.2492494229359p-2
+    const lg4 = 0x1.c71c51d8e78afp-3
+    const lg5 = 0x1.7466496cb03dep-3
+    const lg6 = 0x1.39a09d078c69fp-3
+    const lg7 = 0x1.2f112df3e5244p-3
     var ui = bits64(x)
     var hx = u32(ui >> 32)
-    var k: i32 = 0
+    var k = 0
     if hx < 0x00100000 || hx >> 31 != 0 {
         if ui << 1 == 0 { return -1.0 / (x * x) }
         if hx >> 31 != 0 { return (x - x) / 0.0 }
@@ -351,14 +351,14 @@ pub fn log2(x_in: f64): f64 {
 /// Base-2 logarithm of x (f32).
 pub fn log2_f32(x_in: f32): f32 {
     var x = x_in
-    const ivln2hi: f32 = f32(0x1.716p+0)
-    const ivln2lo: f32 = f32(-0x1.7135a8p-13)
-    const lg1: f32 = f32(0x1.555554p-1)
-    const lg2: f32 = f32(0x1.999c26p-2)
-    const lg3: f32 = f32(0x1.23d3dcp-2)
-    const lg4: f32 = f32(0x1.f13c4cp-3)
+    const ivln2hi = f32(0x1.716p+0)
+    const ivln2lo = f32(-0x1.7135a8p-13)
+    const lg1 = f32(0x1.555554p-1)
+    const lg2 = f32(0x1.999c26p-2)
+    const lg3 = f32(0x1.23d3dcp-2)
+    const lg4 = f32(0x1.f13c4cp-3)
     var ix = bits32(x)
-    var k: i32 = 0
+    var k = 0
     if ix < 0x00800000 || ix >> 31 != 0 {
         if ix << 1 == 0 { return f32(-1.0) / (x * x) }
         if ix >> 31 != 0 { return (x - x) / f32(0.0) }
@@ -388,20 +388,20 @@ pub fn log2_f32(x_in: f32): f32 {
 /// (f - f*f/2 + r)/log(10) + k*log10(2) in extra precision.
 pub fn log10(x_in: f64): f64 {
     var x = x_in
-    const ivln10hi: f64 = 0x1.bcb7b152p-2
-    const ivln10lo: f64 = 0x1.b9438ca9aadd5p-36
-    const log10_2hi: f64 = 0x1.34413509f6p-2
-    const log10_2lo: f64 = 0x1.9fef311f12b36p-42
-    const lg1: f64 = 0x1.5555555555593p-1
-    const lg2: f64 = 0x1.999999997fa04p-2
-    const lg3: f64 = 0x1.2492494229359p-2
-    const lg4: f64 = 0x1.c71c51d8e78afp-3
-    const lg5: f64 = 0x1.7466496cb03dep-3
-    const lg6: f64 = 0x1.39a09d078c69fp-3
-    const lg7: f64 = 0x1.2f112df3e5244p-3
+    const ivln10hi = 0x1.bcb7b152p-2
+    const ivln10lo = 0x1.b9438ca9aadd5p-36
+    const log10_2hi = 0x1.34413509f6p-2
+    const log10_2lo = 0x1.9fef311f12b36p-42
+    const lg1 = 0x1.5555555555593p-1
+    const lg2 = 0x1.999999997fa04p-2
+    const lg3 = 0x1.2492494229359p-2
+    const lg4 = 0x1.c71c51d8e78afp-3
+    const lg5 = 0x1.7466496cb03dep-3
+    const lg6 = 0x1.39a09d078c69fp-3
+    const lg7 = 0x1.2f112df3e5244p-3
     var ui = bits64(x)
     var hx = u32(ui >> 32)
-    var k: i32 = 0
+    var k = 0
     if hx < 0x00100000 || hx >> 31 != 0 {
         if ui << 1 == 0 { return -1.0 / (x * x) }
         if hx >> 31 != 0 { return (x - x) / 0.0 }
@@ -439,16 +439,16 @@ pub fn log10(x_in: f64): f64 {
 /// Base-10 logarithm of x (f32).
 pub fn log10_f32(x_in: f32): f32 {
     var x = x_in
-    const ivln10hi: f32 = f32(0x1.bccp-2)
-    const ivln10lo: f32 = f32(-0x1.09d5b2p-15)
-    const log10_2hi: f32 = f32(0x1.3441p-2)
-    const log10_2lo: f32 = f32(0x1.a84fb6p-21)
-    const lg1: f32 = f32(0x1.555554p-1)
-    const lg2: f32 = f32(0x1.999c26p-2)
-    const lg3: f32 = f32(0x1.23d3dcp-2)
-    const lg4: f32 = f32(0x1.f13c4cp-3)
+    const ivln10hi = f32(0x1.bccp-2)
+    const ivln10lo = f32(-0x1.09d5b2p-15)
+    const log10_2hi = f32(0x1.3441p-2)
+    const log10_2lo = f32(0x1.a84fb6p-21)
+    const lg1 = f32(0x1.555554p-1)
+    const lg2 = f32(0x1.999c26p-2)
+    const lg3 = f32(0x1.23d3dcp-2)
+    const lg4 = f32(0x1.f13c4cp-3)
     var ix = bits32(x)
-    var k: i32 = 0
+    var k = 0
     if ix < 0x00800000 || ix >> 31 != 0 {
         if ix << 1 == 0 { return f32(-1.0) / (x * x) }
         if ix >> 31 != 0 { return (x - x) / f32(0.0) }
@@ -480,18 +480,18 @@ pub fn log10_f32(x_in: f32): f32 {
 /// added back. Special cases: NaN for x < -1, +inf for +inf,
 /// -inf for x = -1, the NaN itself for NaN input.
 pub fn log1p(x: f64): f64 {
-    const ln2_hi: f64 = 0x1.62e42feep-1
-    const ln2_lo: f64 = 0x1.a39ef35793c76p-33
-    const lg1: f64 = 0x1.5555555555593p-1
-    const lg2: f64 = 0x1.999999997fa04p-2
-    const lg3: f64 = 0x1.2492494229359p-2
-    const lg4: f64 = 0x1.c71c51d8e78afp-3
-    const lg5: f64 = 0x1.7466496cb03dep-3
-    const lg6: f64 = 0x1.39a09d078c69fp-3
-    const lg7: f64 = 0x1.2f112df3e5244p-3
+    const ln2_hi = 0x1.62e42feep-1
+    const ln2_lo = 0x1.a39ef35793c76p-33
+    const lg1 = 0x1.5555555555593p-1
+    const lg2 = 0x1.999999997fa04p-2
+    const lg3 = 0x1.2492494229359p-2
+    const lg4 = 0x1.c71c51d8e78afp-3
+    const lg5 = 0x1.7466496cb03dep-3
+    const lg6 = 0x1.39a09d078c69fp-3
+    const lg7 = 0x1.2f112df3e5244p-3
     var ui = bits64(x)
     const hx = u32(ui >> 32)
-    var k: i32 = 1
+    var k = 1
     var f = 0.0
     var c = 0.0
     if hx < 0x3fda827a || hx >> 31 != 0 {
@@ -539,15 +539,15 @@ pub fn log1p(x: f64): f64 {
 
 /// Natural logarithm of 1 + x (f32).
 pub fn log1p_f32(x: f32): f32 {
-    const ln2_hi: f32 = f32(0x1.62e3p-1)
-    const ln2_lo: f32 = f32(0x1.2fefa2p-17)
-    const lg1: f32 = f32(0x1.555554p-1)
-    const lg2: f32 = f32(0x1.999c26p-2)
-    const lg3: f32 = f32(0x1.23d3dcp-2)
-    const lg4: f32 = f32(0x1.f13c4cp-3)
+    const ln2_hi = f32(0x1.62e3p-1)
+    const ln2_lo = f32(0x1.2fefa2p-17)
+    const lg1 = f32(0x1.555554p-1)
+    const lg2 = f32(0x1.999c26p-2)
+    const lg3 = f32(0x1.23d3dcp-2)
+    const lg4 = f32(0x1.f13c4cp-3)
     var ui = bits32(x)
     const ix = ui
-    var k: i32 = 1
+    var k = 1
     var f = f32(0.0)
     var c = f32(0.0)
     if ix < 0x3ed413d0 || ix >> 31 != 0 {
@@ -702,8 +702,8 @@ pub fn log2p1(x: f64): f64 {
 
 // INVLOG2H + INVLOG2L approximates 1/log(2) with error below
 // 2^-109.53.
-const LOG2P1_INVLOG2H: f64 = 0x1.71547652b82fep+0
-const LOG2P1_INVLOG2L: f64 = 0x1.777d0ffda0d24p-56
+const LOG2P1_INVLOG2H = 0x1.71547652b82fep+0
+const LOG2P1_INVLOG2L = 0x1.777d0ffda0d24p-56
 
 /// Double-double approximation of log2(1+x) with error bound:
 /// |hi + lo - log2(1+x)| < err.
@@ -832,7 +832,7 @@ fn log2p1_accurate_small(x: f64): f64 {
         return entry.1 + entry.1 * 0x1p-54 * f64(del)
     }
     var h = exp_mod.fma64(LOG2P1_PACC[23], x, LOG2P1_PACC[22])
-    var i: i32 = 15
+    var i = 15
     while i >= 11 {
         h = exp_mod.fma64(h, x, LOG2P1_PACC[usize(i + 6)])
         i = i - 1
@@ -920,8 +920,8 @@ fn log2p1_log_fast(e_in: i32, v: u64): [f64, f64] {
     const ph = p.0
     const pl = p.1
     // e*log(2) split so e*LOG2_H is exact for |e| <= 1074.
-    const log2_h: f64 = 0x1.62e42fefa38p-1
-    const log2_l: f64 = 0x1.ef35793c7673p-45
+    const log2_h = 0x1.62e42fefa38p-1
+    const log2_l = 0x1.ef35793c7673p-45
     const ee = f64(e)
     const pair = exp_mod.fast_two_sum64(exp_mod.fma64(ee, log2_h, l1), z)
     const h = pair.0

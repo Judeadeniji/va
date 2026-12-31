@@ -97,16 +97,16 @@ pub(package) fn d_mul64(ah: f64, al: f64, bh: f64, bl: f64): [f64, f64] {
 /// about 709.78, underflow to zero below about -745.13.
 pub fn exp(x_in: f64): f64 {
     var x = x_in
-    const ln2hi: f64 = 0x1.62e42feep-1
-    const ln2lo: f64 = 0x1.a39ef35793c76p-33
-    const invln2: f64 = 0x1.71547652b82fep+0
-    const p1: f64 = 0x1.555555555553ep-3
-    const p2: f64 = -0x1.6c16c16bebd93p-9
-    const p3: f64 = 0x1.1566aaf25de2cp-14
-    const p4: f64 = -0x1.bbd41c5d26bf1p-20
-    const p5: f64 = 0x1.6376972bea4d0p-25
+    const ln2hi = 0x1.62e42feep-1
+    const ln2lo = 0x1.a39ef35793c76p-33
+    const invln2 = 0x1.71547652b82fep+0
+    const p1 = 0x1.555555555553ep-3
+    const p2 = -0x1.6c16c16bebd93p-9
+    const p3 = 0x1.1566aaf25de2cp-14
+    const p4 = -0x1.bbd41c5d26bf1p-20
+    const p5 = 0x1.6376972bea4d0p-25
     const x1p1023 = from_bits64(0x7fe0000000000000)
-    var hx: u32 = u32(bits64(x) >> 32)
+    var hx = u32(bits64(x) >> 32)
     const sign = i32(hx >> 31)
     hx = hx & 0x7fffffff
     if hx >= 0x4086232b {
@@ -121,9 +121,9 @@ pub fn exp(x_in: f64): f64 {
             if x < -0x1.74910d52d3051p+9 { return 0.0 }
         }
     }
-    var k: i32 = 0
-    var hi: f64 = 0.0
-    var lo: f64 = 0.0
+    var k = 0
+    var hi = 0.0
+    var lo = 0.0
     if hx > 0x3fd62e42 {
         // |x| > 0.5 ln2.
         if hx >= 0x3ff0a2b2 {
@@ -152,13 +152,13 @@ pub fn exp(x_in: f64): f64 {
 /// Exponential, base e (f32).
 pub fn exp_f32(x_in: f32): f32 {
     var x = x_in
-    const ln2_hi: f32 = f32(0x1.62e4p-1)
-    const ln2_lo: f32 = f32(0x1.7f7d1cp-20)
-    const inv_ln2: f32 = f32(0x1.715476p+0)
+    const ln2_hi = f32(0x1.62e4p-1)
+    const ln2_lo = f32(0x1.7f7d1cp-20)
+    const inv_ln2 = f32(0x1.715476p+0)
     // Domain [-0.34568, 0.34568]: |x*(exp(x)+1)/(exp(x)-1) - p(x)|
     // below 2^-27.74.
-    const p1: f32 = f32(0x1.55551ep-3)
-    const p2: f32 = f32(-0x1.6aa42ap-9)
+    const p1 = f32(0x1.55551ep-3)
+    const p2 = f32(-0x1.6aa42ap-9)
     const x1p127 = from_bits32(0x7f000000)
     var hx = bits32(x)
     const sign = i32(hx >> 31)
@@ -174,9 +174,9 @@ pub fn exp_f32(x_in: f32): f32 {
             if hx >= 0x42cff1b5 { return f32(0.0) }
         }
     }
-    var k: i32 = 0
-    var hi: f32 = f32(0.0)
-    var lo: f32 = f32(0.0)
+    var k = 0
+    var hi = f32(0.0)
+    var lo = f32(0.0)
     if hx > 0x3eb17218 {
         if hx > 0x3f851592 {
             const half: f32 = if sign == 0 { f32(0.5) } else { f32(-0.5) }
@@ -230,7 +230,7 @@ pub fn exp2(x_in: f64): f64 {
         return 1.0 + x
     }
     const ui2 = bits64(x + redux)
-    var i0: u32 = u32(ui2 & 0xffffffff)
+    var i0 = u32(ui2 & 0xffffffff)
     i0 = i0 +% 128
     const ku = i0 / 256 * 256
     const ku_signed: i32 = @bit_cast(ku)
@@ -399,16 +399,16 @@ pub(package) fn k_expo2_f32(x: f32): f32 {
 /// for each k.
 pub fn expm1(x_in: f64): f64 {
     var x = x_in
-    const o_threshold: f64 = 0x1.62e42fefa39efp+9
-    const ln2_hi: f64 = 0x1.62e42feep-1
-    const ln2_lo: f64 = 0x1.a39ef35793c76p-33
-    const invln2: f64 = 0x1.71547652b82fep+0
+    const o_threshold = 0x1.62e42fefa39efp+9
+    const ln2_hi = 0x1.62e42feep-1
+    const ln2_lo = 0x1.a39ef35793c76p-33
+    const invln2 = 0x1.71547652b82fep+0
     // Scaled Q coefficients for R(2z), z = x*x/2.
-    const q1: f64 = -0x1.11111111110f4p-5
-    const q2: f64 = 0x1.a01a019fe5585p-10
-    const q3: f64 = -0x1.4ce199eaadbb7p-14
-    const q4: f64 = 0x1.0cfca86e65239p-18
-    const q5: f64 = -0x1.afdb76e09c32dp-23
+    const q1 = -0x1.11111111110f4p-5
+    const q2 = 0x1.a01a019fe5585p-10
+    const q3 = -0x1.4ce199eaadbb7p-14
+    const q4 = 0x1.0cfca86e65239p-18
+    const q5 = -0x1.afdb76e09c32dp-23
     const ui = bits64(x)
     const hx: u32 = u32(ui >> 32) & 0x7fffffff
     const sign = i32(ui >> 63)
@@ -421,12 +421,12 @@ pub fn expm1(x_in: f64): f64 {
             return x
         }
     }
-    var k: i32 = 0
-    var c: f64 = 0.0
+    var k = 0
+    var c = 0.0
     if hx > 0x3fd62e42 {
         // |x| > 0.5 ln2.
-        var hi: f64 = 0.0
-        var lo: f64 = 0.0
+        var hi = 0.0
+        var lo = 0.0
         if hx < 0x3ff0a2b2 {
             // |x| < 1.5 ln2.
             if sign == 0 {
@@ -482,12 +482,12 @@ pub fn expm1(x_in: f64): f64 {
 /// exp(x) - 1 (f32), accurate for small x.
 pub fn expm1_f32(x_in: f32): f32 {
     var x = x_in
-    const ln2_hi: f32 = f32(0x1.62e3p-1)
-    const ln2_lo: f32 = f32(0x1.2fefa2p-17)
-    const inv_ln2: f32 = f32(0x1.715476p+0)
+    const ln2_hi = f32(0x1.62e3p-1)
+    const ln2_lo = f32(0x1.2fefa2p-17)
+    const inv_ln2 = f32(0x1.715476p+0)
     // Domain [-0.34568, 0.34568], scaled Q coefficients.
-    const q1: f32 = f32(-0x1.1110dp-5)
-    const q2: f32 = f32(0x1.9e602p-10)
+    const q1 = f32(-0x1.1110dp-5)
+    const q2 = f32(0x1.9e602p-10)
     const x1p127 = from_bits32(0x7f000000)
     var hx = bits32(x)
     const sign = hx >> 31 != 0
@@ -501,11 +501,11 @@ pub fn expm1_f32(x_in: f32): f32 {
             return x
         }
     }
-    var k: i32 = 0
-    var c: f32 = f32(0.0)
+    var k = 0
+    var c = f32(0.0)
     if hx > 0x3eb17218 {
-        var hi: f32 = f32(0.0)
-        var lo: f32 = f32(0.0)
+        var hi = f32(0.0)
+        var lo = f32(0.0)
         if hx < 0x3f851592 {
             if !sign {
                 hi = x - ln2_hi
@@ -589,7 +589,7 @@ pub fn exp2m1_f32(x: f32): f32 {
     if ax < 0x3df95f1f {
         // |x| < 8.44e-2/log(2): polynomial in f64.
         const z2 = z * z
-        var r: f64 = 0.0
+        var r = 0.0
         if ax < 0x3d67a4cc {
             if ax < 0x3caa2fee {
                 if ax < 0x3bac1405 {
@@ -715,8 +715,8 @@ pub fn exp2m1_f32(x: f32): f32 {
     return f32(s - 1.0 + w * c0)
 }
 
-const EXP2M1_LN2H: f64 = 0x1.62e42fefa39efp-1
-const EXP2M1_LN2L: f64 = 0x1.abc9e3b39803fp-56
+const EXP2M1_LN2H = 0x1.62e42fefa39efp-1
+const EXP2M1_LN2L = 0x1.abc9e3b39803fp-56
 
 /// Base-2 exponential minus one: 2^x - 1, correctly rounded.
 /// origin: core-math/src/binary64/exp2m1/exp2m1.c
@@ -765,7 +765,7 @@ pub fn exp2m1(x: f64): f64 {
             if found != null { return found.? }
             // log(2)^2/2, added last for cancellation reasons
             // upstream.
-            const c2: f64 = 0x1.ebfbdff82c58fp-3
+            const c2 = 0x1.ebfbdff82c58fp-3
             const pair = a_mul64(EXP2M1_LN2H, x)
             var lo = fma64(EXP2M1_LN2L, x, pair.1)
             lo = lo + c2 * x * x
@@ -888,9 +888,9 @@ fn exp2m1_accurate_tiny(x: f64): f64 {
 /// below 2^-74.139 (upstream exp_1). Assumes |xl/xh| < 2^-23.89
 /// and |xl| < 2^-14.3486.
 fn exp2m1_exp1(xh: f64, xl: f64): [f64, f64] {
-    const invlog2: f64 = 0x1.71547652b82fep12
-    const log2h: f64 = 0x1.62e42fefa39efp-13
-    const log2l: f64 = 0x1.abc9e3b39803fp-68
+    const invlog2 = 0x1.71547652b82fep12
+    const log2h = 0x1.62e42fefa39efp-13
+    const log2l = 0x1.abc9e3b39803fp-68
     const kf = rounding.roundeven(xh * invlog2)
     const khl = s_mul64(kf, log2h, log2l)
     var pair = fast_two_sum64(xh - khl.0, xl)

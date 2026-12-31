@@ -1,8 +1,8 @@
 /// math package: int module.
 
-pub const PI: f64 = 3.141592653589793
-pub const TAU: f64 = 6.283185307179586
-pub const E: f64 = 2.718281828459045
+pub const PI = 3.141592653589793
+pub const TAU = 6.283185307179586
+pub const E = 2.718281828459045
 
 pub fn abs(T: type, x: T): T {
     const zero: T = x - x

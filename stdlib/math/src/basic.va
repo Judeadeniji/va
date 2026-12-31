@@ -245,7 +245,7 @@ pub fn pow_f64(x: f64, exp: i32): f64 {
         base = 1.0 / x
         e = -e
     }
-    var result: f64 = 1.0
+    var result = 1.0
     while e > 0 {
         if e % 2 == 1 { result = result * base }
         e = e / 2
