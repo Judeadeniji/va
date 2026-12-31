@@ -393,14 +393,6 @@ and lower_name _ops st e path =
             Mir.Prov_static
             (Mir.Const (Hir.Lit_int, string_of_int (Target.simd_bits target)))
             span
-      | "cpu_has_fma" | "cpu_has_fp_round" ->
-          let value =
-            if member = "cpu_has_fma" then Target.cpu_has_fma target
-            else Target.cpu_has_fp_round target
-          in
-          B.emit_value st ("builtin." ^ member) Hir.Ty_bool Mir.Prov_static
-            (Mir.Const (Hir.Lit_bool, string_of_bool value))
-            span
       | "compiler_version" -> text Target.compiler_version
       | "target_name" -> text (Target.target_name target)
       | _ -> zero st e.Hir.ety span)
@@ -663,12 +655,7 @@ and lower_field ops st e base field =
           in
           B.emit_value st field e.Hir.ety Mir.Prov_unknown (Mir.Load_ptr gv)
             span)
-  | Hir.Ty_array (Some n, _) when field = "len" ->
-      (* A fixed array is not a fat pointer; its length is the static
-         size. Still lower the base for its effects. *)
-      ignore (lower_expr ops st base);
-      const_int st n e.Hir.ety span
-  | (Hir.Ty_slice _ | Hir.Ty_str) when field = "len" ->
+  | (Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_str) when field = "len" ->
       let bv = lower_expr ops st base in
       B.emit_value st "len" e.Hir.ety Mir.Prov_unknown (Mir.Slice_len bv) span
   | _ ->
