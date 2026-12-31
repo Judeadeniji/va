@@ -845,16 +845,20 @@ spellings `@sqrt`, `@fabs`, `@ceil`, `@floor`, `@trunc`, `@rint`,
 and `@fma` exist as intrinsics where the declared target guarantees
 the instruction, with feature facts to branch on; see
 [Appendix B](appendix-b-intrinsics.md). `math.sqrt` and
-`math.sqrt_f32` select the hardware square root on x86_64 and
-wasm32 and use the generic implementation elsewhere. On wasm32,
+`math.sqrt_f32` select the hardware square root on x86_64,
+aarch64, and wasm32 and use the generic implementation
+elsewhere. On aarch64, `math.rint` and `math.rint_f32` likewise
+select the hardware round-to-nearest-even instruction, while
+aarch64 `math.ceil`, `math.floor`, and `math.trunc` stay
+generic. On wasm32,
 `math.fabs`, `math.ceil`, `math.floor`, `math.trunc`, and
 `math.rint` (and their `_f32` forms) likewise select the exact
 core WebAssembly operations; `math.round`, `math.roundeven`, and
 wasm32 `math.fma` stay generic. `math.fma` and
-`math.fma_f32` select the hardware fused multiply-add on x86_64
-only when the declared CPU level includes it, as with
-`--cpu x86-64-v3`; baseline x86_64 builds keep the generic
-implementation and require no FMA CPU. The results are the same
+`math.fma_f32` select the hardware fused multiply-add on
+aarch64, and on x86_64 only when the declared CPU level
+includes it, as with `--cpu x86-64-v3`; baseline x86_64
+builds keep the generic implementation and require no FMA CPU. The results are the same
 correctly rounded values; only a NaN result's payload and sign may
 differ on a hardware path.
 

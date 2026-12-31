@@ -12,11 +12,15 @@
 /// widths) select the exact core operations `f32/f64.trunc`,
 /// `.ceil`, `.floor`, and `.nearest` through `@trunc`, `@ceil`,
 /// `@floor`, and `@rint`, matching upstream
-/// `math/arch/wasm32/rounding.rs`. `round` and `roundeven` stay
-/// generic: upstream's wasm rounding selection is `rint`, and
+/// `math/arch/wasm32/rounding.rs`. On aarch64 the public `rint`
+/// wrappers (both widths) select `frintn` through `@rint`,
+/// matching upstream `math/arch/aarch64/rounding.rs`; aarch64
+/// `trunc`, `ceil`, and `floor` stay generic, as upstream has
+/// no aarch64 selection for them. `round` and `roundeven` stay
+/// generic: upstream's rounding selection is `rint`, and
 /// VA `roundeven` is not silently folded into it. Results are
 /// bit-identical except that a NaN result's payload and sign are
-/// unspecified on the wasm path.
+/// unspecified on the hardware paths.
 const builtin = @import("builtin")
 const traits = @import("./support/traits")
 const basic = @import("./basic")
@@ -182,14 +186,14 @@ fn rint_impl(T: type, I: type, x: T): T {
 /// behavior; VA has no dynamic rounding mode, so this is not
 /// C's current-mode `rint`.
 pub fn rint(x: f64): f64 {
-    if builtin.arch == builtin.Arch.wasm32 {
+    if builtin.arch == builtin.Arch.wasm32 || builtin.arch == builtin.Arch.aarch64 {
         return @rint(x)
     } else {
         return rint_impl(f64, u64, x)
     }
 }
 pub fn rint_f32(x: f32): f32 {
-    if builtin.arch == builtin.Arch.wasm32 {
+    if builtin.arch == builtin.Arch.wasm32 || builtin.arch == builtin.Arch.aarch64 {
         return @rint(x)
     } else {
         return rint_impl(f32, u32, x)

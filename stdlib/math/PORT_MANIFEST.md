@@ -25,10 +25,10 @@ tuple instead of writing a caller slice. No numerical deviation.
 | math/acosf.rs | src/trig.va | public f32 (wrapper name acos_f32) | tested | force_eval dropped | trig.va test block; mpmath sweep 1200 random max 1 ulp |
 | math/acosh.rs | src/hyperbolic.va | public f64 | tested | domain NaN via log/log1p/sqrt | hyperbolic.va test block; max 1 ulp, 985/1200 exact |
 | math/acoshf.rs | src/hyperbolic.va | public f32 (wrapper name acosh_f32) | tested | domain NaN via log/log1p/sqrt | hyperbolic.va test block; max 1 ulp, 884/1200 exact |
-| math/arch/aarch64/fma.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
+| math/arch/aarch64/fma.rs | src/fma.va | arch selection | tested | NaN payload/sign unspecified on hardware path; generic fallback retained | fma.va test blocks; aarch64 qemu execution sweep vs generic |
 | math/arch/aarch64/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/aarch64/rounding.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/aarch64/sqrt.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
+| math/arch/aarch64/rounding.rs | src/rounding.va | arch selection | tested | rint only; trunc/ceil/floor stay generic on aarch64; NaN payload/sign unspecified on hardware path; generic fallback retained | rounding.va test block; aarch64 qemu execution sweep vs generic |
+| math/arch/aarch64/sqrt.rs | src/roots.va | arch selection | tested | NaN payload/sign unspecified on hardware path; generic fallback retained | roots.va test blocks; aarch64 qemu execution sweep vs generic |
 | math/arch/arm/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/arm/sqrt.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/i586/exp_all.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |

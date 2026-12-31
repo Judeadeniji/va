@@ -19,11 +19,12 @@
 ///   upstream (its own comment says so) and is dropped.
 /// - Only round-to-nearest exists in VA, matching the public
 ///   upstream entry points; directed-rounding variants are not
-///   ported. On x86_64 builds whose declared CPU level includes
-///   FMA (`--cpu x86-64-v3` or higher), the public wrappers select
-///   the hardware fused multiply-add through `@fma`, matching
-///   upstream `math/arch/x86/fma.rs` without its runtime CPUID
-///   dispatch. Baseline x86_64 and other targets keep the generic
+///   ported. On aarch64, and on x86_64 builds whose declared CPU
+///   level includes FMA (`--cpu x86-64-v3` or higher), the public
+///   wrappers select the hardware fused multiply-add through
+///   `@fma`, matching upstream `math/arch/aarch64/fma.rs` and
+///   `math/arch/x86/fma.rs` without its runtime CPUID dispatch.
+///   Baseline x86_64 and other targets keep the generic
 ///   paths above as fallback and reference. Results are
 ///   bit-identical except that a NaN result's payload and sign
 ///   are unspecified on the hardware path.
@@ -334,14 +335,16 @@ fn fma_wide_f32(x: f32, y: f32, z: f32): f32 {
 
 /// Fused multiply-add: `(x * y) + z` rounded once.
 pub fn fma(x: f64, y: f64, z: f64): f64 {
-    if builtin.arch == builtin.Arch.x86_64 && builtin.cpu_has_fma {
+    if (builtin.arch == builtin.Arch.x86_64 || builtin.arch == builtin.Arch.aarch64) &&
+        builtin.cpu_has_fma {
         return @fma(x, y, z)
     } else {
         return fma_impl(f64, u64, i64, x, y, z)
     }
 }
 pub fn fma_f32(x: f32, y: f32, z: f32): f32 {
-    if builtin.arch == builtin.Arch.x86_64 && builtin.cpu_has_fma {
+    if (builtin.arch == builtin.Arch.x86_64 || builtin.arch == builtin.Arch.aarch64) &&
+        builtin.cpu_has_fma {
         return @fma(x, y, z)
     } else {
         return fma_wide_f32(x, y, z)
