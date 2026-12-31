@@ -216,6 +216,16 @@ Rest parameters, for over arrays, annotated block binding:
   >     return y }
   > VAEOF
   $ ../../src/main.exe run shadow.va; echo $?
+  warning[W0001]: unused variable `x`
+    --> shadow.va:1:24
+    |
+  1 | fn main(): i32 { const x = 41
+    |                        ^
+  warning[W0006]: `x` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `x`
+    --> shadow.va:2:26
+    |
+  2 |     var y: i32 = { const x: i32 = 42
+    |                          ^
   42
 
 Missing main, float literals, NaN, equality contents:
@@ -259,6 +269,16 @@ Switch payload shadow narrowing restore, early-exit and field narrowing:
   > }
   > VAEOF
   $ ../../src/main.exe run narrow2.va; echo $?
+  warning[W0001]: unused variable `v`
+    --> narrow2.va:8:31
+    |
+  8 |         case Shape.Circle => |v| { }
+    |                               ^
+  warning[W0006]: `v` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `v`
+    --> narrow2.va:8:31
+    |
+  8 |         case Shape.Circle => |v| { }
+    |                               ^
   42
 
 Alias mutation while narrowed rejected:
@@ -290,6 +310,11 @@ Closure use-then-shadow capture and unique closure symbols:
   > fn main(): i32 { return if a() + b() == 132 { 42 } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run clo.va; echo $?
+  warning[W0006]: `x` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `x`
+    --> clo.va:3:15
+    |
+  3 |         const x: i32 = 100
+    |               ^
   42
 
 Attributes validated, packed/align layout, link libs collected:
@@ -441,7 +466,7 @@ Comptime floats, block enforcement, comptime-if, test exclusion:
   >     return helper()
   > }
   > test "bad" {
-  >     const x: i32 = "nope"
+  >     const _x: i32 = "nope"
   > }
   > VAEOF
   $ ../../src/main.exe run ct.va; echo $?
@@ -504,6 +529,7 @@ Out-parameter must-consume transfer:
   > fn main(): i32 {
   >     var h = thread.spawn(fn(): i32 { return 1 })
   >     const r0 = h.join()
+  >     if @is_error(r0) { return 0 }
   >     produce(&h)
   >     const r = h.join()
   >     return if (@is_error(r)) { 0 } else { r }

@@ -55,6 +55,7 @@ Box(Norm(T, I)).
   > }
   > fn annotated(T: type, I: type, x: T): T {
   >     var nx: Norm(T, I) = norm_from_float(T, I, x)
+  >     if nx.e == 0 { return x }
   >     nx = norm_from_float(T, I, x)
   >     if nx.m == I(1) { return x }
   >     return x

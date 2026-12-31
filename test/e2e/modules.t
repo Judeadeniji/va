@@ -223,7 +223,7 @@ re-exports and aliases, and same-name imported types can nest:
   $ printf 'const b = @import("ab/p")\nfn main(): i32 { const v = b.make()\n    return v.inner.x + v.y }\n' > anmain.va
   $ ../../src/main.exe run anmain.va; echo exit=$?
   exit=42
-  $ printf 'fn main(): i32 { const r = {}\n    return 42 }\n' > aempty.va
+  $ printf 'fn main(): i32 { _ = {}\n    return 42 }\n' > aempty.va
   $ ../../src/main.exe run aempty.va; echo exit=$?
   exit=42
 

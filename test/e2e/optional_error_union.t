@@ -9,7 +9,6 @@ optimize mode. Exit 42 means every check passed.
   $ cat > main.va <<'EOF'
   > const fmt = @import("fmt")
   > enum(error) E { First, Second }
-  > enum(error) F { Other }
   > struct Pt { pub x: i32, pub y: i32 }
   > struct Empty { }
   > struct Holder { pub v: ?i32 | E }
@@ -30,7 +29,7 @@ optimize mode. Exit 42 means every check passed.
   > fn take(v: ?i32 | E): i32 { if @is_error(v) { return 9 } if v == null { return 7 } return v.? }
   > fn widen(v: i32 | E): ?i32 | E { return v }
   > fn prop(): str | E {
-  >     const v = f_int(2)?
+  >     _ = f_int(2)?
   >     return "ok"
   > }
   > 

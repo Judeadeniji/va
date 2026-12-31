@@ -164,6 +164,7 @@ runs them:
   $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va 2>&1 | grep -oE 'warning\[W0503\]: unreachable code|platform_linux\.va:[0-9]+:[0-9]+'
   warning[W0503]: unreachable code
   platform_linux.va:4:12
+  platform_linux.va:3:5
   $ printf 'pub fn value(): i32 { return i32(helper()[0]) }\n' > app/src/platform.va
   $ printf '// linux\nfn helper(): []u8 {\n    var buf: [4]u8 = [1, 2, 3, 4]\n    return buf[0..2]\n}\n' > app/src/platform_linux.va
   $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va >esc.out 2>&1; echo "check=$?"

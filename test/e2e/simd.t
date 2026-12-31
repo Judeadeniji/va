@@ -172,7 +172,7 @@ the pass case is its unaligned-offset companion.
   > fn main(): i32 {
   >     const xs: [4]f32 = [1.0, 2.0, 3.0, 4.0]
   >     const off: i32 = 0 - 1
-  >     const v = @vec_load(vec(f32, 4), xs[0..4], off)
+  >     _ = @vec_load(vec(f32, 4), xs[0..4], off)
   >     return 0
   > }
   > EOF

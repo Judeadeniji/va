@@ -302,9 +302,9 @@ false for protected types. Unsafe remains the assertion route:
   >     var stats = heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
   >     var config = heap.DebugConfig { poison: true, canary: false }
   >     var date = time.Date { year: 2026, month: 12, day: 30 }
-  >     if @is_zero_valid(fs.File) { return 1 }
-  >     if @is_zero_valid(sync.Mutex(i64)) { return 2 }
-  >     if @is_any_bits_valid(fs.File) { return 3 }
+  >     assert(!@is_zero_valid(fs.File), "file not zero valid")
+  >     assert(!@is_zero_valid(sync.Mutex(i64)), "mutex not zero valid")
+  >     assert(!@is_any_bits_valid(fs.File), "file not any bits valid")
   >     if !@is_zero_valid(i32) { return 4 }
   >     const forged: fs.File = unsafe { @bit_cast(i64(-1)) }
   >     _ = forged.close()

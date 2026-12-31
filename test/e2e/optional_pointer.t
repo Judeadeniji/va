@@ -217,7 +217,8 @@ The whole-union pointer and copying the payload out stay legal:
   > struct Big { pub a: i32, pub b: i32 }
   > fn main(): i32 {
   >     var u: Big | E = Big { a: 40, b: 2 }
-  >     var whole = &u
+  >   >     var whole = &u
+  >     _ = whole
   >     if @is_error(u) { return 1 }
   >     var copied = u
   >     var q = &copied
