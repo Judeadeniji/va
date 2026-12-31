@@ -96,7 +96,15 @@ let mir_of_string ~target source =
 
 let mir_errors ~target source =
   let hir = hir_of_string ~target source in
-  match Va_mir.lower_module ~target hir with Ok _ -> [] | Error diags -> diags
+  match Va_mir.lower_module_with_warnings ~target hir with
+  | Ok (_, warnings) ->
+      (* Enforced lints such as unreachable code travel in the
+         warning channel with error severity. *)
+      List.filter
+        (fun (d : Va_base.Diagnostic.t) ->
+          d.severity = Va_base.Diagnostic.Error)
+        warnings
+  | Error diags -> diags
 
 let llvm_ir_of_string ~target source =
   mir_of_string ~target source |> Va_codegen.emit_module ~target
@@ -113,8 +121,16 @@ let print_mir_errors ?(target = default_target) source =
   match Va_hir.lower_module ~target source with
   | Error diags -> print_diagnostics diags
   | Ok hir -> (
-      match Va_mir.lower_module ~target hir with
-      | Ok _ -> print_endline "ok"
+      match Va_mir.lower_module_with_warnings ~target hir with
+      | Ok (_, warnings) -> (
+          match
+            List.filter
+              (fun (d : Va_base.Diagnostic.t) ->
+                d.severity = Va_base.Diagnostic.Error)
+              warnings
+          with
+          | [] -> print_endline "ok"
+          | diags -> print_diagnostics diags)
       | Error diags -> print_diagnostics diags)
 
 let print_mir_unchecked ?(target = default_target) source =

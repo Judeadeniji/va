@@ -6,7 +6,10 @@ let show label source =
   in
   print_endline (label ^ ":");
   List.iter
-    (fun (d : Va_base.Diagnostic.t) -> print_endline (d.code ^ " " ^ d.message))
+    (fun (d : Va_base.Diagnostic.t) ->
+      print_endline
+        (Va_base.Diagnostic.severity_string d.severity
+        ^ " " ^ d.code ^ " " ^ d.message))
     diags;
   if diags = [] then print_endline "(none)"
 
@@ -18,13 +21,17 @@ let show_cast label source =
   | Ok m ->
       List.iter
         (fun (d : Va_base.Diagnostic.t) ->
-          print_endline (d.code ^ " " ^ d.message))
+          print_endline
+            (Va_base.Diagnostic.severity_string d.severity
+            ^ " " ^ d.code ^ " " ^ d.message))
         m.Va_hir.Hir.mwarnings;
       if m.Va_hir.Hir.mwarnings = [] then print_endline "(none)"
   | Error diags ->
       List.iter
         (fun (d : Va_base.Diagnostic.t) ->
-          print_endline (d.code ^ " " ^ d.message))
+          print_endline
+            (Va_base.Diagnostic.severity_string d.severity
+            ^ " " ^ d.code ^ " " ^ d.message))
         diags
 
 let%expect_test "redundant cast warning" =
@@ -41,10 +48,10 @@ fn main(): i32 {
   [%expect
     {|
     flagged:
-    W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
-    W0012 redundant cast: this value already has type `MyInt`, so the cast does nothing; remove it
-    W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
-    W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
+    error W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
+    error W0012 redundant cast: this value already has type `MyInt`, so the cast does nothing; remove it
+    error W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
+    error W0012 redundant cast: this value already has type `i64`, so the cast does nothing; remove it
     |}];
   show_cast "not flagged"
     {|enum Color: i32 { Red = 1, Green = 2 }
@@ -73,7 +80,7 @@ fn main(): i32 {
 
 let%expect_test "control-flow lint warnings" =
   show "unused local and type"
-    {|struct Unused { pub x: i32 }
+    {|struct Unused { x: i32 }
 fn main(): i32 {
     var unused_local = 5
     var _intentional = 6
@@ -83,8 +90,8 @@ fn main(): i32 {
   [%expect
     {|
     unused local and type:
-    W0001 unused type `Unused`
-    W0001 unused variable `unused_local`
+    error W0001 unused type `Unused`
+    error W0001 unused variable `unused_local`
     |}];
   show "dead store self assignment constant identical"
     {|fn main(): i32 {
@@ -104,21 +111,21 @@ fn main(): i32 {
   [%expect
     {|
     dead store self assignment constant identical:
-    W0004 the value assigned to `x` here is overwritten before it is ever read
-    W0009 `x = x` assigns a variable to itself and does nothing
-    W0005 this if condition is always true; remove the condition or fix it
-    W0007 both branches of this `if` do the same thing; remove the condition or fix one branch
+    error W0004 the value assigned to `x` here is overwritten before it is ever read
+    error W0009 `x = x` assigns a variable to itself and does nothing
+    error W0005 this if condition is always true; remove the condition or fix it
+    warning W0007 both branches of this `if` do the same thing; remove the condition or fix one branch
     |}];
   show "shadow redundant null loop defer arm"
     {|fn main(): i32 {
-    var y: ?i32 = 4
+    const y: ?i32 = 4
     var total = 0
     if y != null {
-        if y != null { total = total + 1 }
+        if y != null { total = total + 1 } else { total = total + 2 }
     }
-    var shadow = 1
+    const shadow = 1
     if total > 0 {
-        var shadow = 2
+        const shadow = 2
         total = total + shadow
     }
     while total < 100 {
@@ -138,17 +145,18 @@ fn main(): i32 {
   [%expect
     {|
     shadow redundant null loop defer arm:
-    W0005 `y` is already known to be non-null here, so this check is redundant
-    W0006 `shadow` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `shadow`
-    W0010 this loop cannot make progress: nothing in the body changes `total`, and there is no `break`, `return`, or call that could end it
-    W0011 `defer` inside a loop registers one more deferred call on every iteration, and they all run when the function returns; move it out of the loop or use a block-scoped cleanup
-    W0008 this switch arm can never match: an earlier arm already covers every value it matches
+    error W0005 `y` is already known to be non-null here, so this check is redundant
+    warning W0006 `shadow` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `shadow`
+    warning W0010 this loop cannot make progress: nothing in the body changes `total`, and there is no `break`, `return`, or call that could end it
+    warning W0018 this loop block is empty; remove it or write the code it was meant to hold
+    warning W0011 `defer` inside a loop registers one more deferred call on every iteration, and they all run when the function returns; move it out of the loop or use a block-scoped cleanup
+    warning W0008 this switch arm can never match: an earlier arm already covers every value it matches
     |}];
   show "no false positives"
     {|comptime const feature = true
 fn main(): i32 {
-    var captured = 40
-    var f = fn(): i32 { return captured }
+    const captured = 40
+    const f = fn(): i32 { return captured }
     var total = 0
     for n in 0..3 {
         total = total + n
@@ -173,6 +181,7 @@ fn main(): i32 {
         var x = 2
         x = x + 1
     }
+    x = x + 1
     return x
 }
 |};
@@ -228,10 +237,11 @@ let%expect_test "naming is opt-in only" =
   [%expect
     {|
     default off:
-    warning W0001 unused import `fmt`
-    warning W0001 unused type `point`
-    warning W0001 unused type `color`
-    warning W0001 unused type `myInt`
+    error W0001 unused import `fmt`
+    error W0001 unused type `point`
+    error W0001 unused type `color`
+    error W0001 unused type `myInt`
+    warning W0022 `MyVar` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     |}];
   show_config "manifest warn"
     [ ("naming", Va_base.Lint_family.Warn) ]
@@ -239,20 +249,21 @@ let%expect_test "naming is opt-in only" =
   [%expect
     {|
     manifest warn:
-    warning W0013 constant `maxCount` should be SCREAMING_SNAKE_CASE
-    warning W0001 unused import `fmt`
-    warning W0001 unused type `point`
-    warning W0013 type `point` should be CamelCase
-    warning W0013 field `XCoord` should be snake_case
-    warning W0001 unused type `color`
-    warning W0013 type `color` should be CamelCase
-    warning W0013 variant `brightRed` should be CamelCase
-    warning W0001 unused type `myInt`
-    warning W0013 type `myInt` should be CamelCase
-    warning W0013 function `BadName` should be snake_case
-    warning W0013 parameter `MyParam` should be snake_case
-    warning W0013 variable `MyVar` should be snake_case
-    warning W0013 constant `localConst` should be SCREAMING_SNAKE_CASE
+    warning W0027 constant `maxCount` should be SCREAMING_SNAKE_CASE
+    error W0001 unused import `fmt`
+    error W0001 unused type `point`
+    warning W0027 type `point` should be CamelCase
+    warning W0027 field `XCoord` should be snake_case
+    error W0001 unused type `color`
+    warning W0027 type `color` should be CamelCase
+    warning W0027 variant `brightRed` should be CamelCase
+    error W0001 unused type `myInt`
+    warning W0027 type `myInt` should be CamelCase
+    warning W0027 function `BadName` should be snake_case
+    warning W0027 parameter `MyParam` should be snake_case
+    warning W0022 `MyVar` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
+    warning W0027 variable `MyVar` should be snake_case
+    warning W0027 constant `localConst` should be SCREAMING_SNAKE_CASE
     |}];
   show_config "cli deny overrides manifest allow"
     [ ("naming", Va_base.Lint_family.Allow) ]
@@ -261,7 +272,7 @@ let%expect_test "naming is opt-in only" =
   [%expect
     {|
     cli deny overrides manifest allow:
-    error W0013 function `BadName` should be snake_case
+    error W0027 function `BadName` should be snake_case
     |}];
   show_config "cli allow overrides manifest deny"
     [ ("naming", Va_base.Lint_family.Deny) ]
@@ -308,6 +319,7 @@ let%expect_test "lint levels and group order" =
     {|
     deny unused:
     error W0001 unused variable `unused_local`
+    warning W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     warning W0006 `x` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `x`
     |}]
 
@@ -317,14 +329,14 @@ let%expect_test "allow bookkeeping" =
   [%expect
     {|
     unknown and unused allow:
-    error E0323 unknown lint family `bogus_family` in #[allow(...)]; known families are: lint, unused, deprecated, legacy_method, dead_store, constant_condition, shadow, identical_branches, unreachable_arm, self_assignment, loop_progress, defer_in_loop, redundant_cast, naming, unused_allow, unreachable
+    error E0323 unknown lint family `bogus_family` in #[allow(...)]; known families are: lint, unused, deprecated, legacy_method, dead_store, constant_condition, shadow, identical_branches, unreachable_arm, self_assignment, loop_progress, defer_in_loop, redundant_cast, self_comparison, duplicate_condition, identity_operation, discarded_result, float_equality, empty_block, needless_return, redundant_else, collapsible_if, needless_var, redundant_annotation, redundant_pub, unnecessary_unsafe, inline_import, naming, unused_allow, unreachable
     |}];
   show_config "unused allow has fix" [] []
     "#[allow(shadow)]\nfn main(): i32 { return 0 }\n";
   [%expect
     {|
     unused allow has fix:
-    warning W0014 unused #[allow(shadow)]: it suppresses nothing here, so it only hides future warnings; remove it [fix: Remove unused #[allow(shadow)]]
+    warning W0028 unused #[allow(shadow)]: it suppresses nothing here, so it only hides future warnings; remove it [fix: Remove unused #[allow(shadow)]]
     |}];
   show_config "used allow is quiet" [] []
     "#[allow(unused, shadow)]\n\
@@ -339,7 +351,7 @@ let%expect_test "allow bookkeeping" =
      }\n";
   [%expect {|
     used allow is quiet:
-    (none)
+    warning W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     |}];
   show_config "forbid cannot be locally allowed"
     [ ("shadow", Va_base.Lint_family.Forbid) ]
@@ -357,6 +369,7 @@ let%expect_test "allow bookkeeping" =
     {|
     forbid cannot be locally allowed:
     error E0323 #[allow(shadow)] cannot lower `shadow`: the package forbids it, and a local allow cannot override forbid. Remove the allow and fix the code, or change the level in va.toml
+    warning W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     error W0006 `x` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `x`
     |}];
   show_config "allow of config-allowed family is unused"
@@ -374,7 +387,8 @@ let%expect_test "allow bookkeeping" =
   [%expect
     {|
     allow of config-allowed family is unused:
-    warning W0014 unused #[allow(shadow)]: it suppresses nothing here, so it only hides future warnings; remove it [fix: Remove unused #[allow(shadow)]]
+    warning W0028 unused #[allow(shadow)]: it suppresses nothing here, so it only hides future warnings; remove it [fix: Remove unused #[allow(shadow)]]
+    warning W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     |}]
 
 let%expect_test "fix payloads" =
@@ -383,5 +397,158 @@ let%expect_test "fix payloads" =
   [%expect
     {|
     self assignment:
-    warning W0009 `x = x` assigns a variable to itself and does nothing [fix: Remove self-assignment]
+    error W0009 `x = x` assigns a variable to itself and does nothing [fix: Remove self-assignment]
+    |}]
+
+let%expect_test "expression lint warnings" =
+  show "self duplicate identity float discarded"
+    {|const math = @import("math")
+fn main(): i32 {
+    const x: i64 = 5
+    const f = 1.5
+    const b = true
+    var total = 0
+    if x == x { total = total + 1 }
+    if x < x { total = total + 1 }
+    if f != f { total = total + 1 }
+    if x > 0 && x > 0 { total = total + 1 }
+    if b == true { total = total + 1 }
+    if !!b { total = total + 1 }
+    total = x * 1
+    if f == 1.5 { total = total + 1 }
+    if f == 0.0 { total = total + 1 }
+    math.sqrt(f)
+    x + 1
+    return total
+}
+|};
+  [%expect
+    {|
+    self duplicate identity float discarded:
+    error W0013 this compares a value with itself, so it is always true unless the value is NaN; if this is a NaN test write `x != x` or use `math.is_nan(x)`, otherwise fix one side
+    error W0013 this compares a value with itself, so it is always false; fix one side of the comparison
+    error W0014 this condition operand is repeated, so checking it again cannot change the outcome; remove the duplicate or fix it
+    warning W0015 comparing a bool with a bool literal does nothing; use the value directly
+    warning W0015 double negation `!!x` does nothing; use the value directly
+    warning W0015 multiplying by 1 does nothing; remove it
+    warning W0017 comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    warning W0016 the result of this call is discarded and the call has no other effect; use the value or remove the call
+    warning W0016 this expression is evaluated and its value is discarded; use the value or remove the expression
+    |}];
+  show "identity exemptions"
+    {|fn main(): i32 {
+    const f = 1.5
+    const x = 3
+    var total = i32(f + 0.0) + i32(f + 0)
+    total = total + x
+    if x != x { total = total + 1 }
+    return total
+}
+|};
+  [%expect {|
+    identity exemptions:
+    (none)
+    |}]
+
+let%expect_test "structural lint warnings" =
+  show "empty else collapsible var annotation unsafe import pub"
+    {|struct Hidden { x: i32 }
+fn quiet(): void {
+    return
+}
+fn main(): i32 {
+    var total = 0
+    var never_changed = 3
+    const annotated: i32 = 7
+    total = total + never_changed + annotated
+    if total > 100 {
+    } else {
+        total = total + 1
+    }
+    if total > 0 {
+        if total > 1 { total = total + 1 }
+    }
+    if total > 0 {
+        return total
+    } else {
+        total = total + 2
+    }
+    unsafe { total = total + 1 }
+    const inner = @import("io")
+    _ = inner
+    const h = Hidden { x: 1 }
+    pub fn local_helper(): i32 { return 1 }
+    quiet()
+    return total + h.x
+}
+|};
+  [%expect
+    {|
+    empty else collapsible var annotation unsafe import pub:
+    warning W0019 this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    warning W0022 `never_changed` is declared with `var` but never changed; use `const` so readers know it stays put
+    warning W0023 this type annotation only repeats what the initializer already says; remove it
+    warning W0018 this if block is empty; remove it or write the code it was meant to hold
+    warning W0021 this `if` only contains another `if`; combine the conditions with `&&`
+    warning W0020 the branch above always leaves, so this `else` is not needed; move its code after the `if` and drop the `else`
+    warning W0025 nothing in this `unsafe` block needs `unsafe`; remove it so the genuinely unsafe code stands out
+    warning W0026 this import is inside a function or block; move it to the top of the file so the module's dependencies are visible in one place
+    warning W0024 `pub` on a declaration inside a function does nothing, because nothing outside the function can name it; remove `pub`
+    |}];
+  show "allow new families"
+    {|#[allow(self_comparison, needless_var, inline_import)]
+fn main(): i32 {
+    var x = 5
+    if x == x { return x }
+    const inner = @import("io")
+    _ = inner
+    return x
+}
+|};
+  [%expect {|
+    allow new families:
+    (none)
+    |}]
+
+let%expect_test "new family fix payloads and levels" =
+  show_config "identity" [] []
+    "fn main(): i32 {\n    const x = 5\n    return x * 1\n}\n";
+  [%expect
+    {|
+    identity:
+    warning W0015 multiplying by 1 does nothing; remove it [fix: Remove identity operation]
+    |}];
+  show_config "needless var" [] []
+    "fn main(): i32 {\n    var x = 5\n    return x\n}\n";
+  [%expect
+    {|
+    needless var:
+    warning W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
+    |}];
+  show_config "unnecessary unsafe" [] []
+    "fn main(): i32 {\n    return unsafe { 5 }\n}\n";
+  [%expect
+    {|
+    unnecessary unsafe:
+    warning W0025 nothing in this `unsafe` block needs `unsafe`; remove it so the genuinely unsafe code stands out [fix: Remove unnecessary `unsafe`]
+    |}];
+  show_config "self comparison lowered"
+    [ ("self_comparison", Va_base.Lint_family.Warn) ]
+    []
+    "fn main(): i32 {\n\
+    \    const x = 5\n\
+    \    if x == x { return 1 }\n\
+    \    return 0\n\
+     }\n";
+  [%expect
+    {|
+    self comparison lowered:
+    warning W0013 this compares a value with itself, so it is always true unless the value is NaN; if this is a NaN test write `x != x` or use `math.is_nan(x)`, otherwise fix one side
+    |}];
+  show_config "needless var denied by flag" [] [ "deny-needless_var" ]
+    "fn main(): i32 {\n    var x = 5\n    return x\n}\n";
+  [%expect
+    {|
+    needless var denied by flag:
+    error W0022 `x` is declared with `var` but never changed; use `const` so readers know it stays put [fix: Change `var` to `const`]
     |}]

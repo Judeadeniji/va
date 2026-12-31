@@ -287,6 +287,20 @@ let%expect_test "manifest schema matches resolver" =
     lint.loop_progress unknown=0 errs=0
     lint.defer_in_loop unknown=0 errs=0
     lint.redundant_cast unknown=0 errs=0
+    lint.self_comparison unknown=0 errs=0
+    lint.duplicate_condition unknown=0 errs=0
+    lint.identity_operation unknown=0 errs=0
+    lint.discarded_result unknown=0 errs=0
+    lint.float_equality unknown=0 errs=0
+    lint.empty_block unknown=0 errs=0
+    lint.needless_return unknown=0 errs=0
+    lint.redundant_else unknown=0 errs=0
+    lint.collapsible_if unknown=0 errs=0
+    lint.needless_var unknown=0 errs=0
+    lint.redundant_annotation unknown=0 errs=0
+    lint.redundant_pub unknown=0 errs=0
+    lint.unnecessary_unsafe unknown=0 errs=0
+    lint.inline_import unknown=0 errs=0
     lint.naming unknown=0 errs=0
     lint.unused_allow unknown=0 errs=0
     lint.unreachable unknown=0 errs=0
@@ -313,7 +327,8 @@ let%expect_test "manifest schema matches resolver" =
     alias.dynamic unknown=0 errs=0
     root.bogus unknown=0 errs=0
     targets.bogus unknown=1 errs=1
-    link.bogus unknown=1 errs=1 |}]
+    link.bogus unknown=1 errs=1
+    |}]
 
 let%expect_test "manifest lint section" =
   let show text =
@@ -342,5 +357,6 @@ let%expect_test "manifest lint section" =
     lint= errs=1
     error[E0202]: [lint] `naming` in va.toml must be "allow", "warn", "deny", or "forbid", for example naming = "warn"
     lint= errs=1
-    error[E0202]: unknown lint family `bogus_family` in [lint] in va.toml. Known families: lint, unused, deprecated, legacy_method, dead_store, constant_condition, shadow, identical_branches, unreachable_arm, self_assignment, loop_progress, defer_in_loop, redundant_cast, naming, unused_allow, unreachable
-    lint=naming=deny errs=0 |}]
+    error[E0202]: unknown lint family `bogus_family` in [lint] in va.toml. Known families: lint, unused, deprecated, legacy_method, dead_store, constant_condition, shadow, identical_branches, unreachable_arm, self_assignment, loop_progress, defer_in_loop, redundant_cast, self_comparison, duplicate_condition, identity_operation, discarded_result, float_equality, empty_block, needless_return, redundant_else, collapsible_if, needless_var, redundant_annotation, redundant_pub, unnecessary_unsafe, inline_import, naming, unused_allow, unreachable
+    lint=naming=deny errs=0
+    |}]

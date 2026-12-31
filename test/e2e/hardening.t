@@ -118,13 +118,13 @@ Global field assignment stores:
   $ ../../src/main.exe run global.va; echo $?
   42
 
-Unreachable warning surfaces in debug:
+Unreachable is an error in debug too:
 
   $ printf 'fn main(): i32 { return 42\n    1 }\n' > dead.va
-  $ ../../src/main.exe run dead.va 2>&1 | grep -c "warning\[W0503\]"; true
+  $ ../../src/main.exe run dead.va 2>&1 | grep -c "error\[E0503\]"; true
   1
 
-Unreachable after panic and never calls, warning in debug, error in release:
+Unreachable after panic and never calls is an error in every mode:
 
   $ cat > dead_panic.va <<'VAEOF'
   > fn die(): never { panic("x") }
@@ -139,10 +139,10 @@ Unreachable after panic and never calls, warning in debug, error in release:
   > }
   > fn main(): i32 { return 0 }
   > VAEOF
-  $ ../../src/main.exe check dead_panic.va 2>&1 | grep -oE 'warning\[W0503\]: unreachable code: this can never run|note: the expression above never returns'; true
-  warning[W0503]: unreachable code: this can never run
+  $ ../../src/main.exe check dead_panic.va 2>&1 | grep -oE 'error\[E0503\]: unreachable code: this can never run|note: the expression above never returns'; true
+  error[E0503]: unreachable code: this can never run
   note: the expression above never returns
-  warning[W0503]: unreachable code: this can never run
+  error[E0503]: unreachable code: this can never run
   note: the expression above never returns
   $ ../../src/main.exe check --mode release-safe dead_panic.va 2>&1 | grep -c 'error\[E0503\]'; true
   2
@@ -365,36 +365,24 @@ Real OS threads: spawn/join, panic propagation, detach:
   $ cat > thrpanic.va <<'VAEOF'
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     const h = thread.spawn(fn(x: i32): i32 { panic("boom")
+  >     const h = thread.spawn(fn(x: i32): i32 { if x > 0 { panic("boom") }
   >         return x }, [42])
   >     const r = h.join()
   >     return if @is_error(r) { 42 } else { 1 }
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrpanic.va; echo $?
-  warning[W0503]: unreachable code: this can never run
-    --> thrpanic.va:4:16
-    |
-  4 |         return x }, [42])
-    |                ^
-    --> thrpanic.va:3:46
-    = note: the expression above never returns, so nothing after it in this block runs
   42
   $ cat > thrdetach.va <<'VAEOF'
   > const thread = @import("thread")
   > fn main(): i32 {
-  >     const h = thread.spawn(fn(x: i32): i32 { while true { }
+  >     const h = thread.spawn(fn(x: i32): i32 { while x > 0 { if x < 0 { break } }
   >         return x }, [42])
   >     h.detach()
   >     return 42
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrdetach.va; echo $?
-  warning[W0503]: unreachable code: this can never run
-    --> thrdetach.va:4:16
-    |
-  4 |         return x }, [42])
-    |                ^
   42
 
 Sequential spawn and join: join waits for the child thread to
@@ -512,7 +500,7 @@ Unused warnings and warning policy:
   > fn helper(unused_param: i32): i32 { return 42 }
   > fn main(): i32 { return 42 }
   > VAEOF
-  $ ../../src/main.exe check unused.va 2>&1 | grep -c "warning\[W0001\]"; true
+  $ ../../src/main.exe check unused.va 2>&1 | grep -c "error\[W0001\]"; true
   3
   $ ../../src/main.exe check -Wno-unused unused.va 2>&1 | grep -c W0001; true
   0

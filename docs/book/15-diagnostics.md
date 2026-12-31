@@ -417,7 +417,7 @@ writing one is an error, and the diagnostic still reports. An allow
 that names a family that does not exist is also an error (`E0323`),
 because it would suppress nothing. And an allow that suppresses
 nothing, including one for a family the package already allows,
-warns as `unused_allow` (`W0014`) so stale allows do not accumulate
+warns as `unused_allow` (`W0028`) so stale allows do not accumulate
 and hide future warnings.
 
 Control-flow warnings cover code that compiles but almost certainly does
@@ -442,7 +442,7 @@ feature flag written as `comptime const feature = true` stays quiet,
 and target checks such as `builtin.os == .linux` are never flagged.
 `va lint` reports the same warnings in one-line form (chapter 14).
 
-Naming conventions (`W0013`) are opt-in only. Nothing is checked
+Naming conventions (`W0027`) are opt-in only. Nothing is checked
 until a package writes `naming = "warn"` (or `"deny"`) under `[lint]`
 in `va.toml`, or a single run passes `-Wnaming`. When on, the rules
 are: `snake_case` for functions, variables, parameters, captures, and

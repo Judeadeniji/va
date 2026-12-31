@@ -155,14 +155,14 @@ the second one's Linux variant:
   dup/two/platform_linux.va:3:27
 
 Warnings and flow or escape errors found after typechecking also
-name the variant file. The unreachable warning and the escape error
+name the variant file. The unreachable error and the escape error
 below are both reported by the MIR passes, which is why `va check`
 runs them:
 
   $ printf 'pub fn value(): i32 { return helper() }\n' > app/src/platform.va
   $ printf '// linux\nfn helper(): i32 {\n    return 1\n    return 2\n}\n' > app/src/platform_linux.va
-  $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va 2>&1 | grep -oE 'warning\[W0503\]: unreachable code|platform_linux\.va:[0-9]+:[0-9]+'
-  warning[W0503]: unreachable code
+  $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va 2>&1 | grep -oE 'error\[E0503\]: unreachable code|platform_linux\.va:[0-9]+:[0-9]+'
+  error[E0503]: unreachable code
   platform_linux.va:4:12
   platform_linux.va:3:5
   $ printf 'pub fn value(): i32 { return i32(helper()[0]) }\n' > app/src/platform.va

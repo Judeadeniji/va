@@ -564,7 +564,7 @@ fn main(): i32 { return BadName() }
     },
     entry: "main.va",
     expect: "warning",
-    code: "W0013",
+    code: "W0027",
     lspCount: 1,
   },
   {
@@ -596,7 +596,7 @@ fn main(): i32 { return 0 }
     },
     entry: "main.va",
     expect: "warning",
-    code: "W0014",
+    code: "W0028",
     lspCount: 1,
   },
 ];

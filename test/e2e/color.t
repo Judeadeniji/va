@@ -17,11 +17,12 @@ Colored output: ANSI with --color=always, none with never/NO_COLOR/pipe/JSON.
   E[1;31merrorE[0m[E[2mE0307E[0m]: `x` has not been declared. Write `const x = ...` for a value that never changes, or `var x = ...` if it changes
   $ printf 'fn helper(): i32 { return 1 }\nfn main(): i32 { return 0 }\n' > warn.va
   $ ../../src/main.exe check --color=always warn.va 2>&1 | head -1 | sed 's/\x1b/E/g'
-  E[1;33mwarningE[0m[E[2mW0001E[0m]: unused function `helper`
+  E[1;31merrorE[0m[E[2mW0001E[0m]: unused function `helper`
   $ ../../src/main.exe check -Werror warn.va 2>&1 | grep -c W0001
   1
   $ ../../src/main.exe check -q warn.va 2>&1; echo exit=$?
-  exit=0
+  error: lint errors, or warnings promoted by -Werror, stopped compilation
+  exit=1
   $ ../../src/main.exe --color=always help | head -1 | sed 's/\x1b/E/g'
   E[1mvaE[0m — the VA compiler
   $ cat > cases.va <<'EOF2'
