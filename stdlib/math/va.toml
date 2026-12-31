@@ -12,5 +12,4 @@ entry = "lib.va"
 # for this package only.
 [lint]
 float_equality = "allow"
-redundant_else = "allow"
 collapsible_if = "allow"
