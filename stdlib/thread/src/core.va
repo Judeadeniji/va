@@ -15,7 +15,7 @@ pub fn sleep(bd: backdrop.Backdrop, duration: time.Duration): void | internal.Th
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
     if r < 0 { return internal.ThreadError.Interrupted }
-    return
+
 }
 
 /// How many worker threads make sense for CPU-bound work: the
@@ -30,7 +30,7 @@ pub fn worker_count(): usize {
 /// Offer the CPU to another runnable thread.
 pub fn yield_now(): void {
     _ = unsafe { internal.__va_host_yield() }
-    return
+
 }
 
 /// The operating system id of the current thread.

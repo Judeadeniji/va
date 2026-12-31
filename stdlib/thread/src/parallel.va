@@ -107,7 +107,7 @@ pub fn parallel_chunks(T: type, U: type, input: []const T, output: []U, workers:
     if parallel_run(T, U, input, output, workers, f) {
         return internal.PanicError.Panicked
     }
-    return
+
 }
 
 test "thread surface" {
