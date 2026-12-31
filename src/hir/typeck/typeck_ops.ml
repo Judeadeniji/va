@@ -827,20 +827,40 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
       Typeck_name_of.decl_name ctx env args span ~check_expr
     else None
   in
-  (* [@type_eq(A, B)] is the explicit form of [A == B] for types: both
-     arguments are types, and the answer is decided here. *)
+  (* [@type_eq(A, B)] is the explicit form of [A == B] for types.
+     [@type_eq(value, T)] is reflection: whether the type of [value]
+     is [T]. The value is typechecked but not evaluated, so asking
+     about a call does not call it. Either way the answer is a
+     compile-time bool decided here. *)
   let type_eq_result =
     if name <> "type_eq" then None
     else
       match args with
       | [ a; b ] -> (
-          match (type_arg_of a, type_arg_of b) with
+          let b_ty =
+            match type_arg_of b with
+            | Some _ as t -> t
+            | None ->
+                let hb : Hir.expr = check_expr ctx env ~expected:None b in
+                if hb.ety = Hir.Ty_type then denoted_type ctx b hb else None
+          in
+          let a_ty =
+            match type_arg_of a with
+            | Some _ as t -> t
+            | None ->
+                let ha : Hir.expr = check_expr ctx env ~expected:None a in
+                if ha.ety = Hir.Ty_type then denoted_type ctx a ha
+                else if ha.ety = Hir.Ty_invalid then None
+                else Some ha.ety
+          in
+          match (a_ty, b_ty) with
           | Some x, Some y -> Some (T.ty_equal x y)
-          | _ ->
-              error ctx "E0318" span
-                "@type_eq takes two types, for example @type_eq(T, i32) or \
-                 @type_eq([]u8, T)";
-              Some false)
+          | Some _, None ->
+              error ctx "E0318" b.Ast.espan
+                "@type_eq second argument is a type, for example \
+                 @type_eq(value, i32) or @type_eq(T, i32)";
+              Some false
+          | None, _ -> Some false)
       | _ ->
           arity_error 2;
           Some false

@@ -225,3 +225,49 @@ operands do not inherit the boolean expected type.
   > EOF
   $ ../../src/main.exe run widen.va; echo "exit=$?"
   exit=42
+
+`@type_eq(value, T)` reflects on a value: whether its type is `T`.
+The value is typechecked but not evaluated, and the branch prunes
+like a type comparison, so generic code can branch on the type of
+its argument without naming the type parameter.
+
+  $ cat > reflect.va <<'EOF'
+  > struct Point { x: i32 }
+  > fn describe(T: type, x: T): i32 {
+  >     if @type_eq(x, i32) {
+  >         return x + 1
+  >     } else if @type_eq(x, str) {
+  >         return i32(x.len)
+  >     } else {
+  >         return 0
+  >     }
+  > }
+  > fn boom(): i32 { return 1 / 0 }
+  > comptime const lit_int: bool = @type_eq(42, i32)
+  > fn main(): i32 {
+  >     const p = Point { x: 4 }
+  >     var total = describe(i32, 35) + describe(str, "hello")
+  >     if @type_eq(p, Point) { total += 1 }
+  >     if @type_eq(p.x, i32) { total += 1 }
+  >     if @type_eq(boom(), i32) { total += 1 }
+  >     if !@type_eq(42, i64) { total += 1 }
+  >     if lit_int { total -= 3 }
+  >     return total
+  > }
+  > EOF
+  $ ../../src/main.exe run reflect.va; echo "exit=$?"
+  exit=42
+  $ cat > reflect_bad.va <<'EOF'
+  > fn main(): i32 {
+  >     const x = 1
+  >     if @type_eq(x, 42) { return 42 }
+  >     return 0
+  > }
+  > EOF
+  $ ../../src/main.exe check reflect_bad.va; echo "exit=$?"
+  error[E0318]: @type_eq second argument is a type, for example @type_eq(value, i32) or @type_eq(T, i32)
+    --> reflect_bad.va:3:20
+    |
+  3 |     if @type_eq(x, 42) { return 42 }
+    |                    ^^
+  exit=1

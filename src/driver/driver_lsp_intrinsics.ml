@@ -108,13 +108,17 @@ let all =
          those. False for bool, char, enums, pointers, slices, and tagged \
          types. Safe mem byte reinterpretation requires it."
       ~snippet:"is_any_bits_valid($1)" ();
-    make ~name:"type_eq" ~signature:"@type_eq(A: type, B: type): bool"
+    make ~name:"type_eq"
+      ~signature:
+        "@type_eq(A: type, B: type): bool, @type_eq(value, T: type): bool"
       ~doc:
         "Whether A and B are the same type, known at compile time. Aliases \
          expand to their target and re-exports name the original declaration, \
          while distinct structs with identical fields are different types. The \
          same test is written A == B; @type_eq takes full type syntax on both \
-         sides, as in @type_eq([]u8, T)."
+         sides, as in @type_eq([]u8, T). With a value first, @type_eq(value, \
+         T) reflects: whether the type of value is T. The value is not \
+         evaluated."
       ~snippet:"type_eq($1, $2)" ();
     make ~name:"is_error" ~signature:"@is_error(x: T | E): bool"
       ~doc:

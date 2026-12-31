@@ -118,23 +118,30 @@ let cond_depends_on_type (cond : Ast.expr) =
   in
   go cond
 
-let known_cond ctx (ife : Ast.if_expr) : bool option =
+let known_cond ctx (ife : Ast.if_expr) (hcond : Hir.expr) : bool option =
   if ife.if_capture <> None then None
   else if (not ife.if_comptime) && not (cond_depends_on_type ife.if_cond) then
     None
   else
-    match
-      Typeck_comptime.eval_result ~consts:ctx.comptime_consts
-        ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns
-        ~layout:(Typeck_layout.layout_of_ast_ty ctx)
-        ~offset:(Typeck_layout.offset_of_ast_ty ctx)
-        ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
-        ~type_eq:(Typeck_mem_gate.type_eq_of_ast ctx)
-        ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
-        ife.if_cond
-    with
-    | Ok (Typeck_comptime.VBool b) -> Some b
-    | _ -> None
+    (* A condition the checker already folded to a literal, such as
+       [@type_eq(value, i32)] reflection, decides the branch here.
+       The evaluator below cannot see the value's type. *)
+    match hcond.edesc with
+    | Hir.Expr_literal (Hir.Lit_bool, "true") -> Some true
+    | Hir.Expr_literal (Hir.Lit_bool, "false") -> Some false
+    | _ -> (
+        match
+          Typeck_comptime.eval_result ~consts:ctx.comptime_consts
+            ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns
+            ~layout:(Typeck_layout.layout_of_ast_ty ctx)
+            ~offset:(Typeck_layout.offset_of_ast_ty ctx)
+            ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
+            ~type_eq:(Typeck_mem_gate.type_eq_of_ast ctx)
+            ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
+            ife.if_cond
+        with
+        | Ok (Typeck_comptime.VBool b) -> Some b
+        | _ -> None)
 
 let check_if_both checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr
     (hcond : Hir.expr) capture_ty =
@@ -252,7 +259,7 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
     | Hir.Ty_never, Some Hir.Ty_void -> Hir.Ty_void
     | ty, _ -> ty
   in
-  match known_cond ctx ife with
+  match known_cond ctx ife hcond with
   | Some true ->
       let hb = checker.block ctx env ~expected ife.if_then in
       mk (pruned_ty hb.Hir.bty)

@@ -715,9 +715,18 @@ and parse_intrinsic ps st =
                 true
             | _ -> false
           in
-          (* [@type_eq(A, B)] takes a type on both sides. *)
+          (* [@type_eq(A, B)] compares two types, and
+             [@type_eq(value, T)] reflects on a value: the first
+             argument may be a value expression, so a leading name
+             parses as an expression and the checker decides whether
+             it denotes a type or a value. The second argument is
+             always a type. Type-only syntax ([], *, ?, ...) parses
+             as a type on either side. *)
           let type_arg =
             type_first || (name_text = "type_eq" && List.length acc < 2)
+          in
+          let ident_type_arg =
+            type_first || (name_text = "type_eq" && List.length acc = 1)
           in
           match S.peek_kind st with
           | Token.Punct
@@ -733,7 +742,7 @@ and parse_intrinsic ps st =
             when acc = [] || type_arg ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
-          | Token.Ident when type_arg ->
+          | Token.Ident when ident_type_arg ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
           | _ -> parse_expr ps st 0

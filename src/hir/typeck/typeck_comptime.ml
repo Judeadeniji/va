@@ -706,7 +706,35 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
         in
         match decl_name arg with Some name -> IStr name | None -> raise Fail)
     | "type_eq", [ a; b ] -> (
-        match (type_of_expr env a, type_of_expr env b) with
+        (* [@type_eq(value, T)] reflection: a literal value carries
+           its default type here. Named values are decided by the
+           checker, which knows their declared type; this evaluator
+           only sees compile-time values. *)
+        let literal_ty (e : Ast.expr) : Ast.ty option =
+          let named name =
+            Some
+              {
+                Ast.tdesc = Ast.Ty_name [ { Ast.name; nspan = e.espan } ];
+                tspan = e.espan;
+              }
+          in
+          match e.edesc with
+          | Ast.Expr_literal lit -> (
+              match lit.lkind with
+              | Ast.Lit_int -> named "i32"
+              | Ast.Lit_float -> named "f64"
+              | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string ->
+                  named "str"
+              | Ast.Lit_char -> named "char"
+              | Ast.Lit_bool -> named "bool")
+          | _ -> None
+        in
+        let a_ty =
+          match type_of_expr env a with
+          | Some _ as t -> t
+          | None -> literal_ty a
+        in
+        match (a_ty, type_of_expr env b) with
         | Some x, Some y -> IBool (types_equal x y)
         | _ -> raise Fail)
     | "variant_of", [ arg ] -> (
