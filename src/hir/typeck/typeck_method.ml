@@ -103,7 +103,7 @@ let process ctx decls (file : Ast.file) : Ast.file * D.t list =
             error "E0324" f.fname.nspan
               (Printf.sprintf
                  "`%s` is declared in the owner now; write `%s.%s` and remove \
-                  `%s: type` from the parameters (or run `va fix`)"
+                  `%s: type` from the parameters (or run `va check --fix`)"
                  name new_head f.fname.name name))
           old_names;
         (* Binder discipline. *)
