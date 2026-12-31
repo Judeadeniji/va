@@ -1,0 +1,494 @@
+/// math package: hyperbolic functions.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT;
+/// origin musl `src/math/{sinh,cosh,tanh,asinh,acosh,atanh}.c`
+/// and the `*f.c` forms): `math/sinh.rs`, `sinhf.rs`, `cosh.rs`,
+/// `coshf.rs`, `tanh.rs`, `tanhf.rs`, `asinh.rs`, `asinhf.rs`,
+/// `acosh.rs`, `acoshf.rs`, `atanh.rs`, `atanhf.rs`. The two
+/// widths use the same formulas with width-specific thresholds
+/// (26 vs 12 exponent bits of headroom, and so on), so both
+/// bodies are kept width-specific behind the wrapper shape: f64
+/// bare, f32 with the `_f32` suffix. Everything is built on the
+/// already-ported `exp`/`expm1`/`log`/`log1p`/`sqrt` and the
+/// `expo2`/`k_expo2` kernels from `exp.va`, exactly as upstream
+/// builds on its own. Constants are exact bit patterns.
+///
+/// Deviations, recorded: upstream `force_eval` evaluations only
+/// raise floating-point flags, which VA does not expose, so each
+/// is dropped with no result difference. Per use: the
+/// `x + 0x1p120` inexact evaluations in tiny-argument `cosh`,
+/// `coshf`, `asinh`, and `asinhf`; the `x as f32` underflow
+/// evaluation in subnormal `tanh` and `atanh`; and the `x * x`
+/// underflow evaluation in subnormal `tanhf` and `atanhf`. There
+/// is no errno: domain errors (`acosh(x)` for `x < 1`,
+/// `atanh(x)` for `|x| > 1`) return NaN through the called
+/// `log`/`log1p`/`sqrt`, and `atanh(+-1)` returns `+-inf`, as
+/// upstream.
+const exp_mod = @import("./exp")
+const log_mod = @import("./log")
+const roots = @import("./roots")
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn from_bits64(b: u64): f64 {
+    const v: f64 = @bit_cast(b)
+    return v
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+fn from_bits32(b: u32): f32 {
+    const v: f32 = @bit_cast(b)
+    return v
+}
+
+// ----------------------------------------------------------------
+// sinh / cosh / tanh
+// ----------------------------------------------------------------
+
+/// Hyperbolic sine: (exp(x) - 1/exp(x)) / 2, computed through
+/// `expm1` so small arguments keep their digits, and through
+/// `expo2` past log(DBL_MAX) so the result overflows only when
+/// the true value does.
+pub fn sinh(x: f64): f64 {
+    var h = 0.5
+    var ui = bits64(x)
+    if ui >> 63 != 0 { h = -h }
+    // |x|
+    ui = ui & 0x7fffffffffffffff
+    const absx = from_bits64(ui)
+    const w = u32(ui >> 32)
+    // |x| < log(DBL_MAX)
+    if w < 0x40862e42 {
+        const t = exp_mod.expm1(absx)
+        if w < 0x3ff00000 {
+            if w < 0x3ff00000 - (26 << 20) {
+                // Inexact and underflow are raised by expm1
+                // upstream; this branch avoids spurious
+                // underflow and returns x unchanged.
+                return x
+            }
+            return h * (2.0 * t - t * t / (t + 1.0))
+        }
+        // |x| > log(0x1p26) + eps could be just h * exp(x).
+        return h * (t + t / (t + 1.0))
+    }
+    // |x| > log(DBL_MAX), or NaN.
+    return 2.0 * h * exp_mod.expo2(absx)
+}
+
+/// Hyperbolic sine (f32).
+pub fn sinh_f32(x: f32): f32 {
+    var h = f32(0.5)
+    var ix = bits32(x)
+    if ix >> 31 != 0 { h = -h }
+    // |x|
+    ix = ix & 0x7fffffff
+    const absx = from_bits32(ix)
+    const w = ix
+    // |x| < log(FLT_MAX)
+    if w < 0x42b17217 {
+        const t = exp_mod.expm1_f32(absx)
+        if w < 0x3f800000 {
+            if w < 0x3f800000 - (12 << 23) { return x }
+            return h * (f32(2.0) * t - t * t / (t + f32(1.0)))
+        }
+        return h * (t + t / (t + f32(1.0)))
+    }
+    // |x| > log(FLT_MAX), or NaN.
+    return f32(2.0) * h * exp_mod.k_expo2_f32(absx)
+}
+
+/// Hyperbolic cosine: (exp(x) + exp(-x)) / 2, through `expm1`
+/// below log(2), `exp` in the middle range, and `k_expo2` past
+/// log(DBL_MAX).
+pub fn cosh(x_in: f64): f64 {
+    var ix = bits64(x_in)
+    ix = ix & 0x7fffffffffffffff
+    const x = from_bits64(ix)
+    const w = ix >> 32
+    // |x| < log(2)
+    if w < 0x3fe62e42 {
+        if w < 0x3ff00000 - (26 << 20) {
+            // Upstream evaluates x + 0x1p120 to raise inexact;
+            // dropped, the value is 1 either way.
+            return 1.0
+        }
+        const t = exp_mod.expm1(x)
+        return 1.0 + t * t / (2.0 * (1.0 + t))
+    }
+    // |x| < log(DBL_MAX)
+    if w < 0x40862e42 {
+        const t = exp_mod.exp(x)
+        // If x > log(0x1p26) then the 1/t is not needed.
+        return 0.5 * (t + 1.0 / t)
+    }
+    // |x| > log(DBL_MAX), or NaN.
+    return exp_mod.k_expo2(x)
+}
+
+/// Hyperbolic cosine (f32).
+pub fn cosh_f32(x_in: f32): f32 {
+    var ix = bits32(x_in)
+    ix = ix & 0x7fffffff
+    const x = from_bits32(ix)
+    const w = ix
+    // |x| < log(2)
+    if w < 0x3f317217 {
+        if w < 0x3f800000 - (12 << 23) {
+            // Inexact flag evaluation dropped; value is 1.
+            return f32(1.0)
+        }
+        const t = exp_mod.expm1_f32(x)
+        return f32(1.0) + t * t / (f32(2.0) * (f32(1.0) + t))
+    }
+    // |x| < log(FLT_MAX)
+    if w < 0x42b17217 {
+        const t = exp_mod.exp_f32(x)
+        return f32(0.5) * (t + f32(1.0) / t)
+    }
+    // |x| > log(FLT_MAX), or NaN.
+    return exp_mod.k_expo2_f32(x)
+}
+
+/// Hyperbolic tangent: (exp(2x) - 1) / (exp(2x) + 1) through
+/// `expm1`, saturating to exactly +-1 for large |x|.
+pub fn tanh(x_in: f64): f64 {
+    var ui = bits64(x_in)
+    const sign = ui >> 63 != 0
+    ui = ui & 0x7fffffffffffffff
+    const x = from_bits64(ui)
+    const w = u32(ui >> 32)
+    var t: f64 = 0.0
+    if w > 0x3fe193ea {
+        // |x| > log(3)/2 ~= 0.5493, or NaN.
+        if w > 0x40340000 {
+            // |x| > 20, or NaN; avoids raising overflow.
+            t = 1.0 - 0.0 / x
+        } else {
+            const e = exp_mod.expm1(2.0 * x)
+            t = 1.0 - 2.0 / (e + 2.0)
+        }
+    } else if w > 0x3fd058ae {
+        // |x| > log(5/3)/2 ~= 0.2554.
+        const e = exp_mod.expm1(2.0 * x)
+        t = e / (e + 2.0)
+    } else if w >= 0x00100000 {
+        // |x| >= 0x1p-1022, up to 2 ulp error in [0.1, 0.2554].
+        const e = exp_mod.expm1(-2.0 * x)
+        t = -e / (e + 2.0)
+    } else {
+        // |x| is subnormal. Upstream evaluates x as f32 to
+        // raise underflow; dropped, the value is x either way.
+        t = x
+    }
+    if sign { return -t }
+    return t
+}
+
+/// Hyperbolic tangent (f32).
+pub fn tanh_f32(x_in: f32): f32 {
+    var ix = bits32(x_in)
+    const sign = ix >> 31 != 0
+    ix = ix & 0x7fffffff
+    const x = from_bits32(ix)
+    const w = ix
+    var t: f32 = f32(0.0)
+    if w > 0x3f0c9f54 {
+        // |x| > log(3)/2 ~= 0.5493, or NaN.
+        if w > 0x41200000 {
+            // |x| > 10, or NaN.
+            t = f32(1.0) + f32(0.0) / x
+        } else {
+            const e = exp_mod.expm1_f32(f32(2.0) * x)
+            t = f32(1.0) - f32(2.0) / (e + f32(2.0))
+        }
+    } else if w > 0x3e82c578 {
+        // |x| > log(5/3)/2 ~= 0.2554.
+        const e = exp_mod.expm1_f32(f32(2.0) * x)
+        t = e / (e + f32(2.0))
+    } else if w >= 0x00800000 {
+        // |x| >= 0x1p-126.
+        const e = exp_mod.expm1_f32(f32(-2.0) * x)
+        t = -e / (e + f32(2.0))
+    } else {
+        // |x| is subnormal; underflow evaluation dropped.
+        t = x
+    }
+    if sign { return -t }
+    return t
+}
+
+// ----------------------------------------------------------------
+// asinh / acosh / atanh
+// ----------------------------------------------------------------
+
+/// ln(2), exact bits 0x3fe62e42fefa39ef.
+const LN2: f64 = 0x1.62e42fefa39efp-1
+
+/// Inverse hyperbolic sine: sign(x) * log(|x| + sqrt(x*x + 1)),
+/// rearranged per range so nothing overflows or cancels.
+pub fn asinh(x_in: f64): f64 {
+    var u = bits64(x_in)
+    const e = i32(u >> 52) & 0x7ff
+    const sign = u >> 63 != 0
+    // |x|
+    u = u & 0x7fffffffffffffff
+    var x = from_bits64(u)
+    if e >= 0x3ff + 26 {
+        // |x| >= 0x1p26, or inf, or NaN.
+        x = log_mod.log(x) + LN2
+    } else if e >= 0x3ff + 1 {
+        // |x| >= 2.
+        x = log_mod.log(2.0 * x + 1.0 / (roots.sqrt(x * x + 1.0) + x))
+    } else if e >= 0x3ff - 26 {
+        // |x| >= 0x1p-26, up to 1.6 ulp error in [0.125, 0.5].
+        x = log_mod.log1p(x + x * x / (roots.sqrt(x * x + 1.0) + 1.0))
+    } else {
+        // |x| < 0x1p-26. Upstream evaluates x + 0x1p120 to
+        // raise inexact if x != 0; dropped, value is x.
+    }
+    if sign { return -x }
+    return x
+}
+
+/// Inverse hyperbolic sine (f32).
+pub fn asinh_f32(x_in: f32): f32 {
+    const ln2 = from_bits32(0x3f317218)
+    const u = bits32(x_in)
+    const i = u & 0x7fffffff
+    const sign = u >> 31 != 0
+    // |x|
+    var x = from_bits32(i)
+    if i >= 0x3f800000 + (12 << 23) {
+        // |x| >= 0x1p12, or inf, or NaN.
+        x = log_mod.log_f32(x) + ln2
+    } else if i >= 0x3f800000 + (1 << 23) {
+        // |x| >= 2.
+        x = log_mod.log_f32(f32(2.0) * x + f32(1.0) / (roots.sqrt_f32(x * x + f32(1.0)) + x))
+    } else if i >= 0x3f800000 - (12 << 23) {
+        // |x| >= 0x1p-12, up to 1.6 ulp error in [0.125, 0.5].
+        x = log_mod.log1p_f32(x + x * x / (roots.sqrt_f32(x * x + f32(1.0)) + f32(1.0)))
+    } else {
+        // |x| < 0x1p-12; inexact flag evaluation dropped.
+    }
+    if sign { return -x }
+    return x
+}
+
+/// Inverse hyperbolic cosine: log(x + sqrt(x*x - 1)) for
+/// x >= 1; NaN below 1, through the called functions.
+pub fn acosh(x: f64): f64 {
+    const ux = bits64(x)
+    // x < 1 domain error is handled in the called functions.
+    if ux & 0x7fffffffffffffff < 0x4000000000000000 {
+        // |x| < 2, invalid if x < 1; up to 2 ulp error in
+        // [1, 1.125].
+        const x_1 = x - 1.0
+        return log_mod.log1p(x_1 + roots.sqrt(x_1 * x_1 + 2.0 * x_1))
+    } else if ux < 0x4190000000000000 {
+        // 2 <= x < 0x1p26.
+        return log_mod.log(2.0 * x - 1.0 / (x + roots.sqrt(x * x - 1.0)))
+    }
+    // x >= 0x1p26, or x <= -2, or NaN.
+    return log_mod.log(x) + LN2
+}
+
+/// Inverse hyperbolic cosine (f32).
+pub fn acosh_f32(x: f32): f32 {
+    const ln2 = from_bits32(0x3f317218)
+    const ux = bits32(x)
+    if ux & 0x7fffffff < 0x40000000 {
+        // |x| < 2, invalid if x < 1; up to 2 ulp error in
+        // [1, 1.125].
+        const x_1 = x - f32(1.0)
+        return log_mod.log1p_f32(x_1 + roots.sqrt_f32(x_1 * x_1 + f32(2.0) * x_1))
+    } else if ux < 0x45800000 {
+        // 2 <= x < 0x1p12.
+        return log_mod.log_f32(f32(2.0) * x - f32(1.0) / (x + roots.sqrt_f32(x * x - f32(1.0))))
+    }
+    // x >= 0x1p12, or x <= -2, or NaN.
+    return log_mod.log_f32(x) + ln2
+}
+
+/// Inverse hyperbolic tangent: log1p(2x / (1 - x)) / 2 for
+/// |x| < 1; +-inf at x = +-1, NaN beyond.
+pub fn atanh(x: f64): f64 {
+    const u = bits64(x)
+    const e = i32(u >> 52) & 0x7ff
+    const sign = u >> 63 != 0
+    // |x|
+    var y = from_bits64(u & 0x7fffffffffffffff)
+    if e < 0x3ff - 1 {
+        if e < 0x3ff - 32 {
+            // Tiny: y unchanged. Upstream evaluates y as f32
+            // to raise underflow when e == 0; dropped.
+        } else {
+            // |x| < 0.5, up to 1.7 ulp error.
+            y = 0.5 * log_mod.log1p(2.0 * y + 2.0 * y * y / (1.0 - y))
+        }
+    } else {
+        // Avoid overflow near |x| = 1.
+        y = 0.5 * log_mod.log1p(2.0 * (y / (1.0 - y)))
+    }
+    if sign { return -y }
+    return y
+}
+
+/// Inverse hyperbolic tangent (f32).
+pub fn atanh_f32(x_in: f32): f32 {
+    var u = bits32(x_in)
+    const sign = u >> 31 != 0
+    // |x|
+    u = u & 0x7fffffff
+    var x = from_bits32(u)
+    if u < 0x3f800000 - (1 << 23) {
+        if u < 0x3f800000 - (32 << 23) {
+            // Tiny: x unchanged; underflow evaluation dropped.
+        } else {
+            // |x| < 0.5, up to 1.7 ulp error.
+            x = f32(0.5) * log_mod.log1p_f32(f32(2.0) * x + f32(2.0) * x * x / (f32(1.0) - x))
+        }
+    } else {
+        // Avoid overflow near |x| = 1.
+        x = f32(0.5) * log_mod.log1p_f32(f32(2.0) * (x / (f32(1.0) - x)))
+    }
+    if sign { return -x }
+    return x
+}
+
+test "hyperbolic family" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    // sinh.
+    assert(sinh(0.0) == 0.0 && bits64(sinh(-0.0)) == 0x8000000000000000, "sinh zero")
+    assert(sinh(5e-324) == 5e-324, "sinh min subnormal")
+    assert(bits64(sinh(-5e-324)) == 0x8000000000000001, "sinh neg min subnormal")
+    assert(sinh(1.0) == 1.1752011936438014, "sinh 1")
+    assert(sinh(-1.0) == -1.1752011936438014, "sinh -1")
+    assert(sinh(0.5) == 0.5210953054937474, "sinh half")
+    assert(sinh(10.0) == 11013.232874703393, "sinh 10")
+    assert(sinh(inf) == inf && sinh(-inf) == -inf, "sinh inf")
+    assert(sinh(nan) != sinh(nan) && sinh(-nan) != sinh(-nan), "sinh nan")
+    assert(sinh(710.0) < inf && sinh(710.0) > 0.0, "sinh 710 finite")
+    assert(sinh(710.47) < inf && sinh(710.48) == inf, "sinh overflow edge")
+    assert(sinh(711.0) == inf && sinh(-711.0) == -inf, "sinh overflow")
+    assert(sinh_f32(f32(0.0)) == f32(0.0), "sinh f32 zero")
+    assert(bits32(sinh_f32(f32(-0.0))) == 0x80000000, "sinh f32 -0")
+    assert(bits32(sinh_f32(from_bits32(1))) == 1, "sinh f32 min subnormal")
+    assert(sinh_f32(f32(1.0)) == f32(1.1752012), "sinh f32 1")
+    assert(sinh_f32(f32(-1.0)) == f32(-1.1752012), "sinh f32 -1")
+    assert(sinh_f32(f32(inf)) == f32(inf) && sinh_f32(f32(-inf)) == f32(-inf), "sinh f32 inf")
+    assert(sinh_f32(f32(nan)) != sinh_f32(f32(nan)), "sinh f32 nan")
+    assert(sinh_f32(f32(89.0)) < f32(inf), "sinh f32 89 finite")
+    assert(
+        sinh_f32(f32(89.41)) < f32(inf) && sinh_f32(f32(89.42)) == f32(inf),
+        "sinh f32 overflow edge",
+    )
+    assert(sinh_f32(f32(90.0)) == f32(inf), "sinh f32 overflow")
+    // cosh.
+    assert(cosh(0.0) == 1.0 && cosh(-0.0) == 1.0, "cosh zero")
+    assert(cosh(5e-324) == 1.0, "cosh min subnormal")
+    // Upstream cosh(1) lands 1 ulp above the correctly
+    // rounded value; the algorithm is not correctly rounded.
+    assert(cosh(1.0) == 1.5430806348152439, "cosh 1")
+    assert(cosh(-1.0) == 1.5430806348152439, "cosh -1")
+    assert(cosh(0.5) == 1.1276259652063807, "cosh half")
+    assert(cosh(10.0) == 11013.232920103324, "cosh 10")
+    assert(cosh(inf) == inf && cosh(-inf) == inf, "cosh inf")
+    assert(cosh(nan) != cosh(nan), "cosh nan")
+    assert(cosh(710.0) < inf, "cosh 710 finite")
+    assert(cosh(710.47) < inf && cosh(710.48) == inf, "cosh overflow edge")
+    assert(cosh(711.0) == inf && cosh(-711.0) == inf, "cosh overflow")
+    assert(cosh_f32(f32(0.0)) == f32(1.0) && cosh_f32(f32(-0.0)) == f32(1.0), "cosh f32 zero")
+    assert(cosh_f32(from_bits32(1)) == f32(1.0), "cosh f32 min subnormal")
+    // 1 ulp below correctly rounded, as upstream.
+    assert(bits32(cosh_f32(f32(1.0))) == 0x3fc583aa, "cosh f32 1")
+    assert(cosh_f32(f32(inf)) == f32(inf) && cosh_f32(f32(-inf)) == f32(inf), "cosh f32 inf")
+    assert(cosh_f32(f32(nan)) != cosh_f32(f32(nan)), "cosh f32 nan")
+    assert(cosh_f32(f32(89.0)) < f32(inf), "cosh f32 89 finite")
+    assert(
+        cosh_f32(f32(89.41)) < f32(inf) && cosh_f32(f32(89.42)) == f32(inf),
+        "cosh f32 overflow edge",
+    )
+    assert(cosh_f32(f32(90.0)) == f32(inf), "cosh f32 overflow")
+    // tanh.
+    assert(tanh(0.0) == 0.0 && bits64(tanh(-0.0)) == 0x8000000000000000, "tanh zero")
+    assert(tanh(5e-324) == 5e-324, "tanh min subnormal")
+    assert(tanh(1.0) == 0.7615941559557649, "tanh 1")
+    assert(tanh(-1.0) == -0.7615941559557649, "tanh -1")
+    assert(tanh(0.5) == 0.46211715726000974, "tanh half")
+    assert(tanh(20.0) == 1.0 && tanh(-20.0) == -1.0, "tanh saturates")
+    assert(tanh(inf) == 1.0 && tanh(-inf) == -1.0, "tanh inf")
+    assert(tanh(nan) != tanh(nan), "tanh nan")
+    assert(tanh_f32(f32(0.0)) == f32(0.0), "tanh f32 zero")
+    assert(bits32(tanh_f32(f32(-0.0))) == 0x80000000, "tanh f32 -0")
+    assert(bits32(tanh_f32(from_bits32(1))) == 1, "tanh f32 min subnormal")
+    assert(tanh_f32(f32(1.0)) == f32(0.7615942), "tanh f32 1")
+    assert(
+        tanh_f32(f32(10.0)) == f32(1.0) && tanh_f32(f32(-10.0)) == f32(-1.0),
+        "tanh f32 saturates",
+    )
+    assert(tanh_f32(f32(inf)) == f32(1.0) && tanh_f32(f32(-inf)) == f32(-1.0), "tanh f32 inf")
+    assert(tanh_f32(f32(nan)) != tanh_f32(f32(nan)), "tanh f32 nan")
+    // asinh.
+    assert(asinh(0.0) == 0.0 && bits64(asinh(-0.0)) == 0x8000000000000000, "asinh zero")
+    assert(asinh(5e-324) == 5e-324, "asinh min subnormal")
+    assert(asinh(1.0) == 0.881373587019543, "asinh 1")
+    assert(asinh(-1.0) == -0.881373587019543, "asinh -1")
+    assert(asinh(0.5) == 0.48121182505960347, "asinh half")
+    assert(asinh(10.0) == 2.99822295029797, "asinh 10")
+    assert(asinh(inf) == inf && asinh(-inf) == -inf, "asinh inf")
+    assert(asinh(nan) != asinh(nan), "asinh nan")
+    assert(asinh_f32(f32(0.0)) == f32(0.0), "asinh f32 zero")
+    assert(bits32(asinh_f32(f32(-0.0))) == 0x80000000, "asinh f32 -0")
+    assert(bits32(asinh_f32(from_bits32(1))) == 1, "asinh f32 min subnormal")
+    assert(asinh_f32(f32(1.0)) == f32(0.8813736), "asinh f32 1")
+    assert(asinh_f32(f32(inf)) == f32(inf) && asinh_f32(f32(-inf)) == f32(-inf), "asinh f32 inf")
+    assert(asinh_f32(f32(nan)) != asinh_f32(f32(nan)), "asinh f32 nan")
+    // acosh.
+    assert(acosh(1.0) == 0.0, "acosh 1")
+    // 1 ulp below correctly rounded, as upstream.
+    assert(acosh(2.0) == 1.3169578969248166, "acosh 2")
+    assert(acosh(10.0) == 2.993222846126381, "acosh 10")
+    assert(acosh(1.5) == 0.9624236501192069, "acosh 1.5")
+    assert(acosh(1.0000000000000002) > 0.0, "acosh just above 1")
+    assert(acosh(inf) == inf, "acosh inf")
+    assert(acosh(0.5) != acosh(0.5), "acosh below 1 nan")
+    assert(acosh(0.0) != acosh(0.0), "acosh 0 nan")
+    assert(acosh(-2.0) != acosh(-2.0), "acosh -2 nan")
+    assert(acosh(nan) != acosh(nan), "acosh nan")
+    assert(acosh_f32(f32(1.0)) == f32(0.0), "acosh f32 1")
+    assert(acosh_f32(f32(2.0)) == f32(1.3169579), "acosh f32 2")
+    assert(acosh_f32(f32(inf)) == f32(inf), "acosh f32 inf")
+    assert(acosh_f32(f32(0.5)) != acosh_f32(f32(0.5)), "acosh f32 below 1 nan")
+    assert(acosh_f32(f32(-2.0)) != acosh_f32(f32(-2.0)), "acosh f32 -2 nan")
+    assert(acosh_f32(f32(nan)) != acosh_f32(f32(nan)), "acosh f32 nan")
+    // atanh.
+    assert(atanh(0.0) == 0.0 && bits64(atanh(-0.0)) == 0x8000000000000000, "atanh zero")
+    assert(atanh(5e-324) == 5e-324, "atanh min subnormal")
+    // 1 ulp below correctly rounded, as upstream.
+    assert(atanh(0.5) == 0.5493061443340548, "atanh half")
+    assert(atanh(-0.5) == -0.5493061443340548, "atanh -half")
+    assert(atanh(0.9999999999999999) > 18.0 && atanh(0.9999999999999999) < inf, "atanh near 1")
+    assert(atanh(1.0) == inf && atanh(-1.0) == -inf, "atanh +-1 inf")
+    assert(atanh(2.0) != atanh(2.0), "atanh above 1 nan")
+    assert(atanh(inf) != atanh(inf), "atanh inf nan")
+    assert(atanh(nan) != atanh(nan), "atanh nan")
+    assert(atanh_f32(f32(0.0)) == f32(0.0), "atanh f32 zero")
+    assert(bits32(atanh_f32(f32(-0.0))) == 0x80000000, "atanh f32 -0")
+    assert(bits32(atanh_f32(from_bits32(1))) == 1, "atanh f32 min subnormal")
+    assert(atanh_f32(f32(0.5)) == f32(0.54930615), "atanh f32 half")
+    assert(
+        atanh_f32(f32(1.0)) == f32(inf) && atanh_f32(f32(-1.0)) == f32(-inf),
+        "atanh f32 +-1 inf",
+    )
+    assert(atanh_f32(f32(2.0)) != atanh_f32(f32(2.0)), "atanh f32 above 1 nan")
+    assert(atanh_f32(f32(nan)) != atanh_f32(f32(nan)), "atanh f32 nan")
+}
