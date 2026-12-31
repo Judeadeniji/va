@@ -1,20 +1,29 @@
 open Typeck_state
 
-(** Known standard-library surface used by HIR before [stdlib/] exists:
-    [builtin] members, vtable interfaces ([mem.Allocator], [io.Reader],
-    [io.Writer]), [fmt] entry points, and [thread] spawn/scope shapes (D-STD-10,
-    D-CON-2). This is a checker table, not a runtime. *)
+(** Known standard-library surface for compiler-backed members: [builtin],
+    hosted [fmt] print family and [io] stdio, [thread] spawn/scope shapes, and
+    vtable field shapes for contexts where the real [stdlib/] packages were not
+    loaded (in-memory tests). Real package declarations take precedence when
+    present. *)
 
-let fn_ty params ret : Hir.ty = Hir.Ty_fn { Hir.params; ret; variadic = false }
+let fn_ty params ret : Hir.ty =
+  Hir.Ty_fn { Hir.params; ret; variadic = false; comptime_params = [] }
+
 let param name ty = (Some name, ty, false)
 let rest_param name ty = (Some name, Hir.Ty_slice (ty, true), true)
+let builtin_type_names = [ "Os"; "Arch"; "Abi"; "Endian"; "Optimize" ]
 
 let builtin_member_ty = function
   | "os" -> Some (Hir.Ty_named [ "builtin"; "Os" ])
   | "arch" -> Some (Hir.Ty_named [ "builtin"; "Arch" ])
+  | "abi" -> Some (Hir.Ty_named [ "builtin"; "Abi" ])
   | "endian" -> Some (Hir.Ty_named [ "builtin"; "Endian" ])
-  | "mode" -> Some (Hir.Ty_named [ "builtin"; "BuildMode" ])
+  | "optimize" -> Some (Hir.Ty_named [ "builtin"; "Optimize" ])
   | "ptr_bits" -> Some (Hir.Ty_int Hir.U8)
+  | "simd_bits" -> Some (Hir.Ty_int Hir.U16)
+  | "cpu_has_fma" | "cpu_has_fp_round" -> Some Hir.Ty_bool
+  | "compiler_version" -> Some Hir.Ty_str
+  | "target_name" -> Some Hir.Ty_str
   | _ -> None
 
 let io_error = Hir.Ty_named [ "io"; "IoError" ]
@@ -24,6 +33,20 @@ let slice_u8 = Hir.Ty_slice (Hir.Ty_int Hir.U8, false)
 let const_slice_u8 = Hir.Ty_slice (Hir.Ty_int Hir.U8, true)
 
 let module_member_ty module_name member =
+  (* An implementation module identity ([thread/src/parallel.va])
+     names the same package surface as the entry ([thread]). *)
+  let module_name =
+    match String.split_on_char '/' module_name with
+    | pkg :: _ :: _
+      when List.mem pkg
+             [
+               "backdrop"; "collections"; "debug"; "fmt"; "fs"; "heap"; "io";
+               "math"; "mem"; "os"; "process"; "string"; "sync"; "sys";
+               "testing"; "thread"; "time";
+             ] ->
+        pkg
+    | _ -> module_name
+  in
   match (module_name, member) with
   | "builtin", m -> builtin_member_ty m
   | "mem", "Allocator" -> Some (Hir.Ty_named [ "mem"; "Allocator" ])
@@ -44,6 +67,7 @@ let module_member_ty module_name member =
                [ param "template" Hir.Ty_str; rest_param "args" Hir.Ty_invalid ];
              ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", ("write" | "writeln") ->
       Some
@@ -51,12 +75,17 @@ let module_member_ty module_name member =
            {
              Hir.params =
                [
+                 param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]);
                  param "writer" (Hir.Ty_named [ "io"; "Writer" ]);
                  param "template" Hir.Ty_str;
                  rest_param "args" Hir.Ty_invalid;
                ];
-             ret = Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ]);
+             ret =
+               Hir.Ty_error_union
+                 ( Hir.Ty_void,
+                   [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ] );
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", "buf_print" ->
       Some
@@ -70,6 +99,7 @@ let module_member_ty module_name member =
                ];
              ret = Hir.Ty_error_union (Hir.Ty_str, [ [ "mem"; "AllocError" ] ]);
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", "frame_print" ->
       Some
@@ -79,6 +109,7 @@ let module_member_ty module_name member =
                [ param "template" Hir.Ty_str; rest_param "args" Hir.Ty_invalid ];
              ret = Hir.Ty_str;
              variadic = false;
+             comptime_params = [];
            })
   | "fmt", "alloc_print" ->
       Some
@@ -95,36 +126,43 @@ let module_member_ty module_name member =
                  ( Hir.Ty_named [ "collections"; "String" ],
                    [ [ "mem"; "AllocError" ] ] );
              variadic = false;
+             comptime_params = [];
            })
   | "thread", "spawn" ->
       Some
         (fn_ty
            [ param "f" Hir.Ty_invalid; param "args" Hir.Ty_invalid ]
            (Hir.Ty_join_handle Hir.Ty_invalid))
+  | "os", "errno" -> Some (fn_ty [] (Hir.Ty_int Hir.I32))
   | "thread", "scope" -> Some (fn_ty [ param "f" Hir.Ty_invalid ] Hir.Ty_void)
   | "backdrop", "Backdrop" -> Some (Hir.Ty_named [ "backdrop"; "Backdrop" ])
   | "backdrop", "CancelSource" ->
       Some (Hir.Ty_named [ "backdrop"; "CancelSource" ])
+  | "backdrop", "OwnedBackdrop" ->
+      Some (Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ])
   | "backdrop", "BackdropError" ->
       Some (Hir.Ty_named [ "backdrop"; "BackdropError" ])
   | "backdrop", "root" ->
       Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
   | "backdrop", "with_cancel" ->
-      (* Frame-local form (D-CON-15): stack node, no allocation. The
-         with_cancel(alloc) root-owned form returning
-         (Backdrop, CancelSource) | AllocError is not yet in the
-         surface table; flagged in phase3-design.md. *)
+      (* Allocator-backed owned form: the node storage comes from
+         the caller's allocator and is quarantined there until
+         teardown; only the final OwnedBackdrop close cancels. *)
       Some
-        (fn_ty []
-           (Hir.Ty_tuple
-              [
-                Hir.Ty_named [ "backdrop"; "Backdrop" ];
-                Hir.Ty_named [ "backdrop"; "CancelSource" ];
-              ]))
+        (fn_ty
+           [ param "alloc" (Hir.Ty_named [ "mem"; "Allocator" ]) ]
+           (Hir.Ty_error_union
+              ( Hir.Ty_tuple
+                  [
+                    Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ];
+                    Hir.Ty_named [ "backdrop"; "CancelSource" ];
+                  ],
+                [ [ "mem"; "AllocError" ] ] )))
   | _ -> None
 
 let method_ty ~struct_fields ctx ty name =
   match (ty, name) with
+  | Hir.Ty_named [ "builtin"; "Os" ], "is_unix" -> Some (fn_ty [] Hir.Ty_bool)
   | Hir.Ty_join_handle inner, "join" ->
       Some
         (fn_ty [] (Hir.Ty_error_union (inner, [ [ "thread"; "PanicError" ] ])))
@@ -145,45 +183,12 @@ let method_ty ~struct_fields ctx ty name =
       Some (fn_ty [] Hir.Ty_bool)
   | Hir.Ty_named [ "backdrop"; "CancelSource" ], ("close" | "cancel") ->
       Some (fn_ty [] Hir.Ty_void)
-  | Hir.Ty_named [ "mem"; "Allocator" ], "alloc" ->
-      Some
-        (fn_ty
-           [ param "len" usize; param "align" usize ]
-           (Hir.Ty_error_union
-              ( Hir.Ty_many_pointer (Hir.Ty_int Hir.U8),
-                [ [ "mem"; "AllocError" ] ] )))
-  | Hir.Ty_named [ "mem"; "Allocator" ], "resize" ->
-      Some
-        (fn_ty
-           [
-             param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
-             param "old" usize;
-             param "new" usize;
-             param "align" usize;
-           ]
-           Hir.Ty_bool)
-  | Hir.Ty_named [ "mem"; "Allocator" ], "free" ->
-      Some
-        (fn_ty
-           [
-             param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
-             param "len" usize;
-             param "align" usize;
-           ]
-           Hir.Ty_void)
-  | Hir.Ty_named [ "io"; "Reader" ], "read" ->
-      Some
-        (fn_ty
-           [ param "buf" slice_u8 ]
-           (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
-  | Hir.Ty_named [ "io"; "Writer" ], "write" ->
-      Some
-        (fn_ty
-           [ param "data" const_slice_u8 ]
-           (Hir.Ty_error_union (usize, [ [ "io"; "IoError" ] ])))
-  | Hir.Ty_named [ "io"; "Writer" ], "flush" ->
-      Some
-        (fn_ty [] (Hir.Ty_error_union (Hir.Ty_void, [ [ "io"; "IoError" ] ])))
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ], "clone" ->
+      Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ]))
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ], "backdrop" ->
+      Some (fn_ty [] (Hir.Ty_named [ "backdrop"; "Backdrop" ]))
+  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ], "close" ->
+      Some (fn_ty [] Hir.Ty_void)
   | Hir.Ty_slice _, "len" -> Some usize
   | Hir.Ty_array (Some n, _), "len" ->
       ignore n;
@@ -195,7 +200,86 @@ let method_ty ~struct_fields ctx ty name =
           match List.find_opt (fun f -> f.Hir.fname = name) fields with
           | Some f -> Some f.Hir.fty
           | None -> None)
-      | None -> None)
+      | None -> (
+          (* Surface vtable shapes, matching stdlib/mem and
+             stdlib/io, for contexts without loaded packages. *)
+          let ctx_ty = Hir.Ty_pointer (Hir.Ty_int Hir.U8) in
+          match (path, name) with
+          | ( ([ "mem"; "Allocator" ] | [ "io"; "Reader" ] | [ "io"; "Writer" ]),
+              "ctx" ) ->
+              Some ctx_ty
+          | [ "mem"; "Allocator" ], "alloc" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty; param "len" usize; param "align" usize;
+                   ]
+                   (Hir.Ty_error_union
+                      ( Hir.Ty_many_pointer (Hir.Ty_int Hir.U8),
+                        [ [ "mem"; "AllocError" ] ] )))
+          | [ "mem"; "Allocator" ], "resize" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty;
+                     param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+                     param "old" usize;
+                     param "new" usize;
+                     param "align" usize;
+                   ]
+                   Hir.Ty_bool)
+          | [ "mem"; "Allocator" ], "remap" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty;
+                     param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+                     param "old" usize;
+                     param "new" usize;
+                     param "align" usize;
+                   ]
+                   (Hir.Ty_optional (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8))))
+          | [ "mem"; "Allocator" ], "free" ->
+              Some
+                (fn_ty
+                   [
+                     param "ctx" ctx_ty;
+                     param "buf" (Hir.Ty_many_pointer (Hir.Ty_int Hir.U8));
+                     param "len" usize;
+                     param "align" usize;
+                   ]
+                   Hir.Ty_void)
+          | [ "io"; "Reader" ], "read" ->
+              Some
+                (fn_ty
+                   [
+                     param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]);
+                     param "buf" slice_u8;
+                   ]
+                   (Hir.Ty_error_union
+                      ( usize,
+                        [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ]
+                      )))
+          | [ "io"; "Writer" ], "write" ->
+              Some
+                (fn_ty
+                   [
+                     param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]);
+                     param "data" const_slice_u8;
+                   ]
+                   (Hir.Ty_error_union
+                      ( usize,
+                        [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ]
+                      )))
+          | [ "io"; "Writer" ], "flush" ->
+              Some
+                (fn_ty
+                   [ param "bd" (Hir.Ty_named [ "backdrop"; "Backdrop" ]) ]
+                   (Hir.Ty_error_union
+                      ( Hir.Ty_void,
+                        [ [ "io"; "IoError" ]; [ "backdrop"; "BackdropError" ] ]
+                      )))
+          | _ -> None))
   | Hir.Ty_record fields, _ -> (
       match List.find_opt (fun (n, _, _) -> n = name) fields with
       | Some (_, t, _) -> Some t

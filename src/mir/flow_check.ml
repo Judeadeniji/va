@@ -1,270 +1,34 @@
 open Va_base
 open Va_hir
+open Flow_check_transfer
 
-type obligation = { ospan : Span.t; oname : string; oty : Hir.ty }
-
-type oblig_state =
-  | No_oblig
-  | Live of obligation
-  | Maybe_live of obligation
-  | Consumed
-
-type init_state = Init | Uninit | Maybe_init
-type slot_state = { init : init_state; oblig : oblig_state }
-
-type state = {
-  slots : (int * slot_state) list;
-  values : (int * oblig_state) list;
-}
-
-let empty_state = { slots = []; values = [] }
-
-let slot_state st sid =
-  match List.assoc_opt sid st.slots with
-  | Some s -> s
-  | None -> { init = Uninit; oblig = No_oblig }
-
-let set_slot st sid s =
-  { st with slots = (sid, s) :: List.remove_assoc sid st.slots }
-
-let value_oblig st v =
-  match List.assoc_opt v.Mir.vid st.values with Some o -> o | None -> No_oblig
-
-let set_value st v o =
-  { st with values = (v.Mir.vid, o) :: List.remove_assoc v.Mir.vid st.values }
-
-let join_oblig a b =
-  match (a, b) with
-  | No_oblig, No_oblig -> No_oblig
-  | Consumed, Consumed -> Consumed
-  | Live o, Live _ -> Live o
-  | Live o, _ | _, Live o -> Maybe_live o
-  | Maybe_live o, _ | _, Maybe_live o -> Maybe_live o
-  | No_oblig, Consumed | Consumed, No_oblig -> Consumed
-
-let join_init a b =
-  match (a, b) with
-  | Init, Init -> Init
-  | Uninit, Uninit -> Uninit
-  | _ -> Maybe_init
-
-let join_state a b =
-  let slot_ids =
-    List.sort_uniq compare (List.map fst a.slots @ List.map fst b.slots)
-  in
-  let value_ids =
-    List.sort_uniq compare (List.map fst a.values @ List.map fst b.values)
-  in
-  {
-    slots =
-      List.map
-        (fun sid ->
-          let sa = slot_state a sid and sb = slot_state b sid in
-          ( sid,
-            {
-              init = join_init sa.init sb.init;
-              oblig = join_oblig sa.oblig sb.oblig;
-            } ))
-        slot_ids;
-    values =
-      List.map
-        (fun vid ->
-          let oa =
-            Option.value (List.assoc_opt vid a.values) ~default:No_oblig
-          in
-          let ob =
-            Option.value (List.assoc_opt vid b.values) ~default:No_oblig
-          in
-          (vid, join_oblig oa ob))
-        value_ids;
-  }
-
-let state_equal a b =
-  let norm_slots s =
-    List.sort compare
-      (List.map (fun (sid, ss) -> (sid, ss.init, ss.oblig)) s.slots)
-  in
-  let norm_values s = List.sort compare s.values in
-  norm_slots a = norm_slots b && norm_values a = norm_values b
-
-let diag code span message =
-  { Diagnostic.severity = Diagnostic.Error; code; message; span }
-
-let ty_name ty = Hir_pp.ty_to_string ty
-
-let callee_name (callee : Mir.value) instrs =
-  (* Fn_ref result values are defined by an earlier instr in the fn;
-     caller passes a vid -> path map built once per fn. *)
-  ignore instrs;
-  callee.Mir.vname
-
-type ctx = {
-  fn_refs : (int * string list) list;
-  collect : bool;
-  mutable diags : Diagnostic.t list;
-}
-
-let report ctx d = if ctx.collect then ctx.diags <- d :: ctx.diags
-
-let check_value_use ctx st v span =
-  match value_oblig st v with
-  | Consumed ->
-      report ctx
-        (diag "E0502" span
-           (Printf.sprintf
-              "use of consumed %s value `%s` (D-CTL-9 must-consume)"
-              (ty_name v.Mir.vty) v.Mir.vname))
-  | Maybe_live o ->
-      report ctx
-        (diag "E0502" span
-           (Printf.sprintf
-              "use of %s value `%s` that may already be consumed on another \
-               path (created at byte %d, D-CTL-9)"
-              (ty_name o.oty) o.oname o.ospan.Span.start_off))
-  | Live _ | No_oblig -> ()
-
-let consume_value ctx st v span =
-  check_value_use ctx st v span;
-  match value_oblig st v with
-  | Live _ | Maybe_live _ -> set_value st v Consumed
-  | No_oblig | Consumed -> st
-
-let operands_of = function
-  | Mir.Const _ | Mir.Null | Mir.Zero _ | Mir.Alloca _ | Mir.Load _
-  | Mir.Addr_of _ | Mir.Global_ref _ | Mir.Fn_ref _ ->
-      []
-  | Mir.Store (_, v) -> [ v ]
-  | Mir.Load_ptr v -> [ v ]
-  | Mir.Store_ptr (a, v) -> [ a; v ]
-  | Mir.Field_addr (v, _) -> [ v ]
-  | Mir.Index_addr (a, b) -> [ a; b ]
-  | Mir.Binary (_, a, b, _) -> [ a; b ]
-  | Mir.Unary (_, v) -> [ v ]
-  | Mir.Call (callee, args, _) -> callee :: args
-  | Mir.Intrinsic (_, args) -> args
-  | Mir.Convert (v, _) -> [ v ]
-  | Mir.Aggregate (_, vs) -> vs
-  | Mir.Extract (v, _) -> [ v ]
-  | Mir.Make_optional None -> []
-  | Mir.Make_optional (Some v) -> [ v ]
-  | Mir.Make_error_union (v, _) -> [ v ]
-  | Mir.Is_error v -> [ v ]
-  | Mir.Unwrap_error v -> [ v ]
-  | Mir.Unwrap_optional v -> [ v ]
-  | Mir.Is_null v -> [ v ]
-  | Mir.Make_slice (a, b, c) -> [ a; b; c ]
-  | Mir.Slice_len v -> [ v ]
-  | Mir.Bounds_check (a, b) -> [ a; b ]
-  | Mir.Make_range (a, b, _) -> [ a; b ]
-  | Mir.Closure (_, captures) -> captures
-  | Mir.Asm (_, operands) -> operands
-  | Mir.Discriminant (v, _) -> [ v ]
-
-let transfer_instr ctx st (instr : Mir.instr) =
-  let span = instr.Mir.ispan in
-  let st =
-    match instr.Mir.idesc with
-    | Mir.Load slot ->
-        let ss = slot_state st slot.Mir.sid in
-        if ss.init <> Init then
-          report ctx
-            (diag "E0500" span
-               (Printf.sprintf
-                  "use of possibly uninitialized `%s` (D-CTL-9 definite \
-                   initialization)"
-                  slot.Mir.sname));
-        (match ss.oblig with
-        | Consumed when Mir.is_must_consume_ty slot.Mir.sty ->
-            report ctx
-              (diag "E0502" span
-                 (Printf.sprintf
-                    "use of consumed %s `%s` (D-CTL-9 must-consume)"
-                    (ty_name slot.Mir.sty) slot.Mir.sname))
-        | Maybe_live o ->
-            report ctx
-              (diag "E0502" span
-                 (Printf.sprintf
-                    "use of %s `%s` that may already be consumed on another \
-                     path (created at byte %d, D-CTL-9)"
-                    (ty_name o.oty) o.oname o.ospan.Span.start_off))
-        | Live _ | No_oblig | Consumed -> ());
-        (* Load of a must-consume slot moves the obligation out. *)
-        if Mir.is_must_consume_ty slot.Mir.sty then
-          set_slot st slot.Mir.sid { ss with oblig = Consumed }
-        else st
-    | Mir.Store (slot, v) ->
-        let ss = slot_state st slot.Mir.sid in
-        (match ss.oblig with
-        | Live o | Maybe_live o ->
-            report ctx
-              (diag "E0501" span
-                 (Printf.sprintf
-                    "%s `%s` overwritten without being consumed (created at \
-                     byte %d, D-CTL-9 must-consume)"
-                    (ty_name o.oty) o.oname o.ospan.Span.start_off))
-        | No_oblig | Consumed -> ());
-        let oblig =
-          if Mir.is_must_consume_ty slot.Mir.sty then
-            match value_oblig st v with
-            | Live _ as o -> o
-            | Maybe_live _ as o -> o
-            | No_oblig | Consumed ->
-                Live
-                  { ospan = span; oname = slot.Mir.sname; oty = slot.Mir.sty }
-          else No_oblig
-        in
-        let st = consume_value ctx st v span in
-        set_slot st slot.Mir.sid { init = Init; oblig }
-    | Mir.Call (callee, args, _) ->
-        let path =
-          Option.value
-            (List.assoc_opt callee.Mir.vid ctx.fn_refs)
-            ~default:[ callee_name callee [] ]
-        in
-        let last = match List.rev path with x :: _ -> x | [] -> "" in
-        ignore last;
-        (* Every must-consume argument is consumed by the call:
-           join/detach/close consume by design (D-CON-2/D-CON-15);
-           passing to any other callee is a move/transfer. *)
-        List.fold_left (fun acc arg -> consume_value ctx acc arg span) st args
-    | Mir.Store_ptr (_, v) -> consume_value ctx st v span
-    | Mir.Aggregate (_, vs) ->
-        List.fold_left (fun acc v -> consume_value ctx acc v span) st vs
-    | Mir.Make_error_union (v, _) | Mir.Make_optional (Some v) ->
-        consume_value ctx st v span
-    | _ ->
-        List.iter
-          (fun v -> check_value_use ctx st v span)
-          (operands_of instr.Mir.idesc);
-        st
-  in
-  match instr.Mir.iresult with
-  | Some result when Mir.is_must_consume_ty result.Mir.vty ->
-      let oblig =
-        match instr.Mir.idesc with
-        | Mir.Load slot -> (slot_state st slot.Mir.sid).oblig
-        | _ ->
-            Live
-              { ospan = span; oname = result.Mir.vname; oty = result.Mir.vty }
-      in
-      (* Load already moved the obligation out of the slot above;
-         recover it from the pre-transfer state via result origin. *)
-      let oblig =
-        match (instr.Mir.idesc, oblig) with
-        | Mir.Load slot, Consumed ->
-            Live
-              {
-                ospan = slot.Mir.sspan;
-                oname = slot.Mir.sname;
-                oty = slot.Mir.sty;
-              }
-        | _ -> oblig
-      in
-      set_value st result oblig
-  | Some _ | None -> st
+let rec ty_contains_join_handle (ty : Hir.ty) =
+  match ty with
+  | Hir.Ty_join_handle _ -> true
+  | Hir.Ty_tuple ts | Hir.Ty_union ts -> List.exists ty_contains_join_handle ts
+  | Hir.Ty_optional t
+  | Hir.Ty_slice (t, _)
+  | Hir.Ty_array (_, t)
+  | Hir.Ty_pointer t
+  | Hir.Ty_many_pointer t
+  | Hir.Ty_range t ->
+      ty_contains_join_handle t
+  | Hir.Ty_record fields ->
+      List.exists (fun (_, t, _) -> ty_contains_join_handle t) fields
+  | Hir.Ty_error_union (t, _) -> ty_contains_join_handle t
+  | _ -> false
 
 let check_exits ctx st (fn : Mir.fn) term =
   let span = term.Mir.tspan in
+  (match term.Mir.tdesc with
+  | Mir.Return (Some v) when fn.Mir.fscope && ty_contains_join_handle v.Mir.vty
+    ->
+      report ctx
+        (diag "E0501" span
+           "a thread handle created inside `thread.scope` cannot be returned \
+            from the scope, because the scope joins it when the scope ends. \
+            Join it inside the scope and return the result instead")
+  | _ -> ());
   let returned_vid =
     match term.Mir.tdesc with
     | Mir.Return (Some v) -> Some v.Mir.vid
@@ -281,76 +45,216 @@ let check_exits ctx st (fn : Mir.fn) term =
     in
     (* Unwind implicitly joins JoinHandle (D-CON-2); CancelSource
        relies on defer close() in the cleanup chain. *)
-    if not (panic_path && is_join_handle) then
+    if
+      (not (panic_path && is_join_handle))
+      && not (fn.Mir.fscope && is_join_handle)
+    then
       report ctx
         (diag "E0501" span
-           (Printf.sprintf
-              "%s `%s` not consumed on %s path (created at byte %d; \
-               join/detach or close it, D-CTL-9 must-consume)"
-              (ty_name o.oty) o.oname where o.ospan.Span.start_off))
+           (if Mir.contains_allocator_owner_ty_in ctx.decls o.oty then
+              Printf.sprintf
+                "`%s` is never finished on the %s path. Finish this %s exactly \
+                 once with `unsafe { %s.deinit() }`, or transfer it to the \
+                 caller by returning it"
+                o.oname where (ty_name o.oty) o.oname
+            else
+              Printf.sprintf
+                "`%s` is never finished on the %s path. Finish this %s exactly \
+                 once, for example with `join()`, `detach()`, or `close()`"
+                o.oname where (ty_name o.oty)))
   in
+  let returned_slot =
+    match returned_vid with
+    | Some vid -> List.assoc_opt vid st.origins
+    | None -> None
+  in
+  (match (term.Mir.tdesc, returned_slot) with
+  | Mir.Return (Some v), Some sid
+    when (slot_state st sid).pinned
+         (* Aggregate, optional, and error-union returns were
+            already pin-checked where the value was built. *)
+         && Mir.is_allocator_owner_ty v.Mir.vty ->
+      report ctx (pin_diag span v.Mir.vname v.Mir.vty)
+  | _ -> ());
   List.iter
     (fun slot ->
-      match (slot_state st slot.Mir.sid).oblig with
-      | Live o | Maybe_live o -> report_oblig o "exit"
-      | No_oblig | Consumed -> ())
+      if Some slot.Mir.sid <> returned_slot then
+        match (slot_state st slot.Mir.sid).oblig with
+        | Live o ->
+            if
+              not
+                (List.exists
+                   (fun (sp : Va_base.Span.t) ->
+                     sp.start_off = o.ospan.start_off)
+                   st.finished)
+            then report_oblig o "exit"
+        | Maybe_live o -> report_oblig o "exit"
+        | No_oblig | Consumed -> ())
     fn.Mir.fslots;
   List.iter
     (fun (vid, oblig) ->
       if Some vid <> returned_vid then
         match oblig with
-        | Live o | Maybe_live o -> report_oblig o "exit"
+        | Live o | Maybe_live o ->
+            let origin_live =
+              match List.assoc_opt vid st.origins with
+              | Some sid -> (
+                  match (slot_state st sid).oblig with
+                  | Live o2 | Maybe_live o2 -> o2.ospan = o.ospan
+                  | Consumed -> true
+                  | No_oblig -> false)
+              | None -> false
+            in
+            let slot_covers =
+              List.exists
+                (fun slot ->
+                  match (slot_state st slot.Mir.sid).oblig with
+                  | Live o2 | Maybe_live o2 -> o2.ospan = o.ospan
+                  | Consumed -> false
+                  | No_oblig -> false)
+                fn.Mir.fslots
+            in
+            if
+              (not origin_live) && (not slot_covers)
+              && not
+                   (List.exists
+                      (fun (sp : Va_base.Span.t) ->
+                        sp.start_off = o.ospan.start_off)
+                      (st.finished @ st.covered))
+            then report_oblig o "exit"
         | No_oblig | Consumed -> ())
     st.values
 
 let transfer_terminator ctx st fn term =
   (match term.Mir.tdesc with
-  | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> check_exits ctx st fn term
-  | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ -> ());
+  | Mir.Return _ -> check_exits ctx st fn term
+  | Mir.Trap _ -> ()
+  | Mir.Jump _ | Mir.Branch _ | Mir.Switch _ | Mir.Resume_panic -> ());
   st
 
-let edge_state st args params =
+let edge_state decls st args params =
   List.fold_left2
     (fun acc arg param ->
       let oblig = value_oblig acc arg in
       let acc = set_value acc arg Consumed in
-      if Mir.is_must_consume_ty param.Mir.vty then
+      if Mir.is_must_consume_ty_in decls param.Mir.vty then
         match oblig with
         | Live _ | Maybe_live _ -> set_value acc param oblig
-        | No_oblig | Consumed ->
-            set_value acc param
-              (Live
-                 {
-                   ospan = param.Mir.vspan;
-                   oname = param.Mir.vname;
-                   oty = param.Mir.vty;
-                 })
+        | No_oblig | Consumed -> acc
       else acc)
     st args params
 
-let check_fn target (fn : Mir.fn) =
+(* Summary: parameter indices a function writes a must-consume value
+   through (out-parameters). Derived by tracking which parameter each
+   Store_ptr address originates from. *)
+let param_derived decls (fn : Mir.fn) =
+  let param_index =
+    List.mapi (fun i (param : Mir.value) -> (param.Mir.vid, i)) fn.Mir.fparams
+  in
+  let slot_param = ref [] in
+  let value_param = ref param_index in
+  let instrs =
+    List.concat_map (fun (b : Mir.block) -> b.Mir.binstrs) fn.Mir.fblocks
+  in
+  for _ = 1 to 4 do
+    List.iter
+      (fun (instr : Mir.instr) ->
+        match (instr.Mir.idesc, instr.Mir.iresult) with
+        | Mir.Store (slot, v), _ -> (
+            match List.assoc_opt v.Mir.vid !value_param with
+            | Some i ->
+                slot_param :=
+                  (slot.Mir.sid, i)
+                  :: List.remove_assoc slot.Mir.sid !slot_param
+            | None -> ())
+        | Mir.Load slot, Some result -> (
+            match List.assoc_opt slot.Mir.sid !slot_param with
+            | Some i ->
+                value_param :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_param
+            | None -> ())
+        | (Mir.Convert (v, _) | Mir.Field_addr (v, _)), Some result -> (
+            match List.assoc_opt v.Mir.vid !value_param with
+            | Some i ->
+                value_param :=
+                  (result.Mir.vid, i)
+                  :: List.remove_assoc result.Mir.vid !value_param
+            | None -> ())
+        | _ -> ())
+      instrs
+  done;
+  ( List.sort_uniq compare
+      (List.filter_map
+         (fun (instr : Mir.instr) ->
+           match instr.Mir.idesc with
+           | Mir.Store_ptr (addr, v)
+             when Mir.is_must_consume_ty_in decls v.Mir.vty ->
+               List.assoc_opt addr.Mir.vid !value_param
+           | _ -> None)
+         instrs),
+    List.map fst !value_param )
+
+let out_param_summary decls fn = fst (param_derived decls fn)
+
+let check_fn target decls out_params (fn : Mir.fn) =
   let fn_refs =
     List.concat_map
       (fun block ->
         List.filter_map
           (fun instr ->
             match (instr.Mir.idesc, instr.Mir.iresult) with
-            | Mir.Fn_ref path, Some result -> Some (result.Mir.vid, path)
+            | (Mir.Fn_ref path | Mir.Fn_value path), Some result ->
+                Some (result.Mir.vid, path)
             | _ -> None)
           block.Mir.binstrs)
       fn.Mir.fblocks
   in
   let blocks_by_id = List.map (fun b -> (b.Mir.bid, b)) fn.Mir.fblocks in
   let entry_state =
+    (* Sync method receivers borrow: the caller keeps the obligation.
+       Only deinit/close consume their receiver. The fs and process
+       packages likewise borrow their handle parameter inside the
+       package: close and wait consume at the call site, and the
+       obligation is the caller's until then. *)
+    let borrow_receiver =
+      let base = fn.Mir.fname in
+      List.exists
+        (fun prefix -> String.starts_with ~prefix base)
+        [
+          "Mutex$";
+          "RwLock$";
+          "Frozen$";
+          "Sender$";
+          "Receiver$";
+          "Once$";
+          "OnceValue$";
+          "Semaphore$";
+          "WaitGroup$";
+          "Condvar$";
+          "BytesSender$";
+          "BytesReceiver$";
+          "fs.";
+          "process.";
+        ]
+      (* deinit/close consume the receiver at the call site; inside
+         the body the receiver obligation is the finish itself. *)
+    in
     List.fold_left
       (fun st param ->
-        if Mir.is_must_consume_ty param.Mir.vty then
+        if
+          Mir.is_must_consume_ty_in decls param.Mir.vty
+          && not
+               (borrow_receiver
+               && (param.Mir.vname = "self" || param.Mir.vname = "cond"))
+        then
           set_value st param
             (Live
                {
                  ospan = param.Mir.vspan;
                  oname = param.Mir.vname;
                  oty = param.Mir.vty;
+                 odepth = 0;
                })
         else st)
       empty_state fn.Mir.fparams
@@ -364,7 +268,42 @@ let check_fn target (fn : Mir.fn) =
   | entry :: _ -> set_in entry.Mir.bid entry_state
   | [] -> ());
   let run_block collect block =
-    let ctx = { fn_refs; collect; diags = [] } in
+    let borrow_receiver =
+      let base = fn.Mir.fname in
+      List.exists
+        (fun prefix -> String.starts_with ~prefix base)
+        [
+          "Mutex$";
+          "RwLock$";
+          "Frozen$";
+          "Sender$";
+          "Receiver$";
+          "Once$";
+          "OnceValue$";
+          "Semaphore$";
+          "WaitGroup$";
+          "Condvar$";
+          "BytesSender$";
+          "BytesReceiver$";
+          "fs.";
+          "process.";
+        ]
+    in
+    let ctx =
+      {
+        fn_refs;
+        decls;
+        collect;
+        diags = [];
+        out_params;
+        borrow_receiver;
+        channel_internal =
+          List.exists
+            (fun prefix -> String.starts_with ~prefix fn.Mir.fname)
+            [ "Sender$"; "Receiver$"; "channel_" ];
+        param_values = snd (param_derived decls fn);
+      }
+    in
     let st = Option.value (get_in block.Mir.bid) ~default:empty_state in
     let unwind_edges = ref [] in
     let st =
@@ -380,28 +319,67 @@ let check_fn target (fn : Mir.fn) =
     (st, ctx.diags, !unwind_edges)
   in
   let propagate block out_state unwind_states =
+    (* Branch refinement: on the true edge of an [is_error]/[is_null]
+       test the tested union/optional holds its error/null form, so
+       no handle obligation is live there. The false edge keeps it. *)
+    let discharge_on_true cond =
+      let defs =
+        List.filter_map
+          (fun instr ->
+            match instr.Mir.iresult with
+            | Some result -> Some (result.Mir.vid, instr.Mir.idesc)
+            | None -> None)
+          block.Mir.binstrs
+      in
+      let rec operand_of vid negated =
+        match List.assoc_opt vid defs with
+        | Some (Mir.Is_error v) | Some (Mir.Is_null v) ->
+            Some (v.Mir.vid, negated)
+        | Some (Mir.Intrinsic ("is_error", _, _, [ v ])) ->
+            Some (v.Mir.vid, negated)
+        | Some (Mir.Unary (Va_syntax.Ast.Not, v)) ->
+            operand_of v.Mir.vid (not negated)
+        | _ -> None
+      in
+      operand_of cond.Mir.vid false
+    in
     let edges =
       match block.Mir.bterm.Mir.tdesc with
-      | Mir.Jump (bid, args) -> [ (bid, args) ]
-      | Mir.Branch (_, t, targs, e, eargs) -> [ (t, targs); (e, eargs) ]
+      | Mir.Jump (bid, args) -> [ (bid, args, out_state) ]
+      | Mir.Branch (cond, t, targs, e, eargs, _) -> (
+          match discharge_on_true cond with
+          | Some (vid, false) ->
+              [
+                (t, targs, discharge_value_id out_state vid);
+                (e, eargs, out_state);
+              ]
+          | Some (vid, true) ->
+              [
+                (t, targs, out_state);
+                (e, eargs, discharge_value_id out_state vid);
+              ]
+          | None -> [ (t, targs, out_state); (e, eargs, out_state) ])
       | Mir.Switch (_, cases, default) ->
-          List.map (fun (_, bid) -> (bid, [])) cases @ [ (default, []) ]
+          List.map (fun (_, bid) -> (bid, [], out_state)) cases
+          @ [ (default, [], out_state) ]
       | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> []
     in
-    let unwind_edges = List.map (fun (bid, _) -> (bid, [])) unwind_states in
+    let unwind_edges =
+      List.map (fun (bid, _) -> (bid, [], out_state)) unwind_states
+    in
     List.fold_left
-      (fun changed (bid, args) ->
+      (fun changed (bid, args, edge_out) ->
         match List.assoc_opt bid blocks_by_id with
         | None -> changed
         | Some succ -> (
             let base_state =
               match List.assoc_opt bid unwind_states with
               | Some s when args = [] -> s
-              | _ -> out_state
+              | _ -> edge_out
             in
             let edge =
               if List.length args = List.length succ.Mir.bparams then
-                edge_state base_state args succ.Mir.bparams
+                edge_state decls base_state args succ.Mir.bparams
               else base_state
             in
             match get_in bid with
@@ -435,61 +413,62 @@ let check_fn target (fn : Mir.fn) =
   let diags =
     List.concat_map
       (fun block ->
-        let _, d, _ = run_block true block in
-        d)
+        match get_in block.Mir.bid with
+        | None -> []
+        | Some _ ->
+            let _, d, _ = run_block true block in
+            d)
       fn.Mir.fblocks
   in
-  (* Reachability (D-CTL-7). *)
-  let reachable = ref [] in
-  let rec visit bid =
-    if not (List.mem bid !reachable) then (
-      reachable := bid :: !reachable;
-      match List.assoc_opt bid blocks_by_id with
-      | None -> ()
-      | Some block ->
-          List.iter visit (Mir.successors block.Mir.bterm.Mir.tdesc);
-          List.iter
-            (fun i -> match i.Mir.iunwind with Some b -> visit b | None -> ())
-            block.Mir.binstrs)
+  (* A parameter retaining a resource handle inside an optional,
+     error union, or aggregate containing one is the same untracked
+     storage as a retained local binding. A bare handle parameter is
+     a by-value transfer and stays legal. *)
+  let diags =
+    List.filter_map
+      (fun (param : Mir.value) ->
+        if
+          Mir.contains_retained_handle_form_in decls param.Mir.vty
+          &&
+          match param.Mir.vty with
+          | Hir.Ty_optional _ | Hir.Ty_error_union _ ->
+              (* The entry store into the parameter slot already
+                    reports the direct form. *)
+              false
+          | _ -> true
+        then
+          Some
+            (Flow_check_transfer.storage_diag param.Mir.vspan
+               "a parameter as an optional or error union" param.Mir.vty)
+        else None)
+      fn.Mir.fparams
+    @ diags
   in
-  (match fn.Mir.fblocks with entry :: _ -> visit entry.Mir.bid | [] -> ());
-  let unreachable_diags =
-    List.concat_map
-      (fun block ->
-        if List.mem block.Mir.bid !reachable then []
-        else
-          match
-            List.find_map
-              (fun instr ->
-                match instr.Mir.idesc with
-                | Mir.Zero _ | Mir.Alloca _ -> None
-                | _ ->
-                    let severity, code =
-                      match target.Target.mode with
-                      | Target.Debug -> (Diagnostic.Warning, "W0503")
-                      | Target.Release_safe | Target.Release_fast
-                      | Target.Release_small ->
-                          (Diagnostic.Error, "E0503")
-                    in
-                    Some
-                      {
-                        Diagnostic.severity;
-                        code;
-                        message =
-                          "unreachable code (D-CTL-7, flow-proven by D-CTL-9)";
-                        span = instr.Mir.ispan;
-                      })
-              block.Mir.binstrs
-          with
-          | Some d -> [ d ]
-          | None -> [])
-      fn.Mir.fblocks
-  in
+  let unreachable_diags = Flow_check_reach.unreachable_diags target fn in
   diags @ unreachable_diags
 
 let check target (m : Mir.module_) =
-  let diags = List.concat_map (check_fn target) m.Mir.mfns in
-  let errors =
-    List.filter (fun d -> d.Diagnostic.severity = Diagnostic.Error) diags
+  let out_params =
+    List.map
+      (fun (fn : Mir.fn) -> (fn.Mir.fname, out_param_summary m.Mir.mdecls fn))
+      m.Mir.mfns
   in
-  match errors with [] -> Ok () | _ -> Error diags
+  let diags =
+    List.sort_uniq
+      (fun a b ->
+        compare
+          (a.Diagnostic.code, a.Diagnostic.message, a.Diagnostic.span)
+          (b.Diagnostic.code, b.Diagnostic.message, b.Diagnostic.span))
+      (List.concat_map
+         (fun fn ->
+           if fn.Mir.fhas_body then check_fn target m.Mir.mdecls out_params fn
+           else [])
+         m.Mir.mfns)
+  in
+  let errors =
+    List.filter
+      (fun d ->
+        d.Diagnostic.severity = Diagnostic.Error && d.Diagnostic.code <> "E0503")
+      diags
+  in
+  match errors with [] -> Ok diags | _ -> Error diags

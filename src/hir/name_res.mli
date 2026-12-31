@@ -15,14 +15,24 @@ type symbol_kind =
   | Module_fn
   | Module_binding
   | Extern_fn
+  | Unsafe_fn
   | Import
   | Builtin_value
+
+type decl_kind =
+  | Decl_const
+  | Decl_comptime_const
+  | Decl_var
+  | Decl_param
+  | Decl_pattern
+  | Decl_other
 
 type symbol = {
   sname : string;
   sty : Hir.ty;
   smutable : bool;
   skind : symbol_kind;
+  sdecl : decl_kind;
   svis : Hir.visibility;
   sspan : Span.t;
 }
@@ -32,6 +42,10 @@ type env
 val empty : env
 val with_module : symbol list -> env
 val push_scope : env -> env
+
+val shadow_module : env -> symbol list -> env
+(** Module symbols shadowing the environment's own, for checking declarations
+    that are dead for non-target reasons. *)
 
 val define : env -> symbol -> env * bool
 (** [define env sym] adds [sym] to the innermost scope; the flag is [true] when

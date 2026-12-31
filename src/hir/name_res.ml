@@ -6,14 +6,24 @@ type symbol_kind =
   | Module_fn
   | Module_binding
   | Extern_fn
+  | Unsafe_fn
   | Import
   | Builtin_value
+
+type decl_kind =
+  | Decl_const
+  | Decl_comptime_const
+  | Decl_var
+  | Decl_param
+  | Decl_pattern
+  | Decl_other
 
 type symbol = {
   sname : string;
   sty : Hir.ty;
   smutable : bool;
   skind : symbol_kind;
+  sdecl : decl_kind;
   svis : Hir.visibility;
   sspan : Span.t;
 }
@@ -23,6 +33,10 @@ type env = { scopes : symbol list list; module_syms : symbol list }
 let empty = { scopes = [ [] ]; module_syms = [] }
 let with_module module_syms = { scopes = [ [] ]; module_syms }
 let push_scope env = { env with scopes = [] :: env.scopes }
+
+(* Checked-dead declarations shadow module symbols while checked. *)
+let shadow_module env syms =
+  { scopes = [ [] ]; module_syms = syms @ env.module_syms }
 
 let define env sym =
   match env.scopes with

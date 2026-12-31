@@ -95,3 +95,43 @@ scalar a second time.
   > EOF
   $ ../../src/main.exe run narrow_unwrap.va; echo "exit=$?"
   exit=42
+
+Panic, unreachable, assert, and else-if fallthrough narrow too: any
+branch that cannot fall through proves the other side, and past an
+assert its condition holds. debug_assert does not narrow, because it
+may be compiled out.
+
+  $ cat > narrow_diverge.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn f(n: i32): i32 | E { if n == 0 { return E.Bad }
+  >     return n }
+  > #[narrows(x, i32)]
+  > fn ok(x: i32 | E): bool { return !@is_error(x) }
+  > fn main(): i32 {
+  >     const a = f(10)
+  >     if @is_error(a) { panic("bad") }
+  >     const b = f(10)
+  >     if @is_error(b) { unreachable }
+  >     const c = f(10)
+  >     assert(!@is_error(c) && c == 10, "c is present")
+  >     const d: ?i32 = 2
+  >     assert(d != null, "d is present")
+  >     const e = f(5)
+  >     assert(ok(e), "e is present")
+  >     const g = f(5)
+  >     if @is_error(g) { panic("bad") } else if g != 5 { return 1 }
+  >     return a + b + c + d + e + g
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow_diverge.va; echo "exit=$?"
+  exit=42
+
+  $ cat > narrow_debug_assert.va <<'EOF'
+  > fn main(): i32 {
+  >     const v: ?i32 = 42
+  >     debug_assert(v != null, "present")
+  >     return v
+  > }
+  > EOF
+  $ ../../src/main.exe check narrow_debug_assert.va 2>&1 | head -1
+  error[E0300]: return value: expected i32, found ?i32. These are different types and VA does not convert between them automatically

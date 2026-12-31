@@ -180,8 +180,7 @@ and parse_arm ps st =
     if S.at_punct st Token.Pipe then (
       if not has_arrow then
         S.error_here st ~code:"E0118"
-          "payload bindings require `=>`: `case Shape.Circle => |r| { ... }` \
-           (D-CTL-2)";
+          "payload bindings require `=>`: `case Shape.Circle => |r| { ... }`";
       ignore (S.advance st);
       let rec names acc =
         S.skip_newlines st;

@@ -3,6 +3,7 @@
 val check_unary :
   Typeck_state.ctx ->
   Name_res.env ->
+  expected:Hir.ty option ->
   Va_syntax.Ast.unop ->
   Va_syntax.Ast.expr ->
   Va_base.Span.t ->
@@ -48,3 +49,8 @@ val check_intrinsic :
   Va_base.Span.t ->
   check_expr:Typeck_expr_common.check_expr_fn ->
   Hir.expr
+
+val denoted_type :
+  Typeck_state.ctx -> Va_syntax.Ast.expr -> Hir.expr -> Hir.ty option
+(** The type a checked operand denotes, when it denotes one: a type expression,
+    a type name, or a module member that is a type. *)

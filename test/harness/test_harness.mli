@@ -28,6 +28,12 @@ val print_hir : ?target:Va_base.Target.t -> string -> unit
 (** Print typed HIR, or diagnostics when lowering fails. *)
 
 val print_hir_errors : ?target:Va_base.Target.t -> string -> unit
+
+val hir_errors_named :
+  ?target:Va_base.Target.t -> name:string -> string -> Va_base.Diagnostic.t list
+
+val print_hir_errors_named :
+  ?target:Va_base.Target.t -> name:string -> string -> unit
 (** Print [code: message] diagnostics, or [ok]. *)
 
 val mir_of_string : target:Va_base.Target.t -> string -> Va_mir.Mir.module_

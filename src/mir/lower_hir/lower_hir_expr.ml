@@ -2,78 +2,44 @@ open Va_base
 open Va_hir
 module B = Lower_hir_builder
 
-let zero st ty span =
-  B.emit_value st "zero" ty Mir.Prov_unknown (Mir.Zero ty) span
-
-let const_int st n ty span =
-  B.emit_value st "const" ty Mir.Prov_unknown
-    (Mir.Const (Hir.Lit_int, string_of_int n))
-    span
-
-let is_error_ty = function
-  | Hir.Ty_error -> true
-  | Hir.Ty_named _ -> true
-  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_optional _ | Hir.Ty_pointer _
-  | Hir.Ty_many_pointer _ | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _
-  | Hir.Ty_array _ | Hir.Ty_tuple _ | Hir.Ty_record _ | Hir.Ty_fn _
-  | Hir.Ty_union _ | Hir.Ty_error_union _ | Hir.Ty_join_handle _
-  | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
-  | Hir.Ty_invalid ->
-      false
-
-let coerce st v target span =
-  if v.Mir.vty = target then v
-  else
-    match (target, v.Mir.vty) with
-    | Hir.Ty_optional _, Hir.Ty_null ->
-        B.emit_value st "none" target Mir.Prov_unknown (Mir.Make_optional None)
-          span
-    | Hir.Ty_optional inner, ty when ty = inner ->
-        B.emit_value st "some" target v.Mir.vprov (Mir.Make_optional (Some v))
-          span
-    | Hir.Ty_error_union (payload, _), ty when ty = payload ->
-        B.emit_value st "ok" target v.Mir.vprov
-          (Mir.Make_error_union (v, false))
-          span
-    | Hir.Ty_error_union _, ty when is_error_ty ty ->
-        B.emit_value st "err" target v.Mir.vprov
-          (Mir.Make_error_union (v, true))
-          span
-    | Hir.Ty_slice _, Hir.Ty_array (Some n, _) ->
-        let len = const_int st n (Hir.Ty_int Hir.Usize) span in
-        let start = const_int st 0 (Hir.Ty_int Hir.Usize) span in
-        B.emit_value st "slice" target v.Mir.vprov
-          (Mir.Make_slice (v, start, len))
-          span
-    | Hir.Ty_slice _, Hir.Ty_str ->
-        let len =
-          B.emit_value st "len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
-            (Mir.Slice_len v) span
-        in
-        let start = const_int st 0 (Hir.Ty_int Hir.Usize) span in
-        B.emit_value st "slice" target v.Mir.vprov
-          (Mir.Make_slice (v, start, len))
-          span
-    | _ ->
-        B.emit_value st "coerce" target v.Mir.vprov
-          (Mir.Convert (v, target))
-          span
-
-let checked_binop st op ty =
-  let open Va_syntax.Ast in
-  match op with
-  | Div | Rem | Shl | Shr -> true
-  | Add | Sub | Mul -> (
-      match (ty, st.B.target.Target.mode) with
-      | Hir.Ty_int _, Target.Release_fast -> false
-      | Hir.Ty_int _, _ -> true
-      | _ -> false)
-  | Add_wrap | Sub_wrap | Mul_wrap | Add_sat | Sub_sat | Mul_sat | Bit_and
-  | Bit_xor | Bit_or | Eq | Not_eq | Lt | Le | Gt | Ge | And | Or ->
-      false
+let zero = Lower_hir_coerce.zero
+let const_int = Lower_hir_coerce.const_int
+let is_error_ty = Lower_hir_coerce.is_error_ty
+let coerce = Lower_hir_coerce.coerce
+let checked_binop = Lower_hir_coerce.checked_binop
+let elem_ty_of = Lower_hir_coerce.elem_ty_of
 
 let rec lower_expr ops st (e : Hir.expr) : Mir.value =
+  let v = lower_expr_raw ops st e in
+  (* A [never]-typed expression never falls through: [panic(...)], a
+     call to a [never] function, [unreachable], or an [if]/[switch]
+     whose arms all diverge. Terminate the block so following code
+     lowers into a dead block and flow analysis flags it unreachable
+     (D-CTL-7). The diverging instruction's unwind edge still runs
+     defers on the panic path; the trap only fires if a lying
+     [never] callee returns anyway. *)
+  (match (e.Hir.ety, e.Hir.edesc) with
+  | Hir.Ty_never, Hir.Expr_name _ ->
+      (* Reading a [never] binding does not itself diverge; the
+         initializer that produced it already terminated the block,
+         and terminating again here would fragment one dead region
+         into a diagnostic per use. *)
+      ()
+  | Hir.Ty_never, _ ->
+      if not (B.is_terminated st) then
+        B.terminate st (Mir.Trap Mir.Trap_panic) e.Hir.espan
+  | _ -> ());
+  (* Narrowed reads: HIR type is the success/inner type while the slot
+     still holds the union/optional representation. *)
+  match (v.Mir.vty, e.Hir.ety) with
+  | Hir.Ty_error_union (payload, _), ty when ty = payload ->
+      B.emit_value st "unwrap" ty v.Mir.vprov (Mir.Unwrap_error v) e.Hir.espan
+  | Hir.Ty_optional inner, ty when ty = inner ->
+      B.emit_value st "unwrap" ty v.Mir.vprov (Mir.Unwrap_optional v)
+        e.Hir.espan
+  | _ -> v
+
+and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
   let span = e.Hir.espan in
   match e.Hir.edesc with
   | Hir.Expr_literal (kind, text) ->
@@ -103,62 +69,253 @@ let rec lower_expr ops st (e : Hir.expr) : Mir.value =
       B.emit_value st "range" e.Hir.ety Mir.Prov_unknown
         (Mir.Make_range (lo_v, hi_v, inclusive))
         span
-  | Hir.Expr_call (kind, callee, args) -> lower_call ops st e kind callee args
+  | Hir.Expr_call (kind, callee, args) ->
+      Lower_hir_call.lower_call ~addr_of_expr ops st e kind callee args
   | Hir.Expr_field (base, field) -> lower_field ops st e base field
   | Hir.Expr_tuple_index (base, index) ->
       let bv = lower_expr ops st base in
       B.emit_value st "elem" e.Hir.ety bv.Mir.vprov
         (Mir.Extract (bv, string_of_int index))
         span
-  | Hir.Expr_index (base, index) ->
-      let addr = index_addr ops st base index span in
-      B.emit_value st "load" e.Hir.ety (prov_of_base ops st base)
-        (Mir.Load_ptr addr) span
+  | Hir.Expr_index (base, index) -> (
+      match base.Hir.ety with
+      | Hir.Ty_vec (_, n) ->
+          let bv = lower_expr ops st base in
+          let iv = lower_expr ops st index in
+          let len = const_int st n (Hir.Ty_int Hir.Usize) span in
+          B.emit st (Mir.Bounds_check (iv, len)) span;
+          B.emit_value st "lane" e.Hir.ety Mir.Prov_unknown
+            (Mir.Intrinsic ("vec_extract", None, None, [ bv; iv ]))
+            span
+      | _ ->
+          let addr = index_addr ops st base index span in
+          B.emit_value st "load" e.Hir.ety (prov_of_base ops st base)
+            (Mir.Load_ptr addr) span)
   | Hir.Expr_slice (base, lo, hi, inclusive) ->
       lower_slice ops st e base lo hi inclusive
   | Hir.Expr_propagate inner -> lower_propagate ops st e inner
-  | Hir.Expr_unwrap_optional inner ->
+  | Hir.Expr_unwrap_optional inner -> (
       let v = lower_expr ops st inner in
-      B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov (Mir.Unwrap_optional v)
-        span
+      (* Flow narrowing may already have extracted the payload: after
+         [if r == null { return }], [r] reads as the inner type and
+         lowering it unwraps the optional slot, so [r.?] is the
+         identity. Typeck marks that case by giving the operand the
+         result type itself; a real unwrap has operand [?result].
+         Comparing types (not just checking the lowered value is
+         optional) keeps a narrowed [??T] from unwrapping the inner
+         [?T] a second time. *)
+      if inner.Hir.ety = e.Hir.ety then v
+      else
+        match v.Mir.vty with
+        | Hir.Ty_optional _ ->
+            B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov
+              (Mir.Unwrap_optional v) span
+        | _ -> v)
   | Hir.Expr_list elems ->
       let values = List.map (lower_expr ops st) elems in
       let kind =
         match e.Hir.ety with
-        | Hir.Ty_tuple _ -> Mir.Agg_tuple
+        | Hir.Ty_tuple _ | Hir.Ty_range _ -> Mir.Agg_tuple
         | _ -> Mir.Agg_array
       in
-      B.emit_value st "agg" e.Hir.ety Mir.Prov_unknown
-        (Mir.Aggregate (kind, values))
-        span
+      let agg_ty =
+        match e.Hir.ety with
+        | Hir.Ty_slice (elem, _) -> Hir.Ty_array (Some (List.length elems), elem)
+        | t -> t
+      in
+      let agg =
+        B.emit_value st "agg" agg_ty Mir.Prov_unknown
+          (Mir.Aggregate (kind, values))
+          span
+      in
+      coerce st agg e.Hir.ety span
   | Hir.Expr_record (path, fields) ->
-      let values = List.map (fun (_, fe) -> lower_expr ops st fe) fields in
+      let field_tys =
+        match e.Hir.ety with
+        | Hir.Ty_record declared ->
+            List.map
+              (fun (name, _) ->
+                match List.find_opt (fun (n, _, _) -> n = name) declared with
+                | Some (_, t, _) -> Some t
+                | None -> None)
+              fields
+        | Hir.Ty_named named -> (
+            match Mir.decl_fields st.B.decls named with
+            | Some tys when List.length tys = List.length fields ->
+                (* Declared order may differ from literal order; map by
+                   field name through the struct decl. *)
+                let declared =
+                  List.find_map
+                    (function
+                      | Mir.Decl_struct (n, fs, _, _)
+                        when n = Mir.decl_key named ->
+                          Some fs
+                      | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
+                        ->
+                          None)
+                    st.B.decls
+                in
+                ignore tys;
+                List.map
+                  (fun (name, _) ->
+                    match declared with
+                    | Some fs -> (
+                        match
+                          List.find_opt
+                            (fun (f : Hir.field) -> f.Hir.fname = name)
+                            fs
+                        with
+                        | Some f -> Some f.Hir.fty
+                        | None -> None)
+                    | None -> None)
+                  fields
+            | _ -> List.map (fun _ -> None) fields)
+        | _ -> List.map (fun _ -> None) fields
+      in
+      let values =
+        List.map2
+          (fun (_, fe) ty ->
+            let v = lower_expr ops st fe in
+            match ty with Some t -> coerce st v t span | None -> v)
+          fields field_tys
+      in
       B.emit_value st "record" e.Hir.ety Mir.Prov_unknown
-        (Mir.Aggregate (Mir.Agg_record path, values))
+        (Mir.Aggregate (Mir.Agg_record (path, List.map fst fields), values))
         span
   | Hir.Expr_block block -> ops.B.block_value st block
   | Hir.Expr_if _ | Hir.Expr_switch _ | Hir.Expr_while _ -> ops.B.control st e
-  | Hir.Expr_closure (fn_ty, params, body) ->
-      let name = ops.B.lift_closure st fn_ty params body span in
-      B.emit_value st "closure" e.Hir.ety Mir.Prov_unknown
-        (Mir.Closure (name, []))
-        span
-  | Hir.Expr_intrinsic (name, args) ->
-      let values = List.map (lower_expr ops st) args in
+  | Hir.Expr_closure (fn_ty, params, captures, body) ->
+      let name = ops.B.lift_closure st fn_ty params captures body span in
+      let capture_values =
+        List.map
+          (fun (cname, cty) ->
+            lower_expr ops st
+              { Hir.edesc = Hir.Expr_name [ cname ]; ety = cty; espan = span })
+          captures
+      in
+      (* A capturing closure's environment lives in this frame, so the
+         closure value itself cannot escape the call. *)
       let prov =
-        match values with v :: _ -> v.Mir.vprov | [] -> Mir.Prov_unknown
+        match captures with
+        | [] -> Mir.Prov_static
+        | _ -> Mir.Prov_frame ("closure", st.B.depth)
+      in
+      B.emit_value st "closure" e.Hir.ety prov
+        (Mir.Closure (name, capture_values))
+        span
+  | Hir.Expr_intrinsic
+      (("is_zero_valid" | "is_any_bits_valid"), _ty_arg, field, _args) ->
+      (* Decided during typechecking; lowering is a bool constant. *)
+      B.emit_value st "intrinsic.validity" Hir.Ty_bool Mir.Prov_static
+        (Mir.Const (Hir.Lit_bool, Option.value field ~default:"false"))
+        span
+  | Hir.Expr_intrinsic (name, ty_arg, field, args) ->
+      let values = List.map (lower_expr ops st) args in
+      let values =
+        match (name, ty_arg) with
+        | "variant_of", Some (Hir.Ty_named path) ->
+            (* Variant names ride along as string constants, plus a
+               fallback for a tag no variant has (only reachable
+               through unsafe bit tricks). Codegen selects by tag. *)
+            let variants =
+              match Hir.builtin_variant_names path with
+              | Some names -> names
+              | None -> (
+                  match
+                    List.find_map
+                      (function
+                        | Mir.Decl_enum (n, _, _, variants)
+                          when n = Mir.decl_key path ->
+                            Some
+                              (List.map
+                                 (fun (v : Hir.variant) -> v.Hir.vname)
+                                 variants)
+                        | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
+                          ->
+                            None)
+                      st.B.decls
+                  with
+                  | Some names -> names
+                  | None -> [])
+            in
+            values
+            @ List.map
+                (fun variant ->
+                  B.emit_value st "variant_of.name" Hir.Ty_str Mir.Prov_static
+                    (Mir.Const (Hir.Lit_string, "\"" ^ variant ^ "\""))
+                    span)
+                (variants @ [ "<unknown>" ])
+        | _ -> values
+      in
+      let prov =
+        (* Only @ptr_cast preserves provenance; loads/casts produce
+           fresh values that do not alias the frame slot. Variant
+           names are static strings. *)
+        match (name, values) with
+        | "ptr_cast", v :: _ -> v.Mir.vprov
+        | "variant_of", _ -> Mir.Prov_static
+        | _ -> Mir.Prov_unknown
       in
       B.emit_value st "intrinsic" e.Hir.ety prov
-        (Mir.Intrinsic (name, values))
+        (Mir.Intrinsic (name, ty_arg, field, values))
         span
   | Hir.Expr_type _ -> zero st e.Hir.ety span
   | Hir.Expr_unsafe block -> ops.B.block_value st block
   | Hir.Expr_comptime block -> ops.B.block_value st block
   | Hir.Expr_asm (template, operands) ->
-      let values = List.map (fun (oe, _) -> lower_expr ops st oe) operands in
-      B.emit_value st "asm" e.Hir.ety Mir.Prov_unknown
-        (Mir.Asm (template, values))
-        span
+      let clobbers, values =
+        List.fold_left
+          (fun (clobbers, values) (oe, role) ->
+            if role = "clobbers" then
+              match oe.Hir.edesc with
+              | Hir.Expr_literal (Hir.Lit_string, text) ->
+                  let text =
+                    if
+                      String.length text >= 2
+                      && text.[0] = '"'
+                      && text.[String.length text - 1] = '"'
+                    then String.sub text 1 (String.length text - 2)
+                    else text
+                  in
+                  (text :: clobbers, values)
+              | _ -> (clobbers, values)
+            else (clobbers, (lower_expr ops st oe, role) :: values))
+          ([], []) operands
+      in
+      let values = List.rev values in
+      let result =
+        B.emit_value st "asm" e.Hir.ety Mir.Prov_unknown
+          (Mir.Asm (template, values, List.rev clobbers))
+          span
+      in
+      (* Outputs write back into their variables (tied read-write
+         operands); the asm value itself is the single output or a
+         tuple of outputs, for expression position. *)
+      let outputs =
+        List.filter_map
+          (fun (oe, role) ->
+            if role = "outputs" then
+              match oe.Hir.edesc with
+              | Hir.Expr_name [ name ] -> Some (name, oe.Hir.ety)
+              | _ -> None
+            else None)
+          operands
+      in
+      List.iteri
+        (fun i (name, ty) ->
+          match B.lookup st name with
+          | None -> ()
+          | Some slot ->
+              let value =
+                if List.length outputs = 1 then result
+                else
+                  B.emit_value st "asm.out" ty Mir.Prov_unknown
+                    (Mir.Extract (result, string_of_int i))
+                    span
+              in
+              B.emit st (Mir.Store (slot, value)) span)
+        outputs;
+      result
   | Hir.Expr_unreachable ->
       B.cleanup_then ops st ~error:false ~entries:(B.defer_snapshot st)
         (Mir.Trap Mir.Trap_unreachable) span;
@@ -173,11 +330,34 @@ and lower_name _ops st e path =
   match path with
   | [ name ] -> (
       match B.lookup st name with
-      | Some slot ->
-          B.emit_value st name e.Hir.ety Mir.Prov_unknown (Mir.Load slot) span
+      | Some slot -> (
+          let loaded =
+            B.emit_value st name slot.Mir.sty Mir.Prov_unknown (Mir.Load slot)
+              span
+          in
+          (* Narrowing (D-ERR-3): HIR retypes the name in each branch;
+             extract the payload/tag from the union slot here. *)
+          if slot.Mir.sty = e.Hir.ety then loaded
+          else
+            match (slot.Mir.sty, e.Hir.ety) with
+            | Hir.Ty_error_union (payload, _), t when t = payload ->
+                B.emit_value st name t Mir.Prov_unknown
+                  (Mir.Unwrap_error loaded) span
+            | Hir.Ty_optional inner, t when t = inner ->
+                B.emit_value st name t Mir.Prov_unknown
+                  (Mir.Unwrap_optional loaded) span
+            | _ ->
+                B.emit_value st name e.Hir.ety Mir.Prov_unknown
+                  (Mir.Convert (loaded, e.Hir.ety))
+                  span)
       | None ->
-          if List.mem name st.B.fn_names then
-            B.emit_value st name e.Hir.ety Mir.Prov_static (Mir.Fn_ref path)
+          if
+            match e.Hir.ety with
+            | Hir.Ty_module _ | Hir.Ty_type -> true
+            | _ -> false
+          then zero st e.Hir.ety span
+          else if List.mem name st.B.fn_names then
+            B.emit_value st name e.Hir.ety Mir.Prov_static (Mir.Fn_value path)
               span
           else if List.mem name st.B.global_names then
             let addr =
@@ -190,10 +370,56 @@ and lower_name _ops st e path =
             B.emit_value st name e.Hir.ety Mir.Prov_unknown
               (Mir.Aggregate (Mir.Agg_variant path, []))
               span)
+  | [ "builtin"; member ] -> (
+      (* Runtime reads of [builtin] facts materialize as constants:
+         enum facts as their variant tag, [ptr_bits] as an integer,
+         and the string facts as string literals. *)
+      let target = st.B.target in
+      let variant name =
+        B.emit_value st ("builtin." ^ member) e.Hir.ety Mir.Prov_static
+          (Mir.Aggregate (Mir.Agg_variant [ name ], []))
+          span
+      in
+      let text value =
+        B.emit_value st ("builtin." ^ member) Hir.Ty_str Mir.Prov_static
+          (Mir.Const (Hir.Lit_string, "\"" ^ String.escaped value ^ "\""))
+          span
+      in
+      match member with
+      | "os" -> variant (Target.os_to_string target.Target.os)
+      | "arch" -> variant (Target.arch_to_string target.Target.arch)
+      | "abi" -> variant (Target.abi_to_string target.Target.abi)
+      | "endian" -> variant (Target.endian_to_string target.Target.endian)
+      | "optimize" -> variant (Target.optimize_to_string target.Target.optimize)
+      | "ptr_bits" ->
+          B.emit_value st "builtin.ptr_bits" (Hir.Ty_int Hir.U8) Mir.Prov_static
+            (Mir.Const (Hir.Lit_int, string_of_int target.Target.ptr_bits))
+            span
+      | "simd_bits" ->
+          B.emit_value st "builtin.simd_bits" (Hir.Ty_int Hir.U16)
+            Mir.Prov_static
+            (Mir.Const (Hir.Lit_int, string_of_int (Target.simd_bits target)))
+            span
+      | "compiler_version" -> text Target.compiler_version
+      | "target_name" -> text (Target.target_name target)
+      | _ -> zero st e.Hir.ety span)
+  | [ "builtin"; (("compiler_version" | "target_name") as member); "len" ] ->
+      let value =
+        if member = "compiler_version" then Target.compiler_version
+        else Target.target_name st.B.target
+      in
+      B.emit_value st "builtin.len" (Hir.Ty_int Hir.Usize) Mir.Prov_static
+        (Mir.Const (Hir.Lit_int, string_of_int (String.length value)))
+        span
+  | [ "builtin"; _type_name; variant ] ->
+      B.emit_value st "variant" e.Hir.ety Mir.Prov_static
+        (Mir.Aggregate (Mir.Agg_variant [ variant ], []))
+        span
   | _ -> (
       match e.Hir.ety with
       | Hir.Ty_fn _ ->
-          B.emit_value st "fn" e.Hir.ety Mir.Prov_static (Mir.Fn_ref path) span
+          B.emit_value st "fn" e.Hir.ety Mir.Prov_static (Mir.Fn_value path)
+            span
       | Hir.Ty_module _ -> zero st e.Hir.ety span
       | Hir.Ty_type -> zero st e.Hir.ety span
       | _ ->
@@ -211,23 +437,51 @@ and addr_of_expr ops st (e : Hir.expr) : Mir.value option =
             (B.emit_value st ("addr." ^ name) (Hir.Ty_pointer e.Hir.ety)
                (Mir.Prov_frame (name, slot.Mir.sdepth))
                (Mir.Addr_of slot) span)
-      | None -> None)
+      | None ->
+          if List.mem name st.B.global_names then
+            Some
+              (B.emit_value st ("addr." ^ name) (Hir.Ty_pointer e.Hir.ety)
+                 Mir.Prov_static (Mir.Global_ref [ name ]) span)
+          else None)
   | Hir.Expr_field (base, field) -> (
-      match addr_of_expr ops st base with
-      | Some base_addr ->
+      match base.Hir.ety with
+      | Hir.Ty_module path ->
           Some
-            (B.emit_value st "field.addr" (Hir.Ty_pointer e.Hir.ety)
-               base_addr.Mir.vprov
-               (Mir.Field_addr (base_addr, field))
+            (B.emit_value st ("addr." ^ field) (Hir.Ty_pointer e.Hir.ety)
+               Mir.Prov_static
+               (Mir.Global_ref [ path; field ])
                span)
-      | None -> None)
+      | _ -> (
+          let base_addr =
+            match base.Hir.ety with
+            | Hir.Ty_pointer _ | Hir.Ty_many_pointer _ ->
+                Some (lower_expr ops st base)
+            | _ -> addr_of_expr ops st base
+          in
+          match base_addr with
+          | Some base_addr ->
+              Some
+                (B.emit_value st "field.addr" (Hir.Ty_pointer e.Hir.ety)
+                   base_addr.Mir.vprov
+                   (Mir.Field_addr (base_addr, field))
+                   span)
+          | None -> None))
   | Hir.Expr_index (base, index) -> Some (index_addr ops st base index span)
   | Hir.Expr_unary (Va_syntax.Ast.Deref, operand) ->
       Some (lower_expr ops st operand)
   | _ -> None
 
 and index_addr ops st base index span =
-  let bv = lower_expr ops st base in
+  (* Array places index through their real address so writes alias the
+     slot; slices/str/pointers index through the base pointer. *)
+  let bv =
+    match base.Hir.ety with
+    | Hir.Ty_array _ -> (
+        match addr_of_expr ops st base with
+        | Some addr -> addr
+        | None -> lower_expr ops st base)
+    | _ -> lower_expr ops st base
+  in
   let iv = lower_expr ops st index in
   (match base.Hir.ety with
   | Hir.Ty_slice _ | Hir.Ty_str ->
@@ -240,7 +494,9 @@ and index_addr ops st base index span =
       let len = const_int st n (Hir.Ty_int Hir.Usize) span in
       B.emit st (Mir.Bounds_check (iv, len)) span
   | _ -> ());
-  B.emit_value st "index.addr" (Hir.Ty_pointer bv.Mir.vty) bv.Mir.vprov
+  B.emit_value st "index.addr"
+    (Hir.Ty_pointer (elem_ty_of base.Hir.ety))
+    bv.Mir.vprov
     (Mir.Index_addr (bv, iv))
     span
 
@@ -262,14 +518,20 @@ and lower_unary ops st e op operand =
       B.emit_value st "deref" e.Hir.ety Mir.Prov_unknown (Mir.Load_ptr v) span
   | Va_syntax.Ast.Neg | Va_syntax.Ast.Not | Va_syntax.Ast.Bit_not ->
       let v = lower_expr ops st operand in
-      let checked =
+      (* Integer negation is 0 - x, checked like plain subtraction
+         in every build mode: negating the minimum panics. *)
+      let int_neg =
         match (op, e.Hir.ety) with
         | Va_syntax.Ast.Neg, Hir.Ty_int _ -> true
         | _ -> false
       in
-      if checked then
+      if int_neg then
         B.emit_value st "neg" e.Hir.ety Mir.Prov_unknown
-          (Mir.Binary (Va_syntax.Ast.Sub, const_int st 0 e.Hir.ety span, v, true))
+          (Mir.Binary
+             ( Va_syntax.Ast.Sub,
+               const_int st 0 e.Hir.ety span,
+               v,
+               checked_binop Va_syntax.Ast.Sub e.Hir.ety ))
           span
       else
         B.emit_value st "unary" e.Hir.ety Mir.Prov_unknown
@@ -279,7 +541,10 @@ and lower_unary ops st e op operand =
 and lower_binary ops st e op lhs rhs =
   let span = e.Hir.espan in
   match (op, lhs.Hir.ety) with
-  | Va_syntax.Ast.And, _ ->
+  | Va_syntax.Ast.Is_type, _ ->
+      let lv = lower_expr ops st lhs in
+      Lower_hir_coerce.union_member_test st lv rhs.Hir.ety span
+  | Va_syntax.Ast.And, Hir.Ty_bool ->
       let lv = lower_expr ops st lhs in
       let rhs_block = B.new_block st "and.rhs" [] in
       let join_param =
@@ -292,7 +557,7 @@ and lower_binary ops st e op lhs rhs =
           span
       in
       B.terminate st
-        (Mir.Branch (lv, rhs_block.B.bid, [], join.B.bid, [ false_v ]))
+        (Mir.Branch (lv, rhs_block.B.bid, [], join.B.bid, [ false_v ], false))
         span;
       B.switch_to st rhs_block;
       let rv = lower_expr ops st rhs in
@@ -313,14 +578,15 @@ and lower_binary ops st e op lhs rhs =
           span
       in
       B.terminate st
-        (Mir.Branch (is_null, rhs_block.B.bid, [], join.B.bid, [ present ]))
+        (Mir.Branch
+           (is_null, rhs_block.B.bid, [], join.B.bid, [ present ], false))
         span;
       B.switch_to st rhs_block;
       let rv = lower_expr ops st rhs in
       B.jump_to st join [ coerce st rv e.Hir.ety span ] span;
       B.switch_to st join;
       join_param
-  | Va_syntax.Ast.Or, _ ->
+  | Va_syntax.Ast.Or, Hir.Ty_bool ->
       let lv = lower_expr ops st lhs in
       let rhs_block = B.new_block st "or.rhs" [] in
       let join_param =
@@ -333,39 +599,128 @@ and lower_binary ops st e op lhs rhs =
           span
       in
       B.terminate st
-        (Mir.Branch (lv, join.B.bid, [ true_v ], rhs_block.B.bid, []))
+        (Mir.Branch (lv, join.B.bid, [ true_v ], rhs_block.B.bid, [], false))
         span;
       B.switch_to st rhs_block;
       let rv = lower_expr ops st rhs in
       B.jump_to st join [ rv ] span;
       B.switch_to st join;
       join_param
+  | (Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq), (Hir.Ty_optional _ | Hir.Ty_null)
+    when lhs.Hir.ety = Hir.Ty_null || rhs.Hir.ety = Hir.Ty_null
+         || lhs.Hir.edesc = Hir.Expr_null
+         || rhs.Hir.edesc = Hir.Expr_null ->
+      let lv = lower_expr ops st lhs in
+      let rv = lower_expr ops st rhs in
+      let v = if lhs.Hir.ety = Hir.Ty_null then rv else lv in
+      let is_null =
+        B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_null v)
+          span
+      in
+      if op = Va_syntax.Ast.Eq then is_null
+      else
+        B.emit_value st "not_null" Hir.Ty_bool Mir.Prov_unknown
+          (Mir.Unary (Va_syntax.Ast.Not, is_null))
+          span
   | _ ->
       let lv = lower_expr ops st lhs in
       let rv = lower_expr ops st rhs in
+      (* Equality operands meet at a common type: [?i32 | E]
+         compared with a plain [i32], or [str | E] with an error
+         variant, coerces the narrower side first. Without this
+         codegen reads one operand with the other's layout. *)
+      let lv, rv =
+        match op with
+        | Va_syntax.Ast.Eq | Va_syntax.Ast.Not_eq ->
+            if lv.Mir.vty = rv.Mir.vty then (lv, rv)
+            else if Lower_hir_coerce.coerces_to st rv.Mir.vty lv.Mir.vty then
+              (lv, coerce st rv lv.Mir.vty span)
+            else if Lower_hir_coerce.coerces_to st lv.Mir.vty rv.Mir.vty then
+              (coerce st lv rv.Mir.vty span, rv)
+            else (lv, rv)
+        | _ -> (lv, rv)
+      in
       B.emit_value st "bin" e.Hir.ety Mir.Prov_unknown
-        (Mir.Binary (op, lv, rv, checked_binop st op lhs.Hir.ety))
+        (Mir.Binary (op, lv, rv, checked_binop op lhs.Hir.ety))
         span
 
 and lower_field ops st e base field =
   let span = e.Hir.espan in
   match base.Hir.ety with
-  | Hir.Ty_module path ->
-      B.emit_value st field e.Hir.ety Mir.Prov_static
-        (Mir.Fn_ref [ path; field ])
-        span
-  | (Hir.Ty_slice _ | Hir.Ty_array _ | Hir.Ty_str) when field = "len" ->
+  | Hir.Ty_module "builtin" -> lower_name ops st e [ "builtin"; field ]
+  | Hir.Ty_module path -> (
+      match e.Hir.ety with
+      | Hir.Ty_fn _ ->
+          B.emit_value st field e.Hir.ety Mir.Prov_static
+            (Mir.Fn_value [ path; field ])
+            span
+      | _ ->
+          let gv =
+            B.emit_value st field (Hir.Ty_pointer e.Hir.ety) Mir.Prov_static
+              (Mir.Global_ref [ path; field ])
+              span
+          in
+          B.emit_value st field e.Hir.ety Mir.Prov_unknown (Mir.Load_ptr gv)
+            span)
+  | Hir.Ty_array (Some n, _) when field = "len" ->
+      (* A fixed array is not a fat pointer; its length is the static
+         size. Still lower the base for its effects. *)
+      ignore (lower_expr ops st base);
+      const_int st n e.Hir.ety span
+  | (Hir.Ty_slice _ | Hir.Ty_str) when field = "len" ->
       let bv = lower_expr ops st base in
       B.emit_value st "len" e.Hir.ety Mir.Prov_unknown (Mir.Slice_len bv) span
   | _ ->
       let bv = lower_expr ops st base in
-      B.emit_value st field e.Hir.ety bv.Mir.vprov
+      let declared_ty =
+        match base.Hir.ety with
+        | Hir.Ty_record fields -> (
+            match List.find_opt (fun (n, _, _) -> n = field) fields with
+            | Some (_, ty, _) -> ty
+            | None -> e.Hir.ety)
+        | Hir.Ty_named path -> (
+            match Mir.decl_fields st.B.decls path with
+            | Some tys -> (
+                let declared =
+                  List.find_map
+                    (function
+                      | Mir.Decl_struct (n, fs, _, _) when n = Mir.decl_key path
+                        ->
+                          Some fs
+                      | Mir.Decl_struct _ | Mir.Decl_enum _ | Mir.Decl_alias _
+                        ->
+                          None)
+                    st.B.decls
+                in
+                ignore tys;
+                match declared with
+                | Some fs -> (
+                    match
+                      List.find_opt
+                        (fun (f : Hir.field) -> f.Hir.fname = field)
+                        fs
+                    with
+                    | Some f -> f.Hir.fty
+                    | None -> e.Hir.ety)
+                | None -> e.Hir.ety)
+            | None -> e.Hir.ety)
+        | _ -> e.Hir.ety
+      in
+      B.emit_value st field declared_ty bv.Mir.vprov
         (Mir.Extract (bv, field))
         span
 
 and lower_slice ops st e base lo hi inclusive =
   let span = e.Hir.espan in
-  let bv = lower_expr ops st base in
+  (* Slice of an array place aliases the slot (D-MEM-14 frame slice). *)
+  let bv =
+    match base.Hir.ety with
+    | Hir.Ty_array _ -> (
+        match addr_of_expr ops st base with
+        | Some addr -> addr
+        | None -> lower_expr ops st base)
+    | _ -> lower_expr ops st base
+  in
   let len =
     match base.Hir.ety with
     | Hir.Ty_array (Some n, _) -> const_int st n (Hir.Ty_int Hir.Usize) span
@@ -393,8 +748,33 @@ and lower_slice ops st e base lo hi inclusive =
         else hv
     | None -> len
   in
-  B.emit st (Mir.Bounds_check (hi_v, len)) span;
-  B.emit st (Mir.Bounds_check (lo_v, hi_v)) span;
+  (* Slice end is exclusive: hi <= len and lo <= hi, expressed through
+     the strict Bounds_check against len+1 / hi+1. *)
+  let len_plus =
+    B.emit_value st "len.plus" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+      (Mir.Binary
+         ( Va_syntax.Ast.Add,
+           len,
+           const_int st 1 (Hir.Ty_int Hir.Usize) span,
+           false ))
+      span
+  in
+  B.emit st (Mir.Bounds_check (hi_v, len_plus)) span;
+  let hi_plus =
+    B.emit_value st "hi.plus" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+      (Mir.Binary
+         ( Va_syntax.Ast.Add,
+           hi_v,
+           const_int st 1 (Hir.Ty_int Hir.Usize) span,
+           false ))
+      span
+  in
+  B.emit st (Mir.Bounds_check (lo_v, hi_plus)) span;
+  (match base.Hir.ety with
+  | Hir.Ty_str ->
+      B.emit st (Mir.Utf8_boundary_check (bv, lo_v, len)) span;
+      B.emit st (Mir.Utf8_boundary_check (bv, hi_v, len)) span
+  | _ -> ());
   let slice_len =
     B.emit_value st "slice.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
       (Mir.Binary (Va_syntax.Ast.Sub, hi_v, lo_v, false))
@@ -413,8 +793,19 @@ and lower_slice ops st e base lo hi inclusive =
     span
 
 and lower_propagate ops st e inner =
-  let span = e.Hir.espan in
   let v = lower_expr ops st inner in
+  (* As with [.?]: flow narrowing may already have extracted the
+     success payload, making [v?] the identity, which typeck marks
+     by giving the operand the result type itself. Only an
+     error-union operand gets the error test and unwrap. *)
+  if inner.Hir.ety = e.Hir.ety then v
+  else
+    match v.Mir.vty with
+    | Hir.Ty_error_union _ -> lower_propagate_union ops st e v
+    | _ -> v
+
+and lower_propagate_union ops st e v =
+  let span = e.Hir.espan in
   let is_err =
     B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_error v)
       span
@@ -422,7 +813,7 @@ and lower_propagate ops st e inner =
   let err_block = B.new_block st "propagate.err" [] in
   let ok_block = B.new_block st "propagate.ok" [] in
   B.terminate st
-    (Mir.Branch (is_err, err_block.B.bid, [], ok_block.B.bid, []))
+    (Mir.Branch (is_err, err_block.B.bid, [], ok_block.B.bid, [], false))
     span;
   B.switch_to st err_block;
   let ret_v = coerce st v st.B.ret_ty span in
@@ -431,61 +822,6 @@ and lower_propagate ops st e inner =
   B.switch_to st ok_block;
   B.emit_value st "unwrap" e.Hir.ety v.Mir.vprov (Mir.Unwrap_error v) span
 
-and lower_call ops st e kind callee args =
-  let span = e.Hir.espan in
-  match kind with
-  | Hir.Call_conversion -> (
-      let values = List.map (fun a -> lower_expr ops st a.Hir.aexpr) args in
-      match values with
-      | [ v ] ->
-          B.emit_value st "convert" e.Hir.ety v.Mir.vprov
-            (Mir.Convert (v, e.Hir.ety))
-            span
-      | _ -> zero st e.Hir.ety span)
-  | Hir.Call_method -> (
-      match callee.Hir.edesc with
-      | Hir.Expr_field (receiver, method_name) ->
-          let rv = lower_expr ops st receiver in
-          let values =
-            rv :: List.map (fun a -> lower_expr ops st a.Hir.aexpr) args
-          in
-          let fn_ref =
-            B.emit_value st method_name callee.Hir.ety Mir.Prov_static
-              (Mir.Fn_ref [ method_name ]) span
-          in
-          let prov =
-            if Mir.is_backdrop_ty e.Hir.ety then
-              Mir.Prov_backdrop_stack st.B.depth
-            else Mir.Prov_unknown
-          in
-          B.emit_value st "call" e.Hir.ety prov
-            (Mir.Call (fn_ref, values, Mir.Call_method))
-            span
-      | _ -> lower_plain_call ops st e kind callee args)
-  | Hir.Call_normal | Hir.Call_extern | Hir.Call_fmt ->
-      lower_plain_call ops st e kind callee args
-
-and lower_plain_call ops st e kind callee args =
-  let span = e.Hir.espan in
-  let callee_v = lower_expr ops st callee in
-  let values = List.map (fun a -> lower_expr ops st a.Hir.aexpr) args in
-  let call_kind =
-    match kind with
-    | Hir.Call_extern -> Mir.Call_extern
-    | Hir.Call_method -> Mir.Call_method
-    | Hir.Call_normal | Hir.Call_conversion | Hir.Call_fmt -> Mir.Call_direct
-  in
-  let prov =
-    if Mir.is_backdrop_ty e.Hir.ety then
-      match callee.Hir.edesc with
-      | Hir.Expr_field (base, "root") -> (
-          match base.Hir.ety with
-          | Hir.Ty_module _ -> Mir.Prov_static
-          | _ -> Mir.Prov_backdrop_stack st.B.depth)
-      | Hir.Expr_name [ "backdrop"; "root" ] -> Mir.Prov_static
-      | _ -> Mir.Prov_backdrop_stack st.B.depth
-    else Mir.Prov_unknown
-  in
-  B.emit_value st "call" e.Hir.ety prov
-    (Mir.Call (callee_v, values, call_kind))
-    span
+(* Arguments evaluate in written order (D-SYN-9) but bind by name:
+   reorder evaluated values into fixed-parameter order, returning
+   overflow (rest/variadic) values separately in written order. *)

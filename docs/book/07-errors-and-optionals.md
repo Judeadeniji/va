@@ -69,6 +69,8 @@ fn main(): i32 {
 
 This program exits with code 42. After the `if`, the only way to reach `return v` is the success path, so `v` is an `i32` there. An `else` branch narrows the same way when you write one. Passing a plain non-union value to `@is_error` is an error (`error[E0318]: @is_error on non-error-union type i32`), not `false`.
 
+Any branch that cannot fall through proves the other side, not just `return`: `panic("bad")`, `unreachable`, `break`, and `continue` all narrow the code after the `if`, including through an `else if` chain. `assert(condition, "message")` narrows too, because past the assert the condition holds, so `assert(!@is_error(v), "present")` makes `v` an `i32` for the rest of the block. `debug_assert` deliberately does not narrow, since it may be compiled out and then nothing was proved.
+
 Because the error set is closed, `switch` over a narrowed error value must cover every variant:
 
 ```va

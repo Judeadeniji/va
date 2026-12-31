@@ -1,5 +1,6 @@
 (** Known standard-library surface for HIR checking (D-STD-10). *)
 
+val builtin_type_names : string list
 val builtin_member_ty : string -> Hir.ty option
 val module_member_ty : string -> string -> Hir.ty option
 

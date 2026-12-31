@@ -37,6 +37,7 @@ let make tokens =
   }
 
 let diagnostics st = List.rev st.diags
+let position st = st.pos
 
 let peek_at st n =
   let i = min (st.pos + n) (Array.length st.tokens - 1) in
@@ -168,28 +169,40 @@ let synchronise st =
 let removed_keyword = function
   | "let" ->
       Some
-        "`let` was removed (D-SYN-5); use a bare binding `name = expr`, \
-         `const`, or `var`"
+        "`let` is not VA syntax. Write `const x = 42` for a value that never \
+         changes, or `var x = 42` if it changes"
   | "val" ->
-      Some "`val` is not a keyword (D-SYN-5); immutable bindings are bare"
-  | "union" -> Some "`union` was removed (D-SYN-5); write union types with `|`"
-  | "import" ->
       Some
-        "`import` was removed (D-SYN-5); use `const name = @import(\"path\")`"
-  | "loop" -> Some "`loop` was removed (D-SYN-5); use `while true { ... }`"
-  | "as" -> Some "`as` was removed (D-SYN-5); conversions are `T(x)`"
+        "`val` is not VA syntax. Write `const x = 42` for a value that never \
+         changes"
+  | "union" ->
+      Some
+        "`union` is not VA syntax. Write union types with `|`, for example \
+         `i32 | str`"
+  | "import" ->
+      Some "`import` is not VA syntax. Write `const name = @import(\"path\")`"
+  | "loop" -> Some "`loop` is not VA syntax. Write `while true { ... }`"
+  | "as" ->
+      Some
+        "`as` is not VA syntax. Convert with the target type, for example \
+         `i64(x)`"
   | "distinct" ->
-      Some "`distinct` was removed (D-SYN-5); types are nominal by default"
+      Some
+        "`distinct` is not VA syntax. Named types are already distinct from \
+         each other"
   | "undefined" ->
       Some
-        "`undefined` was removed (D-SYN-5); values are zero-initialised or \
-         `null`"
+        "`undefined` is not VA syntax. Values start at their zero value, or \
+         use `null` for an optional"
   | "try" | "catch" ->
       Some
-        "VA has no exceptions (D-ERR-3); propagate errors with postfix `?` and \
-         inspect them with `@is_error(x)`"
-  | "match" -> Some "VA has no `match`; use `switch` (D-CTL-2)"
-  | "orelse" -> Some "`orelse` was removed; optional fallback is `||`"
+        "VA has no exceptions; propagate errors with postfix `?` and inspect \
+         them with `@is_error(x)`"
+  | "match" -> Some "VA has no `match`; use `switch`"
+  | "orelse" ->
+      Some
+        "`orelse` is not VA syntax. Use `||` for an optional fallback, for \
+         example `x || 0`"
   | _ -> None
 
 let no_block_call st = st.no_block_call

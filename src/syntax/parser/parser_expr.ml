@@ -16,7 +16,107 @@ let record_like st n =
   match S.peek_n_kind st (n + 1) with
   | Token.Ident -> (
       match S.peek_n_kind st (n + 2) with
-      | Token.Punct (Token.Colon | Token.Comma | Token.RBrace) -> true
+      | Token.Punct Token.Colon ->
+          (* { x: i32 = 42 } is a block with an annotated binding,
+             not a record literal. *)
+          not
+            (match S.peek_n_kind st (n + 4) with
+            | Token.Punct Token.Eq -> true
+            | _ -> false)
+      | Token.Punct (Token.Comma | Token.RBrace) -> true
+      | _ -> false)
+  | _ -> false
+
+(* Type comparison operands: [T == i32], [T == []u8], [*i32 == T].
+   A name is type-shaped when it is a primitive type name or starts
+   uppercase (the convention for types and type parameters). Composite
+   type syntax after [==]/[!=] is only read as a type when the left
+   side is already type-shaped, so ordinary value comparisons such as
+   [xs == [1, 2]] and [x == *p] keep their meaning. Full type syntax
+   on either side is always available through [@type_eq]. *)
+let primitive_type_name name =
+  List.mem name
+    [
+      "i8";
+      "i16";
+      "i32";
+      "i64";
+      "isize";
+      "u8";
+      "u16";
+      "u32";
+      "u64";
+      "usize";
+      "f32";
+      "f64";
+      "bool";
+      "char";
+      "str";
+      "void";
+      "type";
+    ]
+
+let type_shaped_name name =
+  primitive_type_name name
+  || (String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z')
+
+let rec type_shaped_expr (e : Ast.expr) =
+  match e.Ast.edesc with
+  | Ast.Expr_type _ -> true
+  | Ast.Expr_name [ id ] -> type_shaped_name id.Ast.name
+  | Ast.Expr_name path -> (
+      match List.rev path with
+      | last :: _ -> type_shaped_name last.Ast.name
+      | [] -> false)
+  | Ast.Expr_field (_, field) -> type_shaped_name field.Ast.name
+  | Ast.Expr_call (callee, _) -> type_shaped_expr callee
+  | Ast.Expr_unary (Ast.Deref, inner) -> type_shaped_expr inner
+  | _ -> false
+
+(* [*i32 == T]: the left side was parsed as a dereference. When the
+   operand is type-shaped, read the chain as a pointer type instead. *)
+let rec pointer_type_of_deref (e : Ast.expr) : Ast.expr option =
+  match e.Ast.edesc with
+  | Ast.Expr_unary (Ast.Deref, inner) -> (
+      let inner_ty =
+        match inner.Ast.edesc with
+        | Ast.Expr_type ty -> Some ty
+        | Ast.Expr_name path when type_shaped_expr inner ->
+            Some { Ast.tdesc = Ast.Ty_name path; tspan = inner.Ast.espan }
+        | _ -> (
+            match pointer_type_of_deref inner with
+            | Some { Ast.edesc = Ast.Expr_type ty; _ } -> Some ty
+            | _ -> None)
+      in
+      match inner_ty with
+      | Some ty ->
+          Some
+            (mk
+               (Ast.Expr_type
+                  { Ast.tdesc = Ast.Ty_pointer ty; tspan = e.Ast.espan })
+               e.Ast.espan)
+      | None -> None)
+  | _ -> None
+
+let rhs_starts_type st =
+  match S.peek_kind st with
+  | Token.Punct Token.Question -> true
+  | Token.Keyword (Token.Fn | Token.Struct) -> true
+  | Token.Punct Token.Star -> (
+      (* [*i32], [**i32], [*[]u8], [*?i32] are types; [*p] is a
+         dereference of a value. *)
+      match S.peek2_kind st with
+      | Token.Punct (Token.Star | Token.Question | Token.LBracket) -> true
+      | Token.Ident -> type_shaped_name (S.peek_at st 1).Token.lexeme
+      | _ -> false)
+  | Token.Punct Token.LBracket -> (
+      (* [[]u8], [[4]i32], [[*]u8] are types; [[1, 2]] is a list. *)
+      match S.peek2_kind st with
+      | Token.Punct Token.RBracket -> true
+      | Token.Punct Token.Star ->
+          S.peek_n_kind st 2 = Token.Punct Token.RBracket
+      | Token.Literal Token.Int ->
+          S.peek_n_kind st 2 = Token.Punct Token.RBracket
       | _ -> false)
   | _ -> false
 
@@ -34,7 +134,25 @@ and parse_binary ps st min_bp lhs =
         S.skip_newlines st;
         (* Left-associative and non-associative operators both parse the
            right operand above their own binding power (D-SYN-6). *)
-        let rhs = parse_expr ps st (bp + 1) in
+        let lhs =
+          match op with
+          | `Bin (Ast.Eq | Ast.Not_eq) -> (
+              match pointer_type_of_deref lhs with
+              | Some ty_expr -> ty_expr
+              | None -> lhs)
+          | _ -> lhs
+        in
+        let rhs =
+          match op with
+          | `Bin Ast.Is_type ->
+              let ty = ps.S.p_type st in
+              mk (Ast.Expr_type ty) ty.Ast.tspan
+          | `Bin (Ast.Eq | Ast.Not_eq)
+            when type_shaped_expr lhs && rhs_starts_type st ->
+              let ty = ps.S.p_type st in
+              mk (Ast.Expr_type ty) ty.Ast.tspan
+          | _ -> parse_expr ps st (bp + 1)
+        in
         let node =
           match op with
           | `Range inclusive ->
@@ -51,8 +169,8 @@ and parse_binary ps st min_bp lhs =
         (match (assoc, binary_op st) with
         | false, Some (_, bp2, _) when bp2 = bp ->
             S.error_here st ~code:"E0111"
-              "this operator is non-associative (D-SYN-6); parenthesise to \
-               make the grouping explicit"
+              "this operator is non-associative; parenthesise to make the \
+               grouping explicit"
         | _ -> ());
         parse_binary ps st min_bp node)
 
@@ -69,6 +187,7 @@ and binary_op st =
   | Token.Punct Token.Le -> some (`Bin Ast.Le) 40 false
   | Token.Punct Token.Gt -> some (`Bin Ast.Gt) 40 false
   | Token.Punct Token.Ge -> some (`Bin Ast.Ge) 40 false
+  | Token.Keyword Token.Is -> some (`Bin Ast.Is_type) 40 false
   | Token.Punct Token.Pipe -> some (`Bin Ast.Bit_or) 50 true
   | Token.Punct Token.Caret -> some (`Bin Ast.Bit_xor) 60 true
   | Token.Punct Token.Amp -> some (`Bin Ast.Bit_and) 70 true
@@ -317,7 +436,7 @@ and parse_primary ps st =
       S.skip_newlines st;
       if S.at_punct st Token.Comma then (
         S.error_here st ~code:"E0117"
-          "tuple literals use brackets: `[a, b]`, not `(a, b)` (D-TYP-10)";
+          "tuple literals use brackets: `[a, b]`, not `(a, b)`";
         let rec skip () =
           S.skip_newlines st;
           if S.eat_punct st Token.Comma then (
@@ -329,6 +448,9 @@ and parse_primary ps st =
         S.skip_newlines st);
       ignore (S.expect_punct st Token.RParen "`)` after expression");
       inner
+  | Token.Punct Token.Question ->
+      let ty = ps.S.p_type st in
+      mk (Ast.Expr_type ty) ty.Ast.tspan
   | Token.Punct Token.LBracket -> parse_list_or_cast ps st
   | Token.Punct Token.LBrace ->
       if record_like st 0 then parse_record ps st None
@@ -355,6 +477,13 @@ and parse_primary ps st =
       mk
         (Ast.Expr_closure (sig_, body))
         (S.span_join tok.Token.span body.Ast.bspan)
+  | Token.Keyword Token.Struct ->
+      (* Type expression: `return struct { items: []T, len: usize }` in a
+         type-returning function. *)
+      ignore (S.advance st);
+      S.skip_newlines st;
+      let ty = ps.S.p_type st in
+      mk (Ast.Expr_type ty) (S.span_join tok.Token.span ty.Ast.tspan)
   | Token.Keyword Token.If -> ps.S.p_if st false
   | Token.Keyword Token.Switch -> ps.S.p_switch st
   | Token.Keyword Token.While -> ps.S.p_while st None
@@ -398,28 +527,79 @@ and parse_primary ps st =
 
 and parse_name_or_record ps st =
   let first = S.expect_ident st "a name" in
-  (* A dotted path followed by record fields is a struct literal; otherwise
+  if first.Ast.name = "vec" && S.at_punct st Token.LParen then
+    (* vec(T, N) { lanes } literal, or vec(T, N) as a type value. *)
+    let ty =
+      let open_tok = S.advance st in
+      let lane = ps.S.p_type st in
+      S.skip_newlines st;
+      ignore (S.expect_punct st Token.Comma "`,` in vec(T, N)");
+      S.skip_newlines st;
+      let count = ps.S.p_type st in
+      S.skip_newlines st;
+      let close = S.peek st in
+      ignore (S.expect_punct st Token.RParen "`)` after vec(T, N)");
+      let vec_id = first in
+      {
+        Ast.tdesc = Ast.Ty_applied ([ vec_id ], [ lane; count ]);
+        tspan = S.span_join first.Ast.nspan close.Token.span;
+      }
+      |> fun ty ->
+      ignore open_tok;
+      ty
+    in
+    if
+      S.at_punct st Token.LBrace
+      &&
+      match S.peek2_kind st with
+      | Token.Keyword
+          ( Token.Return | Token.If | Token.Switch | Token.While | Token.For
+          | Token.Break | Token.Continue | Token.Defer | Token.Errdefer
+          | Token.Var | Token.Const ) ->
+          false
+      | _ -> true
+    then (
+      ignore (S.advance st);
+      let rec lanes acc =
+        S.skip_newlines st;
+        if S.at_punct st Token.RBrace then
+          let close = S.advance st in
+          (List.rev acc, close.Token.span)
+        else
+          let e = parse_expr ps st 0 in
+          S.skip_newlines st;
+          ignore (S.eat_punct st Token.Comma);
+          lanes (e :: acc)
+      in
+      let lanes, close = lanes [] in
+      mk (Ast.Expr_vec (ty, lanes)) (S.span_join first.Ast.nspan close))
+    else mk (Ast.Expr_type ty) ty.Ast.tspan
+  else
+    (* A dotted path followed by record fields is a struct literal; otherwise
      the path is a name and postfix parsing handles field access. Only
      consume the path here when a record literal follows. *)
-  let rec scan_path n =
-    match (S.peek_n_kind st n, S.peek_n_kind st (n + 1)) with
-    | Token.Punct Token.Dot, Token.Ident -> scan_path (n + 2)
-    | Token.Punct Token.LBrace, _ -> record_like st n
-    | _ -> false
-  in
-  if scan_path 0 then
-    let rec path acc =
-      if S.at_punct st Token.Dot then
-        match S.peek2_kind st with
-        | Token.Ident ->
-            ignore (S.advance st);
-            path (S.expect_ident st "a name after `.`" :: acc)
-        | _ -> List.rev acc
-      else List.rev acc
+    let rec scan_path n =
+      match (S.peek_n_kind st n, S.peek_n_kind st (n + 1)) with
+      | Token.Punct Token.Dot, Token.Ident -> scan_path (n + 2)
+      | Token.Punct Token.LBrace, _ ->
+          record_like st n
+          || (not (S.no_block_call st))
+             && S.peek_n_kind st (n + 1) = Token.Punct Token.RBrace
+      | _ -> false
     in
-    let path = path [ first ] in
-    parse_record ps st (Some path)
-  else mk (Ast.Expr_name [ first ]) first.Ast.nspan
+    if scan_path 0 then
+      let rec path acc =
+        if S.at_punct st Token.Dot then
+          match S.peek2_kind st with
+          | Token.Ident ->
+              ignore (S.advance st);
+              path (S.expect_ident st "a name after `.`" :: acc)
+          | _ -> List.rev acc
+        else List.rev acc
+      in
+      let path = path [ first ] in
+      parse_record ps st (Some path)
+    else mk (Ast.Expr_name [ first ]) first.Ast.nspan
 
 and parse_record ps st path =
   let open_tok = S.advance st in
@@ -432,7 +612,10 @@ and parse_record ps st path =
       S.error_here st ~code:"E0108" "expected `}` after record literal";
       (List.rev acc, (S.peek st).Token.span))
     else
+      let before = S.peek st in
       let name = S.expect_ident st "a field name" in
+      (* Progress guarantee: never loop on an unexpected token. *)
+      if S.peek st == before then ignore (S.advance st);
       let value =
         if S.eat_punct st Token.Colon then (
           S.skip_newlines st;
@@ -456,14 +639,19 @@ and parse_list_or_cast ps st =
   let is_cast =
     match (S.peek2_kind st, S.peek_n_kind st 2) with
     | Token.Punct Token.RBracket, Token.Ident -> true
+    | Token.Punct Token.RBracket, Token.Keyword Token.Const -> true
     | Token.Punct Token.RBracket, Token.Punct (Token.Star | Token.Question) ->
         true
     | Token.Punct Token.RBracket, Token.Punct Token.LBracket -> true
     | Token.Punct Token.Star, Token.Punct (Token.RBracket | Token.Colon) -> true
     | (Token.Literal _ | Token.Ident), Token.Punct Token.RBracket -> (
-        (* [[16]u8(bytes)] array-type conversion (D-TYP-12). *)
-        match (S.peek_n_kind st 3, S.peek_n_kind st 4) with
-        | Token.Ident, Token.Punct Token.LParen -> true
+        (* [[16]u8(bytes)] array-type conversion (D-TYP-12), and
+           [[2]i32] as a type argument: a list literal cannot be
+           followed by a type name, so this is unambiguous. *)
+        match S.peek_n_kind st 3 with
+        | Token.Ident -> true
+        | Token.Keyword Token.Const -> true
+        | Token.Punct (Token.Star | Token.Question | Token.LBracket) -> true
         | _ -> false)
     | _ -> false
   in
@@ -522,17 +710,39 @@ and parse_intrinsic ps st =
             &&
             match name_text with
             | "size_of" | "align_of" | "offset_of" | "type_info"
-            | "atomic_lock_free" ->
+            | "atomic_lock_free" | "is_zero_valid" | "is_any_bits_valid"
+            | "splat" | "vec_load" ->
                 true
             | _ -> false
+          in
+          (* [@type_eq(A, B)] compares two types, and
+             [@type_eq(value, T)] reflects on a value: the first
+             argument may be a value expression, so a leading name
+             parses as an expression and the checker decides whether
+             it denotes a type or a value. The second argument is
+             always a type. Type-only syntax ([], *, ?, ...) parses
+             as a type on either side. *)
+          let type_arg =
+            type_first || (name_text = "type_eq" && List.length acc < 2)
+          in
+          let ident_type_arg =
+            type_first || (name_text = "type_eq" && List.length acc = 1)
           in
           match S.peek_kind st with
           | Token.Punct
               (Token.LBracket | Token.Star | Token.Question | Token.LBrace)
-          | Token.Keyword (Token.Fn | Token.Error) ->
+            when acc = [] || type_arg ->
+              (* A leading [ or * starts a type only in first position;
+                 later arguments are values, such as the @shuffle lane
+                 mask list. [@type_eq] is the exception: both of its
+                 arguments are types. *)
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
-          | Token.Ident when type_first ->
+          | Token.Keyword (Token.Fn | Token.Error | Token.Struct)
+            when acc = [] || type_arg ->
+              let ty = ps.S.p_type st in
+              mk (Ast.Expr_type ty) ty.Ast.tspan
+          | Token.Ident when ident_type_arg ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
           | _ -> parse_expr ps st 0

@@ -13,6 +13,7 @@ val lower_fn_item :
   target:Target.t ->
   fn_names:string list ->
   global_names:string list ->
+  ?decls:Mir.type_decl list ->
   Hir.item ->
   Mir.fn * Mir.fn list
 (** Lowered function plus any lifted closures. *)
