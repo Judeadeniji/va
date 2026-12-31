@@ -1078,11 +1078,76 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
           tspan = recv.espan;
         }
   | Ast.Expr_call (callee, args) -> (
-      (* Associated constructor [Owner(T).init(...)]: the result type
-         is the owner type, so locals inferred from it carry the type
-         arguments for later method calls. *)
+      (* Associated constructor [Owner(T).init(...)]: locals inferred
+         from it carry the type arguments for later method calls. The
+         result is usually the owner type, but not always:
+         [Channel(T).init_page] returns a [Sender(T), Receiver(T)]
+         tuple, so ask the defining template or function for its
+         declared return type and only fall back to the owner type
+         when that lookup fails. *)
       match callee.edesc with
-      | Ast.Expr_field (base, _method) -> (
+      | Ast.Expr_field (base, method_id) -> (
+          let assoc_ret path type_call_args =
+            let owner = match List.rev path with x :: _ -> x | [] -> "" in
+            let ctor = owner ^ "$" ^ method_id.name in
+            let ctor_path =
+              match List.rev path with
+              | _ :: rest -> List.rev rest @ [ ctor ]
+              | [] -> [ ctor ]
+            in
+            let template =
+              match template_of_path st ctor_path with
+              | Some _ as t -> t
+              | None -> (
+                  match ctor_path with
+                  | head :: [ ctor ] -> (
+                      let canonical =
+                        match template_of_path st path with
+                        | Some owner_t -> owner_t.tmodule
+                        | None -> List.assoc_opt [ head ] st.alias_paths
+                      in
+                      match canonical with
+                      | Some canonical -> (
+                          match
+                            template_of_key st (canonical ^ "\x00" ^ ctor)
+                          with
+                          | Some t
+                            when t.tvis = Ast.Pub || t.tvis = Ast.Pub_package ->
+                              Some t
+                          | _ -> None)
+                      | None -> None)
+                  | _ -> None)
+            in
+            match template with
+            | Some t ->
+                let targs =
+                  List.filter_map
+                    (fun (a : Ast.arg) -> ops.type_arg st 0 subst a.arg_expr)
+                    type_call_args
+                in
+                let targs =
+                  let extra = List.length targs - List.length t.ttype_params in
+                  if extra > 0 then List.filteri (fun i _ -> i >= extra) targs
+                  else targs
+                in
+                if List.length targs = List.length t.ttype_params then (
+                  let subst =
+                    List.map2
+                      (fun (pname, _) arg -> (pname, arg))
+                      t.ttype_params targs
+                  in
+                  let saved = st.env in
+                  st.env <- Some t;
+                  let result = Option.map (ops.ty st 0 subst) t.tsig.ret in
+                  st.env <- saved;
+                  result)
+                else None
+            | None -> (
+                match List.find_opt (fun (n, _, _) -> n = ctor) st.fn_decls with
+                | Some (_, sig_, _) ->
+                    Option.map (subst_written_ty subst) sig_.Ast.ret
+                | None -> None)
+          in
           match base.edesc with
           | Ast.Expr_name path
             when match List.rev path with
@@ -1090,35 +1155,42 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                      String.length last.Ast.name > 0
                      && last.Ast.name.[0] >= 'A'
                      && last.Ast.name.[0] <= 'Z'
-                 | [] -> false ->
-              Some { Ast.tdesc = Ast.Ty_name path; tspan = recv.espan }
+                 | [] -> false -> (
+              let names = List.map (fun i -> i.Ast.name) path in
+              match assoc_ret names [] with
+              | Some _ as ty -> ty
+              | None ->
+                  Some { Ast.tdesc = Ast.Ty_name path; tspan = recv.espan })
           | Ast.Expr_call (type_callee, type_args) -> (
               match path_of_expr type_callee with
-              | Some path ->
-                  let targs =
-                    List.filter_map
-                      (fun (a : Ast.arg) ->
-                        match a.arg_expr.edesc with
-                        | Ast.Expr_type ty -> Some ty
-                        | Ast.Expr_name p ->
-                            Some
-                              {
-                                Ast.tdesc = Ast.Ty_name p;
-                                tspan = a.arg_expr.espan;
-                              }
-                        | _ -> None)
-                      type_args
-                  in
-                  if targs = [] then None
-                  else
-                    Some
-                      {
-                        Ast.tdesc =
-                          Ast.Ty_applied
-                            ( List.map (fun n -> ident n recv.espan) path,
-                              List.map (subst_written_ty subst) targs );
-                        tspan = recv.espan;
-                      }
+              | Some path -> (
+                  match assoc_ret path type_args with
+                  | Some _ as ty -> ty
+                  | None ->
+                      let targs =
+                        List.filter_map
+                          (fun (a : Ast.arg) ->
+                            match a.arg_expr.edesc with
+                            | Ast.Expr_type ty -> Some ty
+                            | Ast.Expr_name p ->
+                                Some
+                                  {
+                                    Ast.tdesc = Ast.Ty_name p;
+                                    tspan = a.arg_expr.espan;
+                                  }
+                            | _ -> None)
+                          type_args
+                      in
+                      if targs = [] then None
+                      else
+                        Some
+                          {
+                            Ast.tdesc =
+                              Ast.Ty_applied
+                                ( List.map (fun n -> ident n recv.espan) path,
+                                  List.map (subst_written_ty subst) targs );
+                            tspan = recv.espan;
+                          })
               | None -> None)
           | _ -> None)
       | _ -> (

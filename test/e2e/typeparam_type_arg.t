@@ -74,3 +74,33 @@ Box(Norm(T, I)).
   > EOF
   $ ../../src/main.exe run typeparam_type_arg_variants.va; echo "exit=$?"
   exit=42
+
+An associated constructor that returns a tuple, not the owner type,
+still gives the tuple elements their method types
+(Channel(T).init_page returning [Sender(T), Receiver(T)]):
+
+  $ cat > assoc_tuple.va <<'EOF'
+  > pub fn Box(T: type): type {
+  >     return struct { pub value: T }
+  > }
+  > pub fn Box(T).get(T: type, self: Box(T)): T { return self.value }
+  > pub fn Pair(T: type): type {
+  >     return struct { pub value: T }
+  > }
+  > pub fn Pair(T).make(T: type, v: T): [Box(T), Pair(T)] {
+  >     const B: type = Box(T)
+  >     const P: type = Pair(T)
+  >     return [B { value: v }, P { value: v }]
+  > }
+  > pub fn Pair(T).get(T: type, self: Pair(T)): T { return self.value }
+  > fn main(): i32 {
+  >     const pair = Pair(i64).make(42)
+  >     const a = pair.0
+  >     const b = pair.1
+  >     if a.get() != 42 { return 1 }
+  >     if b.get() != 42 { return 2 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run assoc_tuple.va; echo "exit=$?"
+  exit=42
