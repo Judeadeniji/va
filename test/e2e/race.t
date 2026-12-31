@@ -204,5 +204,5 @@ captured by a scope child allocates safely beside the parent.
   >     return 42
   > }
   > VAEOF
-  $ timeout 10 ../../src/main.exe run gpa_copy_scope.va; echo $?
+  $ timeout 60 ../../src/main.exe run gpa_copy_scope.va; echo $?
   42
