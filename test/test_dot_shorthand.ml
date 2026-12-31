@@ -18,6 +18,23 @@ fn good(): Point {
     return p
 }
 |};
+  show "generic template local method inference"
+    {|fn Box(T: type): type {
+    return struct { value: T }
+}
+pub fn Box(T).make(T: type, value: T): Box(T) {
+    const B = Box(T)
+    return B { value: value }
+}
+pub fn Box(T).get(T: type, self: Box(T)): T {
+    return self.value
+}
+fn never_called(T: type, value: T) {
+    var items = Box(T).make(value)
+    return items.get()
+}
+fn good(): i32 { return never_called(i32, 3) }
+|};
   show "payload variant"
     {|enum Shape { Circle(radius: f64), Square }
 fn good(): Shape { return .Circle(radius: 1.0) }
@@ -73,6 +90,8 @@ fn bad(): void {
     annotated variant:
     ok
     annotated method:
+    ok
+    generic template local method inference:
     ok
     payload variant:
     ok
