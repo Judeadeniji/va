@@ -1052,7 +1052,7 @@ semantics (`contract`, `reassoc`, `arcp`, `afn`, `nsz`, `fast`, the
 refinement idioms `opt` writes. Tokens `opt` introduces only as proven
 refinements are allowed there: `nsw`/`nuw` where it proved no overflow,
 `nnan`/`ninf` where it proved no NaN or infinity reaches the operation,
-`poison` in vector-splat and aggregate-building idioms and for dead
+`poison` in vector-splat, aggregate-building, and phi idioms and for dead
 arguments, and `unreachable` after a call it proved never returns. A
 strict scan of optimized IR would reject every real program: measured
 2026-12-31, all 49 compilable bench programs contain optimizer-introduced

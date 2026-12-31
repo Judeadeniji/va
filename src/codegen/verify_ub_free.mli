@@ -8,11 +8,12 @@
 
     [check_optimized] scans IR after LLVM's [opt] pipeline. Tokens [opt]
     introduces only as proven refinements ([nsw], [nuw], [nnan], [ninf],
-    [poison]/[undef] in splat, aggregate-building, dead- argument, debug-record,
-    and [freeze] contexts, [unreachable] after a call or in a block LLVM named
-    unreachable) are allowed. Tokens that would change observable semantics
-    ([contract], [reassoc], [arcp], [afn], [nsz], [fast], [allow-*]) and
-    [poison]/[undef]/[unreachable] outside those contexts fail. *)
+    [poison]/[undef] in splat, aggregate-building, phi, dead- argument,
+    debug-record, and [freeze] contexts, [unreachable] after a call or in a
+    block LLVM named unreachable) are allowed. Tokens that would change
+    observable semantics ([contract], [reassoc], [arcp], [afn], [nsz], [fast],
+    [allow-*]) and [poison]/[undef]/[unreachable] outside those contexts fail.
+*)
 
 val check : string -> (unit, string) result
 val check_optimized : string -> (unit, string) result

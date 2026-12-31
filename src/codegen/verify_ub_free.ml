@@ -157,14 +157,15 @@ let trim s =
 
 (* Contexts where [opt] writes [poison]/[undef] as a refinement:
    building a vector or aggregate whose lanes are all overwritten,
-   an argument to a call that cannot observe it, a debug record for
+   a phi incoming value from an edge that cannot be taken, an
+   argument to a call that cannot observe it, a debug record for
    a value that no longer exists, or a [freeze] that turns it into
    an ordinary unspecified value. Anywhere else (stored, returned,
    selected, branched on) it is not an idiom and fails the scan. *)
 let poison_idiom line =
   List.exists
     (fun needle -> contains ~needle line)
-    [ "insertelement"; "insertvalue"; "shufflevector"; "freeze" ]
+    [ "insertelement"; "insertvalue"; "shufflevector"; "freeze"; "phi" ]
   || String.starts_with ~prefix:"#dbg_" (trim line)
   || contains ~needle:"call" line
 

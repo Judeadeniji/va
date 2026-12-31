@@ -352,6 +352,7 @@ let%expect_test "verify_ub_free initial and optimized tiers" =
       ("poison-splat", "%1 = insertelement <2 x i64> poison, i64 %a, i64 0");
       ("poison-aggregate", "%1 = insertvalue { i32, i1 } poison, i32 %a, 0");
       ("poison-dead-arg", "call void @f(i64 poison)");
+      ("poison-phi", "%1 = phi i1 [ poison, %bb2 ], [ false, %bb6 ]");
       ( "unreachable-after-call",
         "  call void @__va_exit(i32 101)\n  unreachable" );
       ("unreachable-default", "default.unreachable:\n  unreachable");
@@ -364,5 +365,5 @@ let%expect_test "verify_ub_free initial and optimized tiers" =
     initial fast=true initial contract=true initial reassoc=true initial nnan=true initial ninf=true initial nsz=true initial arcp=true initial afn=true initial allow-contract=true initial allow-reassoc=true initial allow-reciprocal=true initial approx-func=true initial unsafe-fp-math=true initial fast-math=true
     initial poison=true initial undef=true initial nsw=true initial nuw=true initial unreachable=true
     optimized fast=true optimized contract=true optimized reassoc=true optimized nsz=true optimized arcp=true optimized afn=true optimized allow-contract=true optimized allow-reassoc=true optimized allow-reciprocal=true optimized approx-func=true optimized unsafe-fp-math=true optimized fast-math=true
-    optimized poison-store=true optimized undef-ret=true optimized poison-select=true optimized unreachable-standalone=true optimized nsw-refinement=false optimized nuw-refinement=false optimized nnan-refinement=false optimized ninf-refinement=false optimized poison-splat=false optimized poison-aggregate=false optimized poison-dead-arg=false optimized unreachable-after-call=false optimized unreachable-default=false optimized answer-slot=false optimized ninf-label=false
+    optimized poison-store=true optimized undef-ret=true optimized poison-select=true optimized unreachable-standalone=true optimized nsw-refinement=false optimized nuw-refinement=false optimized nnan-refinement=false optimized ninf-refinement=false optimized poison-splat=false optimized poison-aggregate=false optimized poison-dead-arg=false optimized poison-phi=false optimized unreachable-after-call=false optimized unreachable-default=false optimized answer-slot=false optimized ninf-label=false
     |}]
