@@ -496,48 +496,56 @@ let redundant_cast_fix ctx (d : Diagnostic.t) =
         else [ action ctx "Remove redundant cast" d [ replace start stop arg ] ]
     | _ -> []
 
-(* The diagnostic's own fix payload wins: it is the same edit
-   [va lint --fix] applies. *)
-let payload_fix ctx (d : Diagnostic.t) =
-  match d.fix with
-  | None -> []
-  | Some fix -> (
-      let replacement =
-        match (fix.fix_text, fix.fix_from_span) with
-        | Some text, _ -> Some text
-        | None, Some span
-          when span.Span.start_off >= 0
-               && span.Span.end_off <= String.length ctx.text ->
-            Some
-              (String.sub ctx.text span.Span.start_off
-                 (span.Span.end_off - span.Span.start_off))
-        | None, _ -> None
-      in
-      match replacement with
-      | Some text ->
-          [
-            action ctx fix.fix_title d
-              [
-                replace fix.fix_span.Span.start_off fix.fix_span.Span.end_off
-                  text;
-              ];
-          ]
-      | None -> [])
+(* Quick-fix registry, keyed by diagnostic code family. A fix is a
+   function from the diagnostic to zero or more actions; returning []
+   means the diagnostic shape has no honest mechanical fix. To wire a
+   new lint, add one row: [Exact "W0013"] for one code, or
+   [Prefix "W001"] for a family sharing a fix. Rows are tried in
+   order and the first matching family wins, so exact rows belong
+   before the prefix that would also match them. A registry fix
+   that needs the surrounding text (moving an inline import,
+   dropping a redundant [else]) wins over the diagnostic's own fix
+   payload; families with only a payload (identity operation,
+   needless [var], unnecessary [unsafe], and the rest) fall through
+   to it, which is the same edit [va lint --fix] applies. *)
+type fix_family = Exact of string | Prefix of string
+
+let fix_registry :
+    (fix_family * (context -> Diagnostic.t -> Driver_lsp_json.json list)) list =
+  [
+    (Exact "W0001", unused_fix);
+    (Exact "W0004", Driver_lsp_actions_lint.dead_store_fix);
+    (Exact "W0008", Driver_lsp_actions_lint.unreachable_arm_fix);
+    (Exact "W0009", Driver_lsp_actions_lint.self_assignment_fix);
+    (Exact "W0012", redundant_cast_fix);
+    (Exact "W0014", Driver_lsp_actions_lint.duplicate_condition_fix);
+    (Exact "W0020", Driver_lsp_actions_lint.redundant_else_fix);
+    (Exact "W0024", Driver_lsp_actions_lint.redundant_pub_fix);
+    (Exact "W0026", Driver_lsp_actions_lint.inline_import_fix);
+    (Exact "E0200", unknown_name_fix);
+    (Exact "E0202", member_fix);
+    (Exact "E0203", member_fix);
+    (Exact "E0316", Driver_lsp_actions_switch.switch_fix);
+    (Exact "E0314", return_fix);
+    (Exact "E0320", unknown_type_fix);
+    (Exact "W0503", unreachable_fix);
+    (Exact "E0503", unreachable_fix);
+  ]
 
 let fixes_for ctx (d : Diagnostic.t) =
-  match payload_fix ctx d with
+  let registry_fixes =
+    fix_registry
+    |> List.find_opt (fun (family, _) ->
+        match family with
+        | Exact code -> code = d.code
+        | Prefix prefix -> String.starts_with ~prefix d.code)
+    |> function
+    | Some (_, fix) -> fix ctx d
+    | None -> []
+  in
+  match registry_fixes with
   | _ :: _ as fixes -> fixes
-  | [] -> (
-      match d.code with
-      | "W0001" -> unused_fix ctx d
-      | "W0012" -> redundant_cast_fix ctx d
-      | "E0200" -> unknown_name_fix ctx d
-      | "E0202" | "E0203" -> member_fix ctx d
-      | "E0316" -> Driver_lsp_actions_switch.switch_fix ctx d
-      | "E0314" -> return_fix ctx d
-      | "E0320" -> unknown_type_fix ctx d
-      | "W0503" | "E0503" -> unreachable_fix ctx d
-      | _ -> [])
+  | [] -> Driver_lsp_actions_lint.payload_fix ctx d
 
 let diagnostics ctx =
   let found, _ =

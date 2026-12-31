@@ -473,10 +473,16 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
                       { hir = Some merged; diags; wrap = true; tainted = false }
                 | Ok _ ->
                     let hir = merged in
-                    let unused =
+                    (* External diagnostics (typechecker, MIR flow)
+                       go through the same allow records as the
+                       syntax lints; what remains rides in
+                       [mir_warnings] so publishing does not add the
+                       unfiltered HIR warnings back. *)
+                    let unused, mir_warnings =
                       if depth = 0 then
-                        Driver_lint.lint_file ctx.lint_levels facts.parsed
-                      else []
+                        Driver_lint.lint_file_with ctx.lint_levels facts.parsed
+                          (hir.Va_hir.Hir.mwarnings @ mir_warnings)
+                      else ([], hir.Va_hir.Hir.mwarnings @ mir_warnings)
                     in
                     let loaded = { hir; flat; mir_warnings; unused } in
                     Driver_lsp_cache.replace ctx.cache.table cache_key loaded;
@@ -554,7 +560,7 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
     match outcome with
     | Loaded (loaded, _) ->
         Driver_lsp_diag_util.dedupe_and_level lint_levels
-          (loaded.hir.Va_hir.Hir.mwarnings @ loaded.mir_warnings @ loaded.unused)
+          (loaded.mir_warnings @ loaded.unused)
     | Compiler_backed -> []
     | Broken broken ->
         (* Root parse errors are independent of dependency health and

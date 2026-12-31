@@ -21,6 +21,18 @@ let dedupe_diags diags =
         (a.span.Span.start_off, a.code, a.message)
         (b.span.Span.start_off, b.code, b.message))
 
+(* Unnecessary greys the span out: unused declarations, dead stores,
+   redundant casts, unreachable code and arms, self-assignments.
+   Deprecated strikes it through: deprecated declarations and the
+   legacy method form. *)
+let tags_of_code = function
+  | "W0001" | "W0004" | "W0008" | "W0009" | "W0012" | "W0013" | "W0014"
+  | "W0015" | "W0016" | "W0018" | "W0019" | "W0020" | "W0023" | "W0024"
+  | "W0025" | "W0503" | "E0503" ->
+      [ 1 ]
+  | "W0002" | "W0003" -> [ 2 ]
+  | _ -> []
+
 let dedupe_entries key_of entries =
   let seen = ref [] in
   List.filter

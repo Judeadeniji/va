@@ -68,28 +68,19 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
                  ("source", JStr "va");
                  ("message", JStr d.message);
                ]
-              (* Unreachable code greys out in the editor, and the
-                 diverging statement rides along as related
-                 information when the compiler named one. *)
-              @ (if
-                   List.mem d.code
-                     [
-                       "E0503";
-                       "W0001";
-                       "W0004";
-                       "W0009";
-                       "W0012";
-                       "W0013";
-                       "W0014";
-                       "W0015";
-                       "W0016";
-                       "W0019";
-                       "W0020";
-                       "W0023";
-                       "W0024";
-                     ]
-                 then [ ("tags", JArr [ JNum 1.0 ]) ]
-                 else [])
+              (* Dead code greys out and deprecated code strikes
+                 through in the editor; the diverging statement rides
+                 along as related information when the compiler named
+                 one. *)
+              @ (match Driver_lsp_diag_util.tags_of_code d.code with
+                | [] -> []
+                | tags ->
+                    [
+                      ( "tags",
+                        JArr
+                          (List.map (fun tag -> JNum (float_of_int tag)) tags)
+                      );
+                    ])
               @
               match d.secondary with
               | [] -> []

@@ -5,6 +5,13 @@
 val dedupe_diags : Va_base.Diagnostic.t list -> Va_base.Diagnostic.t list
 (** Drop exact duplicates and sort by span, code, and message. *)
 
+val tags_of_code : string -> int list
+(** LSP diagnostic tags for a code: [1] (Unnecessary, greyed out) for findings
+    whose span is dead weight, [2] (Deprecated, struck through) for deprecated
+    and legacy forms, [] otherwise. New lint codes that flag removable or
+    deprecated code belong here so every publish path greys them the same way.
+*)
+
 val dedupe_entries : ('a -> 'b) -> 'a list -> 'a list
 (** Keep the first entry per key. *)
 
