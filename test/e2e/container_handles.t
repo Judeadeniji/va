@@ -134,11 +134,6 @@ with plain data is accepted:
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check wrapper_ok.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
-    --> wrapper_ok.va:5:5
-    |
-  5 |     return
-    |     ^^^^^^
   exit=0
 
 Formation inside an unsafe block is still rejected, and a
@@ -242,16 +237,6 @@ bindings, and a tuple of handles extracted and finished:
   > pub fn main(): i32 { return 0 }
   > EOF
   $ ../../src/main.exe check positive.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
-     --> positive.va:11:5
-     |
-  11 |     return
-     |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
-     --> positive.va:16:5
-     |
-  16 |     return
-     |     ^^^^^^
   exit=0
 
 The explanation names the fix without internal identifiers:
