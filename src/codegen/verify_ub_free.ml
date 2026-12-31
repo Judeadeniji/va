@@ -1,7 +1,31 @@
-let forbidden = [ "poison"; "undef"; "nsw"; "nuw"; "fast-math"; "unreachable" ]
+(* The fast-math flag tokens are listed individually: [contract] alone
+   would permit FMA fusion of a separate multiply and add, and the
+   others each license a transform VA's floating-point contract
+   forbids (reassociation, NaN/infinity assumptions, signed-zero
+   elimination, reciprocal and approximate-function substitution). *)
+let forbidden =
+  [
+    "poison";
+    "undef";
+    "nsw";
+    "nuw";
+    "fast-math";
+    "fast";
+    "contract";
+    "reassoc";
+    "nnan";
+    "ninf";
+    "nsz";
+    "arcp";
+    "afn";
+    "unreachable";
+  ]
 
 (* Token-boundary match so identifiers containing the substring (a slot
-   or function named [answer]) do not trip the [nsw] scan. *)
+   or function named [answer]) do not trip the [nsw] scan. A following
+   colon means a basic-block label definition (the runtime formatter
+   has a [ninf:] label), and a preceding [%] or [@] means a value or
+   symbol reference, not an instruction flag. *)
 let contains ~needle haystack =
   let nlen = String.length needle and hlen = String.length haystack in
   let ident c =
@@ -13,8 +37,12 @@ let contains ~needle haystack =
     if i + nlen > hlen then false
     else if
       String.sub haystack i nlen = needle
-      && (i = 0 || not (ident haystack.[i - 1]))
-      && (i + nlen >= hlen || not (ident haystack.[i + nlen]))
+      && (i = 0
+         || (not (ident haystack.[i - 1]))
+            && haystack.[i - 1] <> '%'
+            && haystack.[i - 1] <> '@')
+      && (i + nlen >= hlen
+         || ((not (ident haystack.[i + nlen])) && haystack.[i + nlen] <> ':'))
     then true
     else go (i + 1)
   in

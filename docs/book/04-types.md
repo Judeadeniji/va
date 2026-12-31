@@ -111,6 +111,41 @@ Float to integer casts truncate toward zero for both signs and panic on NaN, inf
 float, an approximation for very large integers. Narrowing integer casts keep the low bits, so `u8(300)` is `44`.
 The cast is right there in the source, greppable and reviewable, which is the whole point.
 
+Float arithmetic itself follows IEEE 754 exactly: `f32` is binary32, `f64` is binary64, rounding is to nearest
+with ties to even, and every operation rounds to its declared type. The compiler never fuses a multiply and an
+add into a fused multiply-add behind your back, never reassociates, and never substitutes an approximation, in
+any build mode. Signed zero, infinities, NaN, and subnormal values (the tiny numbers below the smallest normal)
+are all preserved. There is no dynamic rounding mode to set and no floating-point exception flags to read;
+`math` reports domain and range results through the returned value alone. A constant folded at compile time
+has exactly the bits the same expression produces at runtime:
+
+```va
+const fmt = @import("fmt")
+
+const C: f64 = 0.1 * 0.2 + 0.3
+
+fn main(): void | error {
+    var a = 0.1
+    var b = 0.2
+    var c = 0.3
+    const runtime = a * b + c
+    const cb: u64 = @bit_cast(C)
+    const rb: u64 = @bit_cast(runtime)
+    const sub: f64 = @bit_cast(u64(1))
+    const tiny = sub + sub
+    const tb: u64 = @bit_cast(tiny)
+    fmt.println("agree {} subnormal_bits {}", [cb == rb, tb])?
+    return
+}
+```
+
+```text
+agree true subnormal_bits 2
+```
+
+The smallest subnormal doubled is the subnormal with bit pattern 2, not zero: gradual underflow is part of
+the contract, and flush-to-zero hardware modes are outside it.
+
 The same rule applies to assignment. Binding an `i32` value where an `i64` is annotated is an error, and the
 diagnostic suggests the cast:
 

@@ -91,6 +91,17 @@ truncates. Both should require an explicit cast.
    0.0 / 0.0, sqrt(-1.0)) must trap, return Option/Result, or be disallowed.
    ±Inf is permitted; -0.0 is preserved. How ±Inf and -0.0 behave in
    float-to-int conversions is specified.
+4. Floating-point contract (2026-12-30, for the libm port): `f32` is IEEE 754
+   binary32 and `f64` is binary64, round-to-nearest ties-to-even, intermediate
+   results rounded to the declared type. Ordinary arithmetic is never fused
+   (no implicit FMA contraction), reassociated, or approximated: the compiler
+   emits no fast-math flags and `verify_ub_free` rejects every flag token.
+   Signed zero, infinities, NaN, and subnormals (gradual underflow) are
+   preserved; flush-to-zero environments are outside the contract. There is
+   no dynamic rounding mode, no observable floating-point exception flags,
+   and no errno from `math`. Compile-time float evaluation agrees bit for
+   bit with runtime evaluation. NaN payload bits are promised only where an
+   implementation constructs or transports the pattern explicitly.
 
 ### D-TYP-3 — Bool only
 

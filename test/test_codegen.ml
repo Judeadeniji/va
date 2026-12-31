@@ -32,8 +32,7 @@ let%expect_test "codegen checked arithmetic and panic runtime" =
       "i32 101";
     ];
   [%expect
-    {|
-    overflow ub_free=true [llvm.sadd.with.overflow.i32]=true [@__va_panic_set]=true [@__va_panic_print_exit]=true [thread 0 panicked: ]=true [i32 101]=true |}]
+    {| overflow ub_free=true [llvm.sadd.with.overflow.i32]=true [@__va_panic_set]=true [@__va_panic_print_exit]=true [thread 0 panicked: ]=true [i32 101]=true |}]
 
 let%expect_test "codegen slices structs enums error unions" =
   check "slice"
@@ -62,7 +61,8 @@ fn main(): i32 { return 42 }|}
     {|
     slice ub_free=true [{ ptr, i64 }]=true [index out of bounds]=true
     enum ub_free=true [{ i32, [4 x i8] }]=true [define i32 @va.area]=true
-    error-union ub_free=true [{ i32, i32 }]=true [define { i32, i32 } @va.work]=true |}]
+    error-union ub_free=true [{ i32, i32 }]=true [define { i32, i32 } @va.work]=true
+    |}]
 
 let%expect_test "codegen defer panic unwind and extern thunk" =
   check "defer-panic"
@@ -82,7 +82,8 @@ fn main(): i32 { return unsafe { va_add(20, 22) } - 42 }|}
   [%expect
     {|
     defer-panic ub_free=true [@va.boom]=true [@__va_panic_flag]=true
-    extern ub_free=true [define i32 @va_add(i32 %a0, i32 %a1)]=true [@va.impl.va_add]=true |}]
+    extern ub_free=true [define i32 @va_add(i32 %a0, i32 %a1)]=true [@va.impl.va_add]=true
+    |}]
 
 let%expect_test "codegen release-fast still bounds checks" =
   let target =
@@ -224,6 +225,39 @@ fn main(): i32 { return i32(plain(1) + boom()) }|}
     (count_occurrences ~needle:"load i32, ptr @__va_panic_flag"
        (fn_body ll "va.helper"));
   [%expect {| plain_flag_loads=1 helper_flag_loads=2 |}]
+
+(* Floating-point contract: a multiply followed by an add stays two
+   separately rounded operations. No contract flag, no llvm.fma, and
+   the UB-free scan rejects every fast-math flag token by name. *)
+let%expect_test "codegen float mul-add stays unfused" =
+  check "muladd"
+    {|fn f(a: f64, b: f64, c: f64): f64 { return a * b + c }
+fn g(a: f32, b: f32, c: f32): f32 { return a * b + c }
+fn main(): i32 { if f(1.5, 2.5, 0.25) > f64(g(f32(1.5), f32(2.5), f32(0.25))) { return 0 } return 1 }|}
+    [ "fmul double"; "fadd double"; "fmul float"; "fadd float" ];
+  let ll =
+    Test_harness.llvm_ir_of_string ~target:Test_harness.default_target
+      "fn f(a: f64, b: f64, c: f64): f64 { return a * b + c }\n\
+       fn main(): i32 { return 0 }"
+  in
+  Printf.printf "fma_intrinsic=%b contract=%b\n"
+    (contains ~needle:"llvm.fma" ll)
+    (contains ~needle:"contract" ll);
+  List.iter
+    (fun tok ->
+      let bad = Printf.sprintf "%%1 = fadd %s double %%a, %%b" tok in
+      Printf.printf "%s_rejected=%b " tok
+        (match Va_codegen.check_llvm_ir bad with
+        | Error _ -> true
+        | Ok () -> false))
+    [ "fast"; "contract"; "reassoc"; "nnan"; "ninf"; "nsz"; "arcp"; "afn" ];
+  print_newline ();
+  [%expect
+    {|
+    muladd ub_free=true [fmul double]=true [fadd double]=true [fmul float]=true [fadd float]=true
+    fma_intrinsic=false contract=false
+    fast_rejected=true contract_rejected=true reassoc_rejected=true nnan_rejected=true ninf_rejected=true nsz_rejected=true arcp_rejected=true afn_rejected=true
+    |}]
 
 (* An f32 literal rounds to binary32 before emission: LLVM spells a
    float constant as the f32 value widened exactly to f64, and
