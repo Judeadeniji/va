@@ -54,7 +54,7 @@ compiler-backed fmt print family keeps working alongside them.
      |
   16 |     var i: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> main.va:37:5
      |
   37 |     return
@@ -213,7 +213,7 @@ unsafe because the caller keeps a mutable alias to that buffer.
   > }
   > EOF
   $ ../../src/main.exe run string_views.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> string_views.va:8:5
     |
   8 |     return
@@ -307,7 +307,7 @@ List view() stays mutable.
     |
   6 |     var alloc = state.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> map_entries.va:42:5
      |
   42 |     return
@@ -401,7 +401,7 @@ every mode, instead of read_exact or write_all trusting it.
     |
   8 |     var in_buf: [2]u8 = [1, 2]
     |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> copy_empty_scratch.va:13:5
      |
   13 |     return
@@ -461,7 +461,7 @@ checking enforces the single consuming use.
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe check file_forged.va 2>&1 | grep -c "private"; ../../src/main.exe check file_forged.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check file_forged.va 2>&1 | grep -c "is not .pub."; ../../src/main.exe check file_forged.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > child_double_wait.va <<'EOF'
@@ -485,7 +485,7 @@ checking enforces the single consuming use.
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe check child_forged.va 2>&1 | grep -c "private"; ../../src/main.exe check child_forged.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check child_forged.va 2>&1 | grep -c "is not .pub."; ../../src/main.exe check child_forged.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > handle_safe_ops.va <<'EOF'
@@ -545,7 +545,7 @@ checking enforces the single consuming use.
      |
   27 |     var sh_args: [2]str = ["-c", "kill -ILL $$"]
      |         ^^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> handle_safe_ops.va:43:5
      |
   43 |     return
@@ -576,7 +576,7 @@ checking enforces the single consuming use.
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe check file_forged_unsafe.va 2>&1 | grep -c "private"; ../../src/main.exe check file_forged_unsafe.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check file_forged_unsafe.va 2>&1 | grep -c "is not .pub."; ../../src/main.exe check file_forged_unsafe.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > child_forged_unsafe.va <<'EOF'
@@ -587,7 +587,7 @@ checking enforces the single consuming use.
   >     return 0
   > }
   > EOF
-  $ ../../src/main.exe check child_forged_unsafe.va 2>&1 | grep -c "private"; ../../src/main.exe check child_forged_unsafe.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check child_forged_unsafe.va 2>&1 | grep -c "is not .pub."; ../../src/main.exe check child_forged_unsafe.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > file_borrow_then_close.va <<'EOF'
@@ -606,7 +606,7 @@ checking enforces the single consuming use.
   > }
   > EOF
   $ ../../src/main.exe run file_borrow_then_close.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> file_borrow_then_close.va:12:5
      |
   12 |     return
@@ -642,7 +642,7 @@ stream construction requires unsafe.
   >     return i32(w.ctx)
   > }
   > EOF
-  $ ../../src/main.exe check private_stream.va 2>&1 | grep -c "is private"; ../../src/main.exe check private_stream.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check private_stream.va 2>&1 | grep -c "is not .pub."; ../../src/main.exe check private_stream.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > raw_stream.va <<'EOF'
@@ -740,7 +740,7 @@ before growth still reads its old contents afterwards.
     |
   6 |     var alloc = state.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> quarantine.va:30:5
      |
   30 |     return

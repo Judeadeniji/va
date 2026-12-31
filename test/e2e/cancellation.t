@@ -109,22 +109,22 @@ check-only here.
   > }
   > EOF
   $ ../../src/main.exe build stdin_deadline.va -o stdin_deadline && ../../src/main.exe build stdin_cancel.va -o stdin_cancel && ../../src/main.exe build stdin_partial.va -o stdin_partial && ../../src/main.exe build stdout_block.va -o stdout_block && echo built
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_deadline.va:14:5
      |
   14 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_cancel.va:33:5
      |
   33 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_partial.va:19:5
      |
   19 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdout_block.va:24:5
      |
   24 |     return
@@ -239,7 +239,7 @@ with an already-expired deadline.
      |
   26 |     var no_args_storage: [1]str = ["5"]
      |         ^^^^^^^^^^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sleep_wait.va:59:5
      |
   59 |     return
@@ -316,7 +316,7 @@ backdrop writes nothing.
      |
   10 |     var alloc = fixed.allocator()
      |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> regular_fmt.va:52:5
      |
   52 |     return
@@ -334,21 +334,21 @@ is unverified. Freestanding backdrop and in-memory adapters check
 and precheck without a hosted layer.
 
   $ ../../src/main.exe check -t x86_64-macos-none stdin_deadline.va; echo macos=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_deadline.va:14:5
      |
   14 |     return
      |     ^^^^^^
   macos=0
   $ ../../src/main.exe check -t x86_64-windows-none stdin_deadline.va; echo windows=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_deadline.va:14:5
      |
   14 |     return
      |     ^^^^^^
   windows=0
   $ ../../src/main.exe check -t wasm32-wasi-none stdin_deadline.va; echo wasi=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> stdin_deadline.va:14:5
      |
   14 |     return
@@ -453,7 +453,7 @@ too-small allocator is AllocError rather than a panic.
     |
   8 |     var alloc = fixed.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> owned_clone.va:51:5
      |
   51 |     return
@@ -501,7 +501,7 @@ here: final owned closure cancels on its own.
   > }
   > EOF
   $ ../../src/main.exe run owned_wake.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> owned_wake.va:32:5
      |
   32 |     return
@@ -634,17 +634,17 @@ claim #[synchronized].
   > }
   > EOF
   $ timeout 20 ../../src/main.exe run sync_spawn.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_spawn.va:13:5
      |
   13 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_spawn.va:22:9
      |
   22 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_spawn.va:25:5
      |
   25 |     return
@@ -654,17 +654,17 @@ claim #[synchronized].
      |
   29 |     var alloc = heap.page()
      |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_spawn.va:40:9
      |
   40 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
       --> sync_spawn.va:105:13
       |
   105 |             return
       |             ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
       --> sync_spawn.va:113:5
       |
   113 |     return
@@ -733,7 +733,7 @@ stressed over many nodes.
   > }
   > EOF
   $ timeout 60 ../../src/main.exe run sync_stress.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_stress.va:26:9
      |
   26 |         return
@@ -743,7 +743,7 @@ stressed over many nodes.
      |
   44 |     var alloc = heap.page()
      |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_stress.va:52:5
      |
   52 |     return
@@ -788,12 +788,12 @@ A moved CancelSource cancels blocked io from another thread.
     |
   8 |     var alloc = heap.page()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_io.va:17:9
      |
   17 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_io.va:26:5
      |
   26 |     return
@@ -986,12 +986,12 @@ stay legal.
      |
   23 |     var input: [2]i64 = [40, 2]
      |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sink_allowed.va:28:9
      |
   28 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sink_allowed.va:35:5
      |
   35 |     return

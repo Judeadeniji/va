@@ -25,7 +25,7 @@ and sequential spawn/join does not race child teardown.
     |
   6 |     var alloc = state.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> range_len.va:14:5
      |
   14 |     return
@@ -37,7 +37,7 @@ and sequential spawn/join does not race child teardown.
     |
   6 |     var alloc = state.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> range_len.va:14:5
      |
   14 |     return
@@ -70,7 +70,7 @@ and sequential spawn/join does not race child teardown.
     |
   7 |     var alloc = fixed.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> big_fixed.va:17:5
      |
   17 |     return
@@ -82,7 +82,7 @@ and sequential spawn/join does not race child teardown.
     |
   7 |     var alloc = fixed.allocator()
     |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> big_fixed.va:17:5
      |
   17 |     return
@@ -108,14 +108,14 @@ and sequential spawn/join does not race child teardown.
   > }
   > EOF
   $ ../../src/main.exe run spawn_many.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> spawn_many.va:15:5
      |
   15 |     return
      |     ^^^^^^
   42000
   $ ../../src/main.exe run --release-fast spawn_many.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> spawn_many.va:15:5
      |
   15 |     return
@@ -146,7 +146,7 @@ Memory primitives: overlap copy, generic set, byte equality, UTF-8.
   > }
   > EOF
   $ ../../src/main.exe run mem_ops.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem_ops.va:18:5
      |
   18 |     return
@@ -158,7 +158,7 @@ Memory primitives: overlap copy, generic set, byte equality, UTF-8.
   true
   false
   $ ../../src/main.exe run --release-fast mem_ops.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem_ops.va:18:5
      |
   18 |     return
@@ -207,7 +207,7 @@ Printing: one formatted call, long output flushes without truncation.
   $ tail -1 out.txt
   done
   $ cat err.txt
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> longprint.va:11:5
      |
   11 |     return
@@ -237,7 +237,7 @@ still work.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast panic_chain.va 2>&1; echo "exit=$?"
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> panic_chain.va:12:5
      |
   12 |     return
@@ -253,7 +253,7 @@ still work.
      4: main
   exit=101
   $ ../../src/main.exe run --release-safe panic_chain.va 2>&1; echo "exit=$?"
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> panic_chain.va:12:5
      |
   12 |     return
@@ -291,7 +291,7 @@ still work.
     |
   9 |     var buf: [4]i64 = [10, 20, 30, 40]
     |         ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> closure_frame.va:13:5
      |
   13 |     return
@@ -303,7 +303,7 @@ still work.
     |
   9 |     var buf: [4]i64 = [10, 20, 30, 40]
     |         ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> closure_frame.va:13:5
      |
   13 |     return
@@ -367,7 +367,7 @@ lock contention (waiters sleep and wake, stats return to zero).
      |
   10 |         var xs = mem.alloc_slice(i64, alloc, 64)
      |             ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> gpa_threads.va:40:5
      |
   40 |     return
@@ -385,7 +385,7 @@ lock contention (waiters sleep and wake, stats return to zero).
      |
   10 |         var xs = mem.alloc_slice(i64, alloc, 64)
      |             ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> gpa_threads.va:40:5
      |
   40 |     return
@@ -428,7 +428,7 @@ contention).
   > }
   > EOF
   $ ../../src/main.exe build fmt_threads.va -o fmt_threads
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> fmt_threads.va:27:5
      |
   27 |     return
@@ -544,7 +544,7 @@ code), and a corrupted entry is treated as a miss.
   > EOF
   $ export VA_CACHE_DIR="$PWD/va-cache"
   $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> cache_prog.va:4:5
     |
   4 |     return
@@ -557,7 +557,7 @@ code), and a corrupted entry is treated as a miss.
   opt 0, llc 0
   $ sed -i 's/\[42\]/[43]/' cache_prog.va
   $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> cache_prog.va:4:5
     |
   4 |     return
@@ -568,7 +568,7 @@ code), and a corrupted entry is treated as a miss.
   2
   $ for f in va-cache/*.o; do echo garbage > "$f"; done
   $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> cache_prog.va:4:5
     |
   4 |     return
@@ -608,14 +608,14 @@ stay in both modes.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast wrap_explicit.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> wrap_explicit.va:6:5
     |
   6 |     return
     |     ^^^^^^
   -9223372036854775808
   $ ../../src/main.exe run --release-safe wrap_explicit.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> wrap_explicit.va:6:5
     |
   6 |     return
@@ -785,24 +785,24 @@ ordinary calls, so the cleanup still runs once per logical call.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast tailrec.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> tailrec.va:10:5
      |
   10 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> tailrec.va:16:5
      |
   16 |     return
      |     ^^^^^^
   50000005000000 1001
   $ ../../src/main.exe run tailrec.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> tailrec.va:10:5
      |
   10 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> tailrec.va:16:5
      |
   16 |     return
@@ -836,24 +836,24 @@ same element in every mode.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast checked_loop.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> checked_loop.va:9:5
     |
   9 |     return
     |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> checked_loop.va:17:5
      |
   17 |     return
      |     ^^^^^^
   -512 1023
   $ ../../src/main.exe run checked_loop.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> checked_loop.va:9:5
     |
   9 |     return
     |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> checked_loop.va:17:5
      |
   17 |     return
@@ -900,14 +900,14 @@ must agree on the union layout or open/create/spawn return garbage.
   > }
   > EOF
   $ ../../src/main.exe run hosted_handles.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> hosted_handles.va:17:5
      |
   17 |     return
      |     ^^^^^^
   ok
   $ ../../src/main.exe run --release-fast hosted_handles.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> hosted_handles.va:17:5
      |
   17 |     return

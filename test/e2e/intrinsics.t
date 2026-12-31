@@ -160,12 +160,12 @@ compile-time constants.
      |
   40 |     var xs = collections.List(i32).on_buf(buf[0..4])
      |         ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> name_of.va:44:5
      |
   44 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> name_of.va:48:5
      |
   48 |     return

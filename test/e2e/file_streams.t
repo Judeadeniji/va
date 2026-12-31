@@ -150,7 +150,7 @@ partial prefix, and per-call backdrop:
       |
   114 |     var alloc = fixed.allocator()
       |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
       --> streams_basic.va:126:5
       |
   126 |     return
@@ -197,7 +197,7 @@ Append mode is a shared status flag: seeking does not defeat it:
   > }
   > EOF
   $ ../../src/main.exe run streams_append.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> streams_append.va:20:5
      |
   20 |     return
@@ -239,7 +239,7 @@ FFI readback (Linux, gnu target for libc):
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu streams_flags.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> streams_flags.va:26:5
      |
   26 |     return
@@ -298,7 +298,7 @@ stream descriptor:
   > }
   > EOF
   $ ../../src/main.exe build --target x86_64-linux-gnu fdprobe.va -o fdprobe; echo build=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> fdprobe.va:18:5
      |
   18 |     return
@@ -349,7 +349,7 @@ stream descriptor:
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu streams_cloexec.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> streams_cloexec.va:41:5
      |
   41 |     return
@@ -415,7 +415,7 @@ succeed, so the failed call leaked nothing:
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu streams_dupfail.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> streams_dupfail.va:49:5
      |
   49 |     return
@@ -450,7 +450,7 @@ and the open then reused:
   > }
   > EOF
   $ ../../src/main.exe build --target x86_64-linux-gnu streams_floor.va -o streams_floor; echo build=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> streams_floor.va:15:5
      |
   15 |     return
@@ -563,7 +563,7 @@ containers are rejected, and stdio is unchanged:
   > }
   > EOF
   $ ../../src/main.exe run streams_aggregate.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> streams_aggregate.va:17:5
      |
   17 |     return
@@ -592,7 +592,7 @@ freestanding rejects the fs import:
       |
   114 |     var alloc = fixed.allocator()
       |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
       --> streams_basic.va:126:5
       |
   126 |     return
@@ -604,7 +604,7 @@ freestanding rejects the fs import:
       |
   114 |     var alloc = fixed.allocator()
       |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
       --> streams_basic.va:126:5
       |
   126 |     return
@@ -616,7 +616,7 @@ freestanding rejects the fs import:
       |
   114 |     var alloc = fixed.allocator()
       |         ^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
       --> streams_basic.va:126:5
       |
   126 |     return

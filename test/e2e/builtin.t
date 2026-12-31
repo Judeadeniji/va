@@ -63,7 +63,7 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   > }
   > EOF
   $ ../../src/main.exe build facts.va -o facts && ./facts
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> facts.va:16:5
      |
   16 |     return
@@ -298,7 +298,7 @@ and importing under another name does not unlock the bare name.
   > }
   > EOF
   $ ../../src/main.exe run alias.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> alias.va:5:5
     |
   5 |     return
@@ -324,7 +324,7 @@ enums alike.
   > }
   > EOF
   $ ../../src/main.exe run nameof.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> nameof.va:11:5
      |
   11 |     return

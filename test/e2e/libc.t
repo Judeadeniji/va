@@ -66,7 +66,7 @@ Libc thread: spawned VA thread calls libc through extern, main joins.
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu thread_libc.va | sort
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> thread_libc.va:22:3
      |
   22 |   return
@@ -76,7 +76,7 @@ Libc thread: spawned VA thread calls libc through extern, main joins.
   $ readelf -d thread_libc | grep -o 'libc.so.6' | head -1
   libc.so.6
   $ ../../src/main.exe run --target x86_64-linux-gnu --static thread_libc.va | sort
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> thread_libc.va:22:3
      |
   22 |   return
@@ -127,7 +127,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -138,7 +138,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -149,7 +149,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -160,7 +160,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -171,7 +171,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -182,7 +182,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -193,7 +193,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -204,7 +204,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -215,7 +215,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -226,7 +226,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -237,7 +237,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
@@ -248,7 +248,7 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
      |
   20 |   var cmp: i32 = 0
      |            ^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return

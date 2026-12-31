@@ -25,12 +25,12 @@ distinct from unset or out of range (OsError.NotFound).
   > }
   > EOF
   $ ../../src/main.exe build main.va -o prog && VA_TEST_VALUE=hello ./prog world
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> main.va:13:5
      |
   13 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> main.va:19:5
      |
   19 |     return

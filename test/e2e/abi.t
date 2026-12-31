@@ -38,7 +38,7 @@ argument, or another pointer writes the source during the call.
   > }
   > EOF2
   $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode break.va; done
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> break.va:32:5
      |
   32 |     return
@@ -49,7 +49,7 @@ argument, or another pointer writes the source during the call.
   both 6
   ret 203
   closure 20
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> break.va:32:5
      |
   32 |     return
@@ -60,7 +60,7 @@ argument, or another pointer writes the source during the call.
   both 6
   ret 203
   closure 20
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> break.va:32:5
      |
   32 |     return
@@ -71,7 +71,7 @@ argument, or another pointer writes the source during the call.
   both 6
   ret 203
   closure 20
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> break.va:32:5
      |
   32 |     return
@@ -106,25 +106,25 @@ elides at most once. Snapshot semantics above are unchanged.
   > }
   > EOF2
   $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode elide.va; done
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> elide.va:14:5
      |
   14 |     return
      |     ^^^^^^
   fwd 5 both 5 temp 20
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> elide.va:14:5
      |
   14 |     return
      |     ^^^^^^
   fwd 5 both 5 temp 20
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> elide.va:14:5
      |
   14 |     return
      |     ^^^^^^
   fwd 5 both 5 temp 20
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> elide.va:14:5
      |
   14 |     return
@@ -163,7 +163,7 @@ function values keep working in every mode.
      |
   10 |     var xs: [4]i64 = [1, 2, 3, 4]
      |         ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> twoword.va:14:5
      |
   14 |     return
@@ -174,7 +174,7 @@ function values keep working in every mode.
      |
   10 |     var xs: [4]i64 = [1, 2, 3, 4]
      |         ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> twoword.va:14:5
      |
   14 |     return
@@ -185,7 +185,7 @@ function values keep working in every mode.
      |
   10 |     var xs: [4]i64 = [1, 2, 3, 4]
      |         ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> twoword.va:14:5
      |
   14 |     return
@@ -196,7 +196,7 @@ function values keep working in every mode.
      |
   10 |     var xs: [4]i64 = [1, 2, 3, 4]
      |         ^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> twoword.va:14:5
      |
   14 |     return

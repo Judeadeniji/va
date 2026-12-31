@@ -7,9 +7,9 @@ NaN behave as IEEE 754 binary64 says, in every build mode.
   > const fmt = @import("fmt")
   > const C: f64 = 0.1 * 0.2 + 0.3
   > fn main(): void | error {
-  >     var a = 0.1
-  >     var b = 0.2
-  >     var c = 0.3
+  >     const a = 0.1
+  >     const b = 0.2
+  >     const c = 0.3
   >     const runtime = a * b + c
   >     const cb: u64 = @bit_cast(C)
   >     const rb: u64 = @bit_cast(runtime)
@@ -21,7 +21,6 @@ NaN behave as IEEE 754 binary64 says, in every build mode.
   >     const nan = 0.0 / 0.0
   >     fmt.println("agree {} bits {} sub {} negzero {} nan {}",
   >         [cb == rb, cb, tb, nzb, nan != nan])?
-  >     return
   > }
   > EOF2
   $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode fp.va; done

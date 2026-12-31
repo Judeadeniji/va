@@ -178,12 +178,12 @@ PanicError after joining.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug parallel.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> parallel.va:8:5
     |
   8 |     return
     |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> parallel.va:13:5
      |
   13 |     return
@@ -215,12 +215,12 @@ PanicError after joining.
      |         ^^^^^^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast parallel.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> parallel.va:8:5
     |
   8 |     return
     |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> parallel.va:13:5
      |
   13 |     return
@@ -343,12 +343,12 @@ println cannot deadlock.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run println_sync.va > lines.txt; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> println_sync.va:10:5
      |
   10 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> println_sync.va:23:5
      |
   23 |     return
@@ -371,7 +371,7 @@ println cannot deadlock.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run println_nested.va
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
     --> println_nested.va:9:5
     |
   9 |     return
@@ -456,17 +456,17 @@ only way to get another handle, and callback places cannot escape.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug primitives.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:12:9
      |
   12 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:21:9
      |
   21 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:25:9
      |
   25 |         return
@@ -483,17 +483,17 @@ only way to get another handle, and callback places cannot escape.
      |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-safe primitives.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:12:9
      |
   12 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:21:9
      |
   21 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:25:9
      |
   25 |         return
@@ -510,17 +510,17 @@ only way to get another handle, and callback places cannot escape.
      |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast primitives.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:12:9
      |
   12 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:21:9
      |
   21 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:25:9
      |
   25 |         return
@@ -537,17 +537,17 @@ only way to get another handle, and callback places cannot escape.
      |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-small primitives.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:12:9
      |
   12 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:21:9
      |
   21 |         return
      |         ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> primitives.va:25:9
      |
   25 |         return
@@ -621,32 +621,32 @@ only way to get another handle, and callback places cannot escape.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run mutex_exact.va; echo $?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mutex_exact.va:11:13
      |
   11 |             return
      |             ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mutex_exact.va:16:5
      |
   16 |     return
      |     ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mutex_exact.va:25:13
      |
   25 |             return
      |             ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mutex_exact.va:30:13
      |
   30 |             return
      |             ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mutex_exact.va:35:13
      |
   35 |             return
      |             ^^^^^^
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mutex_exact.va:40:13
      |
   40 |             return

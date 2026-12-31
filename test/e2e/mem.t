@@ -531,7 +531,7 @@ data (GpaStats, DebugConfig) keeps public fields:
   >     return i32(dbg.violations)
   > }
   > EOF
-  $ ../../src/main.exe check private_field.va 2>&1 | grep -c "field .violations. of .DebugAllocator. is private.*violations.* accessor"; ../../src/main.exe check private_field.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check private_field.va 2>&1 | grep -c "field .violations. of .DebugAllocator. is not .pub..*violations.* accessor"; ../../src/main.exe check private_field.va 2>/dev/null; echo exit=$?
   1
   exit=1
   $ cat > private_ctx.va <<'EOF'
@@ -542,6 +542,6 @@ data (GpaStats, DebugConfig) keeps public fields:
   >     return 42
   > }
   > EOF
-  $ ../../src/main.exe check private_ctx.va 2>&1 | grep -c "field .ctx. of .Allocator. is private.*allocator_from_raw"; ../../src/main.exe check private_ctx.va 2>/dev/null; echo exit=$?
+  $ ../../src/main.exe check private_ctx.va 2>&1 | grep -c "field .ctx. of .Allocator. is not .pub..*allocator_from_raw"; ../../src/main.exe check private_ctx.va 2>/dev/null; echo exit=$?
   1
   exit=1
