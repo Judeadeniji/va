@@ -9,9 +9,12 @@
 ///   2025), one generic body over `(T, I)`. Correctly rounded.
 ///   The iteration widths and round counts are upstream's per
 ///   width: f32 runs 3 final rounds at u32; f64 runs 2 rounds at
-///   u32 then 2 final rounds at u64. Architecture implementations
-///   (SSE2/NEON/wasm sqrt instructions) are skipped; the generic
-///   path is the port and gives identical results.
+///   u32 then 2 final rounds at u64. On x86_64 the public wrappers
+///   select the hardware square root through `@sqrt`, matching
+///   upstream `math/arch/x86/sqrt.rs`; the generic body remains
+///   the fallback and reference on other targets. Results are
+///   bit-identical except that a NaN result's payload and sign
+///   are unspecified on the hardware path.
 /// - `cbrt`: `math/cbrt.rs` (origin CORE-MATH binary64 cbrt,
 ///   correctly rounded), a width-specific f64 body that calls
 ///   the ported `fma`. `cbrt_f32`: `math/cbrtf.rs` (origin
@@ -37,6 +40,7 @@
 /// - `force_eval` flag-raising evaluations are dropped per use
 ///   (the `x + x` returns that quiet a signaling NaN are kept,
 ///   as they also produce the returned NaN).
+const builtin = @import("builtin")
 const traits = @import("./support/traits")
 const wide = @import("./support/wide")
 const basic = @import("./basic")
@@ -401,10 +405,18 @@ pub fn sqrt_impl(T: type, I: type, x: T): T {
 /// (including -inf) and NaN return a quiet NaN; `sqrt(-0)` is
 /// `-0` and `sqrt(+inf)` is `+inf`.
 pub fn sqrt(x: f64): f64 {
-    return sqrt_impl(f64, u64, x)
+    if builtin.arch == builtin.Arch.x86_64 {
+        return @sqrt(x)
+    } else {
+        return sqrt_impl(f64, u64, x)
+    }
 }
 pub fn sqrt_f32(x: f32): f32 {
-    return sqrt_impl(f32, u32, x)
+    if builtin.arch == builtin.Arch.x86_64 {
+        return @sqrt(x)
+    } else {
+        return sqrt_impl(f32, u32, x)
+    }
 }
 
 // ----------------------------------------------------------------
@@ -891,8 +903,30 @@ test "sqrt" {
     assert(sqrt(-1.7976931348623157e308) != sqrt(-1.7976931348623157e308), "sqrt min nan")
     assert(bits64(sqrt(0.0)) == 0, "sqrt +0")
     assert(bits64(sqrt(-0.0)) == 0x8000000000000000, "sqrt -0")
-    assert(bits64(sqrt(-1.0)) == 0x7ff8000000000000, "sqrt negative canonical nan")
-    assert(bits64(sqrt(from_bits64(0x7ff0000000000001))) == 0x7ff8000000000000, "sqrt snan quieted")
+    assert(
+        bits64(sqrt_impl(f64, u64, -1.0)) == 0x7ff8000000000000,
+        "sqrt generic negative canonical nan",
+    )
+    assert(
+        bits64(sqrt_impl(f64, u64, from_bits64(0x7ff0000000000001))) == 0x7ff8000000000000,
+        "sqrt generic snan quieted",
+    )
+    // Public selection agrees with the generic reference bit for
+    // bit over deterministic arbitrary bit patterns, except that
+    // NaN payload and sign are unspecified on a hardware path.
+    var state: u64 = 0x9e3779b97f4a7c15
+    var i: u32 = 0
+    while i < 8192 {
+        state = state *% 6364136223846793005 +% 1442695040888963407
+        const x = from_bits64(state)
+        const got = sqrt(x)
+        const want = sqrt_impl(f64, u64, x)
+        assert(
+            traits.is_nan(f64, got) && traits.is_nan(f64, want) || bits64(got) == bits64(want),
+            "sqrt selection sweep",
+        )
+        i = i + 1
+    }
     // Correctly rounded spot checks.
     assert(bits64(sqrt(2.0)) == 0x3ff6a09e667f3bcd, "sqrt 2")
     assert(bits64(sqrt(0.5)) == 0x3fe6a09e667f3bcd, "sqrt 0.5")
@@ -912,6 +946,19 @@ test "sqrt f32" {
     assert(bits32(sqrt_f32(f32(-0.0))) == 0x80000000, "sqrt f32 -0")
     assert(bits32(sqrt_f32(f32(2.0))) == 0x3fb504f3, "sqrt f32 2")
     assert(bits32(sqrt_f32(from_bits32(1))) == 0x1a3504f3, "sqrt f32 min subnormal")
+    var state: u32 = 0x9e3779b9
+    var i: u32 = 0
+    while i < 8192 {
+        state = state *% 1664525 +% 1013904223
+        const x = from_bits32(state)
+        const got = sqrt_f32(x)
+        const want = sqrt_impl(f32, u32, x)
+        assert(
+            traits.is_nan(f32, got) && traits.is_nan(f32, want) || bits32(got) == bits32(want),
+            "sqrt f32 selection sweep",
+        )
+        i = i + 1
+    }
 }
 
 test "cbrt" {

@@ -57,6 +57,11 @@ def va_destination(rel: str, f32_names: set, f64_names: set):
     parts = rel.split("/")
     stem = parts[-1][:-3]  # strip .rs
     if "arch" in parts:
+        selected = {
+            "math/arch/x86/sqrt.rs": ("src/roots.va", "arch selection"),
+        }
+        if rel in selected:
+            return selected[rel]
         return ("-", "excluded: arch implementation, generic path ported")
     if "relaxed" in parts:
         return ("-", "excluded: relaxed-accuracy variant, not ruled in")
@@ -107,7 +112,7 @@ def main():
         "",
         f"Public scope: {len(rest)} f32/f64 functions "
         f"({len(f64)} f64, {len(f32)} f32). Excluded: {len(f16)} f16, "
-        f"{len(f128)} f128, arch implementations, relaxed variants.",
+        f"{len(f128)} f128, arch implementations not selected below, relaxed variants.",
         "",
         "| Upstream | VA destination | Kind | Status | Deviations | Tests |",
         "| --- | --- | --- | --- | --- | --- |",

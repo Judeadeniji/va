@@ -6,7 +6,7 @@ their INRIA/CERN attribution in-file). VA destination is relative
 to `stdlib/math/`. Status: not-started, translated, reviewed,
 tested. Deviations must name the difference; none is silent.
 
-Public scope: 128 f32/f64 functions (64 f64, 64 f32; every f64 function has an f32 form). Excluded: 23 f16, 22 f128, arch implementations, relaxed variants.
+Public scope: 128 f32/f64 functions (64 f64, 64 f32; every f64 function has an f32 form). Excluded: 23 f16, 22 f128, arch implementations not selected below, relaxed variants.
 
 Lint-clean restructure (2026-12-31, bit-identical output verified
 against a golden sweep): redundant type annotations removed where
@@ -46,7 +46,7 @@ tuple instead of writing a caller slice. No numerical deviation.
 | math/arch/x86/detect.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/x86/fma.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
 | math/arch/x86/mod.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
-| math/arch/x86/sqrt.rs | - | excluded: arch implementation, generic path ported | excluded | - | - |
+| math/arch/x86/sqrt.rs | src/roots.va | arch selection | tested | NaN payload/sign unspecified on hardware path; generic fallback retained | roots.va test blocks; native x86_64 execution sweep vs generic |
 | math/asin.rs | src/trig.va | public f64 | tested | force_eval dropped | trig.va test block; mpmath sweep 1200 random max 1 ulp |
 | math/asinf.rs | src/trig.va | public f32 (wrapper name asin_f32) | tested | force_eval dropped | trig.va test block; mpmath sweep 1200 random max 1 ulp |
 | math/asinh.rs | src/hyperbolic.va | public f64 | tested | force_eval x+0x1p120 dropped (inexact flag only) | hyperbolic.va test block; max 1 ulp, 1074/1200 exact |

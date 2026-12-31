@@ -839,14 +839,16 @@ while the absolute error stays tiny, as upstream notes.
 Each has an `f64` form with the bare name and an `f32` form with the
 type suffix, as in `math.fabs_f32(x)`. There is no errno and no
 floating-point exception flags: results, including NaN and signed
-zero, are reported through the returned value alone. These are the
+zero, are reported through the returned value alone. Most of these are the
 generic implementations, the same on every target. The hardware
 spellings `@sqrt`, `@fabs`, `@ceil`, `@floor`, `@trunc`, `@rint`,
 and `@fma` exist as intrinsics where the declared target guarantees
 the instruction, with feature facts to branch on; see
-[Appendix B](appendix-b-intrinsics.md). `math` itself does not
-select them yet, so `math.sqrt` is the generic implementation
-everywhere today.
+[Appendix B](appendix-b-intrinsics.md). `math.sqrt` and
+`math.sqrt_f32` select the hardware square root on x86_64 and use
+the generic implementation elsewhere. The result is the same
+correctly rounded value; only a NaN result's payload and sign may
+differ on the hardware path.
 
 ```va
 const fmt = @import("fmt")
