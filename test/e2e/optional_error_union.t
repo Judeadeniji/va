@@ -119,10 +119,30 @@ optimize mode. Exit 42 means every check passed.
   > }
   > EOF
   $ ../../src/main.exe run --mode debug main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> main.va:66:12
+     |
+  66 |     var x: i32 = 41
+     |            ^^^
   exit=42
   $ ../../src/main.exe run --mode release-safe main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> main.va:66:12
+     |
+  66 |     var x: i32 = 41
+     |            ^^^
   exit=42
   $ ../../src/main.exe run --mode release-fast main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> main.va:66:12
+     |
+  66 |     var x: i32 = 41
+     |            ^^^
   exit=42
   $ ../../src/main.exe run --mode release-small main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> main.va:66:12
+     |
+  66 |     var x: i32 = 41
+     |            ^^^
   exit=42

@@ -38,24 +38,44 @@ argument, or another pointer writes the source during the call.
   > }
   > EOF2
   $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode break.va; done
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> break.va:32:5
+     |
+  32 |     return
+     |     ^^^^^^
   global 1
   small 5
   eval 10
   both 6
   ret 203
   closure 20
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> break.va:32:5
+     |
+  32 |     return
+     |     ^^^^^^
   global 1
   small 5
   eval 10
   both 6
   ret 203
   closure 20
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> break.va:32:5
+     |
+  32 |     return
+     |     ^^^^^^
   global 1
   small 5
   eval 10
   both 6
   ret 203
   closure 20
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> break.va:32:5
+     |
+  32 |     return
+     |     ^^^^^^
   global 1
   small 5
   eval 10
@@ -86,9 +106,29 @@ elides at most once. Snapshot semantics above are unchanged.
   > }
   > EOF2
   $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode elide.va; done
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> elide.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   fwd 5 both 5 temp 20
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> elide.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   fwd 5 both 5 temp 20
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> elide.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   fwd 5 both 5 temp 20
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> elide.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   fwd 5 both 5 temp 20
   $ ../../src/main.exe dump --mode release-fast --llvm elide.va 2>/dev/null | grep -o 'call i64 (ptr) @va.leaf(ptr noalias readonly %slot.x.0)'
   call i64 (ptr) @va.leaf(ptr noalias readonly %slot.x.0)
@@ -118,9 +158,49 @@ function values keep working in every mode.
   > }
   > EOF2
   $ for mode in "" --release-safe --release-fast --release-small; do ../../src/main.exe run $mode twoword.va; done
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> twoword.va:10:9
+     |
+  10 |     var xs: [4]i64 = [1, 2, 3, 4]
+     |         ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> twoword.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   10 6 0 3 5
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> twoword.va:10:9
+     |
+  10 |     var xs: [4]i64 = [1, 2, 3, 4]
+     |         ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> twoword.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   10 6 0 3 5
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> twoword.va:10:9
+     |
+  10 |     var xs: [4]i64 = [1, 2, 3, 4]
+     |         ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> twoword.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   10 6 0 3 5
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> twoword.va:10:9
+     |
+  10 |     var xs: [4]i64 = [1, 2, 3, 4]
+     |         ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> twoword.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   10 6 0 3 5
   $ ../../src/main.exe dump --mode release-fast --llvm twoword.va 2>/dev/null | grep -o 'define i64 @va.sum(ptr %v0.ptr, i64 %v0.len)'
   define i64 @va.sum(ptr %v0.ptr, i64 %v0.len)

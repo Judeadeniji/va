@@ -109,6 +109,26 @@ check-only here.
   > }
   > EOF
   $ ../../src/main.exe build stdin_deadline.va -o stdin_deadline && ../../src/main.exe build stdin_cancel.va -o stdin_cancel && ../../src/main.exe build stdin_partial.va -o stdin_partial && ../../src/main.exe build stdout_block.va -o stdout_block && echo built
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdin_deadline.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdin_cancel.va:33:5
+     |
+  33 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdin_partial.va:19:5
+     |
+  19 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdout_block.va:24:5
+     |
+  24 |     return
+     |     ^^^^^^
   built
   $ cat > harness.py <<'PYEOF'
   > import subprocess, os, fcntl, time
@@ -214,6 +234,16 @@ with an already-expired deadline.
   > }
   > EOF
   $ ../../src/main.exe run sleep_wait.va; echo exit=$?
+  warning[W0022]: `no_args_storage` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> sleep_wait.va:26:9
+     |
+  26 |     var no_args_storage: [1]str = ["5"]
+     |         ^^^^^^^^^^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sleep_wait.va:59:5
+     |
+  59 |     return
+     |     ^^^^^^
   sleep deadline true
   cancel wins true
   wait deadline true
@@ -281,6 +311,16 @@ backdrop writes nothing.
   > }
   > EOF
   $ ../../src/main.exe run regular_fmt.va; echo exit=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> regular_fmt.va:10:9
+     |
+  10 |     var alloc = fixed.allocator()
+     |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> regular_fmt.va:52:5
+     |
+  52 |     return
+     |     ^^^^^^
   regular precheck true
   fmt.write cancelled true wrote 0
   println still prints
@@ -294,10 +334,25 @@ is unverified. Freestanding backdrop and in-memory adapters check
 and precheck without a hosted layer.
 
   $ ../../src/main.exe check -t x86_64-macos-none stdin_deadline.va; echo macos=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdin_deadline.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   macos=0
   $ ../../src/main.exe check -t x86_64-windows-none stdin_deadline.va; echo windows=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdin_deadline.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   windows=0
   $ ../../src/main.exe check -t wasm32-wasi-none stdin_deadline.va; echo wasi=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> stdin_deadline.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   wasi=0
   $ cat > freestanding_bd.va <<'EOF'
   > const io = @import("io")
@@ -326,6 +381,11 @@ and precheck without a hosted layer.
   > }
   > EOF
   $ ../../src/main.exe check --freestanding freestanding_bd.va; echo freestanding=$?
+  warning[W0022]: `in_buf` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> freestanding_bd.va:5:9
+    |
+  5 |     var in_buf: [4]u8 = [104, 105, 33, 33]
+    |         ^^^^^^
   freestanding=0
 
 OwnedBackdrop: clones close in different orders and only the final
@@ -388,6 +448,16 @@ too-small allocator is AllocError rather than a panic.
   > }
   > EOF
   $ ../../src/main.exe run owned_clone.va; echo exit=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> owned_clone.va:8:9
+    |
+  8 |     var alloc = fixed.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> owned_clone.va:51:5
+     |
+  51 |     return
+     |     ^^^^^^
   clone live true final true original live true final2 true source true oom true
   exit=0
 
@@ -431,6 +501,11 @@ here: final owned closure cancels on its own.
   > }
   > EOF
   $ ../../src/main.exe run owned_wake.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> owned_wake.va:32:5
+     |
+  32 |     return
+     |     ^^^^^^
   still live true woke cancelled true
   exit=0
 
@@ -559,6 +634,41 @@ claim #[synchronized].
   > }
   > EOF
   $ timeout 20 ../../src/main.exe run sync_spawn.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_spawn.va:13:5
+     |
+  13 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_spawn.va:22:9
+     |
+  22 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_spawn.va:25:5
+     |
+  25 |     return
+     |     ^^^^^^
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> sync_spawn.va:29:9
+     |
+  29 |     var alloc = heap.page()
+     |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_spawn.va:40:9
+     |
+  40 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+      --> sync_spawn.va:105:13
+      |
+  105 |             return
+      |             ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+      --> sync_spawn.va:113:5
+      |
+  113 |     return
+      |     ^^^^^^
   capture true arg true detached true channel true scope live true scope final true
   exit=0
 
@@ -623,6 +733,21 @@ stressed over many nodes.
   > }
   > EOF
   $ timeout 60 ../../src/main.exe run sync_stress.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_stress.va:26:9
+     |
+  26 |         return
+     |         ^^^^^^
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> sync_stress.va:44:9
+     |
+  44 |     var alloc = heap.page()
+     |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_stress.va:52:5
+     |
+  52 |     return
+     |     ^^^^^^
   stress true
   exit=0
 
@@ -658,6 +783,21 @@ A moved CancelSource cancels blocked io from another thread.
   > }
   > EOF
   $ ../../src/main.exe build sync_io.va -o sync_io && (sleep 2; printf x) | timeout 10 ./sync_io; echo exit=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> sync_io.va:8:9
+    |
+  8 |     var alloc = heap.page()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_io.va:17:9
+     |
+  17 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sync_io.va:26:5
+     |
+  26 |     return
+     |     ^^^^^^
   io canceled true
   exit=0
 
@@ -836,4 +976,24 @@ stay legal.
   > }
   > EOF
   $ ../../src/main.exe run sink_allowed.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> sink_allowed.va:8:9
+    |
+  8 |     var alloc = heap.page()
+    |         ^^^^^
+  warning[W0022]: `input` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> sink_allowed.va:23:9
+     |
+  23 |     var input: [2]i64 = [40, 2]
+     |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sink_allowed.va:28:9
+     |
+  28 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> sink_allowed.va:35:5
+     |
+  35 |     return
+     |     ^^^^^^
   sink allowed true 40 false true

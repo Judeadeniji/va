@@ -347,4 +347,14 @@ the child's write is visible after the scope.
   >     return unsafe { total } }
   > VAEOF
   $ timeout 60 ../../src/main.exe run scope_detach_run.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> scope_detach_run.va:2:12
+    |
+  2 | var total: i32 = 0
+    |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> scope_detach_run.va:6:13
+    |
+  6 |             return })
+    |             ^^^^^^
   exit=42

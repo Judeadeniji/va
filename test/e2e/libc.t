@@ -66,11 +66,21 @@ Libc thread: spawned VA thread calls libc through extern, main joins.
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu thread_libc.va | sort
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> thread_libc.va:22:3
+     |
+  22 |   return
+     |   ^^^^^^
   len=17
   thread puts
   $ readelf -d thread_libc | grep -o 'libc.so.6' | head -1
   libc.so.6
   $ ../../src/main.exe run --target x86_64-linux-gnu --static thread_libc.va | sort
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> thread_libc.va:22:3
+     |
+  22 |   return
+     |   ^^^^^^
   len=17
   thread puts
   $ readelf -d thread_libc 2>&1 | grep -c NEEDED || true
@@ -112,17 +122,137 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
   > }
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode mem.va; ../../src/main.exe dump --llvm --mode $mode mem.va > mem.ll; grep -c 'nobuiltin' mem.ll; ../../src/main.exe dump --asm --mode $mode mem.va > mem.s; awk '/^(memcpy|memmove|memset|memcmp):/{f=substr($0,1,length($0)-1)} /^[a-zA-Z_][a-zA-Z0-9_.]*:/{if($0 !~ /^(memcpy|memmove|memset|memcmp):/) f=""} f != "" && $0 ~ ("call[[:space:]]+" f "([[:space:]]|$)"){print "self-call in", f}' mem.s; echo "$mode ok"; done
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   66 66 65 0
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   11
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   debug ok
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   66 66 65 0
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   11
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   release-safe ok
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   66 66 65 0
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   11
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   release-fast ok
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   66 66 65 0
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   11
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> mem.va:20:12
+     |
+  20 |   var cmp: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem.va:25:3
+     |
+  25 |   return
+     |   ^^^^^^
   release-small ok
 
 Dead switch bodies emit no code in any optimize mode, guarded or not.
@@ -167,6 +297,11 @@ the branch decides skipping, including else and negation.
   > }
   > EOF
   $ ../../src/main.exe run mix.va; echo "linux exit=$?"
+  warning[W0020]: the branch above always leaves, so this `else` is not needed; move its code after the `if` and drop the `else`
+    --> mix.va:6:10
+    |
+  6 |   } else {
+    |          ^
   linux exit=1
   $ ../../src/main.exe check --target x86_64-windows-none mix.va 2>&1 | grep -c missing_symbol_xyz
   2
@@ -182,6 +317,11 @@ the branch decides skipping, including else and negation.
   > }
   > EOF
   $ ../../src/main.exe run mix2.va; echo "linux exit=$?"
+  warning[W0020]: the branch above always leaves, so this `else` is not needed; move its code after the `if` and drop the `else`
+    --> mix2.va:6:10
+    |
+  6 |   } else {
+    |          ^
   linux exit=3
   $ ../../src/main.exe check --target x86_64-windows-none mix2.va 2>&1 | grep -c missing_symbol_xyz
   2

@@ -21,7 +21,7 @@ Colored output: ANSI with --color=always, none with never/NO_COLOR/pipe/JSON.
   $ ../../src/main.exe check -Werror warn.va 2>&1 | grep -c W0001
   1
   $ ../../src/main.exe check -q warn.va 2>&1; echo exit=$?
-  error: lint errors, or warnings promoted by -Werror, stopped compilation
+  error: lint diagnostics at deny or forbid level, or warnings promoted by -Werror
   exit=1
   $ ../../src/main.exe --color=always help | head -1 | sed 's/\x1b/E/g'
   E[1mvaE[0m — the VA compiler

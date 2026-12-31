@@ -44,6 +44,11 @@ arity and operand misuse are diagnostics, never silent zeroes.
   > }
   > EOF
   $ ../../src/main.exe run volatile.va; echo "exit=$?"
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> volatile.va:2:12
+    |
+  2 |     var x: i32 = 0
+    |            ^^^
   exit=42
   $ echo 'fn main(): i32 { const x: i32 = @int_cast(1, 2)
   >     return x }' > arity.va
@@ -120,6 +125,51 @@ compile-time constants.
   > }
   > EOF
   $ ../../src/main.exe run name_of.va
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> name_of.va:22:14
+     |
+  22 | const limit: i32 = 10
+     |              ^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> name_of.va:23:14
+     |
+  23 | var counter: i32 = 0
+     |              ^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> name_of.va:34:18
+     |
+  34 |     const count: i32 = size
+     |                  ^^^
+  warning[W0022]: `total` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> name_of.va:35:9
+     |
+  35 |     var total: i32 = count
+     |         ^^^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> name_of.va:35:16
+     |
+  35 |     var total: i32 = count
+     |                ^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> name_of.va:39:9
+     |
+  39 |     var buf: [4]i32 = [0, 0, 0, 0]
+     |         ^^^
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> name_of.va:40:9
+     |
+  40 |     var xs = collections.List(i32).on_buf(buf[0..4])
+     |         ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> name_of.va:44:5
+     |
+  44 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> name_of.va:48:5
+     |
+  48 |     return
+     |     ^^^^^^
   Point Color UserId P Box IntBox max add limit counter count total size x x
   bump Green color Green Missing fmt println println os Os Allocator alloc_slice spawn i32
   x Box i32 Box List push push T
@@ -163,9 +213,29 @@ Safe @bit_cast cannot forge invalid values or expose padding.
   > }
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode bitcast_safe.va; echo "$mode exit=$?"; done
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> bitcast_safe.va:6:8
+    |
+  6 |     if f == 1.0 && bytes[0] == 42 && tight.a == 42 { return 42 }
+    |        ^^^^^^^^
   debug exit=42
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> bitcast_safe.va:6:8
+    |
+  6 |     if f == 1.0 && bytes[0] == 42 && tight.a == 42 { return 42 }
+    |        ^^^^^^^^
   release-safe exit=42
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> bitcast_safe.va:6:8
+    |
+  6 |     if f == 1.0 && bytes[0] == 42 && tight.a == 42 { return 42 }
+    |        ^^^^^^^^
   release-fast exit=42
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> bitcast_safe.va:6:8
+    |
+  6 |     if f == 1.0 && bytes[0] == 42 && tight.a == 42 { return 42 }
+    |        ^^^^^^^^
   release-small exit=42
   $ cat > bitcast_bad.va <<'EOF'
   > enum Color { Red, Green }
@@ -237,9 +307,29 @@ String slices panic on mid-character bounds.
   > }
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode utf8_slice.va; echo "$mode exit=$?"; done
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> utf8_slice.va:2:14
+    |
+  2 |     const s: str = "héllo"
+    |              ^^^
   debug exit=42
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> utf8_slice.va:2:14
+    |
+  2 |     const s: str = "héllo"
+    |              ^^^
   release-safe exit=42
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> utf8_slice.va:2:14
+    |
+  2 |     const s: str = "héllo"
+    |              ^^^
   release-fast exit=42
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> utf8_slice.va:2:14
+    |
+  2 |     const s: str = "héllo"
+    |              ^^^
   release-small exit=42
   $ for range in '0..2' '2..6' '2..2'; do printf 'fn main(): i32 { const s: str = "héllo"\n const t = s[%s]\n return i32(t.len) }\n' "$range" > utf8_bad.va; for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode utf8_bad.va >/dev/null 2>&1; echo "$range $mode exit=$?"; done; done
   0..2 debug exit=101
@@ -276,9 +366,49 @@ Slicing const places keeps constness.
   > }
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode const_slice.va; echo "$mode exit=$?"; done
+  warning[W0022]: `backing` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> const_slice.va:9:9
+    |
+  9 |     var backing: [2]i32 = [40, 2]
+    |         ^^^^^^^
+  warning[W0022]: `mutable` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> const_slice.va:12:9
+     |
+  12 |     var mutable: [2]i32 = [40, 2]
+     |         ^^^^^^^
   debug exit=42
+  warning[W0022]: `backing` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> const_slice.va:9:9
+    |
+  9 |     var backing: [2]i32 = [40, 2]
+    |         ^^^^^^^
+  warning[W0022]: `mutable` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> const_slice.va:12:9
+     |
+  12 |     var mutable: [2]i32 = [40, 2]
+     |         ^^^^^^^
   release-safe exit=42
+  warning[W0022]: `backing` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> const_slice.va:9:9
+    |
+  9 |     var backing: [2]i32 = [40, 2]
+    |         ^^^^^^^
+  warning[W0022]: `mutable` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> const_slice.va:12:9
+     |
+  12 |     var mutable: [2]i32 = [40, 2]
+     |         ^^^^^^^
   release-fast exit=42
+  warning[W0022]: `backing` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> const_slice.va:9:9
+    |
+  9 |     var backing: [2]i32 = [40, 2]
+    |         ^^^^^^^
+  warning[W0022]: `mutable` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> const_slice.va:12:9
+     |
+  12 |     var mutable: [2]i32 = [40, 2]
+     |         ^^^^^^^
   release-small exit=42
   $ cat > const_slice_bad.va <<'EOF'
   > struct S { pub xs: [2]i32 }

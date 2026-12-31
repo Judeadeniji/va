@@ -150,12 +150,32 @@ scope captures still run.
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run --mode debug ok.va; echo $?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> ok.va:2:14
+    |
+  2 | const label: str = "answer"
+    |              ^^^
   42
   $ timeout 10 ../../src/main.exe run --mode release-safe ok.va; echo $?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> ok.va:2:14
+    |
+  2 | const label: str = "answer"
+    |              ^^^
   42
   $ timeout 10 ../../src/main.exe run --mode release-fast ok.va; echo $?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> ok.va:2:14
+    |
+  2 | const label: str = "answer"
+    |              ^^^
   42
   $ timeout 10 ../../src/main.exe run --mode release-small ok.va; echo $?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> ok.va:2:14
+    |
+  2 | const label: str = "answer"
+    |              ^^^
   42
 
 A copied GPA handle shares the one lock and free lists, so a copy
@@ -205,4 +225,39 @@ captured by a scope child allocates safely beside the parent.
   > }
   > VAEOF
   $ timeout 60 ../../src/main.exe run gpa_copy_scope.va; echo $?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> gpa_copy_scope.va:6:9
+    |
+  6 |     var alloc = state.allocator()
+    |         ^^^^^
+  warning[W0022]: `first` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> gpa_copy_scope.va:7:9
+    |
+  7 |     var first = mem.alloc_slice(u8, alloc, 16)
+    |         ^^^^^
+  warning[W0022]: `child_alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> gpa_copy_scope.va:14:17
+     |
+  14 |             var child_alloc = child_state.allocator()
+     |                 ^^^^^^^^^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> gpa_copy_scope.va:15:20
+     |
+  15 |             var i: i32 = 0
+     |                    ^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> gpa_copy_scope.va:16:22
+     |
+  16 |             var sum: i32 = 0
+     |                      ^^^
+  warning[W0022]: `block` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> gpa_copy_scope.va:18:21
+     |
+  18 |                 var block = mem.alloc_slice(u8, child_alloc, 16)
+     |                     ^^^^^
+  warning[W0022]: `a` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> gpa_copy_scope.va:31:9
+     |
+  31 |     var a = mem.alloc_slice(u8, alloc, 16)
+     |         ^
   42

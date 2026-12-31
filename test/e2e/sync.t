@@ -54,12 +54,32 @@ lengths, overlap, empty input, zero workers, and worker panic.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug atomics.va; echo $?
+  warning[W0022]: `bytes` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> atomics.va:40:9
+     |
+  40 |     var bytes: [3]u8 = [1, 2, 3]
+     |         ^^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-safe atomics.va; echo $?
+  warning[W0022]: `bytes` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> atomics.va:40:9
+     |
+  40 |     var bytes: [3]u8 = [1, 2, 3]
+     |         ^^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast atomics.va; echo $?
+  warning[W0022]: `bytes` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> atomics.va:40:9
+     |
+  40 |     var bytes: [3]u8 = [1, 2, 3]
+     |         ^^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-small atomics.va; echo $?
+  warning[W0022]: `bytes` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> atomics.va:40:9
+     |
+  40 |     var bytes: [3]u8 = [1, 2, 3]
+     |         ^^^^^
   42
 
 Invalid orderings are compile errors, and the ordering must be a
@@ -158,15 +178,85 @@ PanicError after joining.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug parallel.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> parallel.va:8:5
+    |
+  8 |     return
+    |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> parallel.va:13:5
+     |
+  13 |     return
+     |     ^^^^^^
+  warning[W0022]: `output` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:17:9
+     |
+  17 |     var output = [0, 0, 0, 0, 0, 0, 0, 0]
+     |         ^^^^^^
+  warning[W0022]: `inline_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:21:9
+     |
+  21 |     var inline_out = [0, 0, 0, 0]
+     |         ^^^^^^^^^^
+  warning[W0022]: `empty_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:26:9
+     |
+  26 |     var empty_out: []i32 = []
+     |         ^^^^^^^^^
+  warning[W0022]: `many_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:29:9
+     |
+  29 |     var many_out = [0, 0]
+     |         ^^^^^^^^
+  warning[W0022]: `panic_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:33:9
+     |
+  33 |     var panic_out = [0, 0, 0, 0]
+     |         ^^^^^^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast parallel.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> parallel.va:8:5
+    |
+  8 |     return
+    |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> parallel.va:13:5
+     |
+  13 |     return
+     |     ^^^^^^
+  warning[W0022]: `output` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:17:9
+     |
+  17 |     var output = [0, 0, 0, 0, 0, 0, 0, 0]
+     |         ^^^^^^
+  warning[W0022]: `inline_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:21:9
+     |
+  21 |     var inline_out = [0, 0, 0, 0]
+     |         ^^^^^^^^^^
+  warning[W0022]: `empty_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:26:9
+     |
+  26 |     var empty_out: []i32 = []
+     |         ^^^^^^^^^
+  warning[W0022]: `many_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:29:9
+     |
+  29 |     var many_out = [0, 0]
+     |         ^^^^^^^^
+  warning[W0022]: `panic_out` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> parallel.va:33:9
+     |
+  33 |     var panic_out = [0, 0, 0, 0]
+     |         ^^^^^^^^^
   42
 
 Unequal lengths and overlapping storage panic before workers run.
 
   $ cat > parallel_unequal.va <<'VAEOF'
   > const thread = @import("thread")
-  > fn work(input: []const i32, output: []i32): void { return }
+  > fn work(_input: []const i32, _output: []i32): void { }
   > fn main(): i32 {
   >     const input = [1, 2, 3]
   >     var output = [0, 0]
@@ -180,7 +270,7 @@ Unequal lengths and overlapping storage panic before workers run.
   lengths differ
   $ cat > parallel_overlap.va <<'VAEOF'
   > const thread = @import("thread")
-  > fn work(input: []const i32, output: []i32): void { return }
+  > fn work(_input: []const i32, _output: []i32): void { }
   > fn main(): i32 {
   >     var data = [1, 2, 3, 4]
   >     const r = thread.parallel_chunks(i32, i32, data[0..3], data[1..4], 2, work)
@@ -253,6 +343,16 @@ println cannot deadlock.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run println_sync.va > lines.txt; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> println_sync.va:10:5
+     |
+  10 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> println_sync.va:23:5
+     |
+  23 |     return
+     |     ^^^^^^
   0
   $ wc -l < lines.txt
   200
@@ -271,6 +371,11 @@ println cannot deadlock.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run println_nested.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> println_nested.va:9:5
+    |
+  9 |     return
+    |     ^^^^^^
   inner
   outer 42
 
@@ -351,12 +456,112 @@ only way to get another handle, and callback places cannot escape.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode debug primitives.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:12:9
+     |
+  12 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:21:9
+     |
+  21 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:25:9
+     |
+  25 |         return
+     |         ^^^^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:54:9
+     |
+  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
+     |         ^^^
+  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:57:9
+     |
+  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
+     |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-safe primitives.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:12:9
+     |
+  12 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:21:9
+     |
+  21 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:25:9
+     |
+  25 |         return
+     |         ^^^^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:54:9
+     |
+  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
+     |         ^^^
+  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:57:9
+     |
+  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
+     |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-fast primitives.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:12:9
+     |
+  12 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:21:9
+     |
+  21 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:25:9
+     |
+  25 |         return
+     |         ^^^^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:54:9
+     |
+  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
+     |         ^^^
+  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:57:9
+     |
+  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
+     |         ^^^^
   42
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run --mode release-small primitives.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:12:9
+     |
+  12 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:21:9
+     |
+  21 |         return
+     |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> primitives.va:25:9
+     |
+  25 |         return
+     |         ^^^^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:54:9
+     |
+  54 |     var buf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0]
+     |         ^^^
+  warning[W0022]: `rows` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> primitives.va:57:9
+     |
+  57 |     var rows: [1]Row = [Row { name: "r", values: values[0..3] }]
+     |         ^^^^
   42
 
   $ cat > mutex_exact.va <<'VAEOF'
@@ -416,6 +621,36 @@ only way to get another handle, and callback places cannot escape.
   > }
   > VAEOF
   $ TMPDIR=$PWD timeout 60 ../../src/main.exe run mutex_exact.va; echo $?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mutex_exact.va:11:13
+     |
+  11 |             return
+     |             ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mutex_exact.va:16:5
+     |
+  16 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mutex_exact.va:25:13
+     |
+  25 |             return
+     |             ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mutex_exact.va:30:13
+     |
+  30 |             return
+     |             ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mutex_exact.va:35:13
+     |
+  35 |             return
+     |             ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mutex_exact.va:40:13
+     |
+  40 |             return
+     |             ^^^^^^
   42
 
 Break programs: returning the callback place, stashing it through a

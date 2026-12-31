@@ -317,4 +317,34 @@ false for protected types. Unsafe remains the assertion route:
   > }
   > EOF
   $ ../../src/main.exe run positive.va; echo exit=$?
+  warning[W0022]: `c` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> positive.va:15:9
+     |
+  15 |     var c = B { value: 2 }
+     |         ^
+  warning[W0022]: `d` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> positive.va:16:9
+     |
+  16 |     var d = mem.zeroed(Box(i64))
+     |         ^
+  warning[W0022]: `entry` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> positive.va:17:9
+     |
+  17 |     var entry = mem.zeroed(collections.Entry(i64, i64))
+     |         ^^^^^
+  warning[W0022]: `stats` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> positive.va:18:9
+     |
+  18 |     var stats = heap.GpaStats { live_bytes: 1, live_allocations: 2, pages_held: 3 }
+     |         ^^^^^
+  warning[W0022]: `config` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> positive.va:19:9
+     |
+  19 |     var config = heap.DebugConfig { poison: true, canary: false }
+     |         ^^^^^^
+  warning[W0022]: `date` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> positive.va:20:9
+     |
+  20 |     var date = time.Date { year: 2026, month: 12, day: 30 }
+     |         ^^^^
   exit=42

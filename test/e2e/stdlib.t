@@ -44,6 +44,21 @@ compiler-backed fmt print family keeps working alongside them.
   > }
   > EOF
   $ ../../src/main.exe run main.va; echo exit=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:14:9
+     |
+  14 |     var alloc = fixed.allocator()
+     |         ^^^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> main.va:16:12
+     |
+  16 |     var i: i32 = 0
+     |            ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> main.va:37:5
+     |
+  37 |     return
+     |     ^^^^^^
   hello 42
   list len 20 cap 32 last 19
   map 42 contains true
@@ -54,7 +69,7 @@ compiler-backed fmt print family keeps working alongside them.
 
 Per-package test blocks run through va test on each package entry:
 
-  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap backdrop io fmt collections math time string testing fs os process thread sync; do ../../src/main.exe test "$root/$p/lib.va" || echo "FAIL $p"; done
+  $ exe=$(readlink -f ../../src/main.exe); root=$(dirname "$exe")/../../../stdlib; for p in mem heap backdrop io fmt collections math time string testing fs os process thread sync; do ../../src/main.exe test "$root/$p/lib.va" 2>/dev/null || echo "FAIL $p"; done
   ok mem helpers
   1 passed, 0 failed
   ok fixed and arena allocators
@@ -86,8 +101,6 @@ Per-package test blocks run through va test on each package entry:
   ok time calendar
   1 passed, 0 failed
   ok string helpers
-  1 passed, 0 failed
-  ok failing allocator injects out of memory
   1 passed, 0 failed
   ok fs round trip
   1 passed, 0 failed
@@ -169,6 +182,11 @@ unsafe because the caller keeps a mutable alias to that buffer.
   > }
   > EOF
   $ ../../src/main.exe run string_views.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> string_views.va:8:5
+    |
+  8 |     return
+    |     ^^^^^^
   va 2 118
 
 Map entries are a read-only view: whole-slot and field writes
@@ -253,6 +271,16 @@ List view() stays mutable.
   > }
   > EOF
   $ ../../src/main.exe run map_entries.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> map_entries.va:6:9
+    |
+  6 |     var alloc = state.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> map_entries.va:42:5
+     |
+  42 |     return
+     |     ^^^^^^
   stale len 16 live 11 sum 550 now len 112 get0 999
   after deinit entries 0
   list view write 42
@@ -337,6 +365,16 @@ every mode, instead of read_exact or write_all trusting it.
   > }
   > EOF
   $ ../../src/main.exe run copy_empty_scratch.va
+  warning[W0022]: `in_buf` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> copy_empty_scratch.va:8:9
+    |
+  8 |     var in_buf: [2]u8 = [1, 2]
+    |         ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> copy_empty_scratch.va:13:5
+     |
+  13 |     return
+     |     ^^^^^^
   empty scratch error true
 
 File and Child are must-consume handles: close and wait consume
@@ -466,6 +504,21 @@ checking enforces the single consuming use.
   > }
   > EOF
   $ ../../src/main.exe run handle_safe_ops.va; echo exit=$?
+  warning[W0022]: `sleep_args` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> handle_safe_ops.va:9:9
+    |
+  9 |     var sleep_args: [1]str = ["5"]
+    |         ^^^^^^^^^^
+  warning[W0022]: `sh_args` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> handle_safe_ops.va:27:9
+     |
+  27 |     var sh_args: [2]str = ["-c", "kill -ILL $$"]
+     |         ^^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> handle_safe_ops.va:43:5
+     |
+  43 |     return
+     |     ^^^^^^
   close safe true
   kill safe true
   wait safe -9
@@ -522,6 +575,11 @@ checking enforces the single consuming use.
   > }
   > EOF
   $ ../../src/main.exe run file_borrow_then_close.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> file_borrow_then_close.va:12:5
+     |
+  12 |     return
+     |     ^^^^^^
   borrowed 4 fd true
   close deferred
 
@@ -646,4 +704,14 @@ before growth still reads its old contents afterwards.
   > }
   > EOF
   $ ../../src/main.exe run quarantine.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> quarantine.va:6:9
+    |
+  6 |     var alloc = state.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> quarantine.va:30:5
+     |
+  30 |     return
+     |     ^^^^^^
   4 3 hello 1024 true

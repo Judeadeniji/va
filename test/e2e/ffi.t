@@ -53,6 +53,11 @@ D-SYS intrinsics rotate/unaligned work.
   > }
   > EOF
   $ ../../src/main.exe run range.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> range.va:2:16
+    |
+  2 |     var total: i32 = 0
+    |                ^^^
   exit=42
   $ cat > defer.va <<'EOF'
   > fn main(): i32 {
@@ -66,6 +71,16 @@ D-SYS intrinsics rotate/unaligned work.
   > }
   > EOF
   $ ../../src/main.exe run defer.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> defer.va:2:16
+    |
+  2 |     var total: i32 = 0
+    |                ^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> defer.va:3:12
+    |
+  3 |     var i: i32 = 0
+    |            ^^^
   warning[W0011]: `defer` inside a loop registers one more deferred call on every iteration, and they all run when the function returns; move it out of the loop or use a block-scoped cleanup
     --> defer.va:5:9
     |
@@ -88,6 +103,16 @@ declared, and the expression form yields the output value:
   > }
   > EOF
   $ ../../src/main.exe run asm_add.va; echo exit=$?
+  warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm_add.va:2:9
+    |
+  2 |     var x: i64 = 10
+    |         ^
+  warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm_add.va:3:9
+    |
+  3 |     var y: i64 = 32
+    |         ^
   exit=42
   $ cat > asm_mov.va <<'EOF'
   > fn main(): i32 {
@@ -97,6 +122,11 @@ declared, and the expression form yields the output value:
   > }
   > EOF
   $ ../../src/main.exe run asm_mov.va; echo exit=$?
+  warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm_mov.va:2:9
+    |
+  2 |     var x: i64 = 0
+    |         ^
   exit=42
   $ cat > asm_expr.va <<'EOF'
   > fn main(): i32 {
@@ -106,6 +136,11 @@ declared, and the expression form yields the output value:
   > }
   > EOF
   $ ../../src/main.exe run asm_expr.va; echo exit=$?
+  warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm_expr.va:2:9
+    |
+  2 |     var x: i64 = 5
+    |         ^
   exit=20
   $ cat > asm_att.va <<'EOF'
   > fn main(): i32 {

@@ -27,6 +27,11 @@ returns, main signatures (D-RUN-1), null optionals, slice coercion.
   > }
   > EOF
   $ ../../src/main.exe run node.va; echo "exit=$?"
+  warning[W0022]: `n` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> node.va:3:9
+    |
+  3 |     var n = Node { next: null, v: 42 }
+    |         ^
   exit=42
   $ echo 'fn main(): i32 { }' > void.va
   $ ../../src/main.exe run void.va; echo "exit=$?"
@@ -155,6 +160,11 @@ Closure captures by copy:
   >     return apply(fn(x: i32): i32 { return x + base }) }
   > VAEOF
   $ ../../src/main.exe run closure.va; echo $?
+  warning[W0022]: `base` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> closure.va:2:22
+    |
+  2 | fn main(): i32 { var base = 40
+    |                      ^^^^
   42
 
 Destructuring parameters:
@@ -175,6 +185,31 @@ Inline asm operands and clobbers:
   >     return r }
   > VAEOF
   $ ../../src/main.exe run asm.va; echo $?
+  warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm.va:1:22
+    |
+  1 | fn main(): i32 { var x: i32 = 40
+    |                      ^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> asm.va:1:25
+    |
+  1 | fn main(): i32 { var x: i32 = 40
+    |                         ^^^
+  warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm.va:2:9
+    |
+  2 |     var y: i32 = 2
+    |         ^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> asm.va:2:12
+    |
+  2 |     var y: i32 = 2
+    |            ^^^
+  warning[W0022]: `r` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> asm.va:3:9
+    |
+  3 |     var r: i32 = unsafe { asm("add {0}, {1}", [x] : outputs, [y] : inputs, "memory" : clobbers) }
+    |         ^
   42
 
 Switch payload fields, guard bindings, errdefer on error exit:
@@ -199,6 +234,11 @@ Switch payload fields, guard bindings, errdefer on error exit:
   >     return if @is_error(v) { unsafe { g } } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run errdefer.va; echo $?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> errdefer.va:2:8
+    |
+  2 | var g: i32 = 0
+    |        ^^^
   21
 
 Rest parameters, for over arrays, annotated block binding:
@@ -210,22 +250,28 @@ Rest parameters, for over arrays, annotated block binding:
   $ ../../src/main.exe run rest.va; echo $?
   42
   $ cat > shadow.va <<'VAEOF'
+  > #[allow(unused)]
   > fn main(): i32 { const x = 41
   >     var y: i32 = { const x: i32 = 42
   >         x }
   >     return y }
   > VAEOF
   $ ../../src/main.exe run shadow.va; echo $?
-  warning[W0001]: unused variable `x`
-    --> shadow.va:1:24
+  warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> shadow.va:3:9
     |
-  1 | fn main(): i32 { const x = 41
-    |                        ^
+  3 |     var y: i32 = { const x: i32 = 42
+    |         ^
   warning[W0006]: `x` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `x`
-    --> shadow.va:2:26
+    --> shadow.va:3:26
     |
-  2 |     var y: i32 = { const x: i32 = 42
+  3 |     var y: i32 = { const x: i32 = 42
     |                          ^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> shadow.va:3:29
+    |
+  3 |     var y: i32 = { const x: i32 = 42
+    |                             ^^^
   42
 
 Missing main, float literals, NaN, equality contents:
@@ -249,8 +295,9 @@ Switch payload shadow narrowing restore, early-exit and field narrowing:
   > enum(error) E { Bad }
   > enum Shape { Circle(radius: i32 | E), Empty }
   > struct S { f: i32 | E }
+  > #[allow(unused)]
   > fn main(): i32 {
-  >     var v: i32 | E = 20
+  >     const v: i32 | E = 20
   >     if @is_error(v) { return 1 }
   >     switch Shape.Circle(1) {
   >         case Shape.Circle => |v| { }
@@ -269,16 +316,26 @@ Switch payload shadow narrowing restore, early-exit and field narrowing:
   > }
   > VAEOF
   $ ../../src/main.exe run narrow2.va; echo $?
-  warning[W0001]: unused variable `v`
-    --> narrow2.va:8:31
-    |
-  8 |         case Shape.Circle => |v| { }
-    |                               ^
   warning[W0006]: `v` shadows an outer binding with the same name; rename one of them so reads cannot be mistaken for the outer `v`
-    --> narrow2.va:8:31
+    --> narrow2.va:9:31
     |
-  8 |         case Shape.Circle => |v| { }
+  9 |         case Shape.Circle => |v| { }
     |                               ^
+  warning[W0018]: this switch arm block is empty; remove it or write the code it was meant to hold
+    --> narrow2.va:9:34
+    |
+  9 |         case Shape.Circle => |v| { }
+    |                                  ^^^
+  warning[W0018]: this switch arm block is empty; remove it or write the code it was meant to hold
+     --> narrow2.va:10:26
+     |
+  10 |         case Shape.Empty { }
+     |                          ^^^
+  warning[W0022]: `s` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> narrow2.va:12:9
+     |
+  12 |     var s = S { f: 21 }
+     |         ^
   42
 
 Alias mutation while narrowed rejected:
@@ -315,6 +372,11 @@ Closure use-then-shadow capture and unique closure symbols:
     |
   3 |         const x: i32 = 100
     |               ^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> clo.va:3:18
+    |
+  3 |         const x: i32 = 100
+    |                  ^^^
   42
 
 Attributes validated, packed/align layout, link libs collected:
@@ -342,6 +404,11 @@ Attributes validated, packed/align layout, link libs collected:
   > }
   > VAEOF
   $ ../../src/main.exe run layout.va; echo $?
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> layout.va:8:9
+    |
+  8 |     var p = P { a: 1, b: 41 }
+    |         ^
   42
 
 Real OS threads: spawn/join, panic propagation, detach:
@@ -361,6 +428,11 @@ Real OS threads: spawn/join, panic propagation, detach:
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thr.va; echo $?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> thr.va:2:8
+    |
+  2 | var g: i32 = 0
+    |        ^^^
   42
   $ cat > thrpanic.va <<'VAEOF'
   > const thread = @import("thread")
@@ -458,6 +530,11 @@ Comptime floats, block enforcement, comptime-if, test exclusion:
   > }
   > VAEOF
   $ ../../src/main.exe run ct.va; echo $?
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+     --> ct.va:11:8
+     |
+  11 |     if X + X != 3.0 { return 1 }
+     |        ^^^^^^^^^^^^
   42
   $ cat > ctbad.va <<'VAEOF'
   > fn f(y: i32): i32 { return comptime { y + 1 } }

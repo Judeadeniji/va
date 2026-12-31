@@ -24,12 +24,112 @@ optionals: `&maybe.?` is rejected, and `null` is never a `*T`.
   > }
   > EOF
   $ ../../src/main.exe run --mode debug main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> main.va:4:12
+    |
+  4 |     var x: i32 = 42
+    |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:5:9
+    |
+  5 |     var p: ?*i32 = &x
+    |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:6:9
+    |
+  6 |     var q: ?*i32 = null
+    |         ^
+  warning[W0022]: `c` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:13:9
+     |
+  13 |     var c: ?Counter = Counter { n: 42 }
+     |         ^
+  warning[W0022]: `copied_ptr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:16:9
+     |
+  16 |     var copied_ptr = &copied
+     |         ^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-safe main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> main.va:4:12
+    |
+  4 |     var x: i32 = 42
+    |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:5:9
+    |
+  5 |     var p: ?*i32 = &x
+    |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:6:9
+    |
+  6 |     var q: ?*i32 = null
+    |         ^
+  warning[W0022]: `c` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:13:9
+     |
+  13 |     var c: ?Counter = Counter { n: 42 }
+     |         ^
+  warning[W0022]: `copied_ptr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:16:9
+     |
+  16 |     var copied_ptr = &copied
+     |         ^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-fast main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> main.va:4:12
+    |
+  4 |     var x: i32 = 42
+    |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:5:9
+    |
+  5 |     var p: ?*i32 = &x
+    |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:6:9
+    |
+  6 |     var q: ?*i32 = null
+    |         ^
+  warning[W0022]: `c` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:13:9
+     |
+  13 |     var c: ?Counter = Counter { n: 42 }
+     |         ^
+  warning[W0022]: `copied_ptr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:16:9
+     |
+  16 |     var copied_ptr = &copied
+     |         ^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-small main.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> main.va:4:12
+    |
+  4 |     var x: i32 = 42
+    |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:5:9
+    |
+  5 |     var p: ?*i32 = &x
+    |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> main.va:6:9
+    |
+  6 |     var q: ?*i32 = null
+    |         ^
+  warning[W0022]: `c` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:13:9
+     |
+  13 |     var c: ?Counter = Counter { n: 42 }
+     |         ^
+  warning[W0022]: `copied_ptr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> main.va:16:9
+     |
+  16 |     var copied_ptr = &copied
+     |         ^^^^^^^^^^
   exit=42
 
 Unwrapping a null optional pointer panics:
@@ -130,12 +230,172 @@ tag, because the inner optional can itself be null:
   > }
   > EOF
   $ ../../src/main.exe run --mode debug niche.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> niche.va:11:12
+     |
+  11 |     var x: i32 = 42
+     |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:12:9
+     |
+  12 |     var p: ?*i32 = &x
+     |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:13:9
+     |
+  13 |     var q: ?*i32 = null
+     |         ^
+  warning[W0022]: `nested` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:15:9
+     |
+  15 |     var nested: ??*i32 = p
+     |         ^^^^^^
+  warning[W0022]: `nested_inner_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:17:9
+     |
+  17 |     var nested_inner_null: ??*i32 = q
+     |         ^^^^^^^^^^^^^^^^^
+  warning[W0022]: `nested_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:19:9
+     |
+  19 |     var nested_null: ??*i32 = null
+     |         ^^^^^^^^^^^
+  warning[W0022]: `arr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:21:9
+     |
+  21 |     var arr: [2]?*i32 = [p, q]
+     |         ^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:23:9
+     |
+  23 |     var buf: [2]?*i32 = [null, null]
+     |         ^^^
   exit=42
   $ ../../src/main.exe run --mode release-safe niche.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> niche.va:11:12
+     |
+  11 |     var x: i32 = 42
+     |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:12:9
+     |
+  12 |     var p: ?*i32 = &x
+     |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:13:9
+     |
+  13 |     var q: ?*i32 = null
+     |         ^
+  warning[W0022]: `nested` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:15:9
+     |
+  15 |     var nested: ??*i32 = p
+     |         ^^^^^^
+  warning[W0022]: `nested_inner_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:17:9
+     |
+  17 |     var nested_inner_null: ??*i32 = q
+     |         ^^^^^^^^^^^^^^^^^
+  warning[W0022]: `nested_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:19:9
+     |
+  19 |     var nested_null: ??*i32 = null
+     |         ^^^^^^^^^^^
+  warning[W0022]: `arr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:21:9
+     |
+  21 |     var arr: [2]?*i32 = [p, q]
+     |         ^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:23:9
+     |
+  23 |     var buf: [2]?*i32 = [null, null]
+     |         ^^^
   exit=42
   $ ../../src/main.exe run --mode release-fast niche.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> niche.va:11:12
+     |
+  11 |     var x: i32 = 42
+     |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:12:9
+     |
+  12 |     var p: ?*i32 = &x
+     |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:13:9
+     |
+  13 |     var q: ?*i32 = null
+     |         ^
+  warning[W0022]: `nested` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:15:9
+     |
+  15 |     var nested: ??*i32 = p
+     |         ^^^^^^
+  warning[W0022]: `nested_inner_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:17:9
+     |
+  17 |     var nested_inner_null: ??*i32 = q
+     |         ^^^^^^^^^^^^^^^^^
+  warning[W0022]: `nested_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:19:9
+     |
+  19 |     var nested_null: ??*i32 = null
+     |         ^^^^^^^^^^^
+  warning[W0022]: `arr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:21:9
+     |
+  21 |     var arr: [2]?*i32 = [p, q]
+     |         ^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:23:9
+     |
+  23 |     var buf: [2]?*i32 = [null, null]
+     |         ^^^
   exit=42
   $ ../../src/main.exe run --mode release-small niche.va; echo exit=$?
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> niche.va:11:12
+     |
+  11 |     var x: i32 = 42
+     |            ^^^
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:12:9
+     |
+  12 |     var p: ?*i32 = &x
+     |         ^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:13:9
+     |
+  13 |     var q: ?*i32 = null
+     |         ^
+  warning[W0022]: `nested` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:15:9
+     |
+  15 |     var nested: ??*i32 = p
+     |         ^^^^^^
+  warning[W0022]: `nested_inner_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:17:9
+     |
+  17 |     var nested_inner_null: ??*i32 = q
+     |         ^^^^^^^^^^^^^^^^^
+  warning[W0022]: `nested_null` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:19:9
+     |
+  19 |     var nested_null: ??*i32 = null
+     |         ^^^^^^^^^^^
+  warning[W0022]: `arr` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:21:9
+     |
+  21 |     var arr: [2]?*i32 = [p, q]
+     |         ^^^
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> niche.va:23:9
+     |
+  23 |     var buf: [2]?*i32 = [null, null]
+     |         ^^^
   exit=42
 
 C interop: an extern returning `?[*:0]u8` is a plain C pointer,
@@ -226,6 +486,26 @@ The whole-union pointer and copying the payload out stay legal:
   > }
   > EOF
   $ ../../src/main.exe run --mode debug union_copy_out.va; echo exit=$?
+  warning[W0022]: `whole` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> union_copy_out.va:5:9
+    |
+  5 |     var whole = &u
+    |         ^^^^^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> union_copy_out.va:9:9
+    |
+  9 |     var q = &copied
+    |         ^
   exit=42
   $ ../../src/main.exe run --mode release-fast union_copy_out.va; echo exit=$?
+  warning[W0022]: `whole` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> union_copy_out.va:5:9
+    |
+  5 |     var whole = &u
+    |         ^^^^^
+  warning[W0022]: `q` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> union_copy_out.va:9:9
+    |
+  9 |     var q = &copied
+    |         ^
   exit=42

@@ -12,10 +12,20 @@ Printing to stdout/stderr, default binary naming, diagnostic colors.
   > }
   > EOF2
   $ ../../src/main.exe run hello.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> hello.va:8:5
+    |
+  8 |     return
+    |     ^^^^^^
   hello 42
   7
   oops
   $ ../../src/main.exe build hello.va && ls hello && ./hello
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> hello.va:8:5
+    |
+  8 |     return
+    |     ^^^^^^
   hello
   hello 42
   7
@@ -68,6 +78,11 @@ Buffered stdout flushes on exit, error return, and panic:
   > }
   > EOF2
   $ ../../src/main.exe run buf_exit.va; echo " exit:$?"
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> buf_exit.va:4:5
+    |
+  4 |     return
+    |     ^^^^^^
   hello 42 exit:0
   $ cat > buf_err.va <<'EOF2'
   > const fmt = @import("fmt")

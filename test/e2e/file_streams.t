@@ -144,6 +144,16 @@ partial prefix, and per-call backdrop:
   > }
   > EOF
   $ ../../src/main.exe run streams_basic.va; echo exit=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+      --> streams_basic.va:114:9
+      |
+  114 |     var alloc = fixed.allocator()
+      |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+      --> streams_basic.va:126:5
+      |
+  126 |     return
+      |     ^^^^^^
   reuse true
   reader after file close 0123456789
   writer reuse true
@@ -186,6 +196,11 @@ Append mode is a shared status flag: seeking does not defeat it:
   > }
   > EOF
   $ ../../src/main.exe run streams_append.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> streams_append.va:20:5
+     |
+  20 |     return
+     |     ^^^^^^
   append baseXY
   exit=0
 
@@ -223,6 +238,11 @@ FFI readback (Linux, gnu target for libc):
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu streams_flags.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> streams_flags.va:26:5
+     |
+  26 |     return
+     |     ^^^^^^
   cloexec 1
   nonblock shared 2048
   nonblock cleared 0
@@ -277,6 +297,11 @@ stream descriptor:
   > }
   > EOF
   $ ../../src/main.exe build --target x86_64-linux-gnu fdprobe.va -o fdprobe; echo build=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> fdprobe.va:18:5
+     |
+  18 |     return
+     |     ^^^^^^
   build=0
   $ cat > streams_cloexec.va <<'EOF'
   > const fs = @import("fs")
@@ -323,6 +348,11 @@ stream descriptor:
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu streams_cloexec.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> streams_cloexec.va:41:5
+     |
+  41 |     return
+     |     ^^^^^^
   child original 1 stream -1
   child exit 0
   exit=0
@@ -384,6 +414,11 @@ succeed, so the failed call leaked nothing:
   > }
   > EOF
   $ ../../src/main.exe run --target x86_64-linux-gnu streams_dupfail.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> streams_dupfail.va:49:5
+     |
+  49 |     return
+     |     ^^^^^^
   filled true
   dup failed other true
   file still reads 4
@@ -414,6 +449,11 @@ and the open then reused:
   > }
   > EOF
   $ ../../src/main.exe build --target x86_64-linux-gnu streams_floor.va -o streams_floor; echo build=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> streams_floor.va:15:5
+     |
+  15 |     return
+     |     ^^^^^^
   build=0
   $ ./streams_floor 0; echo "floor 0 ok=$?"; ./streams_floor 1; echo "floor 1 ok=$?"; ./streams_floor 2; echo "floor 2 ok=$?"
   floor 0 ok=0
@@ -521,6 +561,11 @@ containers are rejected, and stdio is unchanged:
   > }
   > EOF
   $ ../../src/main.exe run streams_aggregate.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> streams_aggregate.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   stdio unchanged
   exit=0
   $ cat > streams_generic.va <<'EOF'
@@ -540,10 +585,40 @@ Platforms: signatures check for macOS, Windows, and WASI, and
 freestanding rejects the fs import:
 
   $ ../../src/main.exe check -t x86_64-macos-none streams_basic.va; echo macos=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+      --> streams_basic.va:114:9
+      |
+  114 |     var alloc = fixed.allocator()
+      |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+      --> streams_basic.va:126:5
+      |
+  126 |     return
+      |     ^^^^^^
   macos=0
   $ ../../src/main.exe check -t x86_64-windows-none streams_basic.va; echo windows=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+      --> streams_basic.va:114:9
+      |
+  114 |     var alloc = fixed.allocator()
+      |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+      --> streams_basic.va:126:5
+      |
+  126 |     return
+      |     ^^^^^^
   windows=0
   $ ../../src/main.exe check -t wasm32-wasi-none streams_basic.va; echo wasi=$?
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+      --> streams_basic.va:114:9
+      |
+  114 |     var alloc = fixed.allocator()
+      |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+      --> streams_basic.va:126:5
+      |
+  126 |     return
+      |     ^^^^^^
   wasi=0
   $ ../../src/main.exe check --freestanding streams_basic.va 2>&1 | grep -ac 'error\[E0513\]'
   15

@@ -28,6 +28,21 @@ as unequal to 10 and the wrong branch ran.
   > }
   > EOF
   $ ../../src/main.exe run spellings.va; echo "exit=$?"
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> spellings.va:12:14
+     |
+  12 |     const f: f64 = 1.0
+     |              ^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+     --> spellings.va:13:8
+     |
+  13 |     if f != 1.00 { return 6 }
+     |        ^^^^^^^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> spellings.va:16:14
+     |
+  16 |     const h: str = "a"
+     |              ^^^
   exit=42
 
 Switch folding uses the same normalization for the scrutinee and

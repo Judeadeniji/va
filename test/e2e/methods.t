@@ -27,6 +27,16 @@ Owner-qualified methods, compiler-owned backing, unsafe methods.
   > }
   > EOF
   $ ../../src/main.exe run main.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> main.va:6:2
+    |
+  6 |  return }
+    |  ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> main.va:9:2
+    |
+  9 |  return }
+    |  ^^^^^^
   exit=14
 
 Backing names are not module members, same package or cross package:

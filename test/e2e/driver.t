@@ -93,7 +93,7 @@ Diagnostics render with snippet and caret (D-DIA-1), JSON on request
   3 |     return count
     |            ^^^^^
   $ ../../src/main.exe --message-format=json check bad.va 2>&1 | head -1
-  {"schema":1,"severity":"error","code":"E0300","message":"binding: expected u32, found str. These are different types and VA does not convert between them automatically","spans":[{"file":"bad.va","is_primary":true,"start":40,"end":47,"line":2,"column":24,"end_line":2,"end_column":31,"label":null}],"children":[]}
+  {"schema":1,"severity":"error","code":"E0300","lint":null,"message":"binding: expected u32, found str. These are different types and VA does not convert between them automatically","spans":[{"file":"bad.va","is_primary":true,"start":40,"end":47,"line":2,"column":24,"end_line":2,"end_column":31,"label":null}],"children":[],"fix":null}
   $ ../../src/main.exe explain E0300
   E0300
   E0300: These types do not match. The message above shows the expected and actual types; convert explicitly, for example `i64(x)`, if that is what you meant.

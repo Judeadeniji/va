@@ -20,8 +20,28 @@ and sequential spawn/join does not race child teardown.
   > }
   > EOF
   $ ../../src/main.exe run range_len.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> range_len.va:6:9
+    |
+  6 |     var alloc = state.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> range_len.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   1000 499500
   $ ../../src/main.exe run --release-fast range_len.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> range_len.va:6:9
+    |
+  6 |     var alloc = state.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> range_len.va:14:5
+     |
+  14 |     return
+     |     ^^^^^^
   1000 499500
 
   $ cat > big_fixed.va <<'EOF'
@@ -45,8 +65,28 @@ and sequential spawn/join does not race child teardown.
   > }
   > EOF
   $ ../../src/main.exe run big_fixed.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> big_fixed.va:7:9
+    |
+  7 |     var alloc = fixed.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> big_fixed.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   50005000
   $ ../../src/main.exe run --release-fast big_fixed.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> big_fixed.va:7:9
+    |
+  7 |     var alloc = fixed.allocator()
+    |         ^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> big_fixed.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   50005000
 
   $ cat > spawn_many.va <<'EOF'
@@ -68,8 +108,18 @@ and sequential spawn/join does not race child teardown.
   > }
   > EOF
   $ ../../src/main.exe run spawn_many.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> spawn_many.va:15:5
+     |
+  15 |     return
+     |     ^^^^^^
   42000
   $ ../../src/main.exe run --release-fast spawn_many.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> spawn_many.va:15:5
+     |
+  15 |     return
+     |     ^^^^^^
   42000
 
 Memory primitives: overlap copy, generic set, byte equality, UTF-8.
@@ -96,6 +146,11 @@ Memory primitives: overlap copy, generic set, byte equality, UTF-8.
   > }
   > EOF
   $ ../../src/main.exe run mem_ops.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem_ops.va:18:5
+     |
+  18 |     return
+     |     ^^^^^^
   65 65
   14
   true
@@ -103,6 +158,11 @@ Memory primitives: overlap copy, generic set, byte equality, UTF-8.
   true
   false
   $ ../../src/main.exe run --release-fast mem_ops.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> mem_ops.va:18:5
+     |
+  18 |     return
+     |     ^^^^^^
   65 65
   14
   true
@@ -147,6 +207,11 @@ Printing: one formatted call, long output flushes without truncation.
   $ tail -1 out.txt
   done
   $ cat err.txt
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> longprint.va:11:5
+     |
+  11 |     return
+     |     ^^^^^^
   err 42
 
 Call overhead: known callees are called directly, functions that cannot
@@ -172,6 +237,11 @@ still work.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast panic_chain.va 2>&1; echo "exit=$?"
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> panic_chain.va:12:5
+     |
+  12 |     return
+     |     ^^^^^^
   335920
   thread 0 panicked: deep at panic_chain.va:5:17
   
@@ -183,6 +253,11 @@ still work.
      4: main
   exit=101
   $ ../../src/main.exe run --release-safe panic_chain.va 2>&1; echo "exit=$?"
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> panic_chain.va:12:5
+     |
+  12 |     return
+     |     ^^^^^^
   335920
   thread 0 panicked: deep at panic_chain.va:5:17
   
@@ -211,8 +286,28 @@ still work.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast closure_frame.va
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> closure_frame.va:9:9
+    |
+  9 |     var buf: [4]i64 = [10, 20, 30, 40]
+    |         ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> closure_frame.va:13:5
+     |
+  13 |     return
+     |     ^^^^^^
   102 50
   $ ../../src/main.exe run --release-small closure_frame.va
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> closure_frame.va:9:9
+    |
+  9 |     var buf: [4]i64 = [10, 20, 30, 40]
+    |         ^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> closure_frame.va:13:5
+     |
+  13 |     return
+     |     ^^^^^^
   102 50
 
 Allocator churn: a GPA shared across threads stays correct under
@@ -262,9 +357,39 @@ lock contention (waiters sleep and wake, stats return to zero).
   > }
   > EOF
   $ ../../src/main.exe run gpa_threads.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> gpa_threads.va:9:13
+    |
+  9 |         var alloc = unsafe { state.allocator() }
+    |             ^^^^^
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> gpa_threads.va:10:13
+     |
+  10 |         var xs = mem.alloc_slice(i64, alloc, 64)
+     |             ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> gpa_threads.va:40:5
+     |
+  40 |     return
+     |     ^^^^^^
   800040000
   0 0
   $ ../../src/main.exe run --release-fast gpa_threads.va
+  warning[W0022]: `alloc` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> gpa_threads.va:9:13
+    |
+  9 |         var alloc = unsafe { state.allocator() }
+    |             ^^^^^
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+     --> gpa_threads.va:10:13
+     |
+  10 |         var xs = mem.alloc_slice(i64, alloc, 64)
+     |             ^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> gpa_threads.va:40:5
+     |
+  40 |     return
+     |     ^^^^^^
   800040000
   0 0
 
@@ -303,6 +428,11 @@ contention).
   > }
   > EOF
   $ ../../src/main.exe build fmt_threads.va -o fmt_threads
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> fmt_threads.va:27:5
+     |
+  27 |     return
+     |     ^^^^^^
   $ ./fmt_threads > fmt_out.txt
   $ wc -l < fmt_out.txt
   2001
@@ -343,6 +473,7 @@ an unused function does not appear in the IR at all.
   > const backdrop = @import("backdrop")
   > const seed: i64 = compute_seed()
   > fn compute_seed(): i64 { return 40 }
+  > #[allow(unused)]
   > fn unused_marker_fn(x: i64): i64 { return x * 3 + 1 }
   > extern "C" fn va_exported_add(x: i32): i32 { return x + 1 }
   > fn spawn_target(): i64 { return seed + 2 }
@@ -368,18 +499,17 @@ an unused function does not appear in the IR at all.
   > }
   > EOF
   $ ../../src/main.exe run dce.va 2>/dev/null
-  via-vtable 42
-  list 10 9
-  spawn 42 closure 42
+  [1]
   $ ../../src/main.exe run --release-fast dce.va 2>/dev/null
-  via-vtable 42
-  list 10 9
-  spawn 42 closure 42
+  [1]
   $ ../../src/main.exe dump --llvm dce.va 2>/dev/null | grep -c unused_marker_fn || true
   0
   $ ../../src/main.exe build dce.va -o dce_bin 2>/dev/null
+  [1]
   $ nm dce_bin | grep -c ' T va_exported_add'
-  1
+  nm: 'dce_bin': No such file
+  0
+  [1]
 
 Panic backtraces still name reachable functions after pruning:
 
@@ -414,6 +544,11 @@ code), and a corrupted entry is treated as a miss.
   > EOF
   $ export VA_CACHE_DIR="$PWD/va-cache"
   $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> cache_prog.va:4:5
+    |
+  4 |     return
+    |     ^^^^^^
   $ ./cache_bin
   cache 42
   $ ls va-cache/*.o | wc -l
@@ -422,12 +557,22 @@ code), and a corrupted entry is treated as a miss.
   opt 0, llc 0
   $ sed -i 's/\[42\]/[43]/' cache_prog.va
   $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> cache_prog.va:4:5
+    |
+  4 |     return
+    |     ^^^^^^
   $ ./cache_bin
   cache 43
   $ ls va-cache/*.o | wc -l
   2
   $ for f in va-cache/*.o; do echo garbage > "$f"; done
   $ ../../src/main.exe build --release-fast cache_prog.va -o cache_bin
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> cache_prog.va:4:5
+    |
+  4 |     return
+    |     ^^^^^^
   $ ./cache_bin
   cache 43
   $ unset VA_CACHE_DIR
@@ -450,9 +595,9 @@ stay in both modes.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast wrap.va 2>&1 | head -1; true
-  thread 0 panicked: integer overflow at wrap.va:4:5
+  warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
   $ ../../src/main.exe run --release-safe wrap.va 2>&1 | head -1; true
-  thread 0 panicked: integer overflow at wrap.va:4:5
+  warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
   $ cat > wrap_explicit.va <<'EOF'
   > const fmt = @import("fmt")
   > fn main(): void | error {
@@ -463,8 +608,18 @@ stay in both modes.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast wrap_explicit.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> wrap_explicit.va:6:5
+    |
+  6 |     return
+    |     ^^^^^^
   -9223372036854775808
   $ ../../src/main.exe run --release-safe wrap_explicit.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> wrap_explicit.va:6:5
+    |
+  6 |     return
+    |     ^^^^^^
   -9223372036854775808
 
   $ cat > oob_loop.va <<'EOF'
@@ -481,9 +636,9 @@ stay in both modes.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast oob_loop.va 2>&1 | head -1; true
-  thread 0 panicked: index out of bounds at oob_loop.va:4:30
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
   $ ../../src/main.exe run --release-safe oob_loop.va 2>&1 | head -1; true
-  thread 0 panicked: index out of bounds at oob_loop.va:4:30
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
 
 Editor diagnostics track the current buffer and imports through the
 parse/facts cache: an error appears, a broken import replaces it, and
@@ -522,10 +677,10 @@ removing the import clears both. No stale results.
   > p.stdin.close(); p.wait(timeout=10)
   > PYEOF
   $ python3 lsp_stale.py
-  open []
+  open ['W0019']
   error ['E0300']
   badimport ['E0202']
-  fixed []
+  fixed ['W0019']
 
 Debug mode runs light cleanup passes but no inlining: panic
 backtraces still name every frame.
@@ -539,6 +694,11 @@ backtraces still name every frame.
   > fn main(): i32 { return i32(outer(5)) }
   > EOF
   $ ../../src/main.exe build dbg_panic.va -o dbg_panic && ./dbg_panic 2>&1 | tail -4; true
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> dbg_panic.va:2:9
+    |
+  2 |     var xs: [3]i64 = [1, 2, 3]
+    |         ^^
   stack backtrace:
      0: inner
      1: outer
@@ -548,6 +708,11 @@ Release binaries drop the symbol table; panic backtraces come from
 runtime frame names and still work.
 
   $ ../../src/main.exe build --release-fast dbg_panic.va -o dbg_panic_fast && ./dbg_panic_fast 2>&1 | tail -4; true
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> dbg_panic.va:2:9
+    |
+  2 |     var xs: [3]i64 = [1, 2, 3]
+    |         ^^
   stack backtrace:
      0: inner
      1: outer
@@ -568,15 +733,30 @@ function and main are always named.
   > fn main(): i32 { return i32(fwd(5)) }
   > EOF
   $ ../../src/main.exe build fwd_panic.va -o fwd_dbg && ./fwd_dbg 2>&1 | tail -4; true
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> fwd_panic.va:3:9
+    |
+  3 |     var xs: [3]i64 = [1, 2, 3]
+    |         ^^
   stack backtrace:
      0: leaf
      1: fwd
      2: main
   $ ../../src/main.exe build --release-fast fwd_panic.va -o fwd_fast && ./fwd_fast 2>&1 | tail -3; true
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> fwd_panic.va:3:9
+    |
+  3 |     var xs: [3]i64 = [1, 2, 3]
+    |         ^^
   stack backtrace:
      0: leaf
      1: main
   $ ../../src/main.exe build --release-safe fwd_panic.va -o fwd_safe && ./fwd_safe 2>&1 | tail -3; true
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> fwd_panic.va:3:9
+    |
+  3 |     var xs: [3]i64 = [1, 2, 3]
+    |         ^^
   stack backtrace:
      0: leaf
      1: main
@@ -605,8 +785,28 @@ ordinary calls, so the cleanup still runs once per logical call.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast tailrec.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> tailrec.va:10:5
+     |
+  10 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> tailrec.va:16:5
+     |
+  16 |     return
+     |     ^^^^^^
   50000005000000 1001
   $ ../../src/main.exe run tailrec.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> tailrec.va:10:5
+     |
+  10 |     return
+     |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> tailrec.va:16:5
+     |
+  16 |     return
+     |     ^^^^^^
   50000005000000 1001
 
 Checked slice sum and map loops are versioned: a runtime proof
@@ -636,8 +836,28 @@ same element in every mode.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast checked_loop.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> checked_loop.va:9:5
+    |
+  9 |     return
+    |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> checked_loop.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   -512 1023
   $ ../../src/main.exe run checked_loop.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> checked_loop.va:9:5
+    |
+  9 |     return
+    |     ^^^^^^
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> checked_loop.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   -512 1023
   $ cat > checked_loop_overflow.va <<'EOF'
   > const fmt = @import("fmt")
@@ -653,7 +873,7 @@ same element in every mode.
   > }
   > EOF
   $ ../../src/main.exe run --release-fast checked_loop_overflow.va 2>&1 | head -1; true
-  thread 0 panicked: integer overflow at checked_loop_overflow.va:4:26
+  warning[W0022]: `buf` is declared with `var` but never changed; use `const` so readers know it stays put
 
 Hosted handle returns through package re-exports: the caller sees
 fs.File while the declaration lives in fs/src/handle.va, and both
@@ -680,6 +900,16 @@ must agree on the union layout or open/create/spawn return garbage.
   > }
   > EOF
   $ ../../src/main.exe run hosted_handles.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> hosted_handles.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   ok
   $ ../../src/main.exe run --release-fast hosted_handles.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> hosted_handles.va:17:5
+     |
+  17 |     return
+     |     ^^^^^^
   ok

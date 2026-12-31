@@ -185,6 +185,11 @@ spawn and a channel of cancel sources stay legal:
   > }
   > EOF
   $ ../../src/main.exe run positive.va; echo exit=$?
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> positive.va:39:5
+     |
+  39 |     return
+     |     ^^^^^^
   child 0
   spawn 7
   exit=0

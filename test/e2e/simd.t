@@ -61,6 +61,11 @@ elementwise and saturating ops, masks, bit_cast, alignment.
   > }
   > EOF
   $ ../../src/main.exe run ops.va; echo "exit=$?"
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+     --> ops.va:15:8
+     |
+  15 |     if g[2] != 7.0 { return 5 }
+     |        ^^^^^^^^^^^
   exit=42
   $ cat > align.va <<'EOF'
   > const heap = @import("heap")
@@ -146,8 +151,118 @@ the pass case is its unaligned-offset companion.
   > }
   > EOF
   $ ../../src/main.exe run loadstore.va; echo "exit=$?"
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> loadstore.va:2:9
+    |
+  2 |     var xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    |         ^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:8
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |        ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:23
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |                       ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:38
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |                                      ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:53
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |                                                     ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:6:8
+    |
+  6 |     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+    |        ^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:6:24
+    |
+  6 |     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+    |                        ^^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:6:41
+    |
+  6 |     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+    |                                         ^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:8:8
+    |
+  8 |     if w[3] != 8.0 { return 3 }
+    |        ^^^^^^^^^^^
+  warning[W0022]: `flags` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> loadstore.va:9:9
+    |
+  9 |     var flags: [6]bool = [true, false, true, true, false, true]
+    |         ^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+     --> loadstore.va:16:8
+     |
+  16 |     if u[3] != 4.0 { return 6 }
+     |        ^^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-fast loadstore.va; echo "exit=$?"
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> loadstore.va:2:9
+    |
+  2 |     var xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    |         ^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:8
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |        ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:23
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |                       ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:38
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |                                      ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:4:53
+    |
+  4 |     if v[0] != 2.0 || v[1] != 3.0 || v[2] != 4.0 || v[3] != 5.0 { return 1 }
+    |                                                     ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:6:8
+    |
+  6 |     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+    |        ^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:6:24
+    |
+  6 |     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+    |                        ^^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:6:41
+    |
+  6 |     if xs[2] != 9.0 || xs[5] != 12.0 || xs[6] != 7.0 { return 2 }
+    |                                         ^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> loadstore.va:8:8
+    |
+  8 |     if w[3] != 8.0 { return 3 }
+    |        ^^^^^^^^^^^
+  warning[W0022]: `flags` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> loadstore.va:9:9
+    |
+  9 |     var flags: [6]bool = [true, false, true, true, false, true]
+    |         ^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+     --> loadstore.va:16:8
+     |
+  16 |     if u[3] != 4.0 { return 6 }
+     |        ^^^^^^^^^^^
   exit=42
   $ cat > vecbounds.va <<'EOF'
   > const fmt = @import("fmt")
@@ -156,7 +271,6 @@ the pass case is its unaligned-offset companion.
   >     const xs: [3]f32 = [1.0, 2.0, 3.0]
   >     const v = @vec_load(vec(f32, 4), xs[0..3], 0)
   >     fmt.println("{}", [v[0]])?
-  >     return
   > }
   > EOF
   $ ../../src/main.exe run vecbounds.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
@@ -217,6 +331,41 @@ the pass case is its unaligned-offset companion.
   > }
   > EOF
   $ ../../src/main.exe run rawok.va; echo "exit=$?"
+  warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> rawok.va:2:9
+    |
+  2 |     var xs: [8]f32 = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+    |         ^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> rawok.va:5:8
+    |
+  5 |     if v[0] != 2.0 || v[3] != 5.0 { return 1 }
+    |        ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> rawok.va:5:23
+    |
+  5 |     if v[0] != 2.0 || v[3] != 5.0 { return 1 }
+    |                       ^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> rawok.va:7:8
+    |
+  7 |     if xs[1] != 9.0 || xs[4] != 12.0 { return 2 }
+    |        ^^^^^^^^^^^^
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+    --> rawok.va:7:24
+    |
+  7 |     if xs[1] != 9.0 || xs[4] != 12.0 { return 2 }
+    |                        ^^^^^^^^^^^^^
+  warning[W0022]: `m` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> rawok.va:8:9
+    |
+  8 |     var m = vec(bool, 16) { true, false, true, false, false, false, false, false, false, false, false, false, false, false, false, true }
+    |         ^
+  warning[W0022]: `bytes` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> rawok.va:9:9
+    |
+  9 |     var bytes: [2]u8 = [0, 0]
+    |         ^^^^^
   exit=42
 
 SIMD stage 2, part 2: shuffle with a -1 zero lane, and select.
@@ -325,6 +474,11 @@ program is its companion.
   > }
   > EOF
   $ ../../src/main.exe run reduce2.va; echo "exit=$?"
+  warning[W0017]: comparing floats for exact equality is fragile because most decimal values and results are rounded; compare against a tolerance, or use `math.is_nan(x)` for a NaN test
+     --> reduce2.va:22:8
+     |
+  22 |     if dot != 70.0 { return 14 }
+     |        ^^^^^^^^^^^
   exit=42
   $ cat > redover.va <<'EOF'
   > fn main(): i32 {

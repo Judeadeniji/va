@@ -59,6 +59,11 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   > }
   > EOF
   $ ../../src/main.exe build facts.va -o facts && ./facts
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> facts.va:16:5
+     |
+  16 |     return
+     |     ^^^^^^
   linux 64 0.1.0 x86_64-linux-none true true
   $ readelf -d facts 2>&1 | grep -c NEEDED || true
   0
@@ -289,6 +294,11 @@ and importing under another name does not unlock the bare name.
   > }
   > EOF
   $ ../../src/main.exe run alias.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+    --> alias.va:5:5
+    |
+  5 |     return
+    |     ^^^^^^
   alias ok
 
 Enum formatting: {} prints the backing integer; @variant_of prints
@@ -310,5 +320,10 @@ enums alike.
   > }
   > EOF
   $ ../../src/main.exe run nameof.va
+  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+     --> nameof.va:11:5
+     |
+  11 |     return
+     |     ^^^^^^
   os=0 name=linux abi=none
   1 Green Circle Missing

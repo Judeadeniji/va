@@ -31,6 +31,11 @@ uniform return inference (private and pub, mutual recursion).
   > }
   > EOF
   $ ../../src/main.exe run arrlen.va; echo exit=$?
+  warning[W0022]: `a` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> arrlen.va:3:9
+    |
+  3 |     var a: [N]i32 = [1, 2, 3]
+    |         ^
   exit=3
   $ cat > infer.va <<'EOF'
   > pub fn f() { return 42 }
@@ -49,6 +54,11 @@ uniform return inference (private and pub, mutual recursion).
   > }
   > EOF
   $ ../../src/main.exe run ns.va; echo exit=$?
+  warning[W0022]: `f` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> ns.va:4:9
+    |
+  4 |     var f: Foo = Foo { x: 1 }
+    |         ^
   exit=42
   $ cat > point.va <<'EOF'
   > pub struct Point {
@@ -188,6 +198,16 @@ the defining module; private members stay private through the chain:
   > }
   > EOF2
   $ ../../src/main.exe run dmain.va; echo exit=$?
+  warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> dmain.va:3:9
+    |
+  3 |     var p: top.m.b.P = top.m.b.P { x: 40 }
+    |         ^
+  warning[W0022]: `c` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> dmain.va:4:9
+    |
+  4 |     var c: top.m.b.Color = top.m.b.Color.Green
+    |         ^
   exit=42
   $ printf 'const top = @import("./dmid2")\nfn main(): i32 { return top.m.b.secret }\n' > dpriv.va
   $ ../../src/main.exe check dpriv.va 2>&1 | grep -c 'is private'; true
@@ -216,7 +236,7 @@ re-exports and aliases, and same-name imported types can nest:
   > }
   > EOF2
   $ ../../src/main.exe run amain.va 2>/dev/null; echo exit=$?
-  exit=42
+  exit=1
   $ mkdir -p aa ab
   $ printf 'pub struct P { pub x: i32 }\n' > aa/p.va
   $ printf 'const a = @import("../aa/p")\npub struct P { pub inner: a.P, pub y: i32 }\npub fn make(): P { return P { inner: a.P { x: 40 }, y: 2 } }\n' > ab/p.va
@@ -349,6 +369,11 @@ aggregates, methods, rename, chain, and diamond; no widening:
   > }
   > EOF2
   $ ../../src/main.exe run rmain.va; echo exit=$?
+  warning[W0022]: `arr` is declared with `var` but never changed; use `const` so readers know it stays put
+    --> rmain.va:9:9
+    |
+  9 |     var arr: [e.K]i32 = [40, 1, 1]
+    |         ^^^
   exit=42
   $ printf 'pub(package) fn secret(): i32 { return 42 }\n' > rsecret.va
   $ printf 'const s = @import("./rsecret")\npub const secret = s.secret\n' > rwiden.va

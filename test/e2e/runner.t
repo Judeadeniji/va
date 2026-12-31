@@ -10,9 +10,24 @@ va test / va bench / va fmt runner mechanics (D-TOO-3).
   > }
   > EOF
   $ ../../src/main.exe test cases.va
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> $TESTCASE_ROOT/cases.va:5:12
+    |
+  5 |     var i: i32 = 0
+    |            ^^^
   ok adds
   1 passed, 0 failed
   $ ../../src/main.exe bench cases.va | sed 's/: .*ms\/iter.*/: T ms\/iter/'
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+    --> $TESTCASE_ROOT/cases.va:5:12
+    |
+  5 |     var i: i32 = 0
+    |            ^^^
+  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
+     --> $TESTCASE_ROOT/cases.va:10:12
+     |
+  10 |     var i: i32 = 0
+     |            ^^^
   bench loop: T ms/iter
   1 passed, 0 failed
   $ printf 'fn main(): i32 {\nreturn 42\n}\n' > ugly.va
