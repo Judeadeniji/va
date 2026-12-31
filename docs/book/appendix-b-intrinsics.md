@@ -34,7 +34,7 @@ expected type, the annotation or return type, and is required there.
 | `@is_any_bits_valid` | `@is_any_bits_valid(T: type): bool` | Whether every bit pattern is a valid T. Compile-time bool. | no |
 | `@offset_of` | `@offset_of(T: type, field: name): usize` | Byte offset of a field within T. The field name is bare, not a string. | no |
 | `@type_info` | `@type_info(T: type): { size: usize, align: usize }` | Compile-time type information value with `.size` and `.align` fields. | no |
-| `@type_eq` | `@type_eq(A: type, B: type): bool` | Whether A and B are the same type. Compile-time bool; the same test is written `A == B`. | no |
+| `@type_eq` | `@type_eq(A: type, B: type): bool`, `@type_eq(value, T: type): bool` | Whether A and B are the same type, or whether the type of value is T. Compile-time bool; the type test is also written `A == B`. The value form does not evaluate value. | no |
 | `@int_cast` | `@int_cast(x: numeric): T` | Checked integer conversion. Panics if the value does not fit in T. | no |
 | `@truncate` | `@truncate(x: integer): T` | Keep the low bits, discard the rest. Never panics. | no |
 | `@bit_cast` | `@bit_cast(x: U): T` | Reinterpret the bits of x as T. Same size required. Safe only when both types are valid for every bit pattern and have no padding; otherwise requires `unsafe`. | conditional |
@@ -157,8 +157,10 @@ the original declaration, while distinct structs with identical fields are
 different types. The same test is written `A == B`, and `A != B` is its
 negation; `@type_eq` exists for the cases where full type syntax on both
 sides reads better, as in `@type_eq([]const u8, T)`. An `if` or `switch`
-decided by a type comparison only typechecks the taken side. Chapter 9
-teaches the full form.
+decided by a type comparison only typechecks the taken side. With a value
+first, `@type_eq(value, T)` reflects on the value: whether its type is `T`,
+typechecked but not evaluated, so `@type_eq(make(), i32)` does not call
+`make`. Chapter 9 teaches the full form.
 
 ```va
 struct P { x: i32 }

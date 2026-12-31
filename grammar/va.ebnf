@@ -207,7 +207,9 @@ intrinsic-arg = expr | type ;
   (* Type arguments (@size_of(u32), @size_of([]u8)) parse as types when
      they start with [ * ? { fn or error; a bare name is ambiguous and
      resolved by intrinsic name in HIR. @type_eq(A, B) takes full type
-     syntax on both sides. Types also compare with == and != in
+     syntax on both sides; @type_eq(value, T) reflects on a value,
+     whose type is compared with T without evaluating it. Types also
+     compare with == and != in
      expression position: T == i32, T == []u8, *str == T. *)
 
 type-cast-head = ( "[" , "]" | "[" , "*" , [ ":" , expr ] , "]" ) ,

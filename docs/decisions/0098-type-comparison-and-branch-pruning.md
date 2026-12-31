@@ -12,6 +12,7 @@ Types compare at compile time in three forms:
 if T == i32 { return x + 1 }
 if T != str { return 0 }
 if @type_eq([]const u8, T) { return 1 }
+if @type_eq(x, i32) { return x + 1 }
 switch T {
     case i32 { return 1 }
     case Point { return 2 }
@@ -30,7 +31,12 @@ tuples, records, function types, unions, and error unions.
 
 `@type_eq(A, B)` joins the closed intrinsic set (D-MET-3). It is the
 explicit form of `A == B` for the cases where full type syntax on
-both sides reads better. Types have no order: `<` on types is a plain
+both sides reads better. `@type_eq(value, T)` is reflection:
+whether the type of `value` is `T`. The value is typechecked but
+not evaluated, asking about a call does not call it, and asking
+about a must-consume handle does not consume it. A union value
+reflects as the whole union until narrowed; a literal reflects as
+its default type. The second argument is always a type. Types have no order: `<` on types is a plain
 error naming `==` and `!=`. Comparing a type with a value is a plain
 error naming the union test `x is i32` for the value question.
 

@@ -72,7 +72,9 @@ a closed, documented set: `@size_of(T)`, `@align_of(T)`,
 `@variant_of(x)`. `@type_eq(A, B)` is the explicit form of the type
 comparison `A == B` (decision 0098): a compile-time bool, nominal
 identity, aliases expanded, re-exports naming the original
-declaration.
+declaration. `@type_eq(value, T)` is the reflection form: whether
+the type of `value` is `T`, with `value` typechecked but not
+evaluated.
 `@name_of(decl): str` returns the last identifier of a declaration
 reference as written, unevaluated (types, functions, bindings, fields,
 variants, methods, module members; a generic instantiation names the

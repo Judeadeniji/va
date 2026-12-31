@@ -552,6 +552,29 @@ if @type_eq([]const u8, T) {
 }
 ```
 
+With a value first, `@type_eq` reflects: `@type_eq(value, T)` asks whether
+the type of `value` is `T`. The value is typechecked but not evaluated, so
+asking about a call does not call it, and the branch prunes exactly like a
+type comparison. Generic code can branch on the type of its argument
+without naming the type parameter:
+
+```va-fragment
+fn describe(T: type, x: T): i32 {
+    if @type_eq(x, i32) {
+        return x + 1
+    } else if @type_eq(x, str) {
+        return i32(x.len)
+    } else {
+        return 0
+    }
+}
+```
+
+A union value reflects as the whole union until it is narrowed: for
+`x: i32 | str`, `@type_eq(x, i32)` is false, and inside `if x is i32` it is
+true. A literal reflects as its default type, so `@type_eq(42, i32)` is
+true and `@type_eq(42, i64)` is false.
+
 `switch` over a type selects one arm the same way. Only the selected arm body
 is typechecked, case types themselves must exist, duplicate cases are an
 error, and an `else` arm is required because there are always types the
@@ -719,7 +742,8 @@ where the other place expects it.
   structs, materializes into the program. Runtime values and pointers
   cannot participate.
 - Types compare at compile time: `T == i32`, `T != str`, and
-  `@type_eq(A, B)`. Identity is nominal, aliases expand, and an `if`
+  `@type_eq(A, B)`. `@type_eq(value, T)` reflects on a value: whether
+  its type is `T`, without evaluating it. Identity is nominal, aliases expand, and an `if`
   or `switch` decided by a type comparison only typechecks the taken
   side, so each branch may use operations that only make sense for
   its type.

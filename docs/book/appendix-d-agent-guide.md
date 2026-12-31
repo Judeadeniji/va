@@ -145,6 +145,8 @@ apart from companion files the prose names.
   `[]T`, `[N]T`, `T | E`, `thread.JoinHandle(T)`.
 - Types compare at compile time: `T == i32`, `T != str`,
   `@type_eq(A, B)`, and `switch T { case i32 { ... } else { ... } }`.
+  `@type_eq(value, T)` reflects: whether the type of value is `T`,
+  without evaluating value.
   Identity is nominal and aliases expand. An `if` decided by a type
   comparison, a `comptime if` with a known condition, and a type
   switch only typecheck the taken side, so branches may use
