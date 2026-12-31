@@ -276,3 +276,93 @@ let%expect_test "codegen f32 literal constant width" =
   [%expect
     {|
     f32-literal ub_free=true [float 0x3FB99999A0000000]=true [double 0x3FB999999999999A]=true [float 0x3FB999999999999A]=false |}]
+
+(* verify_ub_free, both tiers. The strict scan rejects every forbidden
+   token in IR VA emits. The optimized scan rejects every token that
+   would change observable semantics and poison/undef/unreachable
+   outside the refinement idioms opt writes, and accepts the proven
+   refinements opt introduces into every real program. *)
+let%expect_test "verify_ub_free initial and optimized tiers" =
+  let rejected f ir = match f ir with Error _ -> true | Ok () -> false in
+  let initial = Va_codegen.check_llvm_ir in
+  let optimized = Va_codegen.check_optimized_llvm_ir in
+  List.iter
+    (fun tok ->
+      let ir = Printf.sprintf "%%1 = fadd %s double %%a, %%b" tok in
+      Printf.printf "initial %s=%b " tok (rejected initial ir))
+    [
+      "fast";
+      "contract";
+      "reassoc";
+      "nnan";
+      "ninf";
+      "nsz";
+      "arcp";
+      "afn";
+      "allow-contract";
+      "allow-reassoc";
+      "allow-reciprocal";
+      "approx-func";
+      "unsafe-fp-math";
+      "fast-math";
+    ];
+  print_newline ();
+  List.iter
+    (fun (name, ir) ->
+      Printf.printf "initial %s=%b " name (rejected initial ir))
+    [
+      ("poison", "store i32 poison, ptr %p");
+      ("undef", "ret i32 undef");
+      ("nsw", "%1 = add nsw i32 %a, %b");
+      ("nuw", "%1 = add nuw i32 %a, %b");
+      ("unreachable", "entry:\n  unreachable");
+    ];
+  print_newline ();
+  List.iter
+    (fun tok ->
+      let ir = Printf.sprintf "%%1 = fadd %s double %%a, %%b" tok in
+      Printf.printf "optimized %s=%b " tok (rejected optimized ir))
+    [
+      "fast";
+      "contract";
+      "reassoc";
+      "nsz";
+      "arcp";
+      "afn";
+      "allow-contract";
+      "allow-reassoc";
+      "allow-reciprocal";
+      "approx-func";
+      "unsafe-fp-math";
+      "fast-math";
+    ];
+  print_newline ();
+  List.iter
+    (fun (name, ir) ->
+      Printf.printf "optimized %s=%b " name (rejected optimized ir))
+    [
+      ("poison-store", "store i32 poison, ptr %p");
+      ("undef-ret", "ret i32 undef");
+      ("poison-select", "%1 = select i1 %c, i32 poison, i32 0");
+      ("unreachable-standalone", "entry:\n  %1 = add i32 %a, %b\n  unreachable");
+      ("nsw-refinement", "%1 = add nsw i32 %a, %b");
+      ("nuw-refinement", "%1 = add nuw i32 %a, %b");
+      ("nnan-refinement", "%1 = fmul nnan double %a, %b");
+      ("ninf-refinement", "%1 = fmul ninf double %a, %b");
+      ("poison-splat", "%1 = insertelement <2 x i64> poison, i64 %a, i64 0");
+      ("poison-aggregate", "%1 = insertvalue { i32, i1 } poison, i32 %a, 0");
+      ("poison-dead-arg", "call void @f(i64 poison)");
+      ( "unreachable-after-call",
+        "  call void @__va_exit(i32 101)\n  unreachable" );
+      ("unreachable-default", "default.unreachable:\n  unreachable");
+      ("answer-slot", "%answer = add i32 %a, %b");
+      ("ninf-label", "ninf:\n  ret i32 0");
+    ];
+  print_newline ();
+  [%expect
+    {|
+    initial fast=true initial contract=true initial reassoc=true initial nnan=true initial ninf=true initial nsz=true initial arcp=true initial afn=true initial allow-contract=true initial allow-reassoc=true initial allow-reciprocal=true initial approx-func=true initial unsafe-fp-math=true initial fast-math=true
+    initial poison=true initial undef=true initial nsw=true initial nuw=true initial unreachable=true
+    optimized fast=true optimized contract=true optimized reassoc=true optimized nsz=true optimized arcp=true optimized afn=true optimized allow-contract=true optimized allow-reassoc=true optimized allow-reciprocal=true optimized approx-func=true optimized unsafe-fp-math=true optimized fast-math=true
+    optimized poison-store=true optimized undef-ret=true optimized poison-select=true optimized unreachable-standalone=true optimized nsw-refinement=false optimized nuw-refinement=false optimized nnan-refinement=false optimized ninf-refinement=false optimized poison-splat=false optimized poison-aggregate=false optimized poison-dead-arg=false optimized unreachable-after-call=false optimized unreachable-default=false optimized answer-slot=false optimized ninf-label=false
+    |}]

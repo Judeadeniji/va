@@ -31,9 +31,11 @@ let run_pipeline source =
   | Ok hir -> (
       match Va_mir.lower_module ~target hir with
       | Error _ -> ()
-      | Ok mir ->
+      | Ok mir -> (
           let ir = Va_codegen.emit_module ~target mir in
-          ignore (Va_codegen.check_llvm_ir ir))
+          match Va_codegen.check_llvm_ir ir with
+          | Ok () -> ()
+          | Error msg -> failwith ("fuzz IR failed verify_ub_free: " ^ msg)))
 
 let mutations source =
   let n = String.length source in

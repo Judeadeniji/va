@@ -14,3 +14,4 @@ val emit_module :
   string
 
 val check_llvm_ir : string -> (unit, string) result
+val check_optimized_llvm_ir : string -> (unit, string) result
