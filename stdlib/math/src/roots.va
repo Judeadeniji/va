@@ -1,0 +1,989 @@
+/// math package: sqrt, cbrt, hypot.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT).
+/// Public names are thin wrappers: f64 bare, f32 with the `_f32`
+/// type suffix.
+///
+/// - `sqrt`/`sqrt_f32`: `math/generic/sqrt.rs` (origin musl
+///   `src/math/sqrt.c`, ported to a generic Rust algorithm in
+///   2025), one generic body over `(T, I)`. Correctly rounded.
+///   The iteration widths and round counts are upstream's per
+///   width: f32 runs 3 final rounds at u32; f64 runs 2 rounds at
+///   u32 then 2 final rounds at u64. Architecture implementations
+///   (SSE2/NEON/wasm sqrt instructions) are skipped; the generic
+///   path is the port and gives identical results.
+/// - `cbrt`: `math/cbrt.rs` (origin CORE-MATH binary64 cbrt,
+///   correctly rounded), a width-specific f64 body that calls
+///   the ported `fma`. `cbrt_f32`: `math/cbrtf.rs` (origin
+///   FreeBSD `s_cbrtf.c`), a width-specific f32 body refined in
+///   f64. The two widths genuinely diverge upstream, so they
+///   stay two bodies behind the same wrapper shape.
+/// - `hypot`: `math/hypot.rs` (origin CORE-MATH binary64 hypot,
+///   correctly rounded), a width-specific f64 body using the
+///   ported `sqrt` and `fma`. `hypot_f32`: `math/hypotf.rs`, a
+///   width-specific f32 body using `sqrt_f32`.
+///
+/// Deviations, none of which change the returned value:
+/// - Upstream `sqrt`/`cbrt` return an FpResult carrying status
+///   flags; VA has no observable FP flags, so only the value is
+///   returned. The tiny-value addition at the end of `sqrt`
+///   (which only raises inexact/underflow upstream) is kept; it
+///   cannot change the value. `hypot`'s flag save/restore and
+///   errno setting are dropped for the same reason.
+/// - Only round-to-nearest exists in VA, matching the public
+///   upstream entry points. The directed-rounding tables and
+///   branches in CORE-MATH `cbrt` are not ported; the
+///   nearest-rounding path is complete without them.
+/// - `force_eval` flag-raising evaluations are dropped per use
+///   (the `x + x` returns that quiet a signaling NaN are kept,
+///   as they also produce the returned NaN).
+const traits = @import("./support/traits")
+const wide = @import("./support/wide")
+const basic = @import("./basic")
+const fma_mod = @import("./fma")
+
+// ----------------------------------------------------------------
+// sqrt
+// ----------------------------------------------------------------
+
+/// A U0.16 representation of `1/sqrt(x)`, upstream `RSQRT_TAB`.
+/// The index is a 7-bit number consisting of a single exponent
+/// bit and 6 bits of significand.
+const RSQRT_TAB: [128]u16 = [
+    0xb451,
+    0xb2f0,
+    0xb196,
+    0xb044,
+    0xaef9,
+    0xadb6,
+    0xac79,
+    0xab43,
+    0xaa14,
+    0xa8eb,
+    0xa7c8,
+    0xa6aa,
+    0xa592,
+    0xa480,
+    0xa373,
+    0xa26b,
+    0xa168,
+    0xa06a,
+    0x9f70,
+    0x9e7b,
+    0x9d8a,
+    0x9c9d,
+    0x9bb5,
+    0x9ad1,
+    0x99f0,
+    0x9913,
+    0x983a,
+    0x9765,
+    0x9693,
+    0x95c4,
+    0x94f8,
+    0x9430,
+    0x936b,
+    0x92a9,
+    0x91ea,
+    0x912e,
+    0x9075,
+    0x8fbe,
+    0x8f0a,
+    0x8e59,
+    0x8daa,
+    0x8cfe,
+    0x8c54,
+    0x8bac,
+    0x8b07,
+    0x8a64,
+    0x89c4,
+    0x8925,
+    0x8889,
+    0x87ee,
+    0x8756,
+    0x86c0,
+    0x862b,
+    0x8599,
+    0x8508,
+    0x8479,
+    0x83ec,
+    0x8361,
+    0x82d8,
+    0x8250,
+    0x81c9,
+    0x8145,
+    0x80c2,
+    0x8040,
+    0xff02,
+    0xfd0e,
+    0xfb25,
+    0xf947,
+    0xf773,
+    0xf5aa,
+    0xf3ea,
+    0xf234,
+    0xf087,
+    0xeee3,
+    0xed47,
+    0xebb3,
+    0xea27,
+    0xe8a3,
+    0xe727,
+    0xe5b2,
+    0xe443,
+    0xe2dc,
+    0xe17a,
+    0xe020,
+    0xdecb,
+    0xdd7d,
+    0xdc34,
+    0xdaf1,
+    0xd9b3,
+    0xd87b,
+    0xd748,
+    0xd61a,
+    0xd4f1,
+    0xd3cd,
+    0xd2ad,
+    0xd192,
+    0xd07b,
+    0xcf69,
+    0xce5b,
+    0xcd51,
+    0xcc4a,
+    0xcb48,
+    0xca4a,
+    0xc94f,
+    0xc858,
+    0xc764,
+    0xc674,
+    0xc587,
+    0xc49d,
+    0xc3b7,
+    0xc2d4,
+    0xc1f4,
+    0xc116,
+    0xc03c,
+    0xbf65,
+    0xbe90,
+    0xbdbe,
+    0xbcef,
+    0xbc23,
+    0xbb59,
+    0xba91,
+    0xb9cc,
+    0xb90a,
+    0xb84a,
+    0xb78c,
+    0xb6d0,
+    0xb617,
+    0xb560,
+]
+
+/// Multiply at the wider integer size, returning the high half,
+/// upstream `wmulh`.
+fn wmulh(J: type, a: J, b: J): J {
+    if @size_of(J) == 8 { return J(wide.u128_mul_wide_u64(u64(a), u64(b)).hi) }
+    return J(u64(a) * u64(b) >> 32)
+}
+
+/// Perform `count` Goldschmidt iterations, returning `(r, s)`.
+///
+/// This routine operates around `m_u2`, a U.2 (fixed point with
+/// two integral bits) mantissa within the range [1, 4). A table
+/// lookup provides an initial estimate, then Goldschmidt
+/// iterations at various widths approach the real values. For
+/// the iterations, `r` is a U0 number that approaches
+/// `1/sqrt(m_u2)`, and `s` is a U2 number that approaches
+/// `sqrt(m_u2)`. Recall that m_u2 is in [1, 4).
+///
+/// With Newton-Raphson iterations, this would be:
+///
+/// - `w = r * r`, `w ~ 1 / m`
+/// - `u = 3 - m * w`, `u ~ 2`
+/// - `r = r * u / 2`, `r ~ r`
+///
+/// Instead, Goldschmidt iterations calculate `s = m * r`:
+///
+/// - `s = m * r`, `s ~ m / sqrt(m)`
+/// - `u = 3 - s * r`, `u ~ 2`
+/// - `r = r * u / 2`, `r ~ r`
+/// - `s = s * u / 2`, `s ~ s`
+///
+/// The above is precise because it uses the original value `m`.
+/// There is also a faster version that performs fewer steps but
+/// does not use `m`:
+///
+/// - `u = 3 - s * r`, `u ~ 1`
+/// - `r = r * u / 2`, `r ~ r`
+/// - `s = s * u / 2`, `s ~ s`
+///
+/// Rounding errors accumulate faster with the second version,
+/// so it is only used for subsequent iterations within the same
+/// width integer. The first version is always used for the
+/// first iteration at a new width in order to avoid this
+/// accumulation. Goldschmidt has the advantage over
+/// Newton-Raphson that `sqrt(x)` and `1/sqrt(x)` are computed
+/// at the same time.
+///
+/// `final_set` should be true if this is the last round
+/// (same-sized integer). If so, the returned `s` will be U3,
+/// for later shifting. Otherwise, the returned `s` is U2.
+fn goldschmidt(J: type, r_in: J, s_in: J, count: u32, final_set: bool): [J, J] {
+    const bits = i32(@size_of(J)) * 8
+    const three_u2 = J(3) << bits - 2
+    var r_u0 = r_in
+    var s_u2 = s_in
+    var u_u0 = r_u0
+    var i: u32 = 0
+    while i < count {
+        // First iteration: `s = m * r` (`u_u0 = r_u0` set above).
+        // Subsequent iterations: `s = s * u / 2`.
+        s_u2 = wmulh(J, s_u2, u_u0)
+        // The `s /= 2` step (a left shift in this fixed-point
+        // layout) is skipped on the first iteration, where
+        // `s = m * r` already has the right scale, and on the
+        // very last iteration of the final set, where the shift
+        // is combined with the later shift moving `s` into the
+        // mantissa.
+        if i > 0 && (!final_set || i + 1 < count) { s_u2 = s_u2 << 1 }
+        // u = 3 - s * r
+        const d_u2 = wmulh(J, s_u2, r_u0)
+        u_u0 = three_u2 -% d_u2
+        // r = r * u / 2
+        r_u0 = wmulh(J, r_u0, u_u0) << 1
+        i = i + 1
+    }
+    return [r_u0, s_u2]
+}
+
+#[inline(always)]
+pub(package) fn sqrt_impl(T: type, I: type, x: T): T {
+    const bits = i32(@size_of(T)) * 8
+    const sig = traits.sig_bits(T)
+    const exp_bits = bits - sig - 1
+    const zero: I = 0
+    const one: I = 1
+    var ix = traits.to_bits(T, I, x)
+
+    // Top is the exponent and sign, which may or may not be
+    // shifted. If the float fits into a `u32`, we can get by
+    // without paying shifting costs.
+    const noshift = bits <= 32
+    var top: u32 = 0
+    var special_case = false
+    if noshift {
+        const exp_lsb = one << sig
+        special_case = ix -% exp_lsb >= traits.exp_mask(T, I) - exp_lsb
+    } else {
+        top = u32(ix >> sig)
+        special_case = top -% 1 >= u32(traits.exp_sat(T) - 1)
+    }
+
+    // Handle NaN, zero, and out of domain (<= 0).
+    if special_case {
+        // +/-0
+        if ix << 1 == zero { return x }
+        // Positive infinity.
+        if ix == traits.exp_mask(T, I) { return x }
+        // NaN or negative: the canonical quiet NaN.
+        if ix >
+            traits.exp_mask(
+                T,
+                I,
+            ) {
+            return traits.from_bits(T, I, traits.exp_mask(T, I) | traits.implicit_bit(T, I) >> 1)
+        }
+        // Normalize subnormals by multiplying by 1.0 << SIG_BITS
+        // (e.g. 0x1p52 for doubles).
+        const scaled = x * traits.from_parts(T, I, false, sig + traits.exp_bias(T), zero)
+        ix = traits.to_bits(T, I, scaled)
+        if noshift {
+            ix = ix -% I(sig << sig)
+        } else { top = u32(traits.ex(T, I, scaled)) -% u32(sig) }
+    }
+
+    // Reduce arguments such that `x = 4^e * m`:
+    //
+    // - m_u2 in [1, 4), a fixed point U2.BITS number
+    // - 2^e is the exponent part of the result
+    var m_u2: I = 0
+    var exp_shifted: u32 = 0
+    var exp_noshift: I = 0
+    if noshift {
+        const even = ix & one << sig != zero
+        // Exponent part of the return value.
+        var e_noshift = ix >> 1
+        e_noshift = e_noshift + ((traits.exp_mask(T, I) ^ traits.sign_mask(T, I) >> 1) >> 1)
+        e_noshift = e_noshift & traits.exp_mask(T, I)
+        const m1 = ix << exp_bits | traits.sign_mask(T, I)
+        const m0 = ix << exp_bits - 1 & ~traits.sign_mask(T, I)
+        if even { m_u2 = m0 } else { m_u2 = m1 }
+        exp_noshift = e_noshift
+    } else {
+        // We now know `x` is positive, so `top` is just its
+        // (biased) exponent.
+        var e = top
+        // Construct a fixed point representation of the mantissa.
+        m_u2 = (ix | traits.implicit_bit(T, I)) << exp_bits
+        if e & 1 != 0 { m_u2 = m_u2 >> 1 }
+        e = e +% u32(traits.exp_sat(T) >> 1) >> 1
+        exp_shifted = e
+    }
+
+    // Extract the top 6 bits of the significand with the lowest
+    // bit of the exponent.
+    const idx = usize(ix >> sig - 6 & 0x7f)
+
+    // Start with an initial guess for `r = 1 / sqrt(m)` from the
+    // table, and shift `m` as an initial value for
+    // `s = sqrt(m)`. Upstream round counts per width: f32 has
+    // no quarter/half-width rounds and 3 final rounds at u32;
+    // f64 has 2 half-width rounds at u32 and 2 final rounds at
+    // u64. Zero-round sets are the identity and are skipped.
+    var r_u0: I = 0
+    var final_rounds: u32 = 3
+    if bits == 64 {
+        // Half-width iterations at u32.
+        const r2_u0 = u32(RSQRT_TAB[idx]) << 16
+        const s2_u2 = u32(m_u2 >> 32)
+        const half = goldschmidt(u32, r2_u0, s2_u2, 2, false)
+        // Widen to full width.
+        r_u0 = I(half.0) << 32
+        final_rounds = 2
+    } else { r_u0 = I(RSQRT_TAB[idx]) << 16 }
+    // Final iterations at full width.
+    const fin = goldschmidt(I, r_u0, m_u2, final_rounds, true)
+    const s_u2 = fin.1
+
+    // Shift back to mantissa position.
+    var m = s_u2 >> exp_bits - 2
+
+    // The musl source includes the following comment:
+    //
+    // > s < sqrt(m) < s + 0x1.09p-SIG_BITS
+    // > compute nearest rounded result: the nearest result to
+    // > SIG_BITS bits is either s or s+0x1p-SIG_BITS, we can
+    // > decide by comparing (2^SIG_BITS s + 0.5)^2 to
+    // > 2^(2*SIG_BITS) m.
+    //
+    // The algorithm is well tested; the comparison below is
+    // upstream's, unchanged.
+
+    // The value needed to shift `m_u2` by to create
+    // `m * 2^(2p)`, where p = SIG_BITS. `BITS - 2` accounts for
+    // the offset that `m_u2` already has.
+    const shift = 2 * sig - (bits - 2)
+    // `2^(2p)m - m^2`
+    const d0 = (m_u2 << shift) -% m *% m
+    // `m - 2^(2p)m + m^2`
+    const d1 = m -% d0
+    m = m + (d1 >> bits - 1)
+    m = m & traits.sig_mask(T, I)
+    if noshift { m = m | exp_noshift } else { m = m | I(exp_shifted) << sig }
+    var y = traits.from_bits(T, I, m)
+
+    // Handle inexact: `(m + 1)^2 == 2^shift m` is exact; for
+    // all other cases, add a tiny value to cause fenv effects
+    // upstream. VA has no FP flags and the addition cannot
+    // change the value (the tiny operand is far below one ulp
+    // of any possible result), but the operation is kept so the
+    // port stays line-for-line.
+    const d2 = d1 +% m +% one
+    var tiny: I = 0
+    if d2 != zero { tiny = traits.implicit_bit(T, I) }
+    tiny = tiny | (d1 ^ d2) & traits.sign_mask(T, I)
+    y = y + traits.from_bits(T, I, tiny)
+    return y
+}
+
+/// Square root of `x`, correctly rounded. Negative inputs
+/// (including -inf) and NaN return a quiet NaN; `sqrt(-0)` is
+/// `-0` and `sqrt(+inf)` is `+inf`.
+pub fn sqrt(x: f64): f64 {
+    return sqrt_impl(f64, u64, x)
+}
+pub fn sqrt_f32(x: f32): f32 {
+    return sqrt_impl(f32, u32, x)
+}
+
+// ----------------------------------------------------------------
+// cbrt
+// ----------------------------------------------------------------
+
+/// Cube root of `x` (f64), correctly rounded (CORE-MATH).
+pub fn cbrt(x: f64): f64 {
+    const ESCALE: [3]f64 = [
+        1.0,
+        0x1.428a2f98d728bp+0, // 2^(1/3)
+        0x1.965fea53d6e3dp+0, // 2^(2/3)
+    ]
+    // The polynomial c0+c1*x+c2*x^2+c3*x^3 approximates x^(1/3)
+    // on [1,2] with maximal error < 9.2e-5 (attained at x=2).
+    const C: [4]f64 = [
+        0x1.1b0babccfef9cp-1,
+        0x1.2c9a3e94d1da5p-1,
+        -0x1.4dc30b1a1ddbap-3,
+        0x1.7a8d3e4ec9b07p-6,
+    ]
+    const u0: f64 = 0x1.5555555555555p-2
+    const u1: f64 = 0x1.c71c71c71c71cp-3
+    const rsc: [6]f64 = [1.0, -1.0, 0.5, -0.5, 0.25, -0.25]
+    // Rounding offset for round-to-nearest, upstream `off[0]`.
+    // Directed roundings use other entries upstream and are not
+    // ported (see file header).
+    const off: f64 = 0x1p-53
+
+    const hx = traits.to_bits(f64, u64, x)
+    var mant = hx & traits.sig_mask(f64, u64)
+    const sign = hx >> 63
+    var e = u32(hx >> 52) & 0x7ff
+
+    if e + 1 & 0x7ff < 2 {
+        const ix = hx & ~traits.sign_mask(f64, u64)
+        // 0, inf, nan: return x + x instead of simply x, so that
+        // for x a signaling NaN it correctly quiets.
+        if e == 0x7ff || ix == 0 { return x + x }
+        const nz = i32(@clz(ix)) - 11 // subnormal
+        mant = mant << nz
+        mant = mant & traits.sig_mask(f64, u64)
+        e = e -% u32(nz - 1)
+    }
+
+    e = e +% 3072
+    const cvt1 = mant | u64(0x3ff) << 52
+    var cvt5 = cvt1
+    const et = e / 3
+    const it = e % 3
+
+    // 2^(3k+it) <= x < 2^(3k+it+1), with 0 <= it < 3
+    cvt5 = cvt5 + (u64(it) << 52)
+    cvt5 = cvt5 | sign << 63
+    const zz = traits.from_bits(f64, u64, cvt5)
+
+    // cbrt(x) = cbrt(zz) * 2^(et-1365) where 1 <= zz < 8
+    var isc = traits.to_bits(f64, u64, ESCALE[usize(it)])
+    isc = isc | sign << 63
+    const cvt2 = isc
+    const z = traits.from_bits(f64, u64, cvt1)
+
+    // cbrt(zz) = cbrt(z) * isc, where isc encodes 1, 2^(1/3) or
+    // 2^(2/3), and 1 <= z < 2
+    const r = 1.0 / z
+    const rr = r * rsc[usize(it << 1 | u32(sign))]
+    const z2 = z * z
+    const c0 = C[0] + z * C[1]
+    const c2 = C[2] + z * C[3]
+    var y = c0 + z2 * c2
+    var y2 = y * y
+
+    // y is an approximation of z^(1/3)
+    var h = y2 * (y * r) - 1.0
+    // h determines the error between y and z^(1/3)
+    y = y - h * y * (u0 - u1 * h)
+    // The correction y -= (h*y)*(u0 - u1*h) corresponds to a
+    // cubic variant of Newton's method, with the function
+    // f(y) = 1 - z/y^3.
+    y = y * traits.from_bits(f64, u64, cvt2)
+
+    // Now y is an approximation of zz^(1/3), and rr an
+    // approximation of 1/zz. Perform another iteration of
+    // Newton-Raphson, this time with a linear approximation
+    // only.
+    y2 = y * y
+    var y2l = fma_mod.fma(y, y, -y2)
+    // y2 + y2l = y^2 exactly
+    var y3 = y2 * y
+    var y3l = fma_mod.fma(y, y2, -y3) + y * y2l
+    // y3 + y3l approximates y^3 with about 106 bits of accuracy
+    h = (y3 - zz + y3l) * rr
+    var dy = h * (y * u0)
+    // The approximation of zz^(1/3) is y - dy
+    var y1 = y - dy
+    dy = y - y1 - dy
+    // The approximation of zz^(1/3) is now y1 + dy, where
+    // |dy| < 1/2 ulp(y) (for rounding to nearest)
+    var ady = basic.fabs(dy)
+    // For rounding to nearest, ady0 is tiny when dy is near
+    // 1/2 ulp(1), or near 3/2 ulp(1).
+    var ady0 = basic.fabs(ady - off)
+    var ady1 = basic.fabs(ady - (0x1p-52 + off))
+
+    if ady0 < 0x1p-75 || ady1 < 0x1p-75 {
+        y2 = y1 * y1
+        y2l = fma_mod.fma(y1, y1, -y2)
+        y3 = y2 * y1
+        y3l = fma_mod.fma(y1, y2, -y3) + y1 * y2l
+        h = (y3 - zz + y3l) * rr
+        dy = h * (y1 * u0)
+        y = y1 - dy
+        dy = y1 - y - dy
+        y1 = y
+        ady = basic.fabs(dy)
+        ady0 = basic.fabs(ady - off)
+        ady1 = basic.fabs(ady - (0x1p-52 + off))
+
+        if ady0 < 0x1p-98 || ady1 < 0x1p-98 {
+            const azz = basic.fabs(zz)
+            // ~ 0x1.79d15d0e8d59b80000000000000ffc3dp+0
+            if azz == 0x1.9b78223aa307cp+1 { y1 = basic.copysign(0x1.79d15d0e8d59cp+0, zz) }
+            // ~ 0x1.de87aa837820e80000000000001c0f08p+0
+            if azz == 0x1.a202bfc89ddffp+2 { y1 = basic.copysign(0x1.de87aa837820fp+0, zz) }
+            // The directed-rounding worst-case list upstream is
+            // not ported; it cannot trigger under
+            // round-to-nearest.
+        }
+    }
+
+    var cvt3 = traits.to_bits(f64, u64, y1)
+    cvt3 = cvt3 +% (u64(et -% 342 -% 1023) << 52)
+    const m0 = cvt3 << 30
+    const m1 = m0 >> 63
+    if m0 ^ m1 <= u64(1) << 30 {
+        var cvt4 = traits.to_bits(f64, u64, y1)
+        cvt4 = cvt4 + (164 << 15) & 0xffffffffffff0000
+        if basic.fabs(traits.from_bits(f64, u64, cvt4) - y1 - dy) < 0x1p-60 ||
+            basic.fabs(zz) == 1.0 { cvt3 = cvt3 + (u64(1) << 15) & 0xffffffffffff0000 }
+    }
+    return traits.from_bits(f64, u64, cvt3)
+}
+
+/// Cube root of `x` (f32), refined in f64 so rounding to 24
+/// bits is perfect in round-to-nearest mode.
+pub fn cbrt_f32(x: f32): f32 {
+    // B1 = (127-127.0/3-0.03306235651)*2**23
+    const B1: u32 = 709958130
+    // B2 = (127-127.0/3-24/3-0.03306235651)*2**23
+    const B2: u32 = 642849266
+    const x1p24 = traits.from_bits(f32, u32, 0x4b800000) // 2^24
+
+    var ui = traits.to_bits(f32, u32, x)
+    var hx = ui & 0x7fffffff
+    if hx >= 0x7f800000 {
+        // cbrt(NaN, INF) is itself.
+        return x + x
+    }
+    // Rough cbrt to 5 bits.
+    if hx < 0x00800000 {
+        // Zero or subnormal?
+        if hx == 0 { return x } // cbrt(+-0) is itself
+        ui = traits.to_bits(f32, u32, x * x1p24)
+        hx = ui & 0x7fffffff
+        hx = hx / 3 + B2
+    } else { hx = hx / 3 + B1 }
+    ui = ui & 0x80000000
+    ui = ui | hx
+
+    // First step Newton iteration (solving t*t - x/t == 0) to
+    // 16 bits. In double precision so that its terms can be
+    // arranged for efficiency without causing overflow or
+    // underflow.
+    const xd = f64(x)
+    var t = f64(traits.from_bits(f32, u32, ui))
+    var r = t * t * t
+    t = t * (xd + xd + r) / (xd + r + r)
+    // Second step Newton iteration to 47 bits. In double
+    // precision for efficiency and accuracy.
+    r = t * t * t
+    t = t * (xd + xd + r) / (xd + r + r)
+    // Rounding to 24 bits is perfect in round-to-nearest mode.
+    return f32(t)
+}
+
+// ----------------------------------------------------------------
+// hypot
+// ----------------------------------------------------------------
+
+fn hypot_overflow(): f64 {
+    // Upstream sets errno = ERANGE here; VA reports range
+    // results through the returned value alone.
+    const z: f64 = 0x1.fffffffffffffp1023
+    return z + z
+}
+
+/// Here the square root is refined by Newton iterations:
+/// x^2+y^2 is exact and fits in a 128-bit integer, so the
+/// approximation is squared (which also fits in a 128-bit
+/// integer), compared and adjusted if necessary using the exact
+/// value of x^2+y^2. Upstream flag save/restore is dropped (no
+/// FP flags in VA).
+fn hypot_hard(x: f64, y: f64): f64 {
+    const op: f64 = 1.0 + 0x1p-54
+    const om: f64 = 1.0 - 0x1p-54
+    var xi = traits.to_bits(f64, u64, x)
+    const yi = traits.to_bits(f64, u64, y)
+    var bm = xi & 0x000fffffffffffff | u64(1) << 52
+    var lm = yi & 0x000fffffffffffff | u64(1) << 52
+    const be = i32(xi >> 52)
+    const le = i32(yi >> 52)
+    const ri = traits.to_bits(f64, u64, sqrt(x * x + y * y))
+    const bs: i32 = 2
+    var rm = ri & 0x000fffffffffffff
+    var re = i32(ri >> 52) - 0x3ff
+    rm = rm | u64(1) << 52
+
+    var n: u32 = 0
+    while n < 3 {
+        if rm == u64(1) << 52 {
+            rm = 0x001fffffffffffff
+            re = re - 1
+        } else { rm = rm - 1 }
+        n = n + 1
+    }
+
+    bm = bm << bs
+    var m2 = bm *% bm
+    const de = be - le
+    var ls = bs - de
+    if ls >= 0 {
+        lm = lm << ls
+        m2 = m2 +% lm *% lm
+    } else {
+        const lm2 = wide.u128_mul_wide_u64(lm, lm)
+        ls = ls * 2
+        m2 = m2 +% lm2.shr(u32(-ls)).lo
+        if !lm2.shl(u32(128 + ls)).is_zero() { m2 = m2 | 1 }
+    }
+
+    const k = bs + re
+    var d: i64 = 0
+    while true {
+        var inc: u64 = 1
+        if rm >= u64(1) << 53 { inc = 2 }
+        rm = rm + inc
+        const tm = rm << k
+        const rm2 = tm *% tm
+        // Signed difference of the wrapping squares; the exact
+        // difference is small, the subtraction itself wraps.
+        const m2s: i64 = @bit_cast(m2)
+        const rm2s: i64 = @bit_cast(rm2)
+        d = m2s -% rm2s
+        if d <= 0 { break }
+    }
+
+    if d == 0 {
+        // Exact; upstream restores the saved FP flags here.
+    } else if op == om {
+        var sub_shift = k
+        if rm <= u64(1) << 53 { sub_shift = k - 1 }
+        const tm = (rm << k) - (u64(1) << sub_shift)
+        const m2s: i64 = @bit_cast(m2)
+        const tms: i64 = @bit_cast(tm *% tm)
+        d = m2s -% tms
+        if d == 0 { rm = rm - (rm & 1) } else {
+            const adj: u64 = @bit_cast(d >> 63)
+            rm = rm +% adj
+        }
+    } else {
+        var shift: u32 = 0
+        if rm > u64(1) << 53 { shift = 1 }
+        var dec: u64 = 0
+        if op == 1.0 { dec = u64(1) << shift }
+        rm = rm - dec
+    }
+
+    if rm >= u64(1) << 53 {
+        rm = rm >> 1
+        re = re + 1
+    }
+    const e = u64(be - 1 + re)
+    xi = (e << 52) + rm
+    return traits.from_bits(f64, u64, xi)
+}
+
+fn hypot_denorm(a_in: u64, b_in: u64): f64 {
+    const op: f64 = 1.0 + 0x1p-54
+    const om: f64 = 1.0 - 0x1p-54
+    var a = a_in
+    var b = b_in
+    const af = f64(i64(a))
+    const bf = f64(i64(b))
+    a = a << 1
+    b = b << 1
+    var rm = u64(sqrt(af * af + bf * bf))
+    const tm = rm << 1
+    const a2s: i64 = @bit_cast(a *% a)
+    const tm2s: i64 = @bit_cast(tm *% tm)
+    const b2s: i64 = @bit_cast(b *% b)
+    var d = a2s -% tm2s +% b2s
+    const sd = d >> 63
+    const um = (i64(rm) ^ sd) - sd
+    var drm = sd + 1
+    var dd = (um << 3) + 4
+    var p_d: i64 = 0
+    rm = rm - u64(drm)
+    drm = drm + sd
+    while true {
+        p_d = d
+        const step: u64 = @bit_cast(drm)
+        rm = rm +% step
+        d = d -% dd
+        dd = dd +% 8
+        if d ^ p_d <= 0 { break }
+    }
+    p_d = (sd & d) + (~sd & p_d)
+    if p_d != 0 {
+        if op == om {
+            const four_rm: i64 = @bit_cast(u64(4) *% rm)
+            const sum = p_d -% four_rm -% 1
+            if sum != 0 {
+                const adj: u64 = @bit_cast((sum >> 63) + 1)
+                rm = rm +% adj
+            } else { rm = rm + (rm & 1) }
+        } else {
+            if op > 1.0 { rm = rm + 1 }
+        }
+    }
+    return traits.from_bits(f64, u64, rm)
+}
+
+/// Euclidean distance `sqrt(x*x + y*y)` (f64), correctly
+/// rounded (CORE-MATH). Per IEEE 754-2019: `hypot(+-0, +-0)` is
+/// +0, and `hypot(+-inf, qNaN)` is +inf.
+pub fn hypot(x_in: f64, y_in: f64): f64 {
+    var x = x_in
+    var y = y_in
+    const xi = traits.to_bits(f64, u64, x)
+    const yi = traits.to_bits(f64, u64, y)
+    const emsk: u64 = 0x7ff << 52
+    var ex = xi & emsk
+    var ey = yi & emsk
+    // emsk corresponds to the upper bits of NaN and Inf (apart
+    // from the sign bit).
+    x = basic.fabs(x)
+    y = basic.fabs(y)
+    if ex == emsk || ey == emsk {
+        // Either x or y is NaN or Inf.
+        const wx = xi << 1
+        const wy = yi << 1
+        const wm = emsk << 1
+        const one_inf = (wx == wm) != (wy == wm)
+        const one_nan = traits.is_nan(f64, x) != traits.is_nan(f64, y)
+        // IEEE 754 says hypot(+-Inf, qNaN) = hypot(qNaN, +-Inf)
+        // = +Inf.
+        if one_inf && one_nan { return 1.0 / 0.0 }
+        return x + y // inf, sNaN
+    }
+
+    const u = basic.fmax(x, y)
+    const v = basic.fmin(x, y)
+    var xd = traits.to_bits(f64, u64, u)
+    var yd = traits.to_bits(f64, u64, v)
+    ey = yd
+
+    if ey >> 52 == 0 {
+        if yd == 0 { return traits.from_bits(f64, u64, xd) }
+        ex = xd
+        if ex >> 52 == 0 {
+            if ex == 0 { return 0.0 }
+            return hypot_denorm(ex, ey)
+        }
+        const nz = i32(@clz(ey))
+        ey = ey << nz - 11
+        ey = ey & 0x000fffffffffffff
+        const adj: u64 = @bit_cast(i64(nz) - 12 << 52)
+        ey = ey -% adj
+        yd = ey
+    }
+
+    const de = xd -% yd
+    if de > u64(27) << 52 { return fma_mod.fma(0x1p-27, v, u) }
+
+    const off = i64(u64(0x3ff) << 52) - i64(xd & emsk)
+    const off_bits: u64 = @bit_cast(off)
+    xd = xd +% off_bits
+    yd = yd +% off_bits
+    x = traits.from_bits(f64, u64, xd)
+    y = traits.from_bits(f64, u64, yd)
+    const x2 = x * x
+    const dx2 = fma_mod.fma(x, x, -x2)
+    const y2 = y * y
+    const dy2 = fma_mod.fma(y, y, -y2)
+    const r2 = x2 + y2
+    const ir2 = 0.5 / r2
+    const dr2 = x2 - r2 + y2 + (dx2 + dy2)
+    var th = sqrt(r2)
+    const rsqrt = th * ir2
+    const dz = dr2 - fma_mod.fma(th, th, -r2)
+    var tl = rsqrt * dz
+    // fast_two_sum(th, tl), assuming |th| >= |tl|: the rounded
+    // sum and its exact error.
+    const s = th + tl
+    const zz = s - th
+    tl = tl - zz
+    th = s
+    var thd = traits.to_bits(f64, u64, th)
+    const tld = traits.to_bits(f64, u64, basic.fabs(tl))
+    ex = thd & emsk
+    ey = tld
+    const aidr = ey +% (u64(0x3fe) << 52) -% ex
+    const mid = aidr -% 0x3c90000000000000 +% 16 >> 5
+    if mid == 0 || aidr < 0x39b0000000000000 ||
+        aidr > 0x3c9fffffffffff80 { thd = traits.to_bits(f64, u64, hypot_hard(x, y)) }
+    thd = thd -% off_bits
+    if thd >= u64(0x7ff) << 52 { return hypot_overflow() }
+    return traits.from_bits(f64, u64, thd)
+}
+
+/// Euclidean distance `sqrt(x*x + y*y)` (f32).
+pub fn hypot_f32(x_in: f32, y_in: f32): f32 {
+    const x1p90 = traits.from_bits(f32, u32, 0x6c800000) // 2^90
+    const x1p_90 = traits.from_bits(f32, u32, 0x12800000) // 2^-90
+    var x = x_in
+    var y = y_in
+    var uxi = traits.to_bits(f32, u32, x) & 0x7fffffff
+    var uyi = traits.to_bits(f32, u32, y) & 0x7fffffff
+    if uxi < uyi {
+        const uti = uxi
+        uxi = uyi
+        uyi = uti
+    }
+    x = traits.from_bits(f32, u32, uxi)
+    y = traits.from_bits(f32, u32, uyi)
+    if uyi == 0xff << 23 { return y }
+    if uxi >= 0xff << 23 || uyi == 0 || uxi - uyi >= 25 << 23 { return x + y }
+    var z: f32 = 1.0
+    if uxi >= 0x7f + 60 << 23 {
+        z = x1p90
+        x = x * x1p_90
+        y = y * x1p_90
+    } else if uyi < 0x7f - 60 << 23 {
+        z = x1p_90
+        x = x * x1p90
+        y = y * x1p90
+    }
+    return z * sqrt_f32(f32(f64(x) * f64(x) + f64(y) * f64(y)))
+}
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+fn from_bits64(b: u64): f64 {
+    const v: f64 = @bit_cast(b)
+    return v
+}
+
+fn from_bits32(b: u32): f32 {
+    const v: f32 = @bit_cast(b)
+    return v
+}
+
+test "sqrt" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    // Upstream sanity and conformance cases.
+    assert(sqrt(100.0) == 10.0 && sqrt(4.0) == 2.0, "sqrt sanity")
+    assert(bits64(sqrt(3.141592653589793)) == 0x3ffc5bf891b4ef6a, "sqrt pi")
+    assert(bits64(sqrt(10000.0)) == 0x4059000000000000, "sqrt 10000")
+    assert(bits64(sqrt(from_bits64(0x0000000f))) == 0x1e7efbdeb14f4eda, "sqrt subnormal bits")
+    assert(sqrt(inf) == inf, "sqrt inf")
+    // Upstream spec cases: NaN and negatives are NaN, signed
+    // zero and +inf roundtrip.
+    assert(sqrt(-inf) != sqrt(-inf), "sqrt -inf nan")
+    assert(sqrt(-1.0) != sqrt(-1.0), "sqrt -1 nan")
+    assert(sqrt(nan) != sqrt(nan), "sqrt nan")
+    assert(sqrt(-1.7976931348623157e308) != sqrt(-1.7976931348623157e308), "sqrt min nan")
+    assert(bits64(sqrt(0.0)) == 0, "sqrt +0")
+    assert(bits64(sqrt(-0.0)) == 0x8000000000000000, "sqrt -0")
+    assert(bits64(sqrt(-1.0)) == 0x7ff8000000000000, "sqrt negative canonical nan")
+    assert(bits64(sqrt(from_bits64(0x7ff0000000000001))) == 0x7ff8000000000000, "sqrt snan quieted")
+    // Correctly rounded spot checks.
+    assert(bits64(sqrt(2.0)) == 0x3ff6a09e667f3bcd, "sqrt 2")
+    assert(bits64(sqrt(0.5)) == 0x3fe6a09e667f3bcd, "sqrt 0.5")
+    assert(bits64(sqrt(from_bits64(1))) == 0x1e60000000000000, "sqrt min subnormal")
+    assert(bits64(sqrt(1.7976931348623157e308)) == 0x5fefffffffffffff, "sqrt max")
+    assert(sqrt(0.25) == 0.5 && sqrt(1.0) == 1.0, "sqrt exact")
+}
+
+test "sqrt f32" {
+    const inf32 = f32(1.0 / 0.0)
+    assert(sqrt_f32(f32(100.0)) == f32(10.0) && sqrt_f32(f32(4.0)) == f32(2.0), "sqrt f32 sanity")
+    assert(bits32(sqrt_f32(f32(3.141592653589793))) == 0x3fe2dfc5, "sqrt f32 pi")
+    assert(bits32(sqrt_f32(f32(10000.0))) == 0x42c80000, "sqrt f32 10000")
+    assert(bits32(sqrt_f32(from_bits32(0x0000000f))) == 0x1b2f456f, "sqrt f32 subnormal bits")
+    assert(sqrt_f32(inf32) == inf32, "sqrt f32 inf")
+    assert(sqrt_f32(f32(-1.0)) != sqrt_f32(f32(-1.0)), "sqrt f32 negative nan")
+    assert(bits32(sqrt_f32(f32(-0.0))) == 0x80000000, "sqrt f32 -0")
+    assert(bits32(sqrt_f32(f32(2.0))) == 0x3fb504f3, "sqrt f32 2")
+    assert(bits32(sqrt_f32(from_bits32(1))) == 0x1a3504f3, "sqrt f32 min subnormal")
+}
+
+test "cbrt" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(cbrt(27.0) == 3.0 && cbrt(-27.0) == -3.0, "cbrt exact")
+    assert(cbrt(8.0) == 2.0 && cbrt(1.0) == 1.0 && cbrt(-1.0) == -1.0, "cbrt exact 2")
+    assert(bits64(cbrt(0.0)) == 0, "cbrt +0")
+    assert(bits64(cbrt(-0.0)) == 0x8000000000000000, "cbrt -0")
+    assert(cbrt(inf) == inf && cbrt(-inf) == -inf, "cbrt inf")
+    assert(cbrt(nan) != cbrt(nan), "cbrt nan")
+    // Upstream spot check (rounding-mode regression case).
+    assert(
+        bits64(cbrt(from_bits64(0xf7f792b28f600000))) == 0xd29ce68655d962f3,
+        "cbrt upstream spot",
+    )
+    // Correctly rounded spot checks.
+    assert(bits64(cbrt(2.0)) == 0x3ff428a2f98d728b, "cbrt 2")
+    assert(bits64(cbrt(0.5)) == 0x3fe965fea53d6e3d, "cbrt 0.5")
+    assert(bits64(cbrt(from_bits64(1))) == 0x2990000000000000, "cbrt min subnormal")
+    assert(bits64(cbrt(-from_bits64(1))) == 0xa990000000000000, "cbrt min subnormal neg")
+    assert(bits64(cbrt(1.7976931348623157e308)) == 0x554428a2f98d728b, "cbrt max")
+    // CORE-MATH hard cases named in the algorithm.
+    assert(bits64(cbrt(0x1.9b78223aa307cp+1)) == bits64(0x1.79d15d0e8d59cp+0), "cbrt hard case 1")
+    assert(bits64(cbrt(0x1.a202bfc89ddffp+2)) == bits64(0x1.de87aa837820fp+0), "cbrt hard case 2")
+}
+
+test "cbrt f32" {
+    const inf32 = f32(1.0 / 0.0)
+    assert(cbrt_f32(f32(27.0)) == f32(3.0) && cbrt_f32(f32(-27.0)) == f32(-3.0), "cbrt f32 exact")
+    assert(bits32(cbrt_f32(f32(0.0))) == 0, "cbrt f32 +0")
+    assert(bits32(cbrt_f32(f32(-0.0))) == 0x80000000, "cbrt f32 -0")
+    assert(cbrt_f32(inf32) == inf32 && cbrt_f32(-inf32) == -inf32, "cbrt f32 inf")
+    assert(cbrt_f32(f32(0.0 / 0.0)) != cbrt_f32(f32(0.0 / 0.0)), "cbrt f32 nan")
+    assert(bits32(cbrt_f32(f32(2.0))) == 0x3fa14518, "cbrt f32 2")
+    assert(bits32(cbrt_f32(from_bits32(1))) == 0x26a14518, "cbrt f32 min subnormal")
+    assert(bits32(cbrt_f32(f32(3.4028235e38))) == 0x54cb2ff5, "cbrt f32 max")
+}
+
+test "hypot" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    assert(hypot(3.0, 4.0) == 5.0 && hypot(-3.0, -4.0) == 5.0, "hypot 3-4-5")
+    assert(bits64(hypot(0.0, 0.0)) == 0, "hypot zeros")
+    assert(bits64(hypot(-0.0, -0.0)) == 0, "hypot negative zeros is +0")
+    assert(hypot(inf, nan) == inf, "hypot inf nan")
+    assert(hypot(nan, -inf) == inf, "hypot nan inf")
+    assert(hypot(inf, 1.0) == inf && hypot(1.0, -inf) == inf, "hypot inf")
+    assert(hypot(nan, 1.0) != hypot(nan, 1.0), "hypot nan")
+    assert(hypot(1.0, nan) != hypot(1.0, nan), "hypot nan 2")
+    assert(hypot(nan, nan) != hypot(nan, nan), "hypot nan nan")
+    assert(hypot(5.0, 0.0) == 5.0 && hypot(0.0, -5.0) == 5.0, "hypot axis")
+    // Correctly rounded spot checks.
+    assert(bits64(hypot(1.0, 1.0)) == 0x3ff6a09e667f3bcd, "hypot 1 1")
+    assert(bits64(hypot(1.0, 0.5)) == 0x3ff1e3779b97f4a8, "hypot 1 0.5")
+    assert(bits64(hypot(from_bits64(1), from_bits64(1))) == 1, "hypot min subnormals")
+    assert(bits64(hypot(from_bits64(3), from_bits64(4))) == 5, "hypot subnormal 3-4-5")
+    assert(hypot(1.7976931348623157e308, 1.7976931348623157e308) == inf, "hypot overflow")
+    assert(bits64(hypot(1.0e308, 1.0e308)) == 0x7fe92c80954c51f5, "hypot large")
+    assert(bits64(hypot(1.0, 1.0e-300)) == 0x3ff0000000000000, "hypot tiny leg")
+}
+
+test "hypot f32" {
+    const inf32 = f32(1.0 / 0.0)
+    const nan32 = f32(0.0 / 0.0)
+    assert(hypot_f32(f32(3.0), f32(4.0)) == f32(5.0), "hypot f32 3-4-5")
+    assert(bits32(hypot_f32(f32(-0.0), f32(-0.0))) == 0, "hypot f32 zeros")
+    assert(hypot_f32(inf32, nan32) == inf32, "hypot f32 inf nan")
+    assert(hypot_f32(nan32, inf32) == inf32, "hypot f32 nan inf")
+    assert(hypot_f32(nan32, f32(1.0)) != hypot_f32(nan32, f32(1.0)), "hypot f32 nan")
+    assert(bits32(hypot_f32(f32(1.0), f32(1.0))) == 0x3fb504f3, "hypot f32 1 1")
+    assert(bits32(hypot_f32(from_bits32(3), from_bits32(4))) == 5, "hypot f32 subnormal")
+    assert(hypot_f32(f32(3.4028235e38), f32(3.4028235e38)) == inf32, "hypot f32 overflow")
+}

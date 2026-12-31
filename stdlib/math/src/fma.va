@@ -1,0 +1,468 @@
+/// math package: fused multiply-add.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT):
+/// `math/fma.rs` selects the generic implementation per width, so
+/// f64 uses `math/generic/fma.rs` (musl `src/math/fma.c`, ported
+/// to a generic Rust algorithm in 2025) and f32 uses
+/// `math/generic/fma_wide.rs` (musl `src/math/fmaf.c`), which
+/// widens to f64 and fixes the double-rounding halfway case.
+/// Public names are thin wrappers: f64 bare, f32 with the `_f32`
+/// type suffix. The result is `(x * y) + z` rounded once, as if
+/// computed with infinite precision.
+///
+/// Deviations, none of which change the returned value:
+/// - Upstream returns an FpResult carrying status flags
+///   (underflow/inexact); VA has no observable FP flags, so only
+///   the value is returned. The underflow bookkeeping in the
+///   generic algorithm is dropped with the flags.
+/// - The status-adjustment branch in `fma_wide.rs` is unreachable
+///   upstream (its own comment says so) and is dropped.
+/// - Only round-to-nearest exists in VA, matching the public
+///   upstream entry points; directed-rounding variants are not
+///   ported. Architecture implementations are skipped; the
+///   generic paths above are the port.
+const traits = @import("./support/traits")
+const wide = @import("./support/wide")
+const basic = @import("./basic")
+const exponent = @import("./exponent")
+
+fn bool_to_i(I: type, cond: bool): I {
+    if cond { return 1 }
+    return 0
+}
+
+/// Full widening multiply of the same-width unsigned integers,
+/// returned as `[lo, hi]`. Upstream `widen_mul().lo_hi()` over a
+/// double-width integer; VA has no u128, so the f64 case goes
+/// through the support wide-integer module.
+fn widen_mul_lo_hi(T: type, I: type, a: I, b: I): [I, I] {
+    if @size_of(T) == 8 {
+        const p = wide.u128_mul_wide_u64(u64(a), u64(b))
+        return [I(p.lo), I(p.hi)]
+    }
+    const p = u64(a) * u64(b)
+    return [I(p), I(p >> 32)]
+}
+
+/// Scale by `2^e` through the exponent family's `scalbn`, which
+/// is what upstream calls at the end of the generic algorithm.
+fn scalbn_t(T: type, r: T, e: i32): T {
+    if @size_of(T) == 8 { return T(exponent.scalbn(f64(r), e)) }
+    return T(exponent.scalbn_f32(f32(r), e))
+}
+
+/// Representation of a float that has handled subnormals,
+/// upstream `Norm`.
+fn Norm(T: type, I: type): type {
+    return struct { m: I, e: i32, neg: bool }
+}
+
+fn norm_from_float(T: type, I: type, x: T): Norm(T, I) {
+    const bits = i32(@size_of(T)) * 8
+    const exp_unbias = traits.exp_bias(T) + traits.sig_bits(T) + 1
+    var ix = traits.to_bits(T, I, x)
+    var e = traits.ex(T, I, x)
+    const neg = traits.is_sign_negative(T, I, x)
+    if e == 0 {
+        // Normalize subnormals by multiplication.
+        const scale_i = bits - 1
+        const scale_f = traits.from_parts(T, I, false, scale_i + traits.exp_bias(T), I(0))
+        const scaled = x * scale_f
+        ix = traits.to_bits(T, I, scaled)
+        e = traits.ex(T, I, scaled)
+        if e == 0 {
+            // If the exponent is still zero, the input was zero.
+            // Artificially set this value such that the final `e`
+            // will exceed the zero/inf/NaN threshold below.
+            e = 1 << bits - traits.sig_bits(T) - 1
+        } else {
+            // Otherwise, account for the scaling we just did.
+            e = e - scale_i
+        }
+    }
+    e = e - exp_unbias
+    // Absolute value, set the implicit bit, and shift to create a
+    // guard bit. The normalized significand `m` and exponent `e`
+    // satisfy `m * 2^e = |x|`; 1.0 normalizes as `m = 1 << 53`
+    // and `e = -53` at f64.
+    ix = ix & traits.sig_mask(T, I)
+    ix = ix | traits.implicit_bit(T, I)
+    ix = ix << 1
+    return { m: ix, e: e, neg: neg }
+}
+
+/// True if the value was zero, infinity, or NaN. Values greater
+/// than the threshold had a saturated exponent (infinity or
+/// NaN), or were zero and had the exponent adjusted past it.
+fn norm_is_zero_nan_inf(T: type, I: type, n: Norm(T, I)): bool {
+    const exp_unbias = traits.exp_bias(T) + traits.sig_bits(T) + 1
+    return n.e >= traits.exp_sat(T) - exp_unbias
+}
+
+/// True only for zero: the only exponent that strictly exceeds
+/// the threshold is the sentinel value for zero.
+fn norm_is_zero(T: type, I: type, n: Norm(T, I)): bool {
+    const exp_unbias = traits.exp_bias(T) + traits.sig_bits(T) + 1
+    return n.e > traits.exp_sat(T) - exp_unbias
+}
+
+/// Fused multiply-add that works when there is not a larger
+/// float size available, upstream `generic/fma.rs`. `S` is the
+/// signed integer of the same width as `T`/`I`.
+#[inline(always)]
+pub(package) fn fma_impl(T: type, I: type, S: type, x: T, y: T, z: T): T {
+    const one: I = 1
+    const zero: I = 0
+    const sbits = i32(@size_of(T)) * 8
+
+    // Normalize such that the top of the mantissa is zero and we
+    // have a guard bit.
+    const nx = norm_from_float(T, I, x)
+    const ny = norm_from_float(T, I, y)
+    const nz = norm_from_float(T, I, z)
+
+    if norm_is_zero_nan_inf(T, I, nx) || norm_is_zero_nan_inf(T, I, ny) {
+        // Value will overflow, defer to non-fused operations.
+        return x * y + z
+    }
+    if norm_is_zero_nan_inf(T, I, nz) {
+        if norm_is_zero(T, I, nz) {
+            // Empty add component means we only need to multiply.
+            return x * y
+        }
+        // `z` is NaN or infinity, which sets the result.
+        return z
+    }
+
+    // Multiply: r = x * y, as the double-width pair (rhi, rlo).
+    const prod = widen_mul_lo_hi(T, I, nx.m, ny.m)
+    var rlo = prod.0
+    var rhi = prod.1
+
+    // Exponent result of multiplication.
+    var e = nx.e + ny.e
+    // Needed shift to align `z` to the multiplication result.
+    var d = nz.e - e
+
+    // Scale `z`. Shift `z <<= kz`, `r >>= kr`, so `kz + kr == d`,
+    // set `e = e + kr` (== ez - kz).
+    var zhi: I = 0
+    var zlo: I = 0
+    if d > 0 {
+        // The magnitude of `z` is larger than `x * y`.
+        if d < sbits {
+            // Maximum shift of one `BITS` means shifted `z` will
+            // fit into `2 * BITS`. Shift it into `(zhi, zlo)`. No
+            // exponent adjustment necessary.
+            zlo = nz.m << d
+            zhi = nz.m >> sbits - d
+        } else {
+            // Shift larger than `BITS`, `z` only needs the top
+            // half `zhi`. Place it there (acts as a shift by
+            // `BITS`).
+            zlo = zero
+            zhi = nz.m
+            d = d - sbits
+            // `z`'s exponent is large enough that it now needs
+            // to be taken into account.
+            e = nz.e - sbits
+            if d == 0 {
+                // Exactly `BITS`, nothing to do.
+            } else if d < sbits {
+                // Remaining shift fits within `BITS`. Leave `z`
+                // in place, shift `x * y`. Set the sticky bit
+                // from the bits of `rlo` shifted out.
+                const sticky = bool_to_i(I, rlo << sbits - d != zero)
+                rlo = rhi << sbits - d | rlo >> d | sticky
+                rhi = rhi >> d
+            } else {
+                // `z`'s magnitude is enough that `x * y` is
+                // irrelevant. It was nonzero, so set the sticky
+                // bit.
+                rlo = one
+                rhi = zero
+            }
+        }
+    } else {
+        // `z`'s magnitude once shifted fits entirely within `zlo`.
+        zhi = zero
+        d = -d
+        if d == 0 {
+            // No shift needed.
+            zlo = nz.m
+        } else if d < sbits {
+            // Shift so `nz.m` fits into `zlo`.
+            const sticky = bool_to_i(I, nz.m << sbits - d != zero)
+            zlo = nz.m >> d | sticky
+        } else {
+            // Would be entirely shifted out, only set the sticky
+            // bit.
+            zlo = one
+        }
+    }
+
+    // Addition.
+    var neg = nx.neg != ny.neg
+    const samesign = neg == nz.neg
+    var rhi_nonzero = true
+    if samesign {
+        // r += z
+        rlo = rlo +% zlo
+        rhi = rhi + zhi + bool_to_i(I, rlo < zlo)
+    } else {
+        // r -= z
+        const borrow = rlo < zlo
+        rlo = rlo -% zlo
+        rhi = rhi -% (zhi +% bool_to_i(I, borrow))
+        if rhi >> sbits - 1 != zero {
+            // Negative result: negate the pair and flip the sign.
+            // Signed wrapping negation has the same bits as
+            // unsigned wrapping negation.
+            rlo = zero -% rlo
+            rhi = zero -% rhi - bool_to_i(I, rlo != zero)
+            neg = !neg
+        }
+        rhi_nonzero = rhi != zero
+    }
+
+    // Construct result. Shift result into `rhi`, left-aligned;
+    // the last bit is sticky.
+    if rhi_nonzero {
+        // Need to shift both `rhi` and `rlo` into the result.
+        e = e + sbits
+        d = i32(@clz(rhi)) - 1
+        rhi = rhi << d | rlo >> sbits - d
+        // Update sticky.
+        rhi = rhi | bool_to_i(I, rlo << d != zero)
+    } else if rlo != zero {
+        // `rhi` is zero, `rlo` is the entire result and needs to
+        // be shifted.
+        d = i32(@clz(rlo)) - 1
+        if d < 0 {
+            // Shift and set sticky.
+            rhi = rlo >> 1 | rlo & one
+        } else { rhi = rlo << d }
+    } else {
+        // Exact +/- 0.0.
+        return x * y + z
+    }
+    e = e - d
+
+    // Use int-to-float conversion to populate the significand.
+    // `i` is in [1 << (BITS - 2), (1 << (BITS - 1)) - 1], so the
+    // signed view is positive and negation cannot overflow.
+    var i: S = @bit_cast(rhi)
+    if neg { i = -i }
+    // `|r|` is in [0x1p62, 0x1p63] for f64.
+    var r: T = T(i)
+
+    // Account for subnormal and rounding. Unbiased exponent for
+    // the maximum value of `r`.
+    const max_pow = sbits - 1 + traits.exp_bias(T)
+    if e < -(max_pow - 2) {
+        // Result is subnormal before rounding.
+        if e == -(max_pow - 1) {
+            var c = traits.from_parts(T, I, false, max_pow, zero)
+            if neg { c = -c }
+            if r == c {
+                // Min normal after rounding.
+                const min_normal = traits.from_parts(T, I, false, 1, zero)
+                return basic.copysign_impl(T, I, min_normal, r)
+            }
+            if rhi << traits.sig_bits(T) + 1 != zero {
+                // Account for truncated bits. One bit will be
+                // lost in the `scalbn` call, add another top bit
+                // to avoid double rounding if inexact.
+                const iu = rhi >> 1 | rhi & one | one << sbits - 2
+                i = @bit_cast(iu)
+                if neg { i = -i }
+                r = T(i)
+                // Remove the top bit.
+                const two: T = 2.0
+                r = two * r - c
+            }
+        } else {
+            // Only round once when scaled.
+            d = sbits - traits.sig_bits(T) - 2
+            const sticky = bool_to_i(I, rhi << sbits - d != zero)
+            const iu = (rhi >> d | sticky) << d
+            i = @bit_cast(iu)
+            if neg { i = -i }
+            r = T(i)
+        }
+    }
+
+    // Use our exponent to scale the final value.
+    return scalbn_t(T, r, e)
+}
+
+/// Fma when a hardware-backed larger float type is available,
+/// upstream `generic/fma_wide.rs` at f32 widening to f64. f64
+/// has enough precision to represent the f32 product in its
+/// entirety, except for double rounding in the halfway case,
+/// which the error term below resolves.
+fn fma_wide_f32(x: f32, y: f32, z: f32): f32 {
+    const xy = f64(x) * f64(y)
+    const result = xy + f64(z)
+    var ui = traits.to_bits(f64, u64, result)
+    const re = traits.ex(f64, u64, result)
+    const zb = f64(z)
+
+    const prec_diff = traits.sig_bits(f64) - traits.sig_bits(f32)
+    const excess_prec = ui & (u64(1) << prec_diff) - 1
+    const halfway = u64(1) << prec_diff - 1
+
+    // Common case: the larger precision is fine if this is not
+    // a halfway case, or the result is NaN, or the result is
+    // exact. (Round-to-nearest only, as upstream's public entry
+    // point; the unreachable status branch is dropped.)
+    if excess_prec != halfway || re == traits.exp_sat(f64) ||
+        result - xy == zb && result - zb == xy { return f32(result) }
+
+    const neg = ui >> 63 != 0
+    var err = zb - result + xy
+    if neg == (zb > xy) { err = xy - result + zb }
+    if neg == (err < 0.0) { ui = ui + 1 } else { ui = ui - 1 }
+    return f32(traits.from_bits(f64, u64, ui))
+}
+
+/// Fused multiply-add: `(x * y) + z` rounded once.
+pub fn fma(x: f64, y: f64, z: f64): f64 {
+    return fma_impl(f64, u64, i64, x, y, z)
+}
+pub fn fma_f32(x: f32, y: f32, z: f32): f32 {
+    return fma_wide_f32(x, y, z)
+}
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+fn from_bits64(b: u64): f64 {
+    const v: f64 = @bit_cast(b)
+    return v
+}
+
+fn from_bits32(b: u32): f32 {
+    const v: f32 = @bit_cast(b)
+    return v
+}
+
+test "fma" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    const max64 = 1.7976931348623157e308
+    const min_normal64 = 2.2250738585072014e-308
+    const min_sub64 = from_bits64(1)
+    // Upstream simple and sign cases.
+    assert(fma(0.0, 0.0, 0.0) == 0.0 && fma(1.0, 1.0, 0.0) == 1.0, "fma simple")
+    assert(fma(1.0, 0.0, 1.0) == 1.0 && fma(1.0, 1.0, 1.0) == 2.0, "fma simple 2")
+    assert(bits64(fma(1.0, 1.0, -1.0)) == 0, "fma exact zero sign")
+    assert(bits64(fma(1.0, -1.0, 1.0)) == 0, "fma exact zero sign 2")
+    assert(fma(1.0, -1.0, -1.0) == -2.0 && fma(-1.0, -1.0, 1.0) == 2.0, "fma signs")
+    assert(bits64(fma(-1.0, -1.0, -1.0)) == 0, "fma exact zero sign 3")
+    assert(bits64(fma(-0.0, 1.0, 0.0)) == 0, "fma -0 + +0 is +0")
+    assert(bits64(fma(-0.0, 1.0, -0.0)) == 0x8000000000000000, "fma -0 + -0 is -0")
+    // Upstream roundtrip cases.
+    assert(fma(max64, 1.0, 0.0) == max64, "fma max")
+    assert(fma(max64, max64, 1.0) == inf, "fma overflow to inf")
+    assert(bits64(fma(max64, 1.0, -max64)) == 0, "fma max cancel")
+    assert(bits64(fma(-max64, 1.0, max64)) == 0, "fma max cancel neg")
+    assert(bits64(fma(min_normal64, 1.0, -min_normal64)) == 0, "fma min normal cancel")
+    assert(bits64(fma(min_sub64, 1.0, -min_sub64)) == 0, "fma min subnormal cancel")
+    // Exact nonzero result rounding to zero takes its sign.
+    assert(bits64(fma(min_sub64, min_sub64, 0.0)) == 0, "fma tiny product +0")
+    assert(bits64(fma(min_sub64, -min_sub64, 0.0)) == 0x8000000000000000, "fma tiny product -0")
+    assert(bits64(fma(-min_sub64, -min_sub64, 0.0)) == 0, "fma tiny product +0 neg")
+    // Upstream underflow cases (value only; status dropped).
+    assert(
+        bits64(fma(0x1.0p-1070, 0x1.0p-1070, 0x1.ffffffffffffp-1023)) ==
+            bits64(0x0.ffffffffffff8p-1022),
+        "fma underflow boundary",
+    )
+    assert(fma(0x1.0p-1070, 0x1.0p-1070, -0x1.0p-1022) == -0x1.0p-1022, "fma underflow 2")
+    // Upstream sticky-after-shift regression: x * y = 1 + 2^-78,
+    // just above a rounding tie when added to z.
+    const sx = 0x1.0000004p+0
+    const sy = 0x1.ffffff8000002p-1
+    const sz = 0x1p+53
+    const snext = 0x1.0000000000001p+53
+    assert(fma(sx, sy, sz) == snext, "fma sticky")
+    assert(fma(-sx, sy, -sz) == -snext, "fma sticky neg")
+    assert(fma(sx, sy, -snext) == -sz, "fma sticky cancel")
+    assert(fma(-sx, sy, snext) == sz, "fma sticky cancel neg")
+    assert(
+        fma(-0x1.f870e3619b278p+3, -0x1.03d60ep+0, -0x1.fbd2f3eb1057ep+57) ==
+            -0x1.fbd2f3eb1057dp+57,
+        "fma sticky reproducer",
+    )
+    // Upstream regression cases.
+    assert(
+        fma(-2.220446049250313e-16, -2.220446049250313e-16, -2.220446049250313e-16) ==
+            -2.2204460492503126e-16,
+        "fma segfault case 1",
+    )
+    assert(fma(-0.992, -0.992, -0.992) == -0.007936000000000007, "fma segfault case 2")
+    assert(fma(-(1.0 - 2.220446049250313e-16), -max64, -max64) == -3991680619069439e277, "fma sbb")
+    assert(
+        bits64(fma(1.1102230246251565e-16, -9.812526705433188e-305, 1.0894e-320)) == 0,
+        "fma underflow to zero",
+    )
+    // Special values.
+    assert(fma(inf, 2.0, 1.0) == inf && fma(2.0, 3.0, inf) == inf, "fma inf")
+    assert(fma(inf, 0.0, 1.0) != fma(inf, 0.0, 1.0), "fma inf * 0 is nan")
+    assert(fma(inf, 2.0, -inf) != fma(inf, 2.0, -inf), "fma inf - inf is nan")
+    assert(fma(nan, 2.0, 1.0) != fma(nan, 2.0, 1.0), "fma nan")
+    assert(fma(2.0, 3.0, nan) != fma(2.0, 3.0, nan), "fma z nan")
+    // Correctly rounded spot checks: exact product needs the
+    // fused rounding, unfused x * y + z differs.
+    assert(
+        bits64(fma(1.0000000000000002, 1.0000000000000002, -1.0)) == 0x3cc0000000000000,
+        "fma fused rounding",
+    )
+    assert(
+        fma(0x1.0000000000001p+0, 0x1.0000000000001p+0, -0x1.0000000000002p+0) == 0x1p-104,
+        "fma exact residual",
+    )
+}
+
+test "fma f32" {
+    const inf32 = f32(1.0 / 0.0)
+    const max32 = f32(3.4028235e38)
+    const min_sub32 = from_bits32(1)
+    assert(fma_f32(f32(1.0), f32(1.0), f32(1.0)) == f32(2.0), "fma f32 simple")
+    assert(bits32(fma_f32(f32(1.0), f32(1.0), f32(-1.0))) == 0, "fma f32 zero sign")
+    assert(bits32(fma_f32(f32(-0.0), f32(1.0), f32(-0.0))) == 0x80000000, "fma f32 -0")
+    assert(fma_f32(max32, f32(1.0), f32(0.0)) == max32, "fma f32 max")
+    assert(fma_f32(max32, max32, f32(1.0)) == inf32, "fma f32 overflow")
+    assert(bits32(fma_f32(max32, f32(1.0), -max32)) == 0, "fma f32 max cancel")
+    assert(bits32(fma_f32(min_sub32, -min_sub32, f32(0.0))) == 0x80000000, "fma f32 tiny -0")
+    // Upstream issue 263.
+    assert(
+        bits32(
+            fma_f32(from_bits32(1266679807), from_bits32(1300234242), from_bits32(1115553792)),
+        ) ==
+            1501560833,
+        "fma f32 issue 263",
+    )
+    assert(
+        fma_f32(inf32, f32(0.0), f32(1.0)) != fma_f32(inf32, f32(0.0), f32(1.0)),
+        "fma f32 inf * 0 nan",
+    )
+    // Halfway double-rounding case for the wide path: exact
+    // result sits just above the f32 midpoint, so it must round
+    // up even though the f64 intermediate lands on the midpoint.
+    assert(
+        bits32(
+            fma_f32(from_bits32(0x46ffffff), from_bits32(0x47000001), from_bits32(0x37000001)),
+        ) ==
+            0x4e800001,
+        "fma f32 halfway",
+    )
+}
