@@ -439,6 +439,21 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
     | None -> (
         match origin with
         | Some (("panic" | "assert" | "debug_assert") as name) ->
+            (* Panic/assert failure unwinds through cleanup like a call.
+               In defer/unwind code the flag may already be set and a
+               passing assert must not re-trigger unwinding, so load
+               the before state before setting it. *)
+            let was_clear =
+              if S.flag_may_be_set st then (
+                let flag = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
+                let was_clear = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag);
+                Some was_clear)
+              else None
+            in
             S.emit_panic_loc st;
             let fn_args = S.fn_name_args st in
             (match (name, args) with
@@ -471,21 +486,6 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
             | _ -> ());
             st.S.aliases <-
               (result.Mir.vid, T.zero ctx result.Mir.vty) :: st.S.aliases;
-            (* Panic/assert failure unwinds through cleanup like a call.
-               In defer/unwind code the flag may already be set and a
-               passing assert must not re-trigger unwinding, so the
-               before state is loaded there; elsewhere it is clear. *)
-            let was_clear =
-              if S.flag_may_be_set st then (
-                let flag = S.fresh st in
-                S.line st
-                  (Printf.sprintf "  %s = load i32, ptr @__va_panic_flag" flag);
-                let was_clear = S.fresh st in
-                S.line st
-                  (Printf.sprintf "  %s = icmp eq i32 %s, 0" was_clear flag);
-                Some was_clear)
-              else None
-            in
             S.call_panic_check st was_clear unwind
         | Some _ | None ->
             let sig_ = signature_of callee result args in
