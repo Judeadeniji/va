@@ -1413,7 +1413,7 @@ pub fn j0(x_in: f64): f64 {
     var z: f64 = 0.0
     var r: f64 = 0.0
     var s: f64 = 0.0
-    var ix: u32 = high_word(x) & 0x7fffffff
+    const ix: u32 = high_word(x) & 0x7fffffff
     // j0(+-inf) = 0, j0(nan) = nan.
     if ix >= 0x7ff00000 {
         return 1.0 / (x * x)

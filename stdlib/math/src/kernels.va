@@ -8,8 +8,8 @@
 /// f64 argument and return f32, as upstream, because the f32 trig
 /// functions reduce in double precision. `rem_pio2` returns
 /// [n, y0, y1] with y0 + y1 = x - n*pi/2; `rem_pio2f` returns
-/// [n, y]. `rem_pio2_large` writes its result into the caller's
-/// slice and returns n mod 8, as upstream.
+/// [n, y]. `rem_pio2_large` returns [n mod 8, y0, y1, y2] as a tuple
+/// where upstream writes y into the caller's slice; same values.
 ///
 /// Deviations: upstream `force_eval` flag-raising evaluations are
 /// dropped (VA has no observable FP flags, no result difference).
@@ -909,7 +909,8 @@ const PIO2_CHUNKS: [8]f64 = [
     2.16741683877804819444e-51,
 ]
 
-pub(package) fn rem_pio2_large(x: []const f64, y: []f64, e0: i32, prec: i32): i32 {
+pub(package) fn rem_pio2_large(x: []const f64, e0: i32, prec: i32): [i32, f64, f64, f64] {
+    var y: [3]f64 = [0.0, 0.0, 0.0]
     const x1p24: f64 = @bit_cast(u64(0x4170000000000000))
     const x1p_24: f64 = @bit_cast(u64(0x3e70000000000000))
     const nx = i32(x.len)
@@ -1185,7 +1186,7 @@ pub(package) fn rem_pio2_large(x: []const f64, y: []f64, e0: i32, prec: i32): i3
             y[2] = -fw
         }
     }
-    return n & 7
+    return [n & 7, y[0], y[1], y[2]]
 }
 
 // rem_pio2: remainder of x modulo pi/2 in y0+y1, using
@@ -1321,10 +1322,9 @@ pub(package) fn rem_pio2(x: f64): [i32, f64, f64] {
     // Skip zero terms; first term is nonzero.
     var i: i32 = 2
     while i != 0 && tx[i] == 0.0 { i -= 1 }
-    var ty: [3]f64 = [0.0, 0.0, 0.0]
-    const n = rem_pio2_large(tx[0..i + 1], ty[0..3], i32(ix >> 20) - (0x3ff + 23), 1)
-    if sign != 0 { return [-n, -ty[0], -ty[1]] }
-    return [n, ty[0], ty[1]]
+    const r = rem_pio2_large(tx[0..i + 1], i32(ix >> 20) - (0x3ff + 23), 1)
+    if sign != 0 { return [-r.0, -r.1, -r.2] }
+    return [r.0, r.1, r.2]
 }
 
 // rem_pio2f: remainder of x modulo pi/2 in double precision,
@@ -1354,12 +1354,11 @@ pub(package) fn rem_pio2f(x: f32): [i32, f64] {
     const sign = xb >> 31 != 0
     const e0 = i32(ix >> 23) - (0x7f + 23)
     var tx: [1]f64 = [0.0]
-    var ty: [1]f64 = [0.0]
     const scaled: f32 = @bit_cast(ix - u32(e0 << 23))
     tx[0] = f64(scaled)
-    const n = rem_pio2_large(tx[0..1], ty[0..1], e0, 0)
-    if sign { return [-n, -ty[0]] }
-    return [n, ty[0]]
+    const r = rem_pio2_large(tx[0..1], e0, 0)
+    if sign { return [-r.0, -r.1] }
+    return [r.0, r.1]
 }
 
 fn bits32(x: f32): u32 {

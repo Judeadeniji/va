@@ -753,7 +753,7 @@ pub fn exp2m1(x: f64): f64 {
             const xs = x * 0x1p106
             const pair = a_mul64(EXP2M1_LN2H, xs)
             var hi = pair.0
-            var lo = fma64(EXP2M1_LN2L, xs, pair.1)
+            const lo = fma64(EXP2M1_LN2L, xs, pair.1)
             var h2 = hi + lo
             h2 = h2 * 0x1p-106
             hi = fma64(-h2, 0x1p106, hi) + lo
@@ -841,7 +841,7 @@ fn exp2m1_fast_tiny(x: f64): [f64, f64, f64] {
     const x2 = x * x
     const x4 = x2 * x2
     var c8 = fma64(EXP2M1_P[10], x, EXP2M1_P[9])
-    var c6 = fma64(EXP2M1_P[8], x, EXP2M1_P[7])
+    const c6 = fma64(EXP2M1_P[8], x, EXP2M1_P[7])
     var c4 = fma64(EXP2M1_P[6], x, EXP2M1_P[5])
     c8 = fma64(EXP2M1_P[11], x2, c8)
     c4 = fma64(c6, x2, c4)
@@ -966,7 +966,7 @@ fn exp2m1_q2(zh: f64, zl: f64): [f64, f64] {
     q = fma64(q, z, EXP2M1_Q2[6])
     q = fma64(q, z, EXP2M1_Q2[5])
     var pair = a_mul64(q, z)
-    var sum = fast_two_sum64(EXP2M1_Q2[3], pair.0)
+    const sum = fast_two_sum64(EXP2M1_Q2[3], pair.0)
     const lo = pair.1 + (sum.1 + EXP2M1_Q2[4])
     pair = [sum.0, lo]
     var idx: usize = 2
