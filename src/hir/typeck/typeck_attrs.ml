@@ -53,6 +53,20 @@ let validate_attributes ctx ~position (attrs : Ast.attribute list) =
          ^ "] is recognized but not yet implemented; refusing to ignore it")
       in
       match (position, name) with
+      | ( ("struct" | "enum" | "fn" | "type alias" | "binding" | "test" | "item"),
+          "must_consume" ) ->
+          (* Shape and finisher checks need the whole module; they run
+             in Typeck_must_consume after items are checked. *)
+          ()
+      | _, "must_consume" ->
+          error ctx "E0523" attr.aspan
+            ("#[must_consume] is not allowed on " ^ position
+           ^ ": declare it on a struct, an enum, or a type function returning \
+              one")
+      | _ when attr.anamed <> [] ->
+          bad_args
+            ("attribute #[" ^ name
+           ^ "] does not take named arguments like `key = value`")
       | "struct", "synchronized" ->
           if attr.aargs <> [] then bad_args "#[synchronized] takes no arguments"
           else if not (T.is_stdlib_module ctx.module_name) then

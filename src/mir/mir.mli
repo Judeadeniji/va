@@ -174,6 +174,7 @@ type module_ = {
   mglobals : global list;
   mdecls : type_decl list;
   mlink_libs : string list;
+  mmust_consume : Hir.must_consume_decl list;
   msynchronized : string list list;
 }
 

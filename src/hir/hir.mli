@@ -270,11 +270,22 @@ type member = {
   mem_guard : (int * ty) option;
 }
 
+type must_consume_decl = {
+  mc_path : string list;
+      (** Defining-module identity plus type name, e.g. [["fs"; "File"]]. *)
+  mc_finishers : string list;
+      (** Methods listed in [using = [...]], in declaration order. *)
+}
+(** A validated #[must_consume(using = [...])] declaration. Carried as module
+    metadata so MIR flow checking can read it in a later gate; nothing reads it
+    yet. *)
+
 type module_ = {
   mname : string;
   mitems : item list;
   mexports : member list;
   mwarnings : Va_base.Diagnostic.t list;
+  mmust_consume : must_consume_decl list;
   msynchronized : string list list;
 }
 

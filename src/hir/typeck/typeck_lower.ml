@@ -400,6 +400,11 @@ let lower_file checker ~target ~name ?(user_modules = [])
      environment so importers can instantiate them; imported templates
      (direct, re-exported, private helpers) join the same expansion. *)
   let own_templates = pruned.fitems in
+  (* Validate #[must_consume] before generic expansion removes type
+     function declarations; the metadata travels with the module. *)
+  let must_consume_decls =
+    Typeck_must_consume.validate ctx_base own_templates
+  in
   let own_template_env =
     let member_names =
       List.filter_map
@@ -883,5 +888,6 @@ let lower_file checker ~target ~name ?(user_modules = [])
         mitems = items;
         mexports;
         mwarnings = diagnostics ctx;
+        mmust_consume = must_consume_decls;
         msynchronized = ctx.synchronized_types;
       }

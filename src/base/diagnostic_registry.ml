@@ -233,6 +233,22 @@ let registry =
        owner cannot move while the view may still be used. Finish the owner \
        here with `unsafe { owner.deinit() }` after the view's last use, or \
        move the owner before taking the view." );
+    ( "E0520",
+      "This #[must_consume] declaration is malformed. Write it as \
+       #[must_consume(using = [close])], listing at least one method that \
+       finishes the value, each name once." );
+    ( "E0521",
+      "A method listed in #[must_consume(using = [...])] does not exist as a \
+       method on that type in its defining module. Define the finisher with \
+       the type, or list a method that exists." );
+    ( "E0522",
+      "A method listed in #[must_consume(using = [...])] cannot finish this \
+       type: its receiver must be self: T or self: *T for the annotated type, \
+       for every instantiation of a generic type." );
+    ( "E0523",
+      "#[must_consume] can only be declared on a struct, an enum, or a type \
+       function returning one. An alias is another name for the original type, \
+       so declare it where that type is defined." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

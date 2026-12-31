@@ -323,5 +323,6 @@ let lower_module ~bind_pattern ~lower_block target (m : Hir.module_) :
     mglobals = globals;
     mdecls = decls;
     mlink_libs;
+    mmust_consume = m.Hir.mmust_consume;
     msynchronized = m.Hir.msynchronized;
   }
