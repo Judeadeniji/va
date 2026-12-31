@@ -33,30 +33,30 @@ fn failing_should_fail(self: *FailingAllocator): bool {
 fn failing_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
     if len == 0 {
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
-    var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    const self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     if self.dead { return mem.AllocError.OutOfMemory }
     if failing_should_fail(self) { return mem.AllocError.OutOfMemory }
-    var backing = self.backing
+    const backing = self.backing
     return unsafe { mem.allocator_raw_alloc(backing, len, align) }
 }
 
 fn failing_resize(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): bool {
-    var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    const self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     if self.dead { return false }
-    var backing = self.backing
+    const backing = self.backing
     return unsafe { mem.allocator_raw_resize(backing, buf, old, new, align) }
 }
 
 fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8 {
     if !mem.is_power_of_two(align) { return null }
-    var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    const self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     if self.dead { return null }
     if new == 0 {
         if old > 0 { failing_free(ctx, buf, old, align) }
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     if old == 0 {
@@ -65,7 +65,7 @@ fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[
         return fresh
     }
     // In-place growth allocates nothing and is never injected.
-    var backing = self.backing
+    const backing = self.backing
     if unsafe { mem.allocator_raw_resize(backing, buf, old, new, align) } {
         return buf
     }
@@ -76,11 +76,11 @@ fn failing_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[
 }
 
 fn failing_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
-    var self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
+    const self: *FailingAllocator = unsafe { @ptr_cast(ctx) }
     if self.dead { return }
-    var backing = self.backing
+    const backing = self.backing
     unsafe { mem.allocator_raw_free(backing, buf, len, align) }
-    return
+
 }
 
 /// The `mem.Allocator` view of this failing allocator. The view
@@ -109,7 +109,7 @@ pub fn FailingAllocator.failures(self: *FailingAllocator): usize {
 /// exhaustive OOM loop reuses one wrapper.
 pub fn FailingAllocator.set_fail_after(self: *FailingAllocator, fail_after: usize): void {
     self.fail_after = fail_after
-    return
+
 }
 
 /// Finish this failing allocator. Nothing is freed: allocations
@@ -123,42 +123,42 @@ pub fn FailingAllocator.deinit(self: *FailingAllocator): void {
     self.dead = true
     var zero_backing: mem.Allocator
     self.backing = zero_backing
-    return
+
 }
 
 test "failing allocator injects out of memory" {
     var storage: [4096]u8
     var fx = heap.fixed(storage[0..4096])
     var state = failing(fx.allocator(), 2)
-    var alloc = state.allocator()
-    var a = mem.alloc_slice(u8, alloc, 16)
+    const alloc = state.allocator()
+    const a = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(a), "first allocation succeeds")
-    var b = mem.alloc_slice(u8, alloc, 16)
+    const b = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(b), "second allocation succeeds")
-    var c = mem.alloc_slice(u8, alloc, 16)
+    const c = mem.alloc_slice(u8, alloc, 16)
     assert(@is_error(c), "third allocation fails")
-    var d = mem.alloc_slice(u8, alloc, 16)
+    const d = mem.alloc_slice(u8, alloc, 16)
     assert(@is_error(d), "later allocations keep failing")
     assert(state.allocations() == 2, "counts successes")
     assert(state.failures() == 2, "counts failures")
     // Empty allocations never reach the vtable and never fail.
-    var empty = mem.alloc_slice(u8, alloc, 0)
+    const empty = mem.alloc_slice(u8, alloc, 0)
     assert(!@is_error(empty), "empty allocation succeeds")
     // In-place resize is not injected.
     if !@is_error(b) {
-        var b_owned = b
-        var resized = unsafe { mem.resize_slice(u8, alloc, b_owned, 32) }
+        const b_owned = b
+        const resized = unsafe { mem.resize_slice(u8, alloc, b_owned, 32) }
         assert(resized != null, "resize last block not injected")
         if resized != null {
             // A moving remap counts as an allocation and fails,
             // leaving the original valid.
-            var moved = unsafe { mem.remap_slice(u8, alloc, resized.?, 8192) }
+            const moved = unsafe { mem.remap_slice(u8, alloc, resized.?, 8192) }
             assert(moved == null, "moving remap injected")
             assert(resized.?.len == 32, "original still valid")
         }
     }
     state.set_fail_after(100)
-    var e = mem.alloc_slice(u8, alloc, 16)
+    const e = mem.alloc_slice(u8, alloc, 16)
     assert(!@is_error(e), "raising the limit lets allocations succeed")
     unsafe { state.deinit() }
     unsafe { fx.deinit() }
