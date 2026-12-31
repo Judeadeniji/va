@@ -57,7 +57,7 @@ let recognize_loop defs fn (header : Mir.block) =
   if header.Mir.bname <> "for.header" || header.Mir.bparams <> [] then None
   else
     match header.Mir.bterm.Mir.tdesc with
-    | Mir.Branch (cond, body_bid, [], exit_bid, []) -> (
+    | Mir.Branch (cond, body_bid, [], exit_bid, [], _) -> (
         match (find_block fn body_bid, find_block fn exit_bid) with
         | Some body, Some _exit
           when body.Mir.bname = "for.body" && body.Mir.bparams = [] -> (
@@ -462,14 +462,14 @@ let version_loop ctx fn lp shape =
         let flag = load_slot db flag_slot in
         let decide =
           block decide_bid "checked.decide" db.instrs
-            (Mir.Branch (flag, fast_bid, [], lp.header.Mir.bid, []))
+            (Mir.Branch (flag, fast_bid, [], lp.header.Mir.bid, [], false))
         in
         emit_unit cb (Mir.Store (flag_slot, cond));
         (scan @ [ decide ], scan_bid)
   in
   let check =
     block check_bid "checked.check" cb.instrs
-      (Mir.Branch (cond, check_target, [], lp.header.Mir.bid, []))
+      (Mir.Branch (cond, check_target, [], lp.header.Mir.bid, [], false))
   in
   let blocks =
     List.map

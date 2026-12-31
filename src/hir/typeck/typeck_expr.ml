@@ -230,14 +230,6 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
                   "postfix `?` outside a function returning T | E");
             success
         | Hir.Ty_invalid -> Hir.Ty_invalid
-        | t
-          when match x.Ast.edesc with
-               | Ast.Expr_name [ id ] -> narrowing_active ctx env id.name
-               | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field)
-                 ->
-                   narrowing_active ctx env (id.name ^ "." ^ field.name)
-               | _ -> false ->
-            t
         | t ->
             error ctx "E0311" span
               ("postfix `?` on non-error-union type " ^ Hir_pp.ty_to_string t);
@@ -250,15 +242,6 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
         match hx.ety with
         | Hir.Ty_optional inner -> inner
         | Hir.Ty_invalid -> Hir.Ty_invalid
-        | t
-          when match x.Ast.edesc with
-               | Ast.Expr_name [ id ] -> narrowing_active ctx env id.name
-               | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field)
-                 ->
-                   narrowing_active ctx env (id.name ^ "." ^ field.name)
-               | _ -> false ->
-            (* Already narrowed past null by a check: .? is identity. *)
-            t
         | t ->
             error ctx "E0312" span
               ("`.?` unwrap on non-optional type " ^ Hir_pp.ty_to_string t);
@@ -338,6 +321,7 @@ let rec check checker ctx env ~expected (e : Ast.expr) : Hir.expr =
             ~layout:(Typeck_layout.layout_of_ast_ty ctx)
             ~offset:(Typeck_layout.offset_of_ast_ty ctx)
             ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
+            ~type_eq:(Typeck_mem_gate.type_eq_of_ast ctx)
             ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
             { Ast.edesc = Ast.Expr_comptime block; espan = span }
       with

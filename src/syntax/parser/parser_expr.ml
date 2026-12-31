@@ -27,6 +27,99 @@ let record_like st n =
       | _ -> false)
   | _ -> false
 
+(* Type comparison operands: [T == i32], [T == []u8], [*i32 == T].
+   A name is type-shaped when it is a primitive type name or starts
+   uppercase (the convention for types and type parameters). Composite
+   type syntax after [==]/[!=] is only read as a type when the left
+   side is already type-shaped, so ordinary value comparisons such as
+   [xs == [1, 2]] and [x == *p] keep their meaning. Full type syntax
+   on either side is always available through [@type_eq]. *)
+let primitive_type_name name =
+  List.mem name
+    [
+      "i8";
+      "i16";
+      "i32";
+      "i64";
+      "isize";
+      "u8";
+      "u16";
+      "u32";
+      "u64";
+      "usize";
+      "f32";
+      "f64";
+      "bool";
+      "char";
+      "str";
+      "void";
+      "type";
+    ]
+
+let type_shaped_name name =
+  primitive_type_name name
+  || (String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z')
+
+let rec type_shaped_expr (e : Ast.expr) =
+  match e.Ast.edesc with
+  | Ast.Expr_type _ -> true
+  | Ast.Expr_name [ id ] -> type_shaped_name id.Ast.name
+  | Ast.Expr_name path -> (
+      match List.rev path with
+      | last :: _ -> type_shaped_name last.Ast.name
+      | [] -> false)
+  | Ast.Expr_field (_, field) -> type_shaped_name field.Ast.name
+  | Ast.Expr_call (callee, _) -> type_shaped_expr callee
+  | Ast.Expr_unary (Ast.Deref, inner) -> type_shaped_expr inner
+  | _ -> false
+
+(* [*i32 == T]: the left side was parsed as a dereference. When the
+   operand is type-shaped, read the chain as a pointer type instead. *)
+let rec pointer_type_of_deref (e : Ast.expr) : Ast.expr option =
+  match e.Ast.edesc with
+  | Ast.Expr_unary (Ast.Deref, inner) -> (
+      let inner_ty =
+        match inner.Ast.edesc with
+        | Ast.Expr_type ty -> Some ty
+        | Ast.Expr_name path when type_shaped_expr inner ->
+            Some { Ast.tdesc = Ast.Ty_name path; tspan = inner.Ast.espan }
+        | _ -> (
+            match pointer_type_of_deref inner with
+            | Some { Ast.edesc = Ast.Expr_type ty; _ } -> Some ty
+            | _ -> None)
+      in
+      match inner_ty with
+      | Some ty ->
+          Some
+            (mk
+               (Ast.Expr_type
+                  { Ast.tdesc = Ast.Ty_pointer ty; tspan = e.Ast.espan })
+               e.Ast.espan)
+      | None -> None)
+  | _ -> None
+
+let rhs_starts_type st =
+  match S.peek_kind st with
+  | Token.Punct Token.Question -> true
+  | Token.Keyword (Token.Fn | Token.Struct) -> true
+  | Token.Punct Token.Star -> (
+      (* [*i32], [**i32], [*[]u8], [*?i32] are types; [*p] is a
+         dereference of a value. *)
+      match S.peek2_kind st with
+      | Token.Punct (Token.Star | Token.Question | Token.LBracket) -> true
+      | Token.Ident -> type_shaped_name (S.peek_at st 1).Token.lexeme
+      | _ -> false)
+  | Token.Punct Token.LBracket -> (
+      (* [[]u8], [[4]i32], [[*]u8] are types; [[1, 2]] is a list. *)
+      match S.peek2_kind st with
+      | Token.Punct Token.RBracket -> true
+      | Token.Punct Token.Star ->
+          S.peek_n_kind st 2 = Token.Punct Token.RBracket
+      | Token.Literal Token.Int ->
+          S.peek_n_kind st 2 = Token.Punct Token.RBracket
+      | _ -> false)
+  | _ -> false
+
 let rec parse_expr ps st min_bp =
   let lhs = parse_unary ps st in
   parse_binary ps st min_bp lhs
@@ -41,9 +134,21 @@ and parse_binary ps st min_bp lhs =
         S.skip_newlines st;
         (* Left-associative and non-associative operators both parse the
            right operand above their own binding power (D-SYN-6). *)
+        let lhs =
+          match op with
+          | `Bin (Ast.Eq | Ast.Not_eq) -> (
+              match pointer_type_of_deref lhs with
+              | Some ty_expr -> ty_expr
+              | None -> lhs)
+          | _ -> lhs
+        in
         let rhs =
           match op with
           | `Bin Ast.Is_type ->
+              let ty = ps.S.p_type st in
+              mk (Ast.Expr_type ty) ty.Ast.tspan
+          | `Bin (Ast.Eq | Ast.Not_eq)
+            when type_shaped_expr lhs && rhs_starts_type st ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
           | _ -> parse_expr ps st (bp + 1)
@@ -343,6 +448,9 @@ and parse_primary ps st =
         S.skip_newlines st);
       ignore (S.expect_punct st Token.RParen "`)` after expression");
       inner
+  | Token.Punct Token.Question ->
+      let ty = ps.S.p_type st in
+      mk (Ast.Expr_type ty) ty.Ast.tspan
   | Token.Punct Token.LBracket -> parse_list_or_cast ps st
   | Token.Punct Token.LBrace ->
       if record_like st 0 then parse_record ps st None
@@ -440,7 +548,17 @@ and parse_name_or_record ps st =
       ignore open_tok;
       ty
     in
-    if S.at_punct st Token.LBrace then (
+    if
+      S.at_punct st Token.LBrace
+      &&
+      match S.peek2_kind st with
+      | Token.Keyword
+          ( Token.Return | Token.If | Token.Switch | Token.While | Token.For
+          | Token.Break | Token.Continue | Token.Defer | Token.Errdefer
+          | Token.Var | Token.Const ) ->
+          false
+      | _ -> true
+    then (
       ignore (S.advance st);
       let rec lanes acc =
         S.skip_newlines st;
@@ -521,14 +639,19 @@ and parse_list_or_cast ps st =
   let is_cast =
     match (S.peek2_kind st, S.peek_n_kind st 2) with
     | Token.Punct Token.RBracket, Token.Ident -> true
+    | Token.Punct Token.RBracket, Token.Keyword Token.Const -> true
     | Token.Punct Token.RBracket, Token.Punct (Token.Star | Token.Question) ->
         true
     | Token.Punct Token.RBracket, Token.Punct Token.LBracket -> true
     | Token.Punct Token.Star, Token.Punct (Token.RBracket | Token.Colon) -> true
     | (Token.Literal _ | Token.Ident), Token.Punct Token.RBracket -> (
-        (* [[16]u8(bytes)] array-type conversion (D-TYP-12). *)
-        match (S.peek_n_kind st 3, S.peek_n_kind st 4) with
-        | Token.Ident, Token.Punct Token.LParen -> true
+        (* [[16]u8(bytes)] array-type conversion (D-TYP-12), and
+           [[2]i32] as a type argument: a list literal cannot be
+           followed by a type name, so this is unambiguous. *)
+        match S.peek_n_kind st 3 with
+        | Token.Ident -> true
+        | Token.Keyword Token.Const -> true
+        | Token.Punct (Token.Star | Token.Question | Token.LBracket) -> true
         | _ -> false)
     | _ -> false
   in
@@ -592,19 +715,25 @@ and parse_intrinsic ps st =
                 true
             | _ -> false
           in
+          (* [@type_eq(A, B)] takes a type on both sides. *)
+          let type_arg =
+            type_first || (name_text = "type_eq" && List.length acc < 2)
+          in
           match S.peek_kind st with
           | Token.Punct
               (Token.LBracket | Token.Star | Token.Question | Token.LBrace)
-            when acc = [] ->
+            when acc = [] || type_arg ->
               (* A leading [ or * starts a type only in first position;
                  later arguments are values, such as the @shuffle lane
-                 mask list. *)
+                 mask list. [@type_eq] is the exception: both of its
+                 arguments are types. *)
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
-          | Token.Keyword (Token.Fn | Token.Error) when acc = [] ->
+          | Token.Keyword (Token.Fn | Token.Error | Token.Struct)
+            when acc = [] || type_arg ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
-          | Token.Ident when type_first ->
+          | Token.Ident when type_arg ->
               let ty = ps.S.p_type st in
               mk (Ast.Expr_type ty) ty.Ast.tspan
           | _ -> parse_expr ps st 0

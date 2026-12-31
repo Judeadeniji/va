@@ -7,7 +7,7 @@ module T = Typeck_types
    interface, on every build:
 
    - every field is private;
-   - no pub method (or free function taking the type)
+   - no pub/pub(package) method (or free function taking the type)
      returns a pointer, slice, string view, function value, join
      handle, or an aggregate containing one, except the synchronized
      type itself, another synchronized type, a sync/atomic handle, or
@@ -186,7 +186,7 @@ let rec tainted env (e : Hir.expr) =
       match List.rev block.bstmts with
       | { Hir.sdesc = Hir.Stmt_expr last; _ } :: _ -> tainted env last
       | _ -> false)
-  | Hir.Expr_if (_, _, then_block, else_branch) -> (
+  | Hir.Expr_if (_, _, then_block, else_branch, _) -> (
       tainted env
         { Hir.ety = e.ety; edesc = Hir.Expr_block then_block; espan = e.espan }
       ||

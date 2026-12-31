@@ -435,7 +435,7 @@ and transform_value_binding ops st depth subst locals (binding : Ast.binding)
         match
           Typeck_comptime.eval_result ~consts:st.consts ~fns:st.fn_decls
             ~layout:(ops.layout st) ~offset:st.offset ~type_pred:st.type_pred
-            transformed
+            ~type_eq:(ast_type_eq st) transformed
         with
         | Ok value ->
             if value_nodes value > max_value_nodes then (

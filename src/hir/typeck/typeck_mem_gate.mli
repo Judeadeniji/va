@@ -27,6 +27,11 @@ val intrinsic_value : ctx -> string -> Hir.ty -> bool
 val type_pred_of_ast : ctx -> string -> Va_syntax.Ast.ty -> bool option
 (** Comptime-evaluator callback form of the two intrinsics. *)
 
+val type_eq_of_ast : ctx -> Va_syntax.Ast.ty -> Va_syntax.Ast.ty -> bool option
+(** Semantic type identity for the compile-time evaluator: aliases expand and
+    re-exports name the original declaration. [None] when either side does not
+    resolve to a known type. *)
+
 val check_call :
   ctx ->
   Name_res.env ->
@@ -54,7 +59,6 @@ val check_allocator_field : ctx -> Hir.ty -> string -> Va_base.Span.t -> unit
 
 val check_instantiation :
   Typeck_state.ctx ->
-  (string * Va_syntax.Ast.field list) list ->
   string ->
   Va_syntax.Ast.ty list ->
   Va_base.Span.t ->

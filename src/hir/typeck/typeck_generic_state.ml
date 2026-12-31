@@ -29,11 +29,7 @@ type state = {
   offset : Ast.ty -> string -> int option;
   type_pred : string -> Ast.ty -> bool option;
   mem_gate :
-    (string * Ast.field list) list ->
-    string ->
-    Ast.ty list ->
-    Va_base.Span.t ->
-    Va_base.Diagnostic.t list;
+    string -> Ast.ty list -> Va_base.Span.t -> Va_base.Diagnostic.t list;
   mutable diags : D.t list;
   mutable generated : Ast.item list;
   mutable cache : (string * string) list; (* key, generated name *)
@@ -53,6 +49,39 @@ type state = {
   mutable reported_formations : (string * Va_base.Span.t * string) list;
   mutable ret_ty : Ast.ty option;
 }
+
+(* Type identity during generic expansion: type bindings expand to
+   their target, then written types compare structurally. Concrete
+   types are already substituted and mangled by this point, so this
+   agrees with the checker's semantic identity. *)
+let ast_type_eq st (a : Ast.ty) (b : Ast.ty) : bool option =
+  let rec expand seen (ty : Ast.ty) : Ast.ty =
+    let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
+    match ty.tdesc with
+    | Ast.Ty_name [ id ] when not (List.mem id.name seen) -> (
+        match List.assoc_opt id.name st.aliases with
+        | Some target -> expand (id.name :: seen) target
+        | None -> ty)
+    | Ast.Ty_optional t -> mk (Ast.Ty_optional (expand seen t))
+    | Ast.Ty_pointer t -> mk (Ast.Ty_pointer (expand seen t))
+    | Ast.Ty_many_pointer t -> mk (Ast.Ty_many_pointer (expand seen t))
+    | Ast.Ty_sentinel_pointer (sentinel, t) ->
+        mk (Ast.Ty_sentinel_pointer (sentinel, expand seen t))
+    | Ast.Ty_slice (is_const, t) -> mk (Ast.Ty_slice (is_const, expand seen t))
+    | Ast.Ty_array (len, t) -> mk (Ast.Ty_array (len, expand seen t))
+    | Ast.Ty_tuple ts -> mk (Ast.Ty_tuple (List.map (expand seen) ts))
+    | Ast.Ty_union ts -> mk (Ast.Ty_union (List.map (expand seen) ts))
+    | Ast.Ty_applied (path, args) ->
+        mk (Ast.Ty_applied (path, List.map (expand seen) args))
+    | Ast.Ty_record fields ->
+        mk
+          (Ast.Ty_record
+             (List.map
+                (fun (f : Ast.field) -> { f with Ast.fty = expand seen f.fty })
+                fields))
+    | _ -> ty
+  in
+  Some (Typeck_comptime.ast_ty_equal (expand [] a) (expand [] b))
 
 let max_instantiations = 256
 let max_depth = 32
@@ -718,7 +747,7 @@ let template_of_path st names =
                 List.find_opt
                   (fun t ->
                     t.tname = name
-                    && (t.tvis = Ast.Pub || t.tmodule = st.current_module)
+                    && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package)
                     &&
                     match t.tmodule with
                     | Some m -> String.starts_with ~prefix:(canonical ^ "/") m
@@ -830,7 +859,7 @@ let transform_name_of ops st depth subst locals (e : Ast.expr) args =
             (t.tname = method_id.name
             || String.ends_with ~suffix:("$" ^ method_id.name) t.tname)
             && (not t.tret_type)
-            && (t.tvis = Ast.Pub
+            && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
                || t.tmodule = st.current_module
                ||
                match st.env with

@@ -281,7 +281,7 @@ let rec expr_to_string e =
             (List.map (fun (n, x) -> "(" ^ n ^ " " ^ expr_to_string x ^ ")") fs)
         ^ ")"
     | Expr_block b -> block_to_string b
-    | Expr_if (c, cap, t, e) ->
+    | Expr_if (c, cap, t, e, _) ->
         "(if " ^ expr_to_string c
         ^ (match cap with Some n -> " |" ^ n ^ "|" | None -> "")
         ^ " " ^ block_to_string t
@@ -402,7 +402,10 @@ and target_to_string = function
   | Target_expr e -> expr_to_string e
   | Target_pattern p -> pattern_to_string p
 
-and vis_to_string = function Private -> "" | Pub -> "pub "
+and vis_to_string = function
+  | Private -> ""
+  | Pub -> "pub "
+  | Pub_package -> "pub(package) "
 
 and binding_kind = function
   | Bind_const -> "const"

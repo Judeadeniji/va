@@ -92,7 +92,7 @@ and expr_desc =
   | Expr_list of expr list
   | Expr_record of string list option * (string * expr) list
   | Expr_block of block
-  | Expr_if of expr * string option * block * else_branch option
+  | Expr_if of expr * string option * block * else_branch option * bool
   | Expr_switch of expr * arm list
   | Expr_while of string option * expr * string option * block
   | Expr_closure of
@@ -145,7 +145,7 @@ and stmt_desc =
 
 and assign_target = Target_expr of expr | Target_pattern of pattern
 and binding_kind = Bind_const | Bind_comptime_const | Bind_var
-and visibility = Private | Pub
+and visibility = Private | Pub | Pub_package
 
 and param = {
   pname : string option;
@@ -190,7 +190,6 @@ and item_desc =
       finline : string option;
       fcold : bool;
       fdeprecated : string option;
-      fguard : (int * ty) option;
       fbody : block option;
     }
   | Item_struct of {
@@ -267,7 +266,6 @@ type member = {
   mem_vis : visibility;
   mem_kind : member_kind;
   mem_unsafe : bool;
-  mem_guard : (int * ty) option;
 }
 
 type module_ = {

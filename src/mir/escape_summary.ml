@@ -323,7 +323,8 @@ let summaries_of decls tables (fn : Mir.fn) =
           let edges =
             match block.Mir.bterm.Mir.tdesc with
             | Mir.Jump (bid, args) -> [ (bid, args) ]
-            | Mir.Branch (_, t, targs, e, eargs) -> [ (t, targs); (e, eargs) ]
+            | Mir.Branch (_, t, targs, e, eargs, _) ->
+                [ (t, targs); (e, eargs) ]
             | Mir.Switch _ | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> []
           in
           List.iter

@@ -67,6 +67,7 @@ let eval_const_init ctx init =
     ~layout:(Typeck_layout.layout_of_ast_ty ctx)
     ~offset:(Typeck_layout.offset_of_ast_ty ctx)
     ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
+    ~type_eq:(Typeck_mem_gate.type_eq_of_ast ctx)
     ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
     init
 

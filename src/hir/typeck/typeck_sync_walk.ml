@@ -153,7 +153,7 @@ and walk_expr env ~allow_taint (e : Hir.expr) =
       else List.iter (fun (_, fe) -> walk_expr env ~allow_taint:true fe) fields
   | Hir.Expr_block block | Hir.Expr_unsafe block | Hir.Expr_comptime block ->
       walk_block env block
-  | Hir.Expr_if (cond, capture, then_block, else_branch) -> (
+  | Hir.Expr_if (cond, capture, then_block, else_branch, _) -> (
       walk cond;
       let env =
         match capture with

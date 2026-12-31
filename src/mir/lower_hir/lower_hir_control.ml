@@ -74,9 +74,9 @@ let arm_label (arm : Hir.arm) =
       | Hir.Pat_invalid ->
           None)
 
-let rec lower_if ops st e cond capture then_block else_branch =
-  match (capture, literal_bool cond) with
-  | None, Some taken ->
+let rec lower_if ops st e cond capture then_block else_branch pruned =
+  match (capture, literal_bool cond, pruned) with
+  | None, Some taken, false ->
       let span = e.Hir.espan in
       let value =
         if taken then ops.B.block_value st then_block
@@ -88,9 +88,9 @@ let rec lower_if ops st e cond capture then_block else_branch =
       in
       if B.is_terminated st then value
       else Lower_hir_expr.coerce st value e.Hir.ety span
-  | _ -> lower_if_unfolded ops st e cond capture then_block else_branch
+  | _ -> lower_if_unfolded ops st e cond capture then_block else_branch pruned
 
-and lower_if_unfolded ops st e cond capture then_block else_branch =
+and lower_if_unfolded ops st e cond capture then_block else_branch pruned =
   let span = e.Hir.espan in
   let has_value =
     match e.Hir.ety with Hir.Ty_void | Hir.Ty_never -> false | _ -> true
@@ -125,7 +125,7 @@ and lower_if_unfolded ops st e cond capture then_block else_branch =
               Mir.Unwrap_optional cv )
       in
       B.terminate st
-        (Mir.Branch (is_absent, else_b.B.bid, [], then_b.B.bid, []))
+        (Mir.Branch (is_absent, else_b.B.bid, [], then_b.B.bid, [], false))
         span;
       B.switch_to st then_b;
       B.push_scope st;
@@ -144,7 +144,9 @@ and lower_if_unfolded ops st e cond capture then_block else_branch =
           span
   | None ->
       let cv = ops.B.expr st cond in
-      B.terminate st (Mir.Branch (cv, then_b.B.bid, [], else_b.B.bid, [])) span;
+      B.terminate st
+        (Mir.Branch (cv, then_b.B.bid, [], else_b.B.bid, [], pruned))
+        span;
       B.switch_to st then_b;
       let tv = ops.B.block_value st then_block in
       if not (B.is_terminated st) then
@@ -252,7 +254,8 @@ and lower_switch_unfolded ops st e scrutinee arms =
         | None -> B.jump_to st arm_block [] span
         | Some cond ->
             B.terminate st
-              (Mir.Branch (cond, arm_block.B.bid, [], next_block.B.bid, []))
+              (Mir.Branch
+                 (cond, arm_block.B.bid, [], next_block.B.bid, [], false))
               span);
         B.switch_to st arm_block;
         B.push_scope st;
@@ -337,7 +340,8 @@ and lower_switch_unfolded ops st e scrutinee arms =
               let gv = ops.B.expr st guard in
               let body_block = B.new_block st "switch.body" [] in
               B.terminate st
-                (Mir.Branch (gv, body_block.B.bid, [], next_block.B.bid, []))
+                (Mir.Branch
+                   (gv, body_block.B.bid, [], next_block.B.bid, [], false))
                 span;
               B.switch_to st body_block;
               true
@@ -452,7 +456,8 @@ and lower_while_unfolded ops st e label cond capture body =
              exit_b.B.bid,
              (if has_value then [ zero st e.Hir.ety span ] else []),
              body_b.B.bid,
-             [] ))
+             [],
+             false ))
         span
   | None ->
       let cv = ops.B.expr st cond in
@@ -462,7 +467,8 @@ and lower_while_unfolded ops st e label cond capture body =
              body_b.B.bid,
              [],
              exit_b.B.bid,
-             if has_value then [ zero st e.Hir.ety span ] else [] ))
+             (if has_value then [ zero st e.Hir.ety span ] else []),
+             false ))
         span);
   B.switch_to st body_b;
   B.push_scope st;
@@ -514,8 +520,8 @@ and lower_while_unfolded ops st e label cond capture body =
 
 let lower_control ops st (e : Hir.expr) : Mir.value =
   match e.Hir.edesc with
-  | Hir.Expr_if (cond, capture, then_block, else_branch) ->
-      lower_if ops st e cond capture then_block else_branch
+  | Hir.Expr_if (cond, capture, then_block, else_branch, pruned) ->
+      lower_if ops st e cond capture then_block else_branch pruned
   | Hir.Expr_switch (scrutinee, arms) -> lower_switch ops st e scrutinee arms
   | Hir.Expr_while (label, cond, capture, body) ->
       lower_while ops st e label cond capture body

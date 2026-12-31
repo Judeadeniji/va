@@ -4,6 +4,11 @@ module Ast = Va_syntax.Ast
 let rec ty_of_type_arg ops st depth subst (e : Ast.expr) : Ast.ty option =
   match e.edesc with
   | Ast.Expr_type ty -> Some (ops.ty st depth subst ty)
+  | Ast.Expr_unary (Ast.Deref, inner) ->
+      (* A pointer type as a type argument: f of pointer type. *)
+      Option.map
+        (fun ty -> { Ast.tdesc = Ast.Ty_pointer ty; tspan = e.espan })
+        (ty_of_type_arg ops st depth subst inner)
   | Ast.Expr_name path ->
       Some
         (ops.ty st depth subst
@@ -37,6 +42,31 @@ let rec ty_of_type_arg ops st depth subst (e : Ast.expr) : Ast.ty option =
         | _ -> None
       in
       match path_of_callee with
+      | Some [ vec_id ] when vec_id.name = "vec" -> (
+          (* A vector type as a type argument: f of vector type. *)
+          match args with
+          | [ lane; count ] -> (
+              match
+                ( ty_of_type_arg ops st depth subst lane.arg_expr,
+                  count.arg_expr.edesc )
+              with
+              | Some lane_ty, Ast.Expr_literal lit ->
+                  Some
+                    {
+                      Ast.tdesc =
+                        Ast.Ty_applied
+                          ( [ vec_id ],
+                            [
+                              lane_ty;
+                              {
+                                Ast.tdesc = Ast.Ty_literal lit;
+                                tspan = count.arg_span;
+                              };
+                            ] );
+                      tspan = e.espan;
+                    }
+              | _ -> None)
+          | _ -> None)
       | Some path -> (
           match template_of_path st (List.map (fun i -> i.Ast.name) path) with
           | Some t when t.tret_type -> (
@@ -129,7 +159,7 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
       (* The defining module is an implementation module of the mem
          package ([mem/src/allocator.va]), not the entry identity. *)
       if Typeck_container_gate.template_in_package "mem" t then
-        st.diags <- st.mem_gate st.structs t.tname targs span @ st.diags;
+        st.diags <- st.mem_gate t.tname targs span @ st.diags;
       let name = mangled_template t targs in
       st.cache <- (key, name) :: st.cache;
       st.instantiations <-
@@ -472,7 +502,16 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
               match eval_expr env init with
               | Some ty -> go ((id.name, ty) :: env) rest
               | None -> go env rest)
-          | Ast.Stmt_expr e when rest = [] -> eval_expr env e
+          | Ast.Stmt_expr e -> (
+              (* A conditional statement chooses the returned type:
+                 [if T == i32 { return str }] followed by more code. *)
+              match e.edesc with
+              | Ast.Expr_if _ | Ast.Expr_switch _ | Ast.Expr_block _
+              | Ast.Expr_comptime _ -> (
+                  match eval_expr env e with
+                  | Some _ as ty -> ty
+                  | None -> go env rest)
+              | _ -> if rest = [] then eval_expr env e else go env rest)
           | _ -> go env rest)
     in
     go env b.bstmts
@@ -537,11 +576,45 @@ and eval_type_body ops st depth (t : template) (subst : subst) span :
                 | None -> None)
             | _ -> None)
         | _ -> None)
+    | Ast.Expr_switch (scrut, arms) -> (
+        (* [switch T { case i32 { return str } else { return bool } }]
+           in a type function body chooses the returned type. *)
+        let scrut = ops.expr st depth subst [] scrut in
+        let scrut_ty =
+          match scrut.edesc with
+          | Ast.Expr_type ty -> Some ty
+          | Ast.Expr_name [ id ] -> (
+              match List.assoc_opt id.name env with
+              | Some ty -> Some ty
+              | None -> Some (ty_name id.name scrut.espan))
+          | Ast.Expr_name path ->
+              Some { Ast.tdesc = Ast.Ty_name path; tspan = scrut.espan }
+          | _ -> None
+        in
+        match scrut_ty with
+        | None -> None
+        | Some scrut_ty ->
+            let rec go = function
+              | [] -> None
+              | (arm : Ast.arm) :: rest ->
+                  let matches =
+                    match arm.arm_pat with
+                    | None -> true
+                    | Some { Ast.pat_desc = Ast.Pat_type ty; _ } ->
+                        ast_type_eq st scrut_ty (ops.ty st (depth + 1) subst ty)
+                        = Some true
+                    | Some { Ast.pat_desc = Ast.Pat_wildcard; _ } -> true
+                    | Some _ -> false
+                  in
+                  if matches then eval_block env arm.arm_body else go rest
+            in
+            go arms)
     | Ast.Expr_if ife -> (
         match
           Typeck_comptime.eval_result ~consts:st.consts ~fns:st.fn_decls
             ~layout:(layout_of ops st) ~offset:st.offset ~type_pred:st.type_pred
-            ife.if_cond
+            ~type_eq:(ast_type_eq st)
+            (ops.expr st depth subst [] ife.if_cond)
         with
         | Ok (Typeck_comptime.VBool true) -> eval_block env ife.if_then
         | Ok (Typeck_comptime.VBool false) -> (

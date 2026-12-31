@@ -297,7 +297,7 @@ let defer_reads expr =
     | Hir.Expr_list es -> List.iter walk_expr es
     | Hir.Expr_record (_, fs) -> List.iter (fun (_, e) -> walk_expr e) fs
     | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b -> walk_block b
-    | Hir.Expr_if (cond, capture, then_b, else_b) -> (
+    | Hir.Expr_if (cond, capture, then_b, else_b, _) -> (
         walk_expr cond;
         Option.iter (fun n -> bound := n :: !bound) capture;
         walk_block then_b;

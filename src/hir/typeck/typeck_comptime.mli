@@ -11,6 +11,11 @@ type value =
 
 type fn_decl = string * Ast.fn_sig * Ast.block
 
+val ast_ty_equal : Ast.ty -> Ast.ty -> bool
+(** Structural equality of written types. Semantic identity (aliases,
+    re-exports, nominal declarations) is the caller's resolver; this is exact
+    once generic expansion has substituted concrete types. *)
+
 val eval_result :
   consts:(string * value) list ->
   ?const_widths:(string * string) list ->
@@ -18,6 +23,7 @@ val eval_result :
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
   ?type_pred:(string -> Ast.ty -> bool option) ->
+  ?type_eq:(Ast.ty -> Ast.ty -> bool option) ->
   ?vec_shape:(Ast.ty -> (string option * int) option) ->
   Ast.expr ->
   (value, string option) result
@@ -36,6 +42,7 @@ val eval :
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
   ?type_pred:(string -> Ast.ty -> bool option) ->
+  ?type_eq:(Ast.ty -> Ast.ty -> bool option) ->
   ?vec_shape:(Ast.ty -> (string option * int) option) ->
   Ast.expr ->
   value option
@@ -47,6 +54,7 @@ val eval_int :
   ?layout:(Ast.ty -> (int * int) option) ->
   ?offset:(Ast.ty -> string -> int option) ->
   ?type_pred:(string -> Ast.ty -> bool option) ->
+  ?type_eq:(Ast.ty -> Ast.ty -> bool option) ->
   ?vec_shape:(Ast.ty -> (string option * int) option) ->
   Ast.expr ->
   int64 option

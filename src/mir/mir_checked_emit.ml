@@ -88,8 +88,9 @@ let clone_loop ctx lp unwrap =
     let term =
       match b.Mir.bterm.Mir.tdesc with
       | Mir.Jump (bid, args) -> Mir.Jump (target bid, values args)
-      | Mir.Branch (cond, t, targs, f, fargs) ->
-          Mir.Branch (value cond, target t, values targs, target f, values fargs)
+      | Mir.Branch (cond, t, targs, f, fargs, pruned) ->
+          Mir.Branch
+            (value cond, target t, values targs, target f, values fargs, pruned)
       | Mir.Switch (v, cases, default) ->
           Mir.Switch
             ( value v,
@@ -126,7 +127,7 @@ let scan_blocks ctx lp flag_slot lo hi decide_bid =
   let cond = bin hb Ast.Lt bool_ty index len in
   let header =
     block header_bid "checked.scan.header" hb.instrs
-      (Mir.Branch (cond, body_bid, [], decide_bid, []))
+      (Mir.Branch (cond, body_bid, [], decide_bid, [], false))
   in
   let bb = { ctx; instrs = [] } in
   let src = load_slot bb lp.src_slot in

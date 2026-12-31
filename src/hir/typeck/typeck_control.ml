@@ -3,30 +3,141 @@ module Ast = Va_syntax.Ast
 module T = Typeck_types
 open Typeck_expr_common
 
-let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
-  let hcond : Hir.expr =
-    check_expr ctx env ~expected:(Some Hir.Ty_bool) ife.if_cond
+let is_narrowing ctx env (cond0 : Ast.expr) =
+  let rec go neg (cond : Ast.expr) =
+    match cond.edesc with
+    | Ast.Expr_unary (Ast.Not, inner) -> go (not neg) inner
+    | Ast.Expr_binary
+        ( Ast.Is_type,
+          { Ast.edesc = Ast.Expr_name [ id ]; _ },
+          { Ast.edesc = Ast.Expr_type member_ast; _ } ) -> (
+        match Name_res.lookup env id.name with
+        | Some sym ->
+            let member = T.resolve_ty ctx member_ast in
+            let remaining =
+              match sym.sty with
+              | Hir.Ty_union members -> (
+                  match
+                    List.filter (fun m -> not (T.ty_equal m member)) members
+                  with
+                  | [ single ] -> single
+                  | rest -> Hir.Ty_union rest)
+              | Hir.Ty_error_union (success, set) ->
+                  if T.ty_equal member success then
+                    match set with
+                    | [ single ] -> Hir.Ty_named single
+                    | _ -> Hir.Ty_error
+                  else success
+              | Hir.Ty_optional inner ->
+                  if member = Hir.Ty_null then inner else Hir.Ty_null
+              | _ -> sym.sty
+            in
+            if neg then Some (id.name, remaining, member, sym.sspan)
+            else Some (id.name, member, remaining, sym.sspan)
+        | None -> None)
+    | _ -> None
   in
-  let capture_ty, cond_ok =
-    match (ife.if_capture, hcond.ety) with
-    | Some _, Hir.Ty_optional inner -> (Some inner, true)
-    | Some _, Hir.Ty_error_union (success, _) -> (Some success, true)
-    | Some _, _ ->
-        error ctx "E0304" ife.if_cond.espan
-          "if capture |x| requires a ?T or T | E condition";
-        (None, false)
-    | None, Hir.Ty_bool -> (None, true)
-    | None, Hir.Ty_optional _ ->
-        error ctx "E0304" ife.if_cond.espan
-          "optional condition needs a capture: if (x) |value|";
-        (None, false)
-    | None, t ->
-        if t <> Hir.Ty_invalid then
-          error ctx "E0304" ife.if_cond.espan
-            ("if condition must be bool, found " ^ Hir_pp.ty_to_string t ^ "");
-        (None, false)
+  go false cond0
+
+(* Compile-time-known condition for branch pruning. A plain [if] only
+   prunes when the condition depends on a type ([T == i32],
+   [@type_eq], [@size_of(T)] and friends), because that is what makes
+   the untaken branch invalid for other instantiations. A
+   [comptime if] prunes whenever the condition is known at compile
+   time. Anything else keeps both branches checked, exactly as
+   before. The untaken branch is parsed but not typechecked. *)
+let cond_depends_on_type (cond : Ast.expr) =
+  let rec go (e : Ast.expr) =
+    match e.edesc with
+    | Ast.Expr_intrinsic (id, args) ->
+        List.mem id.name
+          [
+            "type_eq";
+            "size_of";
+            "align_of";
+            "offset_of";
+            "type_info";
+            "is_zero_valid";
+            "is_any_bits_valid";
+          ]
+        || List.exists go args
+    | Ast.Expr_binary ((Ast.Eq | Ast.Not_eq), a, b) ->
+        let type_shaped (x : Ast.expr) =
+          match x.edesc with
+          | Ast.Expr_type _ -> true
+          | Ast.Expr_name path -> (
+              match List.rev path with
+              | last :: _ ->
+                  String.length last.name > 0
+                  && last.name.[0] >= 'A'
+                  && last.name.[0] <= 'Z'
+                  || List.mem last.name
+                       [
+                         "i8";
+                         "i16";
+                         "i32";
+                         "i64";
+                         "isize";
+                         "u8";
+                         "u16";
+                         "u32";
+                         "u64";
+                         "usize";
+                         "f32";
+                         "f64";
+                         "bool";
+                         "char";
+                         "str";
+                         "void";
+                         "never";
+                         "error";
+                         "type";
+                       ]
+              | [] -> false)
+          | Ast.Expr_field (_, field) ->
+              String.length field.name > 0
+              && field.name.[0] >= 'A'
+              && field.name.[0] <= 'Z'
+          | Ast.Expr_call (callee, _) -> go callee
+          | _ -> false
+        in
+        type_shaped a || type_shaped b || go a || go b
+    | Ast.Expr_binary (_, a, b) -> go a || go b
+    | Ast.Expr_unary (_, a) -> go a
+    | Ast.Expr_call (callee, args) ->
+        go callee || List.exists (fun (a : Ast.arg) -> go a.arg_expr) args
+    | Ast.Expr_field (recv, _) -> go recv
+    | Ast.Expr_index (recv, idx) -> go recv || go idx
+    | Ast.Expr_slice (recv, lo, hi, _) ->
+        go recv
+        || Option.fold ~none:false ~some:go lo
+        || Option.fold ~none:false ~some:go hi
+    | Ast.Expr_propagate a | Ast.Expr_unwrap_optional a -> go a
+    | Ast.Expr_list elems -> List.exists go elems
+    | _ -> false
   in
-  ignore cond_ok;
+  go cond
+
+let known_cond ctx (ife : Ast.if_expr) : bool option =
+  if ife.if_capture <> None then None
+  else if (not ife.if_comptime) && not (cond_depends_on_type ife.if_cond) then
+    None
+  else
+    match
+      Typeck_comptime.eval_result ~consts:ctx.comptime_consts
+        ~const_widths:ctx.const_widths ~fns:ctx.comptime_fns
+        ~layout:(Typeck_layout.layout_of_ast_ty ctx)
+        ~offset:(Typeck_layout.offset_of_ast_ty ctx)
+        ~type_pred:(Typeck_mem_gate.type_pred_of_ast ctx)
+        ~type_eq:(Typeck_mem_gate.type_eq_of_ast ctx)
+        ~vec_shape:(Typeck_layout.vec_shape_of_ast_ty ctx)
+        ife.if_cond
+    with
+    | Ok (Typeck_comptime.VBool b) -> Some b
+    | _ -> None
+
+let check_if_both checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr
+    (hcond : Hir.expr) capture_ty =
   let then_env =
     match (ife.if_capture, capture_ty) with
     | Some id, Some ty ->
@@ -44,9 +155,23 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
              })
     | _ -> env
   in
-  let facts = Typeck_narrow.facts_of ctx env ife.if_cond in
-  let then_ctx = Typeck_narrow.apply ctx facts ~then_side:true in
-  let else_ctx = Typeck_narrow.apply ctx facts ~then_side:false in
+  let then_ctx, else_ctx =
+    match
+      match is_narrowing ctx env ife.if_cond with
+      | Some _ as r -> r
+      | None -> narrowing_of ctx env ife.if_cond
+    with
+    | Some (name, err_ty, success, bspan) ->
+        ( {
+            ctx with
+            narrowing = (name, err_ty, ref true, bspan) :: ctx.narrowing;
+          },
+          {
+            ctx with
+            narrowing = (name, success, ref true, bspan) :: ctx.narrowing;
+          } )
+    | None -> (ctx, ctx)
+  in
   let then_ctx =
     match ife.if_capture with
     | Some id -> Typeck_stmt_const.shadow_comptime then_ctx [ id.name ]
@@ -77,11 +202,85 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
   in
   mk ty
     (Hir.Expr_if
-       (hcond, Option.map (fun id -> id.Ast.name) ife.if_capture, hthen, helse))
+       ( hcond,
+         Option.map (fun id -> id.Ast.name) ife.if_capture,
+         hthen,
+         helse,
+         false ))
     span
 
-let check_switch checker ctx env ~expected scrut arms span ~check_expr =
-  let hscrut : Hir.expr = check_expr ctx env ~expected:None scrut in
+let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
+  let hcond : Hir.expr =
+    check_expr ctx env ~expected:(Some Hir.Ty_bool) ife.if_cond
+  in
+  let capture_ty, cond_ok =
+    match (ife.if_capture, hcond.ety) with
+    | Some _, Hir.Ty_optional inner -> (Some inner, true)
+    | Some _, Hir.Ty_error_union (success, _) -> (Some success, true)
+    | Some _, _ ->
+        error ctx "E0304" ife.if_cond.espan
+          "if capture |x| requires a ?T or T | E condition";
+        (None, false)
+    | None, Hir.Ty_bool -> (None, true)
+    | None, Hir.Ty_optional _ ->
+        error ctx "E0304" ife.if_cond.espan
+          "optional condition needs a capture: if (x) |value|";
+        (None, false)
+    | None, t ->
+        if t <> Hir.Ty_invalid then
+          error ctx "E0304" ife.if_cond.espan
+            ("if condition must be bool, found " ^ Hir_pp.ty_to_string t ^ "");
+        (None, false)
+  in
+  ignore cond_ok;
+  (* A pruned conditional stays a conditional in HIR, with the untaken
+     side empty. Across instantiations both sides are possible, so
+     code after an early return in the taken side is not unreachable;
+     it is the fallback for other types. The pruned flag carries
+     that through lowering so reachability analysis, which only sees
+     this instantiation, does not treat the fallback as dead. *)
+  let empty_block : Hir.block =
+    { Hir.bstmts = []; bty = Hir.Ty_void; bspan = span }
+  in
+  (* The taken side may diverge (return) while the untaken side,
+     empty here, falls through in other instantiations. The
+     conditional as a whole therefore does not diverge in statement
+     position, and code after it is the fallback, not dead code. *)
+  let pruned_ty bty =
+    match (bty, expected) with
+    | Hir.Ty_never, None -> Hir.Ty_void
+    | Hir.Ty_never, Some Hir.Ty_void -> Hir.Ty_void
+    | ty, _ -> ty
+  in
+  match known_cond ctx ife with
+  | Some true ->
+      let hb = checker.block ctx env ~expected ife.if_then in
+      mk (pruned_ty hb.Hir.bty)
+        (Hir.Expr_if (hcond, None, hb, Some (Hir.Else_block empty_block), true))
+        span
+  | Some false -> (
+      match ife.if_else with
+      | None ->
+          mk Hir.Ty_void
+            (Hir.Expr_if (hcond, None, empty_block, None, true))
+            span
+      | Some (Ast.Else_block b) ->
+          let hb = checker.block ctx env ~expected b in
+          mk (pruned_ty hb.Hir.bty)
+            (Hir.Expr_if
+               (hcond, None, empty_block, Some (Hir.Else_block hb), true))
+            span
+      | Some (Ast.Else_if x) ->
+          let hx : Hir.expr = check_expr ctx env ~expected x in
+          mk (pruned_ty hx.ety)
+            (Hir.Expr_if (hcond, None, empty_block, Some (Hir.Else_if hx), true))
+            span)
+  | None ->
+      check_if_both checker ctx env ~expected ife span ~check_expr hcond
+        capture_ty
+
+let check_switch_value checker ctx env ~expected scrut arms span ~check_expr
+    (hscrut : Hir.expr) =
   let seen_variants = ref [] in
   let seen_types = ref [] in
   let has_catchall = ref false in
@@ -348,6 +547,127 @@ let check_switch checker ctx env ~expected scrut arms span ~check_expr =
   in
   mk ty (Hir.Expr_switch (hscrut, harms)) span
 
+let check_switch checker ctx env ~expected scrut arms span ~check_expr =
+  let hscrut : Hir.expr = check_expr ctx env ~expected:None scrut in
+  if hscrut.ety = Hir.Ty_type then (
+    (* Switch over a type: [switch T { case i32 { ... } else { ... } }].
+       Only the selected arm body is typechecked, so each arm may use
+       operations that only make sense for its type. Case types
+       themselves always resolve, duplicates are an error, and an
+       [else] arm is required because the set of types is open-ended. *)
+    let scrut_ty = Typeck_ops.denoted_type ctx scrut hscrut in
+    (match scrut_ty with
+    | None ->
+        error ctx "E0305" scrut.espan
+          "this switch is over a type, but the type cannot be determined here. \
+           Switch over a type parameter or a written type, for example `switch \
+           T` or `switch i32`"
+    | Some _ -> ());
+    let seen = ref [] in
+    let has_else = ref false in
+    let selected = ref None in
+    let else_arm = ref None in
+    List.iter
+      (fun (arm : Ast.arm) ->
+        (match arm.arm_guard with
+        | Some g ->
+            error ctx "E0316" g.espan
+              "a switch over a type cannot have a guard: the case type already \
+               decides the arm. Remove the guard, or put the condition inside \
+               the arm"
+        | None -> ());
+        if arm.arm_payload <> [] then
+          error ctx "E0316" arm.arm_span
+            "a switch over a type cannot bind a payload, because there is no \
+             value to bind. Remove the `=> |...|` part";
+        match arm.arm_pat with
+        | None ->
+            has_else := true;
+            if !else_arm = None then else_arm := Some arm
+        | Some { Ast.pat_desc = Ast.Pat_type _; _ }
+        | Some { Ast.pat_desc = Ast.Pat_path _; _ } -> (
+            (* A dotted path parses as a variant pattern, because the
+               parser cannot tell a module type from an enum variant.
+               In a switch over a type it names the type. *)
+            let ty =
+              match arm.arm_pat with
+              | Some { Ast.pat_desc = Ast.Pat_type ty; _ } -> ty
+              | Some { Ast.pat_desc = Ast.Pat_path path; pat_span } ->
+                  { Ast.tdesc = Ast.Ty_name path; tspan = pat_span }
+              | _ -> assert false
+            in
+            let case_ty = T.resolve_ty ctx ty in
+            if List.exists (T.ty_equal case_ty) !seen then
+              error ctx "E0316" arm.arm_span
+                ("duplicate switch arm for type `"
+                ^ Hir_pp.ty_to_string case_ty
+                ^ "`");
+            seen := case_ty :: !seen;
+            match scrut_ty with
+            | Some st when T.ty_equal st case_ty && !selected = None ->
+                selected := Some arm
+            | _ -> ())
+        | Some { Ast.pat_desc = Ast.Pat_wildcard; _ } ->
+            has_else := true;
+            if !else_arm = None then else_arm := Some arm
+        | Some pat ->
+            error ctx "E0316" pat.pat_span
+              "a switch over a type takes `case Type` arms and an `else` arm, \
+               for example `case i32 { ... }`")
+      arms;
+    if not !has_else then
+      error ctx "E0316" span
+        "this switch over a type needs an `else` arm, because there are always \
+         types it does not name";
+    match match !selected with Some _ as a -> a | None -> !else_arm with
+    | Some arm ->
+        let arm_env =
+          List.fold_left
+            (fun env (id : Ast.ident) ->
+              fst
+                (Name_res.define (Name_res.push_scope env)
+                   {
+                     Name_res.sname = id.name;
+                     sty = Hir.Ty_invalid;
+                     smutable = false;
+                     skind = Name_res.Local;
+                     sdecl = Name_res.Decl_pattern;
+                     svis = Hir.Private;
+                     sspan = id.nspan;
+                   }))
+            env arm.arm_payload
+        in
+        let hb = checker.block ctx arm_env ~expected arm.arm_body in
+        (* As with a pruned [if], the selected arm stays conditional in
+           HIR, marked pruned, so a fallback after an early return is
+           not unreachable: other instantiations take other arms. *)
+        let lit =
+          {
+            Hir.ety = Hir.Ty_bool;
+            edesc = Hir.Expr_literal (Hir.Lit_bool, "true");
+            espan = scrut.espan;
+          }
+        in
+        let cond = lit in
+        let empty_block : Hir.block =
+          { Hir.bstmts = []; bty = Hir.Ty_void; bspan = span }
+        in
+        mk
+          (match (hb.Hir.bty, expected) with
+          | Hir.Ty_never, None -> Hir.Ty_void
+          | Hir.Ty_never, Some Hir.Ty_void -> Hir.Ty_void
+          | ty, _ -> ty)
+          (Hir.Expr_if (cond, None, hb, Some (Hir.Else_block empty_block), true))
+          span
+    | None ->
+        let hb : Hir.block =
+          { Hir.bstmts = []; bty = Hir.Ty_void; bspan = span }
+        in
+        mk Hir.Ty_void (Hir.Expr_block hb) span)
+  else
+    check_switch_value checker ctx env ~expected scrut arms span ~check_expr
+      hscrut
+
 let check_while checker ctx env label (cond : Ast.expr) capture
     (body : Ast.block) span ~check_expr =
   let hcond : Hir.expr = check_expr ctx env ~expected:(Some Hir.Ty_bool) cond in
@@ -383,9 +703,13 @@ let check_while checker ctx env label (cond : Ast.expr) capture
      every iteration, including reads before the assignment. *)
   List.iter (invalidate_narrowing_name ctx) (mutated_names body);
   let ctx =
-    Typeck_narrow.apply ctx
-      (Typeck_narrow.facts_of ctx env cond)
-      ~then_side:true
+    match is_narrowing ctx env cond with
+    | Some (name, then_ty, _, bspan) ->
+        {
+          ctx with
+          narrowing = (name, then_ty, ref true, bspan) :: ctx.narrowing;
+        }
+    | None -> ctx
   in
   let ctx' =
     Typeck_stmt_const.shadow_comptime
@@ -506,7 +830,7 @@ let check_closure checker ctx env ~expected (sig_ : Ast.fn_sig)
         List.iter (fun (_, e) -> walk_expr defined e) fields
     | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b ->
         walk_block defined b
-    | Hir.Expr_if (cond, capture, then_b, else_b) -> (
+    | Hir.Expr_if (cond, capture, then_b, else_b, _) -> (
         walk_expr defined cond;
         let then_defined =
           match capture with Some n -> n :: defined | None -> defined

@@ -115,7 +115,7 @@ let binding_tys_of_hir (hir : H.module_) =
     | H.Expr_record (_, fields) -> List.iter (fun (_, v) -> expr v) fields
     | H.Expr_block block | H.Expr_unsafe block | H.Expr_comptime block ->
         block_ block
-    | H.Expr_if (cond, capture, then_block, else_branch) -> (
+    | H.Expr_if (cond, capture, then_block, else_branch, _) -> (
         expr cond;
         (match (capture, payload_ty cond.H.ety) with
         | Some name, Some ty -> add ~dep:cond.H.espan name e.H.espan ty

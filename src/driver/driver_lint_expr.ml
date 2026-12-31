@@ -107,8 +107,47 @@ type warn_fn = Driver_lint_scan.warn_fn
 let check_binary_lints ~float_names ~int_names (warn : warn_fn) (e : Ast.expr) =
   match e.edesc with
   | Ast.Expr_binary (op, a, b) ->
+      let type_operand (x : Ast.expr) =
+        match x.edesc with
+        | Ast.Expr_type _ -> true
+        | Ast.Expr_name path -> (
+            match List.rev path with
+            | last :: _ ->
+                String.length last.name > 0
+                && last.name.[0] >= 'A'
+                && last.name.[0] <= 'Z'
+                || List.mem last.name
+                     [
+                       "i8";
+                       "i16";
+                       "i32";
+                       "i64";
+                       "isize";
+                       "u8";
+                       "u16";
+                       "u32";
+                       "u64";
+                       "usize";
+                       "f32";
+                       "f64";
+                       "bool";
+                       "char";
+                       "str";
+                       "void";
+                       "never";
+                       "error";
+                       "type";
+                     ]
+            | [] -> false)
+        | Ast.Expr_field (_, field) ->
+            String.length field.name > 0
+            && field.name.[0] >= 'A'
+            && field.name.[0] <= 'Z'
+        | _ -> false
+      in
       let self_cmp =
-        is_pure a && expr_equal a b
+        (not (type_operand a))
+        && is_pure a && expr_equal a b
         && (not (is_literal a))
         && match op with Ast.Eq | Ast.Lt | Ast.Gt -> true | _ -> false
       in

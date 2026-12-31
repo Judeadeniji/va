@@ -24,7 +24,7 @@ let emit_terminator st (term : Mir.terminator) =
   let ctx = st.S.env.ctx in
   match term.Mir.tdesc with
   | Mir.Jump (bid, _args) -> S.line st (Printf.sprintf "  br label %%bb%d" bid)
-  | Mir.Branch (cond, then_bid, _, else_bid, _) ->
+  | Mir.Branch (cond, then_bid, _, else_bid, _, _) ->
       let cond_op =
         if T.llvm_ty ctx cond.Mir.vty = "i1" then S.operand st cond
         else
@@ -106,7 +106,7 @@ let predecessors (fn : Mir.fn) =
       let edges =
         match block.Mir.bterm.Mir.tdesc with
         | Mir.Jump (bid, args) -> [ (bid, args) ]
-        | Mir.Branch (_, t, targs, e, eargs) -> [ (t, targs); (e, eargs) ]
+        | Mir.Branch (_, t, targs, e, eargs, _) -> [ (t, targs); (e, eargs) ]
         | Mir.Switch (_, cases, default) ->
             (default, []) :: List.map (fun (_, bid) -> (bid, [])) cases
         | Mir.Return _ | Mir.Trap _ | Mir.Resume_panic -> []

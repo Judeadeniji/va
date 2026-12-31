@@ -108,6 +108,14 @@ let all =
          those. False for bool, char, enums, pointers, slices, and tagged \
          types. Safe mem byte reinterpretation requires it."
       ~snippet:"is_any_bits_valid($1)" ();
+    make ~name:"type_eq" ~signature:"@type_eq(A: type, B: type): bool"
+      ~doc:
+        "Whether A and B are the same type, known at compile time. Aliases \
+         expand to their target and re-exports name the original declaration, \
+         while distinct structs with identical fields are different types. The \
+         same test is written A == B; @type_eq takes full type syntax on both \
+         sides, as in @type_eq([]u8, T)."
+      ~snippet:"type_eq($1, $2)" ();
     make ~name:"is_error" ~signature:"@is_error(x: T | E): bool"
       ~doc:
         "Test whether an error union value (T | E) holds an error. Inside the \
@@ -227,46 +235,6 @@ let all =
          from the expected type when there is one. You are vouching for it; \
          nothing is checked."
       ~unsafe:true ~snippet:"align_cast($1)" ();
-    make ~name:"sqrt" ~signature:"@sqrt(x: T): T"
-      ~doc:
-        "Correctly rounded square root of an f32 or f64. Available \
-         where          the target guarantees the instruction (x86_64, \
-         aarch64, wasm32,          arm); a compile error elsewhere, never a \
-         libm call."
-      ~snippet:"sqrt($1)" ();
-    make ~name:"fabs" ~signature:"@fabs(x: T): T"
-      ~doc:
-        "Clear the sign bit of an f32 or f64, changing nothing else. \
-         A          NaN keeps its payload exactly. Available on every target."
-      ~snippet:"fabs($1)" ();
-    make ~name:"ceil" ~signature:"@ceil(x: T): T"
-      ~doc:
-        "Round an f32 or f64 toward positive infinity to an integral          \
-         value. Needs builtin.cpu_has_fp_round on the declared target."
-      ~snippet:"ceil($1)" ();
-    make ~name:"floor" ~signature:"@floor(x: T): T"
-      ~doc:
-        "Round an f32 or f64 toward negative infinity to an integral          \
-         value. Needs builtin.cpu_has_fp_round on the declared target."
-      ~snippet:"floor($1)" ();
-    make ~name:"trunc" ~signature:"@trunc(x: T): T"
-      ~doc:
-        "Round an f32 or f64 toward zero to an integral value. Needs          \
-         builtin.cpu_has_fp_round on the declared target."
-      ~snippet:"trunc($1)" ();
-    make ~name:"rint" ~signature:"@rint(x: T): T"
-      ~doc:
-        "Round an f32 or f64 to the nearest integral value, ties to          \
-         even. Always ties to even; VA has no dynamic rounding mode.          \
-         Needs builtin.cpu_has_fp_round on the declared target."
-      ~snippet:"rint($1)" ();
-    make ~name:"fma" ~signature:"@fma(a: T, b: T, c: T): T"
-      ~doc:
-        "Fused multiply-add: the exact a * b + c rounded once. The \
-         only          fusion in VA; a written-out a * b + c is never \
-         contracted.          Needs builtin.cpu_has_fma on the declared \
-         target."
-      ~snippet:"fma($1, $2, $3)" ();
     make ~name:"byte_swap" ~signature:"@byte_swap(x: T): T"
       ~doc:
         "Reverse the byte order of an integer T of at least 16 bits. The \

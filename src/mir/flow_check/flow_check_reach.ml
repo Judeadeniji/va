@@ -15,7 +15,12 @@ let unreachable_diags target (fn : Mir.fn) =
     let term = block.Mir.bterm in
     let edges =
       match term.Mir.tdesc with
-      | Mir.Branch (cond, t, _, e, _) -> (
+      | Mir.Branch (_, t, _, e, _, true) ->
+          (* Compile-time-pruned conditional: other instantiations and
+             targets take the other side, so neither side, nor the
+             code after it, is unreachable. *)
+          [ t; e ]
+      | Mir.Branch (cond, t, _, e, _, false) -> (
           let literal =
             List.find_map
               (fun instr ->

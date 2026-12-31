@@ -126,7 +126,8 @@ let rec lower_block ops st (block : Hir.block) : Mir.value =
                      let err_b = B.new_block st "block.err" [] in
                      let ok_b = B.new_block st "block.ok" [] in
                      B.terminate st
-                       (Mir.Branch (is_err, err_b.B.bid, [], ok_b.B.bid, []))
+                       (Mir.Branch
+                          (is_err, err_b.B.bid, [], ok_b.B.bid, [], false))
                        last.Hir.sspan;
                      B.switch_to st err_b;
                      B.cleanup_then ops st ~error:true ~entries
@@ -368,7 +369,7 @@ and lower_return ops st stmt expr =
       let err_block = B.new_block st "return.err" [] in
       let ok_block = B.new_block st "return.ok" [] in
       B.terminate st
-        (Mir.Branch (is_err, err_block.B.bid, [], ok_block.B.bid, []))
+        (Mir.Branch (is_err, err_block.B.bid, [], ok_block.B.bid, [], false))
         span;
       B.switch_to st err_block;
       B.cleanup_then ops st ~error:true ~entries (Mir.Return (Some v)) span;
@@ -471,24 +472,18 @@ and lower_for ops st stmt label pat iterable body =
                  true ))
             span
         else hv
-    | _ -> (
-        (* A fixed array value that was not turned into a slice above
-           has a static length; Slice_len is only for fat pointers. *)
-        match iterable_v.Mir.vty with
-        | Hir.Ty_array (Some n, _) ->
-            B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
-              (Mir.Const (Hir.Lit_int, string_of_int n))
-              span
-        | _ ->
-            B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
-              (Mir.Slice_len iterable_v) span)
+    | _ ->
+        B.emit_value st "for.len" (Hir.Ty_int Hir.Usize) Mir.Prov_unknown
+          (Mir.Slice_len iterable_v) span
   in
   let cond =
     B.emit_value st "for.cond" Hir.Ty_bool Mir.Prov_unknown
       (Mir.Binary (Va_syntax.Ast.Lt, index, limit, false))
       span
   in
-  B.terminate st (Mir.Branch (cond, body_b.B.bid, [], exit_b.B.bid, [])) span;
+  B.terminate st
+    (Mir.Branch (cond, body_b.B.bid, [], exit_b.B.bid, [], false))
+    span;
   B.switch_to st body_b;
   B.push_scope st;
   let elem =

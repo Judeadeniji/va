@@ -19,8 +19,76 @@ open Typeck_comptime_arith
 open Typeck_comptime_env
 module CV = Typeck_comptime_vec
 
+let rec ast_ty_equal (a : Ast.ty) (b : Ast.ty) =
+  let names path = List.map (fun (i : Ast.ident) -> i.name) path in
+  match (a.tdesc, b.tdesc) with
+  | Ast.Ty_name x, Ast.Ty_name y -> names x = names y
+  | Ast.Ty_applied (x, xs), Ast.Ty_applied (y, ys) ->
+      names x = names y
+      && List.length xs = List.length ys
+      && List.for_all2 ast_ty_equal xs ys
+  | Ast.Ty_optional x, Ast.Ty_optional y -> ast_ty_equal x y
+  | Ast.Ty_pointer x, Ast.Ty_pointer y -> ast_ty_equal x y
+  | Ast.Ty_many_pointer x, Ast.Ty_many_pointer y -> ast_ty_equal x y
+  | Ast.Ty_sentinel_pointer (sx, x), Ast.Ty_sentinel_pointer (sy, y) -> (
+      ast_ty_equal x y
+      &&
+      match (sx, sy) with
+      | None, None -> true
+      | Some ex, Some ey -> (
+          match (ex.edesc, ey.edesc) with
+          | Ast.Expr_literal lx, Ast.Expr_literal ly -> lx.ltext = ly.ltext
+          | _ -> false)
+      | _ -> false)
+  | Ast.Ty_slice (cx, x), Ast.Ty_slice (cy, y) -> cx = cy && ast_ty_equal x y
+  | Ast.Ty_array (lx, x), Ast.Ty_array (ly, y) -> (
+      ast_ty_equal x y
+      &&
+      match (lx.edesc, ly.edesc) with
+      | Ast.Expr_literal a, Ast.Expr_literal b -> (
+          match (int_literal a.ltext, int_literal b.ltext) with
+          | Some m, Some n -> m = n
+          | _ -> a.ltext = b.ltext)
+      | _ -> false)
+  | Ast.Ty_tuple xs, Ast.Ty_tuple ys ->
+      List.length xs = List.length ys && List.for_all2 ast_ty_equal xs ys
+  | Ast.Ty_record xs, Ast.Ty_record ys ->
+      let sorted fields =
+        List.sort
+          (fun (f : Ast.field) (g : Ast.field) ->
+            String.compare f.fname.name g.fname.name)
+          fields
+      in
+      let xs = sorted xs and ys = sorted ys in
+      List.length xs = List.length ys
+      && List.for_all2
+           (fun (f : Ast.field) (g : Ast.field) ->
+             f.fname.name = g.fname.name && ast_ty_equal f.fty g.fty)
+           xs ys
+  | Ast.Ty_fn x, Ast.Ty_fn y -> (
+      List.length x.params = List.length y.params
+      && List.for_all2
+           (fun (px : Ast.param) (py : Ast.param) ->
+             match (px.pty, py.pty) with
+             | Some tx, Some ty -> ast_ty_equal tx ty
+             | None, None -> true
+             | _ -> false)
+           x.params y.params
+      &&
+      match (x.ret, y.ret) with
+      | Some tx, Some ty -> ast_ty_equal tx ty
+      | None, None -> true
+      | _ -> false)
+  | Ast.Ty_union xs, Ast.Ty_union ys ->
+      List.length xs = List.length ys
+      && List.for_all (fun x -> List.exists (ast_ty_equal x) ys) xs
+  | Ast.Ty_literal x, Ast.Ty_literal y -> x.ltext = y.ltext
+  | Ast.Ty_error, Ast.Ty_error -> true
+  | Ast.Ty_null, Ast.Ty_null -> true
+  | _ -> false
+
 let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
-    ?vec_shape expr =
+    ?type_eq ?vec_shape expr =
   let steps = ref 0 in
   let step () =
     incr steps;
@@ -73,6 +141,79 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
                   ((if is_lane_name lane.name then Some lane.name else None), n)
             | None -> None)
         | _ -> None)
+  in
+
+  (* Type comparison at compile time: [T == i32], [@type_eq(A, B)], and
+     [switch T]. The caller's resolver knows semantic identity
+     (aliases, re-exports, nominal declarations); without one, written
+     types compare structurally, which is exact once generic expansion
+     has substituted concrete types. *)
+  let types_equal (a : Ast.ty) (b : Ast.ty) =
+    match type_eq with
+    | Some resolve -> (
+        match resolve a b with
+        | Some verdict -> verdict
+        | None -> ast_ty_equal a b)
+    | None -> ast_ty_equal a b
+  in
+  let type_of_expr env (e : Ast.expr) : Ast.ty option =
+    let type_shaped name =
+      List.mem name
+        [
+          "i8";
+          "i16";
+          "i32";
+          "i64";
+          "isize";
+          "u8";
+          "u16";
+          "u32";
+          "u64";
+          "usize";
+          "f32";
+          "f64";
+          "bool";
+          "char";
+          "str";
+          "void";
+          "never";
+          "error";
+          "type";
+        ]
+      || (String.length name > 0 && name.[0] >= 'A' && name.[0] <= 'Z')
+    in
+    let rec go (e : Ast.expr) =
+      match e.edesc with
+      | Ast.Expr_type ty -> Some ty
+      | Ast.Expr_name path -> (
+          match (path, List.rev path) with
+          | [ id ], _ when env_lookup env id.name <> None -> None
+          | [ id ], _ when const_value id.name <> None -> None
+          | _, last :: _ when type_shaped last.name ->
+              Some { Ast.tdesc = Ast.Ty_name path; tspan = e.espan }
+          | _ -> None)
+      | Ast.Expr_field _ -> (
+          let rec flatten (x : Ast.expr) =
+            match x.edesc with
+            | Ast.Expr_name path -> Some path
+            | Ast.Expr_field (recv, field) ->
+                Option.map (fun p -> p @ [ field ]) (flatten recv)
+            | _ -> None
+          in
+          match flatten e with
+          | Some path -> (
+              match List.rev path with
+              | last :: _ when type_shaped last.name ->
+                  Some { Ast.tdesc = Ast.Ty_name path; tspan = e.espan }
+              | _ -> None)
+          | None -> None)
+      | Ast.Expr_unary (Ast.Deref, inner) ->
+          Option.map
+            (fun ty -> { Ast.tdesc = Ast.Ty_pointer ty; tspan = e.espan })
+            (go inner)
+      | _ -> None
+    in
+    go e
   in
   let rec eval_expr (env : env) (e : Ast.expr) : ivalue =
     step ();
@@ -393,6 +534,34 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
     | Ast.Expr_unreachable | Ast.Expr_invalid ->
         raise Fail
   and eval_switch env scrut arms =
+    match type_of_expr env scrut with
+    | Some scrut_ty ->
+        let rec go = function
+          | [] -> raise Fail
+          | (arm : Ast.arm) :: rest ->
+              let matches =
+                match arm.arm_pat with
+                | None -> true
+                | Some { Ast.pat_desc = Ast.Pat_type ty; _ } ->
+                    types_equal scrut_ty ty
+                | Some { Ast.pat_desc = Ast.Pat_wildcard; _ } -> true
+                | Some _ -> false
+              in
+              if not matches then go rest
+              else
+                let guard_ok =
+                  match arm.arm_guard with
+                  | None -> true
+                  | Some g -> (
+                      match eval_expr env g with
+                      | IBool b -> b
+                      | _ -> raise Fail)
+                in
+                if guard_ok then eval_block env arm.arm_body else go rest
+        in
+        go arms
+    | None -> eval_switch_value env scrut arms
+  and eval_switch_value env scrut arms =
     let value = eval_expr env scrut in
     let rec go = function
       | [] -> raise Fail
@@ -536,6 +705,10 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
           | _ -> None
         in
         match decl_name arg with Some name -> IStr name | None -> raise Fail)
+    | "type_eq", [ a; b ] -> (
+        match (type_of_expr env a, type_of_expr env b) with
+        | Some x, Some y -> IBool (types_equal x y)
+        | _ -> raise Fail)
     | "variant_of", [ arg ] -> (
         match eval_expr env arg with
         | IRecord (Some path, _) -> (
@@ -574,21 +747,18 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
         match eval_expr env v with
         | IVec (lane, elems) -> CV.reduce_vec name lane elems
         | _ -> raise Fail)
-    | ("sqrt" | "fabs" | "ceil" | "floor" | "trunc" | "rint"), [ arg ] -> (
-        match eval_expr env arg with
-        | IFloat x ->
-            IFloat
-              (match name with
-              | "sqrt" -> float_sqrt x
-              | "fabs" -> float_fabs x
-              | _ -> float_round_integral name x)
-        | _ -> raise Fail)
-    | "fma", [ a; b; c ] -> (
-        match (eval_expr env a, eval_expr env b, eval_expr env c) with
-        | IFloat x, IFloat y, IFloat z -> IFloat (float_fma x y z)
-        | _ -> raise Fail)
     | _ -> raise Fail
   and eval_binary env op a b =
+    match op with
+    | Ast.Eq | Ast.Not_eq -> (
+        match (type_of_expr env a, type_of_expr env b) with
+        | Some x, Some y ->
+            IBool
+              (if op = Ast.Eq then types_equal x y else not (types_equal x y))
+        | Some _, None | None, Some _ -> raise Fail
+        | None, None -> eval_binary_value env op a b)
+    | _ -> eval_binary_value env op a b
+  and eval_binary_value env op a b =
     match op with
     | Ast.And -> (
         match eval_expr env a with
@@ -875,18 +1045,20 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
   | Fail_msg msg -> Error (Some msg)
   | Fail | Return _ | Break _ | Continue -> Error None
 
-let eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape expr =
+let eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?type_eq
+    ?vec_shape expr =
   match
-    eval_result ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape
-      expr
+    eval_result ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?type_eq
+      ?vec_shape expr
   with
   | Ok v -> Some v
   | Error _ -> None
 
-let eval_int ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape
-    expr =
+let eval_int ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?type_eq
+    ?vec_shape expr =
   match
-    eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?vec_shape expr
+    eval ~consts ?const_widths ~fns ?layout ?offset ?type_pred ?type_eq
+      ?vec_shape expr
   with
   | Some (VInt n) -> Some n
   | Some _ | None -> None

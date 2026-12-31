@@ -140,7 +140,7 @@ let terminator_to_string (t : Mir.terminator) =
   match t.Mir.tdesc with
   | Mir.Jump (bid, args) ->
       "jump bb" ^ string_of_int bid ^ "(" ^ values args ^ ")"
-  | Mir.Branch (cond, then_bid, then_args, else_bid, else_args) ->
+  | Mir.Branch (cond, then_bid, then_args, else_bid, else_args, _) ->
       "branch " ^ value cond ^ ", bb" ^ string_of_int then_bid ^ "("
       ^ values then_args ^ "), bb" ^ string_of_int else_bid ^ "("
       ^ values else_args ^ ")"

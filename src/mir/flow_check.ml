@@ -331,7 +331,7 @@ let check_fn target decls out_params (fn : Mir.fn) =
     let edges =
       match block.Mir.bterm.Mir.tdesc with
       | Mir.Jump (bid, args) -> [ (bid, args, out_state) ]
-      | Mir.Branch (cond, t, targs, e, eargs) -> (
+      | Mir.Branch (cond, t, targs, e, eargs, _) -> (
           match discharge_on_true cond with
           | Some (vid, false) ->
               [

@@ -201,16 +201,77 @@ and walk_if st (ife : Ast.if_expr) =
   st.stmt_if <- false;
   if not ife.if_comptime then check_condition st "if" ife.if_cond;
   warn_empty st ife.if_then "if";
+  (* A compile-time conditional ([comptime if], [T == i32],
+     [@size_of(T)] and friends) keeps its [else]: the else is the
+     other instantiation or target, not dead code, and moving it
+     after the [if] would typecheck it for every type. *)
+  let comptime_cond =
+    let rec go (e : Ast.expr) =
+      match e.edesc with
+      | Ast.Expr_intrinsic (id, args) ->
+          List.mem id.name
+            [
+              "type_eq";
+              "size_of";
+              "align_of";
+              "offset_of";
+              "type_info";
+              "is_zero_valid";
+              "is_any_bits_valid";
+            ]
+          || List.exists go args
+      | Ast.Expr_binary ((Ast.Eq | Ast.Not_eq), a, b) ->
+          let type_shaped (x : Ast.expr) =
+            match x.edesc with
+            | Ast.Expr_type _ -> true
+            | Ast.Expr_name path -> (
+                match List.rev path with
+                | last :: _ ->
+                    String.length last.name > 0
+                    && last.name.[0] >= 'A'
+                    && last.name.[0] <= 'Z'
+                    || List.mem last.name
+                         [
+                           "i8";
+                           "i16";
+                           "i32";
+                           "i64";
+                           "isize";
+                           "u8";
+                           "u16";
+                           "u32";
+                           "u64";
+                           "usize";
+                           "f32";
+                           "f64";
+                           "bool";
+                           "char";
+                           "str";
+                           "void";
+                           "never";
+                           "error";
+                           "type";
+                         ]
+                | [] -> false)
+            | Ast.Expr_field (_, field) ->
+                String.length field.name > 0
+                && field.name.[0] >= 'A'
+                && field.name.[0] <= 'Z'
+            | _ -> false
+          in
+          type_shaped a || type_shaped b || go a || go b
+      | Ast.Expr_binary (_, a, b) -> go a || go b
+      | Ast.Expr_unary (_, a) -> go a
+      | _ -> false
+    in
+    ife.if_comptime || go ife.if_cond
+  in
   (match ife.if_else with
   | Some (Ast.Else_block blk) ->
       warn_empty st blk "else";
-      (* A branch on a builtin target fact keeps its [else]: the
-         other target takes it, and dropping it would make the
-         fallback unreachable code on targets where the fact holds. *)
       if
-        as_stmt
+        as_stmt && (not comptime_cond)
         && Driver_lint_expr.block_diverges ife.if_then
-        && not (List.mem "builtin" (Driver_lint_scan.expr_reads ife.if_cond))
       then
         warn st "W0020" blk.bspan
           "the branch above always leaves, so this `else` is not needed; move \
@@ -384,6 +445,15 @@ and walk_item st (item : Ast.item) =
       in
       match item.idesc with
       | Ast.Item_fn f ->
+          if
+            f.fowner = None && f.fvis = Ast.Pub_package
+            && List.exists
+                 (fun (param : Ast.param) ->
+                   match param.pdesc with
+                   | Ast.Param_name id -> id.name = "self"
+                   | Ast.Param_pattern _ | Ast.Param_variadic -> false)
+                 f.fsig.params
+          then note_site st "legacy_method";
           check_pub f.fvis f.fname.nspan;
           walk_sig st f.fsig;
           Option.iter
@@ -490,7 +560,8 @@ and walk_item st (item : Ast.item) =
                         },
                         match b.bvis with
                         | Ast.Private -> "const "
-                        | Ast.Pub -> "pub const " )
+                        | Ast.Pub -> "pub const "
+                        | Ast.Pub_package -> "pub(package) const " )
             | _ -> declare_pattern st "variable" b.bpattern)
       | Ast.Item_test t ->
           if t.test_vis <> Ast.Private then

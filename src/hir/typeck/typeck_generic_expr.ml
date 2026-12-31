@@ -350,6 +350,94 @@ let desugar_shorthand ops st depth subst locals expected (id : Ast.ident) args
               in
               Some (ops.expr st depth subst locals explicit)))
 
+(* Type comparison operands: a call to a type function, such as
+   [List(i32)] in [T == List(i32)] or as a [switch] scrutinee, denotes
+   the type it returns. A name bound to a type, such as [IntList] from
+   [const IntList = List(i32)], denotes that type too. Anything else
+   is left for the ordinary transform and the typechecker. *)
+let type_operand ops st depth subst locals (e : Ast.expr) : Ast.expr option =
+  match e.edesc with
+  | Ast.Expr_call (callee, args) -> (
+      match path_of_expr callee with
+      | Some (head :: _ as path) when not (List.mem_assoc head locals) -> (
+          match template_of_path st path with
+          | Some t when t.tret_type -> (
+              match ops.type_args st depth subst t args e.espan with
+              | Some targs ->
+                  Some
+                    {
+                      Ast.edesc =
+                        Ast.Expr_type
+                          (ops.instantiate_type st depth t targs e.espan);
+                      espan = e.espan;
+                    }
+              | None ->
+                  Some { Ast.edesc = Ast.Expr_unreachable; espan = e.espan })
+          | _ -> None)
+      | _ -> None)
+  | Ast.Expr_name [ id ]
+    when (not (List.mem_assoc id.name locals))
+         && not (List.mem_assoc id.name subst) -> (
+      match List.assoc_opt id.name st.aliases with
+      | Some ty ->
+          Some
+            {
+              Ast.edesc = Ast.Expr_type (ops.ty st depth subst ty);
+              espan = e.espan;
+            }
+      | None -> None)
+  | _ -> None
+
+let type_shaped_operand st subst locals (e : Ast.expr) =
+  match e.edesc with
+  | Ast.Expr_type _ -> true
+  | Ast.Expr_name [ id ] ->
+      List.mem_assoc id.name subst
+      || (not (List.mem_assoc id.name locals))
+         && (List.mem_assoc id.name st.aliases
+            || String.length id.name > 0
+               && id.name.[0] >= 'A'
+               && id.name.[0] <= 'Z'
+            || List.mem id.name
+                 [
+                   "i8";
+                   "i16";
+                   "i32";
+                   "i64";
+                   "isize";
+                   "u8";
+                   "u16";
+                   "u32";
+                   "u64";
+                   "usize";
+                   "f32";
+                   "f64";
+                   "bool";
+                   "char";
+                   "str";
+                   "void";
+                   "type";
+                 ])
+  | Ast.Expr_name path -> (
+      match List.rev path with
+      | last :: _ ->
+          String.length last.name > 0
+          && last.name.[0] >= 'A'
+          && last.name.[0] <= 'Z'
+      | [] -> false)
+  | Ast.Expr_field (_, field) ->
+      String.length field.name > 0
+      && field.name.[0] >= 'A'
+      && field.name.[0] <= 'Z'
+  | Ast.Expr_call (callee, _) -> (
+      match path_of_expr callee with
+      | Some (head :: _ as path) when not (List.mem_assoc head locals) -> (
+          match template_of_path st path with
+          | Some t -> t.tret_type
+          | None -> false)
+      | _ -> false)
+  | _ -> false
+
 let rec transform_expr_expected ops st depth subst (locals : locals)
     (expected : Ast.ty option) (e : Ast.expr) : Ast.expr =
   let mk desc = { Ast.edesc = desc; espan = e.espan } in
@@ -395,11 +483,21 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
   | Ast.Expr_binary (op, a, b) -> (
       match op with
       | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge ->
-          mk
-            (Ast.Expr_binary
-               ( op,
-                 goe (ops.receiver_ty st subst locals b) a,
-                 goe (ops.receiver_ty st subst locals a) b ))
+          (* [T == List(i32)]: when either side is type-shaped, a
+             type-function call on the other side denotes its type. *)
+          let type_cmp =
+            type_shaped_operand st subst locals a
+            || type_shaped_operand st subst locals b
+          in
+          let operand other x =
+            match
+              if type_cmp then type_operand ops st depth subst locals x
+              else None
+            with
+            | Some ty_expr -> ty_expr
+            | None -> goe (ops.receiver_ty st subst locals other) x
+          in
+          mk (Ast.Expr_binary (op, operand b a, operand a b))
       | _ -> mk (Ast.Expr_binary (op, go a, go b)))
   | Ast.Expr_range (lo, hi, incl) ->
       mk (Ast.Expr_range (Option.map go lo, Option.map go hi, incl))
@@ -532,7 +630,9 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
   | Ast.Expr_switch (scrut, arms) ->
       mk
         (Ast.Expr_switch
-           ( go scrut,
+           ( (match type_operand ops st depth subst locals scrut with
+             | Some ty_expr -> ty_expr
+             | None -> go scrut),
              List.map
                (fun (arm : Ast.arm) ->
                  {
@@ -585,6 +685,10 @@ let rec transform_expr_expected ops st depth subst (locals : locals)
                        Ast.edesc = Ast.Expr_type (List.assoc tid.name subst);
                        espan = a.espan;
                      }
+                 | _ when id.name = "type_eq" -> (
+                     match type_operand ops st depth subst locals a with
+                     | Some ty_expr -> ty_expr
+                     | None -> go a)
                  | _ -> go a)
                args ))
   | Ast.Expr_type ty -> mk (Ast.Expr_type (ops.ty st depth subst ty))
@@ -727,7 +831,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
      The defining functions are prefixed by type ([mutex_init],
      [once_init], [frozen_freeze], [list_init], [string_on_buf],
      [duration_from_seconds]) in the type's module and are
-     unmarked, so the prefixed spelling is not a public
+     [pub(package)], so the prefixed spelling is not a public
      free function. *)
   let assoc_call =
     match callee.edesc with
@@ -766,7 +870,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                       match template_of_path st ctor_path with
                       | Some _ as t -> t
                       | None -> (
-                          (* The defining template is unmarked:
+                          (* The defining template is [pub(package)]:
                              not an imported path, but reachable
                              through this associated form. Resolve
                              the import alias to its canonical
@@ -789,7 +893,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                                   with
                                   | Some t
                                     when t.tvis = Ast.Pub
-                                         || t.tmodule = st.current_module ->
+                                         || t.tvis = Ast.Pub_package ->
                                       Some t
                                   | _ -> None)
                               | None -> None)
@@ -850,7 +954,7 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                       | [] -> [ ctor ]
                     in
                     (* Mark the module segment internal: the
-                       defining function is unmarked, reached
+                       defining function is [pub(package)], reached
                        only through this associated form, never by
                        its prefixed spelling in source. *)
                     let ctor_path =
@@ -928,13 +1032,13 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                          [list_deinit], [map_get]) because several
                          owners share method names; the self-type
                          match in [infer_method] selects the right
-                         one. They are unmarked, so the
+                         one. They are [pub(package)], so the
                          prefixed spelling is not a public free
                          function. *)
                           String.ends_with ~suffix:("$" ^ method_id.name)
                             t.tname)
                           && (not t.tret_type)
-                          && (t.tvis = Ast.Pub
+                          && (t.tvis = Ast.Pub || t.tvis = Ast.Pub_package
                              || t.tmodule = st.current_module
                              ||
                              match st.env with
@@ -1128,8 +1232,7 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
                             template_of_key st (canonical ^ "\x00" ^ ctor)
                           with
                           | Some t
-                            when t.tvis = Ast.Pub
-                                 || t.tmodule = st.current_module ->
+                            when t.tvis = Ast.Pub || t.tvis = Ast.Pub_package ->
                               Some t
                           | _ -> None)
                       | None -> None)

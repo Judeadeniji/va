@@ -26,11 +26,7 @@ type state = {
   offset : Ast.ty -> string -> int option;
   type_pred : string -> Ast.ty -> bool option;
   mem_gate :
-    (string * Ast.field list) list ->
-    string ->
-    Ast.ty list ->
-    Va_base.Span.t ->
-    Va_base.Diagnostic.t list;
+    string -> Ast.ty list -> Va_base.Span.t -> Va_base.Diagnostic.t list;
   mutable diags : Va_base.Diagnostic.t list;
   mutable generated : Ast.item list;
   mutable cache : (string * string) list;
@@ -103,6 +99,10 @@ type ops = {
   layout : state -> Ast.ty -> (int * int) option;
   type_arg : state -> int -> subst -> Ast.expr -> Ast.ty option;
 }
+
+val ast_type_eq : state -> Ast.ty -> Ast.ty -> bool option
+(** Type identity during generic expansion: type bindings expand, then written
+    types compare structurally. *)
 
 val max_depth : int
 val max_value_nodes : int

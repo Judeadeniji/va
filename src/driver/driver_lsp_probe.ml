@@ -43,7 +43,7 @@ let hir_expr_tys ?item_name (hir : H.module_) =
     | H.Expr_record (_, fields) -> List.iter (fun (_, v) -> expr v) fields
     | H.Expr_block block | H.Expr_unsafe block | H.Expr_comptime block ->
         block_ block
-    | H.Expr_if (cond, _, then_block, else_branch) -> (
+    | H.Expr_if (cond, _, then_block, else_branch, _) -> (
         expr cond;
         block_ then_block;
         match else_branch with

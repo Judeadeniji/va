@@ -61,7 +61,7 @@ and expr_breaks_to label innermost (e : Hir.expr) =
       || List.exists
            (stmt_breaks_to label (label <> None && label = while_label))
            body.Hir.bstmts
-  | Hir.Expr_if (cond, _, then_block, else_branch) -> (
+  | Hir.Expr_if (cond, _, then_block, else_branch, _) -> (
       expr_breaks_to label innermost cond
       || block_breaks_to_at label innermost then_block
       ||
@@ -122,7 +122,17 @@ let rec expr_diverges (e : Hir.expr) =
   | Hir.Ty_never -> true
   | _ -> (
       match e.Hir.edesc with
-      | Hir.Expr_if (_, _, then_block, Some else_branch) -> (
+      | Hir.Expr_if (_, _, then_block, Some else_branch, true) -> (
+          (* Compile-time-pruned conditional: the taken side is the
+             non-empty one, and in this instantiation it always runs.
+             The untaken side is checked in the instantiations that
+             take it. *)
+          block_diverges then_block
+          ||
+          match else_branch with
+          | Hir.Else_block b -> block_diverges b
+          | Hir.Else_if e2 -> expr_diverges e2)
+      | Hir.Expr_if (_, _, then_block, Some else_branch, false) -> (
           block_diverges then_block
           &&
           match else_branch with

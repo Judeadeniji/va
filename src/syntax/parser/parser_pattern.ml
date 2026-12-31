@@ -42,9 +42,9 @@ let primitive_type_names =
 
 let rec parse_pattern ps st =
   let tok = S.peek st in
-  (* Union member type patterns: `case i32 { ... }`, `case []u8 => |v|`,
-     `case Point => |p|`. A named type needs the arrow so it cannot be
-     confused with a record pattern `case Point { x, y }`. *)
+  (* Union member and type-switch type patterns: `case i32 { ... }`,
+     `case []u8 => |v|`, `case Point => |p|`, and `case Point { ... }`
+     when the brace opens an arm body rather than record fields. *)
   let is_type_pattern =
     match tok.Token.kind with
     | Token.Ident when List.mem tok.Token.lexeme primitive_type_names -> true
@@ -57,6 +57,22 @@ let rec parse_pattern ps st =
         match S.peek2_kind st with
         | Token.Punct Token.Fat_arrow -> upper
         | Token.Punct Token.LParen -> upper
+        | Token.Punct Token.LBrace -> (
+            (* [case Point { return 1 }] is a type pattern whose arm
+               body starts with a statement; [case Point { x, y }] is
+               a record pattern. Record fields start with a field
+               name, so a statement starter after the brace decides. *)
+            upper
+            &&
+            match S.peek_n_kind st 2 with
+            | Token.Keyword
+                ( Token.Return | Token.If | Token.Switch | Token.While
+                | Token.For | Token.Break | Token.Continue | Token.Defer
+                | Token.Errdefer | Token.Var | Token.Const | Token.Unsafe
+                | Token.Comptime | Token.Asm ) ->
+                true
+            | Token.Literal _ | Token.Intrinsic -> true
+            | _ -> false)
         | Token.Punct Token.Dot ->
             (* Dotted applied type: `case thread.JoinHandle(i32) => |h|`.
                A dotted path with only an arrow stays an enum variant

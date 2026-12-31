@@ -153,7 +153,7 @@ let discriminant_values variants =
    null sync token) or expose private state as bytes. Accessibility
    mirrors [Typeck_types.check_field_vis]: private fields belong to
    the defining module (including its generic instantiations),
-   unmarked fields to the defining package. *)
+   [pub(package)] fields to the defining package. *)
 let field_accessible ctx path (field : Hir.field) =
   let digest m = String.sub (Digest.to_hex (Digest.string m)) 0 8 in
   let own_module head =
@@ -162,6 +162,15 @@ let field_accessible ctx path (field : Hir.field) =
   match field.Hir.fvis with
   | Hir.Pub -> true
   | Hir.Private -> (
+      match path with
+      | [ name ] -> (
+          match T.imported_instantiation_hash name with
+          | Some hash ->
+              T.in_instantiation ctx hash || hash = digest ctx.module_name
+          | None -> List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
+      | head :: _ :: _ -> T.is_instantiation_of ctx head || own_module head
+      | _ -> false)
+  | Hir.Pub_package -> (
       match path with
       | [ name ] -> (
           match T.imported_instantiation_hash name with
@@ -174,15 +183,7 @@ let field_accessible ctx path (field : Hir.field) =
               match String.split_on_char '/' ctx.module_name with
               | pkg :: _ :: _ -> hash_in_package ctx pkg hash
               | _ -> false)
-          | None ->
-              List.exists (fun (n, _, _) -> n = name) ctx.decls.structs
-              || List.exists
-                   (fun (key, _) ->
-                     String.ends_with ~suffix:("\x00" ^ name) key
-                     && T.is_same_package ctx
-                          (String.sub key 0
-                             (String.length key - String.length name - 1)))
-                   ctx.imported_structs)
+          | None -> List.exists (fun (n, _, _) -> n = name) ctx.decls.structs)
       | head :: _ :: _ -> T.is_same_package ctx head || own_module head
       | _ -> false)
 
@@ -497,6 +498,16 @@ let type_pred_of_ast ctx name (ast_ty : Ast.ty) =
   | Valid -> Some true
   | Invalid _ -> Some false
   | Unknown -> None
+
+(* Semantic type identity for the compile-time evaluator: aliases
+   expand, re-exports name the original declaration, and distinct
+   nominal types stay distinct even with identical fields. *)
+let type_eq_of_ast ctx (a : Ast.ty) (b : Ast.ty) =
+  let scratch = { ctx with diags = ref [] } in
+  let ha = T.resolve_ty scratch a in
+  let hb = T.resolve_ty scratch b in
+  if ha = Hir.Ty_invalid || hb = Hir.Ty_invalid then None
+  else Some (T.ty_equal ha hb)
 
 let unsafe_mem_fns =
   [
@@ -840,28 +851,7 @@ let check_allocator_field ctx recv_ty field span =
 (* Validate a mem generic instantiation, including one reached
    through a user generic wrapper, where the call site no longer
    spells the type argument. *)
-let check_instantiation ctx generated_structs member targs span =
-  (* Struct instantiations materialized by generic expansion in this
-     module (an inline [Entry(i64, i64)] argument) are not in the
-     preliminary declarations; without them classification cannot see
-     their fields and rejects plain data. *)
-  let ctx =
-    {
-      ctx with
-      decls =
-        {
-          ctx.decls with
-          structs =
-            List.map
-              (fun (name, fields) ->
-                ( name,
-                  List.map (T.resolve_field { ctx with diags = ref [] }) fields,
-                  Hir.Private ))
-              generated_structs
-            @ ctx.decls.structs;
-        };
-    }
-  in
+let check_instantiation ctx member targs span =
   let before = !(ctx.diags) in
   (match targs with
   | ast_ty :: _ -> (
