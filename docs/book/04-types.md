@@ -349,6 +349,42 @@ Output:
 11 99 2
 ```
 
+The one explicit way back from read-only is `@const_cast`. It removes constness from a value's type and changes
+nothing at runtime: `[]const T` becomes `[]T`, including read-only slices nested inside an optional, array, tuple, or
+record. Whether it needs `unsafe` depends on what is being cast. A value with no read-only slice in its type, such as
+a number or an array, is copied by the cast, and mutating the copy cannot mutate the original, so that cast is safe.
+Stripping a `[]const T` is different: a slice is a pointer plus a length, so the result can write through storage that
+was promised read-only. That cast requires an `unsafe` block, where you assert the underlying storage really is
+writable. Cast a string's bytes that way only when you know they are; casting the bytes of a string literal and
+writing through them is exactly the kind of promise `unsafe` makes you own.
+
+```va
+const fmt = @import("fmt")
+
+fn main(): void {
+    const x = 40
+    var y = @const_cast(x)
+    y = y + 2
+    var buf: [3]i32 = [1, 2, 3]
+    const view: []const i32 = buf[0..3]
+    var writable: []i32 = unsafe { @const_cast(view) }
+    writable[0] = 40
+    buf[1] = 2
+    _ = fmt.println("{} {}", [y, buf[0] + buf[1]])
+}
+```
+
+Output:
+
+```text
+42 42
+```
+
+Without the `unsafe` block, the slice cast is a compile error that says why. `@const_cast` never converts between
+types: casting a `[]const i32` where a `[]u8` is expected is an error, and so is casting a `str`, which is not a
+slice. Use `mem.bytes_from_str(s)` for the read-only byte view first. A named struct type keeps its fields, so
+casting a whole struct cannot strip constness from a field inside it; cast the field itself.
+
 Slices are the right parameter type for "some number of elements": the length travels with the pointer, so no separate
 count can disagree with it (see [Functions and control flow](05-functions-and-control-flow.md)). A fixed array also has a
 `.len`, its static size: `xs.len` above is 3.
@@ -810,7 +846,9 @@ error[E0307]: assignment through an immutable slice is not allowed
 The same rule covers a field of an element: when `T` is a struct,
 `view[0].field = ...` is rejected too, because the write still goes
 through the read-only view. Keep a mutable `[]T` view if you need to
-write, and hand out `[]const T` when you do not.
+write, and hand out `[]const T` when you do not. If you know the
+storage behind a read-only view is writable, say so explicitly with
+`unsafe { @const_cast(view) }`.
 
 Adding a scalar to a vector and expecting it to broadcast. Vectors combine lane by lane, so splat first:
 

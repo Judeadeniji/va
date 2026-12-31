@@ -436,7 +436,14 @@ positive controls for defining-module and plain-data types.
 (address-of a binding, field, or element), from safe allocation helpers,
 and from checked unwrapping of `?*T`. Dereferencing a raw pointer, pointer
 arithmetic on many-pointers, `@ptr_cast`, and `@align_cast` require
-`unsafe`. A pointer used in safe code must be non-null, aligned for its
+`unsafe`. `@const_cast` removes constness from a value's type
+(decision 0102): it is safe when the type contains no read-only
+slice, because the value is copied and mutating the copy cannot
+mutate the original, and it requires `unsafe` when it strips a
+`[]const T` to `[]T`, because the result can write through storage
+that was promised read-only and the programmer asserts that storage
+really is writable. Safe code therefore still cannot write through
+a read-only view. A pointer used in safe code must be non-null, aligned for its
 type, and pointing at initialized storage of that type for the whole time
 it is dereferenced; unaligned access requires the explicit
 `@unaligned_load`/`@unaligned_store` forms or a packed field. Taking a

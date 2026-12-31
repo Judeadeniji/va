@@ -52,6 +52,7 @@ expected type, the annotation or return type, and is required there.
 | `@reduce_xor` | `@reduce_xor(v: vec(T, N)): T` | Bitwise XOR of integer or bool lanes. | no |
 | `@ptr_cast` | `@ptr_cast(p: *U or integer): *T or integer` | Reinterpret a pointer as pointing to a different type. | yes |
 | `@align_cast` | `@align_cast(p: *U): *T` | Assert a pointer has T's alignment. You are vouching for it. | yes |
+| `@const_cast` | `@const_cast(x: []const T): []T` | Remove constness from the type of x, including read-only slices nested in optionals, arrays, tuples, and records. Safe when the type has no read-only slice in it, because the value is copied; stripping a `[]const T` requires `unsafe`. | conditional |
 | `@byte_swap` | `@byte_swap(x: T): T` | Reverse the byte order of an integer of at least 16 bits. | no |
 | `@clz` | `@clz(x: T): T` | Count leading zero bits. | no |
 | `@ctz` | `@ctz(x: T): T` | Count trailing zero bits. | no |
@@ -439,6 +440,47 @@ error[E0400]: @ptr_cast requires an unsafe block
 `@align_cast` keeps the type and asserts the alignment: you promise the
 address satisfies `*T` alignment, and the compiler believes you. A wrong
 promise is undefined behavior you asked for, which is why it is unsafe.
+
+## Const: const_cast
+
+```va
+fn main(): i32 {
+    const x = 40
+    var y = @const_cast(x)
+    y = y + 2
+    var buf: [2]i32 = [40, 2]
+    const view: []const i32 = buf[0..2]
+    var writable: []i32 = unsafe { @const_cast(view) }
+    writable[0] = y - 2
+    buf[1] = 2
+    return buf[0] + buf[1]
+}
+```
+
+`@const_cast` removes constness from a value's type and emits no code:
+`[]const T` becomes `[]T`, including read-only slices nested inside an
+optional, array, tuple, or record, and the result type is derived from
+the argument, so no annotation is needed to say what it gives. The
+safety rule follows the data. A value whose type contains no read-only
+slice, like the `i32` above, is copied, and writing to the copy cannot
+touch the original, so that cast is safe. A slice is a pointer plus a
+length, so stripping `[]const T` hands out a writable view of storage
+that was promised read-only: that cast requires `unsafe`, and you are
+asserting the underlying storage really is writable. In safe code the
+compiler stops you and says so:
+
+```text
+error[E0400]: @const_cast of []const i32 requires an unsafe block: the result, []i32, can write through storage that was read-only. Wrap it in `unsafe { ... }` only when you know the underlying storage really is writable
+```
+
+The cast never converts between types, and it cannot strip constness
+from inside a named struct type or a function type, whose fields and
+signature are their identity; cast the read-only field or value
+itself. It does not convert `str` to bytes either: use
+`mem.bytes_from_str(s)` for the `[]const u8` view, then cast that
+inside `unsafe` if the bytes really are writable. Provenance is
+preserved, so a frame slice cast to writable still cannot escape its
+function.
 
 ## Raw memory: unaligned and volatile access
 

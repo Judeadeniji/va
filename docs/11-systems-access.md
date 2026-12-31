@@ -118,7 +118,8 @@ revisiting if the intrinsic form proves noisy in drivers.
 ### D-SYS-5 — Raw memory
 
 **Accepted (user-ratified 2026-12-21; originally accepted 2026-12-20).** `std.mem.copy`, `std.mem.set`, `std.mem.zero`,
-`@ptr_cast(x)`, `@align_cast(x)`, `@bit_cast(x)`, `@size_of(T)`,
+`@ptr_cast(x)`, `@align_cast(x)`, `@bit_cast(x)`, `@const_cast(x)`,
+`@size_of(T)`,
 `@align_of(T)`. Unaligned access requires an explicit
 `@unaligned_load(ptr)`/`@unaligned_store(ptr, value)` pair or a `#[packed]`
 field.
