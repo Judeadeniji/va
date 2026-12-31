@@ -46,10 +46,7 @@ Recover from lexical errors while still printing diagnostics.
 Missing source file is rejected.
 
   $ ../../src/main.exe lex 2>&1; echo "exit=$?"
-  error: `va lex` needs FILE.
-  Usage: va lex <FILE>
-  Example: va lex main.va
-  Try `va help` for the list of commands.
+  error: no va.toml found in this directory or any parent, so `va lex` has no package to select. Pass a path, for example `va lex main.va`, or create va.toml (see `va init`)
   exit=2
 
 Build accepts a source path (Phase 4).

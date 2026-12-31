@@ -54,8 +54,8 @@ exit nonzero with diagnostics.
   Try `va help` for the list of commands.
   exit=2
   $ ../../src/main.exe run missing.va; echo "exit=$?"
-  error: missing.va: No such file or directory
-  exit=1
+  error: no such file or directory: missing.va. Check the path, or pass a .va file, a directory, or no path to use the current package
+  exit=2
   $ echo 'fn main(): i32 { return nope }' > bad.va
   $ ../../src/main.exe run bad.va; echo "exit=$?"
   error[E0200]: `nope` is not defined here. Check the spelling, or declare it before this point
@@ -65,10 +65,7 @@ exit nonzero with diagnostics.
     |                         ^^^^
   exit=1
   $ ../../src/main.exe lex; echo "exit=$?"
-  error: `va lex` needs FILE.
-  Usage: va lex <FILE>
-  Example: va lex main.va
-  Try `va help` for the list of commands.
+  error: no va.toml found in this directory or any parent, so `va lex` has no package to select. Pass a path, for example `va lex main.va`, or create va.toml (see `va init`)
   exit=2
 
 Diagnostics render with snippet and caret (D-DIA-1), JSON on request
