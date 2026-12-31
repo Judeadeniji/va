@@ -435,75 +435,108 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
     in
     mk Hir.Ty_bool (Hir.Expr_binary (op, ha, hb)) span)
   else
-    (* Arithmetic operands inherit the expected type so literal
+    (* A redundant null check on an already-narrowed place stays a
+       real comparison on the declared type; checking the [null]
+       operand against the narrowed type would error, and folding to
+       a literal would lose branch refinement for must-consume. *)
+    let null_cmp =
+      match op with
+      | Ast.Eq | Ast.Not_eq -> (
+          let place =
+            match (a.Ast.edesc, b.Ast.edesc) with
+            | _, Ast.Expr_null -> Some a
+            | Ast.Expr_null, _ -> Some b
+            | _ -> None
+          in
+          match place with
+          | Some place -> (
+              match
+                ( Typeck_narrow.is_null_known ctx env place,
+                  Typeck_narrow.declared_place_of ctx env place )
+              with
+              | Some _, Some (_, declared, _) ->
+                  let hp : Hir.expr = check_expr ctx env ~expected:None place in
+                  let hp = { hp with Hir.ety = declared } in
+                  let hn = mk declared Hir.Expr_null span in
+                  let ha, hb = if place == a then (hp, hn) else (hn, hp) in
+                  Some (check_binary_value ctx env op a b span ha hb)
+              | _ -> None)
+          | None -> None)
+      | _ -> None
+    in
+    match null_cmp with
+    | Some result -> result
+    | None -> (
+        (* Arithmetic operands inherit the expected type so literal
        arithmetic widens: [take(2 - 2 + 1)] for an [i64] parameter.
        Comparison operands do not: the expected type there is [bool],
        and a type operand must not be checked against it. *)
-    let operand_expected =
-      match op with
-      | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> None
-      | _ -> expected
-    in
-    let ha : Hir.expr = check_expr ctx env ~expected:operand_expected a in
-    let ctx_b =
-      match op with
-      | Ast.And ->
-          Typeck_narrow.apply ctx
-            (Typeck_narrow.facts_of ctx env a)
-            ~then_side:true
-      | Ast.Or ->
-          Typeck_narrow.apply ctx
-            (Typeck_narrow.facts_of ctx env a)
-            ~then_side:false
-      | _ -> ctx
-    in
-    let hb : Hir.expr = check_expr ctx_b env ~expected:(Some ha.ety) b in
-    let ha = adapt_literal ctx ha hb.ety in
-    let hb = adapt_literal ctx hb ha.ety in
-    (* Type comparison: [T == i32] and [T != str] fold to a
+        let operand_expected =
+          match op with
+          | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> None
+          | _ -> expected
+        in
+        let ha : Hir.expr = check_expr ctx env ~expected:operand_expected a in
+        let ctx_b =
+          match op with
+          | Ast.And ->
+              Typeck_narrow.apply ctx
+                (Typeck_narrow.facts_of ctx env a)
+                ~then_side:true
+          | Ast.Or ->
+              Typeck_narrow.apply ctx
+                (Typeck_narrow.facts_of ctx env a)
+                ~then_side:false
+          | _ -> ctx
+        in
+        let hb : Hir.expr = check_expr ctx_b env ~expected:(Some ha.ety) b in
+        let ha = adapt_literal ctx ha hb.ety in
+        let hb = adapt_literal ctx hb ha.ety in
+        (* Type comparison: [T == i32] and [T != str] fold to a
        compile-time bool. Identity is nominal and canonical: aliases
        expand, re-exports name the original declaration, and distinct
        structs with identical fields are different types. *)
-    let type_cmp =
-      match op with
-      | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> (
-          let ta = denoted_type ctx a ha in
-          let tb = denoted_type ctx b hb in
-          let a_is_type = ha.ety = Hir.Ty_type in
-          let b_is_type = hb.ety = Hir.Ty_type in
-          match (ta, tb) with
-          | Some x, Some y when a_is_type || b_is_type -> (
-              match op with
-              | Ast.Eq -> Some (T.ty_equal x y)
-              | Ast.Not_eq -> Some (not (T.ty_equal x y))
-              | _ ->
+        let type_cmp =
+          match op with
+          | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> (
+              let ta = denoted_type ctx a ha in
+              let tb = denoted_type ctx b hb in
+              let a_is_type = ha.ety = Hir.Ty_type in
+              let b_is_type = hb.ety = Hir.Ty_type in
+              match (ta, tb) with
+              | Some x, Some y when a_is_type || b_is_type -> (
+                  match op with
+                  | Ast.Eq -> Some (T.ty_equal x y)
+                  | Ast.Not_eq -> Some (not (T.ty_equal x y))
+                  | _ ->
+                      error ctx "E0305" span
+                        ("types have no order, so `" ^ Hir_pp.ty_to_string x
+                       ^ "` cannot be compared with `" ^ Hir_pp.ty_to_string y
+                       ^ "` this way. Use `==` or `!=` to compare types");
+                      Some false)
+              | Some _, None when a_is_type ->
                   error ctx "E0305" span
-                    ("types have no order, so `" ^ Hir_pp.ty_to_string x
-                   ^ "` cannot be compared with `" ^ Hir_pp.ty_to_string y
-                   ^ "` this way. Use `==` or `!=` to compare types");
-                  Some false)
-          | Some _, None when a_is_type ->
-              error ctx "E0305" span
-                ("this compares a type with a value of type "
-               ^ Hir_pp.ty_to_string hb.ety
-               ^ ". Compare two types, for example `T == i32`, or test a union \
-                  value with `x is i32`");
-              Some false
-          | None, Some _ when b_is_type ->
-              error ctx "E0305" span
-                ("this compares a value of type " ^ Hir_pp.ty_to_string ha.ety
-               ^ " with a type. Compare two types, for example `T == i32`, or \
-                  test a union value with `x is i32`");
-              Some false
-          | _ -> None)
-      | _ -> None
-    in
-    match type_cmp with
-    | Some value ->
-        mk Hir.Ty_bool
-          (Hir.Expr_literal (Hir.Lit_bool, string_of_bool value))
-          span
-    | None -> check_binary_value ctx env op a b span ha hb
+                    ("this compares a type with a value of type "
+                   ^ Hir_pp.ty_to_string hb.ety
+                   ^ ". Compare two types, for example `T == i32`, or test a \
+                      union value with `x is i32`");
+                  Some false
+              | None, Some _ when b_is_type ->
+                  error ctx "E0305" span
+                    ("this compares a value of type "
+                   ^ Hir_pp.ty_to_string ha.ety
+                   ^ " with a type. Compare two types, for example `T == i32`, \
+                      or test a union value with `x is i32`");
+                  Some false
+              | _ -> None)
+          | _ -> None
+        in
+        match type_cmp with
+        | Some value ->
+            mk Hir.Ty_bool
+              (Hir.Expr_literal (Hir.Lit_bool, string_of_bool value))
+              span
+        | None -> check_binary_value ctx env op a b span ha hb)
 
 let check_list ctx env ~expected elems span ~check_expr =
   let elem_expected =
@@ -882,6 +915,17 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
           arity_error 2;
           Some false
   in
+  (* A redundant [@is_error] on an already-narrowed place stays a
+     real tag test on the declared union instead of erroring on the
+     narrowed type; folding to a literal would lose branch
+     refinement for must-consume. *)
+  let is_error_result =
+    if name <> "is_error" then None
+    else
+      match args with
+      | [ arg ] -> Typeck_narrow.is_error_known ctx env arg
+      | _ -> None
+  in
   let ty =
     match name with
     | "import" -> (
@@ -922,15 +966,16 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                 Hir.Ty_invalid)
         | None -> Hir.Ty_invalid)
     | "is_error" -> (
-        match one_arg () with
-        | Some arg -> (
+        match (is_error_result, one_arg ()) with
+        | Some _, Some _ -> Hir.Ty_bool
+        | None, Some arg -> (
             match arg.ety with
             | Hir.Ty_error_union _ -> Hir.Ty_bool
             | t ->
                 error ctx "E0318" span
                   ("@is_error on non-error-union type " ^ Hir_pp.ty_to_string t);
                 Hir.Ty_invalid)
-        | None -> Hir.Ty_invalid)
+        | _, None -> Hir.Ty_invalid)
     | "int_cast" | "truncate" | "bit_cast" -> (
         match (one_arg (), expected) with
         | Some arg, Some t ->
@@ -1213,6 +1258,14 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
           (if Typeck_mem_gate.intrinsic_value ctx name t then "true"
            else "false")
     | _ -> field
+  in
+  let hargs =
+    match (is_error_result, args, hargs) with
+    | Some _, [ arg ], [ harg ] -> (
+        match Typeck_narrow.declared_place_of ctx env arg with
+        | Some (_, declared, _) -> [ { harg with Hir.ety = declared } ]
+        | None -> hargs)
+    | _ -> hargs
   in
   let field, hargs =
     match vec_result with

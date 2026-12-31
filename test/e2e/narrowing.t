@@ -153,3 +153,36 @@ error is i32, and the read peels both layers.
   > EOF
   $ ../../src/main.exe run narrow_chain.va; echo "exit=$?"
   exit=42
+
+A redundant check after narrowing is allowed, not an error about the
+narrowed type: assert-then-defensive-check is the pattern stdlib
+uses, for both @is_error and null, on either side.
+
+  $ cat > narrow_redundant.va <<'EOF'
+  > enum(error) E { Bad }
+  > fn main(): i32 {
+  >     const a: i32 | E = 10
+  >     assert(!@is_error(a), "a present")
+  >     if @is_error(a) { return 1 }
+  >     const b: i32 | E = E.Bad
+  >     if !@is_error(b) { return 2 }
+  >     if !@is_error(b) { return 3 }
+  >     const c: ?i32 = 20
+  >     assert(c != null, "c present")
+  >     if c == null { return 4 }
+  >     if c != null { return a + c + 12 }
+  >     return 5
+  > }
+  > EOF
+  $ ../../src/main.exe run narrow_redundant.va; echo "exit=$?"
+  exit=42
+
+  $ cat > narrow_redundant_plain.va <<'EOF'
+  > fn main(): i32 {
+  >     const v: i32 = 1
+  >     if @is_error(v) { return 1 }
+  >     return v
+  > }
+  > EOF
+  $ ../../src/main.exe check narrow_redundant_plain.va 2>&1 | head -1
+  error[E0318]: @is_error on non-error-union type i32

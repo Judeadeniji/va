@@ -57,16 +57,14 @@ let current_ty ctx key span declared =
       | Some (_, ty, _, _) -> ty
       | None -> declared)
 
-(* The place a check talks about: a name, or one field of a name. *)
-let place_of ctx env (e : Ast.expr) =
+(* The place a check talks about: a name, or one field of a name.
+   [declared_place_of] gives the declared type; [place_of] gives the
+   type after any narrowing already in force. *)
+let declared_place_of ctx env (e : Ast.expr) =
   match e.Ast.edesc with
   | Ast.Expr_name [ id ] -> (
       match Name_res.lookup env id.name with
-      | Some sym ->
-          Some
-            ( id.name,
-              current_ty ctx id.name sym.Name_res.sspan sym.Name_res.sty,
-              sym.Name_res.sspan )
+      | Some sym -> Some (id.name, sym.Name_res.sty, sym.Name_res.sspan)
       | None -> None)
   | Ast.Expr_field ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, field) -> (
       match Name_res.lookup env id.name with
@@ -125,12 +123,71 @@ let place_of ctx env (e : Ast.expr) =
           match List.assoc_opt field.name fields with
           | Some ty ->
               let key = id.name ^ "." ^ field.name in
-              Some
-                ( key,
-                  current_ty ctx key sym.Name_res.sspan ty,
-                  sym.Name_res.sspan )
+              Some (key, ty, sym.Name_res.sspan)
           | None -> None)
       | None -> None)
+  | _ -> None
+
+let place_of ctx env e =
+  match declared_place_of ctx env e with
+  | Some (key, declared, span) ->
+      Some (key, current_ty ctx key span declared, span)
+  | None -> None
+
+(* A redundant [@is_error] on a place already narrowed past the error
+   (or onto it) has a known answer: [assert(!@is_error(v))] followed
+   by a defensive [if @is_error(v)] is false, not an error about the
+   narrowed success type. Only a place whose declared type is an
+   error union qualifies; a plain non-union value still errors. *)
+let is_error_known ctx env e =
+  match declared_place_of ctx env e with
+  | Some (key, Hir.Ty_error_union (_, set), span) -> (
+      let narrowed =
+        List.find_opt
+          (fun (name, _, valid, nspan) -> name = key && nspan = span && !valid)
+          ctx.narrowing
+      in
+      match narrowed with
+      | None -> None
+      | Some (_, ty, _, _) -> (
+          let rec contains_error = function
+            | Hir.Ty_error -> true
+            | Hir.Ty_named path -> List.mem path set
+            | Hir.Ty_error_union _ -> true
+            | Hir.Ty_optional inner -> contains_error inner
+            | Hir.Ty_union members -> List.exists contains_error members
+            | _ -> false
+          in
+          if not (contains_error ty) then Some false
+          else
+            match ty with
+            | Hir.Ty_error -> Some true
+            | Hir.Ty_named path when List.mem path set -> Some true
+            | _ -> None))
+  | _ -> None
+
+(* Same for a redundant null check: [assert(v != null)] followed by
+   [if v != null] is true, not an error about the narrowed type. *)
+let is_null_known ctx env e =
+  let rec contains_null = function
+    | Hir.Ty_null -> true
+    | Hir.Ty_optional _ -> true
+    | Hir.Ty_union members -> List.exists contains_null members
+    | Hir.Ty_error_union (success, _) -> contains_null success
+    | _ -> false
+  in
+  match declared_place_of ctx env e with
+  | Some (key, declared, span) when contains_null declared -> (
+      match
+        List.find_opt
+          (fun (name, _, valid, nspan) -> name = key && nspan = span && !valid)
+          ctx.narrowing
+      with
+      | None -> None
+      | Some (_, ty, _, _) ->
+          if ty = Hir.Ty_null then Some true
+          else if not (contains_null ty) then Some false
+          else None)
   | _ -> None
 
 let fact place declared member =
@@ -165,17 +222,26 @@ let rec facts_of ctx env (cond : Ast.expr) : narrowing_fact list =
           |> Option.value ~default:[]
       | None -> [])
   | Ast.Expr_intrinsic ({ Ast.name = "is_error"; _ }, [ arg ]) -> (
-      match place_of ctx env arg with
-      | Some ((_, declared, _) as place) -> (
+      (* Declared type, intersected with narrowing already in force:
+         a redundant check after [assert(!@is_error(v))] still proves
+         the success side, and a check after a null exclusion keeps
+         that exclusion on the success side. *)
+      match declared_place_of ctx env arg with
+      | Some (key, declared, span) -> (
           match declared with
-          | Hir.Ty_error_union (success, set) ->
+          | Hir.Ty_error_union (_success, set) ->
               let err_ty =
                 match set with
                 | [ single ] -> Hir.Ty_named single
                 | _ -> Hir.Ty_error
               in
-              let key, _, span = place in
-              [ (key, Some err_ty, Some success, span) ]
+              let current = current_ty ctx key span declared in
+              let else_ty =
+                match current with
+                | Hir.Ty_error_union (cur_success, _) -> cur_success
+                | _ -> current
+              in
+              [ (key, Some err_ty, Some else_ty, span) ]
           | _ -> [])
       | None -> [])
   | Ast.Expr_binary
@@ -193,11 +259,17 @@ let rec facts_of ctx env (cond : Ast.expr) : narrowing_fact list =
       in
       match null_side a b with
       | Some arg -> (
-          match place_of ctx env arg with
-          | Some ((_, declared, _) as place) -> (
+          match declared_place_of ctx env arg with
+          | Some (key, declared, span) -> (
               match declared with
               | Hir.Ty_optional _ | Hir.Ty_union _ | Hir.Ty_error_union _ ->
-                  let f = fact place declared Hir.Ty_null in
+                  let current = current_ty ctx key span declared in
+                  let f =
+                    ( key,
+                      Some Hir.Ty_null,
+                      Some (remaining_ty current Hir.Ty_null),
+                      span )
+                  in
                   if op = Ast.Eq then [ f ]
                   else
                     let name, then_ty, else_ty, span = f in
