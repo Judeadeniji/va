@@ -766,7 +766,13 @@ let emit_call st (result : Mir.value) (callee : Mir.value)
                 if T.llvm_ty ctx sig_.ret = T.llvm_ty ctx result.Mir.vty then
                   st.S.elide_origins <-
                     (result.Mir.vid, slot) :: st.S.elide_origins;
-                st.S.aliases <- (result.Mir.vid, converted) :: st.S.aliases)
+                st.S.aliases <- (result.Mir.vid, converted) :: st.S.aliases;
+                (* A panic inside the callee unwinds through this
+                   caller exactly as for a scalar result: without the
+                   flag check the caller kept running on the zero
+                   result the unwind path stored through sret. *)
+                if (not is_extern) && not callee_no_panic then
+                  S.call_panic_check st was_clear unwind)
               else
                 let call_text =
                   Printf.sprintf "call %s (%s) %s(%s)" ret_ll params_text
