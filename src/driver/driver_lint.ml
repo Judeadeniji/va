@@ -618,11 +618,13 @@ let sort_diags diags =
    from their own passes and are leveled by the caller. *)
 let lint_file config (file : Ast.file) =
   let tracker = Driver_lint_allow.create config file in
-  sort_diags
-    (syntax_warnings config tracker file
-    @ Driver_unused.unused_warnings_of_file ~config ~tracker file
-    @ Driver_lint_naming.warnings config tracker file
-    @ Driver_lint_allow.finalize tracker)
+  (* Sequenced with lets: finalize reads the used flags the
+     producers set, and argument evaluation order is not specified. *)
+  let syntax = syntax_warnings config tracker file in
+  let unused = Driver_unused.unused_warnings_of_file ~config ~tracker file in
+  let naming = Driver_lint_naming.warnings config tracker file in
+  let allow = Driver_lint_allow.finalize tracker in
+  sort_diags (syntax @ unused @ naming @ allow)
 
 let lint_warnings_of_file (file : Ast.file) =
   let config = Driver_lint_config.default in

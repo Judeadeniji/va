@@ -188,7 +188,7 @@ let%expect_test "manifest schema over toml" =
     name=- entry=- deps= aliases= libs=m errs=1
     error[E0202]: [native] in va.toml is the old name for the linking section. Rename the section to [link]
     name=- entry=- deps= aliases= libs= errs=1
-    error[E0202]: unsupported section [dev-dependencies] in va.toml, so nothing in it would take effect. Supported sections are [package], [dependencies], [alias], [link], [targets], and target-specific dependencies like [target.'cfg(os = "linux")'.dependencies]
+    error[E0202]: unsupported section [dev-dependencies] in va.toml, so nothing in it would take effect. Supported sections are [package], [dependencies], [alias], [link], [lint], [targets], and target-specific dependencies like [target.'cfg(os = "linux")'.dependencies]
     name=- entry=- deps= aliases= libs= errs=1
     error[E0202]: `name` in va.toml must be a quoted string, not a value of type integer |}]
 
@@ -274,6 +274,22 @@ let%expect_test "manifest schema matches resolver" =
     package.entry unknown=0 errs=0
     link.libs unknown=0 errs=0
     native.libs unknown=0 errs=1
+    lint.lint unknown=0 errs=0
+    lint.unused unknown=0 errs=0
+    lint.deprecated unknown=0 errs=0
+    lint.legacy_method unknown=0 errs=0
+    lint.dead_store unknown=0 errs=0
+    lint.constant_condition unknown=0 errs=0
+    lint.shadow unknown=0 errs=0
+    lint.identical_branches unknown=0 errs=0
+    lint.unreachable_arm unknown=0 errs=0
+    lint.self_assignment unknown=0 errs=0
+    lint.loop_progress unknown=0 errs=0
+    lint.defer_in_loop unknown=0 errs=0
+    lint.redundant_cast unknown=0 errs=0
+    lint.naming unknown=0 errs=0
+    lint.unused_allow unknown=0 errs=0
+    lint.unreachable unknown=0 errs=0
     targets.default unknown=0 errs=0
     targets.supported unknown=0 errs=0
     targets.check unknown=0 errs=0
@@ -291,9 +307,40 @@ let%expect_test "manifest schema matches resolver" =
     example.alias unknown=0 errs=0
     example.link unknown=0 errs=0
     example.native unknown=0 errs=0
+    example.lint unknown=0 errs=0
     example.targets unknown=0 errs=0
     example.target unknown=0 errs=0
     alias.dynamic unknown=0 errs=0
     root.bogus unknown=0 errs=0
     targets.bogus unknown=1 errs=1
     link.bogus unknown=1 errs=1 |}]
+
+let%expect_test "manifest lint section" =
+  let show text =
+    let m, errs = Driver_package.parse_manifest_text text in
+    Printf.printf "lint=%s errs=%d\n"
+      (String.concat ","
+         (List.map
+            (fun (name, level) ->
+              name ^ "=" ^ Va_base.Lint_family.level_to_string level)
+            m.mlint))
+      (List.length errs);
+    List.iter print_endline errs
+  in
+  show
+    "[lint]\n\
+     naming = \"warn\"\n\
+     unused = \"deny\"\n\
+     lint = \"allow\"\n\
+     shadow = \"forbid\"\n";
+  show "[lint]\nnaming = \"loud\"\n";
+  show "[lint]\nbogus_family = \"warn\"\n";
+  show "lint = { naming = \"deny\" }\n";
+  [%expect
+    {|
+    lint=naming=warn,unused=deny,lint=allow,shadow=forbid errs=0
+    lint= errs=1
+    error[E0202]: [lint] `naming` in va.toml must be "allow", "warn", "deny", or "forbid", for example naming = "warn"
+    lint= errs=1
+    error[E0202]: unknown lint family `bogus_family` in [lint] in va.toml. Known families: lint, unused, deprecated, legacy_method, dead_store, constant_condition, shadow, identical_branches, unreachable_arm, self_assignment, loop_progress, defer_in_loop, redundant_cast, naming, unused_allow, unreachable
+    lint=naming=deny errs=0 |}]

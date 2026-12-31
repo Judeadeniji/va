@@ -302,6 +302,13 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                             with
                             | Ok levels -> (levels, [])
                             | Error msg ->
+                                let msg =
+                                  if
+                                    String.starts_with ~prefix:"error[E0202]: "
+                                      msg
+                                  then String.sub msg 15 (String.length msg - 15)
+                                  else msg
+                                in
                                 ( Driver_lint_config.cli_only cli_warn,
                                   [ Va_base.Diagnostic.error ~code:"E0202" msg ]
                                 )

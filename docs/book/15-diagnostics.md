@@ -377,12 +377,48 @@ In release modes the same finding is the error `E0503`, so dead code
 cannot ship. Code after a conditional `panic` or an `assert` is
 reachable and is not flagged.
 
-Policy is controlled per invocation. `-Werror` promotes every warning to an
-error: the warnings print as usual, then a final line, and the exit code is
-1. That is the CI setting. `-Wno-unused` disables one warning family by
-name (`-Wno-deprecated` works the same way). For a single declaration,
-`#[allow(unused)]` above it suppresses that warning locally, which is better
-than a command-line flag nobody remembers adding.
+Every warning belongs to a named family: `unused`, `deprecated`,
+`legacy_method`, `dead_store`, `constant_condition`, `shadow`,
+`identical_branches`, `unreachable_arm`, `self_assignment`,
+`loop_progress`, `defer_in_loop`, `redundant_cast`, `naming`,
+`unused_allow`, and `unreachable`. Each family has a level. `allow`
+silences it, `warn` reports a warning, `deny` reports an error, and
+`forbid` reports an error that a local `#[allow(...)]` cannot lower.
+All families warn by default except `naming`, which is off unless a
+package opts in (below).
+
+A package sets levels in `va.toml`, and the editor reads the same
+section live, so editing it re-levels diagnostics without saving:
+
+```toml
+[lint]
+naming = "warn"
+unused = "deny"
+shadow = "forbid"
+```
+
+Entries apply in the order written. The group name `lint` sets every
+family at once, so `lint = "allow"` followed by `shadow = "warn"`
+leaves only shadowing on, while the same lines in the other order
+silence everything. An unknown family name or level in `[lint]` is
+an error naming the known families.
+
+Command-line flags override the manifest, in the order given:
+`-Wnaming` warns, `-Wno-unused` allows, `-Wdeny-shadow` and
+`-Wforbid-shadow` error, and `-Werror` promotes every remaining
+warning to an error. That last one is the CI setting. An unknown
+family in a `-W` flag is a usage error. Flags apply to dependencies
+too; the manifest section applies only to its own package.
+
+For a single declaration, `#[allow(unused)]` above it suppresses that
+family inside it, and one attribute can name several families:
+`#[allow(unused, shadow)]`. An allow cannot lower a `forbid` family:
+writing one is an error, and the diagnostic still reports. An allow
+that names a family that does not exist is also an error (`E0323`),
+because it would suppress nothing. And an allow that suppresses
+nothing, including one for a family the package already allows,
+warns as `unused_allow` (`W0014`) so stale allows do not accumulate
+and hide future warnings.
 
 Control-flow warnings cover code that compiles but almost certainly does
 not do what was meant: an unused local variable or private type (`W0001`),
@@ -401,13 +437,30 @@ conversion and is not flagged, and neither is a cast inside a generic
 function, where it may convert for another instantiation. The editor
 greys a redundant cast out and offers to remove it, keeping the value
 as written.
-Each family can be disabled by name, for example `-Wno-shadow`, or all of
-them with `-Wno-lint`. `#[allow(shadow)]` above a function suppresses one
-family inside it. Named constants are exempt from the constant-condition
-warning, so a feature flag written as `comptime const feature = true`
-stays quiet, and target checks such as `builtin.os == .linux` are never
-flagged. `va lint` reports the same warnings in one-line form
-(chapter 14).
+Named constants are exempt from the constant-condition warning, so a
+feature flag written as `comptime const feature = true` stays quiet,
+and target checks such as `builtin.os == .linux` are never flagged.
+`va lint` reports the same warnings in one-line form (chapter 14).
+
+Naming conventions (`W0013`) are opt-in only. Nothing is checked
+until a package writes `naming = "warn"` (or `"deny"`) under `[lint]`
+in `va.toml`, or a single run passes `-Wnaming`. When on, the rules
+are: `snake_case` for functions, variables, parameters, captures, and
+fields; `CamelCase` for types, variants, and type functions; and
+`SCREAMING_SNAKE_CASE` for `const` and `comptime const` bindings.
+Exempt: `extern` declarations and their parameters, fields of a
+`#[c]` struct, imports, re-exports that keep the target's name such
+as `pub const List = list.List`, type-valued constants such as
+`const Bytes = List(u8)`, and any name starting with `_`. There are
+no documentation, complexity, import-order, or line-length lints;
+the formatter owns layout, and the rest is left to review.
+
+Some diagnostics carry a mechanical fix that cannot change what the
+program does: removing a redundant cast, a self-assignment, or an
+unused `#[allow(...)]`. `va lint --fix` applies those in place and
+reports what remains, the editor offers the same edit as a quick
+fix, and `va lint --json` prints one JSON object per diagnostic with
+its `lint` family and `fix` payload for tools.
 
 ## Panics are not diagnostics
 

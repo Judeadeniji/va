@@ -412,8 +412,20 @@ is an error naming the fix: rename the section to `[link]`.
 Assembly files and prebuilt objects under `[link]` are planned, not
 implemented; `libs` is the only key today.
 
-In the editor, `va.toml` completes and diagnoses itself from the
-same schema the compiler checks against; see chapter 14.
+Lint levels for the package are declared under `[lint]`, one family
+per key with a level of `allow`, `warn`, `deny`, or `forbid`:
+
+```toml
+[lint]
+naming = "warn"
+unused = "deny"
+```
+
+Naming conventions are off unless a package turns them on here.
+Chapter 15 has the family list and the precedence rules. In the
+editor, `va.toml` completes and diagnoses itself from the same
+schema the compiler checks against, and editing `[lint]` re-levels
+diagnostics live; see chapter 14.
 
 The manifest is TOML, parsed as TOML: literal and multiline strings,
 dotted keys, quoted keys, arrays spanning lines, and comments after a

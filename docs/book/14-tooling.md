@@ -318,7 +318,15 @@ $ va lint unused.va
 unused.va:2: warning[W0001]: unused variable `unused_value`
 ```
 
-Plain `va lint` exits 0 even with warnings; `va lint --check` exits 1, for CI. `va fix FILE`
+Plain `va lint` exits 0 with warnings alone; `va lint --check` exits 1 on any
+diagnostic, for CI, and a diagnostic at `deny` or `forbid` level (chapter 15)
+exits 1 either way. `va lint --fix` applies the mechanical fixes some
+diagnostics carry, such as removing a redundant cast or an unused
+`#[allow(...)]`, then reports what remains; add `--dry-run` to preview.
+`va lint --json` prints one JSON object per diagnostic, including its lint
+family and fix payload. Levels come from the `[lint]` section of the nearest
+`va.toml`, and `-W` flags override them for one run, for example
+`va lint main.va -Wnaming`. `va fix FILE`
 formats, then reports lint warnings. `va fix --check` is the CI form: it writes nothing and exits
 1 when formatting would change the file or a lint fires. `va fix --dry-run` shows what would happen and writes nothing:
 

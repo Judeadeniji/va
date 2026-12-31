@@ -610,8 +610,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
           (fun (key, value) ->
             if not (Va_base.Lint_family.is_known_name key) then
               error
-                "error[E0202]: unknown lint family `%s` in [lint] \
-                 in                  va.toml%s. Known families: %s"
+                "error[E0202]: unknown lint family `%s` in [lint] in va.toml%s. Known families: %s"
                 key
                 (suggest key Va_base.Lint_family.names)
                 (String.concat ", " Va_base.Lint_family.names)
@@ -623,10 +622,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                   | Some level -> lint_entries := (key, level) :: !lint_entries
                   | None ->
                       error
-                        "error[E0202]: [lint] `%s` in va.toml must \
-                         be                          \"allow\", \"warn\", \
-                         \"deny\", or \"forbid\", for                          \
-                         example %s = \"warn\""
+                        "error[E0202]: [lint] `%s` in va.toml must be \"allow\", \"warn\", \"deny\", or \"forbid\", for example %s = \"warn\""
                         key key))
           table.Driver_toml.entries
       in

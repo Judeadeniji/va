@@ -10,5 +10,7 @@ module Driver_modules = Driver_modules
 module Driver_toml = Driver_toml
 module Driver_unused = Driver_unused
 module Driver_lint = Driver_lint
+module Driver_lint_config = Driver_lint_config
+module Driver_diag = Driver_diag
 
 val run : unit -> unit

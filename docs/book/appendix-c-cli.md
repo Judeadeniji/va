@@ -82,7 +82,7 @@ the convention entry beside the manifest: `main.va`, `lib.va`,
 | --- | --- | --- | --- |
 | `fmt` | `va fmt <FILE\|DIR\|-> [--check]` | Format a file, a directory of `.va` files, or stdin (`-`, printed to stdout). `--check` verifies only. | 0 clean, 1 not formatted or warnings with `--check`, 2 usage |
 | `fix` | `va fix <FILE> [--dry-run]` | Format, then report lint warnings. `--dry-run` writes nothing. Also accepts `--check`. | 0 clean, 1 warnings with `--check`, 2 usage |
-| `lint` | `va lint <FILE> [--check]` | Report lint warnings (`L` codes). Without `--check`, warnings still exit 0. | 0 clean, 1 warnings with `--check`, 2 usage |
+| `lint` | `va lint <FILE> [--check] [--fix] [--json] [-W<WARN>]` | Report lint diagnostics at the package's `[lint]` levels. `--fix` applies mechanical fixes, `--json` prints one JSON object per diagnostic. Warnings alone exit 0; `--check` or a `deny`/`forbid` diagnostic exits 1. | 0 clean, 1 findings, 2 usage |
 | `doc` | `va doc <FILE> [--message-format=json]` | Generate API documentation from `///` comments. HTML on stdout, or a JSON array of `name`/`kind`/`doc` objects. | 0, 1, 2, 101 |
 | `dump` | `va dump [ENTRY] [--mir \| --llvm \| --asm \| --builtin] [-o FILE]` | Print MIR (default), LLVM IR (`--llvm`, alias `--llvm-ir`), assembly, or the builtin target facts (`--builtin`, no entry needed). Choose only one. There are no `--emit-*` flags. | 0, 1, 2, 101 |
 | `lex` | `va lex <FILE>` | Print the token stream with byte offsets. Accepts `-t`. | 0, 1, 2, 101 |

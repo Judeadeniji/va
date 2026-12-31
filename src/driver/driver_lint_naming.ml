@@ -106,7 +106,14 @@ let check_params st (sig_ : Ast.fn_sig) =
   List.iter
     (fun (p : Ast.param) ->
       match p.pdesc with
-      | Ast.Param_name id -> snake st "parameter" id
+      | Ast.Param_name id ->
+          let is_type_param =
+            match p.pty with
+            | Some { Ast.tdesc = Ast.Ty_name [ ty ]; _ } -> ty.name = "type"
+            | _ -> false
+          in
+          if is_type_param then camel st "type parameter" id
+          else snake st "parameter" id
       | Ast.Param_pattern pat ->
           List.iter (snake st "parameter") (pattern_names pat)
       | Ast.Param_variadic -> ())

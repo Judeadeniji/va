@@ -540,6 +540,65 @@ fn main(): i32 { return 0 }
     code: "W0012",
     lspCount: 1,
   },
+  {
+    name: "naming off by default",
+    files: {
+      "main.va": `fn BadName(): i32 { return 0 }
+fn main(): i32 { return BadName() }
+`,
+    },
+    entry: "main.va",
+    expect: "clean",
+  },
+  {
+    name: "naming opt-in from va.toml lint section",
+    files: {
+      "va.toml": `name = "app"
+version = "0.1.0"
+[lint]
+naming = "warn"
+`,
+      "main.va": `fn BadName(): i32 { return 0 }
+fn main(): i32 { return BadName() }
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0013",
+    lspCount: 1,
+  },
+  {
+    name: "deny level from va.toml is an error in both",
+    files: {
+      "va.toml": `name = "app"
+version = "0.1.0"
+[lint]
+unused = "deny"
+`,
+      "main.va": `fn main(): i32 {
+    var unused_local = 5
+    return 0
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "W0001",
+    includes: "unused variable",
+    lspCount: 1,
+  },
+  {
+    name: "unused allow warning matches va check",
+    files: {
+      "main.va": `#[allow(shadow)]
+fn main(): i32 { return 0 }
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0014",
+    lspCount: 1,
+  },
 ];
 
 for (const testCase of cases) {
