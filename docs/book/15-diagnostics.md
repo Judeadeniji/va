@@ -334,20 +334,60 @@ Warnings do not count toward the limit unless promoted to errors.
 
 ## Warnings and warning policy
 
-Warnings flag probable bugs in code that still compiles. They exit 0. The
-three you will meet first:
+Some findings are errors by default, because the code almost certainly
+does not do what was meant: an unused variable, import, parameter, or
+private declaration (`W0001`), unreachable code (`E0503`, in every build
+mode), a value overwritten before it is read (`W0004`), a condition that
+is always true or false or already settled by an earlier null check
+(`W0005`), assigning a variable to itself (`W0009`), a cast to the type
+the value already has (`W0012`), comparing a value with itself (`W0013`),
+and a repeated pure condition operand such as `x > 0 && x > 0`
+(`W0014`). Compilation stops until the code is fixed, or the finding is
+suppressed as described below.
 
-Unused import or parameter, `W0001`:
+Unused import, `W0001`:
 
 ```text
-warning[W0001]: unused import `fmt`
+error[W0001]: unused import `fmt`
   --> unimp.va:1:7
   |
 1 | const fmt = @import("fmt")
   |       ^^^
 ```
 
-Using a deprecated declaration, `W0002` (declared with
+Unreachable code, `E0503`, for statements after a `return`, `break`,
+`continue`, `panic(...)`, a call to a `never` function, or any other
+expression that never falls through. The editor greys the dead region
+out and offers to remove it:
+
+```text
+error[E0503]: unreachable code: this can never run
+  --> p.va:4:13
+  |
+4 |     var x = 1
+  |             ^
+  --> p.va:3:5
+  = note: the expression above never returns, so nothing after it in this block runs
+```
+
+Code after a conditional `panic` or an `assert` is reachable and is not
+flagged. A redundant cast such as `i64(x)` where `x` is already an `i64`
+is an error too. A cast that pins a literal (`i32(5)`), truncates
+(`u8(300)`), widens or narrows, changes slice constness, or converts
+between an enum and its backing type is a real conversion and is not
+flagged, and neither is a cast inside a generic function, where it may
+convert for another instantiation. The editor greys a redundant cast
+out and offers to remove it, keeping the value as written. Comparing a
+value with itself is an error, with one exemption: `x != x` is the NaN
+test and stays quiet, while `x == x` is flagged. A repeated condition
+operand is only flagged when evaluating it again cannot change
+anything, so `check() && check()` is not flagged. Named constants are
+exempt from the constant-condition error, so a feature flag written as
+`comptime const feature = true` stays quiet, and target checks such as
+`builtin.os == .linux` are never flagged.
+
+The remaining findings are warnings: they compile and exit 0. Using a
+deprecated declaration, `W0002` (declared with
 `#[deprecated("use new_fn instead")]` on the function):
 
 ```text
@@ -358,34 +398,76 @@ warning[W0002]: `old_fn` is deprecated: use new_fn instead. It still works, but 
   |            ^^^^^^
 ```
 
-Unreachable code, `W0503`, for statements after a `return`, `break`,
-`continue`, `panic(...)`, a call to a `never` function, or any other
-expression that never falls through. The editor greys the dead region
-out and offers to remove it:
+The other warning families are a binding shadowing an outer name
+(`W0006`), identical branches (`W0007`), a switch arm an earlier range
+already covers (`W0008`), a loop whose body cannot change its condition
+or leave it (`W0010`), `defer` inside a loop, which registers one more
+deferred call per iteration (`W0011`), an operation that does nothing
+such as `x * 1`, `x == true`, or `!!x` (`W0015`), a pure value computed
+and discarded, including a call like `math.sqrt(x)` whose result is
+thrown away (`W0016`), comparing floats for exact equality (`W0017`),
+an empty `if`, `else`, loop, or switch arm block (`W0018`), a bare
+`return` as the last statement of a function that returns nothing
+(`W0019`), an `else` after a branch that always leaves (`W0020`), an
+`if` whose only statement is another `if` (`W0021`), a `var` that is
+never changed (`W0022`), a type annotation that only repeats the
+initializer (`W0023`), a `pub` that nothing outside can use, such as
+`pub` on a declaration inside a function or on a test (`W0024`), an
+`unsafe` block with nothing in it that needs `unsafe`, or one already
+inside an `unsafe` block (`W0025`), and an import inside a function or
+block instead of at the top of the file (`W0026`).
 
-```text
-warning[W0503]: unreachable code: this can never run
-  --> p.va:4:13
-  |
-4 |     var x = 1
-  |             ^
-  --> p.va:3:5
-  = note: the expression above never returns, so nothing after it in this block runs
-```
+A few exemptions keep these honest. Adding 0 is only flagged for a known
+integer, because float `-0.0 + 0` is `+0.0`, so `x + 0` on a float is a
+real operation. Comparing a float against exact `0.0` is not flagged,
+neither is the `x != x` NaN test, and exact float comparisons inside
+`test` blocks stay quiet because tests assert exact values. An annotation that pins a width,
+such as `x: i64 = 5`, is not redundant. A `var` whose fields or elements
+are assigned, whose address is taken, or that is used as a method
+receiver counts as changed. An empty loop whose condition does the work
+through a call, such as `while next() { }`, is not flagged.
 
-In release modes the same finding is the error `E0503`, so dead code
-cannot ship. Code after a conditional `panic` or an `assert` is
-reachable and is not flagged.
+Every finding belongs to a named family, and each family has a
+level. `allow` silences it, `warn` reports a warning, `deny` reports
+an error, and `forbid` reports an error that a local
+`#[allow(...)]` cannot lower. The defaults are:
 
-Every warning belongs to a named family: `unused`, `deprecated`,
-`legacy_method`, `dead_store`, `constant_condition`, `shadow`,
-`identical_branches`, `unreachable_arm`, `self_assignment`,
-`loop_progress`, `defer_in_loop`, `redundant_cast`, `naming`,
-`unused_allow`, and `unreachable`. Each family has a level. `allow`
-silences it, `warn` reports a warning, `deny` reports an error, and
-`forbid` reports an error that a local `#[allow(...)]` cannot lower.
-All families warn by default except `naming`, which is off unless a
-package opts in (below).
+| Family | Code | Default |
+| :--- | :--- | :--- |
+| `unused` | `W0001` | deny |
+| `deprecated` | `W0002` | warn |
+| `legacy_method` | `W0003` | warn |
+| `dead_store` | `W0004` | deny |
+| `constant_condition` | `W0005` | deny |
+| `shadow` | `W0006` | warn |
+| `identical_branches` | `W0007` | warn |
+| `unreachable_arm` | `W0008` | warn |
+| `self_assignment` | `W0009` | deny |
+| `loop_progress` | `W0010` | warn |
+| `defer_in_loop` | `W0011` | warn |
+| `redundant_cast` | `W0012` | deny |
+| `self_comparison` | `W0013` | deny |
+| `duplicate_condition` | `W0014` | deny |
+| `identity_operation` | `W0015` | warn |
+| `discarded_result` | `W0016` | warn |
+| `float_equality` | `W0017` | warn |
+| `empty_block` | `W0018` | warn |
+| `needless_return` | `W0019` | warn |
+| `redundant_else` | `W0020` | warn |
+| `collapsible_if` | `W0021` | warn |
+| `needless_var` | `W0022` | warn |
+| `redundant_annotation` | `W0023` | warn |
+| `redundant_pub` | `W0024` | warn |
+| `unnecessary_unsafe` | `W0025` | warn |
+| `inline_import` | `W0026` | warn |
+| `naming` | `W0027` | allow (opt-in) |
+| `unused_allow` | `W0028` | warn |
+| `unreachable` | `E0503` | deny |
+
+Inside a `test` block a deny is capped at a warning, so a test can
+hold a deliberately unused binding or a constant condition without
+failing the build; `forbid` is not capped. Exact float comparisons
+inside tests stay quiet entirely.
 
 A package sets levels in `va.toml`, and the editor reads the same
 section live, so editing it re-levels diagnostics without saving:
@@ -420,28 +502,6 @@ nothing, including one for a family the package already allows,
 warns as `unused_allow` (`W0028`) so stale allows do not accumulate
 and hide future warnings.
 
-Control-flow warnings cover code that compiles but almost certainly does
-not do what was meant: an unused local variable or private type (`W0001`),
-a value overwritten before it is read (`W0004`), a condition that is
-always true or false or already settled by an earlier null check
-(`W0005`), a binding shadowing an outer name (`W0006`), identical
-branches (`W0007`), a switch arm an earlier range already covers
-(`W0008`), assigning a variable to itself (`W0009`), a loop whose body
-cannot change its condition or leave it (`W0010`), and `defer` inside a
-loop, which registers one more deferred call per iteration (`W0011`),
-and a cast to the type the value already has (`W0012`), such as
-`i64(x)` where `x` is already an `i64`. A cast that pins a literal
-(`i32(5)`), truncates (`u8(300)`), widens or narrows, changes slice
-constness, or converts between an enum and its backing type is a real
-conversion and is not flagged, and neither is a cast inside a generic
-function, where it may convert for another instantiation. The editor
-greys a redundant cast out and offers to remove it, keeping the value
-as written.
-Named constants are exempt from the constant-condition warning, so a
-feature flag written as `comptime const feature = true` stays quiet,
-and target checks such as `builtin.os == .linux` are never flagged.
-`va lint` reports the same warnings in one-line form (chapter 14).
-
 Naming conventions (`W0027`) are opt-in only. Nothing is checked
 until a package writes `naming = "warn"` (or `"deny"`) under `[lint]`
 in `va.toml`, or a single run passes `-Wnaming`. When on, the rules
@@ -456,8 +516,13 @@ no documentation, complexity, import-order, or line-length lints;
 the formatter owns layout, and the rest is left to review.
 
 Some diagnostics carry a mechanical fix that cannot change what the
-program does: removing a redundant cast, a self-assignment, or an
-unused `#[allow(...)]`. `va lint --fix` applies those in place and
+program does: removing a redundant cast, a self-assignment, an
+identity operation, a discarded pure expression, a needless
+`return`, a redundant annotation, an unnecessary `unsafe`, or an
+unused `#[allow(...)]`, and changing a never-changed `var` to
+`const`. The editor also offers fixes that need the surrounding
+text, such as moving an inline import to the top of the file and
+dropping a redundant `else`. `va lint --fix` applies those in place and
 reports what remains, the editor offers the same edit as a quick
 fix, and `va lint --json` prints one JSON object per diagnostic with
 its `lint` family and `fix` payload for tools.

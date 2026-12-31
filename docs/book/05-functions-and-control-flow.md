@@ -212,7 +212,7 @@ const fmt = @import("fmt")
 const io = @import("io")
 fn main(): void | io.IoError {
     var hits = 0
-    :outer for i in 0..3 {
+    :outer for _i in 0..3 {
         for j in 0..3 {
             if j == 1 { continue :outer }
             hits += 1
@@ -299,12 +299,12 @@ fn main(): void | io.IoError {
     const a = load(true)
     switch a {
         case i32 => |v| { fmt.println("ok {}", [v])? }
-        case LoadError => |e| { fmt.println("err")? }
+        case LoadError => |_e| { fmt.println("err")? }
     }
     const b = load(false)
     switch b {
         case i32 => |v| { fmt.println("ok {}", [v])? }
-        case LoadError => |e| { fmt.println("err")? }
+        case LoadError => |_e| { fmt.println("err")? }
     }
     return
 }
@@ -403,7 +403,7 @@ The same cleanup rule applies when a checked operation panics instead of an expl
 
 Use `assert` for invariants you can state, `unreachable` for branches your own logic has already excluded, and error unions (chapter 7) for failures a caller might reasonably handle. A panic is for "this program is wrong", never for "this input was bad".
 
-Statements after anything that never falls through are unreachable, and the compiler says so: after `panic(...)`, `unreachable`, `return`, `break`, `continue`, a call to a function declared `: never`, an `if` or `switch` whose every arm diverges, or a `while true` loop with no `break`. It is the warning `W0503` in debug builds, greyed out in the editor with a remove fix, and the error `E0503` in release modes. A conditional panic does not make the following code unreachable, and neither does `assert`, which returns normally when its condition holds.
+Statements after anything that never falls through are unreachable, and the compiler says so: after `panic(...)`, `unreachable`, `return`, `break`, `continue`, a call to a function declared `: never`, an `if` or `switch` whose every arm diverges, or a `while true` loop with no `break`. It is the error `E0503` in every build mode, greyed out in the editor with a remove fix. A conditional panic does not make the following code unreachable, and neither does `assert`, which returns normally when its condition holds.
 
 ## Common mistakes
 

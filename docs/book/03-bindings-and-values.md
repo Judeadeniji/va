@@ -352,14 +352,14 @@ const fmt = @import("fmt")
 
 fn main(): void {
     const x = 40
-    if true {
+    {
         const x = x + 2
         _ = fmt.println("inner {}", [x])
     }
     _ = fmt.println("outer {}", [x])
     var n = 1
-    if true {
-        var n = "inner"
+    {
+        const n = "inner"
         _ = fmt.println("{}", [n])
     }
     n += 1

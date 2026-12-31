@@ -281,7 +281,7 @@ fn main(): void | io.IoError {
     const r = parse(42)
     switch r {
         case i32 => |v| { fmt.println("ok {}", [v])? }
-        case ParseError => |e| { fmt.println("failed")? }
+        case ParseError => |_e| { fmt.println("failed")? }
     }
     return
 }

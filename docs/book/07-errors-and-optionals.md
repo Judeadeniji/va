@@ -318,7 +318,7 @@ The `|` syntax is not only for errors. A general union such as `i32 | str` holds
 fn describe(x: i32 | str): i32 {
     switch x {
         case i32 { return x }
-        case str => |s| { return 7 }
+        case str => |s| { return 7 + i32(s.len) - i32(s.len) }
     }
 }
 

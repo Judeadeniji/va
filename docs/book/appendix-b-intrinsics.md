@@ -137,11 +137,13 @@ enum Color { Red = 1, Green = 2 }
 comptime const color_zero: bool = @is_zero_valid(Color)
 
 fn main(): i32 {
-    if color_zero { return 1 }
-    if !@is_zero_valid(i32) { return 2 }
-    if @is_zero_valid(*i32) { return 3 }
-    if !@is_any_bits_valid(u32) { return 4 }
-    if @is_any_bits_valid(bool) { return 5 }
+    var score = 0
+    if color_zero { score += 1 }
+    if @is_zero_valid(i32) { score += 2 }
+    if !@is_zero_valid(*i32) { score += 4 }
+    if @is_any_bits_valid(u32) { score += 8 }
+    if !@is_any_bits_valid(bool) { score += 16 }
+    if score != 31 { return 1 }
     return 42
 }
 ```

@@ -310,19 +310,20 @@ change, the CI form:
 warning: messy.va is not formatted
 ```
 
-`va lint FILE` reports the same unused and control-flow warnings as
+`va lint FILE` reports the same unused and control-flow findings as
 `va check`, without formatting, in one-line form:
 
 ```text
 $ va lint unused.va
-unused.va:2: warning[W0001]: unused variable `unused_value`
+unused.va:2: error[W0001]: unused variable `unused_value`
 ```
 
 Plain `va lint` exits 0 with warnings alone; `va lint --check` exits 1 on any
 diagnostic, for CI, and a diagnostic at `deny` or `forbid` level (chapter 15)
 exits 1 either way. `va lint --fix` applies the mechanical fixes some
-diagnostics carry, such as removing a redundant cast or an unused
-`#[allow(...)]`, then reports what remains; add `--dry-run` to preview.
+diagnostics carry, such as removing a redundant cast, an identity operation, a needless
+`return`, an unnecessary `unsafe`, or an unused `#[allow(...)]`, and
+changing a never-changed `var` to `const`, then reports what remains; add `--dry-run` to preview.
 `va lint --json` prints one JSON object per diagnostic, including its lint
 family and fix payload. Levels come from the `[lint]` section of the nearest
 `va.toml`, and `-W` flags override them for one run, for example
@@ -333,7 +334,7 @@ formats, then reports lint warnings. `va fix --check` is the CI form: it writes 
 ```text
 $ va fix fixme.va --dry-run
 would format fixme.va (dry run)
-fixme.va:2: warning[W0001]: unused variable `unused_value`
+fixme.va:2: error[W0001]: unused variable `unused_value`
 dry run: no files were changed
 ```
 
