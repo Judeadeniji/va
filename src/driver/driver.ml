@@ -471,8 +471,8 @@ let default_output ~target ~file ~package_build =
 let fail config msg = Driver_style.fail_with config.Cli.color msg
 
 (* Entry point: an explicit file argument wins; with none, the package
-   default is used (va.toml `entry`, else src/main.va, else src/lib.va
-   for check/test/bench). *)
+   default is used (va.toml `entry`/`bin`, else main.va beside
+   va.toml, else lib.va beside va.toml for check/test/bench/dump). *)
 let entry_path config ~command ~allow_lib =
   match config.Cli.source with
   | Some path -> path
@@ -483,8 +483,8 @@ let entry_path config ~command ~allow_lib =
           prerr_endline
             ("error: no entry point found for `va " ^ command
            ^ "`. Pass a file, for example `va " ^ command
-           ^ " main.va`, or create src/main.va in your package (or set "
-           ^ "`entry` in va.toml)");
+           ^ " main.va`, or create main.va beside va.toml in your package (or \
+              set " ^ "`entry` in va.toml)");
           exit 2)
 
 let dump config =

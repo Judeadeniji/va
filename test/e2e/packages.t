@@ -5,11 +5,11 @@ pinned git/tarball dependencies.
 Caret versions resolve against a local registry; the lockfile records
 the resolved version and a SHA-256 tree hash:
 
-  $ mkdir -p reg/lib/0.2.9/src reg/lib/0.3.0/src reg/lib/0.0.3/src
-  $ mkdir -p reg/lib/0.0.4/src reg/lib/1.9.0/src reg/lib/2.0.0/src app/src
+  $ mkdir -p reg/lib/0.2.9 reg/lib/0.3.0 reg/lib/0.0.3
+  $ mkdir -p reg/lib/0.0.4 reg/lib/1.9.0 reg/lib/2.0.0 app/src
   $ for v in 0.2.9 0.3.0 0.0.3 0.0.4 1.9.0 2.0.0; do
   >   printf 'name = "lib"\nversion = "%s"\n' $v > reg/lib/$v/va.toml
-  >   printf 'pub fn value(): i32 { return 1 }\n' > reg/lib/$v/src/lib.va
+  >   printf 'pub fn value(): i32 { return 1 }\n' > reg/lib/$v/lib.va
   > done
   $ printf 'const lib = @import("lib")\nfn main(): i32 { return lib.value() }\n' > app/src/main.va
   $ for req in '^0.2.3' '^0.0.3' '^1.2.3' '0.2.3'; do
@@ -29,7 +29,7 @@ ignored for other targets, and never silently dropped:
 
   $ mkdir -p dep/src app2/src
   $ printf 'name = "dep"\nversion = "0.1.0"\n' > dep/va.toml
-  $ printf 'const inner = @import("inner.va")\npub(package) fn secret(): i32 { return 1 }\npub fn value(): i32 { return inner.helper() }\n' > dep/src/lib.va
+  $ printf 'const inner = @import("./src/inner.va")\npub(package) fn secret(): i32 { return 1 }\npub fn value(): i32 { return inner.helper() }\n' > dep/lib.va
   $ printf 'pub(package) fn helper(): i32 { return 41 }\n' > dep/src/inner.va
   $ printf 'const dep = @import("dep")\nconst util = @import("util.va")\nfn main(): i32 { return dep.value() + util.one() }\n' > app2/src/main.va
   $ printf 'pub(package) fn one(): i32 { return 1 }\n' > app2/src/util.va
@@ -73,9 +73,9 @@ Git dependencies must pin a rev or tag; the lockfile records the
 resolved commit and is verified on check:
 
   $ export GIT_CEILING_DIRECTORIES=$PWD
-  $ mkdir -p gitlib/src app3/src
+  $ mkdir -p gitlib app3/src
   $ printf 'name = "gitlib"\nversion = "0.1.0"\n' > gitlib/va.toml
-  $ printf 'pub fn value(): i32 { return 7 }\n' > gitlib/src/lib.va
+  $ printf 'pub fn value(): i32 { return 7 }\n' > gitlib/lib.va
   $ (cd gitlib && git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init && git tag v0.1.0)
   $ printf 'const gitlib = @import("gitlib")\nfn main(): i32 { return gitlib.value() }\n' > app3/src/main.va
   $ printf 'name = "app3"\nversion = "0.1.0"\n[dependencies]\ngitlib = { git = "%s/gitlib" }\n' "$PWD" > app3/va.toml
@@ -87,16 +87,16 @@ resolved commit and is verified on check:
   1
   $ ../../src/main.exe check app3/src/main.va; echo $?
   0
-  $ printf 'pub fn value(): i32 { return 8 }\n' > app3/.va-deps/gitlib/src/lib.va
+  $ printf 'pub fn value(): i32 { return 8 }\n' > app3/.va-deps/gitlib/lib.va
   $ ../../src/main.exe check app3/src/main.va 2>&1 | grep -c 'va.lock is stale'; true
   1
 
 Tarball dependencies must pin their SHA-256; a wrong hash is refused
 before unpacking, and the verified archive hash lands in va.lock:
 
-  $ mkdir -p tarlib/src app4/src
+  $ mkdir -p tarlib app4/src
   $ printf 'name = "tarlib"\nversion = "0.2.0"\n' > tarlib/va.toml
-  $ printf 'pub fn value(): i32 { return 9 }\n' > tarlib/src/lib.va
+  $ printf 'pub fn value(): i32 { return 9 }\n' > tarlib/lib.va
   $ tar -czf tarlib.tar.gz tarlib
   $ SHA=$(sha256sum tarlib.tar.gz | cut -d' ' -f1)
   $ printf 'const tarlib = @import("tarlib")\nfn main(): i32 { return tarlib.value() }\n' > app4/src/main.va

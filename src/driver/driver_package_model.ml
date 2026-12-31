@@ -101,14 +101,7 @@ let has_main path =
 
 let defaults root =
   List.filter is_file
-    (List.map (Filename.concat root)
-       [ "src/main.va"; "src/lib.va"; "main.va"; "lib.va"; "index.va" ])
-
-let legacy_entry pkg =
-  List.find_opt is_file
-    (List.map
-       (Filename.concat pkg.proot)
-       [ "src/lib.va"; "src/main.va"; "index.va" ])
+    (List.map (Filename.concat root) [ "main.va"; "lib.va"; "index.va" ])
 
 let resolve_root ?target root =
   let root = canonical root in

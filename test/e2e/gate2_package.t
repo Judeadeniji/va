@@ -27,16 +27,18 @@ Init in an empty directory makes the same layout:
   va.toml
   exit=0
 
-Init preserves an existing flat src/main.va instead of adding a second
-entry beside va.toml:
+Init in a directory whose only entry is src/main.va names it
+explicitly with bin in va.toml (there is no src/main.va default)
+instead of adding a second entry beside va.toml:
 
   $ mkdir -p flat/src
   $ printf 'fn main(): i32 { return 7 }\n' > flat/src/main.va
-  $ (cd flat && ../../../src/main.exe init && ls && cat src/main.va && ../../../src/main.exe run); echo exit=$?
+  $ (cd flat && ../../../src/main.exe init && ls && grep bin va.toml && cat src/main.va && ../../../src/main.exe run); echo exit=$?
   initialized package flat
   next: va run
   src
   va.toml
+  bin = "src/main.va"
   fn main(): i32 { return 7 }
   exit=7
 

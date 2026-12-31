@@ -458,7 +458,7 @@
           },
           "file": {
             "type": "string",
-            "description": "Entry .va file to pass to the subcommand. Omit to use the package entry (va.toml entry, else src/main.va)."
+            "description": "Entry .va file to pass to the subcommand. Omit to use the package entry (va.toml entry/bin, else main.va beside va.toml)."
           },
           "args": {
             "type": "array",

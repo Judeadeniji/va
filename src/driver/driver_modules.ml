@@ -203,7 +203,6 @@ let stdlib_root () =
   List.find_opt
     (fun dir ->
       Sys.file_exists (Filename.concat dir "mem/lib.va")
-      || Sys.file_exists (Filename.concat dir "mem/src/lib.va")
       || Sys.file_exists (Filename.concat dir "mem/index.va"))
     candidates
 
@@ -214,9 +213,7 @@ let stdlib_package_path literal =
         let pkg_dir = Filename.concat root literal in
         match Driver_package_model.resolve_root pkg_dir with
         | Ok pkg -> pkg.pentry
-        | Error _ ->
-            let lib = Filename.concat pkg_dir "src/lib.va" in
-            if Sys.file_exists lib then Some lib else None)
+        | Error _ -> None)
     | None -> None
   else None
 
@@ -244,8 +241,7 @@ let stdlib_identity_of_path path =
    but the package prefix keeps stdlib-only checks (synchronized
    types, backdrop internals) working inside the package. *)
 let identity_of_stdlib_rest = function
-  | ([ pkg; "lib.va" ] | [ pkg; "index.va" ] | [ pkg; "src"; "lib.va" ])
-    when List.mem pkg stdlib_names ->
+  | ([ pkg; "lib.va" ] | [ pkg; "index.va" ]) when List.mem pkg stdlib_names ->
       Some pkg
   | pkg :: (_ :: _ as rel) when List.mem pkg stdlib_names ->
       Some (pkg ^ "/" ^ String.concat "/" rel)
@@ -666,8 +662,8 @@ let import_name_target_dir ~from_file name =
 let dep_root_candidates base =
   List.filter is_file
     [
-      Filename.concat base "src/lib.va";
-      Filename.concat base "src/main.va";
+      Filename.concat base "lib.va";
+      Filename.concat base "main.va";
       Filename.concat base "index.va";
     ]
 
@@ -750,8 +746,8 @@ let resolve_manifest_import ?target ~from_file literal =
           Option.map normalize_path
             (List.find_opt is_file
                (List.map (Filename.concat base)
-                  [ "src/lib.va"; "src/main.va"; "index.va" ]))
-      | Ok pkg -> (
+                  [ "lib.va"; "main.va"; "index.va" ]))
+      | Ok pkg ->
           if rest <> "" then
             (* Subpath: legacy resolution retained in 0.1.0, warning via
                import_warnings; entry-only from 0.2.0. *)
@@ -766,14 +762,7 @@ let resolve_manifest_import ?target ~from_file literal =
               (List.find_opt
                  (fun p -> within ~root:base p && is_file p)
                  candidates)
-          else
-            match
-              (pkg.pmanifest.mentry, Driver_package_model.legacy_entry pkg)
-            with
-            | Some _, Some legacy
-              when Option.map canonical pkg.pentry <> Some (canonical legacy) ->
-                Some (normalize_path legacy)
-            | _ -> pkg.pentry))
+          else pkg.pentry)
 
 let import_warnings ?target ~from_file literal =
   match dep_base ?target ~from_file literal with
@@ -795,27 +784,7 @@ let import_warnings ?target ~from_file literal =
                   literal head head Driver_package_model.boundary_minor;
               ]
           in
-          let legacy =
-            match
-              ( pkg.pmanifest.mentry,
-                pkg.pentry,
-                Driver_package_model.legacy_entry pkg )
-            with
-            | Some declared, Some entry, Some legacy
-              when rest = "" && canonical entry <> canonical legacy ->
-                [
-                  Printf.sprintf
-                    "warning[W0202]: dependency `%s` declares entry \
-                     =                      \"%s\", which older VA ignored in \
-                     favor of %s. The                      legacy file is \
-                     still imported in VA %s; the \
-                     declared                      entry takes effect in VA %s"
-                    head declared legacy Driver_package_model.current_minor
-                    Driver_package_model.boundary_minor;
-                ]
-            | _ -> []
-          in
-          sub @ legacy @ pkg.pdiagnostics)
+          sub @ pkg.pdiagnostics)
 
 let read_source path =
   try Some (In_channel.with_open_bin path In_channel.input_all)
@@ -1252,8 +1221,10 @@ let manifest_check ?config ?target file =
 
 (* Entry-point resolution for `va build`/`run`/`check`/`test`/`bench`
    with no file argument: an `entry = "..."` key in va.toml's [package]
-   section wins, then the conventional src/main.va (src/lib.va for
-   check/test/bench on libraries). *)
+   section wins, then the convention entry beside va.toml: main.va,
+   or lib.va for check/test/bench/dump on libraries. There is no
+   src/main.va or src/lib.va default; a file under src/ is the entry
+   only when entry/bin names it explicitly. *)
 let find_package_root () =
   Option.map Filename.dirname
     (Driver_package_model.nearest_manifest
@@ -1272,8 +1243,8 @@ let resolve_entry ~allow_lib =
   | None ->
       let root = Sys.getcwd () in
       List.find_opt is_file
-        ([ Filename.concat root "src/main.va" ]
-        @ if allow_lib then [ Filename.concat root "src/lib.va" ] else [])
+        ([ Filename.concat root "main.va" ]
+        @ if allow_lib then [ Filename.concat root "lib.va" ] else [])
   | Some root -> (
       match Driver_package_model.resolve_root root with
       | Error _ -> None

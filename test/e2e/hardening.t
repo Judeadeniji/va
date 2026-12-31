@@ -482,9 +482,9 @@ Out-parameter must-consume transfer:
 
 Package add/update/lockfile:
 
-  $ mkdir -p pkgapp/src pkglib/src
+  $ mkdir -p pkgapp/src pkglib
   $ printf 'name = "pkglib"\nversion = "1.2.0"\nedition = "2026"\n[dependencies]\n' > pkglib/va.toml
-  $ printf 'pub fn answer(): i32 { return 42 }\n' > pkglib/src/lib.va
+  $ printf 'pub fn answer(): i32 { return 42 }\n' > pkglib/lib.va
   $ printf 'name = "pkgapp"\nversion = "0.1.0"\nedition = "2026"\n[dependencies]\n' > pkgapp/va.toml
   $ printf 'const pkglib = @import("pkglib")\nfn main(): i32 { return pkglib.answer() }\n' > pkgapp/src/main.va
   $ (cd pkgapp && ../../../src/main.exe add pkglib ../pkglib)
@@ -493,7 +493,7 @@ Package add/update/lockfile:
   1
   $ (cd pkgapp && ../../../src/main.exe run src/main.va); echo $?
   42
-  $ printf 'pub fn answer(): i32 { return 41 }\n' > pkglib/src/lib.va
+  $ printf 'pub fn answer(): i32 { return 41 }\n' > pkglib/lib.va
   $ (cd pkgapp && ../../../src/main.exe check src/main.va 2>&1 | grep -c stale); true
   1
   $ (cd pkgapp && ../../../src/main.exe update > /dev/null && ../../../src/main.exe remove pkglib)

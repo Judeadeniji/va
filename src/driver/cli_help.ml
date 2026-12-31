@@ -256,8 +256,8 @@ let file_types (c : command_info) =
   | "build" | "run" | "check" | "test" | "bench" | "dump" ->
       Some
         "ENTRY is a .va source file; omitted, the package entry is used\n\
-        \  (va.toml `entry`, else src/main.va; check/test/bench/dump also \
-         accept src/lib.va)"
+        \  (va.toml `entry`/`bin`, else main.va beside va.toml; \
+         check/test/bench/dump also accept lib.va beside va.toml)"
   | "fmt" ->
       Some "FILE is a .va source file, a directory of .va files, or - for stdin"
   | "fix" | "lint" | "doc" | "lex" -> Some "FILE is a .va source file"

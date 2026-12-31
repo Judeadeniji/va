@@ -62,7 +62,7 @@ let root_keys =
       "entry = \"lib.va\"";
     key "bin" Path
       "Program entry file, relative to the package root. It must define main."
-      "bin = \"src/main.va\"";
+      "bin = \"main.va\"";
   ]
 
 let dependency_keys =

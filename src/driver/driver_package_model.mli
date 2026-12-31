@@ -43,10 +43,6 @@ val resolve_root :
 val resolve_for_file :
   ?target:Va_base.Target.t -> string -> (package option, string) result
 
-val legacy_entry : package -> string option
-(** Legacy probing face (src/lib.va, src/main.va, index.va) retained during the
-    compatibility stage for dependency entry staging. *)
-
 type lock_edge = { lalias : string; lsource : string }
 
 val normalize_relative : string -> string

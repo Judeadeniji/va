@@ -182,14 +182,20 @@ let lint config =
 
 (* Package template layout: the convention entry [main.va] sits beside
    [va.toml] (no [entry] key needed), and [src/] holds the package's
-   other code as flat modules. [va init] preserves whatever entry a
-   directory already has (a flat [src/main.va] or [src/lib.va] from the
-   old layout, or a [lib.va]/[index.va] beside the manifest) instead of
-   adding a second entry that would make the package ambiguous. *)
-let template_manifest name =
+   other code as flat modules. There is no [src/main.va] or
+   [src/lib.va] default. [va init] preserves an entry beside the
+   manifest as it is; a directory whose only entry sits under [src/]
+   gets that file named explicitly in the manifest instead of a
+   second entry beside [va.toml]. *)
+let template_manifest ?entry_line name =
   Printf.sprintf
-    "name = \"%s\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[dependencies]\n"
+    "name = \"%s\"\n\
+     version = \"0.1.0\"\n\
+     edition = \"2026\"\n\
+     %s\n\
+     [dependencies]\n"
     name
+    (match entry_line with Some line -> line ^ "\n" | None -> "")
 
 let template_main =
   "fn main(): i32 {\n    const answer = 42\n    return answer - 42\n}\n"
@@ -202,7 +208,7 @@ let existing_entry root =
     (fun rel ->
       let path = Filename.concat root rel in
       Sys.file_exists path && not (Sys.is_directory path))
-    [ "main.va"; "lib.va"; "index.va"; "src/main.va"; "src/lib.va" ]
+    [ "main.va"; "lib.va"; "index.va" ]
 
 let new_package config =
   match config.Cli.source with
@@ -242,13 +248,21 @@ let init_package config =
     fail config
       "src already exists and is not a directory, so va init cannot create the \
        flat src/ code directory. Rename that file, then run va init again";
-  write_new_file "va.toml" (template_manifest name);
+  let src_entry =
+    match existing_entry "." with
+    | Some _ -> None
+    | None ->
+        if Sys.file_exists "src/main.va" then Some "bin = \"src/main.va\""
+        else if Sys.file_exists "src/lib.va" then Some "entry = \"src/lib.va\""
+        else None
+  in
+  write_new_file "va.toml" (template_manifest ?entry_line:src_entry name);
   if not (Sys.file_exists "src") then Unix.mkdir "src" 0o755;
   (* Preserve an existing entry exactly as it is; only a directory with
      no entry at all gets the convention [main.va] beside [va.toml]. *)
-  (match existing_entry "." with
-  | Some _ -> ()
-  | None -> write_new_file "main.va" template_main);
+  (match (existing_entry ".", src_entry) with
+  | Some _, _ | None, Some _ -> ()
+  | None, None -> write_new_file "main.va" template_main);
   let on = Driver_style.enabled config.Cli.color Unix.stdout in
   Printf.printf "%s %s\n"
     (Driver_style.success on "initialized package")

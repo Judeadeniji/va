@@ -247,9 +247,9 @@ Raw constructors require unsafe in safe code:
 A private-field type from another package is protected the same
 way, while its constructor and accessor keep working:
 
-  $ mkdir -p xlib/src xapp/src
+  $ mkdir -p xlib xapp/src
   $ printf 'name = "xlib"\nversion = "0.1.0"\n' > xlib/va.toml
-  $ cat > xlib/src/lib.va <<'EOF'
+  $ cat > xlib/lib.va <<'EOF'
   > pub struct Wrap { value: i64 }
   > pub fn Wrap.get(self: Wrap): i64 { return self.value }
   > pub fn make(v: i64): Wrap { return Wrap { value: v } }

@@ -3,9 +3,9 @@ triple sequentially, --target narrows and says so, dependency
 target promises are validated, and unspecified dependencies are
 noted and checked against the project targets.
 
-  $ mkdir -p app/src dep/src
+  $ mkdir -p app/src dep
   $ printf 'name = "dep"\nversion = "0.1.0"\n' > dep/va.toml
-  $ printf 'pub fn value(): i32 { return 1 }\n' > dep/src/lib.va
+  $ printf 'pub fn value(): i32 { return 1 }\n' > dep/lib.va
   $ cat > app/va.toml <<'EOF'
   > name = "app"
   > version = "0.1.0"

@@ -344,7 +344,7 @@ edition = "2026"
 
 [dependencies]
 `,
-      "greeter/src/lib.va": `pub struct Point { pub x: i32 }
+      "greeter/lib.va": `pub struct Point { pub x: i32 }
 pub fn answer(): i32 { return 42 }
 `,
     },
