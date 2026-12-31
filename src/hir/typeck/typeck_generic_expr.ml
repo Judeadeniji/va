@@ -1568,7 +1568,18 @@ and infer_method ops st depth subst locals (t : template) recv args span :
             in
             match pat.tdesc with
             | Ast.Ty_name [ id ] when List.mem_assoc id.name t.ttype_params ->
-                bindings := (id.name, actual) :: !bindings;
+                (* The receiver binding wins. Argument types only
+                   bind the remaining parameters: an argument whose
+                   type was inferred from an imported return can
+                   carry the defining module's bare spelling
+                   ([CancelSource] for [backdrop.CancelSource]),
+                   and rebinding would name a different
+                   instantiation than the receiver type names. A
+                   genuinely different argument type is reported
+                   by argument checking against the receiver-bound
+                   instantiation. *)
+                if not (List.mem_assoc id.name !bindings) then
+                  bindings := (id.name, actual) :: !bindings;
                 true
             | Ast.Ty_applied (path, pargs) -> (
                 let saved = st.env in
