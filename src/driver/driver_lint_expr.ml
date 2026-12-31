@@ -359,7 +359,8 @@ and block_diverges (blk : Ast.block) =
   match List.rev blk.bstmts with last :: _ -> stmt_diverges last | [] -> false
 
 (* An unsafe block with nothing in it that could need unsafe: no
-   call, dereference, address-of, asm, intrinsic, or closure. *)
+   call, dereference, address-of, asm, intrinsic, closure, or access
+   to a mutable module global. *)
 let unsafe_unnecessary ~mutable_globals (blk : Ast.block) =
   let rec expr_opaque (e : Ast.expr) =
     match e.edesc with
@@ -401,6 +402,7 @@ let unsafe_unnecessary ~mutable_globals (blk : Ast.block) =
                || block_opaque arm.arm_body)
              arms
     | Ast.Expr_while (_, cond, _, body) -> expr_opaque cond || block_opaque body
+    | Ast.Expr_name [ id ] -> List.mem id.name mutable_globals
     | Ast.Expr_name _ | Ast.Expr_literal _ | Ast.Expr_dot_shorthand _
     | Ast.Expr_null | Ast.Expr_unreachable | Ast.Expr_type _ | Ast.Expr_invalid
       ->
