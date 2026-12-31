@@ -21,6 +21,7 @@ let builtin_member_ty = function
   | "optimize" -> Some (Hir.Ty_named [ "builtin"; "Optimize" ])
   | "ptr_bits" -> Some (Hir.Ty_int Hir.U8)
   | "simd_bits" -> Some (Hir.Ty_int Hir.U16)
+  | "cpu_has_fma" | "cpu_has_fp_round" -> Some Hir.Ty_bool
   | "compiler_version" -> Some Hir.Ty_str
   | "target_name" -> Some Hir.Ty_str
   | _ -> None

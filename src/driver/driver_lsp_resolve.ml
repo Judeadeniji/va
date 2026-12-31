@@ -130,6 +130,8 @@ let synthetic_members ~uri ~locatable literal =
           ("optimize", "builtin.Optimize");
           ("ptr_bits", "u8");
           ("simd_bits", "u16");
+          ("cpu_has_fma", "bool");
+          ("cpu_has_fp_round", "bool");
           ("compiler_version", "str");
           ("target_name", "str");
         ]

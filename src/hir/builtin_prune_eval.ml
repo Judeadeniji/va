@@ -133,12 +133,16 @@ let member_value (target : Target.t) = function
   | "optimize" -> Some (Target.optimize_to_string target.optimize)
   | "ptr_bits" -> Some (string_of_int target.ptr_bits)
   | "simd_bits" -> Some (string_of_int (Target.simd_bits target))
+  | "cpu_has_fma" -> Some (string_of_bool (Target.cpu_has_fma target))
+  | "cpu_has_fp_round" -> Some (string_of_bool (Target.cpu_has_fp_round target))
   | "compiler_version" -> Some ("\"" ^ Target.compiler_version ^ "\"")
   | "target_name" -> Some ("\"" ^ Target.target_name target ^ "\"")
   | _ -> None
 
 let is_target_member = function
-  | "os" | "arch" | "abi" | "endian" | "ptr_bits" | "simd_bits" -> true
+  | "os" | "arch" | "abi" | "endian" | "ptr_bits" | "simd_bits" | "cpu_has_fma"
+  | "cpu_has_fp_round" ->
+      true
   | _ -> false
 
 let valid_values = function
@@ -434,6 +438,16 @@ and eval_cond target env mode depth (e : Ast.expr) : tri =
     | Ast.Expr_literal { Ast.lkind = Ast.Lit_bool; ltext; _ } ->
         if mode = Full then if ltext = "true" then TTrue else TFalse
         else TUnknown
+    | _ when builtin_member env depth e <> None -> (
+        (* A bare boolean target fact as the condition, as in
+           [if builtin.cpu_has_fma]. *)
+        match builtin_member env depth e with
+        | Some member when is_target_member member -> (
+            match member_value target member with
+            | Some "true" -> TTrue
+            | Some "false" -> TFalse
+            | _ -> TUnknown)
+        | _ -> TUnknown)
     | Ast.Expr_block { Ast.bstmts = [ { Ast.sdesc = Ast.Stmt_expr x; _ } ]; _ }
     | Ast.Expr_comptime
         { Ast.bstmts = [ { Ast.sdesc = Ast.Stmt_expr x; _ } ]; _ } ->

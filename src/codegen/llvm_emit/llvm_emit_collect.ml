@@ -555,6 +555,26 @@ let collect_declarations ctx (m : Mir.module_) local_names =
                           let intr = "llvm.ctpop." ^ ll in
                           add intr
                             (Printf.sprintf "declare %s @%s(%s)\n" ll intr ll)
+                      | "sqrt" | "fabs" | "ceil" | "floor" | "trunc" | "rint" ->
+                          (* Float hardware intrinsics (decision 0098).
+                             Availability was checked against the
+                             declared target, so these always select
+                             an instruction, never a libm call. *)
+                          let base =
+                            match name with
+                            | "rint" -> "llvm.roundeven."
+                            | _ -> "llvm." ^ name ^ "."
+                          in
+                          let suffix = if ll = "double" then "f64" else "f32" in
+                          let intr = base ^ suffix in
+                          add intr
+                            (Printf.sprintf "declare %s @%s(%s)\n" ll intr ll)
+                      | "fma" ->
+                          let suffix = if ll = "double" then "f64" else "f32" in
+                          let intr = "llvm.fma." ^ suffix in
+                          add intr
+                            (Printf.sprintf "declare %s @%s(%s, %s, %s)\n" ll
+                               intr ll ll ll)
                       | "reduce_add" | "reduce_mul" -> (
                           match a.Mir.vty with
                           | Hir.Ty_vec ((Hir.Ty_int _ as lane), _) ->

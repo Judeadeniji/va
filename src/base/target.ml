@@ -246,6 +246,29 @@ let simd_bits t =
   | X86_64, _ | Aarch64, _ -> 128
   | (Riscv64 | X86 | Arm | Wasm32), _ -> 0
 
+(* CPU feature facts for the float hardware intrinsics (decision
+   0098), separate from the architecture fact: what the declared
+   target guarantees an instruction for, so the intrinsic never
+   lowers to a libm call. Only CPU levels VA knows set them, plus
+   the architecture baselines (aarch64 has both, wasm32 has the
+   rounding instructions but no scalar fused multiply-add). Any
+   other [--cpu] name, [native] included, keeps the baseline
+   facts, matching [simd_bits]: the exact host feature set is not
+   a target fact. The default x86_64 build therefore requires no
+   FMA CPU; [x86-64-v2] adds SSE4.1 rounding and [x86-64-v3] and
+   [x86-64-v4] add FMA. *)
+let cpu_has_fma t =
+  match (t.arch, t.cpu) with
+  | Aarch64, _ -> true
+  | X86_64, Some ("x86-64-v3" | "x86-64-v4") -> true
+  | X86_64, _ | Riscv64, _ | X86, _ | Arm, _ | Wasm32, _ -> false
+
+let cpu_has_fp_round t =
+  match (t.arch, t.cpu) with
+  | Aarch64, _ | Wasm32, _ -> true
+  | X86_64, Some ("x86-64-v2" | "x86-64-v3" | "x86-64-v4") -> true
+  | X86_64, _ | Riscv64, _ | X86, _ | Arm, _ -> false
+
 let builtin_facts t =
   Printf.sprintf
     "os: %s\n\
@@ -254,11 +277,13 @@ let builtin_facts t =
      endian: %s\n\
      ptr_bits: %d\n\
      simd_bits: %d\n\
+     cpu_has_fma: %b\n\
+     cpu_has_fp_round: %b\n\
      optimize: %s\n\
      compiler_version: %s\n\
      target_name: %s\n"
     (os_to_string t.os) (arch_to_string t.arch) (abi_to_string t.abi)
     (endian_to_string t.endian)
-    t.ptr_bits (simd_bits t)
+    t.ptr_bits (simd_bits t) (cpu_has_fma t) (cpu_has_fp_round t)
     (optimize_to_string t.optimize)
     compiler_version (target_name t)

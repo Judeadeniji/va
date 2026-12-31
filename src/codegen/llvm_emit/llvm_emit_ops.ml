@@ -620,6 +620,24 @@ let intrinsic st result name ty_arg field args unwind =
       else
         assign_typed st result
           (Printf.sprintf "call %s @%s(%s %s)" ll intr ll (S.operand st a))
+  | ("sqrt" | "fabs" | "ceil" | "floor" | "trunc" | "rint"), [ a ], Some _ ->
+      (* No fast-math flags: the intrinsic call is the operation, and
+         surrounding arithmetic stays uncontracted. *)
+      let ll = T.llvm_ty ctx a.Mir.vty in
+      let intr =
+        (match name with
+          | "rint" -> "llvm.roundeven."
+          | _ -> "llvm." ^ name ^ ".")
+        ^ if ll = "double" then "f64" else "f32"
+      in
+      assign_typed st result
+        (Printf.sprintf "call %s @%s(%s %s)" ll intr ll (S.operand st a))
+  | "fma", [ a; b; c ], Some _ ->
+      let ll = T.llvm_ty ctx a.Mir.vty in
+      let suffix = if ll = "double" then "f64" else "f32" in
+      assign_typed st result
+        (Printf.sprintf "call %s @llvm.fma.%s(%s %s, %s %s, %s %s)" ll suffix ll
+           (S.operand st a) ll (S.operand st b) ll (S.operand st c))
   | ("rotate_left" | "rotate_right"), [ a; n ], Some _ ->
       let ll = T.llvm_ty ctx a.Mir.vty in
       let intr =

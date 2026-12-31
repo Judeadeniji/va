@@ -199,19 +199,7 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
     mk Hir.Ty_bool (Hir.Expr_binary (op, ha, hb)) span)
   else
     let ha : Hir.expr = check_expr ctx env ~expected a in
-    let ctx_b =
-      match op with
-      | Ast.And ->
-          Typeck_narrow.apply ctx
-            (Typeck_narrow.facts_of ctx env a)
-            ~then_side:true
-      | Ast.Or ->
-          Typeck_narrow.apply ctx
-            (Typeck_narrow.facts_of ctx env a)
-            ~then_side:false
-      | _ -> ctx
-    in
-    let hb : Hir.expr = check_expr ctx_b env ~expected:(Some ha.ety) b in
+    let hb : Hir.expr = check_expr ctx env ~expected:(Some ha.ety) b in
     let ha = adapt_literal ctx ha hb.ety in
     let hb = adapt_literal ctx hb ha.ety in
     let same_numeric = T.is_numeric ha.ety && T.ty_equal ha.ety hb.ety in
@@ -687,7 +675,9 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
           match expecteds with
           | Some exps -> (
               match List.nth_opt exps i with Some e -> e | None -> None)
-          | None -> if i = 0 then expected else None
+          | None ->
+              if i = 0 || Typeck_ops_float.is_float_intrinsic name then expected
+              else None
         in
         check_expr ctx env ~expected:arg_expected a)
       value_args
@@ -849,6 +839,8 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
                type)";
             Hir.Ty_invalid
         | None, _ -> Hir.Ty_invalid)
+    | "sqrt" | "fabs" | "ceil" | "floor" | "trunc" | "rint" | "fma" ->
+        Typeck_ops_float.check ctx span name hargs
     | "byte_swap" | "clz" | "ctz" | "pop_count" -> (
         match one_arg () with
         | Some arg when T.is_int arg.ety ->

@@ -135,3 +135,272 @@ let common_width a b =
       match (width_bits x, width_bits y) with
       | Some bx, Some by -> Some (if bx <= by then x else y)
       | _ -> Some x)
+
+(* Exact compile-time float intrinsics (decision 0098): [@fabs],
+   [@ceil], [@floor], [@trunc], [@rint], [@sqrt], and [@fma] must
+   agree bit for bit with the runtime instruction and must not leak
+   host behavior, so none of them calls a host math library.
+   Rounding and fabs are bit operations; fma is exact integer
+   arithmetic rounded once; sqrt is the hardware operation, IEEE
+   correctly rounded by definition.
+   Values are f64 here: an f32 operand is exact in f64, and
+   rounding the f64 result to f32 afterwards is innocuous for
+   these operations because 53 >= 2 * 24 + 2. *)
+
+let float_fabs x =
+  Int64.float_of_bits (Int64.logand (Int64.bits_of_float x) 0x7fffffffffffffffL)
+
+let float_is_nan x = x <> x
+let float_is_inf x = x = Float.infinity || x = Float.neg_infinity
+
+(* Round to an integral value by masking mantissa bits. [mode] is
+   the intrinsic name. Signed zero, infinities, NaN, and values
+   already integral pass through unchanged. *)
+let float_round_integral mode x =
+  if float_is_nan x || float_is_inf x || x = 0.0 then x
+  else
+    let bits = Int64.bits_of_float x in
+    let negative = Int64.shift_right_logical bits 63 = 1L in
+    let exp_field =
+      Int64.to_int (Int64.logand (Int64.shift_right_logical bits 52) 0x7ffL)
+    in
+    let e = exp_field - 1023 in
+    if e >= 52 then x
+    else if e < -1 then
+      (* |x| < 0.5: only the directed modes can reach 1. *)
+      match (mode, negative) with
+      | "ceil", false -> 1.0
+      | "floor", true -> -1.0
+      | _ -> if negative then -0.0 else 0.0
+    else
+      let frac_bits = 52 - e in
+      let mask = Int64.sub (Int64.shift_left 1L frac_bits) 1L in
+      let remainder = Int64.logand bits mask in
+      if remainder = 0L then x
+      else
+        let truncated = Int64.logand bits (Int64.lognot mask) in
+        let half = Int64.shift_left 1L (frac_bits - 1) in
+        let increment =
+          match mode with
+          | "ceil" -> not negative
+          | "floor" -> negative
+          | "trunc" -> false
+          | "rint" ->
+              remainder > half
+              || remainder = half
+                 && Int64.logand truncated (Int64.shift_left 1L frac_bits) <> 0L
+          | _ -> false
+        in
+        if increment then
+          Int64.float_of_bits
+            (Int64.add truncated (Int64.shift_left 1L frac_bits))
+        else Int64.float_of_bits truncated
+
+(* Decompose a finite nonzero f64 into (negative, mantissa,
+   exponent) with value = mantissa * 2^exponent, mantissa a
+   positive integer of at most 53 bits. *)
+let decompose x =
+  let bits = Int64.bits_of_float x in
+  let negative = Int64.shift_right_logical bits 63 = 1L in
+  let exp_field =
+    Int64.to_int (Int64.logand (Int64.shift_right_logical bits 52) 0x7ffL)
+  in
+  let frac = Int64.logand bits 0xfffffffffffffL in
+  if exp_field = 0 then (negative, frac, -1074)
+  else (negative, Int64.logor frac 0x10000000000000L, exp_field - 1075)
+
+(* Unsigned big integer as a little-endian bit array. Compile-time
+   only; clarity over speed. *)
+module Big = struct
+  type t = bool array
+
+  let of_int64_shifted (n : int64) shift =
+    let a = Array.make (shift + 64) false in
+    for i = 0 to 62 do
+      if Int64.logand n (Int64.shift_left 1L i) <> 0L then a.(shift + i) <- true
+    done;
+    a
+
+  let mul_int64 (a : int64) (b : int64) =
+    let r = Array.make 128 false in
+    for i = 0 to 62 do
+      if Int64.logand a (Int64.shift_left 1L i) <> 0L then (
+        let carry = ref false in
+        for j = 0 to 62 do
+          let bit = Int64.logand b (Int64.shift_left 1L j) <> 0L in
+          let idx = i + j in
+          let sum =
+            (if r.(idx) then 1 else 0)
+            + (if bit then 1 else 0)
+            + if !carry then 1 else 0
+          in
+          r.(idx) <- sum land 1 = 1;
+          carry := sum >= 2
+        done;
+        let idx = i + 63 in
+        if !carry then r.(idx) <- not r.(idx))
+    done;
+    r
+
+  let length a =
+    let rec go i = if i < 0 then 0 else if a.(i) then i + 1 else go (i - 1) in
+    go (Array.length a - 1)
+
+  let compare a b =
+    let la = length a and lb = length b in
+    if la <> lb then compare la lb
+    else
+      let rec go i =
+        if i < 0 then 0
+        else if a.(i) = b.(i) then go (i - 1)
+        else if a.(i) then 1
+        else -1
+      in
+      go (la - 1)
+
+  let add a b =
+    let n = max (Array.length a) (Array.length b) + 1 in
+    let r = Array.make n false in
+    let carry = ref false in
+    for i = 0 to n - 1 do
+      let av = i < Array.length a && a.(i) in
+      let bv = i < Array.length b && b.(i) in
+      let sum =
+        (if av then 1 else 0) + (if bv then 1 else 0) + if !carry then 1 else 0
+      in
+      r.(i) <- sum land 1 = 1;
+      carry := sum >= 2
+    done;
+    r
+
+  (* [sub a b] requires [a >= b]. *)
+  let sub a b =
+    let r = Array.make (Array.length a) false in
+    let borrow = ref false in
+    for i = 0 to Array.length a - 1 do
+      let av = a.(i) in
+      let bv = i < Array.length b && b.(i) in
+      let diff =
+        (if av then 1 else 0) - (if bv then 1 else 0) - if !borrow then 1 else 0
+      in
+      r.(i) <- diff land 1 = 1;
+      borrow := diff < 0
+    done;
+    r
+
+  let any_below a n =
+    let rec go i = i < n && i < Array.length a && (a.(i) || go (i + 1)) in
+    go 0
+
+  let bit a i = i < Array.length a && a.(i)
+end
+
+(* Round the exact value [negative, magnitude * 2^exp] to f64,
+   nearest ties to even, gradual underflow, overflow to infinity. *)
+let round_exact negative magnitude exp =
+  let len = Big.length magnitude in
+  if len = 0 then if negative then -0.0 else 0.0
+  else
+    (* Value is in [2^(len-1+exp), 2^(len+exp)). The rounding
+       quantum is 2^(len-53+exp) for normals, 2^-1074 below that. *)
+    let quantum_exp = max (len - 53 + exp) (-1074) in
+    let shift = quantum_exp - exp in
+    let kept = ref 0L in
+    for i = 0 to 63 do
+      if Big.bit magnitude (shift + i) then
+        kept := Int64.logor !kept (Int64.shift_left 1L i)
+    done;
+    let guard = shift > 0 && Big.bit magnitude (shift - 1) in
+    let sticky = shift > 1 && Big.any_below magnitude (shift - 1) in
+    let kept =
+      if guard && (sticky || Int64.logand !kept 1L = 1L) then Int64.add !kept 1L
+      else !kept
+    in
+    if kept = 0L then if negative then -0.0 else 0.0
+    else
+      (* Recompute from kept * 2^quantum_exp. kept has at most 54
+         bits (rounding up can carry into a new bit). *)
+      let kept_len =
+        let rec go i =
+          if i < 0 then 0
+          else if Int64.logand kept (Int64.shift_left 1L i) <> 0L then i + 1
+          else go (i - 1)
+        in
+        go 62
+      in
+      let top_exp = kept_len - 1 + quantum_exp in
+      if top_exp > 1023 then
+        if negative then Float.neg_infinity else Float.infinity
+      else
+        let sign_bit = if negative then Int64.min_int else 0L in
+        if top_exp >= -1022 then
+          (* Normal: mantissa is kept shifted to 53 bits. *)
+          let mantissa =
+            if kept_len > 53 then Int64.shift_right_logical kept (kept_len - 53)
+            else Int64.shift_left kept (53 - kept_len)
+          in
+          let frac = Int64.logand mantissa 0xfffffffffffffL in
+          Int64.float_of_bits
+            (Int64.logor sign_bit
+               (Int64.logor
+                  (Int64.shift_left (Int64.of_int (top_exp + 1023)) 52)
+                  frac))
+        else
+          (* Subnormal: quantum is 2^-1074 and kept is the fraction. *)
+          Int64.float_of_bits (Int64.logor sign_bit kept)
+
+let float_fma a b c =
+  if float_is_nan a || float_is_nan b || float_is_nan c then Float.nan
+  else if float_is_inf a || float_is_inf b then
+    if a = 0.0 || b = 0.0 then Float.nan
+    else
+      let product_negative = a < 0.0 <> (b < 0.0) in
+      if float_is_inf c && c < 0.0 <> product_negative then Float.nan
+      else if product_negative then Float.neg_infinity
+      else Float.infinity
+  else if float_is_inf c then c
+  else if a = 0.0 || b = 0.0 then
+    (* Exact product is a signed zero; the sum is c, except that
+       opposite-signed zeros sum to +0. *)
+    if c <> 0.0 then c
+    else
+      let product_negative =
+        Int64.bits_of_float a < 0L <> (Int64.bits_of_float b < 0L)
+      in
+      if product_negative && Int64.bits_of_float c < 0L then -0.0 else 0.0
+  else
+    let neg_a, ma, ea = decompose a in
+    let neg_b, mb, eb = decompose b in
+    let product = Big.mul_int64 ma mb in
+    let product_exp = ea + eb in
+    let product_negative = neg_a <> neg_b in
+    if c = 0.0 then round_exact product_negative product product_exp
+    else
+      let neg_c, mc, ec = decompose c in
+      let exp = min product_exp ec in
+      let product_shifted =
+        if product_exp = exp then product
+        else
+          let shift = product_exp - exp in
+          let r = Array.make (Array.length product + shift) false in
+          Array.blit product 0 r shift (Array.length product);
+          r
+      in
+      let c_shifted = Big.of_int64_shifted mc (ec - exp) in
+      if product_negative = neg_c then
+        round_exact product_negative (Big.add product_shifted c_shifted) exp
+      else
+        match Big.compare product_shifted c_shifted with
+        | 0 -> 0.0
+        | n when n > 0 ->
+            round_exact product_negative (Big.sub product_shifted c_shifted) exp
+        | _ -> round_exact neg_c (Big.sub c_shifted product_shifted) exp
+
+let float_sqrt x =
+  if float_is_nan x then Float.nan
+  else if x < 0.0 then Float.nan
+  else
+    (* The hardware square root instruction, IEEE correctly rounded
+       by definition on every host the compiler runs on; not a math
+       library call. Signed zero and infinity pass through it. *)
+    Float.sqrt x

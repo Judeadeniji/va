@@ -8,6 +8,8 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   endian: little
   ptr_bits: 64
   simd_bits: 128
+  cpu_has_fma: false
+  cpu_has_fp_round: false
   optimize: debug
   compiler_version: 0.1.0
   target_name: x86_64-linux-none
@@ -18,6 +20,8 @@ mode diagnostic, exhaustive switch, and no libc by default on Linux.
   endian: little
   ptr_bits: 64
   simd_bits: 128
+  cpu_has_fma: false
+  cpu_has_fp_round: false
   optimize: release_fast
   compiler_version: 0.1.0
   target_name: x86_64-linux-gnu
@@ -259,7 +263,7 @@ in a stdlib tree is ignored rather than loaded.
   $ test -e $STD/builtin && echo present || echo "no builtin folder"
   no builtin folder
   $ ../../src/main.exe dump --builtin | cut -d: -f1 | tr '\n' ' '; echo
-  os arch abi endian ptr_bits simd_bits optimize compiler_version target_name 
+  os arch abi endian ptr_bits simd_bits cpu_has_fma cpu_has_fp_round optimize compiler_version target_name 
   $ ../../src/main.exe dump --builtin --target x86_64-windows-none | head -1
   os: windows
   $ mkdir -p fakestd/builtin

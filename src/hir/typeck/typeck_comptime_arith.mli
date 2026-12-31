@@ -16,3 +16,7 @@ val check_in_width : string -> int64 -> int64
 val wrap_in_width : string -> int64 -> int64
 val clamp_in_width : string -> int64 -> int64
 val common_width : string option -> string option -> string option
+val float_fabs : float -> float
+val float_round_integral : string -> float -> float
+val float_fma : float -> float -> float -> float
+val float_sqrt : float -> float

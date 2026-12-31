@@ -369,7 +369,8 @@ exist on that platform. That combination is what makes one source
 tree work across targets.
 
 Only target facts earn that skipping: `os`, `arch`, `abi`, `endian`,
-`ptr_bits`, and `simd_bits`, including through aliases like
+`ptr_bits`, `simd_bits`, `cpu_has_fma`, and `cpu_has_fp_round`,
+including through aliases like
 `const os = builtin.os` and helpers like
 `fn is_linux(): bool { return builtin.os == builtin.Os.linux }`.
 Everything else is treated as unknown when the compiler asks whether
@@ -457,7 +458,8 @@ x86_64
 ```
 
 The full fact list is `os`, `arch`, `abi`, `endian`, `ptr_bits`,
-`simd_bits`, `optimize`, `compiler_version`, and `target_name`, plus
+`simd_bits`, `cpu_has_fma`, `cpu_has_fp_round`, `optimize`,
+`compiler_version`, and `target_name`, plus
 `builtin.os.is_unix()`, which is true for linux, macos, and freebsd
 and false for windows, wasi, and freestanding. The enum types are
 closed: `Os` is linux, macos, windows, freebsd, wasi, or freestanding,
@@ -473,7 +475,18 @@ vectors scalarize. `--cpu x86-64-v3` raises it to 256 and
 width; any other `--cpu` name, `native` included, keeps the
 baseline fact, since the exact host width is not a target fact. Branch on it to pick a vector width or path; it
 never changes a vector type's size, alignment, or layout (see
-[Types](04-types.md)).
+[Types](04-types.md)). `builtin.cpu_has_fma` and
+`builtin.cpu_has_fp_round` are boolean feature facts, separate from
+`builtin.arch`: they say whether the declared target guarantees a
+fused multiply-add instruction and float rounding instructions, so
+the `@fma` and `@ceil` family of intrinsics can lower without a
+math library call. The default x86_64 build has both false;
+`--cpu x86-64-v2` sets `cpu_has_fp_round` and `--cpu x86-64-v3`
+sets both, and the binary then requires that CPU. On aarch64 both
+are true, on wasm32 only `cpu_has_fp_round` is. As with
+`simd_bits`, `--cpu native` and model names do not set them: name
+the level you require. See [Appendix B](appendix-b-intrinsics.md)
+for the intrinsics and the branch shape.
 
 The facts are also ordinary values. They materialize as constants, so
 you can store them, switch on them, and print them. A switch over a
@@ -882,7 +895,8 @@ should accompany each one explaining why the operation is sound.
 - `#[c]` gives a struct the platform C layout; `#[packed]` removes
   padding. Check layouts with `@size_of`, `@align_of`, `@offset_of`.
 - `builtin.os`, `builtin.arch`, `builtin.abi`, `builtin.ptr_bits`,
-  `builtin.simd_bits`, `builtin.endian`, `builtin.optimize`,
+  `builtin.simd_bits`, `builtin.cpu_has_fma`,
+  `builtin.cpu_has_fp_round`, `builtin.endian`, `builtin.optimize`,
   `builtin.compiler_version`,
   and `builtin.target_name` are per-compilation facts. They drive
   conditional compilation through ordinary `if`, with dead branches

@@ -204,7 +204,14 @@ and walk_if st (ife : Ast.if_expr) =
   (match ife.if_else with
   | Some (Ast.Else_block blk) ->
       warn_empty st blk "else";
-      if as_stmt && Driver_lint_expr.block_diverges ife.if_then then
+      (* A branch on a builtin target fact keeps its [else]: the
+         other target takes it, and dropping it would make the
+         fallback unreachable code on targets where the fact holds. *)
+      if
+        as_stmt
+        && Driver_lint_expr.block_diverges ife.if_then
+        && not (List.mem "builtin" (Driver_lint_scan.expr_reads ife.if_cond))
+      then
         warn st "W0020" blk.bspan
           "the branch above always leaves, so this `else` is not needed; move \
            its code after the `if` and drop the `else`"

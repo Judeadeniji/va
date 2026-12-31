@@ -328,7 +328,8 @@ apart from companion files the prose names.
   equivalent for the common spellings.
 - Builtin facts are `builtin.os` (including `wasi`), `builtin.arch`,
   `builtin.abi` (gnu, musl, msvc, or none), `builtin.endian`,
-  `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.optimize`,
+  `builtin.ptr_bits`, `builtin.simd_bits`, `builtin.cpu_has_fma`,
+  `builtin.cpu_has_fp_round`, `builtin.optimize`,
   `builtin.compiler_version`,
   and `builtin.target_name`. There is no `builtin.mode` or
   `builtin.BuildMode`; the `--mode` flag keeps its name. Targets are

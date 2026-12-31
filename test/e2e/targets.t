@@ -30,7 +30,6 @@ unspecified dependency is printed, not silently assumed:
   $ ../../src/main.exe check app/src/main.va 2>&1 | grep -E 'check .* ok|check .* failed|missing_windows|unspecified'; true
   note: dependency `dep` declares no supported targets (unspecified); checking it against the project targets
   check x86_64-linux-none ok
-  4 |     if builtin.os == builtin.Os.windows { return missing_windows() } else { return dep.value() }
   check x86_64-windows-none failed:
   error[E0200]: `missing_windows` is not defined here. Check the spelling, or declare it before this point
   4 |     if builtin.os == builtin.Os.windows { return missing_windows() } else { return dep.value() }
@@ -40,11 +39,6 @@ Narrowing checks one target and names the ones skipped:
   $ ../../src/main.exe check --target x86_64-linux-none app/src/main.va 2>&1; echo $?
   note: check narrowed to x86_64-linux-none by --target; declared targets not checked: x86_64-windows-none
   note: dependency `dep` declares no supported targets (unspecified); checking it against the project targets
-  warning[W0020]: the branch above always leaves, so this `else` is not needed; move its code after the `if` and drop the `else`
-    --> app/src/main.va:4:75
-    |
-  4 |     if builtin.os == builtin.Os.windows { return missing_windows() } else { return dep.value() }
-    |                                                                           ^^^^^^^^^^^^^^^^^^^^^^
   0
 
 Fixed code passes every declared target:

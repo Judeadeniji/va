@@ -351,8 +351,8 @@ and check_module_path ctx module_name rest names span =
                     (if module_name = "builtin" then
                        "module `builtin` has no member `" ^ member
                        ^ "`. The builtin facts are: os, arch, abi, endian, \
-                          ptr_bits, simd_bits, optimize, compiler_version, \
-                          target_name"
+                          ptr_bits, simd_bits, cpu_has_fma, cpu_has_fp_round, \
+                          optimize, compiler_version, target_name"
                      else
                        "module `" ^ module_name ^ "` has no member `" ^ member
                        ^ "`. Check the spelling against what that module \
@@ -904,50 +904,6 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                     ("type " ^ T.display_ty ctx recv.ety ^ " has no field `"
                    ^ id.name ^ "`");
                   Hir.Ty_invalid)
-        | Hir.Ty_union members ->
-            (* Common field of an untagged union: every member is a
-               struct/record with this field. Literal discriminant
-               fields differ per member, so their type is the union
-               of the literals. *)
-            let per_member =
-              List.map
-                (fun m ->
-                  match m with
-                  | Hir.Ty_named path -> (
-                      match T.struct_fields ctx path with
-                      | Some fields ->
-                          List.find_opt
-                            (fun (f : Hir.field) -> f.Hir.fname = id.name)
-                            fields
-                          |> Option.map (fun (f : Hir.field) -> f.Hir.fty)
-                      | None -> None)
-                  | Hir.Ty_record fields ->
-                      List.find_map
-                        (fun (n, ty, _) ->
-                          if n = id.name then Some ty else None)
-                        fields
-                  | _ -> None)
-                members
-            in
-            if members <> [] && List.for_all Option.is_some per_member then
-              let tys = List.filter_map Fun.id per_member in
-              let dedup =
-                List.fold_left
-                  (fun acc t ->
-                    if List.exists (T.ty_equal t) acc then acc else t :: acc)
-                  [] tys
-              in
-              match dedup with
-              | [ single ] -> single
-              | many -> Hir.Ty_union (List.rev many)
-            else (
-              error ctx "E0203" span
-                ("type " ^ T.display_ty ctx recv.ety ^ " has no field `"
-               ^ id.name
-               ^ "`. A field is readable on a union only when every member has \
-                  it; narrow first with `is`, a discriminant check, or \
-                  `switch`");
-              Hir.Ty_invalid)
         | t -> (
             match T.method_ty ctx t id.name with
             | Some ty -> ty

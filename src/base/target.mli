@@ -33,6 +33,15 @@ val simd_bits : t -> int
 (** Widest native vector register in bits for the target as configured; 0 when
     the target has no baseline vector unit and vectors scalarize. *)
 
+val cpu_has_fma : t -> bool
+(** Whether the declared target guarantees a fused multiply-add instruction, so
+    [@fma] lowers without a libm call (decision 0098). Architecture baseline or
+    known CPU level only; [native] does not set it. *)
+
+val cpu_has_fp_round : t -> bool
+(** Whether the declared target guarantees float rounding instructions, so
+    [@ceil]/[@floor]/[@trunc]/[@rint] lower without a libm call. *)
+
 val all_os : os list
 val all_arch : arch list
 val all_abi : abi list
