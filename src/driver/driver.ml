@@ -1231,7 +1231,32 @@ let check config =
                   let fixed, applied =
                     Driver_tooling.apply_fixes source fixable
                   in
-                  if applied > 0 && fixed <> source && remaining > 0 then (
+                  if applied > 0 && fixed <> source && config.Cli.dry_run then (
+                    (* Dry run previews one pass: the fixed source is
+                       not written, so re-checking it would read the
+                       old file back through module-group expansion. *)
+                    fixes_applied := !fixes_applied + applied;
+                    if not config.Cli.quiet then
+                      Printf.eprintf "would apply %d fix%s in %s\n" applied
+                        (if applied = 1 then "" else "es")
+                        path;
+                    let unfixable =
+                      List.filter
+                        (fun (d : Diagnostic.t) ->
+                          d.fix = None
+                          && Va_base.Lint_family.of_code d.code <> None)
+                        diags
+                    in
+                    fixes_unfixable := !fixes_unfixable + List.length unfixable;
+                    List.iter
+                      (fun (d : Diagnostic.t) ->
+                        if not config.Cli.quiet then
+                          Printf.eprintf
+                            "note: no machine fix for %s in %s (%s); fix it by \
+                             hand\n"
+                            d.code path d.message)
+                      unfixable)
+                  else if applied > 0 && fixed <> source && remaining > 0 then (
                     fixes_applied := !fixes_applied + applied;
                     failures :=
                       List.filteri
@@ -1263,8 +1288,9 @@ let check config =
                       (fun (d : Diagnostic.t) ->
                         if not config.Cli.quiet then
                           Printf.eprintf
-                            "note: no machine fix for %s in %s; fix it by hand\n"
-                            d.code path)
+                            "note: no machine fix for %s in %s (%s); fix it by \
+                             hand\n"
+                            d.code path d.message)
                       unfixable
                 in
                 pass 4 source)
