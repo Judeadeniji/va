@@ -73,3 +73,32 @@ let merge_dep_decls direct_deps hir =
          direct_deps)
   in
   { hir with Va_hir.Hir.mitems = dep_decls @ hir.Va_hir.Hir.mitems }
+
+(* Lint levels from the nearest va.toml, live: an unsaved manifest
+   buffer wins over disk, so editing [lint] re-levels diagnostics
+   before the file is saved. A manifest that does not parse falls
+   back to defaults here; its own diagnostics say why. [buffers]
+   maps normalized paths to text. *)
+let lint_levels_for ~normalize_path ~buffers file =
+  let or_default = function
+    | Ok levels -> levels
+    | Error _ -> Driver_lint_config.default
+  in
+  match Driver_package_model.nearest_manifest file with
+  | None -> Driver_lint_config.default
+  | Some manifest_path -> (
+      match List.assoc_opt (normalize_path manifest_path) buffers with
+      | Some text -> or_default (Driver_lint_config.of_manifest_text text)
+      | None -> or_default (Driver_lint_config.for_file file))
+
+(* Cache-key suffix for the root module. Lint levels are part of
+   the root result: editing va.toml must not serve diagnostics
+   leveled by the old config. *)
+let root_cache_suffix ~include_tests ~lint_levels =
+  "\x00root"
+  ^ (if include_tests then "\x00tests" else "")
+  ^ "\x00lint:"
+  ^ Driver_lint_config.fingerprint lint_levels
+
+let dedupe_and_level lint_levels diags =
+  Driver_diag.apply_lint_levels lint_levels (dedupe_diags diags)

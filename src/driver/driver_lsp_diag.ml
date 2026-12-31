@@ -67,6 +67,7 @@ type context = {
   canonical_memo : (string, string) Hashtbl.t;
   identity_memo : (string, string) Hashtbl.t;
   dep_paths : string list ref;
+  lint_levels : Driver_lint_config.t;
   include_tests : bool;
       (* Typecheck [test]/[bench] bodies in the root document.
          [va check] prunes them, but the editor must not: a broken
@@ -410,8 +411,11 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
     in
     let cache_key =
       canonical ^ "\x00" ^ fingerprint
-      ^ (if depth = 0 then "\x00root" else "")
-      ^ if depth = 0 && ctx.include_tests then "\x00tests" else ""
+      ^
+      if depth = 0 then
+        Driver_lsp_diag_util.root_cache_suffix ~include_tests:ctx.include_tests
+          ~lint_levels:ctx.lint_levels
+      else ""
     in
     match Driver_lsp_cache.find_opt ctx.cache.table cache_key with
     | Some loaded -> Loaded (loaded, fingerprint)
@@ -471,8 +475,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
                     let hir = merged in
                     let unused =
                       if depth = 0 then
-                        Driver_unused.unused_warnings_of_file facts.parsed
-                        @ Driver_lint.lint_warnings_of_file facts.parsed
+                        Driver_lint.lint_file ctx.lint_levels facts.parsed
                       else []
                     in
                     let loaded = { hir; flat; mir_warnings; unused } in
@@ -510,8 +513,12 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
         (normalize_path (Driver_lsp_decls.path_of_uri doc_uri), doc_text))
       documents
   in
+  let lint_levels =
+    Driver_lsp_diag_util.lint_levels_for ~normalize_path ~buffers file
+  in
   let ctx =
     {
+      lint_levels;
       target;
       roots;
       buffers;
@@ -546,7 +553,7 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
   let diags =
     match outcome with
     | Loaded (loaded, _) ->
-        Driver_lsp_diag_util.dedupe_diags
+        Driver_lsp_diag_util.dedupe_and_level lint_levels
           (loaded.hir.Va_hir.Hir.mwarnings @ loaded.mir_warnings @ loaded.unused)
     | Compiler_backed -> []
     | Broken broken ->

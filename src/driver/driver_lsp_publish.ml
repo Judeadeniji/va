@@ -114,14 +114,25 @@ let dependents t ~send ~roots ~documents ~target ~changed_uri =
   let changed_path =
     Driver_lsp_diag.normalize_path (Driver_lsp_decls.path_of_uri changed_uri)
   in
-  List.iter
-    (fun (uri, text) ->
-      if uri <> changed_uri then
-        match List.assoc_opt uri !(t.dep_map) with
-        | Some dep_paths when List.mem changed_path dep_paths ->
-            publish_one t ~send ~roots ~documents ~target ~uri text
-        | _ -> ())
-    documents
+  (* A va.toml buffer edit can re-level lint diagnostics in every
+     open file of the package, not only importers: republish all.
+     The lint config fingerprint in the analysis cache key keeps
+     the republish from serving stale levels. *)
+  if Filename.basename changed_path = "va.toml" then
+    List.iter
+      (fun (uri, text) ->
+        if uri <> changed_uri then
+          publish_one t ~send ~roots ~documents ~target ~uri text)
+      documents
+  else
+    List.iter
+      (fun (uri, text) ->
+        if uri <> changed_uri then
+          match List.assoc_opt uri !(t.dep_map) with
+          | Some dep_paths when List.mem changed_path dep_paths ->
+              publish_one t ~send ~roots ~documents ~target ~uri text
+          | _ -> ())
+      documents
 
 let publish t ~send ~roots ~documents ~target ~uri text =
   publish_one t ~send ~roots ~documents ~target ~uri text;

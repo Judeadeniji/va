@@ -496,17 +496,48 @@ let redundant_cast_fix ctx (d : Diagnostic.t) =
         else [ action ctx "Remove redundant cast" d [ replace start stop arg ] ]
     | _ -> []
 
+(* The diagnostic's own fix payload wins: it is the same edit
+   [va lint --fix] applies. *)
+let payload_fix ctx (d : Diagnostic.t) =
+  match d.fix with
+  | None -> []
+  | Some fix -> (
+      let replacement =
+        match (fix.fix_text, fix.fix_from_span) with
+        | Some text, _ -> Some text
+        | None, Some span
+          when span.Span.start_off >= 0
+               && span.Span.end_off <= String.length ctx.text ->
+            Some
+              (String.sub ctx.text span.Span.start_off
+                 (span.Span.end_off - span.Span.start_off))
+        | None, _ -> None
+      in
+      match replacement with
+      | Some text ->
+          [
+            action ctx fix.fix_title d
+              [
+                replace fix.fix_span.Span.start_off fix.fix_span.Span.end_off
+                  text;
+              ];
+          ]
+      | None -> [])
+
 let fixes_for ctx (d : Diagnostic.t) =
-  match d.code with
-  | "W0001" -> unused_fix ctx d
-  | "W0012" -> redundant_cast_fix ctx d
-  | "E0200" -> unknown_name_fix ctx d
-  | "E0202" | "E0203" -> member_fix ctx d
-  | "E0316" -> Driver_lsp_actions_switch.switch_fix ctx d
-  | "E0314" -> return_fix ctx d
-  | "E0320" -> unknown_type_fix ctx d
-  | "W0503" | "E0503" -> unreachable_fix ctx d
-  | _ -> []
+  match payload_fix ctx d with
+  | _ :: _ as fixes -> fixes
+  | [] -> (
+      match d.code with
+      | "W0001" -> unused_fix ctx d
+      | "W0012" -> redundant_cast_fix ctx d
+      | "E0200" -> unknown_name_fix ctx d
+      | "E0202" | "E0203" -> member_fix ctx d
+      | "E0316" -> Driver_lsp_actions_switch.switch_fix ctx d
+      | "E0314" -> return_fix ctx d
+      | "E0320" -> unknown_type_fix ctx d
+      | "W0503" | "E0503" -> unreachable_fix ctx d
+      | _ -> [])
 
 let diagnostics ctx =
   let found, _ =
