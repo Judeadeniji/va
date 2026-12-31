@@ -184,13 +184,14 @@ fn main(): void | error {
     fmt.println("copy {} {} eql {}", [dst[0] + dst[1], dst[3], mem.eql(i32, src[0..2], dst[0..2])])?
     fmt.println("align {} pow2 {}", [mem.align_up(13, 8), mem.is_power_of_two(8)])?
 
-    var arena = heap.arena(alloc, 128)?
-    errdefer unsafe { arena.deinit() }
-    var aalloc = arena.allocator()
-    const block = mem.alloc_bytes(aalloc, 32, 8)?
-    _ = block
-    unsafe { arena.reset() }
-    unsafe { arena.deinit() }
+    {
+        var arena = heap.arena(alloc, 128)?
+        defer unsafe { arena.deinit() }
+        var aalloc = arena.allocator()
+        const block = mem.alloc_bytes(aalloc, 32, 8)?
+        _ = block
+        unsafe { arena.reset() }
+    }
 
     unsafe { fixed.reset() }
     fmt.println("used after reset {}", [fixed.used()])?
@@ -263,21 +264,27 @@ const heap = @import("heap")
 
 fn main(): void | error {
     var pages = heap.page()
-    var state = heap.gpa()
-    errdefer unsafe { _ = state.deinit() }
-    var alloc = state.allocator()
-    var dbg = heap.debug(alloc)
-    errdefer unsafe { _ = dbg.deinit() }
-    var dalloc = dbg.allocator()
-    var xs = mem.alloc_slice(i32, dalloc, 4)?
-    xs[0] = 40
-    xs[3] = 2
-    fmt.println("sum {}", [xs[0] + xs[3]])?
-    unsafe { mem.free_slice(i32, dalloc, xs) }
-    unsafe { mem.free_slice(i32, dalloc, xs) }
-    fmt.println("violations {}", [dbg.violations()])?
-    fmt.println("leaks {}", [unsafe { dbg.deinit() }])?
-    fmt.println("gpa leaks {}", [unsafe { state.deinit() }])?
+    var dbg_leaks: usize = 0
+    var gpa_leaks: usize = 0
+    {
+        var state = heap.gpa()
+        errdefer unsafe { _ = state.deinit() }
+        var alloc = state.allocator()
+        var dbg = heap.debug(alloc)
+        errdefer unsafe { _ = dbg.deinit() }
+        var dalloc = dbg.allocator()
+        var xs = mem.alloc_slice(i32, dalloc, 4)?
+        xs[0] = 40
+        xs[3] = 2
+        fmt.println("sum {}", [xs[0] + xs[3]])?
+        unsafe { mem.free_slice(i32, dalloc, xs) }
+        unsafe { mem.free_slice(i32, dalloc, xs) }
+        fmt.println("violations {}", [dbg.violations()])?
+        dbg_leaks = unsafe { dbg.deinit() }
+        gpa_leaks = unsafe { state.deinit() }
+    }
+    fmt.println("leaks {}", [dbg_leaks])?
+    fmt.println("gpa leaks {}", [gpa_leaks])?
     var big = mem.alloc_bytes(pages, 100000, 16)?
     unsafe { big[99999] = 1 }
     unsafe { mem.free_bytes(pages, big, 100000, 16) }
