@@ -441,6 +441,102 @@ let is_backdrop_ty = function
   | Hir.Ty_invalid ->
       false
 
+(* Capture types of a spawned function value, when every value that
+   can reach [callee] in [fn] is a closure literal or named function
+   with the same capture layout. Traces through conversions, slot
+   loads (every store to the slot), and block parameters (every
+   predecessor argument). [None] means the captures are not visible
+   here: a parameter, a field, a call result, or closures with
+   different capture layouts merged into one value. Spawn failure
+   cleanup is generated from this layout, so an invisible layout
+   cannot be spawned. *)
+let closure_capture_tys (fn : fn) (callee : value) : ty list option =
+  let instr_of vid =
+    List.find_map
+      (fun block ->
+        List.find_map
+          (fun instr ->
+            match instr.iresult with
+            | Some result when result.vid = vid -> Some instr.idesc
+            | Some _ | None -> None)
+          block.binstrs)
+      fn.fblocks
+  in
+  let param_of vid =
+    List.find_map
+      (fun block ->
+        let rec go idx = function
+          | [] -> None
+          | (p : value) :: rest ->
+              if p.vid = vid then Some (block.bid, idx) else go (idx + 1) rest
+        in
+        go 0 block.bparams)
+      fn.fblocks
+  in
+  let stores sid =
+    List.concat_map
+      (fun block ->
+        List.filter_map
+          (fun instr ->
+            match instr.idesc with
+            | Store (slot, v) when slot.sid = sid -> Some v
+            | _ -> None)
+          block.binstrs)
+      fn.fblocks
+  in
+  let pred_args bid idx =
+    List.concat_map
+      (fun block ->
+        match block.bterm.tdesc with
+        | Jump (target, args) ->
+            if target = bid then
+              match List.nth_opt args idx with Some v -> [ v ] | None -> []
+            else []
+        | Branch (_, then_target, then_args, else_target, else_args) ->
+            (if then_target = bid then
+               match List.nth_opt then_args idx with
+               | Some v -> [ v ]
+               | None -> []
+             else [])
+            @
+            if else_target = bid then
+              match List.nth_opt else_args idx with
+              | Some v -> [ v ]
+              | None -> []
+            else []
+        | Switch _ | Return _ | Trap _ | Resume_panic -> [])
+      fn.fblocks
+  in
+  let rec trace seen (v : value) : ty list list option =
+    if List.mem v.vid seen then Some []
+    else
+      let seen = v.vid :: seen in
+      match instr_of v.vid with
+      | Some (Closure (_, captures)) ->
+          Some [ List.map (fun (c : value) -> c.vty) captures ]
+      | Some (Fn_ref _ | Fn_value _) -> Some [ [] ]
+      | Some (Convert (inner, _)) -> trace seen inner
+      | Some (Load slot) -> trace_all seen (stores slot.sid)
+      | Some _ -> None
+      | None -> (
+          match param_of v.vid with
+          | Some (bid, idx) -> trace_all seen (pred_args bid idx)
+          | None -> None)
+  and trace_all seen = function
+    | [] -> None
+    | vs ->
+        List.fold_left
+          (fun acc v ->
+            match (acc, trace seen v) with
+            | Some layouts, Some more -> Some (layouts @ more)
+            | Some _, None | None, Some _ | None, None -> None)
+          (Some []) vs
+  in
+  match trace [] callee with
+  | Some (first :: rest) when List.for_all (fun tys -> tys = first) rest ->
+      Some first
+  | Some _ | None -> None
+
 let trap_kind_to_string = function
   | Trap_overflow -> "overflow"
   | Trap_div_by_zero -> "div_by_zero"

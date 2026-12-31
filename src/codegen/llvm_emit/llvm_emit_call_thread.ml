@@ -213,27 +213,21 @@ let emit_thread_call st (result : Mir.value) origin args =
          and scope children get the same snapshot semantics. A
          capture set too large for the state block gets its own
          allocation, retained like other spawn state on detach. *)
+      (* Capture layout traced through local bindings and block
+         parameters; escape analysis rejects a spawn whose captures
+         are not visible, because failure cleanup is generated from
+         this layout. *)
+      let capture_tys =
+        Option.value (Mir.closure_capture_tys st.S.fn closure) ~default:[]
+      in
       let env_op =
-        let captures =
-          List.find_map
-            (fun block ->
-              List.find_map
-                (fun instr ->
-                  match (instr.Mir.idesc, instr.Mir.iresult) with
-                  | Mir.Closure (_, captures), Some result
-                    when result.Mir.vid = closure.Mir.vid ->
-                      Some captures
-                  | _ -> None)
-                block.Mir.binstrs)
-            st.S.fn.Mir.fblocks
-        in
-        match captures with
-        | Some (_ :: _ as captures) ->
+        match capture_tys with
+        | _ :: _ ->
             let env_ty =
               Hir.Ty_record
-                (List.map
-                   (fun (v : Mir.value) -> (v.Mir.vname, v.Mir.vty, false))
-                   captures)
+                (List.mapi
+                   (fun i ty -> (Printf.sprintf "capture%d" i, ty, false))
+                   capture_tys)
             in
             let size, _ = T.size_align ctx env_ty in
             let dst =
@@ -251,7 +245,7 @@ let emit_thread_call st (result : Mir.value) origin args =
                   i1 false)"
                  (T.ptr_bits ctx) dst env_op (T.ptr_bits ctx) size);
             dst
-        | Some [] | None -> env_op
+        | [] -> env_op
       in
       let env_slot = gep_i8 st state 61448 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" env_op env_slot);
@@ -281,6 +275,16 @@ let emit_thread_call st (result : Mir.value) origin args =
       let child_tid = gep_i8 st state 61464 in
       S.line st (Printf.sprintf "  store ptr %s, ptr %s" child_tid (slot 6));
       S.line st (Printf.sprintf "  call void @__va_tsan_spawn(ptr %s)" state);
+      (* If starting the child fails, the child body never runs and
+         nobody else can finish the must-consume arguments and
+         captures moved into this spawn: generated cleanup finishes
+         each exactly once in the parent. Spawn stays infallible in
+         the type system; join reports the failure as a panic. *)
+      let cleanup =
+        Llvm_emit_call_thread_cleanup.emit st
+          ~arg_offsets:(List.map (fun (ty, _, off) -> (ty, off)) arg_offsets)
+          ~capture_tys
+      in
       let tid = S.fresh st in
       S.line st
         (Printf.sprintf "  %s = call i64 @__va_clone(ptr %s)" tid stack_top);
@@ -292,6 +296,10 @@ let emit_thread_call st (result : Mir.value) origin args =
         (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" failed fail_label
            ok_label);
       S.line st (fail_label ^ ":");
+      (match cleanup with
+      | Some symbol ->
+          S.line st (Printf.sprintf "  call void @%s(ptr %s)" symbol state)
+      | None -> ());
       S.line st (Printf.sprintf "  store i32 1, ptr %s" state);
       let done_slot = gep_i8 st state 4 in
       S.line st (Printf.sprintf "  store i32 1, ptr %s" done_slot);

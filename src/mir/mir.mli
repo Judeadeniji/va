@@ -217,6 +217,13 @@ val has_mut_ref_ty_in : type_decl list -> string list list -> ty -> bool
 val is_synchronized_ty_in : type_decl list -> string list list -> ty -> bool
 val is_move_crossable_ty_in : type_decl list -> string list list -> ty -> bool
 val is_backdrop_ty : ty -> bool
+
+val closure_capture_tys : fn -> value -> ty list option
+(** Capture types of a function value when every value reaching it in the
+    function is a closure literal or named function with the same capture
+    layout; [None] when the captures are not visible there. Spawn failure
+    cleanup is generated from this layout. *)
+
 val trap_kind_to_string : trap_kind -> string
 val provenance_to_string : provenance -> string
 val successors : terminator_desc -> int list
