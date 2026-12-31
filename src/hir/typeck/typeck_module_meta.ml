@@ -221,7 +221,8 @@ let exports_of_items ~reexport_of ~reexport_literal ?(user_modules = [])
           when Typeck_generic_state.type_params_of f.fsig <> [] ->
             Some
               {
-                Hir.mem_name = Va_syntax.Ast.fn_symbol_name f.fowner f.fname;
+                Hir.mem_name =
+                  Va_syntax.Ast.fn_symbol_name f.fowner f.fowner_binders f.fname;
                 mem_ty =
                   (if Typeck_generic_state.ret_is_type f.fsig then Hir.Ty_type
                    else Hir.Ty_invalid);
@@ -810,6 +811,8 @@ let imported_templates ~user_modules ~import_aliases =
                     tsig = f.fsig;
                     tbody = body;
                     ttype_params = Typeck_generic_state.type_params_of f.fsig;
+                    towner = f.fowner;
+                    tbinders = Ast.binder_names f.fowner_binders;
                     tret_type = Typeck_generic_state.ret_is_type f.fsig;
                   }
             | None -> None)

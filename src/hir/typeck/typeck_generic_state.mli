@@ -12,6 +12,8 @@ type template = {
   tsig : Ast.fn_sig;
   tbody : Ast.block;
   ttype_params : (string * int) list;
+  towner : Ast.ty option;
+  tbinders : string list;
   tret_type : bool;
 }
 

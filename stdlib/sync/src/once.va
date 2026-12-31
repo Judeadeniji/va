@@ -109,28 +109,28 @@ fn once_value_state(T: type, self: OnceValue(T)): *u8 {
     return self.token.state
 }
 
-pub fn OnceValue(T).init(T: type, alloc: mem.ThreadSafeAllocator): OnceValue(T) | mem.AllocError {
+pub fn OnceValue(T: type).init(alloc: mem.ThreadSafeAllocator): OnceValue(T) | mem.AllocError {
     const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
     const state = handle.alloc_state(alloc, total, 16)?
     const M: type = OnceValue(T)
     return M { token: handle.HandleToken { state: state } }
 }
 
-pub fn OnceValue(T).init_page(T: type): OnceValue(T) | mem.AllocError {
+pub fn OnceValue(T: type).init_page(): OnceValue(T) | mem.AllocError {
     return OnceValue(T).init( heap.page_thread_safe())
 }
 
-pub fn OnceValue(T).share(T: type, self: OnceValue(T)): OnceValue(T) {
+pub fn OnceValue(T: type).share(self: OnceValue(T)): OnceValue(T) {
     handle.share_state(once_value_state(T, self))
     return self
 }
 
-pub fn OnceValue(T).deinit(T: type, self: OnceValue(T)): void {
+pub fn OnceValue(T: type).deinit(self: OnceValue(T)): void {
     handle.decref_state(once_value_state(T, self))
     return
 }
 
-pub fn OnceValue(T).get_or_init(T: type, self: OnceValue(T), bd: backdrop.Backdrop, f: fn(): T): T | backdrop.BackdropError {
+pub fn OnceValue(T: type).get_or_init(self: OnceValue(T), bd: backdrop.Backdrop, f: fn(): T): T | backdrop.BackdropError {
     const state = once_value_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)

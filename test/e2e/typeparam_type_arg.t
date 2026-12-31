@@ -41,11 +41,11 @@ Box(Norm(T, I)).
   > fn Box(T: type): type {
   >     return struct { value: T }
   > }
-  > pub fn Box(T).make(T: type, value: T): Box(T) {
+  > pub fn Box(T: type).make(value: T): Box(T) {
   >     const B = Box(T)
   >     return B { value: value }
   > }
-  > pub fn Box(T).get(T: type, self: Box(T)): T {
+  > pub fn Box(T: type).get(self: Box(T)): T {
   >     return self.value
   > }
   > fn outer(T: type, I: type, x: T): T {
@@ -84,16 +84,16 @@ still gives the tuple elements their method types
   > pub fn Box(T: type): type {
   >     return struct { pub value: T }
   > }
-  > pub fn Box(T).get(T: type, self: Box(T)): T { return self.value }
+  > pub fn Box(T: type).get(self: Box(T)): T { return self.value }
   > pub fn Pair(T: type): type {
   >     return struct { pub value: T }
   > }
-  > pub fn Pair(T).make(T: type, v: T): [Box(T), Pair(T)] {
+  > pub fn Pair(T: type).make(v: T): [Box(T), Pair(T)] {
   >     const B: type = Box(T)
   >     const P: type = Pair(T)
   >     return [B { value: v }, P { value: v }]
   > }
-  > pub fn Pair(T).get(T: type, self: Pair(T)): T { return self.value }
+  > pub fn Pair(T: type).get(self: Pair(T)): T { return self.value }
   > fn main(): i32 {
   >     const pair = Pair(i64).make(42)
   >     const a = pair.0

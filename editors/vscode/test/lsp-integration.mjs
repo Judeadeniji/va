@@ -2025,7 +2025,7 @@ fn Box(T: type): type {
     return struct { value: T }
 }
 
-fn Box(T).get(T: type, self: Box(T)) {
+fn Box(T: type).get(self: Box(T)) {
     const held = self.value
     return held
 }

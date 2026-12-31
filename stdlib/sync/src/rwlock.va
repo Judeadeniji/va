@@ -16,7 +16,7 @@ fn rwlock_state(T: type, self: RwLock(T)): *u8 {
     return self.token.state
 }
 
-pub fn RwLock(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): RwLock(T) | mem.AllocError {
+pub fn RwLock(T: type).init(alloc: mem.ThreadSafeAllocator, value: T): RwLock(T) | mem.AllocError {
     const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
     const state = handle.alloc_state(alloc, total, 16)?
     var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -25,16 +25,16 @@ pub fn RwLock(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): RwLock
     return M { token: handle.HandleToken { state: state } }
 }
 
-pub fn RwLock(T).init_page(T: type, value: T): RwLock(T) | mem.AllocError {
+pub fn RwLock(T: type).init_page(value: T): RwLock(T) | mem.AllocError {
     return RwLock(T).init( heap.page_thread_safe(), value)
 }
 
-pub fn RwLock(T).share(T: type, self: RwLock(T)): RwLock(T) {
+pub fn RwLock(T: type).share(self: RwLock(T)): RwLock(T) {
     handle.share_state(rwlock_state(T, self))
     return self
 }
 
-pub fn RwLock(T).deinit(T: type, self: RwLock(T)): void {
+pub fn RwLock(T: type).deinit(self: RwLock(T)): void {
     handle.decref_state(rwlock_state(T, self))
     return
 }
@@ -160,7 +160,7 @@ fn rwlock_release_write(state: *u8): void {
     return
 }
 
-pub fn RwLock(T).read(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(value: T): R): R | backdrop.BackdropError {
+pub fn RwLock(T: type).read(R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(value: T): R): R | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -171,7 +171,7 @@ pub fn RwLock(T).read(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, 
     return f(unsafe { *slot })
 }
 
-pub fn RwLock(T).get(T: type, self: RwLock(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
+pub fn RwLock(T: type).get(self: RwLock(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -182,7 +182,7 @@ pub fn RwLock(T).get(T: type, self: RwLock(T), bd: backdrop.Backdrop): T | backd
     return unsafe { *slot }
 }
 
-pub fn RwLock(T).write(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
+pub fn RwLock(T: type).write(R: type, self: RwLock(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -192,7 +192,7 @@ pub fn RwLock(T).write(T: type, R: type, self: RwLock(T), bd: backdrop.Backdrop,
     return f(slot)
 }
 
-pub fn RwLock(T).set(T: type, self: RwLock(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
+pub fn RwLock(T: type).set(self: RwLock(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
     const state = rwlock_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -203,7 +203,7 @@ pub fn RwLock(T).set(T: type, self: RwLock(T), bd: backdrop.Backdrop, value: T):
     return
 }
 
-pub fn RwLock(T).try_read(T: type, R: type, self: RwLock(T), f: fn(value: T): R): R | handle.WouldBlock {
+pub fn RwLock(T: type).try_read(R: type, self: RwLock(T), f: fn(value: T): R): R | handle.WouldBlock {
     const state = rwlock_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -225,7 +225,7 @@ pub fn RwLock(T).try_read(T: type, R: type, self: RwLock(T), f: fn(value: T): R)
     return f(unsafe { *slot })
 }
 
-pub fn RwLock(T).try_write(T: type, R: type, self: RwLock(T), f: fn(place: *T): R): R | handle.WouldBlock {
+pub fn RwLock(T: type).try_write(R: type, self: RwLock(T), f: fn(place: *T): R): R | handle.WouldBlock {
     const state = rwlock_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)

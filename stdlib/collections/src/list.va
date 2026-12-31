@@ -40,35 +40,35 @@ fn empty_retired_list(T: type): []RetiredList(T) {
 /// them; the compiler cannot check this aliasing, so treat the
 /// buffer as the list's storage until the list is deinited or
 /// dead, after which the buffer may be reused.
-pub fn List(T).on_buf(T: type, buf: []T): List(T) {
+pub fn List(T: type).on_buf(buf: []T): List(T) {
     return { items: buf, len: 0, cap: buf.len, alloc: null, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 
 /// `List(T).init(alloc)`: an empty list that grows through
 /// `alloc`.
-pub fn List(T).init(T: type, alloc: mem.Allocator): List(T) {
+pub fn List(T: type).init(alloc: mem.Allocator): List(T) {
     const empty: []T = unsafe { mem.slice_from_ptr(T, @ptr_cast(0), 0) }
     return { items: empty, len: 0, cap: 0, alloc: alloc, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 
-pub fn List(T).is_empty(T: type, self: List(T)): bool {
+pub fn List(T: type).is_empty(self: List(T)): bool {
     return self.len == 0
 }
 
 /// Number of live elements.
-pub fn List(T).len(T: type, self: List(T)): usize {
+pub fn List(T: type).len(self: List(T)): usize {
     return self.len
 }
 
 /// Element capacity of the current storage.
-pub fn List(T).cap(T: type, self: List(T)): usize {
+pub fn List(T: type).cap(self: List(T)): usize {
     return self.cap
 }
 
 /// Bytes held by the current storage plus every quarantined
 /// buffer and the quarantine records. Buffer-backed lists report
 /// their buffer size.
-pub fn List(T).retained_bytes(T: type, self: List(T)): usize {
+pub fn List(T: type).retained_bytes(self: List(T)): usize {
     var total = self.cap * @size_of(T)
     var i: usize = 0
     while i < self.retired_len {
@@ -121,7 +121,7 @@ fn list_grow(T: type, self: *List(T), needed: usize): void | mem.AllocError {
 /// inline, so a push that fits makes no grow call at all. Only a
 /// full list pays for `list_grow` (and its error union).
 #[inline(always)]
-pub fn List(T).push(T: type, self: *List(T), value: T): void | mem.AllocError {
+pub fn List(T: type).push(self: *List(T), value: T): void | mem.AllocError {
     if self.len < self.cap {
         self.items[self.len] = value
         self.len = self.len + 1
@@ -136,7 +136,7 @@ pub fn List(T).push(T: type, self: *List(T), value: T): void | mem.AllocError {
 /// Append every element of `values`. Same fast path as `push`:
 /// when the spare capacity already fits `values`, no grow call.
 #[inline(always)]
-pub fn List(T).append(T: type, self: *List(T), values: []const T): void | mem.AllocError {
+pub fn List(T: type).append(self: *List(T), values: []const T): void | mem.AllocError {
     if self.len <= self.cap && values.len <= self.cap - self.len {
         mem.copy(T, self.items[self.len..self.len + values.len], values)
         self.len = self.len + values.len
@@ -149,39 +149,39 @@ pub fn List(T).append(T: type, self: *List(T), values: []const T): void | mem.Al
 }
 
 /// Remove and return the last element, or null when empty.
-pub fn List(T).pop(T: type, self: *List(T)): ?T {
+pub fn List(T: type).pop(self: *List(T)): ?T {
     if self.len == 0 { return null }
     self.len = self.len - 1
     return self.items[self.len]
 }
 
 /// The element at `index`, or null when out of bounds.
-pub fn List(T).get(T: type, self: List(T), index: usize): ?T {
+pub fn List(T: type).get(self: List(T), index: usize): ?T {
     if index >= self.len { return null }
     return self.items[index]
 }
 
 /// Replace the element at `index`. Returns false when out of bounds.
-pub fn List(T).set(T: type, self: *List(T), index: usize, value: T): bool {
+pub fn List(T: type).set(self: *List(T), index: usize, value: T): bool {
     if index >= self.len { return false }
     self.items[index] = value
     return true
 }
 
 /// Drop all elements, keeping the storage.
-pub fn List(T).clear(T: type, self: *List(T)): void {
+pub fn List(T: type).clear(self: *List(T)): void {
     self.len = 0
     return
 }
 
 /// The live elements as a slice.
-pub fn List(T).view(T: type, self: List(T)): []T {
+pub fn List(T: type).view(self: List(T)): []T {
     return self.items[0..self.len]
 }
 
 /// Return allocator-backed storage. A buffer-backed list does
 /// nothing here; the caller still owns the buffer.
-pub fn List(T).deinit(T: type, self: *List(T)): void {
+pub fn List(T: type).deinit(self: *List(T)): void {
     if self.alloc != null {
         var alloc = self.alloc.?
         if self.cap > 0 {

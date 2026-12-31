@@ -326,7 +326,7 @@ fn bad(): Wrap(Wrap([]i32)) { var buf: [4]i32 = [1, 2, 3, 4]
 |};
   show "generic method"
     {|fn Box(T: type): type { return struct { pub v: T } }
-fn Box(T).get(T: type, self: Box(T)): T { return self.v }
+fn Box(T: type).get(self: Box(T)): T { return self.v }
 fn bad(): []i32 { var buf: [4]i32 = [1, 2, 3, 4]
     const b: Box([]i32) = { v: buf[0..2] }
     return b.get() }

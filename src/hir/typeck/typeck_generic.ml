@@ -97,12 +97,12 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
             | Some body ->
                 Some
                   {
-                    tname = Ast.fn_symbol_name f.fowner f.fname;
+                    tname = Ast.fn_symbol_name f.fowner f.fowner_binders f.fname;
                     tkey =
                       (match current_module with
                       | Some canonical ->
                           canonical ^ "\x00"
-                          ^ Ast.fn_symbol_name f.fowner f.fname
+                          ^ Ast.fn_symbol_name f.fowner f.fowner_binders f.fname
                       | None -> f.fname.name);
                     tdisplay =
                       (match Ast.owner_base_name f.fowner with
@@ -116,6 +116,8 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
                     tsig = f.fsig;
                     tbody = body;
                     ttype_params = type_params_of f.fsig;
+                    towner = f.fowner;
+                    tbinders = Ast.binder_names f.fowner_binders;
                     tret_type = ret_is_type f.fsig;
                   }
             | None -> None)
@@ -162,7 +164,10 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
               | Ast.Item_fn f -> (
                   match f.fbody with
                   | Some body ->
-                      Some (Ast.fn_symbol_name f.fowner f.fname, f.fsig, body)
+                      Some
+                        ( Ast.fn_symbol_name f.fowner f.fowner_binders f.fname,
+                          f.fsig,
+                          body )
                   | None -> None)
               | _ -> None)
             file.fitems;
@@ -215,7 +220,10 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
               | Ast.Item_fn f when type_params_of f.fsig = [] -> (
                   match f.fbody with
                   | Some body ->
-                      Some (Ast.fn_symbol_name f.fowner f.fname, f.fsig, body)
+                      Some
+                        ( Ast.fn_symbol_name f.fowner f.fowner_binders f.fname,
+                          f.fsig,
+                          body )
                   | None -> None)
               | _ -> None)
             file.fitems;
@@ -260,8 +268,9 @@ let expand ~consts ~layout ~offset ~type_pred ~mem_gate ?(imported = [])
         (fun (item : Ast.item) ->
           match item.idesc with
           | Ast.Item_fn f
-            when List.mem (Ast.fn_symbol_name f.fowner f.fname) template_names
-            ->
+            when List.mem
+                   (Ast.fn_symbol_name f.fowner f.fowner_binders f.fname)
+                   template_names ->
               None
           | _ -> Some (ops.item st 0 [] item))
         file.fitems

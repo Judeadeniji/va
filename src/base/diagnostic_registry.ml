@@ -153,6 +153,13 @@ let registry =
     ( "E0321",
       "This code does not type-check. The message above explains the mismatch \
        and how to fix it." );
+    ( "E0324",
+      "This method definition or method call does not follow the owner        \
+       rules. A generic owner declares its parameters in the head, for        \
+       example `fn List(T: type).push(self: *List(T), value: T)`, the        \
+       receiver repeats the owner, and a specialization such as        `fn \
+       Box(u8).get(self: Box(u8))` keeps the generic signature exactly.        \
+       The message above names the part to change." );
     ( "E0400",
       "This operation is unsafe, so it is only allowed inside an `unsafe { ... \
        }` block. Wrap it if you have checked it is safe, or use a safe \
@@ -265,7 +272,7 @@ let registry =
     ( "W0003",
       "This method uses the old name-prefixed definition. Define it        \
        owner-qualified, for example `pub fn Owner.method(self: Owner)`, \
-       or        run `va check --fix` for an unambiguous conversion." );
+       or        run `va fix` for an unambiguous conversion." );
     ( "W0013",
       "Comparing a value with itself always has the same outcome, \
        except        the NaN test `x != x`. Fix one side, or use \

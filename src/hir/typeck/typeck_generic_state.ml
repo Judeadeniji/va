@@ -15,6 +15,8 @@ type template = {
   tsig : Ast.fn_sig;
   tbody : Ast.block;
   ttype_params : (string * int) list; (* name, parameter index *)
+  towner : Ast.ty option; (* method owner head pattern, if any *)
+  tbinders : string list; (* owner head binder names *)
   tret_type : bool;
 }
 

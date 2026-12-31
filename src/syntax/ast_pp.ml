@@ -311,11 +311,24 @@ and item_to_string item =
   in
   let body =
     match item.Ast.idesc with
-    | Ast.Item_fn { fname; fowner; funsafe; fvis; fsig; fextern; fbody } ->
+    | Ast.Item_fn
+        {
+          fname;
+          fowner;
+          fowner_binders;
+          funsafe;
+          fvis;
+          fsig;
+          fextern;
+          fbody;
+          _;
+        } ->
         paren "fn"
           ([
              visibility fvis;
              (match fowner with
+             | Some o when fowner_binders <> [] ->
+                 Ast.ty_display fowner_binders o ^ "." ^ fname.Ast.name
              | Some o -> ty o ^ "." ^ fname.Ast.name
              | None -> fname.Ast.name);
            ]

@@ -29,7 +29,7 @@ pub fn frozen_size(T: type, value: T): usize | handle.FreezeError {
     return usize(size)
 }
 
-pub fn Frozen(T).freeze(T: type, alloc: mem.ThreadSafeAllocator, value: T): Frozen(T) | handle.FreezeError {
+pub fn Frozen(T: type).freeze(alloc: mem.ThreadSafeAllocator, value: T): Frozen(T) | handle.FreezeError {
     var copy = value
     const size = @frozen_size(T, &copy)
     if size == -1 { return handle.FreezeError.Cyclic }
@@ -42,21 +42,21 @@ pub fn Frozen(T).freeze(T: type, alloc: mem.ThreadSafeAllocator, value: T): Froz
     return M { token: handle.HandleToken { state: state } }
 }
 
-pub fn Frozen(T).freeze_page(T: type, value: T): Frozen(T) | handle.FreezeError {
+pub fn Frozen(T: type).freeze_page(value: T): Frozen(T) | handle.FreezeError {
     return Frozen(T).freeze( heap.page_thread_safe(), value)
 }
 
-pub fn Frozen(T).share(T: type, self: Frozen(T)): Frozen(T) {
+pub fn Frozen(T: type).share(self: Frozen(T)): Frozen(T) {
     handle.share_state(frozen_state(T, self))
     return self
 }
 
-pub fn Frozen(T).deinit(T: type, self: Frozen(T)): void {
+pub fn Frozen(T: type).deinit(self: Frozen(T)): void {
     handle.decref_state(frozen_state(T, self))
     return
 }
 
-pub fn Frozen(T).read(T: type, R: type, self: Frozen(T), f: fn(view: View(T)): R): R {
+pub fn Frozen(T: type).read(R: type, self: Frozen(T), f: fn(view: View(T)): R): R {
     const state = frozen_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)

@@ -105,47 +105,126 @@ let parse_bare_pattern_declaration ps st vis tok =
   parse_binding ps st Ast.Bind_const vis
 
 (* Owner-qualified method definition: [fn Arena.reset(self: *Arena)],
-   [fn List(T).init(...)], [fn mem.Allocator.reset(...)]. Returns
-   (owner type, method name); owner [None] for a plain function. *)
+   [fn List(T: type).init(...)], [fn mem.Allocator.reset(...)],
+   [fn Pair(Box(T: type), i32).m(...)]. Returns (owner type, type
+   binders, value binders, method name); owner [None] for a plain
+   function. A head argument [name: type] binds at any nesting depth;
+   a bare name is a concrete type. [name: usize] is a value binder,
+   reserved for comptime value owners. *)
+let rec parse_head_arg ps st binders value_binders =
+  let binder_ahead =
+    match (S.peek_kind st, S.peek2_kind st) with
+    | Token.Ident, Token.Punct Token.Colon -> true
+    | _ -> false
+  in
+  if binder_ahead then (
+    let id = S.expect_ident st "a type parameter name" in
+    ignore (S.advance st);
+    S.skip_newlines st;
+    if S.eat_keyword st Token.Type then
+      ( { Ast.tdesc = Ast.Ty_name [ id ]; tspan = id.Ast.nspan },
+        id :: binders,
+        value_binders )
+    else
+      let annotation = ps.S.p_type st in
+      ( { Ast.tdesc = Ast.Ty_name [ id ]; tspan = id.Ast.nspan },
+        binders,
+        (id, annotation) :: value_binders ))
+  else
+    (* Nested applied pattern [Box(T: type)] or [collections.Box(u8)]:
+       a path followed by parenthesised head arguments. Anything else
+       is an ordinary concrete type. *)
+    let rec scan_path i =
+      match (S.peek_n_kind st i, S.peek_n_kind st (i + 1)) with
+      | Token.Punct Token.Dot, Token.Ident -> scan_path (i + 2)
+      | Token.Punct Token.LParen, _ -> Some i
+      | _ -> None
+    in
+    let applied_ahead =
+      match S.peek_kind st with
+      | Token.Ident -> scan_path 1 <> None
+      | _ -> false
+    in
+    if applied_ahead then (
+      let first = S.expect_ident st "a type name" in
+      let rec collect acc =
+        if S.at_punct st Token.Dot then (
+          ignore (S.advance st);
+          let id = S.expect_ident st "a type name" in
+          collect (id :: acc))
+        else List.rev acc
+      in
+      let path = collect [ first ] in
+      ignore (S.advance st);
+      let args, binders, value_binders =
+        parse_head_args ps st binders value_binders
+      in
+      ( { Ast.tdesc = Ast.Ty_applied (path, args); tspan = first.Ast.nspan },
+        binders,
+        value_binders ))
+    else (ps.S.p_type st, binders, value_binders)
+
+and parse_head_args ps st binders value_binders =
+  S.skip_newlines st;
+  if S.eat_punct st Token.RParen then ([], binders, value_binders)
+  else
+    let ty, binders, value_binders =
+      parse_head_arg ps st binders value_binders
+    in
+    S.skip_newlines st;
+    ignore (S.eat_punct st Token.Comma);
+    let rest, binders, value_binders =
+      parse_head_args ps st binders value_binders
+    in
+    (ty :: rest, binders, value_binders)
+
 let parse_fn_name ps st =
   let first = S.expect_ident st "a function name" in
-  if S.at_punct st Token.LParen then
-    (* Could be [List(T).init(] or plain [name(]; look past the parens
-       for a dot. Scan tokens: balanced parens then Dot. *)
-    let rec scan depth i =
-      match S.peek_n_kind st i with
-      | Token.Punct Token.LParen -> scan (depth + 1) (i + 1)
-      | Token.Punct Token.RParen ->
-          if depth = 1 then
-            match S.peek_n_kind st (i + 1) with
-            | Token.Punct Token.Dot -> true
-            | _ -> false
-          else scan (depth - 1) (i + 1)
-      | Token.Eof -> false
-      | _ -> scan depth (i + 1)
+  (* Lookahead: segments [a.b.C], then either [(head).method] for an
+     applied owner or [.method] already included in the segments. A
+     plain function is one segment followed by its parameter list. *)
+  let rec scan_segments i count =
+    match (S.peek_n_kind st i, S.peek_n_kind st (i + 1)) with
+    | Token.Punct Token.Dot, Token.Ident -> scan_segments (i + 2) (count + 1)
+    | _ -> (i, count)
+  in
+  let after_segments, segment_count = scan_segments 0 1 in
+  let applied_owner =
+    match S.peek_n_kind st after_segments with
+    | Token.Punct Token.LParen ->
+        let rec scan depth i =
+          match S.peek_n_kind st i with
+          | Token.Punct Token.LParen -> scan (depth + 1) (i + 1)
+          | Token.Punct Token.RParen ->
+              if depth = 1 then
+                match (S.peek_n_kind st (i + 1), S.peek_n_kind st (i + 2)) with
+                | Token.Punct Token.Dot, Token.Ident -> true
+                | _ -> false
+              else scan (depth - 1) (i + 1)
+          | Token.Eof -> false
+          | _ -> scan depth (i + 1)
+        in
+        scan 0 after_segments
+    | _ -> false
+  in
+  if applied_owner then (
+    let rec collect acc =
+      if S.at_punct st Token.Dot then (
+        ignore (S.advance st);
+        let id = S.expect_ident st "a type name" in
+        collect (id :: acc))
+      else List.rev acc
     in
-    if scan 0 0 then (
-      ignore (S.advance st);
-      let rec params acc =
-        S.skip_newlines st;
-        if S.eat_punct st Token.RParen then List.rev acc
-        else
-          let ty = ps.S.p_type st in
-          S.skip_newlines st;
-          ignore (S.eat_punct st Token.Comma);
-          params (ty :: acc)
-      in
-      let targs = params [] in
-      ignore (S.expect_punct st Token.Dot "` .` after the owner type");
-      let fname = S.expect_ident st "a method name" in
-      ( Some
-          {
-            Ast.tdesc = Ast.Ty_applied ([ first ], targs);
-            tspan = first.Ast.nspan;
-          },
-        fname ))
-    else (None, first)
-  else if S.at_punct st Token.Dot then
+    let path = collect [ first ] in
+    ignore (S.advance st);
+    let targs, binders, value_binders = parse_head_args ps st [] [] in
+    ignore (S.expect_punct st Token.Dot "` .` after the owner type");
+    let fname = S.expect_ident st "a method name" in
+    ( Some { Ast.tdesc = Ast.Ty_applied (path, targs); tspan = first.Ast.nspan },
+      List.rev binders,
+      List.rev value_binders,
+      fname ))
+  else if segment_count >= 2 then
     let rec collect acc =
       if S.eat_punct st Token.Dot then
         let id = S.expect_ident st "a method name" in
@@ -153,7 +232,7 @@ let parse_fn_name ps st =
       else List.rev acc
     in
     match collect [ first ] with
-    | [] | [ _ ] -> (None, first)
+    | [] | [ _ ] -> (None, [], [], first)
     | path ->
         let rec split = function
           | [ last ] -> ([], last)
@@ -164,8 +243,10 @@ let parse_fn_name ps st =
         in
         let owner_path, fname = split path in
         ( Some { Ast.tdesc = Ast.Ty_name owner_path; tspan = first.Ast.nspan },
+          [],
+          [],
           fname )
-  else (None, first)
+  else (None, [], [], first)
 
 let rec parse_item ps st =
   let docs, attrs = collect_docs_attrs ps st in
@@ -186,7 +267,9 @@ let rec parse_item ps st =
   match tok.Token.kind with
   | Token.Keyword Token.Fn ->
       ignore (S.advance st);
-      let fowner, fname = parse_fn_name ps st in
+      let fowner, fowner_binders, fowner_value_binders, fname =
+        parse_fn_name ps st
+      in
       Parser_type.reject_generics st "a function";
       let params = ps.S.p_params st in
       let fsig = ps.S.p_fn_sig_tail st params in
@@ -197,6 +280,8 @@ let rec parse_item ps st =
            {
              fname;
              fowner;
+             fowner_binders;
+             fowner_value_binders;
              funsafe;
              fvis = vis;
              fsig;
@@ -220,7 +305,13 @@ let rec parse_item ps st =
       in
       S.skip_newlines st;
       if S.eat_keyword st Token.Fn then (
-        let fname = S.expect_ident st "a function name" in
+        let fowner, _binders, _value_binders, fname = parse_fn_name ps st in
+        (match fowner with
+        | Some _ ->
+            S.error st ~code:"E0324" fname.Ast.nspan
+              "methods cannot be `extern`; declare a plain `extern` \
+               function                and wrap it in a method"
+        | None -> ());
         Parser_type.reject_generics st "a function";
         let params = ps.S.p_params st in
         let fsig = ps.S.p_fn_sig_tail st params in
@@ -241,6 +332,8 @@ let rec parse_item ps st =
              {
                fname;
                fowner = None;
+               fowner_binders = [];
+               fowner_value_binders = [];
                funsafe = false;
                fvis = vis;
                fsig;

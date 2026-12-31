@@ -69,7 +69,7 @@ fn channel_slot(T: type, state: *u8, index: i64): *T {
     return slot
 }
 
-pub fn Channel(T).init(T: type, alloc: mem.ThreadSafeAllocator, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
+pub fn Channel(T: type).init(alloc: mem.ThreadSafeAllocator, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
     if capacity < 1 {
         panic("channel capacity must be at least 1")
     }
@@ -91,11 +91,11 @@ pub fn Channel(T).init(T: type, alloc: mem.ThreadSafeAllocator, capacity: usize)
     return [S { token: handle.HandleToken { state: state } }, R { token: handle.HandleToken { state: state } }]
 }
 
-pub fn Channel(T).init_page(T: type, capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
+pub fn Channel(T: type).init_page(capacity: usize): [Sender(T), Receiver(T)] | mem.AllocError {
     return Channel(T).init( heap.page_thread_safe(), capacity)
 }
 
-pub fn Sender(T).share(T: type, self: Sender(T)): Sender(T) {
+pub fn Sender(T: type).share(self: Sender(T)): Sender(T) {
     const state = sender_state(T, self)
     handle.internal_lock(state)
     const h = handle.hdr(state)
@@ -105,7 +105,7 @@ pub fn Sender(T).share(T: type, self: Sender(T)): Sender(T) {
     return self
 }
 
-pub fn Receiver(T).share(T: type, self: Receiver(T)): Receiver(T) {
+pub fn Receiver(T: type).share(self: Receiver(T)): Receiver(T) {
     const state = receiver_state(T, self)
     handle.internal_lock(state)
     const h = handle.hdr(state)
@@ -115,7 +115,7 @@ pub fn Receiver(T).share(T: type, self: Receiver(T)): Receiver(T) {
     return self
 }
 
-pub fn Sender(T).close(T: type, self: Sender(T)): void {
+pub fn Sender(T: type).close(self: Sender(T)): void {
     const state = sender_state(T, self)
     handle.internal_lock(state)
     const h = handle.hdr(state)
@@ -128,12 +128,12 @@ pub fn Sender(T).close(T: type, self: Sender(T)): void {
     return
 }
 
-pub fn Sender(T).deinit(T: type, self: Sender(T)): void {
+pub fn Sender(T: type).deinit(self: Sender(T)): void {
     sender_close(T, self)
     return
 }
 
-pub fn Receiver(T).deinit(T: type, self: Receiver(T)): void {
+pub fn Receiver(T: type).deinit(self: Receiver(T)): void {
     const state = receiver_state(T, self)
     handle.internal_lock(state)
     const h = handle.hdr(state)
@@ -157,7 +157,7 @@ pub fn Receiver(T).deinit(T: type, self: Receiver(T)): void {
     return
 }
 
-pub fn Receiver(T).close(T: type, self: Receiver(T)): void {
+pub fn Receiver(T: type).close(self: Receiver(T)): void {
     receiver_deinit(T, self)
     return
 }
@@ -167,7 +167,7 @@ fn send_error(T: type, kind: SendErrorKind, value: T): SendError(T) {
     return E { kind: kind, value: value }
 }
 
-pub fn Sender(T).send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T): ?SendError(T) {
+pub fn Sender(T: type).send(self: Sender(T), bd: backdrop.Backdrop, value: T): ?SendError(T) {
     const state = sender_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -235,7 +235,7 @@ pub fn Sender(T).send(T: type, self: Sender(T), bd: backdrop.Backdrop, value: T)
     }
 }
 
-pub fn Sender(T).try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
+pub fn Sender(T: type).try_send(self: Sender(T), value: T): ?SendError(T) {
     const state = sender_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -264,7 +264,7 @@ pub fn Sender(T).try_send(T: type, self: Sender(T), value: T): ?SendError(T) {
     return null
 }
 
-pub fn Receiver(T).recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | RecvError {
+pub fn Receiver(T: type).recv(self: Receiver(T), bd: backdrop.Backdrop): T | RecvError {
     const state = receiver_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -321,7 +321,7 @@ pub fn Receiver(T).recv(T: type, self: Receiver(T), bd: backdrop.Backdrop): T | 
     }
 }
 
-pub fn Receiver(T).try_recv(T: type, self: Receiver(T)): ?T | RecvError {
+pub fn Receiver(T: type).try_recv(self: Receiver(T)): ?T | RecvError {
     const state = receiver_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)

@@ -17,7 +17,7 @@ fn mutex_state(T: type, self: Mutex(T)): *u8 {
     return self.token.state
 }
 
-pub fn Mutex(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) | mem.AllocError {
+pub fn Mutex(T: type).init(alloc: mem.ThreadSafeAllocator, value: T): Mutex(T) | mem.AllocError {
     const total = 256 + handle.align_up_usize(@size_of(T), @align_of(T))
     const state = handle.alloc_state(alloc, total, 16)?
     var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
@@ -26,16 +26,16 @@ pub fn Mutex(T).init(T: type, alloc: mem.ThreadSafeAllocator, value: T): Mutex(T
     return M { token: handle.HandleToken { state: state } }
 }
 
-pub fn Mutex(T).init_page(T: type, value: T): Mutex(T) | mem.AllocError {
+pub fn Mutex(T: type).init_page(value: T): Mutex(T) | mem.AllocError {
     return Mutex(T).init( heap.page_thread_safe(), value)
 }
 
-pub fn Mutex(T).share(T: type, self: Mutex(T)): Mutex(T) {
+pub fn Mutex(T: type).share(self: Mutex(T)): Mutex(T) {
     handle.share_state(mutex_state(T, self))
     return self
 }
 
-pub fn Mutex(T).deinit(T: type, self: Mutex(T)): void {
+pub fn Mutex(T: type).deinit(self: Mutex(T)): void {
     handle.decref_state(mutex_state(T, self))
     return
 }
@@ -105,7 +105,7 @@ fn mutex_try_acquire(state: *u8): bool {
     return false
 }
 
-pub fn Mutex(T).with(T: type, R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
+pub fn Mutex(T: type).with(R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn(place: *T): R): R | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -115,7 +115,7 @@ pub fn Mutex(T).with(T: type, R: type, self: Mutex(T), bd: backdrop.Backdrop, f:
     return f(slot)
 }
 
-pub fn Mutex(T).try_with(T: type, R: type, self: Mutex(T), f: fn(place: *T): R): R | handle.WouldBlock {
+pub fn Mutex(T: type).try_with(R: type, self: Mutex(T), f: fn(place: *T): R): R | handle.WouldBlock {
     const state = mutex_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -125,7 +125,7 @@ pub fn Mutex(T).try_with(T: type, R: type, self: Mutex(T), f: fn(place: *T): R):
     return f(slot)
 }
 
-pub fn Mutex(T).get(T: type, self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
+pub fn Mutex(T: type).get(self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -135,7 +135,7 @@ pub fn Mutex(T).get(T: type, self: Mutex(T), bd: backdrop.Backdrop): T | backdro
     return unsafe { *slot }
 }
 
-pub fn Mutex(T).set(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
+pub fn Mutex(T: type).set(self: Mutex(T), bd: backdrop.Backdrop, value: T): void | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -146,7 +146,7 @@ pub fn Mutex(T).set(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): v
     return
 }
 
-pub fn Mutex(T).replace(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
+pub fn Mutex(T: type).replace(self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
     const state = mutex_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
@@ -158,7 +158,7 @@ pub fn Mutex(T).replace(T: type, self: Mutex(T), bd: backdrop.Backdrop, value: T
     return old
 }
 
-pub fn Mutex(T).wait_until(T: type, self: Mutex(T), bd: backdrop.Backdrop, cond: condvar.Condvar, pred: fn(place: *T): bool): void | backdrop.BackdropError {
+pub fn Mutex(T: type).wait_until(self: Mutex(T), bd: backdrop.Backdrop, cond: condvar.Condvar, pred: fn(place: *T): bool): void | backdrop.BackdropError {
     const state = mutex_state(T, self)
     const cond_state = cond.token.state
     handle.share_state(state)

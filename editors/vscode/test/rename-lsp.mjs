@@ -48,7 +48,7 @@ pub fn identity(T: type, value: T): T {
 
 pub fn List(T: type): type { return struct { pub item: T } }
 
-pub fn List(T).get(T: type, self: *List(T)): T { return self.item }
+pub fn List(T: type).get(self: *List(T)): T { return self.item }
 
 #[deprecated("use combine instead")]
 pub fn old_fn(x: i32): i32 { return x }

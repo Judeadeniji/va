@@ -66,13 +66,13 @@ fn empty_retired_map(K: type, V: type): []RetiredMap(K, V) {
 /// the compiler cannot check this aliasing, so treat the buffer
 /// as the map's storage until the map is deinited or dead, after
 /// which the buffer may be reused (re-zero it first).
-pub fn Map(K, V).on_buf(K: type, V: type, entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
+pub fn Map(K: type, V: type).on_buf(entries: []Entry(K, V), hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     return { entries: entries, len: 0, cap: entries.len, alloc: null, hash: hash, eq: eq, kind: 0, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
 
 /// `Map(K, V).init(alloc, hash, eq)`: an empty map that grows
 /// through `alloc`.
-pub fn Map(K, V).init(K: type, V: type, alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
+pub fn Map(K: type, V: type).init(alloc: mem.Allocator, hash: fn(k: K): u64, eq: fn(a: K, b: K): bool): Map(K, V) {
     const empty: []Entry(K, V) = unsafe { mem.slice_from_ptr(Entry(K, V), @ptr_cast(0), 0) }
     return { entries: empty, len: 0, cap: 0, alloc: alloc, hash: hash, eq: eq, kind: 0, retired: empty_retired_map(K, V), retired_len: 0, retired_cap: 0 }
 }
@@ -142,7 +142,7 @@ fn map_slot(K: type, V: type, entries: []Entry(K, V), cap: usize, hash: fn(k: K)
 
 /// Bytes held by the current entry storage plus every
 /// quarantined buffer and the quarantine records.
-pub fn Map(K, V).retained_bytes(K: type, V: type, self: Map(K, V)): usize {
+pub fn Map(K: type, V: type).retained_bytes(self: Map(K, V)): usize {
     var total = self.cap * @size_of(Entry(K, V))
     var i: usize = 0
     while i < self.retired_len {
@@ -203,16 +203,16 @@ fn map_grow(K: type, V: type, self: *Map(K, V)): void | mem.AllocError {
 }
 
 /// Number of live entries.
-pub fn Map(K, V).len(K: type, V: type, self: Map(K, V)): usize {
+pub fn Map(K: type, V: type).len(self: Map(K, V)): usize {
     return self.len
 }
 
 /// Entry capacity of the current storage.
-pub fn Map(K, V).cap(K: type, V: type, self: Map(K, V)): usize {
+pub fn Map(K: type, V: type).cap(self: Map(K, V)): usize {
     return self.cap
 }
 
-pub fn Map(K, V).is_empty(K: type, V: type, self: Map(K, V)): bool {
+pub fn Map(K: type, V: type).is_empty(self: Map(K, V)): bool {
     return self.len == 0
 }
 
@@ -234,13 +234,13 @@ pub fn Map(K, V).is_empty(K: type, V: type, self: Map(K, V)): bool {
 /// afterwards violates the assertion at the `deinit` site. For a
 /// buffer-backed map the view aliases the caller's buffer, which
 /// the caller must keep alive and must not write behind the map.
-pub fn Map(K, V).entries(K: type, V: type, self: Map(K, V)): []const Entry(K, V) {
+pub fn Map(K: type, V: type).entries(self: Map(K, V)): []const Entry(K, V) {
     return self.entries[0..self.cap]
 }
 
 /// Insert or replace the value for `key`.
 #[inline(always)]
-pub fn Map(K, V).put(K: type, V: type, self: *Map(K, V), key: K, value: V): void | mem.AllocError {
+pub fn Map(K: type, V: type).put(self: *Map(K, V), key: K, value: V): void | mem.AllocError {
     if self.cap == 0 || (self.len + 1) * 10 > self.cap * 7 {
         if self.cap > 0 {
             const existing = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
@@ -262,7 +262,7 @@ pub fn Map(K, V).put(K: type, V: type, self: *Map(K, V), key: K, value: V): void
 
 /// The value for `key`, or null when absent.
 #[inline(always)]
-pub fn Map(K, V).get(K: type, V: type, self: Map(K, V), key: K): ?V {
+pub fn Map(K: type, V: type).get(self: Map(K, V), key: K): ?V {
     if self.cap == 0 { return null }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return null }
@@ -272,7 +272,7 @@ pub fn Map(K, V).get(K: type, V: type, self: Map(K, V), key: K): ?V {
 }
 
 #[inline(always)]
-pub fn Map(K, V).contains(K: type, V: type, self: Map(K, V), key: K): bool {
+pub fn Map(K: type, V: type).contains(self: Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return false }
@@ -281,7 +281,7 @@ pub fn Map(K, V).contains(K: type, V: type, self: Map(K, V), key: K): bool {
 }
 
 /// Remove `key`. Returns true when it was present.
-pub fn Map(K, V).remove(K: type, V: type, self: *Map(K, V), key: K): bool {
+pub fn Map(K: type, V: type).remove(self: *Map(K, V), key: K): bool {
     if self.cap == 0 { return false }
     const slot = map_slot(K, V, self.entries, self.cap, self.hash, self.eq, self.kind, key)
     if slot >= self.cap { return false }
@@ -296,7 +296,7 @@ pub fn Map(K, V).remove(K: type, V: type, self: *Map(K, V), key: K): bool {
 /// taken beforehand, and every copy of the map, dies here and
 /// must not be used afterwards. A buffer-backed map frees
 /// nothing; the caller still owns the buffer.
-pub fn Map(K, V).deinit(K: type, V: type, self: *Map(K, V)): void {
+pub fn Map(K: type, V: type).deinit(self: *Map(K, V)): void {
     if self.alloc != null {
         var alloc = self.alloc.?
         if self.cap > 0 {
@@ -351,7 +351,7 @@ fn eq_i64(a: i64, b: i64): bool {
 /// `Map(str, V).str_on_buf(entries)`: a `str` keyed map over a
 /// caller-provided entry buffer, under the same caller-alias
 /// contract as `Map(K, V).on_buf`.
-pub fn Map(str, V).str_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
+pub fn Map(str, V: type).str_on_buf(entries: []Entry(str, V)): Map(str, V) {
     var m = Map(str, V).on_buf(entries, hash_str, eq_str)
     m.kind = 1
     return m
@@ -359,7 +359,7 @@ pub fn Map(str, V).str_on_buf(V: type, entries: []Entry(str, V)): Map(str, V) {
 
 /// `Map(str, V).str_init(alloc)`: a growing `str` keyed map with
 /// the built-in hash and equality, called directly while probing.
-pub fn Map(str, V).str_init(V: type, alloc: mem.Allocator): Map(str, V) {
+pub fn Map(str, V: type).str_init(alloc: mem.Allocator): Map(str, V) {
     var m = Map(str, V).init(alloc, hash_str, eq_str)
     m.kind = 1
     return m
@@ -368,7 +368,7 @@ pub fn Map(str, V).str_init(V: type, alloc: mem.Allocator): Map(str, V) {
 /// `Map(i64, V).int_on_buf(entries)`: an `i64` keyed map over a
 /// caller-provided entry buffer, under the same caller-alias
 /// contract as `Map(K, V).on_buf`.
-pub fn Map(i64, V).int_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
+pub fn Map(i64, V: type).int_on_buf(entries: []Entry(i64, V)): Map(i64, V) {
     var m = Map(i64, V).on_buf(entries, hash_i64, eq_i64)
     m.kind = 2
     return m
@@ -376,7 +376,7 @@ pub fn Map(i64, V).int_on_buf(V: type, entries: []Entry(i64, V)): Map(i64, V) {
 
 /// `Map(i64, V).int_init(alloc)`: a growing `i64` keyed map with
 /// the built-in hash and equality, called directly while probing.
-pub fn Map(i64, V).int_init(V: type, alloc: mem.Allocator): Map(i64, V) {
+pub fn Map(i64, V: type).int_init(alloc: mem.Allocator): Map(i64, V) {
     var m = Map(i64, V).init(alloc, hash_i64, eq_i64)
     m.kind = 2
     return m

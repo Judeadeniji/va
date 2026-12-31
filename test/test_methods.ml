@@ -4,14 +4,14 @@ let%expect_test "owner-qualified and unsafe definitions parse" =
   Test_harness.print_file
     {|struct Arena { pub n: i32 }
 pub fn Arena.reset(self: *Arena): void { return }
-pub fn List(T).init(T: type): i32 { return 0 }
+pub fn List(T: type).init(): i32 { return 0 }
 pub unsafe fn Arena.raw(self: Arena): *u8 { return unsafe { @ptr_cast(null) } }
 |};
   [%expect
     {|
     (struct private Arena (field n (ty-name i32)))
     (fn pub (ty-name Arena).reset (sig (param self (ty-pointer (ty-name Arena))) (ret (ty-name void))) (block (return)))
-    (fn pub (ty-applied List (ty-name T)).init (sig (param T (ty-name type)) (ret (ty-name i32))) (block (return (literal 0))))
+    (fn pub List(T: type).init (sig (ret (ty-name i32))) (block (return (literal 0))))
     (fn pub (ty-name Arena).raw unsafe (sig (param self (ty-name Arena)) (ret (ty-pointer (ty-name u8)))) (block (return (unsafe (block (expr-stmt (intrinsic @ptr_cast (null))))))))
     |}]
 
@@ -25,7 +25,8 @@ let%expect_test "backing symbol is unspellable and owner-keyed" =
     (fun (item : Va_syntax.Ast.item) ->
       match item.idesc with
       | Va_syntax.Ast.Item_fn f ->
-          print_endline (Va_syntax.Ast.fn_symbol_name f.fowner f.fname)
+          print_endline
+            (Va_syntax.Ast.fn_symbol_name f.fowner f.fowner_binders f.fname)
       | _ -> ())
     file.fitems;
   [%expect {|
@@ -39,7 +40,8 @@ let%expect_test "duplicate owner method is rejected" =
 pub fn Arena.reset(self: *Arena): void { return }
 pub fn Arena.reset(self: *Arena): void { return }
 |};
-  [%expect {| E0201: duplicate declaration of `Arena$reset` |}]
+  [%expect
+    {| E0201: `Arena` already has a method `reset`, defined earlier in this module |}]
 
 let%expect_test "same method name on different owners is fine" =
   Test_harness.print_hir_errors
@@ -78,3 +80,39 @@ fn main(): i32 { const a = Arena { n: 1 }
  return a.raw() }
 |};
   [%expect {| E0400: call to unsafe method `raw` requires an unsafe block |}]
+
+let%expect_test "owner head binders parse, nested and partial" =
+  Test_harness.print_file
+    {|pub fn List(T: type).push(self: *List(T), value: T): void { return }
+pub fn Pair(Box(T: type), B: type).m(self: Pair(Box(T), B)): B { return self.second }
+pub fn Map(str, V: type).str_init(alloc: i32): i32 { return alloc }
+pub fn Box(u8).get(self: Box(u8)): u8 { return self.value }
+|};
+  [%expect
+    {|
+    (fn pub List(T: type).push (sig (param self (ty-pointer (ty-applied List (ty-name T)))) (param value (ty-name T)) (ret (ty-name void))) (block (return)))
+    (fn pub Pair(Box(T: type), B: type).m (sig (param self (ty-applied Pair (ty-applied Box (ty-name T)) (ty-name B))) (ret (ty-name B))) (block (return (field (name self) second))))
+    (fn pub Map(str, V: type).str_init (sig (param alloc (ty-name i32)) (ret (ty-name i32))) (block (return (name alloc))))
+    (fn pub (ty-applied Box (ty-name u8)).get (sig (param self (ty-applied Box (ty-name u8))) (ret (ty-name u8))) (block (return (field (name self) value))))
+    |}]
+
+let%expect_test "specialization symbol differs from generic" =
+  let file =
+    Test_harness.parse_file_exn
+      "pub fn Box(T: type).get(self: Box(T)): T { return self.value }\n\
+       pub fn Box(X: type).get(self: Box(X)): X { return self.value }\n\
+       pub fn Box(u8).get(self: Box(u8)): u8 { return self.value }\n"
+  in
+  List.iter
+    (fun (item : Va_syntax.Ast.item) ->
+      match item.idesc with
+      | Va_syntax.Ast.Item_fn f ->
+          print_endline
+            (Va_syntax.Ast.fn_symbol_name f.fowner f.fowner_binders f.fname)
+      | _ -> ())
+    file.fitems;
+  [%expect {|
+    Box$get
+    Box$get
+    Box$u8_h07739385$get
+    |}]

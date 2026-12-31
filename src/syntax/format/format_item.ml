@@ -120,6 +120,30 @@ and braced_seq_now st ~close_off elems =
       ^^ D.indent (D.hardline ^^ T.seq st ~close_off elems)
       ^^ D.hardline ^^ D.text "}"
 
+(* Owner head with binders: [Pair(Box(T: type), i32)] round-trips.
+   Concrete subtrees go through the ordinary type printer. *)
+let rec owner_ty p st binders value_binders (ty : Ast.ty) =
+  match ty.Ast.tdesc with
+  | Ast.Ty_name [ id ] when List.mem id.Ast.name (Ast.binder_names binders) ->
+      D.text (id.Ast.name ^ ": type")
+  | Ast.Ty_name [ id ]
+    when List.exists (fun (v, _) -> v.Ast.name = id.Ast.name) value_binders ->
+      let annotation =
+        snd (List.find (fun (v, _) -> v.Ast.name = id.Ast.name) value_binders)
+      in
+      D.text (id.Ast.name ^ ": ") ^^ p.T.ty st ~ctx:T.Ty_top annotation
+  | Ast.Ty_applied (path, args) ->
+      D.text (String.concat "." (List.map (fun id -> id.Ast.name) path))
+      ^^ D.text "("
+      ^^ D.concat
+           (List.mapi
+              (fun i arg ->
+                (if i = 0 then D.empty else D.text ", ")
+                ^^ owner_ty p st binders value_binders arg)
+              args)
+      ^^ D.text ")"
+  | _ -> p.T.ty st ~ctx:T.Ty_top ty
+
 let item p st (item : Ast.item) =
   let docs =
     Format_type.docs_attrs p st ~upto:item.Ast.ispan.Span.start_off
@@ -127,7 +151,18 @@ let item p st (item : Ast.item) =
   in
   let body =
     match item.Ast.idesc with
-    | Ast.Item_fn { fname; fowner; funsafe; fvis; fsig; fextern; fbody } -> (
+    | Ast.Item_fn
+        {
+          fname;
+          fowner;
+          fowner_binders;
+          fowner_value_binders;
+          funsafe;
+          fvis;
+          fsig;
+          fextern;
+          fbody;
+        } -> (
         let head =
           Format_type.visibility fvis
           ^^ (match fextern with
@@ -136,7 +171,9 @@ let item p st (item : Ast.item) =
           ^^ (if funsafe then D.text "unsafe " else D.empty)
           ^^ D.text "fn "
           ^^ (match fowner with
-            | Some owner -> p.T.ty st ~ctx:T.Ty_top owner ^^ D.text "."
+            | Some owner ->
+                owner_ty p st fowner_binders fowner_value_binders owner
+                ^^ D.text "."
             | None -> D.empty)
           ^^ T.inline_before st fname.Ast.nspan.Span.start_off
           ^^ D.text fname.Ast.name

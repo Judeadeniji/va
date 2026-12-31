@@ -291,6 +291,8 @@ and item_desc =
   | Item_fn of {
       fname : ident;
       fowner : ty option;
+      fowner_binders : ident list;
+      fowner_value_binders : (ident * ty) list;
       funsafe : bool;
       fvis : visibility;
       fsig : fn_sig;
@@ -327,10 +329,126 @@ let owner_base_name = function
       match List.rev path with last :: _ -> Some last.name | [] -> None)
   | Some _ -> None
 
+(* Method owner head: [List(T: type).push] stores the owner type
+   [List(T)] in [fowner] and [T] in [fowner_binders]. A bare head
+   argument is a concrete type (a specialization); only an explicit
+   [name: type] argument binds, at any nesting depth. *)
+
+let binder_names binders = List.map (fun (id : ident) -> id.name) binders
+
+let is_binder_ty binders (ty : ty) =
+  match ty.tdesc with
+  | Ty_name [ id ] -> List.mem id.name (binder_names binders)
+  | _ -> false
+
+(* Structural encoding of a head pattern for backing symbols. Binder
+   positions encode as [any] whatever their name, so renamed binders
+   are the same method and a specialization is a different symbol
+   from the generic definition it specializes. *)
+let rec encode_head_ty binders (ty : ty) : string =
+  match ty.tdesc with
+  | Ty_name [ id ] when List.mem id.name (binder_names binders) -> "any"
+  | Ty_name path -> String.concat "_" (List.map (fun id -> id.name) path)
+  | Ty_applied (path, args) ->
+      String.concat "_" (List.map (fun id -> id.name) path)
+      ^ "("
+      ^ String.concat "," (List.map (encode_head_ty binders) args)
+      ^ ")"
+  | Ty_pointer t -> "ptr(" ^ encode_head_ty binders t ^ ")"
+  | Ty_optional t -> "opt(" ^ encode_head_ty binders t ^ ")"
+  | Ty_many_pointer t -> "manyptr(" ^ encode_head_ty binders t ^ ")"
+  | Ty_sentinel_pointer (_, t) -> "sentptr(" ^ encode_head_ty binders t ^ ")"
+  | Ty_slice (is_const, t) ->
+      (if is_const then "cslice(" else "slice(")
+      ^ encode_head_ty binders t ^ ")"
+  | Ty_array (_, t) -> "array(" ^ encode_head_ty binders t ^ ")"
+  | Ty_tuple ts ->
+      "tuple(" ^ String.concat "," (List.map (encode_head_ty binders) ts) ^ ")"
+  | Ty_union ts ->
+      "union(" ^ String.concat "," (List.map (encode_head_ty binders) ts) ^ ")"
+  | Ty_record fields ->
+      "record("
+      ^ String.concat ","
+          (List.map
+             (fun (f : field) ->
+               f.fname.name ^ ":" ^ encode_head_ty binders f.fty)
+             fields)
+      ^ ")"
+  | Ty_fn _ -> "fn"
+  | Ty_literal lit -> "lit(" ^ lit.ltext ^ ")"
+  | Ty_error -> "error"
+  | Ty_null -> "null"
+  | Ty_invalid -> "invalid"
+
+let sanitize_symbol s =
+  String.map
+    (fun c ->
+      if
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '_'
+      then c
+      else '_')
+    s
+
+(* True when every top-level head argument is a binder: the fully
+   generic definition, whose symbol keeps the plain [Owner$method]
+   form. Any concrete or nested argument is a specialization pattern
+   and carries its encoding in the symbol. *)
+let head_is_generic binders = function
+  | Some { tdesc = Ty_applied (_, args); _ } ->
+      args <> [] && List.for_all (is_binder_ty binders) args
+  | _ -> false
+
 (* Compiler-owned backing symbol for an owner-qualified method. The
    [$] makes it unspellable in source; identity is refined by the
-   receiver/owner type at resolution, never by this spelling alone. *)
-let fn_symbol_name fowner fname =
-  match owner_base_name fowner with
-  | Some owner -> owner ^ "$" ^ fname.name
-  | None -> fname.name
+   receiver/owner type at resolution, never by this spelling alone.
+   A specialization symbol is [Owner$<pattern>$method], so the
+   [$method] suffix still selects candidates by method name. *)
+let fn_symbol_name fowner binders fname =
+  match (owner_base_name fowner, fowner) with
+  | Some owner, Some { tdesc = Ty_applied (_, args); _ }
+    when not (head_is_generic binders fowner) ->
+      let pattern =
+        String.concat "_" (List.map (encode_head_ty binders) args)
+      in
+      let hash = String.sub (Digest.to_hex (Digest.string pattern)) 0 8 in
+      owner ^ "$" ^ sanitize_symbol pattern ^ "_h" ^ hash ^ "$" ^ fname.name
+  | Some owner, _ -> owner ^ "$" ^ fname.name
+  | None, _ -> fname.name
+
+(* Display form of an owner head as written, binders included:
+   [Pair(Box(T: type), i32)]. *)
+let rec ty_display binders (ty : ty) : string =
+  match ty.tdesc with
+  | Ty_name [ id ] when List.mem id.name (binder_names binders) ->
+      id.name ^ ": type"
+  | Ty_name path -> String.concat "." (List.map (fun id -> id.name) path)
+  | Ty_applied (path, args) ->
+      String.concat "." (List.map (fun id -> id.name) path)
+      ^ "("
+      ^ String.concat ", " (List.map (ty_display binders) args)
+      ^ ")"
+  | Ty_pointer t -> "*" ^ ty_display binders t
+  | Ty_optional t -> "?" ^ ty_display binders t
+  | Ty_many_pointer t -> "[*]" ^ ty_display binders t
+  | Ty_sentinel_pointer (_, t) -> "[*:0]" ^ ty_display binders t
+  | Ty_slice (is_const, t) ->
+      (if is_const then "[]const " else "[]") ^ ty_display binders t
+  | Ty_array (_, t) -> "[_] " ^ ty_display binders t
+  | Ty_tuple ts ->
+      "[" ^ String.concat ", " (List.map (ty_display binders) ts) ^ "]"
+  | Ty_union ts -> String.concat " | " (List.map (ty_display binders) ts)
+  | Ty_record fields ->
+      "{ "
+      ^ String.concat ", "
+          (List.map
+             (fun (f : field) -> f.fname.name ^ ": " ^ ty_display binders f.fty)
+             fields)
+      ^ " }"
+  | Ty_fn _ -> "fn(...)"
+  | Ty_literal lit -> lit.ltext
+  | Ty_error -> "error"
+  | Ty_null -> "null"
+  | Ty_invalid -> "_"

@@ -368,6 +368,18 @@ let lower_file checker ~target ~name ?(user_modules = [])
         Ast.fitems = List.concat_map (splice_item ~dead:false) pruned.fitems;
       }
   in
+  (* Method definitions: validate owner heads and desugar binders
+     into leading type parameters before templates are collected. *)
+  let pruned =
+    let method_decls =
+      Typeck_decls.collect_decls { ctx_base with diags = ref [] } pruned
+    in
+    let pruned, method_diags =
+      Typeck_method.process ctx_base method_decls pruned
+    in
+    ctx0.diags := !(ctx0.diags) @ method_diags;
+    pruned
+  in
   (* Templates defined here are exported with their defining-module
      environment so importers can instantiate them; imported templates
      (direct, re-exported, private helpers) join the same expansion. *)

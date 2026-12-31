@@ -67,8 +67,11 @@ let collect_decls ctx (file : Ast.file) : decls =
       error ctx "E0201" span
         ("`" ^ name ^ "` is a builtin type name and cannot be redeclared")
     else if List.mem (ns, name) !seen then
-      error ctx "E0201" span ("duplicate declaration of `" ^ name ^ "`")
-    else seen := (ns, name) :: !seen
+      (* Method duplicates are reported by method validation with the
+         owner head spelled out; the backing symbol must not leak. *)
+      if not (String.contains name '$') then
+        error ctx "E0201" span ("duplicate declaration of `" ^ name ^ "`")
+      else seen := (ns, name) :: !seen
   in
   (* First pass: names only, so field types can reference later decls. *)
   List.iter
@@ -84,7 +87,9 @@ let collect_decls ctx (file : Ast.file) : decls =
           declare `Type a.tname.name a.tname.nspan;
           aliases := (a.tname.name, a.tty) :: !aliases
       | Ast.Item_fn f ->
-          declare `Value (Ast.fn_symbol_name f.fowner f.fname) f.fname.nspan
+          declare `Value
+            (Ast.fn_symbol_name f.fowner f.fowner_binders f.fname)
+            f.fname.nspan
       | Ast.Item_binding b -> (
           match b.bpattern.pat_desc with
           | Ast.Pat_name id -> declare `Value id.name id.nspan
@@ -252,7 +257,7 @@ let fn_symbol ctx (item : Ast.item) =
       in
       Some
         {
-          Name_res.sname = Ast.fn_symbol_name f.fowner f.fname;
+          Name_res.sname = Ast.fn_symbol_name f.fowner f.fowner_binders f.fname;
           sty = Hir.Ty_fn fn_ty;
           smutable = false;
           skind =

@@ -22,11 +22,11 @@ fn good(): Point {
     {|fn Box(T: type): type {
     return struct { value: T }
 }
-pub fn Box(T).make(T: type, value: T): Box(T) {
+pub fn Box(T: type).make(value: T): Box(T) {
     const B = Box(T)
     return B { value: value }
 }
-pub fn Box(T).get(T: type, self: Box(T)): T {
+pub fn Box(T: type).get(self: Box(T)): T {
     return self.value
 }
 fn never_called(T: type, value: T) {

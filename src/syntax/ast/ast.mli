@@ -291,6 +291,8 @@ and item_desc =
   | Item_fn of {
       fname : ident;
       fowner : ty option;
+      fowner_binders : ident list;
+      fowner_value_binders : (ident * ty) list;
       funsafe : bool;
       fvis : visibility;
       fsig : fn_sig;
@@ -322,4 +324,9 @@ and item_desc =
 type file = { fitems : item list; fspan : Span.t }
 
 val owner_base_name : ty option -> string option
-val fn_symbol_name : ty option -> ident -> string
+val binder_names : ident list -> string list
+val is_binder_ty : ident list -> ty -> bool
+val encode_head_ty : ident list -> ty -> string
+val head_is_generic : ident list -> ty option -> bool
+val fn_symbol_name : ty option -> ident list -> ident -> string
+val ty_display : ident list -> ty -> string

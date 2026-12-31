@@ -206,6 +206,8 @@ and instantiate_fn ops st depth (t : template) (targs : Ast.ty list) span :
                 {
                   fname = ident name t.titem.ispan;
                   fowner = None;
+                  fowner_binders = [];
+                  fowner_value_binders = [];
                   fvis = Ast.Private;
                   fsig = sig_;
                   fextern = None;
