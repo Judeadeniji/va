@@ -56,6 +56,7 @@ the convention entry beside the manifest: `main.va`, `lib.va`,
 | `-g`, `--debug-info` | Emit debug info. |
 | `-W<WARN>` | Warning policy, for example `-Werror`, `-Wno-unused`, `-Wno-deprecated`. |
 | `--error-limit <N>` | Stop after N errors, default 20. `0` means all. |
+| `--check-deps` | Analyze every declaration in dependencies, not only the ones this program reaches. Default: build analyzes reached code, check analyzes all own-package code plus reached dependency code. |
 | `-l <LIB>` | Link against a library. Repeatable. |
 | `-o`, `--output <FILE>` | Output path. `build`/`run` only, plus `dump`. Default: entry file stem, plus `.exe` on Windows or `.wasm` for wasm. `dump` default is stdout. |
 

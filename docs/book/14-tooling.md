@@ -151,6 +151,20 @@ emitted, in every mode: importing a package does not pull its unused functions i
 or into the optimizer's workload. Reachability follows direct calls, function values such as
 interface (vtable) entries and thread spawn targets, and closures.
 
+Reachability also decides what gets analyzed, not only what gets emitted. Importing a package
+costs nothing until you use it: `va build` and `va run` typecheck and lower only the
+declarations your program reaches, in your package and in dependencies alike, so a broken
+function nobody calls does not block a build. `va check`, `va test`, and `va bench` are the
+honest gate for your own code: they analyze every declaration in your package, reached or
+not, while dependencies still contribute only what your code reaches. A dependency's broken
+unused function is caught by that dependency's own `va check`, and by your build the moment
+you call it. `--check-deps` analyzes every declaration in dependencies too, for CI that wants
+the old eager behavior. Two consequences are deliberate: a dependency's global initializer
+and top-level `comptime` block run only when your code reaches them, and warnings from
+unreached dependency code are not reported. Your own global initializers always run, and an
+unused import of a missing file is still an error. `va build -v` and `va check -v` report how
+many function bodies were reached out of how many were present.
+
 In the release modes the compiler runs the LLVM optimizer over the whole program before code
 generation, so small functions are inlined into their callers, parameter slots become registers,
 and dead code is removed. Because a build is a whole program, release builds also internalize
@@ -193,6 +207,7 @@ Compile commands accept these options:
 | `-l <LIB>` | Link against a library. Repeatable. |
 | `-W<WARN>` | Warning policy, for example `-Werror` or `-Wno-unused`. |
 | `--error-limit <N>` | Stop after N errors. Default 20, `0` means all. |
+| `--check-deps` | Analyze every declaration in dependencies, not only reached ones. |
 
 ```sh
 va build hello.va -t x86_64-linux -o hello-t
