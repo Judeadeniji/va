@@ -92,15 +92,22 @@ let exempt ctx ~in_scope path =
   || is_sync_handle_path (canonical ctx path)
   || (in_scope && is_named ctx path [ [ "backdrop"; "Backdrop" ] ])
 
-(* Resource handles (an open file, a spawned child) do not cross
-   threads in this slice, by spawn argument, spawn or scope-child
-   capture, child return, parallel element, or channel payload.
-   The reason is failure cleanup, not data race: if starting the
-   child fails, nobody finishes a handle moved into it, and a
-   queued handle can be discarded when a receiver closes. This
-   classification is explicit and fires inside [unsafe] too, like
-   the backdrop sink rule, because [unsafe] asserts synchronization
-   and cannot assert an obligation away. *)
+(* Resource handles (an open file, a spawned child) cross threads
+   by spawn argument and spawn capture: generated cleanup finishes
+   every must-consume argument and capture exactly once when
+   starting the child fails, so the obligation survives the move.
+   They still do not cross by child return (a detached parent would
+   strand the returned handle in the spawn state), parallel element
+   or capture (workers share the value, so no single worker owns the
+   obligation), or channel and payload storage (a queued handle can
+   be discarded when a receiver closes, and one returned in a send
+   error can be forgotten; that is container ownership, not spawn
+   cleanup). A must-consume handle under a slice or pointer is
+   rejected at every crossing, because cleanup is generated from
+   the value layout and a slice or pointer does not own its
+   elements. These classifications are explicit and fire inside
+   [unsafe] too, like the backdrop sink rule, because [unsafe]
+   asserts synchronization and cannot assert an obligation away. *)
 let handle_names =
   [
     [ "fs"; "File" ];
@@ -109,71 +116,148 @@ let handle_names =
     [ "process"; "Child" ];
   ]
 
-let rec contains_handle ctx ~seen ty =
+let is_must_consume_named ctx path =
+  is_named ctx path
+    (handle_names
+    @ [ [ "backdrop"; "CancelSource" ]; [ "backdrop"; "OwnedBackdrop" ] ])
+  || is_sync_handle_path (canonical ctx path)
+
+(* Types carried inside a named type: struct fields, enum payloads,
+   or an alias target. *)
+let named_inner_tys ctx path =
+  match T.struct_fields ctx path with
+  | Some fields -> Some (List.map (fun (f : Hir.field) -> f.fty) fields)
+  | None -> (
+      match T.enum_variants ctx path with
+      | Some (_, variants) ->
+          Some
+            (List.concat_map
+               (fun (v : Hir.variant) ->
+                 List.map (fun (f : Hir.field) -> f.fty) v.vpayload)
+               variants)
+      | None -> (
+          match
+            List.find_opt (fun (n, _, _) -> [ n ] = path) ctx.imported_aliases
+          with
+          | Some (_, target, _) -> Some [ target ]
+          | None -> (
+              match path with
+              | [ name ] -> (
+                  match List.assoc_opt name ctx.decls.aliases with
+                  | Some ast_ty -> Some [ T.resolve_ty ctx ast_ty ]
+                  | None -> None)
+              | _ -> None)))
+
+type handle_kind = Resource | Must_consume
+
+let rec contains_kind ctx kind ~seen ty =
   match ty with
   | Hir.Ty_named path -> (
-      if is_named ctx path handle_names then true
-      else if List.mem path seen then false
-      else
-        let seen = path :: seen in
-        match T.struct_fields ctx path with
-        | Some fields ->
-            List.exists
-              (fun (f : Hir.field) -> contains_handle ctx ~seen f.fty)
-              fields
-        | None -> (
-            match T.enum_variants ctx path with
-            | Some (_, variants) ->
-                List.exists
-                  (fun (v : Hir.variant) ->
-                    List.exists
-                      (fun (f : Hir.field) -> contains_handle ctx ~seen f.fty)
-                      v.vpayload)
-                  variants
-            | None -> (
-                match
-                  List.find_opt
-                    (fun (n, _, _) -> [ n ] = path)
-                    ctx.imported_aliases
-                with
-                | Some (_, target, _) -> contains_handle ctx ~seen target
-                | None -> (
-                    match path with
-                    | [ name ] -> (
-                        match List.assoc_opt name ctx.decls.aliases with
-                        | Some ast_ty ->
-                            contains_handle ctx ~seen (T.resolve_ty ctx ast_ty)
-                        | None -> false)
-                    | _ -> false))))
+      let named =
+        match kind with
+        | Resource -> is_named ctx path handle_names
+        | Must_consume -> is_must_consume_named ctx path
+      in
+      named
+      || (not (List.mem path seen))
+         &&
+         match named_inner_tys ctx path with
+         | Some tys ->
+             List.exists (contains_kind ctx kind ~seen:(path :: seen)) tys
+         | None -> false)
+  | Hir.Ty_join_handle inner ->
+      kind = Must_consume || contains_kind ctx kind ~seen inner
   | Hir.Ty_optional inner
   | Hir.Ty_range inner
   | Hir.Ty_array (_, inner)
   | Hir.Ty_vec (inner, _)
   | Hir.Ty_error_union (inner, _)
-  | Hir.Ty_join_handle inner ->
-      contains_handle ctx ~seen inner
+  | Hir.Ty_slice (inner, _)
+  | Hir.Ty_pointer inner
+  | Hir.Ty_many_pointer inner
+  | Hir.Ty_sentinel_pointer (_, inner) ->
+      contains_kind ctx kind ~seen inner
   | Hir.Ty_tuple members | Hir.Ty_union members ->
-      List.exists (contains_handle ctx ~seen) members
+      List.exists (contains_kind ctx kind ~seen) members
   | Hir.Ty_record fields ->
-      List.exists (fun (_, fty, _) -> contains_handle ctx ~seen fty) fields
+      List.exists (fun (_, fty, _) -> contains_kind ctx kind ~seen fty) fields
   | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
-  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_pointer _ | Hir.Ty_many_pointer _
-  | Hir.Ty_sentinel_pointer _ | Hir.Ty_slice _ | Hir.Ty_fn _ | Hir.Ty_error
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_literal _
+  | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type | Hir.Ty_invalid ->
+      false
+
+let contains_handle ctx ty = contains_kind ctx Resource ~seen:[] ty
+let contains_must_consume ctx ty = contains_kind ctx Must_consume ~seen:[] ty
+
+(* A must-consume handle under a slice or pointer: the crossing
+   value does not own the elements, so generated cleanup cannot
+   finish them exactly once. *)
+let rec must_consume_in_unsupported ctx ~seen ty =
+  match ty with
+  | Hir.Ty_slice (elem, _)
+  | Hir.Ty_pointer elem
+  | Hir.Ty_many_pointer elem
+  | Hir.Ty_sentinel_pointer (_, elem) ->
+      contains_must_consume ctx elem
+  | Hir.Ty_named path -> (
+      (not (is_must_consume_named ctx path))
+      && (not (List.mem path seen))
+      &&
+      match named_inner_tys ctx path with
+      | Some tys ->
+          List.exists (must_consume_in_unsupported ctx ~seen:(path :: seen)) tys
+      | None -> false)
+  | Hir.Ty_optional inner
+  | Hir.Ty_range inner
+  | Hir.Ty_array (_, inner)
+  | Hir.Ty_vec (inner, _)
+  | Hir.Ty_error_union (inner, _) ->
+      must_consume_in_unsupported ctx ~seen inner
+  | Hir.Ty_tuple members | Hir.Ty_union members ->
+      List.exists (must_consume_in_unsupported ctx ~seen) members
+  | Hir.Ty_record fields ->
+      List.exists
+        (fun (_, fty, _) -> must_consume_in_unsupported ctx ~seen fty)
+        fields
+  | Hir.Ty_void | Hir.Ty_never | Hir.Ty_bool | Hir.Ty_int _ | Hir.Ty_float _
+  | Hir.Ty_char | Hir.Ty_str | Hir.Ty_fn _ | Hir.Ty_error | Hir.Ty_join_handle _
   | Hir.Ty_literal _ | Hir.Ty_null | Hir.Ty_module _ | Hir.Ty_type
   | Hir.Ty_invalid ->
       false
 
-let handle_reason =
-  "it is or contains an `fs.File`, `fs.FileReader`, `fs.FileWriter`, or \
-   `process.Child` handle, and handles do not cross threads yet: if starting \
-   the child fails, nobody would finish a handle moved into it, so the \
-   obligation to finish it exactly once cannot be preserved. Keep the handle \
-   on this thread and finish it here, or send plain data to the child and open \
-   the file or spawn the process there"
+let unsupported_reason =
+  "it contains a must-consume handle inside a slice or behind a pointer,    \
+   and that storage does not own the handle, so the compiler cannot finish    \
+   it exactly once if starting the child fails. Pass or capture the handle    \
+   itself, or a struct or tuple holding it in a named field"
 
-let report_handle ctx span what =
+let return_reason =
+  "it is or contains an `fs.File`, `fs.FileReader`, `fs.FileWriter`, or    \
+   `process.Child` handle, and a handle cannot be returned from a spawned    \
+   child yet: a parent that detaches instead of joining would strand the    \
+   returned handle unfinished. Open the file or spawn the process in the    \
+   parent, or pass the handle into the child as a spawn argument or capture"
+
+let parallel_reason =
+  "it is or contains an `fs.File`, `fs.FileReader`, `fs.FileWriter`, or    \
+   `process.Child` handle, and a handle cannot cross into    \
+   `thread.parallel_chunks` yet: the workers share the value, so no single    \
+   worker owns the obligation to finish it exactly once. Keep the handle    \
+   outside the parallel section and finish it there, or give each worker    \
+   plain data"
+
+let payload_reason =
+  "it is or contains an `fs.File`, `fs.FileReader`, `fs.FileWriter`, or    \
+   `process.Child` handle, and a handle cannot be stored in a channel or    \
+   synchronization payload yet: a queued handle can be discarded when a    \
+   receiver closes, and one returned in a send error can be forgotten, so    \
+   the obligation to finish it exactly once cannot be preserved. Send plain    \
+   data and open the file or spawn the process on the receiving side, or    \
+   move the handle into a spawned child as an argument or capture"
+
+let report_handle ctx span what reason =
   error ctx "E0518" span
-    (what ^ " cannot move to another thread, because " ^ handle_reason)
+    (what ^ " cannot move to another thread, because " ^ reason)
 
 let rec classify ctx ~in_scope ~seen ty : string option =
   (* [None] = may cross; [Some why] = first reason it may not. *)
@@ -223,8 +307,13 @@ let rec classify ctx ~in_scope ~seen ty : string option =
   | Hir.Ty_join_handle inner -> classify ctx ~in_scope ~seen inner
   | Hir.Ty_module _ | Hir.Ty_type -> Some "it is not a runtime value"
   | Hir.Ty_named path -> (
-      if is_named ctx path handle_names then Some handle_reason
-      else if exempt ctx ~in_scope path then None
+      if
+        (* Resource handles classify by their fields: the descriptor is
+         a plain integer, and the obligation moves with the value.
+         Routes that cannot preserve the obligation reject the handle
+         before classification. *)
+        exempt ctx ~in_scope path
+      then None
       else if List.mem path seen then None
       else
         let seen = path :: seen in
@@ -285,9 +374,15 @@ let is_static_str ctx env (e : Hir.expr) =
       | None -> false)
   | _ -> false
 
-let check_value ctx env ~in_scope what (e : Hir.expr) =
-  if contains_handle ctx ~seen:[] e.Hir.ety then
-    report_handle ctx e.Hir.espan what
+(* [handles] is [Some reason] when this route cannot preserve a
+   resource handle obligation (parallel workers), [None] when
+   generated spawn cleanup preserves it. *)
+let check_value ctx env ~in_scope ~handles what (e : Hir.expr) =
+  if must_consume_in_unsupported ctx ~seen:[] e.Hir.ety then
+    report_handle ctx e.Hir.espan what unsupported_reason
+  else if
+    match handles with Some _ -> contains_handle ctx e.Hir.ety | None -> false
+  then report_handle ctx e.Hir.espan what (Option.get handles)
   else if (not in_scope) && Typeck_backdrop.contains ctx e.Hir.ety then
     Typeck_backdrop.report ctx e.Hir.espan
       "passed to an unscoped `thread.spawn`"
@@ -298,7 +393,7 @@ let check_value ctx env ~in_scope what (e : Hir.expr) =
     | Some why -> report ctx e.Hir.espan what why
     | None -> ()
 
-let check_capture ctx env ~in_scope (name, ty) span =
+let check_capture ctx env ~in_scope ~handles (name, ty) span =
   let sym = Name_res.lookup env name in
   let mutable_binding =
     match sym with Some s -> s.Name_res.smutable | None -> false
@@ -306,13 +401,25 @@ let check_capture ctx env ~in_scope (name, ty) span =
   let exempt_ty =
     match ty with Hir.Ty_named path -> exempt ctx ~in_scope path | _ -> false
   in
-  if contains_handle ctx ~seen:[] ty then
-    report_handle ctx span ("captured variable `" ^ name ^ "`")
+  if must_consume_in_unsupported ctx ~seen:[] ty then
+    report_handle ctx span
+      ("captured variable `" ^ name ^ "`")
+      unsupported_reason
+  else if match handles with Some _ -> contains_handle ctx ty | None -> false
+  then
+    report_handle ctx span
+      ("captured variable `" ^ name ^ "`")
+      (Option.get handles)
   else if (not in_scope) && Typeck_backdrop.contains ctx ty then
     Typeck_backdrop.report ctx span
       "captured by a closure handed to an unscoped `thread.spawn`"
   else if ctx.unsafe_depth > 0 then ()
-  else if mutable_binding && not exempt_ty then
+  else if
+    mutable_binding && (not exempt_ty) && not (contains_must_consume ctx ty)
+    (* Capturing a must-consume value moves it: the binding is dead
+       after the capture, so a [var] handle cannot be written by
+       this thread while the child holds it. *)
+  then
     report ctx span
       ("captured variable `" ^ name ^ "`")
       "it is a `var`, so this thread may write it while the child reads it. \
@@ -364,7 +471,8 @@ let check_spawn ctx env span args =
                move-crossable captures there). A backdrop view is
                admitted in scope only. *)
           List.iter
-            (fun cap -> check_capture ctx env ~in_scope cap f.Hir.espan)
+            (fun cap ->
+              check_capture ctx env ~in_scope ~handles:None cap f.Hir.espan)
             captures
       | _ ->
           if ctx.unsafe_depth = 0 && not (is_named_fn ctx env f) then
@@ -373,11 +481,13 @@ let check_spawn ctx env span args =
                the compiler cannot prove its captures are safe to share. Spawn \
                a named function or a closure literal, whose captures the \
                compiler can check");
-      List.iter (fun a -> check_value ctx env ~in_scope "this argument" a) rest;
+      List.iter
+        (fun a -> check_value ctx env ~in_scope ~handles:None "this argument" a)
+        rest;
       match f.Hir.ety with
       | Hir.Ty_fn fn_ty -> (
-          if contains_handle ctx ~seen:[] fn_ty.ret then
-            report_handle ctx span "the child's return value"
+          if contains_handle ctx fn_ty.ret then
+            report_handle ctx span "the child's return value" return_reason
           else if Typeck_backdrop.contains ctx fn_ty.ret then
             Typeck_backdrop.report ctx span "returned from a spawned child"
           else if ctx.unsafe_depth = 0 then
@@ -400,21 +510,30 @@ let check_parallel ctx env span (fn_ty : Hir.fn_ty) args =
   in
   List.iter
     (fun elem ->
-      if contains_handle ctx ~seen:[] elem then
-        report_handle ctx span "this parallel_chunks element type")
+      if contains_handle ctx elem then
+        report_handle ctx span "this parallel_chunks element type"
+          parallel_reason)
     slice_elems_all;
-  (match List.rev args with
-  | f :: _ -> (
-      match f.Hir.edesc with
-      | Hir.Expr_closure (_, _, captures, _) ->
-          List.iter
-            (fun (name, ty) ->
-              if contains_handle ctx ~seen:[] ty then
-                report_handle ctx span ("captured variable `" ^ name ^ "`"))
-            captures
-      | _ -> ())
-  | [] -> ());
-  if ctx.unsafe_depth > 0 then ()
+  if ctx.unsafe_depth > 0 then
+    (* Handle and unknown-capture rules fire inside [unsafe] too;
+       the race classification below does not. *)
+    match List.rev args with
+    | f :: _ -> (
+        match f.Hir.edesc with
+        | Hir.Expr_closure (_, _, captures, _) ->
+            List.iter
+              (fun cap ->
+                check_capture ctx env ~in_scope:true
+                  ~handles:(Some parallel_reason) cap f.Hir.espan)
+              captures
+        | _ ->
+            if not (is_named_fn ctx env f) then
+              report_handle ctx f.Hir.espan "this worker function value"
+                "its captures are not visible here, so a must-consume handle \
+                 it captured would be shared by every worker with nobody \
+                 owning the obligation to finish it. Pass a named function or \
+                 a closure literal, whose captures the compiler can see")
+    | [] -> ()
   else
     let slice_elems =
       List.filter_map
@@ -433,7 +552,9 @@ let check_parallel ctx env span (fn_ty : Hir.fn_ty) args =
         match f.Hir.edesc with
         | Hir.Expr_closure (_, _, captures, _) ->
             List.iter
-              (fun cap -> check_capture ctx env ~in_scope:true cap f.Hir.espan)
+              (fun cap ->
+                check_capture ctx env ~in_scope:true
+                  ~handles:(Some parallel_reason) cap f.Hir.espan)
               captures
         | _ ->
             if not (is_named_fn ctx env f) then
@@ -509,7 +630,7 @@ let rec payload_classify ctx kind ~seen ty : string option =
             bad
               ("it contains a synchronized handle (`" ^ String.concat "." path
              ^ "`), which moves once and cannot be copied into a payload")
-      else if is_named ctx path handle_names then bad handle_reason
+      else if is_named ctx path handle_names then bad payload_reason
       else if is_named ctx path [ [ "backdrop"; "Backdrop" ] ] then
         bad
           "it contains a Backdrop view, which is frame-bound and cannot be \
@@ -562,7 +683,9 @@ let rec payload_classify ctx kind ~seen ty : string option =
 let sync_error ctx span msg = error ctx "E0515" span msg
 
 let check_payload ctx span what kind ty =
-  if contains_handle ctx ~seen:[] ty then report_handle ctx span what
+  if must_consume_in_unsupported ctx ~seen:[] ty then
+    report_handle ctx span what unsupported_reason
+  else if contains_handle ctx ty then report_handle ctx span what payload_reason
   else if Typeck_backdrop.contains ctx ty then
     Typeck_backdrop.report ctx span
       "stored in a channel or synchronization payload"

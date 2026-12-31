@@ -260,21 +260,46 @@ let rec is_must_consume_ty ty =
    types from different files never share a declaration. *)
 let decl_key path = String.concat "\x00" path
 
-let decl_fields decls path =
+let decl_fields_gen ~reexport decls path =
+  let fields_of = function
+    | Decl_struct (_, fields, _, _) ->
+        List.map (fun (f : Hir.field) -> f.Hir.fty) fields
+    | Decl_enum (_, _, _, variants) ->
+        List.concat_map
+          (fun (v : Hir.variant) ->
+            List.map (fun (f : Hir.field) -> f.Hir.fty) v.Hir.vpayload)
+          variants
+    | Decl_alias (_, ty) -> [ ty ]
+  in
+  let decl_name = function
+    | Decl_struct (n, _, _, _) | Decl_enum (n, _, _, _) | Decl_alias (n, _) -> n
+  in
   let name = decl_key path in
-  List.find_map
-    (function
-      | Decl_struct (n, fields, _, _) when n = name ->
-          Some (List.map (fun (f : Hir.field) -> f.Hir.fty) fields)
-      | Decl_enum (n, _, _, variants) when n = name ->
-          Some
-            (List.concat_map
-               (fun (v : Hir.variant) ->
-                 List.map (fun (f : Hir.field) -> f.Hir.fty) v.Hir.vpayload)
-               variants)
-      | Decl_alias (n, ty) when n = name -> Some [ ty ]
-      | Decl_struct _ | Decl_enum _ | Decl_alias _ -> None)
-    decls
+  match List.find_opt (fun d -> decl_name d = name) decls with
+  | Some decl -> Some (fields_of decl)
+  | None when not reexport -> None
+  | None -> (
+      (* A type reached through a package entry re-export carries the
+         package-qualified path ([fs; File]) while its declaration is
+         keyed by the defining module ([fs/src/handle.va; File]).
+         Both name the same declaration. *)
+      match path with
+      | [ pkg; type_name ] -> (
+          let matches =
+            List.filter
+              (fun d ->
+                match String.split_on_char '\x00' (decl_name d) with
+                | [ prefix; decl_type ] ->
+                    decl_type = type_name
+                    && (prefix = pkg
+                       || String.starts_with ~prefix:(pkg ^ "/") prefix)
+                | _ -> false)
+              decls
+          in
+          match matches with [ only ] -> Some (fields_of only) | _ -> None)
+      | _ -> None)
+
+let decl_fields decls path = decl_fields_gen ~reexport:false decls path
 
 let rec ty_contains decls seen pred ty =
   if pred ty then true
@@ -373,7 +398,7 @@ let rec is_move_crossable_ty_in decls synchronized seen ty =
       if is_synchronized_ty_in decls synchronized ty then true
       else if List.mem path seen then false
       else
-        match decl_fields decls path with
+        match decl_fields_gen ~reexport:true decls path with
         | Some tys ->
             List.for_all
               (is_move_crossable_ty_in decls synchronized (path :: seen))
