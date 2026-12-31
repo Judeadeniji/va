@@ -211,3 +211,17 @@ Misuse is a plain diagnostic, never a silent answer.
     --> switch_no_else.va:6:25
     = note: instantiated here
   exit=1
+
+Literal arithmetic still widens to the expected type; comparison
+operands do not inherit the boolean expected type.
+
+  $ cat > widen.va <<'EOF'
+  > fn take(x: i64): i64 { return x }
+  > fn main(): i32 {
+  >     const wide: i64 = 1 + 2
+  >     if wide != 3 { return 1 }
+  >     return i32(take(2 - 2 + 1)) + 41
+  > }
+  > EOF
+  $ ../../src/main.exe run widen.va; echo "exit=$?"
+  exit=42

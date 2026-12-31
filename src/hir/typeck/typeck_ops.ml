@@ -435,7 +435,16 @@ let check_binary ctx env ~expected op (a : Ast.expr) (b : Ast.expr) span
     in
     mk Hir.Ty_bool (Hir.Expr_binary (op, ha, hb)) span)
   else
-    let ha : Hir.expr = check_expr ctx env ~expected:None a in
+    (* Arithmetic operands inherit the expected type so literal
+       arithmetic widens: [take(2 - 2 + 1)] for an [i64] parameter.
+       Comparison operands do not: the expected type there is [bool],
+       and a type operand must not be checked against it. *)
+    let operand_expected =
+      match op with
+      | Ast.Eq | Ast.Not_eq | Ast.Lt | Ast.Le | Ast.Gt | Ast.Ge -> None
+      | _ -> expected
+    in
+    let ha : Hir.expr = check_expr ctx env ~expected:operand_expected a in
     let hb : Hir.expr = check_expr ctx env ~expected:(Some ha.ety) b in
     let ha = adapt_literal ctx ha hb.ety in
     let hb = adapt_literal ctx hb ha.ety in
