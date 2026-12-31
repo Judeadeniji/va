@@ -673,6 +673,15 @@ and hir_of_comptime_value ~expected ty value span =
   go ty value
 
 and check_literal ctx ~expected (lit : Ast.literal) span =
+  (* A literal in an optional or error-union position takes the payload
+     type, matching how a payload value is assignable to the wrapper:
+     [const x: ?u64 = 5] types the literal u64, not i32. *)
+  let rec payload_ty = function
+    | Hir.Ty_optional inner -> payload_ty inner
+    | Hir.Ty_error_union (success, _) -> payload_ty success
+    | t -> t
+  in
+  let expected = Option.map payload_ty expected in
   let kind = literal_kind lit.lkind in
   let ty =
     match lit.lkind with

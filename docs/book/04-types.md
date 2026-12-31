@@ -69,7 +69,8 @@ Without an annotation, an integer literal is `i32` and a float literal is `f64`.
 by value, to `i64` and then `u64`, so `u64(4294967296)` and a bare `const x = 4294967296` keep the full value instead
 of truncating; a literal that fits no integer type is a compile error. With an annotation, the literal takes
 that type if it fits; if it does not, as in this fragment, it is a compile error, not a silent wrap. The same check
-rejects negative literals for unsigned types.
+rejects negative literals for unsigned types. An optional or error-union annotation counts through its payload, so
+`const maybe: ?u64 = 5` types the literal as `u64`, and `const ratio: ?f32 = 0.1` types it as `f32`.
 
 ```va-fragment
 const x: u8 = 256

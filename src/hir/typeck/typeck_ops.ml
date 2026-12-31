@@ -7,7 +7,12 @@ let rec check_unary ctx env ~expected op x span ~check_expr =
   (* Negative literal: fold sign into the literal and check magnitude
      against the signed bound so the i64 minimum is writable and does
      not trap as a runtime negation (D-TYP-1). *)
-  match (op, x.Ast.edesc, expected) with
+  let rec payload_ty = function
+    | Hir.Ty_optional inner -> payload_ty inner
+    | Hir.Ty_error_union (success, _) -> payload_ty success
+    | t -> t
+  in
+  match (op, x.Ast.edesc, Option.map payload_ty expected) with
   | Ast.Neg, Ast.Expr_literal lit, Some (Hir.Ty_int width)
     when lit.Ast.lkind = Ast.Lit_int ->
       if not (T.int_literal_fits ("-" ^ lit.Ast.ltext) width) then
