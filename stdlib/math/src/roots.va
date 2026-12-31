@@ -661,9 +661,8 @@ fn hypot_hard(x: f64, y: f64): f64 {
         if d <= 0 { break }
     }
 
-    if d == 0 {
-        // Exact; upstream restores the saved FP flags here.
-    } else if op == om {
+    // d == 0 is exact; upstream restores the saved FP flags there.
+    if d != 0 && op == om {
         var sub_shift = k
         if rm <= u64(1) << 53 { sub_shift = k - 1 }
         const tm = (rm << k) - (u64(1) << sub_shift)
@@ -674,7 +673,7 @@ fn hypot_hard(x: f64, y: f64): f64 {
             const adj: u64 = @bit_cast(d >> 63)
             rm = rm +% adj
         }
-    } else {
+    } else if d != 0 {
         var shift: u32 = 0
         if rm > u64(1) << 53 { shift = 1 }
         var dec: u64 = 0

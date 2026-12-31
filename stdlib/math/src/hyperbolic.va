@@ -250,10 +250,9 @@ pub fn asinh(x_in: f64): f64 {
     } else if e >= 0x3ff - 26 {
         // |x| >= 0x1p-26, up to 1.6 ulp error in [0.125, 0.5].
         x = log_mod.log1p(x + x * x / (roots.sqrt(x * x + 1.0) + 1.0))
-    } else {
-        // |x| < 0x1p-26. Upstream evaluates x + 0x1p120 to
-        // raise inexact if x != 0; dropped, value is x.
     }
+    // |x| < 0x1p-26: value is x. Upstream evaluates x + 0x1p120
+    // to raise inexact if x != 0; dropped, no FP flags in VA.
     if sign { return -x }
     return x
 }
@@ -275,9 +274,8 @@ pub fn asinh_f32(x_in: f32): f32 {
     } else if i >= 0x3f800000 - (12 << 23) {
         // |x| >= 0x1p-12, up to 1.6 ulp error in [0.125, 0.5].
         x = log_mod.log1p_f32(x + x * x / (roots.sqrt_f32(x * x + f32(1.0)) + f32(1.0)))
-    } else {
-        // |x| < 0x1p-12; inexact flag evaluation dropped.
     }
+    // |x| < 0x1p-12: value is x; inexact flag evaluation dropped.
     if sign { return -x }
     return x
 }
@@ -326,10 +324,9 @@ pub fn atanh(x: f64): f64 {
     // |x|
     var y = from_bits64(u & 0x7fffffffffffffff)
     if e < 0x3ff - 1 {
-        if e < 0x3ff - 32 {
-            // Tiny: y unchanged. Upstream evaluates y as f32
-            // to raise underflow when e == 0; dropped.
-        } else {
+        // Tiny (e < 0x3ff - 32): y unchanged. Upstream evaluates
+        // y as f32 to raise underflow when e == 0; dropped.
+        if e >= 0x3ff - 32 {
             // |x| < 0.5, up to 1.7 ulp error.
             y = 0.5 * log_mod.log1p(2.0 * y + 2.0 * y * y / (1.0 - y))
         }
@@ -349,9 +346,9 @@ pub fn atanh_f32(x_in: f32): f32 {
     u = u & 0x7fffffff
     var x = from_bits32(u)
     if u < 0x3f800000 - (1 << 23) {
-        if u < 0x3f800000 - (32 << 23) {
-            // Tiny: x unchanged; underflow evaluation dropped.
-        } else {
+        // Tiny (u < 0x3f800000 - (32 << 23)): x unchanged;
+        // underflow evaluation dropped.
+        if u >= 0x3f800000 - (32 << 23) {
             // |x| < 0.5, up to 1.7 ulp error.
             x = f32(0.5) * log_mod.log1p_f32(f32(2.0) * x + f32(2.0) * x * x / (f32(1.0) - x))
         }

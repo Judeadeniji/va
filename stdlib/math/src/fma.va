@@ -166,16 +166,15 @@ pub(package) fn fma_impl(T: type, I: type, S: type, x: T, y: T, z: T): T {
             // `z`'s exponent is large enough that it now needs
             // to be taken into account.
             e = nz.e - sbits
-            if d == 0 {
-                // Exactly `BITS`, nothing to do.
-            } else if d < sbits {
+            // d == 0 is exactly `BITS`: nothing to do.
+            if d != 0 && d < sbits {
                 // Remaining shift fits within `BITS`. Leave `z`
                 // in place, shift `x * y`. Set the sticky bit
                 // from the bits of `rlo` shifted out.
                 const sticky = bool_to_i(I, rlo << sbits - d != zero)
                 rlo = rhi << sbits - d | rlo >> d | sticky
                 rhi = rhi >> d
-            } else {
+            } else if d >= sbits {
                 // `z`'s magnitude is enough that `x * y` is
                 // irrelevant. It was nonzero, so set the sticky
                 // bit.
