@@ -12,6 +12,39 @@ let read_source path =
   try Ok (In_channel.with_open_bin path In_channel.input_all)
   with Sys_error msg -> Error msg
 
+(* Summary counts come from the diagnostics themselves, never from
+   counting [warning[] substrings in rendered text: colored output
+   puts ANSI codes inside the headline, so text counting reported
+   zero warnings on a terminal. Each warning-sink entry carries
+   its (errors, warnings) counts beside the rendered text. The
+   dedupe key matches [Driver_diag.format_diagnostics], so counts
+   match what was printed. *)
+let count_severities (diags : Diagnostic.t list) =
+  let diags =
+    List.sort_uniq
+      (fun a b ->
+        compare
+          ( a.Diagnostic.span.Span.start_off,
+            a.Diagnostic.code,
+            a.Diagnostic.message )
+          ( b.Diagnostic.span.Span.start_off,
+            b.Diagnostic.code,
+            b.Diagnostic.message ))
+      diags
+  in
+  List.fold_left
+    (fun (errors, warnings) (d : Diagnostic.t) ->
+      match d.severity with
+      | Diagnostic.Error -> (errors + 1, warnings)
+      | Diagnostic.Warning -> (errors, warnings + 1)
+      | Diagnostic.Note | Diagnostic.Help -> (errors, warnings))
+    (0, 0) diags
+
+let sink_add sink text diags =
+  if not (List.exists (fun (seen, _, _) -> seen = text) !sink) then
+    let errors, warnings = count_severities diags in
+    sink := !sink @ [ (text, errors, warnings) ]
+
 (* Phase timings for [va build -v], [va check -v], and
    [VA_CHECK_PROFILE], accumulated across every module loaded,
    imports included, with the stdlib share split out. Load is
@@ -266,8 +299,7 @@ let rec load_hir ?config ?source_cache ?warning_sink ?diag_sink ?linted_sink
                      ~segments kept
                  in
                  match warning_sink with
-                 | Some sink ->
-                     if not (List.mem text !sink) then sink := !sink @ [ text ]
+                 | Some sink -> sink_add sink text kept
                  | None -> prerr_endline text);
               (kept, promoted)
             in
@@ -1176,7 +1208,7 @@ let check config =
             in
             let t0 = Unix.gettimeofday () in
             let manifest_result =
-              Driver_modules.manifest_check ~config ~target path
+              Driver_modules.manifest_check ~config ~target ~warning_sink path
             in
             let t1 = Unix.gettimeofday () in
             (match profile with
@@ -1468,13 +1500,7 @@ let check config =
                             && Va_base.Lint_family.of_code d.code <> None
                           then note_unfixable file d)
                         kept;
-                      if kept <> [] && not config.Cli.quiet then (
-                        let text =
-                          Driver_diag.format_diagnostics ~config ~file ~source
-                            ~segments:[] kept
-                        in
-                        if not (List.mem text !warning_sink) then
-                          warning_sink := !warning_sink @ [ text ];
+                      if kept <> [] then (
                         selected_lint_errors :=
                           !selected_lint_errors
                           + List.length
@@ -1482,7 +1508,12 @@ let check config =
                                  (fun (d : Diagnostic.t) ->
                                    d.severity = Diagnostic.Error)
                                  kept)
-                          + if promoted then 1 else 0))
+                          + if promoted then 1 else 0;
+                        if not config.Cli.quiet then
+                          sink_add warning_sink
+                            (Driver_diag.format_diagnostics ~config ~file
+                               ~source ~segments:[] kept)
+                            kept))
                     else if applied > 0 && fixed <> source && remaining > 0 then (
                       fixes_applied := !fixes_applied + applied;
                       Out_channel.with_open_bin file (fun oc ->
@@ -1501,13 +1532,7 @@ let check config =
                               && Va_base.Lint_family.of_code d.code <> None
                             then note_unfixable file d)
                           kept;
-                      if kept <> [] && not config.Cli.quiet then (
-                        let text =
-                          Driver_diag.format_diagnostics ~config ~file ~source
-                            ~segments:[] kept
-                        in
-                        if not (List.mem text !warning_sink) then
-                          warning_sink := !warning_sink @ [ text ];
+                      if kept <> [] then (
                         selected_lint_errors :=
                           !selected_lint_errors
                           + List.length
@@ -1515,12 +1540,17 @@ let check config =
                                  (fun (d : Diagnostic.t) ->
                                    d.severity = Diagnostic.Error)
                                  kept)
-                          + if promoted then 1 else 0))
+                          + if promoted then 1 else 0;
+                        if not config.Cli.quiet then
+                          sink_add warning_sink
+                            (Driver_diag.format_diagnostics ~config ~file
+                               ~source ~segments:[] kept)
+                            kept))
                   in
                   lint_pass 4 initial)
           !selected_files;
       List.iter
-        (fun text ->
+        (fun (text, _, _) ->
           match config.Cli.message_format with
           | `Json -> prerr_endline text
           | `Human -> Driver_style.print_diagnostic config.Cli.color text)
@@ -1535,15 +1565,55 @@ let check config =
             | None -> acc @ [ (msg, [ triple ]) ])
           [] failures
       in
+      let strip_ansi text =
+        let buf = Buffer.create (String.length text) in
+        let rec go i =
+          if i < String.length text then
+            if
+              text.[i] = '\027'
+              && i + 1 < String.length text
+              && text.[i + 1] = '['
+            then (
+              let j = ref (i + 2) in
+              while
+                !j < String.length text
+                && not (text.[!j] >= '@' && text.[!j] <= '~')
+              do
+                incr j
+              done;
+              go (!j + 1))
+            else (
+              Buffer.add_char buf text.[i];
+              go (i + 1))
+        in
+        go 0;
+        Buffer.contents buf
+      in
+      (* Errors in a failure message: rendered diagnostics carry
+         [error[CODE]] headlines (ANSI-stripped first) or one JSON
+         object per diagnostic. The synthetic deny/-Werror message
+         adds nothing: those findings are already counted in the
+         warning sink at their own severity. Any other failure
+         message is one error. *)
+      let failure_errors msg =
+        let plain = strip_ansi msg in
+        if
+          plain
+          = "error: lint diagnostics at deny or forbid level, or warnings \
+             promoted by -Werror"
+        then 0
+        else
+          let counted =
+            count_occurrences "error[" plain
+            + count_occurrences "\"schema\":1,\"severity\":\"error\"" plain
+          in
+          max 1 counted
+      in
       let shown_errors = ref 0 in
       let truncated = ref false in
       List.iter
         (fun (msg, triples) ->
-          let count =
-            max 1
-              (count_occurrences "error[" msg
-              + count_occurrences "\"severity\":\"error\"" msg)
-          in
+          let count = failure_errors msg in
           if
             config.Cli.error_limit > 0
             && !shown_errors >= config.Cli.error_limit
@@ -1556,22 +1626,15 @@ let check config =
             | `Json -> prerr_endline msg
             | `Human -> Driver_style.print_diagnostic config.Cli.color msg))
         grouped;
-      let warning_count =
+      let sink_errors, warning_count =
         List.fold_left
-          (fun acc text ->
-            acc
-            + count_occurrences "warning[" text
-            + count_occurrences "\"severity\":\"warning\"" text)
-          0 !warning_sink
+          (fun (errors, warnings) (_, e, w) -> (errors + e, warnings + w))
+          (0, 0) !warning_sink
       in
       let error_count =
         List.fold_left
-          (fun acc (_, msg) ->
-            acc
-            + max 1
-                (count_occurrences "error[" msg
-                + count_occurrences "\"severity\":\"error\"" msg))
-          !selected_lint_errors failures
+          (fun acc (msg, _) -> acc + failure_errors msg)
+          sink_errors grouped
       in
       if !batch && not config.Cli.quiet then
         Printf.eprintf

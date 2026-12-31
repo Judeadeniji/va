@@ -215,3 +215,22 @@ file each finding belongs to:
   0
   0
   [1]
+
+Summary statistics count what was printed, in color and JSON too:
+enforced lint errors, manifest warnings, and guideline warnings
+all land in the totals, never zero beside a page of warnings:
+
+  $ mkdir -p pkg3
+  $ printf 'name = "app3"\n[package]\nentry = "main.va"\n' > pkg3/va.toml
+  $ printf 'fn main(): i32 {\n    var unused_value = 1\n    var bad: i32 = "no"\n    return bad\n}\n' > pkg3/main.va
+  $ (cd pkg3 && ../../../src/main.exe check --lint --color always 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep '^check:'); echo done
+  check: 1 selected, 0 dependencies, 2 errors, 2 warnings
+  done
+  $ (cd pkg3 && ../../../src/main.exe check --lint --json 2>&1 | grep '^check:'); echo done
+  check: 1 selected, 0 dependencies, 2 errors, 2 warnings
+  done
+  $ printf 'fn f(): i32 {\n    var x = 5\n    return x\n}\nfn main(): i32 { return f() }\n' > pkg3/main.va
+  $ printf 'name = "app3"\n' > pkg3/va.toml
+  $ (cd pkg3 && ../../../src/main.exe check --lint --color always 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^(warning|check:)')
+  warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
+  check: 1 selected, 0 dependencies, 0 errors, 1 warnings

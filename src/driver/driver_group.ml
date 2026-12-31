@@ -257,7 +257,9 @@ let emit_group_warnings ?config warning_sink warnings =
   List.iter
     (fun text ->
       match warning_sink with
-      | Some sink -> if not (List.mem text !sink) then sink := !sink @ [ text ]
+      | Some sink ->
+          if not (List.exists (fun (seen, _, _) -> seen = text) !sink) then
+            sink := !sink @ [ (text, 0, 1) ]
       | None -> (
           match config with
           | Some { Cli.message_format = `Json; _ } -> prerr_endline text

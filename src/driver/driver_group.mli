@@ -23,7 +23,7 @@ val group_for_path :
 val expand_module_group :
   ?config:Cli.config ->
   ?source_cache:(string, string) Hashtbl.t ->
-  ?warning_sink:string list ref ->
+  ?warning_sink:(string * int * int) list ref ->
   read_source:(string -> (string, string) result) ->
   target:Va_base.Target.t ->
   file:string ->

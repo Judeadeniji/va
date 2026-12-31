@@ -845,7 +845,14 @@ let member_chains source binding_names =
    and unmarked-member use across package boundaries. Dependency
    manifests met along the way are validated too, so a broken or
    unpinned transitive dependency is not silently carried along. *)
-let check_import_graph ?config ?target ~skip_manifest entry =
+let emit_warning ?warning_sink text =
+  match warning_sink with
+  | Some sink ->
+      if not (List.exists (fun (seen, _, _) -> seen = text) !sink) then
+        sink := !sink @ [ (text, 0, 1) ]
+  | None -> Printf.eprintf "%s\n" text
+
+let check_import_graph ?config ?target ?warning_sink ~skip_manifest entry =
   let visited = ref [] in
   let checked_manifests =
     ref (match skip_manifest with Some m -> [ canonical m ] | None -> [])
@@ -1003,7 +1010,8 @@ let check_import_graph ?config ?target ~skip_manifest entry =
               | Ok expanded -> expanded
               | Error _ -> (literal, false)
             in
-            List.iter (Printf.eprintf "%s\n")
+            List.iter
+              (emit_warning ?warning_sink)
               (import_warnings ?target ~from_file:file literal);
             match
               import_escape_error ~alias_sanctioned ~from_file:file literal
@@ -1128,17 +1136,18 @@ let collect_link_libs ?target manifest_path =
 (* Manifest validation + [link] libs for the package containing
    [file] and its dependencies, plus the import-graph checks above
    and va.lock verification. *)
-let manifest_check ?config ?target file =
+let manifest_check ?config ?target ?warning_sink file =
   match find_manifest file with
   | None ->
       Result.map
         (fun () -> [])
-        (check_import_graph ?config ?target ~skip_manifest:None file)
+        (check_import_graph ?config ?target ?warning_sink ~skip_manifest:None
+           file)
   | Some manifest_path -> (
       match Driver_package.parse_manifest ?target manifest_path with
       | Error msg -> Error msg
       | Ok (manifest, parse_errors) ->
-          List.iter (Printf.eprintf "%s\n") manifest.mwarnings;
+          List.iter (emit_warning ?warning_sink) manifest.mwarnings;
           let alias_errors =
             List.filter_map
               (fun (dep : Driver_package.dep) ->
@@ -1194,7 +1203,7 @@ let manifest_check ?config ?target file =
             (fun () -> collect_link_libs ?target manifest_path)
             (Result.bind
                (Result.bind validated (fun () ->
-                    check_import_graph ?config ?target
+                    check_import_graph ?config ?target ?warning_sink
                       ~skip_manifest:(Some manifest_path) file))
                (fun () -> verify_lockfile manifest_path)))
 

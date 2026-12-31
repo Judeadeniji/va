@@ -350,7 +350,9 @@ and `forbid` levels of chapter 15). `va check --lint` additionally reports the s
 and guideline families at their configured levels; naming conventions stay opt-in. Warnings alone
 exit 0; `-Werror` makes them exit 1, and `-W<family>` and `-Wno-<family>` override one family for
 one run, for example `va check --lint main.va -Wnaming`. Batch checks end with a summary that
-separates selected roots from dependency files. `va check - --stdin-path main.va` checks stdin
+separates selected roots from dependency files, and its error and warning totals count every
+diagnostic the run printed, enforced lint findings and manifest warnings included, in color and
+JSON output alike. `va check - --stdin-path main.va` checks stdin
 source under that file identity, so package context, imports, and diagnostic names work; without
 `--stdin-path` it exits 2 naming the flag.
 

@@ -78,6 +78,7 @@ val import_warnings :
 val manifest_check :
   ?config:Cli.config ->
   ?target:Va_base.Target.t ->
+  ?warning_sink:(string * int * int) list ref ->
   string ->
   (string list, string) result
 
