@@ -480,7 +480,10 @@ importer without touching it. Open buffers win over disk, so diagnostics can dif
 `va check` until you save. The open file's `test` and `bench` bodies are checked too, as
 `va test` would check them, even though `va check` prunes them: an error inside a test is
 reported where you are writing it, not left for the next test run. Warning policy flags and
-manifest or lockfile validation remain `va check` concerns.
+manifest or lockfile validation remain `va check` concerns. Findings whose span is dead weight
+(unused declarations, dead stores, redundant casts, unreachable code and arms, self-assignments)
+are greyed out in the editor, and deprecated declarations and the legacy method form are struck
+through, so the code the warning is about reads as already on its way out.
 
 Completion is more than a word list. After a dot it offers the members of an imported module and
 the fields, methods, and variants of the receiver's type, including when that type is only
@@ -577,7 +580,25 @@ expands the shorthand so the other side keeps its name. Every candidate is check
 declaration before it counts, so a shadowed binding, a same-named field of another struct, and
 text inside strings and comments never match. The search skips build output, version control
 and hidden directories, and ignored paths, and a use the server cannot resolve is left alone
-rather than guessed at. Renaming standard library members is refused.
+rather than guessed at. Renaming standard library members is refused, and so is a new name the
+parser would not accept as an identifier, such as a keyword.
+
+Rename covers every declaration kind: locals, parameters (named arguments at call sites
+included), functions and methods, structs, enums and their variants, fields, type aliases,
+import bindings, and generic type parameters, including the owner spelling in
+`fn List(T).get(T: type, self: *List(T))`, where renaming `T` from any of its occurrences
+rewrites all of them. An `[alias]` key in `va.toml` renames the same way: F2 on the key, or on
+the alias head inside an `@import("utils")` string, rewrites the key, any chained alias target
+naming it, and the head of every import literal in the declaring package, open files or not. A
+nested package with its own `[alias]` of the same name is a different alias and is left alone,
+and an alias cannot be renamed to a standard library name or to a name the manifest already
+declares. Renaming a `.va` file in the explorer asks the server first: relative import strings
+that named the file are respelled from each importing file, and `[alias]` targets and
+`entry`/`bin` values naming it are respelled in their manifest, each in the style it was
+written (a `./` prefix, a `.va` suffix, and a folder spelling of an `index.va` all survive).
+Imports through an alias or dependency name need no edit, because the declaration they resolve
+through is what changed. F2 on a relative import string itself does nothing: rename the file
+instead. Folder renames are not covered yet.
 
 Inferred types are visible without writing them. An unannotated `var`, `const`, or
 `comptime const` declaration, a destructuring binding, a switch payload binding such as the
@@ -630,7 +651,7 @@ on by default. Hover is the signature and the doc comment, nothing more.
 
 Intrinsics show complete typed signatures in hover, completion, and signature help, since they have no source declaration to jump to: `@offset_of(T: type, field: name): usize`, `@clz(x: T): T`, `@variant_of(value: enum): str`. A cast target that comes from the expected type is named `T` in the signature, with a note saying where `T` comes from. Intrinsic arguments get parameter-name inlay hints like function calls, so `@rotate_left(value, 3)` reads with `x:` and `n:` rendered by the editor, and `@offset_of(Point, y)` reads with `T:` and `field:`. An argument that already spells the parameter name gets no hint, and `@import` gets none either, since its string literal path needs no label.
 
-Code actions are the lightbulb fixes, the refactor menu, and the source action menu. A quick fix appears only where the diagnostic has one honest mechanical fix: remove an unused import or function, rename an unused constant or parameter with a leading underscore, correct a name, module member, field, variant, or type to the one near candidate, import the module that exports a missing name, add a missing module import, add the missing switch arms for an enum, error enum, or error union (payload bindings included, with an `unreachable` placeholder body that typechecks and says the arm is not written yet), add a placeholder `return unreachable`, remove a duplicate switch arm, or remove a statement after a diverging one. An optional switch gets an `else` arm for the null case, because `case null` does not parse in VA today. Refactors write the inferred type in as an annotation or return type, take a redundant annotation out only when the type stays the same without it, extract a selected expression into a `const` before its statement, and inline a single-use pure binding; each refactor is checked against the compiler on a copy of the file before it is offered, so an edit that would change a type is never shown. Source actions fix all safe problems (removing unused imports), format the document, and organize imports. There is no extract function yet: the editor cannot yet prove free-variable types, mutation, and control flow for a top-level function, so it does not guess.
+Code actions are the lightbulb fixes, the refactor menu, and the source action menu. A quick fix appears only where the diagnostic has one honest mechanical fix: remove an unused import or function, rename an unused constant or parameter with a leading underscore, correct a name, module member, field, variant, or type to the one near candidate, import the module that exports a missing name, add a missing module import, add the missing switch arms for an enum, error enum, or error union (payload bindings included, with an `unreachable` placeholder body that typechecks and says the arm is not written yet), add a placeholder `return unreachable`, remove a duplicate switch arm, remove a statement after a diverging one, remove a self-assignment, remove a dead assignment whose value is a literal or a plain read (never one whose value comes from a call), or remove a switch arm an earlier arm already covers. An optional switch gets an `else` arm for the null case, because `case null` does not parse in VA today. Refactors write the inferred type in as an annotation or return type, take a redundant annotation out only when the type stays the same without it, extract a selected expression into a `const` before its statement, and inline a single-use pure binding; each refactor is checked against the compiler on a copy of the file before it is offered, so an edit that would change a type is never shown. Source actions fix all safe problems (removing unused imports), format the document, and organize imports. There is no extract function yet: the editor cannot yet prove free-variable types, mutation, and control flow for a top-level function, so it does not guess.
 
 Navigation goes further than ctrl-click. Call hierarchy (Show Call Hierarchy in VS Code) lists
 incoming callers across the workspace, including files that are not open, verified against the
