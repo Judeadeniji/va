@@ -1,6 +1,7 @@
 (** In-memory test helpers. No filesystem access and no subprocesses. *)
 
 val default_target : Va_base.Target.t
+val windows_target : Va_base.Target.t
 val parse_expr_exn : ?target:Va_base.Target.t -> string -> Va_syntax.Ast.expr
 val parse_file_exn : ?target:Va_base.Target.t -> string -> Va_syntax.Ast.file
 val parse_stmt_exn : ?target:Va_base.Target.t -> string -> Va_syntax.Ast.stmt
@@ -21,6 +22,14 @@ val print_parse_errors : string -> unit
 (** Print one [code: message] line per diagnostic, or [ok]. *)
 
 val hir_of_string : target:Va_base.Target.t -> string -> Va_hir.Hir.module_
+val hir_errors : target:Va_base.Target.t -> string -> Va_base.Diagnostic.t list
+
+val print_hir : ?target:Va_base.Target.t -> string -> unit
+(** Print typed HIR, or diagnostics when lowering fails. *)
+
+val print_hir_errors : ?target:Va_base.Target.t -> string -> unit
+(** Print [code: message] diagnostics, or [ok]. *)
+
 val mir_of_string : target:Va_base.Target.t -> string -> Va_mir.Mir.module_
 val mir_errors : target:Va_base.Target.t -> string -> Va_base.Diagnostic.t list
 val llvm_ir_of_string : target:Va_base.Target.t -> string -> string

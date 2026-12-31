@@ -27,9 +27,7 @@ type ty =
   | Ty_sentinel_pointer of string option * ty
   | Ty_slice of ty * bool
   | Ty_array of int option * ty
-  | Ty_vec of ty * int
   | Ty_tuple of ty list
-  | Ty_range of ty
   | Ty_record of (string * ty * bool) list
   | Ty_fn of fn_ty
   | Ty_union of ty list
@@ -46,7 +44,6 @@ and fn_ty = {
   params : (string option * ty * bool) list;
   ret : ty;
   variadic : bool;
-  comptime_params : string list;
 }
 
 type literal_kind =
@@ -92,12 +89,11 @@ and expr_desc =
   | Expr_list of expr list
   | Expr_record of string list option * (string * expr) list
   | Expr_block of block
-  | Expr_if of expr * string option * block * else_branch option * bool
+  | Expr_if of expr * string option * block * else_branch option
   | Expr_switch of expr * arm list
   | Expr_while of string option * expr * string option * block
-  | Expr_closure of
-      fn_ty * (string * ty * bool) list * (string * ty) list * block
-  | Expr_intrinsic of string * ty option * string option * expr list
+  | Expr_closure of fn_ty * (string * ty) list * block
+  | Expr_intrinsic of string * expr list
   | Expr_type of ty
   | Expr_unsafe of block
   | Expr_comptime of block
@@ -110,7 +106,7 @@ and else_branch = Else_block of block | Else_if of expr
 and arm = {
   apat : pattern option;
   aguard : expr option;
-  apayload : (string * string * ty) list;
+  apayload : (string * ty) list;
   abody : block;
   aspan : Span.t;
 }
@@ -125,7 +121,6 @@ and pattern_desc =
   | Pat_literal of literal_kind * string
   | Pat_range of expr * expr * bool
   | Pat_path of string list
-  | Pat_type of ty
   | Pat_invalid
 
 and block = { bstmts : stmt list; bty : ty; bspan : Span.t }
@@ -144,26 +139,18 @@ and stmt_desc =
   | Stmt_invalid
 
 and assign_target = Target_expr of expr | Target_pattern of pattern
-and binding_kind = Bind_const | Bind_comptime_const | Bind_var
-and visibility = Private | Pub
+and binding_kind = Bind_bare | Bind_const | Bind_comptime_const | Bind_var
+and visibility = Private | Pub | Pub_package
 
 and param = {
   pname : string option;
-  ppattern : pattern option;
   pty : ty;
   prest : bool;
   pcomptime : bool;
-  pcallback : bool;
   pspan : Span.t;
 }
 
-and field = {
-  fname : string;
-  fvis : visibility;
-  fty : ty;
-  foptional : bool;
-  fspan : Span.t;
-}
+and field = { fname : string; fty : ty; foptional : bool; fspan : Span.t }
 
 and variant = {
   vname : string;
@@ -171,9 +158,6 @@ and variant = {
   vdiscriminant : expr option;
   vspan : Span.t;
 }
-
-and layout = { lpacked : bool; lalign : int option; lc : bool }
-(** Struct layout attributes: #[packed], #[align(N)], #[c] (D-TYP-4). *)
 
 and item = { idesc : item_desc; ispan : Span.t }
 
@@ -185,21 +169,9 @@ and item_desc =
       fret : ty;
       fvariadic : bool;
       fextern : string option;
-      funsafe : bool;
-      flink_libs : string list;
-      finline : string option;
-      fcold : bool;
-      fdeprecated : string option;
-      fguard : (int * ty) option;
       fbody : block option;
     }
-  | Item_struct of {
-      sname : string;
-      svis : visibility;
-      sfields : field list;
-      slayout : layout;
-      ssynchronized : bool;
-    }
+  | Item_struct of { sname : string; svis : visibility; sfields : field list }
   | Item_enum of {
       ename : string;
       evis : visibility;
@@ -219,65 +191,4 @@ and item_desc =
   | Item_pruned
   | Item_invalid
 
-(* Compile-time value of an exported const, carried properly through
-   [member] so importers never re-derive it from encoded names. *)
-type const_value =
-  | CInt of int64
-  | CFloat of float
-  | CBool of bool
-  | CStr of string
-  | CArray of const_value list
-  | CVec of string option * const_value list
-  | CRecord of string option * (string * const_value) list
-
-(* What an exported name is. Bindings carry their kind, initializer, and
-   evaluated const value (when compile-time known); nominal types carry
-   their declaration so identity/layout never travel through side lists. *)
-type template_env = {
-  tenv_members : string list;
-  tenv_imports : (string * string) list;
-}
-(** Defining-module environment of a type-function template: member names its
-    body may reference bare, and its import aliases mapped to canonical module
-    identities, so instantiation in an importer can qualify references back to
-    the defining module. *)
-
-type member_kind =
-  | Member_fn
-  | Member_template of Va_syntax.Ast.item * template_env
-  | Member_binding of {
-      bkind : binding_kind;
-      binit : expr option;
-      bconst : (const_value * string option) option;
-      breexport : string option;
-    }
-  | Member_struct of field list * layout * bool
-  | Member_enum of bool * variant list
-  | Member_alias
-  | Member_reexport of { target_module : string; target_name : string }
-      (** Single-item re-export: an additional name for the original declaration
-          in [target_module]. Identity, kind, and symbol all stay with the
-          original; this member creates no new declaration. [target_module] is
-          the defining module's canonical identity (path, or stdlib package
-          name). *)
-
-type member = {
-  mem_name : string;
-  mem_ty : ty;
-  mem_vis : visibility;
-  mem_kind : member_kind;
-  mem_unsafe : bool;
-  mem_guard : (int * ty) option;
-}
-
-type module_ = {
-  mname : string;
-  mitems : item list;
-  mexports : member list;
-  mwarnings : Va_base.Diagnostic.t list;
-  msynchronized : string list list;
-}
-
-val builtin_variant_names : string list -> string list option
-(** Variant names of a closed [builtin] enum type path, in runtime tag order.
-    [None] for any other path. *)
+type module_ = { mname : string; mitems : item list }

@@ -13,15 +13,12 @@ module Typeck_expr = Typeck_expr
 module Typeck_call = Typeck_call
 module Typeck_stmt = Typeck_stmt
 module Typeck_item = Typeck_item
-module Typeck_comptime = Typeck_comptime
 
 val checker : Typeck_state.checker
 
 val lower_file :
   target:Va_base.Target.t ->
   name:string ->
-  ?user_modules:(string * string * bool * Hir.member list) list ->
-  ?include_tests:bool ->
   Va_syntax.Ast.file ->
   (Hir.module_, Va_base.Diagnostic.t list) result
 (** Prune builtin branches, resolve names, typecheck, produce typed HIR. *)

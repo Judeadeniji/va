@@ -14,7 +14,8 @@ let%expect_test "isolated parse -> hir -> mir -> llvm_ir" =
   [%expect
     {|
     (binary + (literal 1) (literal 2))
-    <hir-module>
+    (module main
+    (fn main (): i32 (block: i32 (: (literal 42) i32))))
     entry:
     target triple = "x86_64-unknown-linux-gnu"
 

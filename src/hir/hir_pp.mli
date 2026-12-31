@@ -3,7 +3,6 @@
     for HIR tests; not VA source. Spans are omitted. *)
 
 val ty_to_string : Hir.ty -> string
-val mismatch_pair : Hir.ty -> Hir.ty -> string * string
 val expr_to_string : Hir.expr -> string
 val stmt_to_string : Hir.stmt -> string
 val item_to_string : Hir.item -> string

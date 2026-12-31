@@ -1,69 +1,7 @@
 open Hir
 
 let join = String.concat " "
-
-(* Canonical defining paths display as their module basename: identity
-   is the full path, but diagnostics should read [nb.P], not a tmpdir. *)
-let rec demangle segment =
-  (* Type function instantiations are named [List$i32] internally;
-     diagnostics show the source form [List(i32)]. *)
-  let is_hash s =
-    String.length s = 8
-    && String.for_all
-         (fun c -> (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
-         s
-  in
-  match String.split_on_char '$' segment with
-  | [] | [ _ ] -> segment
-  | name :: hash :: args when is_hash hash && args <> [] ->
-      (* Cross-module instantiation [List$<module hash>$u8]: the hash
-         is module identity, not a type argument. *)
-      demangle (name ^ "$" ^ String.concat "$" args)
-  | owner :: method_name :: hash :: args when is_hash hash && args <> [] ->
-      (* Instantiated method [List$deinit$<module hash>$u8]. *)
-      owner ^ "." ^ demangle (method_name ^ "$" ^ String.concat "$" args)
-  | name :: args ->
-      let rec decode arg =
-        let strip prefix =
-          if String.starts_with ~prefix arg then
-            Some
-              (String.sub arg (String.length prefix)
-                 (String.length arg - String.length prefix))
-          else None
-        in
-        match strip "cslice_" with
-        | Some rest -> "[]const " ^ decode rest
-        | None -> (
-            match strip "slice_" with
-            | Some rest -> "[]" ^ decode rest
-            | None -> (
-                match strip "manyptr_" with
-                | Some rest -> "[*]" ^ decode rest
-                | None -> (
-                    match strip "opt_" with
-                    | Some rest -> "?" ^ decode rest
-                    | None -> (
-                        match strip "ptr_" with
-                        | Some rest -> "*" ^ decode rest
-                        | None ->
-                            if String.contains arg '_' then
-                              String.map
-                                (fun c -> if c = '_' then '.' else c)
-                                arg
-                            else arg))))
-      in
-      name ^ "(" ^ String.concat ", " (List.map decode args) ^ ")"
-
-let display_segment segment =
-  match String.rindex_opt segment '/' with
-  | None -> demangle segment
-  | Some i ->
-      let base = String.sub segment (i + 1) (String.length segment - i - 1) in
-      if String.ends_with ~suffix:".va" base then
-        String.sub base 0 (String.length base - 3)
-      else demangle base
-
-let path p = String.concat "." (List.map display_segment p)
+let path p = String.concat "." p
 
 let int_width = function
   | I8 -> "i8"
@@ -97,9 +35,7 @@ let rec ty_to_string = function
       "["
       ^ (match n with Some n -> string_of_int n | None -> "?")
       ^ "]" ^ ty_to_string t
-  | Ty_vec (t, n) -> "vec(" ^ ty_to_string t ^ ", " ^ string_of_int n ^ ")"
-  | Ty_tuple ts -> "[" ^ String.concat ", " (List.map ty_to_string ts) ^ "]"
-  | Ty_range t -> "range(" ^ ty_to_string t ^ ")"
+  | Ty_tuple ts -> "(" ^ join (List.map ty_to_string ts) ^ ")"
   | Ty_record fs ->
       "{"
       ^ join
@@ -129,7 +65,7 @@ let rec ty_to_string = function
   | Ty_join_handle t -> "thread.JoinHandle(" ^ ty_to_string t ^ ")"
   | Ty_literal s -> s
   | Ty_null -> "null"
-  | Ty_module p -> "(module " ^ display_segment p ^ ")"
+  | Ty_module p -> "(module " ^ p ^ ")"
   | Ty_type -> "type"
   | Ty_invalid -> "<invalid>"
 
@@ -164,7 +100,6 @@ let binop = function
   | Va_syntax.Ast.Gt -> ">"
   | Va_syntax.Ast.Ge -> ">="
   | Va_syntax.Ast.And -> "&&"
-  | Va_syntax.Ast.Is_type -> "is"
   | Va_syntax.Ast.Or -> "||"
 
 let assign_op = function
@@ -179,9 +114,6 @@ let assign_op = function
   | Va_syntax.Ast.Assign_bit_xor -> "^="
   | Va_syntax.Ast.Assign_shl -> "<<="
   | Va_syntax.Ast.Assign_shr -> ">>="
-  | Va_syntax.Ast.Assign_add_sat -> "+|="
-  | Va_syntax.Ast.Assign_sub_sat -> "-|="
-  | Va_syntax.Ast.Assign_mul_sat -> "*|="
 
 let call_kind = function
   | Call_normal -> "call"
@@ -189,59 +121,6 @@ let call_kind = function
   | Call_conversion -> "convert"
   | Call_method -> "method-call"
   | Call_fmt -> "fmt-call"
-
-(* Like [ty_to_string] but canonical paths keep their parent directory,
-   so same-basename modules from different directories stay distinct in
-   diagnostics ([a/p.P] versus [b/p.P]). *)
-let display_segment_qualified segment =
-  match String.rindex_opt segment '/' with
-  | None -> segment
-  | Some i -> (
-      let base = display_segment segment in
-      let dir = String.sub segment 0 i in
-      match String.rindex_opt dir '/' with
-      | None -> base
-      | Some j ->
-          String.sub dir (j + 1) (String.length dir - j - 1) ^ "/" ^ base)
-
-(* Like [ty_to_string] but canonical paths keep their parent directory,
-   so same-basename modules from different directories stay distinct in
-   diagnostics ([a/p.P] versus [b/p.P]). *)
-let display_segment_qualified segment =
-  match String.rindex_opt segment '/' with
-  | None -> segment
-  | Some i -> (
-      let base = display_segment segment in
-      let dir = String.sub segment 0 i in
-      match String.rindex_opt dir '/' with
-      | None -> base
-      | Some j ->
-          String.sub dir (j + 1) (String.length dir - j - 1) ^ "/" ^ base)
-
-let rec ty_to_string_qualified ty =
-  match ty with
-  | Ty_named p -> String.concat "." (List.map display_segment_qualified p)
-  | Ty_optional t -> "?" ^ ty_to_string_qualified t
-  | Ty_pointer t -> "*" ^ ty_to_string_qualified t
-  | Ty_slice (t, c) ->
-      "[]" ^ (if c then "const " else "") ^ ty_to_string_qualified t
-  | Ty_array (n, t) ->
-      "["
-      ^ (match n with Some n -> string_of_int n | None -> "?")
-      ^ "]" ^ ty_to_string_qualified t
-  | Ty_vec (t, n) ->
-      "vec(" ^ ty_to_string_qualified t ^ ", " ^ string_of_int n ^ ")"
-  | Ty_tuple ts ->
-      "(" ^ String.concat ", " (List.map ty_to_string_qualified ts) ^ ")"
-  | _ -> ty_to_string ty
-
-(* Display a pair of types for a mismatch: qualify both when the short
-   forms would look identical. *)
-let mismatch_pair expected found =
-  let e = ty_to_string expected and f = ty_to_string found in
-  if e = f && expected <> found then
-    (ty_to_string_qualified expected, ty_to_string_qualified found)
-  else (e, f)
 
 let rec expr_to_string e =
   let body =
@@ -281,7 +160,7 @@ let rec expr_to_string e =
             (List.map (fun (n, x) -> "(" ^ n ^ " " ^ expr_to_string x ^ ")") fs)
         ^ ")"
     | Expr_block b -> block_to_string b
-    | Expr_if (c, cap, t, e, _) ->
+    | Expr_if (c, cap, t, e) ->
         "(if " ^ expr_to_string c
         ^ (match cap with Some n -> " |" ^ n ^ "|" | None -> "")
         ^ " " ^ block_to_string t
@@ -300,16 +179,12 @@ let rec expr_to_string e =
         ^ expr_to_string c
         ^ (match cap with Some n -> " |" ^ n ^ "|" | None -> "")
         ^ " " ^ block_to_string b ^ ")"
-    | Expr_closure (sig_, params, _captures, b) ->
+    | Expr_closure (sig_, params, b) ->
         "(closure " ^ ty_to_string (Ty_fn sig_) ^ " ("
-        ^ join (List.map (fun (n, t, _) -> n ^ ": " ^ ty_to_string t) params)
+        ^ join (List.map (fun (n, t) -> n ^ ": " ^ ty_to_string t) params)
         ^ ") " ^ block_to_string b ^ ")"
-    | Expr_intrinsic (n, ty_arg, field, args) ->
+    | Expr_intrinsic (n, args) ->
         "(intrinsic @" ^ n
-        ^ (match ty_arg with
-          | Some t -> " (type " ^ ty_to_string t ^ ")"
-          | None -> "")
-        ^ (match field with Some f -> " " ^ f | None -> "")
         ^ (if args = [] then "" else " " ^ join (List.map expr_to_string args))
         ^ ")"
     | Expr_type t -> "(type " ^ ty_to_string t ^ ")"
@@ -352,7 +227,6 @@ and pattern_to_string p =
       ^ (if incl then "..=" else "..")
       ^ expr_to_string b ^ ")"
   | Pat_path p -> path p
-  | Pat_type t -> ty_to_string t
   | Pat_invalid -> "<invalid>"
 
 and arm_to_string a =
@@ -362,7 +236,7 @@ and arm_to_string a =
   ^ (if a.apayload = [] then ""
      else
        " |"
-       ^ join (List.map (fun (_, n, t) -> n ^ ": " ^ ty_to_string t) a.apayload)
+       ^ join (List.map (fun (n, t) -> n ^ ": " ^ ty_to_string t) a.apayload)
        ^ "|")
   ^ " " ^ block_to_string a.abody ^ ")"
 
@@ -402,9 +276,13 @@ and target_to_string = function
   | Target_expr e -> expr_to_string e
   | Target_pattern p -> pattern_to_string p
 
-and vis_to_string = function Private -> "" | Pub -> "pub "
+and vis_to_string = function
+  | Private -> ""
+  | Pub -> "pub "
+  | Pub_package -> "pub(package) "
 
 and binding_kind = function
+  | Bind_bare -> "bind"
   | Bind_const -> "const"
   | Bind_comptime_const -> "comptime-const"
   | Bind_var -> "var"
