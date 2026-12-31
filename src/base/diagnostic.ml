@@ -1,5 +1,20 @@
 type severity = Error | Warning | Note | Help
 
+(* A mechanical fix a tool may apply without asking: replace
+   [fix_span] with [fix_text], or with the source text of
+   [fix_from_span] when the replacement is a slice of the original
+   source (removing a redundant cast keeps its argument as written,
+   and the typechecker that proves the cast redundant does not hold
+   the source text). Exactly one of the two is set. Only fixes that
+   cannot change what the program does carry a payload; anything
+   that needs a choice stays a message. *)
+type fix = {
+  fix_title : string;
+  fix_span : Span.t;
+  fix_text : string option;
+  fix_from_span : Span.t option;
+}
+
 type t = {
   severity : severity;
   code : string;
@@ -8,18 +23,20 @@ type t = {
   label : string option;
   secondary : (Span.t * string) list;
   children : t list;
+  fix : fix option;
 }
 
 let make severity ?(code = "E0000") ?(span = Span.dummy) ?label
-    ?(secondary = []) ?(children = []) message =
-  { severity; code; message; span; label; secondary; children }
+    ?(secondary = []) ?(children = []) ?fix message =
+  { severity; code; message; span; label; secondary; children; fix }
 
-let error ?code ?span ?label ?secondary ?children message =
-  make Error ?code ?span ?label ?secondary ?children message
+let error ?code ?span ?label ?secondary ?children ?fix message =
+  make Error ?code ?span ?label ?secondary ?children ?fix message
 
-let warning ?code ?span ?label ?secondary ?children message =
-  make Warning ?code ?span ?label ?secondary ?children message
+let warning ?code ?span ?label ?secondary ?children ?fix message =
+  make Warning ?code ?span ?label ?secondary ?children ?fix message
 
+let with_fix d fix = { d with fix = Some fix }
 let note ?(code = "N0000") ?span message = make Note ~code ?span message
 let help ?(code = "H0000") ?span message = make Help ~code ?span message
 let with_label d label = { d with label = Some label }
@@ -225,10 +242,37 @@ let render_json ~file ~source d =
              (json_escape child.message))
          d.children)
   in
+  let lint_json =
+    match Lint_family.of_code d.code with
+    | Some f -> Printf.sprintf "\"%s\"" f.Lint_family.fname
+    | None -> "null"
+  in
+  let fix_json =
+    match d.fix with
+    | None -> "null"
+    | Some fix ->
+        let text_json =
+          match fix.fix_text with
+          | Some text -> Printf.sprintf "\"%s\"" (json_escape text)
+          | None -> "null"
+        in
+        let from_json =
+          match fix.fix_from_span with
+          | Some span ->
+              Printf.sprintf "{\"start\":%d,\"end\":%d}" span.Span.start_off
+                span.Span.end_off
+          | None -> "null"
+        in
+        Printf.sprintf
+          "{\"title\":\"%s\",\"start\":%d,\"end\":%d,\"replacement\":%s,\"replacement_from\":%s}"
+          (json_escape fix.fix_title)
+          fix.fix_span.Span.start_off fix.fix_span.Span.end_off text_json
+          from_json
+  in
   Printf.sprintf
-    "{\"schema\":1,\"severity\":\"%s\",\"code\":\"%s\",\"message\":\"%s\",\"spans\":%s,\"children\":[%s]}"
+    "{\"schema\":1,\"severity\":\"%s\",\"code\":\"%s\",\"lint\":%s,\"message\":\"%s\",\"spans\":%s,\"children\":[%s],\"fix\":%s}"
     (severity_string d.severity)
-    d.code (json_escape d.message) spans children_json
+    d.code lint_json (json_escape d.message) spans children_json fix_json
 
 (* D-DIA-2 registry: every emitted code has an explain entry. *)
 let registry =
@@ -483,6 +527,23 @@ let registry =
       "This cast converts a value to the type it already has, so it does \
        nothing. Remove the cast and use the value directly, or fix the type if \
        a conversion was intended." );
+    ( "W0003",
+      "This method uses the old name-prefixed definition. Define it        \
+       owner-qualified, for example `pub fn Owner.method(self: Owner)`, \
+       or        run `va fix` for an unambiguous conversion." );
+    ( "W0013",
+      "This name does not follow the naming conventions this package \
+       opted        into: snake_case for functions, variables, parameters, and \
+       fields,        CamelCase for types and variants, SCREAMING_SNAKE_CASE \
+       for constants.        Rename it, or allow the naming lint for this \
+       declaration." );
+    ( "W0014",
+      "This #[allow(...)] suppresses nothing, so it only hides future        \
+       warnings. Remove it, or fix the name it was meant to allow." );
+    ( "E0323",
+      "This #[allow(...)] names a warning family that does not exist, so \
+       it        would suppress nothing. Check the spelling against the family \
+       names        in the message above." );
     ( "W0001",
       "This is declared but never used. Remove it, or rename it with a leading \
        underscore like `_x` if it is intentional." );

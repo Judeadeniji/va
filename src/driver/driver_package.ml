@@ -36,6 +36,9 @@ type manifest = {
   maliases : (string * string) list;
   (* [alias] import shorthand: name -> long import target. An alias
      is only a shorter spelling; the target keeps its identity. *)
+  mlint : (string * Va_base.Lint_family.level) list;
+  (* [lint] section entries in written order: family name (or the
+     [lint] group) to level. Order matters, see Driver_lint_config. *)
   mwarnings : string list;
 }
 
@@ -239,6 +242,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       mbin = None;
       mlegacy_package_entry = None;
       maliases = [];
+      mlint = [];
       mwarnings = warnings;
     }
   in
@@ -267,6 +271,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
       let native_libs = ref [] in
       let default_target = ref None and supported_targets = ref [] in
       let check_targets = ref None in
+      let lint_entries = ref [] in
       let edit_distance a b =
         let la = String.length a and lb = String.length b in
         let prev = Array.init (lb + 1) (fun j -> j) in
@@ -445,8 +450,9 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
         error
           "error[E0202]: unsupported section %s in va.toml, so nothing in it \
            would take effect. Supported sections are [package], \
-           [dependencies], [alias], [link], [targets], and target-specific \
-           dependencies like [target.'cfg(os = \"linux\")'.dependencies]"
+           [dependencies], [alias], [link], [lint], [targets], and \
+           target-specific dependencies like [target.'cfg(os = \
+           \"linux\")'.dependencies]"
           header
       in
       let as_table header = function
@@ -599,6 +605,31 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
             | _ -> ())
           table.Driver_toml.entries
       in
+      let handle_lint table =
+        List.iter
+          (fun (key, value) ->
+            if not (Va_base.Lint_family.is_known_name key) then
+              error
+                "error[E0202]: unknown lint family `%s` in [lint] \
+                 in                  va.toml%s. Known families: %s"
+                key
+                (suggest key Va_base.Lint_family.names)
+                (String.concat ", " Va_base.Lint_family.names)
+            else
+              match as_string (Printf.sprintf "[lint] `%s`" key) value with
+              | None -> ()
+              | Some text -> (
+                  match Va_base.Lint_family.level_of_string text with
+                  | Some level -> lint_entries := (key, level) :: !lint_entries
+                  | None ->
+                      error
+                        "error[E0202]: [lint] `%s` in va.toml must \
+                         be                          \"allow\", \"warn\", \
+                         \"deny\", or \"forbid\", for                          \
+                         example %s = \"warn\""
+                        key key))
+          table.Driver_toml.entries
+      in
       let handle_package table =
         List.iter
           (fun (key, value) ->
@@ -686,6 +717,10 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
                           k section)
                     table.entries
               | None -> ())
+          | "lint", _ -> (
+              match as_table "lint" value with
+              | Some table -> handle_lint table
+              | None -> ())
           | "targets", _ -> (
               match as_table "targets" value with
               | Some table -> handle_targets table
@@ -722,6 +757,7 @@ let parse_manifest_text ?(target = Va_base.Target.default) text =
           mbin = !bin;
           mlegacy_package_entry = !legacy_entry;
           maliases = List.rev !aliases;
+          mlint = List.rev !lint_entries;
           mwarnings = List.rev !warnings;
         },
         List.rev !errors )

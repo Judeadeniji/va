@@ -90,6 +90,27 @@ let dependency_keys =
       "sha256 = \"0123abcd\"";
   ]
 
+let lint_keys =
+  let levels = [ "allow"; "warn"; "deny"; "forbid" ] in
+  key "lint" (Enum levels)
+    "Level for every lint family at once. Entries apply in the order      \
+     written, so a family named after this line overrides the group, and      \
+     a group line after a family overrides that family."
+    "lint = \"warn\""
+  :: List.map
+       (fun f ->
+         key f.Va_base.Lint_family.fname (Enum levels)
+           (f.Va_base.Lint_family.fdoc
+          ^ " Level: allow silences it, warn reports a warning, \
+             deny               reports an error, forbid reports an error a \
+             local               #[allow(...)] cannot lower."
+           ^
+           if f.Va_base.Lint_family.fdefault = Va_base.Lint_family.Allow then
+             " Off by default: this family is opt-in only."
+           else "")
+           (f.Va_base.Lint_family.fname ^ " = \"warn\""))
+       Va_base.Lint_family.families
+
 let sections =
   [
     {
@@ -168,6 +189,18 @@ let sections =
         ];
       sdynamic = None;
       sdeprecated = Some "rename the section to [link]";
+    };
+    {
+      sname = "lint";
+      sdoc =
+        "Lint levels for this package. Each key is a lint family and \
+         each          value is allow, warn, deny, or forbid. Naming \
+         conventions are off          unless this section turns them on. \
+         Command-line -W flags override          this section.";
+      sexample = "[lint]\nnaming = \"warn\"\nunused = \"deny\"";
+      skeys = lint_keys;
+      sdynamic = None;
+      sdeprecated = None;
     };
     {
       sname = "targets";
