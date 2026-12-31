@@ -29,6 +29,8 @@ let attr_name_args (attr : Ast.attribute) =
       | Ast.Expr_name [ id ] -> Some (id.name, a.espan)
       | Ast.Expr_type { Ast.tdesc = Ast.Ty_name [ id ]; _ } ->
           Some (id.name, a.espan)
+      (* [unreachable] is a keyword expression, and also a family. *)
+      | Ast.Expr_unreachable -> Some ("unreachable", a.espan)
       | _ -> None)
     attr.aargs
 

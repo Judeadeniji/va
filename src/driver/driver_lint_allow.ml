@@ -26,6 +26,7 @@ let records_of_attrs item_span (attrs : Ast.attribute list) =
               | Ast.Expr_name [ id ] -> Some (id.name, a.espan)
               | Ast.Expr_type { Ast.tdesc = Ast.Ty_name [ id ]; _ } ->
                   Some (id.name, a.espan)
+              | Ast.Expr_unreachable -> Some ("unreachable", a.espan)
               | _ -> None)
             attr.aargs
         in

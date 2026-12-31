@@ -9,10 +9,17 @@
   $ printf 'fn main(): i32 { var unused: i64 = 5\n    return 0 }\n' > lint.va
   $ ../../src/main.exe lint lint.va
   lint.va:1: error[W0001]: unused variable `unused`
+  [1]
   $ printf 'fn main(): i32 { var x = 5\n    if x == x { return x }\n    return x }\n' > lint2.va
   $ ../../src/main.exe lint lint2.va
   lint2.va:1: warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
   lint2.va:2: error[W0013]: this compares a value with itself, so it is always true unless the value is NaN; if this is a NaN test write `x != x` or use `math.is_nan(x)`, otherwise fix one side
+  [1]
+  $ printf '#[allow(unreachable)]\nfn dead(): i32 {\n    return 1\n    return 2\n}\nfn main(): i32 { return dead() }\n' > dead.va
+  $ ../../src/main.exe check dead.va; echo $?
+  0
+  $ ../../src/main.exe lint dead.va; echo $?
+  0
   $ ../../src/main.exe lint --check lint2.va > /dev/null; echo $?
   1
   $ ../../src/main.exe check -Wno-self_comparison -Wno-needless_var lint2.va; echo $?
@@ -36,10 +43,18 @@
   exit=0
   $ printf 'fn main(): i32 { var x: i64 = 5\n    var y = i64(x)\n    y = y\n    return i32(y) }\n' > fixable.va
   $ ../../src/main.exe lint --fix fixable.va; echo "exit=$?"; cat fixable.va
-  applied 2 lint fixes in fixable.va
+  applied 3 lint fixes in fixable.va
+  fixable.va:2: warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
   exit=0
-  fn main(): i32 { var x: i64 = 5
+  fn main(): i32 { const x: i64 = 5
       var y = x
+      
+      return i32(y) }
+  $ ../../src/main.exe lint --fix fixable.va; echo "exit=$?"; cat fixable.va
+  applied 1 lint fix in fixable.va
+  exit=0
+  fn main(): i32 { const x: i64 = 5
+      const y = x
       
       return i32(y) }
   $ ../../src/main.exe lint --json lintpkg/main.va | grep -o '"lint":"[a-z_]*"'
