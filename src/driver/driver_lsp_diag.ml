@@ -472,6 +472,7 @@ and load_module_uncached ctx ~stack ~depth ~file ~canonical source =
                     let unused =
                       if depth = 0 then
                         Driver_unused.unused_warnings_of_file facts.parsed
+                        @ Driver_lint.lint_warnings_of_file facts.parsed
                       else []
                     in
                     let loaded = { hir; flat; mir_warnings; unused } in

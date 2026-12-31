@@ -71,7 +71,7 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
               (* Unreachable code greys out in the editor, and the
                  diverging statement rides along as related
                  information when the compiler named one. *)
-              @ (if d.code = "W0503" || d.code = "E0503" then
+              @ (if List.mem d.code [ "W0503"; "E0503"; "W0001"; "W0004" ] then
                    [ ("tags", JArr [ JNum 1.0 ]) ]
                  else [])
               @

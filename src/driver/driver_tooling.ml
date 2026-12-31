@@ -85,66 +85,24 @@ let doc config =
               print_endline "</body></html>"))
 
 let lint_source path source =
-  (* L0001 unused binding: name bound but never referenced again. *)
-  let lines = String.split_on_char '\n' source in
-  let warnings = ref [] in
-  List.iteri
-    (fun i line ->
-      let trimmed = String.trim line in
-      let binding_name =
-        let prefixes = [ "var "; "const "; "comptime const " ] in
-        List.find_map
-          (fun prefix ->
-            let idx =
-              let n = String.length prefix and h = String.length trimmed in
-              let rec go i =
-                if i + n > h then None
-                else if String.sub trimmed i n = prefix then Some i
-                else go (i + 1)
-              in
-              go 0
-            in
-            match idx with
-            | Some idx ->
-                let rest =
-                  String.sub trimmed
-                    (idx + String.length prefix)
-                    (String.length trimmed - idx - String.length prefix)
-                in
-                let name =
-                  String.split_on_char ' ' rest
-                  |> List.hd |> String.split_on_char ':' |> List.hd
-                  |> String.split_on_char '=' |> List.hd |> String.trim
-                in
-                if name = "" || String.starts_with ~prefix:"_" name then None
-                else Some name
-            | None -> None)
-          prefixes
-      in
-      match binding_name with
-      | Some name ->
-          let uses =
-            List.fold_left
-              (fun acc l ->
-                if
-                  String.split_on_char ' ' l
-                  |> List.exists (fun w ->
-                      String.trim w = name
-                      || String.starts_with ~prefix:(name ^ ".") (String.trim w)
-                      || String.starts_with ~prefix:(name ^ "(") (String.trim w)
-                      || String.starts_with ~prefix:(name ^ "[") (String.trim w))
-                then acc + 1
-                else acc)
-              0 lines
-          in
-          if uses <= 1 then
-            warnings :=
-              Printf.sprintf "%s:%d: warning[L0001]: unused variable `%s`" path
-                (i + 1) name
-              :: !warnings
-      | None -> ())
-    lines;
-  List.rev !warnings
+  let target = Target.default in
+  let diags =
+    Driver_unused.unused_warnings target source
+    @ Driver_lint.lint_warnings target source
+  in
+  let line_of offset =
+    let rec count i line =
+      if i >= offset || i >= String.length source then line
+      else count (i + 1) (if source.[i] = '\n' then line + 1 else line)
+    in
+    count 0 1
+  in
+  List.map
+    (fun (d : Diagnostic.t) ->
+      Printf.sprintf "%s:%d: warning[%s]: %s" path
+        (line_of d.span.Span.start_off)
+        d.code d.message)
+    diags
 
 let lint config =
   match config.Cli.source with

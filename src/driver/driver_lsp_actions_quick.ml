@@ -48,9 +48,11 @@ let unused_fix ctx (d : Diagnostic.t) =
       else if
         starts_with "unused constant" d.message
         || starts_with "unused parameter" d.message
+        || starts_with "unused variable" d.message
       then
         let kind =
           if starts_with "unused constant" d.message then "constant"
+          else if starts_with "unused variable" d.message then "variable"
           else "parameter"
         in
         [

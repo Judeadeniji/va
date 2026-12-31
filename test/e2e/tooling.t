@@ -8,7 +8,7 @@
   [{"name":"inc","kind":"fn","doc":"/// Adds one."},{"name":"main","kind":"fn","doc":""}]
   $ printf 'fn main(): i32 { var unused: i32 = 5\n    return 0 }\n' > lint.va
   $ ../../src/main.exe lint lint.va
-  lint.va:1: warning[L0001]: unused variable `unused`
+  lint.va:1: warning[W0001]: unused variable `unused`
   $ ../../src/main.exe new demo
   created package demo
   next: cd demo && va run

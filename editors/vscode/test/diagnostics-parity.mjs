@@ -507,6 +507,23 @@ fn main(): i32 { return 0 }
     code: "W0503",
     lspCount: 1,
   },
+  {
+    name: "control-flow lint warnings match va check",
+    files: {
+      "main.va": `fn main(): i32 {
+    var unused_local = 5
+    var x = 1
+    x = 2
+    if true { x = 3 }
+    return x
+}
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0001",
+    lspCount: 3,
+  },
 ];
 
 for (const testCase of cases) {
