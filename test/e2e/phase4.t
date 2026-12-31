@@ -117,3 +117,47 @@ No libc linkage.
   $ ../../src/main.exe build main.va
   $ if command -v readelf >/dev/null 2>&1; then readelf -l ./main | grep -q INTERP || echo "no libc: yes"; fi
   no libc: yes
+
+Float literals are bit-exact at their declared width: f32 decimals
+round to binary32 (including subnormal, overflow to infinity,
+negative zero, hex form, globals, and vec lanes), f64 unchanged.
+
+  $ cat > f32lit.va <<'EOF'
+  > const G: f32 = 0.1
+  > fn bits32(x: f32): u32 {
+  >     const b: u32 = @bit_cast(x)
+  >     return b
+  > }
+  > fn bits64(x: f64): u64 {
+  >     const b: u64 = @bit_cast(x)
+  >     return b
+  > }
+  > fn main(): i32 {
+  >     const a: f32 = 0.1
+  >     const b: f32 = -0.1
+  >     const c: f32 = 1e-40
+  >     const d: f32 = 1e40
+  >     const e: f32 = -0.0
+  >     const h: f32 = 0x1.99999ap-4
+  >     const k: f32 = 1.6666586697e-01
+  >     const v = vec(f32, 4) { 0.1, -0.1, 1e-40, 2.5 }
+  >     var xs: [4]f32 = [0.0, 0.0, 0.0, 0.0]
+  >     @vec_store(xs[0..4], 0, v)
+  >     const g: f64 = 0.1
+  >     if bits32(a) != u32(0x3dcccccd) { return 1 }
+  >     if bits32(b) != u32(0xbdcccccd) { return 2 }
+  >     if bits32(c) != u32(0x000116c2) { return 3 }
+  >     if bits32(d) != u32(0x7f800000) { return 4 }
+  >     if bits32(e) != u32(0x80000000) { return 5 }
+  >     if bits32(h) != u32(0x3dcccccd) { return 6 }
+  >     if bits32(k) != u32(0x3e2aaa75) { return 7 }
+  >     if bits32(xs[0]) != u32(0x3dcccccd) { return 8 }
+  >     if bits32(xs[1]) != u32(0xbdcccccd) { return 9 }
+  >     if bits32(xs[2]) != u32(0x000116c2) { return 10 }
+  >     if bits32(G) != u32(0x3dcccccd) { return 11 }
+  >     if bits64(g) >> 32 != u64(0x3fb99999) { return 12 }
+  >     return 42
+  > }
+  > EOF
+  $ ../../src/main.exe run f32lit.va; echo "exit=$?"
+  exit=42

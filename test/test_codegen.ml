@@ -224,3 +224,21 @@ fn main(): i32 { return i32(plain(1) + boom()) }|}
     (count_occurrences ~needle:"load i32, ptr @__va_panic_flag"
        (fn_body ll "va.helper"));
   [%expect {| plain_flag_loads=1 helper_flag_loads=2 |}]
+
+(* An f32 literal rounds to binary32 before emission: LLVM spells a
+   float constant as the f32 value widened exactly to f64, and
+   rejects the parsed decimal's raw f64 pattern in a float slot. *)
+let%expect_test "codegen f32 literal constant width" =
+  check "f32-literal"
+    "fn main(): i32 { const x: f32 = 0.1\n\
+    \ const y: f64 = 0.1\n\
+    \ if x > 0.0 && y > 0.0 { return 42 }\n\
+    \ return 7 }"
+    [
+      "float 0x3FB99999A0000000";
+      "double 0x3FB999999999999A";
+      "float 0x3FB999999999999A";
+    ];
+  [%expect
+    {|
+    f32-literal ub_free=true [float 0x3FB99999A0000000]=true [double 0x3FB999999999999A]=true [float 0x3FB999999999999A]=false |}]

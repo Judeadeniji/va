@@ -119,7 +119,16 @@ let const_operand st (v : Mir.value) kind text =
       match float_of_string_opt s with
       | Some f ->
           (* Exact LLVM hex float; decimal printing loses precision
-             and exponent form without a dot is invalid LLVM. *)
+             and exponent form without a dot is invalid LLVM. An f32
+             literal must first round to binary32: LLVM spells a
+             float constant as the 16-hex-digit pattern of that f32
+             value widened exactly to f64, and rejects the raw f64
+             pattern of the parsed decimal in a float slot. *)
+          let f =
+            if v.Mir.vty = Hir.Ty_float 32 then
+              Int32.float_of_bits (Int32.bits_of_float f)
+            else f
+          in
           Printf.sprintf "0x%016LX" (Int64.bits_of_float f)
       | None -> s)
   | Hir.Lit_string | Hir.Lit_raw_string | Hir.Lit_fenced_string -> (
