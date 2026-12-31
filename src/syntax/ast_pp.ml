@@ -42,7 +42,11 @@ and field f =
     @ [ ty f.Ast.fty ])
 
 and attribute a =
-  paren "attr" (a.Ast.aname.Ast.name :: List.map expr a.Ast.aargs)
+  paren "attr"
+    ((a.Ast.aname.Ast.name :: List.map expr a.Ast.aargs)
+    @ List.map
+        (fun (key, e) -> paren "named" [ key.Ast.name; expr e ])
+        a.Ast.anamed)
 
 and param p =
   let head =

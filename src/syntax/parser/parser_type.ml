@@ -416,21 +416,37 @@ and parse_attributes ps st =
         S.skip_newlines st;
         let aname = S.expect_ident st "an attribute name after `#[`" in
         S.skip_newlines st;
-        let aargs =
+        let aargs, anamed =
           if S.eat_punct st Token.LParen then (
-            let rec args acc =
+            let rec args pos named =
               S.skip_newlines st;
-              if S.at_punct st Token.RParen then List.rev acc
+              if S.at_punct st Token.RParen then (List.rev pos, List.rev named)
               else
-                let e = ps.S.p_expr st 0 in
+                (* A named argument [key = value]: an identifier directly
+                   followed by [=]. [==] is a different token, so a
+                   positional comparison expression is never captured. *)
+                let pos, named =
+                  match (S.peek_kind st, S.peek2_kind st) with
+                  | Token.Ident, Token.Punct Token.Eq ->
+                      let key =
+                        S.expect_ident st "an attribute argument name"
+                      in
+                      ignore (S.advance st);
+                      S.skip_newlines st;
+                      let e = ps.S.p_expr st 0 in
+                      (pos, (key, e) :: named)
+                  | _ ->
+                      let e = ps.S.p_expr st 0 in
+                      (e :: pos, named)
+                in
                 S.skip_newlines st;
-                if S.eat_punct st Token.Comma then args (e :: acc)
-                else List.rev (e :: acc)
+                if S.eat_punct st Token.Comma then args pos named
+                else (List.rev pos, List.rev named)
             in
-            let a = args [] in
+            let a = args [] [] in
             ignore (S.expect_punct st Token.RParen "`)` after attribute");
             a)
-          else []
+          else ([], [])
         in
         S.skip_newlines st;
         let close = S.peek st in
@@ -439,6 +455,7 @@ and parse_attributes ps st =
           {
             Ast.aname;
             aargs;
+            anamed;
             aspan = S.span_join open_tok.Token.span close.Token.span;
           }
         in

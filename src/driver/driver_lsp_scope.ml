@@ -357,7 +357,9 @@ let analyze target text =
     (List.fold_left bind venv names, tenv)
   and item_nested (venv, tenv) (item : A.item) =
     List.iter
-      (fun (attr : A.attribute) -> List.iter (expr (venv, tenv)) attr.aargs)
+      (fun (attr : A.attribute) ->
+        List.iter (expr (venv, tenv)) attr.aargs;
+        List.iter (fun (_, e) -> expr (venv, tenv) e) attr.anamed)
       item.iattrs;
     match item.idesc with
     | A.Item_fn f ->

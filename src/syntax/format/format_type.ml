@@ -26,24 +26,36 @@ let attribute p st (attr : Ast.attribute) =
     in
     scan attr.Ast.aname.Ast.nspan.Span.end_off
   in
+  let entries =
+    List.map
+      (fun e ->
+        {
+          T.start = e.Ast.espan.Span.start_off;
+          end_ = e.Ast.espan.Span.end_off;
+          build = (fun () -> p.T.expr st ~ctx:0 e);
+        })
+      attr.Ast.aargs
+    @ List.map
+        (fun (key, e) ->
+          {
+            T.start = key.Ast.nspan.Span.start_off;
+            end_ = e.Ast.espan.Span.end_off;
+            build =
+              (fun () -> D.text (key.Ast.name ^ " = ") ^^ p.T.expr st ~ctx:0 e);
+          })
+        attr.Ast.anamed
+  in
   let args =
-    match attr.Ast.aargs with
+    match entries with
     | [] ->
         if has_parens then
           T.comma_list st ~open_:"(" ~close:")" ~pad:false
             ~after_off:attr.Ast.aname.Ast.nspan.Span.end_off ~close_char:')' []
         else D.empty
-    | args ->
+    | _ ->
         T.comma_list st ~open_:"(" ~close:")" ~pad:false
           ~after_off:attr.Ast.aname.Ast.nspan.Span.end_off ~close_char:')'
-          (List.map
-             (fun e ->
-               {
-                 T.start = e.Ast.espan.Span.start_off;
-                 end_ = e.Ast.espan.Span.end_off;
-                 build = (fun () -> p.T.expr st ~ctx:0 e);
-               })
-             args)
+          entries
   in
   D.text "#["
   ^^ T.inline_before st attr.Ast.aname.Ast.nspan.Span.start_off

@@ -16,7 +16,15 @@ type doc = { dtext : string; dstyle : Token.doc_style; dspan : Span.t }
 (** A [///] or [/** ... */] documentation comment (D-SYN-3), attached to the
     following declaration. [dtext] is the raw lexeme. *)
 
-type attribute = { aname : ident; aargs : expr list; aspan : Span.t }
+type attribute = {
+  aname : ident;
+  aargs : expr list;
+  anamed : (ident * expr) list;
+      (** Named arguments [#[name(key = value)]]; the value is kept as an
+          expression, so [using = [close]] carries a list of name expressions
+          with their spans. *)
+  aspan : Span.t;
+}
 (** [#[name]] or [#[name(args)]] (Q-SYN-4). Arguments are kept as expressions;
     which attributes exist and what they accept is validated after parsing. *)
 
