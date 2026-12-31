@@ -8,6 +8,7 @@ const collections = @import("collections")
 // each growth step for a List(i64), then the same for a String.
 fn main(): void | error {
     var state = heap.gpa()
+    defer unsafe { _ = state.deinit() }
     var alloc = state.allocator()
     var xs: collections.List(i64) = collections.List(i64).init(alloc)
     var last_cap: usize = 0
@@ -31,6 +32,5 @@ fn main(): void | error {
     }
     fmt.println("string len {} cap_bytes {} retained_bytes {}", [s.len(), s.cap(), s.retained_bytes()])?
     unsafe { s.deinit() }
-    unsafe { state.deinit() }
     return
 }

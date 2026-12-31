@@ -5,6 +5,7 @@ const mem = @import("mem")
 const heap = @import("heap")
 fn main(): void | error {
   var state = heap.gpa()
+  defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var total: i64 = 0
   for i in 0..500000 {

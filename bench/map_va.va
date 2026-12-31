@@ -5,6 +5,7 @@ const heap = @import("heap")
 const collections = @import("collections")
 fn main(): void | error {
   var state = heap.gpa()
+  defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
   const eq = fn(a: i64, b: i64): bool { return a == b }

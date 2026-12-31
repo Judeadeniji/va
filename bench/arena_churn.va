@@ -6,6 +6,7 @@ const heap = @import("heap")
 fn main(): void | error {
   var pages = heap.page()
   var arena = heap.arena(pages, 1048576)?
+  defer unsafe { arena.deinit() }
   var alloc = arena.allocator()
   var total: i64 = 0
   for i in 0..500000 {

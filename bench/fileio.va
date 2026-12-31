@@ -8,6 +8,7 @@ const heap = @import("heap")
 fn main(): void | error {
   const bd = backdrop.root()
   var state = heap.gpa()
+  defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var buf = mem.alloc_slice(u8, alloc, 65536)?
   for i in 0..65536 { buf[i] = u8(i % 251) }

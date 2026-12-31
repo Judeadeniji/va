@@ -6,6 +6,7 @@ const heap = @import("heap")
 const string = @import("string")
 fn main(): void | error {
   var state = heap.gpa()
+  defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var buf = mem.alloc_slice(u8, alloc, 65536)?
   const pat = mem.bytes_from_str("hello va, this is plain ascii text. ")

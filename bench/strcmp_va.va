@@ -6,6 +6,7 @@ const heap = @import("heap")
 const string = @import("string")
 fn main(): void | error {
   var state = heap.gpa()
+  defer unsafe { _ = state.deinit() }
   var alloc = state.allocator()
   var buf = mem.alloc_slice(u8, alloc, 4096)?
   for i in 0..4096 { buf[i] = u8(97 + (i % 26)) }
