@@ -253,13 +253,6 @@ fn work(): i32 | FileError {
       store %x.0, %v6
       %v7: i32 = load %x.0
       %v8: (i32 | FileError) = make_error_union %v7, ok
-      %v9: bool = is_error %v8
-      branch %v9, bb3(), bb4()
-    bb3 return.err:
-      %v10: (fn (): void) = fn_ref cleanup
-      %v11: void = call %v10()
-      return %v8
-    bb4 return.ok:
       return %v8
     }
     |}]

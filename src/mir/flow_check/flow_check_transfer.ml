@@ -546,14 +546,18 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
     | Mir.Addr_of slot ->
         let ss = slot_state st slot.Mir.sid in
         (match ss.oblig with
-        | Consumed when must_consume ctx slot.Mir.sty && not ss.deferred ->
+        | Consumed
+          when Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty
+               && not ss.deferred ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf
                     "`%s` was already moved or finished, so this %s cannot be \
                      used again"
                     slot.Mir.sname (ty_name slot.Mir.sty)))
-        | _ when ss.deferred && must_consume ctx slot.Mir.sty ->
+        | _
+          when ss.deferred
+               && Mir.contains_allocator_owner_ty_in ctx.decls slot.Mir.sty ->
             report ctx
               (diag "E0502" span
                  (Printf.sprintf

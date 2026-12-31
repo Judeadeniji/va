@@ -34,9 +34,9 @@ fn bad(): void {
   [%expect
     {|
     leaked handle:
-    E0501: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
+    E0501: `handle` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
     conditional consume:
-    E0501: `call` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
+    E0501: `handle` is never finished on the exit path. Finish this thread.JoinHandle(i32) exactly once, for example with `join()`, `detach()`, or `close()`
     joined handle ok:
     ok
     use after detach:
@@ -100,9 +100,9 @@ fn bad(): void {
   [%expect
     {|
     leaked cancel source:
-    E0501: `elem` is never finished on the exit path. Finish this backdrop.CancelSource exactly once, for example with `join()`, `detach()`, or `close()`
+    E0501: `src` is never finished on the exit path. Finish this backdrop.CancelSource exactly once, for example with `join()`, `detach()`, or `close()`
     leaked owned backdrop:
-    E0501: `elem` is never finished on the exit path. Finish this backdrop.OwnedBackdrop exactly once, for example with `join()`, `detach()`, or `close()`
+    E0501: `owned` is never finished on the exit path. Finish this backdrop.OwnedBackdrop exactly once, for example with `join()`, `detach()`, or `close()`
     deferred closes and clone ok:
     ok
     use after owned close:
@@ -228,7 +228,7 @@ fn good(): void {
   [%expect
     {|
     struct handle leak:
-    E0501: `record` is never finished on the exit path. Finish this Box exactly once, for example with `join()`, `detach()`, or `close()`
+    E0501: `box` is never finished on the exit path. Finish this Box exactly once, for example with `join()`, `detach()`, or `close()`
     param struct handle leak:
     E0501: `box` is never finished on the exit path. Finish this Box exactly once, for example with `join()`, `detach()`, or `close()`
     global handle store:

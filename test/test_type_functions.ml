@@ -211,7 +211,7 @@ fn main(): i32 {
     narrowed join consumed:
     ok
     dropped handle in union:
-    E0501: `coerce` is never finished on the exit path. Finish this (thread.JoinHandle(i32) | i32) exactly once, for example with `join()`, `detach()`, or `close()`
+    E0501: `x` is never finished on the exit path. Finish this (thread.JoinHandle(i32) | i32) exactly once, for example with `join()`, `detach()`, or `close()`
     slice member escape:
     E0510: `slice.tmp` points into the current function call and cannot escape via return value, because it would dangle after the function returns. Return a copy, or allocate it somewhere that lives longer
     |}]
