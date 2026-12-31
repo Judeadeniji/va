@@ -185,6 +185,7 @@ fn main(): void | error {
     fmt.println("align {} pow2 {}", [mem.align_up(13, 8), mem.is_power_of_two(8)])?
 
     var arena = heap.arena(alloc, 128)?
+    errdefer unsafe { arena.deinit() }
     var aalloc = arena.allocator()
     const block = mem.alloc_bytes(aalloc, 32, 8)?
     _ = block
@@ -263,8 +264,10 @@ const heap = @import("heap")
 fn main(): void | error {
     var pages = heap.page()
     var state = heap.gpa()
+    errdefer unsafe { _ = state.deinit() }
     var alloc = state.allocator()
     var dbg = heap.debug(alloc)
+    errdefer unsafe { _ = dbg.deinit() }
     var dalloc = dbg.allocator()
     var xs = mem.alloc_slice(i32, dalloc, 4)?
     xs[0] = 40
@@ -361,6 +364,7 @@ const collections = @import("collections")
 fn main(): void | error {
     var storage: [8192]u8
     var fixed = heap.fixed(storage[0..8192])
+    defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
 
     var xs: collections.List(i32) = collections.List(i32).init(alloc)
@@ -461,6 +465,7 @@ fn main(): void | error {
 
     var storage: [1024]u8
     var fixed = heap.fixed(storage[0..1024])
+    defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     var owned = collections.String.init(alloc)
     owned.push_str("owned")?
@@ -589,6 +594,7 @@ const collections = @import("collections")
 fn main(): void | error {
     var storage: [16384]u8
     var fixed = heap.fixed(storage[0..16384])
+    defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     const hash = fn(k: i64): u64 { return u64(k) *% 11400714819323198485 }
     const eq = fn(a: i64, b: i64): bool { return a == b }
