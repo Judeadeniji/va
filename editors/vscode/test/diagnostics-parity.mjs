@@ -613,6 +613,137 @@ fn main(): void | error {
     lspCount: 1,
   },
   {
+    // The exact user repro: annotated generic instantiation from an
+    // imported function, unknown method. CLI and LSP must agree on
+    // code, message, and range.
+    name: "unknown method on annotated List from read_file",
+    files: {
+      "main.va": `const fs = @import("fs")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const collections = @import("collections")
+const fmt = @import("fmt")
+fn main(): void | error {
+    const bd = backdrop.root()
+    var gpa = heap.gpa()
+    const alloc = gpa.allocator()
+    var content: collections.List(u8) = fs.read_file(bd, alloc, "./main.va")?
+    defer unsafe {
+        content.deinit()
+        gpa.deinit()
+    }
+    fmt.println("{}", [content.as_str()])?
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "type collections.List(u8) has no field `as_str`",
+    lspCount: 1,
+    range: { start: { line: 14, character: 23 }, end: { line: 14, character: 37 } },
+  },
+  {
+    name: "unknown method on inferred List from read_file",
+    files: {
+      "main.va": `const fs = @import("fs")
+const heap = @import("heap")
+const backdrop = @import("backdrop")
+const fmt = @import("fmt")
+fn main(): void | error {
+    const bd = backdrop.root()
+    var gpa = heap.gpa()
+    const alloc = gpa.allocator()
+    var content = fs.read_file(bd, alloc, "./main.va")?
+    defer unsafe {
+        content.deinit()
+        gpa.deinit()
+    }
+    fmt.println("{}", [content.as_str()])?
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "type collections.List(u8) has no field `as_str`",
+    lspCount: 1,
+  },
+  {
+    name: "unknown method on alias-constructed Bytes",
+    files: {
+      "main.va": `const collections = @import("collections")
+const heap = @import("heap")
+fn main(): void | error {
+    var gpa = heap.gpa()
+    var bytes = collections.Bytes.init(gpa.allocator())
+    defer unsafe {
+        bytes.deinit()
+        gpa.deinit()
+    }
+    _ = bytes.as_str()
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "type collections.List(u8) has no field `as_str`",
+    lspCount: 1,
+  },
+  {
+    name: "unknown field on plain struct",
+    files: {
+      "main.va": `struct Point { x: i32, y: i32 }
+fn main(): i32 {
+    const p = Point { x: 1, y: 2 }
+    return p.nope
+}
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "type Point has no field `nope`",
+    lspCount: 1,
+    range: { start: { line: 3, character: 11 }, end: { line: 3, character: 17 } },
+  },
+  {
+    name: "unknown field in generic template instantiation",
+    files: {
+      "main.va": `fn get(T: type, v: T): i32 {
+    return v.nope
+}
+fn main(): i32 { return get(i32, 3) }
+`,
+    },
+    entry: "main.va",
+    expect: "error",
+    code: "E0203",
+    includes: "type i32 has no field `nope`",
+    lspCount: 1,
+  },
+  {
+    // va check prunes test bodies; va test and the editor both
+    // report the unknown field, so this is LSP-error parity with
+    // va test, not with va check.
+    name: "unknown field in test body",
+    files: {
+      "main.va": `struct Point { x: i32, y: i32 }
+fn main(): i32 { return 0 }
+test "t" {
+    const p = Point { x: 1, y: 2 }
+    assert(p.nope == 1, "x")
+}
+`,
+    },
+    entry: "main.va",
+    expect: "lsp-error",
+    code: "E0203",
+    includes: "type Point has no field `nope`",
+    lspCount: 1,
+  },
+  {
     name: "unused allow warning matches va check",
     files: {
       "main.va": `#[allow(shadow)]
@@ -658,6 +789,14 @@ for (const testCase of cases) {
           JSON.stringify(diagnostics[0].tags ?? []) ===
             JSON.stringify(testCase.tags)),
       JSON.stringify(diagnostics),
+    );
+  } else if (testCase.expect === "lsp-error") {
+    check(
+      `${testCase.name}: LSP error parity with va test`,
+      errors.length === testCase.lspCount &&
+        errors[0].code === testCase.code &&
+        errors[0].message.includes(testCase.includes),
+      errors.map((d) => `${d.code} ${d.message}`).join("; "),
     );
   } else {
     check(
@@ -767,6 +906,36 @@ for (const entry of corpus) {
       (d) => d.length === 0,
     );
     check("republish: importer clears when dependency is fixed", fixed.length === 0);
+  } finally {
+    await client.close();
+  }
+}
+
+// Published diagnostics carry the document version they were
+// computed from, so a client can drop a stale publish instead of
+// clearing fresh squiggles. Edit a clean file into the unknown
+// method error and check both publishes are stamped.
+{
+  const dir = join(scratch, "version-stamp");
+  mkdirSync(dir, { recursive: true });
+  const main = join(dir, "main.va");
+  const good = "struct Point { x: i32 }\nfn main(): i32 {\n    const p = Point { x: 1 }\n    return p.x\n}\n";
+  writeFileSync(main, good);
+  const client = new LspClient(vaBin, dir);
+  try {
+    await client.initialize(dir);
+    const uri = client.open(main);
+    await client.diagnosticsFor(uri, 1);
+    const first = client.published.filter((p) => p.uri === uri).at(-1);
+    check("version stamp: open publish carries version 1", first.version === 1, JSON.stringify(first));
+    client.change(main, good.replace("p.x", "p.nope"), 2);
+    const broken = await client.waitForDiagnostics(uri, (d) => d.length === 1);
+    const second = client.published.filter((p) => p.uri === uri).at(-1);
+    check(
+      "version stamp: edit publish carries version 2 with E0203",
+      second.version === 2 && broken[0].code === "E0203",
+      JSON.stringify(second),
+    );
   } finally {
     await client.close();
   }
