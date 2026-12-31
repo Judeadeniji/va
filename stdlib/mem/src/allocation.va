@@ -16,7 +16,7 @@ pub fn alloc_bytes(alloc: allocator.Allocator, len: usize, align: usize): [*]u8 
 pub fn alloc_bytes_uninit(alloc: allocator.Allocator, len: usize, align: usize): [*]u8 | allocator.AllocError {
     if !allocator.is_power_of_two(align) { return allocator.AllocError.InvalidAlignment }
     if len == 0 {
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     const result = unsafe { allocator.allocator_raw_alloc(alloc, len, align) }
@@ -44,7 +44,7 @@ pub fn resize_bytes(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usi
     if !resize_bytes_raw(alloc, buf, old, new, align) { return false }
     if new > old {
         const base: usize = unsafe { @ptr_cast(buf) }
-        var grown: [*]u8 = unsafe { @ptr_cast(base + old) }
+        const grown: [*]u8 = unsafe { @ptr_cast(base + old) }
         allocator.zero_bytes(grown, new - old)
     }
     return true
@@ -54,7 +54,7 @@ fn remap_bytes_raw(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usiz
     if !allocator.is_power_of_two(align) { return null }
     if new == 0 {
         if old > 0 { unsafe { allocator.allocator_raw_free(alloc, buf, old, align) } }
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     if old == 0 {
@@ -76,7 +76,7 @@ pub fn remap_bytes(alloc: allocator.Allocator, buf: [*]u8, old: usize, new: usiz
     const raw = moved.?
     if new > old {
         const base: usize = unsafe { @ptr_cast(raw) }
-        var grown: [*]u8 = unsafe { @ptr_cast(base + old) }
+        const grown: [*]u8 = unsafe { @ptr_cast(base + old) }
         allocator.zero_bytes(grown, new - old)
     }
     return raw
@@ -89,7 +89,7 @@ pub fn free_bytes(alloc: allocator.Allocator, buf: [*]u8, len: usize, align: usi
     if len == 0 { return }
     if !allocator.is_power_of_two(align) { return }
     unsafe { allocator.allocator_raw_free(alloc, buf, len, align) }
-    return
+
 }
 
 /// Allocate a slice of `n` allocator.zeroed elements. `T` must be a type
@@ -102,7 +102,7 @@ pub fn alloc_slice(T: type, alloc: allocator.Allocator, n: usize): []T | allocat
         return unsafe { allocator.slice_from_ptr(T, allocator.dangling_ptr(T), n) }
     }
     const raw = alloc_bytes(alloc, byte_len.?, @align_of(T))?
-    var ptr: [*]T = unsafe { @ptr_cast(raw) }
+    const ptr: [*]T = unsafe { @ptr_cast(raw) }
     return unsafe { allocator.slice_from_ptr(T, ptr, n) }
 }
 
@@ -122,7 +122,7 @@ pub fn alloc_slice_uninit(T: type, alloc: allocator.Allocator, n: usize): []T | 
         return unsafe { allocator.slice_from_ptr(T, allocator.dangling_ptr(T), n) }
     }
     const raw = unsafe { alloc_bytes_uninit(alloc, byte_len.?, @align_of(T)) }?
-    var ptr: [*]T = unsafe { @ptr_cast(raw) }
+    const ptr: [*]T = unsafe { @ptr_cast(raw) }
     return unsafe { allocator.slice_from_ptr(T, ptr, n) }
 }
 
@@ -194,7 +194,7 @@ fn remap_slice_impl(T: type, alloc: allocator.Allocator, items: []T, new_n: usiz
         unsafe { remap_bytes(alloc, buf, old_bytes.?, new_bytes.?, @align_of(T)) }
     }
     if moved == null { return null }
-    var ptr: [*]T = unsafe { @ptr_cast(moved.?) }
+    const ptr: [*]T = unsafe { @ptr_cast(moved.?) }
     var out = unsafe { allocator.slice_from_ptr(T, ptr, new_n) }
     if fill && new_n > items.len {
         allocator.set(T, out[items.len..new_n], value)
@@ -258,7 +258,7 @@ pub fn free_slice(T: type, alloc: allocator.Allocator, items: []T): void {
     if byte_len == null || byte_len.? == 0 { return }
     const buf: [*]u8 = unsafe { @ptr_cast(allocator.ptr_from_slice(T, items)) }
     unsafe { free_bytes(alloc, buf, byte_len.?, @align_of(T)) }
-    return
+
 }
 
 /// Allocate one allocator.zeroed `T`. `T` must be a type where all-zero
@@ -266,11 +266,11 @@ pub fn free_slice(T: type, alloc: allocator.Allocator, items: []T): void {
 /// use `create_init`. Pair with `destroy`.
 pub fn create(T: type, alloc: allocator.Allocator): *T | allocator.AllocError {
     if @size_of(T) == 0 {
-        var out: *T = unsafe { @ptr_cast(@align_of(T)) }
+        const out: *T = unsafe { @ptr_cast(@align_of(T)) }
         return out
     }
     const raw = alloc_bytes(alloc, @size_of(T), @align_of(T))?
-    var out: *T = unsafe { @ptr_cast(raw) }
+    const out: *T = unsafe { @ptr_cast(raw) }
     return out
 }
 
@@ -285,11 +285,11 @@ pub fn create_init(T: type, alloc: allocator.Allocator, value: T): *T | allocato
 /// before reading. Pair with `destroy`.
 pub fn create_uninit(T: type, alloc: allocator.Allocator): *T | allocator.AllocError {
     if @size_of(T) == 0 {
-        var out: *T = unsafe { @ptr_cast(@align_of(T)) }
+        const out: *T = unsafe { @ptr_cast(@align_of(T)) }
         return out
     }
     const raw = unsafe { alloc_bytes_uninit(alloc, @size_of(T), @align_of(T)) }?
-    var out: *T = unsafe { @ptr_cast(raw) }
+    const out: *T = unsafe { @ptr_cast(raw) }
     return out
 }
 
@@ -302,7 +302,7 @@ pub fn destroy(T: type, alloc: allocator.Allocator, ptr: *T): void {
     if addr == 0 { return }
     const buf: [*]u8 = unsafe { @ptr_cast(ptr) }
     unsafe { free_bytes(alloc, buf, @size_of(T), @align_of(T)) }
-    return
+
 }
 
 /// Copy `items` into a fresh allocation. An empty slice dupes to
@@ -330,6 +330,6 @@ pub fn free_str(alloc: allocator.Allocator, s: str): void {
     if s.len == 0 { return }
     const buf: [*]u8 = unsafe { @ptr_cast(allocator.ptr_from_slice(u8, allocator.bytes_from_str(s))) }
     unsafe { free_bytes(alloc, buf, s.len, 1) }
-    return
+
 }
 
