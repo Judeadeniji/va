@@ -3119,6 +3119,33 @@ fn fields(): i32 {
     }
 }
 `,
+      "comp_phantom.va": `const fs = @import("fs")
+const backdrop = @import("backdrop")
+const time = @import("time")
+const collections = @import("collections")
+
+struct Widget { pub shown: i32, hidden: i32 }
+fn Widget.open(self: Widget): i32 { return self.shown }
+fn Widget.make(): Widget { return Widget { shown: 1, hidden: 2 } }
+fn poke(self: Widget): i32 { return 1 }
+fn scaled(factor: i32, self: Widget): i32 { return factor }
+fn double(w: Widget): i32 { return w.shown * 2 }
+
+fn probe(): void | error {
+    const bd = backdrop.root()
+    const f = fs.open(bd, "./x")?
+    const file_members = f.
+    const d = time.Duration.from_seconds(2)
+    const duration_members = d.
+    var buf: [4]i32 = [0, 0, 0, 0]
+    var xs = collections.List(i32).on_buf(buf[0..4])
+    const list_members = xs.
+    const w = Widget.make()
+    const widget_members = w.
+    const duration_type = time.Duration.
+    const widget_type = Widget.
+}
+`,
       "comp_auto.va": `const fmt = @import("fmt")
 
 fn main(): i32 {
@@ -3267,6 +3294,35 @@ fn main(): i32 {
       labels(enumValueItems).includes("is_red")
         && labels(enumValueItems).includes("Green"),
       JSON.stringify(enumValueItems));
+    // Member completion must match what the compiler accepts: plain
+    // backdrop-first functions (fs.read/write/seek, self second) and
+    // associated definitions (Duration.from_seconds, List.on_buf) are
+    // not value members; self-first and same-module receiver calls are.
+    const phantomLabels = async (needle) =>
+      labels(await completionAt("comp_phantom.va", needle, needle.length)).sort();
+    check("file value completes only real File methods",
+      JSON.stringify(await phantomLabels("const file_members = f."))
+        === JSON.stringify(["close", "fd", "reader", "size", "writer"]),
+      JSON.stringify(await phantomLabels("const file_members = f.")));
+    check("duration value completes no associated constructors",
+      JSON.stringify(await phantomLabels("const duration_members = d."))
+        === JSON.stringify(["add", "is_zero", "micros", "millis", "nanos", "seconds", "sub"]),
+      JSON.stringify(await phantomLabels("const duration_members = d.")));
+    check("list value completes no associated constructors",
+      !(await phantomLabels("const list_members = xs.")).includes("on_buf")
+        && !(await phantomLabels("const list_members = xs.")).includes("init")
+        && (await phantomLabels("const list_members = xs.")).includes("push"),
+      JSON.stringify(await phantomLabels("const list_members = xs.")));
+    check("widget value completes instance, self-first, and receiver calls only",
+      JSON.stringify(await phantomLabels("const widget_members = w."))
+        === JSON.stringify(["double", "hidden", "open", "poke", "shown"]),
+      JSON.stringify(await phantomLabels("const widget_members = w.")));
+    check("type name completes associated definitions",
+      JSON.stringify(await phantomLabels("const duration_type = time.Duration."))
+        === JSON.stringify(["from_micros", "from_millis", "from_nanos", "from_seconds"])
+        && JSON.stringify(await phantomLabels("const widget_type = Widget."))
+          === JSON.stringify(["make"]),
+      JSON.stringify(await phantomLabels("const widget_type = Widget.")));
     const listItems = await completionAt("comp_members.va", "list.len", 5);
     check("generic receiver completes substituted methods, private fields hidden",
       findItem(listItems, "push")?.detail.includes("value: i32")
