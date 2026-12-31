@@ -1,0 +1,851 @@
+/// math package: trigonometric functions.
+///
+/// Faithful port of compiler-builtins libm (pinned ff60a33, MIT;
+/// musl/FreeBSD msun origin): `math/sin.rs`, `sinf.rs`, `cos.rs`,
+/// `cosf.rs`, `tan.rs`, `tanf.rs`, `sincos.rs`, `sincosf.rs`,
+/// `asin.rs`, `asinf.rs`, `acos.rs`, `acosf.rs`, `atan.rs`,
+/// `atanf.rs`, `atan2.rs`, `atan2f.rs`. The f32 and f64 bodies
+/// genuinely diverge upstream (different kernels, thresholds, and
+/// reduction), so both widths are ported as written behind the
+/// wrapper naming: f64 bare, f32 with the `_f32` type suffix.
+/// Method for sin/cos/tan: reduce x to y0+y1 = x - k*pi/2 in
+/// [-pi/4, pi/4] with rem_pio2, then apply the kernel for
+/// n = k mod 4 (sin: S, C, -S, -C; cos: C, -S, -C, S; tan: T or
+/// -1/T by parity). Special cases: trig(+-inf) is NaN,
+/// trig(NaN) is NaN; asin/acos outside [-1, 1] are NaN.
+///
+/// Deviations: upstream `force_eval` flag-raising evaluations are
+/// dropped (VA has no observable FP flags, no result difference).
+const kernels = @import("./kernels")
+const basic = @import("./basic")
+const roots = @import("./roots")
+
+fn hi_word(x: f64): u32 {
+    const b: u64 = @bit_cast(x)
+    return u32(b >> 32)
+}
+
+fn lo_word(x: f64): u32 {
+    const b: u64 = @bit_cast(x)
+    return u32(b)
+}
+
+/// The sine of `x` (radians).
+pub fn sin(x: f64): f64 {
+    const ix = hi_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        // |x| ~< pi/4
+        if ix < 0x3e500000 {
+            // |x| < 2**-26; upstream raises inexact/underflow
+            // here via force_eval, dropped (no FP flags).
+            return x
+        }
+        return kernels.k_sin(x, 0.0, 0)
+    }
+    if ix >= 0x7ff00000 {
+        // sin(inf or NaN) is NaN.
+        return x - x
+    }
+    const r = kernels.rem_pio2(x)
+    const n = r.0 & 3
+    if n == 0 { return kernels.k_sin(r.1, r.2, 1) }
+    if n == 1 { return kernels.k_cos(r.1, r.2) }
+    if n == 2 { return -kernels.k_sin(r.1, r.2, 1) }
+    return -kernels.k_cos(r.1, r.2)
+}
+
+// Small multiples of pi/2 rounded to double precision.
+const FRAC_PI_2: f64 = 1.5707963267948966
+const S1_PIO2: f64 = 1.0 * FRAC_PI_2
+const S2_PIO2: f64 = 2.0 * FRAC_PI_2
+const S3_PIO2: f64 = 3.0 * FRAC_PI_2
+const S4_PIO2: f64 = 4.0 * FRAC_PI_2
+
+pub fn sin_f32(x: f32): f32 {
+    const x64 = f64(x)
+    const xb: u32 = @bit_cast(x)
+    const sign = xb >> 31 != 0
+    const ix = xb & 0x7fffffff
+    if ix <= 0x3f490fda {
+        // |x| ~<= pi/4
+        if ix < 0x39800000 {
+            // |x| < 2**-12
+            return x
+        }
+        return kernels.k_sinf(x64)
+    }
+    if ix <= 0x407b53d1 {
+        // |x| ~<= 5*pi/4
+        if ix <= 0x4016cbe3 {
+            // |x| ~<= 3pi/4
+            if sign { return -kernels.k_cosf(x64 + S1_PIO2) }
+            return kernels.k_cosf(x64 - S1_PIO2)
+        }
+        if sign { return kernels.k_sinf(-(x64 + S2_PIO2)) }
+        return kernels.k_sinf(-(x64 - S2_PIO2))
+    }
+    if ix <= 0x40e231d5 {
+        // |x| ~<= 9*pi/4
+        if ix <= 0x40afeddf {
+            // |x| ~<= 7*pi/4
+            if sign { return kernels.k_cosf(x64 + S3_PIO2) }
+            return -kernels.k_cosf(x64 - S3_PIO2)
+        }
+        if sign { return kernels.k_sinf(x64 + S4_PIO2) }
+        return kernels.k_sinf(x64 - S4_PIO2)
+    }
+    if ix >= 0x7f800000 {
+        // sin(inf or NaN) is NaN.
+        return x - x
+    }
+    const r = kernels.rem_pio2f(x)
+    const n = r.0 & 3
+    if n == 0 { return kernels.k_sinf(r.1) }
+    if n == 1 { return kernels.k_cosf(r.1) }
+    if n == 2 { return kernels.k_sinf(-r.1) }
+    return -kernels.k_cosf(r.1)
+}
+
+/// The cosine of `x` (radians).
+pub fn cos(x: f64): f64 {
+    const ix = hi_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        // |x| ~< pi/4
+        if ix < 0x3e46a09e {
+            // |x| < 2**-27 * sqrt(2)
+            if i32(x) == 0 { return 1.0 }
+        }
+        return kernels.k_cos(x, 0.0)
+    }
+    if ix >= 0x7ff00000 { return x - x }
+    const r = kernels.rem_pio2(x)
+    const n = r.0 & 3
+    if n == 0 { return kernels.k_cos(r.1, r.2) }
+    if n == 1 { return -kernels.k_sin(r.1, r.2, 1) }
+    if n == 2 { return -kernels.k_cos(r.1, r.2) }
+    return kernels.k_sin(r.1, r.2, 1)
+}
+
+pub fn cos_f32(x: f32): f32 {
+    const x64 = f64(x)
+    const xb: u32 = @bit_cast(x)
+    const sign = xb >> 31 != 0
+    const ix = xb & 0x7fffffff
+    if ix <= 0x3f490fda {
+        if ix < 0x39800000 {
+            // |x| < 2**-12
+            return 1.0
+        }
+        return kernels.k_cosf(x64)
+    }
+    if ix <= 0x407b53d1 {
+        if ix > 0x4016cbe3 {
+            // |x| ~> 3*pi/4
+            if sign { return -kernels.k_cosf(x64 + S2_PIO2) }
+            return -kernels.k_cosf(x64 - S2_PIO2)
+        }
+        if sign { return kernels.k_sinf(x64 + S1_PIO2) }
+        return kernels.k_sinf(S1_PIO2 - x64)
+    }
+    if ix <= 0x40e231d5 {
+        if ix > 0x40afeddf {
+            // |x| ~> 7*pi/4
+            if sign { return kernels.k_cosf(x64 + S4_PIO2) }
+            return kernels.k_cosf(x64 - S4_PIO2)
+        }
+        if sign { return kernels.k_sinf(-x64 - S3_PIO2) }
+        return kernels.k_sinf(x64 - S3_PIO2)
+    }
+    if ix >= 0x7f800000 { return x - x }
+    const r = kernels.rem_pio2f(x)
+    const n = r.0 & 3
+    if n == 0 { return kernels.k_cosf(r.1) }
+    if n == 1 { return kernels.k_sinf(-r.1) }
+    if n == 2 { return -kernels.k_cosf(r.1) }
+    return kernels.k_sinf(r.1)
+}
+
+/// The tangent of `x` (radians).
+pub fn tan(x: f64): f64 {
+    const ix = hi_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e400000 {
+            // |x| < 2**-27
+            return x
+        }
+        return kernels.k_tan(x, 0.0, 0)
+    }
+    if ix >= 0x7ff00000 { return x - x }
+    const r = kernels.rem_pio2(x)
+    return kernels.k_tan(r.1, r.2, r.0 & 1)
+}
+
+pub fn tan_f32(x: f32): f32 {
+    const x64 = f64(x)
+    const xb: u32 = @bit_cast(x)
+    const sign = xb >> 31 != 0
+    const ix = xb & 0x7fffffff
+    if ix <= 0x3f490fda {
+        if ix < 0x39800000 { return x }
+        return kernels.k_tanf(x64, false)
+    }
+    if ix <= 0x407b53d1 {
+        if ix <= 0x4016cbe3 {
+            if sign { return kernels.k_tanf(x64 + S1_PIO2, true) }
+            return kernels.k_tanf(x64 - S1_PIO2, true)
+        }
+        if sign { return kernels.k_tanf(x64 + S2_PIO2, false) }
+        return kernels.k_tanf(x64 - S2_PIO2, false)
+    }
+    if ix <= 0x40e231d5 {
+        if ix <= 0x40afeddf {
+            if sign { return kernels.k_tanf(x64 + S3_PIO2, true) }
+            return kernels.k_tanf(x64 - S3_PIO2, true)
+        }
+        if sign { return kernels.k_tanf(x64 + S4_PIO2, false) }
+        return kernels.k_tanf(x64 - S4_PIO2, false)
+    }
+    if ix >= 0x7f800000 { return x - x }
+    const r = kernels.rem_pio2f(x)
+    return kernels.k_tanf(r.1, r.0 & 1 != 0)
+}
+
+/// Both sine and cosine of `x` (radians), as [sin, cos].
+pub fn sincos(x: f64): [f64, f64] {
+    const ix = hi_word(x) & 0x7fffffff
+    if ix <= 0x3fe921fb {
+        if ix < 0x3e46a09e {
+            // |x| < 2**-27 * sqrt(2)
+            return [x, 1.0]
+        }
+        return [kernels.k_sin(x, 0.0, 0), kernels.k_cos(x, 0.0)]
+    }
+    if ix >= 0x7ff00000 {
+        const rv = x - x
+        return [rv, rv]
+    }
+    const r = kernels.rem_pio2(x)
+    const s = kernels.k_sin(r.1, r.2, 1)
+    const c = kernels.k_cos(r.1, r.2)
+    const n = r.0 & 3
+    if n == 0 { return [s, c] }
+    if n == 1 { return [c, -s] }
+    if n == 2 { return [-s, -c] }
+    return [-c, s]
+}
+
+pub fn sincos_f32(x: f32): [f32, f32] {
+    const x64 = f64(x)
+    const xb: u32 = @bit_cast(x)
+    const sign = xb >> 31 != 0
+    const ix = xb & 0x7fffffff
+    if ix <= 0x3f490fda {
+        if ix < 0x39800000 { return [x, 1.0] }
+        return [kernels.k_sinf(x64), kernels.k_cosf(x64)]
+    }
+    if ix <= 0x407b53d1 {
+        var s: f32
+        var c: f32
+        if ix <= 0x4016cbe3 {
+            if sign {
+                s = -kernels.k_cosf(x64 + S1_PIO2)
+                c = kernels.k_sinf(x64 + S1_PIO2)
+            } else {
+                s = kernels.k_cosf(S1_PIO2 - x64)
+                c = kernels.k_sinf(S1_PIO2 - x64)
+            }
+        } else if sign {
+            // -sin(x+c) is not correct if x+c could be 0: -0 vs +0.
+            s = -kernels.k_sinf(x64 + S2_PIO2)
+            c = -kernels.k_cosf(x64 + S2_PIO2)
+        } else {
+            s = -kernels.k_sinf(x64 - S2_PIO2)
+            c = -kernels.k_cosf(x64 - S2_PIO2)
+        }
+        return [s, c]
+    }
+    if ix <= 0x40e231d5 {
+        var s: f32
+        var c: f32
+        if ix <= 0x40afeddf {
+            if sign {
+                s = kernels.k_cosf(x64 + S3_PIO2)
+                c = -kernels.k_sinf(x64 + S3_PIO2)
+            } else {
+                s = -kernels.k_cosf(x64 - S3_PIO2)
+                c = kernels.k_sinf(x64 - S3_PIO2)
+            }
+        } else if sign {
+            s = kernels.k_sinf(x64 + S4_PIO2)
+            c = kernels.k_cosf(x64 + S4_PIO2)
+        } else {
+            s = kernels.k_sinf(x64 - S4_PIO2)
+            c = kernels.k_cosf(x64 - S4_PIO2)
+        }
+        return [s, c]
+    }
+    if ix >= 0x7f800000 {
+        const rv = x - x
+        return [rv, rv]
+    }
+    const r = kernels.rem_pio2f(x)
+    const s = kernels.k_sinf(r.1)
+    const c = kernels.k_cosf(r.1)
+    const n = r.0 & 3
+    if n == 0 { return [s, c] }
+    if n == 1 { return [c, -s] }
+    if n == 2 { return [-s, -c] }
+    return [-c, s]
+}
+
+// asin: rational R(x^2) on [0, 0.5] with remez error below
+// 2^-58.75; for x in [0.5, 1], asin(x) = pi/2 - 2*asin(
+// sqrt((1-x)/2)) with the hi/lo split of pi/2 as upstream.
+const ASIN_PIO2_HI: f64 = 1.57079632679489655800e+00
+const ASIN_PIO2_LO: f64 = 6.12323399573676603587e-17
+const ASIN_PS0: f64 = 1.66666666666666657415e-01
+const ASIN_PS1: f64 = -3.25565818622400915405e-01
+const ASIN_PS2: f64 = 2.01212532134862925881e-01
+const ASIN_PS3: f64 = -4.00555345006794114027e-02
+const ASIN_PS4: f64 = 7.91534994289814532176e-04
+const ASIN_PS5: f64 = 3.47933107596021167570e-05
+const ASIN_QS1: f64 = -2.40339491173441421878e+00
+const ASIN_QS2: f64 = 2.02094576023350569471e+00
+const ASIN_QS3: f64 = -6.88283971605453293030e-01
+const ASIN_QS4: f64 = 7.70381505559019352791e-02
+
+fn asin_r(z: f64): f64 {
+    const p = z *
+        (ASIN_PS0 +
+            z * (ASIN_PS1 + z * (ASIN_PS2 + z * (ASIN_PS3 + z * (ASIN_PS4 + z * ASIN_PS5)))))
+    const q = 1.0 + z * (ASIN_QS1 + z * (ASIN_QS2 + z * (ASIN_QS3 + z * ASIN_QS4)))
+    return p / q
+}
+
+/// Arcsine of `x`, in [-pi/2, pi/2]. NaN outside [-1, 1].
+pub fn asin(x_in: f64): f64 {
+    var x = x_in
+    const hx = hi_word(x)
+    const ix = hx & 0x7fffffff
+    if ix >= 0x3ff00000 {
+        // |x| >= 1 or NaN.
+        const lx = lo_word(x)
+        if ix - 0x3ff00000 | lx == 0 {
+            // asin(1) = +-pi/2 with inexact.
+            const tiny: f64 = @bit_cast(u64(0x3870000000000000))
+            return x * ASIN_PIO2_HI + tiny
+        }
+        return 0.0 / (x - x)
+    }
+    if ix < 0x3fe00000 {
+        // |x| < 0.5. If 2^-1022 <= |x| < 2^-26, avoid underflow.
+        if ix >= 0x00100000 && ix < 0x3e500000 { return x }
+        return x + x * asin_r(x * x)
+    }
+    // 1 > |x| >= 0.5.
+    const z = (1.0 - basic.fabs(x)) * 0.5
+    const s = roots.sqrt(z)
+    const r = asin_r(z)
+    if ix >= 0x3fef3333 {
+        // |x| > 0.975.
+        x = ASIN_PIO2_HI - (2.0 * (s + s * r) - ASIN_PIO2_LO)
+    } else {
+        // f + c = sqrt(z), f the hi part of s.
+        const sb: u64 = @bit_cast(s)
+        const f: f64 = @bit_cast(sb & 0xffffffff00000000)
+        const c = (z - f * f) / (s + f)
+        x = 0.5 * ASIN_PIO2_HI -
+            (2.0 * s * r - (ASIN_PIO2_LO - 2.0 * c) - (0.5 * ASIN_PIO2_HI - 2.0 * f))
+    }
+    if hx >> 31 != 0 { return -x }
+    return x
+}
+
+const ASINF_PIO2: f64 = 1.570796326794896558e+00
+const ASINF_PS0: f32 = 1.6666586697e-01
+const ASINF_PS1: f32 = -4.2743422091e-02
+const ASINF_PS2: f32 = -8.6563630030e-03
+const ASINF_QS1: f32 = -7.0662963390e-01
+
+fn asinf_r(z: f32): f32 {
+    const p = z * (ASINF_PS0 + z * (ASINF_PS1 + z * ASINF_PS2))
+    const q = 1.0 + z * ASINF_QS1
+    return p / q
+}
+
+pub fn asin_f32(x_in: f32): f32 {
+    var x = x_in
+    const hx: u32 = @bit_cast(x)
+    const ix = hx & 0x7fffffff
+    if ix >= 0x3f800000 {
+        if ix == 0x3f800000 {
+            const tiny: f64 = @bit_cast(u64(0x3870000000000000))
+            return f32(f64(x) * ASINF_PIO2 + tiny)
+        }
+        return 0.0 / (x - x)
+    }
+    if ix < 0x3f000000 {
+        // |x| < 0.5.
+        if ix >= 0x00800000 && ix < 0x39800000 { return x }
+        return x + x * asinf_r(x * x)
+    }
+    const z = (1.0 - basic.fabs_f32(x)) * 0.5
+    const s = roots.sqrt(f64(z))
+    x = f32(ASINF_PIO2 - 2.0 * (s + s * f64(asinf_r(z))))
+    if hx >> 31 != 0 { return -x }
+    return x
+}
+
+// acos(x) = pi/2 - asin(x); same rational as asin, hi/lo pi/2.
+const ACOS_PIO2_HI: f64 = 1.57079632679489655800e+00
+const ACOS_PIO2_LO: f64 = 6.12323399573676603587e-17
+
+/// Arccosine of `x`, in [0, pi]. NaN outside [-1, 1].
+pub fn acos(x: f64): f64 {
+    const tiny: f64 = @bit_cast(u64(0x3870000000000000))
+    const hx = hi_word(x)
+    const ix = hx & 0x7fffffff
+    if ix >= 0x3ff00000 {
+        const lx = lo_word(x)
+        if ix - 0x3ff00000 | lx == 0 {
+            // acos(1) = 0, acos(-1) = pi.
+            if hx >> 31 != 0 { return 2.0 * ACOS_PIO2_HI + tiny }
+            return 0.0
+        }
+        return 0.0 / (x - x)
+    }
+    if ix < 0x3fe00000 {
+        // |x| < 0.5.
+        if ix <= 0x3c600000 {
+            // |x| < 2**-57.
+            return ACOS_PIO2_HI + tiny
+        }
+        return ACOS_PIO2_HI - (x - (ACOS_PIO2_LO - x * asin_r(x * x)))
+    }
+    if hx >> 31 != 0 {
+        // x < -0.5.
+        const z = (1.0 + x) * 0.5
+        const s = roots.sqrt(z)
+        const w = asin_r(z) * s - ACOS_PIO2_LO
+        return 2.0 * (ACOS_PIO2_HI - (s + w))
+    }
+    // x > 0.5.
+    const z = (1.0 - x) * 0.5
+    const s = roots.sqrt(z)
+    const sb: u64 = @bit_cast(s)
+    const df: f64 = @bit_cast(sb & 0xffffffff00000000)
+    const c = (z - df * df) / (s + df)
+    const w = asin_r(z) * s + c
+    return 2.0 * (df + w)
+}
+
+const ACOSF_PIO2_HI: f32 = 1.5707962513e+00
+const ACOSF_PIO2_LO: f32 = 7.5497894159e-08
+
+pub fn acos_f32(x: f32): f32 {
+    const tiny: f32 = @bit_cast(u32(0x03800000))
+    const hx: u32 = @bit_cast(x)
+    const ix = hx & 0x7fffffff
+    if ix >= 0x3f800000 {
+        if ix == 0x3f800000 {
+            if hx >> 31 != 0 { return 2.0 * ACOSF_PIO2_HI + tiny }
+            return 0.0
+        }
+        return 0.0 / (x - x)
+    }
+    if ix < 0x3f000000 {
+        if ix <= 0x32800000 {
+            // |x| < 2**-26.
+            return ACOSF_PIO2_HI + tiny
+        }
+        return ACOSF_PIO2_HI - (x - (ACOSF_PIO2_LO - x * asinf_r(x * x)))
+    }
+    if hx >> 31 != 0 {
+        const z = (1.0 + x) * 0.5
+        const s = roots.sqrt_f32(z)
+        const w = asinf_r(z) * s - ACOSF_PIO2_LO
+        return 2.0 * (ACOSF_PIO2_HI - (s + w))
+    }
+    const z = (1.0 - x) * 0.5
+    const s = roots.sqrt_f32(z)
+    const sb: u32 = @bit_cast(s)
+    const df: f32 = @bit_cast(sb & 0xfffff000)
+    const c = (z - df * df) / (s + df)
+    const w = asinf_r(z) * s + c
+    return 2.0 * (df + w)
+}
+
+// atan: reduce to [0, 7/16] directly, or via atan(1/2), atan(1),
+// atan(3/2), atan(inf) offsets with the corresponding argument
+// transforms; polynomial in z = x*x split odd/even as upstream.
+const ATAN_HI: [4]f64 = [
+    4.63647609000806093515e-01,
+    7.85398163397448278999e-01,
+    9.82793723247329054082e-01,
+    1.57079632679489655800e+00,
+]
+const ATAN_LO: [4]f64 = [
+    2.26987774529616870924e-17,
+    3.06161699786838301793e-17,
+    1.39033110312309984516e-17,
+    6.12323399573676603587e-17,
+]
+const ATAN_AT: [11]f64 = [
+    3.33333333333329318027e-01,
+    -1.99999999998764832476e-01,
+    1.42857142725034663711e-01,
+    -1.11111104054623557880e-01,
+    9.09088713343650656196e-02,
+    -7.69187620504482999495e-02,
+    6.66107313738753120669e-02,
+    -5.83357013379057348645e-02,
+    4.97687799461593236017e-02,
+    -3.65315727442169155270e-02,
+    1.62858201153657823623e-02,
+]
+
+/// Arctangent of `x`, in [-pi/2, pi/2].
+pub fn atan(x_in: f64): f64 {
+    var x = x_in
+    const hx = hi_word(x)
+    const sign = hx >> 31
+    const ix = hx & 0x7fffffff
+    if ix >= 0x44100000 {
+        if x != x { return x }
+        const tiny: f64 = @bit_cast(u64(0x03800000))
+        const z = ATAN_HI[3] + tiny
+        if sign != 0 { return -z }
+        return z
+    }
+    var id: i32
+    if ix < 0x3fdc0000 {
+        // |x| < 0.4375.
+        if ix < 0x3e400000 {
+            // |x| < 2^-27.
+            return x
+        }
+        id = -1
+    } else {
+        x = basic.fabs(x)
+        if ix < 0x3ff30000 {
+            // |x| < 1.1875.
+            if ix < 0x3fe60000 {
+                // 7/16 <= |x| < 11/16.
+                x = (2.0 * x - 1.0) / (2.0 + x)
+                id = 0
+            } else {
+                // 11/16 <= |x| < 19/16.
+                x = (x - 1.0) / (x + 1.0)
+                id = 1
+            }
+        } else if ix < 0x40038000 {
+            // |x| < 2.4375.
+            x = (x - 1.5) / (1.0 + 1.5 * x)
+            id = 2
+        } else {
+            x = -1.0 / x
+            id = 3
+        }
+    }
+    const z = x * x
+    const w = z * z
+    const s1 = z *
+        (ATAN_AT[0] +
+            w *
+                (ATAN_AT[2] +
+                    w * (ATAN_AT[4] + w * (ATAN_AT[6] + w * (ATAN_AT[8] + w * ATAN_AT[10])))))
+    const s2 = w *
+        (ATAN_AT[1] + w * (ATAN_AT[3] + w * (ATAN_AT[5] + w * (ATAN_AT[7] + w * ATAN_AT[9]))))
+    if id < 0 { return x - x * (s1 + s2) }
+    const z2 = ATAN_HI[id] - (x * (s1 + s2) - ATAN_LO[id] - x)
+    if sign != 0 { return -z2 }
+    return z2
+}
+
+const ATANF_HI: [4]f32 = [4.6364760399e-01, 7.8539812565e-01, 9.8279368877e-01, 1.5707962513e+00]
+const ATANF_LO: [4]f32 = [5.0121582440e-09, 3.7748947079e-08, 3.4473217170e-08, 7.5497894159e-08]
+const ATANF_AT: [5]f32 = [
+    3.3333328366e-01,
+    -1.9999158382e-01,
+    1.4253635705e-01,
+    -1.0648017377e-01,
+    6.1687607318e-02,
+]
+
+pub fn atan_f32(x_in: f32): f32 {
+    var x = x_in
+    const tiny: f32 = @bit_cast(u32(0x03800000))
+    const hx: u32 = @bit_cast(x)
+    const sign = hx >> 31 != 0
+    const ix = hx & 0x7fffffff
+    if ix >= 0x4c800000 {
+        // |x| >= 2**26.
+        if x != x { return x }
+        const z = ATANF_HI[3] + tiny
+        if sign { return -z }
+        return z
+    }
+    var id: i32
+    if ix < 0x3ee00000 {
+        if ix < 0x39800000 {
+            // |x| < 2**-12.
+            return x
+        }
+        id = -1
+    } else {
+        x = basic.fabs_f32(x)
+        if ix < 0x3f980000 {
+            if ix < 0x3f300000 {
+                x = (2.0 * x - 1.0) / (2.0 + x)
+                id = 0
+            } else {
+                x = (x - 1.0) / (x + 1.0)
+                id = 1
+            }
+        } else if ix < 0x401c0000 {
+            x = (x - 1.5) / (1.0 + 1.5 * x)
+            id = 2
+        } else {
+            x = -1.0 / x
+            id = 3
+        }
+    }
+    const z = x * x
+    const w = z * z
+    const s1 = z * (ATANF_AT[0] + w * (ATANF_AT[2] + w * ATANF_AT[4]))
+    const s2 = w * (ATANF_AT[1] + w * ATANF_AT[3])
+    if id < 0 { return x - x * (s1 + s2) }
+    const z2 = ATANF_HI[id] - (x * (s1 + s2) - ATANF_LO[id] - x)
+    if sign { return -z2 }
+    return z2
+}
+
+// atan2(y, x): quadrant handling around atan(|y/x|), with the
+// special cases spelled out upstream (zeros, infinities, NaN).
+const ATAN2_PI: f64 = 3.1415926535897931160e+00
+const ATAN2_PI_LO: f64 = 1.2246467991473531772e-16
+
+/// Arctangent of `y / x`, in [-pi, pi], correct near x = 0.
+pub fn atan2(y: f64, x: f64): f64 {
+    if x != x || y != y { return x + y }
+    const ix0 = hi_word(x)
+    const lx = lo_word(x)
+    const iy0 = hi_word(y)
+    const ly = lo_word(y)
+    if ix0 -% 0x3ff00000 | lx == 0 {
+        // x = 1.0.
+        return atan(y)
+    }
+    const m = iy0 >> 31 & 1 | ix0 >> 30 & 2
+    const ix = ix0 & 0x7fffffff
+    const iy = iy0 & 0x7fffffff
+    if iy | ly == 0 {
+        // y = 0.
+        if m == 0 || m == 1 { return y }
+        if m == 2 { return ATAN2_PI }
+        return -ATAN2_PI
+    }
+    if ix | lx == 0 {
+        // x = 0.
+        if m & 1 != 0 { return -ATAN2_PI / 2.0 }
+        return ATAN2_PI / 2.0
+    }
+    if ix == 0x7ff00000 {
+        // x is inf.
+        if iy == 0x7ff00000 {
+            if m == 0 { return ATAN2_PI / 4.0 }
+            if m == 1 { return -ATAN2_PI / 4.0 }
+            if m == 2 { return 3.0 * ATAN2_PI / 4.0 }
+            return -3.0 * ATAN2_PI / 4.0
+        }
+        if m == 0 { return 0.0 }
+        if m == 1 { return -0.0 }
+        if m == 2 { return ATAN2_PI }
+        return -ATAN2_PI
+    }
+    if ix +% (64 << 20) < iy || iy == 0x7ff00000 {
+        // |y/x| > 2^64.
+        if m & 1 != 0 { return -ATAN2_PI / 2.0 }
+        return ATAN2_PI / 2.0
+    }
+    var z: f64
+    if m & 2 != 0 && iy +% (64 << 20) < ix {
+        // |y/x| < 2^-64, x < 0.
+        z = 0.0
+    } else { z = atan(basic.fabs(y / x)) }
+    if m == 0 { return z }
+    if m == 1 { return -z }
+    if m == 2 { return ATAN2_PI - (z - ATAN2_PI_LO) }
+    return z - ATAN2_PI_LO - ATAN2_PI
+}
+
+const ATAN2F_PI: f32 = 3.1415927410e+00
+const ATAN2F_PI_LO: f32 = -8.7422776573e-08
+
+pub fn atan2_f32(y: f32, x: f32): f32 {
+    if x != x || y != y { return x + y }
+    const ix0: u32 = @bit_cast(x)
+    const iy0: u32 = @bit_cast(y)
+    if ix0 == 0x3f800000 { return atan_f32(y) }
+    const m = iy0 >> 31 & 1 | ix0 >> 30 & 2
+    const ix = ix0 & 0x7fffffff
+    const iy = iy0 & 0x7fffffff
+    if iy == 0 {
+        if m == 0 || m == 1 { return y }
+        if m == 2 { return ATAN2F_PI }
+        return -ATAN2F_PI
+    }
+    if ix == 0 {
+        if m & 1 != 0 { return -ATAN2F_PI / 2.0 }
+        return ATAN2F_PI / 2.0
+    }
+    if ix == 0x7f800000 {
+        if iy == 0x7f800000 {
+            if m == 0 { return ATAN2F_PI / 4.0 }
+            if m == 1 { return -ATAN2F_PI / 4.0 }
+            if m == 2 { return 3.0 * ATAN2F_PI / 4.0 }
+            return -3.0 * ATAN2F_PI / 4.0
+        }
+        if m == 0 { return 0.0 }
+        if m == 1 { return -0.0 }
+        if m == 2 { return ATAN2F_PI }
+        return -ATAN2F_PI
+    }
+    if ix + (26 << 23) < iy || iy == 0x7f800000 {
+        // |y/x| > 2^26. ix is bounded here (x finite, nonzero),
+        // so the plain add cannot overflow.
+        if m & 1 != 0 { return -ATAN2F_PI / 2.0 }
+        return ATAN2F_PI / 2.0
+    }
+    var z: f32
+    if m & 2 != 0 && iy + (26 << 23) < ix { z = 0.0 } else { z = atan_f32(basic.fabs_f32(y / x)) }
+    if m == 0 { return z }
+    if m == 1 { return -z }
+    if m == 2 { return ATAN2F_PI - (z - ATAN2F_PI_LO) }
+    return z - ATAN2F_PI_LO - ATAN2F_PI
+}
+
+fn bits64(x: f64): u64 {
+    const b: u64 = @bit_cast(x)
+    return b
+}
+
+fn bits32(x: f32): u32 {
+    const b: u32 = @bit_cast(x)
+    return b
+}
+
+test "trig functions" {
+    const nan = 0.0 / 0.0
+    const inf = 1.0 / 0.0
+    const pi = 3.141592653589793
+    assert(sin(0.0) == 0.0 && bits64(sin(-0.0)) == 0x8000000000000000, "sin zero")
+    assert(sin(0.5) == 0.479425538604203, "sin 0.5")
+    assert(sin(1.0) == 0.8414709848078965, "sin 1")
+    assert(sin(pi / 2.0) == 1.0, "sin pi/2")
+    assert(sin(pi) == 1.2246467991473532e-16, "sin pi")
+    assert(sin(inf) != sin(inf) && sin(nan) != sin(nan), "sin inf nan")
+    // Upstream near-pi exact vector.
+    const near_pi: f64 = @bit_cast(u64(0x400921fb000fd5dd))
+    assert(bits64(sin(near_pi)) == 0x3ea50d15ced1a4a2, "sin near pi upstream")
+    // Large arguments: range reduction must stay accurate.
+    assert(sin(1.0e20) == -0.6452512852657808, "sin 1e20")
+    assert(cos(1.0e20) == 0.7639704044417283, "cos 1e20")
+    assert(
+        sin(1.0e300) == sin(1.0e300) && sin(1.0e300) >= -1.0 && sin(1.0e300) <= 1.0,
+        "sin 1e300 range",
+    )
+    assert(cos(0.0) == 1.0 && cos(0.5) == 0.8775825618903728, "cos basic")
+    assert(cos(pi) == -1.0, "cos pi")
+    assert(cos(inf) != cos(inf), "cos inf")
+    assert(tan(0.0) == 0.0 && bits64(tan(-0.0)) == 0x8000000000000000, "tan zero")
+    assert(tan(0.5) == 0.5463024898437905, "tan 0.5")
+    assert(tan(1.0) == 1.5574077246549023, "tan 1")
+    assert(tan(inf) != tan(inf), "tan inf")
+    const sc = sincos(0.5)
+    assert(sc.0 == sin(0.5) && sc.1 == cos(0.5), "sincos 0.5")
+    const sc2 = sincos(100.0)
+    assert(sc2.0 == sin(100.0) && sc2.1 == cos(100.0), "sincos 100")
+    const scinf = sincos(inf)
+    assert(scinf.0 != scinf.0 && scinf.1 != scinf.1, "sincos inf")
+    assert(asin(0.0) == 0.0 && bits64(asin(-0.0)) == 0x8000000000000000, "asin zero")
+    assert(asin(0.5) == 0.5235987755982989, "asin 0.5")
+    assert(asin(1.0) == pi / 2.0, "asin 1")
+    assert(asin(-1.0) == -pi / 2.0, "asin -1")
+    assert(asin(2.0) != asin(2.0) && asin(nan) != asin(nan), "asin domain")
+    assert(acos(1.0) == 0.0 && acos(-1.0) == pi, "acos ends")
+    assert(acos(0.5) == 1.0471975511965979, "acos 0.5")
+    assert(acos(0.0) == pi / 2.0, "acos 0")
+    assert(acos(2.0) != acos(2.0), "acos domain")
+    assert(atan(0.0) == 0.0 && bits64(atan(-0.0)) == 0x8000000000000000, "atan zero")
+    assert(atan(1.0) == 0.7853981633974483, "atan 1")
+    assert(atan(inf) == pi / 2.0 && atan(-inf) == -pi / 2.0, "atan inf")
+    assert(atan(nan) != atan(nan), "atan nan")
+    assert(atan2(0.0, 1.0) == 0.0, "atan2 zero")
+    assert(atan2(0.0, -1.0) == pi, "atan2 pi")
+    assert(atan2(-0.0, -1.0) == -pi, "atan2 -pi")
+    assert(atan2(1.0, 0.0) == pi / 2.0 && atan2(-1.0, 0.0) == -pi / 2.0, "atan2 axis")
+    assert(atan2(inf, inf) == pi / 4.0, "atan2 inf inf")
+    assert(atan2(inf, -inf) == 3.0 * pi / 4.0, "atan2 inf -inf")
+    assert(atan2(1.0, inf) == 0.0 && bits64(atan2(-1.0, inf)) == 0x8000000000000000, "atan2 inf x")
+    assert(atan2(nan, 1.0) != atan2(nan, 1.0), "atan2 nan")
+    // f32.
+    assert(bits32(sin_f32(f32(0.5))) == 0x3ef57744, "sin f32 0.5")
+    assert(bits32(cos_f32(f32(0.5))) == 0x3f60a940, "cos f32 0.5")
+    assert(bits32(tan_f32(f32(0.5))) == 0x3f0bda7b, "tan f32 0.5")
+    assert(sin_f32(f32(0.0)) == 0.0 && cos_f32(f32(0.0)) == 1.0, "sin cos f32 zero")
+    assert(sin_f32(f32(inf)) != sin_f32(f32(inf)), "sin f32 inf")
+    const scf = sincos_f32(f32(0.5))
+    assert(scf.0 == sin_f32(f32(0.5)) && scf.1 == cos_f32(f32(0.5)), "sincos f32")
+    assert(asin_f32(f32(0.5)) == f32(0.5235988), "asin f32")
+    assert(asin_f32(f32(2.0)) != asin_f32(f32(2.0)), "asin f32 domain")
+    assert(acos_f32(f32(1.0)) == 0.0, "acos f32 1")
+    assert(atan_f32(f32(1.0)) == f32(0.7853982), "atan f32")
+    assert(atan2_f32(f32(0.0), f32(-1.0)) == f32(pi), "atan2 f32 pi")
+    assert(sin_f32(f32(1.0e30)) >= -1.0 && sin_f32(f32(1.0e30)) <= 1.0, "sin f32 huge range")
+    // Edge cases: subnormals, signed zero, domain ends.
+    const sub: f64 = @bit_cast(u64(1))
+    const nsub: f64 = @bit_cast(u64(0x8000000000000001))
+    assert(sin(sub) == sub && sin(nsub) == nsub, "sin subnormal")
+    assert(tan(sub) == sub && atan(nsub) == nsub, "tan atan subnormal")
+    assert(cos(sub) == 1.0 && cos(-0.0) == 1.0, "cos subnormal zero")
+    assert(asin(sub) == sub && acos(0.0) == pi / 2.0, "asin subnormal acos zero")
+    const sc0 = sincos(-0.0)
+    assert(bits64(sc0.0) == 0x8000000000000000 && sc0.1 == 1.0, "sincos -0")
+    const scn = sincos(nan)
+    assert(scn.0 != scn.0 && scn.1 != scn.1, "sincos nan")
+    assert(sin(-inf) != sin(-inf) && cos(-inf) != cos(-inf), "sin cos -inf nan")
+    assert(tan(-inf) != tan(-inf), "tan -inf nan")
+    assert(bits64(asin(-1.0)) == bits64(-pi / 2.0), "asin -1 bits")
+    assert(acos(-1.0) == pi && bits64(acos(1.0)) == 0, "acos ends bits")
+    assert(atan(1.0e300) == pi / 2.0 && atan(-1.0e300) == -pi / 2.0, "atan huge")
+    assert(atan2(1.0, 0.0) == pi / 2.0 && atan2(-1.0, -0.0) == -pi / 2.0, "atan2 zero x signs")
+    assert(bits64(atan2(0.0, inf)) == 0, "atan2 +0 inf")
+    assert(bits64(atan2(-0.0, inf)) == 0x8000000000000000, "atan2 -0 inf")
+    assert(atan2(0.0, -inf) == pi && atan2(-0.0, -inf) == -pi, "atan2 zero -inf")
+    assert(atan2(inf, 1.0) == pi / 2.0 && atan2(-inf, -1.0) == -pi / 2.0, "atan2 inf y")
+    assert(atan2(3.0, 2.0) == atan(3.0 / 2.0), "atan2 upstream sanity 1")
+    assert(atan2(2.0, -1.0) == atan(2.0 / -1.0) + pi, "atan2 upstream sanity 2")
+    assert(atan2(-2.0, -1.0) == atan(-2.0 / -1.0) - pi, "atan2 upstream sanity 3")
+    assert(tan(1.0e20) == tan(1.0e20) && tan(-1.0e20) == -tan(1.0e20), "tan large odd")
+    // f32 edges.
+    const sub32: f32 = @bit_cast(u32(1))
+    assert(sin_f32(sub32) == sub32 && tan_f32(sub32) == sub32, "sin tan f32 subnormal")
+    assert(bits32(sin_f32(f32(-0.0))) == 0x80000000, "sin f32 -0")
+    assert(bits32(tan_f32(f32(-0.0))) == 0x80000000, "tan f32 -0")
+    assert(cos_f32(f32(-0.0)) == 1.0, "cos f32 -0")
+    assert(bits32(asin_f32(f32(-0.0))) == 0x80000000, "asin f32 -0")
+    assert(asin_f32(f32(1.0)) == f32(pi / 2.0), "asin f32 1")
+    assert(asin_f32(f32(-1.0)) == f32(-pi / 2.0), "asin f32 -1")
+    assert(bits32(acos_f32(f32(-1.0))) == 0x40490fda, "acos f32 -1 upstream 1 ulp below pi")
+    assert(acos_f32(f32(2.0)) != acos_f32(f32(2.0)), "acos f32 domain")
+    assert(bits32(atan_f32(f32(inf))) == 0x3fc90fda, "atan f32 inf upstream hi word")
+    assert(bits32(atan_f32(f32(-0.0))) == 0x80000000, "atan f32 -0")
+    assert(atan2_f32(f32(-0.0), f32(-1.0)) == f32(-pi), "atan2 f32 -pi")
+    assert(atan2_f32(f32(inf), f32(inf)) == f32(pi / 4.0), "atan2 f32 inf inf")
+    assert(atan2_f32(f32(1.0), f32(0.0)) == f32(pi / 2.0), "atan2 f32 axis")
+    const scf0 = sincos_f32(f32(-0.0))
+    assert(bits32(scf0.0) == 0x80000000 && scf0.1 == 1.0, "sincos f32 -0")
+    assert(cos_f32(f32(1.0e38)) >= -1.0 && cos_f32(f32(1.0e38)) <= 1.0, "cos f32 huge range")
+    assert(tan_f32(f32(1.0e38)) == tan_f32(f32(1.0e38)), "tan f32 huge finite")
+}
