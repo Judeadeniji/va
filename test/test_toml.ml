@@ -274,6 +274,8 @@ let%expect_test "manifest schema matches resolver" =
     package.entry unknown=0 errs=0
     link.libs unknown=0 errs=0
     native.libs unknown=0 errs=1
+    files.include unknown=0 errs=0
+    files.exclude unknown=0 errs=0
     lint.lint unknown=0 errs=0
     lint.unused unknown=0 errs=0
     lint.deprecated unknown=0 errs=0
@@ -321,6 +323,7 @@ let%expect_test "manifest schema matches resolver" =
     example.alias unknown=0 errs=0
     example.link unknown=0 errs=0
     example.native unknown=0 errs=0
+    example.files unknown=0 errs=0
     example.lint unknown=0 errs=0
     example.targets unknown=0 errs=0
     example.target unknown=0 errs=0
