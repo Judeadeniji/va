@@ -565,11 +565,15 @@ let raw_analysis_of ?(include_tests = false) ~cache ~roots ~documents ~uri
     | Broken broken ->
         (* Root parse errors are independent of dependency health and
            stay visible; exact duplicates from a lowering failure are
-           removed by [Driver_lsp_diag_util.dedupe_diags]. *)
-        let parse_diags =
-          (Driver_lsp_facts.of_source cache.facts target text).parse_diags
+           removed by [Driver_lsp_diag_util.dedupe_diags]. Syntax
+           lints stay visible too: an inline import is both a type
+           error and the W0026 lint whose fix moves it to the top. *)
+        let facts = Driver_lsp_facts.of_source cache.facts target text in
+        let lint, kept_external =
+          Driver_lint.lint_file_with lint_levels facts.parsed broken.diags
         in
-        Driver_lsp_diag_util.dedupe_diags (parse_diags @ broken.diags)
+        Driver_lsp_diag_util.dedupe_and_level lint_levels
+          (facts.parse_diags @ kept_external @ lint)
   in
   (diags, dep_paths, hir)
 

@@ -107,6 +107,23 @@ pub fn linted(n: i32): i32 {
     return x + old_fn(n) + new_fn(n)
 }
 `,
+  "style.va": `pub fn styled(n: i32): i32 {
+    var x = 5
+    const y = x * 1
+    const z = unsafe { y }
+    if z > 0 && z > 0 {
+        return z + n
+    } else {
+        return 0
+    }
+}
+fn helper(): i32 {
+    pub const inner = 3
+    const inner_lib = @import("./lib")
+    _ = inner_lib
+    return inner
+}
+`,
 };
 for (const [rel, text] of Object.entries(files)) {
   writeFileSync(join(dir, rel), text);
@@ -208,7 +225,7 @@ check("willRenameFiles advertised for .va files",
     .includes("**/*.va"),
   JSON.stringify(caps.workspace));
 notify("initialized", {});
-for (const rel of ["va.toml", "lib.va", "main.va", "lints.va"]) {
+for (const rel of ["va.toml", "lib.va", "main.va", "lints.va", "style.va"]) {
   notify("textDocument/didOpen", {
     textDocument: {
       uri: uri(rel),
@@ -353,9 +370,9 @@ check("W0004 unnecessary tag kept", byCode("W0004").length >= 1
   && byCode("W0004").every((d) => JSON.stringify(d.tags) === "[1]"),
   JSON.stringify(byCode("W0004")));
 
-async function actionsOnLine(line) {
+async function actionsOnLine(line, rel = "lints.va") {
   const result = await request("textDocument/codeAction", {
-    textDocument: { uri: uri("lints.va") },
+    textDocument: { uri: uri(rel) },
     range: {
       start: { line, character: 0 },
       end: { line, character: 40 },
@@ -381,6 +398,21 @@ const deadArm = await actionsOnLine(14);
 check("W0008 quick fix removes the unreachable arm",
   deadArm.some((a) => a.title === "Remove unreachable switch arm"),
   JSON.stringify(deadArm.map((a) => a.title)));
+
+const styleCases = [
+  [1, "Change `var` to `const`", "W0022 needless var quick fix"],
+  [2, "Remove identity operation", "W0015 identity quick fix"],
+  [3, "Remove unnecessary `unsafe`", "W0025 unnecessary unsafe quick fix"],
+  [4, "Remove duplicate condition", "W0014 duplicate condition quick fix"],
+  [6, "Remove redundant `else`", "W0020 redundant else quick fix"],
+  [11, "Remove redundant `pub`", "W0024 redundant pub quick fix"],
+  [12, "Move import to the top of the file", "W0026 inline import quick fix"],
+];
+for (const [line, title, name] of styleCases) {
+  const actions = await actionsOnLine(line, "style.va");
+  check(name, actions.some((a) => a.title === title),
+    JSON.stringify(actions.map((a) => a.title)));
+}
 
 await request("shutdown", null);
 notify("exit", null);
