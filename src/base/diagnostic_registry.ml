@@ -215,8 +215,12 @@ let registry =
       "This handle cannot be stored or moved there yet, because the obligation \
        to finish it exactly once could be lost: it could be forgotten, left \
        queued or unclosed when an operation fails, or copied out and finished \
-       twice. Keep it in its own named binding on this thread, extract it \
-       immediately with `?` or `switch`, and finish it explicitly." );
+       twice. Keep it in its own named binding, extract it immediately with \
+       `?` or `switch`, and finish it explicitly. A file, stream, or child may \
+       be passed or captured into `thread.spawn`, where generated cleanup \
+       finishes it if starting the child fails; it cannot be returned from a \
+       child, queued in a channel, shared across parallel workers, or kept \
+       under a slice or pointer." );
     ( "W0503",
       "This code can never run because control flow never reaches it. Remove \
        it, or fix the condition or return above it." );

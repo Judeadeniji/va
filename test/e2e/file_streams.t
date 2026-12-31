@@ -6,7 +6,8 @@ never be read or written through a stale stream. Offset, status
 flags, and access mode are shared with the File; close-on-exec is
 set on the duplicate atomically and the duplicate is never a
 standard descriptor. Construction failure is FsError.Other with
-the File untouched. Streams do not cross threads, are not stored
+the File untouched. Streams cross threads only by spawn argument
+or capture, are not stored
 in containers, channels, optionals, error unions, or heap storage,
 and have no safe erased io.Reader or io.Writer conversion.
 
@@ -493,8 +494,8 @@ used-after-close, and defer-then-move streams are rejected:
   $ ../../src/main.exe check streams_obligation.va 2>&1 | grep -ac 'error\[E050[12]\]'
   6
 
-Thread crossing, containers, channels, and storage reject
-streams with the same classification as File and Child:
+Containers, channels, and storage reject streams with the same
+classification as File and Child; a spawn argument is admitted:
 
   $ cat > streams_classify.va <<'EOF'
   > const fs = @import("fs")
@@ -519,7 +520,8 @@ streams with the same classification as File and Child:
   $ ../../src/main.exe check streams_classify.va 2>&1 | grep -ac 'error\[E0517\]'
   3
   $ ../../src/main.exe check streams_classify.va 2>&1 | grep -ac 'error\[E0518\]'
-  1
+  0
+  [1]
   $ cat > streams_store.va <<'EOF'
   > const fs = @import("fs")
   > const backdrop = @import("backdrop")

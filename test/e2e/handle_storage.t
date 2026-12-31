@@ -1,16 +1,20 @@
-Resource handles (fs.File and process.Child) do not cross threads
-and cannot be retained in storage that cannot preserve the
-obligation to finish each handle exactly once. Spawn arguments,
-spawn and scope-child captures, child return values, retained
-optional and error-union bindings, heap slice and pointer storage
-(including the allocation that creates it), and aggregates
-wrapping a handle in an optional or error union are error E0518,
-including inside unsafe. Channel formations stay E0517. Transient
+Resource handles (fs.File and process.Child) cross threads by
+spawn argument and by spawn or scope-child capture, because
+generated cleanup finishes each handle exactly once if starting
+the child fails (see spawn_cleanup.t). They cannot be retained in
+storage that cannot preserve the obligation to finish each handle
+exactly once: child return values, retained optional and
+error-union bindings, heap slice and pointer storage (including
+the allocation that creates it), and aggregates wrapping a handle
+in an optional or error union are error E0518, including inside
+unsafe. Channel formations stay E0517. Transient
 fallible returns with immediate ? or switch extraction, handing a
 child back through a WaitOutcome-style payload, by-value transfer,
 and a struct field finished through the struct keep working.
 
-Thread crossing, every form in one file:
+Thread crossing in one file: argument, capture, scope capture,
+child capture, and holder capture are admitted; only the child
+return value is rejected:
 
   $ cat > thread_cross.va <<'EOF'
   > const fs = @import("fs")
@@ -47,12 +51,12 @@ Thread crossing, every form in one file:
   > }
   > EOF
   $ ../../src/main.exe check thread_cross.va 2>&1 | grep -ac 'error\[E0518\]'
-  6
-  $ ../../src/main.exe check thread_cross.va 2>&1 | grep -am 1 -o 'if starting the child fails, nobody would finish a handle moved into it'
-  if starting the child fails, nobody would finish a handle moved into it
+  1
+  $ ../../src/main.exe check thread_cross.va 2>&1 | grep -am 1 -o 'a parent that detaches instead of joining would strand the'
+  a parent that detaches instead of joining would strand the
 
-The same rejection fires inside unsafe, because unsafe asserts
-synchronization and cannot assert an obligation away:
+A spawn argument inside unsafe is admitted the same way, because
+the cleanup obligation does not depend on synchronization:
 
   $ cat > thread_unsafe.va <<'EOF'
   > const fs = @import("fs")
@@ -68,7 +72,8 @@ synchronization and cannot assert an obligation away:
   > }
   > EOF
   $ ../../src/main.exe check thread_unsafe.va 2>&1 | grep -ac 'error\[E0518\]'
-  1
+  0
+  [1]
 
 Retained optional and error-union bindings, a retained parameter,
 and an aggregate wrapping the handle in an optional:
@@ -185,7 +190,7 @@ spawn and a channel of cancel sources stay legal:
   > }
   > EOF
   $ ../../src/main.exe run positive.va; echo exit=$?
-  warning[W0019]: this `return` is the last statement of a function that returns nothing, so it does nothing; remove it
+  warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> positive.va:39:5
      |
   39 |     return
@@ -198,4 +203,4 @@ The explanation names the fix without internal identifiers:
 
   $ ../../src/main.exe explain E0518
   E0518
-  E0518: This handle cannot be stored or moved there yet, because the obligation to finish it exactly once could be lost: it could be forgotten, left queued or unclosed when an operation fails, or copied out and finished twice. Keep it in its own named binding on this thread, extract it immediately with `?` or `switch`, and finish it explicitly.
+  E0518: This handle cannot be stored or moved there yet, because the obligation to finish it exactly once could be lost: it could be forgotten, left queued or unclosed when an operation fails, or copied out and finished twice. Keep it in its own named binding, extract it immediately with `?` or `switch`, and finish it explicitly. A file, stream, or child may be passed or captured into `thread.spawn`, where generated cleanup finishes it if starting the child fails; it cannot be returned from a child, queued in a channel, shared across parallel workers, or kept under a slice or pointer.
