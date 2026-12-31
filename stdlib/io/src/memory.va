@@ -64,7 +64,7 @@ fn fixed_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | core.
 fn fixed_flush(bd: backdrop.Backdrop, ctx: *u8): void | core.IoError | backdrop.BackdropError {
     _ = ctx
     bd.check()?
-    return
+
 }
 
 pub fn FixedWriter.writer(self: *FixedWriter): core.Writer {
@@ -81,7 +81,7 @@ pub fn FixedWriter.written(self: FixedWriter): []u8 {
 /// through `written()` keep their contents until overwritten.
 pub fn FixedWriter.reset(self: *FixedWriter): void {
     self.len = 0
-    return
+
 }
 
 test "io adapters" {

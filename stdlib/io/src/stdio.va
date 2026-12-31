@@ -45,7 +45,7 @@ fn fd_flush(bd: backdrop.Backdrop, ctx: *u8): void | core.IoError | backdrop.Bac
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
     if r < 0 { return core.IoError.WriteFailed }
-    return
+
 }
 
 /// Flushes buffered stdout to the operating system. Stdout is
@@ -59,7 +59,7 @@ pub fn flush_stdout(bd: backdrop.Backdrop): void | core.IoError | backdrop.Backd
     if r == -10001 { return backdrop.BackdropError.Canceled }
     if r == -10002 { return backdrop.BackdropError.DeadlineExceeded }
     if r < 0 { return core.IoError.WriteFailed }
-    return
+
 }
 
 fn fd_writer(fd: i64): core.Writer {

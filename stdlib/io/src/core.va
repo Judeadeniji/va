@@ -68,7 +68,7 @@ fn sink_write(bd: backdrop.Backdrop, ctx: *u8, data: []const u8): usize | IoErro
 fn sink_flush(bd: backdrop.Backdrop, ctx: *u8): void | IoError | backdrop.BackdropError {
     _ = ctx
     bd.check()?
-    return
+
 }
 
 /// A writer that discards everything and always succeeds.
@@ -113,7 +113,7 @@ pub fn Writer.write_all(self: *Writer, bd: backdrop.Backdrop, data: []const u8):
         if n == 0 { return IoError.WriteFailed }
         offset = offset + n
     }
-    return
+
 }
 
 /// Read until `buf` is full or input ends. End of input before
@@ -125,7 +125,7 @@ pub fn Reader.read_exact(self: *Reader, bd: backdrop.Backdrop, buf: []u8): void 
         if n == 0 { return IoError.UnexpectedEof }
         offset = offset + n
     }
-    return
+
 }
 
 /// Copy from `src` through caller-provided `scratch`.
