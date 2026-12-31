@@ -39,7 +39,7 @@ let rec check checker ctx env ~expected (callee : Ast.expr) args span
                      (List.mem "redundant_cast" ctx.allowed_warnings
                      || List.mem "lint" ctx.allowed_warnings)
               then
-                warn ctx "W0012" span
+                lint_error ctx "W0012" span
                   ~fix:
                     {
                       Va_base.Diagnostic.fix_title = "Remove redundant cast";

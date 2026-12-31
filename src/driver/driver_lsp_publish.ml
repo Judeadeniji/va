@@ -73,7 +73,21 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
                  information when the compiler named one. *)
               @ (if
                    List.mem d.code
-                     [ "W0503"; "E0503"; "W0001"; "W0004"; "W0012" ]
+                     [
+                       "E0503";
+                       "W0001";
+                       "W0004";
+                       "W0009";
+                       "W0012";
+                       "W0013";
+                       "W0014";
+                       "W0015";
+                       "W0016";
+                       "W0019";
+                       "W0020";
+                       "W0023";
+                       "W0024";
+                     ]
                  then [ ("tags", JArr [ JNum 1.0 ]) ]
                  else [])
               @

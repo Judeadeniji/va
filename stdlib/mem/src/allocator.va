@@ -139,8 +139,8 @@ pub fn ptr_is_aligned(T: type, ptr: [*]T, align: usize): bool {
 }
 
 struct FnParts {
-    pub code: [*]u8,
-    pub env: [*]u8
+    code: [*]u8,
+    env: [*]u8
 }
 
 /// True when all four vtable slots are non-null. `ctx` may be null

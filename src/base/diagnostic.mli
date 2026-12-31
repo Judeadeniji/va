@@ -51,6 +51,7 @@ val with_secondary : t -> Span.t -> string -> t
 val with_child : t -> t -> t
 val with_fix : t -> fix -> t
 val show : t -> string
+val severity_string : severity -> string
 
 val render_human : ?color:bool -> file:string -> source:string -> t -> string
 (** Human format with source snippet and caret span. With [~color:true],

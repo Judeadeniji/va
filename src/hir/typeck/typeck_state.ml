@@ -133,6 +133,12 @@ let error ctx code span message =
 let warn ctx ?fix code span message =
   ctx.diags := Diagnostic.warning ~code ~span ?fix message :: !(ctx.diags)
 
+(* Enforced lint: error severity, but carried in the warning channel
+   so #[allow] and -Wno-<family> still suppress it before the driver
+   fails the build. [has_errors] therefore ignores W codes. *)
+let lint_error ctx ?fix code span message =
+  ctx.diags := Diagnostic.error ~code ~span ?fix message :: !(ctx.diags)
+
 let check_import_shadow ctx name span =
   if ctx.in_fn_body && List.mem_assoc name ctx.import_aliases then
     error ctx "E0201" span
@@ -429,7 +435,11 @@ let imported_lookup entries module_id name =
 let diagnostics ctx = List.rev !(ctx.diags)
 
 let has_errors ctx =
-  List.exists (fun d -> d.Diagnostic.severity = Diagnostic.Error) !(ctx.diags)
+  List.exists
+    (fun d ->
+      d.Diagnostic.severity = Diagnostic.Error
+      && not (String.starts_with ~prefix:"W" d.Diagnostic.code))
+    !(ctx.diags)
 
 (* Like [imported_lookup] but without the bare-name fallback, for cases
    where returning another module's declaration would change meaning. *)

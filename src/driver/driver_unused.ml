@@ -17,6 +17,30 @@ let unused_warnings_of_file ?(config = Driver_lint_config.default) ?tracker
     (match e.edesc with
     | Ast.Expr_name ids -> List.iter add_ref ids
     | Ast.Expr_record (Some ids, _) -> List.iter add_ref ids
+    | Ast.Expr_literal lit
+      when lit.lkind = Ast.Lit_string || lit.lkind = Ast.Lit_raw_string ->
+        (* Named fmt captures such as "{name}" read the binding. *)
+        let text = lit.ltext in
+        let n = String.length text in
+        let i = ref 0 in
+        while !i < n do
+          if text.[!i] = '{' && !i + 1 < n && text.[!i + 1] <> '{' then (
+            let j = ref (!i + 1) in
+            while
+              !j < n
+              &&
+              match text.[!j] with
+              | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
+              | _ -> false
+            do
+              incr j
+            done;
+            if !j > !i + 1 then
+              refs :=
+                (String.sub text (!i + 1) (!j - !i - 1), lit.lspan) :: !refs;
+            i := !j)
+          else incr i
+        done
     | _ -> ());
     walk_desc e.edesc
   and walk_desc = function

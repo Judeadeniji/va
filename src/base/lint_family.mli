@@ -3,9 +3,9 @@
     A family is a named group of diagnostics that share one level. The manifest
     [[lint]] section, [-W] flags, [#[allow(...)]], the language server, and
     [va lint] all resolve names and codes through this module, so a new family
-    is added in exactly one place. Slice A correctness lints join by adding a
-    row here and emitting its code; the level, allow, fix, and JSON plumbing
-    then applies without further wiring. *)
+    is added in exactly one place. Correctness families default to [Deny], so
+    they are errors unless the package or a flag lowers them; style families
+    default to [Warn] and [naming] to [Allow]. *)
 
 type level =
   | Allow

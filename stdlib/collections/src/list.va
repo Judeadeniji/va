@@ -29,7 +29,7 @@ fn RetiredList(T: type): type {
 }
 
 fn empty_retired_list(T: type): []RetiredList(T) {
-    return unsafe { mem.slice_from_ptr(RetiredList(T), unsafe { @ptr_cast(0) }, 0) }
+    return unsafe { mem.slice_from_ptr(RetiredList(T), @ptr_cast(0), 0) }
 }
 
 /// `List(T).on_buf(buf)`: a list writing into `buf`. It cannot
@@ -41,7 +41,7 @@ pub fn List(T).on_buf(T: type, buf: []T): List(T) {
 /// `List(T).init(alloc)`: an empty list that grows through
 /// `alloc`.
 pub fn List(T).init(T: type, alloc: mem.Allocator): List(T) {
-    const empty: []T = unsafe { mem.slice_from_ptr(T, unsafe { @ptr_cast(0) }, 0) }
+    const empty: []T = unsafe { mem.slice_from_ptr(T, @ptr_cast(0), 0) }
     return { items: empty, len: 0, cap: 0, alloc: alloc, retired: empty_retired_list(T), retired_len: 0, retired_cap: 0 }
 }
 

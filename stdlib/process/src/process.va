@@ -31,8 +31,8 @@ pub enum(error) ProcessError {
 }
 
 struct RawArgs {
-    pub ptr: [*]str,
-    pub len: usize
+    ptr: [*]str,
+    len: usize
 }
 
 /// A spawned child. The pid is private: read it with `pid()`

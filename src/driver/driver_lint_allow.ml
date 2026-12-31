@@ -168,6 +168,19 @@ let suppresses t active family =
           List.iter (fun r -> r.rused <- true) records;
           true)
 
+(* For diagnostics from other passes (typechecker, MIR flow): an
+   allow on an item whose span contains the diagnostic suppresses
+   it, with the same level rules as [suppresses]. *)
+let suppresses_at t (span : Span.t) family =
+  let active =
+    List.filter
+      (fun r ->
+        r.ritem_span.Span.start_off <= span.Span.start_off
+        && span.Span.end_off <= r.ritem_span.Span.end_off)
+      t.records
+  in
+  suppresses t active family
+
 let mark_used t active family =
   let level = Driver_lint_config.level_of t.config family in
   if level <> Family.Allow then
@@ -221,7 +234,7 @@ let finalize t =
                     else Diagnostic.error
                   in
                   Some
-                    (make ~code:"W0014" ~span:r.rarg_span
+                    (make ~code:"W0028" ~span:r.rarg_span
                        ~fix:
                          {
                            Diagnostic.fix_title =

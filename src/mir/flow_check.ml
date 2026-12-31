@@ -451,6 +451,9 @@ let check target (m : Mir.module_) =
          m.Mir.mfns)
   in
   let errors =
-    List.filter (fun d -> d.Diagnostic.severity = Diagnostic.Error) diags
+    List.filter
+      (fun d ->
+        d.Diagnostic.severity = Diagnostic.Error && d.Diagnostic.code <> "E0503")
+      diags
   in
   match errors with [] -> Ok diags | _ -> Error diags

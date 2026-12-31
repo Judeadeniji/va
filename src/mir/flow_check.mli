@@ -7,4 +7,5 @@ open Va_base
 
 val check :
   Target.t -> Mir.module_ -> (Diagnostic.t list, Diagnostic.t list) result
-(** Ok carries warning diagnostics (e.g. W0503 unreachable in debug). *)
+(** Ok carries warning-channel diagnostics (including error-severity E0503
+    unreachable, so -Wno-unreachable can suppress it). *)

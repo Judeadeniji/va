@@ -164,14 +164,8 @@ let unreachable_diags target (fn : Mir.fn) =
                 | _ -> []
               in
               let message = "unreachable code: this can never run" in
-              [
-                (match target.Target.optimize with
-                | Target.Debug ->
-                    Diagnostic.warning ~code:"W0503" ~span ~secondary message
-                | Target.Release_safe | Target.Release_fast
-                | Target.Release_small ->
-                    Diagnostic.error ~code:"E0503" ~span ~secondary message);
-              ])
+              ignore target;
+              [ Diagnostic.error ~code:"E0503" ~span ~secondary message ])
       fn.Mir.fblocks
   in
   diags

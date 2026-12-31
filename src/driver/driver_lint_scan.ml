@@ -269,3 +269,77 @@ let range_interval (pat : Ast.pattern) =
   | Ast.Pat_literal lit when lit.lkind = Ast.Lit_int ->
       Option.map (fun n -> (n, n)) (int_of_string_opt lit.ltext)
   | _ -> None
+
+type warn_fn =
+  ?fix:Va_base.Diagnostic.fix -> string -> Va_base.Span.t -> string -> unit
+
+let rec declare_pattern declare (pat : Ast.pattern) =
+  match pat.pat_desc with
+  | Ast.Pat_name id -> declare id
+  | Ast.Pat_tuple pats -> List.iter (declare_pattern declare) pats
+  | Ast.Pat_record (_, fields) ->
+      List.iter
+        (fun (field, sub) ->
+          match sub with
+          | Some p -> declare_pattern declare p
+          | None -> declare field)
+        fields
+  | Ast.Pat_wildcard | Ast.Pat_literal _ | Ast.Pat_range _ | Ast.Pat_path _
+  | Ast.Pat_type _ | Ast.Pat_invalid ->
+      ()
+
+let rec walk_ty mark walk_expr (ty : Ast.ty) =
+  match ty.tdesc with
+  | Ast.Ty_name [ id ] -> mark id.name
+  | Ast.Ty_name _ -> ()
+  | Ast.Ty_optional t
+  | Ast.Ty_pointer t
+  | Ast.Ty_many_pointer t
+  | Ast.Ty_slice (_, t)
+  | Ast.Ty_sentinel_pointer (_, t) ->
+      walk_ty mark walk_expr t
+  | Ast.Ty_array (len, t) ->
+      walk_expr len;
+      walk_ty mark walk_expr t
+  | Ast.Ty_tuple ts | Ast.Ty_union ts -> List.iter (walk_ty mark walk_expr) ts
+  | Ast.Ty_record fields ->
+      List.iter (fun (f : Ast.field) -> walk_ty mark walk_expr f.fty) fields
+  | Ast.Ty_fn sig_ -> walk_sig mark walk_expr sig_
+  | Ast.Ty_applied ([ id ], args) ->
+      mark id.name;
+      List.iter (walk_ty mark walk_expr) args
+  | Ast.Ty_applied (_, args) -> List.iter (walk_ty mark walk_expr) args
+  | Ast.Ty_error | Ast.Ty_literal _ | Ast.Ty_null | Ast.Ty_invalid -> ()
+
+and walk_sig mark walk_expr (sig_ : Ast.fn_sig) =
+  List.iter
+    (fun (p : Ast.param) -> Option.iter (walk_ty mark walk_expr) p.pty)
+    sig_.params;
+  Option.iter (walk_ty mark walk_expr) sig_.ret
+
+let check_condition (warn : warn_fn) narrowed kind (cond : Ast.expr) =
+  (match constant_condition cond with
+  | Some value when not (kind = "while" && value) ->
+      warn "W0005" cond.espan
+        (Printf.sprintf
+           "this %s condition is always %s; remove the condition or fix it" kind
+           (if value then "true" else "false"))
+  | Some _ | None -> ());
+  match null_test cond with
+  | Some (name, is_not_null) -> (
+      match List.assoc_opt name narrowed with
+      | Some known when known = is_not_null ->
+          warn "W0005" cond.espan
+            (Printf.sprintf
+               "`%s` is already known to be %s here, so this check is redundant"
+               name
+               (if known then "non-null" else "null"))
+      | Some _ ->
+          warn "W0005" cond.espan
+            (Printf.sprintf
+               "`%s` is already known to be %s here, so this check can never \
+                hold"
+               name
+               (if is_not_null then "null" else "non-null"))
+      | None -> ())
+  | None -> ()

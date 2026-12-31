@@ -101,18 +101,24 @@ let lint_diags config path source =
     else
       let diags =
         match Va_hir.lower_parsed_with_imports ~target ~imports:[] file with
-        | Ok hir -> hir.Va_hir.Hir.mwarnings
+        | Ok hir ->
+            let mir_diags =
+              match Va_mir.lower_module_with_warnings ~target hir with
+              | Ok (_, warnings) -> warnings
+              | Error diags -> diags
+            in
+            hir.Va_hir.Hir.mwarnings @ mir_diags
         | Error diags -> diags
       in
       List.filter
         (fun (d : Diagnostic.t) ->
-          List.mem d.code [ "W0002"; "W0003"; "W0012" ])
+          List.mem d.code [ "W0002"; "W0003"; "W0012"; "E0503"; "W0503" ])
         diags
   in
-  let diags =
-    Driver_diag.apply_lint_levels levels
-      (Driver_lint.lint_source levels target source @ type_warnings)
+  let lint, kept_external =
+    Driver_lint.lint_source_with levels target source type_warnings
   in
+  let diags = Driver_diag.apply_lint_levels levels (lint @ kept_external) in
   let diags =
     List.sort
       (fun (a : Diagnostic.t) b ->

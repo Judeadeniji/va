@@ -167,27 +167,22 @@ let warning_name_of_code code =
    already arrive leveled by their producer; applying the same
    levels here is idempotent and covers the type-level families
    (deprecated, redundant_cast, unreachable, legacy_method) whose
-   producers do not know the package config. A diagnostic that is
-   already an error for another reason (E0503 in release modes) is
-   never downgraded or dropped. [-Werror] promotes whatever
-   warnings remain. *)
+   producers do not know the package config. Unreachable code is
+   E0503 at deny by default in every build mode; an explicit level
+   or flag can still lower or silence it. [-Werror] promotes
+   whatever warnings remain. *)
 let apply_lint_levels (levels : Driver_lint_config.t) diags =
   List.filter_map
     (fun d ->
       match Lint_family.of_code d.Diagnostic.code with
       | None -> Some d
       | Some family -> (
-          if d.Diagnostic.severity = Diagnostic.Error && d.code.[0] = 'E' then
-            Some d
-          else
-            match
-              Driver_lint_config.level_of levels family.Lint_family.fname
-            with
-            | Lint_family.Allow -> None
-            | Lint_family.Warn ->
-                Some { d with Diagnostic.severity = Diagnostic.Warning }
-            | Lint_family.Deny | Lint_family.Forbid ->
-                Some { d with Diagnostic.severity = Diagnostic.Error }))
+          match Driver_lint_config.level_of levels family.Lint_family.fname with
+          | Lint_family.Allow -> None
+          | Lint_family.Warn ->
+              Some { d with Diagnostic.severity = Diagnostic.Warning }
+          | Lint_family.Deny | Lint_family.Forbid ->
+              Some { d with Diagnostic.severity = Diagnostic.Error }))
     diags
 
 let apply_warning_policy ?levels (config : Cli.config option) diags =

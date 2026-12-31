@@ -315,11 +315,14 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                           else (Driver_lint_config.cli_only cli_warn, [])
                         in
                         let all_warnings =
-                          hir.Va_hir.Hir.mwarnings @ warnings @ manifest_error
-                          @
                           if is_root then
-                            Driver_lint.lint_source levels target source
-                          else []
+                            let lint, kept_external =
+                              Driver_lint.lint_source_with levels target source
+                                (hir.Va_hir.Hir.mwarnings @ warnings)
+                            in
+                            kept_external @ manifest_error @ lint
+                          else
+                            hir.Va_hir.Hir.mwarnings @ warnings @ manifest_error
                         in
                         let kept, promoted =
                           Driver_diag.apply_warning_policy ~levels config

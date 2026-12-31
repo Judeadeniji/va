@@ -48,7 +48,7 @@ let check st convention ok kind (id : Ast.ident) =
       if level = Family.Warn then Diagnostic.warning else Diagnostic.error
     in
     st.diags <-
-      make ~code:"W0013" ~span:id.nspan
+      make ~code:"W0027" ~span:id.nspan
         (Printf.sprintf "%s `%s` should be %s" kind id.name convention)
       :: st.diags
 

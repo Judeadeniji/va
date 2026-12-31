@@ -25,6 +25,10 @@ val suppresses : t -> record list -> string -> bool
     configuration already allows the family the record does no work, so it stays
     unused and {!finalize} reports it. *)
 
+val suppresses_at : t -> Va_base.Span.t -> string -> bool
+(** [suppresses] for a diagnostic from another pass: active records are the
+    allows on items whose span contains the diagnostic span. *)
+
 val mark_used : t -> record list -> string -> unit
 (** Mark active records for [family] used without suppressing anything, for
     producers that cannot see the diagnostic they silenced (a deprecated use the
