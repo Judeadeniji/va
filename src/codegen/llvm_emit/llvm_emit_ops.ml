@@ -331,6 +331,53 @@ let rec emit_drop st ty op =
     ignore field_ty;
     v
   in
+  let align_up n a = if a <= 1 then n else (n + a - 1) / a * a in
+  (* Enum and union payloads live in a byte array after the tag:
+     spill the value, then load and drop the active payload fields
+     selected by tag. *)
+  let drop_tagged payload_align cases =
+    let slot = S.fresh st in
+    S.line st (Printf.sprintf "  %s = alloca %s" slot (T.llvm_ty ctx ty));
+    S.line st
+      (Printf.sprintf "  store %s %s, ptr %s" (T.llvm_ty ctx ty) op slot);
+    let base = S.fresh st in
+    S.line st
+      (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 %d" base slot
+         (align_up 4 payload_align));
+    let tag = extract 0 ty in
+    List.iter
+      (fun (idx, field_tys) ->
+        if List.exists (Mir.is_must_consume_ty_in ctx.T.decls) field_tys then (
+          let cond = S.fresh st in
+          S.line st (Printf.sprintf "  %s = icmp eq i32 %s, %d" cond tag idx);
+          let drop_label = S.fresh_label st "drop_case" in
+          let done_label = S.fresh_label st "drop_done" in
+          S.line st
+            (Printf.sprintf "  br i1 %s, label %%%s, label %%%s" cond drop_label
+               done_label);
+          S.line st (drop_label ^ ":");
+          let _, _ =
+            List.fold_left
+              (fun (off, ()) field_ty ->
+                let size, align = T.size_align ctx field_ty in
+                let off = align_up off align in
+                let field_ptr = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = getelementptr i8, ptr %s, i64 %d"
+                     field_ptr base off);
+                let value = S.fresh st in
+                S.line st
+                  (Printf.sprintf "  %s = load %s, ptr %s, align 1" value
+                     (T.llvm_ty ctx field_ty) field_ptr);
+                emit_drop st field_ty value;
+                (off + size, ()))
+              (0, ()) field_tys
+          in
+          S.line st (Printf.sprintf "  br label %%%s" done_label);
+          S.line st (done_label ^ ":");
+          st.S.cur_label <- done_label))
+      cases
+  in
   match ty with
   | Hir.Ty_named path when Mir.is_sync_handle_ty ty ->
       let token = extract 0 ty in
@@ -342,19 +389,19 @@ let rec emit_drop st ty op =
             match String.split_on_char '$' last with b :: _ -> b | [] -> last)
         | [] -> ""
       in
-      if base = "Sender" then
+      if base = "Sender" || base = "BytesSender" then
         S.line st
           (Printf.sprintf "  call void @__va_sync_sender_drop(ptr %s)" state)
-      else if base = "Receiver" then
+      else if base = "Receiver" || base = "BytesReceiver" then
         S.line st
           (Printf.sprintf "  call void @__va_sync_receiver_drop(ptr %s)" state)
       else
         S.line st
           (Printf.sprintf "  call void @__va_sync_decref_free(ptr %s)" state)
-  | Hir.Ty_named [ "backdrop"; "CancelSource" ] ->
+  | Hir.Ty_named _ when Mir.is_package_ty "backdrop" "CancelSource" ty ->
       let node = extract 0 ty in
       S.line st (Printf.sprintf "  call void @__va_backdrop_close(ptr %s)" node)
-  | Hir.Ty_named [ "backdrop"; "OwnedBackdrop" ] ->
+  | Hir.Ty_named _ when Mir.is_package_ty "backdrop" "OwnedBackdrop" ty ->
       let node = extract 0 ty in
       S.line st
         (Printf.sprintf "  call void @__va_backdrop_release(ptr %s)" node)
@@ -379,7 +426,36 @@ let rec emit_drop st ty op =
               emit_drop st f.Hir.fty (extract i f.Hir.fty))
             fields
       | Some (Mir.Decl_alias (_, inner)) -> emit_drop st inner op
-      | _ -> ())
+      | Some (Mir.Decl_enum (_, _, _, variants)) ->
+          let payload_align =
+            List.fold_left
+              (fun acc (v : Hir.variant) ->
+                max acc
+                  (snd
+                     (T.struct_size ctx
+                        (List.map
+                           (fun (f : Hir.field) -> f.Hir.fty)
+                           v.Hir.vpayload))))
+              4 variants
+          in
+          drop_tagged payload_align
+            (List.mapi
+               (fun idx (v : Hir.variant) ->
+                 ( idx,
+                   List.map (fun (f : Hir.field) -> f.Hir.fty) v.Hir.vpayload ))
+               variants)
+      | None -> ())
+  | Hir.Ty_union members ->
+      let payload_align =
+        List.fold_left
+          (fun acc member -> max acc (snd (T.size_align ctx member)))
+          4 members
+      in
+      drop_tagged payload_align
+        (List.mapi (fun idx member -> (idx, [ member ])) members)
+  | Hir.Ty_range inner ->
+      emit_drop st inner (extract 0 inner);
+      emit_drop st inner (extract 1 inner)
   | Hir.Ty_optional inner when not (T.is_niche_optional ctx ty) ->
       let tag = extract 0 ty in
       let payload = extract 1 inner in
