@@ -17,7 +17,7 @@ fn page_header_write(user: usize, base: usize, map_len: usize, capacity: usize):
     internal.store_usize(user - 24, map_len)
     internal.store_usize(user - 16, capacity)
     internal.store_usize(user - 8, internal.PAGE_MAGIC)
-    return
+
 }
 
 fn page_header_read(user: usize): PageHeader {
@@ -44,7 +44,7 @@ fn page_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     _ = ctx
     if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
     if len == 0 {
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     const ps = page_size()
@@ -110,7 +110,7 @@ fn page_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u
     if !mem.is_power_of_two(align) { return null }
     if new == 0 {
         if old > 0 { page_free(ctx, buf, old, align) }
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     if old == 0 {
@@ -171,7 +171,7 @@ pub fn page_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     // exact VirtualAlloc base MEM_RELEASE requires, and on Linux
     // is the base after any head trim.
     _ = unsafe { internal.__va_host_munmap(internal.ptr_of(header.base), i64(header.map_len)) }
-    return
+
 }
 
 /// A stateless, thread-safe allocator that asks the operating
@@ -184,7 +184,7 @@ pub fn page_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
 /// for large blocks; for many small allocations use `gpa`.
 /// Hosted only: using it in a freestanding build is an error.
 pub fn page(): mem.Allocator {
-    var ctx: *u8 = unsafe { @ptr_cast(0) }
+    const ctx: *u8 = unsafe { @ptr_cast(0) }
     return unsafe { mem.allocator_from_raw(ctx, page_alloc, page_resize, page_remap, page_free) }
 }
 

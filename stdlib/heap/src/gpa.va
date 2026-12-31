@@ -86,7 +86,7 @@ fn gpa_chunk_pages(): usize {
 
 fn gpa_alloc_locked(self: *GpaState, len: usize, align: usize): [*]u8 | mem.AllocError {
     if gpa_page_path(len, align) {
-        var pages = page.page()
+        const pages = page.page()
         const raw = unsafe { mem.allocator_raw_alloc(pages, len, align) }
         if @is_error(raw) { return raw }
         self.live_bytes = self.live_bytes + len
@@ -106,7 +106,7 @@ fn gpa_alloc_locked(self: *GpaState, len: usize, align: usize): [*]u8 | mem.Allo
         self.live_allocations = self.live_allocations + 1
         return slot
     }
-    var pages = page.page()
+    const pages = page.page()
     const raw = unsafe { mem.allocator_raw_alloc(pages, internal.GPA_CHUNK, internal.GPA_CHUNK) }
     if @is_error(raw) { return raw }
     const base = internal.addr_of(raw)
@@ -159,7 +159,7 @@ fn gpa_release_chunk(self: *GpaState, chunk: usize, index: usize): void {
     }
     self.pages_held = self.pages_held - gpa_chunk_pages()
     page.page_free(internal.null_ctx(), internal.ptr_of(chunk), internal.GPA_CHUNK, internal.GPA_CHUNK)
-    return
+
 }
 
 fn gpa_free_locked(self: *GpaState, buf: [*]u8, len: usize, align: usize): void {
@@ -186,7 +186,7 @@ fn gpa_free_locked(self: *GpaState, buf: [*]u8, len: usize, align: usize): void 
     } else {
         internal.store_usize(chunk + 8, live - 1)
     }
-    return
+
 }
 
 fn gpa_resize_locked(self: *GpaState, buf: [*]u8, old: usize, new: usize, align: usize): bool {
@@ -210,7 +210,7 @@ fn gpa_resize_locked(self: *GpaState, buf: [*]u8, old: usize, new: usize, align:
 fn gpa_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
     if len == 0 {
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     var state: *GpaState = unsafe { @ptr_cast(ctx) }
@@ -243,7 +243,7 @@ fn gpa_remap(ctx: *u8, buf: [*]u8, old: usize, new: usize, align: usize): ?[*]u8
     var state: *GpaState = unsafe { @ptr_cast(ctx) }
     if new == 0 {
         if old > 0 { gpa_free(ctx, buf, old, align) }
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     internal.lock_word(&state.lock_word)
@@ -276,7 +276,7 @@ fn gpa_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     internal.lock_word(&state.lock_word)
     if !state.dead { gpa_free_locked(state, buf, len, align) }
     internal.unlock_word(&state.lock_word)
-    return
+
 }
 
 /// The `mem.Allocator` view of this GPA. The view borrows the

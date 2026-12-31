@@ -13,19 +13,19 @@ pub fn addr_of(p: [*]u8): usize {
 }
 
 pub fn ptr_of(addr: usize): [*]u8 {
-    var p: [*]u8 = unsafe { @ptr_cast(addr) }
+    const p: [*]u8 = unsafe { @ptr_cast(addr) }
     return p
 }
 
 pub fn load_usize(addr: usize): usize {
-    var slot: [*]usize = unsafe { @ptr_cast(addr) }
+    const slot: [*]usize = unsafe { @ptr_cast(addr) }
     return unsafe { slot[0] }
 }
 
 pub fn store_usize(addr: usize, value: usize): void {
     var slot: [*]usize = unsafe { @ptr_cast(addr) }
     unsafe { slot[0] = value }
-    return
+
 }
 
 // Word-at-a-time copy and fill, mirroring mem's primitives: the
@@ -61,7 +61,7 @@ pub fn copy_bytes(dst: [*]u8, src: [*]u8, len: usize): void {
         unsafe { dst[i] = src[i] }
         i = i + 1
     }
-    return
+
 }
 
 pub fn fill_bytes(dst: [*]u8, len: usize, value: u8): void {
@@ -88,7 +88,7 @@ pub fn fill_bytes(dst: [*]u8, len: usize, value: u8): void {
         unsafe { dst[i] = value }
         i = i + 1
     }
-    return
+
 }
 
 pub fn checked_add(a: usize, b: usize): ?usize {
@@ -97,18 +97,18 @@ pub fn checked_add(a: usize, b: usize): ?usize {
 }
 
 pub fn null_ctx(): *u8 {
-    var ctx: *u8 = unsafe { @ptr_cast(0) }
+    const ctx: *u8 = unsafe { @ptr_cast(0) }
     return ctx
 }
 
 pub fn lock_word(word: *i32): void {
     unsafe { __va_host_lock(word) }
-    return
+
 }
 
 pub fn unlock_word(word: *i32): void {
     unsafe { __va_host_unlock(word) }
-    return
+
 }
 
 // ---------------------------------------------------------------------

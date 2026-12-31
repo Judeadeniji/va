@@ -33,13 +33,13 @@ fn arena_set_inner(self: *Arena): void {
     const usable = if self.chunk_len > internal.ARENA_HEADER { self.chunk_len - internal.ARENA_HEADER } else { usize(0) }
     const view = unsafe { mem.slice_from_ptr(u8, internal.ptr_of(internal.addr_of(self.chunk) + internal.ARENA_HEADER), usable) }
     self.inner = fixed.fixed(view)
-    return
+
 }
 
 fn arena_new_chunk(self: *Arena, capacity: usize): bool {
     const total = internal.checked_add(capacity, internal.ARENA_HEADER)
     if total == null { return false }
-    var backing = self.backing
+    const backing = self.backing
     const raw = unsafe { mem.allocator_raw_alloc(backing, total.?, 16) }
     if @is_error(raw) { return false }
     const base = internal.addr_of(raw)
@@ -73,10 +73,8 @@ pub fn arena(backing: mem.Allocator, capacity: usize): Arena | mem.AllocError {
     state.chunk_len = 0
     state.inner = fixed.fixed(mem.empty_slice(u8))
     state.next_capacity = if capacity > 256 { capacity } else { 256 }
-    if capacity > 0 {
-        if !arena_new_chunk(&state, capacity) {
-            return mem.AllocError.OutOfMemory
-        }
+    if capacity > 0 && !arena_new_chunk(&state, capacity) {
+        return mem.AllocError.OutOfMemory
     }
     return state
 }
@@ -84,7 +82,7 @@ pub fn arena(backing: mem.Allocator, capacity: usize): Arena | mem.AllocError {
 fn arena_alloc(ctx: *u8, len: usize, align: usize): [*]u8 | mem.AllocError {
     if !mem.is_power_of_two(align) { return mem.AllocError.InvalidAlignment }
     if len == 0 {
-        var empty: [*]u8 = unsafe { @ptr_cast(align) }
+        const empty: [*]u8 = unsafe { @ptr_cast(align) }
         return empty
     }
     var state: *Arena = unsafe { @ptr_cast(ctx) }
@@ -135,7 +133,7 @@ fn arena_free(ctx: *u8, buf: [*]u8, len: usize, align: usize): void {
     _ = buf
     _ = len
     _ = align
-    return
+
 }
 
 /// The `mem.Allocator` view of this arena. The view borrows the
@@ -160,7 +158,7 @@ fn arena_first_chunk(self: *Arena): void {
         self.chunk = prev
     }
     if self.chunk != null { arena_set_inner(self) }
-    return
+
 }
 
 /// Total bytes reserved from the backing allocator across every
@@ -195,7 +193,7 @@ pub fn Arena.reset(self: *Arena): void {
         if doubled < 256 { doubled = 256 }
         self.next_capacity = doubled
     }
-    return
+
 }
 
 /// Rewind and release every chunk except the first back to the
@@ -203,7 +201,7 @@ pub fn Arena.reset(self: *Arena): void {
 pub fn Arena.reset_free(self: *Arena): void {
     arena_first_chunk(self)
     if self.chunk == null { return }
-    var backing = self.backing
+    const backing = self.backing
     var chunk = arena_chunk_next(self.chunk)
     while chunk != null {
         const next = arena_chunk_next(chunk)
@@ -214,7 +212,7 @@ pub fn Arena.reset_free(self: *Arena): void {
     internal.store_usize(internal.addr_of(self.chunk) + 16, 0)
     internal.store_usize(internal.addr_of(self.chunk) + 24, 0)
     self.reset()
-    return
+
 }
 
 /// Release every chunk to the backing allocator. Everything
@@ -224,7 +222,7 @@ pub fn Arena.reset_free(self: *Arena): void {
 /// of memory.
 pub fn Arena.deinit(self: *Arena): void {
     arena_first_chunk(self)
-    var backing = self.backing
+    const backing = self.backing
     var chunk = self.chunk
     var len = self.chunk_len
     while chunk != null {
@@ -240,7 +238,7 @@ pub fn Arena.deinit(self: *Arena): void {
     var zero_backing: mem.Allocator
     self.backing = zero_backing
     self.next_capacity = 0
-    return
+
 }
 
 // ---------------------------------------------------------------------
