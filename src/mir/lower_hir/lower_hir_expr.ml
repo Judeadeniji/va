@@ -11,6 +11,24 @@ let elem_ty_of = Lower_hir_coerce.elem_ty_of
 
 let rec lower_expr ops st (e : Hir.expr) : Mir.value =
   let v = lower_expr_raw ops st e in
+  (* A [never]-typed expression never falls through: [panic(...)], a
+     call to a [never] function, [unreachable], or an [if]/[switch]
+     whose arms all diverge. Terminate the block so following code
+     lowers into a dead block and flow analysis flags it unreachable
+     (D-CTL-7). The diverging instruction's unwind edge still runs
+     defers on the panic path; the trap only fires if a lying
+     [never] callee returns anyway. *)
+  (match (e.Hir.ety, e.Hir.edesc) with
+  | Hir.Ty_never, Hir.Expr_name _ ->
+      (* Reading a [never] binding does not itself diverge; the
+         initializer that produced it already terminated the block,
+         and terminating again here would fragment one dead region
+         into a diagnostic per use. *)
+      ()
+  | Hir.Ty_never, _ ->
+      if not (B.is_terminated st) then
+        B.terminate st (Mir.Trap Mir.Trap_panic) e.Hir.espan
+  | _ -> ());
   (* Narrowed reads: HIR type is the success/inner type while the slot
      still holds the union/optional representation. *)
   match (v.Mir.vty, e.Hir.ety) with

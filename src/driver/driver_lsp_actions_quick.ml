@@ -366,12 +366,56 @@ let unreachable_fix ctx (d : Diagnostic.t) =
   (* Only a statement directly after a diverging statement in the
      same block is provably the unreachable one; the diagnostic
      span is an instruction span inside it. *)
-  let diverging (stmt : A.stmt) =
+  (* Syntactic divergence only: the compiler diagnostic proves the
+     statement is dead, this only proves the previous statement is
+     the reason, so removing the dead one cannot delete reachable
+     code. A call to a user [never] function is not visible here
+     and gets no fix rather than a guessed one. *)
+  let rec expr_diverges (e : A.expr) =
+    match e.edesc with
+    | A.Expr_unreachable -> true
+    | A.Expr_call ({ A.edesc = A.Expr_name [ { A.name = "panic"; _ } ]; _ }, _)
+      ->
+        true
+    | A.Expr_block block | A.Expr_unsafe block -> block_diverges block
+    | A.Expr_if if_ -> (
+        block_diverges if_.if_then
+        &&
+        match if_.if_else with
+        | Some (A.Else_block block) -> block_diverges block
+        | Some (A.Else_if inner) -> expr_diverges inner
+        | None -> false)
+    | A.Expr_switch (_, arms) ->
+        arms <> []
+        && List.for_all (fun (arm : A.arm) -> block_diverges arm.arm_body) arms
+    | A.Expr_while (label, cond, None, body) -> (
+        match cond.edesc with
+        | A.Expr_literal { A.lkind = A.Lit_bool; ltext = "true"; _ } ->
+            not (block_breaks label body)
+        | _ -> false)
+    | _ -> false
+  and block_diverges (block : A.block) = List.exists stmt_diverges block.bstmts
+  and stmt_diverges (stmt : A.stmt) =
     match stmt.sdesc with
     | A.Stmt_return _ | A.Stmt_break _ | A.Stmt_continue _ -> true
-    | A.Stmt_expr { A.edesc = A.Expr_unreachable; _ } -> true
+    | A.Stmt_expr e -> expr_diverges e
+    | A.Stmt_decl { A.idesc = A.Item_binding { binit = Some init; _ }; _ } ->
+        expr_diverges init
+    | A.Stmt_assign (_, _, rhs) -> expr_diverges rhs
     | _ -> false
+  and block_breaks label (block : A.block) =
+    List.exists
+      (fun (stmt : A.stmt) ->
+        match stmt.sdesc with
+        | A.Stmt_break (break_label, _) -> (
+            match (label, break_label) with
+            | Some wanted, Some actual -> wanted.A.name = actual.A.name
+            | None, None -> true
+            | _ -> false)
+        | _ -> false)
+      block.bstmts
   in
+  let diverging = stmt_diverges in
   let found = ref None in
   let rec block_ (block : A.block) =
     let rec go = function
@@ -379,7 +423,7 @@ let unreachable_fix ctx (d : Diagnostic.t) =
           if
             diverging prev
             && stmt.sspan.Span.start_off <= d.span.Span.start_off
-            && d.span.Span.end_off <= stmt.sspan.Span.end_off
+            && d.span.Span.start_off < stmt.sspan.Span.end_off
           then found := Some stmt;
           go rest
       | _ -> ()

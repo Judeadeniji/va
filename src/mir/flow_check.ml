@@ -334,9 +334,15 @@ let check_fn target decls out_params (fn : Mir.fn) =
       | Mir.Branch (cond, t, targs, e, eargs) -> (
           match discharge_on_true cond with
           | Some (vid, false) ->
-              [ (t, targs, discharge_value_id out_state vid); (e, eargs, out_state) ]
+              [
+                (t, targs, discharge_value_id out_state vid);
+                (e, eargs, out_state);
+              ]
           | Some (vid, true) ->
-              [ (t, targs, out_state); (e, eargs, discharge_value_id out_state vid) ]
+              [
+                (t, targs, out_state);
+                (e, eargs, discharge_value_id out_state vid);
+              ]
           | None -> [ (t, targs, out_state); (e, eargs, out_state) ])
       | Mir.Switch (_, cases, default) ->
           List.map (fun (_, bid) -> (bid, [], out_state)) cases
@@ -423,52 +429,7 @@ let check_fn target decls out_params (fn : Mir.fn) =
       fn.Mir.fparams
     @ diags
   in
-  (* Reachability (D-CTL-7). *)
-  let reachable = ref [] in
-  let rec visit bid =
-    if not (List.mem bid !reachable) then (
-      reachable := bid :: !reachable;
-      match List.assoc_opt bid blocks_by_id with
-      | None -> ()
-      | Some block ->
-          List.iter visit (Mir.successors block.Mir.bterm.Mir.tdesc);
-          List.iter
-            (fun i -> match i.Mir.iunwind with Some b -> visit b | None -> ())
-            block.Mir.binstrs)
-  in
-  (match fn.Mir.fblocks with entry :: _ -> visit entry.Mir.bid | [] -> ());
-  let unreachable_diags =
-    List.concat_map
-      (fun block ->
-        if List.mem block.Mir.bid !reachable then []
-        else
-          match
-            List.find_map
-              (fun instr ->
-                match instr.Mir.idesc with
-                | Mir.Zero _ | Mir.Alloca _ | Mir.Convert _ -> None
-                | _ ->
-                    let severity, code =
-                      match target.Target.optimize with
-                      | Target.Debug -> (Diagnostic.Warning, "W0503")
-                      | Target.Release_safe | Target.Release_fast
-                      | Target.Release_small ->
-                          (Diagnostic.Error, "E0503")
-                    in
-                    Some
-                      (match severity with
-                      | Diagnostic.Warning ->
-                          Diagnostic.warning ~code ~span:instr.Mir.ispan
-                            "unreachable code"
-                      | _ ->
-                          Diagnostic.error ~code ~span:instr.Mir.ispan
-                            "unreachable code"))
-              block.Mir.binstrs
-          with
-          | Some d -> [ d ]
-          | None -> [])
-      fn.Mir.fblocks
-  in
+  let unreachable_diags = Flow_check_reach.unreachable_diags target fn in
   diags @ unreachable_diags
 
 let check target (m : Mir.module_) =

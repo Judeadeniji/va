@@ -3778,6 +3778,29 @@ fn main(): i32 {
           === "fn main(): i32 {\n    return 0\n    return y\n}\n",
       JSON.stringify(unreachableActions.map((a) => a.title)));
 
+    const panicDeadText = "fn f(c: bool): void {\n    if c {\n        panic(\"hrlo\")\n        var x = 1\n        assert(x == 1, \"y\")\n    }\n}\nfn main(): i32 { return 0 }\n";
+    const panicDeadDiags = await openActionDoc("actions_panic_dead.va", panicDeadText);
+    const panicDead = panicDeadDiags.find((d) => d.code === "W0503");
+    check("unreachable after panic diagnosed greyed with cause",
+      Boolean(panicDead)
+        && panicDead.severity === 2
+        && panicDead.message === "unreachable code: this can never run"
+        && JSON.stringify(panicDead.tags) === "[1]"
+        && panicDead.range.start.line === 3
+        && panicDead.relatedInformation?.[0]?.message
+          === "the expression above never returns, so nothing after it in this block runs"
+        && panicDead.relatedInformation?.[0]?.location.range.start.line === 2,
+      JSON.stringify(panicDeadDiags));
+    const panicDeadActions = await actionsAt(
+      "actions_panic_dead.va", panicDeadText, "var x", 4);
+    const panicDeadFix = findAction(panicDeadActions,
+      "Remove unreachable statement");
+    check("quick fix removes statement after panic",
+      Boolean(panicDeadFix)
+        && applyAction(panicDeadText, "actions_panic_dead.va", panicDeadFix)
+          === panicDeadText.replace("        var x = 1\n", ""),
+      JSON.stringify(panicDeadActions.map((a) => a.title)));
+
     const duplicateText = "enum Color { Red, Green }\n\nfn code(c: Color): i32 {\n    return switch c {\n        case Color.Red { 1 }\n        case Color.Red { 2 }\n        case Color.Green { 3 }\n    }\n}\n\nfn main(): i32 {\n    return code(Color.Red)\n}\n";
     await openActionDoc("actions_duplicate.va", duplicateText);
     const duplicateActions = await actionsAt(

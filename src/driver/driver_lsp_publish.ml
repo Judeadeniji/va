@@ -53,21 +53,51 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
         List.map
           (fun (d : Diagnostic.t) ->
             JObj
-              [
-                ( "range",
-                  Driver_lsp_pos.range_json text d.span.Span.start_off
-                    d.span.Span.end_off );
-                ( "severity",
-                  JNum
-                    (match d.severity with
-                    | Diagnostic.Error -> 1.0
-                    | Diagnostic.Warning -> 2.0
-                    | Diagnostic.Note -> 3.0
-                    | Diagnostic.Help -> 4.0) );
-                ("code", JStr d.code);
-                ("source", JStr "va");
-                ("message", JStr d.message);
-              ])
+              ([
+                 ( "range",
+                   Driver_lsp_pos.range_json text d.span.Span.start_off
+                     d.span.Span.end_off );
+                 ( "severity",
+                   JNum
+                     (match d.severity with
+                     | Diagnostic.Error -> 1.0
+                     | Diagnostic.Warning -> 2.0
+                     | Diagnostic.Note -> 3.0
+                     | Diagnostic.Help -> 4.0) );
+                 ("code", JStr d.code);
+                 ("source", JStr "va");
+                 ("message", JStr d.message);
+               ]
+              (* Unreachable code greys out in the editor, and the
+                 diverging statement rides along as related
+                 information when the compiler named one. *)
+              @ (if d.code = "W0503" || d.code = "E0503" then
+                   [ ("tags", JArr [ JNum 1.0 ]) ]
+                 else [])
+              @
+              match d.secondary with
+              | [] -> []
+              | secondary ->
+                  [
+                    ( "relatedInformation",
+                      JArr
+                        (List.map
+                           (fun (span, label) ->
+                             JObj
+                               [
+                                 ( "location",
+                                   JObj
+                                     [
+                                       ("uri", JStr uri);
+                                       ( "range",
+                                         Driver_lsp_pos.range_json text
+                                           span.Span.start_off span.Span.end_off
+                                       );
+                                     ] );
+                                 ("message", JStr label);
+                               ])
+                           secondary) );
+                  ]))
           found
       in
       send

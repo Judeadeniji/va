@@ -124,7 +124,6 @@ fn reap(child: Child): void | ProcessError {
             case WaitOutcome.DeadlineExceeded => |returned| { current = returned }
         }
     }
-    return
 }
 
 /// Spawn and wait in one call. If the backdrop fires before the
@@ -151,7 +150,6 @@ pub fn run(bd: backdrop.Backdrop, path: str, args: []str): i32 | ProcessError | 
             }
         }
     }
-    return ProcessError.Other
 }
 
 test "process run" {

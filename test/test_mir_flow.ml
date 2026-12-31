@@ -118,8 +118,11 @@ let%expect_test "unreachable code" =
       Va_base.Target.optimize = Va_base.Target.Release_safe;
     }
   in
-  print_endline "unreachable after return:";
-  Test_harness.print_mir_errors ~target
+  let show name source =
+    print_endline (name ^ ":");
+    Test_harness.print_mir_errors ~target source
+  in
+  show "unreachable after return"
     {|fn cleanup(): void {}
 fn bad(): i32 {
     return 1
@@ -127,9 +130,71 @@ fn bad(): i32 {
     return 2
 }
 |};
-  [%expect {|
+  show "unreachable after panic"
+    {|fn bad(c: bool): void {
+    if c {
+        panic("hrlo")
+        var x = 1
+        assert(x == 1, "y")
+    }
+}
+|};
+  show "unreachable after never call"
+    {|fn die(): never { panic("x") }
+fn bad(): void {
+    var x = die()
+    var y = 1
+    assert(y == 1, "z")
+}
+|};
+  show "unreachable after diverging if"
+    {|fn bad(c: bool): void {
+    if c { panic("x") } else { panic("y") }
+    var x = 1
+    assert(x == 1, "y")
+}
+|};
+  show "unreachable after infinite loop"
+    {|fn bad(): void {
+    while true {
+    }
+    var x = 1
+    assert(x == 1, "y")
+}
+|};
+  show "conditional panic is reachable"
+    {|fn good(c: bool): i32 {
+    if c { panic("x") }
+    var x = 1
+    assert(x == 1, "y")
+    return x
+}
+|};
+  show "loop with break is reachable"
+    {|fn good(c: bool): i32 {
+    while true {
+        if c { break }
+        return 1
+    }
+    return 2
+}
+|};
+  [%expect
+    {|
     unreachable after return:
-    E0503: unreachable code
+    E0503: unreachable code: this can never run
+    unreachable after panic:
+    E0503: unreachable code: this can never run
+    unreachable after never call:
+    E0503: unreachable code: this can never run
+    unreachable after diverging if:
+    E0503: unreachable code: this can never run
+    unreachable after infinite loop:
+    E0503: unreachable code: this can never run
+    conditional panic is reachable:
+    ok
+    loop with break is reachable:
+    ok
     |}]
 
 let%expect_test "must-consume named containers and globals" =

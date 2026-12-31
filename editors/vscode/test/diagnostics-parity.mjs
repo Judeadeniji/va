@@ -489,6 +489,24 @@ fn main(): i32 { return 0 }
     code: "W0001",
     lspCount: 1,
   },
+  {
+    name: "unreachable after panic warning matches va check",
+    files: {
+      "main.va": `pub fn f(c: bool): void {
+    if c {
+        panic("hrlo")
+        var x = 1
+        assert(x == 1, "y")
+    }
+}
+fn main(): i32 { return 0 }
+`,
+    },
+    entry: "main.va",
+    expect: "warning",
+    code: "W0503",
+    lspCount: 1,
+  },
 ];
 
 for (const testCase of cases) {

@@ -473,7 +473,27 @@ and lower_while_unfolded ops st e label cond capture body =
   st.B.loops <- saved_loops;
   if not (B.is_terminated st) then B.jump_to st header [] span;
   B.switch_to st exit_b;
-  match exit_param with Some v -> v | None -> zero st Hir.Ty_void span
+  (* [while true] with no [break] aimed at it never reaches its
+     exit: terminate the exit block so following code lowers dead
+     and block-exit defer cleanup is not emitted into it. *)
+  (match (capture, literal_bool cond) with
+  | None, Some true ->
+      let has_break =
+        List.exists
+          (fun (b : B.block_builder) ->
+            match b.B.bterm with
+            | Some { Mir.tdesc = Mir.Jump (bid, _); _ } -> bid = exit_b.B.bid
+            | _ -> false)
+          st.B.blocks_rev
+      in
+      if not has_break then B.terminate st (Mir.Trap Mir.Trap_panic) span
+  | _ -> ());
+  match exit_param with
+  | Some v -> v
+  | None ->
+      if B.is_terminated st then
+        B.fresh_value st "while" Hir.Ty_void span Mir.Prov_unknown
+      else zero st Hir.Ty_void span
 
 let lower_control ops st (e : Hir.expr) : Mir.value =
   match e.Hir.edesc with

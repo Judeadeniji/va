@@ -139,6 +139,5 @@ pub fn Writer.copy_from(self: *Writer, bd: backdrop.Backdrop, src: *Reader, scra
         self.write_all(bd, scratch[0..n])?
         total = total + n
     }
-    return total
 }
 

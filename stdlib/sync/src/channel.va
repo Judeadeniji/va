@@ -538,7 +538,6 @@ pub fn BytesSender.send(self: BytesSender, bd: backdrop.Backdrop, message: []con
         handle.internal_unlock(state)
         priority = true
     }
-    return BytesSendError.Closed
 }
 
 pub fn BytesSender.try_send(self: BytesSender, message: []const u8): ?BytesSendError {
@@ -611,7 +610,6 @@ pub fn BytesReceiver.recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8)
         handle.internal_unlock(state)
         priority = true
     }
-    return BytesRecvError.Closed
 }
 
 pub fn BytesReceiver.try_recv(self: BytesReceiver, buf: []u8): ?usize | BytesRecvError {

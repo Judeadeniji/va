@@ -248,7 +248,6 @@ pub(package) fn wait_node(bd: backdrop.Backdrop, node: *Waiter): bool {
         var word: *u8 = unsafe { @ptr_cast(&(*node).state) }
         unsafe { __va_futex_wait_timeout(word, i32(0), 2000000) }
     }
-    return false
 }
 
 pub(package) fn current_tid(): i64 {

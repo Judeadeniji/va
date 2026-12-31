@@ -165,22 +165,28 @@ let bind st name slot =
   | [] -> st.scopes <- [ [ (name, slot) ] ]
 
 let rec cleanup_then ops st ~error ~entries term span =
-  let saved_defers = st.defers in
-  let rec go = function
-    | [] -> terminate st term span
-    | entry :: rest ->
-        if entry.derr && not error then go rest
-        else (
-          st.defers <- rest;
-          push_scope st;
-          List.iter (fun (n, slot) -> bind st n slot) entry.dcaptures;
-          ignore (ops.expr st entry.dexpr);
-          pop_scope st;
-          if is_terminated st then ensure_open st span;
-          go rest)
-  in
-  go entries;
-  st.defers <- saved_defers
+  (* Already diverging (a [never] expression terminated the block):
+     defers run through the panic unwind edge, and emitting them
+     here would put them in a dead block that flow analysis then
+     flags as unreachable user code. *)
+  if is_terminated st then ()
+  else
+    let saved_defers = st.defers in
+    let rec go = function
+      | [] -> terminate st term span
+      | entry :: rest ->
+          if entry.derr && not error then go rest
+          else (
+            st.defers <- rest;
+            push_scope st;
+            List.iter (fun (n, slot) -> bind st n slot) entry.dcaptures;
+            ignore (ops.expr st entry.dexpr);
+            pop_scope st;
+            if is_terminated st then ensure_open st span;
+            go rest)
+    in
+    go entries;
+    st.defers <- saved_defers
 
 and terminate st desc span =
   if not (is_terminated st) then

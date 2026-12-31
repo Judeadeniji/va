@@ -358,15 +358,24 @@ warning[W0002]: `old_fn` is deprecated: use new_fn instead. It still works, but 
   |            ^^^^^^
 ```
 
-Unreachable code, `W0503`:
+Unreachable code, `W0503`, for statements after a `return`, `break`,
+`continue`, `panic(...)`, a call to a `never` function, or any other
+expression that never falls through. The editor greys the dead region
+out and offers to remove it:
 
 ```text
-warning[W0503]: unreachable code
-  --> p.va:3:12
+warning[W0503]: unreachable code: this can never run
+  --> p.va:4:13
   |
-3 |     return 1
-  |            ^
+4 |     var x = 1
+  |             ^
+  --> p.va:3:5
+  = note: the expression above never returns, so nothing after it in this block runs
 ```
+
+In release modes the same finding is the error `E0503`, so dead code
+cannot ship. Code after a conditional `panic` or an `assert` is
+reachable and is not flagged.
 
 Policy is controlled per invocation. `-Werror` promotes every warning to an
 error: the warnings print as usual, then a final line, and the exit code is

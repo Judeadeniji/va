@@ -124,6 +124,29 @@ Unreachable warning surfaces in debug:
   $ ../../src/main.exe run dead.va 2>&1 | grep -c "warning\[W0503\]"; true
   1
 
+Unreachable after panic and never calls, warning in debug, error in release:
+
+  $ cat > dead_panic.va <<'VAEOF'
+  > fn die(): never { panic("x") }
+  > fn f(c: bool): void {
+  >     if c {
+  >         panic("hrlo")
+  >         var x = 1
+  >         assert(x == 1, "y")
+  >     }
+  >     var y = die()
+  >     assert(y == y, "z")
+  > }
+  > fn main(): i32 { return 0 }
+  > VAEOF
+  $ ../../src/main.exe check dead_panic.va 2>&1 | grep -oE 'warning\[W0503\]: unreachable code: this can never run|note: the expression above never returns'; true
+  warning[W0503]: unreachable code: this can never run
+  note: the expression above never returns
+  warning[W0503]: unreachable code: this can never run
+  note: the expression above never returns
+  $ ../../src/main.exe check --mode release-safe dead_panic.va 2>&1 | grep -c 'error\[E0503\]'; true
+  2
+
 Closure captures by copy:
 
   $ cat > closure.va <<'VAEOF'
@@ -324,6 +347,13 @@ Real OS threads: spawn/join, panic propagation, detach:
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrpanic.va; echo $?
+  warning[W0503]: unreachable code: this can never run
+    --> thrpanic.va:4:16
+    |
+  4 |         return x }, [42])
+    |                ^
+    --> thrpanic.va:3:46
+    = note: the expression above never returns, so nothing after it in this block runs
   42
   $ cat > thrdetach.va <<'VAEOF'
   > const thread = @import("thread")
@@ -335,6 +365,11 @@ Real OS threads: spawn/join, panic propagation, detach:
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thrdetach.va; echo $?
+  warning[W0503]: unreachable code: this can never run
+    --> thrdetach.va:4:16
+    |
+  4 |         return x }, [42])
+    |                ^
   42
 
 Sequential spawn and join: join waits for the child thread to

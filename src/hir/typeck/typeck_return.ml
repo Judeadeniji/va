@@ -14,6 +14,109 @@ let is_void_like = function
   | Hir.Ty_type | Hir.Ty_invalid ->
       false
 
+(* Does a [break] in this block exit the loop labelled [label]
+   (unlabelled breaks exit the innermost loop, so only count them
+   at this level; a labelled break counts at any depth except
+   inside a closure)? *)
+let rec block_breaks_to label (block : Hir.block) =
+  List.exists (stmt_breaks_to label true) block.Hir.bstmts
+
+and stmt_breaks_to label innermost (stmt : Hir.stmt) =
+  match stmt.Hir.sdesc with
+  | Hir.Stmt_break (break_label, _) -> (
+      match (label, break_label) with
+      | Some wanted, Some actual -> wanted = actual
+      | None, None -> innermost
+      | _ -> false)
+  | Hir.Stmt_decl item -> item_breaks_to label innermost item
+  | Hir.Stmt_expr e | Hir.Stmt_defer e | Hir.Stmt_errdefer e ->
+      expr_breaks_to label innermost e
+  | Hir.Stmt_assign (target, _, rhs) ->
+      (match target with
+        | Hir.Target_expr e -> expr_breaks_to label innermost e
+        | Hir.Target_pattern _ -> false)
+      || expr_breaks_to label innermost rhs
+  | Hir.Stmt_return e -> (
+      match e with Some e -> expr_breaks_to label innermost e | None -> false)
+  | Hir.Stmt_for (for_label, _, iterable, body) ->
+      expr_breaks_to label innermost iterable
+      || List.exists
+           (stmt_breaks_to label (label <> None && label = for_label))
+           body.Hir.bstmts
+  | Hir.Stmt_continue _ | Hir.Stmt_invalid -> false
+
+and item_breaks_to label innermost (item : Hir.item) =
+  match item.Hir.idesc with
+  | Hir.Item_binding { binit = Some init; _ } ->
+      expr_breaks_to label innermost init
+  | Hir.Item_binding _ | Hir.Item_fn _ | Hir.Item_struct _ | Hir.Item_enum _
+  | Hir.Item_type_alias _ | Hir.Item_test _ | Hir.Item_pruned | Hir.Item_invalid
+    ->
+      false
+
+and expr_breaks_to label innermost (e : Hir.expr) =
+  match e.Hir.edesc with
+  | Hir.Expr_while (while_label, cond, _, body) ->
+      expr_breaks_to label innermost cond
+      || List.exists
+           (stmt_breaks_to label (label <> None && label = while_label))
+           body.Hir.bstmts
+  | Hir.Expr_if (cond, _, then_block, else_branch) -> (
+      expr_breaks_to label innermost cond
+      || block_breaks_to_at label innermost then_block
+      ||
+      match else_branch with
+      | Some (Hir.Else_block b) -> block_breaks_to_at label innermost b
+      | Some (Hir.Else_if e2) -> expr_breaks_to label innermost e2
+      | None -> false)
+  | Hir.Expr_switch (scrutinee, arms) ->
+      expr_breaks_to label innermost scrutinee
+      || List.exists
+           (fun (arm : Hir.arm) ->
+             (match arm.Hir.aguard with
+               | Some guard -> expr_breaks_to label innermost guard
+               | None -> false)
+             || block_breaks_to_at label innermost arm.Hir.abody)
+           arms
+  | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b ->
+      block_breaks_to_at label innermost b
+  | Hir.Expr_call (_, callee, args) ->
+      expr_breaks_to label innermost callee
+      || List.exists
+           (fun (arg : Hir.arg) -> expr_breaks_to label innermost arg.Hir.aexpr)
+           args
+  | Hir.Expr_unary (_, operand)
+  | Hir.Expr_field (operand, _)
+  | Hir.Expr_tuple_index (operand, _)
+  | Hir.Expr_propagate operand
+  | Hir.Expr_unwrap_optional operand ->
+      expr_breaks_to label innermost operand
+  | Hir.Expr_binary (_, lhs, rhs) | Hir.Expr_index (lhs, rhs) ->
+      expr_breaks_to label innermost lhs || expr_breaks_to label innermost rhs
+  | Hir.Expr_range (lo, hi, _) ->
+      List.exists
+        (expr_breaks_to label innermost)
+        (Option.to_list lo @ Option.to_list hi)
+  | Hir.Expr_slice (base, lo, hi, _) ->
+      expr_breaks_to label innermost base
+      || List.exists
+           (expr_breaks_to label innermost)
+           (Option.to_list lo @ Option.to_list hi)
+  | Hir.Expr_list elems -> List.exists (expr_breaks_to label innermost) elems
+  | Hir.Expr_record (_, fields) ->
+      List.exists (fun (_, v) -> expr_breaks_to label innermost v) fields
+  | Hir.Expr_intrinsic (_, _, _, args) ->
+      List.exists (expr_breaks_to label innermost) args
+  | Hir.Expr_asm (_, operands) ->
+      List.exists (fun (v, _) -> expr_breaks_to label innermost v) operands
+  | Hir.Expr_literal _ | Hir.Expr_null | Hir.Expr_name _
+  | Hir.Expr_dot_shorthand _ | Hir.Expr_closure _ | Hir.Expr_type _
+  | Hir.Expr_unreachable | Hir.Expr_invalid ->
+      false
+
+and block_breaks_to_at label innermost (block : Hir.block) =
+  List.exists (stmt_breaks_to label innermost) block.Hir.bstmts
+
 let rec expr_diverges (e : Hir.expr) =
   match e.Hir.ety with
   | Hir.Ty_never -> true
@@ -32,6 +135,14 @@ let rec expr_diverges (e : Hir.expr) =
                arms
       | Hir.Expr_block b | Hir.Expr_unsafe b | Hir.Expr_comptime b ->
           block_diverges b
+      | Hir.Expr_while (label, cond, None, body) -> (
+          (* [while true] with no [break] aimed at it never falls
+             through; returns and panics inside only leave by
+             diverging. *)
+          match cond.Hir.edesc with
+          | Hir.Expr_literal (Hir.Lit_bool, "true") ->
+              not (block_breaks_to label body)
+          | _ -> false)
       | Hir.Expr_literal _ | Hir.Expr_null | Hir.Expr_name _
       | Hir.Expr_dot_shorthand _ | Hir.Expr_unary _ | Hir.Expr_binary _
       | Hir.Expr_range _ | Hir.Expr_call _ | Hir.Expr_field _
@@ -46,8 +157,12 @@ and stmt_diverges (stmt : Hir.stmt) =
   match stmt.Hir.sdesc with
   | Hir.Stmt_return _ | Hir.Stmt_break _ | Hir.Stmt_continue _ -> true
   | Hir.Stmt_expr e -> expr_diverges e
-  | Hir.Stmt_decl _ | Hir.Stmt_assign _ | Hir.Stmt_defer _ | Hir.Stmt_errdefer _
-  | Hir.Stmt_for _ | Hir.Stmt_invalid ->
+  | Hir.Stmt_decl { Hir.idesc = Hir.Item_binding { binit = Some init; _ }; _ }
+    ->
+      expr_diverges init
+  | Hir.Stmt_assign (_, _, rhs) -> expr_diverges rhs
+  | Hir.Stmt_decl _ | Hir.Stmt_defer _ | Hir.Stmt_errdefer _ | Hir.Stmt_for _
+  | Hir.Stmt_invalid ->
       false
 
 and block_diverges (block : Hir.block) =

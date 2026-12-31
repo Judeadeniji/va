@@ -97,7 +97,6 @@ pub fn Once.call(self: Once, bd: backdrop.Backdrop, f: fn(): void): void | backd
         handle.internal_unlock(state)
         return
     }
-    return
 }
 
 pub fn OnceValue(T: type): type {

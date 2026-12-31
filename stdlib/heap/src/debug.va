@@ -99,7 +99,6 @@ fn debug_index_slot(self: *DebugAllocator, table: []usize, ptr: usize): usize {
         }
         slot = (slot + 1) & mask
     }
-    return 0
 }
 
 fn debug_index_put(self: *DebugAllocator, ptr: usize, record: usize): void {
