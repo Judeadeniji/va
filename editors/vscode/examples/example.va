@@ -41,7 +41,7 @@ fn describe(color: Color): str {
 }
 
 fn sum_slice(values: []const i32): i32 {
-    var total: i32 = 0
+    var total = 0
     for value in values { total += value }
     return total
 }
@@ -61,7 +61,7 @@ fn main(): i32 {
         ```
     defer fmt.println("done", [])
     _ = fmt.println("{} {} {} {} {}", [answer, total, describe(Color.Green), path.len, banner.len])
-    var countdown: i32 = 3
+    var countdown = 3
     while countdown > 0 { countdown -= 1 }
     return countdown
 }

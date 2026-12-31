@@ -216,7 +216,7 @@ const heap = @import("heap")
 fn main(): i32 {
     var storage: [8192]u8
     var fixed = heap.fixed(storage[0..8192])
-    var alloc = fixed.allocator()
+    const alloc = fixed.allocator()
     var xs: collections.List(i32) = collections.List(i32).init(alloc)
     _ = xs.push(40)
     _ = xs.push(2)
@@ -244,7 +244,6 @@ fn main(): void | error {
     var buf: [32]u8
     const text = fmt.format_i64(buf[0..32], 42)?
     fmt.println("{}", [text.len])?
-    return
 }
 `,
     },
@@ -256,7 +255,7 @@ fn main(): void | error {
     files: {
       "main.va": `const builtin = @import("builtin")
 fn main(): i32 {
-    var total: i32 = 0
+    var total = 0
     if builtin.os == builtin.Os.linux { total += 1 }
     if builtin.arch == builtin.Arch.x86_64 { total += 1 }
     if builtin.endian == builtin.Endian.little { total += 1 }
@@ -424,7 +423,10 @@ fn main(): i32 { return nope.answer() }
     files: {
       "va.toml": 'name = "app"\nversion = "0.1.0"\nentry = "main.va"\n[alias]\nhelper = "nope/missing"\n',
       "main.va": `const h = @import("helper")
-fn main(): i32 { return 0 }
+fn main(): i32 {
+    _ = h
+    return 0
+}
 `,
     },
     entry: "main.va",
@@ -478,24 +480,25 @@ fn main(): i32 { return fmt.answer() }
     lspCount: 1,
   },
   {
-    name: "unused warning matches va check",
+    name: "unused error matches va check",
     files: {
       "main.va": `const unused_value = 1
 fn main(): i32 { return 0 }
 `,
     },
     entry: "main.va",
-    expect: "warning",
+    expect: "error",
     code: "W0001",
+    includes: "unused constant",
     lspCount: 1,
   },
   {
-    name: "unreachable after panic warning matches va check",
+    name: "unreachable after panic error matches va check",
     files: {
       "main.va": `pub fn f(c: bool): void {
     if c {
         panic("hrlo")
-        var x = 1
+        const x = 1
         assert(x == 1, "y")
     }
 }
@@ -503,12 +506,13 @@ fn main(): i32 { return 0 }
 `,
     },
     entry: "main.va",
-    expect: "warning",
-    code: "W0503",
+    expect: "error",
+    code: "E0503",
+    includes: "unreachable code",
     lspCount: 1,
   },
   {
-    name: "control-flow lint warnings match va check",
+    name: "control-flow lint errors match va check",
     files: {
       "main.va": `fn main(): i32 {
     var unused_local = 5
@@ -520,24 +524,26 @@ fn main(): i32 { return 0 }
 `,
     },
     entry: "main.va",
-    expect: "warning",
+    expect: "error",
     code: "W0001",
+    includes: "unused variable",
     lspCount: 3,
   },
   {
-    name: "redundant cast warning matches va check",
+    name: "redundant cast error matches va check",
     files: {
       "main.va": `fn main(): i32 {
-    var x: i64 = 5
-    var a = i64(x)
-    var pinned = i32(5)
+    const x: i64 = 5
+    const a = i64(x)
+    const pinned = i32(5)
     return i32(a) + pinned
 }
 `,
     },
     entry: "main.va",
-    expect: "warning",
+    expect: "error",
     code: "W0012",
+    includes: "redundant cast",
     lspCount: 1,
   },
   {
