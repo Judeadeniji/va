@@ -404,7 +404,16 @@ once, or is internally synchronized. In practice:
   compile error, whether the child reads or writes. That is what
   stops a parent write racing a child read.
 - Allocator thread-safety lives in the type: concrete thread-safe
-  allocator types cross, the erased `mem.Allocator` does not.
+  allocator types cross, the erased `mem.Allocator` does not. A
+  `heap.Gpa` owner may move into a child once, and the child then
+  owes its deinit; sharing a Gpa goes through
+  `gpa.thread_safe_allocator()` views while one thread keeps the
+  owner and deinits it after the children join. `heap.Fixed`,
+  `heap.Arena`, `heap.DebugAllocator`, and
+  `testing.FailingAllocator` owners are single-threaded and do
+  not cross in safe code, by move or by capture, and neither does
+  a plain `mem.Allocator` view taken from a Gpa, because its
+  thread-safety class is not in the type.
 - Internally synchronized standard library types cross by move:
   `backdrop.OwnedBackdrop` and `backdrop.CancelSource` are the
   current members. They are declared `#[synchronized]` in the
@@ -840,6 +849,7 @@ const heap = @import("heap")
 fn main(): void | error {
     var storage: [512]u8
     var fixed = heap.fixed(storage[0..512])
+    defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
     const src = pair.1
@@ -890,6 +900,7 @@ const heap = @import("heap")
 fn main(): void | error {
     var storage: [512]u8
     var fixed = heap.fixed(storage[0..512])
+    defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
     const src = pair.1
@@ -1002,6 +1013,7 @@ fn work(bd: backdrop.Backdrop): i32 {
 fn main(): void | error {
     var storage: [512]u8
     var fixed = heap.fixed(storage[0..512])
+    defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
     const src = pair.1
@@ -1036,6 +1048,7 @@ const heap = @import("heap")
 fn main(): void | error {
     var storage: [512]u8
     var fixed = heap.fixed(storage[0..512])
+    defer unsafe { fixed.deinit() }
     const pair = backdrop.with_cancel(fixed.allocator())?
     const owned = pair.0
     const src = pair.1

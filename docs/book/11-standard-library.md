@@ -68,16 +68,22 @@ helpers (`alloc_slice`, `create`, `dupe`, `grow_slice`, `resize_slice`,
 The `heap` package provides five allocators. There is still no global
 heap to fall back on: each one is a value you create and keep alive.
 
-- `heap.fixed(buf)` returns a `Fixed` allocator that bumps through a
+- `heap.fixed(buf)` returns a `Fixed` owner that bumps through a
   caller-provided byte buffer. Individual frees do nothing; `reset()`
   rewinds the whole buffer at once, invalidating everything allocated from
-  it. `used()` and `remaining()` report the split.
+  it, and `deinit()` finishes the owner without freeing the buffer.
+  `used()` and `remaining()` report the split. You keep a mutable
+  alias of `buf`: it must outlive the owner, its views, and its
+  allocations, and writing through your alias while allocations are
+  live writes into those allocations. After deinit the buffer may
+  be reused.
 - `heap.arena(backing, capacity)` bumps through chunks from another
   allocator, growing by adding chunks (doubling up to 1 MiB) when one
   fills, so `capacity` is a starting size, not a limit.
-  `reset()` rewinds and keeps the chunks for reuse,
-  `reset_free()` releases all but the first chunk, and
-  `deinit()` returns every chunk to the backing allocator.
+  `reset()` rewinds and keeps the chunks for reuse and
+  `reset_free()` releases all but the first chunk; both borrow.
+  `deinit()` consumes the owner and returns every chunk to the
+  backing allocator.
   `reserved()` reports bytes held.
 - `heap.page()` asks the operating system for whole pages, one mapping
   per allocation, rounded up to a page multiple. It is stateless and
@@ -90,35 +96,39 @@ heap to fall back on: each one is a value you create and keep alive.
   over-aligned requests going straight to the page allocator. It is
   locked and thread-safe, so one GPA can serve every thread in a
   program. `stats()` reports live bytes, live allocations, and pages
-  held; `deinit()` returns its chunks and reports how many
-  allocations were still live. A `Gpa` value is a handle to shared
-  state: copying it copies the handle, not the allocator, so every
-  copy shares one lock and one set of free lists, and allocations
-  from different copies never alias. `deinit()` through any copy
-  shuts the shared state down; allocating afterwards reports
-  out-of-memory instead of handing out stale slots, and a second
-  `deinit()` reports zero. The zero `Gpa` value is not a usable
-  allocator and panics with a message pointing at `heap.gpa()`.
-  This describes the GPA as it works today. A general rule that
-  every allocator owner moves instead of copying is approved as a
-  direction but not implemented, so do not rely on it for `fixed`,
-  `arena`, or `debug` yet.
+  held; `deinit()` consumes the owner, returns its chunks, and
+  reports how many allocations were still live. A `Gpa` owner is
+  move-only like the other owners: transferring it moves the
+  deinit obligation, and sharing goes through
+  `gpa.thread_safe_allocator()` views, which share one lock and
+  one set of free lists while one thread keeps the owner.
+  Allocating through a view after deinit reports out-of-memory
+  instead of handing out stale slots. The zero `Gpa` value is not
+  an owner and panics with a message pointing at `heap.gpa()`.
 - `heap.debug(backing)` wraps another allocator and checks the contract
   on the way back in: double free, foreign free, length or alignment
   mismatch, resize or remap of a freed block, and canary corruption are
   counted and named by `violations()` and
-  `last_violation()`, leaks are reported by `deinit()`, and
+  `last_violation()`, leaks are reported by the consuming
+  `deinit()`, and
   poison fills make stale reads visible. It detects mistakes during
   development; it does not prevent them, and a clean run is not proof.
 
-Ask each one for its interface value with a method call:
-`fixed.allocator()`, `arena.allocator()`, `gpa.allocator()`,
-`debug.allocator()`; `heap.page()` already returns one. The
-interface value borrows the allocator state, so the binding must outlive
-every use of the `Allocator` you derived from it. An `Allocator` is
-passed by value: copying it copies the interface, not the storage, so
-every copy still depends on the same concrete allocator state staying
-alive. Where thread safety has to be part of the type, there is
+Owners move and views borrow (chapter 8 has the full rule): every
+owner above, plus `testing.FailingAllocator`, is move-only and must
+be finished with `unsafe { owner.deinit() }` exactly once or
+transferred to a caller who finishes it. Ask each one for its
+interface value with a method call: `fixed.allocator()`,
+`arena.allocator()`, `gpa.allocator()`, `debug.allocator()`;
+`heap.page()` already returns one. The interface value borrows the
+owner, so the owner binding must stay alive, at the same address,
+and not reset or deinited while the view, a container holding it,
+or an allocation made through it may still be used. An `Allocator`
+is passed by value: copying it copies the interface, not the
+storage, so every copy still depends on the same owner staying
+alive. Taking a view pins `Fixed`, `Arena`, `DebugAllocator`, and
+`FailingAllocator` to their binding; move those owners before
+taking a view, or finish them where they stand. Where thread safety has to be part of the type, there is
 `mem.ThreadSafeAllocator`, with private fields so safe code cannot
 forge one from a single-threaded allocator. `heap.page_thread_safe()`
 returns one directly, and `gpa.thread_safe_allocator()` derives one
@@ -134,6 +144,8 @@ locks its bookkeeping and inherits its backing allocator's limits.
 For out-of-memory testing, `testing.failing(backing, n)` wraps an
 allocator and fails allocation `n` and every later one (a remap that has
 to move counts; in-place resize allocates nothing and is never failed).
+Its `deinit()` consumes the owner, frees nothing, and invalidates
+its views.
 Run the code under test with `n = 0, 1, 2, ...` until it succeeds, with
 `heap.debug` underneath, and every failure path has to clean up after
 itself. That is the rest of the `testing` package for now; the wider
@@ -153,6 +165,7 @@ const heap = @import("heap")
 fn main(): void | error {
     var storage: [256]u8
     var fixed = heap.fixed(storage[0..256])
+    defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
 
     var buf = mem.alloc_bytes(alloc, 16, 8)?
@@ -291,7 +304,13 @@ and the choice is the storage story:
 
 - `collections.List(T).on_buf(buf)` writes into a caller-provided slice.
   The list cannot grow past `buf.len`; a push that would overflow returns
-  `mem.AllocError.OutOfMemory` and changes nothing.
+  `mem.AllocError.OutOfMemory` and changes nothing. Caller-alias
+  contract: you keep a mutable alias of `buf`, it must outlive the
+  list and every view taken from it, and writing through your alias
+  while elements are live writes into the list's elements. Treat
+  the buffer as the list's storage until the list is deinited or
+  dead, after which it may be reused. `Bytes.on_buf` has the same
+  contract.
 - `collections.List(T).init(alloc)` starts empty and grows through an
   explicit `mem.Allocator`, doubling capacity as needed. Call
   `unsafe { xs.deinit() }` to return the storage.
@@ -470,10 +489,10 @@ arbitrary key type, so hash and equality functions are part of the map's
 construction. For the common cases there are ready-made constructors:
 
 - `collections.Map(str, V).str_on_buf(entries)` for `str` keys over a
-  caller-provided entry buffer, and
+  caller-provided entry buffer (caller-alias contract below), and
   `collections.Map(str, V).str_init(alloc)` for a growing one.
 - `collections.Map(i64, V).int_on_buf(entries)` for `i64` keys over a
-  caller-provided entry buffer, and
+  caller-provided entry buffer (caller-alias contract below), and
   `collections.Map(i64, V).int_init(alloc)` for a growing one.
   These built-in constructors tag the map so probing hashes and
   compares keys directly; a custom hash and equality pair is
@@ -483,7 +502,16 @@ construction. For the common cases there are ready-made constructors:
   buffer or growing through an allocator.
 
 The entry buffer is an array of `collections.Entry(K, V)`, zeroed, with a
-length that should be a power of two for even probing. Annotating the
+length that should be a power of two for even probing. Every
+`on_buf` form has the caller-alias contract: you keep a mutable
+alias of the entry buffer, it must outlive the map and every view
+taken from it, and writing through your alias while entries are
+live writes into the map's slots and can corrupt its probing
+invariants. Treat the buffer as the map's storage until the map is
+deinited or dead, after which it may be reused, re-zeroed first.
+`collections.String.on_buf` is stricter and requires `unsafe`,
+because a caller alias could write invalid UTF-8 behind a live
+`str` view. Annotating the
 binding is optional for a direct `Map(K, V)` construction, as with
 lists. `put(key, value)` inserts or replaces and returns
 `void | mem.AllocError`; `get(key)` returns `?V`, null when absent;

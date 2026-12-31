@@ -264,8 +264,21 @@ apart from companion files the prose names.
   backing allocator, `heap.page()` for OS pages, `heap.gpa()` the locked
   thread-safe general-purpose allocator, `heap.debug(backing)` for
   contract detection, and `testing.failing(backing, n)` for OOM
-  injection. No global allocator. `fixed`/`arena`/`failing` are
-  single-threaded; `page`/`gpa` are thread-safe; freestanding builds
+  injection. No global allocator. Owners (`Gpa`, `Fixed`, `Arena`,
+  `DebugAllocator`, `FailingAllocator`) are move-only and must be
+  finished with `unsafe { owner.deinit() }` exactly once or
+  transferred; the `mem.Allocator` view is the copyable part.
+  Taking a view pins the inline owners to their binding (E0519 on
+  a later move); move before taking a view or finish in place.
+  `defer unsafe { owner.deinit() }` and the errdefer form finish
+  the owner's current state at that exit. Zero owners carry no
+  obligation and report out of memory, except zero `Gpa`, which
+  panics naming `heap.gpa()`. `fixed`/`arena`/`debug`/`failing`
+  owners are single-threaded and do not cross threads; share a
+  `gpa` through `thread_safe_allocator()` views while one thread
+  keeps the owner. `heap.fixed` and the collections `on_buf`
+  constructors keep a caller alias of the buffer, which must
+  outlive the owner or container and its views. Freestanding builds
   reject `page`/`page_size`/`gpa`. Allocation failure is `mem.AllocError`. Use the typed `mem`
   helpers (`alloc_slice`, `resize_slice`, `remap_slice`, `grow_slice`,
   `create`, `destroy`, `dupe`, `free_slice`), always passing the

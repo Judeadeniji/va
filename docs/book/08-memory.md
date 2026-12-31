@@ -200,6 +200,7 @@ const heap = @import("heap")
 fn main(): i32 {
     var storage: [4096]u8
     var fixed = heap.fixed(storage[0..4096])
+    defer unsafe { fixed.deinit() }
     var alloc = fixed.allocator()
     var xs = mem.alloc_slice(i32, alloc, 4)
     if @is_error(xs) { return 1 }
@@ -287,13 +288,71 @@ This program exits with code 42. The rules that matter:
   individual frees do nothing and `unsafe { fixed.reset() }` or
   `unsafe { arena.reset() }` is the real reclamation, invalidating
   everything allocated so far at once.
-- Ownership is manual. Whoever holds a slice or pointer from an allocator
+- Allocator owners move, views borrow. `heap.Gpa`, `heap.Fixed`,
+  `heap.Arena`, `heap.DebugAllocator`, and
+  `testing.FailingAllocator` are owners: assigning one to another
+  binding, passing it by value, returning it, or storing it in a
+  struct field transfers the obligation to finish it, and the old
+  binding cannot be used again. There is no owner copy. The erased
+  `mem.Allocator` view from `owner.allocator()` is the copyable
+  part: pass views to code that only allocates, pass `*heap.Arena`
+  (or the other owner pointer types) to code that must operate on
+  the owner itself, and pass the owner by value only when the
+  callee takes over finishing it. `unsafe { owner.deinit() }`
+  consumes the owner and finishes it exactly once; forgetting an
+  owner, overwriting a live one, or using one after a move or
+  deinit is a compile error naming the binding. `reset()` and
+  `reset_free()` only borrow: after a reset the owner still owes
+  its deinit. A deferred or errdeferred deinit finishes the
+  owner's current state at the exit where it runs, including
+  allocations made through views after the defer was scheduled,
+  so `defer unsafe { arena.deinit() }` right after creation is
+  the normal pattern before `?` propagation points.
+- Taking a view pins an inline owner. For `Fixed`, `Arena`,
+  `DebugAllocator`, and `FailingAllocator`, the view points at
+  the owner binding itself, so after `var alloc = arena.allocator()`
+  the arena cannot move to another binding, into a struct, into a
+  closure, or back to the caller; finish it where it stands, or
+  move it before taking the view (error E0519 names both fixes).
+  `heap.Gpa` state lives behind a shared locked handle, so a Gpa
+  may move after a view is taken and the view keeps working.
+  Sharing a Gpa across threads goes through
+  `gpa.thread_safe_allocator()` views while one thread keeps the
+  owner and its deinit; the other owners are single-threaded and
+  do not cross threads in safe code, and neither does the erased
+  `mem.Allocator` view, whose thread-safety class is not in its
+  type. Owners also cannot be elements of a `List`, `Map`, or
+  sync payload yet; keep each owner in its own named binding or
+  struct field and finish it explicitly.
+- The view contract is exact: an allocator view borrows its
+  owner. The owner must stay alive, at the same address, and not
+  reset or deinited, for as long as the view, any copy of the
+  view, any container holding the view, or any allocation made
+  through the view may still be used. Reset and deinit are unsafe
+  because the compiler cannot check this: by writing the unsafe
+  block you assert that no view, copy, container, or allocation
+  derived from this owner will be used after this point, on any
+  thread. If that assertion is wrong, later use is undefined
+  behavior, and the blame site is this reset or deinit. Tear down
+  in reverse order: containers first, then the owner they
+  allocated through.
+- A zero owner is not an owner. `var arena: heap.Arena` with no
+  constructor carries no obligation: forgetting it, deiniting it,
+  or overwriting it with a constructed owner are all defined,
+  and allocating through its view reports out of memory. The
+  same holds for zero `Fixed`, `DebugAllocator`, and
+  `FailingAllocator`. A zero `heap.Gpa` is different because its
+  state handle is null: using its view, stats, or deinit panics
+  with a message naming `heap.gpa()`, in every build mode.
+  `heap.fixed(buf)` has a caller-alias contract: you keep a
+  mutable alias of `buf`, the buffer must outlive the owner, its
+  views, and its allocations, and writing through your alias
+  while allocations are live writes into those allocations.
+  After deinit, the buffer may be reused.
+- Ownership of allocations is manual. Whoever holds a slice or pointer from an allocator
   frees it with the same allocator, or hands that duty to someone else
-  explicitly. The `Allocator` value borrows the allocator state it came
-  from: declare the storage first, then the `Fixed` or `Arena`, then the
-  things that allocate, and tear down in reverse order. `heap.fixed` and
-  `heap.arena` are single-threaded; do not share one across threads
-  without synchronization of your own. The same lifetime rule covers
+  explicitly. Declare the storage first, then the `Fixed` or `Arena`, then the
+  things that allocate, and tear down in reverse order. The same lifetime rule covers
   handles that quarantine their storage in an allocator: an
   `OwnedBackdrop` node from `backdrop.with_cancel(alloc)` is retained
   until `alloc` is torn down, so the allocator must outlive every

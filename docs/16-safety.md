@@ -671,22 +671,35 @@ development; detection is not prevention or proof.
 
 **Implementation status.** Implemented: the gate lists in
 `src/hir/typeck/typeck_mem_gate.ml` cover the `mem` invalidation functions,
-the heap owner reset/deinit methods, container deinit (including the
-instantiated generic names), all as E0400 outside `unsafe`;
-`fs.File.close`, `process.Child.kill`, and `process.wait` are not
-gated, for the reason given above. Quarantine and
-`retained_bytes()` are in `stdlib/collections/lib.va`. Not implemented:
-must-consume allocation handles (decision 0081 item 10 remains open), the
-owning-versus-borrowed view distinction, and shared quarantine statistics.
-Allocator copies still escape owner-death tracking; that is exactly what
-the unsafe assertion covers, and it must be documented at reset/deinit
-sites rather than claimed checked. One copy hazard is closed: `heap.Gpa`
-is a handle to shared private state, so copies share one lock and one set
-of free lists instead of duplicating them over shared chunks, deinit
-through any copy marks the state dead, and allocation through a copied
-handle after deinit fails definedly instead of dangling. Fixed, Arena,
-and Debug allocator owner copies still alias state by copy; a general
-owner-copy rule is a pending ruling.
+the heap and testing owner reset/deinit methods, container deinit
+(including the instantiated generic names), all as E0400 outside
+`unsafe`; `fs.File.close`, `process.Child.kill`, and `process.wait`
+are not gated, for the reason given above. Quarantine and
+`retained_bytes()` are in `stdlib/collections/lib.va`. Allocator
+owners (`heap.Gpa`, `heap.Fixed`, `heap.Arena`,
+`heap.DebugAllocator`, `testing.FailingAllocator`) are move-only
+must-consume values: transfer moves the deinit obligation, the
+erased `mem.Allocator` view stays copyable, taking a view pins an
+inline owner to its binding (E0519 on a later move, because the
+view points at that slot), `deinit()` consumes, reset borrows,
+deferred and errdeferred finishes capture the owner by reference
+and finish its current state, and a zero owner is defined (no
+obligation and out-of-memory views for Fixed, Arena, Debug, and
+Failing; a named panic for Gpa). Owners are rejected as container
+elements and sync payloads (E0517), in heap slice and pointer
+storage (E0518), and, except for a Gpa moved once or shared
+through `mem.ThreadSafeAllocator` views, across thread boundaries
+(E0514). Spawn-failure cleanup deinits a moved-in owner. Not
+implemented: must-consume allocation handles for individual
+allocations (decision 0081 item 10 remains open), the
+owning-versus-borrowed allocation view distinction, and shared
+quarantine statistics. What remains contractual is exactly the
+unsafe assertion at reset and deinit: the compiler cannot check
+that no view, view copy, container holding a view, allocation, or
+caller buffer alias derived from the owner is used after that
+point, on any thread, and container teardown order against the
+owner is the programmer's assertion. That must be documented at
+reset/deinit sites rather than claimed checked.
 
 **Verification.** Commit `16ee4c7`; UB ledger O4 to O7 triggers and closing
 mechanisms (2026-12-29); decision 0081 items 2, 3, 5, 6, 10; GPA copy
@@ -708,7 +721,7 @@ instantiation, and a potential race in safe code is a compile error
 (E0514) naming a fix. In particular, mutable slices, slices generally
 (including `[]const`), pointers (including `?*T`), non-static `str`,
 containers, `io.Reader`/`Writer`, frame `Backdrop` outside scope children,
-single-threaded allocators (fixed, arena, failing), the erased
+single-threaded allocator owners (Fixed, Arena, DebugAllocator, FailingAllocator; a Gpa owner moves once and sharing goes through ThreadSafeAllocator views), the erased
 `mem.Allocator` (its thread-safety class is not in the type; concrete
 thread-safe allocator types and `mem.ThreadSafeAllocator` do cross), and
 function values whose captures the compiler cannot see (arriving through a
@@ -1189,7 +1202,7 @@ investigation.
 | File streams outliving close (O11) | Closed 2026-12-30: owning duplicated-descriptor `FileReader`/`FileWriter`, stale erased view removed, runtime proof tests in `test/e2e/file_streams.t` passing with none blocked |
 | Containers of must-consume handles | Rejection implemented 2026-12-30 (E0517) for List, Map, Entry, Mutex, RwLock, OnceValue, Frozen, View, and channels for File/Child containment; `Channel(CancelSource)` stays legal; full container ownership is proposed future behavior, not implemented |
 | `Map.entries()` mutable view | Implemented 2026-12-30: `[]const Entry(K, V)`, field writes through it rejected, growth quarantine and unsafe `deinit` lifetime as documented under Slices |
-| Allocator owner copies | Open: Gpa copies share one locked state today; Fixed/Arena/Debug copies alias state; owner move semantics approved as direction 2026-12-30, design draft first, not implemented |
+| Allocator owner copies | Implemented 2026-12-31: Gpa, Fixed, Arena, DebugAllocator, and FailingAllocator are move-only must-consume owners, views copy and pin inline owners (E0519), deinit consumes, zero owners are defined, container and heap storage of owners are rejected, single-threaded owners do not cross threads, and spawn-failure cleanup deinits moved-in owners. Remaining contract: view, container, allocation, and caller-alias use after reset or deinit is covered only by the unsafe assertion |
 | Unsafe gate on close/wait/kill | Removed 2026-12-30: safe code, must-consume verifies the contract; raw descriptor/pid construction has no safe or unsafe spelling today |
 | `verify_ub_free` coverage | Implemented 2026-12-31: strict scan on every emitted module, optimized scan after `opt` on every build, `VA_VERIFY_UB_FREE=1` opts `va check` in; semantic precondition checking remains open |
 | O13 large-frame `llc` crash (64 KiB, 256 KiB) | Closed 2026-12-30: does not reproduce, both sizes compile and run in all four modes, proof in `test/e2e/large_frame.t` |
