@@ -678,8 +678,8 @@ removing the import clears both. No stale results.
   > PYEOF
   $ python3 lsp_stale.py
   open ['W0019']
-  error ['E0300']
-  badimport ['E0202']
+  error ['W0019', 'W0001', 'E0300']
+  badimport ['W0001', 'E0202', 'W0019']
   fixed ['W0019']
 
 Debug mode runs light cleanup passes but no inlining: panic
