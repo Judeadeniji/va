@@ -119,6 +119,7 @@ val new_slot : state -> string -> Hir.ty -> Span.t -> Mir.slot
 
 val register_defer : state -> Hir.expr -> bool -> unit
 val defer_snapshot : state -> defer_entry list
+val static_error_form : state -> Mir.value -> bool option
 
 val cleanup_then :
   ops ->

@@ -369,6 +369,18 @@ let register_defer st expr is_err =
         else
           match lookup st name with
           | None -> None
+          | Some slot when Mir.is_allocator_owner_ty slot.Mir.sty ->
+              (* Allocator owners are captured by reference, not
+                 snapshotted: a deferred or errdeferred [deinit()]
+                 must finish the owner's current state, including
+                 chunks and records allocated through views after
+                 the defer was scheduled. A snapshot copy would go
+                 stale and leak or double-free the difference. The
+                 flow checker still sees the finish at every exit
+                 where the defer body runs, and a move or explicit
+                 finish after scheduling is rejected when the
+                 deferred body would finish the origin again. *)
+              Some (name, slot)
           | Some slot ->
               let copy =
                 new_slot st
@@ -388,6 +400,22 @@ let register_defer st expr is_err =
     :: st.defers
 
 let defer_snapshot st = st.defers
+
+(* A value built by [Make_error_union] in the current block has a
+   statically known form: [Some true] is the error form, [Some
+   false] the success form. Return and block-exit lowering use it
+   to run errdefer cleanup only on the edge that can happen, so
+   flow checking does not see a deferred finish on an impossible
+   path. *)
+let static_error_form st (v : Mir.value) =
+  List.find_map
+    (fun instr ->
+      match (instr.Mir.iresult, instr.Mir.idesc) with
+      | Some result, Mir.Make_error_union (_, is_error)
+        when result.Mir.vid = v.Mir.vid ->
+          Some is_error
+      | _ -> None)
+    st.current.binstrs_rev
 
 let finish_blocks st =
   List.rev_map

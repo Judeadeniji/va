@@ -111,6 +111,16 @@ let rec lower_block ops st (block : Hir.block) : Mir.value =
               (if not (B.is_terminated st) then
                  let coerced = E.coerce st v block.Hir.bty last.Hir.sspan in
                  match block.Hir.bty with
+                 | Hir.Ty_error_union _
+                   when B.static_error_form st coerced = Some true ->
+                     B.cleanup_then ops st ~error:true ~entries
+                       (Mir.Jump (join.B.bid, [ coerced ]))
+                       last.Hir.sspan
+                 | Hir.Ty_error_union _
+                   when B.static_error_form st coerced = Some false ->
+                     B.cleanup_then ops st ~error:false ~entries
+                       (Mir.Jump (join.B.bid, [ coerced ]))
+                       last.Hir.sspan
                  | Hir.Ty_error_union _ ->
                      (* errdefer runs when the block value is an error,
                        including final-expression exits of a value block.
@@ -361,6 +371,10 @@ and lower_return ops st stmt expr =
   in
   let entries = B.defer_snapshot st in
   match (value, st.B.ret_ty) with
+  | Some v, Hir.Ty_error_union _ when B.static_error_form st v = Some true ->
+      B.cleanup_then ops st ~error:true ~entries (Mir.Return (Some v)) span
+  | Some v, Hir.Ty_error_union _ when B.static_error_form st v = Some false ->
+      B.cleanup_then ops st ~error:false ~entries (Mir.Return (Some v)) span
   | Some v, Hir.Ty_error_union _ ->
       let is_err =
         B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown (Mir.Is_error v)

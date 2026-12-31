@@ -1300,7 +1300,11 @@ let transfer_instr ctx st0 (instr : Mir.instr) =
                   :: List.remove_assoc result.Mir.vid st.extracted;
               }
           | None -> st)
-      | Mir.Convert (v, _) | Mir.Unwrap_error v | Mir.Unwrap_optional v -> (
+      | Mir.Convert (v, _)
+      | Mir.Unwrap_error v
+      | Mir.Unwrap_optional v
+      | Mir.Make_error_union (v, false)
+      | Mir.Make_optional (Some v) -> (
           match List.assoc_opt v.Mir.vid st.origins with
           | Some sid ->
               {
