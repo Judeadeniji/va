@@ -70,7 +70,7 @@ pub fn validate(bytes: []const u8): void | Utf8Error {
         if n == 0 { return Utf8Error.InvalidUtf8 }
         i = i + n
     }
-    return
+
 }
 
 pub fn is_valid(bytes: []const u8): bool {
