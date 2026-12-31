@@ -576,6 +576,9 @@ let cache_key target llvm_ir =
             llc_level target;
             tool_stamp "opt";
             tool_stamp "llc";
+            (* Bump when the optimized-IR scan changes, so an object
+               cached before the scan existed is never reused. *)
+            "verify-optimized-v1";
           ]))
 
 let read_file_opt path =
@@ -615,6 +618,20 @@ let cache_store target llvm_ir obj =
       with Sys_error _ | Unix.Unix_error _ -> ())
   | Some _, None | None, Some _ | None, None -> ()
 
+(* Every optimized module is rescanned before [llc] sees it. The scan
+   is the optimized tier of [verify_ub_free]: floating-point
+   permissions and poison/undef/unreachable outside refinement idioms
+   fail the build; proven refinements [opt] introduced pass. *)
+let check_optimized_file path =
+  match read_file_opt path with
+  | Some ir -> Va_codegen.check_optimized_llvm_ir ir
+  | None ->
+      Error
+        (Printf.sprintf
+           "error: could not read optimized LLVM IR back from %s to verify it; \
+            this is a compiler bug, please report it"
+           path)
+
 let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
   let timed phase f =
     match on_phase with
@@ -646,22 +663,24 @@ let build ~on_phase ~libs ~(target : Target.t) ~llvm_ir ~output =
                                       verified_ll;
                                     ]))))
                         (fun () ->
-                          Result.bind
-                            (timed Driver_timing.Llc (fun () ->
-                                 cpu_error target
-                                   (run_command "llc"
-                                      (cpu_args target
-                                      @ [
-                                          "-filetype=obj";
-                                          llc_level target;
-                                          "-o";
-                                          obj;
-                                          verified_ll;
-                                        ]))))
+                          Result.bind (check_optimized_file verified_ll)
                             (fun () ->
-                              cache_store target llvm_ir obj;
-                              timed Driver_timing.Link (fun () ->
-                                  link ~libs target ~obj ~output)))))))
+                              Result.bind
+                                (timed Driver_timing.Llc (fun () ->
+                                     cpu_error target
+                                       (run_command "llc"
+                                          (cpu_args target
+                                          @ [
+                                              "-filetype=obj";
+                                              llc_level target;
+                                              "-o";
+                                              obj;
+                                              verified_ll;
+                                            ]))))
+                                (fun () ->
+                                  cache_store target llvm_ir obj;
+                                  timed Driver_timing.Link (fun () ->
+                                      link ~libs target ~obj ~output))))))))
 
 let emit_asm ~target ~llvm_ir ~output =
   with_temp_file ".ll" (fun ll ->
@@ -675,15 +694,18 @@ let emit_asm ~target ~llvm_ir ~output =
                  @ [ opt_passes target llvm_ir; "-S"; ll; "-o"; ll ]))
           with
           | Error _ as e -> e
-          | Ok () ->
-              cpu_error target
-                (run_command "llc"
-                   (cpu_args target
-                   @ [
-                       "-mtriple=" ^ Target.triple target;
-                       llc_level target;
-                       "-filetype=asm";
-                       ll;
-                       "-o";
-                       output;
-                     ]))))
+          | Ok () -> (
+              match check_optimized_file ll with
+              | Error _ as e -> e
+              | Ok () ->
+                  cpu_error target
+                    (run_command "llc"
+                       (cpu_args target
+                       @ [
+                           "-mtriple=" ^ Target.triple target;
+                           llc_level target;
+                           "-filetype=asm";
+                           ll;
+                           "-o";
+                           output;
+                         ])))))

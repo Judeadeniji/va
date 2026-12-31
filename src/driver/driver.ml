@@ -953,7 +953,48 @@ let check config =
                         ~file:path source
                     with
                     | Error msg -> Error msg
-                    | Ok _ -> Ok ())
+                    | Ok (_hir, mirs, _imports) -> (
+                        if
+                          (* [va check] is typecheck-only by default: no
+                           codegen, so no IR scan. VA_VERIFY_UB_FREE=1
+                           opts into emitting each target's IR and
+                           running the strict verify_ub_free scan on
+                           it, at codegen cost per target. Builds
+                           always scan initial and optimized IR. *)
+                          Sys.getenv_opt "VA_VERIFY_UB_FREE" <> Some "1"
+                        then Ok ()
+                        else
+                          let mir = Driver_merge.merge_mir mirs in
+                          let has_main =
+                            List.exists
+                              (fun (fn : Va_mir.Mir.fn) ->
+                                fn.Va_mir.Mir.fname = "main")
+                              mir.Va_mir.Mir.mfns
+                          in
+                          let mir =
+                            if has_main then Driver_prune.prune_mir mir else mir
+                          in
+                          let ir =
+                            Va_codegen.emit_module ~source:(path, source)
+                              ~debug_info:
+                                (config.Cli.debug_info
+                                || config.Cli.optimize = Target.Debug)
+                              ~sanitize:(sanitize_set config) ~target mir
+                          in
+                          let ir =
+                            if has_main then Driver_prune.prune_ir ir else ir
+                          in
+                          match Va_codegen.check_llvm_ir ir with
+                          | Ok () -> Ok ()
+                          | Error msg ->
+                              Error
+                                (Printf.sprintf
+                                   "error: verify_ub_free failed for %s: \
+                                    %s                                     \
+                                    (this is a compiler bug, please \
+                                    report                                     \
+                                    it)"
+                                   triple msg)))
               in
               (match profile with
               | None -> ()
