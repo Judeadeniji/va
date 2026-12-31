@@ -370,9 +370,19 @@ let rec load_hir ?config ?source_cache ?warning_sink ?group ?profile ?load_cache
                             let module Mir = Va_mir.Mir in
                             let map_path = function
                               | lit :: rest -> (
+                                  (* Associated constructors carry an
+                                     internal marker on the module
+                                     segment; resolve through it. *)
+                                  let bare =
+                                    if
+                                      String.length lit > 1
+                                      && (lit.[0] = '\x00' || lit.[0] = '_')
+                                    then String.sub lit 1 (String.length lit - 1)
+                                    else lit
+                                  in
                                   match
                                     List.find_opt
-                                      (fun (l, _, _) -> l = lit)
+                                      (fun (l, _, _) -> l = lit || l = bare)
                                       imports
                                   with
                                   | Some (_, path, _) -> canonical path :: rest
