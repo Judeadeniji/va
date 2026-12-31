@@ -753,7 +753,7 @@ stressed over many nodes.
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> sync_stress.va:52:5
      |
-  53 |     return
+  52 |     return
      |     ^^^^^^
   stress true
   exit=0

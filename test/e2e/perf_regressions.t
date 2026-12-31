@@ -366,10 +366,10 @@ lock contention (waiters sleep and wake, stats return to zero).
   8 |         var alloc = shared.allocator()
     |             ^^^^^
   warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_threads.va:9:13
-     |
+    --> gpa_threads.va:9:13
+    |
   9 |         var xs = mem.alloc_slice(i64, alloc, 64)
-     |             ^^
+    |             ^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> gpa_threads.va:41:5
      |
@@ -384,10 +384,10 @@ lock contention (waiters sleep and wake, stats return to zero).
   8 |         var alloc = shared.allocator()
     |             ^^^^^
   warning[W0022]: `xs` is declared with `var` but never changed; use `const` so readers know it stays put
-     --> gpa_threads.va:9:13
-     |
+    --> gpa_threads.va:9:13
+    |
   9 |         var xs = mem.alloc_slice(i64, alloc, 64)
-     |             ^^
+    |             ^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> gpa_threads.va:41:5
      |
@@ -907,13 +907,13 @@ must agree on the union layout or open/create/spawn return garbage.
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> hosted_handles.va:17:5
      |
-  18 |     return
+  17 |     return
      |     ^^^^^^
   ok
   $ ../../src/main.exe run --release-fast hosted_handles.va
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> hosted_handles.va:17:5
      |
-  18 |     return
+  17 |     return
      |     ^^^^^^
   ok
