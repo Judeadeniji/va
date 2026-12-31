@@ -40,3 +40,5 @@ val signature_difference :
   spec_unsafe:bool ->
   spec_vis:Ast.visibility ->
   string option
+
+val specificity_score : string list -> Ast.ty -> int

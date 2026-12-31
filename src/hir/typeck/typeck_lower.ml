@@ -485,7 +485,49 @@ let lower_file checker ~target ~name ?(user_modules = [])
             fields)
         ctx_base.imported_structs
     in
+    let imported_specs =
+      List.concat_map
+        (fun (_literal, canonical, same_package, members) ->
+          List.filter_map
+            (fun (m : Hir.member) ->
+              match (m.mem_kind, m.mem_ty) with
+              | Hir.Member_fn, Hir.Ty_fn fn_ty
+                when (m.mem_vis = Hir.Pub || same_package)
+                     && List.length (String.split_on_char '$' m.mem_name) >= 3
+                ->
+                  let params =
+                    List.map
+                      (fun (name, ty, rest) ->
+                        {
+                          Ast.pdesc =
+                            (match name with
+                            | Some n ->
+                                Ast.Param_name
+                                  { Ast.name = n; nspan = Va_base.Span.dummy }
+                            | None -> Ast.Param_variadic);
+                          pty = Some (Typeck_container_gate.ast_of_hir_ty ty);
+                          pcomptime = false;
+                          prest = rest;
+                          pspan = Va_base.Span.dummy;
+                        })
+                      fn_ty.params
+                  in
+                  Some
+                    ( canonical,
+                      m.mem_name,
+                      {
+                        Ast.extern_linkage = None;
+                        params;
+                        ret =
+                          Some (Typeck_container_gate.ast_of_hir_ty fn_ty.ret);
+                        capture = None;
+                      } )
+              | _ -> None)
+            members)
+        user_modules
+    in
     Typeck_generic.expand ~consts:consts1 ~imported_fn_rets ~imported_field_tys
+      ~imported_specs
       ~layout:(Typeck_layout.layout_of_ast_ty layout_ctx)
       ~offset:(Typeck_layout.offset_of_ast_ty layout_ctx)
       ~type_pred:(Typeck_mem_gate.type_pred_of_ast layout_ctx)

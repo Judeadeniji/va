@@ -47,8 +47,10 @@ type state = {
       (** Member types of named struct, enum, and alias declarations, keyed by
           canonical identity or bare name. *)
   imported_fn_rets : (string * string * Ast.ty) list;
+  imported_specs : (string * string * Ast.fn_sig) list;
       (** Declared return types of imported plain functions and associated
           constructors: canonical module, member name, return type. *)
+  (* canonical module, specialization symbol, signature *)
   imported_field_tys : (string * string * string * Ast.ty) list;
       (** Declared field types of imported structs: canonical module, struct
           name, field name, field type. *)

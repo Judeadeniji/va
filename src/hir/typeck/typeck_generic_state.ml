@@ -48,6 +48,8 @@ type state = {
   mutable capped : bool;
   decl_tys : (string * Ast.ty list) list;
   imported_fn_rets : (string * string * Ast.ty) list;
+  imported_specs : (string * string * Ast.fn_sig) list;
+  (* canonical module, specialization symbol, signature *)
   (* canonical module, member name, declared return type *)
   imported_field_tys : (string * string * string * Ast.ty) list;
   (* canonical module, struct name, field name, declared field type *)

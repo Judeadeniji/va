@@ -305,3 +305,25 @@ let signature_difference ~general_sig ~general_unsafe ~general_vis ~subst
           | Some _, None | None, Some _ ->
               Some "its return type differs from the generic method"
           | _ -> None)
+
+(* Monotonic with specificity: replacing a binder by anything
+   concrete, or nesting an applied pattern where a binder was,
+   raises the score. Validation rejects incomparable overlaps, so
+   the highest-scoring matching definition is the specialization
+   that wins. *)
+let rec specificity_score binders (ty : Ast.ty) : int =
+  match ty.tdesc with
+  | Ast.Ty_name [ id ] when List.mem id.name binders -> 0
+  | Ast.Ty_applied (_, args) ->
+      1 + List.fold_left (fun acc a -> acc + specificity_score binders a) 0 args
+  | Ast.Ty_pointer t | Ast.Ty_optional t | Ast.Ty_many_pointer t ->
+      1 + specificity_score binders t
+  | Ast.Ty_slice (_, t) -> 1 + specificity_score binders t
+  | Ast.Ty_tuple ts | Ast.Ty_union ts ->
+      1 + List.fold_left (fun acc a -> acc + specificity_score binders a) 0 ts
+  | Ast.Ty_record fields ->
+      1
+      + List.fold_left
+          (fun acc (f : Ast.field) -> acc + specificity_score binders f.fty)
+          0 fields
+  | _ -> 1

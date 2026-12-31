@@ -8,6 +8,35 @@ let rec path_of_expr (e : Ast.expr) : string list option =
       Option.map (fun p -> p @ [ field.name ]) (path_of_expr recv)
   | _ -> None
 
+let rec subst_ty subst (ty : Ast.ty) : Ast.ty =
+  let mk desc = { Ast.tdesc = desc; tspan = ty.tspan } in
+  match ty.tdesc with
+  | Ast.Ty_name [ id ] -> (
+      match List.assoc_opt id.name subst with
+      | Some substituted -> substituted
+      | None -> ty)
+  | Ast.Ty_applied (path, args) ->
+      mk (Ast.Ty_applied (path, List.map (subst_ty subst) args))
+  | Ast.Ty_pointer t -> mk (Ast.Ty_pointer (subst_ty subst t))
+  | Ast.Ty_many_pointer t -> mk (Ast.Ty_many_pointer (subst_ty subst t))
+  | Ast.Ty_optional t -> mk (Ast.Ty_optional (subst_ty subst t))
+  | Ast.Ty_slice (c, t) -> mk (Ast.Ty_slice (c, subst_ty subst t))
+  | Ast.Ty_tuple ts -> mk (Ast.Ty_tuple (List.map (subst_ty subst) ts))
+  | Ast.Ty_union ts -> mk (Ast.Ty_union (List.map (subst_ty subst) ts))
+  | Ast.Ty_fn sig_ ->
+      mk
+        (Ast.Ty_fn
+           {
+             sig_ with
+             Ast.params =
+               List.map
+                 (fun (p : Ast.param) ->
+                   { p with Ast.pty = Option.map (subst_ty subst) p.pty })
+                 sig_.params;
+             ret = Option.map (subst_ty subst) sig_.ret;
+           })
+  | _ -> ty
+
 (* Target-typed member shorthand: [.on_buf(buf)] where the expected
    type is [List(i32)] means [List(i32).on_buf(buf)]. Desugaring to
    the explicit form here, before instantiation, means generic
@@ -859,82 +888,281 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                 let type_name =
                   match List.rev path with x :: _ -> x | [] -> ""
                 in
-                match ctor_name type_name with
-                | Some ctor -> (
-                    let ctor_path =
-                      match List.rev path with
-                      | _ :: rest -> List.rev rest @ [ ctor ]
-                      | [] -> [ ctor ]
-                    in
-                    let template =
-                      match template_of_path st ctor_path with
-                      | Some _ as t -> t
-                      | None -> (
-                          (* The defining template is unmarked:
-                             not an imported path, but reachable
-                             through this associated form. Resolve
-                             the import alias to its canonical
-                             module and look the template up there. *)
-                          match ctor_path with
-                          | head :: [ ctor ] -> (
-                              (* Owner reached through a re-export:
-                                 its defining module is the owner
-                                 template's module, not the entry. *)
-                              let canonical =
-                                match template_of_path st path with
-                                | Some owner_t -> owner_t.tmodule
-                                | None -> List.assoc_opt [ head ] st.alias_paths
-                              in
-                              match canonical with
-                              | Some canonical -> (
-                                  match
-                                    template_of_key st
-                                      (canonical ^ "\x00" ^ ctor)
-                                  with
-                                  | Some t
-                                    when t.tvis = Ast.Pub
-                                         || t.tmodule = st.current_module ->
-                                      Some t
-                                  | _ -> None)
-                              | None -> None)
+                let written =
+                  List.filter_map
+                    (fun (a : Ast.arg) ->
+                      ops.type_arg st depth subst a.arg_expr)
+                    type_call_args
+                in
+                let actual_owner : Ast.ty =
+                  {
+                    Ast.tdesc =
+                      Ast.Ty_applied
+                        (List.map (fun n -> ident n callee.espan) path, written);
+                    tspan = callee.espan;
+                  }
+                in
+                let spec_symbol =
+                  Ast.fn_symbol_name (Some actual_owner) []
+                    { Ast.name = method_id.name; nspan = method_id.nspan }
+                in
+                let no_self (sig_ : Ast.fn_sig) =
+                  match sig_.params with
+                  | first :: _ -> (
+                      match first.pdesc with
+                      | Ast.Param_name id -> id.name <> "self"
+                      | _ -> true)
+                  | [] -> true
+                in
+                let rewrite path =
+                  Some
+                    (mk
+                       (Ast.Expr_call
+                          ( {
+                              Ast.edesc =
+                                Ast.Expr_name
+                                  (List.map
+                                     (fun n -> ident n callee.espan)
+                                     path);
+                              espan = callee.espan;
+                            },
+                            go_args args )))
+                in
+                let local_spec =
+                  List.find_opt
+                    (fun (name, sig_, _) -> name = spec_symbol && no_self sig_)
+                    st.fn_decls
+                in
+                let imported_spec =
+                  List.find_opt
+                    (fun (_, name, sig_) -> name = spec_symbol && no_self sig_)
+                    st.imported_specs
+                in
+                match (local_spec, imported_spec) with
+                | Some (name, _, _), _ -> rewrite [ name ]
+                | None, Some (canonical, name, _) ->
+                    rewrite [ "\x00" ^ canonical; name ]
+                | None, None -> (
+                    let owner_base (t : template) =
+                      match t.towner with
+                      | Some owner -> (
+                          match owner.tdesc with
+                          | Ast.Ty_applied (path, _) -> (
+                              match List.rev path with
+                              | last :: _ -> Some last.Ast.name
+                              | [] -> None)
+                          | Ast.Ty_name path -> (
+                              match List.rev path with
+                              | last :: _ -> Some last.Ast.name
+                              | [] -> None)
                           | _ -> None)
+                      | None -> None
                     in
-                    match template with
-                    | Some t ->
-                        let targs =
-                          List.filter_map
-                            (fun (a : Ast.arg) ->
-                              ops.type_arg st depth subst a.arg_expr)
-                            type_call_args
+                    let candidates =
+                      List.filter
+                        (fun t ->
+                          String.ends_with ~suffix:("$" ^ method_id.name)
+                            t.tname
+                          && owner_base t = Some type_name
+                          && (t.tvis = Ast.Pub
+                             || t.tmodule = st.current_module
+                             ||
+                             match st.env with
+                             | Some env_t -> env_t.tmodule = t.tmodule
+                             | None -> false)
+                          && no_self t.tsig)
+                        st.templates
+                    in
+                    let matched =
+                      List.filter_map
+                        (fun t ->
+                          match t.towner with
+                          | Some owner -> (
+                              match
+                                Typeck_method_pattern.match_pattern
+                                  ~binders:t.tbinders ~rigid:[] owner
+                                  actual_owner
+                              with
+                              | Some bindings ->
+                                  Some
+                                    ( Typeck_method_pattern.specificity_score
+                                        t.tbinders owner,
+                                      t,
+                                      bindings )
+                              | None -> None)
+                          | None -> None)
+                        candidates
+                    in
+                    match
+                      List.sort (fun (a, _, _) (b, _, _) -> compare b a) matched
+                    with
+                    | (_, t, bindings) :: _ ->
+                        let bindings = ref bindings in
+                        let remaining () =
+                          List.filter
+                            (fun (n, _) -> not (List.mem_assoc n !bindings))
+                            t.ttype_params
                         in
-                        (* [Map(str, V).str_on_buf] fixes the key
-                           type, so the defining template takes
-                           only the trailing type arguments. *)
-                        let targs =
-                          let extra =
-                            List.length targs - List.length t.ttype_params
+                        if remaining () <> [] then (
+                          let value_params =
+                            List.filter
+                              (fun (p : Ast.param) ->
+                                match p.pdesc with
+                                | Ast.Param_name id ->
+                                    not (List.mem_assoc id.name t.ttype_params)
+                                | _ -> false)
+                              t.tsig.params
                           in
-                          if extra > 0 then
-                            List.filteri (fun i _ -> i >= extra) targs
-                          else targs
-                        in
-                        if List.length targs = List.length t.ttype_params then
+                          List.iter2
+                            (fun (p : Ast.param) (a : Ast.arg) ->
+                              match p.pty with
+                              | Some pat -> (
+                                  let actual =
+                                    match a.arg_expr.edesc with
+                                    | Ast.Expr_closure (sig_, _) ->
+                                        Some
+                                          {
+                                            Ast.tdesc = Ast.Ty_fn sig_;
+                                            tspan = a.arg_expr.espan;
+                                          }
+                                    | Ast.Expr_name [ id ] ->
+                                        List.assoc_opt id.name locals
+                                    | Ast.Expr_literal lit -> (
+                                        match lit.Ast.lkind with
+                                        | Ast.Lit_int ->
+                                            Some
+                                              (ty_name "i32" a.arg_expr.espan)
+                                        | Ast.Lit_float ->
+                                            Some
+                                              (ty_name "f64" a.arg_expr.espan)
+                                        | Ast.Lit_string | Ast.Lit_raw_string
+                                        | Ast.Lit_fenced_string ->
+                                            Some
+                                              (ty_name "str" a.arg_expr.espan)
+                                        | Ast.Lit_char ->
+                                            Some
+                                              (ty_name "char" a.arg_expr.espan)
+                                        | Ast.Lit_bool ->
+                                            Some
+                                              (ty_name "bool" a.arg_expr.espan))
+                                    | _ ->
+                                        receiver_ty ops st subst locals
+                                          a.arg_expr
+                                  in
+                                  match actual with
+                                  | Some actual -> (
+                                      match
+                                        Typeck_method_pattern.match_pattern
+                                          ~binders:(List.map fst (remaining ()))
+                                          ~rigid:[] pat actual
+                                      with
+                                      | Some found ->
+                                          bindings := found @ !bindings
+                                      | None -> ())
+                                  | None -> ())
+                              | None -> ())
+                            (List.filteri
+                               (fun i _ -> i < List.length args)
+                               value_params)
+                            (List.filteri
+                               (fun i _ -> i < List.length value_params)
+                               args);
+                          match (expected, t.tsig.ret) with
+                          | Some expected_ty, Some ret_ty -> (
+                              match
+                                Typeck_method_pattern.match_pattern
+                                  ~binders:(List.map fst (remaining ()))
+                                  ~rigid:[] ret_ty expected_ty
+                              with
+                              | Some found -> bindings := found @ !bindings
+                              | None -> ())
+                          | _ -> ());
+                        if remaining () <> [] then (
+                          error st e.espan
+                            ("cannot infer `"
+                            ^ fst (List.hd (remaining ()))
+                            ^ "` for `" ^ method_id.name
+                            ^ "`; it is inferred from the arguments, or \
+                               annotate the binding");
+                          Some (mk Ast.Expr_unreachable))
+                        else
+                          let targs =
+                            List.map
+                              (fun (n, _) -> List.assoc n !bindings)
+                              t.ttype_params
+                          in
                           let name =
                             ops.instantiate_fn st depth t targs e.espan
                           in
-                          Some
-                            (mk
-                               (Ast.Expr_call
-                                  ( {
-                                      Ast.edesc =
-                                        Ast.Expr_name
-                                          [ ident name callee.espan ];
-                                      espan = callee.espan;
-                                    },
-                                    go_args args )))
-                        else None
-                    | None -> None)
-                | None -> None)
+                          rewrite [ name ]
+                    | [] -> (
+                        let spec_displays =
+                          List.filter_map
+                            (fun (name, sig_, _) ->
+                              match String.split_on_char '$' name with
+                              | owner :: _ :: _ as parts
+                                when owner = type_name
+                                     && (match List.rev parts with
+                                       | last :: _ -> last = method_id.name
+                                       | [] -> false)
+                                     && no_self sig_ -> (
+                                  match sig_.ret with
+                                  | Some ret -> Some (Ast.ty_display [] ret)
+                                  | None -> None)
+                              | _ -> None)
+                            st.fn_decls
+                          @ List.filter_map
+                              (fun (_, name, sig_) ->
+                                match String.split_on_char '$' name with
+                                | owner :: _ :: _ as parts
+                                  when owner = type_name
+                                       && (match List.rev parts with
+                                         | last :: _ -> last = method_id.name
+                                         | [] -> false)
+                                       && no_self sig_ -> (
+                                    match sig_.ret with
+                                    | Some ret -> Some (Ast.ty_display [] ret)
+                                    | None -> None)
+                                | _ -> None)
+                              st.imported_specs
+                          @ List.filter_map
+                              (fun t ->
+                                match t.towner with
+                                | Some owner
+                                  when t.tbinders
+                                       <> Ast.binder_names
+                                            (match owner.tdesc with
+                                            | Ast.Ty_applied (_, args) ->
+                                                List.filter_map
+                                                  (fun (a : Ast.ty) ->
+                                                    match a.tdesc with
+                                                    | Ast.Ty_name [ id ] ->
+                                                        Some id
+                                                    | _ -> None)
+                                                  args
+                                            | _ -> []) ->
+                                    Some
+                                      (Ast.ty_display
+                                         (List.map
+                                            (fun n ->
+                                              {
+                                                Ast.name = n;
+                                                nspan = callee.espan;
+                                              })
+                                            t.tbinders)
+                                         owner)
+                                | _ -> None)
+                              candidates
+                        in
+                        match spec_displays with
+                        | display :: _ ->
+                            error st e.espan
+                              ("`" ^ method_id.name ^ "` exists only on `"
+                             ^ display ^ "`, not on `"
+                              ^ Ast.ty_display [] actual_owner
+                              ^ "`");
+                            Some (mk Ast.Expr_unreachable)
+                        | [] -> None)))
             | None -> None)
         | _ -> (
             match path_of_expr recv with
@@ -1046,69 +1274,206 @@ and transform_call_expected ops st depth subst locals expected (e : Ast.expr)
                              | None -> false))
                         st.templates
                   in
-                  let rec try_candidates = function
-                    | [] -> None
-                    | t :: rest -> (
-                        let diags_before = st.diags in
-                        match
-                          infer_method ops st depth subst locals t recv args
-                            e.espan
-                        with
-                        | Some result -> Some (t, result)
-                        | None ->
-                            (* A failed generic candidate is not yet an
-                           error: the call may resolve through a
-                           non-generic method route, such as a sync
-                           atomic [swap] beside generic [mem.swap]. *)
-                            st.diags <- diags_before;
-                            try_candidates rest)
+                  (* A non-generic specialization beats every
+                     generic definition: [Box(u8).get] over
+                     [Box(T: type).get] for a [Box(u8)] receiver. *)
+                  let spec_call =
+                    if recv_is_module then None
+                    else
+                      match receiver_ty ops st subst locals recv with
+                      | None -> None
+                      | Some recv_ty -> (
+                          let recv_ty = subst_ty subst recv_ty in
+                          let recv_ty =
+                            match recv_ty.tdesc with
+                            | Ast.Ty_name [ id ] -> (
+                                match
+                                  List.assoc_opt id.name st.struct_insts
+                                with
+                                | Some (_tkey, targs) ->
+                                    let base =
+                                      match
+                                        String.split_on_char '$' id.name
+                                      with
+                                      | base :: _ -> base
+                                      | [] -> id.name
+                                    in
+                                    {
+                                      Ast.tdesc =
+                                        Ast.Ty_applied
+                                          ([ ident base recv_ty.tspan ], targs);
+                                      tspan = recv_ty.tspan;
+                                    }
+                                | None -> recv_ty)
+                            | _ -> recv_ty
+                          in
+                          let spec_symbol =
+                            Ast.fn_symbol_name
+                              (Some
+                                 (match recv_ty.tdesc with
+                                 | Ast.Ty_pointer inner -> inner
+                                 | _ -> recv_ty))
+                              []
+                              {
+                                Ast.name = method_id.name;
+                                nspan = method_id.nspan;
+                              }
+                          in
+                          let has_self (sig_ : Ast.fn_sig) =
+                            match sig_.params with
+                            | first :: _ -> (
+                                match first.pdesc with
+                                | Ast.Param_name id -> id.name = "self"
+                                | _ -> false)
+                            | [] -> false
+                          in
+                          let matches name sig_ =
+                            name = spec_symbol && has_self sig_
+                            && List.length (String.split_on_char '$' name)
+                               >= 3
+                          in
+                          let local =
+                            List.find_opt
+                              (fun (name, sig_, _) -> matches name sig_)
+                              st.fn_decls
+                          in
+                          let imported =
+                            match local with
+                            | Some _ -> None
+                            | None ->
+                                List.find_opt
+                                  (fun (_, name, sig_) -> matches name sig_)
+                                  st.imported_specs
+                          in
+                          let rewrite path sig_ =
+                            let self_is_pointer =
+                              match sig_.Ast.params with
+                              | first :: _ -> (
+                                  match first.pty with
+                                  | Some { Ast.tdesc = Ast.Ty_pointer _; _ } ->
+                                      true
+                                  | _ -> false)
+                              | [] -> false
+                            in
+                            let base = go recv in
+                            let recv_expr =
+                              if
+                                self_is_pointer
+                                &&
+                                match recv_ty.Ast.tdesc with
+                                | Ast.Ty_pointer _ -> false
+                                | _ -> true
+                              then
+                                {
+                                  Ast.edesc = Ast.Expr_unary (Ast.Addr, base);
+                                  espan = recv.espan;
+                                }
+                              else base
+                            in
+                            let recv_arg : Ast.arg =
+                              {
+                                Ast.arg_name = None;
+                                arg_spread = false;
+                                arg_expr = recv_expr;
+                                arg_span = recv.espan;
+                              }
+                            in
+                            mk
+                              (Ast.Expr_call
+                                 ( {
+                                     Ast.edesc =
+                                       Ast.Expr_name
+                                         (List.map
+                                            (fun n -> ident n callee.espan)
+                                            path);
+                                     espan = callee.espan;
+                                   },
+                                   recv_arg :: go_args args ))
+                          in
+                          match (local, imported) with
+                          | Some (name, sig_, _), _ ->
+                              Some (rewrite [ name ] sig_)
+                          | None, Some (canonical, name, sig_) ->
+                              Some (rewrite [ "\x00" ^ canonical; name ] sig_)
+                          | None, None -> None)
                   in
-                  match try_candidates candidates with
-                  | Some (t, (targs, extra_args)) ->
-                      let name = ops.instantiate_fn st depth t targs e.espan in
-                      let self_is_pointer =
-                        List.exists
-                          (fun (p : Ast.param) ->
-                            match (p.pdesc, p.pty) with
-                            | ( Ast.Param_name id,
-                                Some { Ast.tdesc = Ast.Ty_pointer _; _ } )
-                              when id.name = "self" ->
-                                true
-                            | _ -> false)
-                          t.tsig.params
-                      in
-                      let recv_expr =
-                        let base = go recv in
-                        if
-                          self_is_pointer
-                          &&
-                          match receiver_ty ops st subst locals recv with
-                          | Some { Ast.tdesc = Ast.Ty_pointer _; _ } -> false
-                          | _ -> true
-                        then
-                          {
-                            Ast.edesc = Ast.Expr_unary (Ast.Addr, base);
-                            espan = recv.espan;
-                          }
-                        else base
-                      in
-                      let recv_arg : Ast.arg =
-                        {
-                          Ast.arg_name = None;
-                          arg_spread = false;
-                          arg_expr = recv_expr;
-                          arg_span = recv.espan;
-                        }
-                      in
-                      mk
-                        (Ast.Expr_call
-                           ( {
-                               Ast.edesc =
-                                 Ast.Expr_name [ ident name callee.espan ];
-                               espan = callee.espan;
-                             },
-                             recv_arg :: go_args extra_args ))
-                  | None -> mk (Ast.Expr_call (go callee, go_args args)))
+                  match spec_call with
+                  | Some rewritten -> rewritten
+                  | None -> (
+                      let matched = ref [] in
+                      let failed = ref false in
+                      List.iter
+                        (fun t ->
+                          let diags_before = st.diags in
+                          match
+                            infer_method ops st depth subst locals expected t
+                              recv args e.espan
+                          with
+                          | `Matched (targs, extra_args, score) ->
+                              st.diags <- diags_before;
+                              matched :=
+                                (score, t, targs, extra_args) :: !matched
+                          | `No_match -> st.diags <- diags_before
+                          | `Failed ->
+                              if !matched = [] && not !failed then
+                                failed := true
+                              else st.diags <- diags_before)
+                        candidates;
+                      match
+                        List.sort
+                          (fun (a, _, _, _) (b, _, _, _) -> compare b a)
+                          !matched
+                      with
+                      | (_, t, targs, extra_args) :: _ ->
+                          let name =
+                            ops.instantiate_fn st depth t targs e.espan
+                          in
+                          let self_is_pointer =
+                            List.exists
+                              (fun (p : Ast.param) ->
+                                match (p.pdesc, p.pty) with
+                                | ( Ast.Param_name id,
+                                    Some { Ast.tdesc = Ast.Ty_pointer _; _ } )
+                                  when id.name = "self" ->
+                                    true
+                                | _ -> false)
+                              t.tsig.params
+                          in
+                          let recv_expr =
+                            let base = go recv in
+                            if
+                              self_is_pointer
+                              &&
+                              match receiver_ty ops st subst locals recv with
+                              | Some { Ast.tdesc = Ast.Ty_pointer _; _ } ->
+                                  false
+                              | _ -> true
+                            then
+                              {
+                                Ast.edesc = Ast.Expr_unary (Ast.Addr, base);
+                                espan = recv.espan;
+                              }
+                            else base
+                          in
+                          let recv_arg : Ast.arg =
+                            {
+                              Ast.arg_name = None;
+                              arg_spread = false;
+                              arg_expr = recv_expr;
+                              arg_span = recv.espan;
+                            }
+                          in
+                          mk
+                            (Ast.Expr_call
+                               ( {
+                                   Ast.edesc =
+                                     Ast.Expr_name [ ident name callee.espan ];
+                                   espan = callee.espan;
+                                 },
+                                 recv_arg :: go_args extra_args ))
+                      | [] ->
+                          if !failed then mk Ast.Expr_unreachable
+                          else mk (Ast.Expr_call (go callee, go_args args))))
               | Ast.Expr_type ty ->
                   mk
                     (Ast.Expr_call
@@ -1474,240 +1839,317 @@ and receiver_ty ops st subst locals (recv : Ast.expr) : Ast.ty option =
       | _ -> None)
   | _ -> None
 
-and infer_method ops st depth subst locals (t : template) recv args span :
-    (Ast.ty list * Ast.arg list) option =
-  (* Explicit type arguments on a method call: xs.len(i32). *)
-  let explicit =
-    if List.length args >= List.length t.ttype_params then
-      let head =
-        List.filteri (fun i _ -> i < List.length t.ttype_params) args
+and infer_method ops st depth subst locals expected (t : template) recv args
+    span : [ `Matched of Ast.ty list * Ast.arg list * int | `No_match | `Failed ]
+    =
+  match receiver_ty ops st subst locals recv with
+  | None -> `No_match
+  | Some recv_ty ->
+      let recv_ty = subst_ty subst recv_ty in
+      let self_param =
+        List.find_opt
+          (fun (p : Ast.param) ->
+            match p.pdesc with
+            | Ast.Param_name id -> id.name = "self"
+            | _ -> false)
+          t.tsig.params
       in
-      if
-        List.for_all
-          (fun (a : Ast.arg) -> ops.type_arg st depth subst a.arg_expr <> None)
-          head
-        && List.exists
-             (fun (a : Ast.arg) ->
-               match a.arg_expr.edesc with
-               | Ast.Expr_name [ id ] ->
-                   List.mem id.name
-                     [
-                       "i8";
-                       "i16";
-                       "i32";
-                       "i64";
-                       "isize";
-                       "u8";
-                       "u16";
-                       "u32";
-                       "u64";
-                       "usize";
-                       "f32";
-                       "f64";
-                       "bool";
-                       "char";
-                       "str";
-                       "void";
-                     ]
-                   || List.mem_assoc id.name st.structs
-                   || List.mem_assoc id.name st.aliases
-               | Ast.Expr_type _ -> true
-               | _ -> false)
-             head
-      then Some head
-      else None
-    else None
-  in
-  match explicit with
-  | Some head -> (
-      match ops.type_args st depth subst t head span with
-      | Some targs ->
-          Some
-            ( targs,
-              List.filteri (fun i _ -> i >= List.length t.ttype_params) args )
-      | None -> None)
-  | None -> (
-      match receiver_ty ops st subst locals recv with
-      | None ->
-          error st span
-            ("cannot tell the type argument for method `" ^ t.tname
-           ^ "` from the receiver. Call it as a function instead, for example `"
-           ^ t.tname ^ "(i32, receiver)`");
-          None
-      | Some recv_ty ->
-          let self_param =
-            List.find_opt
-              (fun (p : Ast.param) ->
-                match p.pdesc with
-                | Ast.Param_name id -> id.name = "self"
+      let bindings = ref [] in
+      let rec match_ty (pat : Ast.ty) (actual : Ast.ty) : bool =
+        let pat_is_param =
+          match pat.tdesc with
+          | Ast.Ty_name [ id ] -> List.mem_assoc id.name t.ttype_params
+          | _ -> false
+        in
+        let actual =
+          if pat_is_param then actual
+          else
+            match actual.tdesc with
+            | Ast.Ty_name [ id ] -> (
+                match List.assoc_opt id.name st.aliases with
+                | Some aliased -> aliased
+                | None -> actual)
+            | _ -> actual
+        in
+        match pat.tdesc with
+        | Ast.Ty_name [ id ] when List.mem_assoc id.name t.ttype_params ->
+            if not (List.mem_assoc id.name !bindings) then
+              bindings := (id.name, actual) :: !bindings;
+            true
+        | Ast.Ty_applied (path, pargs) -> (
+            let saved = st.env in
+            st.env <- Some t;
+            let pat_key =
+              Option.map
+                (fun u -> u.tkey)
+                (template_of_path st (List.map (fun i -> i.Ast.name) path))
+            in
+            st.env <- saved;
+            match actual.tdesc with
+            | Ast.Ty_applied (apath, aargs)
+              when List.length pargs = List.length aargs
+                   && (pat_key
+                       = Option.map
+                           (fun u -> u.tkey)
+                           (template_of_path st
+                              (List.map (fun i -> i.Ast.name) apath))
+                      || List.map (fun i -> i.Ast.name) path
+                         = List.map (fun i -> i.Ast.name) apath) ->
+                List.for_all2 match_ty pargs aargs
+            | Ast.Ty_name [ id ] -> (
+                match List.assoc_opt id.name st.struct_insts with
+                | Some (tkey, targs)
+                  when (pat_key = Some tkey
+                       || [ tkey ] = List.map (fun i -> i.Ast.name) path)
+                       && List.length pargs = List.length targs ->
+                    List.for_all2 match_ty pargs targs
                 | _ -> false)
-              t.tsig.params
+            | _ -> false)
+        | Ast.Ty_slice (pc, p) -> (
+            match actual.tdesc with
+            | Ast.Ty_slice (ac, a) -> pc = ac && match_ty p a
+            | _ -> false)
+        | Ast.Ty_optional p -> (
+            match actual.tdesc with
+            | Ast.Ty_optional a -> match_ty p a
+            | _ -> false)
+        | Ast.Ty_pointer p -> (
+            match actual.tdesc with
+            | Ast.Ty_pointer a -> match_ty p a
+            | _ -> match_ty p actual)
+        | Ast.Ty_fn psig -> (
+            match actual.tdesc with
+            | Ast.Ty_fn asig -> (
+                List.length psig.params = List.length asig.params
+                && List.for_all2
+                     (fun (pp : Ast.param) (ap : Ast.param) ->
+                       match (pp.pty, ap.pty) with
+                       | Some pt, Some at -> match_ty pt at
+                       | _ -> true)
+                     psig.params asig.params
+                &&
+                match (psig.ret, asig.ret) with
+                | Some pr, Some ar -> match_ty pr ar
+                | _ -> true)
+            | _ -> false)
+        | Ast.Ty_tuple ps -> (
+            match actual.tdesc with
+            | Ast.Ty_tuple ats ->
+                List.length ps = List.length ats
+                && List.for_all2 match_ty ps ats
+            | _ -> false)
+        | Ast.Ty_union ps -> (
+            match actual.tdesc with
+            | Ast.Ty_union ats ->
+                List.length ps = List.length ats
+                && List.for_all2 match_ty ps ats
+            | _ -> false)
+        | _ -> encode_ty pat = encode_ty actual
+      in
+      let matched =
+        match self_param with
+        | Some { Ast.pty = Some pat; _ } -> match_ty pat recv_ty
+        | _ -> false
+      in
+      if not matched then `No_match
+      else
+        let value_params =
+          List.filter
+            (fun (p : Ast.param) ->
+              match p.pdesc with
+              | Ast.Param_name id ->
+                  id.name <> "self"
+                  && not (List.mem_assoc id.name t.ttype_params)
+              | _ -> false)
+            t.tsig.params
+        in
+        let method_name =
+          match String.split_on_char '$' t.tname with
+          | _ :: _ as parts -> (
+              match List.rev parts with last :: _ -> last | [] -> t.tname)
+          | [] -> t.tname
+        in
+        let type_like (e : Ast.expr) : bool =
+          match e.edesc with
+          | Ast.Expr_type _ -> true
+          | Ast.Expr_call (callee, _) -> (
+              match path_of_expr callee with
+              | Some path -> (
+                  match List.rev path with
+                  | last :: _ ->
+                      String.length last > 0
+                      && last.[0] >= 'A'
+                      && last.[0] <= 'Z'
+                  | [] -> false)
+              | None -> false)
+          | Ast.Expr_name path -> (
+              match List.rev path with
+              | last_id :: _ ->
+                  let last = last_id.Ast.name in
+                  List.mem last
+                    [
+                      "i8";
+                      "i16";
+                      "i32";
+                      "i64";
+                      "isize";
+                      "u8";
+                      "u16";
+                      "u32";
+                      "u64";
+                      "usize";
+                      "f32";
+                      "f64";
+                      "bool";
+                      "char";
+                      "str";
+                      "void";
+                    ]
+                  || List.mem_assoc last st.structs
+                  || List.mem_assoc last st.aliases
+                  || String.length last > 0
+                     && last.[0] >= 'A'
+                     && last.[0] <= 'Z'
+                     && not (List.mem_assoc last locals)
+              | [] -> false)
+          | _ -> false
+        in
+        if
+          List.length args > List.length value_params
+          && List.exists
+               (fun (a : Ast.arg) -> type_like a.arg_expr)
+               (List.filteri
+                  (fun i _ -> i < List.length args - List.length value_params)
+                  args)
+        then (
+          let param_name =
+            match
+              List.find_opt
+                (fun (n, _) -> not (List.mem n t.tbinders))
+                t.ttype_params
+            with
+            | Some (n, _) -> n
+            | None -> (
+                match t.ttype_params with (n, _) :: _ -> n | [] -> "T")
           in
-          let bindings = ref [] in
-          let rec match_ty (pat : Ast.ty) (actual : Ast.ty) : bool =
-            (* Binding a type parameter keeps an alias name as
-               written: [List(OptPtr)] and [List(?*i32)] are
-               different instantiations, so expanding the alias
-               here would select the wrong one. Expansion is only
-               for matching an applied pattern against an alias
-               of an applied type. *)
-            let pat_is_param =
-              match pat.tdesc with
-              | Ast.Ty_name [ id ] -> List.mem_assoc id.name t.ttype_params
+          error st span
+            ("type arguments are not passed at the call site; `" ^ param_name
+           ^ "` is inferred from the arguments, or annotate the binding");
+          `Failed)
+        else
+          let arg_ty (e : Ast.expr) : Ast.ty option =
+            let named name = Some (ty_name name e.espan) in
+            match e.edesc with
+            | Ast.Expr_closure (sig_, _) ->
+                Some { Ast.tdesc = Ast.Ty_fn sig_; tspan = e.espan }
+            | Ast.Expr_name [ id ] ->
+                Option.map (subst_ty subst) (List.assoc_opt id.name locals)
+            | Ast.Expr_literal lit -> (
+                match lit.Ast.lkind with
+                | Ast.Lit_int -> named "i32"
+                | Ast.Lit_float -> named "f64"
+                | Ast.Lit_string | Ast.Lit_raw_string | Ast.Lit_fenced_string ->
+                    named "str"
+                | Ast.Lit_char -> named "char"
+                | Ast.Lit_bool -> named "bool")
+            | Ast.Expr_unary (Ast.Neg, inner) -> (
+                match inner.edesc with
+                | Ast.Expr_literal { Ast.lkind = Ast.Lit_int; _ } -> named "i32"
+                | Ast.Expr_literal { Ast.lkind = Ast.Lit_float; _ } ->
+                    named "f64"
+                | _ -> receiver_ty ops st subst locals e)
+            | Ast.Expr_record (Some path, _) ->
+                Some { Ast.tdesc = Ast.Ty_name path; tspan = e.espan }
+            | _ -> receiver_ty ops st subst locals e
+          in
+          let unnamed = ref 0 in
+          List.iter
+            (fun (a : Ast.arg) ->
+              let param =
+                match a.arg_name with
+                | Some nid ->
+                    List.find_opt
+                      (fun (p : Ast.param) ->
+                        match p.pdesc with
+                        | Ast.Param_name id -> id.name = nid.name
+                        | _ -> false)
+                      value_params
+                | None ->
+                    let p = List.nth_opt value_params !unnamed in
+                    incr unnamed;
+                    p
+              in
+              match param with
+              | Some p -> (
+                  match (p.pty, arg_ty a.arg_expr) with
+                  | Some pat, Some actual -> ignore (match_ty pat actual)
+                  | _ -> ())
+              | None -> ())
+            args;
+          (match (expected, t.tsig.ret) with
+          | Some expected_ty, Some ret_ty -> (
+              if not (match_ty ret_ty expected_ty) then
+                (* [U] returned as [U | E] against an annotated
+                   payload, or the reverse. *)
+                match expected_ty.tdesc with
+                | Ast.Ty_union members ->
+                    List.iter
+                      (fun m ->
+                        if
+                          not
+                            (List.for_all
+                               (fun (n, _) -> List.mem_assoc n !bindings)
+                               t.ttype_params)
+                        then ignore (match_ty ret_ty m))
+                      members
+                | _ -> ())
+          | _ -> ());
+          let unbound =
+            List.filter
+              (fun (pname, _) -> not (List.mem_assoc pname !bindings))
+              t.ttype_params
+          in
+          if unbound <> [] then (
+            let pname = fst (List.hd unbound) in
+            let rec mentions name (ty : Ast.ty) : bool =
+              match ty.tdesc with
+              | Ast.Ty_name [ id ] -> id.name = name
+              | Ast.Ty_applied (_, args) -> List.exists (mentions name) args
+              | Ast.Ty_pointer t | Ast.Ty_optional t | Ast.Ty_many_pointer t ->
+                  mentions name t
+              | Ast.Ty_slice (_, t) -> mentions name t
+              | Ast.Ty_tuple ts | Ast.Ty_union ts ->
+                  List.exists (mentions name) ts
               | _ -> false
             in
-            let actual =
-              if pat_is_param then actual
-              else
-                match actual.tdesc with
-                | Ast.Ty_name [ id ] -> (
-                    match List.assoc_opt id.name st.aliases with
-                    | Some aliased -> aliased
-                    | None -> actual)
-                | _ -> actual
+            let in_params =
+              List.exists
+                (fun (p : Ast.param) ->
+                  match p.pty with
+                  | Some ty -> mentions pname ty
+                  | None -> false)
+                value_params
             in
-            match pat.tdesc with
-            | Ast.Ty_name [ id ] when List.mem_assoc id.name t.ttype_params ->
-                (* The receiver binding wins. Argument types only
-                   bind the remaining parameters: an argument whose
-                   type was inferred from an imported return can
-                   carry the defining module's bare spelling
-                   ([CancelSource] for [backdrop.CancelSource]),
-                   and rebinding would name a different
-                   instantiation than the receiver type names. A
-                   genuinely different argument type is reported
-                   by argument checking against the receiver-bound
-                   instantiation. *)
-                if not (List.mem_assoc id.name !bindings) then
-                  bindings := (id.name, actual) :: !bindings;
-                true
-            | Ast.Ty_applied (path, pargs) -> (
-                let saved = st.env in
-                st.env <- Some t;
-                let pat_key =
-                  Option.map
-                    (fun u -> u.tkey)
-                    (template_of_path st (List.map (fun i -> i.Ast.name) path))
-                in
-                st.env <- saved;
-                match actual.tdesc with
-                | Ast.Ty_applied (apath, aargs)
-                  when List.length pargs = List.length aargs
-                       && (pat_key
-                           = Option.map
-                               (fun u -> u.tkey)
-                               (template_of_path st
-                                  (List.map (fun i -> i.Ast.name) apath))
-                          || List.map (fun i -> i.Ast.name) path
-                             = List.map (fun i -> i.Ast.name) apath) ->
-                    List.for_all2 match_ty pargs aargs
-                | Ast.Ty_name [ id ] -> (
-                    match List.assoc_opt id.name st.struct_insts with
-                    | Some (tkey, targs)
-                      when (pat_key = Some tkey
-                           || [ tkey ] = List.map (fun i -> i.Ast.name) path)
-                           && List.length pargs = List.length targs ->
-                        List.for_all2 match_ty pargs targs
-                    | _ -> false)
-                | _ -> false)
-            | Ast.Ty_slice (pc, p) -> (
-                match actual.tdesc with
-                | Ast.Ty_slice (ac, a) -> pc = ac && match_ty p a
-                | _ -> false)
-            | Ast.Ty_optional p -> (
-                match actual.tdesc with
-                | Ast.Ty_optional a -> match_ty p a
-                | _ -> false)
-            | Ast.Ty_pointer p -> (
-                match actual.tdesc with
-                | Ast.Ty_pointer a -> match_ty p a
-                | _ -> match_ty p actual)
-            | Ast.Ty_fn psig -> (
-                match actual.tdesc with
-                | Ast.Ty_fn asig -> (
-                    List.length psig.params = List.length asig.params
-                    && List.for_all2
-                         (fun (pp : Ast.param) (ap : Ast.param) ->
-                           match (pp.pty, ap.pty) with
-                           | Some pt, Some at -> match_ty pt at
-                           | _ -> true)
-                         psig.params asig.params
-                    &&
-                    match (psig.ret, asig.ret) with
-                    | Some pr, Some ar -> match_ty pr ar
-                    | _ -> true)
-                | _ -> false)
-            | Ast.Ty_tuple ps -> (
-                match actual.tdesc with
-                | Ast.Ty_tuple ats ->
-                    List.length ps = List.length ats
-                    && List.for_all2 match_ty ps ats
-                | _ -> false)
-            | Ast.Ty_union ps -> (
-                match actual.tdesc with
-                | Ast.Ty_union ats ->
-                    List.length ps = List.length ats
-                    && List.for_all2 match_ty ps ats
-                | _ -> false)
-            | _ -> encode_ty pat = encode_ty actual
-          in
-          let matched =
-            match self_param with
-            | Some { Ast.pty = Some pat; _ } -> match_ty pat recv_ty
-            | _ -> false
-          in
-          (* Remaining type parameters (for example the result type
-             [R] of a callback method) bind from the argument types:
-             a closure literal's signature, a local's declared type,
-             or a call's return type. *)
-          (if matched then
-             let value_params =
-               List.filter
-                 (fun (p : Ast.param) ->
-                   match p.pdesc with
-                   | Ast.Param_name id ->
-                       id.name <> "self"
-                       && not (List.mem_assoc id.name t.ttype_params)
-                   | _ -> false)
-                 t.tsig.params
-             in
-             let arg_ty (e : Ast.expr) : Ast.ty option =
-               match e.edesc with
-               | Ast.Expr_closure (sig_, _) ->
-                   Some { Ast.tdesc = Ast.Ty_fn sig_; tspan = e.espan }
-               | Ast.Expr_name [ id ] -> List.assoc_opt id.name locals
-               | _ -> receiver_ty ops st subst locals e
-             in
-             List.iter2
-               (fun (p : Ast.param) (a : Ast.arg) ->
-                 match (p.pty, arg_ty a.arg_expr) with
-                 | Some pat, Some actual -> ignore (match_ty pat actual)
-                 | _ -> ())
-               (List.filteri (fun i _ -> i < List.length args) value_params)
-               (List.filteri (fun i _ -> i < List.length value_params) args));
-          if not matched then (
             error st span
-              ("method `" ^ t.tname ^ "` does not apply to a receiver of type `"
-             ^ pretty_ty st recv_ty ^ "`. Check the `self` parameter type of `"
-             ^ t.tname ^ "`");
-            None)
+              (if in_params then
+                 "cannot infer `" ^ pname ^ "` for `" ^ method_name
+                 ^ "` from the arguments; annotate the binding or pass a value \
+                    whose type fixes it"
+               else
+                 "cannot infer `" ^ pname ^ "` for `" ^ method_name
+                 ^ "`; it appears only in the return type, so annotate the \
+                    binding");
+            `Failed)
           else
             let targs =
               List.map
-                (fun (pname, _) ->
-                  match List.assoc_opt pname !bindings with
-                  | Some ty -> ty
-                  | None -> ty_name "i32" span)
+                (fun (pname, _) -> List.assoc pname !bindings)
                 t.ttype_params
             in
-            if
-              List.exists
-                (fun (pname, _) -> not (List.mem_assoc pname !bindings))
-                t.ttype_params
-            then (
-              error st span
-                ("cannot tell every type argument for method `" ^ t.tname
-               ^ "` from the receiver. Call it as a function instead, for \
-                  example `" ^ t.tname ^ "(i32, receiver)`");
-              None)
-            else Some (targs, args))
+            let score =
+              match t.towner with
+              | Some owner ->
+                  Typeck_method_pattern.specificity_score t.tbinders owner
+              | None -> 0
+            in
+            `Matched (targs, args, score)

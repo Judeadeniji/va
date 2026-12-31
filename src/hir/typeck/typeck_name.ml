@@ -937,6 +937,7 @@ and field_of ctx (recv : Hir.expr) (id : Ast.ident) span =
                   it; narrow first with `is`, a discriminant check, or \
                   `switch`");
               Hir.Ty_invalid)
+        | Hir.Ty_invalid | Hir.Ty_never -> Hir.Ty_invalid
         | t -> (
             match T.method_ty ctx t id.name with
             | Some ty -> ty
