@@ -57,6 +57,13 @@ expected type, the annotation or return type, and is required there.
 | `@pop_count` | `@pop_count(x: T): T` | Count set bits. | no |
 | `@rotate_left` | `@rotate_left(x: T, n: integer): T` | Rotate bits left by n. | no |
 | `@rotate_right` | `@rotate_right(x: T, n: integer): T` | Rotate bits right by n. | no |
+| `@sqrt` | `@sqrt(x: T): T` | Correctly rounded square root. T is `f32` or `f64`. Availability depends on the target, see below. | no |
+| `@fabs` | `@fabs(x: T): T` | Clear the sign bit, change nothing else. A NaN keeps its payload exactly. | no |
+| `@ceil` | `@ceil(x: T): T` | Round toward positive infinity to an integral value. | no |
+| `@floor` | `@floor(x: T): T` | Round toward negative infinity to an integral value. | no |
+| `@trunc` | `@trunc(x: T): T` | Round toward zero to an integral value. | no |
+| `@rint` | `@rint(x: T): T` | Round to nearest, ties to even. Always ties to even, never a dynamic mode. | no |
+| `@fma` | `@fma(a: T, b: T, c: T): T` | Fused multiply-add: exact `a * b + c`, rounded once. The only fusion in VA. | no |
 | `@unaligned_load` | `@unaligned_load(p: *T): T` | Load a T from a possibly unaligned address. | yes |
 | `@unaligned_store` | `@unaligned_store(p: *T, value: T): void` | Store a value at a possibly unaligned address. | yes |
 | `@volatile_load` | `@volatile_load(p: *T): T` | Load that the compiler must not cache, merge, or elide. For device registers. | no, see note |
@@ -197,6 +204,185 @@ count intrinsics take the operand's width from its type: `@clz(1)` on a
 32-bit value counts 31 leading zeros. Annotate the value when the width
 matters. `@byte_swap` is the endianness conversion primitive; there is no
 separate to-big-endian intrinsic because the swap is symmetric.
+
+## Float hardware operations
+
+`@sqrt`, `@fabs`, `@ceil`, `@floor`, `@trunc`, `@rint`, and `@fma`
+are the scalar float operations that hardware does in one
+instruction. Each takes `f32` or `f64` arguments, all of the same
+type, and returns that type. They are safe, they never panic, and
+they report everything through the returned value: no errno, no
+exception flags. The `math` package functions of the same names are
+the portable versions; these intrinsics are the hardware spelling,
+for code that wants the instruction and accepts the availability
+rules below.
+
+```va
+const builtin = @import("builtin")
+
+fn main(): i32 {
+    if @sqrt(16.0) != 4.0 { return 1 }
+    if @fabs(-2.5) != 2.5 { return 2 }
+    const x: f32 = 9.0
+    if @sqrt(x) != 3.0 { return 3 }
+    if builtin.cpu_has_fp_round {
+        if @ceil(-1.5) != -1.0 { return 4 }
+        if @floor(-1.5) != -2.0 { return 5 }
+        if @trunc(-1.5) != -1.0 { return 6 }
+        if @rint(2.5) != 2.0 { return 7 }
+        if @rint(3.5) != 4.0 { return 8 }
+    }
+    return 42
+}
+```
+
+This program exits with code 42 on every target in the table
+below. `@sqrt` and `@fabs` are used directly, and the rounding
+intrinsics sit behind the `builtin.cpu_has_fp_round` feature fact,
+because the default x86_64 build does not guarantee a rounding
+instruction: there they need `--cpu x86-64-v2` or higher, as
+explained under availability below. `@fma` is not in the program
+for the same reason; it needs `--cpu x86-64-v3` or higher on
+x86_64, and is always available on aarch64.
+
+What each operation means, exactly:
+
+- `@sqrt(x)` is the correctly rounded square root: the exact root
+  rounded to nearest, ties to even. `@sqrt(-0.0)` is `-0.0`,
+  `@sqrt` of positive infinity is positive infinity, and `@sqrt`
+  of a negative value or negative infinity is NaN.
+- `@fabs(x)` clears the sign bit and changes no other bit. It is
+  a bit operation, not arithmetic: `@fabs(-0.0)` is `0.0`, and a
+  NaN, signaling or quiet, keeps its payload bit for bit with the
+  sign cleared.
+- `@ceil`, `@floor`, and `@trunc` round to an integral value
+  toward positive infinity, negative infinity, and zero.
+  `@rint` rounds to the nearest integral value, ties to the even
+  one: `@rint(2.5)` is `2.0` and `@rint(3.5)` is `4.0`. It always
+  does this. Unlike C `rint`, it does not read a dynamic rounding
+  mode, because VA has none. All four preserve the sign of a zero
+  result (`@ceil(-0.5)` is `-0.0`, `@floor(0.5)` is `0.0`), return
+  infinities and already-integral values unchanged, and return
+  NaN for NaN.
+- `@fma(a, b, c)` computes the exact value of `a * b + c` and
+  rounds it once, to nearest, ties to even. That single rounding
+  is the point: `a * b + c` written out rounds the product first
+  and can differ in the last bit, and the compiler never fuses
+  the written-out form for you. `@fma` is the only fusion in VA.
+  Invalid cases are NaN: a zero times an infinity, or a product
+  infinity plus an opposite-sign infinity. Overflow is infinity
+  and underflow is gradual, through the subnormals, with the one
+  rounding applied to the exact result.
+
+For every operation except `@fabs`, a NaN result's payload and
+sign are unspecified: hardware produces its own quiet NaN, and VA
+does not post-check it into a canonical one. The generic `math`
+implementations construct their NaN results explicitly and can
+differ in payload. Everything else is bit-identical between the
+intrinsic and the correctly rounded result, subnormals included:
+gradual underflow is required, and VA never enables flush-to-zero
+or denormals-are-zero. Foreign code that changes the hardware
+rounding mode or enables flushing through FFI is outside the
+contract; `@sqrt` and `@fma` instructions would follow the
+hardware mode, while the four rounding intrinsics always round in
+their named direction.
+
+These operations also work at compile time, with the same
+meaning: a `comptime const` computed with `@sqrt` or `@fma` holds
+exactly the bits the runtime instruction would produce for the
+same operand values, including signed zero, infinity, NaN, and
+subnormal results. Compile-time evaluation computes the operation
+exactly; it does not call the build machine's math library, so
+the answer does not depend on where you compile.
+
+```va
+comptime const root: f64 = @sqrt(2.0)
+comptime const magnitude: f64 = @fabs(-2.5)
+
+fn main(): i32 {
+    if root != @sqrt(2.0) { return 1 }
+    if magnitude != 2.5 { return 2 }
+    return 42
+}
+```
+
+This program exits with code 42. The same holds for the other
+five where they are available: a `comptime const` holding
+`@fma(1.5, 2.0, 0.25)` is exactly `3.25`, computed at compile
+time, on a target with a fused multiply-add.
+
+### Availability: feature facts, not libcalls
+
+An intrinsic is available only where the declared target
+guarantees an instruction for it. Where it does not, using it is
+a compile error that names the fix. The compiler never lowers
+one of these to a math library call instead: VA does not link a
+math library, and a hidden call would be a portability cliff.
+
+| Target | `@sqrt` | `@fabs` | `@ceil` `@floor` `@trunc` `@rint` | `@fma` |
+| --- | --- | --- | --- | --- |
+| x86_64, default | yes | yes | no, needs `--cpu x86-64-v2` or higher | no, needs `--cpu x86-64-v3` or higher |
+| aarch64 | yes | yes | yes | yes |
+| wasm32 | yes | yes | yes | no, base wasm has no scalar fused multiply-add |
+| arm | yes | yes | no | no |
+| x86 (32-bit), riscv64 | no | yes | no | no |
+
+The default x86_64 build requires only the portable baseline
+CPU. Asking for `--cpu x86-64-v3` to get `@fma` makes the binary
+require a v3 CPU, the same trade as every `--cpu` opt-in; there
+is no runtime detection that picks the instruction when present
+and a fallback when absent. On wasm32 the mapping is the base
+instruction set exactly: `f64.sqrt`, `f64.abs`, `f64.ceil`,
+`f64.floor`, `f64.trunc`, `f64.nearest`, and the `f32` forms. On
+32-bit x86, `@sqrt` would be the x87 instruction with excess
+precision, and on riscv64 VA's baseline does not enable the
+floating-point extensions, so both would need a library call and
+are errors instead. `@fabs` is a bit operation everywhere, so it
+is always available.
+
+Portable code branches on the feature facts
+`builtin.cpu_has_fma` and `builtin.cpu_has_fp_round`, two booleans
+that say what the declared target guarantees, separate from
+`builtin.arch`. A branch on a target fact is pruned before
+typechecking, so each target checks only the branch it takes:
+
+```va
+const builtin = @import("builtin")
+const math = @import("math")
+
+fn fused(a: f64, b: f64, c: f64): f64 {
+    if builtin.cpu_has_fma {
+        return @fma(a, b, c)
+    } else {
+        return math.fma(a, b, c)
+    }
+}
+
+fn main(): i32 {
+    if fused(1.5, 2.0, 0.25) != 3.25 { return 1 }
+    return 42
+}
+```
+
+This program exits with code 42 on every target: on aarch64 and
+on x86_64 built with `--cpu x86-64-v3` it takes the intrinsic, and
+elsewhere the generic `math.fma`, with the same correctly rounded
+result either way. Note what the fact does not do: `--cpu native`
+and specific CPU model names do not set it, because the exact
+host feature set is not a target fact. Name the level you require,
+`--cpu x86-64-v3`, and the fact follows.
+
+Wrong types are ordinary intrinsic errors. The arguments must be
+scalar `f32` or `f64`, all the same type for `@fma`; integers and
+vectors are rejected:
+
+```text
+error[E0318]: @sqrt takes one f32 or f64 argument, got i32
+```
+
+Convert explicitly, `f64(x)`, when the value starts life as an
+integer. Vector lanes do not take these intrinsics yet; apply
+them per lane or use the `math` functions.
 
 ## Pointers: ptr_cast and align_cast
 
