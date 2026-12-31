@@ -150,32 +150,12 @@ scope captures still run.
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run --mode debug ok.va; echo $?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> ok.va:2:14
-    |
-  2 | const label: str = "answer"
-    |              ^^^
   42
   $ timeout 10 ../../src/main.exe run --mode release-safe ok.va; echo $?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> ok.va:2:14
-    |
-  2 | const label: str = "answer"
-    |              ^^^
   42
   $ timeout 10 ../../src/main.exe run --mode release-fast ok.va; echo $?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> ok.va:2:14
-    |
-  2 | const label: str = "answer"
-    |              ^^^
   42
   $ timeout 10 ../../src/main.exe run --mode release-small ok.va; echo $?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> ok.va:2:14
-    |
-  2 | const label: str = "answer"
-    |              ^^^
   42
 
 A GPA thread-safe view shares the one lock and free lists, so a
@@ -242,16 +222,6 @@ while the parent keeps the owner and its deinit obligation.
      |
   15 |             var child_alloc = child_state.allocator()
      |                 ^^^^^^^^^^^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> gpa_copy_scope.va:16:20
-     |
-  16 |             var i: i32 = 0
-     |                    ^^^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> gpa_copy_scope.va:17:22
-     |
-  17 |             var sum: i32 = 0
-     |                      ^^^
   warning[W0022]: `block` is declared with `var` but never changed; use `const` so readers know it stays put
      --> gpa_copy_scope.va:19:21
      |

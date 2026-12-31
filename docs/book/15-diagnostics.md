@@ -413,7 +413,8 @@ the end already returns success (`W0019`), an `else` after a branch
 that always leaves (`W0020`), an
 `if` whose only statement is another `if` (`W0021`), a `var` that is
 never changed (`W0022`), a type annotation that only repeats the
-initializer (`W0023`), a `pub` that nothing outside can use, such as
+initializer (`W0023`, a literal initializer is exempt because `var sum: i32 = 0` pins the
+type on purpose), a `pub` that nothing outside can use, such as
 `pub` on a declaration inside a function or on a test (`W0024`), an
 `unsafe` block with nothing in it that needs `unsafe`, or one already
 inside an `unsafe` block (`W0025`), and an import inside a function or

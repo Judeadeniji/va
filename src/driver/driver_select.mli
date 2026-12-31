@@ -15,7 +15,16 @@
     [[files]] include/exclude patterns. Results are deduplicated by canonical
     identity and sorted, so output is deterministic. *)
 
+type kind =
+  | File
+  | Folder
+  | Package
+      (** What the user actually passed: a [.va] file, a plain directory, or a
+          package (no path, [.], or a directory holding [va.toml]). *)
+
 type selection = {
+  kinds : kind list;
+      (** Selection kinds in the order first passed, deduplicated. *)
   files : string list;
       (** Selected [.va] files, display paths, sorted by canonical path. *)
   roots : string list;

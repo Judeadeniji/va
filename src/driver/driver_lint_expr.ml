@@ -472,22 +472,14 @@ let ty_simple_name (ty : Ast.ty) =
   match ty.tdesc with Ast.Ty_name [ id ] -> Some id.name | _ -> None
 
 (* Annotation that only repeats what the initializer already says:
-   a literal of the default type, a same-type cast, or a name already
-   annotated with that type. Width-pinning annotations stay quiet. *)
+   a same-type cast, or a name already annotated with that type.
+   A literal initializer is exempt: [var sum: i32 = 0] pins the
+   binding's type on purpose, and the annotation is the pin. *)
 let redundant_annotation ~ty_of_name (ty : Ast.ty) (init : Ast.expr) =
   match ty_simple_name ty with
   | None -> false
   | Some name -> (
       match init.edesc with
-      | Ast.Expr_literal lit ->
-          (name = "i32" && lit.lkind = Ast.Lit_int)
-          || (name = "f64" && lit.lkind = Ast.Lit_float)
-          || (name = "bool" && lit.lkind = Ast.Lit_bool)
-          || name = "str"
-             && (lit.lkind = Ast.Lit_string || lit.lkind = Ast.Lit_raw_string)
-      | Ast.Expr_unary (Ast.Neg, { Ast.edesc = Ast.Expr_literal lit; _ }) ->
-          (name = "i32" && lit.lkind = Ast.Lit_int)
-          || (name = "f64" && lit.lkind = Ast.Lit_float)
       | Ast.Expr_call ({ Ast.edesc = Ast.Expr_name [ id ]; _ }, [ _ ]) ->
           id.name = name
       | Ast.Expr_name [ id ] -> ty_of_name id.name = Some name

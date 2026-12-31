@@ -190,21 +190,11 @@ Inline asm operands and clobbers:
     |
   1 | fn main(): i32 { var x: i32 = 40
     |                      ^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> asm.va:1:25
-    |
-  1 | fn main(): i32 { var x: i32 = 40
-    |                         ^^^
   warning[W0022]: `y` is declared with `var` but never changed; use `const` so readers know it stays put
     --> asm.va:2:9
     |
   2 |     var y: i32 = 2
     |         ^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> asm.va:2:12
-    |
-  2 |     var y: i32 = 2
-    |            ^^^
   warning[W0022]: `r` is declared with `var` but never changed; use `const` so readers know it stays put
     --> asm.va:3:9
     |
@@ -234,11 +224,6 @@ Switch payload fields, guard bindings, errdefer on error exit:
   >     return if @is_error(v) { unsafe { g } } else { 0 } }
   > VAEOF
   $ ../../src/main.exe run errdefer.va; echo $?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> errdefer.va:2:8
-    |
-  2 | var g: i32 = 0
-    |        ^^^
   21
 
 Rest parameters, for over arrays, annotated block binding:
@@ -267,11 +252,6 @@ Rest parameters, for over arrays, annotated block binding:
     |
   3 |     var y: i32 = { const x: i32 = 42
     |                          ^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> shadow.va:3:29
-    |
-  3 |     var y: i32 = { const x: i32 = 42
-    |                             ^^^
   42
 
 Missing main, float literals, NaN, equality contents:
@@ -372,11 +352,6 @@ Closure use-then-shadow capture and unique closure symbols:
     |
   3 |         const x: i32 = 100
     |               ^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> clo.va:3:18
-    |
-  3 |         const x: i32 = 100
-    |                  ^^^
   42
 
 Attributes validated, packed/align layout, link libs collected:
@@ -428,11 +403,6 @@ Real OS threads: spawn/join, panic propagation, detach:
   > }
   > VAEOF
   $ timeout 10 ../../src/main.exe run thr.va; echo $?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> thr.va:2:8
-    |
-  2 | var g: i32 = 0
-    |        ^^^
   42
   $ cat > thrpanic.va <<'VAEOF'
   > const thread = @import("thread")

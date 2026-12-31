@@ -122,132 +122,72 @@ self-call in IR or asm (nobuiltin stops loop-idiom recognition).
   > }
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode mem.va; ../../src/main.exe dump --llvm --mode $mode mem.va > mem.ll; grep -c 'nobuiltin' mem.ll; ../../src/main.exe dump --asm --mode $mode mem.va > mem.s; awk '/^(memcpy|memmove|memset|memcmp):/{f=substr($0,1,length($0)-1)} /^[a-zA-Z_][a-zA-Z0-9_.]*:/{if($0 !~ /^(memcpy|memmove|memset|memcmp):/) f=""} f != "" && $0 ~ ("call[[:space:]]+" f "([[:space:]]|$)"){print "self-call in", f}' mem.s; echo "$mode ok"; done
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   66 66 65 0
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   11
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   debug ok
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   66 66 65 0
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   11
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   release-safe ok
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   66 66 65 0
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   11
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   release-fast ok
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   66 66 65 0
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |
   25 |   return
      |   ^^^^^^
   11
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> mem.va:20:12
-     |
-  20 |   var cmp: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> mem.va:25:3
      |

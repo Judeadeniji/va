@@ -330,8 +330,8 @@ let registry =
        readers know it stays put." );
     ( "W0023",
       "This type annotation only repeats what the initializer already        \
-       says. Remove it. An annotation that pins a width, like `x: i64 = \
-       5`,        is not flagged." );
+       says. Remove it. A literal initializer is not flagged: `var sum: i32 = \
+       0` pins the type on purpose." );
     ( "W0024",
       "`pub` here does nothing because nothing outside can name the        \
        declaration. Remove `pub`, or widen the enclosing declaration." );

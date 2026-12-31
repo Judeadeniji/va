@@ -53,11 +53,6 @@ D-SYS intrinsics rotate/unaligned work.
   > }
   > EOF
   $ ../../src/main.exe run range.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> range.va:2:16
-    |
-  2 |     var total: i32 = 0
-    |                ^^^
   exit=42
   $ cat > defer.va <<'EOF'
   > fn main(): i32 {
@@ -71,16 +66,6 @@ D-SYS intrinsics rotate/unaligned work.
   > }
   > EOF
   $ ../../src/main.exe run defer.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> defer.va:2:16
-    |
-  2 |     var total: i32 = 0
-    |                ^^^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> defer.va:3:12
-    |
-  3 |     var i: i32 = 0
-    |            ^^^
   warning[W0011]: `defer` inside a loop registers one more deferred call on every iteration, and they all run when the function returns; move it out of the loop or use a block-scoped cleanup
     --> defer.va:5:9
     |

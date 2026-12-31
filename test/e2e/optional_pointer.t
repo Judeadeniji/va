@@ -24,11 +24,6 @@ optionals: `&maybe.?` is rejected, and `null` is never a `*T`.
   > }
   > EOF
   $ ../../src/main.exe run --mode debug main.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> main.va:4:12
-    |
-  4 |     var x: i32 = 42
-    |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
     --> main.va:5:9
     |
@@ -51,11 +46,6 @@ optionals: `&maybe.?` is rejected, and `null` is never a `*T`.
      |         ^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-safe main.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> main.va:4:12
-    |
-  4 |     var x: i32 = 42
-    |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
     --> main.va:5:9
     |
@@ -78,11 +68,6 @@ optionals: `&maybe.?` is rejected, and `null` is never a `*T`.
      |         ^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-fast main.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> main.va:4:12
-    |
-  4 |     var x: i32 = 42
-    |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
     --> main.va:5:9
     |
@@ -105,11 +90,6 @@ optionals: `&maybe.?` is rejected, and `null` is never a `*T`.
      |         ^^^^^^^^^^
   exit=42
   $ ../../src/main.exe run --mode release-small main.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> main.va:4:12
-    |
-  4 |     var x: i32 = 42
-    |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
     --> main.va:5:9
     |
@@ -230,11 +210,6 @@ tag, because the inner optional can itself be null:
   > }
   > EOF
   $ ../../src/main.exe run --mode debug niche.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> niche.va:11:12
-     |
-  11 |     var x: i32 = 42
-     |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
      --> niche.va:12:9
      |
@@ -272,11 +247,6 @@ tag, because the inner optional can itself be null:
      |         ^^^
   exit=42
   $ ../../src/main.exe run --mode release-safe niche.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> niche.va:11:12
-     |
-  11 |     var x: i32 = 42
-     |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
      --> niche.va:12:9
      |
@@ -314,11 +284,6 @@ tag, because the inner optional can itself be null:
      |         ^^^
   exit=42
   $ ../../src/main.exe run --mode release-fast niche.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> niche.va:11:12
-     |
-  11 |     var x: i32 = 42
-     |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
      --> niche.va:12:9
      |
@@ -356,11 +321,6 @@ tag, because the inner optional can itself be null:
      |         ^^^
   exit=42
   $ ../../src/main.exe run --mode release-small niche.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> niche.va:11:12
-     |
-  11 |     var x: i32 = 42
-     |            ^^^
   warning[W0022]: `p` is declared with `var` but never changed; use `const` so readers know it stays put
      --> niche.va:12:9
      |

@@ -68,16 +68,6 @@ longer parsed.
   > }
   > EOF
   $ VA_STDLIB_DIR=$PWD/stdlibfmt ../../src/main.exe run usestd.va; echo exit=$?
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> usestd.va:11:12
-     |
-  11 |     var i: i32 = 0
-     |            ^^^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> usestd.va:16:16
-     |
-  16 |     var total: i32 = 0
-     |                ^^^
   exit=42
 
 Vector literals keep their type once when formatted.

@@ -1088,6 +1088,7 @@ let check config =
   let selection_errors = ref [] in
   let selected_files = ref [] in
   let batch = ref false in
+  let selection_kind = ref "stdin" in
   let roots =
     if List.mem "-" config.Cli.paths then (
       if List.length config.Cli.paths > 1 then (
@@ -1123,6 +1124,14 @@ let check config =
           selection_errors := selection.Driver_select.errors;
           selected_files := selection.Driver_select.files;
           batch := selection.batch;
+          selection_kind :=
+            String.concat "+"
+              (List.map
+                 (function
+                   | Driver_select.File -> "file"
+                   | Driver_select.Folder -> "folder"
+                   | Driver_select.Package -> "package")
+                 selection.kinds);
           List.iter prerr_endline selection.errors;
           if selection.batch && not config.Cli.quiet then
             List.iter
@@ -1638,8 +1647,8 @@ let check config =
       in
       if !batch && not config.Cli.quiet then
         Printf.eprintf
-          "check: %d selected, %d dependencies, %d errors, %d warnings%s%s\n"
-          (List.length roots)
+          "check: %s, %d selected, %d dependencies, %d errors, %d warnings%s%s\n"
+          !selection_kind (List.length roots)
           (List.length !dependencies)
           error_count warning_count
           (if config.Cli.lint_fix then

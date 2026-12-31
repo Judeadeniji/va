@@ -26,7 +26,7 @@ ignored files, hidden files, and the nested package are left alone:
   fmt: 0 would change, 2 unchanged, 0 parse errors, 0 read errors
   exit=0
   $ (cd pkg && ../../../src/main.exe check .); echo exit=$?
-  check: 1 selected, 1 dependencies, 0 errors, 0 warnings
+  check: package, 1 selected, 1 dependencies, 0 errors, 0 warnings
   exit=0
 
 Overlapping paths deduplicate; explicit files always override:
@@ -224,13 +224,30 @@ all land in the totals, never zero beside a page of warnings:
   $ printf 'name = "app3"\n[package]\nentry = "main.va"\n' > pkg3/va.toml
   $ printf 'fn main(): i32 {\n    var unused_value = 1\n    var bad: i32 = "no"\n    return bad\n}\n' > pkg3/main.va
   $ (cd pkg3 && ../../../src/main.exe check --lint --color always 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep '^check:'); echo done
-  check: 1 selected, 0 dependencies, 2 errors, 2 warnings
+  check: package, 1 selected, 0 dependencies, 2 errors, 2 warnings
   done
   $ (cd pkg3 && ../../../src/main.exe check --lint --json 2>&1 | grep '^check:'); echo done
-  check: 1 selected, 0 dependencies, 2 errors, 2 warnings
+  check: package, 1 selected, 0 dependencies, 2 errors, 2 warnings
   done
   $ printf 'fn f(): i32 {\n    var x = 5\n    return x\n}\nfn main(): i32 { return f() }\n' > pkg3/main.va
   $ printf 'name = "app3"\n' > pkg3/va.toml
   $ (cd pkg3 && ../../../src/main.exe check --lint --color always 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | grep -E '^(warning|check:)')
   warning[W0022]: `x` is declared with `var` but never changed; use `const` so readers know it stays put
-  check: 1 selected, 0 dependencies, 0 errors, 1 warnings
+  check: package, 1 selected, 0 dependencies, 0 errors, 1 warnings
+
+The summary names what was passed: package, folder, several named
+files, or a joined form for mixed paths. A literal initializer
+pins its type, so it never draws the redundant-annotation warning:
+
+  $ ../../src/main.exe check pkg/src 2>&1 | tail -1
+  check: folder, 1 selected, 0 dependencies, 0 errors, 0 warnings
+  $ ../../src/main.exe check pkg/main.va pkg/src/a.va 2>&1 | tail -1
+  check: file, 2 selected, 0 dependencies, 0 errors, 0 warnings
+  $ ../../src/main.exe check pkg/main.va pkg/src 2>&1 | tail -1
+  check: file+folder, 2 selected, 0 dependencies, 0 errors, 0 warnings
+  $ printf 'fn main(): i32 { var sum: i32 = 0\n    sum = sum + 1\n    return sum }\n' > pin.va
+  $ ../../src/main.exe check --lint pin.va 2>&1 | grep -c W0023; true
+  0
+  $ printf 'fn main(): i32 { var sum: i32 = 0\n    var casted: i32 = i32(sum)\n    return casted }\n' > castpin.va
+  $ ../../src/main.exe check --lint castpin.va 2>&1 | grep -c W0023
+  1

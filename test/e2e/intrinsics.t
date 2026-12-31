@@ -44,11 +44,6 @@ arity and operand misuse are diagnostics, never silent zeroes.
   > }
   > EOF
   $ ../../src/main.exe run volatile.va; echo "exit=$?"
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> volatile.va:2:12
-    |
-  2 |     var x: i32 = 0
-    |            ^^^
   exit=42
   $ echo 'fn main(): i32 { const x: i32 = @int_cast(1, 2)
   >     return x }' > arity.va
@@ -125,16 +120,6 @@ compile-time constants.
   > }
   > EOF
   $ ../../src/main.exe run name_of.va
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> name_of.va:22:14
-     |
-  22 | const limit: i32 = 10
-     |              ^^^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> name_of.va:23:14
-     |
-  23 | var counter: i32 = 0
-     |              ^^^
   warning[W0023]: this type annotation only repeats what the initializer already says; remove it
      --> name_of.va:34:18
      |
@@ -307,29 +292,9 @@ String slices panic on mid-character bounds.
   > }
   > EOF
   $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode utf8_slice.va; echo "$mode exit=$?"; done
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> utf8_slice.va:2:14
-    |
-  2 |     const s: str = "héllo"
-    |              ^^^
   debug exit=42
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> utf8_slice.va:2:14
-    |
-  2 |     const s: str = "héllo"
-    |              ^^^
   release-safe exit=42
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> utf8_slice.va:2:14
-    |
-  2 |     const s: str = "héllo"
-    |              ^^^
   release-fast exit=42
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-    --> utf8_slice.va:2:14
-    |
-  2 |     const s: str = "héllo"
-    |              ^^^
   release-small exit=42
   $ for range in '0..2' '2..6' '2..2'; do printf 'fn main(): i32 { const s: str = "héllo"\n const t = s[%s]\n return i32(t.len) }\n' "$range" > utf8_bad.va; for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode utf8_bad.va >/dev/null 2>&1; echo "$range $mode exit=$?"; done; done
   0..2 debug exit=101

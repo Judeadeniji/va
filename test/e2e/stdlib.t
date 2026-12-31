@@ -50,11 +50,6 @@ compiler-backed fmt print family keeps working alongside them.
      |
   15 |     var alloc = fixed.allocator()
      |         ^^^^^
-  warning[W0023]: this type annotation only repeats what the initializer already says; remove it
-     --> main.va:17:12
-     |
-  17 |     var i: i32 = 0
-     |            ^^^
   warning[W0019]: this `return` is the last statement of a function that returns success or an error; falling off the end already returns success, so it does nothing; remove it
      --> main.va:38:5
      |

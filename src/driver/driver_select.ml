@@ -1,4 +1,7 @@
+type kind = File | Folder | Package
+
 type selection = {
+  kinds : kind list;
   files : string list;
   roots : string list;
   errors : string list;
@@ -245,6 +248,7 @@ let select_package ~command root =
       in
       Ok
         {
+          kinds = [ Package ];
           files = dedupe_sort files;
           roots = dedupe_sort roots;
           errors = [];
@@ -275,6 +279,10 @@ let select ~command ~paths =
       let errors = ref [] in
       let skipped = ref [] in
       let batch = ref (List.length paths > 1) in
+      let kinds = ref [] in
+      let add_kind kind =
+        if not (List.mem kind !kinds) then kinds := !kinds @ [ kind ]
+      in
       let package_root = ref None in
       let fatal = ref None in
       let add_package root =
@@ -284,6 +292,7 @@ let select ~command ~paths =
             files := selection.files @ !files;
             roots := selection.roots @ !roots;
             skipped := selection.skipped_symlinks @ !skipped;
+            add_kind Package;
             batch := true;
             package_root := selection.package_root
       in
@@ -299,6 +308,7 @@ let select ~command ~paths =
                 files := found @ !files;
                 roots := found @ !roots;
                 skipped := skip @ !skipped;
+                add_kind Folder;
                 batch := true)
           else if not (exists path) then
             errors := missing_message path :: !errors
@@ -321,11 +331,13 @@ let select ~command ~paths =
               files := found @ !files;
               roots := found @ !roots;
               skipped := skip @ !skipped;
+              add_kind Folder;
               batch := true)
           else if
             Filename.check_suffix path ".va"
             || Filename.basename path = "va.toml"
           then (
+            add_kind File;
             files := path :: !files;
             roots := path :: !roots)
           else
@@ -340,6 +352,7 @@ let select ~command ~paths =
       | None ->
           Ok
             {
+              kinds = !kinds;
               files = dedupe_sort !files;
               roots = dedupe_sort !roots;
               errors = List.rev !errors;
