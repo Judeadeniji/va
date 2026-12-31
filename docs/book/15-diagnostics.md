@@ -384,10 +384,22 @@ name (`-Wno-deprecated` works the same way). For a single declaration,
 `#[allow(unused)]` above it suppresses that warning locally, which is better
 than a command-line flag nobody remembers adding.
 
-Lints are separate from warnings. `va lint` reports style and clarity issues
-with `L` codes, for example `L0001` for an unused local variable, in a
-one-line form (chapter 14). A warning means probable bug; a lint means
-probably not how you want to write it.
+Control-flow warnings cover code that compiles but almost certainly does
+not do what was meant: an unused local variable or private type (`W0001`),
+a value overwritten before it is read (`W0004`), a condition that is
+always true or false or already settled by an earlier null check
+(`W0005`), a binding shadowing an outer name (`W0006`), identical
+branches (`W0007`), a switch arm an earlier range already covers
+(`W0008`), assigning a variable to itself (`W0009`), a loop whose body
+cannot change its condition or leave it (`W0010`), and `defer` inside a
+loop, which registers one more deferred call per iteration (`W0011`).
+Each family can be disabled by name, for example `-Wno-shadow`, or all of
+them with `-Wno-lint`. `#[allow(shadow)]` above a function suppresses one
+family inside it. Named constants are exempt from the constant-condition
+warning, so a feature flag written as `comptime const feature = true`
+stays quiet, and target checks such as `builtin.os == .linux` are never
+flagged. `va lint` reports the same warnings in one-line form
+(chapter 14).
 
 ## Panics are not diagnostics
 

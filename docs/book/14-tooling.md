@@ -310,12 +310,12 @@ change, the CI form:
 warning: messy.va is not formatted
 ```
 
-`va lint FILE` reports lint warnings without formatting. Lints have `L` codes, distinct from
-compiler warnings:
+`va lint FILE` reports the same unused and control-flow warnings as
+`va check`, without formatting, in one-line form:
 
 ```text
 $ va lint unused.va
-unused.va:2: warning[L0001]: unused variable `unused_value`
+unused.va:2: warning[W0001]: unused variable `unused_value`
 ```
 
 Plain `va lint` exits 0 even with warnings; `va lint --check` exits 1, for CI. `va fix FILE`
@@ -325,7 +325,7 @@ formats, then reports lint warnings. `va fix --check` is the CI form: it writes 
 ```text
 $ va fix fixme.va --dry-run
 would format fixme.va (dry run)
-fixme.va:2: warning[L0001]: unused variable `unused_value`
+fixme.va:2: warning[W0001]: unused variable `unused_value`
 dry run: no files were changed
 ```
 
