@@ -210,6 +210,7 @@ fn f(xs: [N]u8): i32 { return 0 }
     E0318: array length cannot be computed: integer literal 99999999999999999999999999999999999999999999999 does not fit in i64, the range of compile-time integer values
     comptime const literal too large to represent:
     E0318: comptime const `N` cannot be computed at compile time: integer literal 99999999999999999999999999999999999999999999999 does not fit in i64, the range of compile-time integer values
+    E0306: integer literal 99999999999999999999999999999999999999999999999 does not fit in u64
     runtime length:
     E0318: array length must be a compile-time constant: use a literal, a `comptime const`, or a comptime parameter
     length one past i64 max:

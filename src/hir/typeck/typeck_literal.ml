@@ -129,3 +129,13 @@ let literal_base_ty text =
   else if String.length text > 0 && text.[0] = '\'' then Some Hir.Ty_char
   else if int_literal_magnitude text <> None then Some (Hir.Ty_int Hir.I32)
   else None
+
+(* Width a literal takes with no expected integer type: i32 by default
+   (D-TYP-1), widening to i64 then u64 when the value does not fit, so
+   a large literal is never silently truncated. None when it fits no
+   integer type. *)
+let int_literal_default_width text =
+  if int_literal_fits text Hir.I32 then Some Hir.I32
+  else if int_literal_fits text Hir.I64 then Some Hir.I64
+  else if int_literal_fits text Hir.U64 then Some Hir.U64
+  else None

@@ -65,7 +65,9 @@ ABC 3
 ```
 
 Note that `"a\0b"` has length 3: a `str` carries its length, so NUL bytes are ordinary content, not terminators.
-Without an annotation, an integer literal is `i32` and a float literal is `f64`. With an annotation, the literal takes
+Without an annotation, an integer literal is `i32` and a float literal is `f64`. A literal too large for `i32` widens
+by value, to `i64` and then `u64`, so `u64(4294967296)` and a bare `const x = 4294967296` keep the full value instead
+of truncating; a literal that fits no integer type is a compile error. With an annotation, the literal takes
 that type if it fits; if it does not, as in this fragment, it is a compile error, not a silent wrap. The same check
 rejects negative literals for unsigned types.
 
@@ -792,7 +794,7 @@ compact reference for every type form here is [Appendix A](appendix-a-syntax.md)
 ## Summary
 
 - Integers are sized and explicit: `i8` to `i64`, `u8` to `u64`, plus `isize` and `usize`. Floats are `f32` and `f64`. There is no `int` and no `number`.
-- Literals come in decimal, hex `0x2A`, octal `0o52`, and binary `0b101010`, with `_` separators. Unannotated, integers are `i32` and floats are `f64`. Character literals hold a code; string literals are `str`.
+- Literals come in decimal, hex `0x2A`, octal `0o52`, and binary `0b101010`, with `_` separators. Unannotated, integers are `i32`, widening to `i64` then `u64` when the value needs it, and floats are `f64`. Character literals hold a code; string literals are `str`.
 - There are no implicit numeric conversions. Convert with a cast, `T(x)`. Float to integer casts truncate toward zero, and narrowing integer casts keep the low bits.
 - `bool` is separate from integers, and `char` is one Unicode scalar value. Logic is `&&`, `||`, and `!`; bitwise operators are `&`, `|`, `^`, `~`, `<<`, and `>>`.
 - Integer division truncates toward zero: `-7 / 2` is `-3` and `-7 % 2` is `-1`.

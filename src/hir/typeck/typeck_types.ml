@@ -994,6 +994,7 @@ let rec has_invalid (t : Hir.ty) : bool =
       false
 
 let int_literal_fits = Typeck_literal.int_literal_fits
+let int_literal_default_width = Typeck_literal.int_literal_default_width
 let literal_base_ty = Typeck_literal.literal_base_ty
 let is_int = function Hir.Ty_int _ -> true | _ -> false
 let is_float = function Hir.Ty_float _ -> true | _ -> false

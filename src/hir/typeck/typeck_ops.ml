@@ -17,6 +17,21 @@ let rec check_unary ctx env ~expected op x span ~check_expr =
       mk (Hir.Ty_int width)
         (Hir.Expr_literal (Hir.Lit_int, "-" ^ lit.Ast.ltext))
         span
+  | Ast.Neg, Ast.Expr_literal lit, None
+    when lit.Ast.lkind = Ast.Lit_int
+         && not (T.int_literal_fits lit.Ast.ltext Hir.I32) -> (
+      (* No expected type and the magnitude alone overflows i32: fold
+         the sign and widen by value, matching check_literal, so
+         -2147483648 and the i64 minimum are exact instead of a
+         truncating literal plus a panicking negation. *)
+      let text = "-" ^ lit.Ast.ltext in
+      match T.int_literal_default_width text with
+      | Some width ->
+          mk (Hir.Ty_int width) (Hir.Expr_literal (Hir.Lit_int, text)) span
+      | None ->
+          error ctx "E0306" x.Ast.espan
+            ("integer literal " ^ text ^ " does not fit in i64");
+          mk (Hir.Ty_int Hir.I64) (Hir.Expr_literal (Hir.Lit_int, text)) span)
   | _ -> check_unary_rest ctx env ~expected op x span ~check_expr
 
 and check_unary_rest ctx env ~expected op x span ~check_expr =

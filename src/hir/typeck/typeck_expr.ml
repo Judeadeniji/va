@@ -695,7 +695,17 @@ and check_literal ctx ~expected (lit : Ast.literal) span =
               "integer literal where a float is expected; no implicit \
                int-to-float conversion";
             Hir.Ty_int Hir.I32
-        | _ -> Hir.Ty_int Hir.I32)
+        | None -> (
+            (* No expected type (a cast argument, a bare binding):
+               i32 by default, widening by value so a large literal
+               is never silently truncated (D-TYP-1). *)
+            match T.int_literal_default_width lit.ltext with
+            | Some width -> Hir.Ty_int width
+            | None ->
+                error ctx "E0306" span
+                  ("integer literal " ^ lit.ltext ^ " does not fit in u64");
+                Hir.Ty_int Hir.U64)
+        | Some _ -> Hir.Ty_int Hir.I32)
     | Ast.Lit_float -> (
         match expected with
         | Some (Hir.Ty_float 32) -> Hir.Ty_float 32
