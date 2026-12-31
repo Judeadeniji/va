@@ -14,6 +14,7 @@ val publish :
   send:(Driver_lsp_json.json -> unit) ->
   roots:string list ->
   documents:(string * string) list ->
+  versions:(string * int) list ->
   target:Va_base.Target.t ->
   uri:string ->
   string ->
@@ -27,6 +28,7 @@ val dependents :
   send:(Driver_lsp_json.json -> unit) ->
   roots:string list ->
   documents:(string * string) list ->
+  versions:(string * int) list ->
   target:Va_base.Target.t ->
   changed_uri:string ->
   unit
@@ -38,6 +40,7 @@ val republish_all :
   send:(Driver_lsp_json.json -> unit) ->
   roots:string list ->
   documents:(string * string) list ->
+  versions:(string * int) list ->
   target:Va_base.Target.t ->
   unit
 (** Republish every open document, for watched-file changes that can affect
@@ -51,6 +54,7 @@ val watched :
   send:(Driver_lsp_json.json -> unit) ->
   roots:string list ->
   documents:(string * string) list ->
+  versions:(string * int) list ->
   target:Va_base.Target.t ->
   Driver_lsp_json.json list ->
   bool

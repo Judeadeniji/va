@@ -483,7 +483,12 @@ reported where you are writing it, not left for the next test run. Warning polic
 manifest or lockfile validation remain `va check` concerns. Findings whose span is dead weight
 (unused declarations, dead stores, redundant casts, unreachable code and arms, self-assignments)
 are greyed out in the editor, and deprecated declarations and the legacy method form are struck
-through, so the code the warning is about reads as already on its way out.
+through, so the code the warning is about reads as already on its way out. Published
+diagnostics carry the document version they were computed from, so an editor can drop a
+stale publish that a newer edit has superseded instead of clearing fresh squiggles with it.
+An unknown member is an error in both places with the same code and span: `content.as_str()`
+on a `collections.List(u8)` reports `E0203: type collections.List(u8) has no field as_str`
+in the editor exactly as `va check` prints it, annotated, inferred, or alias-constructed.
 
 Completion is more than a word list. After a dot it offers the members of an imported module and
 the fields, methods, and variants of the receiver's type, including when that type is only

@@ -79,7 +79,7 @@ let run ~target ~format_source =
   in
   let publish_with_dependents uri text =
     Driver_lsp_publish.publish publisher ~send ~roots:!roots
-      ~documents:!documents ~target ~uri text
+      ~documents:!documents ~versions:!versions ~target ~uri text
   in
   let send_refresh method_ =
     if List.mem method_ !refresh_support then (
@@ -223,7 +223,7 @@ let run ~target ~format_source =
         Driver_lsp_lens.invalidate lens_cache;
         Driver_lsp_semantic.forget semantic_cache ~uri;
         Driver_lsp_publish.dependents publisher ~send ~roots:!roots
-          ~documents:!documents ~target ~changed_uri:uri;
+          ~documents:!documents ~versions:!versions ~target ~changed_uri:uri;
         Driver_lsp_publish.forget publisher ~uri;
         send (empty_diagnostics uri)
     | "workspace/didChangeWorkspaceFolders" ->
@@ -231,7 +231,7 @@ let run ~target ~format_source =
         Driver_lsp_diag.invalidate_type_analyses
           (Driver_lsp_publish.cache publisher);
         Driver_lsp_publish.republish_all publisher ~send ~roots:!roots
-          ~documents:!documents ~target
+          ~documents:!documents ~versions:!versions ~target
     | "workspace/didChangeWatchedFiles" ->
         let changes =
           match field "changes" params with
@@ -240,7 +240,7 @@ let run ~target ~format_source =
         in
         if
           Driver_lsp_publish.watched publisher ~send ~roots:!roots
-            ~documents:!documents ~target changes
+            ~documents:!documents ~versions:!versions ~target changes
         then (
           Driver_lsp_diag.invalidate_type_analyses
             (Driver_lsp_publish.cache publisher);

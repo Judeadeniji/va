@@ -16,7 +16,15 @@ let create () =
 
 let cache t = t.cache
 
-let publish_one t ~send ~roots ~documents ~target ~uri text =
+let publish_one t ~send ~roots ~documents ~versions ~target ~uri text =
+  (* Stamp the document version the diagnostics were computed from,
+     so a client can drop a publish that a newer edit has already
+     superseded instead of clearing fresh squiggles with stale ones. *)
+  let version_field =
+    match List.assoc_opt uri versions with
+    | Some version -> [ ("version", JNum (float_of_int version)) ]
+    | None -> []
+  in
   match Driver_lsp_route.kind_of_uri uri with
   | Driver_lsp_route.Foreign ->
       (* Not ours: clear any stale diagnostics, publish none. *)
@@ -29,10 +37,11 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
              ("method", JStr "textDocument/publishDiagnostics");
              ( "params",
                JObj
-                 [
-                   ("uri", JStr uri);
-                   ("diagnostics", JArr (Driver_lsp_manifest.diagnostics text));
-                 ] );
+                 ([
+                    ("uri", JStr uri);
+                    ("diagnostics", JArr (Driver_lsp_manifest.diagnostics text));
+                  ]
+                 @ version_field) );
            ])
   | Va ->
       let found, dep_paths =
@@ -112,10 +121,13 @@ let publish_one t ~send ~roots ~documents ~target ~uri text =
            [
              ("jsonrpc", JStr "2.0");
              ("method", JStr "textDocument/publishDiagnostics");
-             ("params", JObj [ ("uri", JStr uri); ("diagnostics", JArr diags) ]);
+             ( "params",
+               JObj
+                 ([ ("uri", JStr uri); ("diagnostics", JArr diags) ]
+                 @ version_field) );
            ])
 
-let dependents t ~send ~roots ~documents ~target ~changed_uri =
+let dependents t ~send ~roots ~documents ~versions ~target ~changed_uri =
   let changed_path =
     Driver_lsp_diag.normalize_path (Driver_lsp_decls.path_of_uri changed_uri)
   in
@@ -127,7 +139,7 @@ let dependents t ~send ~roots ~documents ~target ~changed_uri =
     List.iter
       (fun (uri, text) ->
         if uri <> changed_uri then
-          publish_one t ~send ~roots ~documents ~target ~uri text)
+          publish_one t ~send ~roots ~documents ~versions ~target ~uri text)
       documents
   else
     List.iter
@@ -135,21 +147,22 @@ let dependents t ~send ~roots ~documents ~target ~changed_uri =
         if uri <> changed_uri then
           match List.assoc_opt uri !(t.dep_map) with
           | Some dep_paths when List.mem changed_path dep_paths ->
-              publish_one t ~send ~roots ~documents ~target ~uri text
+              publish_one t ~send ~roots ~documents ~versions ~target ~uri text
           | _ -> ())
       documents
 
-let publish t ~send ~roots ~documents ~target ~uri text =
-  publish_one t ~send ~roots ~documents ~target ~uri text;
-  dependents t ~send ~roots ~documents ~target ~changed_uri:uri
+let publish t ~send ~roots ~documents ~versions ~target ~uri text =
+  publish_one t ~send ~roots ~documents ~versions ~target ~uri text;
+  dependents t ~send ~roots ~documents ~versions ~target ~changed_uri:uri
 
 (* Every open document, for changes that can affect resolution
    everywhere at once: a manifest or lockfile edit on disk. The
    lowered-module cache is keyed by content fingerprint, so stale
    entries miss on their own and need no explicit invalidation. *)
-let republish_all t ~send ~roots ~documents ~target =
+let republish_all t ~send ~roots ~documents ~versions ~target =
   List.iter
-    (fun (uri, text) -> publish_one t ~send ~roots ~documents ~target ~uri text)
+    (fun (uri, text) ->
+      publish_one t ~send ~roots ~documents ~versions ~target ~uri text)
     documents
 
 let forget t ~uri =
@@ -175,7 +188,7 @@ let forget t ~uri =
    everything, since resolution itself may have moved. Returns
    whether anything relevant changed, so the caller can ask the
    client to refresh highlights, hints, and lenses. *)
-let watched t ~send ~roots ~documents ~target changes =
+let watched t ~send ~roots ~documents ~versions ~target changes =
   let manifest_changed = ref false in
   let relevant = ref false in
   List.iter
@@ -191,7 +204,9 @@ let watched t ~send ~roots ~documents ~target changes =
       else if String.ends_with ~suffix:".va" path then (
         relevant := true;
         if not (List.mem_assoc uri documents) then
-          dependents t ~send ~roots ~documents ~target ~changed_uri:uri))
+          dependents t ~send ~roots ~documents ~versions ~target
+            ~changed_uri:uri))
     changes;
-  if !manifest_changed then republish_all t ~send ~roots ~documents ~target;
+  if !manifest_changed then
+    republish_all t ~send ~roots ~documents ~versions ~target;
   !relevant
