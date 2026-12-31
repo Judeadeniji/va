@@ -178,7 +178,7 @@ the pass case is its unaligned-offset companion.
   > EOF
   $ ../../src/main.exe run --mode release-fast vecneg.va > out.txt 2>&1; echo "exit=$?"; head -1 out.txt
   exit=101
-  thread 0 panicked: index out of bounds: vector offset -1 with 4 lanes exceeds slice length 4 at vecneg.va:4:15
+  thread 0 panicked: index out of bounds: vector offset -1 with 4 lanes exceeds slice length 4 at vecneg.va:4:9
   $ cat > conststore.va <<'EOF'
   > fn main(): i32 {
   >     const xs: [4]f32 = [1.0, 2.0, 3.0, 4.0]
