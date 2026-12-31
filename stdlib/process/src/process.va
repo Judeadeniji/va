@@ -107,7 +107,7 @@ pub fn wait(bd: backdrop.Backdrop, self: Child): WaitOutcome | ProcessError {
 pub fn Child.kill(self: Child, signal: i32): void | ProcessError {
     const r = unsafe { __va_host_kill(self.pid, i64(signal)) }
     if r < 0 { return map_error(r) }
-    return
+
 }
 
 /// Reap a child with the root backdrop, which never fires, so
