@@ -112,27 +112,33 @@ and lower_if_unfolded ops st e cond capture then_block else_branch pruned =
             ( B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown
                 (Mir.Is_error cv) span,
               success,
-              Mir.Unwrap_error cv )
+              Some (Mir.Unwrap_error cv) )
         | Hir.Ty_optional inner ->
             ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
                 (Mir.Is_null cv) span,
               inner,
-              Mir.Unwrap_optional cv )
+              Some (Mir.Unwrap_optional cv) )
         | ty ->
-            ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
-                (Mir.Is_null cv) span,
+            (* Already narrowed past null/error by an earlier check:
+               the capture binds the value itself, always present. *)
+            ( B.emit_value st "is_absent" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Const (Hir.Lit_bool, "false"))
+                span,
               ty,
-              Mir.Unwrap_optional cv )
+              None )
       in
       B.terminate st
-        (Mir.Branch (is_absent, else_b.B.bid, [], then_b.B.bid, [], false))
+        (Mir.Branch
+           (is_absent, else_b.B.bid, [], then_b.B.bid, [], unwrap_desc = None))
         span;
       B.switch_to st then_b;
       B.push_scope st;
       let slot = B.new_slot st name inner_ty span in
       B.bind st name slot;
       let unwrapped =
-        B.emit_value st name inner_ty cv.Mir.vprov unwrap_desc span
+        match unwrap_desc with
+        | Some desc -> B.emit_value st name inner_ty cv.Mir.vprov desc span
+        | None -> cv
       in
       B.emit st (Mir.Store (slot, unwrapped)) span;
       let tv = ops.B.block_value st then_block in
@@ -437,17 +443,20 @@ and lower_while_unfolded ops st e label cond capture body =
             ( B.emit_value st "is_error" Hir.Ty_bool Mir.Prov_unknown
                 (Mir.Is_error cv) span,
               success,
-              Mir.Unwrap_error cv )
+              Some (Mir.Unwrap_error cv) )
         | Hir.Ty_optional inner ->
             ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
                 (Mir.Is_null cv) span,
               inner,
-              Mir.Unwrap_optional cv )
+              Some (Mir.Unwrap_optional cv) )
         | ty ->
-            ( B.emit_value st "is_null" Hir.Ty_bool Mir.Prov_unknown
-                (Mir.Is_null cv) span,
+            (* Already narrowed past null/error by an earlier check:
+               the capture binds the value itself, always present. *)
+            ( B.emit_value st "is_absent" Hir.Ty_bool Mir.Prov_unknown
+                (Mir.Const (Hir.Lit_bool, "false"))
+                span,
               ty,
-              Mir.Unwrap_optional cv )
+              None )
       in
       capture_binding := Some (name, inner_ty, cv, unwrap_desc);
       B.terminate st
@@ -457,7 +466,7 @@ and lower_while_unfolded ops st e label cond capture body =
              (if has_value then [ zero st e.Hir.ety span ] else []),
              body_b.B.bid,
              [],
-             false ))
+             unwrap_desc = None ))
         span
   | None ->
       let cv = ops.B.expr st cond in
@@ -477,7 +486,9 @@ and lower_while_unfolded ops st e label cond capture body =
       let slot = B.new_slot st name inner_ty span in
       B.bind st name slot;
       let unwrapped =
-        B.emit_value st name inner_ty cv.Mir.vprov unwrap_desc span
+        match unwrap_desc with
+        | Some desc -> B.emit_value st name inner_ty cv.Mir.vprov desc span
+        | None -> cv
       in
       B.emit st (Mir.Store (slot, unwrapped)) span
   | None -> ());

@@ -174,6 +174,19 @@ let check_if checker ctx env ~expected (ife : Ast.if_expr) span ~check_expr =
     match (ife.if_capture, hcond.ety) with
     | Some _, Hir.Ty_optional inner -> (Some inner, true)
     | Some _, Hir.Ty_error_union (success, _) -> (Some success, true)
+    | Some _, t
+      when match Typeck_narrow.place_of ctx env ife.if_cond with
+           | Some (key, declared, _) -> (
+               narrowing_active ctx env key
+               &&
+               match declared with
+               | Hir.Ty_optional inner -> inner = t
+               | Hir.Ty_error_union (success, _) -> success = t
+               | _ -> false)
+           | None -> false ->
+        (* Already narrowed past null/error by an earlier check:
+           the capture binds the narrowed value itself. *)
+        (Some t, true)
     | Some _, _ ->
         error ctx "E0304" ife.if_cond.espan
           "if capture |x| requires a ?T or T | E condition";
