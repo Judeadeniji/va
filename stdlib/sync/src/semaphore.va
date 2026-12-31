@@ -35,7 +35,7 @@ pub fn Semaphore.share(self: Semaphore): Semaphore {
 
 pub fn Semaphore.deinit(self: Semaphore): void {
     handle.decref_state(self.token.state)
-    return
+
 }
 
 pub fn Semaphore.acquire(self: Semaphore, bd: backdrop.Backdrop): void | backdrop.BackdropError {
@@ -60,7 +60,7 @@ pub fn Semaphore.acquire(self: Semaphore, bd: backdrop.Backdrop): void | backdro
         return bd.check()
     }
     handle.internal_unlock(state)
-    return
+
 }
 
 pub fn Semaphore.try_acquire(self: Semaphore): bool {
@@ -90,7 +90,7 @@ pub fn Semaphore.release(self: Semaphore): void {
     }
     unsafe { (*h).a = (*h).a + 1 }
     handle.internal_unlock(state)
-    return
+
 }
 
 pub fn Semaphore.available(self: Semaphore): i64 {

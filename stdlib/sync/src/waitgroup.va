@@ -27,7 +27,7 @@ pub fn WaitGroup.share(self: WaitGroup): WaitGroup {
 
 pub fn WaitGroup.deinit(self: WaitGroup): void {
     handle.decref_state(self.token.state)
-    return
+
 }
 
 pub fn WaitGroup.add(self: WaitGroup, n: i64): void {
@@ -52,7 +52,7 @@ pub fn WaitGroup.add(self: WaitGroup, n: i64): void {
         handle.grant_all(state, 0)
     }
     handle.internal_unlock(state)
-    return
+
 }
 
 pub fn WaitGroup.done(self: WaitGroup): void {
@@ -72,7 +72,7 @@ pub fn WaitGroup.done(self: WaitGroup): void {
         handle.grant_all(state, 0)
     }
     handle.internal_unlock(state)
-    return
+
 }
 
 pub fn WaitGroup.wait(self: WaitGroup, bd: backdrop.Backdrop): void | backdrop.BackdropError {
@@ -100,7 +100,7 @@ pub fn WaitGroup.wait(self: WaitGroup, bd: backdrop.Backdrop): void | backdrop.B
         return bd.check()
     }
     handle.internal_unlock(state)
-    return
+
 }
 
 pub fn WaitGroup.try_wait(self: WaitGroup): bool {

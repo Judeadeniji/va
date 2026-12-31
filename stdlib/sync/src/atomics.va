@@ -29,7 +29,7 @@ fn ordering_code(ordering: Ordering): i32 {
 /// at compile time because a relaxed fence orders nothing.
 pub fn fence(fence_ordering: Ordering): void {
     unsafe { __va_atomic_fence(ordering_code(fence_ordering)) }
-    return
+
 }
 
 pub struct AtomicBool {
@@ -59,7 +59,7 @@ pub fn AtomicBool.load(self: *AtomicBool, load_ordering: Ordering): bool {
 
 pub fn AtomicBool.store(self: *AtomicBool, value: bool, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_bool_ptr(self), i32(1), atomic_bool_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicBool.swap(self: *AtomicBool, value: bool, rmw_ordering: Ordering): bool {
@@ -67,13 +67,13 @@ pub fn AtomicBool.swap(self: *AtomicBool, value: bool, rmw_ordering: Ordering): 
 }
 
 pub fn AtomicBool.compare_exchange(self: *AtomicBool, expected: bool, desired: bool, success: Ordering, failure: Ordering): [bool, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_bool_ptr(self), i32(1), atomic_bool_encode(expected), atomic_bool_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_bool_decode(raw), ok != 0]
 }
 
 pub fn AtomicBool.compare_exchange_weak(self: *AtomicBool, expected: bool, desired: bool, success: Ordering, failure: Ordering): [bool, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_bool_ptr(self), i32(1), atomic_bool_encode(expected), atomic_bool_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_bool_decode(raw), ok != 0]
 }
@@ -117,7 +117,7 @@ pub fn AtomicU8.load(self: *AtomicU8, load_ordering: Ordering): u8 {
 
 pub fn AtomicU8.store(self: *AtomicU8, value: u8, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_u8_ptr(self), i32(1), atomic_u8_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicU8.swap(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
@@ -125,13 +125,13 @@ pub fn AtomicU8.swap(self: *AtomicU8, value: u8, rmw_ordering: Ordering): u8 {
 }
 
 pub fn AtomicU8.compare_exchange(self: *AtomicU8, expected: u8, desired: u8, success: Ordering, failure: Ordering): [u8, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u8_ptr(self), i32(1), atomic_u8_encode(expected), atomic_u8_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_u8_decode(raw), ok != 0]
 }
 
 pub fn AtomicU8.compare_exchange_weak(self: *AtomicU8, expected: u8, desired: u8, success: Ordering, failure: Ordering): [u8, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u8_ptr(self), i32(1), atomic_u8_encode(expected), atomic_u8_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_u8_decode(raw), ok != 0]
 }
@@ -183,7 +183,7 @@ pub fn AtomicU32.load(self: *AtomicU32, load_ordering: Ordering): u32 {
 
 pub fn AtomicU32.store(self: *AtomicU32, value: u32, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_u32_ptr(self), i32(4), atomic_u32_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicU32.swap(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32 {
@@ -191,13 +191,13 @@ pub fn AtomicU32.swap(self: *AtomicU32, value: u32, rmw_ordering: Ordering): u32
 }
 
 pub fn AtomicU32.compare_exchange(self: *AtomicU32, expected: u32, desired: u32, success: Ordering, failure: Ordering): [u32, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u32_ptr(self), i32(4), atomic_u32_encode(expected), atomic_u32_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_u32_decode(raw), ok != 0]
 }
 
 pub fn AtomicU32.compare_exchange_weak(self: *AtomicU32, expected: u32, desired: u32, success: Ordering, failure: Ordering): [u32, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_u32_ptr(self), i32(4), atomic_u32_encode(expected), atomic_u32_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_u32_decode(raw), ok != 0]
 }
@@ -270,7 +270,7 @@ pub fn AtomicU64.swap(self: *AtomicU64, value: u64, rmw_ordering: Ordering): u64
 
 pub fn AtomicU64.compare_exchange(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
     if builtin.ptr_bits == 64 {
-        var ok: i32 = 0
+        var ok = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
         return [atomic_u64_decode(raw), ok != 0]
     } else {
@@ -280,7 +280,7 @@ pub fn AtomicU64.compare_exchange(self: *AtomicU64, expected: u64, desired: u64,
 
 pub fn AtomicU64.compare_exchange_weak(self: *AtomicU64, expected: u64, desired: u64, success: Ordering, failure: Ordering): [u64, bool] {
     if builtin.ptr_bits == 64 {
-        var ok: i32 = 0
+        var ok = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_u64_ptr(self), i32(8), atomic_u64_encode(expected), atomic_u64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
         return [atomic_u64_decode(raw), ok != 0]
     } else {
@@ -355,7 +355,7 @@ pub fn AtomicUsize.load(self: *AtomicUsize, load_ordering: Ordering): usize {
 
 pub fn AtomicUsize.store(self: *AtomicUsize, value: usize, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicUsize.swap(self: *AtomicUsize, value: usize, rmw_ordering: Ordering): usize {
@@ -363,13 +363,13 @@ pub fn AtomicUsize.swap(self: *AtomicUsize, value: usize, rmw_ordering: Ordering
 }
 
 pub fn AtomicUsize.compare_exchange(self: *AtomicUsize, expected: usize, desired: usize, success: Ordering, failure: Ordering): [usize, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(expected), atomic_usize_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_usize_decode(raw), ok != 0]
 }
 
 pub fn AtomicUsize.compare_exchange_weak(self: *AtomicUsize, expected: usize, desired: usize, success: Ordering, failure: Ordering): [usize, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_usize_ptr(self), i32(@size_of(usize)), atomic_usize_encode(expected), atomic_usize_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_usize_decode(raw), ok != 0]
 }
@@ -421,7 +421,7 @@ pub fn AtomicI32.load(self: *AtomicI32, load_ordering: Ordering): i32 {
 
 pub fn AtomicI32.store(self: *AtomicI32, value: i32, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_i32_ptr(self), i32(4), atomic_i32_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicI32.swap(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32 {
@@ -429,13 +429,13 @@ pub fn AtomicI32.swap(self: *AtomicI32, value: i32, rmw_ordering: Ordering): i32
 }
 
 pub fn AtomicI32.compare_exchange(self: *AtomicI32, expected: i32, desired: i32, success: Ordering, failure: Ordering): [i32, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_i32_ptr(self), i32(4), atomic_i32_encode(expected), atomic_i32_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_i32_decode(raw), ok != 0]
 }
 
 pub fn AtomicI32.compare_exchange_weak(self: *AtomicI32, expected: i32, desired: i32, success: Ordering, failure: Ordering): [i32, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_i32_ptr(self), i32(4), atomic_i32_encode(expected), atomic_i32_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_i32_decode(raw), ok != 0]
 }
@@ -508,7 +508,7 @@ pub fn AtomicI64.swap(self: *AtomicI64, value: i64, rmw_ordering: Ordering): i64
 
 pub fn AtomicI64.compare_exchange(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
     if builtin.ptr_bits == 64 {
-        var ok: i32 = 0
+        var ok = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
         return [atomic_i64_decode(raw), ok != 0]
     } else {
@@ -518,7 +518,7 @@ pub fn AtomicI64.compare_exchange(self: *AtomicI64, expected: i64, desired: i64,
 
 pub fn AtomicI64.compare_exchange_weak(self: *AtomicI64, expected: i64, desired: i64, success: Ordering, failure: Ordering): [i64, bool] {
     if builtin.ptr_bits == 64 {
-        var ok: i32 = 0
+        var ok = 0
         const raw = unsafe { __va_atomic_compare_exchange(atomic_i64_ptr(self), i32(8), atomic_i64_encode(expected), atomic_i64_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
         return [atomic_i64_decode(raw), ok != 0]
     } else {
@@ -593,7 +593,7 @@ pub fn AtomicIsize.load(self: *AtomicIsize, load_ordering: Ordering): isize {
 
 pub fn AtomicIsize.store(self: *AtomicIsize, value: isize, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicIsize.swap(self: *AtomicIsize, value: isize, rmw_ordering: Ordering): isize {
@@ -601,13 +601,13 @@ pub fn AtomicIsize.swap(self: *AtomicIsize, value: isize, rmw_ordering: Ordering
 }
 
 pub fn AtomicIsize.compare_exchange(self: *AtomicIsize, expected: isize, desired: isize, success: Ordering, failure: Ordering): [isize, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(expected), atomic_isize_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_isize_decode(raw), ok != 0]
 }
 
 pub fn AtomicIsize.compare_exchange_weak(self: *AtomicIsize, expected: isize, desired: isize, success: Ordering, failure: Ordering): [isize, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_isize_ptr(self), i32(@size_of(usize)), atomic_isize_encode(expected), atomic_isize_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_isize_decode(raw), ok != 0]
 }
@@ -647,7 +647,7 @@ fn atomic_ptr_ptr(self: *AtomicPtr): *u8 {
 
 fn atomic_ptr_decode(raw: u64): ?*u8 {
     if raw == 0 { return null }
-    var ptr: *u8 = unsafe { @ptr_cast(usize(raw)) }
+    const ptr: *u8 = unsafe { @ptr_cast(usize(raw)) }
     return ptr
 }
 
@@ -663,7 +663,7 @@ pub fn AtomicPtr.load(self: *AtomicPtr, load_ordering: Ordering): ?*u8 {
 
 pub fn AtomicPtr.store(self: *AtomicPtr, value: ?*u8, store_ordering: Ordering): void {
     unsafe { __va_atomic_store(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(value), ordering_code(store_ordering)) }
-    return
+
 }
 
 pub fn AtomicPtr.swap(self: *AtomicPtr, value: ?*u8, rmw_ordering: Ordering): ?*u8 {
@@ -671,13 +671,13 @@ pub fn AtomicPtr.swap(self: *AtomicPtr, value: ?*u8, rmw_ordering: Ordering): ?*
 }
 
 pub fn AtomicPtr.compare_exchange(self: *AtomicPtr, expected: ?*u8, desired: ?*u8, success: Ordering, failure: Ordering): [?*u8, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(expected), atomic_ptr_encode(desired), ordering_code(success), ordering_code(failure), false, &ok) }
     return [atomic_ptr_decode(raw), ok != 0]
 }
 
 pub fn AtomicPtr.compare_exchange_weak(self: *AtomicPtr, expected: ?*u8, desired: ?*u8, success: Ordering, failure: Ordering): [?*u8, bool] {
-    var ok: i32 = 0
+    var ok = 0
     const raw = unsafe { __va_atomic_compare_exchange(atomic_ptr_ptr(self), i32(@size_of(usize)), atomic_ptr_encode(expected), atomic_ptr_encode(desired), ordering_code(success), ordering_code(failure), true, &ok) }
     return [atomic_ptr_decode(raw), ok != 0]
 }

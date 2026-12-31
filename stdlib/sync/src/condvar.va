@@ -26,7 +26,7 @@ pub fn Condvar.share(self: Condvar): Condvar {
 
 pub fn Condvar.deinit(self: Condvar): void {
     handle.decref_state(self.token.state)
-    return
+
 }
 
 pub fn Condvar.signal(self: Condvar): void {
@@ -34,7 +34,7 @@ pub fn Condvar.signal(self: Condvar): void {
     handle.internal_lock(state)
     handle.grant_head(state, 0)
     handle.internal_unlock(state)
-    return
+
 }
 
 pub fn Condvar.broadcast(self: Condvar): void {
@@ -42,6 +42,6 @@ pub fn Condvar.broadcast(self: Condvar): void {
     handle.internal_lock(state)
     handle.grant_all(state, 0)
     handle.internal_unlock(state)
-    return
+
 }
 

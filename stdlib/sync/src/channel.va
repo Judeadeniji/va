@@ -67,7 +67,7 @@ fn channel_stride(T: type): usize {
 
 fn channel_slot(T: type, state: *u8, index: i64): *T {
     const addr: usize = unsafe { @ptr_cast(handle.payload_ptr(state)) }
-    var slot: *T = unsafe { @ptr_cast(addr + usize(index) * channel_stride(T)) }
+    const slot: *T = unsafe { @ptr_cast(addr + usize(index) * channel_stride(T)) }
     return slot
 }
 
@@ -127,12 +127,12 @@ pub fn Sender(T: type).close(self: Sender(T)): void {
     }
     handle.internal_unlock(state)
     handle.decref_state(state)
-    return
+
 }
 
 pub fn Sender(T: type).deinit(self: Sender(T)): void {
     sender_close(T, self)
-    return
+
 }
 
 pub fn Receiver(T: type).deinit(self: Receiver(T)): void {
@@ -156,12 +156,12 @@ pub fn Receiver(T: type).deinit(self: Receiver(T)): void {
     }
     handle.internal_unlock(state)
     handle.decref_state(state)
-    return
+
 }
 
 pub fn Receiver(T: type).close(self: Receiver(T)): void {
     receiver_deinit(T, self)
-    return
+
 }
 
 fn send_error(T: type, kind: SendErrorKind, value: T): SendError(T) {
@@ -186,21 +186,21 @@ pub fn Sender(T: type).send(self: Sender(T), bd: backdrop.Backdrop, value: T): ?
         }
         if unsafe { (*h).g } == 1 {
             const alloc = unsafe { (*h).alloc }
-            var inner = alloc
+            const inner = alloc
             const node_total = 16 + channel_stride(T)
             const raw = mem.alloc_bytes(inner, node_total, 16)
             if @is_error(raw) {
                 handle.internal_unlock(state)
                 return send_error(T, SendErrorKind.OutOfMemory, value)
             }
-            var node: *u8 = unsafe { @ptr_cast(raw) }
+            const node: *u8 = unsafe { @ptr_cast(raw) }
             const node_addr: usize = unsafe { @ptr_cast(node) }
             var elem: *T = unsafe { @ptr_cast(node_addr + 16) }
             unsafe { *elem = value }
             if unsafe { (*h).b } == 0 {
                 unsafe { (*h).a = i64(node_addr) }
             } else {
-                var tail: *u8 = unsafe { @ptr_cast(usize((*h).b)) }
+                const tail: *u8 = unsafe { @ptr_cast(usize((*h).b)) }
                 var next_slot: *usize = unsafe { @ptr_cast(tail) }
                 unsafe { *next_slot = node_addr }
             }
@@ -279,18 +279,18 @@ pub fn Receiver(T: type).recv(self: Receiver(T), bd: backdrop.Backdrop): T | Rec
         const h = handle.hdr(state)
         if unsafe { (*h).c } > 0 && (priority || handle.queue_head(state, 1) == 0) {
             if unsafe { (*h).g } == 1 {
-                var node: *u8 = unsafe { @ptr_cast(usize((*h).a)) }
-                var next_slot: *usize = unsafe { @ptr_cast(node) }
+                const node: *u8 = unsafe { @ptr_cast(usize((*h).a)) }
+                const next_slot: *usize = unsafe { @ptr_cast(node) }
                 const next = unsafe { *next_slot }
                 const node_addr: usize = unsafe { @ptr_cast(node) }
-                var elem: *T = unsafe { @ptr_cast(node_addr + 16) }
+                const elem: *T = unsafe { @ptr_cast(node_addr + 16) }
                 const value = unsafe { *elem }
                 unsafe {
                     (*h).a = i64(next)
                     if next == 0 { (*h).b = 0 }
                     (*h).c = (*h).c - 1
                 }
-                var alloc = unsafe { (*h).alloc }
+                const alloc = unsafe { (*h).alloc }
                 handle.internal_unlock(state)
                 unsafe { mem.free_bytes(alloc, @ptr_cast(node), 16 + channel_stride(T), 16) }
                 return value
@@ -403,7 +403,7 @@ fn bytes_stride(max_message: i64): usize {
 
 fn bytes_slot(state: *u8, index: i64, max_message: i64): *u8 {
     const addr: usize = unsafe { @ptr_cast(handle.payload_ptr(state)) }
-    var slot: *u8 = unsafe { @ptr_cast(addr + usize(index) * bytes_stride(max_message)) }
+    const slot: *u8 = unsafe { @ptr_cast(addr + usize(index) * bytes_stride(max_message)) }
     return slot
 }
 
@@ -461,12 +461,12 @@ pub fn BytesSender.close(self: BytesSender): void {
     }
     handle.internal_unlock(state)
     handle.decref_state(state)
-    return
+
 }
 
 pub fn BytesSender.deinit(self: BytesSender): void {
     self.close()
-    return
+
 }
 
 pub fn BytesReceiver.deinit(self: BytesReceiver): void {
@@ -479,12 +479,12 @@ pub fn BytesReceiver.deinit(self: BytesReceiver): void {
     }
     handle.internal_unlock(state)
     handle.decref_state(state)
-    return
+
 }
 
 pub fn BytesReceiver.close(self: BytesReceiver): void {
     self.deinit()
-    return
+
 }
 
 fn bytes_store(state: *u8, message: []const u8): void {
@@ -493,7 +493,7 @@ fn bytes_store(state: *u8, message: []const u8): void {
     var len_slot: *i64 = unsafe { @ptr_cast(slot) }
     unsafe { *len_slot = i64(message.len) }
     const slot_addr: usize = unsafe { @ptr_cast(slot) }
-    var dst: [*]u8 = unsafe { @ptr_cast(slot_addr + 16) }
+    const dst: [*]u8 = unsafe { @ptr_cast(slot_addr + 16) }
     const dst_slice = unsafe { mem.slice_from_ptr(u8, dst, message.len) }
     mem.copy(u8, dst_slice, message)
     unsafe {
@@ -501,7 +501,7 @@ fn bytes_store(state: *u8, message: []const u8): void {
         (*h).c = (*h).c + 1
     }
     handle.grant_head(state, 1)
-    return
+
 }
 
 pub fn BytesSender.send(self: BytesSender, bd: backdrop.Backdrop, message: []const u8): ?BytesSendError {
@@ -576,7 +576,7 @@ pub fn BytesReceiver.recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8)
         const h = handle.hdr(state)
         if unsafe { (*h).c } > 0 && (priority || handle.queue_head(state, 1) == 0) {
             const slot = bytes_slot(state, unsafe { (*h).a }, unsafe { (*h).g })
-            var len_slot: *i64 = unsafe { @ptr_cast(slot) }
+            const len_slot: *i64 = unsafe { @ptr_cast(slot) }
             const needed = unsafe { *len_slot }
             if i64(buf.len) < needed {
                 unsafe { (*h).h = needed }
@@ -584,7 +584,7 @@ pub fn BytesReceiver.recv(self: BytesReceiver, bd: backdrop.Backdrop, buf: []u8)
                 return BytesRecvError.TooSmall
             }
             const slot_addr: usize = unsafe { @ptr_cast(slot) }
-            var src: [*]u8 = unsafe { @ptr_cast(slot_addr + 16) }
+            const src: [*]u8 = unsafe { @ptr_cast(slot_addr + 16) }
             const src_slice = unsafe { mem.slice_from_ptr(u8, src, usize(needed)) }
             const dst_slice = buf[0..usize(needed)]
             mem.copy(u8, dst_slice, src_slice)

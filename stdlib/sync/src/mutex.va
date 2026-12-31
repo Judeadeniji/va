@@ -38,7 +38,7 @@ pub fn Mutex(T: type).share(self: Mutex(T)): Mutex(T) {
 
 pub fn Mutex(T: type).deinit(self: Mutex(T)): void {
     handle.decref_state(mutex_state(T, self))
-    return
+
 }
 
 fn mutex_acquire(state: *u8, bd: backdrop.Backdrop): void | backdrop.BackdropError {
@@ -72,7 +72,7 @@ fn mutex_acquire(state: *u8, bd: backdrop.Backdrop): void | backdrop.BackdropErr
         (*h).owner = tid
     }
     handle.internal_unlock(state)
-    return
+
 }
 
 fn mutex_release(state: *u8): void {
@@ -83,7 +83,7 @@ fn mutex_release(state: *u8): void {
         unsafe { (*h).a = 0 }
     }
     handle.internal_unlock(state)
-    return
+
 }
 
 fn mutex_try_acquire(state: *u8): bool {
@@ -112,7 +112,7 @@ pub fn Mutex(T: type).with(R: type, self: Mutex(T), bd: backdrop.Backdrop, f: fn
     defer handle.decref_state(state)
     mutex_acquire(state, bd)?
     defer mutex_release(state)
-    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
     return f(slot)
 }
 
@@ -122,7 +122,7 @@ pub fn Mutex(T: type).try_with(R: type, self: Mutex(T), f: fn(place: *T): R): R 
     defer handle.decref_state(state)
     if !mutex_try_acquire(state) { return handle.WouldBlock.WouldBlock }
     defer mutex_release(state)
-    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
     return f(slot)
 }
 
@@ -132,7 +132,7 @@ pub fn Mutex(T: type).get(self: Mutex(T), bd: backdrop.Backdrop): T | backdrop.B
     defer handle.decref_state(state)
     mutex_acquire(state, bd)?
     defer mutex_release(state)
-    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
     return unsafe { *slot }
 }
 
@@ -144,7 +144,7 @@ pub fn Mutex(T: type).set(self: Mutex(T), bd: backdrop.Backdrop, value: T): void
     defer mutex_release(state)
     var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
     unsafe { *slot = value }
-    return
+
 }
 
 pub fn Mutex(T: type).replace(self: Mutex(T), bd: backdrop.Backdrop, value: T): T | backdrop.BackdropError {
@@ -173,7 +173,7 @@ pub fn Mutex(T: type).wait_until(self: Mutex(T), bd: backdrop.Backdrop, cond: co
         handle.internal_unlock(state)
         if is_owner { mutex_release(state) }
     }
-    var slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const slot: *T = unsafe { @ptr_cast(handle.payload_ptr(state)) }
     while true {
         if pred(slot) {
             mutex_release(state)
@@ -205,6 +205,6 @@ pub fn Mutex(T: type).wait_until(self: Mutex(T), bd: backdrop.Backdrop, cond: co
         }
         mutex_acquire(state, backdrop.root())?
     }
-    return
+
 }
 

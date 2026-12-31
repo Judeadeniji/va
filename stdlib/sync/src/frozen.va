@@ -54,14 +54,14 @@ pub fn Frozen(T: type).share(self: Frozen(T)): Frozen(T) {
 
 pub fn Frozen(T: type).deinit(self: Frozen(T)): void {
     handle.decref_state(frozen_state(T, self))
-    return
+
 }
 
 pub fn Frozen(T: type).read(R: type, self: Frozen(T), f: fn(view: View(T)): R): R {
     const state = frozen_state(T, self)
     handle.share_state(state)
     defer handle.decref_state(state)
-    var slot: *View(T) = unsafe { @ptr_cast(handle.payload_ptr(state)) }
+    const slot: *View(T) = unsafe { @ptr_cast(handle.payload_ptr(state)) }
     return f(unsafe { *slot })
 }
 

@@ -55,18 +55,18 @@ pub struct Waiter {
 }
 
 pub fn hdr(state: *u8): *SyncHeader {
-    var h: *SyncHeader = unsafe { @ptr_cast(state) }
+    const h: *SyncHeader = unsafe { @ptr_cast(state) }
     return h
 }
 
 pub fn payload_ptr(state: *u8): *u8 {
     const addr: usize = unsafe { @ptr_cast(state) }
-    var p: *u8 = unsafe { @ptr_cast(addr + 256) }
+    const p: *u8 = unsafe { @ptr_cast(addr + 256) }
     return p
 }
 
 fn refcount_ptr(state: *u8): *u8 {
-    var p: *u8 = unsafe { @ptr_cast(state) }
+    const p: *u8 = unsafe { @ptr_cast(state) }
     return p
 }
 
@@ -75,25 +75,25 @@ pub fn share_state(state: *u8): void {
     if old == u64(18446744073709551615) {
         panic("sync handle share count overflow")
     }
-    return
+
 }
 
 pub fn decref_state(state: *u8): void {
     const old = atomics.atomic_sub_u64(refcount_ptr(state), u64(1))
     if old == u64(1) {
         const h = hdr(state)
-        var alloc = unsafe { (*h).alloc }
+        const alloc = unsafe { (*h).alloc }
         const total = unsafe { (*h).total }
         const align = unsafe { (*h).align }
         unsafe { mem.free_bytes(alloc, @ptr_cast(state), total, align) }
     }
-    return
+
 }
 
 pub fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align: usize): *u8 | mem.AllocError {
-    var inner = alloc.allocator()
+    const inner = alloc.allocator()
     const raw = mem.alloc_bytes(inner, total, align)?
-    var state: *u8 = unsafe { @ptr_cast(raw) }
+    const state: *u8 = unsafe { @ptr_cast(raw) }
     const h = hdr(state)
     unsafe {
         (*h).refcount = 1
@@ -106,22 +106,22 @@ pub fn alloc_state(alloc: mem.ThreadSafeAllocator, total: usize, align: usize): 
 
 pub fn internal_lock(state: *u8): void {
     const h = hdr(state)
-    var word: *u8 = unsafe { @ptr_cast(&(*h).lock_word) }
+    const word: *u8 = unsafe { @ptr_cast(&(*h).lock_word) }
     while true {
-        var ok: i32 = 0
+        var ok = 0
         unsafe { atomics.__va_atomic_compare_exchange(word, i32(4), u64(0), u64(1), 4, 4, false, &ok) }
         if ok != 0 { return }
         unsafe { __va_futex_wait_timeout(word, i32(1), 100000) }
     }
-    return
+
 }
 
 pub fn internal_unlock(state: *u8): void {
     const h = hdr(state)
-    var word: *u8 = unsafe { @ptr_cast(&(*h).lock_word) }
+    const word: *u8 = unsafe { @ptr_cast(&(*h).lock_word) }
     unsafe { atomics.__va_atomic_store(word, i32(4), u64(0), 4) }
     unsafe { __va_futex_wake(word) }
-    return
+
 }
 
 pub fn queue_head(state: *u8, which: i64): usize {
@@ -141,7 +141,7 @@ fn queue_set(state: *u8, which: i64, head: usize, tail: usize): void {
             (*h).tail2 = tail
         }
     }
-    return
+
 }
 
 fn queue_tail(state: *u8, which: i64): usize {
@@ -156,7 +156,7 @@ pub fn waiter_addr(node: *Waiter): usize {
 }
 
 pub fn waiter_ptr(addr: usize): *Waiter {
-    var node: *Waiter = unsafe { @ptr_cast(addr) }
+    const node: *Waiter = unsafe { @ptr_cast(addr) }
     return node
 }
 
@@ -173,7 +173,7 @@ pub fn enqueue(state: *u8, which: i64, node: *Waiter): void {
         unsafe { (*tail_node).next = addr }
         queue_set(state, which, queue_head(state, which), addr)
     }
-    return
+
 }
 
 pub fn grant_head(state: *u8, which: i64): bool {
@@ -190,7 +190,7 @@ pub fn grant_head(state: *u8, which: i64): bool {
         (*node).granted = 1
         (*node).state = 1
     }
-    var word: *u8 = unsafe { @ptr_cast(&(*node).state) }
+    const word: *u8 = unsafe { @ptr_cast(&(*node).state) }
     unsafe { __va_futex_wake(word) }
     return true
 }
@@ -198,7 +198,7 @@ pub fn grant_head(state: *u8, which: i64): bool {
 pub fn grant_all(state: *u8, which: i64): void {
     while grant_head(state, which) {
     }
-    return
+
 }
 
 pub fn remove_node(state: *u8, which: i64, node: *Waiter): bool {
@@ -231,7 +231,7 @@ pub fn remove_node(state: *u8, which: i64, node: *Waiter): bool {
 }
 
 fn node_granted(node: *Waiter): bool {
-    var word: *u8 = unsafe { @ptr_cast(&(*node).granted) }
+    const word: *u8 = unsafe { @ptr_cast(&(*node).granted) }
     const raw = unsafe { atomics.__va_atomic_load(word, i32(4), 4) }
     return raw != u64(0)
 }
@@ -240,7 +240,7 @@ pub fn wait_node(bd: backdrop.Backdrop, node: *Waiter): bool {
     while true {
         if node_granted(node) { return true }
         if bd.is_done() { return false }
-        var word: *u8 = unsafe { @ptr_cast(&(*node).state) }
+        const word: *u8 = unsafe { @ptr_cast(&(*node).state) }
         unsafe { __va_futex_wait_timeout(word, i32(0), 2000000) }
     }
 }
