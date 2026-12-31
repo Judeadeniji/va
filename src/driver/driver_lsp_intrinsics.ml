@@ -239,6 +239,15 @@ let all =
          from the expected type when there is one. You are vouching for it; \
          nothing is checked."
       ~unsafe:true ~snippet:"align_cast($1)" ();
+    make ~name:"const_cast" ~signature:"@const_cast(x: []const T): []T"
+      ~doc:
+        "Remove constness from the type of x: []const T becomes []T, including \
+         read-only slices nested in optionals, arrays, tuples, and records. A \
+         value with no read-only slice in its type is returned unchanged and \
+         the cast is safe, because copying it cannot mutate the original. \
+         Stripping a read-only slice requires an unsafe block: you are \
+         asserting the underlying storage really is writable."
+      ~snippet:"const_cast($1)" ();
     make ~name:"sqrt" ~signature:"@sqrt(x: T): T"
       ~doc:
         "Correctly rounded square root of an f32 or f64. Available \

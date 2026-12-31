@@ -248,11 +248,11 @@ and lower_expr_raw ops st (e : Hir.expr) : Mir.value =
         | _ -> values
       in
       let prov =
-        (* Only @ptr_cast preserves provenance; loads/casts produce
-           fresh values that do not alias the frame slot. Variant
-           names are static strings. *)
+        (* Only @ptr_cast and @const_cast preserve provenance;
+           loads/casts produce fresh values that do not alias the
+           frame slot. Variant names are static strings. *)
         match (name, values) with
-        | "ptr_cast", v :: _ -> v.Mir.vprov
+        | ("ptr_cast" | "const_cast"), v :: _ -> v.Mir.vprov
         | "variant_of", _ -> Mir.Prov_static
         | _ -> Mir.Prov_unknown
       in

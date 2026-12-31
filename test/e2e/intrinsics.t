@@ -460,3 +460,145 @@ Discarded errors are compile errors; explicit discard is allowed.
   release-safe exit=42
   release-fast exit=42
   release-small exit=42
+
+@const_cast removes constness from a value's type. A value with no
+read-only slice in its type is copied unchanged, so that cast is
+safe: mutating the copy cannot mutate the original.
+
+  $ cat > const_cast_safe.va <<'EOF'
+  > fn main(): i32 {
+  >     const x = 40
+  >     var y = @const_cast(x)
+  >     y = y + 2
+  >     const xs: [3]i32 = [1, 2, 3]
+  >     var copy = @const_cast(xs)
+  >     copy[0] = 9
+  >     var buf: [2]i32 = [40, 2]
+  >     const view: []i32 = buf[0..2]
+  >     var same = @const_cast(view)
+  >     same[0] = 40
+  >     buf[1] = 2
+  >     const widened: i64 = @const_cast(42)
+  >     return y + xs[0] - 1 + buf[0] - 40 + i32(widened) - 42
+  > }
+  > EOF
+  $ ../../src/main.exe run const_cast_safe.va; echo "exit=$?"
+  exit=42
+
+Stripping a read-only slice hands out a writable view, so it
+requires unsafe: the programmer asserts the storage is writable.
+
+  $ cat > const_cast_slice.va <<'EOF'
+  > fn main(): i32 {
+  >     var buf: [3]i32 = [1, 2, 3]
+  >     const view: []const i32 = buf[0..3]
+  >     var writable: []i32 = unsafe { @const_cast(view) }
+  >     writable[0] = 40
+  >     buf[1] = 2
+  >     return buf[0] + buf[1]
+  > }
+  > EOF
+  $ for mode in debug release-safe release-fast release-small; do ../../src/main.exe run --mode $mode const_cast_slice.va; echo "$mode exit=$?"; done
+  debug exit=42
+  release-safe exit=42
+  release-fast exit=42
+  release-small exit=42
+  $ cat > const_cast_slice_safe.va <<'EOF'
+  > fn main(): i32 {
+  >     var buf: [3]i32 = [1, 2, 3]
+  >     const view: []const i32 = buf[0..3]
+  >     var writable: []i32 = @const_cast(view)
+  >     writable[0] = 40
+  >     buf[1] = 2
+  >     return buf[0]
+  > }
+  > EOF
+  $ ../../src/main.exe run const_cast_slice_safe.va; echo "exit=$?"
+  error[E0400]: @const_cast of []const i32 requires an unsafe block: the result, []i32, can write through storage that was read-only. Wrap it in `unsafe { ... }` only when you know the underlying storage really is writable
+    --> const_cast_slice_safe.va:4:27
+    |
+  4 |     var writable: []i32 = @const_cast(view)
+    |                           ^^^^^^^^^^^^^^^^^
+  exit=1
+
+Read-only slices nested in optionals and tuples strip too, and the
+cast works inside a generic instantiation, which is how a
+[]const RetiredList(T) destination becomes writable for mem.copy.
+
+  $ cat > const_cast_nested.va <<'EOF'
+  > const mem = @import("mem")
+  > fn Retired(T: type): type { return struct { items: []T, cap: usize } }
+  > fn copy_retired(T: type, dst: []const Retired(T), src: []const Retired(T)): void {
+  >     mem.copy(Retired(T), unsafe { @const_cast(dst) }, src)
+  > }
+  > fn main(): i32 {
+  >     var buf: [2]i32 = [20, 22]
+  >     const view: []const i32 = buf[0..2]
+  >     const maybe: ?[]const i32 = view
+  >     const out: ?[]i32 = unsafe { @const_cast(maybe) }
+  >     out.?[0] = 20
+  >     const pair: [[]const i32, i32] = [view, 2]
+  >     var pair2 = unsafe { @const_cast(pair) }
+  >     pair2.0[1] = 20
+  >     buf[0] = 20
+  >     var a: [1]Retired(i32) = [{ items: [], cap: 0 }]
+  >     var b: [1]Retired(i32) = [{ items: [], cap: 0 }]
+  >     b[0].cap = 0
+  >     copy_retired(i32, a[0..1], b[0..1])
+  >     a[0].cap = a[0].cap
+  >     return buf[0] + buf[1] + pair2.1 + i32(a[0].cap)
+  > }
+  > EOF
+  $ ../../src/main.exe run const_cast_nested.va; echo "exit=$?"
+  exit=42
+
+A named type keeps its fields, str is not a slice, and the cast
+never converts between types: each is a plain error naming the fix.
+
+  $ cat > const_cast_named.va <<'EOF'
+  > struct View { xs: []const i32 }
+  > fn main(): i32 {
+  >     var buf: [1]i32 = [42]
+  >     buf[0] = 42
+  >     const v: View = { xs: buf[0..1] }
+  >     var w = unsafe { @const_cast(v) }
+  >     return w.xs[0]
+  > }
+  > EOF
+  $ ../../src/main.exe check const_cast_named.va 2>&1 | grep -o 'error\[E[0-9]*\]: @const_cast cannot remove constness from inside View[^.]*'
+  error[E0318]: @const_cast cannot remove constness from inside View, because a named type keeps its fields
+  $ cat > const_cast_str.va <<'EOF'
+  > fn main(): i32 {
+  >     const s = "hi"
+  >     var b = unsafe { @const_cast(s) }
+  >     return i32(b.len)
+  > }
+  > EOF
+  $ ../../src/main.exe check const_cast_str.va 2>&1 | grep -o 'error\[E[0-9]*\]: @const_cast does not convert str to bytes'
+  error[E0318]: @const_cast does not convert str to bytes
+  $ cat > const_cast_mismatch.va <<'EOF'
+  > fn main(): i32 {
+  >     var buf: [1]i32 = [42]
+  >     buf[0] = 42
+  >     const view: []const i32 = buf[0..1]
+  >     var b: []u8 = unsafe { @const_cast(view) }
+  >     return i32(b.len)
+  > }
+  > EOF
+  $ ../../src/main.exe check const_cast_mismatch.va 2>&1 | grep -c 'error\[E0318\]: @const_cast gives \[\]i32, which does not match the expected \[\]u8'
+  1
+
+The cast does not launder provenance: a frame slice cast to
+writable still cannot escape its function.
+
+  $ cat > const_cast_escape.va <<'EOF'
+  > fn leak(): []i32 {
+  >     var buf: [2]i32 = [40, 2]
+  >     buf[0] = 40
+  >     const view: []const i32 = buf[0..2]
+  >     return unsafe { @const_cast(view) }
+  > }
+  > fn main(): i32 { return leak()[0] }
+  > EOF
+  $ ../../src/main.exe check const_cast_escape.va 2>&1 | grep -c 'error\[E0510\]'
+  1

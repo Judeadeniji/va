@@ -649,6 +649,10 @@ let intrinsic st result name ty_arg field args unwind =
            (V.convert st n (S.operand st n) a.Mir.vty))
   | "align_cast", [ a ], Some r ->
       assign st result (V.convert st a (S.operand st a) r.Mir.vty)
+  | "const_cast", [ a ], Some r ->
+      (* Constness is a type-level promise only: same pointer and
+         length, no code. *)
+      assign st result (V.convert st a (S.operand st a) r.Mir.vty)
   | "unaligned_load", [ a ], Some r ->
       assign_typed st result
         (Printf.sprintf "load %s, ptr %s, align 1" (T.llvm_ty ctx r.Mir.vty)

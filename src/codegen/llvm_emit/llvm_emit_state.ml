@@ -460,7 +460,7 @@ let instr_can_panic ctx local_fns can consts origins (instr : Mir.instr) =
       | "variant_of" | "truncate" | "bit_cast" | "ptr_cast" | "byte_swap"
       | "clz" | "ctz" | "pop_count" | "rotate_left" | "rotate_right" | "sqrt"
       | "fabs" | "ceil" | "floor" | "trunc" | "rint" | "fma" | "align_cast"
-      | "unaligned_load" | "unaligned_store" | "unchecked_index"
+      | "const_cast" | "unaligned_load" | "unaligned_store" | "unchecked_index"
       | "volatile_load" | "volatile_store" | "is_error" | "size_of" | "align_of"
       | "offset_of" | "type_info" ->
           false

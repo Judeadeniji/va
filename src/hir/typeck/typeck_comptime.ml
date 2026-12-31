@@ -747,6 +747,11 @@ let eval_result ~consts ?(const_widths = []) ~fns ?layout ?offset ?type_pred
     | "is_error", [ arg ] ->
         ignore (eval_expr env arg);
         IBool false
+    | "const_cast", [ arg ] ->
+        (* Constness is type-level only; the value is unchanged.
+           Whether the cast needed unsafe was decided by the
+           checker. *)
+        eval_expr env arg
     | ( ("is_zero_valid" | "is_any_bits_valid"),
         [ { Ast.edesc = Ast.Expr_type ty; _ } ] ) -> (
         match type_pred with

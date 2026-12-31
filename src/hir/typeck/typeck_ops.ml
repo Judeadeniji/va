@@ -815,7 +815,10 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
           | Some exps -> (
               match List.nth_opt exps i with Some e -> e | None -> None)
           | None ->
-              if i = 0 || Typeck_ops_float.is_float_intrinsic name then expected
+              if name = "const_cast" && i = 0 then
+                Option.map Typeck_ops_const_cast.expected expected
+              else if i = 0 || Typeck_ops_float.is_float_intrinsic name then
+                expected
               else None
         in
         check_expr ctx env ~expected:arg_expected a)
@@ -1045,6 +1048,43 @@ let check_intrinsic ctx env ~expected (id : Ast.ident) args span ~check_expr =
         | Some _, Some t -> t
         | Some arg, None -> arg.ety
         | None, _ -> Hir.Ty_invalid)
+    | "const_cast" -> (
+        match one_arg () with
+        | Some arg -> (
+            let stripped, changed, blocked =
+              Typeck_ops_const_cast.strip ctx arg.ety
+            in
+            match blocked with
+            | Some reason ->
+                error ctx "E0318" span reason;
+                stripped
+            | None -> (
+                if changed && ctx.unsafe_depth = 0 then
+                  error ctx "E0400" span
+                    ("@const_cast of "
+                    ^ Hir_pp.ty_to_string arg.ety
+                    ^ " requires an unsafe block: the result, "
+                    ^ Hir_pp.ty_to_string stripped
+                    ^ ", can write through storage that was read-only. Wrap it \
+                       in `unsafe { ... }` only when you know the underlying \
+                       storage really is writable");
+                match expected with
+                | Some t
+                  when (not (T.ty_equal stripped t))
+                       && not (T.assignable ctx stripped t) ->
+                    error ctx "E0318" span
+                      ("@const_cast gives "
+                      ^ Hir_pp.ty_to_string stripped
+                      ^ ", which does not match the expected "
+                      ^ Hir_pp.ty_to_string t
+                      ^ ". @const_cast only removes constness; it does not \
+                         convert between types");
+                    (* The program is already erroneous; reporting the
+                       expected type keeps the binding check from
+                       repeating the same mismatch. *)
+                    t
+                | _ -> stripped))
+        | None -> Hir.Ty_invalid)
     | "unaligned_load" -> (
         if ctx.unsafe_depth = 0 then
           error ctx "E0400" span
